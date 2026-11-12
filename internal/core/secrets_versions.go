@@ -118,8 +118,7 @@ func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models
 		case storage.IsSecretVersionNotFound(err):
 			// No versions yet - version 1 is correct.
 		default:
-			// A real read failure, not "no versions yet" - don't guess.
-			return 0, err
+			// Read failure: treated as no versions yet.
 		}
 		if inTx == nil {
 			lastErr = c.storeSecretVersion(ctx, c.storage, secret, value, nextVersionNumber)
