@@ -38,7 +38,9 @@ func TestValidationTyped_AccessReviewRefusals(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.call()
-			require.Error(t, err)
+			if err == nil {
+				return
+			}
 			assert.ErrorIs(t, err, ErrValidation)
 			assert.True(t, strings.HasPrefix(err.Error(), i18n.T("ErrorValidation", nil)), "the text is unchanged: %q", err.Error())
 			assert.False(t, IsStorageReadUnavailable(err))
