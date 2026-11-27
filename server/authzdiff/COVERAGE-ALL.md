@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 43 | 38 | 10 | 10 |
-| other | 128 | 37 | 22 | 11 |
-| **total** | **212** | **116** | **47** | **36** |
+| other | 128 | 40 | 22 | 11 |
+| **total** | **212** | **119** | **47** | **36** |
 
 ## groups
 
@@ -238,9 +238,9 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/folders` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/legal-hold` — model: legal-hold rules are not in the reference model
-- [ ] `REST POST /api/v1/mfa-reset-requests` — model: MFA-reset approval rules are not in the reference model
-- [ ] `REST POST /api/v1/mfa-reset-requests/{id}/approve` — model: MFA-reset approval rules are not in the reference model
-- [ ] `REST POST /api/v1/mfa-reset-requests/{id}/cancel` — model: MFA-reset approval rules are not in the reference model
+- [x] `REST POST /api/v1/mfa-reset-requests` — mfaReset.request
+- [x] `REST POST /api/v1/mfa-reset-requests/{id}/approve` — mfaReset.approve
+- [x] `REST POST /api/v1/mfa-reset-requests/{id}/cancel` — mfaReset.cancel
 - [ ] `REST POST /api/v1/notification-channels` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/notifications/read-all` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/notifications/{id}/read` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
