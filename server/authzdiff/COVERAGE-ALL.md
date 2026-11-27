@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 43 | 38 | 10 | 10 |
-| other | 128 | 40 | 22 | 11 |
-| **total** | **212** | **119** | **47** | **36** |
+| other | 128 | 41 | 22 | 11 |
+| **total** | **212** | **120** | **47** | **36** |
 
 ## groups
 
@@ -218,7 +218,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `REST POST /api/v1/auth/end-impersonation` — impersonation.end
 - [x] `REST POST /api/v1/auth/mfa/activate` — mfa.activate
 - [x] `REST POST /api/v1/auth/mfa/disable` — mfa.disable
-- [ ] `REST POST /api/v1/auth/mfa/enroll` — structural: BlockWhenImpersonating only; BeginMFAEnrollment requires authEncryptor (unavailable in test mode); covered by TestMFARouteGatesPresent
+- [x] `REST POST /api/v1/auth/mfa/enroll` — mfa.enroll
 - [x] `REST POST /api/v1/auth/mfa/recovery-codes/regenerate` — mfa.recovery-codes.regenerate
 - [x] `REST POST /api/v1/auth/mfa/stepup` — mfa.stepup
 - [ ] `REST POST /api/v1/auth/tokens` — design: self-service on the caller's own account/credentials (no target owned by someone else); not bound
