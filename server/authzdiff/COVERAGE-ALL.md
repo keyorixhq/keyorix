@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 43 | 38 | 10 | 10 |
-| other | 128 | 34 | 22 | 11 |
-| **total** | **212** | **113** | **47** | **36** |
+| other | 128 | 37 | 22 | 11 |
+| **total** | **212** | **116** | **47** | **36** |
 
 ## groups
 
@@ -173,7 +173,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST DELETE /api/v1/auth/sessions/{id}` — design: self-service on the caller's own account/credentials (no target owned by someone else); not bound
 - [ ] `REST DELETE /api/v1/auth/tokens/expired` — design: self-service on the caller's own account/credentials (no target owned by someone else); not bound
 - [ ] `REST DELETE /api/v1/auth/tokens/{id}` — design: self-service on the caller's own account/credentials (no target owned by someone else); not bound
-- [ ] `REST DELETE /api/v1/auth/webauthn/credentials/{id}` — fixture: needs a WebAuthn authenticator
+- [x] `REST DELETE /api/v1/auth/webauthn/credentials/{id}` — webauthn.deleteCredential
 - [ ] `REST DELETE /api/v1/connect/ref-grants/{id}` — fixture: needs a Keyorix Connect connector configured
 - [ ] `REST DELETE /api/v1/environments/{id}` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST DELETE /api/v1/folders/{id}` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
@@ -198,7 +198,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST PATCH /api/v1/dynamic-secrets/configs/{id}/enabled` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST PATCH /scim/v2/Groups/{id}` — design: SCIM token–gated; not in the main FuzzAuthzDiff corpus (covered by TestSCIMStrictSweep standalone sweep — V5EXT4)
 - [ ] `REST PATCH /scim/v2/Users/{id}` — design: SCIM token–gated; not in the main FuzzAuthzDiff corpus (covered by TestSCIMStrictSweep standalone sweep — V5EXT4)
-- [ ] `REST POST /api/v1/admin/impersonate` — fixture: needs an impersonation session (deferred to the not-yet list)
+- [x] `REST POST /api/v1/admin/impersonate` — impersonation.start
 - [ ] `REST POST /api/v1/admin/jobs/anomaly-alerts` — design: on-demand job trigger (system.write / alerts.write); outside the requested families; not bound
 - [ ] `REST POST /api/v1/admin/jobs/check-read-quotas` — design: on-demand job trigger (system.write / alerts.write); outside the requested families; not bound
 - [ ] `REST POST /api/v1/admin/jobs/compliance-digest` — design: on-demand job trigger (system.write / alerts.write); outside the requested families; not bound
@@ -215,7 +215,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST POST /api/v1/audit/checkpoint` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/audit/migrate-chain-encoding` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/auth/change-password` — design: self-service on the caller's own account/credentials (no target owned by someone else); not bound
-- [ ] `REST POST /api/v1/auth/end-impersonation` — design: self-service on the caller's own account/credentials (no target owned by someone else); not bound
+- [x] `REST POST /api/v1/auth/end-impersonation` — impersonation.end
 - [x] `REST POST /api/v1/auth/mfa/activate` — mfa.activate
 - [x] `REST POST /api/v1/auth/mfa/disable` — mfa.disable
 - [ ] `REST POST /api/v1/auth/mfa/enroll` — structural: BlockWhenImpersonating only; BeginMFAEnrollment requires authEncryptor (unavailable in test mode); covered by TestMFARouteGatesPresent
