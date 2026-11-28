@@ -302,6 +302,8 @@ func TestRealShape_Scenarios(t *testing.T) {
 				"create oidc_binding vault-k8s-api-prod-ns-api iss=" + rsIssuer + " sub=system:serviceaccount:prod-ns:api",
 				"create grant vault-k8s-api-prod-ns-api -> vault-migrated-read",
 				"unmappable oidc_binding [wildcard-identity] k8s-auth:every-sa",
+				// A role bound by namespace selector names no namespace: reported, not dropped.
+				"unmappable oidc_binding [wildcard-identity] k8s-auth:selector-only",
 			},
 		},
 		{
