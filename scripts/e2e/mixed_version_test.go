@@ -36,7 +36,14 @@ import (
 	"github.com/keyorixhq/keyorix/scripts/e2e/harness"
 )
 
-// defaultMixedVersionOldTag is the N-1 release: the latest tag.
+// defaultMixedVersionOldTag is the N-1 release: the newest tag that is still
+// BELOW the schema-epoch floor HEAD enforces (minCompatibleSchemaEpoch = 3,
+// first shipped in v0.97.0). It is deliberately not "the latest tag": the test
+// asserts that a restarted N-1 binary is refused by that floor (step 4) and that
+// N-1 still shows the #3362 and #3359 defects, both fixed in v0.97.0, so a
+// v0.97.x N-1 would start fine and fail those assertions. Move it forward only
+// when HEAD raises the floor again (a release whose epoch is below the new
+// floor becomes the newest valid N-1).
 const defaultMixedVersionOldTag = "v0.96.3"
 
 const mixedAdminPassword = "Lantern-Quartz-58-Harbor!"
