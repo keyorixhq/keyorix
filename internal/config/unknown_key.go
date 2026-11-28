@@ -14,6 +14,10 @@ import (
 
 // unknownFieldRE matches the YAML library's strict-decode message for a key the
 // target struct has no field for: "field webauthn not found in type config.SecurityConfig".
+// anchorNameRE matches the YAML library's messages that quote an anchor or alias name:
+// "unknown anchor 'X' referenced" and "anchor 'X' value contains itself".
+var anchorNameRE = regexp.MustCompile(`(unknown )?anchor '[^']*'`)
+
 var unknownFieldRE = regexp.MustCompile(`field (\S+) not found in type ([\w.]+)`)
 
 // describeUnknownKeys rewrites the YAML library's "field X not found in type
@@ -124,4 +128,32 @@ func walkYAMLFields(t reflect.Type, path string, stack []reflect.Type) {
 		}
 		walkYAMLSections(ft, child, stack)
 	}
+}
+
+// yamlAliasError is a YAML error whose text no longer quotes an anchor or alias name. The
+// original stays reachable through Unwrap for errors.Is/As; only its text is replaced.
+type yamlAliasError struct {
+	msg   string
+	cause error
+}
+
+func (e *yamlAliasError) Error() string { return e.msg }
+func (e *yamlAliasError) Unwrap() error { return e.cause }
+
+// redactAnchorNames keeps a config value out of the load error. A plain YAML scalar that
+// starts with '*' is an alias, so `password: *Hunter2xyz` fails with "unknown anchor
+// 'Hunter2xyz' referenced", which put the secret (minus the '*') into the text the operator's
+// log receives (fuzz-corpus FuzzConfigLoadValidate, 2026-11-28). The line number stays, and the
+// text tells the operator how to fix it: quote the value.
+func redactAnchorNames(err error) error {
+	if err == nil || !anchorNameRE.MatchString(err.Error()) {
+		return err
+	}
+	msg := anchorNameRE.ReplaceAllStringFunc(err.Error(), func(m string) string {
+		if strings.HasPrefix(m, "unknown ") {
+			return "unknown anchor (a value that starts with '*' is a YAML alias; quote it)"
+		}
+		return "anchor"
+	})
+	return &yamlAliasError{msg: msg, cause: err}
 }
