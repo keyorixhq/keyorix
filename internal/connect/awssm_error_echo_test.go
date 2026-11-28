@@ -48,19 +48,24 @@ func TestAWSSM_SDKErrorDoesNotEchoResponseBody(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		status     int
+		header     string // X-Amzn-Errortype; awsJson1_1 prefers it over the body __type
 		body       string
 		wantStatus string
 	}{
-		{"undecodable 200 body: a JSON string", 200, `"` + awsEchoCanary + `"`, "status 200"},
-		{"API error carrying the text in its message", 400,
+		{"undecodable 200 body: a JSON string", 200, "", `"` + awsEchoCanary + `"`, "status 200"},
+		{"API error carrying the text in its message", 400, "",
 			`{"__type":"ResourceNotFoundException","Message":"` + awsEchoCanary + `"}`, "status 400"},
-		{"API error carrying the text in its type", 400,
+		{"API error carrying the text in the body __type", 400, "",
 			`{"__type":"` + awsEchoCanary + `","Message":"x"}`, "status 400"},
+		{"API error carrying the text in the error-type header", 400, awsEchoCanary,
+			`{"__type":"ResourceNotFoundException","Message":"x"}`, "status 400"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/x-amz-json-1.1")
-				w.Header().Set("X-Amzn-Errortype", awsEchoCanary)
+				if tc.header != "" {
+					w.Header().Set("X-Amzn-Errortype", tc.header)
+				}
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))

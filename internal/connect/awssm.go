@@ -186,8 +186,10 @@ func requireHTTP200(o *secretsmanager.Options) {
 // ReadFederatedSecret would then write to the server log. The request id and the API error code
 // and message are left out too: all three come from the response. The SDK also wraps send
 // failures in a ResponseError, with status 0 and no response (this includes the refusal of a
-// 2xx other than 200 by status200Client); those carry only the URL and the transport cause, so
-// they are wrapped unchanged, and a context that has ended is reported as such (keeping
+// 2xx other than 200 by status200Client); those carry the URL and the transport cause, so they
+// are wrapped unchanged. Accepted residual: for a malformed status line or header net/http
+// quotes the peer's own head bytes in that cause; the body, where the secret is, never reaches
+// this path (migrate/awssource behaves the same). A context that has ended is reported as such (keeping
 // errors.Is), as is the connector's own errResponseTooLarge. Any other error is wrapped unchanged. Same rule as migrate's awssource and
 // azuresource (KFZ-2026-191).
 func sdkSafeError(ctx context.Context, err error, what string) error {
