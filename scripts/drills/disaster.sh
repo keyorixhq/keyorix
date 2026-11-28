@@ -233,7 +233,7 @@ scenario_diskfull() {
     local f s
     for f in "$d"/keyorix.db "$d"/keyorix.db-wal; do
         [ -f "$f" ] || continue
-        s="$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f")"
+        s="$(stat -c %s "$f" 2>/dev/null || stat -f %z "$f")"
         [ "$s" -gt "$size" ] && size="$s"
     done
     kb=$(((size + 1023) / 1024 + 3072))

@@ -123,7 +123,7 @@ if command -v jq >/dev/null; then
     api_login inst 1 alice pw - "$WORK/hdr.nomfa" || rc=1
     [ "$(cat "$WORK/hdr.mfa")" = "Authorization: Bearer tok-mfa" ] || rc=1
     [ "$(cat "$WORK/hdr.nomfa")" = "Authorization: Bearer tok-nomfa" ] || rc=1
-    [ "$(stat -f %Lp "$WORK/hdr.mfa" 2>/dev/null || stat -c %a "$WORK/hdr.mfa")" = "600" ] || rc=1
+    [ "$(stat -c %a "$WORK/hdr.mfa" 2>/dev/null || stat -f %Lp "$WORK/hdr.mfa")" = "600" ] || rc=1
     [ ! -e "$DRILL_DIR/inst/login.body" ] || rc=1
     check "api_login writes a 0600 bearer header for MFA and non-MFA accounts and leaves no body file" "$rc"
     unset -f curl
