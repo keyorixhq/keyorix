@@ -135,7 +135,8 @@ drill_end() {
 pg_empty_schema() {
     pg_parse "$1"
     local url="postgres://$PG_USER@$PG_HOST:$PG_PORT/$PG_DB?sslmode=disable"
-    local sql='DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+    # client_min_messages: DROP ... CASCADE otherwise prints one NOTICE per dropped table (84 lines on stderr)
+    local sql='SET client_min_messages = warning; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
     if command -v psql >/dev/null; then
         PGPASSWORD="$PG_PASS" psql "$url" -v ON_ERROR_STOP=1 -q -c "$sql" >/dev/null || fail "cannot empty the public schema of $PG_DB"
     else
@@ -332,6 +333,41 @@ http_body() {
 
 write_bearer() { # <file> <token>
     (umask 077 && printf 'Authorization: Bearer %s\n' "$2" >"$1")
+}
+
+# api_login <name> <port> <user> <password> <totp-secret|-> <hdr-file>: password (+ TOTP unless the
+# secret is "-") login over the API, as POST /auth/login then /auth/mfa/verify; writes the session's
+# Authorization header to <hdr-file> (0600). Credentials travel in a 0600 body file and jq's
+# environment, never on a command line.
+api_login() {
+    local name="$1" port="$2" user="$3" pw="$4" secret="$5" hdr="$6" body resp chal tok ca
+    body="$DRILL_DIR/$name/login.body"
+    ca="$DRILL_DIR/$name/certs/server.crt"
+    (umask 077 && U="$user" P="$pw" jq -n '{username:env.U,password:env.P}' >"$body")
+    resp="$(curl -s --cacert "$ca" -H 'Content-Type: application/json' -d @"$body" "https://127.0.0.1:$port/auth/login")"
+    if [ "$secret" = "-" ]; then
+        tok="$(jq -r '.data.token // empty' <<<"$resp")"
+    else
+        chal="$(jq -r '.data.mfa_challenge // empty' <<<"$resp")"
+        [ -n "$chal" ] || { rm -f "$body"; fail "API login of $user gave no MFA challenge: $resp"; }
+        (umask 077 && C="$chal" K="$(totp_fresh "$secret")" jq -n '{mfa_challenge:env.C,code:env.K}' >"$body")
+        resp="$(curl -s --cacert "$ca" -H 'Content-Type: application/json' -d @"$body" "https://127.0.0.1:$port/auth/mfa/verify")"
+        tok="$(jq -r '.data.token // empty' <<<"$resp")"
+    fi
+    rm -f "$body"
+    [ -n "$tok" ] || fail "API login of $user gave no session token: $resp"
+    write_bearer "$hdr" "$tok"
+}
+
+# parse_recovery_key <text>: the dash-grouped recovery key `admin recovery-key rotate` prints.
+parse_recovery_key() {
+    { grep -E '^[[:space:]]*[A-Z0-9]{3,}(-[A-Z0-9]{2,}){4,}[[:space:]]*$' <<<"$1" || true; } | head -1 | tr -d '[:space:]'
+}
+
+# parse_one_time_password <text>: the password on the line after "One-time password ..." (recover-admin,
+# user create --one-time-password, user reissue-one-time-password, a two-admin MFA reset).
+parse_one_time_password() {
+    awk '/^One-time password/ {getline; gsub(/[[:space:]]/, ""); print; exit}' <<<"$1"
 }
 
 # ---------------------------------------------------------------------------

@@ -239,6 +239,10 @@ func (e *PostgresEngine) RevokeInvalidatesCredential(_ string) bool { return tru
 // credential disables itself at expiry even without the auto-revoke sweeper.
 func (e *PostgresEngine) SupportsNativeExpiry() bool { return true }
 
+// dialPostgresAdmin opens Issue's admin connection. A variable so tests can hand Issue
+// a connection whose client library panics (see openMySQLAdmin).
+var dialPostgresAdmin = dialPostgres
+
 // Issue creates a `kx_dyn_<random>` LOGIN role with a random password and a
 // VALID UNTIL of now+ttl, then runs the operator's creation template ({{name}} →
 // the role). Role name and password are crypto/rand from an identifier/quote-safe
@@ -246,7 +250,7 @@ func (e *PostgresEngine) SupportsNativeExpiry() bool { return true }
 // quoted via pgx.Identifier. The template is operator-authored (trusted) and is
 // the documented SQL-injection trust boundary.
 func (e *PostgresEngine) Issue(ctx context.Context, adminDSN, creationTemplate string, ttl time.Duration) (Credential, string, error) {
-	conn, err := dialPostgres(ctx, adminDSN, e.allowPrivateNetwork, e.transport)
+	conn, err := dialPostgresAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.transport)
 	if err != nil {
 		return Credential{}, "", err
 	}

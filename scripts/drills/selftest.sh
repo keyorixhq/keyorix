@@ -87,6 +87,50 @@ last="$(tail -1 <<<"$out")"
 grep -qE '^    elapsed: [0-9]+s \(backend: sqlite\)$' <<<"$out" || rc=1
 check "drill_end prints 'elapsed: Ns (backend: ...)' before the PASSED line (got: $(tr '\n' '|' <<<"$out"))" "$rc"
 
+# --- 6. recovery key / one-time password parsers, API login (PILOT-PG-DRILLS-NOV-1) --------------
+# The text is the shape docs/operator/j5-lost-admin.md shows (placeholders, not real secrets).
+sample_key_out="$(printf '%s\n' 'Recovery key generated (generation 1).' '' '  RECORD THIS KEY NOW -- it is shown exactly once' \
+    '  AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF-GGGGG-HHHHH-JJJJJ-KKKKK-LL' '' 'On a local-KEK-file install ... it protects your admin account.')"
+sample_otp_out="$(printf '%s\n' 'Recovered admin account: admin (user id 1).' 'One-time password (shown once -- copy it now):' \
+    '  Abcdefghij0123456789' 'Expires: 2026-11-23T01:20:48Z (UTC). After that, login with it is refused.')"
+rc=0
+got_key="$(parse_recovery_key "$sample_key_out")"
+[ "$got_key" = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF-GGGGG-HHHHH-JJJJJ-KKKKK-LL" ] || rc=1
+[ -z "$(parse_recovery_key "Recovered admin account: admin (user id 1).")" ] || rc=1
+check "parse_recovery_key finds the dash-grouped key and nothing in other text (got '$got_key')" "$rc"
+
+rc=0
+got_otp="$(parse_one_time_password "$sample_otp_out")"
+[ "$got_otp" = "Abcdefghij0123456789" ] || rc=1
+[ -z "$(parse_one_time_password "$sample_key_out")" ] || rc=1
+check "parse_one_time_password takes the line after the heading, nothing without one (got '$got_otp')" "$rc"
+
+# api_login against a stubbed curl: MFA account (login -> challenge -> verify -> token) and an
+# account without MFA (login -> token); the header file is 0600 and no body file is left behind.
+if command -v jq >/dev/null; then
+    mkdir -p "$DRILL_DIR/inst"
+    # shellcheck disable=SC2329  # called by api_login
+    curl() {
+        case "${*: -1}" in
+        */auth/login) if [ -n "${STUB_MFA:-}" ]; then echo '{"data":{"mfa_required":true,"mfa_challenge":"chal-1"}}'; else echo '{"data":{"token":"tok-nomfa"}}'; fi ;;
+        */auth/mfa/verify) echo '{"data":{"token":"tok-mfa"}}' ;;
+        *) echo "unexpected curl: $*" >&2; return 1 ;;
+        esac
+    }
+    printf 444444 >"$WORK/code.CCCC"
+    rc=0
+    STUB_MFA=1 api_login inst 1 admin pw CCCC "$WORK/hdr.mfa" || rc=1
+    api_login inst 1 alice pw - "$WORK/hdr.nomfa" || rc=1
+    [ "$(cat "$WORK/hdr.mfa")" = "Authorization: Bearer tok-mfa" ] || rc=1
+    [ "$(cat "$WORK/hdr.nomfa")" = "Authorization: Bearer tok-nomfa" ] || rc=1
+    [ "$(stat -c %a "$WORK/hdr.mfa" 2>/dev/null || stat -f %Lp "$WORK/hdr.mfa")" = "600" ] || rc=1
+    [ ! -e "$DRILL_DIR/inst/login.body" ] || rc=1
+    check "api_login writes a 0600 bearer header for MFA and non-MFA accounts and leaves no body file" "$rc"
+    unset -f curl
+else
+    echo "NOTE: no jq on this host, the api_login case did not run (the drills themselves need jq)"
+fi
+
 # --- 3. no echo|printf ... | grep -q in the drill scripts --------------------------------------
 rc=0
 hits="$(grep -nE '\|[[:space:]]*grep[[:space:]]+-[a-zA-Z]*q' "$HERE"/*.sh | grep -v 'selftest.sh' || true)"
@@ -96,6 +140,26 @@ if [ -n "$hits" ]; then
     rc=1
 fi
 check "no 'cmd | grep -q' under scripts/drills" "$rc"
+
+# --- 6. release-qa/scenario_version_skip_postgres.sh keeps working on the v0.96+ init template ---
+# It talks plain HTTP to a server started from `admin init`'s config, which since v0.96.0 has TLS,
+# security.require_transport_tls and security.require_mfa on: the server then never became
+# healthy (UPGRADE-V097-DRILL-NOV-1). It also cd's per phase, so relative binary paths broke.
+# Static, because the scenario needs two release binaries; the scenario itself was run red
+# (before) and green (after) against v0.96.3 -> v0.97.0.
+rc=0
+vs="$HERE/../release-qa/scenario_version_skip_postgres.sh"
+# shellcheck disable=SC2016 # the patterns are grep -E text, not shell expansions
+for pat in "require_transport_tls" "require_mfa\): true" "/\^    tls:/" 'abspath "\$1"'; do
+    grep -qE "$pat" "$vs" || { echo "scenario_version_skip_postgres.sh lacks: $pat"; rc=1; }
+done
+check "scenario_version_skip_postgres.sh neutralizes the init template's TLS/MFA and absolutizes binaries" "$rc"
+
+# --- 7. pg_empty_schema stays quiet: its SQL silences the per-table DROP CASCADE notices --------
+rc=0
+grep -qE "local sql='SET client_min_messages = warning; DROP SCHEMA" "$HERE/lib.sh" \
+    || { echo "lib.sh pg_empty_schema does not set client_min_messages"; rc=1; }
+check "pg_empty_schema silences the DROP SCHEMA CASCADE notices" "$rc"
 
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"

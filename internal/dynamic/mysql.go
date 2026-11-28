@@ -80,10 +80,14 @@ func assertSafeUsername(user string) error {
 
 // openMySQLAdmin opens Issue's admin connection. A variable so tests can hand Issue
 // a fake driver that panics after CREATE USER (see dropUserOnPanic).
-var openMySQLAdmin = openMySQL
+var openMySQLAdmin = openMySQLTracked
 
 func (e *MySQLEngine) Issue(ctx context.Context, adminDSN, creationTemplate string, ttl time.Duration) (Credential, string, error) {
-	db, err := openMySQLAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.transport)
+	// Registered first so it runs last: after dropUserOnPanic and db.Close, it closes
+	// what a driver panic left open (see ConnTracker).
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	db, err := openMySQLAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.transport, tracker)
 	if err != nil {
 		return Credential{}, "", err
 	}
@@ -166,7 +170,9 @@ func (e *MySQLEngine) Revoke(ctx context.Context, adminDSN, roleName string) err
 	} else if err := e.transport.check(w); err != nil {
 		return err
 	}
-	db, err := openMySQLConfig(ctx, cfg, e.allowPrivateNetwork)
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	db, err := openMySQLConfigTracked(ctx, cfg, e.allowPrivateNetwork, tracker)
 	if err != nil {
 		return revokeTransportUpgradedError(upgraded, revokeStrippedError(removed, false, err))
 	}
@@ -202,6 +208,12 @@ func (e *MySQLEngine) Renew(_ context.Context, _, _ string, _ time.Time) error {
 // connection that does not verify the server certificate is refused unless the
 // operator allowed insecure transport (sqlTransportPolicy).
 func openMySQL(ctx context.Context, adminDSN string, allowPrivateNetwork bool, transport sqlTransportPolicy) (*sql.DB, error) {
+	return openMySQLTracked(ctx, adminDSN, allowPrivateNetwork, transport, nil)
+}
+
+// openMySQLTracked is openMySQL with the dialed connections recorded in tracker (nil:
+// not recorded), so the caller can close them if the driver panics.
+func openMySQLTracked(ctx context.Context, adminDSN string, allowPrivateNetwork bool, transport sqlTransportPolicy, tracker *ConnTracker) (*sql.DB, error) {
 	if err := dsn.CheckLocalFileOptions("mysql", adminDSN); err != nil {
 		return nil, err
 	}
@@ -212,10 +224,17 @@ func openMySQL(ctx context.Context, adminDSN string, allowPrivateNetwork bool, t
 	if err := transport.check(mysqlTransportWeakness(cfg)); err != nil {
 		return nil, err
 	}
-	return openMySQLConfig(ctx, cfg, allowPrivateNetwork)
+	return openMySQLConfigTracked(ctx, cfg, allowPrivateNetwork, tracker)
 }
 
 func openMySQLConfig(ctx context.Context, cfg *mysql.Config, allowPrivateNetwork bool) (*sql.DB, error) {
+	return openMySQLConfigTracked(ctx, cfg, allowPrivateNetwork, nil)
+}
+
+// openMySQLConfigTracked opens the connection. When the driver panics in Ping the
+// *sql.DB is not yet owned by the caller's defer; the caller owns tracker from before
+// this call and closes the dialed connection as the panic unwinds (ConnTracker).
+func openMySQLConfigTracked(ctx context.Context, cfg *mysql.Config, allowPrivateNetwork bool, tracker *ConnTracker) (*sql.DB, error) {
 	// Belt and braces behind the textual check: whatever the parser made of the
 	// DSN, never let the remote server request a local file (LOCAL INFILE).
 	if cfg.AllowAllFiles {
@@ -228,7 +247,7 @@ func openMySQLConfig(ctx context.Context, cfg *mysql.Config, allowPrivateNetwork
 	// the driver sizes its column slice from it before reading any column packet;
 	// refuse an absurd count on the wire. Does not cover TLS connections, see
 	// netutil/mysqlguard.go and INV-NETUTIL-mysql-column-count.
-	cfg.DialFunc = netutil.MySQLGuardDialer(cfg.DialFunc, netutil.MySQLLimits{})
+	cfg.DialFunc = tracker.Wrap(netutil.MySQLGuardDialer(cfg.DialFunc, netutil.MySQLLimits{}))
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("invalid mysql admin DSN: %w", err)
