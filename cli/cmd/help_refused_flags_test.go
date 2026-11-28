@@ -44,7 +44,7 @@ func refusedFlagMentions(c *cobra.Command, names []string) []string {
 			continue // this command really takes it
 		}
 		re := regexp.MustCompile(`--` + regexp.QuoteMeta(name) + `(?:[^-\w]|$)`)
-		for _, line := range strings.Split(buf.String(), "\n") {
+		for line := range strings.SplitSeq(buf.String(), "\n") {
 			if re.MatchString(line) {
 				hits = append(hits, "--"+name+": "+strings.TrimSpace(line))
 			}
