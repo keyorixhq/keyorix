@@ -30,6 +30,14 @@ var mixedNonReads = []accessMix{
 // rule fires), runs one detection pass and returns the alerts of alertType.
 func runVolumeRules(t *testing.T, mix []accessMix, start, gap time.Duration, alertType string) []models.AnomalyAlert {
 	t.Helper()
+	return runVolumeRulesWithLookups(t, 0, mix, start, gap, alertType)
+}
+
+// runVolumeRulesWithLookups is runVolumeRules with lookupsPerDay value-less
+// metadata_read rows added on each of the days 2-6 ago (older than the quarantine,
+// inside the 7-day baseline window).
+func runVolumeRulesWithLookups(t *testing.T, lookupsPerDay int, mix []accessMix, start, gap time.Duration, alertType string) []models.AnomalyAlert {
+	t.Helper()
 	now := time.Now().UTC()
 	db := newAnomalyTestDB(t)
 	secret := models.SecretNode{ID: 1, ProjectID: 1, Name: "vol", Status: "active", IsSecret: true}
@@ -37,6 +45,13 @@ func runVolumeRules(t *testing.T, mix []accessMix, start, gap time.Duration, ale
 	var logs []models.SecretAccessLog
 	for d := 3; d <= 20; d += 3 { // steady history 3-20 days ago: dailyAvg < 1
 		logs = append(logs, accessLog(1, "alice", "10.0.0.1", now.Add(-time.Duration(d)*24*time.Hour)))
+	}
+	for d := 2; d <= 6; d++ {
+		for i := range lookupsPerDay {
+			lg := accessLog(1, "alice", "10.0.0.1", now.Add(-time.Duration(d)*24*time.Hour-time.Duration(i)*time.Minute))
+			lg.Action = AccessActionMetadataRead
+			logs = append(logs, lg)
+		}
 	}
 	i := 0
 	for _, m := range mix {
@@ -118,4 +133,51 @@ func TestCumulativeRate_CountsReadsOnly(t *testing.T) {
 			require.Contains(t, alerts[0].Description, fmt.Sprintf("%d reads in the last 24h", tc.wantReads))
 		})
 	}
+}
+
+// The volume rules' baseline (dailyAvg) counts the same class as their window:
+// value reads only. Value-less lookups in the history must not raise the bar a
+// read burst has to clear, since they can never trip either rule themselves
+// (INV-CORE-volume-rules-read-class).
+func TestVolumeRules_BaselineCountsReadsOnly(t *testing.T) {
+	cases := []struct {
+		name          string
+		lookupsPerDay int
+		reads         int
+		gap           time.Duration
+		alertType     string
+	}{
+		// 25 reads 50 min apart: below the hourly spike floor, above the 24h max.
+		{"cumulative_rate control", 0, 25, 50 * time.Minute, "cumulative_rate"},
+		{"cumulative_rate with 2 lookups/day in history", 2, 25, 50 * time.Minute, "cumulative_rate"},
+		// 40 reads in the live hour.
+		{"frequency_spike control", 0, 40, time.Minute, "frequency_spike"},
+		{"frequency_spike with 480 lookups/day in history", 480, 40, time.Minute, "frequency_spike"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			alerts := runVolumeRulesWithLookups(t, tc.lookupsPerDay, []accessMix{reads(tc.reads)}, 2*time.Minute, tc.gap, tc.alertType)
+			require.Len(t, alerts, 1)
+		})
+	}
+}
+
+// buildBaseline: non-read rows still teach knownIPs/knownUsers (the per-access
+// rules learn from every action) but do not count toward dailyAvg.
+func TestBuildBaseline_DailyAvgCountsReadsOnly(t *testing.T) {
+	now := time.Now().UTC()
+	var logs []models.SecretAccessLog
+	for d := 2; d <= 4; d++ {
+		for _, action := range []string{"create", "update", "rotate", "delete", AccessActionVersionsList, AccessActionMetadataRead} {
+			logs = append(logs, models.SecretAccessLog{Action: action, IPAddress: "10.0.0.9", AccessedBy: "carol", AccessTime: now.Add(-time.Duration(d) * 24 * time.Hour)})
+		}
+	}
+	b := buildBaseline(logs, now, now.Add(-time.Hour), 0)
+	require.True(t, b.knownIPs["10.0.0.9"])
+	require.True(t, b.knownUsers["carol"])
+	require.Zero(t, b.dailyAvg)
+
+	logs = append(logs, accessLog(1, "carol", "10.0.0.9", now.Add(-3*24*time.Hour)))
+	b = buildBaseline(logs, now, now.Add(-time.Hour), 0)
+	require.InDelta(t, 1.0/7.0, b.dailyAvg, 1e-9)
 }

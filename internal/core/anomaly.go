@@ -323,7 +323,7 @@ func (d *AnomalyDetector) auditBusinessHoursConfig(ctx context.Context, tz strin
 type accessBaseline struct {
 	knownIPs   map[string]bool
 	knownUsers map[string]bool
-	dailyAvg   float64 // average accesses per day over last 7 days
+	dailyAvg   float64 // average value reads (action "read") per day over last 7 days
 }
 
 // RunDetection analyses SecretAccessLog over the configured lookback window and emits
@@ -678,8 +678,8 @@ func logsSince(logs []models.SecretAccessLog, t time.Time) []models.SecretAccess
 // repeatedly-observed presence spanning the full quarantine period.
 const baselineMinSeen = 3
 
-// countBaselineAccesses tallies IP/user occurrences and the 7-day access count
-// across the pre-quarantine historical window (before trustCutoff). It is the
+// countBaselineAccesses tallies IP/user occurrences (every action) and the 7-day
+// value-read count across the pre-quarantine historical window (before trustCutoff). It is the
 // inner counting pass factored out of buildBaseline to keep cognitive complexity low.
 func countBaselineAccesses(logs []models.SecretAccessLog, windowStart, trustCutoff, sevenDaysAgo time.Time) (ipCount, userCount map[string]int, recentCount int) {
 	ipCount = make(map[string]int)
@@ -697,7 +697,11 @@ func countBaselineAccesses(logs []models.SecretAccessLog, windowStart, trustCuto
 		if log.AccessedBy != "" {
 			userCount[log.AccessedBy]++
 		}
-		if log.AccessTime.After(sevenDaysAgo) {
+		// The volume rules count value reads only (readLogs), so their baseline must
+		// too: otherwise value-less lookups raise both thresholds while never
+		// tripping either rule themselves. knownIPs/knownUsers above still learn
+		// from every action.
+		if log.Action == accessActionRead && log.AccessTime.After(sevenDaysAgo) {
 			recentCount++
 		}
 	}
@@ -725,7 +729,9 @@ func countBaselineAccesses(logs []models.SecretAccessLog, windowStart, trustCuto
 // attacker from generating one carefully-timed historical access to permanently silence
 // the new_ip/new_user rules.
 //
-// dailyAvg counts only accesses that are OUTSIDE the quarantine window (older than
+// dailyAvg counts only value reads (action "read"), the same class the volume rules
+// count in their window, so value-less lookups cannot raise the bar a read burst
+// must clear. It also counts only reads OUTSIDE the quarantine window (older than
 // trustCutoff) to prevent warm-up accesses during quarantine from inflating the volume
 // baseline, which would in turn raise the spike threshold and blind the spike detector.
 func buildBaseline(logs []models.SecretAccessLog, now, windowStart time.Time, quarantine time.Duration) accessBaseline {
