@@ -1195,9 +1195,6 @@ func fileGID(t *testing.T, path string) int {
 // restart. Every file target must lie outside the server's writable paths, in a directory it
 // cannot even see.
 func TestInstall_ServerLogIsNotWritableByTheServer(t *testing.T) {
-	if !strings.Contains(string(readBytes(t, "install.sh")), `LOG_DIR="$DIR/log"`) {
-		t.Fatal(`install.sh main() no longer sets LOG_DIR="$DIR/log" as renderUnit does: update both`)
-	}
 	kv, _ := renderUnit(t, "server_unit", "8080")
 	writable := append(strings.Fields(one(t, kv, "ReadWritePaths")), "/opt/keyorix-demo/state", one(t, kv, "WorkingDirectory"))
 	hidden := strings.Fields(one(t, kv, "InaccessiblePaths"))
@@ -1227,6 +1224,10 @@ func TestInstall_ServerLogIsNotWritableByTheServer(t *testing.T) {
 		if !under(path, hidden) {
 			t.Errorf("%s=%q: its directory is not in InaccessiblePaths (%v)", key, v, hidden)
 		}
+	}
+	// renderUnit sets the paths as main() does; keep the two in step.
+	if !strings.Contains(string(readBytes(t, "install.sh")), `LOG_DIR="$DIR/log"`) {
+		t.Error(`install.sh main() no longer sets LOG_DIR="$DIR/log" as renderUnit does: update both`)
 	}
 }
 
