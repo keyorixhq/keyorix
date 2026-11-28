@@ -22,7 +22,7 @@ change. Each fixture is one of:
 
 Nothing here has been checked against a running server yet. That is what the
 `vaultreal` run kit does (`realshape_vaultreal_test.go`, runbook in
-`docs/vault-migration-access-realshape.md`): it seeds the same policies and roles
+`docs/migrate-from-vault.md`, "Validating the access mapping against a real Vault"): it seeds the same policies and roles
 into a real Vault/OpenBao and compares the planner's grants with what the server
 itself reports. If it shows a field spelled differently, fix the fixture here.
 
@@ -42,6 +42,7 @@ every route it defines.
 | `kv1-mounts/` | KV v1 mounts with `"options":null` and `{"version":"1"}`, a policy on a v1 mount, empty-directory 404s |
 | `kv-listing-denied/` | overlay: LIST of a KV mount root answers 403 |
 | `policy-list-denied/` | overlay: LIST of `sys/policies/acl` answers 403 |
+| `unreadable-deny-policy/` | overlay: a policy attached to the role answers 403 on read |
 | `legacy-policies-field/` | overlay: AppRole role with `policies` only |
 | `k8s-auth/` | overlay: Kubernetes auth roles (concrete binding, `*`, namespace selector only) |
 | `other-auth-methods/` | overlay: userpass user, LDAP group and token role that attach policies |

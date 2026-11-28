@@ -85,21 +85,30 @@ type realShapeRead struct {
 	vault    *fixtureVault
 }
 
-// readFixtureScenario mirrors readAccessInputs in migrate/cmd/vaultaccess_shared.go (that
-// function sits in package cmd, which this package cannot import): the same healthscan calls in
-// the same order, with the KV tree listing of listKVScopeTree. A change there must be reflected
-// here; the fixtures only prove decoding and planning, not the wiring.
+// readFixtureScenario serves the scenario's fixtures and reads them with readVaultInputs.
 func readFixtureScenario(t *testing.T, projects []ProjectRef, dirs ...string) realShapeRead {
 	t.Helper()
 	fv := &fixtureVault{dirs: dirs}
 	srv := httptest.NewServer(fv)
 	t.Cleanup(srv.Close)
-	ctx := context.Background()
-	vc, err := healthscan.New(ctx, healthscan.Config{Addr: srv.URL, Token: "fixture-token"}, io.Discard)
+	vc, err := healthscan.New(context.Background(), healthscan.Config{Addr: srv.URL, Token: "fixture-token"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := realShapeRead{vault: fv}
+	out := readVaultInputs(t, vc, projects)
+	out.vault = fv
+	return out
+}
+
+// readVaultInputs mirrors readAccessInputs in migrate/cmd/vaultaccess_shared.go (that function
+// sits in package cmd, which this package cannot import): the same healthscan calls in the same
+// order, with the KV tree listing of listKVScopeTree. A change there must be reflected here; the
+// fixtures only prove decoding and planning, not the wiring. The vaultreal run reads a real
+// server through it too.
+func readVaultInputs(t *testing.T, vc *healthscan.Client, projects []ProjectRef) realShapeRead {
+	t.Helper()
+	ctx := context.Background()
+	var out realShapeRead
 	warn := func(what string) { out.warnings = append(out.warnings, "could not read "+what) }
 
 	kvRaw, status, err := healthscan.ListKVMounts(ctx, vc)
@@ -122,6 +131,7 @@ func readFixtureScenario(t *testing.T, projects []ProjectRef, dirs ...string) re
 	}
 	for _, name := range unreadable {
 		warn("policy " + name)
+		policies = append(policies, healthscan.Policy{Name: name, Unreadable: true})
 	}
 	out.in.Policies = policies
 
@@ -284,6 +294,18 @@ func TestRealShape_Scenarios(t *testing.T) {
 			dirs:         []string{"kv2-approle", "policy-list-denied"},
 			want:         []string{},
 			wantWarnings: []string{"could not read sys/policies/acl"},
+		},
+		{
+			// A policy Vault lists but answers 403 on may hold a deny: the role's other policy is not
+			// migrated without it (the 403 body is Vault's {"errors":[...]}).
+			name: "unreadable-deny-policy",
+			dirs: []string{"kv2-approle", "unreadable-deny-policy"},
+			want: []string{
+				"unmappable role [deny-overlap] policy:deny-prod",
+				"unmappable role [deny-overlap] policy:team-a-prod-ro path:secret/data/team-a/prod/*",
+				"unmappable role [deny-overlap] policy:team-a-prod-ro path:secret/metadata/team-a/prod/*",
+			},
+			wantWarnings: []string{"could not read policy deny-prod"},
 		},
 		{
 			// A role read that carries only the legacy "policies" field is not seen as holding any
