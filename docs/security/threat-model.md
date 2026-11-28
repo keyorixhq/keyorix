@@ -368,13 +368,18 @@ Carried forward from `security-review-2026-09.md` rather than re-litigated:
   still reduces to the same KEK-custody analysis as before the command
   shipped.
 - **On-box audit-chain enforcement can be neutralized by a DB-level actor who
-  can also write `audit_checkpoints`** — deleting or overwriting the latest
-  checkpoint row forces `verify` to fail closed (report invalid) until the
-  next scheduler re-baseline; within that window a truncation could be
-  re-blessed. What such an actor can never do is *forge* a checkpoint that
-  makes a truncated chain verify as valid (the HMAC key is never in the
-  database) — detection in that scenario reverts to an off-box external
-  anchor (ADR-029, "Residual (honest scope)").
+  can also write `audit_checkpoints` and `system_metadata`, in one
+  combination** — a tail cut that goes back before the in-chain
+  verification-state marker, with every checkpoint row, the high-water mark
+  and the verification-state row also erased, verifies VALID and the next
+  checkpoint certifies the shorter chain. A cut that leaves any one of those
+  traces (including deleting the newest or every checkpoint row) stays
+  BROKEN, across restarts (measured:
+  `docs/security/threat-models/audit-chain.md` §4). What such an actor can
+  never do is *forge* a checkpoint that makes a truncated chain verify as
+  valid (the HMAC key is never in the database) — detection of the uncaught
+  combination reverts to an off-box external anchor taken beforehand
+  (ADR-029, "Residual (honest scope)").
 
 ## 7. Governing ADRs
 
