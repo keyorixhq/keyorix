@@ -144,6 +144,7 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 	// Every session, the caller's included (keepID 0): the setup session must not
 	// survive, and no other session of this account predates the setup.
 	outcome := "every session was revoked and the next login requires the second factor"
+	// post-commit-purge: no state change rides on it, and a survivor is setup-only, refused on every endpoint
 	if err := c.deleteSessionsForUserAndEvict(ctx, userID, 0, ""); err != nil {
 		// deleteSessionsForUserAndEvict has logged and audited the failure
 		// (EventSessionRevocationFailed). The surviving session is still

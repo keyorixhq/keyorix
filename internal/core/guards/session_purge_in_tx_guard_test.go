@@ -9,16 +9,16 @@
 // deleteSessionsForUserAndEvict (sessions) and purgeStepUpGrants (grants). This
 // guard keys on them:
 //
-//  1. Every call to either helper sits in a function listed in
-//     postCommitPurgeAllowed with the reason a post-commit purge is acceptable
-//     there. A new caller fails: purge in the change's transaction instead
-//     (purgeSessionsAndStepUpGrantsInTx), or argue the row.
+//  1. Every call to either helper carries a site marker on the line directly
+//     above it, `// post-commit-purge: <why a post-commit purge is acceptable
+//     here>` (a marker, not a shared list, so two PRs never edit the same line;
+//     single_file_allowlist_guard_test.go). A new unmarked caller fails: purge in
+//     the change's transaction instead (purgeSessionsAndStepUpGrantsInTx), or
+//     argue the marker.
 //  2. Every path the invariant lists (inTxPurgePaths) calls
 //     purgeSessionsAndStepUpGrantsInTx from inside a function literal (its
 //     transaction callback). A path that drops the call, or hoists it out of
-//     every closure, fails.
-//  3. A stale row (allowlisted caller that no longer calls, listed path that no
-//     longer exists) fails, so neither list outlives the code.
+//     every closure, fails, and so does a listed path that no longer exists.
 //
 // WHAT IT DOES NOT SEE: call forms recognised are `f(...)` and `x.f(...)` with f
 // one of the names above, matched by bare name; a call through a func value, a
@@ -36,8 +36,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/guardrules"
@@ -50,18 +52,9 @@ var postCommitPurgeHelpers = map[string]bool{
 	"purgeStepUpGrants":             true,
 }
 
-// postCommitPurgeAllowed: helper + enclosing function -> why a post-commit purge
-// is acceptable there.
-var postCommitPurgeAllowed = map[string]string{
-	"deleteSessionsForUserAndEvict@EndSetupSessionIfComplete": "ends the setup session once both setup steps are done; no state change rides on it, and a survivor is setup-only, refused on every endpoint",
-	"purgeStepUpGrants@setAccountStateUnsettled":              "login-blocking states: a surviving grant is refused at use (userStillActiveForGrant); sessions/PATs are swept in the transaction (INV-CORE-account-state-revocation-errors-reported)",
-	// The three below leave the account deleted, suspended or already deactivated, so
-	// a surviving grant is refused at use the same way. Not yet moved into their
-	// transactions: listed as Not covered in the invariant (follow-up).
-	"purgeStepUpGrants@DeleteUser":                           "the account is soft-deleted in the transaction; a surviving grant is refused at use (userStillActiveForGrant)",
-	"purgeStepUpGrants@MigrateUserToMachine":                 "the account is suspended in the transaction; a surviving grant is refused at use (userStillActiveForGrant)",
-	"purgeStepUpGrants@RevokeUserCredentialsForDeactivation": "runs after a deactivation committed elsewhere and has no transaction of its own; a surviving grant is refused at use",
-}
+// postCommitPurgeMarker introduces the reason on the line above an accepted
+// post-commit purge.
+const postCommitPurgeMarker = "// post-commit-purge:"
 
 // inTxPurgePaths must purge with purgeSessionsAndStepUpGrantsInTx inside their
 // transaction callback (INV-CORE-password-change-ends-other-sessions-in-tx).
@@ -77,17 +70,22 @@ const inTxPurgeHelper = "purgeSessionsAndStepUpGrantsInTx"
 
 // purgeScan is what one pass over the sources found.
 type purgeScan struct {
-	postCommit map[string][]string // "helper@func" -> positions
-	inTx       map[string]bool     // func -> calls inTxPurgeHelper inside a func literal
-	declared   map[string]bool     // every top-level function/method name
+	unmarked map[string][]string // "helper@func" -> positions of calls without a marker
+	inTx     map[string]bool     // func -> calls inTxPurgeHelper inside a func literal
+	declared map[string]bool     // every top-level function/method name
 }
 
 func scanSessionPurges(t *testing.T, files []string) purgeScan {
 	t.Helper()
-	s := purgeScan{postCommit: map[string][]string{}, inTx: map[string]bool{}, declared: map[string]bool{}}
+	s := purgeScan{unmarked: map[string][]string{}, inTx: map[string]bool{}, declared: map[string]bool{}}
 	fset := token.NewFileSet()
 	for _, path := range files {
-		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		lines := strings.Split(string(src), "\n")
+		f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}
@@ -110,8 +108,11 @@ func scanSessionPurges(t *testing.T, files []string) purgeScan {
 					case *ast.CallExpr:
 						callee := purgeCalleeName(m.Fun)
 						if postCommitPurgeHelpers[callee] && name != callee {
-							key := callee + "@" + name
-							s.postCommit[key] = append(s.postCommit[key], fset.Position(m.Pos()).String())
+							pos := fset.Position(m.Pos())
+							if !hasPostCommitPurgeMarker(lines, pos.Line) {
+								key := callee + "@" + name
+								s.unmarked[key] = append(s.unmarked[key], pos.String())
+							}
 						}
 						if callee == inTxPurgeHelper && inLit {
 							s.inTx[name] = true
@@ -126,6 +127,16 @@ func scanSessionPurges(t *testing.T, files []string) purgeScan {
 	return s
 }
 
+// hasPostCommitPurgeMarker reports whether the line above line (1-based) is a
+// marker with a non-empty reason.
+func hasPostCommitPurgeMarker(lines []string, line int) bool {
+	if line < 2 || line-2 >= len(lines) {
+		return false
+	}
+	prev := strings.TrimSpace(lines[line-2])
+	return strings.HasPrefix(prev, postCommitPurgeMarker) && strings.TrimSpace(strings.TrimPrefix(prev, postCommitPurgeMarker)) != ""
+}
+
 func purgeCalleeName(fun ast.Expr) string {
 	switch f := fun.(type) {
 	case *ast.Ident:
@@ -136,18 +147,11 @@ func purgeCalleeName(fun ast.Expr) string {
 	return ""
 }
 
-// sessionPurgeViolations applies rules 1-3 to a scan.
-func sessionPurgeViolations(s purgeScan, allowed map[string]string, paths []string) []string {
+// sessionPurgeViolations applies rules 1 and 2 to a scan.
+func sessionPurgeViolations(s purgeScan, paths []string) []string {
 	var out []string
-	for key, at := range s.postCommit {
-		if _, ok := allowed[key]; !ok {
-			out = append(out, "post-commit purge "+key+" at "+at[0]+": purge in the change's own transaction (purgeSessionsAndStepUpGrantsInTx) or add a postCommitPurgeAllowed row with the reason")
-		}
-	}
-	for key := range allowed {
-		if _, ok := s.postCommit[key]; !ok {
-			out = append(out, "stale postCommitPurgeAllowed row "+key+": that call no longer exists, delete the row")
-		}
+	for key, at := range s.unmarked {
+		out = append(out, "post-commit purge "+key+" at "+at[0]+": purge in the change's own transaction (purgeSessionsAndStepUpGrantsInTx), or put `"+postCommitPurgeMarker+" <reason>` on the line above the call")
 	}
 	for _, fn := range paths {
 		switch {
@@ -164,15 +168,15 @@ func sessionPurgeViolations(s purgeScan, allowed map[string]string, paths []stri
 func TestSessionPurge_SecurityStateChangesPurgeInTheirTransaction(t *testing.T) {
 	g := guardrules.Rollout(t)
 	s := scanSessionPurges(t, coreFamilySources(t))
-	for _, v := range sessionPurgeViolations(s, postCommitPurgeAllowed, inTxPurgePaths) {
+	for _, v := range sessionPurgeViolations(s, inTxPurgePaths) {
 		g.Errorf("%s", v)
 	}
-	t.Logf("scanned: %d post-commit purge call site(s), %d in-transaction purge path(s)", len(s.postCommit), len(s.inTx))
+	t.Logf("scanned: %d unmarked post-commit purge caller(s), %d in-transaction purge path(s)", len(s.unmarked), len(s.inTx))
 }
 
 // TestSessionPurge_GuardFiresOnPlantedViolations is the red half: a synthetic tree
-// with a new post-commit purge caller and a listed path whose purge was hoisted
-// out of its transaction callback.
+// with unmarked post-commit purge callers, a marked one, and a listed path whose
+// purge was hoisted out of its transaction callback.
 func TestSessionPurge_GuardFiresOnPlantedViolations(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"core/x.go": `package core
@@ -188,23 +192,27 @@ func (c *KeyorixCore) Hoisted(ctx context.Context) error {
 }
 func (c *KeyorixCore) NewPostCommit(ctx context.Context) {
 	_ = c.deleteSessionsForUserAndEvict(ctx, 1, 0, "")
+	// post-commit-purge:
+	purgeStepUpGrants(ctx, c.storage, 1)
+}
+func (c *KeyorixCore) Argued(ctx context.Context) {
+	// post-commit-purge: the account is already blocked
 	purgeStepUpGrants(ctx, c.storage, 1)
 }
 `})
 	s := scanSessionPurges(t, []string{filepath.Join(root, "core", "x.go")})
-	got := sessionPurgeViolations(s, map[string]string{"purgeStepUpGrants@Gone": "x"}, []string{"Good", "Hoisted", "Missing"})
+	got := sessionPurgeViolations(s, []string{"Good", "Hoisted", "Missing"})
 	want := []string{
 		"Hoisted no longer calls " + inTxPurgeHelper,
 		"inTxPurgePaths names Missing",
 		"post-commit purge deleteSessionsForUserAndEvict@NewPostCommit",
-		"post-commit purge purgeStepUpGrants@NewPostCommit",
-		"stale postCommitPurgeAllowed row purgeStepUpGrants@Gone",
+		"post-commit purge purgeStepUpGrants@NewPostCommit", // a marker without a reason does not count
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d violations, want %d:\n%v", len(got), len(want), got)
 	}
 	for i, w := range want {
-		if len(got[i]) < len(w) || got[i][:len(w)] != w {
+		if !strings.HasPrefix(got[i], w) {
 			t.Errorf("violation %d = %q, want prefix %q", i, got[i], w)
 		}
 	}

@@ -400,6 +400,7 @@ func (c *KeyorixCore) setAccountStateUnsettled(ctx context.Context, adminID, use
 	}
 	c.evictSessions(userID, sessionEv, mode, "setAccountState")
 	if AccountLoginBlocked(userID, state) {
+		// post-commit-purge: the account is login-blocked; a surviving grant is refused at use (userStillActiveForGrant)
 		purgeStepUpGrants(ctx, c.storage, userID)
 	}
 	return func() {
