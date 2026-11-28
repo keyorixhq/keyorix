@@ -214,7 +214,7 @@ func (c *Client) appRoleLogin(ctx context.Context, roleID, secretID string) (str
 		} `json:"auth"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&result); err != nil {
-		return "", fmt.Errorf("decode AppRole login response: %w", err)
+		return "", decodeError("decode AppRole login response", err)
 	}
 	if result.Auth.ClientToken == "" {
 		return "", fmt.Errorf("AppRole login response carried no client_token")
@@ -570,7 +570,7 @@ func (c *Client) resolveKVMountVersion(ctx context.Context, path string) (int, e
 		} `json:"data"`
 	}
 	if _, err := c.do(ctx, http.MethodGet, reqURL, &mountResp); err != nil {
-		return 0, fmt.Errorf("resolve KV mount version for %q: %w", path, err)
+		return 0, fmt.Errorf("resolve KV mount version: %w", err)
 	}
 
 	version := 1
@@ -640,7 +640,7 @@ func (c *Client) do(ctx context.Context, method, url string, out any) (int, erro
 		return resp.StatusCode, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(out); err != nil {
-		return resp.StatusCode, fmt.Errorf("decode vault response: %w", err)
+		return resp.StatusCode, decodeError("decode vault response", err)
 	}
 	return resp.StatusCode, nil
 }
