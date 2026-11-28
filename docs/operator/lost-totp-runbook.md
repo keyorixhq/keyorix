@@ -207,6 +207,23 @@ admin, the request is refused and names `admin reset-mfa` (section 4a). Audit:
 notified when a request is opened, approved or cancelled; the user gets an in-app notice after
 signing in. Admin B hands the one-time password to the user out of band.
 
+Run end to end by `TestJourney_MFAResetTwoAdmin_SQLite` and `TestJourney_MFAResetTwoAdmin_Postgres`
+(`scripts/e2e/journeys`, native 2026-11-28, both PASS). Two global administrators and a user with
+a lost authenticator, all with MFA. Refused with nothing changed (the user's session kept
+working): a plain user (403 `Insufficient permissions`, stopped at the route before the reset
+rules), a request for your own account (400), for a global administrator (422, pointing at
+`recover-admin`) and a `verified_by` outside the four values (400). The same administrator twice
+is refused both ways: a second request for a user whose request is pending (409 `already
+pending`) and approving your own request (403 `cannot approve their own`, written to the audit
+trail as a DENIED `mfa.reset_approved`). Admin B then approves: the response carries the one-time
+password (72 h expiry here), a second approval is 409, the user's old session is revoked (401) and
+the old password is refused. The user signs in with the one-time password into a setup session that
+refuses everything else (403), changes the password (still owing the enrolment), enrols a new
+factor and the setup session ends; the new password alone only leads to an MFA challenge, a code
+from the OLD authenticator is refused and a recovery code of the new factor logs in. The one-time
+password is not in the audit trail and offline `verify-audit` is VALID. Not covered there:
+cancelling, expiry of a request, the container and Kubernetes variants (pending the e2e VM).
+
 Do not work around a refusal by editing `mfa_secrets` or `users` rows in the database: that skips
 the audit trail for an authentication change and is not a path the product supports.
 

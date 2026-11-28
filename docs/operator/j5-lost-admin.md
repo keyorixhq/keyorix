@@ -261,6 +261,31 @@ Error: reissue one-time password for user 1 (admin@example.com) failed: Cannot r
 (The refusal exits 1. The reissued password expires after 72 hours by default, not the 24 hours of
 `recover-admin`.)
 
+## Rehearse it: the drill
+
+`scripts/drills/recover-admin.sh` runs this whole page against real binaries on a throw-away
+instance, on SQLite and on PostgreSQL (shared helpers and variables: [upgrade drill](drill-upgrade.md);
+which drills cover which backend: [drill-disaster.md](drill-disaster.md)):
+
+```sh
+scripts/drills/recover-admin.sh                                          # SQLite
+DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=a.txt scripts/drills/recover-admin.sh   # a.txt: URL of an EMPTY database
+```
+
+It checks that `recover-admin` is refused beside a live server, with a wrong recovery key and with a
+username where the email is wanted (nothing printed, nothing changed); that the real recovery key
+prints a one-time password and an `Expires:` line and the audit chain is VALID offline and one
+recovery longer; that after the restart a CLI session and an API session taken before the
+recovery, and the old password, are all refused (`401`); that the one-time password opens only a
+setup session (exit 4); that `mfa enroll` + `mfa activate` and then `change-password` end it, the
+one-time password is dead and the new password alone is refused without a code; that the audit
+trail holds `admin.recover_admin` (host user named) and `auth.account_setup_completed`; and that the
+seeded secrets, share and machine token are untouched and `verify-audit` is VALID at the end.
+It does not wait out the one-time password's expiry (that is
+`TestJourney_RecoverAdminOneTimePasswordExpires` in `scripts/e2e/journeys`) and does not cover SSO accounts.
+Native run 2026-11-28 (binaries built from the branch): both backends PASSED, about 3.5 minutes each;
+the container and Kubernetes variants are pending the e2e VM.
+
 Do **not** set `security.require_mfa: false` to get through this: it is not needed, and it
 weakens every account on the install. The same setup session is what a one-time-password
 user (`keyorix user create --one-time-password`, which also prints an `Expires:` time,
