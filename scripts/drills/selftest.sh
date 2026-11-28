@@ -97,5 +97,25 @@ if [ -n "$hits" ]; then
 fi
 check "no 'cmd | grep -q' under scripts/drills" "$rc"
 
+# --- 6. release-qa/scenario_version_skip_postgres.sh keeps working on the v0.96+ init template ---
+# It talks plain HTTP to a server started from `admin init`'s config, which since v0.96.0 has TLS,
+# security.require_transport_tls and security.require_mfa on: the server then never became
+# healthy (UPGRADE-V097-DRILL-NOV-1). It also cd's per phase, so relative binary paths broke.
+# Static, because the scenario needs two release binaries; the scenario itself was run red
+# (before) and green (after) against v0.96.3 -> v0.97.0.
+rc=0
+vs="$HERE/../release-qa/scenario_version_skip_postgres.sh"
+# shellcheck disable=SC2016 # the patterns are grep -E text, not shell expansions
+for pat in "require_transport_tls" "require_mfa\): true" "/\^    tls:/" 'abspath "\$1"'; do
+    grep -qE "$pat" "$vs" || { echo "scenario_version_skip_postgres.sh lacks: $pat"; rc=1; }
+done
+check "scenario_version_skip_postgres.sh neutralizes the init template's TLS/MFA and absolutizes binaries" "$rc"
+
+# --- 7. pg_empty_schema stays quiet: its SQL silences the per-table DROP CASCADE notices --------
+rc=0
+grep -qE "local sql='SET client_min_messages = warning; DROP SCHEMA" "$HERE/lib.sh" \
+    || { echo "lib.sh pg_empty_schema does not set client_min_messages"; rc=1; }
+check "pg_empty_schema silences the DROP SCHEMA CASCADE notices" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"

@@ -135,7 +135,8 @@ drill_end() {
 pg_empty_schema() {
     pg_parse "$1"
     local url="postgres://$PG_USER@$PG_HOST:$PG_PORT/$PG_DB?sslmode=disable"
-    local sql='DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+    # client_min_messages: DROP ... CASCADE otherwise prints one NOTICE per dropped table (84 lines on stderr)
+    local sql='SET client_min_messages = warning; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
     if command -v psql >/dev/null; then
         PGPASSWORD="$PG_PASS" psql "$url" -v ON_ERROR_STOP=1 -q -c "$sql" >/dev/null || fail "cannot empty the public schema of $PG_DB"
     else

@@ -26,10 +26,12 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OLD_SERVER_BIN="$1"
-OLD_CLI_BIN="$2"
-NEW_SERVER_BIN="$3"
-NEW_CLI_BIN="$4"
+abspath() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+# absolute: the script cd's into per-phase directories
+OLD_SERVER_BIN="$(abspath "$1")"
+OLD_CLI_BIN="$(abspath "$2")"
+NEW_SERVER_BIN="$(abspath "$3")"
+NEW_CLI_BIN="$(abspath "$4")"
 PG_DSN="$5"
 WORK_DIR="${6:-$(mktemp -d)}"
 SERVER_PORT="${KEYORIX_QA_PORT:-18095}"
@@ -44,6 +46,7 @@ done
 [ -n "$PG_DSN" ] || fail "postgres-dsn argument is required"
 
 mkdir -p "$WORK_DIR"
+WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 SERVER_PID=""
 cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; }
 trap cleanup EXIT
@@ -103,6 +106,16 @@ pass "old: admin init / encryption init / migrate (sqlite)"
 "$OLD_SERVER_BIN" admin init --config "$OLD_CONFIG" || fail "old admin init exited non-zero"
 sed -i.bak -E "s/port: \"8080\"/port: \"$SERVER_PORT\"/" "$OLD_CONFIG"
 rm -f "$OLD_CONFIG.bak"
+# admin init's template enables TLS from v0.96.0 on; this scenario talks plain HTTP on
+# loopback (SERVER_URL), so switch off the template's tls block (its first "enabled:" key)
+sed -i.bak -E '/^    tls:/,/^      enabled:/ s/^      enabled: true/      enabled: false/' "$OLD_CONFIG"
+# ... and sets security.require_transport_tls / require_mfa, which this scenario turns off for the
+# OLD phase (the MFA enrolment under test happens later, on the HEAD side)
+sed -i.bak -E 's/^  (require_transport_tls|require_mfa): true/  \1: false/' "$OLD_CONFIG"
+rm -f "$OLD_CONFIG.bak"
+tls_block="$(grep -A12 -E '^    tls:' "$OLD_CONFIG")"
+grep -qE '^      enabled: false' <<<"$tls_block" \
+    || fail "could not switch off TLS in the admin init config (template changed?)"
 "$OLD_SERVER_BIN" admin encryption init --config "$OLD_CONFIG" || fail "old admin encryption init exited non-zero"
 "$OLD_SERVER_BIN" admin migrate --config "$OLD_CONFIG" || fail "old admin migrate exited non-zero"
 
