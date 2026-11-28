@@ -6767,6 +6767,7 @@ paths:
         - {name: page_size, in: query, schema: {type: integer, default: 50, maximum: 100}}
         - {name: cursor, in: query, schema: {type: string}, description: Opaque next_cursor of a previous page; continues after it (page is ignored).}
         - {name: include_total, in: query, schema: {type: boolean, default: false}, description: Exact total (a full count). Without it total is exact up to 10000 and capped there.}
+        - {name: include_system_jobs, in: query, schema: {type: boolean, default: false}, description: "Also list the scheduler's own admin_job.* heartbeat rows (actor system). Hidden by default, and from total; export and verify always include them."}
       responses:
         '200':
           description: >-
