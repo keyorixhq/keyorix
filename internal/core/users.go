@@ -886,19 +886,32 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 				// used to leave the row behind, live again on reactivation. The step-up
 				// grants end here too (PURGE-TX-NOV-1; they were deleted after the
 				// commit, best-effort).
-				patErr := savepointRetryOnce(ctx, tx, func(sp storage.Storage) error {
-					hashes, herr := sp.RevokeAllPersonalAccessTokensForUser(ctx, req.ID)
-					if herr == nil {
-						patHashes = hashes
+				var patErr, sessionErr, grantErr error
+				for range 2 {
+					if patErr = tx.WithTransaction(ctx, func(sp storage.Storage) error {
+						hashes, herr := sp.RevokeAllPersonalAccessTokensForUser(ctx, req.ID)
+						if herr == nil {
+							patHashes = hashes
+						}
+						return herr
+					}); patErr == nil {
+						break
 					}
-					return herr
-				})
-				sessionErr := savepointRetryOnce(ctx, tx, func(sp storage.Storage) error {
-					return sp.DeleteSessionsForUserExcept(ctx, req.ID, 0)
-				})
-				grantErr := savepointRetryOnce(ctx, tx, func(sp storage.Storage) error {
-					return sp.DeleteMFAStepUpGrantsFor(ctx, req.ID)
-				})
+				}
+				for range 2 {
+					if sessionErr = tx.WithTransaction(ctx, func(sp storage.Storage) error {
+						return sp.DeleteSessionsForUserExcept(ctx, req.ID, 0)
+					}); sessionErr == nil {
+						break
+					}
+				}
+				for range 2 {
+					if grantErr = tx.WithTransaction(ctx, func(sp storage.Storage) error {
+						return sp.DeleteMFAStepUpGrantsFor(ctx, req.ID)
+					}); grantErr == nil {
+						break
+					}
+				}
 				// Best-effort, not fatal: the conditional write this switch case
 				// exists for (UpdateUserIfActiveStateMatches) has ALREADY matched
 				// and applied by this point -- the deactivation itself durably
@@ -1137,6 +1150,7 @@ func (c *KeyorixCore) RevokeUserCredentialsForDeactivation(ctx context.Context, 
 	sessionEv := c.listSessionHashesForEviction(ctx, userID)
 	patHashes, patErr := c.storage.RevokeAllPersonalAccessTokensForUser(ctx, userID)
 	sessionErr := c.storage.DeleteSessionsForUserExcept(ctx, userID, 0)
+	// post-commit-purge: runs after a deactivation committed elsewhere, no transaction of its own; a surviving grant is refused at use
 	purgeStepUpGrants(ctx, c.storage, userID)
 	c.evictSessionsAndAudit(ctx, userID, sessionEv, evictTombstone, "RevokeUserCredentialsForDeactivation")
 	if patErr == nil {
@@ -1262,6 +1276,7 @@ func (c *KeyorixCore) DeleteUser(ctx context.Context, actorID, id uint) error {
 		// failed listing only after the last-admin lock is released, like the owed row.
 		c.evictSessions(id, sessionEv, evictTombstone, "DeleteUser")
 		c.invalidateTokenCache(patHashes...)
+		// post-commit-purge: the account was soft-deleted in the transaction; a surviving grant is refused at use
 		purgeStepUpGrants(ctx, c.storage, id)
 		settle = func() {
 			owedSettle()

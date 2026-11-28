@@ -32,7 +32,7 @@ const lastAdminGuardKey = "last-admin-guard"
 func newOverlapTwoAdminFixture(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := sqliteDB(t, "overlap_last_admin.db")
-	require.NoError(t, db.AutoMigrate(&models.MachineIdentity{}))
+	require.NoError(t, db.AutoMigrate(&models.MachineIdentity{}, &models.MFAStepUpGrant{}))
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
 	for _, id := range []uint{1, 2} {
 		require.NoError(t, db.Create(&models.User{

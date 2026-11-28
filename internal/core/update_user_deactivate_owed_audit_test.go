@@ -41,17 +41,13 @@ func (w *txClosureWorld) pendingCount(t *testing.T) int64 {
 func TestUpdateUser_DeactivateAuditInOwnTransaction_NoSQLiteDeadlock(t *testing.T) {
 	txClosureBackends(t, func(t *testing.T, w *txClosureWorld) {
 		id := w.seedDeactivationTarget(t, "owed")
-		w.fs.Arm(&faultstorage.FaultSpec{
-			Method: "RevokeAllPersonalAccessTokensForUser", NthCall: 1, Kind: faultstorage.KindError,
-			Err: errors.New("simulated cleanup failure"),
-		})
+		calls := w.persistentCleanupFault(t, "RevokeAllPersonalAccessTokensForUser")
 		off := false
 		runWithDeadline(t, 30*time.Second, func() {
 			_, err := w.c.UpdateUser(context.Background(), &UpdateUserRequest{ID: id, IsActive: &off})
 			require.NoError(t, err, "a deactivation is never failed by its audit row or its cleanup")
 		})
-		require.True(t, w.fs.Fired(), "the armed fault must have fired, or this test proves nothing")
-		w.fs.Arm(nil)
+		require.Equal(t, 2, *calls, "the failing cleanup is retried once, then reported")
 
 		var after models.User
 		require.NoError(t, w.db.First(&after, id).Error)

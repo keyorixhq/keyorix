@@ -43,7 +43,7 @@ func newTwoGlobalAdminFixture(t *testing.T, dbFile string) (*core.KeyorixCore, *
 	require.NoError(t, db.AutoMigrate(
 		&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.PersonalAccessToken{},
 		&models.Role{}, &models.UserRole{}, &models.Project{}, &models.Environment{},
-		&models.Group{}, &models.UserGroup{}, &models.GroupRole{},
+		&models.Group{}, &models.UserGroup{}, &models.GroupRole{}, &models.MFAStepUpGrant{},
 	))
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "a", IsActive: true, AccountState: core.AccountActive, ExternalID: "okta|a"}).Error)

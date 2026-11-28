@@ -43,17 +43,3 @@ func (c *KeyorixCore) finishSessionPurge(ctx context.Context, userID uint, ev se
 	}
 	c.evictSessionsAndAudit(ctx, userID, ev, evictTombstone, reason)
 }
-
-// savepointRetryOnce runs fn in a savepoint of tx and, if it fails, once more. It is
-// for a cleanup whose persistent failure must NOT roll back the enclosing change (a
-// deactivation: a narrowing decision is never blocked); the caller reports the
-// returned error after the commit.
-func savepointRetryOnce(ctx context.Context, tx storage.Storage, fn func(sp storage.Storage) error) error {
-	var err error
-	for range 2 {
-		if err = tx.WithTransaction(ctx, fn); err == nil {
-			return nil
-		}
-	}
-	return err
-}

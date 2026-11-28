@@ -26,7 +26,7 @@ func newSCIMGuardCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 		&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
 		&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
 		&models.Session{}, &models.AuditEvent{}, &models.Project{}, &models.Environment{},
-		&models.PersonalAccessToken{},
+		&models.PersonalAccessToken{}, &models.MFAStepUpGrant{},
 	))
 	return NewKeyorixCore(store.NewLocalStorage(db)), db
 }
