@@ -26,7 +26,8 @@ func eventTypes(logs []AuditLogEntry) []string {
 func TestAuditLogs_SystemJobHeartbeatsHiddenByDefault(t *testing.T) {
 	cs, db := freshAuditSearchCore(t)
 	now := time.Now().UTC().Add(-time.Hour)
-	require.NoError(t, db.Create(&models.AuditEvent{EventType: "admin_job.anomaly_alerts_run", ActorType: "system", EventTime: now}).Error)
+	jobReq := "job-req-1"
+	require.NoError(t, db.Create(&models.AuditEvent{EventType: "admin_job.anomaly_alerts_run", ActorType: "system", RequestID: &jobReq, EventTime: now}).Error)
 	require.NoError(t, db.Create(&models.AuditEvent{EventType: "secret.read", EventTime: now.Add(time.Second)}).Error)
 	h := NewAuditHandler(cs)
 	const path = "/api/v1/audit/logs"
@@ -50,6 +51,18 @@ func TestAuditLogs_SystemJobHeartbeatsHiddenByDefault(t *testing.T) {
 	code, off, body := callAudit(t, h.GetAuditLogs, path, url.Values{"include_system_jobs": {"false"}})
 	require.Equal(t, http.StatusOK, code, body)
 	require.Equal(t, []string{"secret.read"}, eventTypes(off.Data.Logs))
+
+	// Asking for a heartbeat exactly, by its action or its request_id, lists it
+	// without the opt-in; an unrelated action filter keeps the default.
+	code, byAction, body := callAudit(t, h.GetAuditLogs, path, url.Values{"action": {"admin_job.anomaly_alerts_run"}})
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []string{"admin_job.anomaly_alerts_run"}, eventTypes(byAction.Data.Logs))
+	code, byRequest, body := callAudit(t, h.GetAuditLogs, path, url.Values{"request_id": {"job-req-1"}})
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []string{"admin_job.anomaly_alerts_run"}, eventTypes(byRequest.Data.Logs))
+	code, other, body := callAudit(t, h.GetAuditLogs, path, url.Values{"action": {"secret.read"}})
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []string{"secret.read"}, eventTypes(other.Data.Logs))
 
 	// Export is untouched: it still sees every row.
 	code, _, csvBody := callAudit(t, h.ExportAuditLogsCSV, "/api/v1/audit/export.csv", url.Values{})

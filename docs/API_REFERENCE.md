@@ -95,7 +95,9 @@ plus, when the term is part of `system` (e.g. `sys`), the kind-`system` events.
 the scheduler's own "job ran" heartbeats (`admin_job.*` events with no acting
 user, such as `admin_job.anomaly_alerts_run`, one per scheduler tick). They are
 hidden from the list and from its `total`, so the `actor_type=system` and `actor=`
-results above omit them too. Pass `include_system_jobs=true` to list them. A job
+results above omit them too. Pass `include_system_jobs=true` to list them; a
+filter that names one exactly (an `admin_job.*` `action`, or a `request_id`)
+lists it without the opt-in. A job
 an admin triggered by hand carries that user and is always listed. The
 `/audit/export` stream, `/audit/verify` and the chain head are not filtered:
 they cover every stored row.

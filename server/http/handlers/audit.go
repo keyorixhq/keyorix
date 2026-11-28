@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -113,8 +114,11 @@ func (h *AuditHandler) GetAuditLogs(w http.ResponseWriter, r *http.Request) { //
 	}
 	// The scheduler's own "job ran" heartbeats are hidden from the list (and so
 	// from its total) unless the caller opts in; export, verify and the chain
-	// head still see every row (#4807).
-	filter.ExcludeSystemJobEvents = r.URL.Query().Get("include_system_jobs") != "true"
+	// head still see every row (#4807). A caller that asks for one exactly, by an
+	// admin_job.* action or a request_id, gets it without the opt-in.
+	filter.ExcludeSystemJobEvents = r.URL.Query().Get("include_system_jobs") != "true" &&
+		filter.RequestID == nil &&
+		(filter.Action == nil || !strings.HasPrefix(*filter.Action, "admin_job."))
 
 	offset := (page - 1) * pageSize
 	if page > core.AuditOffsetCap {
