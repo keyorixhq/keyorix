@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -213,7 +214,7 @@ func (c *Client) appRoleLogin(ctx context.Context, roleID, secretID string) (str
 		} `json:"auth"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&result); err != nil {
-		return "", fmt.Errorf("decode AppRole login response: %w", err)
+		return "", decodeError("decode AppRole login response", err)
 	}
 	if result.Auth.ClientToken == "" {
 		return "", fmt.Errorf("AppRole login response carried no client_token")
@@ -292,7 +293,7 @@ func (c *Client) Walk(ctx context.Context, root string, allVersions bool) ([]Ent
 
 func (c *Client) walk(ctx context.Context, prefix string, depth int, out *[]Entry, skipped *[]Skipped) error {
 	if depth > maxWalkDepth {
-		return fmt.Errorf("vault KV tree exceeds the maximum walk depth of %d at %q — refusing to recurse further (a Vault that returns a folder at every level would otherwise drive unbounded recursion)", maxWalkDepth, prefix)
+		return fmt.Errorf("vault KV tree exceeds the maximum walk depth of %d — refusing to recurse further (a Vault that returns a folder at every level would otherwise drive unbounded recursion)", maxWalkDepth)
 	}
 	keys, err := c.list(ctx, prefix)
 	if err != nil {
@@ -450,7 +451,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 			Data map[string]any `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &v1); err != nil {
-			return readResult{}, fmt.Errorf("decode vault read %q: %w", path, err)
+			return readResult{}, decodeError("decode vault read response", err)
 		}
 		return readResult{fields: v1.Data}, nil
 	}
@@ -475,7 +476,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &v2); err != nil {
-		return readResult{}, fmt.Errorf("decode vault read %q: %w", path, err)
+		return readResult{}, decodeError("decode vault read response", err)
 	}
 	meta := v2.Data.Metadata
 	if len(v2.Data.Data) == 0 || string(v2.Data.Data) == "null" {
@@ -493,7 +494,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 	}
 	var fields map[string]any
 	if err := json.Unmarshal(v2.Data.Data, &fields); err != nil {
-		return readResult{}, fmt.Errorf("decode vault KV v2 fields %q: %w", path, err)
+		return readResult{}, decodeError("decode vault KV v2 fields", err)
 	}
 	return readResult{
 		fields:    fields,
@@ -515,7 +516,7 @@ func (c *Client) doRawRead(ctx context.Context, url string) (int, []byte, error)
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("vault request failed: %w", err)
+		return 0, nil, requestError(err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -569,7 +570,7 @@ func (c *Client) resolveKVMountVersion(ctx context.Context, path string) (int, e
 		} `json:"data"`
 	}
 	if _, err := c.do(ctx, http.MethodGet, reqURL, &mountResp); err != nil {
-		return 0, fmt.Errorf("resolve KV mount version for %q: %w", path, err)
+		return 0, fmt.Errorf("resolve KV mount version: %w", err)
 	}
 
 	version := 1
@@ -580,6 +581,30 @@ func (c *Client) resolveKVMountVersion(ctx context.Context, path string) (int, e
 	c.mountVersion = version
 	c.mountVersionMu.Unlock()
 	return version, nil
+}
+
+// decodeError wraps a JSON decode failure for the caller. encoding/json's *UnmarshalTypeError
+// prints the full field path, and that path includes map keys such as custom_metadata names the
+// server chose, decoded (an escape sequence arrives as a real control byte). Report the types only.
+func decodeError(what string, err error) error {
+	if ute, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return fmt.Errorf("%s: cannot unmarshal JSON %s into %s", what, ute.Value, ute.Type)
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
+
+// requestError wraps an error from the HTTP client for the caller. The client's *url.Error
+// prints the whole request URL, and the URL's path is built from key names the Vault server
+// returned in a LIST response, so a failed request (a deadline, a reset) would put server-chosen
+// bytes into the error text keyorix-migrate prints (fuzz-corpus#218, same family as
+// KFZ-2026-191). Only the cause is kept: the operator's own Vault address and the operation are
+// not needed to read "context deadline exceeded" or "connection refused", and errors.Is/As
+// through the cause still work.
+func requestError(err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
+		err = ue.Err
+	}
+	return fmt.Errorf("vault request failed: %w", err)
 }
 
 // do issues an authenticated request and decodes a non-404 success body into out (when out is
@@ -593,7 +618,7 @@ func (c *Client) do(ctx context.Context, method, url string, out any) (int, erro
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("vault request failed: %w", err)
+		return 0, requestError(err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -615,7 +640,7 @@ func (c *Client) do(ctx context.Context, method, url string, out any) (int, erro
 		return resp.StatusCode, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(out); err != nil {
-		return resp.StatusCode, fmt.Errorf("decode vault response: %w", err)
+		return resp.StatusCode, decodeError("decode vault response", err)
 	}
 	return resp.StatusCode, nil
 }

@@ -1828,6 +1828,9 @@ type ListAuditLogsParams struct {
 
 	// IncludeTotal Exact total (a full count). Without it total is exact up to 10000 and capped there.
 	IncludeTotal *bool `form:"include_total,omitempty" json:"include_total,omitempty"`
+
+	// IncludeSystemJobs Also list the scheduler's own admin_job.* heartbeat rows (actor system). Hidden by default, and from total; export and verify always include them.
+	IncludeSystemJobs *bool `form:"include_system_jobs,omitempty" json:"include_system_jobs,omitempty"`
 }
 
 // ListAuditLogsParamsActorType defines parameters for ListAuditLogs.

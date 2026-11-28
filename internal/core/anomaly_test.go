@@ -151,15 +151,15 @@ func TestBuildBaseline(t *testing.T) {
 	// Each trusted IP/user appears baselineMinSeen (3) times so the count-based
 	// promotion threshold is met. Mallory's single in-window read must remain excluded.
 	logs := []models.SecretAccessLog{
-		{IPAddress: "203.0.113.9", AccessedBy: "mallory", AccessTime: now.Add(-30 * time.Minute)}, // inside window → excluded
+		{Action: accessActionRead, IPAddress: "203.0.113.9", AccessedBy: "mallory", AccessTime: now.Add(-30 * time.Minute)}, // inside window → excluded
 		// bob: 3 appearances in the 7-day window, all before windowStart
-		{IPAddress: "10.0.0.2", AccessedBy: "bob", AccessTime: now.Add(-2 * 24 * time.Hour)},
-		{IPAddress: "10.0.0.2", AccessedBy: "bob", AccessTime: now.Add(-3 * 24 * time.Hour)},
-		{IPAddress: "10.0.0.2", AccessedBy: "bob", AccessTime: now.Add(-4 * 24 * time.Hour)},
+		{Action: accessActionRead, IPAddress: "10.0.0.2", AccessedBy: "bob", AccessTime: now.Add(-2 * 24 * time.Hour)},
+		{Action: accessActionRead, IPAddress: "10.0.0.2", AccessedBy: "bob", AccessTime: now.Add(-3 * 24 * time.Hour)},
+		{Action: accessActionRead, IPAddress: "10.0.0.2", AccessedBy: "bob", AccessTime: now.Add(-4 * 24 * time.Hour)},
 		// alice: 3 appearances, all older than 7 days (outside dailyAvg window)
-		{IPAddress: "10.0.0.1", AccessedBy: "alice", AccessTime: now.Add(-20 * 24 * time.Hour)},
-		{IPAddress: "10.0.0.1", AccessedBy: "alice", AccessTime: now.Add(-21 * 24 * time.Hour)},
-		{IPAddress: "10.0.0.1", AccessedBy: "alice", AccessTime: now.Add(-22 * 24 * time.Hour)},
+		{Action: accessActionRead, IPAddress: "10.0.0.1", AccessedBy: "alice", AccessTime: now.Add(-20 * 24 * time.Hour)},
+		{Action: accessActionRead, IPAddress: "10.0.0.1", AccessedBy: "alice", AccessTime: now.Add(-21 * 24 * time.Hour)},
+		{Action: accessActionRead, IPAddress: "10.0.0.1", AccessedBy: "alice", AccessTime: now.Add(-22 * 24 * time.Hour)},
 	}
 	// quarantine=0: isolates this test to the live-window exclusion behavior; the
 	// quarantine-specific promotion delay is covered separately by
