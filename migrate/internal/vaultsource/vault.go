@@ -451,7 +451,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 			Data map[string]any `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &v1); err != nil {
-			return readResult{}, fmt.Errorf("decode vault read response: %w", err)
+			return readResult{}, decodeError("decode vault read response", err)
 		}
 		return readResult{fields: v1.Data}, nil
 	}
@@ -476,7 +476,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &v2); err != nil {
-		return readResult{}, fmt.Errorf("decode vault read response: %w", err)
+		return readResult{}, decodeError("decode vault read response", err)
 	}
 	meta := v2.Data.Metadata
 	if len(v2.Data.Data) == 0 || string(v2.Data.Data) == "null" {
@@ -494,7 +494,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 	}
 	var fields map[string]any
 	if err := json.Unmarshal(v2.Data.Data, &fields); err != nil {
-		return readResult{}, fmt.Errorf("decode vault KV v2 fields: %w", err)
+		return readResult{}, decodeError("decode vault KV v2 fields", err)
 	}
 	return readResult{
 		fields:    fields,
@@ -581,6 +581,16 @@ func (c *Client) resolveKVMountVersion(ctx context.Context, path string) (int, e
 	c.mountVersion = version
 	c.mountVersionMu.Unlock()
 	return version, nil
+}
+
+// decodeError wraps a JSON decode failure for the caller. encoding/json's *UnmarshalTypeError
+// prints the full field path, and that path includes map keys such as custom_metadata names the
+// server chose, decoded (an escape sequence arrives as a real control byte). Report the types only.
+func decodeError(what string, err error) error {
+	if ute, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return fmt.Errorf("%s: cannot unmarshal JSON %s into %s", what, ute.Value, ute.Type)
+	}
+	return fmt.Errorf("%s: %w", what, err)
 }
 
 // requestError wraps an error from the HTTP client for the caller. The client's *url.Error

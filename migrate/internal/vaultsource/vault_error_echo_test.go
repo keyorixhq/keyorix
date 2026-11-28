@@ -81,8 +81,11 @@ func TestWalk_FailedRequestDoesNotEchoServerKeyName(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
 			_, _, err = c.Walk(ctx, "", false)
-			if !reached.Load() {
+			if !reached.Load() && errors.Is(err, context.DeadlineExceeded) {
 				t.Skip("the request for the canary key never reached the server before the deadline (slow runner)")
+			}
+			if !reached.Load() {
+				t.Fatal("Walk never requested the canary key")
 			}
 			if err == nil {
 				t.Fatal("Walk succeeded although the request for the server's key failed")
@@ -107,9 +110,11 @@ func TestWalk_ProtocolErrorsDoNotEchoServerKeyName(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		want string
+		data string // body served for the leaf read
 	}{
-		{"leaf body is not JSON", "decode vault"},
-		{"folder at every level", "maximum walk depth"},
+		{"leaf body is not JSON", "decode vault", `{"data":`},
+		{"custom_metadata key with a wrong value type", "decode vault", `{"data":{"data":{"x":"y"},"metadata":{"version":1,"custom_metadata":{"` + echoKeyCanary + `\u001b[31m":5}}}}`},
+		{"folder at every level", "maximum walk depth", `{"data":`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deep := tc.want == "maximum walk depth"
@@ -125,7 +130,7 @@ func TestWalk_ProtocolErrorsDoNotEchoServerKeyName(t *testing.T) {
 						_, _ = w.Write([]byte(`{"data":{"keys":["` + echoKeyCanary + `"]}}`))
 					}
 				case strings.HasPrefix(r.URL.Path, "/v1/secret/data"):
-					_, _ = w.Write([]byte(`{"data":`))
+					_, _ = w.Write([]byte(tc.data))
 				default:
 					http.Error(w, "unexpected path "+r.URL.Path, http.StatusTeapot)
 				}
@@ -146,8 +151,8 @@ func TestWalk_ProtocolErrorsDoNotEchoServerKeyName(t *testing.T) {
 			if !strings.Contains(text, tc.want) {
 				t.Fatalf("expected the %q failure to be reported, got err=%v skipped=%v", tc.want, err, skipped)
 			}
-			if strings.Contains(text, echoKeyCanary) {
-				t.Fatalf("the server's key name was echoed: %s", text)
+			if strings.Contains(text, echoKeyCanary) || strings.Contains(text, "\x1b") {
+				t.Fatalf("the server's key name was echoed: %q", text)
 			}
 		})
 	}
