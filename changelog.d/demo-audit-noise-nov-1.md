@@ -1,0 +1,3 @@
+### Fixed
+- **The Audit page no longer lists the scheduler's heartbeat rows (#4807).** `GET /api/v1/audit/logs` hides the `admin_job.*` "job ran" events of actor `system` (one every 15 s on the demo config), and its `total` matches the filtered list. Pass `include_system_jobs=true` to list them. Export, verify and the chain head still cover every row.
+- **`frequency_spike` and `cumulative_rate` count only reads (#4808).** Both rules counted the secret's whole access log (create, update, rotate, delete, versions_list, metadata_read) while the alert says "reads". They now count only the `read` action, with the same thresholds (10 in 1 h, more than 20 in 24 h).
