@@ -282,11 +282,11 @@ func (c *KeyorixCore) evictUserSessionCache(ctx context.Context, userID uint) {
 }
 
 // EventSessionRevocationPanicked audits a panic recovered inside
-// deleteSessionsForUserAndEvict. Its post-commit call sites (mfa.go x2,
-// scim.go, webauthn.go x2) discard the returned error
-// (`_ = c.deleteSessionsForUserAndEvict(...)`) because the primary operation
-// (MFA activate/disable, SCIM deprovision, WebAuthn registration) has ALREADY
-// committed by the time this runs -- the same "best-effort helper, primary
+// deleteSessionsForUserAndEvict. Its one remaining caller
+// (EndSetupSessionIfComplete, account_setup.go) runs it after the setup steps
+// have committed; the MFA, WebAuthn and SCIM paths that discarded its error
+// now purge inside their own transaction instead (PURGE-TX-NOV-1,
+// session_purge_tx.go) -- the same "best-effort helper, primary
 // effect already succeeded" shape evictUserSessionCache above and
 // revokeProjectDynamicSecretLeases (catalog.go, #2325) already recover from.
 // A panic here is security-relevant in a way a returned error is not: some of
@@ -298,9 +298,9 @@ const EventSessionRevocationPanicked = "auth.session_revocation_panicked" // #no
 // EventSessionRevocationFailed audits deleteSessionsForUserAndEvict's own
 // storage.DeleteSessionsForUserExcept call returning a plain (non-panic) error.
 // #2835: previously this was indistinguishable from success to every caller --
-// its post-commit call sites discard the returned error (`_ = c.deleteSessionsForUserAndEvict(...)`)
-// because, same as EventSessionRevocationPanicked's own rationale, the primary
-// operation has already committed by the time this runs. A failed purge here means
+// its post-commit callers discarded the returned error, because, same as
+// EventSessionRevocationPanicked's own rationale, the primary operation had
+// already committed by the time this ran. A failed purge here means
 // sessions that should have been revoked are left live with no signal anywhere else
 // that happened, so — like the panic case — it is audited under the affected user's
 // ID rather than only swallowed.

@@ -814,7 +814,7 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 	var remainder bool
 	// Cleanup errors recorded inside the deactivating transaction and audited
 	// after it commits (DEADLOCK-SHAPE-1: no c.storage/audit call in the closure).
-	var cleanupPatErr, cleanupSessionErr error
+	var cleanupPatErr, cleanupSessionErr, cleanupGrantErr error
 	switch {
 	case deactivating:
 		// req.IsActive != nil is implied here (deactivating can only be true if
@@ -845,7 +845,7 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 			var rerr error
 			settle, rerr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 				// fn may run again (the owed fallback): start from a clean slate.
-				patHashes, cleanupPatErr, cleanupSessionErr, remainder = nil, nil, nil, false
+				patHashes, cleanupPatErr, cleanupSessionErr, cleanupGrantErr, remainder = nil, nil, nil, nil, false
 				// NAMEDLOCK-OVERLAP-1: the guard above ran under the named lock only;
 				// re-check it on the grant row locks (fenceLastAdminDeactivationOn).
 				if ferr := fenceLastAdminDeactivationOn(ctx, tx, req.ID); ferr != nil {
@@ -878,19 +878,26 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 					return fmt.Errorf("user %d: %w", req.ID, ErrUserActiveStateConflict)
 				}
 				updated = write
-				var patErr, sessionErr error
 				// Each cleanup in its own savepoint: on PostgreSQL a failed statement
 				// aborts the transaction, which would roll the deactivation back at
-				// commit despite the "best-effort, not fatal" reasoning below.
-				patErr = tx.WithTransaction(ctx, func(sp storage.Storage) error {
+				// commit despite the "best-effort, not fatal" reasoning below. Each is
+				// retried once, as setAccountStateInTx does
+				// (INV-CORE-account-state-revocation-errors-reported): a one-off fault
+				// used to leave the row behind, live again on reactivation. The step-up
+				// grants end here too (PURGE-TX-NOV-1; they were deleted after the
+				// commit, best-effort).
+				patErr := savepointRetryOnce(ctx, tx, func(sp storage.Storage) error {
 					hashes, herr := sp.RevokeAllPersonalAccessTokensForUser(ctx, req.ID)
 					if herr == nil {
 						patHashes = hashes
 					}
 					return herr
 				})
-				sessionErr = tx.WithTransaction(ctx, func(sp storage.Storage) error {
+				sessionErr := savepointRetryOnce(ctx, tx, func(sp storage.Storage) error {
 					return sp.DeleteSessionsForUserExcept(ctx, req.ID, 0)
+				})
+				grantErr := savepointRetryOnce(ctx, tx, func(sp storage.Storage) error {
+					return sp.DeleteMFAStepUpGrantsFor(ctx, req.ID)
 				})
 				// Best-effort, not fatal: the conditional write this switch case
 				// exists for (UpdateUserIfActiveStateMatches) has ALREADY matched
@@ -926,22 +933,22 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 				// (a self-deadlock on SQLite), and a row written there would not
 				// belong to the transaction either. The errors are recorded and the
 				// event is written after the commit, below.
-				cleanupPatErr, cleanupSessionErr = patErr, sessionErr
+				cleanupPatErr, cleanupSessionErr, cleanupGrantErr = patErr, sessionErr, grantErr
 				c.writeAuditEventFullOn(ctx, tgt, EventUserUpdated, actorPtr(req.ActorID), nil, nil, "",
 					fmt.Sprintf(desc, updated.ID, updated.Username))
 				return nil
 			})
 			return rerr
 		})
-		if err == nil && (cleanupPatErr != nil || cleanupSessionErr != nil) {
+		if err == nil && (cleanupPatErr != nil || cleanupSessionErr != nil || cleanupGrantErr != nil) {
 			// nil actor: UpdateUser (unlike DeleteUser/SetAccountState) takes
 			// no actorID parameter at all -- a pre-existing gap in this
 			// function's own signature, not something this fix should
 			// silently paper over with a fabricated attribution.
 			c.writeAuditEventFailed(ctx, EventUserDeactivationCleanupFailed, nil, nil, "",
-				fmt.Sprintf("user %d deactivated, but credential cleanup was incomplete (pat_error=%v, session_error=%v) -- "+
+				fmt.Sprintf("user %d deactivated, but credential cleanup was incomplete (pat_error=%v, session_error=%v, stepup_grant_error=%v) -- "+
 					"the account is already login-blocked regardless, but a stale row may remain until its own expiry",
-					req.ID, cleanupPatErr, cleanupSessionErr))
+					req.ID, cleanupPatErr, cleanupSessionErr, cleanupGrantErr))
 		}
 	default:
 		// Not deactivating: re-activating, a redundant "set to the same value" call, or
@@ -1014,7 +1021,6 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 	if deactivating {
 		c.evictSessionsAndAudit(ctx, req.ID, sessionEv, evictTombstone, "UpdateUser deactivation")
 		c.invalidateTokenCache(patHashes...)
-		purgeStepUpGrants(ctx, c.storage, req.ID)
 		settle()
 	}
 	if remainder {

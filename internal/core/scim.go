@@ -336,6 +336,8 @@ func (c *KeyorixCore) UpdateSCIMUser(ctx context.Context, actorID, id uint, disp
 	// critical section in it (nested, same composition order SuspendUser already
 	// uses via setAccountState) closes the cross-replica gap without touching the
 	// in-process #344 clobber-protection accountStateMu still provides.
+	// sessionEv: the sessions a deactivation deleted, evicted from the auth cache after commit.
+	var sessionEv sessionEvictions
 	var deactivated bool
 	var updated *models.User
 	var patHashes []string // PATs revoked by a deactivation; evicted from the auth cache after commit
@@ -405,6 +407,18 @@ func (c *KeyorixCore) UpdateSCIMUser(ctx context.Context, actorID, id uint, disp
 			if updated, deactivated, patHashes, err = c.scimUpdateUserTx(ctx, tx, id, dn, em, active); err != nil {
 				return err
 			}
+			if deactivated {
+				// Sessions and step-up grants end in this transaction too, like the PATs
+				// (#3419) and like DeprovisionSCIMUser (PURGE-TX-NOV-1). They used to be
+				// purged after the commit with the failure only logged: a surviving session
+				// is refused while the account is inactive, but nothing on the way back
+				// (an IdP active=true, ReactivateUser) revokes it, so it authenticated again
+				// on re-enable. A failed purge now fails the deactivation with the retryable
+				// storage fault (503 + Retry-After), and the IdP's retry redoes all of it.
+				if sessionEv, err = purgeSessionsAndStepUpGrantsInTx(ctx, tx, id, 0); err != nil {
+					return err
+				}
+			}
 			c.writeAuditEventFullOn(ctx, tgt, EventSCIMUserUpdated, actorPtr(actorID), nil, nil, "",
 				fmt.Sprintf(desc, id))
 			return nil
@@ -435,10 +449,10 @@ func (c *KeyorixCore) UpdateSCIMUser(ctx context.Context, actorID, id uint, disp
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), lockErr)
 	}
 	if deactivated {
-		// Suspension must be effective immediately — terminate sessions AND evict from
-		// auth cache so an offboarded user doesn't keep access for the cache TTL.
-		_ = c.deleteSessionsForUserAndEvict(ctx, id, 0, "")
-		purgeStepUpGrants(ctx, c.storage, id)
+		// Suspension must be effective immediately — evict the sessions and PATs the
+		// transaction ended from the auth cache, so an offboarded user doesn't keep
+		// access for the cache TTL.
+		c.finishSessionPurge(ctx, id, sessionEv, "", "UpdateSCIMUser")
 		c.invalidateTokenCache(patHashes...)
 	}
 	settle()
@@ -809,7 +823,13 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 				return fmt.Errorf("user %d: %w", id, ErrUserActiveStateConflict)
 			}
 			if err := tx.DeleteSessionsForUserExcept(ctx, id, 0); err != nil {
-				return err
+				return &storageReadFault{cause: fmt.Errorf("end the account's sessions: %w", err)}
+			}
+			// PURGE-TX-NOV-1: the step-up grants end in this transaction too (they were
+			// deleted after the commit, best-effort): a failed delete refuses the whole
+			// deprovision with the retryable storage fault, like the session delete above.
+			if err := tx.DeleteMFAStepUpGrantsFor(ctx, id); err != nil {
+				return &storageReadFault{cause: fmt.Errorf("remove the account's step-up grants: %w", err)}
 			}
 			// #2855: revoke the user's PATs too. This path swept sessions only,
 			// unlike every other deprovisioning path (setAccountState's
@@ -862,7 +882,6 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 	// lingering for the cache TTL.
 	c.evictSessionsAndAudit(ctx, id, sessionEv, evictTombstone, "DeprovisionSCIMUser")
 	c.invalidateTokenCache(patEvict...)
-	purgeStepUpGrants(ctx, c.storage, id)
 	settle()
 	return nil
 }

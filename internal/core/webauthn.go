@@ -338,7 +338,7 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 		// failed purge refuses the registration instead of leaving them live behind
 		// a reported success.
 		var perr error
-		ev, perr = purgeAfterFactorChangeInTx(ctx, tx, userID, 0)
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
 		return perr
 	}); err != nil {
 		return nil, err
@@ -346,7 +346,7 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 	if firstEnrol {
 		// Committed: evict the purged sessions from the auth cache, so they stop
 		// authenticating on the next request rather than after the cache TTL.
-		c.finishFactorChangePurge(ctx, userID, ev, "", "webauthn_register")
+		c.finishSessionPurge(ctx, userID, ev, "", "webauthn_register")
 	}
 	uid := userID
 	c.writeAuditEventFull(ctx, "webauthn.registered", &uid, nil, nil, "",
@@ -404,14 +404,14 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 		// (PURGE-TX-NOV-1, symmetric with FinishWebAuthnRegistration's purge on first
 		// enrolment): a failed purge refuses the removal.
 		var perr error
-		ev, perr = purgeAfterFactorChangeInTx(ctx, tx, userID, 0)
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
 		return perr
 	}); err != nil {
 		return err
 	}
 	if n == 0 {
 		// Committed: evict the purged sessions from the auth cache.
-		c.finishFactorChangePurge(ctx, userID, ev, "", "webauthn_credential_removed")
+		c.finishSessionPurge(ctx, userID, ev, "", "webauthn_credential_removed")
 	}
 	uid := userID
 	c.writeAuditEventFull(ctx, "webauthn.credential_removed", &uid, nil, nil, "",

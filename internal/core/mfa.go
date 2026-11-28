@@ -271,14 +271,14 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 			}
 		}
 		var perr error
-		ev, perr = purgeAfterFactorChangeInTx(ctx, tx, userID, keepID)
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
 		return perr
 	}); err != nil {
 		return nil, err
 	}
 	// Committed: evict the purged sessions from the auth cache, so they stop
 	// authenticating on the next request rather than after the cache TTL.
-	c.finishFactorChangePurge(ctx, userID, ev, keepHash, "activate_mfa")
+	c.finishSessionPurge(ctx, userID, ev, keepHash, "activate_mfa")
 	// #2978: the kept session's auth-cache entry still says MFAEnabled=false; clear
 	// it (delete-only, never a tombstone) so the next request re-reads the user
 	// instead of 403ing MFAEnrollmentRequired until the cache TTL lapses.
@@ -342,7 +342,7 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 			return err
 		}
 		var perr error
-		ev, perr = purgeAfterFactorChangeInTx(ctx, tx, userID, keepID)
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
 		return perr
 	}
 	method := ""
@@ -360,7 +360,7 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 		}
 	}
 	// Committed: evict the purged sessions from the auth cache.
-	c.finishFactorChangePurge(ctx, userID, ev, keepHash, "disable_mfa")
+	c.finishSessionPurge(ctx, userID, ev, keepHash, "disable_mfa")
 	c.clearCachedTokens(keepHash) // #2978: same stale-MFAEnabled cache entry as ActivateMFA
 	uid := userID
 	c.writeAuditEventFull(ctx, "mfa.disabled", &uid, nil, nil, "", withReauthMethod(fmt.Sprintf("user %s disabled MFA", user.Username), method))
