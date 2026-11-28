@@ -33,8 +33,9 @@
 #           certificate key is root:G 0640 in a root:G 0750 leaf directory. Without it, 0600.
 #   init    create the CA if missing, then issue the certificate if it is missing, due, or does
 #           not carry exactly the requested names. If the CA exists but does not permit a
-#           requested name (the box got a new address) it refuses: --new-ca moves the old CA
-#           aside (kept) and creates a new one, which every client must then trust again.
+#           requested name (the box got a new address) it refuses. --new-ca always moves the
+#           old CA aside (kept) and creates a new one, also when the old one still permits every
+#           name (it is near its end): every client must then trust the new CA once.
 #
 # Tunables (environment, used by the tests): KEYORIX_LAN_LEAF_DAYS (820), KEYORIX_LAN_RENEW_DAYS
 # (30), KEYORIX_LAN_CA_DAYS (3650), KEYORIX_LAN_CA_WARN_DAYS (90).
@@ -75,8 +76,26 @@ CA_KEY="$CA_DIR/ca.key"; CA_CRT="$CA_DIR/ca.crt"; CA_NAMES="$CA_DIR/names"
 LEAF_KEY="$LEAF_DIR/server.key"; LEAF_CRT="$LEAF_DIR/server.crt"; LEAF_NAMES="$LEAF_DIR/names"
 
 # Names end up inside an openssl config file: accept only plain IPv4 and DNS labels.
-valid_ip()  { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && [ "$(printf '%s' "$1" | tr '.' '\n' | sort -n | tail -1)" -le 255 ]; }
-valid_dns() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && [ "${#1}" -le 253 ]; }
+# valid_ip: four decimal octets 0-255 without leading zeros, not 0.0.0.0.
+valid_ip() {
+  local o
+  [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+  [ "$1" != 0.0.0.0 ] || return 1
+  for o in ${1//./ }; do
+    if [[ ! "$o" =~ ^(0|[1-9][0-9]*)$ ]] || [ "$o" -gt 255 ]; then return 1; fi
+  done
+}
+# valid_dns: at most 253 characters of labels of 1-63 letters, digits and hyphens that neither
+# start nor end with a hyphen (no empty label, so no leading, trailing or double dot).
+valid_dns() {
+  local l
+  [ "${#1}" -le 253 ] || return 1
+  [[ "$1" =~ ^[A-Za-z0-9.-]+$ ]] || return 1
+  case "$1" in .*|*.|*..*) return 1 ;; esac
+  for l in ${1//./ }; do
+    [[ "$l" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || return 1
+  done
+}
 
 # normalise_names fills NAMES (sorted, unique, "IP:x" / "DNS:y" lines) from IPS/DNSS plus the
 # two names that are always valid for this box.
@@ -130,7 +149,9 @@ ensure_ca() {
   mkdir -p "$CA_DIR"; chmod 700 "$CA_DIR"
   if [ -s "$CA_KEY" ] && [ -s "$CA_CRT" ]; then
     local have; have="$(cat "$CA_NAMES" 2>/dev/null || true)"
-    if names_permitted "$NAMES" "$have"; then
+    # --new-ca is the documented way out of a CA near its end, which still permits every name:
+    # it must rotate then too, so it is checked first.
+    if [ "$NEW_CA" != true ] && names_permitted "$NAMES" "$have"; then
       say "CA exists ($CA_CRT) and permits every requested name: kept"
       return 0
     fi

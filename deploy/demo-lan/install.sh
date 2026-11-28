@@ -8,7 +8,8 @@
 #   --bin-dir D   directory with the LINUX binaries keyorix, keyorix-server and totpgen (required)
 #   --dir D       where everything lives (default /opt/keyorix-demo): bin/, scripts/, pki/, state/
 #   --port N      HTTPS port (default 8080)
-#   --hostname H  an extra DNS name for the certificate (default: this box's own hostname)
+#   --hostname H  an extra DNS name for the certificate (default: only this box's short hostname;
+#                 a name with a dot, such as the FQDN, is used only when given here)
 #   --ip ADDR     use this address instead of the detected one (a multi-homed box)
 #   --reuse       keep an existing install in --dir (config, data, secrets): only refresh the
 #                 binaries, the certificate, the unit and re-run the (idempotent) seed and check
@@ -28,7 +29,8 @@
 #      stdout);
 #   3. installs and enables a systemd unit (Restart=always) plus the renewal timer. The server runs
 #      as the system user keyorix-lan (created if missing), not root: it can write only --dir/state
-#      and read the certificate key; the CA key, the EnvironmentFile and --dir/seed are root's;
+#      and read the certificate key; the CA key, the EnvironmentFile, --dir/seed and its log
+#      (--dir/log/server.log, opened by systemd as root) are root's;
 #   4. seeds the demo org (scripts/demo/seed-demo.sh, into the root-only --dir/seed) and runs
 #      scripts/demo/check.sh --used;
 #   5. prints the URL, the CA file, its SHA-256 fingerprint and the commands to trust it.
@@ -85,7 +87,7 @@ port_busy() {
 # is_elf FILE: starts with the ELF magic (a Linux binary, not a macOS one).
 is_elf() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; }
 
-usage() { grep '^#' "${BASH_SOURCE[0]}" | sed 's/^# \?//' | sed -n '2,43p'; }
+usage() { grep '^#' "${BASH_SOURCE[0]}" | sed 's/^# \?//' | sed -n '2,45p'; }
 
 # The file that marks a --dir as this installer's own (written when it creates the layout).
 DIR_MARKER=".keyorix-demo-lan"
@@ -111,6 +113,56 @@ check_install_dir() {
     die "--dir $d already exists and others may not traverse it: the server user could not reach its files.
        Make it traversable (chmod o+x $d) or pick a new directory"
   fi
+}
+
+# owned_by_me_alone D: D and everything in it belong to the user running this (root) and none
+# of it is a symbolic link, so a write into D cannot be redirected by anybody else.
+owned_by_me_alone() {
+  local me; me="$(id -u)"
+  [ ! -L "$1" ] || return 1
+  [ -n "$(find "$1" -maxdepth 0 -user "$me" 2>/dev/null)" ] || return 1
+  [ -z "$(find "$1" -mindepth 1 \( ! -user "$me" -o -type l \) -print -quit 2>/dev/null)" ]
+}
+
+# fresh_state STATE BACKUP: the fresh install below writes into STATE as root (install.log,
+# metrics-token, keyorix.yaml...). A STATE the server user already owns (an earlier install
+# whose keyorix.db is gone) may hold links it planted to root's files, so it is not written
+# into: it is moved to BACKUP/state (kept, root-only) and recreated empty and root-only. It is
+# handed to the server only at the end, after root's writes.
+fresh_state() {
+  local st="$1" bk="$2"
+  if owned_by_me_alone "$st"; then return 0; fi
+  mkdir -p "$bk"; chmod 700 "$bk"
+  mv "$st" "$bk/state" || die "could not move $st aside to $bk/state"
+  mkdir -m 0700 "$st" || die "could not create $st"
+  info "moved the earlier $st (not root's alone) to $bk/state (kept); starting from an empty one"
+}
+
+# root_log_dir D: the server's log directory. systemd opens StandardOutput=append: files as root
+# before it drops to the server user, so the directory must be root's alone: a link the server
+# planted there would make root append to any file.
+root_log_dir() {
+  if [ -L "$1" ]; then die "$1 is a symbolic link: move it aside"; fi
+  mkdir -p "$1"
+  owned_by_me_alone "$1" || die "$1 holds something that is not root's or a link: move it aside"
+  chmod 700 "$1"
+  [ -e "$1/server.log" ] || ( umask 077; : > "$1/server.log" )
+}
+
+# box_dns_names HOSTNAME_ARG prints the DNS names for the certificate (and so for the CA's name
+# constraints), one per line: --hostname if given, and the box's short hostname. A detected
+# name with a dot (a mis-set short name, the FQDN) is not used: one equal to a parent domain
+# such as corp.lan would let the CA sign for every name below it. --hostname is the way to add one.
+box_dns_names() {
+  local short
+  if [ -n "$1" ]; then printf '%s\n' "$1"; fi
+  short="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+  if [ -z "$short" ] || [ "$short" = "localhost" ] || [ "$short" = "$1" ]; then return 0; fi
+  if [[ ! "$short" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] || [[ "$short" =~ ^[0-9]+$ ]]; then
+    info "skipping the box's name '$short' for the certificate (not a single DNS label); use --hostname to name it" >&2
+    return 0
+  fi
+  printf '%s\n' "$short"
 }
 
 # server_unit / renew_unit print the systemd units. The server runs as SVC_USER, not root: it
@@ -142,7 +194,7 @@ AmbientCapabilities=$caps
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$STATE
-InaccessiblePaths=$CA_DIR $ENVF
+InaccessiblePaths=$CA_DIR $ENVF $LOG_DIR
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -158,8 +210,8 @@ RestrictNamespaces=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 UMask=0077
-StandardOutput=append:$STATE/server.log
-StandardError=append:$STATE/server.log
+StandardOutput=append:$LOG_DIR/server.log
+StandardError=append:$LOG_DIR/server.log
 
 [Install]
 WantedBy=multi-user.target
@@ -197,6 +249,7 @@ main() {
   # ── 0. Check everything we can before touching anything ───────────────────
   [ -n "$BIN_DIR" ] || die "--bin-dir is required: the directory holding the Linux binaries keyorix, keyorix-server and totpgen"
   [[ "$DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--dir must be an absolute path of letters, digits and . _ / - only (it goes into a systemd unit): $DIR"
+  if [[ "$DIR" =~ (^|/)\.\.?(/|$) ]]; then die "--dir must not contain . or .. path parts: $DIR"; fi
   case "$DIR/" in
     /home/*|/root/*|/run/user/*) die "--dir must not be under /home, /root or /run/user (the server's unit hides those with ProtectHome=yes): $DIR" ;;
   esac
@@ -213,7 +266,7 @@ main() {
   done
   [ -f "$SCRIPT_DIR/pki.sh" ] || die "$SCRIPT_DIR/pki.sh not found: install.sh and pki.sh must stay together"
   local STATE="$DIR/state" PKI="$DIR/pki" ENVF="$DIR/env" SEED="$DIR/seed"
-  local CA_DIR="$PKI/ca" LEAF_DIR="$PKI/leaf" CA_PUB="$DIR/keyorix-demo-ca.crt"
+  local CA_DIR="$PKI/ca" LEAF_DIR="$PKI/leaf" CA_PUB="$DIR/keyorix-demo-ca.crt" LOG_DIR="$DIR/log"
   local UNIT; UNIT="keyorix-lan-$(basename "$DIR")"
   local UNIT_FILE="/etc/systemd/system/$UNIT.service"
   local MARKER="# keyorix demo-lan install.sh dir=$DIR"
@@ -258,22 +311,14 @@ main() {
   [ -n "$IP" ] || IP="$(detect_ip)"
   [ -n "$IP" ] || die "could not detect this box's IPv4 address (no route, no hostname -I): pass --ip ADDR"
   [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "not an IPv4 address: $IP"
-  local short_host fqdn
-  short_host="$(hostname -s 2>/dev/null || hostname)"; fqdn="$(hostname -f 2>/dev/null || true)"
   local PKI_NAMES=(--ip "$IP")
   local n
   if [ -n "$HOSTNAME_ARG" ]; then
     [[ "$HOSTNAME_ARG" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "--hostname is not a usable DNS name: $HOSTNAME_ARG"
   fi
-  for n in "$HOSTNAME_ARG" "$short_host" "$fqdn"; do
-    [ -n "$n" ] || continue
-    [ "$n" != "localhost" ] || continue
-    if [[ ! "$n" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || [[ "$n" =~ ^[0-9.]+$ ]]; then
-      info "skipping the box's name '$n' for the certificate (not a usable DNS name); use --hostname to name it"
-      continue
-    fi
-    PKI_NAMES+=(--dns "$n")
-  done
+  while IFS= read -r n; do
+    [ -z "$n" ] || PKI_NAMES+=(--dns "$n")
+  done < <(box_dns_names "$HOSTNAME_ARG")
   local URL="https://$IP:$PORT"
   say "installing into $DIR, serving $URL (certificate names: $(printf '%s ' "${PKI_NAMES[@]}"))"
 
@@ -312,7 +357,8 @@ main() {
   for f in keyorix keyorix-server totpgen; do
     if [ -e "$DIR/bin/$f" ] && cmp -s "$BIN_DIR/$f" "$DIR/bin/$f"; then info "$f unchanged"; continue; fi
     backup "$DIR/bin/$f"
-    install -m 0755 "$BIN_DIR/$f" "$DIR/bin/$f.new" && mv "$DIR/bin/$f.new" "$DIR/bin/$f"
+    install -m 0755 "$BIN_DIR/$f" "$DIR/bin/$f.new" || die "could not copy $BIN_DIR/$f to $DIR/bin/"
+    mv "$DIR/bin/$f.new" "$DIR/bin/$f" || die "could not replace $DIR/bin/$f"
     info "installed $DIR/bin/$f"
   done
   local mode
@@ -352,6 +398,7 @@ main() {
   if [ -e "$STATE/keyorix.db" ]; then
     say "keeping the existing install (--reuse): config, data and secrets untouched"
   else
+    fresh_state "$STATE" "$BACKUP"
     say "generating the master password and bootstrap token (0600, never printed)"
     ( umask 077
       [ -s "$ENVF" ] || printf 'KEYORIX_MASTER_PASSWORD=%s\nKEYORIX_BOOTSTRAP_TOKEN=%s\nKEYORIX_CONFIG_PATH=keyorix.yaml\n' \
@@ -415,8 +462,15 @@ PY
     info "initialised (details: $LOG)"
   fi
   # The server (SVC_USER) owns its state: config, database, keys, tokens. The admin steps above
-  # ran as root; an earlier install's files are root's too. -h: never follow a link out of it.
-  chown -hR "$SVC_USER:$SVC_USER" "$STATE"
+  # ran as root; an install from before the server ran unprivileged is root's too. Only a STATE
+  # that is still root's alone is handed over (-h: never follow a link): one the server already
+  # owns is left as it is, so root never walks a tree the server could have planted links in.
+  if owned_by_me_alone "$STATE"; then
+    chown -hR "$SVC_USER:$SVC_USER" "$STATE"
+  else
+    info "$STATE already belongs to $SVC_USER: ownership left as it is"
+  fi
+  root_log_dir "$LOG_DIR"
 
   # ── 4. systemd units: the server and the certificate renewal timer ────────
   say "installing the systemd unit $UNIT.service (runs as $SVC_USER) and the renewal timer"
@@ -452,8 +506,8 @@ EOF
     sleep 2
   done
   if [ "$healthy" != true ]; then
-    echo "ERROR: the server did not become healthy; last lines of $STATE/server.log:" >&2
-    tail -20 "$STATE/server.log" 2>/dev/null | sed 's/^/    /' >&2 || true
+    echo "ERROR: the server did not become healthy; last lines of $LOG_DIR/server.log:" >&2
+    tail -20 "$LOG_DIR/server.log" 2>/dev/null | sed 's/^/    /' >&2 || true
     die "see: systemctl status $UNIT; journalctl -u $UNIT -n 50 --no-pager"
   fi
   printf '%s' "$URL" > "$SEED/server.url"
@@ -462,8 +516,8 @@ EOF
   # ── 5. Seed and check, through https, trusting only our CA ────────────────
   say "seeding the demo org through $URL (about 90 s)"
   # DEMO_SERVER_LOG: the seed and the check read the anomaly detector's first pass from it.
-  export KEYORIX_SERVER="$URL" SSL_CERT_FILE="$CA_PUB" CURL_CA_BUNDLE="$CA_PUB" KEYORIX_CA_FILE="$CA_PUB" DEMO_SERVER_LOG="$STATE/server.log"
-  "$DIR/scripts/demo/seed-demo.sh" "$SEED" || die "seeding failed (the server keeps running; fix the cause and re-run with --reuse). Server log: $STATE/server.log"
+  export KEYORIX_SERVER="$URL" SSL_CERT_FILE="$CA_PUB" CURL_CA_BUNDLE="$CA_PUB" KEYORIX_CA_FILE="$CA_PUB" DEMO_SERVER_LOG="$LOG_DIR/server.log"
+  "$DIR/scripts/demo/seed-demo.sh" "$SEED" || die "seeding failed (the server keeps running; fix the cause and re-run with --reuse). Server log: $LOG_DIR/server.log"
   say "checking the demo (scripts/demo/check.sh --used)"
   local check_rc=0
   "$DIR/scripts/demo/check.sh" --url "$URL" --state "$SEED/state.env" --used --no-ui || check_rc=$?
@@ -474,7 +528,7 @@ EOF
 
 ================================================================================
  Keyorix demo box: $URL
- server:        systemctl status $UNIT   (log: $STATE/server.log)
+ server:        systemctl status $UNIT   (log: $LOG_DIR/server.log)
  login:         admin with the public demo password (scripts/demo/seed-demo.sh); MFA is on:
                 the TOTP setup key is in $SEED/admin-mfa (0600), logins in $SEED/state.env
  CA file:       $CA_PUB

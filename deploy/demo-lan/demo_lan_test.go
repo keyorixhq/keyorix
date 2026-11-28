@@ -502,6 +502,39 @@ func TestPKI_NewAddressNeedsNewCA(t *testing.T) {
 	}
 }
 
+// --new-ca is the documented recovery for a CA near its end (the WARNING and the expiry error
+// name it), and such a CA still permits every name: it must rotate the CA then too.
+func TestPKI_NewCARotatesEvenWhenNamesArePermitted(t *testing.T) {
+	needOpenssl(t)
+	d := newPKIDirs(t)
+	out, code := d.pki(t, []string{"KEYORIX_LAN_CA_DAYS=20"}, "init", boxNames...)
+	if code != 0 {
+		t.Fatalf("init (exit %d): %s", code, out)
+	}
+	caBefore := readBytes(t, filepath.Join(d.ca, "ca.crt"))
+	keyBefore := readBytes(t, filepath.Join(d.ca, "ca.key"))
+	if out, code = d.pki(t, nil, "init", append(append([]string{}, boxNames...), "--new-ca")...); code != 0 {
+		t.Fatalf("init --new-ca with the same names (exit %d): %s", code, out)
+	}
+	if bytes.Equal(caBefore, readBytes(t, filepath.Join(d.ca, "ca.crt"))) {
+		t.Fatalf("--new-ca kept the old CA because it still permits every name: %s", out)
+	}
+	oldCAs, _ := filepath.Glob(filepath.Join(d.ca, "old", "*", "ca.crt"))
+	oldKeys, _ := filepath.Glob(filepath.Join(d.ca, "old", "*", "ca.key"))
+	if len(oldCAs) != 1 || len(oldKeys) != 1 || !bytes.Equal(readBytes(t, oldCAs[0]), caBefore) || !bytes.Equal(readBytes(t, oldKeys[0]), keyBefore) {
+		t.Errorf("the old CA and key were not kept under old/: %v %v", oldCAs, oldKeys)
+	}
+	if v, code := run(t, nil, "openssl", "verify", "-CAfile", filepath.Join(d.ca, "ca.crt"), filepath.Join(d.leaf, "server.crt")); code != 0 {
+		t.Errorf("the certificate does not verify against the new CA: %s", v)
+	}
+	if dd := days(readCert(t, filepath.Join(d.leaf, "server.crt"))); dd < 800 {
+		t.Errorf("certificate %.1f days: still capped by the old CA", dd)
+	}
+	if out, code := d.pki(t, nil, "renew"); code != 0 || strings.Contains(out, "WARNING") {
+		t.Errorf("renew under the new CA (exit %d) still warns: %s", code, out)
+	}
+}
+
 func containsIP(ips []net.IP, want string) bool {
 	for _, ip := range ips {
 		if ip.Equal(net.ParseIP(want)) {
@@ -535,6 +568,13 @@ func TestPKI_RejectsBadInput(t *testing.T) {
 		"config injection in a name": {"--ip", "192.0.2.10", "--dns", "x\n[v3_ca]\nbasicConstraints=CA:TRUE"},
 		"space in a name":            {"--ip", "192.0.2.10", "--dns", "bad name"},
 		"octet over 255":             {"--ip", "192.0.2.256"},
+		"octet with a leading zero":  {"--ip", "192.0.2.010"},
+		"the any address":            {"--ip", "0.0.0.0"},
+		"empty label":                {"--ip", "192.0.2.10", "--dns", "a..b"},
+		"leading dot":                {"--ip", "192.0.2.10", "--dns", ".a"},
+		"label starts with a hyphen": {"--ip", "192.0.2.10", "--dns", "-a.lan"},
+		"label ends with a hyphen":   {"--ip", "192.0.2.10", "--dns", "a-.lan"},
+		"label over 63 characters":   {"--ip", "192.0.2.10", "--dns", strings.Repeat("a", 64) + ".lan"},
 		"not an address":             {"--ip", "box"},
 		"no address":                 {"--dns", "demo-box"},
 	} {
@@ -588,6 +628,9 @@ func TestInstall_ArgumentAndBinaryErrors(t *testing.T) {
 		{"dir with a space", []string{"--bin-dir", missing, "--dir", "/opt/a b"}, "absolute path"},
 		{"dir under /home", []string{"--bin-dir", missing, "--dir", "/home/demo/keyorix"}, "must not be under /home"},
 		{"dir is /root", []string{"--bin-dir", missing, "--dir", "/root"}, "must not be under /home"},
+		{"dir reaches /home through ..", []string{"--bin-dir", missing, "--dir", "/opt/../home/x"}, "path parts"},
+		{"dir ends in ..", []string{"--bin-dir", missing, "--dir", "/opt/x/.."}, "path parts"},
+		{"dir with a . part", []string{"--bin-dir", missing, "--dir", "/opt/./x"}, "path parts"},
 		{"port zero", []string{"--bin-dir", missing, "--port", "0"}, "--port must be"},
 		{"port not a number", []string{"--bin-dir", missing, "--port", "http"}, "--port must be"},
 		{"missing binary", []string{"--bin-dir", missing}, "missing binary"},
@@ -820,6 +863,11 @@ func TestInstall_SecretsShape(t *testing.T) {
 			t.Errorf("install.sh:%d prints a secret variable: %s", n+1, l)
 		}
 	}
+	// Under set -e a failing command left of && does not stop the script: an install that failed
+	// would still print "installed".
+	if m := regexp.MustCompile(`(?m)^\s*install [^\n]*&&`).FindString(script); m != "" {
+		t.Errorf("install.sh chains install with &&, which set -e does not stop on: %s", strings.TrimSpace(m))
+	}
 	if strings.Contains(script, "rm -rf") || regexp.MustCompile(`\brm\s+-[a-z]*f`).MatchString(script) {
 		t.Error("install.sh must never delete anything (it moves what it replaces to backup-<time>/)")
 	}
@@ -1048,7 +1096,7 @@ func TestInstall_RefusesAnUnsafeExistingDir(t *testing.T) {
 func renderUnit(t *testing.T, fn, port string) (map[string][]string, []string) {
 	t.Helper()
 	script := `source ./install.sh
-DIR=/opt/keyorix-demo; STATE=$DIR/state; PKI=$DIR/pki; ENVF=$DIR/env; CA_DIR=$PKI/ca; LEAF_DIR=$PKI/leaf
+DIR=/opt/keyorix-demo; STATE=$DIR/state; PKI=$DIR/pki; ENVF=$DIR/env; CA_DIR=$PKI/ca; LEAF_DIR=$PKI/leaf; LOG_DIR=$DIR/log
 UNIT=keyorix-lan-keyorix-demo; SVC_USER=keyorix-lan; PORT=` + port + `; MARKER="# keyorix demo-lan install.sh dir=$DIR"
 ` + fn
 	out, code := run(t, nil, "bash", "-c", script)
@@ -1108,8 +1156,8 @@ func TestInstall_ServerUnitRunsUnprivileged(t *testing.T) {
 	}
 	hidden := strings.Fields(one(t, kv, "InaccessiblePaths"))
 	sort.Strings(hidden)
-	if strings.Join(hidden, " ") != "/opt/keyorix-demo/env /opt/keyorix-demo/pki/ca" {
-		t.Errorf("InaccessiblePaths=%v, want the CA directory and the EnvironmentFile", hidden)
+	if strings.Join(hidden, " ") != "/opt/keyorix-demo/env /opt/keyorix-demo/log /opt/keyorix-demo/pki/ca" {
+		t.Errorf("InaccessiblePaths=%v, want the CA directory, the EnvironmentFile and the log directory", hidden)
 	}
 	// A port below 1024 needs exactly one capability, and nothing more.
 	kv, _ = renderUnit(t, "server_unit", "443")
@@ -1139,4 +1187,176 @@ func fileGID(t *testing.T, path string) int {
 		t.Fatalf("group of %s: %q", path, out)
 	}
 	return gid
+}
+
+// systemd opens a StandardOutput=/StandardError= file as root, before it drops to the server
+// user. A file in a directory the server can write would let a compromised server swap it for
+// a link to any root file (authorized_keys, cron.d) and have root append to it on the next
+// restart. Every file target must lie outside the server's writable paths, in a directory it
+// cannot even see.
+func TestInstall_ServerLogIsNotWritableByTheServer(t *testing.T) {
+	if !strings.Contains(string(readBytes(t, "install.sh")), `LOG_DIR="$DIR/log"`) {
+		t.Fatal(`install.sh main() no longer sets LOG_DIR="$DIR/log" as renderUnit does: update both`)
+	}
+	kv, _ := renderUnit(t, "server_unit", "8080")
+	writable := append(strings.Fields(one(t, kv, "ReadWritePaths")), "/opt/keyorix-demo/state", one(t, kv, "WorkingDirectory"))
+	hidden := strings.Fields(one(t, kv, "InaccessiblePaths"))
+	under := func(p string, dirs []string) bool {
+		for _, d := range dirs {
+			if p == d || strings.HasPrefix(p, strings.TrimSuffix(d, "/")+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, key := range []string{"StandardOutput", "StandardError"} {
+		v := one(t, kv, key)
+		kind, path, isFile := strings.Cut(v, ":")
+		if !isFile {
+			if v != "journal" && v != "null" && v != "inherit" {
+				t.Errorf("%s=%q: want journal or a file outside the server's paths", key, v)
+			}
+			continue
+		}
+		if kind != "append" && kind != "file" && kind != "truncate" {
+			t.Errorf("%s=%q: unexpected kind %q", key, v, kind)
+		}
+		if under(path, writable) {
+			t.Errorf("%s=%q: the file is under a path the server can write (%v); root opens it", key, v, writable)
+		}
+		if !under(path, hidden) {
+			t.Errorf("%s=%q: its directory is not in InaccessiblePaths (%v)", key, v, hidden)
+		}
+	}
+}
+
+// root_log_dir makes the log directory root's alone and refuses one that is a link or holds one.
+func TestInstall_RootLogDir(t *testing.T) {
+	root := t.TempDir()
+	logDir := filepath.Join(root, "log")
+	if out, code := run(t, nil, "bash", "-c", `source ./install.sh; root_log_dir "$1"`, "x", logDir); code != 0 {
+		t.Fatalf("root_log_dir (exit %d): %s", code, out)
+	}
+	if m := perm(t, logDir); m != 0o700 {
+		t.Errorf("log directory mode %o, want 700", m)
+	}
+	if m := perm(t, filepath.Join(logDir, "server.log")); m != 0o600 {
+		t.Errorf("server.log mode %o, want 600", m)
+	}
+	sentinel := filepath.Join(root, "sentinel")
+	if err := os.WriteFile(sentinel, []byte("root's file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	planted := filepath.Join(root, "planted")
+	if err := os.Mkdir(planted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sentinel, filepath.Join(planted, "server.log")); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(root, "linkdir")
+	if err := os.Symlink(planted, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{planted, linkDir} {
+		if out, code := run(t, nil, "bash", "-c", `source ./install.sh; root_log_dir "$1"`, "x", d); code == 0 || !strings.Contains(out, "move it aside") {
+			t.Errorf("root_log_dir %s (exit %d) accepted a link: %s", filepath.Base(d), code, out)
+		}
+	}
+	if got := readBytes(t, sentinel); string(got) != "root's file" || perm(t, sentinel) != 0o644 {
+		t.Errorf("the link target was changed: %q %o", got, perm(t, sentinel))
+	}
+}
+
+// The fresh-install branch writes into state/ as root (install.log, metrics-token, keyorix.yaml).
+// A state/ the server user owns (an earlier install whose keyorix.db it deleted) may hold links
+// to root's files: fresh_state moves it aside and starts from an empty root-only one. Faking
+// another owner needs root, so the planted link stands for it (owned_by_me_alone checks both).
+func TestInstall_FreshBranchNeverWritesThroughAServiceOwnedState(t *testing.T) {
+	root := t.TempDir()
+	sentinel := filepath.Join(root, "authorized_keys")
+	if err := os.WriteFile(sentinel, []byte("root's file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, link string }{
+		{"link at the top", "install.log"},
+		{"link in a subdirectory", filepath.Join("keys", "x")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "demo")
+			state, backup := filepath.Join(dir, "state"), filepath.Join(dir, "backup-x")
+			if err := os.MkdirAll(filepath.Join(state, filepath.Dir(tc.link)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(sentinel, filepath.Join(state, tc.link)); err != nil {
+				t.Fatal(err)
+			}
+			out, code := run(t, nil, "bash", "-c", `source ./install.sh; fresh_state "$1" "$2"
+: > "$1/install.log"; chmod 600 "$1/install.log"; printf x > "$1/metrics-token"`, "x", state, backup)
+			if code != 0 || !strings.Contains(out, "moved the earlier") {
+				t.Fatalf("fresh_state (exit %d): %s", code, out)
+			}
+			if got := readBytes(t, sentinel); string(got) != "root's file" || perm(t, sentinel) != 0o644 {
+				t.Fatalf("root wrote through the planted link: %q %o", got, perm(t, sentinel))
+			}
+			if fi, err := os.Lstat(filepath.Join(backup, "state", tc.link)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("the earlier state/ was not kept under the backup: %v", err)
+			}
+			if m := perm(t, state); m != 0o700 {
+				t.Errorf("new state/ mode %o, want 700", m)
+			}
+			if m := perm(t, backup); m != 0o700 {
+				t.Errorf("backup mode %o, want 700", m)
+			}
+		})
+	}
+	// A state/ that is root's alone (a first install, or one that failed before the handover) is
+	// kept as it is.
+	state := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(filepath.Join(state, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "install.log"), []byte("earlier run"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := run(t, nil, "bash", "-c", `source ./install.sh; fresh_state "$1" "$1.bk"`, "x", state); code != 0 || strings.Contains(out, "moved") {
+		t.Errorf("a root-only state/ was moved (exit %d): %s", code, out)
+	}
+	if got := readBytes(t, filepath.Join(state, "install.log")); string(got) != "earlier run" {
+		t.Errorf("a root-only state/ lost its files: %q", got)
+	}
+	// main() calls it before the first write of the fresh branch.
+	script := string(readBytes(t, "install.sh"))
+	fresh := strings.Index(script, `fresh_state "$STATE" "$BACKUP"`)
+	firstWrite := strings.Index(script, `> "$STATE/metrics-token"`)
+	if fresh < 0 || firstWrite < 0 || fresh > firstWrite || fresh < strings.Index(script, `if [ -e "$STATE/keyorix.db" ]; then`) {
+		t.Error(`install.sh must call fresh_state "$STATE" "$BACKUP" at the start of the fresh-install branch, before it writes into $STATE`)
+	}
+}
+
+// Only the short hostname is taken automatically: a detected name with a dot goes into the CA's
+// name constraints unseen, and one equal to a parent domain would let the CA sign below it.
+func TestInstall_CertificateNamesTakeNoDottedNameUnasked(t *testing.T) {
+	names := func(short, arg string) string {
+		t.Helper()
+		stubs := stubDir(t, map[string]string{"hostname": `case "$1" in -s) echo "` + short + `" ;; -f) echo "box.corp.lan" ;; *) echo "` + short + `" ;; esac`})
+		out, code := run(t, []string{"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH")}, "bash", "-c", `source ./install.sh; box_dns_names "$1" 2>/dev/null`, "x", arg)
+		if code != 0 {
+			t.Fatalf("box_dns_names (exit %d): %s", code, out)
+		}
+		return strings.Join(strings.Fields(out), " ")
+	}
+	for _, tc := range []struct{ short, arg, want string }{
+		{"demo-box", "", "demo-box"},
+		{"corp.lan", "", ""},
+		{"corp.lan", "demo-box.corp.lan", "demo-box.corp.lan"},
+		{"demo-box", "demo-box.lan", "demo-box.lan demo-box"},
+		{"demo-box", "demo-box", "demo-box"},
+		{"localhost", "", ""},
+		{"1234", "", ""},
+	} {
+		if got := names(tc.short, tc.arg); got != tc.want {
+			t.Errorf("short %q, --hostname %q: names %q, want %q", tc.short, tc.arg, got, tc.want)
+		}
+	}
 }

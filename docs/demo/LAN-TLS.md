@@ -29,6 +29,11 @@ Options: `--dir` (default `/opt/keyorix-demo`), `--port` (default 8080), `--host
 (one more DNS name for the certificate), `--ip ADDR` (only for a box with several
 addresses), `--reuse`, `--new-ca`.
 
+The certificate names are the address, `--hostname` and the box's short hostname. A detected
+name with a dot (the FQDN) is not used unless you pass it as `--hostname`: it also goes into
+the CA's name constraints, and one equal to a parent domain (`corp.lan`) would let the CA sign
+for every name below it.
+
 It detects the box's own address (`ip route get`, else `hostname -I`); nothing is hard-coded.
 At the end it prints the URL, the CA file, the CA's SHA-256 fingerprint and the trust commands
 below, with `DEMO READY` when `scripts/demo/check.sh --used` passes. It takes a few minutes: the
@@ -61,7 +66,8 @@ Firefox keeps its own store: Settings, Privacy & Security, Certificates, Import 
   pki/ca/                 ca.key (0600, directory 0700, root only) and ca.crt: signs the server certificate, nothing else
   pki/leaf/               server.crt, server.key (root:keyorix-lan 0640, directory 0750); replaced ones in old/<time>/ (root only)
   env                     0600 root EnvironmentFile: master password, bootstrap token (generated, never printed)
-  state/                  the server's own (keyorix-lan, 0700): keyorix.yaml, keyorix.db, keys/, server.log, install.log
+  state/                  the server's own (keyorix-lan, 0700): keyorix.yaml, keyorix.db, keys/, install.log
+  log/                    0700 root: server.log (systemd opens it as root and hands the server only the descriptor)
   seed/                   0700 root: state.env, admin-mfa, demo-passwords, the CLI login of the seed and check
   backup-<time>/          anything a re-run replaced (0700 root)
   .keyorix-demo-lan       marks the directory as this installer's
@@ -71,7 +77,9 @@ The unit is `keyorix-lan-<dir name>.service` (`Restart=always`, enabled), with a
 `...-renew.timer`. The server runs as the system user `keyorix-lan` (created if missing), not
 as root: no capabilities (only `CAP_NET_BIND_SERVICE` when `--port` is below 1024),
 `NoNewPrivileges`, `ProtectSystem=strict` with only `state/` writable, `ProtectHome`, and the CA
-directory and `env` made inaccessible to it. The renewal before every start
+directory, `env` and `log/` made inaccessible to it. The log is outside `state/` because systemd
+opens it as root: in a directory the server could write, a link it planted would make root
+append to any file. The renewal before every start
 (`ExecStartPre=+.../pki.sh renew`) and the daily timer run as root: they are the only steps that
 use the CA key.
 
@@ -93,6 +101,7 @@ use the CA key.
   nothing at renewal**.
 - If the box gets a new address, the old CA cannot sign for it. `install.sh --reuse --new-ca`
   makes a new CA (the old one is kept in `pki/ca/old/`) and every client trusts the new CA once.
+  `--new-ca` always makes a new CA, also when the old one still permits every name.
 - The same applies before the CA's own end (10 years): from 90 days before it, every renewal
   (the daily timer, each start) logs a WARNING saying so. Once it has expired no certificate can
   be issued, the renewal fails with that instruction and the server does not start until
@@ -103,6 +112,10 @@ use the CA key.
 - With an existing `state/keyorix.db` the installer refuses and changes nothing. `--reuse` keeps
   the config, data and secrets and refreshes the binaries, scripts, certificate and unit (the
   seed is idempotent). Replaced files are copied to `backup-<time>/`; nothing is deleted.
+- A fresh install over a `state/` without `keyorix.db` that is not root's alone (an earlier
+  install's, now owned by `keyorix-lan`) moves it to `backup-<time>/state/` first and starts
+  from an empty one: the installer writes into `state/` as root and never through anything the
+  server could have placed there.
 - A port that is already in use, a missing binary, a macOS binary instead of a Linux one, no
   systemd, or not being root each stop it with a message before anything is written.
 - An existing `--dir` must be root's, writable by nobody else and empty (or an earlier install):
@@ -111,6 +124,13 @@ use the CA key.
 - The demo logins are the repository's public demo passwords, with MFA on (the TOTP setup key is
   in `seed/admin-mfa`). `/metrics` is protected by a generated token; rate limiting stays as the
   demo config sets it. Keep the box off untrusted networks.
+- Demo-only settings from `scripts/demo/native-up.sh` stay on although the server listens on
+  the LAN: the server trusts OIDC tokens from the stand-in CI issuer `http://127.0.0.1:18520`
+  (for `scripts/demo/scenario-oidc-federation.sh`), so any process on the box that can listen
+  on 127.0.0.1:18520 can mint tokens the server accepts; and dynamic secrets may target
+  private-network addresses. Do not give other users a shell on the box. For a pilot, remove
+  the `oidc:` block and `insecure_allow_private_network_dynamic_secret_targets` from
+  `state/keyorix.yaml` and restart the unit.
 
 ## Not covered
 
