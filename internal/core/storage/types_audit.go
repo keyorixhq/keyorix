@@ -48,8 +48,9 @@ type AuditFilter struct {
 	ResourceType *string
 	// ExcludeSystemJobEvents drops the scheduler's own "job ran" rows: event_type
 	// admin_job.* whose displayed actor kind is "system" (#4184). An admin-triggered
-	// run (a real user id on the row) is kept. Read-side only: the audit log page
-	// never sets it, so every stored row stays listable there.
+	// run (a real user id on the row) is kept. Read-side only. The dashboard and
+	// GET /audit/logs (unless include_system_jobs=true) set it; export, verify and
+	// the chain head never do, so every stored row stays reachable there.
 	ExcludeSystemJobEvents bool
 
 	// Before is the keyset cursor of the newest-first order (event_time DESC,

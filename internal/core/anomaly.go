@@ -323,7 +323,7 @@ func (d *AnomalyDetector) auditBusinessHoursConfig(ctx context.Context, tz strin
 type accessBaseline struct {
 	knownIPs   map[string]bool
 	knownUsers map[string]bool
-	dailyAvg   float64 // average accesses per day over last 7 days
+	dailyAvg   float64 // average value reads (action "read") per day over last 7 days
 }
 
 // RunDetection analyses SecretAccessLog over the configured lookback window and emits
@@ -483,21 +483,23 @@ func (d *AnomalyDetector) detectOneSecretAnomalies(ctx context.Context, secret m
 		lookbackLogs = logsSince(recentLogs, lookbackStart)
 	}
 	// Per-secret aggregate: a read-volume spike for the window vs. the learned baseline
-	// (one alert per secret per pass, not per access).
-	if alert := volumeSpikeAlert(secret, len(lookbackLogs), baseline, d.effectiveVolumeMinCount(), now); alert != nil {
+	// (one alert per secret per pass, not per access). Only value reads count: the
+	// alert says "reads", and a burst of creates/rotations is not one (#4808).
+	if alert := volumeSpikeAlert(secret, len(readLogs(lookbackLogs)), baseline, d.effectiveVolumeMinCount(), now); alert != nil {
 		if err := d.storage.CreateAnomalyAlert(ctx, alert); err != nil {
 			failures++
 		}
 	}
 	// ANOMALY-06 cumulative rate rule: count accesses over the last 24h from
 	// baselineLogs (which covers 30 days) so we catch sustained low-rate exfiltration
-	// that stays below the per-hour floor on every individual pass.
+	// that stays below the per-hour floor on every individual pass. Value reads only,
+	// as for frequency_spike above.
 	window24h := now.Add(-24 * time.Hour)
-	logs24h := logsSince(baselineLogs, window24h)
-	// Also include any logs in the current detection window (recentLogs) that fall
+	logs24h := readLogs(logsSince(baselineLogs, window24h))
+	// Also include any reads in the current detection window (recentLogs) that fall
 	// within the last 24h — the baseline query may exclude the live window on some
 	// storage implementations.
-	for _, lg := range lookbackLogs {
+	for _, lg := range readLogs(lookbackLogs) {
 		if !lg.AccessTime.Before(window24h) {
 			logs24h = append(logs24h, lg)
 		}
@@ -636,6 +638,25 @@ func logsBefore(logs []models.SecretAccessLog, t time.Time) []models.SecretAcces
 	return out
 }
 
+// accessActionRead is the secret_access_logs action written for a value read
+// (LogSecretReadWithProject). It is the only read-class action: create, update,
+// rotate and delete are mutations, and versions_list / metadata_read
+// (AccessActionVersionsList, AccessActionMetadataRead) disclose no value.
+const accessActionRead = "read"
+
+// readLogs returns the value reads among logs, preserving order. The two volume
+// rules (frequency_spike, cumulative_rate) word their alerts as "reads", so they
+// must count exactly these rows and not the secret's whole access log (#4808).
+func readLogs(logs []models.SecretAccessLog) []models.SecretAccessLog {
+	out := make([]models.SecretAccessLog, 0, len(logs))
+	for _, lg := range logs {
+		if lg.Action == accessActionRead {
+			out = append(out, lg)
+		}
+	}
+	return out
+}
+
 // logsSince returns the access logs whose AccessTime is at or after t, preserving
 // order. Used to compute a 24h rolling count from the already-fetched baseline slice
 // without an extra storage query.
@@ -657,8 +678,8 @@ func logsSince(logs []models.SecretAccessLog, t time.Time) []models.SecretAccess
 // repeatedly-observed presence spanning the full quarantine period.
 const baselineMinSeen = 3
 
-// countBaselineAccesses tallies IP/user occurrences and the 7-day access count
-// across the pre-quarantine historical window (before trustCutoff). It is the
+// countBaselineAccesses tallies IP/user occurrences (every action) and the 7-day
+// value-read count across the pre-quarantine historical window (before trustCutoff). It is the
 // inner counting pass factored out of buildBaseline to keep cognitive complexity low.
 func countBaselineAccesses(logs []models.SecretAccessLog, windowStart, trustCutoff, sevenDaysAgo time.Time) (ipCount, userCount map[string]int, recentCount int) {
 	ipCount = make(map[string]int)
@@ -676,7 +697,11 @@ func countBaselineAccesses(logs []models.SecretAccessLog, windowStart, trustCuto
 		if log.AccessedBy != "" {
 			userCount[log.AccessedBy]++
 		}
-		if log.AccessTime.After(sevenDaysAgo) {
+		// The volume rules count value reads only (readLogs), so their baseline must
+		// too: otherwise value-less lookups raise both thresholds while never
+		// tripping either rule themselves. knownIPs/knownUsers above still learn
+		// from every action.
+		if log.Action == accessActionRead && log.AccessTime.After(sevenDaysAgo) {
 			recentCount++
 		}
 	}
@@ -704,7 +729,9 @@ func countBaselineAccesses(logs []models.SecretAccessLog, windowStart, trustCuto
 // attacker from generating one carefully-timed historical access to permanently silence
 // the new_ip/new_user rules.
 //
-// dailyAvg counts only accesses that are OUTSIDE the quarantine window (older than
+// dailyAvg counts only value reads (action "read"), the same class the volume rules
+// count in their window, so value-less lookups cannot raise the bar a read burst
+// must clear. It also counts only reads OUTSIDE the quarantine window (older than
 // trustCutoff) to prevent warm-up accesses during quarantine from inflating the volume
 // baseline, which would in turn raise the spike threshold and blind the spike detector.
 func buildBaseline(logs []models.SecretAccessLog, now, windowStart time.Time, quarantine time.Duration) accessBaseline {
