@@ -19,16 +19,24 @@ import (
 // (dynamic.Contain, applied by dynamic.New) is then the only defence. This drives the
 // real MySQL engine against a hostile server that negotiates TLS first and then sends
 // the malformed replies of myCases, and checks what core would see: no panic escapes
-// and a contained panic is the typed error without target bytes. It does not assert
-// that the connection of a panicked call is released: database/sql never gets that
-// connection back from the panicking driver, so it stays open until the target drops it
-// (reported to the coordinator as a third-party finding, not worked around here).
+// and a contained panic is the typed error without target bytes.
+//
+// DBCLIENT-CLOSE-NOV-4: it also asserts the connection is released. A panicking driver
+// never hands its connection back to database/sql, so before ConnTracker (conntrack.go)
+// the dialed connection stayed open until the hostile server's own 3 s deadline. A
+// contained panic must now return well before that deadline, and the server must see
+// the client close every connection (stages that keep reading: "query").
 //
 // Two frames are left out: column-count-huge and prepare-ok-huge-param-count make the
 // driver size an allocation from an attacker-announced count, which is exactly what the
 // plaintext guard prevents and nothing prevents here; running them would risk the
 // runner's memory instead of testing containment (an allocation failure is not a panic
 // recover can catch).
+
+// releaseBudget is how long a contained panic may take to return, and how long the
+// server may wait to see the client's close. The hostile server holds a connection for
+// 3 s and the client timeouts are 2 s, so a connection held until either is a leak.
+const releaseBudget = 1500 * time.Millisecond
 
 var tlsSkippedCases = map[string]bool{
 	"column-count-huge":           true,
@@ -57,7 +65,8 @@ func TestHostileMySQLOverTLSNeverPanicsIntoCaller(t *testing.T) {
 			for _, op := range ops {
 				t.Run(tc.name+"/"+op.name, func(t *testing.T) {
 					t.Parallel()
-					host, port, handshakes := dynamictest.ServeMySQLTLS(t, tc.stage, tc.frame)
+					srv := dynamictest.ServeMySQLTLSObserved(t, tc.stage, tc.frame)
+					host, port, handshakes := srv.Host, srv.Port, &srv.Handshakes
 					eng, err := dynamic.New("mysql", true, true)
 					if err != nil {
 						t.Fatalf("dynamic.New: %v", err)
@@ -67,14 +76,19 @@ func TestHostileMySQLOverTLSNeverPanicsIntoCaller(t *testing.T) {
 					defer cancel()
 
 					var opErr error
+					start := time.Now()
 					if panicked, val := callEngine(func() { opErr = op.run(ctx, eng, dsn) }); panicked {
 						t.Fatalf("PANIC escaped mysql.%s over TLS on %q: %T", op.name, tc.name, val)
 					}
+					elapsed := time.Since(start)
 					if handshakes.Load() == 0 {
 						t.Fatalf("no TLS handshake reached the hostile server: the case does not exercise the TLS path (err: %v)", opErr)
 					}
 					if errors.Is(opErr, dynamic.ErrEngineClientPanic) {
 						contained.Add(1)
+						if elapsed > releaseBudget {
+							t.Errorf("contained panic returned after %v: the dialed connection was held until the server deadline (want < %v)", elapsed, releaseBudget)
+						}
 						var pe *dynamic.EngineClientPanicError
 						if !errors.As(opErr, &pe) || pe.Name != "mysql" || pe.Op != op.name {
 							t.Errorf("want *EngineClientPanicError{mysql, %s}, got %#v", op.name, opErr)
@@ -83,6 +97,11 @@ func TestHostileMySQLOverTLSNeverPanicsIntoCaller(t *testing.T) {
 							if strings.Contains(opErr.Error(), leak) {
 								t.Errorf("contained-panic error leaks %q: %v", leak, opErr)
 							}
+						}
+					}
+					if tc.stage == "query" {
+						if accepted, closed := srv.WaitPeerClosed(releaseBudget); closed < accepted {
+							t.Errorf("server saw %d of %d connections closed by the client (the others stayed open until its deadline)", closed, accepted)
 						}
 					}
 				})

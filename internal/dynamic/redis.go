@@ -61,10 +61,14 @@ func (e *RedisEngine) SupportsNativeExpiry() bool { return false }
 // redisOpTimeout bounds connect/ping and each ACL command at issue/revoke time.
 const redisOpTimeout = 10 * time.Second
 
+// connectRedisAdmin opens Issue's admin connection. A variable so tests can hand Issue
+// a client whose library panics (see openMySQLAdmin).
+var connectRedisAdmin = connectRedis
+
 func (e *RedisEngine) Issue(ctx context.Context, adminDSN, creationTemplate string, _ time.Duration) (Credential, string, error) {
 	rules := parseRedisACLRules(creationTemplate)
 
-	client, err := connectRedis(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport)
+	client, err := connectRedisAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport)
 	if err != nil {
 		return Credential{}, "", err
 	}

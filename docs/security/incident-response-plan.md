@@ -291,8 +291,25 @@ checkpoint under the new KEK-derived key. Afterwards `admin verify-audit
 mark fails its signature under the supplied checkpoint key"), which is the wrong key, not
 tampering. Export the new key with `admin audit export-checkpoint-key`; pass the earlier key
 with `--previous-checkpoint-key-file` to check the old-key signature of the transition record.
-**Still to confirm by test:** the effect on the backup-manifest signing key (an archive taken
-before a rotation, restored after it). `[CONFIRM by test]`
+
+**Verified 2026-11-28 (native, SQLite and PostgreSQL, `origin/main` `7f05d1a8e`,
+`scripts/drills/kek-archive.sh`): a backup taken before `rotate-kek`, restored after it.**
+The backup manifest is signed with a key derived from the KEK, and `admin restore` unwraps that
+KEK from the *archive's own* key files with the passphrase it is given. So `rotate-kek` does not
+invalidate an older archive: it stays bound to the **old** passphrase.
+- With the **new** passphrase it is refused at the unwrap (`failed to unwrap DEK — wrong
+  passphrase or corrupted key file`); nothing on the host changes.
+- With the **old** passphrase it is refused as a rollback (the host's audit trail is ahead of
+  the archive) unless `--allow-rollback` is given. With it, the restore succeeds, the manifest
+  verifies and `verify-audit` reads `VALID`, the override is audited as
+  `admin.restore_rollback_override` — **and the host is back on the old key set: the old
+  passphrase starts the server, the new one is refused, the rotation is undone, and every write
+  since the archive is gone.**
+- An archive taken after the rotation needs the new passphrase in the same way.
+
+For this scenario, do not restore a pre-rotation archive over the rotated host and keep it
+running: that puts the leaked KEK back in service. Restore it onto a separate host to recover
+data, and treat every pre-rotation archive as readable by whoever holds the old KEK.
 
 ### 8.2 Audit-chain break
 

@@ -84,20 +84,12 @@ func FuzzAWSSMHostileEndpoint(f *testing.F) {
 }
 
 // awssmKnown lists this target's triaged, still-open findings (hostile.Known;
-// issue-ready text in the m32 report). Each has a reproducer test below.
-var awssmKnown = []hostile.Known{{
-	// HARDENING: smithy's awsJson1_1 deserializer quotes the unexpected token
-	// (`expected '{' ... got "<token>"`) and GetSecret wraps it with %w
-	// (awssm.go, the GetSecretValue error). The text reaches the server log via
-	// ReadFederatedSecret's log.Printf; the HTTP/gRPC response is clientSafe()d
-	// and the audit row is generic. Only backend-chosen bytes are echoed.
-	ID:          "HK-AWSSM-DESERIALIZE-ECHO",
-	Class:       "HARDENING",
-	Prefix:      `O7 LEAK: AWSSecretsManagerConnector.GetSecret: error text contains "` + hostile.Canary + `"`,
-	ErrContains: "deserialization failed",
-	// Input 828b725a61403e37: the whole 200 body is the canary JSON string.
-	Repro: hostile.Program{Route: 48, Ops: []hostile.Op{{Code: 57}}},
-}}
+// issue-ready text in the m32 report). Each has a reproducer test below. It is empty:
+// HK-AWSSM-DESERIALIZE-ECHO (the SDK's deserialization error quoting the response body, and
+// GetSecret wrapping it with %w) was fixed by sdkSafeError (awssm.go, KFZ-2026-191); its
+// program, input 828b725a61403e37, stays as a regression seed and the O7 oracle now guards
+// it. TestAWSSM_SDKErrorDoesNotEchoResponseBody pins the effect.
+var awssmKnown []hostile.Known
 
 // runAWSSMHostile runs one program against the real SDK client and applies
 // the target's oracles; the caller calls Finish (fuzz) or Evaluate (reproducer).

@@ -68,12 +68,16 @@ const mongoAuthDB = "admin"
 // mongoConnectTimeout bounds the connect+ping and each command at issue/revoke time.
 const mongoConnectTimeout = 10 * time.Second
 
+// connectMongoAdmin opens Issue's admin connection. A variable so tests can hand Issue
+// a client whose library panics (see openMySQLAdmin).
+var connectMongoAdmin = connectMongo
+
 func (e *MongoEngine) Issue(ctx context.Context, adminDSN, creationTemplate string, _ time.Duration) (Credential, string, error) {
 	roles, err := parseMongoRoles(creationTemplate)
 	if err != nil {
 		return Credential{}, "", err
 	}
-	client, err := connectMongo(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport)
+	client, err := connectMongoAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport)
 	if err != nil {
 		return Credential{}, "", err
 	}
