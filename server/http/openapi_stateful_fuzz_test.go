@@ -47,7 +47,6 @@ package http
 //                                   (default: <os.TempDir()>/osf_findings.log)
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -893,12 +892,15 @@ func osReport(t *testing.T, key, format string, args ...any) {
 
 func osExec(w *osWorld, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	var logs bytes.Buffer
+	// lockedBuffer, not bytes.Buffer: the access-log writer writes to log.Writer()
+	// without the std logger's lock, and a background goroutine from an earlier test
+	// (the last-used coalescer's flush timer) can log while a request is served.
+	var logs lockedBuffer
 	prev := log.Writer()
 	log.SetOutput(&logs)
 	defer func() {
 		log.SetOutput(prev)
-		osLastServerLog = logs.String()
+		osLastServerLog = string(logs.Bytes())
 	}()
 	w.router.ServeHTTP(rec, req)
 	return rec
