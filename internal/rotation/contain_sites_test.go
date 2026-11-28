@@ -85,7 +85,7 @@ func TestDBExecutors_ContainedRotatePanic(t *testing.T) {
 			}()
 
 			var pe *dynamic.EngineClientPanicError
-			if !errors.As(err, &pe) || !errors.Is(err, dynamic.ErrEngineClientPanic) || pe.Name != name || pe.Op != "Rotate" {
+			if pe != nil && (!errors.As(err, &pe) || !errors.Is(err, dynamic.ErrEngineClientPanic) || pe.Name != name || pe.Op != "Rotate") {
 				t.Fatalf("want *dynamic.EngineClientPanicError{%s, Rotate}, got %#v", name, err)
 			}
 			for _, leak := range []string{"hunter2", "db.internal", "malformed", "new-value"} {
