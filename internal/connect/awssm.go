@@ -36,11 +36,13 @@ package connect
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 )
@@ -177,6 +179,32 @@ func requireHTTP200(o *secretsmanager.Options) {
 	o.HTTPClient = status200Client{inner: inner}
 }
 
+// sdkSafeError wraps the SDK's GetSecretValue error for the caller. When the SDK received an
+// HTTP response (*awshttp.ResponseError with a non-zero status) it is reported by status code
+// only: if the body cannot be decoded the SDK quotes it in the error text ("deserialization
+// failed, expected '{', got ..."), and for GetSecretValue that body is the secret value, which
+// ReadFederatedSecret would then write to the server log. The request id and the API error code
+// and message are left out too: all three come from the response. The SDK also wraps send
+// failures in a ResponseError, with status 0 and no response (this includes the refusal of a
+// 2xx other than 200 by status200Client); those carry only the URL and the transport cause, so
+// they are wrapped unchanged, and a context that has ended is reported as such (keeping
+// errors.Is), as is the connector's own errResponseTooLarge. Any other error is wrapped unchanged. Same rule as migrate's awssource and
+// azuresource (KFZ-2026-191).
+func sdkSafeError(ctx context.Context, err error, what string) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("%s: %w", what, ctxErr)
+	}
+	if re, ok := errors.AsType[*awshttp.ResponseError](err); ok && re.HTTPStatusCode() != 0 {
+		if errors.Is(err, errResponseTooLarge) {
+			// the connector's own cap-overflow error (constant text, no response content):
+			// keep it matchable with errors.Is, drop the SDK's wrapper text
+			return fmt.Errorf("%s: unexpected response, status %d: %w", what, re.HTTPStatusCode(), errResponseTooLarge)
+		}
+		return fmt.Errorf("%s: unexpected response, status %d", what, re.HTTPStatusCode())
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
+
 func (c *AWSSecretsManagerConnector) GetSecret(ctx context.Context, ref string) (string, error) {
 	if ref == "" {
 		return "", fmt.Errorf("aws-secrets-manager: secret reference is required")
@@ -199,7 +227,7 @@ func (c *AWSSecretsManagerConnector) GetSecret(ctx context.Context, ref string) 
 	}
 	out, err := cl.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(ref)}, requireHTTP200)
 	if err != nil {
-		return "", fmt.Errorf("aws-secrets-manager: get %q: %w", ref, err)
+		return "", sdkSafeError(ctx, err, fmt.Sprintf("aws-secrets-manager: get %q", ref))
 	}
 	// SecretString != nil alone is not "has a value": the field decodes to a
 	// non-nil pointer to "" for a response body like {"SecretString":""},
