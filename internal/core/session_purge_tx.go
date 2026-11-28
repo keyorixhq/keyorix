@@ -43,3 +43,42 @@ func (c *KeyorixCore) finishSessionPurge(ctx context.Context, userID uint, ev se
 	}
 	c.evictSessionsAndAudit(ctx, userID, ev, evictTombstone, reason)
 }
+
+// reactivationSweep is what sweepCredentialsOnReactivateInTx removed, for the
+// post-commit auth-cache eviction.
+type reactivationSweep struct {
+	sessions  sessionEvictions
+	patHashes []string
+}
+
+// sweepCredentialsOnReactivateInTx revokes every session, PAT and MFA step-up grant
+// userID still holds, on tx, for a transaction that re-enables the account (Andrei
+// 2026-11-28, ask purge-tx-deactivation-leftover-on-reactivate). A deactivation never
+// blocks on its own credential cleanup, so a persistent failure there commits with a
+// row left behind, inert only while the account stays blocked; nothing can be minted
+// for a blocked account, so whatever it holds when it is re-enabled predates the
+// deactivation. A re-enable widens access, so it fails closed: either delete failing
+// fails the transaction with the retryable storage fault and the account stays
+// blocked.
+func sweepCredentialsOnReactivateInTx(ctx context.Context, tx storage.Storage, userID uint) (reactivationSweep, error) {
+	sw := reactivationSweep{sessions: listSessionHashesInTx(ctx, tx, userID)}
+	if err := tx.DeleteSessionsForUserExcept(ctx, userID, 0); err != nil {
+		return sw, &storageReadFault{cause: fmt.Errorf("end the sessions left from before the deactivation: %w", err)}
+	}
+	pats, err := tx.RevokeAllPersonalAccessTokensForUser(ctx, userID)
+	if err != nil {
+		return sw, &storageReadFault{cause: fmt.Errorf("revoke the personal access tokens left from before the deactivation: %w", err)}
+	}
+	sw.patHashes = pats
+	if err := tx.DeleteMFAStepUpGrantsFor(ctx, userID); err != nil {
+		return sw, &storageReadFault{cause: fmt.Errorf("remove the step-up grants left from before the deactivation: %w", err)}
+	}
+	return sw, nil
+}
+
+// finishReactivationSweep evicts what sweepCredentialsOnReactivateInTx revoked from
+// the auth cache, after the commit (tombstones: the credentials are gone).
+func (c *KeyorixCore) finishReactivationSweep(ctx context.Context, userID uint, sw reactivationSweep, reason string) {
+	c.evictSessionsAndAudit(ctx, userID, sw.sessions, evictTombstone, reason)
+	c.invalidateTokenCache(sw.patHashes...)
+}

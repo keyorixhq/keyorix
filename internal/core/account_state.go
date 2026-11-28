@@ -469,12 +469,15 @@ func (c *KeyorixCore) setAccountStateInTx(ctx context.Context, tx storage.Storag
 	needsCacheEvictionSweep := accountStateNeedsEvictionSweep(userID, state)
 	needsCacheClearSweep := !needsCacheEvictionSweep
 	var ev sessionEvictions
+	var from string // the state read under the row lock
 	{
 		// The lock-guarded read is still needed for serialization (row lock + existence
 		// check) even though its returned user struct is no longer written back wholesale.
-		if _, err := tx.LockUserForUpdate(ctx, userID); err != nil {
+		locked, err := tx.LockUserForUpdate(ctx, userID)
+		if err != nil {
 			return sessionEvictions{}, err
 		}
+		from = locked.AccountState
 		if needsCacheEvictionSweep || needsCacheClearSweep {
 			// Capture the user's current session-token HASHES BEFORE mutating so we can
 			// evict their auth-cache entries after commit. The HTTP auth cache fast path
@@ -564,6 +567,16 @@ func (c *KeyorixCore) setAccountStateInTx(ctx context.Context, tx storage.Storag
 			} else {
 				ev.Hashes = append(ev.Hashes, revoked...)
 			}
+		}
+	}
+	if AccountLoginBlocked(userID, from) && !AccountLoginBlocked(userID, state) {
+		// A re-enable (ReactivateUser, suspended -> password_reset_required, ...):
+		// whatever the blocked account still holds predates the block, left by a
+		// cleanup that never blocks; it ends here, fail closed (PURGE-TX-NOV-1). Its
+		// hashes are already in ev (listed above), which the caller's clear sweep
+		// removes from the auth cache after the commit.
+		if _, err := sweepCredentialsOnReactivateInTx(ctx, tx, userID); err != nil {
+			return sessionEvictions{}, err
 		}
 	}
 	return ev, nil

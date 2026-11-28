@@ -19,19 +19,26 @@
   grant deletes run in savepoints of the deactivating transaction, each retried once, and a
   persistent failure is audited (`EventUserDeactivationCleanupFailed`) while the deactivation
   commits (`deprovision_session_purge_in_tx_test.go`, one-off faults; the persistent case:
-  `TestUpdateUser_Deactivation_SucceedsDespiteSessionRevocationFailure`). Only the auth-cache
+  `TestUpdateUser_Deactivation_SucceedsDespiteSessionRevocationFailure`). What such a
+  never-blocked cleanup leaves behind ends at the re-enable: `ReactivateUser` (any
+  login-blocked to unblocked transition in `setAccountStateInTx`), `UpdateUser(IsActive=true)`,
+  SCIM `active=true` and `RestoreUser` revoke every session, PAT and step-up grant the blocked
+  account still holds in their own transaction (`sweepCredentialsOnReactivateInTx`; storage
+  mints none for a blocked account, so all of it predates the block) and fail closed when they
+  cannot (`reactivation_credential_sweep_test.go`). Only the auth-cache
   eviction runs after the commit (best-effort, the delete is the control). Why: R1.16
   (AUDIT-DISCLOSURE-NOV-1, PURGE-TX-NOV-1), same class as #4537: the purge ran after the commit
   and its failure was only logged, so a stolen session survived a change reported as
-  successful, and a deactivation's leftover row authenticated again on reactivation (an IdP
-  `active=true`, `ReactivateUser` and `RestoreUser` revoke nothing). Guard: the tests above and
+  successful, and a deactivation's leftover row authenticated again on reactivation (which
+  revoked nothing; closed by the re-enable sweep, Andrei 2026-11-28). Guard: the tests above and
   `internal/core/guards/session_purge_in_tx_guard_test.go`
   (`TestSessionPurge_SecurityStateChangesPurgeInTheirTransaction`: every post-commit purge
-  helper call is in an argued allowlist, every listed path purges inside a closure). Not
+  helper call carries an argued `// post-commit-purge:` marker, every listed path purges, and
+  every re-enable path sweeps, inside its transaction). Not
   covered: the PAT revocation of `ChangePassword`, which stays post-commit and audited
   (`EventPasswordChangePATRevokeFailed`); `EndSetupSessionIfComplete` (no state change rides
   on it, a survivor is setup-only); the step-up grant purge of `setAccountState`'s
   login-blocking states, `DeleteUser`, `MigrateUserToMachine` and
   `RevokeUserCredentialsForDeactivation`, still post-commit and best-effort (a surviving grant
-  is refused at use while the account is blocked); the recovery-code `DisableMFA` path answers
+  is refused at use while the account is blocked, and swept at the re-enable); the recovery-code `DisableMFA` path answers
   a failed purge like any failed effect there (a generic "invalid code or password", counted).

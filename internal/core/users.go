@@ -815,6 +815,8 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 	// Cleanup errors recorded inside the deactivating transaction and audited
 	// after it commits (DEADLOCK-SHAPE-1: no c.storage/audit call in the closure).
 	var cleanupPatErr, cleanupSessionErr, cleanupGrantErr error
+	// reactivated: what a re-activation swept (sweepCredentialsOnReactivateInTx).
+	var reactivated reactivationSweep
 	switch {
 	case deactivating:
 		// req.IsActive != nil is implied here (deactivating can only be true if
@@ -1011,10 +1013,22 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 				return fmt.Errorf("user %d: %w", req.ID, ErrUserActiveStateConflict)
 			}
 			updated = &next
+			if !wasActive && next.IsActive {
+				// A re-activation ends whatever the inactive account still holds: a
+				// deactivation's cleanup never blocks it, so a row it failed to delete
+				// would authenticate again from here (PURGE-TX-NOV-1). Fail closed.
+				var serr error
+				if reactivated, serr = sweepCredentialsOnReactivateInTx(ctx, tx, req.ID); serr != nil {
+					return serr
+				}
+			}
 			c.writeAuditEventFullOn(ctx, tgt, EventUserUpdated, actorPtr(req.ActorID), nil, nil, "",
 				fmt.Sprintf("updated user %d (%s)", updated.ID, updated.Username))
 			return nil
 		})
+		if err == nil {
+			c.finishReactivationSweep(ctx, req.ID, reactivated, "UpdateUser reactivation")
+		}
 	}
 	if err != nil {
 		if errors.Is(err, ErrUserActiveStateConflict) {
@@ -1470,6 +1484,7 @@ func (c *KeyorixCore) RestoreUser(ctx context.Context, actorID, id uint) error {
 	// grant-shaped: the user.restored row commits in this same transaction or the
 	// user stays deleted.
 	var user *models.User
+	var swept reactivationSweep
 	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if terr := tx.RestoreUser(ctx, id); terr != nil {
 			return terr
@@ -1500,6 +1515,13 @@ func (c *KeyorixCore) RestoreUser(ctx context.Context, actorID, id uint) error {
 		if serr := tx.SetAccountState(ctx, id, AccountPasswordResetRequired, now); serr != nil {
 			return serr
 		}
+		// Whatever the deleted account still holds predates the deletion (a cleanup
+		// that never blocks may have left it): it ends with the restore, fail closed
+		// (PURGE-TX-NOV-1).
+		var serr error
+		if swept, serr = sweepCredentialsOnReactivateInTx(ctx, tx, id); serr != nil {
+			return serr
+		}
 		c.writeAuditEventFullOn(ctx, tgt, EventUserRestored, actorPtr(actorID), nil, nil, "",
 			fmt.Sprintf("restored user %d (%s); password reset required", id, user.Username))
 		return nil
@@ -1516,6 +1538,7 @@ func (c *KeyorixCore) RestoreUser(ctx context.Context, actorID, id uint) error {
 		}
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
+	c.finishReactivationSweep(ctx, id, swept, "RestoreUser")
 	return nil
 }
 

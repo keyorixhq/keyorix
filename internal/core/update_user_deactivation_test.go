@@ -45,6 +45,7 @@ func TestUpdateUser_Deactivation_RevokesSessionsAndPATs(t *testing.T) {
 		&models.GroupRole{},
 		&models.Project{},
 		&models.Environment{},
+		&models.MFAStepUpGrant{},
 	))
 
 	st := store.NewLocalStorage(db)
@@ -133,6 +134,7 @@ func TestUpdateUser_NoRevocation_WhenAlreadyInactive(t *testing.T) {
 		&models.GroupRole{},
 		&models.Project{},
 		&models.Environment{},
+		&models.MFAStepUpGrant{},
 	))
 
 	st := store.NewLocalStorage(db)

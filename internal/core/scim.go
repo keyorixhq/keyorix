@@ -453,8 +453,9 @@ func (c *KeyorixCore) UpdateSCIMUser(ctx context.Context, actorID, id uint, disp
 		// transaction ended from the auth cache, so an offboarded user doesn't keep
 		// access for the cache TTL.
 		c.finishSessionPurge(ctx, id, sessionEv, "", "UpdateSCIMUser")
-		c.invalidateTokenCache(patHashes...)
 	}
+	// The PATs a deactivation revoked, or what a re-enable swept.
+	c.invalidateTokenCache(patHashes...)
 	settle()
 	if split {
 		// Commit 2 of the mixed request: the email (and displayName) change, fail closed,
@@ -574,6 +575,17 @@ func (c *KeyorixCore) scimUpdateUserTx(ctx context.Context, tx storage.Storage, 
 		if err != nil {
 			return nil, false, nil, err
 		}
+	}
+	if !wasActive && user.IsActive {
+		// An IdP re-enable ends whatever the inactive account still holds (left by a
+		// deactivation whose cleanup never blocks), fail closed (PURGE-TX-NOV-1). The
+		// hashes go back with patHashes for the same post-commit tombstoning; a failed
+		// session listing only skips that eviction (the rows are gone either way).
+		sw, serr := sweepCredentialsOnReactivateInTx(ctx, tx, id)
+		if serr != nil {
+			return nil, false, nil, serr
+		}
+		patHashes = append(append(patHashes, sw.sessions.Hashes...), sw.patHashes...)
 	}
 	return user, deactivated, patHashes, nil
 }

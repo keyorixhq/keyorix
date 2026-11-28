@@ -68,16 +68,31 @@ var inTxPurgePaths = []string{
 
 const inTxPurgeHelper = "purgeSessionsAndStepUpGrantsInTx"
 
+// reEnableSweepPaths are the re-enable paths (Andrei 2026-11-28, ask
+// purge-tx-deactivation-leftover-on-reactivate): each must call reEnableSweepHelper
+// inside a function literal or in a function that is handed the transaction (a
+// `tx storage.Storage` parameter): ReactivateUser reaches it through
+// setAccountStateInTx, SCIM active=true through scimUpdateUserTx.
+var reEnableSweepPaths = []string{
+	"setAccountStateInTx",
+	"UpdateUser",
+	"scimUpdateUserTx",
+	"RestoreUser",
+}
+
+const reEnableSweepHelper = "sweepCredentialsOnReactivateInTx"
+
 // purgeScan is what one pass over the sources found.
 type purgeScan struct {
 	unmarked map[string][]string // "helper@func" -> positions of calls without a marker
 	inTx     map[string]bool     // func -> calls inTxPurgeHelper inside a func literal
+	inTxSwp  map[string]bool     // func -> calls reEnableSweepHelper in a transaction
 	declared map[string]bool     // every top-level function/method name
 }
 
 func scanSessionPurges(t *testing.T, files []string) purgeScan {
 	t.Helper()
-	s := purgeScan{unmarked: map[string][]string{}, inTx: map[string]bool{}, declared: map[string]bool{}}
+	s := purgeScan{unmarked: map[string][]string{}, inTx: map[string]bool{}, inTxSwp: map[string]bool{}, declared: map[string]bool{}}
 	fset := token.NewFileSet()
 	for _, path := range files {
 		src, err := os.ReadFile(path)
@@ -96,6 +111,7 @@ func scanSessionPurges(t *testing.T, files []string) purgeScan {
 			}
 			name := fd.Name.Name
 			s.declared[name] = true
+			txParam := hasTxParam(fd)
 			var walk func(n ast.Node, inLit bool)
 			walk = func(n ast.Node, inLit bool) {
 				ast.Inspect(n, func(m ast.Node) bool {
@@ -117,6 +133,9 @@ func scanSessionPurges(t *testing.T, files []string) purgeScan {
 						if callee == inTxPurgeHelper && inLit {
 							s.inTx[name] = true
 						}
+						if callee == reEnableSweepHelper && (inLit || txParam) {
+							s.inTxSwp[name] = true
+						}
 					}
 					return true
 				})
@@ -137,6 +156,22 @@ func hasPostCommitPurgeMarker(lines []string, line int) bool {
 	return strings.HasPrefix(prev, postCommitPurgeMarker) && strings.TrimSpace(strings.TrimPrefix(prev, postCommitPurgeMarker)) != ""
 }
 
+// hasTxParam reports whether fd takes a `tx storage.Storage` parameter.
+func hasTxParam(fd *ast.FuncDecl) bool {
+	for _, f := range fd.Type.Params.List {
+		sel, ok := f.Type.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Storage" {
+			continue
+		}
+		for _, n := range f.Names {
+			if n.Name == "tx" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func purgeCalleeName(fun ast.Expr) string {
 	switch f := fun.(type) {
 	case *ast.Ident:
@@ -148,7 +183,7 @@ func purgeCalleeName(fun ast.Expr) string {
 }
 
 // sessionPurgeViolations applies rules 1 and 2 to a scan.
-func sessionPurgeViolations(s purgeScan, paths []string) []string {
+func sessionPurgeViolations(s purgeScan, paths, sweepPaths []string) []string {
 	var out []string
 	for key, at := range s.unmarked {
 		out = append(out, "post-commit purge "+key+" at "+at[0]+": purge in the change's own transaction (purgeSessionsAndStepUpGrantsInTx), or put `"+postCommitPurgeMarker+" <reason>` on the line above the call")
@@ -161,6 +196,14 @@ func sessionPurgeViolations(s purgeScan, paths []string) []string {
 			out = append(out, fn+" no longer calls "+inTxPurgeHelper+" inside its transaction callback (R1.16: the purge must commit with the change)")
 		}
 	}
+	for _, fn := range sweepPaths {
+		switch {
+		case !s.declared[fn]:
+			out = append(out, "reEnableSweepPaths names "+fn+", which is no longer declared: update the list and the invariant")
+		case !s.inTxSwp[fn]:
+			out = append(out, fn+" no longer calls "+reEnableSweepHelper+" in its transaction (a re-enable must end what the blocked account still holds)")
+		}
+	}
 	sort.Strings(out)
 	return out
 }
@@ -168,7 +211,7 @@ func sessionPurgeViolations(s purgeScan, paths []string) []string {
 func TestSessionPurge_SecurityStateChangesPurgeInTheirTransaction(t *testing.T) {
 	g := guardrules.Rollout(t)
 	s := scanSessionPurges(t, coreFamilySources(t))
-	for _, v := range sessionPurgeViolations(s, inTxPurgePaths) {
+	for _, v := range sessionPurgeViolations(s, inTxPurgePaths, reEnableSweepPaths) {
 		g.Errorf("%s", v)
 	}
 	t.Logf("scanned: %d unmarked post-commit purge caller(s), %d in-transaction purge path(s)", len(s.unmarked), len(s.inTx))
@@ -195,15 +238,24 @@ func (c *KeyorixCore) NewPostCommit(ctx context.Context) {
 	// post-commit-purge:
 	purgeStepUpGrants(ctx, c.storage, 1)
 }
+func (c *KeyorixCore) SweepInTx(ctx context.Context, tx storage.Storage) error {
+	_, err := sweepCredentialsOnReactivateInTx(ctx, tx, 1)
+	return err
+}
+func (c *KeyorixCore) SweepOutside(ctx context.Context) error {
+	_, err := sweepCredentialsOnReactivateInTx(ctx, c.storage, 1)
+	return err
+}
 func (c *KeyorixCore) Argued(ctx context.Context) {
 	// post-commit-purge: the account is already blocked
 	purgeStepUpGrants(ctx, c.storage, 1)
 }
 `})
 	s := scanSessionPurges(t, []string{filepath.Join(root, "core", "x.go")})
-	got := sessionPurgeViolations(s, []string{"Good", "Hoisted", "Missing"})
+	got := sessionPurgeViolations(s, []string{"Good", "Hoisted", "Missing"}, []string{"SweepInTx", "SweepOutside"})
 	want := []string{
 		"Hoisted no longer calls " + inTxPurgeHelper,
+		"SweepOutside no longer calls " + reEnableSweepHelper,
 		"inTxPurgePaths names Missing",
 		"post-commit purge deleteSessionsForUserAndEvict@NewPostCommit",
 		"post-commit purge purgeStepUpGrants@NewPostCommit", // a marker without a reason does not count
@@ -216,7 +268,7 @@ func (c *KeyorixCore) Argued(ctx context.Context) {
 			t.Errorf("violation %d = %q, want prefix %q", i, got[i], w)
 		}
 	}
-	if !s.inTx["Good"] {
-		t.Error("the in-transaction purge of Good was not seen (green case)")
+	if !s.inTx["Good"] || !s.inTxSwp["SweepInTx"] {
+		t.Error("an in-transaction purge or sweep was not seen (green cases)")
 	}
 }
