@@ -107,12 +107,16 @@ vendor's server says its own log is fine." Full flag reference, exit codes,
 the minimum read-only PostgreSQL grant, and the honest "what this does and
 does not prove" table: [`../compliance/OFFLINE-AUDIT-VERIFICATION.md`](../compliance/OFFLINE-AUDIT-VERIFICATION.md).
 
-**Stated ceiling, not hidden:** a DB-level actor who can also write
-`audit_checkpoints` can neutralize on-box enforcement (delete/overwrite the
-latest checkpoint), which forces `verify` to fail closed until the next
-scheduler re-baseline — but such an actor can never *forge* a checkpoint that
-makes a truncated chain verify as valid, because the HMAC key is never in the
-database (ADR-029 "Residual (honest scope)").
+**Stated ceiling, not hidden:** deleting the last rows is caught on the box
+even when the actor also deletes the newest checkpoint, every checkpoint row,
+the high-water mark or the verification-state row, and the alarm survives a
+restart. The ceiling is the one combination that leaves nothing signed to
+compare: a cut back to before the in-chain verification-state marker with all
+of those erased verifies VALID, and the next checkpoint certifies the shorter
+chain (only an `--anchor` taken beforehand catches it). Such an actor can never
+*forge* a checkpoint that makes a truncated chain verify as valid, because the
+HMAC key is never in the database (ADR-029 "Residual (honest scope)";
+measured in `docs/security/threat-models/audit-chain.md` §4).
 
 ## 4. Authentication
 
