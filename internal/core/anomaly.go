@@ -483,21 +483,23 @@ func (d *AnomalyDetector) detectOneSecretAnomalies(ctx context.Context, secret m
 		lookbackLogs = logsSince(recentLogs, lookbackStart)
 	}
 	// Per-secret aggregate: a read-volume spike for the window vs. the learned baseline
-	// (one alert per secret per pass, not per access).
-	if alert := volumeSpikeAlert(secret, len(lookbackLogs), baseline, d.effectiveVolumeMinCount(), now); alert != nil {
+	// (one alert per secret per pass, not per access). Only value reads count: the
+	// alert says "reads", and a burst of creates/rotations is not one (#4808).
+	if alert := volumeSpikeAlert(secret, len(readLogs(lookbackLogs)), baseline, d.effectiveVolumeMinCount(), now); alert != nil {
 		if err := d.storage.CreateAnomalyAlert(ctx, alert); err != nil {
 			failures++
 		}
 	}
 	// ANOMALY-06 cumulative rate rule: count accesses over the last 24h from
 	// baselineLogs (which covers 30 days) so we catch sustained low-rate exfiltration
-	// that stays below the per-hour floor on every individual pass.
+	// that stays below the per-hour floor on every individual pass. Value reads only,
+	// as for frequency_spike above.
 	window24h := now.Add(-24 * time.Hour)
-	logs24h := logsSince(baselineLogs, window24h)
-	// Also include any logs in the current detection window (recentLogs) that fall
+	logs24h := readLogs(logsSince(baselineLogs, window24h))
+	// Also include any reads in the current detection window (recentLogs) that fall
 	// within the last 24h — the baseline query may exclude the live window on some
 	// storage implementations.
-	for _, lg := range lookbackLogs {
+	for _, lg := range readLogs(lookbackLogs) {
 		if !lg.AccessTime.Before(window24h) {
 			logs24h = append(logs24h, lg)
 		}
@@ -630,6 +632,25 @@ func logsBefore(logs []models.SecretAccessLog, t time.Time) []models.SecretAcces
 	out := make([]models.SecretAccessLog, 0, len(logs))
 	for _, lg := range logs {
 		if lg.AccessTime.Before(t) {
+			out = append(out, lg)
+		}
+	}
+	return out
+}
+
+// accessActionRead is the secret_access_logs action written for a value read
+// (LogSecretReadWithProject). It is the only read-class action: create, update,
+// rotate and delete are mutations, and versions_list / metadata_read
+// (AccessActionVersionsList, AccessActionMetadataRead) disclose no value.
+const accessActionRead = "read"
+
+// readLogs returns the value reads among logs, preserving order. The two volume
+// rules (frequency_spike, cumulative_rate) word their alerts as "reads", so they
+// must count exactly these rows and not the secret's whole access log (#4808).
+func readLogs(logs []models.SecretAccessLog) []models.SecretAccessLog {
+	out := make([]models.SecretAccessLog, 0, len(logs))
+	for _, lg := range logs {
+		if lg.Action == accessActionRead {
 			out = append(out, lg)
 		}
 	}
