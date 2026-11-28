@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/keyorixhq/keyorix/internal/rotation/quote"
 )
@@ -54,12 +55,13 @@ func (e *MySQLExecutor) conn(ctx context.Context) (mysqlConn, error) {
 	}
 	// Refuse an absurd announced column count on the wire (the driver sizes its column
 	// slice from it); does not cover TLS connections, see netutil/mysqlguard.go.
-	cfg.DialFunc = netutil.MySQLGuardDialer(cfg.DialFunc, netutil.MySQLLimits{})
+	tracker := &dynamic.ConnTracker{}
+	cfg.DialFunc = tracker.Wrap(netutil.MySQLGuardDialer(cfg.DialFunc, netutil.MySQLLimits{}))
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: open: %w", err)
 	}
-	return &mysqlDBConn{db: sql.OpenDB(connector)}, nil
+	return &mysqlDBConn{db: sql.OpenDB(connector), tracker: tracker}, nil
 }
 
 // Rotate sets account `ref`'s password to newValue via ALTER USER. ref is the account
@@ -120,9 +122,15 @@ func (e *MySQLExecutor) Rotate(ctx context.Context, ref, newValue string) error 
 func quoteMySQLString(s string) string { return quote.QuoteMySQLString(s) }
 
 // mysqlDBConn adapts *sql.DB to the mysqlConn seam.
-type mysqlDBConn struct{ db *sql.DB }
+type mysqlDBConn struct {
+	db *sql.DB
+	// tracker closes the dialed connection when the driver panics in Exec: database/sql
+	// never gets that connection back and db.Close closes only idle ones.
+	tracker *dynamic.ConnTracker
+}
 
 func (m *mysqlDBConn) Exec(ctx context.Context, query string, args ...any) error {
+	defer m.tracker.ReleaseOnPanic()()
 	_, err := m.db.ExecContext(ctx, query, args...)
 	return err
 }
