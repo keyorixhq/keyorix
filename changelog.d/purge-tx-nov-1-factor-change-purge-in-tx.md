@@ -1,0 +1,7 @@
+### Security
+- **An MFA or passkey change never leaves another session or step-up grant live.** Turning TOTP on or off, registering the first passkey and removing the last one now end the account's other sessions (the caller's own is kept for TOTP) and every MFA step-up grant in the same transaction as the change. If that fails, the change is refused with a retryable "storage temporarily unavailable" answer (HTTP 503 with Retry-After) and nothing changes. Before, the purge ran after the commit and a failure was only logged.
+- **A SCIM deactivation never leaves a session for a later re-enable.** SCIM `active=false` ends the user's sessions and step-up grants in the deactivation's transaction, next to the PATs, and SCIM DELETE ends the grants with the rest. If that fails, the request answers 503 with Retry-After and the IdP's retry redoes it. Before, a failed purge left a session that authenticated again once the IdP re-enabled the user.
+- **Admin deactivation retries its credential cleanup.** `PUT /api/v1/users/{id}` with `is_active=false` retries a failed session, PAT or step-up grant delete once inside the deactivation and purges the grants there too; a persistent failure is still audited (`user.deactivation_cleanup_failed`) and never blocks the deactivation.
+
+### Testing
+- **Session purge guard:** a new core guard fails when a security-relevant change purges sessions or step-up grants after its commit outside an argued allowlist, or when a listed path stops purging inside its transaction (report-only for the first day).
