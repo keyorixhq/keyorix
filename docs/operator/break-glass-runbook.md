@@ -121,6 +121,36 @@ oldest_unreviewed_age_hours, review_window_hours}`; `unreviewed_activations` cou
 unreviewed activation, still active or ended, once it is older than `review_window`, and
 every unreviewed degraded activation (section 2) at once.
 
+### Rehearse it: the drill (SQLite and PostgreSQL)
+
+`scripts/drills/break-glass.sh` walks this section against real binaries on a throw-away instance
+(shared helpers and variables: [upgrade drill](drill-upgrade.md); backend coverage:
+[drill-disaster.md](drill-disaster.md)):
+
+```sh
+scripts/drills/break-glass.sh                                                    # SQLite
+DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=a.txt scripts/drills/break-glass.sh     # a.txt: URL of an EMPTY database
+```
+
+There is **no approval step before the grant**: activation is self-service and immediate, and the
+second person's part is the independent review once the grant has ended (the code is guarded on
+that premise, `TestBreakGlassActivation_HasNoApproverField`). The drill therefore checks, with a
+project member whose role cannot read secrets and a second project administrator, both with MFA:
+the member is refused before enrolling a second factor; a 30-second activation makes the same
+secret read work (the read is repeated, not inferred from the exit code); `list` shows it
+`active` and a review of an active grant is refused (400); with nobody revoking, the read is
+denied again after the lifetime and `list` says `expired`; the activator's own review is refused
+(403), the second administrator's is accepted (200) and a repeat is refused (400); a 48-hour
+request is capped at `break_glass.max_ttl` (1 hour in the drill) and an administrator's revoke
+denies the read at once; the audit trail holds `break_glass.activated` (with the justification),
+`role.assigned`, `break_glass.revoked`, `role.removed` and `break_glass.reviewed`; the compliance
+report counts 0 active of 2 activations; and offline `verify-audit` is VALID. Native run
+2026-11-28 (binaries built from the branch): both backends PASSED, about 3 minutes each. Not
+covered: the scheduled expiry sweeper (`jit_access_expiry`, opt-in; an expired grant already
+stops authorising because the authorisation queries filter on its expiry), degraded mode and the
+last-resort refusal of sections 2 and 3 (they need a failing audit table or database), and the
+container and Kubernetes variants (pending the e2e VM).
+
 ## 2. Degraded mode: the audit log refuses the activation
 
 Emergency access has to work during an incident, and an incident can be the audit
