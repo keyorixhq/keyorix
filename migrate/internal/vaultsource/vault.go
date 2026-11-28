@@ -293,7 +293,7 @@ func (c *Client) Walk(ctx context.Context, root string, allVersions bool) ([]Ent
 
 func (c *Client) walk(ctx context.Context, prefix string, depth int, out *[]Entry, skipped *[]Skipped) error {
 	if depth > maxWalkDepth {
-		return fmt.Errorf("vault KV tree exceeds the maximum walk depth of %d at %q — refusing to recurse further (a Vault that returns a folder at every level would otherwise drive unbounded recursion)", maxWalkDepth, prefix)
+		return fmt.Errorf("vault KV tree exceeds the maximum walk depth of %d — refusing to recurse further (a Vault that returns a folder at every level would otherwise drive unbounded recursion)", maxWalkDepth)
 	}
 	keys, err := c.list(ctx, prefix)
 	if err != nil {
@@ -451,7 +451,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 			Data map[string]any `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &v1); err != nil {
-			return readResult{}, fmt.Errorf("decode vault read %q: %w", path, err)
+			return readResult{}, fmt.Errorf("decode vault read response: %w", err)
 		}
 		return readResult{fields: v1.Data}, nil
 	}
@@ -476,7 +476,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &v2); err != nil {
-		return readResult{}, fmt.Errorf("decode vault read %q: %w", path, err)
+		return readResult{}, fmt.Errorf("decode vault read response: %w", err)
 	}
 	meta := v2.Data.Metadata
 	if len(v2.Data.Data) == 0 || string(v2.Data.Data) == "null" {
@@ -494,7 +494,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 	}
 	var fields map[string]any
 	if err := json.Unmarshal(v2.Data.Data, &fields); err != nil {
-		return readResult{}, fmt.Errorf("decode vault KV v2 fields %q: %w", path, err)
+		return readResult{}, fmt.Errorf("decode vault KV v2 fields: %w", err)
 	}
 	return readResult{
 		fields:    fields,

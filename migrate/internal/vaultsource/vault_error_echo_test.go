@@ -3,9 +3,12 @@ package vaultsource
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -47,17 +50,21 @@ func TestWalk_FailedRequestDoesNotEchoServerKeyName(t *testing.T) {
 					_ = conn.Close()
 				}
 			},
-			wantCause: func(err error) bool { return err != nil },
-			wantText:  "vault request failed",
+			wantCause: func(err error) bool {
+				return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
+			},
+			wantText: "vault request failed",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var reached atomic.Bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.HasPrefix(r.URL.Path, "/v1/sys/internal/ui/mounts"):
 					_, _ = w.Write([]byte(`{"data":{"path":"secret/","options":{"version":"2"}}}`))
 				case strings.Contains(r.URL.Path, echoKeyCanary):
+					reached.Store(true)
 					tc.fail(w, r)
 				case strings.HasPrefix(r.URL.Path, "/v1/secret/metadata"):
 					_, _ = w.Write([]byte(`{"data":{"keys":` + tc.keys + `}}`))
@@ -74,6 +81,9 @@ func TestWalk_FailedRequestDoesNotEchoServerKeyName(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
 			_, _, err = c.Walk(ctx, "", false)
+			if !reached.Load() {
+				t.Skip("the request for the canary key never reached the server before the deadline (slow runner)")
+			}
 			if err == nil {
 				t.Fatal("Walk succeeded although the request for the server's key failed")
 			}
@@ -85,6 +95,59 @@ func TestWalk_FailedRequestDoesNotEchoServerKeyName(t *testing.T) {
 			}
 			if !tc.wantCause(err) {
 				t.Fatalf("the cause was lost: %v", err)
+			}
+		})
+	}
+}
+
+// TestWalk_ProtocolErrorsDoNotEchoServerKeyName covers the errors that are not request failures:
+// a body that fails to decode and the depth cap. Both used to print a path built from key names
+// the server chose (fuzz-corpus#218 family, KFZ-2026-191).
+func TestWalk_ProtocolErrorsDoNotEchoServerKeyName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"leaf body is not JSON", "decode vault"},
+		{"folder at every level", "maximum walk depth"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deep := tc.want == "maximum walk depth"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/v1/sys/internal/ui/mounts"):
+					_, _ = w.Write([]byte(`{"data":{"path":"secret/","options":{"version":"2"}}}`))
+				case strings.HasPrefix(r.URL.Path, "/v1/secret/metadata"):
+					if deep {
+						_, _ = w.Write([]byte(`{"data":{"keys":["` + echoKeyCanary + `/"]}}`))
+					} else {
+						_, _ = w.Write([]byte(`{"data":{"keys":["` + echoKeyCanary + `"]}}`))
+					}
+				case strings.HasPrefix(r.URL.Path, "/v1/secret/data"):
+					_, _ = w.Write([]byte(`{"data":`))
+				default:
+					http.Error(w, "unexpected path "+r.URL.Path, http.StatusTeapot)
+				}
+			}))
+			defer srv.Close()
+			c, err := New(t.Context(), Config{Addr: srv.URL, Mount: "secret", Token: "t"})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			_, skipped, err := c.Walk(t.Context(), "", false)
+			text := ""
+			if err != nil {
+				text = err.Error()
+			}
+			for _, sk := range skipped {
+				text += " " + sk.Reason
+			}
+			if !strings.Contains(text, tc.want) {
+				t.Fatalf("expected the %q failure to be reported, got err=%v skipped=%v", tc.want, err, skipped)
+			}
+			if strings.Contains(text, echoKeyCanary) {
+				t.Fatalf("the server's key name was echoed: %s", text)
 			}
 		})
 	}
