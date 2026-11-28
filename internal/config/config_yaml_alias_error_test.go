@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ func TestLoad_YAMLAliasErrorDoesNotEchoValue(t *testing.T) {
 	for _, tc := range []struct{ name, yaml string }{
 		{"database password", "storage:\n  type: postgres\n  database:\n    password: *" + secret + "\n"},
 		{"database dsn", "storage:\n  type: postgres\n  database:\n    dsn: *" + secret + "\n"},
-		{"anchor that contains itself", "storage: &" + secret + "\n  type: *" + secret + "\n"},
+		{"value with a single quote", "storage:\n  type: postgres\n  database:\n    password: *ab'" + secret + "'cd\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "keyorix.yaml")
@@ -43,7 +44,34 @@ func TestLoad_QuotedStarValueStillLoads(t *testing.T) {
 	if err := os.WriteFile(p, []byte("storage:\n  type: postgres\n  database:\n    password: '*Hunter2'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(p); err != nil && strings.Contains(err.Error(), "unmarshal") {
-		t.Fatalf("a quoted '*' value must not fail to parse: %v", err)
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatalf("a quoted '*' value must load: %v", err)
+	}
+	if cfg.Storage.Database.Password != "*Hunter2" {
+		t.Fatalf("password = %q, want the quoted value unchanged", cfg.Storage.Database.Password)
+	}
+}
+
+// The second message form, "anchor 'X' value contains itself", cannot be reached from a Keyorix
+// config with the strict decoder, so it is checked on the redaction function directly.
+func TestRedactAnchorNames_BothMessageForms(t *testing.T) {
+	for _, in := range []string{
+		"yaml: line 4: unknown anchor 'a'b'c' referenced",
+		"yaml: line 2: anchor 'a'b'c' value contains itself",
+	} {
+		out := redactAnchorNames(errors.New(in)).Error()
+		if strings.Contains(out, "a'b'c") || strings.Contains(out, "b'c") {
+			t.Fatalf("anchor name left in %q -> %q", in, out)
+		}
+		if !strings.Contains(out, "line ") {
+			t.Fatalf("line number lost: %q", out)
+		}
+	}
+	if err := errors.New("unrelated"); redactAnchorNames(err) != err {
+		t.Fatal("an unrelated error must be returned unchanged")
+	}
+	if redactAnchorNames(nil) != nil {
+		t.Fatal("nil must stay nil")
 	}
 }

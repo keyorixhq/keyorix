@@ -14,11 +14,15 @@ import (
 
 // unknownFieldRE matches the YAML library's strict-decode message for a key the
 // target struct has no field for: "field webauthn not found in type config.SecurityConfig".
-// anchorNameRE matches the YAML library's messages that quote an anchor or alias name:
-// "unknown anchor 'X' referenced" and "anchor 'X' value contains itself".
-var anchorNameRE = regexp.MustCompile(`(unknown )?anchor '[^']*'`)
-
 var unknownFieldRE = regexp.MustCompile(`field (\S+) not found in type ([\w.]+)`)
+
+// The YAML library's messages that quote an anchor or alias name. The name can contain a
+// single quote (the scanner allows it), so the patterns are anchored on the fixed text around
+// the name and match greedily to it, not up to the first quote.
+var (
+	unknownAnchorRE = regexp.MustCompile(`unknown anchor '.*' referenced`)
+	selfAnchorRE    = regexp.MustCompile(`anchor '.*' value contains itself`)
+)
 
 // describeUnknownKeys rewrites the YAML library's "field X not found in type
 // config.SomeGoType" into the YAML section an operator writes ("unknown key "X"
@@ -146,14 +150,14 @@ func (e *yamlAliasError) Unwrap() error { return e.cause }
 // log receives (fuzz-corpus FuzzConfigLoadValidate, 2026-11-28). The line number stays, and the
 // text tells the operator how to fix it: quote the value.
 func redactAnchorNames(err error) error {
-	if err == nil || !anchorNameRE.MatchString(err.Error()) {
+	if err == nil {
 		return err
 	}
-	msg := anchorNameRE.ReplaceAllStringFunc(err.Error(), func(m string) string {
-		if strings.HasPrefix(m, "unknown ") {
-			return "unknown anchor (a value that starts with '*' is a YAML alias; quote it)"
-		}
-		return "anchor"
-	})
+	text := err.Error()
+	msg := unknownAnchorRE.ReplaceAllString(text, "unknown anchor (a value that starts with '*' is a YAML alias; quote it)")
+	msg = selfAnchorRE.ReplaceAllString(msg, "anchor value contains itself")
+	if msg == text {
+		return err
+	}
 	return &yamlAliasError{msg: msg, cause: err}
 }
