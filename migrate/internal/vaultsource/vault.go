@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -515,7 +516,7 @@ func (c *Client) doRawRead(ctx context.Context, url string) (int, []byte, error)
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("vault request failed: %w", err)
+		return 0, nil, requestError(err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -582,6 +583,20 @@ func (c *Client) resolveKVMountVersion(ctx context.Context, path string) (int, e
 	return version, nil
 }
 
+// requestError wraps an error from the HTTP client for the caller. The client's *url.Error
+// prints the whole request URL, and the URL's path is built from key names the Vault server
+// returned in a LIST response, so a failed request (a deadline, a reset) would put server-chosen
+// bytes into the error text keyorix-migrate prints (fuzz-corpus#218, same family as
+// KFZ-2026-191). Only the cause is kept: the operator's own Vault address and the operation are
+// not needed to read "context deadline exceeded" or "connection refused", and errors.Is/As
+// through the cause still work.
+func requestError(err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
+		err = ue.Err
+	}
+	return fmt.Errorf("vault request failed: %w", err)
+}
+
 // do issues an authenticated request and decodes a non-404 success body into out (when out is
 // non-nil), returning the HTTP status so callers can treat 404 as "absent."
 func (c *Client) do(ctx context.Context, method, url string, out any) (int, error) {
@@ -593,7 +608,7 @@ func (c *Client) do(ctx context.Context, method, url string, out any) (int, erro
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("vault request failed: %w", err)
+		return 0, requestError(err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
