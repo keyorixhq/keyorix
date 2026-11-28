@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -33,28 +34,64 @@ import (
 // dropped after 3 s.
 func ServeMySQLTLS(t testing.TB, stage string, reply []byte) (host, port string, handshakes *atomic.Int32) {
 	t.Helper()
+	s := ServeMySQLTLSObserved(t, stage, reply)
+	return s.Host, s.Port, &s.Handshakes
+}
+
+// MySQLTLSServer is a ServeMySQLTLS server that also records how each connection ended.
+type MySQLTLSServer struct {
+	Host, Port string
+	// Handshakes counts completed TLS handshakes.
+	Handshakes atomic.Int32
+	accepted   atomic.Int32
+	peerClosed atomic.Int32
+}
+
+// ServeMySQLTLSObserved is ServeMySQLTLS plus close tracking. A connection counts as
+// closed by the peer when the server's read after the handshake ends in EOF or a reset
+// before the 3 s deadline; a connection the client leaves open until the deadline does
+// not, and neither does one the server ends itself (stage "auth" answers once and hangs
+// up, so only stages that keep reading can observe the client's close).
+func ServeMySQLTLSObserved(t testing.TB, stage string, reply []byte) *MySQLTLSServer {
+	t.Helper()
 	cfg := selfSignedTLS(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skipf("no loopback listener (environment): %v", err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	handshakes = new(atomic.Int32)
+	s := new(MySQLTLSServer)
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			s.accepted.Add(1)
 			go func() {
 				defer func() { _ = c.Close() }()
 				_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-				serveMySQLTLSConn(c, cfg, stage, reply, handshakes)
+				if serveMySQLTLSConn(c, cfg, stage, reply, &s.Handshakes) {
+					s.peerClosed.Add(1)
+				}
 			}()
 		}
 	}()
-	host, port, _ = net.SplitHostPort(ln.Addr().String())
-	return host, port, handshakes
+	s.Host, s.Port, _ = net.SplitHostPort(ln.Addr().String())
+	return s
+}
+
+// WaitPeerClosed waits up to d for every accepted connection to have been closed by the
+// client, and returns how many were accepted and how many the client had closed.
+func (s *MySQLTLSServer) WaitPeerClosed(d time.Duration) (accepted, closed int32) {
+	deadline := time.Now().Add(d)
+	for {
+		accepted, closed = s.accepted.Load(), s.peerClosed.Load()
+		if closed >= accepted || time.Now().After(deadline) {
+			return accepted, closed
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func selfSignedTLS(t testing.TB) *tls.Config {
@@ -110,21 +147,23 @@ func tlsGreeting() []byte {
 	return myPacket(0, append(p, 0))
 }
 
-func serveMySQLTLSConn(c net.Conn, cfg *tls.Config, stage string, reply []byte, handshakes *atomic.Int32) {
+// serveMySQLTLSConn reports whether the client closed the connection while the server
+// was waiting for its next command (see ServeMySQLTLSObserved).
+func serveMySQLTLSConn(c net.Conn, cfg *tls.Config, stage string, reply []byte, handshakes *atomic.Int32) (peerClosed bool) {
 	if _, err := c.Write(tlsGreeting()); err != nil {
-		return
+		return false
 	}
 	if readMyPacket(c) != nil { // SSLRequest, still plaintext
-		return
+		return false
 	}
 	sc := tls.Server(c, cfg)
 	if sc.Handshake() != nil {
-		return
+		return false
 	}
 	handshakes.Add(1)
 	r := bufio.NewReader(sc)
 	if readMyPacket(r) != nil { // handshake response, seq 2
-		return
+		return false
 	}
 	if stage == "auth" {
 		f := append([]byte(nil), reply...)
@@ -132,17 +171,18 @@ func serveMySQLTLSConn(c net.Conn, cfg *tls.Config, stage string, reply []byte, 
 			f[3] = 3
 		}
 		_, _ = sc.Write(f)
-		return
+		return false
 	}
 	if _, err := sc.Write(myPacket(3, []byte{0, 0, 0, 2, 0, 0, 0})); err != nil { // OK
-		return
+		return false
 	}
 	for {
-		if readMyPacket(r) != nil {
-			return
+		if err := readMyPacket(r); err != nil {
+			var ne net.Error
+			return !(errors.As(err, &ne) && ne.Timeout())
 		}
 		if _, err := sc.Write(reply); err != nil {
-			return
+			return false
 		}
 	}
 }
