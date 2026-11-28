@@ -339,7 +339,7 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 		// a reported success.
 		var perr error
 		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
-		return perr
+		return retryablePurgeFault(perr)
 	}); err != nil {
 		return nil, err
 	}
@@ -405,7 +405,7 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 		// enrolment): a failed purge refuses the removal.
 		var perr error
 		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
-		return perr
+		return retryablePurgeFault(perr)
 	}); err != nil {
 		return err
 	}

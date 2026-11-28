@@ -20,17 +20,28 @@ import (
 // purgeSessionsAndStepUpGrantsInTx deletes userID's sessions except keepID (0 = all
 // of them) and every MFA step-up grant, on tx. The session hashes are listed first,
 // in a savepoint (a failed listing never fails the change; it is handled after the
-// commit by finishSessionPurge). Either delete failing fails the transaction with a
-// retryable storage fault, so the change rolls back with it.
+// commit by finishSessionPurge). Either delete failing fails the transaction, so the
+// change rolls back with it; the caller decides how the failure is answered
+// (retryablePurgeFault for the factor changes, the SCIM write mapping for SCIM).
 func purgeSessionsAndStepUpGrantsInTx(ctx context.Context, tx storage.Storage, userID, keepID uint) (sessionEvictions, error) {
 	ev := listSessionHashesInTx(ctx, tx, userID)
 	if err := tx.DeleteSessionsForUserExcept(ctx, userID, keepID); err != nil {
-		return ev, &storageReadFault{cause: fmt.Errorf("end the account's other sessions: %w", err)}
+		return ev, fmt.Errorf("end the account's other sessions: %w", err)
 	}
 	if err := tx.DeleteMFAStepUpGrantsFor(ctx, userID); err != nil {
-		return ev, &storageReadFault{cause: fmt.Errorf("remove the account's step-up grants: %w", err)}
+		return ev, fmt.Errorf("remove the account's step-up grants: %w", err)
 	}
 	return ev, nil
+}
+
+// retryablePurgeFault answers a failed in-transaction purge of a factor change as the
+// retryable storage fault (503 + Retry-After on the MFA and WebAuthn routes, which
+// would otherwise answer a misleading 400): nothing changed, retry. nil stays nil.
+func retryablePurgeFault(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &storageReadFault{cause: err}
 }
 
 // finishSessionPurge is purgeSessionsAndStepUpGrantsInTx's post-commit half: it evicts
@@ -57,21 +68,21 @@ type reactivationSweep struct {
 // blocks on its own credential cleanup, so a persistent failure there commits with a
 // row left behind, inert only while the account stays blocked; nothing can be minted
 // for a blocked account, so whatever it holds when it is re-enabled predates the
-// deactivation. A re-enable widens access, so it fails closed: either delete failing
-// fails the transaction with the retryable storage fault and the account stays
-// blocked.
+// deactivation. A re-enable widens access, so it fails closed: any of the three
+// failing fails the transaction and the account stays blocked (answered as that
+// path's storage write failure).
 func sweepCredentialsOnReactivateInTx(ctx context.Context, tx storage.Storage, userID uint) (reactivationSweep, error) {
 	sw := reactivationSweep{sessions: listSessionHashesInTx(ctx, tx, userID)}
 	if err := tx.DeleteSessionsForUserExcept(ctx, userID, 0); err != nil {
-		return sw, &storageReadFault{cause: fmt.Errorf("end the sessions left from before the deactivation: %w", err)}
+		return sw, fmt.Errorf("end the sessions left from before the deactivation: %w", err)
 	}
 	pats, err := tx.RevokeAllPersonalAccessTokensForUser(ctx, userID)
 	if err != nil {
-		return sw, &storageReadFault{cause: fmt.Errorf("revoke the personal access tokens left from before the deactivation: %w", err)}
+		return sw, fmt.Errorf("revoke the personal access tokens left from before the deactivation: %w", err)
 	}
 	sw.patHashes = pats
 	if err := tx.DeleteMFAStepUpGrantsFor(ctx, userID); err != nil {
-		return sw, &storageReadFault{cause: fmt.Errorf("remove the step-up grants left from before the deactivation: %w", err)}
+		return sw, fmt.Errorf("remove the step-up grants left from before the deactivation: %w", err)
 	}
 	return sw, nil
 }

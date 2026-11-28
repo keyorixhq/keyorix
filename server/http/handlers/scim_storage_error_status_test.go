@@ -58,6 +58,7 @@ func setupSCIMFaultTest(t *testing.T) (*SCIMHandler, *faultstorage.FaultyStorage
 	require.NoError(t, db.AutoMigrate(
 		&models.User{}, &models.Role{}, &models.UserRole{}, &models.Session{}, &models.PersonalAccessToken{}, &models.AuditEvent{},
 		&models.Group{}, &models.UserGroup{}, &models.GroupRole{}, &models.Project{}, &models.Environment{},
+		&models.MFAStepUpGrant{},
 	))
 	require.NoError(t, db.Create(&models.Role{Name: "system_viewer"}).Error)
 	fs := faultstorage.NewFaultyStorage(store.NewLocalStorage(db), nil)

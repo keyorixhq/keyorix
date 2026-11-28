@@ -272,7 +272,7 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 		}
 		var perr error
 		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
-		return perr
+		return retryablePurgeFault(perr)
 	}); err != nil {
 		return nil, err
 	}
@@ -343,7 +343,7 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 		}
 		var perr error
 		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
-		return perr
+		return retryablePurgeFault(perr)
 	}
 	method := ""
 	if handled, err := c.reauthWithRecoveryCode(ctx, user, code, "disable", disable); handled {

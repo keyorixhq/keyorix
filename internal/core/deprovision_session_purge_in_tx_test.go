@@ -9,7 +9,7 @@
 //   - SCIM active=false (UpdateSCIMUser) deleted the sessions and grants after its
 //     commit and only logged a failure. Both now end in the deactivation's
 //     transaction next to the PATs (#3419): a failed purge fails the deactivation
-//     with the retryable storage fault and the IdP's retry redoes it.
+//     (SCIM 500 with the account left active, #3494) and the IdP's retry redoes it.
 //   - SCIM DELETE (DeprovisionSCIMUser) already ended the sessions in its
 //     transaction; its grants were deleted after the commit. They now end in it too.
 //   - UpdateUser(IsActive=false) keeps "a narrowing decision is never blocked": its
@@ -95,8 +95,7 @@ func TestUpdateSCIMUser_Deactivate_SessionPurgeFails_RefusedSessionCannotComeBac
 			"R1.16: a SCIM deactivation reported as successful must not leave a session an IdP re-enable brings back")
 	}
 	require.Error(t, err, "a deactivation whose session purge failed must be reported as failed")
-	assert.ErrorIs(t, err, ErrStorageReadUnavailable, "the refusal is the retryable storage fault (503 + Retry-After)")
-	assert.True(t, userActive(t, db), "rolled back: the IdP's retry redoes the whole deactivation")
+	assert.True(t, userActive(t, db), "rolled back: the IdP's retry (SCIM 500, #3494) redoes the whole deactivation")
 
 	_, err = c.UpdateSCIMUser(ctx, 2, 1, nil, nil, &off)
 	require.NoError(t, err)
@@ -121,7 +120,6 @@ func TestUpdateSCIMUser_Deactivate_GrantPurgeFails_RefusedGrantCannotComeBack(t 
 			"R1.16: a SCIM deactivation reported as successful must not leave a step-up grant behind")
 	}
 	require.Error(t, err, "a deactivation whose grant purge failed must be reported as failed")
-	assert.ErrorIs(t, err, ErrStorageReadUnavailable)
 	assert.True(t, userActive(t, db), "rolled back")
 
 	_, err = c.UpdateSCIMUser(ctx, 2, 1, nil, nil, &off)
@@ -143,7 +141,6 @@ func TestDeprovisionSCIMUser_GrantPurgeFails_DeprovisionRefused(t *testing.T) {
 			"R1.16: a SCIM deprovision reported as successful must not leave a step-up grant behind")
 	}
 	require.Error(t, err, "a deprovision whose grant purge failed must be reported as failed")
-	assert.ErrorIs(t, err, ErrStorageReadUnavailable)
 	assert.True(t, userActive(t, db), "rolled back: nothing half-deprovisioned")
 	assert.True(t, sessionLive(t, c, "raw-stolen-session"), "rolled back with the rest")
 

@@ -413,8 +413,9 @@ func (c *KeyorixCore) UpdateSCIMUser(ctx context.Context, actorID, id uint, disp
 				// purged after the commit with the failure only logged: a surviving session
 				// is refused while the account is inactive, but nothing on the way back
 				// (an IdP active=true, ReactivateUser) revokes it, so it authenticated again
-				// on re-enable. A failed purge now fails the deactivation with the retryable
-				// storage fault (503 + Retry-After), and the IdP's retry redoes all of it.
+				// on re-enable. A failed purge now fails the deactivation like any other
+				// storage failure here (SCIM 500 with the account left active, #3494), and
+				// the IdP's retry redoes all of it.
 				if sessionEv, err = purgeSessionsAndStepUpGrantsInTx(ctx, tx, id, 0); err != nil {
 					return err
 				}
@@ -835,13 +836,14 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 				return fmt.Errorf("user %d: %w", id, ErrUserActiveStateConflict)
 			}
 			if err := tx.DeleteSessionsForUserExcept(ctx, id, 0); err != nil {
-				return &storageReadFault{cause: fmt.Errorf("end the account's sessions: %w", err)}
+				return err
 			}
 			// PURGE-TX-NOV-1: the step-up grants end in this transaction too (they were
 			// deleted after the commit, best-effort): a failed delete refuses the whole
-			// deprovision with the retryable storage fault, like the session delete above.
+			// deprovision like the session delete above (SCIM 500, account untouched,
+			// the IdP retries: #3494).
 			if err := tx.DeleteMFAStepUpGrantsFor(ctx, id); err != nil {
-				return &storageReadFault{cause: fmt.Errorf("remove the account's step-up grants: %w", err)}
+				return err
 			}
 			// #2855: revoke the user's PATs too. This path swept sessions only,
 			// unlike every other deprovisioning path (setAccountState's

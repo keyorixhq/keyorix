@@ -145,7 +145,6 @@ func TestReactivateUser_SweepFails_ReactivationRefused(t *testing.T) {
 	err := c.ReactivateUser(ctx, 0, 1)
 	c.storage = base
 	require.Error(t, err, "a re-enable that cannot end the leftover session must be refused")
-	assert.ErrorIs(t, err, ErrStorageReadUnavailable, "the refusal is the retryable storage fault")
 	var u models.User
 	require.NoError(t, db.First(&u, 1).Error)
 	assert.Equal(t, AccountSuspended, u.AccountState, "the account stays suspended")

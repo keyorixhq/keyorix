@@ -14,7 +14,8 @@
   (`DeprovisionSCIMUser`) the grants next to the sessions and PATs
   (`deprovision_session_purge_in_tx_test.go`). On these paths a failed purge rolls the change
   back: the caller is told it failed (the retryable storage fault, 503 + Retry-After, on the
-  MFA/WebAuthn/SCIM routes; ErrorStorageFailed for a password change) and the old state stays.
+  MFA/WebAuthn routes; SCIM's storage-write answer, 500 with the account untouched so the IdP
+  retries, #3494; ErrorStorageFailed for a password change) and the old state stays.
   `UpdateUser(IsActive=false)` is a revocation that is never blocked: its session, PAT and
   grant deletes run in savepoints of the deactivating transaction, each retried once, and a
   persistent failure is audited (`EventUserDeactivationCleanupFailed`) while the deactivation
