@@ -43,7 +43,7 @@ flowchart TB
 | Actor | What they can do | What they can't do |
 |---|---|---|
 | Ordinary authenticated caller | Nothing to the chain directly — only generates events through normal operations | Write, modify, or delete `audit_events`/`audit_checkpoints` |
-| DB-level actor (root on the DB, or an admin with DB access) | Modify/delete/insert/reorder rows (detectable); delete or overwrite the latest checkpoint row (forces `verify` to fail closed until the next scheduler re-baseline) | **Forge** a checkpoint that makes a truncated chain verify as valid — the HMAC key is HKDF-derived from the KEK and held only in server process memory, never in the database |
+| DB-level actor (root on the DB, or an admin with DB access) | Modify/delete/insert/reorder rows (detectable); delete the newest or every checkpoint row, the high-water mark and the verification-state row (each is detected while any one signed trace or the in-chain state marker survives, and the alarm stays after a restart; the one combination that leaves nothing to compare is in §4) | **Forge** a checkpoint that makes a truncated chain verify as valid — the HMAC key is HKDF-derived from the KEK and held only in server process memory, never in the database |
 | Host root (file-KEK install) | Everything a DB-level actor can, plus derive the checkpoint key itself (it comes from the KEK, which host root already has) | Nothing beyond what root already implies system-wide — see `../threat-model.md` §5.1 |
 | External auditor with exported checkpoint data | Independently verify the chain was not truncated after the export point, without trusting the running server | Verify anything about events *after* their last anchor point without a fresher anchor |
 
@@ -74,14 +74,28 @@ PR replaces the cited test with the one that proves the mitigation
 
 ## 4. Residual risks, stated honestly
 
-- **A DB-level actor who can also write `audit_checkpoints` can
-  neutralize on-box enforcement** (delete/overwrite the latest
-  checkpoint row), forcing `verify` to fail closed until the next
-  scheduler re-baseline — within that window a truncation could be
-  re-blessed. What such an actor can never do is forge a checkpoint that
-  makes a truncated chain verify as valid. Detection in that scenario
-  reverts to an off-box external anchor (ADR-029 "Residual (honest
-  scope)").
+- **A DB-level actor who can also write `audit_checkpoints` and
+  `system_metadata` can neutralize on-box enforcement in exactly one
+  way, measured on SQLite and PostgreSQL
+  (`TestTruncationProof_*`, `internal/auditverify/truncation_proof_test.go`).**
+  Deleting the last rows is caught against the signed checkpoint and the
+  signed high-water mark. Also deleting the newest checkpoint row, or every
+  checkpoint row, is still caught (the high-water mark holds the certified
+  length). Also deleting the high-water mark is caught by the signed
+  verification-state row, and also deleting that row is caught by the
+  `system.audit_verification_state_initialized` event it left in the chain.
+  These stay BROKEN after a server restart; the next checkpoint does not
+  re-baseline them away. What is **not** caught on the box: cutting the
+  chain back to before that marker event while erasing every checkpoint row,
+  the high-water mark and the verification-state row. Nothing signed is
+  left to compare, the chain verifies VALID, and the next checkpoint the
+  server writes certifies the shorter chain. Rows appended after the newest
+  checkpoint (or verification tick) are not certified yet either. What such
+  an actor can never do is forge a checkpoint that makes a truncated chain
+  verify as valid. Detection of the uncaught case reverts to an off-box
+  external anchor taken beforehand (`--anchor`), which catches it even with
+  every local trace erased (ADR-029 "Residual (honest scope)"). Without
+  `--checkpoint-key-file` none of the on-box checks run.
 - **No full WORM immutability.** This is tamper-*evidence*, not
   tamper-*prevention* — stated as a deliberate design choice in ADR-029's
   own Context section: full write-once-read-many immutability needs
