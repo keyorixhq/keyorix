@@ -1,0 +1,2 @@
+### Testing
+- **`FuzzOwedAuditRevocations` reuses its reference and faulted worlds per worker.** The target built two fresh fault worlds (schema migration, REST router, gRPC server) for every input; it now builds them once per worker and resets them in place, as `FuzzStorageFaultOperations` already does. On a loaded rig this took the target from 378 to 842 executions in 60 s. `TestOwedAuditOracle_SweepReuseMatchesFreshWorlds` (`KEYORIX_OWED_SWEEP_REUSE_EQUIV=all`) is the equivalence gate for this exact op and fault grid.

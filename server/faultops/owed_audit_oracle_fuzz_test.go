@@ -29,6 +29,14 @@ func FuzzOwedAuditRevocations(f *testing.F) {
 	for i := range ops {
 		f.Add([]byte{byte(i), 0, 0, 0})
 	}
+	// Per-worker world reuse (M5), as in FuzzStorageFaultOperations: the reference
+	// and faulted worlds are built once per worker process and reset in place
+	// before each input instead of rebuilt (schema migration, router, gRPC server).
+	// TestOwedAuditOracle_SweepReuseMatchesFreshWorlds is the equivalence gate for
+	// this exact op and fault grid (KEYORIX_OWED_SWEEP_REUSE_EQUIV=all covers every
+	// scoped op, which is this target's whole input space).
+	ref := buildReusableFaultWorld(f, nil)
+	w := buildReusableFaultWorld(f, nil)
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) < 4 {
 			t.Skip("need op, method, ordinal and kind bytes")
@@ -56,6 +64,6 @@ func FuzzOwedAuditRevocations(f *testing.F) {
 			t.Fatalf("op %q (catalog index %d) or method %q (index %d) is not in the harness", op, opIdx, method, methodIdx)
 		}
 		// The harness's own input encoding (driveFaultCase builds the same bytes).
-		runOneFuzzIterationReporting(t, t, []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), fuzzKindSelector(kind)}, nil, nil, nil)
+		runOneFuzzIterationReporting(t, t, []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), fuzzKindSelector(kind)}, ref, w, nil)
 	})
 }
