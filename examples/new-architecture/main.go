@@ -11,12 +11,20 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	keyorixStorage "github.com/keyorixhq/keyorix/internal/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 // This example demonstrates how to use the new unified architecture
 // with the existing internationalization system
 func main() {
+	if err := run(); err != nil {
+		log.Fatalf("%v", err)
+	}
+}
+
+func run() error {
 	// Initialize i18n system
 	cfg := &config.Config{
 		Locale: config.LocaleConfig{
@@ -26,13 +34,36 @@ func main() {
 	}
 
 	if err := i18n.Initialize(cfg); err != nil {
-		log.Fatalf("Failed to initialize i18n: %v", err)
+		return fmt.Errorf("failed to initialize i18n: %w", err)
 	}
 
 	// Initialize database
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
+		return fmt.Errorf("failed to connect to database: %w", err)
+	}
+
+	// Every connection to ":memory:" is its own empty database: keep one.
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("failed to get database handle: %w", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+
+	// The same schema bootstrap the server runs on startup (all tables, indexes
+	// and constraints).
+	if err := keyorixStorage.MigrateExisting(db); err != nil {
+		return fmt.Errorf("failed to migrate database: %w", err)
+	}
+
+	// Secrets live under a project and an environment.
+	project := models.Project{Name: "example"}
+	if err := db.Create(&project).Error; err != nil {
+		return fmt.Errorf("failed to create example project: %w", err)
+	}
+	environment := models.Environment{ProjectID: project.ID, Name: "dev"}
+	if err := db.Create(&environment).Error; err != nil {
+		return fmt.Errorf("failed to create example environment: %w", err)
 	}
 
 	// Create storage layer
@@ -48,8 +79,8 @@ func main() {
 	createReq := &core.CreateSecretRequest{
 		Name:          "example-secret",
 		Value:         []byte("super-secret-value"),
-		ProjectID:     1,
-		EnvironmentID: 1,
+		ProjectID:     project.ID,
+		EnvironmentID: environment.ID,
 		Type:          "password",
 		CreatedBy:     "example-user",
 	}
@@ -58,8 +89,7 @@ func main() {
 	secret, err := coreService.CreateSecret(ctx, createReq)
 	if err != nil {
 		// Error messages are now internationalized
-		fmt.Printf("Error creating secret: %v\n", err)
-		return
+		return fmt.Errorf("failed to create secret: %w", err)
 	}
 
 	fmt.Printf("Secret created successfully: %s (ID: %d)\n", secret.Name, secret.ID)
@@ -76,8 +106,7 @@ func main() {
 	fmt.Println("\nRetrieving secret...")
 	retrievedSecret, err := coreService.GetSecret(ctx, secret.ID)
 	if err != nil {
-		fmt.Printf("Error retrieving secret: %v\n", err)
-		return
+		return fmt.Errorf("failed to retrieve secret: %w", err)
 	}
 
 	fmt.Printf("Secret retrieved: %s\n", retrievedSecret.Name)
@@ -95,8 +124,8 @@ func main() {
 	invalidReq := &core.CreateSecretRequest{
 		Name:          "", // Missing name
 		Value:         []byte("value"),
-		ProjectID:     1,
-		EnvironmentID: 1,
+		ProjectID:     project.ID,
+		EnvironmentID: environment.ID,
 		Type:          "password",
 		CreatedBy:     "user",
 	}
@@ -113,4 +142,5 @@ func main() {
 	fmt.Println("- Centralized business logic")
 	fmt.Println("- Integrated internationalization")
 	fmt.Println("- Clean separation of concerns")
+	return nil
 }
