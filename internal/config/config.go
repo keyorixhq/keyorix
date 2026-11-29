@@ -553,7 +553,7 @@ func explicitSecurityKeys(data []byte) (map[string]bool, error) {
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, redactYAMLValues(err)
 	}
 	explicit := make(map[string]bool, len(raw.Security))
 	for k := range raw.Security {

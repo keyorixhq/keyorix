@@ -134,8 +134,9 @@ func walkYAMLFields(t reflect.Type, path string, stack []reflect.Type) {
 	}
 }
 
-// yamlAliasError is a YAML error whose text no longer quotes an anchor or alias name. The
-// original stays reachable through Unwrap for errors.Is/As; only its text is replaced.
+// yamlAliasError is a YAML error whose text no longer quotes an anchor, alias name, scalar or
+// tag. Unwrap returns nil or an error that was itself built without the value: the library's
+// original keeps the quoted text, so it must not stay reachable through errors.Unwrap.
 type yamlAliasError struct {
 	msg   string
 	cause error
@@ -159,7 +160,7 @@ func redactAnchorNames(err error) error {
 	if msg == text {
 		return err
 	}
-	return &yamlAliasError{msg: msg, cause: err}
+	return &yamlAliasError{msg: msg}
 }
 
 // standardYAMLTags are the tags the library resolves itself. Any other tag, including one
@@ -201,9 +202,11 @@ func redactConstructMessage(msg string) string {
 }
 
 // redactConstructValues keeps the document's scalars and custom tags out of the load error.
-// It rewrites each LoadError's Message on a copy, like describeUnknownKeys, so the line number
-// and field type stay and errors.As still finds the library types without the value in their
-// text (FuzzConfigLoadValidate I4, 2026-11-29).
+// It builds each redacted LoadError fresh, with no cause: the library keeps the original
+// "cannot construct ... `<value>` ..." error in an unexported field that errors.Unwrap returns,
+// so a copy of the struct would still hand the value out one level down. The line number and
+// field type stay, and errors.As still finds the library types (FuzzConfigLoadValidate I4,
+// 2026-11-29).
 func redactConstructValues(err error) error {
 	if err == nil {
 		return nil
@@ -212,10 +215,9 @@ func redactConstructValues(err error) error {
 		out := make([]*yaml.LoadError, len(le.Errors))
 		changed := false
 		for i, e := range le.Errors {
-			ne := *e
-			ne.Message = redactConstructMessage(e.Message)
+			ne := redactedLoadError(e)
 			changed = changed || ne.Message != e.Message
-			out[i] = &ne
+			out[i] = ne
 		}
 		if !changed {
 			return err
@@ -223,14 +225,24 @@ func redactConstructValues(err error) error {
 		return &yaml.LoadErrors{Errors: out}
 	}
 	if e, ok := errors.AsType[*yaml.LoadError](err); ok {
-		ne := *e
-		ne.Message = redactConstructMessage(e.Message)
+		ne := redactedLoadError(e)
 		if ne.Message == e.Message {
 			return err
 		}
-		return &ne
+		// The library's "yaml: " prefix comes from an unexported formatter that a fresh
+		// LoadError lacks, so take the text from a copy and keep the clean error as the cause.
+		cp := *e
+		cp.Message = ne.Message
+		return &yamlAliasError{msg: cp.Error(), cause: ne}
 	}
 	return err
+}
+
+// redactedLoadError returns e's position and context with a redacted message and no cause.
+func redactedLoadError(e *yaml.LoadError) *yaml.LoadError {
+	ne := yaml.NewLoadError(e.Stage, redactConstructMessage(e.Message), e.Mark, nil)
+	ne.ContextMark, ne.ContextMsg = e.ContextMark, e.ContextMsg
+	return ne
 }
 
 // redactYAMLValues is the one call every config parse error goes through before it is wrapped.
