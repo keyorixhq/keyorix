@@ -78,7 +78,7 @@ const DefaultKEKIterations = crypto.PBKDF2Iterations
 // DefaultKEKIterations.
 func GenerateKEK(password string, salt []byte, iterations int) []byte {
 	if iterations == 0 {
-		iterations = DefaultKEKIterations
+		iterations = crypto.KEKIterations()
 	}
 	return pbkdf2.Key([]byte(password), salt, iterations, 32, sha256.New)
 }
