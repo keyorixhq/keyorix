@@ -1,0 +1,2 @@
+### Security
+- **A config value of the wrong type, or written as a custom YAML tag, no longer shows up in the config load error.** A secret typed into a numeric or boolean field (`max_open_conns: Hunter2`) or written as a tag (`!Hunter2`) was quoted back by `cannot construct !!str `Hunter2` into int`, into the error that is printed and logged at startup. The error keeps the line number and the field type and says that the value is not shown. Guarded by `TestLoad_YAMLConstructErrorDoesNotEchoValue`; the fuzz input that exposed it is kept as a seed.
