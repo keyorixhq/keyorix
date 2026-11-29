@@ -112,6 +112,7 @@ func TestExecEnv_MinimalAllowlist(t *testing.T) {
 
 func TestExecEnv_OmitsUnsetAllowedVar(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin")
+	t.Setenv("HOME", "") // registers the restore of HOME; a bare Unsetenv leaked into later tests
 	require.NoError(t, os.Unsetenv("HOME"))
 
 	env := execEnv()

@@ -36,9 +36,9 @@ func TestGenerateKEK_DefaultIterationsMeetsOWASPMinimum(t *testing.T) {
 
 	password, salt := "correct horse battery staple", []byte("0123456789abcdef")
 	got := GenerateKEK(password, salt, 0)
-	want := pbkdf2.Key([]byte(password), salt, DefaultKEKIterations, 32, sha256.New)
+	want := pbkdf2.Key([]byte(password), salt, crypto.KEKIterations(), 32, sha256.New)
 	if !bytes.Equal(got, want) {
-		t.Error("iterations=0 must derive with DefaultKEKIterations, not a weaker fallback")
+		t.Error("iterations=0 must derive with crypto.KEKIterations() (DefaultKEKIterations outside a fuzz build), not a weaker fallback")
 	}
 
 	// A caller-specified iteration count is still honored (never silently overridden).

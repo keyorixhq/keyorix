@@ -23,6 +23,16 @@ import (
 // a KEK re-wrap migration. 600000 matches OWASP's current PBKDF2-HMAC-SHA256 minimum.
 const PBKDF2Iterations = 600000
 
+// kekIterations is what KEKIterations returns. It is PBKDF2Iterations in every
+// build except a fuzz binary built with the build tag named in kdf_fuzz_fast.go,
+// the one file that changes it; TestFastKDFTagIsConfinedToFuzzTooling
+// fails if that tag appears in any release build file.
+var kekIterations = PBKDF2Iterations
+
+// KEKIterations is the PBKDF2 work factor every KEK derivation uses when the
+// caller does not pass its own: PBKDF2Iterations, always, outside a fuzz build.
+func KEKIterations() int { return kekIterations }
+
 // saltSize is the KEK-salt length in bytes (must match the historical 32).
 const saltSize = 32
 
@@ -74,7 +84,7 @@ func (p *PasswordKeyProvider) KEK() ([]byte, error) {
 	}
 	iterations := p.iterations
 	if iterations == 0 {
-		iterations = PBKDF2Iterations
+		iterations = KEKIterations()
 	}
 	return pbkdf2.Key([]byte(p.passphrase), salt, iterations, KEKSize, sha256.New), nil
 }
