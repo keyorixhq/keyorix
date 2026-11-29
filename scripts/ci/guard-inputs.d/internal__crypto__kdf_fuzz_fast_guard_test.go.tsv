@@ -1,0 +1,1 @@
+internal/crypto/kdf_fuzz_fast_guard_test.go	**	the fuzz-only fast-KDF build tag must not appear in any tracked file (git ls-files walk)
