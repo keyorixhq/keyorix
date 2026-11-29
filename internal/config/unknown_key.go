@@ -162,30 +162,78 @@ func redactAnchorNames(err error) error {
 	return &yamlAliasError{msg: msg, cause: err}
 }
 
-// constructValueRE matches the YAML library's "cannot construct <tag> `<value>` into <type>" message.
-// The value is the document's own scalar, so a secret typed into a field of the wrong type
-// (`max_open_conns: Hunter2xyz`) is quoted back, and so is a custom tag (`password: !Hunter2xyz`
-// at the top of the file). The value is matched up to the last "` into <type>" so a value that
-// itself holds a backtick is still covered.
-var constructValueRE = regexp.MustCompile("(?s)cannot construct (\\S+) `.*?` into ([\\w.*\\[\\]]+)")
+// standardYAMLTags are the tags the library resolves itself. Any other tag, including one
+// written with the "!!" handle (`!!Hunter2`) or with escapes (`!Hunter2%20x`), is text the
+// operator typed and can be a secret.
+var standardYAMLTags = map[string]bool{
+	"!!str": true, "!!int": true, "!!bool": true, "!!float": true, "!!null": true,
+	"!!binary": true, "!!timestamp": true, "!!map": true, "!!seq": true, "!!merge": true, "!!set": true, "!!omap": true,
+}
 
-// redactConstructValues keeps the document's scalar and any custom tag out of the load error.
-// The standard tags (!!str, !!int, ...) and the target type stay, with the line number, so the
-// operator can still find and fix the field (FuzzConfigLoadValidate I4, 2026-11-29).
-func redactConstructValues(err error) error {
-	if err == nil || !strings.Contains(err.Error(), "cannot construct ") {
-		return err
+// redactConstructMessage rewrites one library message of the form
+// "cannot construct <tag> `<value>` into <type>" or "... as a <!!type>" so that neither the
+// value nor a custom tag is in it. The tag and value are not parsed with a pattern: the fixed
+// words around them are, using the LAST "` into " / "` as a ", so a value or tag holding a
+// backtick, a space, or the word "into" cannot end the match early. Any other message is
+// returned as is.
+func redactConstructMessage(msg string) string {
+	const head = "cannot construct "
+	if !strings.HasPrefix(msg, head) {
+		return msg
 	}
-	msg := constructValueRE.ReplaceAllStringFunc(err.Error(), func(m string) string {
-		sub := constructValueRE.FindStringSubmatch(m)
-		tag := sub[1]
-		if !strings.HasPrefix(tag, "!!") {
-			tag = "a custom tag"
+	rest := msg[len(head):]
+	cut, sep := strings.LastIndex(rest, "` into "), " into "
+	if as := strings.LastIndex(rest, "` as a "); as > cut {
+		cut, sep = as, " as a "
+	}
+	if cut < 0 {
+		// "cannot construct !!seq into string": no value is quoted, but the tag could be custom.
+		if tag, _, ok := strings.Cut(rest, " "); ok && standardYAMLTags[tag] && !strings.Contains(rest, "`") {
+			return msg
 		}
-		return "cannot construct " + tag + " value (not shown) into " + sub[2]
-	})
-	if msg == err.Error() {
-		return err
+		return head + "a value that is not shown"
 	}
-	return &yamlAliasError{msg: msg, cause: err}
+	tag, _, _ := strings.Cut(rest, " ")
+	if !standardYAMLTags[tag] {
+		tag = "a custom tag"
+	}
+	return head + tag + " value (not shown)" + sep + rest[cut+len("` ")+len(sep)-1:]
+}
+
+// redactConstructValues keeps the document's scalars and custom tags out of the load error.
+// It rewrites each LoadError's Message on a copy, like describeUnknownKeys, so the line number
+// and field type stay and errors.As still finds the library types without the value in their
+// text (FuzzConfigLoadValidate I4, 2026-11-29).
+func redactConstructValues(err error) error {
+	if err == nil {
+		return nil
+	}
+	if le, ok := errors.AsType[*yaml.LoadErrors](err); ok {
+		out := make([]*yaml.LoadError, len(le.Errors))
+		changed := false
+		for i, e := range le.Errors {
+			ne := *e
+			ne.Message = redactConstructMessage(e.Message)
+			changed = changed || ne.Message != e.Message
+			out[i] = &ne
+		}
+		if !changed {
+			return err
+		}
+		return &yaml.LoadErrors{Errors: out}
+	}
+	if e, ok := errors.AsType[*yaml.LoadError](err); ok {
+		ne := *e
+		ne.Message = redactConstructMessage(e.Message)
+		if ne.Message == e.Message {
+			return err
+		}
+		return &ne
+	}
+	return err
+}
+
+// redactYAMLValues is the one call every config parse error goes through before it is wrapped.
+func redactYAMLValues(err error) error {
+	return redactAnchorNames(redactConstructValues(err))
 }

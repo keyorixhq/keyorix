@@ -47,7 +47,7 @@ func ExplicitlySetPaths(path string) (map[string]bool, error) {
 func explicitlySetPathsIn(data []byte) (map[string]bool, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("failed to parse config: %w", err)
+		return nil, fmt.Errorf("failed to parse config: %w", redactYAMLValues(err))
 	}
 	paths := map[string]bool{}
 	var walk func(n *yaml.Node, prefix string)
