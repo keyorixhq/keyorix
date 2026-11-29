@@ -62,7 +62,7 @@ func TestFastKDFTagIsConfinedToFuzzTooling(t *testing.T) {
 		t.Skipf("not a git checkout (git ls-files: %v)", err)
 	}
 	var bad []string
-	for _, rel := range strings.Split(string(out), "\x00") {
+	for rel := range strings.SplitSeq(string(out), "\x00") {
 		if rel == "" || fastKDFTagAllowed(rel) {
 			continue
 		}
