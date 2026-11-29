@@ -9,6 +9,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -237,9 +238,15 @@ func (c *KeyorixCore) bulkRotateOne(ctx context.Context, secretID uint, rotation
 	// user" sentinel (see RotateSecret's #G09 doc); only degrades the no-op
 	// comparison for a classification-restricted secret, never blocks rotation.
 	if _, err := c.RotateSecretOnDemand(ctx, secretID, []byte(val), 0, rotatedBy); err != nil {
+		msg := err.Error()
+		if errors.Is(err, ErrMutationAuditUnavailable) {
+			// The wrapped cause names the storage driver failure: send the fixed
+			// sentence instead (as bulkDeleteFailure does). Nothing was rotated.
+			msg = MutationAuditUnavailableMessage
+		}
 		result.Failed = append(result.Failed, BulkRotateError{
 			SecretID: secretID,
-			Error:    err.Error(),
+			Error:    msg,
 		})
 		return nil // rotation error is per-secret, not fatal
 	}

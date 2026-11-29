@@ -108,6 +108,9 @@ type outageKind struct {
 	committed func(w *outageWorld, id uint, name string) bool
 	// bulk: the outage is reported per item, not as the call's error.
 	bulk bool
+	// clientItem: the per-item text is sent to the API caller, so it must carry
+	// the refusal's fixed sentence and never the storage driver cause.
+	clientItem bool
 	// countOnly: the call reports only a count (ExtendExpiringSecrets), so the
 	// refusal shows as nothing done, not as a named error.
 	countOnly bool
@@ -223,7 +226,7 @@ func untaggedKinds() []outageKind {
 			},
 		},
 		{
-			name: "bulk-rename", eventType: evtSecretUpdated, prepare: existing, bulk: true,
+			name: "bulk-rename", clientItem: true, eventType: evtSecretUpdated, prepare: existing, bulk: true,
 			mutate: func(w *outageWorld, id uint, name string) (uint, error) {
 				rep, err := w.c.BulkRenameSecrets(context.Background(), w.f.projectID,
 					[]SecretRename{{ID: id, NewName: name + "-renamed"}}, false, "admin", w.f.adminID, "198.51.100.9", "unt-test")
@@ -310,7 +313,7 @@ func untaggedKinds() []outageKind {
 			},
 		},
 		{
-			name: "bulk-rotate", eventType: "secret.rotated", bulk: true, committed: twoVersions,
+			name: "bulk-rotate", clientItem: true, eventType: "secret.rotated", bulk: true, committed: twoVersions,
 			prepare: func(w *outageWorld, tag string) (uint, string) { return w.autoRotating(tag) },
 			mutate: func(w *outageWorld, id uint, _ string) (uint, error) {
 				return id, bulkRotateErr(w.c.BulkRotateSecrets(context.Background(), w.f.adminID,
@@ -366,7 +369,7 @@ func untaggedKinds() []outageKind {
 			committed: func(w *outageWorld, id uint, _ string) bool { return w.deleted(id) },
 		},
 		{
-			name: "bulk-delete", eventType: "secret.deleted", prepare: existing, bulk: true,
+			name: "bulk-delete", clientItem: true, eventType: "secret.deleted", prepare: existing, bulk: true,
 			mutate: func(w *outageWorld, id uint, _ string) (uint, error) {
 				res, err := w.c.BulkDeleteSecrets(context.Background(), BulkDeleteRequest{SecretIDs: []uint{id}},
 					w.f.projectID, "admin", w.f.adminID, "198.51.100.9", "unt-test")
@@ -446,7 +449,11 @@ func runOutageKinds(t *testing.T, kinds []outageKind) {
 				switch {
 				case k.countOnly:
 				case k.bulk:
-					require.Contains(t, err.Error(), ErrSecretMutationAuditUnavailable.Error())
+					require.Contains(t, err.Error(), MutationAuditUnavailableMessage)
+					if k.clientItem {
+						require.NotContains(t, err.Error(), "fault-injected",
+							"%s sends its per-item text to the caller: the storage driver cause must not reach it", k.name)
+					}
 				default:
 					want := k.sentinel
 					if want == nil {
