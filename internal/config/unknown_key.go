@@ -161,3 +161,31 @@ func redactAnchorNames(err error) error {
 	}
 	return &yamlAliasError{msg: msg, cause: err}
 }
+
+// constructValueRE matches the YAML library's "cannot construct <tag> `<value>` into <type>" message.
+// The value is the document's own scalar, so a secret typed into a field of the wrong type
+// (`max_open_conns: Hunter2xyz`) is quoted back, and so is a custom tag (`password: !Hunter2xyz`
+// at the top of the file). The value is matched up to the last "` into <type>" so a value that
+// itself holds a backtick is still covered.
+var constructValueRE = regexp.MustCompile("(?s)cannot construct (\\S+) `.*?` into ([\\w.*\\[\\]]+)")
+
+// redactConstructValues keeps the document's scalar and any custom tag out of the load error.
+// The standard tags (!!str, !!int, ...) and the target type stay, with the line number, so the
+// operator can still find and fix the field (FuzzConfigLoadValidate I4, 2026-11-29).
+func redactConstructValues(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "cannot construct ") {
+		return err
+	}
+	msg := constructValueRE.ReplaceAllStringFunc(err.Error(), func(m string) string {
+		sub := constructValueRE.FindStringSubmatch(m)
+		tag := sub[1]
+		if !strings.HasPrefix(tag, "!!") {
+			tag = "a custom tag"
+		}
+		return "cannot construct " + tag + " value (not shown) into " + sub[2]
+	})
+	if msg == err.Error() {
+		return err
+	}
+	return &yamlAliasError{msg: msg, cause: err}
+}

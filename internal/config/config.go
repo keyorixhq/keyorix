@@ -447,7 +447,7 @@ func Load(path string) (*Config, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("failed to unmarshal config: %w", redactAnchorNames(describeUnknownKeys(err)))
+		return nil, fmt.Errorf("failed to unmarshal config: %w", redactConstructValues(redactAnchorNames(describeUnknownKeys(err))))
 	}
 
 	// ADR-112 secure-by-default: resolve the two inverted-default security keys
