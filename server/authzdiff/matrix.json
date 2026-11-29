@@ -425,6 +425,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "LogAuditLogExported",
         "ResolveMachineNames",
         "ResolveUsernames",
         "Storage"
@@ -954,7 +955,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "GenerateSignedComplianceEvidence"
+        "GenerateSignedComplianceEvidence",
+        "LogComplianceEvidenceExported"
       ]
     },
     {
