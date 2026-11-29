@@ -248,6 +248,13 @@ func runSeq(tb testing.TB, steps []seqStep, f *seqFault, stats *seqStats) []seqF
 			findings = append(findings, w.probeAll(tb, specs, i, f, stats, false)...)
 			continue
 		}
+		// A legacy role (editor) is install-wide only, so every layer refuses a grant or revoke of
+		// it at a project with a 400 for every principal (LEGACY-ROLES-GLOBAL-1): not comparable
+		// with the model, and the single-step ops skip it the same way (legacyRoleAtProject). The
+		// step does nothing, so the sequence goes on from the state it had.
+		if (st.Kind == skGrant || st.Kind == skRevoke) && legacyRoleAtProject(st.T, st.Role) {
+			continue
+		}
 		call := buildCall(tb, w.fx, st)
 		p := w.fx.principals[st.Actor] // userID and kind only; per-layer tokens below
 		before := map[layer]string{}
