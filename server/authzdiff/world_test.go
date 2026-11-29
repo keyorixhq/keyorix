@@ -259,8 +259,10 @@ type fixtures struct {
 	// V5EXT8/9: impersonation.end fixture.
 	// impersonationEndToken is the plain session token for the impersonation session
 	// (adminID impersonating targetUserID). Used as the token argument to
-	// EndImpersonation in the core leg for all principals, and as bearer for
-	// pkImpersonating (the controlAs positive control for impersonation.end).
+	// EndImpersonation in the core leg for all principals. pkImpersonating (the
+	// controlAs positive control for impersonation.end) holds it in the fixture,
+	// but runLayer swaps in a session started on each leg's own world
+	// (leg.freshImpersonation), so no two worlds present the same token.
 	impersonationEndToken string
 
 	// V5EXT9: WebAuthn credential fixture (webauthn.deleteCredential).
@@ -897,8 +899,9 @@ func seed(ctx context.Context, db *gorm.DB, enc *encryption.Service) (fx *fixtur
 	// impersonation.end: start a real impersonation session so EndImpersonation has
 	// a valid session to end. adminID impersonates targetUserID. The plain session
 	// token is stored in impersonationEndToken for the core leg (used for all
-	// principals, since coreEnforced=false); pkImpersonating uses it as bearer (the
-	// positive control). The returned session carries the plaintext token; the DB
+	// principals, since coreEnforced=false). pkImpersonating (the positive control)
+	// is seeded with it, and runLayer replaces it per leg (leg.freshImpersonation).
+	// The returned session carries the plaintext token; the DB
 	// stores only its SHA-256 hash (model.isImpersonatingSession hashes to match).
 	impersonateSess, _, err := c.StartImpersonation(ctx, fx.adminID, fx.targetUserID, "127.0.0.1")
 	if err != nil {
@@ -1125,6 +1128,26 @@ func newLeg(tb testing.TB, l layer) *leg {
 		lg.conn = conn
 	}
 	return lg
+}
+
+// freshImpersonation returns a copy of p (pkImpersonating) holding a session
+// started on THIS leg's world, not the template's shared token. The middleware
+// auth cache is process-global and keyed by token hash, and the End handler
+// tombstones the token it ended for invalidTokenTTL; with the template token,
+// one leg ending the session made the same token 401 on every later world
+// within that window, so impersonation.end's positive control failed and the
+// next case's REST leg came out uncalibrated (AUTHZDIFF-IMPERSONATION-NOV-1).
+// Same rule as the sequence harness (SEQUENCE.md): worlds must not share a
+// token string a leg can revoke.
+func (lg *leg) freshImpersonation(tb testing.TB, p *principal) *principal {
+	tb.Helper()
+	sess, _, err := lg.c.StartImpersonation(context.Background(), lg.fx.adminID, lg.fx.targetUserID, "127.0.0.1")
+	if err != nil {
+		tb.Fatalf("fresh impersonation session: %v", err)
+	}
+	q := *p
+	q.token = sess.SessionToken
+	return &q
 }
 
 // close releases the leg's server, database and files. Idempotent.

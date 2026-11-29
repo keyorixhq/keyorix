@@ -146,6 +146,9 @@ func runLayer(tb testing.TB, spec opSpec, l layer, p *principal, k caseKey, t tg
 	lg := newLeg(tb, l)
 	defer lg.close()
 	lg.applyVariation(tb, k.variation)
+	if p.kind == pkImpersonating {
+		p = lg.freshImpersonation(tb, p)
+	}
 	if modelOut != nil {
 		decide := func(p *principal, req requirement) Outcome {
 			d := (model{lg.db}).decision(p, req)
