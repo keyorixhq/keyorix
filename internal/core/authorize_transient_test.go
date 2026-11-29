@@ -37,6 +37,8 @@ func TestIsAuthorizeTransient(t *testing.T) {
 		"pg connection class": &pgconn.PgError{Code: "08006"},
 		"pg admin shutdown":   &pgconn.PgError{Code: "57P01"},
 		"pg out of resources": &pgconn.PgError{Code: "53300"},
+		"pg io error":         &pgconn.PgError{Code: "58030"},
+		"pg undefined file":   &pgconn.PgError{Code: "58P01"},
 	}
 	for name, err := range transient {
 		assert.True(t, IsAuthorizeTransient(context.Background(), err), name)
