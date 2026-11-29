@@ -7,6 +7,9 @@ import (
 	"os"
 )
 
+// fuzzFastKDFBuild is true in a binary built with the tag (see kdf_fuzz_off.go).
+const fuzzFastKDFBuild = true
+
 // fuzzFastKEKIterations is the throwaway work factor of a fuzz binary built with
 // the keyorix_fuzz_fastkdf tag. A KEK derived with it cannot unwrap any real
 // deployment's DEK.
