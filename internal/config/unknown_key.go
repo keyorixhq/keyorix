@@ -16,6 +16,14 @@ import (
 // target struct has no field for: "field webauthn not found in type config.SecurityConfig".
 var unknownFieldRE = regexp.MustCompile(`field (\S+) not found in type ([\w.]+)`)
 
+// The YAML library's messages that quote an anchor or alias name. The name can contain a
+// single quote (the scanner allows it), so the patterns are anchored on the fixed text around
+// the name and match greedily to it, not up to the first quote.
+var (
+	unknownAnchorRE = regexp.MustCompile(`unknown anchor '.*' referenced`)
+	selfAnchorRE    = regexp.MustCompile(`anchor '.*' value contains itself`)
+)
+
 // describeUnknownKeys rewrites the YAML library's "field X not found in type
 // config.SomeGoType" into the YAML section an operator writes ("unknown key "X"
 // under security"), keeping the "line N:" prefix (BOOT-REFUSALS-1 item 5: the Go
@@ -124,4 +132,32 @@ func walkYAMLFields(t reflect.Type, path string, stack []reflect.Type) {
 		}
 		walkYAMLSections(ft, child, stack)
 	}
+}
+
+// yamlAliasError is a YAML error whose text no longer quotes an anchor or alias name. The
+// original stays reachable through Unwrap for errors.Is/As; only its text is replaced.
+type yamlAliasError struct {
+	msg   string
+	cause error
+}
+
+func (e *yamlAliasError) Error() string { return e.msg }
+func (e *yamlAliasError) Unwrap() error { return e.cause }
+
+// redactAnchorNames keeps a config value out of the load error. A plain YAML scalar that
+// starts with '*' is an alias, so `password: *Hunter2xyz` fails with "unknown anchor
+// 'Hunter2xyz' referenced", which put the secret (minus the '*') into the text the operator's
+// log receives (fuzz-corpus FuzzConfigLoadValidate, 2026-11-28). The line number stays, and the
+// text tells the operator how to fix it: quote the value.
+func redactAnchorNames(err error) error {
+	if err == nil {
+		return err
+	}
+	text := err.Error()
+	msg := unknownAnchorRE.ReplaceAllString(text, "unknown anchor (a value that starts with '*' is a YAML alias; quote it)")
+	msg = selfAnchorRE.ReplaceAllString(msg, "anchor value contains itself")
+	if msg == text {
+		return err
+	}
+	return &yamlAliasError{msg: msg, cause: err}
 }
