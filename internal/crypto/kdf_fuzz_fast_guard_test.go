@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,10 @@ func firstLine(t *testing.T, path string) string {
 // a release is built from (Makefile, Dockerfile, workflows, packaging, release
 // config, other Go files). It reads every file git tracks, so no directory is
 // skipped, and a file it cannot read fails the test instead of being passed over.
+// What it skips: it reads only tracked files (an untracked or out-of-repo build
+// recipe, GOFLAGS in an environment, is covered by
+// TestFastKDFTagRefusesNonTestBinary instead), and it skips entirely when git
+// ls-files fails (a source tarball without .git). CI always runs it in a clone.
 func TestFastKDFTagIsConfinedToFuzzTooling(t *testing.T) {
 	root := repoRoot(t)
 
@@ -90,6 +95,10 @@ func TestFastKDFTagIsConfinedToFuzzTooling(t *testing.T) {
 // TestKEKIterationsIsAssignedOnlyByTheFuzzFile closes the other way round: the tag
 // is not the only route to a weak KEK, any assignment to kekIterations is. Outside
 // kdf_fuzz_fast.go (and its declaration) none may exist in this package.
+// The check is syntactic. It recognises an assignment (=, op=, a tuple), ++/-- and
+// taking the address (&kekIterations) in any .go file of this
+// directory, tests included. It does not see writes through //go:linkname, unsafe
+// pointer arithmetic or reflection, nor anything in another package.
 func TestKEKIterationsIsAssignedOnlyByTheFuzzFile(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -139,5 +148,47 @@ func TestKEKIterationsIsProductionWorkFactor(t *testing.T) {
 	}
 	if KEKIterations() != PBKDF2Iterations {
 		t.Fatalf("KEKIterations() = %d, want PBKDF2Iterations = %d", KEKIterations(), PBKDF2Iterations)
+	}
+}
+
+// TestFastKDFTagRefusesNonTestBinary checks the runtime half of the guard: the tag
+// can still reach a build through routes no tracked file shows (GOFLAGS in a
+// builder's environment, go install -tags, an out-of-repo package recipe), so a
+// non-test binary built with it must refuse to start. It builds the probe in
+// internal/fastkdfprobe twice: with the tag the probe must exit non-zero and say
+// "refusing to start" (and never print the weak work factor); without it the probe
+// must print PBKDF2Iterations. It does not cover a binary whose own code imports
+// testing and calls testing.Init/MainStart to pose as a test binary.
+func TestFastKDFTagRefusesNonTestBinary(t *testing.T) {
+	dir := t.TempDir()
+	build := func(name, tags string) string {
+		t.Helper()
+		bin := filepath.Join(dir, name)
+		cmd := exec.Command("go", "build", "-tags="+tags, "-o", bin, "./internal/fastkdfprobe") // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- fixed arguments, builds this package's own probe
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go build -tags=%q fastkdfprobe: %v\n%s", tags, err, out)
+		}
+		return bin
+	}
+
+	tagged := build("probe-fast", fastKDFTag)
+	out, err := exec.Command(tagged).CombinedOutput() // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- runs the probe this test just built
+	if err == nil {
+		t.Fatalf("a non-test binary built with %s started (exit 0) and printed %q; it must refuse to start", fastKDFTag, out)
+	}
+	if !strings.Contains(string(out), "refusing to start") {
+		t.Fatalf("tagged probe failed (%v) without the refusal message: %q", err, out)
+	}
+	if strings.Contains(string(out), "\n64\n") || strings.HasPrefix(string(out), "64\n") {
+		t.Fatalf("tagged probe ran main with the fast work factor before failing: %q", out)
+	}
+
+	plain := build("probe-plain", "")
+	out, err = exec.Command(plain).Output() // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- runs the probe this test just built
+	if err != nil {
+		t.Fatalf("untagged probe: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(out)), strconv.Itoa(PBKDF2Iterations); got != want {
+		t.Fatalf("untagged probe printed %q, want %s", got, want)
 	}
 }

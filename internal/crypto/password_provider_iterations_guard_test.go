@@ -134,7 +134,10 @@ func findAllGuardedCalls(t *testing.T, repo string) []guardedCallSite {
 // non-_test.go files anywhere in the repo may call NewPasswordKeyProviderWithIterations
 // — production always goes through NewPasswordKeyProvider (iterations left at its zero
 // value, which KEK() resolves to PBKDF2Iterations), so a real deployment can never end
-// up with a weaker-than-600000 KEK derivation. A future call site that plumbs an
+// up with a weaker-than-600000 KEK derivation through this constructor. The one other
+// route to a lower work factor is the fuzz-only fast-KDF build tag
+// (kdf_fuzz_fast.go), and it is test-binary only: its init panics unless
+// testing.Testing() (TestFastKDFTagRefusesNonTestBinary). A future call site that plumbs an
 // iteration count through from config (or anywhere else reachable outside a test
 // binary) trips this the same way the write-guard and egress-guard sweeps trip on a
 // forgotten sibling call site.
