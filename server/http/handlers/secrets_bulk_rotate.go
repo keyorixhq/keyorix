@@ -62,6 +62,9 @@ func (h *SecretHandler) BulkRotateSecrets(w http.ResponseWriter, r *http.Request
 	// the actor alone).
 	result, err := h.coreService.BulkRotateSecrets(secretMutationAuditContext(r, userCtx), userCtx.UserID, req)
 	if err != nil {
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		// An inactive acting account is a refusal (403), and a failed read of
 		// that account is a storage fault (503), not a server error.
 		if sendStorageUnavailable(w, err) {

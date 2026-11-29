@@ -140,6 +140,9 @@ func (h *SecretHandler) RotateSecret(w http.ResponseWriter, r *http.Request) {
 	// right after the response all see it, and a rotation is never stored without it.
 	secret, err := h.coreService.RotateSecretOnDemand(secretMutationAuditContext(r, userCtx), uint(id), []byte(reqBody.NewValue), userCtx.UserID, userCtx.Username)
 	if err != nil {
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		if h.trySendSecretSizeError(w, err) {
 			return
 		}
@@ -198,6 +201,9 @@ func (h *SecretHandler) RollbackSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	secret, err := h.coreService.RollbackSecret(secretMutationAuditContext(r, userCtx), uint(id), reqBody.Version, userCtx.UserID, userCtx.Username)
 	if err != nil {
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		switch {
 		case errors.Is(err, core.ErrSecretVersionContentionExhausted):
 			// W3 (Session W, 2026-09-29): RollbackSecret calls RotateSecret internally,

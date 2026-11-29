@@ -722,6 +722,10 @@ const SecretReadRefusalDomain = "keyorix.secrets"
 // PermissionDenied (STORAGE-ERR-CLASS-4, INV-MW-authorize-lookup-error-is-503). A
 // verdict, and any non-transient lookup error, stays the fail-closed denial.
 func mapSecretMutationError(ctx context.Context, faults *core.AuthorizeFaultRecorder, err error) error {
+	// The mutation's audit row could not be written, so nothing changed: Unavailable.
+	if aerr, ok := auditUnavailableStatus(err); ok {
+		return aerr
+	}
 	if errors.Is(err, core.ErrPermissionDenied) {
 		if ferr := faults.Err(); ferr != nil {
 			return authorizeRefusal(ctx, ferr, "access denied to this secret")

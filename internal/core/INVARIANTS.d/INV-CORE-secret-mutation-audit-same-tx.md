@@ -9,7 +9,13 @@
   the transaction-scoped store as the LAST statement of the mutation's own
   transaction (`writeMutationAuditTx`). A failed or panicking append returns
   `ErrSecretMutationAuditUnavailable`, the transaction rolls back, and nothing
-  changes: no secret row, no version, no audit row, no access log. Off-box side
+  changes: no secret row, no version, no audit row, no access log. That sentinel
+  wraps `ErrMutationAuditUnavailable`, so every transport answers it as the shared
+  audit outage (REST 503 `audit_unavailable`, gRPC `Unavailable`; guard:
+  `server/http/handlers` `TestSecretMutationAuditOutage_Is503AuditUnavailable` and the
+  derived `TestEveryAuditUnavailableReachingHandlerMapsTheOutage` /
+  `TestEveryAuditUnavailableReachingRPCMapsTheOutage`, whose reaching set includes the
+  methods that reach `writeMutationAuditTx`). Off-box side
   effects (SIEM forward, live tail) run only after the commit, from
   `auditForwardSink.Flush`, which recovers a panicking forwarder per event. A
   rotation of a secret with no rotation backend, and every rollback, also commits

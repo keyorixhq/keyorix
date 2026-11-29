@@ -29,7 +29,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -85,8 +84,11 @@ func defaultSecretMutationAudit(ctx context.Context, a SecretMutationAudit) cont
 }
 
 // ErrSecretMutationAuditUnavailable: the mutation's audit row could not be
-// written, so the transaction rolled back and nothing was changed.
-var ErrSecretMutationAuditUnavailable = errors.New("could not record the change in the audit log; nothing was changed, retry")
+// written, so the transaction rolled back and nothing was changed. It wraps
+// ErrMutationAuditUnavailable (same text), so every transport mapper that
+// answers that refusal (REST 503 audit_unavailable, gRPC Unavailable) answers
+// this one too.
+var ErrSecretMutationAuditUnavailable = fmt.Errorf("%w", ErrMutationAuditUnavailable)
 
 // mutationAuditRow is one secret mutation's audit row plus its
 // secret_access_logs row.

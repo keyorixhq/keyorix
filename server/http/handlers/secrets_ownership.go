@@ -45,6 +45,9 @@ func (h *SecretHandler) TransferOwnership(w http.ResponseWriter, r *http.Request
 
 	secret, err := h.coreService.TransferSecretOwnership(r.Context(), uint(id), reqBody.NewOwnerID, userCtx.UserID, userCtx.ActorKind())
 	if err != nil {
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		switch {
 		case isSecretNotFound(err), storage.IsUserNotFound(err):
 			h.sendError(w, "NotFound", err.Error(), http.StatusNotFound, nil)
