@@ -39,16 +39,14 @@ func TestLoad_YAMLConstructErrorDoesNotEchoValue(t *testing.T) {
 			if strings.Contains(err.Error(), secret) {
 				t.Fatalf("the config value was echoed into the load error: %v", err)
 			}
-			var le *yaml.LoadErrors
-			if errors.As(err, &le) {
+			if le, ok := errors.AsType[*yaml.LoadErrors](err); ok {
 				for _, e := range le.Errors {
 					if strings.Contains(e.Error(), secret) {
 						t.Fatalf("errors.As reaches a library error that still holds the value: %v", e)
 					}
 				}
 			}
-			var one *yaml.LoadError
-			if errors.As(err, &one) && strings.Contains(one.Error(), secret) {
+			if one, ok := errors.AsType[*yaml.LoadError](err); ok && strings.Contains(one.Error(), secret) {
 				t.Fatalf("errors.As reaches a library error that still holds the value: %v", one)
 			}
 			if !strings.Contains(err.Error(), tc.want) || (tc.name != "explicit standard tag on a value that does not parse" && !strings.Contains(err.Error(), "line ")) {
