@@ -46,13 +46,7 @@ import (
 func newPanicDumpPGFixture(tb testing.TB) *panicDumpFixture {
 	tb.Helper()
 	tb.Setenv(pgDSNEnv, pgcanary.EmptyDatabase(tb, "panic"))
-	fx := newPanicDumpFixture(tb)
-	w := buildReusableFaultWorld(tb, nil)
-	fx.newWorld = func(t *testing.T) *faultWorld {
-		w.resetForReuse(t, nil)
-		return w
-	}
-	return fx
+	return newPanicDumpReuseFixture(tb)
 }
 
 // FuzzPanicDumpCanaryPG is FuzzPanicDumpCanary over PostgreSQL.

@@ -158,7 +158,7 @@ func buildLoginThrottleFixture(t *testing.T) (*AuthHandler, *core.KeyorixCore, *
 		&models.User{}, &models.MFASecret{}, &models.MFARecoveryCode{},
 		&models.MFAChallenge{}, &models.Session{}, &models.AuditEvent{},
 		&models.LoginAttempt{}, &models.SetupToken{},
-		&models.WebAuthnCredential{}, &models.WebAuthnSession{},
+		&models.WebAuthnCredential{}, &models.WebAuthnSession{}, &models.MFAStepUpGrant{},
 	))
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(loginThrottleTestPassword), bcrypt.MinCost)

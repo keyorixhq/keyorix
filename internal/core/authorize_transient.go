@@ -55,9 +55,12 @@ func IsAuthorizeTransient(ctx context.Context, err error) bool {
 	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && len(pgErr.Code) >= 2 {
 		// SQLSTATE class 08 (connection exception), 53 (insufficient resources),
-		// 57 (operator intervention: admin shutdown, crash shutdown, cannot connect now).
+		// 57 (operator intervention: admin shutdown, crash shutdown, cannot connect now),
+		// 58 (system error external to PostgreSQL: 58030 io_error, 58P01 undefined_file).
+		// A server whose disk fails is an outage, not a decision (FuzzIOFaultOperations
+		// oracle (h), 2026-11-29: "could not write block ...: Input/output error").
 		switch pgErr.Code[:2] {
-		case "08", "53", "57":
+		case "08", "53", "57", "58":
 			return true
 		}
 	}

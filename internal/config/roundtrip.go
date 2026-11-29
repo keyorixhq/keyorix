@@ -58,7 +58,7 @@ func SaveFields(path string, fields map[string]any) error {
 	switch {
 	case err == nil:
 		if uerr := yaml.Unmarshal(data, &doc); uerr != nil {
-			return fmt.Errorf("failed to parse existing config file %q: %w", path, uerr)
+			return fmt.Errorf("failed to parse existing config file %q: %w", path, redactYAMLValues(uerr))
 		}
 	case IsNotExist(err):
 		// No existing content — doc stays its zero value; filled in below.

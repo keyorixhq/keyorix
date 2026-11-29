@@ -447,7 +447,7 @@ func Load(path string) (*Config, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("failed to unmarshal config: %w", describeUnknownKeys(err))
+		return nil, fmt.Errorf("failed to unmarshal config: %w", redactYAMLValues(describeUnknownKeys(err)))
 	}
 
 	// ADR-112 secure-by-default: resolve the two inverted-default security keys
@@ -553,7 +553,7 @@ func explicitSecurityKeys(data []byte) (map[string]bool, error) {
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, redactYAMLValues(err)
 	}
 	explicit := make(map[string]bool, len(raw.Security))
 	for k := range raw.Security {

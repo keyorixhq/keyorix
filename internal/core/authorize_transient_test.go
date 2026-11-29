@@ -37,21 +37,29 @@ func TestIsAuthorizeTransient(t *testing.T) {
 		"pg connection class": &pgconn.PgError{Code: "08006"},
 		"pg admin shutdown":   &pgconn.PgError{Code: "57P01"},
 		"pg out of resources": &pgconn.PgError{Code: "53300"},
+		"pg io error":         &pgconn.PgError{Code: "58030"},
+		"pg undefined file":   &pgconn.PgError{Code: "58P01"},
+		"pg system error":     &pgconn.PgError{Code: "58000"},
+		"pg duplicate file":   &pgconn.PgError{Code: "58P02"},
 	}
 	for name, err := range transient {
 		assert.True(t, IsAuthorizeTransient(context.Background(), err), name)
 	}
 
 	denials := map[string]error{
-		"nil":                nil,
-		"no principal perm":  errNoPrincipalPermission,
-		"plain":              errors.New("boom"),
-		"text lookalike":     errors.New("dial tcp: connection refused"),
-		"pg unique":          &pgconn.PgError{Code: "23505"},
-		"pg syntax":          &pgconn.PgError{Code: "42601"},
-		"pg short code":      &pgconn.PgError{Code: "0"},
-		"verdict not found":  fmt.Errorf("secret %d not found", 1),
-		"wrapped plain deny": fmt.Errorf("authorize: %w", errNoPrincipalPermission),
+		"nil":               nil,
+		"no principal perm": errNoPrincipalPermission,
+		"plain":             errors.New("boom"),
+		"text lookalike":    errors.New("dial tcp: connection refused"),
+		"pg unique":         &pgconn.PgError{Code: "23505"},
+		"pg syntax":         &pgconn.PgError{Code: "42601"},
+		// Not outages today: caller timing can cause 40xxx, and corruption (XX) is a data
+		// problem an operator must see as a denial. A change here is a decision, so it is pinned.
+		"pg serialization failure": &pgconn.PgError{Code: "40001"},
+		"pg data corrupted":        &pgconn.PgError{Code: "XX001"},
+		"pg short code":            &pgconn.PgError{Code: "0"},
+		"verdict not found":        fmt.Errorf("secret %d not found", 1),
+		"wrapped plain deny":       fmt.Errorf("authorize: %w", errNoPrincipalPermission),
 	}
 	for name, err := range denials {
 		assert.False(t, IsAuthorizeTransient(context.Background(), err), name)

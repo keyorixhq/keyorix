@@ -36,6 +36,7 @@ func setupSCIMTest(t *testing.T) (*SCIMHandler, *gorm.DB) {
 		// fixture gap surfaced.
 		&models.User{}, &models.Role{}, &models.UserRole{}, &models.Session{}, &models.PersonalAccessToken{}, &models.AuditEvent{},
 		&models.Group{}, &models.UserGroup{}, &models.GroupRole{}, &models.Project{}, &models.Environment{},
+		&models.MFAStepUpGrant{},
 	))
 	require.NoError(t, db.Create(&models.Role{Name: "system_viewer"}).Error)
 	return NewSCIMHandler(core.NewKeyorixCore(store.NewLocalStorage(db))), db
