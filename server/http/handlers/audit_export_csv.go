@@ -60,7 +60,7 @@ func (h *AuditHandler) ExportAuditLogsCSV(w http.ResponseWriter, r *http.Request
 			// first byte, fail-closed (core/export_audit.go). After the first batch is
 			// read, so the export is the trail as it stood and does not contain its
 			// own row. The row names the filter, never rows.
-			if aerr := h.coreService.LogAuditLogExported(core.DetachedAuditContext(r.Context()), userCtx.UserID, clientIP(r), "csv", auditCSVFilterNote(r, limit)); aerr != nil {
+			if aerr := h.coreService.LogAuditLogExported(core.DetachedAuditContext(r.Context()), userCtx.UserID, clientIP(r), "csv", auditCSVFilterNote(filter, limit)); aerr != nil {
 				if !sendExportAuditUnavailable(w, aerr) {
 					sendError(w, "InternalServerError", "Failed to record the audit export", http.StatusInternalServerError, nil)
 				}
@@ -95,14 +95,22 @@ func (h *AuditHandler) ExportAuditLogsCSV(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// auditCSVFilterNote describes an export's filter for its audit.exported row.
-func auditCSVFilterNote(r *http.Request, limit int) string {
-	q := r.URL.Query()
+// auditCSVFilterNote describes an export's filter for its audit.exported row: the
+// filter as parsed and applied, never the raw query text (an unparseable value is
+// ignored by parseAuditCSVFilter, so it is not on record as applied either).
+func auditCSVFilterNote(filter *storage.AuditFilter, limit int) string {
 	note := "limit=" + strconv.Itoa(limit)
-	for _, k := range []string{"project_id", "user_id", "since", "until"} {
-		if v := q.Get(k); v != "" {
-			note += " " + k + "=" + v
-		}
+	if filter.ProjectID != nil {
+		note += " project_id=" + strconv.FormatUint(uint64(*filter.ProjectID), 10)
+	}
+	if filter.UserID != nil {
+		note += " user_id=" + strconv.FormatUint(uint64(*filter.UserID), 10)
+	}
+	if filter.StartTime != nil {
+		note += " since=" + filter.StartTime.UTC().Format(time.RFC3339)
+	}
+	if filter.EndTime != nil {
+		note += " until=" + filter.EndTime.UTC().Format(time.RFC3339)
 	}
 	return note
 }
