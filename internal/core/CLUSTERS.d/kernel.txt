@@ -73,6 +73,7 @@ secrets_validation.go
 security_posture_audit.go
 service.go
 session_eviction.go
+session_purge_tx.go
 session_undelivered.go
 setup_consume.go
 setup_delivery.go

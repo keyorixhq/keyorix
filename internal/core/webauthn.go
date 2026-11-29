@@ -314,6 +314,7 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 	// they registered a passkey that in fact does nothing, and a retry would only
 	// accumulate more orphaned rows).
 	firstEnrol := !wu.user.WebAuthnEnabled
+	var ev sessionEvictions
 	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		if err := tx.CreateWebAuthnCredential(ctx, row); err != nil {
 			return fmt.Errorf("failed to store credential: %w", err)
@@ -329,14 +330,23 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 				return fmt.Errorf("failed to clear the owed MFA enrolment: %w", err)
 			}
 		}
-		return nil
+		if !firstEnrol {
+			return nil
+		}
+		// The first passkey is a security upgrade: every pre-enrolment session and
+		// step-up grant ends with it, in this transaction (PURGE-TX-NOV-1), so a
+		// failed purge refuses the registration instead of leaving them live behind
+		// a reported success.
+		var perr error
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
+		return retryablePurgeFault(perr)
 	}); err != nil {
 		return nil, err
 	}
 	if firstEnrol {
-		// Purge pre-enrolment sessions AND evict them from the auth cache, so a session
-		// minted before the security upgrade cannot outlive it even for the cache TTL.
-		_ = c.deleteSessionsForUserAndEvict(ctx, userID, 0, "")
+		// Committed: evict the purged sessions from the auth cache, so they stop
+		// authenticating on the next request rather than after the cache TTL.
+		c.finishSessionPurge(ctx, userID, ev, "", "webauthn_register")
 	}
 	uid := userID
 	c.writeAuditEventFull(ctx, "webauthn.registered", &uid, nil, nil, "",
@@ -373,6 +383,7 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 	// read runs on the SAME tx handle so it sees the delete that just happened,
 	// not a stale pre-delete count.
 	var n int64
+	var ev sessionEvictions
 	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		if err := tx.DeleteWebAuthnCredential(ctx, userID, id); err != nil {
 			return err
@@ -382,19 +393,25 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 		if cerr != nil {
 			return cerr
 		}
-		if n == 0 {
-			return tx.SetUserWebAuthnEnabled(ctx, userID, false)
+		if n != 0 {
+			return nil
 		}
-		return nil
+		if err := tx.SetUserWebAuthnEnabled(ctx, userID, false); err != nil {
+			return err
+		}
+		// Last passkey removed — security downgrade. Every session and step-up grant
+		// minted under WebAuthn enforcement ends with it, in this transaction
+		// (PURGE-TX-NOV-1, symmetric with FinishWebAuthnRegistration's purge on first
+		// enrolment): a failed purge refuses the removal.
+		var perr error
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
+		return retryablePurgeFault(perr)
 	}); err != nil {
 		return err
 	}
 	if n == 0 {
-		// Last passkey removed — security downgrade. Purge all sessions so a session
-		// minted under WebAuthn enforcement cannot outlive the second-factor removal,
-		// symmetric with FinishWebAuthnRegistration's session purge on first enrolment.
-		// Best-effort, same as that call: the credential removal has already committed.
-		_ = c.deleteSessionsForUserAndEvict(ctx, userID, 0, "")
+		// Committed: evict the purged sessions from the auth cache.
+		c.finishSessionPurge(ctx, userID, ev, "", "webauthn_credential_removed")
 	}
 	uid := userID
 	c.writeAuditEventFull(ctx, "webauthn.credential_removed", &uid, nil, nil, "",
