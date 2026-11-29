@@ -217,6 +217,9 @@ func (h *FolderHandler) DeleteFolder(w http.ResponseWriter, r *http.Request) {
 	// campaign), committed in the delete's transaction (AUDIT-MUTATION-TX-1).
 	if err := h.coreService.DeleteSecretWithPermissionCheck(secretMutationAuditContext(r, userCtx), uint(id), userCtx.UserID); err != nil {
 		log.Printf("Error deleting folder %d: %v", id, err)
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		h.sendError(w, "InternalError", "Failed to delete folder", http.StatusInternalServerError, nil)
 		return
 	}

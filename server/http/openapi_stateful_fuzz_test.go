@@ -1288,12 +1288,27 @@ var osVolatileReadColls = map[string]bool{
 	"controls.csv": true,
 }
 
+// osVolatileReadOps exempts single operations whose read is volatile when the rest of
+// their collection is not. Keyed by operationId, never by collection: two routes share the
+// "export.csv" last segment and only one of them writes.
+var osVolatileReadOps = map[string]bool{
+	// The audit CSV export writes its own audit.exported row before its first byte (it never
+	// contains that row, but the next export does), so two back-to-back reads legitimately
+	// differ (#4721). exportAccessReviewCampaignCSV writes nothing and stays checked.
+	"exportAuditLogsCSV": true,
+}
+
+// osIdempotentReadSkipped reports whether osOracleIdempotentRead skips op o.
+func osIdempotentReadSkipped(o *osOp) bool {
+	return osVolatileReadColls[o.collection] || osVolatileReadOps[o.opID]
+}
+
 func osOracleIdempotentRead(t *testing.T, w *osWorld, o *osOp, princ int, req *http.Request, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if o.method != "GET" || !osIs2xx(rec.Code) {
 		return
 	}
-	if osVolatileReadColls[o.collection] {
+	if osIdempotentReadSkipped(o) {
 		return
 	}
 	// Skip encoded/embedded-timestamp report blobs: a base64/encoded payload (data_b64)

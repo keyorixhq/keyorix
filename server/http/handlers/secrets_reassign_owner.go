@@ -40,6 +40,9 @@ func (h *SecretHandler) ReassignOwner(w http.ResponseWriter, r *http.Request) {
 
 	n, err := h.coreService.ReassignOwnedSecrets(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), uint(id), reqBody.FromOwnerID, reqBody.ToOwnerID)
 	if err != nil {
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		status := http.StatusInternalServerError
 		switch {
 		case errors.Is(err, core.ErrSecretInvalidInput), storage.IsUserNotFound(err):

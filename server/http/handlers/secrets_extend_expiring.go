@@ -45,6 +45,9 @@ func (h *SecretHandler) ExtendExpiringSecrets(w http.ResponseWriter, r *http.Req
 
 	n, truncated, err := h.coreService.ExtendExpiringSecrets(r.Context(), uint(id), reqBody.WithinDays, reqBody.NewWindowDays, userCtx.Username, userCtx.UserID)
 	if err != nil {
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		if sendStorageUnavailable(w, err) {
 			return
 		}

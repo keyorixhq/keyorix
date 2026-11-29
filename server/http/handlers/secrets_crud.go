@@ -115,6 +115,9 @@ func (h *SecretHandler) CreateSecret(w http.ResponseWriter, r *http.Request) {
 	response, err := h.coreService.CreateSecret(secretMutationAuditContext(r, userCtx), req)
 	if err != nil {
 		log.Printf("Error creating secret: %v", err)
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		if sendStorageUnavailable(w, err) {
 			return
 		}
@@ -176,6 +179,9 @@ func (h *SecretHandler) ClassifySecret(w http.ResponseWriter, r *http.Request) {
 	}
 	secret, err := h.coreService.ClassifySecret(r.Context(), userCtx.UserID, userCtx.Username, uint(id), reqBody.Classification)
 	if err != nil {
+		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+			return
+		}
 		if sendStorageUnavailable(w, err) {
 			return
 		}
@@ -223,6 +229,9 @@ func (h *SecretHandler) SetAutoRotate(w http.ResponseWriter, r *http.Request) {
 		Enabled: reqBody.Enabled, Length: reqBody.Length, Charset: reqBody.Charset,
 		Backend: reqBody.Backend, Ref: reqBody.Ref,
 	}, userCtx.UserID); err != nil {
+		if sendAuditUnavailable(w, err) { // #4718
+			return
+		}
 		if sendStorageUnavailable(w, err) {
 			return
 		}
@@ -786,6 +795,9 @@ func (h *SecretHandler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
 // permission refusal core reached because the permission lookup hit a storage outage
 // is 503, not 403 (#3873).
 func (h *SecretHandler) sendUpdateSecretError(w http.ResponseWriter, r *http.Request, faults *core.AuthorizeFaultRecorder, err error) {
+	if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+		return
+	}
 	if h.trySendSecretSizeError(w, err) {
 		return
 	}

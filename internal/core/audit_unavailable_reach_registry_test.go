@@ -14,9 +14,11 @@ package core
 //	KEYORIX_UPDATE_AUDIT_UNAVAILABLE_REACH=1 go test ./internal/core -run TestAuditUnavailableReachingMethodsFileIsCurrent
 //
 // What it recognises: a root is any function or method whose body mentions the
-// identifier ErrMutationAuditUnavailable, or one of the fail-closed audit
-// wrappers (withAuditedMutation, mutationTx, auditedByDirection,
-// withAuditedOrOwedMutation, failClosedAuditResult). A function F "calls" G when
+// identifier ErrMutationAuditUnavailable or ErrSecretMutationAuditUnavailable
+// (which wraps it, so a transport answers it the same way), or one of the
+// fail-closed audit wrappers (withAuditedMutation, mutationTx,
+// auditedByDirection, withAuditedOrOwedMutation, failClosedAuditResult,
+// writeMutationAuditTx). A function F "calls" G when
 // F's body contains `G(...)` or `c.G(...)` where c is F's own KeyorixCore
 // receiver. That is name-based and still over-approximates (a core method that
 // swallows the error is listed), which can only ADD methods to the set: a handler
@@ -46,7 +48,7 @@ const auditUnavailableReachFile = "testdata/audit_unavailable_reaching_methods.t
 // identifier is added to the root set by name wherever a body mentions it.
 var auditUnavailableRoots = []string{
 	"withAuditedMutation", "mutationTx", "auditedByDirection",
-	"withAuditedOrOwedMutation", "failClosedAuditResult",
+	"withAuditedOrOwedMutation", "failClosedAuditResult", "writeMutationAuditTx",
 }
 
 // deriveAuditUnavailableReachingMethods returns the sorted exported KeyorixCore
@@ -55,7 +57,7 @@ func deriveAuditUnavailableReachingMethods(t *testing.T, paths []string) []strin
 	t.Helper()
 	return deriveCoreMethodsReaching(t, paths, auditUnavailableRoots, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
-		return ok && id.Name == "ErrMutationAuditUnavailable"
+		return ok && (id.Name == "ErrMutationAuditUnavailable" || id.Name == "ErrSecretMutationAuditUnavailable")
 	})
 }
 
@@ -155,9 +157,10 @@ func TestAuditUnavailableReachingMethodsFileIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := deriveAuditUnavailableReachingMethods(t, paths)
-	// Population tripwire: the audited grant entry points must be found, or the
+	// Population tripwire: the audited grant entry points and the in-tx secret
+	// mutations (ErrSecretMutationAuditUnavailable) must be found, or the
 	// derivation is broken (an empty set would pass every transport guard).
-	for _, must := range []string{"AssignUserRole", "AddProjectMember", "SetUserRoles", "ActivateBreakGlass"} {
+	for _, must := range []string{"AssignUserRole", "AddProjectMember", "SetUserRoles", "ActivateBreakGlass", "CopySecret", "CreateFolder"} {
 		if !slices.Contains(got, must) {
 			t.Fatalf("derivation lost %s (got %d methods): the call-graph scan is broken", must, len(got))
 		}
