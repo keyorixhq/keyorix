@@ -49,9 +49,14 @@ package faultops
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/keyorixhq/keyorix/internal/faultstorage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 type consumeFirstExemption struct {
@@ -89,6 +94,13 @@ type consumeFirstExemption struct {
 	// at most that many rows, each reading State "revoked": a live row, an edited
 	// existing row or one row more still fails.
 	revokedRowsAdded map[string]int
+	// consumedStepUpGrantRows: the op's own undo (createStepUpGrant ->
+	// revokeUndeliveredStepUpGrant) leaves the MFAStepUpGrant row its failed write
+	// landed, consumed. The snapshot drops the grant's time columns, so a consumed row
+	// and a live one read the same; the fact that matters, that no grant is live, is
+	// asked of the world (stepUpLiveGrants). The cap is how many rows may be added.
+	// Accepted only as a pure addition of at most that many rows AND zero live grants.
+	consumedStepUpGrantRows int
 	// requiresConsumption: the entry applies only to a run in which a
 	// consumedColumns table really changed. Without it, an op whose refusals
 	// before the consume leave just the kept slot would have those refusals
@@ -244,7 +256,10 @@ var consumeFirstExemptions = []consumeFirstExemption{
 		fn:              "(*KeyorixCore).verifyMFAStepUpCode",
 		consumedColumns: map[string][]string{"MFASecret": {"LastUsedStep"}},
 		keepsLoginSlot:  true,
-		why:             "verifyMFAStepUpCode burned the matched TOTP time-step before the step-up grant write; it must stay burned so the same code cannot be replayed for a second grant",
+		// effect-then-error on CreateMFAStepUpGrant: the grant landed, the step-up was
+		// denied, and the undo consumed it (mfa.undelivered_stepup_grant_revoked).
+		consumedStepUpGrantRows: 1,
+		why:                     "verifyMFAStepUpCode burned the matched TOTP time-step before the step-up grant write; it must stay burned so the same code cannot be replayed for a second grant",
 	},
 	// #4410 (INVITE-ACCEPT-NOV-1 item 4). completeInvitationAccept is a class-S
 	// saga; its link spend (consumeInspectedToken, after CreateUser, before the
@@ -323,6 +338,18 @@ func pureRowAdditionAtMost(before, after tableSnapshot, maxAdded int) bool {
 	return true
 }
 
+// stepUpLiveGrants counts the live (unconsumed, unexpired) MFAStepUpGrant rows in the faulted
+// world. A var so the calibration cases can stand in for a world. A nil world fails closed.
+var stepUpLiveGrants = func(in oracleInput) (int, error) {
+	if in.world == nil || in.world.db == nil {
+		return 0, errors.New("no world to ask: a hand-built input cannot prove the grant is consumed")
+	}
+	var n int64
+	err := in.world.db.Model(&models.MFAStepUpGrant{}).
+		Where("consumed_at IS NULL AND expires_at > ?", time.Now().UTC()).Count(&n).Error
+	return int(n), err
+}
+
 // addedRowsAllRevoked reports whether every row in after that is not in before
 // (multiset difference) is a canonical row whose State is "revoked". A row that
 // does not parse is not revoked.
@@ -384,6 +411,15 @@ func consumeFirstAccountsForDiff(in oracleInput) (*consumeFirstExemption, bool) 
 			return nil, false
 		}
 		excluded = append(excluded, tbl)
+	}
+	if e.consumedStepUpGrantRows > 0 {
+		if !pureRowAdditionAtMost(in.before.Tables["MFAStepUpGrant"], in.after.Tables["MFAStepUpGrant"], e.consumedStepUpGrantRows) {
+			return nil, false
+		}
+		if live, err := stepUpLiveGrants(in); err != nil || live != 0 {
+			return nil, false
+		}
+		excluded = append(excluded, "MFAStepUpGrant")
 	}
 	if hashExcludingColumns(in.before, excluded, e.consumedColumns) !=
 		hashExcludingColumns(in.after, excluded, e.consumedColumns) {
@@ -487,6 +523,9 @@ func TestConsumeFirstExemptions_Documented(t *testing.T) {
 		if len(e.consumedColumns) == 0 && len(e.consumedByDeletion) == 0 {
 			t.Errorf("consumeFirstExemption for op %q declares no consumption at all -- it would "+
 				"accept ANY unchanged-elsewhere diff, which is not what this mechanism is for", e.op)
+		}
+		if e.consumedStepUpGrantRows < 0 {
+			t.Errorf("consumeFirstExemption for op %q has a negative consumedStepUpGrantRows", e.op)
 		}
 		for tbl, maxAdded := range e.revokedRowsAdded {
 			if maxAdded <= 0 {
@@ -681,5 +720,75 @@ func TestPureRowSubtraction_Calibration(t *testing.T) {
 				t.Errorf("pureRowSubtraction(%v, %v) = %v, want %v", tc.before.Rows, tc.after.Rows, got, tc.want)
 			}
 		})
+	}
+}
+
+// consumedStepUpGrantRows calibration: green when the landed grant is consumed, red when it is
+// live (the denied step-up would then leave an elevation behind, which is a real finding), red
+// when more than the declared row was added, red when there is no world to ask.
+func TestConsumeFirstPredicate_StepUpGrantCalibration(t *testing.T) {
+	const op = "REST POST /api/v1/auth/mfa/stepup"
+	stepUnset := `{"ID":1,"UserID":1,"LastUsedStep":null}`
+	stepBurned := `{"ID":1,"UserID":1,"LastUsedStep":57221}`
+	grant := `{"ID":1,"Purpose":"restricted_secret_read","UserID":1}`
+	grant2 := `{"ID":2,"Purpose":"restricted_secret_read","UserID":1}`
+	snap := func(mfa string, grants ...string) dbSnapshot {
+		s := calibSnapshot(t, []string{mfa}, []string{`{"ID":1}`}, nil)
+		s.Tables["MFAStepUpGrant"] = tableSnapshot{Table: "MFAStepUpGrant", Hash: strings.Join(grants, "|"), Rows: grants}
+		s.Tables["LoginAttempt"] = tableSnapshot{Table: "LoginAttempt", Hash: "-", Rows: nil}
+		return s
+	}
+	live := func(n int) func(oracleInput) (int, error) { return func(oracleInput) (int, error) { return n, nil } }
+	defer func(orig func(oracleInput) (int, error)) { stepUpLiveGrants = orig }(stepUpLiveGrants)
+
+	t.Run("green: the landed grant is consumed", func(t *testing.T) {
+		stepUpLiveGrants = live(0)
+		in := oracleInput{op: op, before: snap(stepUnset), after: snap(stepBurned, grant)}
+		if _, ok := consumeFirstAccountsForDiff(in); !ok {
+			t.Fatal("predicate refused the denied step-up whose landed grant was consumed")
+		}
+	})
+	t.Run("red: the landed grant is still live", func(t *testing.T) {
+		stepUpLiveGrants = live(1)
+		in := oracleInput{op: op, before: snap(stepUnset), after: snap(stepBurned, grant)}
+		if _, ok := consumeFirstAccountsForDiff(in); ok {
+			t.Fatal("predicate ACCEPTED a live step-up grant after a denied step-up: the elevation is left behind")
+		}
+	})
+	t.Run("red: two grants landed", func(t *testing.T) {
+		stepUpLiveGrants = live(0)
+		in := oracleInput{op: op, before: snap(stepUnset), after: snap(stepBurned, grant, grant2)}
+		if _, ok := consumeFirstAccountsForDiff(in); ok {
+			t.Fatal("predicate ACCEPTED two added grant rows where the cap is one")
+		}
+	})
+	t.Run("red: no world to ask fails closed", func(t *testing.T) {
+		stepUpLiveGrants = func(oracleInput) (int, error) { return 0, errors.New("no world") }
+		in := oracleInput{op: op, before: snap(stepUnset), after: snap(stepBurned, grant)}
+		if _, ok := consumeFirstAccountsForDiff(in); ok {
+			t.Fatal("predicate accepted without being able to prove the grant is consumed")
+		}
+	})
+}
+
+// TestConsumeFirst_StepUpGrantEffectThenError_LeavesNoLiveGrant drives the real tuple that the
+// calibration above stands in for: the grant write lands then reports failure, the step-up is
+// denied, and the world holds no live grant. It also runs the entry's predicate on the real
+// snapshots, so a change to what the denial leaves behind (a live grant, a second row, another
+// table) turns this red instead of being absorbed.
+func TestConsumeFirst_StepUpGrantEffectThenError_LeavesNoLiveGrant(t *testing.T) {
+	in, outcome, reason := driveFaultCase(t, "REST POST /api/v1/auth/mfa/stepup", "CreateMFAStepUpGrant", 1, faultstorage.KindEffectThenError)
+	if outcome != driveObserved {
+		t.Fatalf("could not drive the tuple (%s: %s): a pin that cannot run proves nothing", outcome, reason)
+	}
+	if in.result.Success {
+		t.Fatal("the step-up reported success although its grant write reported failure")
+	}
+	live, err := stepUpLiveGrants(in)
+	if err != nil || live != 0 {
+		t.Fatalf("live grants after a denied step-up = %d (err %v): the denial left an elevation behind", live, err)
+	}
+	if _, ok := consumeFirstAccountsForDiff(in); !ok {
+		t.Fatal("the entry does not account for what the denied step-up leaves behind")
 	}
 }
