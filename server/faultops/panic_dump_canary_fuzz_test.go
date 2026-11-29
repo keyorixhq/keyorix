@@ -322,7 +322,11 @@ func FuzzPanicDumpCanary(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Cleanup(i18n.ResetForTesting)
-	fx := newPanicDumpFixture(f)
+	// Per-worker world reuse, as FuzzPanicDumpCanaryPG and FuzzOwedAuditRevocations:
+	// the world is built (schema migration, router, gRPC server) once per worker
+	// process and reset in place per input instead of rebuilt.
+	// TestPanicDumpCanary_ReuseMatchesFreshWorlds is the equivalence gate.
+	fx := newPanicDumpReuseFixture(f)
 	for _, in := range panicDumpCorpus() {
 		f.Add(in.op, in.method, in.nth, in.seed)
 	}
