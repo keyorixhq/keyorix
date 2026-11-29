@@ -53,7 +53,7 @@ func TestImpersonationEndControl_IsolatedAcrossCases(t *testing.T) {
 	forget()
 	t.Cleanup(forget)
 	tg := spec.targets[0]
-	for arg := byte(0); arg < 4; arg++ {
+	for arg := range byte(4) {
 		k := caseKey{Op: spec.name, Principal: pkPATFull, Target: tg.String(), Arg: arg, variation: defaultVariation}
 		r := runCase(t, spec, k, tg)
 		if r.uncalibrated() {
