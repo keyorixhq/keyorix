@@ -177,7 +177,7 @@ func (km *KeyManager) deriveKEK(passphrase string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to ensure salt exists: %w", err)
 	}
-	return GenerateKEK(passphrase, salt, DefaultKEKIterations), nil
+	return GenerateKEK(passphrase, salt, crypto.KEKIterations()), nil
 }
 
 // KeyInfo contains metadata about encryption keys.

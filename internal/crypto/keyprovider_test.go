@@ -14,6 +14,9 @@ import (
 )
 
 func TestPasswordKeyProvider_DeterministicAndMatchesLegacyKDF(t *testing.T) {
+	if fuzzFastKDFBuild {
+		t.Skipf("fuzz build derives with %d rounds; this test pins the 600000-round legacy KEK", KEKIterations())
+	}
 	dir := t.TempDir()
 	p := NewPasswordKeyProvider("correct horse battery staple", dir, "kek.salt")
 
