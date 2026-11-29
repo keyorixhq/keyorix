@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,6 +52,23 @@ func TestExportComplianceEvidence_DeliveryFailureIsRecorded(t *testing.T) {
 	c.SetEvidenceForwarder(&fakeEvidenceForwarder{err: errors.New("boom")})
 	_, err := c.ExportComplianceEvidence(context.Background(), t.TempDir())
 	require.NoError(t, err, "a file was written, so a webhook failure is non-fatal")
+	for _, evt := range []string{"compliance.evidence_exported", "compliance.evidence_delivery_failed"} {
+		var n int64
+		require.NoError(t, db.Model(&models.AuditEvent{}).Where("event_type = ?", evt).Count(&n).Error)
+		assert.EqualValues(t, 1, n, evt)
+	}
+}
+
+// TestExportComplianceEvidence_FileFailureIsRecorded: the exporting row names the file
+// target before the write, so a file write that then fails gets its own failure row;
+// otherwise the trail reads as a pack delivered to a file that does not exist.
+func TestExportComplianceEvidence_FileFailureIsRecorded(t *testing.T) {
+	t.Parallel()
+	c, db, _ := newEvidenceExportCore(t)
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+	_, err := c.ExportComplianceEvidence(context.Background(), filepath.Join(blocker, "out"))
+	require.Error(t, err, "the output dir cannot be created under a regular file")
 	for _, evt := range []string{"compliance.evidence_exported", "compliance.evidence_delivery_failed"} {
 		var n int64
 		require.NoError(t, db.Model(&models.AuditEvent{}).Where("event_type = ?", evt).Count(&n).Error)

@@ -145,10 +145,19 @@ func (c *KeyorixCore) ExportComplianceEvidence(ctx context.Context, outputDir st
 	}
 
 	if outputDir != "" {
+		// The exporting row above names this file: a write that then fails gets its own
+		// failure row, like the off-box delivery below, so the trail does not read as
+		// delivered. Nothing has been delivered yet, so the export stops here.
+		fileFailed := func(err error) {
+			c.writeAuditEventFailed(sysCtx, EventComplianceEvidenceDeliveryFailed, nil, nil, "",
+				fmt.Sprintf("compliance evidence pack %q: file delivery to %s FAILED: %v", name, filepath.Join(outputDir, name), err))
+		}
 		if err := os.MkdirAll(outputDir, 0o700); err != nil {
+			fileFailed(err)
 			return nil, fmt.Errorf("evidence export: create output dir: %w", err)
 		}
 		if err := securefiles.SecureWriteFileSync(outputDir, name, data, 0o600); err != nil {
+			fileFailed(err)
 			return nil, fmt.Errorf("evidence export: write: %w", err)
 		}
 		res.Path = filepath.Join(outputDir, name)
