@@ -5942,6 +5942,22 @@ func NewListAuditLogsRequest(server string, params *ListAuditLogsParams) (*http.
 
 		}
 
+		if params.IncludeSystemJobs != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "include_system_jobs", runtime.ParamLocationQuery, *params.IncludeSystemJobs); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
 		queryURL.RawQuery = queryValues.Encode()
 	}
 

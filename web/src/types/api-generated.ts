@@ -14237,6 +14237,8 @@ export interface operations {
                 cursor?: string;
                 /** @description Exact total (a full count). Without it total is exact up to 10000 and capped there. */
                 include_total?: boolean;
+                /** @description Also list the scheduler's own admin_job.* heartbeat rows (actor system). Hidden by default, and from total; export and verify always include them. */
+                include_system_jobs?: boolean;
             };
             header?: never;
             path?: never;
