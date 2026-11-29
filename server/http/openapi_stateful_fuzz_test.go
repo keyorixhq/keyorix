@@ -1286,6 +1286,10 @@ var osVolatileReadColls = map[string]bool{
 	// differs. Unlike the JSON report it carries no generated_at marker to skip on, and the
 	// collection key is the last path segment ("controls.csv"), not "compliance".
 	"controls.csv": true,
+	// The audit CSV export writes its own audit.exported row before its first byte (it never
+	// contains that row, but the next export does), so two back-to-back reads legitimately
+	// differ. The last path segment is "export.csv", not "export".
+	"export.csv": true,
 }
 
 func osOracleIdempotentRead(t *testing.T, w *osWorld, o *osOp, princ int, req *http.Request, rec *httptest.ResponseRecorder) {
