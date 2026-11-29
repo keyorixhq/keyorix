@@ -12,6 +12,8 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	coreStorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/i18n"
+	keyorixStorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
@@ -20,30 +22,52 @@ const (
 	exampleUsername = "example-user"
 )
 
-func main() { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example program
-	fmt.Println("🔐 Keyorix Secret CRUD Example")
-	fmt.Println("===============================")
-
+func main() {
 	cfg, err := config.Load("keyorix.yaml")
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
+	if err := run(cfg); err != nil {
+		log.Fatalf("%v", err)
+	}
+}
+
+func run(cfg *config.Config) error { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example program
+	fmt.Println("🔐 Keyorix Secret CRUD Example")
+	fmt.Println("===============================")
+
+	if err := i18n.Initialize(cfg); err != nil {
+		return fmt.Errorf("failed to initialize i18n: %w", err)
+	}
 
 	db, err := gorm.Open(sqlite.Open(cfg.Storage.Database.Path), &gorm.Config{})
 	if err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
+		return fmt.Errorf("failed to connect to database: %w", err)
 	}
 
-	if err := db.AutoMigrate(&models.SecretNode{}, &models.SecretVersion{}); err != nil {
-		log.Fatalf("Failed to migrate database: %v", err)
+	// The same schema bootstrap the server runs on startup (all tables, indexes
+	// and constraints), not a hand-written AutoMigrate list.
+	if err := keyorixStorage.MigrateExisting(db); err != nil {
+		return fmt.Errorf("failed to migrate database: %w", err)
+	}
+
+	// Secrets live under a project and an environment: make sure the ones this
+	// example uses exist.
+	project := models.Project{Name: "example"}
+	if err := db.Where(models.Project{Name: project.Name}).FirstOrCreate(&project).Error; err != nil {
+		return fmt.Errorf("failed to create example project: %w", err)
+	}
+	environment := models.Environment{ProjectID: project.ID, Name: "dev"}
+	if err := db.Where(environment).FirstOrCreate(&environment).Error; err != nil {
+		return fmt.Errorf("failed to create example environment: %w", err)
 	}
 
 	storage := store.NewLocalStorage(db)
 	service := core.NewKeyorixCore(storage)
 	ctx := context.Background()
 
-	projectID := uint(1)
-	environmentID := uint(1)
+	projectID := project.ID
+	environmentID := environment.ID
 
 	// Example 1: Create a secret
 	fmt.Println("\n📝 Example 1: Create Secret")
@@ -67,7 +91,7 @@ func main() { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example
 		}
 		secrets, _, err := service.ListSecrets(ctx, filter)
 		if err != nil {
-			log.Fatalf("Failed to list secrets: %v", err)
+			return fmt.Errorf("failed to list secrets: %w", err)
 		}
 		for _, s := range secrets {
 			if s.Name == "example-api-key" {
@@ -76,7 +100,7 @@ func main() { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example
 			}
 		}
 		if secret == nil {
-			log.Fatalf("Failed to find or create secret")
+			return fmt.Errorf("failed to find or create secret")
 		}
 	}
 	fmt.Printf("✅ Secret created/found: %s (ID: %d)\n", secret.Name, secret.ID)
@@ -85,7 +109,7 @@ func main() { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example
 	fmt.Println("\n📖 Example 2: Get Secret Metadata")
 	retrieved, err := service.GetSecret(ctx, secret.ID)
 	if err != nil {
-		log.Fatalf("Failed to get secret: %v", err)
+		return fmt.Errorf("failed to get secret: %w", err)
 	}
 	fmt.Printf("Secret: %s\n", retrieved.Name)
 	fmt.Printf("Type: %s\n", retrieved.Type)
@@ -100,7 +124,7 @@ func main() { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example
 	}
 	updated, err := service.UpdateSecret(ctx, updateReq)
 	if err != nil {
-		log.Fatalf("Failed to update secret: %v", err)
+		return fmt.Errorf("failed to update secret: %w", err)
 	}
 	fmt.Printf("✅ Secret updated: %s\n", updated.Name)
 
@@ -114,7 +138,7 @@ func main() { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example
 	}
 	secrets, total, err := service.ListSecrets(ctx, listFilter)
 	if err != nil {
-		log.Fatalf("Failed to list secrets: %v", err)
+		return fmt.Errorf("failed to list secrets: %w", err)
 	}
 	fmt.Printf("Found %d secrets (total: %d)\n", len(secrets), total)
 	for _, s := range secrets {
@@ -149,4 +173,5 @@ func main() { // NOSONAR -- go:S3776 cognitive complexity 23; standalone example
 	}
 
 	fmt.Println("\n✅ Secret CRUD example completed successfully!")
+	return nil
 }
