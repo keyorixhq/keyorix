@@ -375,13 +375,24 @@ func (r *rrReplica) do(t *testing.T, w *rrWorld, who string, req rrRequest, s *m
 	return out
 }
 
-// rrNewRows is after minus the before prefix, sorted (rows written by one request in
-// background goroutines have no meaningful relative order).
+// rrNewRows is after minus before as multisets, sorted (rows written by one request in
+// background goroutines have no meaningful relative order). Not the suffix after
+// len(before): a concurrent transaction on the other replica can take a lower id
+// than a row this request wrote and commit after it, so its row lands in the middle
+// of the id order.
 func rrNewRows(before, after []string) []string {
-	if len(after) <= len(before) {
-		return nil
+	seen := map[string]int{}
+	for _, row := range before {
+		seen[row]++
 	}
-	added := append([]string(nil), after[len(before):]...)
+	var added []string
+	for _, row := range after {
+		if seen[row] > 0 {
+			seen[row]--
+			continue
+		}
+		added = append(added, row)
+	}
 	sort.Strings(added)
 	return added
 }
@@ -572,16 +583,30 @@ func TestResolvedSecretReuse_CrossReplicaRace(t *testing.T) {
 		out        rrOutcome
 	}
 	// own keeps the rows the reader itself wrote (B's revoke/delete writes its own
-	// audit row for the same secret, possibly while a read is in flight).
+	// audit and access-log rows for the same secret, possibly while a read is in
+	// flight); others keeps the rest. Every row is one or the other, and B's rows
+	// are checked on their own after the race (writeRows).
 	sharee := fmt.Sprintf("|%d|", w.users["sharee"])
-	own := func(o rrOutcome) rrOutcome {
-		var kept []string
-		for _, row := range o.Audit {
+	split := func(audit, access []string) (mine, others rrOutcome) {
+		for _, row := range audit {
 			if strings.Contains(row, sharee) {
-				kept = append(kept, row)
+				mine.Audit = append(mine.Audit, row)
+			} else {
+				others.Audit = append(others.Audit, row)
 			}
 		}
-		o.Audit = kept
+		for _, row := range access {
+			if strings.HasSuffix(row, "|sharee") {
+				mine.Access = append(mine.Access, row)
+			} else {
+				others.Access = append(others.Access, row)
+			}
+		}
+		return mine, others
+	}
+	own := func(o rrOutcome) rrOutcome {
+		mine, _ := split(o.Audit, o.Access)
+		o.Audit, o.Access = mine.Audit, mine.Access
 		return o
 	}
 	for _, race := range []struct {
@@ -590,17 +615,27 @@ func TestResolvedSecretReuse_CrossReplicaRace(t *testing.T) {
 		// forbidden, that a read overlapping the write may give.
 		write func(s *models.SecretNode, shareID uint) error
 		extra []rrOutcome
+		// writeRows is every row the write itself adds for the secret: its audit
+		// rows and access-log rows, nothing else.
+		writeRows rrOutcome
 	}{
 		// A revoke landing after the gate passed and before the handler's own read
 		// check: the handler refuses (seen on main before this change too).
 		{"share revoke", func(_ *models.SecretNode, shareID uint) error {
 			return b.c.RevokeShare(ctx, shareID, w.users["owner"])
-		}, []rrOutcome{handlerRefused}},
+		}, []rrOutcome{handlerRefused}, rrOutcome{
+			Audit: []string{fmt.Sprintf("%s|%d|0|true|user", core.ShareAuditEventRevoked, w.users["owner"])},
+		}},
 		// A delete landing after the gate passed: the handler's own read check
 		// refuses, or does not find the secret (404).
 		{"secret delete", func(s *models.SecretNode, _ uint) error {
 			return b.c.DeleteSecret(ctx, s.ID)
-		}, []rrOutcome{handlerRefused, rrDenied(http.StatusNotFound, "NotFound", "Secret not found")}},
+		}, []rrOutcome{handlerRefused, rrDenied(http.StatusNotFound, "NotFound", "Secret not found")}, rrOutcome{
+			// AUDIT-FAILCLOSED-SECRETS-1: an untagged core delete commits its
+			// secret.deleted row and its access-log row, attributed to "system".
+			Audit:  []string{fmt.Sprintf("secret.deleted|0|%d|true|user", w.projectID)},
+			Access: []string{"delete|system"},
+		}},
 	} {
 		t.Run(race.name, func(t *testing.T) {
 			for round := range 3 {
@@ -623,6 +658,7 @@ func TestResolvedSecretReuse_CrossReplicaRace(t *testing.T) {
 					completed    atomic.Int64
 					done         = make(chan struct{})
 				)
+				startAudit, startAccess := a.rows(t, s.ID)
 				go func() {
 					defer close(done)
 					for completed.Load() < margin {
@@ -651,6 +687,9 @@ func TestResolvedSecretReuse_CrossReplicaRace(t *testing.T) {
 					}
 				}
 				require.NoError(t, wErr)
+				endAudit, endAccess := a.rows(t, s.ID)
+				_, wrote := split(rrNewRows(startAudit, endAudit), rrNewRows(startAccess, endAccess))
+				assert.Equal(t, race.writeRows, wrote, "round %d: rows the write itself added", round)
 
 				valid := append([]rrOutcome{allowed, forbidden}, race.extra...)
 				var before, after int
