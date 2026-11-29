@@ -227,6 +227,20 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 	if err != nil {
 		return nil, err
 	}
+	// Invalidate any OTHER sessions minted before MFA was enabled, and every step-up
+	// grant, so neither outlives the security upgrade. The CALLING session is kept
+	// (resolved the same way ChangePassword does, via keepSessionToken): it just proved
+	// both the pending TOTP secret AND the account password, which is strictly more
+	// proof of the account holder than an ordinary session carries — revoking it too
+	// served no security purpose and instead immediately 401'd the very session that
+	// needs to render the just-returned recovery codes (the UI's own
+	// recovery-codes-status query refetch, triggered by this call's own success, would
+	// otherwise race this purge and force a global logout before the user ever sees
+	// them). Resolved before the change: the purge commits with the activation below
+	// (PURGE-TX-NOV-1), so a failed purge refuses the activation instead of leaving a
+	// pre-enrolment session live behind a reported success.
+	keepID, keepHash := c.resolveKeepSession(ctx, userID, keepSessionToken, "activate_mfa")
+	var ev sessionEvictions
 	// #G08: activating the secret, flipping MFAEnabled, and creating recovery codes must
 	// move together — a storage failure between any two of these previously left the
 	// account in an inconsistent state (e.g. MFAEnabled=true with no recovery codes ever
@@ -256,23 +270,15 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 				return fmt.Errorf("failed to clear the owed MFA enrolment: %w", err)
 			}
 		}
-		return nil
+		var perr error
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
+		return retryablePurgeFault(perr)
 	}); err != nil {
 		return nil, err
 	}
-	// Invalidate any OTHER sessions minted before MFA was enabled (and evict them from
-	// the auth cache), so a pre-enrolment session cannot outlive the security upgrade —
-	// even for the cache TTL (same hygiene as ChangePassword). The CALLING session is
-	// kept (resolved the same way ChangePassword does, via keepSessionToken): it just
-	// proved both the pending TOTP secret AND the account password, which is strictly
-	// more proof of the account holder than an ordinary session carries — revoking it
-	// too served no security purpose and instead immediately 401'd the very session
-	// that needs to render the just-returned recovery codes (the UI's own
-	// recovery-codes-status query refetch, triggered by this call's own success,
-	// would otherwise race this purge and force a global logout before the user ever
-	// sees them). Best-effort: enrolment must not fail on a session-cleanup error.
-	keepID, keepHash := c.resolveKeepSession(ctx, userID, keepSessionToken, "activate_mfa")
-	_ = c.deleteSessionsForUserAndEvict(ctx, userID, keepID, keepHash)
+	// Committed: evict the purged sessions from the auth cache, so they stop
+	// authenticating on the next request rather than after the cache TTL.
+	c.finishSessionPurge(ctx, userID, ev, keepHash, "activate_mfa")
 	// #2978: the kept session's auth-cache entry still says MFAEnabled=false; clear
 	// it (delete-only, never a tombstone) so the next request re-reads the user
 	// instead of 403ing MFAEnrollmentRequired until the cache TTL lapses.
@@ -312,6 +318,18 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 	if !user.MFAEnabled {
 		return fmt.Errorf("MFA is not enabled")
 	}
+	// Purge all OTHER sessions and every step-up grant with the disable — the security
+	// downgrade must not leave sessions (or grants) that were minted under MFA
+	// enforcement still valid (symmetric with ActivateMFA's purge on upgrade). The
+	// CALLING session is kept (same keepSessionToken resolution as
+	// ActivateMFA/ChangePassword): it proves a current code, a recovery code or the
+	// account password below, and revoking it too only forces an immediate, surprising
+	// logout of the very request that just disabled MFA, with no security benefit over
+	// letting it continue normally. After a recovery-code disable this purge is what
+	// ends the sessions a holder of the lost device may still have (#4224). In the
+	// disable's own transaction (PURGE-TX-NOV-1): a failed purge refuses the disable.
+	keepID, keepHash := c.resolveKeepSession(ctx, userID, keepSessionToken, "disable_mfa")
+	var ev sessionEvictions
 	// #G08: flipping MFAEnabled and clearing the secret/recovery codes must move
 	// together — a storage failure between the two previously could leave MFAEnabled
 	// false while stale credential material survived (or vice versa), an inconsistent
@@ -320,7 +338,12 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 		if err := tx.SetUserMFAEnabled(ctx, userID, false); err != nil {
 			return err
 		}
-		return tx.DeleteMFAForUser(ctx, userID)
+		if err := tx.DeleteMFAForUser(ctx, userID); err != nil {
+			return err
+		}
+		var perr error
+		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
+		return retryablePurgeFault(perr)
 	}
 	method := ""
 	if handled, err := c.reauthWithRecoveryCode(ctx, user, code, "disable", disable); handled {
@@ -336,18 +359,8 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 			return err
 		}
 	}
-	// Purge all OTHER sessions now that MFA is disabled — the security downgrade must
-	// not leave sessions that were minted under MFA enforcement still valid (symmetric
-	// with ActivateMFA's session purge on upgrade). The CALLING session is kept (same
-	// keepSessionToken resolution as ActivateMFA/ChangePassword): it just proved a
-	// current code, a recovery code or the account password above, and revoking it
-	// too only forces an immediate, surprising logout of the very request that just
-	// disabled MFA, with no security benefit over letting it continue normally.
-	// After a recovery-code disable this purge is what ends the sessions a holder
-	// of the lost device may still have (#4224).
-	// Best-effort: disable must not fail on a cleanup error.
-	keepID, keepHash := c.resolveKeepSession(ctx, userID, keepSessionToken, "disable_mfa")
-	_ = c.deleteSessionsForUserAndEvict(ctx, userID, keepID, keepHash)
+	// Committed: evict the purged sessions from the auth cache.
+	c.finishSessionPurge(ctx, userID, ev, keepHash, "disable_mfa")
 	c.clearCachedTokens(keepHash) // #2978: same stale-MFAEnabled cache entry as ActivateMFA
 	uid := userID
 	c.writeAuditEventFull(ctx, "mfa.disabled", &uid, nil, nil, "", withReauthMethod(fmt.Sprintf("user %s disabled MFA", user.Username), method))

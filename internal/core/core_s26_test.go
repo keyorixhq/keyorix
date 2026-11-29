@@ -244,6 +244,10 @@ func TestUpdateUser_Reactivate_UsesConditionalPath(t *testing.T) {
 		return u.ID == 1 && u.IsActive
 	}), false).Return(true, nil)
 	ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil) // AUDIT-TX-3: the update commits with its audit row
+	// PURGE-TX-NOV-1: a re-activation sweeps what the inactive account still holds.
+	ms.On("ListSessionTokenHashesForUser", mock.Anything, uint(1)).Return([]string{}, nil)
+	ms.On("DeleteSessionsForUserExcept", mock.Anything, uint(1), uint(0)).Return(nil)
+	ms.On("RevokeAllPersonalAccessTokensForUser", mock.Anything, uint(1)).Return([]string{}, nil)
 	c := NewKeyorixCore(ms)
 	active := true
 	u, err := c.UpdateUser(context.Background(), &UpdateUserRequest{ID: 1, IsActive: &active})
@@ -436,6 +440,10 @@ func TestRestoreUser_Success(t *testing.T) {
 	ms.On("UpdateUserIfActiveStateMatches", mock.Anything, mock.AnythingOfType("*models.User"), false).Return(true, nil)
 	ms.On("SetAccountState", mock.Anything, uint(5), AccountPasswordResetRequired, mock.Anything).Return(nil)
 	ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
+	// PURGE-TX-NOV-1: the restore sweeps what the deleted account still holds.
+	ms.On("ListSessionTokenHashesForUser", mock.Anything, uint(5)).Return([]string{}, nil)
+	ms.On("DeleteSessionsForUserExcept", mock.Anything, uint(5), uint(0)).Return(nil)
+	ms.On("RevokeAllPersonalAccessTokensForUser", mock.Anything, uint(5)).Return([]string{}, nil)
 	c := NewKeyorixCore(ms)
 	err := c.RestoreUser(context.Background(), 1, 5)
 	require.NoError(t, err)

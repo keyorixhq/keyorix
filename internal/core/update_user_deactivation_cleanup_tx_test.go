@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
@@ -87,6 +88,33 @@ func (w *txClosureWorld) seedDeactivationTarget(t *testing.T, name string) uint 
 	return u.ID
 }
 
+// persistentCleanupFault rebuilds w.c over hooks that make method fail on every call,
+// inside the transaction too, and returns the call count. UpdateUser retries each
+// deactivation cleanup once (PURGE-TX-NOV-1), so a one-off fault no longer leaves a
+// failure to report.
+func (w *txClosureWorld) persistentCleanupFault(t *testing.T, method string) *int {
+	t.Helper()
+	calls := new(int)
+	fault := errors.New("simulated cleanup failure")
+	h := &storeHooks{WrapTx: true}
+	switch method {
+	case "RevokeAllPersonalAccessTokensForUser":
+		h.RevokeAllPersonalAccessTokensForUser = func(storage.Storage, context.Context, uint) ([]string, error) {
+			*calls++
+			return nil, fault
+		}
+	case "DeleteSessionsForUserExcept":
+		h.DeleteSessionsForUserExcept = func(storage.Storage, context.Context, uint, uint) error {
+			*calls++
+			return fault
+		}
+	default:
+		t.Fatalf("persistentCleanupFault: no hook for %s", method)
+	}
+	w.c = NewKeyorixCore(hooked(w.fs, h))
+	return calls
+}
+
 func (w *txClosureWorld) auditCount(t *testing.T, eventType string) int64 {
 	t.Helper()
 	var n int64
@@ -121,10 +149,7 @@ func TestUpdateUser_DeactivationCleanupFailure_AuditedAfterCommit(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			txClosureBackends(t, func(t *testing.T, w *txClosureWorld) {
 				id := w.seedDeactivationTarget(t, "victim")
-				w.fs.Arm(&faultstorage.FaultSpec{
-					Method: tc.method, NthCall: 1, Kind: faultstorage.KindError,
-					Err: errors.New("simulated cleanup failure"),
-				})
+				calls := w.persistentCleanupFault(t, tc.method)
 
 				var updated *models.User
 				var err error
@@ -134,7 +159,7 @@ func TestUpdateUser_DeactivationCleanupFailure_AuditedAfterCommit(t *testing.T) 
 
 				require.NoError(t, err, "a cleanup failure must not fail the deactivation (the conditional write already applied)")
 				require.NotNil(t, updated)
-				assert.True(t, w.fs.Fired(), "the armed fault must have fired, or this test proves nothing")
+				assert.Equal(t, 2, *calls, "the failing cleanup is retried once, then reported")
 
 				var after models.User
 				require.NoError(t, w.db.First(&after, id).Error)

@@ -60,7 +60,8 @@ func setupMFAVerifyStorageErrorTest(t *testing.T) (*AuthHandler, *faultstorage.F
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.MFASecret{}, &models.MFARecoveryCode{},
 		&models.MFAChallenge{}, &models.Session{}, &models.AuditEvent{}, &models.LoginAttempt{},
-		&models.Role{}, &models.UserRole{}, &models.Permission{}, &models.RolePermission{}))
+		&models.Role{}, &models.UserRole{}, &models.Permission{}, &models.RolePermission{},
+		&models.MFAStepUpGrant{}))
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(mfaVerifyStorageErrorTestPassword), bcrypt.MinCost)
 	require.NoError(t, err)
