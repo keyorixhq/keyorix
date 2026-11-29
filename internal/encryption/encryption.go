@@ -65,7 +65,8 @@ func rotateKey(es *EncryptionService, encryptedData *EncryptedData, newKeyVersio
 }
 
 // DefaultKEKIterations is the PBKDF2-HMAC-SHA256 iteration count GenerateKEK falls
-// back to when the caller passes 0. It is DEFINED AS crypto.PBKDF2Iterations — the single
+// back to when the caller passes 0. GenerateKEK reads it through crypto.KEKIterations(),
+// which equals it in every build except a fuzz binary (internal/crypto/kdf_fuzz_fast.go). It is DEFINED AS crypto.PBKDF2Iterations — the single
 // source of truth for the KEK-derivation work factor — so the value GenerateKEK /
 // RotateKEKPassphrase derive with can never drift from the value the passphrase provider
 // used to wrap the on-disk DEK (a drift would make rotate-kek derive a non-matching KEK: a
@@ -78,7 +79,7 @@ const DefaultKEKIterations = crypto.PBKDF2Iterations
 // DefaultKEKIterations.
 func GenerateKEK(password string, salt []byte, iterations int) []byte {
 	if iterations == 0 {
-		iterations = DefaultKEKIterations
+		iterations = crypto.KEKIterations()
 	}
 	return pbkdf2.Key([]byte(password), salt, iterations, 32, sha256.New)
 }
