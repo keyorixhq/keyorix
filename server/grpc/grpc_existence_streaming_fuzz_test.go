@@ -82,7 +82,14 @@ const knownNonExistingID = uint32(999999)
 // authorized callers' streams are legitimately long-lived but we only need to
 // verify no crash/data-leak occurs during setup. The stream is cancelled when
 // this timeout fires.
-const streamPerCallTimeout = 2 * time.Second
+//
+// 400ms, not 2s: an admin stream on a long-lived method never closes on its own,
+// so every fuzz input waited out the full timeout (114 execs/52s at -parallel 4).
+// The auth/setup window this oracle covers (a handler panic or an unmapped error
+// surfaces as a status within milliseconds) completes well inside 400ms, and
+// DeadlineExceeded on the admin call is not an oracle failure. Measured at
+// -parallel 4: 114 -> 627 execs/52s; seed pass 9.6s -> 3.2s.
+const streamPerCallTimeout = 400 * time.Millisecond
 
 // streamDeniedTimeout bounds the zero-grant and unauthenticated calls. A denied
 // stream closes within milliseconds, so this is only a hang detector; it is much
