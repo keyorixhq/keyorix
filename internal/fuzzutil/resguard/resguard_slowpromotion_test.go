@@ -27,8 +27,10 @@ func TestMeasureSlowPromotionDoesNotFakeAlloc(t *testing.T) {
 	// Input #0 is on the cadence: complexity.Measure runs and sees the 4 KiB.
 	seed := p.Measure(16, func() { slowPromoSink = make([]byte, 4<<10) })
 	// Input #1 is off the cadence and only promoted because it was slow.
+	// Under cheapAllocReport (128 MiB): a larger off-cadence alloc is now measured from the
+	// cheap counter (TestOffCadenceHeavyAllocIsMeasured), so keep this one below it.
 	slow := p.Measure(16, func() {
-		for range 64 {
+		for range 2 {
 			slowPromoSink = make([]byte, 1<<20)
 		}
 		time.Sleep(150 * time.Millisecond)

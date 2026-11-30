@@ -38,6 +38,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/keyorixhq/keyorix/fuzz/thirdparty/internal/hostile"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -261,7 +262,11 @@ func FuzzAzureGetSecret(f *testing.F) {
 		if cost.NonLoopbackDials > 0 {
 			t.Fatalf("AIR-GAP: azure connector made %d non-loopback dial(s)", cost.NonLoopbackDials)
 		}
-		if haveBudget {
+		known := false
+		for _, sp := range specs {
+			known = known || hostile.KnownAzcoreNestedErrorBody(sp.status, sp.body)
+		}
+		if haveBudget && !known { // known: azcore #28052, pinned by TestAzcoreNestedErrorBodyStillAmplifies
 			budget.Check(t.Fatalf, cost)
 		}
 	})
