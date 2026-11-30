@@ -81,6 +81,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"runtime/metrics"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -203,6 +204,28 @@ const (
 	defaultSampleEvery = 64
 	defaultSlowWall    = 100 * time.Millisecond
 )
+
+// cheapAllocReport is the smallest off-cadence allocation delta reported from the
+// cheap counter (32 MiB). The counter is process-wide and flushed per span, so it
+// is trusted only for gross amplification: it must clear the largest legitimate
+// bounded-absolute budget in the repo (MySQL 16 MiB packet bound, about 16.9 MB
+// measured) or those inputs would be judged on a noisier reading than the exact one
+// their budget was calibrated on.
+const cheapAllocReport = 32 << 20
+
+var cheapSample = metrics.Sample{Name: "/gc/heap/allocs:bytes"}
+
+// cheapAllocs returns the process-wide cumulative heap allocation in bytes from
+// runtime/metrics: no stop-the-world, no GC. ok is false if the runtime does not
+// provide the metric.
+func cheapAllocs() (bytes uint64, ok bool) {
+	smp := []metrics.Sample{cheapSample}
+	metrics.Read(smp)
+	if smp[0].Value.Kind() != metrics.KindUint64 {
+		return 0, false
+	}
+	return smp[0].Value.Uint64(), true
+}
 
 // Probe is created once per testing.F (before f.Fuzz) and measures each input.
 // The stock engine runs one body at a time per process (-parallel forks worker
@@ -355,9 +378,23 @@ func (p *Probe) Measure(inputLen int, fn func()) Cost {
 		c.Mallocs = cc.AllocObjects
 		c.AllocSampled = true
 	} else {
+		a0, cheapOK := cheapAllocs()
 		start := time.Now()
 		fn()
 		c.Wall = time.Since(start)
+		// An off-cadence input that allocated a lot is exactly the amplification
+		// this package exists to catch, and it would otherwise go unmeasured
+		// (AllocSampled false: the budget skips alloc_bytes/mallocs). The runtime
+		// keeps a cumulative allocation counter that costs a metrics read, not a
+		// stop-the-world, so read it around every off-cadence input and keep the
+		// delta when it is large. Windows are serialised, so the delta is this
+		// input's apart from background goroutines; below cheapAllocReport it is
+		// too coarse to trust and the meter stays unmeasured, as before.
+		// Bytes only: the object counter is too coarse to judge a malloc budget that was
+		// calibrated on exact ReadMemStats deltas, so Mallocs stays 0 on this path.
+		if a1, ok := cheapAllocs(); serialised && cheapOK && ok && a1-a0 >= cheapAllocReport {
+			c.AllocBytes, c.AllocSampled = a1-a0, true
+		}
 		// A cheap input that turned out slow earns the live-heap sample. It does
 		// NOT get an alloc sample: fn ran without complexity.Measure, so the alloc
 		// fields stay unmeasured and AllocSampled stays false.

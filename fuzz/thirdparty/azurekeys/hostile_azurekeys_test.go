@@ -44,6 +44,7 @@ package azurekeyshostile
 
 import (
 	"context"
+	"github.com/keyorixhq/keyorix/fuzz/thirdparty/internal/hostile"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -159,7 +160,7 @@ func FuzzAzureKeysResponse(f *testing.F) {
 		resguard.FeedCoverage(cost)
 
 		cloudfuzz.CheckNoLeak(t, "azkeys response fuzz")
-		if haveBudget {
+		if haveBudget && !hostile.KnownAzcoreNestedErrorBody(code, body) { // azcore #28052
 			budget.Check(t.Fatalf, cost)
 		}
 	})

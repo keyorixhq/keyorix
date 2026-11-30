@@ -121,6 +121,23 @@ var meterDescs = []meterDesc{
 	{"goroutines", nil, true, func(c Cost) float64 { return float64(nonNeg(c.Goroutines)) }},
 }
 
+// MaxBytesPerInputByte caps the per-byte slope of the memory meters (alloc_bytes,
+// live_heap) at this many bytes of cost per input byte, on top of the calibrated
+// Floor: allowed = min(factor·(Floor + PerByte·N), factor·Floor + MaxBytesPerInputByte·N).
+// Calibrate takes p99(value/N) over the seed corpus, so a few 1-7 byte seeds give
+// per_byte ≈ Floor (the fixed cost of one call divided by almost nothing): 34 of the
+// budgets on disk allow roughly Floor bytes per input byte, about 1 GB for a 1 KB
+// input, and a hostile 40 KB input amplified 15,000x without tripping any budget
+// (azcore NewResponseError, Azure/azure-sdk-for-go#28052: 617 MB for a 40 KB body
+// against a 457 KB floor). 8 KiB per byte is above the slowest legitimate parser
+// slope calibrated here (kin-openapi loader, ~3 KiB per byte) and far below a
+// quadratic blow-up. A target whose legitimate cost exceeds it must say so by
+// switching the meter to ModeAbsolute (UseAbsolute / UseBoundedAbsolute).
+const MaxBytesPerInputByte = 8192
+
+// byteMeters are the meters measured in bytes of memory that MaxBytesPerInputByte caps.
+var byteMeters = map[string]bool{"alloc_bytes": true, "live_heap": true}
+
 // DefaultFactor is the slack over p99 a calibrated budget allows before it
 // fails an input. 4× leaves generous headroom for GC/scheduling noise while
 // still catching order-of-magnitude amplification.
@@ -292,6 +309,13 @@ func (b Budget) Check(fatalf func(format string, args ...any), c Cost) bool {
 		}
 		v := m.get(c)
 		over, allowed := mb.exceeded(v, c.InputLen, b.Factor)
+		if mb.Mode != ModeAbsolute && byteMeters[m.name] {
+			// Slope ceiling for a memory meter, capped at MaxBytesPerInputByte per input
+			// byte (see its doc comment).
+			if capped := b.Factor*mb.Floor + MaxBytesPerInputByte*float64(c.InputLen); capped > 0 && capped < allowed {
+				over, allowed = v > capped, capped
+			}
+		}
 		if !over {
 			continue
 		}
