@@ -167,9 +167,9 @@ func openDBPW(tb testing.TB, addr, pw string) *sql.DB {
 	cfg.Addr = addr
 	cfg.User = "kxadmin"
 	cfg.Passwd = pw
-	cfg.Timeout = 300 * time.Millisecond
-	cfg.ReadTimeout = 300 * time.Millisecond
-	cfg.WriteTimeout = 300 * time.Millisecond
+	cfg.Timeout = 120 * time.Millisecond
+	cfg.ReadTimeout = 120 * time.Millisecond
+	cfg.WriteTimeout = 120 * time.Millisecond
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		tb.Fatalf("new connector: %v", err)

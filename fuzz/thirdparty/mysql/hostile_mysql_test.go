@@ -171,9 +171,9 @@ func openDB(tb testing.TB, addr string) *sql.DB {
 	// reply into a fast driver error so fuzz throughput is high. The bounded-time
 	// ORACLE (wall-clock, in runWithOracles) is set far above these and is what
 	// actually detects a driver that wedges beyond its own deadlines.
-	cfg.Timeout = 300 * time.Millisecond
-	cfg.ReadTimeout = 300 * time.Millisecond
-	cfg.WriteTimeout = 300 * time.Millisecond
+	cfg.Timeout = 120 * time.Millisecond
+	cfg.ReadTimeout = 120 * time.Millisecond
+	cfg.WriteTimeout = 120 * time.Millisecond
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		tb.Fatalf("new connector: %v", err)

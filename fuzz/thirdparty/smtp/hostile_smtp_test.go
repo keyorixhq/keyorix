@@ -100,7 +100,7 @@ func FuzzSMTPDialogue(f *testing.F) {
 			// it issues each command. Then drain + RECORD everything the client
 			// sends, so the credential-on-the-wire oracle can inspect it.
 			_, _ = c.Write(script)
-			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			_ = c.SetReadDeadline(time.Now().Add(800 * time.Millisecond))
 			buf := make([]byte, 4096)
 			for {
 				n, err := c.Read(buf)
@@ -123,7 +123,7 @@ func FuzzSMTPDialogue(f *testing.F) {
 		// dialogue is the fuzzer-controlled plaintext stream.
 		client, err := mail.NewClient(host,
 			mail.WithPort(port),
-			mail.WithTimeout(2*time.Second),
+			mail.WithTimeout(800*time.Millisecond),
 			mail.WithTLSPolicy(mail.NoTLS),
 			mail.WithSMTPAuthCustom(smtpauth.New(smtpUsername, smtpPasswordCanary, host)),
 		)
@@ -141,7 +141,7 @@ func FuzzSMTPDialogue(f *testing.F) {
 		msg.Subject("Set up your Keyorix access")
 		msg.SetBodyString(mail.TypeTextPlain, "single-use setup link: https://keyorix.example/setup/abc\n")
 
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 		defer cancel()
 
 		var sendErr error
