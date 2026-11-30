@@ -369,7 +369,7 @@ func newHostileClient(addr string, d *lingerDialer) (*mongo.Client, error) {
 		SetDirect(true).
 		SetDialer(d).
 		SetConnectTimeout(500 * time.Millisecond).
-		SetServerSelectionTimeout(700 * time.Millisecond).
+		SetServerSelectionTimeout(300 * time.Millisecond).
 		SetTimeout(time.Second).
 		SetServerMonitor(&event.ServerMonitor{
 			ServerHeartbeatFailed: func(*event.ServerHeartbeatFailedEvent) { d.hbFailed.Add(1) },
