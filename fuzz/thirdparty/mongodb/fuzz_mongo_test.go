@@ -44,6 +44,16 @@
 //	(d) ignored-read-error. Handled deterministically by TestTruncatedWireMessage:
 //	    a reply whose messageLength exceeds the bytes sent, then EOF, must surface
 //	    as an error, never a truncated success.
+//
+//	(e) heartbeat back-off. The driver's server monitor must not re-dial faster than its
+//	    heartbeat interval: more than maxHeartbeatsPerInteraction failed heartbeats in one
+//	    interaction fails the run (counted through the client's ServerMonitor). Oracle (a)
+//	    only scales its budget by dials, so this is what actually bounds the churn it
+//	    tolerates. The one known trigger, a hello reply with the OP_MSG moreToCome flag and an
+//	    unparseable body (see knownMoreToComeFlood), is exempt from (e) and from the flat
+//	    RESGUARD budget; TestMoreToComeHeartbeatFloodStillReproduces fails when the driver
+//	    stops flooding. Does NOT verify: the RTT monitor's own dials, the pool's dials, or a
+//	    flood that stays under the bound.
 package mongofuzz
 
 import (
@@ -60,6 +70,7 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
@@ -322,6 +333,9 @@ func readClientMessage(c net.Conn) (int32, error) {
 type lingerDialer struct {
 	dials     atomic.Int64
 	bytesRead atomic.Int64
+	// hbFailed counts ServerHeartbeatFailed events (see newHostileClient): the units oracle (e)
+	// bounds. Dials alone cannot be bounded, the pool and the RTT monitor dial legitimately.
+	hbFailed atomic.Int64
 }
 
 // countingConn adds every successful Read length to the dialer's bytesRead.
@@ -357,6 +371,9 @@ func newHostileClient(addr string, d *lingerDialer) (*mongo.Client, error) {
 		SetConnectTimeout(500 * time.Millisecond).
 		SetServerSelectionTimeout(700 * time.Millisecond).
 		SetTimeout(time.Second).
+		SetServerMonitor(&event.ServerMonitor{
+			ServerHeartbeatFailed: func(*event.ServerHeartbeatFailedEvent) { d.hbFailed.Add(1) },
+		}).
 		SetAuth(options.Credential{
 			AuthMechanism: "SCRAM-SHA-256",
 			AuthSource:    "admin",
@@ -365,6 +382,29 @@ func newHostileClient(addr string, d *lingerDialer) (*mongo.Client, error) {
 			PasswordSet:   true,
 		})
 	return mongo.Connect(opts)
+}
+
+// maxHeartbeatsPerInteraction bounds failed server-monitor heartbeats in one interaction
+// (oracle (e)). The monitor may not re-check faster than minHeartbeatFrequency (500 ms) and
+// an interaction lasts at most callWallBound plus the server-selection wait, so a healthy
+// driver makes about 2 to 6; the immediate-retry rules add a few. 25 leaves a wide margin
+// while sitting two orders of magnitude below a flood (measured 1.7k to 4.2k per 0.7 s).
+const maxHeartbeatsPerInteraction = 25
+
+// knownMoreToComeFlood reports whether the fuzzer-controlled hello reply carries the OP_MSG
+// moreToCome flag (flagBits bit 1, i.e. bit 0x02 of the first body byte), the one trigger of
+// the driver's unthrottled heartbeat loop that is understood and reported upstream
+// (mongo-driver v2.10.0: with moreToCome set and a body that does not parse, the monitor
+// treats the connection as streaming and re-dials without waiting for the heartbeat
+// interval; ~4.5k dials/s, ~48 MB/s of allocation, indefinitely while the client lives;
+// without the flag the same body gives 2 heartbeats). KFZ-2026-130's body "20000" is this
+// case: its first byte '2' is 0x32. Only a reply that really reaches the driver as an
+// OP_MSG (opSel%3 == 0) with honest framing (lenMode%4 == 0) on a mode that fuzzes the hello
+// (mode even) can trigger it, so only those are exempt from oracle (e) and the RESGUARD
+// budget: any other flood is still a finding. TestMoreToComeHeartbeatFloodStillReproduces
+// fails when the driver is fixed, which is the cue to delete this exemption.
+func knownMoreToComeFlood(mode, opSel, lenMode byte, body []byte) bool {
+	return mode%2 == 0 && opSel%3 == 0 && lenMode%4 == 0 && len(body) > 0 && body[0]&0x02 != 0
 }
 
 func containsCanary(s string) bool {
@@ -445,6 +485,23 @@ func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []b
 		t.Fatalf("alloc delta %d exceeds bound %d (%d dials x %d + %d bytes read x %d + %d ceiling) for %d body bytes",
 			d, bound, dials, perDialAlloc, bytesRead, perByteAlloc, allocCeiling, len(body))
 	}
+	// oracle (e): the monitor must back off. A server-monitor heartbeat flood is the one thing
+	// oracle (a) cannot see, it only scales its budget by dials. The known moreToCome trigger
+	// is exempt (see knownMoreToComeFlood); any other flood fails here.
+	if msg := heartbeatFloodReport(dialer.hbFailed.Load(), dials, mode, opSel, lenMode, body); msg != "" {
+		t.Fatal(msg)
+	}
+}
+
+// heartbeatFloodReport is oracle (e): "" when the interaction is fine (or is the known, exempt
+// moreToCome flood), otherwise the failure message. A function of plain values so that
+// TestHeartbeatFloodReport can show it both red and green without a driver in the loop.
+func heartbeatFloodReport(hb, dials int64, mode, opSel, lenMode byte, body []byte) string {
+	if hb <= maxHeartbeatsPerInteraction || knownMoreToComeFlood(mode, opSel, lenMode, body) {
+		return ""
+	}
+	return fmt.Sprintf("heartbeat flood: %d failed server-monitor heartbeats in one interaction (bound %d; %d dials; mode=%d opSel=%d lenMode=%d, %d body bytes) — the monitor is not backing off",
+		hb, maxHeartbeatsPerInteraction, dials, mode, opSel, lenMode, len(body))
 }
 
 func FuzzMongoReply(f *testing.F) {
@@ -479,7 +536,11 @@ func FuzzMongoReply(f *testing.F) {
 			runInteraction(t, mode, opSel, lenMode, driveMode, body)
 		})
 		resguard.FeedCoverage(cost)
-		if haveBudget {
+		// The RESGUARD alloc/mallocs budget is calibrated on benign seeds and has no churn term,
+		// so the known moreToCome flood (~48 MB/s by design of the bug) always breaches it, and
+		// whether it does depends on host speed: the 2026-11-21/25/30 "transient" quarantines.
+		// Oracle (a) already budgets that class per dial, so skip the flat budget for it only.
+		if haveBudget && !knownMoreToComeFlood(mode, opSel, lenMode, body) {
 			budget.Check(t.Fatalf, cost)
 		}
 	})
