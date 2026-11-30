@@ -206,12 +206,16 @@ const (
 )
 
 // cheapAllocReport is the smallest off-cadence allocation delta reported from the
-// cheap counter (32 MiB). The counter is process-wide and flushed per span, so it
-// is trusted only for gross amplification: it must clear the largest legitimate
-// bounded-absolute budget in the repo (MySQL 16 MiB packet bound, about 16.9 MB
-// measured) or those inputs would be judged on a noisier reading than the exact one
-// their budget was calibrated on.
-const cheapAllocReport = 32 << 20
+// cheap counter (128 MiB). The counter is process-wide and flushed per span, so it
+// is trusted only for gross amplification: it must clear, with room for background
+// allocation in a busy test process, the largest legitimate absolute budget in the
+// repo, or those inputs would be judged on a noisier reading than the exact one
+// their budget was calibrated on. That budget is server/authzdiff's alloc_bytes
+// (abs_max 38.6 MB: a whole authz comparison on two backends). At 32 MiB it failed
+// FuzzAuthzDiff/seed#1 in the merge queue, a 41.6 MB reading taken while earlier
+// tests' background goroutines were still running. TestCheapAllocReportClearsAuthzBudget
+// pins the margin.
+const cheapAllocReport = 128 << 20
 
 var cheapSample = metrics.Sample{Name: "/gc/heap/allocs:bytes"}
 

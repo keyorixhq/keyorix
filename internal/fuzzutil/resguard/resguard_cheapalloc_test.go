@@ -13,14 +13,31 @@ var cheapAllocSink []byte
 func TestOffCadenceHeavyAllocIsMeasured(t *testing.T) {
 	p := New(t, Options{SampleEvery: 1 << 20}) // only input 0 is on cadence
 	p.Measure(10, func() {})                   // consume the cadence slot
-	c := p.Measure(10, func() { cheapAllocSink = make([]byte, 64<<20) })
-	if !c.AllocSampled || c.AllocBytes < 64<<20 {
-		t.Fatalf("off-cadence 64 MiB alloc not measured: sampled=%v alloc=%d", c.AllocSampled, c.AllocBytes)
+	c := p.Measure(10, func() { cheapAllocSink = make([]byte, 192<<20) })
+	if !c.AllocSampled || c.AllocBytes < 192<<20 {
+		t.Fatalf("off-cadence 192 MiB alloc not measured: sampled=%v alloc=%d", c.AllocSampled, c.AllocBytes)
 	}
 	// Green control: a cheap off-cadence input stays unmeasured, as before.
 	c = p.Measure(10, func() { cheapAllocSink = make([]byte, 1<<10) })
 	if c.AllocSampled {
 		t.Fatalf("cheap off-cadence input should stay unsampled, got alloc=%d", c.AllocBytes)
+	}
+}
+
+// The cheap counter is process-wide, so an off-cadence reading is only as good as the
+// margin between cheapAllocReport and the largest absolute budget it can be judged
+// against. server/authzdiff's alloc_bytes abs_max is that budget today; require 2x.
+func TestCheapAllocReportClearsAuthzBudget(t *testing.T) {
+	b, err := LoadBudget("../../../server/authzdiff/testdata/resguard-authz-diff.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := b.Meters["alloc_bytes"]
+	if !ok || m.Mode != ModeAbsolute {
+		t.Fatalf("authz alloc_bytes budget is not an absolute meter: %+v", m)
+	}
+	if need := 2 * m.AbsMax; float64(cheapAllocReport) < need {
+		t.Fatalf("cheapAllocReport=%d is below 2x the authz absolute alloc budget (%.0f): an off-cadence input would be judged on the noisy process-wide counter", cheapAllocReport, need)
 	}
 }
 
