@@ -57,7 +57,7 @@ const resp3TestPassword = "resp3-fuzz-credential-canary-do-not-appear-in-error"
 func serveRESP3BulkDeclared(c net.Conn, count uint64, body []byte) {
 	header := fmt.Sprintf("$%d\r\n", count)
 	serveUntilRealCommand(c, append([]byte(header), body...))
-	_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	_ = c.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
 	buf := make([]byte, 256)
 	for {
 		if _, err := c.Read(buf); err != nil {
@@ -134,7 +134,7 @@ func TestRedisNoCredentialInError(t *testing.T) {
 			reply := r.reply
 			srv := hostile.NewServer(t, func(c net.Conn) {
 				serveUntilRealCommand(c, reply)
-				_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+				_ = c.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
 				buf := make([]byte, 256)
 				for {
 					if _, err := c.Read(buf); err != nil {

@@ -36,7 +36,7 @@ const capBytes = 1 << 20 // refuse client messages longer than 1 MiB in the harn
 // short idle gap. Lets the server move on to its reply without knowing the exact client
 // message framing (simple-query 'Q' vs extended P/B/D/E/S).
 func drainBriefly(c net.Conn) {
-	_ = c.SetReadDeadline(time.Now().Add(25 * time.Millisecond))
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Millisecond))
 	buf := make([]byte, 4096)
 	for {
 		if _, err := c.Read(buf); err != nil {
