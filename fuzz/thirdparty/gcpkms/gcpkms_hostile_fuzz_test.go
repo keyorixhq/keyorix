@@ -210,7 +210,7 @@ func FuzzGCPKMSResponse(f *testing.F) {
 		code := codes.Code(rawCode % 17) // codes.OK(0) .. codes.Unauthenticated(16)
 		fakeSrv.set(code, payload)
 
-		callCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		callCtx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
 
 		// Test Encrypt.

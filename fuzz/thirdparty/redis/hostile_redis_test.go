@@ -190,7 +190,7 @@ func FuzzRedisReply(f *testing.F) {
 func driveRedisReply(t *testing.T, reply []byte) {
 	srv := hostile.NewServer(t, func(c net.Conn) {
 		serveUntilRealCommand(c, reply)
-		_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		_ = c.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
 		buf := make([]byte, 1024)
 		for {
 			if _, err := c.Read(buf); err != nil {
