@@ -24,11 +24,11 @@
 //	    timeouts. Memory: the fuzzer-declared messageLength is clamped to
 //	    maxWireLen, which bounds each wire READ; and the TotalAlloc delta of one
 //	    interaction, minus perDialAlloc per TCP dial, must stay under allocCeiling
-//	    (see allocOverBudget). It does NOT bound connection churn: the driver's
-//	    heartbeat monitor reconnects with no backoff for the whole
-//	    ServerSelectionTimeout after a malformed hello (KFZ-2026-130), so total
+//	    (see allocOverBudget). It does NOT bound connection churn: after a hello
+//	    reply with the moreToCome flag that yields no usable hello, the driver's
+//	    heartbeat monitor reconnects with no backoff (KFZ-2026-130), so total
 //	    allocation grows with host speed and is only scaled for, never limited,
-//	    here. It also does NOT prove the driver self-bounds the outer length —
+//	    here; oracle (e) bounds that churn. It also does NOT prove the driver self-bounds the outer length —
 //	    that uncapped behaviour is probed once by TestWireLengthBound.
 //
 //	(b) canary. The client is given a secret canaryPassword via SCRAM credentials.
@@ -49,9 +49,10 @@
 //	    heartbeat interval: more than maxHeartbeatsPerInteraction failed heartbeats in one
 //	    interaction fails the run (counted through the client's ServerMonitor). Oracle (a)
 //	    only scales its budget by dials, so this is what actually bounds the churn it
-//	    tolerates. The one known trigger, a hello reply with the OP_MSG moreToCome flag and an
-//	    unparseable body (see knownMoreToComeFlood), is exempt from (e) and from the flat
-//	    RESGUARD budget; TestMoreToComeHeartbeatFloodStillReproduces fails when the driver
+//	    tolerates. The one known trigger, a hello reply with the OP_MSG moreToCome flag that does
+//	    not yield a usable hello (unparseable body or ok:0; see knownMoreToComeFlood), is exempt
+//	    from (e), and from the flat RESGUARD budget only when it actually floods
+//	    (floodSkipsFlatBudget); TestMoreToComeHeartbeatFloodStillReproduces fails when the driver
 //	    stops flooding. Does NOT verify: the RTT monitor's own dials, the pool's dials, or a
 //	    flood that stays under the bound.
 package mongofuzz
@@ -102,8 +103,8 @@ const (
 	// hello reply the driver's heartbeat monitor reconnects with no backoff for the
 	// whole ServerSelectionTimeout window (KFZ-2026-130: ~12k dials in 0.7 s on a
 	// fast host), so total allocation grows with host speed. Oracle (a) scales its
-	// budget by the dial count instead of bounding it; whether that reconnect loop
-	// is a driver defect is tracked outside this file (see the PR / fuzz-corpus).
+	// budget by the dial count instead of bounding it; oracle (e) bounds the churn and
+	// knownMoreToComeFlood names the one understood trigger.
 	// The outer wire length is clamped to maxWireLen, which bounds each READ, not
 	// the number of connections.
 	allocCeiling = 32 << 20
@@ -394,15 +395,18 @@ const maxHeartbeatsPerInteraction = 25
 // knownMoreToComeFlood reports whether the fuzzer-controlled hello reply carries the OP_MSG
 // moreToCome flag (flagBits bit 1, i.e. bit 0x02 of the first body byte), the one trigger of
 // the driver's unthrottled heartbeat loop that is understood and reported upstream
-// (mongo-driver v2.10.0: with moreToCome set and a body that does not parse, the monitor
-// treats the connection as streaming and re-dials without waiting for the heartbeat
-// interval; ~4.5k dials/s, ~48 MB/s of allocation, indefinitely while the client lives;
-// without the flag the same body gives 2 heartbeats). KFZ-2026-130's body "20000" is this
-// case: its first byte '2' is 0x32. Only a reply that really reaches the driver as an
-// OP_MSG (opSel%3 == 0) with honest framing (lenMode%4 == 0) on a mode that fuzzes the hello
-// (mode even) can trigger it, so only those are exempt from oracle (e) and the RESGUARD
-// budget: any other flood is still a finding. TestMoreToComeHeartbeatFloodStillReproduces
-// fails when the driver is fixed, which is the cue to delete this exemption.
+// (mongo-driver v2.10.0: with moreToCome set and a hello reply that does not yield a usable
+// hello, i.e. an unparseable body or an ok:0 error document, the monitor treats the
+// connection as streaming and re-dials without waiting for the heartbeat interval; ~4.5k
+// dials/s, ~48 MB/s of allocation, indefinitely while the client lives; without the flag the
+// same body gives 2 heartbeats, and a flag-set valid hello gives 0). KFZ-2026-130's body
+// "20000" is this case: its first byte '2' is 0x32. Only a reply that really reaches the
+// driver as an OP_MSG (opSel%3 == 0) with honest framing (lenMode%4 == 0) on a mode that
+// fuzzes the hello (mode even) can trigger it, so only those are exempt from oracle (e) and,
+// when they actually flood, from the RESGUARD budget (floodSkipsFlatBudget): any other flood
+// is still a finding. This predicate is the shape only; it does not say a flood happened.
+// TestMoreToComeHeartbeatFloodStillReproduces fails when the driver is fixed, which is the
+// cue to delete this exemption.
 func knownMoreToComeFlood(mode, opSel, lenMode byte, body []byte) bool {
 	return mode%2 == 0 && opSel%3 == 0 && lenMode%4 == 0 && len(body) > 0 && body[0]&0x02 != 0
 }
@@ -424,8 +428,10 @@ func drive(ctx context.Context, c *mongo.Client, mode byte) (string, error) {
 	}
 }
 
-// runInteraction performs one hostile exchange and runs oracles (a)+(b).
-func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []byte) {
+// runInteraction performs one hostile exchange and runs oracles (a), (b) and (e). It returns
+// the failed server-monitor heartbeats it saw, so the caller can tell a real flood from an
+// input that merely has the flood's shape (see floodSkipsFlatBudget).
+func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []byte) int64 {
 	t.Helper()
 	srv := newHostileServer(t, mode, opSel, lenMode, body)
 	defer srv.close()
@@ -488,9 +494,18 @@ func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []b
 	// oracle (e): the monitor must back off. A server-monitor heartbeat flood is the one thing
 	// oracle (a) cannot see, it only scales its budget by dials. The known moreToCome trigger
 	// is exempt (see knownMoreToComeFlood); any other flood fails here.
-	if msg := heartbeatFloodReport(dialer.hbFailed.Load(), dials, mode, opSel, lenMode, body); msg != "" {
+	hb := dialer.hbFailed.Load()
+	if msg := heartbeatFloodReport(hb, dials, mode, opSel, lenMode, body); msg != "" {
 		t.Fatal(msg)
 	}
+	return hb
+}
+
+// floodSkipsFlatBudget reports whether the RESGUARD flat budget is skipped for an interaction:
+// only when the known moreToCome shape actually flooded (hb above the bound). An input that has
+// the shape but did not flood (a flag-set valid hello makes 0 failed heartbeats) keeps its budget.
+func floodSkipsFlatBudget(hb int64, mode, opSel, lenMode byte, body []byte) bool {
+	return hb > maxHeartbeatsPerInteraction && knownMoreToComeFlood(mode, opSel, lenMode, body)
 }
 
 // heartbeatFloodReport is oracle (e): "" when the interaction is fine (or is the known, exempt
@@ -532,15 +547,17 @@ func FuzzMongoReply(f *testing.F) {
 		}
 		// resguard meters alloc/CPU against a calibrated budget; the pre-existing
 		// inline 32 MiB bound + canary/echo oracles inside runInteraction are kept.
+		var hb int64
 		cost := probe.Measure(len(body), func() {
-			runInteraction(t, mode, opSel, lenMode, driveMode, body)
+			hb = runInteraction(t, mode, opSel, lenMode, driveMode, body)
 		})
 		resguard.FeedCoverage(cost)
 		// The RESGUARD alloc/mallocs budget is calibrated on benign seeds and has no churn term,
 		// so the known moreToCome flood (~48 MB/s by design of the bug) always breaches it, and
 		// whether it does depends on host speed: the 2026-11-21/25/30 "transient" quarantines.
-		// Oracle (a) already budgets that class per dial, so skip the flat budget for it only.
-		if haveBudget && !knownMoreToComeFlood(mode, opSel, lenMode, body) {
+		// Oracle (a) already budgets that class per dial, so skip the flat budget only when the
+		// known shape actually flooded; a flag-set input that did not flood keeps its budget.
+		if haveBudget && !floodSkipsFlatBudget(hb, mode, opSel, lenMode, body) {
 			budget.Check(t.Fatalf, cost)
 		}
 	})

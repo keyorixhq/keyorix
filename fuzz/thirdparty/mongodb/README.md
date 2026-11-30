@@ -37,13 +37,17 @@ GOMAXPROCS=2 nice -n 10 go test ./fuzz/thirdparty/mongodb/ \
 
 ## Oracles
 
-See the package doc comment in `fuzz_mongo_test.go` for the four oracle classes and
+See the package doc comment in `fuzz_mongo_test.go` for the five oracle classes and
 **exactly what each does not verify**. Host safety: the fuzzer-declared
 `messageLength` is clamped to `maxWireLen` (64 KiB) before the bytes reach the driver,
-which bounds each wire read. It does **not** bound the number of connections: after a
-malformed hello the driver's heartbeat monitor reconnects with no backoff for the whole
-server-selection window (KFZ-2026-130, ~12k dials in 0.7 s on a fast host), so total
-allocation grows with host speed. Each connection also allocates about 2 to 2.5 bytes
+which bounds each wire read. Oracle (a) does **not** bound the number of connections:
+after a hello reply with the OP_MSG `moreToCome` flag that yields no usable hello
+(unparseable body or `ok:0`) the driver's heartbeat monitor reconnects with no backoff
+(KFZ-2026-130, ~12k dials in 0.7 s on a fast host), so total allocation grows with host
+speed. Oracle (e) bounds that churn: more than 25 failed server-monitor heartbeats in one
+interaction fails the run. The one known `moreToCome` shape is exempt from (e), and from
+the flat RESGUARD budget only when it actually floods; the canary
+`TestMoreToComeHeartbeatFloodStillReproduces` fails when the driver stops flooding. Each connection also allocates about 2 to 2.5 bytes
 per byte of reply it reads, so churn on a larger reply costs more per dial than churn on
 a 5-byte one. Oracle (a) therefore budgets `allocCeiling` (32 MiB) plus `perDialAlloc`
 per counted TCP dial plus `perByteAlloc` per byte the client read, and does not limit
@@ -55,4 +59,7 @@ behaviour is probed once by `TestWireLengthBound`.
 
 - `fuzz_mongo_test.go` — the fuzz target, hostile server, wire/BSON reply builders.
 - `oracle_mongo_test.go` — deterministic red/green oracle validation + findings repros.
+- `heartbeat_flood_test.go` — oracle (e) and the `moreToCome` exemption: canary, green control, red/green on plain values.
+- `alloc_budget_test.go`, `large_reply_churn_test.go` — oracle (a) budget red/green and the KFZ-2026-130 churn replays.
+- `resguard_mongo_test.go` — the RESGUARD budget probe and its red/green.
 - `testdata/fuzz/FuzzMongoReply/` — minimised crash/interesting inputs (if any).

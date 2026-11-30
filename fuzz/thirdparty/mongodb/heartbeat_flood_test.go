@@ -3,6 +3,8 @@ package mongofuzz
 import (
 	"context"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // Oracle (e) and the moreToCome exemption. See knownMoreToComeFlood for the driver behaviour.
@@ -43,7 +45,7 @@ func TestMoreToComeHeartbeatFloodStillReproduces(t *testing.T) {
 	for _, body := range floodBodies {
 		hb := heartbeatsFor(t, 0, 0, 0, body)
 		if hb <= maxHeartbeatsPerInteraction {
-			t.Fatalf("body %q: only %d failed heartbeats (bound %d): the driver no longer floods on a moreToCome hello with an unparseable body. Delete knownMoreToComeFlood and its exemptions in fuzz_mongo_test.go",
+			t.Fatalf("body %q: only %d failed heartbeats (bound %d): the driver no longer floods on a moreToCome hello that yields no usable hello. Delete knownMoreToComeFlood and its exemptions in fuzz_mongo_test.go",
 				body, hb, maxHeartbeatsPerInteraction)
 		}
 		t.Logf("body %q: %d failed heartbeats in one interaction (still flooding)", body, hb)
@@ -88,5 +90,61 @@ func TestHeartbeatFloodReport(t *testing.T) {
 		if (msg != "") != c.wantFail {
 			t.Errorf("%s: heartbeatFloodReport = %q, wantFail=%v", c.name, msg, c.wantFail)
 		}
+	}
+}
+
+// TestFloodSkipsFlatBudget pins that the RESGUARD flat budget is skipped only for the known
+// shape that actually flooded, on plain values: the shape alone (a flag-set valid hello makes 0
+// failed heartbeats, a flag-set one-byte body 2) keeps its budget.
+func TestFloodSkipsFlatBudget(t *testing.T) {
+	flood := int64(maxHeartbeatsPerInteraction + 1)
+	validHello, err := bson.Marshal(cannedHelloDoc())
+	if err != nil {
+		t.Fatalf("marshal hello: %v", err)
+	}
+	flagValidHello := append([]byte{0x02, 0, 0, 0, 0}, validHello...)
+	cases := []struct {
+		name                string
+		hb                  int64
+		mode, opSel, lenMod byte
+		body                []byte
+		want                bool
+	}{
+		{"flood, flag, exempt shape: skip", flood, 0, 0, 0, []byte("20000"), true},
+		{"flag-set valid hello, no flood: keep budget", 0, 0, 0, 0, flagValidHello, false},
+		{"flag-set one-byte body, 2 heartbeats: keep budget", 2, 0, 0, 0, []byte{0x02}, false},
+		{"at the bound, exempt shape: keep budget", maxHeartbeatsPerInteraction, 0, 0, 0, []byte("20000"), false},
+		{"flood, no flag: keep budget", flood, 0, 0, 0, []byte("00000"), false},
+		{"flood, flag but odd mode: keep budget", flood, 1, 0, 0, []byte("20000"), false},
+	}
+	for _, c := range cases {
+		if got := floodSkipsFlatBudget(c.hb, c.mode, c.opSel, c.lenMod, c.body); got != c.want {
+			t.Errorf("%s: floodSkipsFlatBudget = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestFlagSetValidHelloKeepsBudget is the live case: a flag-set, otherwise valid hello has the
+// exempt shape but does not flood, so the budget stays on for it. It also shows the live flood
+// does skip.
+func TestFlagSetValidHelloKeepsBudget(t *testing.T) {
+	validHello, err := bson.Marshal(cannedHelloDoc())
+	if err != nil {
+		t.Fatalf("marshal hello: %v", err)
+	}
+	body := append([]byte{0x02, 0, 0, 0, 0}, validHello...)
+	if !knownMoreToComeFlood(0, 0, 0, body) {
+		t.Fatalf("test premise: a flag-set valid hello must have the exempt shape")
+	}
+	hb := heartbeatsFor(t, 0, 0, 0, body)
+	if hb > maxHeartbeatsPerInteraction {
+		t.Fatalf("flag-set valid hello: %d failed heartbeats (bound %d): it floods now, revisit the exemption", hb, maxHeartbeatsPerInteraction)
+	}
+	if floodSkipsFlatBudget(hb, 0, 0, 0, body) {
+		t.Fatalf("flag-set valid hello (%d heartbeats) must keep the RESGUARD budget", hb)
+	}
+	floodHb := heartbeatsFor(t, 0, 0, 0, []byte("20000"))
+	if !floodSkipsFlatBudget(floodHb, 0, 0, 0, []byte("20000")) {
+		t.Fatalf("known flood (%d heartbeats) must skip the flat budget", floodHb)
 	}
 }
