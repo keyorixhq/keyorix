@@ -1,6 +1,9 @@
 package azurefuzz
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 // enc builds a fuzz-input byte slice matching decodeSpecs' wire format, so the
 // seed corpus contains meaningful Key Vault exchanges (valid + challenge flow +
@@ -127,6 +130,14 @@ func seedCorpus(f *testing.F) {
 	f.Add(encodeSeeds([]seedSpec{{status: 204, ctSel: ctJSON, lyingLen: true, lyingExtra: 10}}))
 	// raw garbage framing
 	f.Add(encodeSeeds([]seedSpec{{raw: true, body: []byte("HTTP/1.1 200\r\nContent-Length: 999999\r\n\r\nshort")}}))
+	// azcore NewResponseError amplification (Azure/azure-sdk-for-go#28052): a 4xx/5xx JSON error
+	// body nested deeply around a normal error object makes the SDK pretty-print it eagerly.
+	for _, st := range []int{404, 502} {
+		nested := bytes.Repeat([]byte("["), 20000)
+		nested = append(nested, []byte(`{"error":{"code":"SecretNotFound","message":"x"}}`)...)
+		nested = append(nested, bytes.Repeat([]byte("]"), 20000)...)
+		f.Add(encodeSeeds([]seedSpec{{status: st, ctSel: ctJSON, body: nested}}))
+	}
 	// empty input
 	f.Add([]byte{})
 }
