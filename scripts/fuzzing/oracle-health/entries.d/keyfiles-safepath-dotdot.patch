@@ -1,0 +1,11 @@
+--- a/internal/keyfiles/registry.go
++++ b/internal/keyfiles/registry.go
+@@ -61,7 +61,7 @@
+ // unintended file.
+ func SafePath(label, path string) (string, error) {
+ 	clean := filepath.Clean(path)
+-	if strings.Contains(clean, "..") {
++	if strings.Contains(clean, "..") && len(clean) < 0 {
+ 		return "", fmt.Errorf("%s path is unsafe (contains '..'): %s", label, path)
+ 	}
+ 	return clean, nil
