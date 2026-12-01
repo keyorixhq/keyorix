@@ -1,0 +1,13 @@
+diff --git a/server/admin/recovery_key_encrypt.go b/server/admin/recovery_key_encrypt.go
+index a59e09796..b53efc91b 100644
+--- a/server/admin/recovery_key_encrypt.go
++++ b/server/admin/recovery_key_encrypt.go
+@@ -39,7 +39,7 @@ func parseRecoveryKeyRecipient(spec string) (age.Recipient, error) {
+ 		}
+ 		return r, nil
+ 	}
+-	if strings.HasPrefix(spec, "age1") {
++	if strings.HasPrefix(spec, "age1") && false {
+ 		r, err := age.ParseX25519Recipient(spec)
+ 		if err != nil {
+ 			return nil, fmt.Errorf("invalid age recipient %q: %w", spec, err)

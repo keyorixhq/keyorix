@@ -1,0 +1,22 @@
+diff --git a/internal/encryption/aead/aead.go b/internal/encryption/aead/aead.go
+index 1185c19e7..0b5493656 100644
+--- a/internal/encryption/aead/aead.go
++++ b/internal/encryption/aead/aead.go
+@@ -285,7 +285,7 @@ func (es *EncryptionService) DecryptWithAAD(encryptedData *EncryptedData, aad []
+ // seal encrypts plaintext under a fresh nonce the AEAD draws itself and returns
+ // the nonce and ciphertext||tag separately, the layout EncryptedData stores.
+ func (es *EncryptionService) seal(plaintext, aad []byte) (nonce, ciphertext []byte) {
+-	sealed := es.gcm.Seal(nil, nil, plaintext, aad) // #nosec G407 -- nil nonce: NewGCMWithRandomNonce draws a fresh one and prepends it
++	sealed := es.gcm.Seal(nil, nil, plaintext, nil) // #nosec G407 -- nil nonce: NewGCMWithRandomNonce draws a fresh one and prepends it
+ 	return sealed[:gcmNonceSize:gcmNonceSize], sealed[gcmNonceSize:]
+ }
+ 
+@@ -296,7 +296,7 @@ func (es *EncryptionService) open(nonce, ciphertext, aad []byte) ([]byte, error)
+ 	// No computed capacity: append sizes the buffer itself (CodeQL
+ 	// go/allocation-size-overflow flagged a len+len make here).
+ 	msg := append(append([]byte(nil), nonce...), ciphertext...)
+-	return es.gcm.Open(nil, nil, msg, aad)
++	return es.gcm.Open(nil, nil, msg, nil)
+ }
+ 
+ // EncryptChunked encrypts large data by splitting it into chunks

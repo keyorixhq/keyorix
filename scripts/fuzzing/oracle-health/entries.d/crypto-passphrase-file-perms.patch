@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/passphrase.go b/internal/crypto/passphrase.go
+index e514dabc7..e66d09d00 100644
+--- a/internal/crypto/passphrase.go
++++ b/internal/crypto/passphrase.go
+@@ -162,7 +162,7 @@ func readPassphraseFileNamed(flag, path string) ([]byte, error) {
+ 	}
+ 	defer func() { _ = f.Close() }()
+ 
+-	if info.Mode().Perm()&0o077 != 0 {
++	if info.Mode().Perm()&0o077 != 0 && false {
+ 		return nil, fmt.Errorf("%s %q is group- or world-readable (mode %04o) -- refusing to read it; chmod 600 the file", flag, path, info.Mode().Perm())
+ 	}
+ 	// #3410: the owner can chmod and rewrite the file, so it must be the running
