@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/dialer.go b/internal/netutil/dialer.go
+index b26c055fd..0d61cefaa 100644
+--- a/internal/netutil/dialer.go
++++ b/internal/netutil/dialer.go
+@@ -327,7 +327,7 @@ func embeddedIPv4(ip net.IP) net.IP {
+ 		return net.IPv4(ip16[12]^0xff, ip16[13]^0xff, ip16[14]^0xff, ip16[15]^0xff)
+ 	}
+ 	if sixToFourPrefix.Contains(ip16) {
+-		return net.IPv4(ip16[2], ip16[3], ip16[4], ip16[5])
++		return net.IPv4(ip16[3], ip16[4], ip16[5], ip16[6])
+ 	}
+ 	if nat64LocalUsePrefix96.Contains(ip16) {
+ 		return net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15])

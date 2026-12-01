@@ -68,6 +68,13 @@ func FuzzClientIPParsing(f *testing.F) {
 		{"10.0.0.0/8", "5.5.5.5:50000", "1.2.3.4", ""},
 		// XFF with multiple hops: rightmost-trusted should stop.
 		{"10.0.0.0/8", "10.0.0.1:50000", "1.2.3.4,10.0.0.5", ""},
+		// A trusted proxy that appends its hop as a second header line: the lines are
+		// one chain, so the last line is the hop closest to us.
+		{"10.0.0.0/8", "10.0.0.1:50000", "6.6.6.6\n1.2.3.4", ""},
+		// A client-prepended leftmost entry must lose to the hop the trusted proxy saw.
+		{"10.0.0.0/8", "10.0.0.1:50000", "6.6.6.6, 1.2.3.4, 10.0.0.5", ""},
+		// An entry that is not an IP between two hops is skipped, not returned.
+		{"10.0.0.0/8", "10.0.0.1:50000", "1.2.3.4, bogus, 10.0.0.5", ""},
 		// X-Real-IP fallback when XFF absent.
 		{"10.0.0.0/8", "10.0.0.1:50000", "", "1.2.3.4"},
 		// IPv6 trusted proxy.
@@ -170,7 +177,11 @@ func FuzzClientIPParsing(f *testing.F) {
 			req.RemoteAddr = remoteAddr
 		}
 		if xffHeader != "" {
-			req.Header.Set("X-Forwarded-For", xffHeader)
+			// A newline in the fuzzed value starts another header LINE (not another
+			// comma-separated entry): a proxy that appends its own hop as a second line.
+			for _, line := range strings.Split(xffHeader, "\n") {
+				req.Header.Add("X-Forwarded-For", line)
+			}
 		}
 		if xrealipHeader != "" {
 			req.Header.Set("X-Real-IP", xrealipHeader)
@@ -181,6 +192,55 @@ func FuzzClientIPParsing(f *testing.F) {
 		fuzzutil.Guard(t.Fatalf, "clientIPFromRequest", func() {
 			got = clientIPFromRequest(req, nets)
 		})
+
+		// Oracles (i) and (j): an INDEPENDENT reference for the two decisions the oracles
+		// below take from the code under test. (e) asks peerIsTrustedProxy whether the
+		// peer is trusted, so a peerIsTrustedProxy that says yes to everyone passed every
+		// oracle; and (f)/(h) never compared the whole X-Forwarded-For walk, so a walk in
+		// the wrong direction, or one that returned an unparsed entry, or one that read
+		// only the first header line, still satisfied them (oracle-health plants
+		// middleware-peer-always-trusted, middleware-xff-walk-left-to-right,
+		// middleware-xff-unparsed-hop survived). The reference uses net.IPNet.Contains
+		// directly.
+		refTrusted := func(ip net.IP) bool {
+			for _, n := range nets {
+				if n.Contains(ip) {
+					return true
+				}
+			}
+			return false
+		}
+		refPeer := false
+		if host, _, herr := net.SplitHostPort(req.RemoteAddr); herr == nil {
+			if ip := net.ParseIP(host); ip != nil {
+				refPeer = refTrusted(ip)
+			}
+		} else if ip := net.ParseIP(req.RemoteAddr); ip != nil {
+			refPeer = refTrusted(ip)
+		}
+		if refPeer != peerIsTrustedProxy(req, nets) {
+			t.Fatalf("PEER TRUST: peerIsTrustedProxy(%q)=%v, the independent reference says %v", req.RemoteAddr, !refPeer, refPeer)
+		}
+		if refPeer {
+			if xff := strings.TrimSpace(strings.Join(strings.Split(xffHeader, "\n"), ",")); xff != "" {
+				want := ""
+				parts := strings.Split(xff, ",")
+				for i := len(parts) - 1; i >= 0; i-- {
+					hop := strings.TrimSpace(parts[i])
+					ip := net.ParseIP(hop)
+					if hop == "" || ip == nil {
+						continue
+					}
+					if !refTrusted(ip) {
+						want = hop
+						break
+					}
+				}
+				if got != want {
+					t.Fatalf("XFF WALK: X-Forwarded-For %q from a trusted peer gave %q, the independent right-to-left walk gives %q", xffHeader, got, want)
+				}
+			}
+		}
 
 		// Oracle (e): untrusted peer → always "".
 		if !peerIsTrustedProxy(req, nets) {

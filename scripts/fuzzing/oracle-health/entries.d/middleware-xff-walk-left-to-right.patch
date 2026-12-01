@@ -1,0 +1,13 @@
+diff --git a/server/middleware/client_ip.go b/server/middleware/client_ip.go
+index dfc0a4e08..434666095 100644
+--- a/server/middleware/client_ip.go
++++ b/server/middleware/client_ip.go
+@@ -113,7 +113,7 @@ func clientIPFromRequest(r *http.Request, trusted []*net.IPNet) string {
+ 	// always sees the full chain regardless of how the proxy emitted it.
+ 	if xff := strings.TrimSpace(strings.Join(r.Header.Values("X-Forwarded-For"), ",")); xff != "" {
+ 		parts := strings.Split(xff, ",")
+-		for _, part := range slices.Backward(parts) {
++		for _, part := range parts {
+ 			hop := strings.TrimSpace(part)
+ 			if hop == "" || net.ParseIP(hop) == nil {
+ 				continue
