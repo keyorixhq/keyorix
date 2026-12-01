@@ -26,6 +26,17 @@ below, the §1f verification design (four tests plus the context-propagation
 guard, red-then-green) must exist and pass, and the required latency
 measurement must run, before an implementation PR ships.
 
+**Implementation deferred (decided 2026-11-28).** The status stays Accepted; nothing in
+this ADR is built (`internal/storage/INVARIANTS.md`, INV-STORAGE-31: no
+`ROW LEVEL SECURITY` policy, no `app.current_tenant` setting, no migrator role).
+Implementation starts only when one of these holds:
+
+1. a multi-tenant deployment model is sold, or
+2. an auditor or a customer requires a database-level tenancy layer.
+
+Until then tenant isolation is enforced in the application layer only. Operators are told
+so on [`operator/known-limitations.md`](operator/known-limitations.md).
+
 ## Context
 
 PR #1774 (cross-tenant usage disclosure) had exactly one control between any

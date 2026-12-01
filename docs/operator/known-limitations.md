@@ -1,16 +1,114 @@
 # Operator known limitations
 
-Gaps the operator runbooks name, kept in one place. Each is a product decision that has not
-been made, not a bug and not a documentation gap. Update this page when a decision lands.
+What a pilot operator can meet today that the product does not do, or does only in part. Each
+entry says what you see, whether data or access decisions are affected, the workaround, where it
+is tracked and when the fix is due. Every entry was re-checked against `origin/main`
+(`95085b82b`, 2026-12-01) in the code or the test named in it. Update this page when a decision
+lands.
+
 The status of every runbook gap, with the command or test that proves it, is in
-[pilot-runbook-gaps.md](pilot-runbook-gaps.md); open issues: #4823 (DEK rotation revert),
-#4824 (audit-chain restart after a modified row).
+[pilot-runbook-gaps.md](pilot-runbook-gaps.md).
+
+## Keys and audit chain
 
 - **No marked chain-segment restart after a verified break.** `admin audit accept-loss` seals rows
   that are gone; a break caused by a modified row stays broken in every report and every
-  checkpoint stays refused. The ways forward are to keep running on the broken chain or to
-  restore a known-good archive ([audit-chain-break-runbook.md](audit-chain-break-runbook.md)
-  sections 7 and 8).
-- **No command reverses a DEK rotation.** The way back is to restore the archive taken before it;
-  otherwise roll forward ([key-rotation-runbook.md](key-rotation-runbook.md), "Gaps in the
-  product today").
+  checkpoint stays refused.
+  - You see: `that is a modified row, not a lost one` from `accept-loss`; `BROKEN` in every
+    `audit verify`.
+  - Data or access: no data is lost and no access decision changes; the chain cannot be
+    declared valid again.
+  - Workaround: keep running on the broken chain, or restore a known-good archive
+    ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 7 and 8).
+  - Tracked: #4824. Fix trigger: none set.
+- **No command reverses a DEK rotation.**
+  - You see: `keyorix-server admin encryption --help` lists no such command.
+  - Data or access: none until you need to go back; going back loses the writes made since.
+  - Workaround: take a backup before rotating; to go back, restore that archive, otherwise roll
+    forward ([key-rotation-runbook.md](key-rotation-runbook.md), "Gaps in the product today").
+  - Tracked: #4823. Fix trigger: none set.
+- **KEK rotation and older backup archives: not tested.** The effect of `rotate-kek` on
+  backup-manifest signing for archives taken before the rotation has not been exercised.
+  - Workaround: take a fresh backup right after every KEK rotation and rely on that one.
+  - Tracked: [pilot-runbook-gaps.md](pilot-runbook-gaps.md) row 4c. Fix trigger: none set.
+
+## Emergency access
+
+- **Break-glass degraded mode was never captured against a failing audit log.** Activation, list
+  and revoke are covered by `TestBreakGlass_ActivateListRevoke`; the degraded-mode and
+  last-resort sections of [break-glass-runbook.md](break-glass-runbook.md) were never captured
+  against a failing audit log. Break-glass is off by default (`break_glass.enabled`).
+  - Tracked: [pilot-runbook-gaps.md](pilot-runbook-gaps.md) row 3. Fix trigger: none set.
+
+## Sign-in and sessions
+
+- **The CLI cannot complete a WebAuthn passkey second factor.** An account whose only second
+  factor is a passkey cannot sign in with `keyorix login`.
+  - You see: `this account's only second factor is a WebAuthn passkey, which this CLI cannot
+    complete` (`cli/cmd/login.go`).
+  - Data or access: access only; the account is not locked and nothing is exposed.
+  - Workaround: sign in with the web UI, or create a personal access token there and set
+    `KEYORIX_TOKEN` for CLI use (the CLI's own error says so). WebAuthn is for interactive
+    human login, not for PAT, machine or OIDC paths.
+  - Tracked: ADR-036, "Deferred". Fix trigger: none set.
+- **WebAuthn policy is fixed.** The only settings are `webauthn.rp_id`, `rp_display_name` and
+  `rp_origins`. There is no "remember this device" skip, no per-credential user-verification
+  policy and no attestation-format allowlist.
+  - Data or access: none; these are missing options, not a weaker check.
+  - Tracked: ADR-036, "Deferred". Fix trigger: none set.
+- **If revoking an account's sessions or tokens keeps failing, the account stays blocked but
+  the leftover rows stay in storage.** Suspending or deactivating an account, requiring a
+  password reset, reissuing a one-time password and migrating a user to a machine identity sweep
+  the account's sessions and personal access tokens inside the same transaction. Each step is
+  retried once; a failure that persists never rolls the state change back (a narrowing decision
+  is not blocked).
+  - You see: a `SECURITY:` line in the server log and an `auth.session_revocation_failed` audit
+    event on the account (`INV-CORE-account-state-revocation-errors-reported`).
+  - Data or access: the account itself is blocked, and a leftover session is refused while it
+    is blocked, but the rows stay in storage. When no per-user cache evictor is wired, the
+    cached auth entries are not evicted either (the log line says so).
+  - Workaround: the audit event text says "review manually": check the account's sessions and
+    tokens before you reactivate it.
+  - Tracked: `internal/core/INVARIANTS.d/INV-CORE-account-state-revocation-errors-reported.md`
+    ("Not covered"). Fix trigger: none set.
+
+## Brute-force protection
+
+- **The per-IP login limit does not stop a many-IP attack by itself.** One IP is throttled
+  across all replicas once its failed attempts reach the budget (ADR-040), so a distributed
+  attack is bounded per IP, not as a whole. What bounds it per account is the account lockout
+  (`internal/core/login_lockout.go`: after `MaxAttempts` failed password logins within a
+  window, the account locks for an exponentially backing-off cooldown, and a correct password
+  is refused while the lock is active).
+  - You see: logins from the limited IP refused; a locked account refusing even the right
+    password.
+  - Data or access: a many-IP attack against one account can lock that account out until the
+    cooldown ends or an admin unlocks it; no data is exposed by this.
+  - Workaround: enforce request-rate limiting at your load balancer, API gateway or WAF, as
+    ADR-040 advises. A CAPTCHA challenge is listed as deferred in ADR-040 and was not
+    re-checked here.
+  - Tracked: ADR-040, "Deferred" (its per-account lockout and backoff items have since
+    shipped). Fix trigger: none set.
+
+## Tenancy
+
+- **Tenant isolation is enforced in the application layer only; there is no database-level
+  row-level security (RLS) yet.** ADR-103 is Accepted as a design with no implementation: a
+  search of `internal/storage` finds no `ROW LEVEL SECURITY` policy, no `app.current_tenant`
+  setting and no migrator role (`internal/storage/INVARIANTS.md`, INV-STORAGE-31).
+  - You see: nothing; every query is scoped by the application.
+  - Data or access: a defect in application scoping is not caught a second time by the
+    database.
+  - Workaround: one instance per tenant that must be isolated from another.
+  - Tracked: ADR-103 (status section). Fix trigger (Andrei, 2026-11-28): a multi-tenant
+    deployment model is sold, or an auditor or customer requires a database-level tenancy
+    layer.
+
+## Releases and support
+
+- **No support period is declared before v1.0.** Releases before v1.0 are development
+  releases: no declared support period and no LTS line. Fixes of every severity land on the
+  current minor; only Critical and High are backported to the previous minor
+  ([SUPPORT.md](../../SUPPORT.md), [SECURITY.md](../../SECURITY.md#supported-versions-pre-10)).
+  - Workaround: for Medium and Low fixes, upgrade to the current minor.
+  - Tracked: ADR-067. Fix trigger: v1.0, the first LTS.
