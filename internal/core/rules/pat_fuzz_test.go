@@ -42,6 +42,8 @@ func FuzzDecodePATScopes(f *testing.F) {
 		"null",                             // names nothing -> corrupted sentinel
 		`["a","a"]`,                        // duplicate entries
 		`[""]`,                             // empty-string scope
+		`[" "]`,                            // whitespace-only scope name -> corrupted
+		`["secrets.read","\t"]`,            // blank entry next to a real scope -> corrupted
 		`["secrets.read"`,                  // truncated JSON -> corrupted sentinel
 		`secrets.read`,                     // bare string, not JSON -> corrupted
 		`{"scope":"x"}`,                    // JSON object, not array -> corrupted

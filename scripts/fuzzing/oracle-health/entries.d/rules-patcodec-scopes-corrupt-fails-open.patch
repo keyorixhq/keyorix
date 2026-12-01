@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/pat_codec.go b/internal/core/rules/pat_codec.go
+index 150912544..333e89146 100644
+--- a/internal/core/rules/pat_codec.go
++++ b/internal/core/rules/pat_codec.go
+@@ -66,7 +66,7 @@ func DecodePATScopes(raw string) []string {
+ 		// EncodePATScopes writes "" for "no restriction" and never emits those,
+ 		// and an empty list reads as "unrestricted" downstream
+ 		// (TestDecodePAT_NonEmptyColumnThatNamesNothingFailsClosed).
+-		return PATScopeCorrupted
++		return nil
+ 	}
+ 	return out
+ }
