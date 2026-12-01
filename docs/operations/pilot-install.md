@@ -199,8 +199,12 @@ delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
 
 - Keep `master_password` backed up separately from the archives; an archive without it
   cannot be restored.
-- Take an audit anchor and keep it on media you do not keep with the backups. It needs the
-  database to itself, so schedule it in a maintenance window:
+- Take an audit anchor and keep it on media you do not keep with the backups.
+  `export-checkpoint` only exports the latest checkpoint the scheduler wrote (every 24 hours
+  by default); it does not write a new one, so an anchor taken without a fresh checkpoint can
+  stop far behind the chain (a walk showed a head 100 events behind). First write one
+  with the backend still running: `keyorix audit checkpoint`. The export needs the database
+  to itself, so schedule it in a maintenance window:
   `docker compose stop backend`, then
   `docker compose run --rm -v "$PWD/anchors:/out" backend ./keyorix-server admin audit export-checkpoint --output /out/checkpoint-DATE.json`,
   then `docker compose start backend` (create `anchors/` first, writable by uid 1001).
