@@ -1,0 +1,15 @@
+diff --git a/internal/auditverify/witness.go b/internal/auditverify/witness.go
+index 0d2c398d3..7d8994d2b 100644
+--- a/internal/auditverify/witness.go
++++ b/internal/auditverify/witness.go
+@@ -118,9 +118,7 @@ func WriteWitnessIfHigher(path, encodedValue string) (wrote bool, err error) {
+ 	}
+ 
+ 	existingCP, _, found, err := ReadWitness(path)
+-	if err != nil {
+-		return false, err
+-	}
++	_ = err
+ 	// HighWaterOrder: a mark written after an accepted audit loss (more seals)
+ 	// is newer even though the loss lowered its count.
+ 	if found && HighWaterOrder(existingCP, newCP) >= 0 {
