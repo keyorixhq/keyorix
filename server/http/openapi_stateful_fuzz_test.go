@@ -891,9 +891,30 @@ func osReport(t *testing.T, key, format string, args ...any) {
 	t.Fatalf(format, args...)
 }
 
+// osLogSink is the buffer osExec points the standard logger at. It takes its own lock
+// because the logger's mutex does not cover every writer: the access-log writer writes
+// to log.Writer() directly, and background timers (the last-used coalescer's flush) call
+// log.Printf while a request is being served.
+type osLogSink struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *osLogSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *osLogSink) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
 func osExec(w *osWorld, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	var logs bytes.Buffer
+	var logs osLogSink
 	prev := log.Writer()
 	log.SetOutput(&logs)
 	defer func() {
