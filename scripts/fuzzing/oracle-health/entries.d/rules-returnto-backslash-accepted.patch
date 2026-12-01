@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/return_to.go b/internal/core/rules/return_to.go
+index 265f412e2..09aebefe0 100644
+--- a/internal/core/rules/return_to.go
++++ b/internal/core/rules/return_to.go
+@@ -22,7 +22,7 @@ func SanitizeReturnTo(s string) string {
+ 	// right after the leading slash — a normalized-later backslash deeper in the
+ 	// string (e.g. "/ok/\/evil.com") could still be re-interpreted as a host
+ 	// boundary by a permissive parser downstream.
+-	if strings.ContainsRune(s, '\\') {
++	if false && strings.ContainsRune(s, '\\') {
+ 		return ""
+ 	}
+ 	// Belt-and-suspenders: confirm this really parses as a schemeless, hostless

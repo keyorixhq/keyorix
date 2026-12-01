@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/pat_restriction.go b/internal/core/rules/pat_restriction.go
+index 66183efc5..bfa226f0c 100644
+--- a/internal/core/rules/pat_restriction.go
++++ b/internal/core/rules/pat_restriction.go
+@@ -60,7 +60,7 @@ func (r *PATRestriction) Allows(permission string, scope Scope) bool {
+ 		if p == "*" || p == permission {
+ 			return true
+ 		}
+-		if strings.HasSuffix(p, ".*") && strings.HasPrefix(permission, strings.TrimSuffix(p, "*")) {
++		if strings.HasSuffix(p, ".*") {
+ 			return true
+ 		}
+ 	}
