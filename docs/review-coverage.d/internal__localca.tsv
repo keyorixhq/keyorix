@@ -1,0 +1,1 @@
+internal/localca	none	-	new in TLS-BOOTSTRAP-2 (ADR-126 PR-2): pure private-CA package, no wiring yet (templates, name constraints, verify helpers, root-key export, issuer sealing); unit, fuzz (FuzzVerifyParsing) and red/green constraint tests in the package; security review by an Opus sub-agent is required before merge and has not happened	pending
