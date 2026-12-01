@@ -183,6 +183,14 @@ var sentinelTable = []Sentinel{
 	{"core.ErrRiskExceptionNotFoundPublic", core.ErrRiskExceptionNotFoundPublic, NotFound},
 	{"core.ErrMFAResetTargetNotFound", core.ErrMFAResetTargetNotFound, NotFound},
 	{"core.ErrMFAResetRequestNotFound", core.ErrMFAResetRequestNotFound, NotFound},
+	// An expired secret reached through a route that is not a value read (ERRMAP-EXPIRED-
+	// NOV-1, #4653 #4786: ListSecretShares and ShareSecret answered 500). Core's GetSecret
+	// refuses it before the caller's ownership is judged, so a state answer (409
+	// SecretExpired) would tell a non-owner which secret ids are expired: it is answered as
+	// an absent secret. A route that has already authorized the read and wants the stable
+	// 409 SecretExpired code (value reads, GET by-name) asks core.ClassifySecretReadRefusal
+	// first and never reaches this row.
+	{"core.ErrSecretExpired", core.ErrSecretExpired, NotFound},
 
 	// Precondition: the target's state refuses.
 	{"core.ErrSecretNotDeleted", core.ErrSecretNotDeleted, Precondition},
