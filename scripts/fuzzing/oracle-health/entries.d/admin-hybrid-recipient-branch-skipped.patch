@@ -1,0 +1,13 @@
+diff --git a/server/admin/recovery_key_encrypt.go b/server/admin/recovery_key_encrypt.go
+index a59e09796..552429a40 100644
+--- a/server/admin/recovery_key_encrypt.go
++++ b/server/admin/recovery_key_encrypt.go
+@@ -32,7 +32,7 @@ import (
+ func parseRecoveryKeyRecipient(spec string) (age.Recipient, error) {
+ 	// Hybrid ML-KEM-768 + X25519 recipients ("age1pq1...") also start with
+ 	// "age1", so they must be matched before the classical X25519 branch.
+-	if strings.HasPrefix(spec, "age1pq1") {
++	if strings.HasPrefix(spec, "age1pq1") && false {
+ 		r, err := age.ParseHybridRecipient(spec)
+ 		if err != nil {
+ 			return nil, fmt.Errorf("invalid hybrid age recipient (age1pq1...): %w", err)
