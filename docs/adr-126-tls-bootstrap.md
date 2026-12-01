@@ -134,7 +134,7 @@ box: a 10-year CA, a 820-day leaf (under the 825-day cap of Apple and Chrome), r
 timer when fewer than 30 days are left, with the CA key on disk readable by root only. Those
 numbers are a **demo-box exception, not the product default**. The product default is this ADR's:
 leaf 90 days renewed 30 days before expiry in-process, CA 5 years, CA key encrypted under the DEK
-(decision 10). No code change follows for #4814; when `private-ca` ships, the demo box may move to
+(decision 1). No code change follows for #4814; when `private-ca` ships, the demo box may move to
 it, and until then the two do not share code or lifetimes.
 
 ## 2. Decision
