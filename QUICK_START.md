@@ -247,8 +247,24 @@ What you will see on first start, and what it means:
 - **`storage: opening existing SQLite database ...` several times** from every
   `admin` command. Harmless, including after a brand-new `admin init`.
 
-For Postgres instead of SQLite, `docker compose up -d postgres` starts one, and
-`configs/dev.yaml` shows the connection block.
+**PostgreSQL instead of SQLite**, with an empty database and a role that owns it
+(from a source checkout, `docker compose up -d postgres` starts one). In a fresh
+directory, write a Postgres config, fill in the connection block, then carry on from
+`admin encryption init` exactly as in "Initialise the server host":
+
+```bash
+export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'
+./bin/keyorix-server admin init --storage-type postgres --config ./keyorix.yaml
+# edit keyorix.yaml: under storage.database uncomment "Option B" and set host, port,
+# name, user and ssl_mode (require or verify-full outside a throwaway test)
+(umask 077 && printf %s 'the-database-password' > db_password)
+export KEYORIX_DB_PASSWORD_FILE="$PWD/db_password"   # or KEYORIX_DB_PASSWORD
+./bin/keyorix-server admin init --config ./keyorix.yaml   # finishes: no SQLite file is created
+```
+
+Keep `KEYORIX_DB_PASSWORD_FILE` (or `KEYORIX_DB_PASSWORD`) exported for every `admin`
+command and for the server itself. `admin validate --posture` reports an unencrypted
+database connection (`ssl_mode: disable`) as a deviation.
 
 ## Log in
 
@@ -467,6 +483,38 @@ with `machine roles`:
 
 See [`docs/operator/demo.md`](docs/operator/demo.md) for the full worked
 example including revocation.
+
+## Back up and restore
+
+A backup is one archive holding the database **and** the encryption keys; neither
+is usable alone. With SQLite the database must be to itself: stop the server, back
+up, start it again (beside a live server the command is refused). On Postgres
+the same command runs beside the live server.
+
+```bash
+export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'   # the same one as at init
+./bin/keyorix-server admin backup --output ./keyorix-backup.tar.gz --config ./keyorix.yaml
+```
+
+Keep the archive off this host and record `KEYORIX_MASTER_PASSWORD` separately: the
+archive cannot be unwrapped without it. To restore, use an **empty** directory (or, on
+Postgres, an empty database) with the same `keyorix.yaml`, `certs/` and `secrets/`
+copied in, but **not** `keys/`: restore installs the key files from the archive.
+The server must not be running there.
+
+```bash
+chmod 600 ./keyorix-backup.tar.gz
+export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'
+./bin/keyorix-server admin restore --input ./keyorix-backup.tar.gz --config ./keyorix.yaml
+# last line: verify-audit on the restored database: VALID
+```
+
+Start the server from that directory; `login` (with the authenticator code) and
+`secret get --id 1 --show-value` then work as before, and `keyorix audit verify`
+reports `Audit chain: VALID`. Two installs on one machine need different `server.http.port`
+values in their configs and, for the CLI, separate credentials (see "Log in"). The
+full procedure, including Docker Compose, the Postgres snapshot details, rollback and
+SQLite-to-Postgres moves, is [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#5-backup-and-restore).
 
 ## Known gaps
 
