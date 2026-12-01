@@ -1,0 +1,13 @@
+diff --git a/internal/auditverify/verify.go b/internal/auditverify/verify.go
+index 09941fb11..60ebfee5f 100644
+--- a/internal/auditverify/verify.go
++++ b/internal/auditverify/verify.go
+@@ -459,7 +459,7 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
+ 					// checked for internal consistency, but do not claim
+ 					// this gap is sanctioned.
+ 					result.RetentionGap.Authenticated = false
+-					result.escalate(VerdictIndeterminate, fmt.Sprintf(
++					result.escalate(VerdictValid, fmt.Sprintf(
+ 						"retention gap present before event #%d, unauthenticated: no checkpoint signing key was "+
+ 							"supplied (or the retention anchor does not verify), so this cannot be distinguished "+
+ 							"from a broken chain — the surviving chain from here forward re-walks internally "+

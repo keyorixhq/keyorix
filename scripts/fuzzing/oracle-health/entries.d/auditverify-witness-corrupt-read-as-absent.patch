@@ -1,0 +1,14 @@
+diff --git a/internal/auditverify/witness.go b/internal/auditverify/witness.go
+index 0d2c398d3..e573a692b 100644
+--- a/internal/auditverify/witness.go
++++ b/internal/auditverify/witness.go
+@@ -88,8 +88,7 @@ func ReadWitness(path string) (cp *Checkpoint, sig string, found bool, err error
+ 	}
+ 	parsedCP, parsedSig, ok := ParseHighWater(string(data))
+ 	if !ok {
+-		return nil, "", false, fmt.Errorf("witness file %q exists but does not parse as a high-water mark — "+
+-			"it may be corrupted or tampered with; do not treat this as if no witness existed", path)
++		return nil, "", false, nil
+ 	}
+ 	return parsedCP, parsedSig, true, nil
+ }
