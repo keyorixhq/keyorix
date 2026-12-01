@@ -176,7 +176,7 @@ func TestRedisIssue_ContainedClientPanic(t *testing.T) {
 	addr, closed := serveObserved(t, func(c net.Conn, _ bool, _ []byte) { _, _ = c.Write([]byte("+OK\r\n")) })
 	orig := connectRedisAdmin
 	t.Cleanup(func() { connectRedisAdmin = orig })
-	connectRedisAdmin = func(context.Context, string, bool, bool) (*redis.Client, error) {
+	connectRedisAdmin = func(context.Context, string, bool, bool, *ConnTracker) (*redis.Client, error) {
 		c := redis.NewClient(&redis.Options{Addr: addr, Protocol: 2, DisableIdentity: true, MaxRetries: -1})
 		c.AddHook(redisPanicHook{})
 		return c, nil
@@ -204,7 +204,7 @@ func TestPostgresIssue_ContainedClientPanic(t *testing.T) {
 	})
 	orig := dialPostgresAdmin
 	t.Cleanup(func() { dialPostgresAdmin = orig })
-	dialPostgresAdmin = func(ctx context.Context, _ string, _ bool, _ sqlTransportPolicy) (*pgx.Conn, error) {
+	dialPostgresAdmin = func(ctx context.Context, _ string, _ bool, _ sqlTransportPolicy, _ *ConnTracker) (*pgx.Conn, error) {
 		cfg, err := pgx.ParseConfig("postgres://u:p@" + addr + "/db?sslmode=disable")
 		if err != nil {
 			return nil, err
@@ -223,7 +223,7 @@ func TestMongoIssue_ContainedClientPanic(t *testing.T) {
 	uri, closed := serveFakeMongoObserved(t)
 	orig := connectMongoAdmin
 	t.Cleanup(func() { connectMongoAdmin = orig })
-	connectMongoAdmin = func(context.Context, string, bool, bool) (*mongo.Client, error) {
+	connectMongoAdmin = func(context.Context, string, bool, bool, *ConnTracker) (*mongo.Client, error) {
 		return mongo.Connect(options.Client().ApplyURI(uri).SetMonitor(&event.CommandMonitor{
 			Started: func(_ context.Context, e *event.CommandStartedEvent) {
 				if e.CommandName == "createUser" { // runs on the caller's goroutine, after the handshake

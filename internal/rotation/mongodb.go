@@ -12,6 +12,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/keyorixhq/keyorix/internal/dynamic"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
 const mongoOpTimeout = 10 * time.Second
@@ -33,6 +36,9 @@ type MongoExecutor struct {
 	dsn         string
 	allowedRefs []string
 	newConn     func(ctx context.Context, dsn string) (mongoConn, error)
+	// configure, when set, edits the client options before connecting. Tests inject a
+	// client-library panic into the real connect path with it.
+	configure func(*options.ClientOptions)
 }
 
 // NewMongoExecutor builds a MongoDB rotation executor. dsn is the admin connection
@@ -49,11 +55,19 @@ func (e *MongoExecutor) conn(ctx context.Context) (mongoConn, error) {
 	if e.newConn != nil {
 		return e.newConn(ctx, e.dsn)
 	}
-	client, err := mongo.Connect(options.Client().ApplyURI(e.dsn))
+	tracker := &dynamic.ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	opts := options.Client().ApplyURI(e.dsn)
+	if e.configure != nil {
+		e.configure(opts)
+	}
+	// The driver's own default dialer is a bare net.Dialer; timeouts come from the context.
+	opts.SetDialer(dynamic.DialerFunc(tracker.Wrap(netutil.DialPlain)))
+	client, err := mongo.Connect(opts)
 	if err != nil {
 		return nil, fmt.Errorf("mongodb: connect: %w", err)
 	}
-	return &mongoClientConn{client: client}, nil
+	return &mongoClientConn{client: client, tracker: tracker}, nil
 }
 
 // Rotate sets account `ref`'s password to newValue via updateUser.
@@ -93,9 +107,15 @@ func (e *MongoExecutor) Rotate(ctx context.Context, ref, newValue string) error 
 }
 
 // mongoClientConn adapts *mongo.Client to the mongoConn seam.
-type mongoClientConn struct{ client *mongo.Client }
+type mongoClientConn struct {
+	client *mongo.Client
+	// tracker closes the dialed connections when the driver panics in a command: the
+	// connection is checked out of the pool, so Disconnect does not reach it.
+	tracker *dynamic.ConnTracker
+}
 
 func (m *mongoClientConn) UpdateUserPassword(ctx context.Context, user, password string) error {
+	defer m.tracker.ReleaseOnPanic()()
 	cctx, cancel := context.WithTimeout(ctx, mongoOpTimeout)
 	defer cancel()
 	// updateUser takes the name/pwd as typed BSON values — never string-concatenated.
