@@ -1,0 +1,13 @@
+diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
+index 075be5128..0b9390911 100644
+--- a/internal/core/rate_limit.go
++++ b/internal/core/rate_limit.go
+@@ -42,7 +42,7 @@ func CanonicalIP(addr string) string {
+ 		host = h
+ 	}
+ 	if ip := net.ParseIP(host); ip != nil {
+-		return ip.String()
++		_ = ip
+ 	}
+ 	return host
+ }

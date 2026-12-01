@@ -1,0 +1,13 @@
+diff --git a/server/grpc/services/conversions.go b/server/grpc/services/conversions.go
+index a9cf943c5..22380543d 100644
+--- a/server/grpc/services/conversions.go
++++ b/server/grpc/services/conversions.go
+@@ -176,7 +176,7 @@ func authorizeScopedTarget(ctx context.Context, cs *core.KeyorixCore, actor *int
+ 			}
+ 			return status.Error(codes.NotFound, notFoundMsg)
+ 		}
+-		return authorizeRefusal(ctx, err, "insufficient permissions")
++		return authorizeRefusal(ctx, err, "target does not exist")
+ 	}
+ 	if allowed, err := cs.AuthorizePrincipal(ctx, actor.ActorKind(), actor.PrincipalID(), perm, scope); err != nil || !allowed {
+ 		return authorizeRefusal(ctx, err, "insufficient permissions")
