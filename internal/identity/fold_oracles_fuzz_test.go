@@ -72,6 +72,11 @@ func checkFoldedNameOracles(raw string, fold foldFn) error {
 		return fmt.Errorf("fold(%q) = %q is not valid UTF-8", raw, f1)
 	}
 
+	// 1b. The stored key is in NFC: the documented form, and the one a later lookup compares.
+	if !norm.NFC.IsNormalString(f1) {
+		return fmt.Errorf("fold(%q) = %q is not NFC-normalised", raw, f1)
+	}
+
 	// 2. Size: the folded key is bounded by a constant multiple of the raw bytes.
 	if len(f1) > maxFoldExpansion*len(raw) {
 		return fmt.Errorf("fold(%q) is %d bytes from %d raw bytes (> %dx): a limit applied before folding does not bound the stored key",
@@ -190,6 +195,20 @@ func checkSearchFoldOracles(raw string, lo, hi uint16, fold searchFn) error {
 	if isASCII(raw) {
 		if want := strings.ToLower(raw); f1 != want {
 			return fmt.Errorf("ASCII input %q: FoldForSearch = %q, want %q", raw, f1, want)
+		}
+	}
+	// Canonically equivalent spellings must fold alike: a name typed decomposed has to find the
+	// stored precomposed one. The fold NFC-normalises before lower-casing.
+	if utf8.ValidString(raw) {
+		if nfd := norm.NFD.String(raw); fold(nfd) != f1 {
+			return fmt.Errorf("canonically equivalent inputs fold differently: FoldForSearch(%q)=%q but FoldForSearch(NFD %q)=%q", raw, f1, nfd, fold(nfd))
+		}
+	}
+	// Final sigma and sigma are one letter for search: typing the word-final form must find
+	// a name stored with the medial form, and the other way round. The fold maps U+03C2 to U+03C3.
+	if utf8.ValidString(raw) && strings.ContainsRune(raw, 'ς') {
+		if alt := strings.ReplaceAll(raw, "ς", "σ"); fold(alt) != f1 {
+			return fmt.Errorf("final sigma is not folded: FoldForSearch(%q)=%q but FoldForSearch(%q)=%q", raw, f1, alt, fold(alt))
 		}
 	}
 	// A search term that is a fragment of a stored name must find that name. The

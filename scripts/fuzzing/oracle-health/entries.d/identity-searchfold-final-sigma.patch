@@ -1,0 +1,13 @@
+diff --git a/internal/identity/searchfold.go b/internal/identity/searchfold.go
+index 701b9fb28..eefc02c4f 100644
+--- a/internal/identity/searchfold.go
++++ b/internal/identity/searchfold.go
+@@ -28,7 +28,7 @@ import (
+ func FoldForSearch(s string) string {
+ 	s = norm.NFC.String(s)
+ 	return strings.Map(func(r rune) rune {
+-		if r == 'ς' {
++		if r == 'ς' && false {
+ 			return 'σ'
+ 		}
+ 		return unicode.ToLower(r)
