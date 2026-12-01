@@ -34,21 +34,48 @@ func policiesByName(policies []healthscan.Policy) map[string]healthscan.Policy {
 
 // resolveAttachedPolicies returns the subset of allPolicies named in tokenPolicies, in the
 // order given. Vault's built-in "default" policy (attached to every token automatically; its
-// only grants are token self-management and cubbyhole, never a KV path) is always excluded —
-// including it would classify "default" over and over, once per role, as a Mount-Management
-// Unmappable item for literally every single role/user this tool ever reads, which is noise,
-// not a finding.
+// stock grants are token self-management and cubbyhole, never a KV path) contributes only its
+// deny stanzas: classifying its other stanzas would report a mount-management Unmappable item
+// for literally every role/user this tool ever reads, which is noise, not a finding — but
+// operators edit default, and a deny in it applies to every allow the role holds, so dropping
+// it whole would migrate allows Vault cuts back.
 func resolveAttachedPolicies(tokenPolicies []string, byName map[string]healthscan.Policy) []healthscan.Policy {
 	var out []healthscan.Policy
-	for _, name := range tokenPolicies {
-		if name == "default" {
+	// Vault adds "default" to every token on its own (a role's token_policies does not list it),
+	// unless the role sets token_no_default_policy, which is not read: assume it is attached.
+	names := slices.Clone(tokenPolicies)
+	if !slices.Contains(names, "default") {
+		names = append(names, "default")
+	}
+	for _, name := range names {
+		p, ok := byName[name]
+		if !ok {
 			continue
 		}
-		if p, ok := byName[name]; ok {
-			out = append(out, p)
+		if name == "default" {
+			p = denyStanzasOnly(p)
+			if len(p.Blocks) == 0 && !p.Unreadable && unevaluableReason(p) == "" {
+				continue
+			}
 		}
+		out = append(out, p)
 	}
 	return out
+}
+
+// denyStanzasOnly keeps just the deny stanzas of p. An unreadable or unparsed policy is returned
+// whole, so it stays unevaluable.
+func denyStanzasOnly(p healthscan.Policy) healthscan.Policy {
+	if p.Unreadable || unevaluableReason(p) != "" {
+		return p
+	}
+	var blocks []healthscan.PolicyPathBlock
+	for _, b := range p.Blocks {
+		if containsCapability(b.Capabilities, "deny") {
+			blocks = append(blocks, b)
+		}
+	}
+	return healthscan.Policy{Name: p.Name, Blocks: blocks}
 }
 
 // machineRoleGrantItems turns the Create-outcome Role items BuildPolicyItems produced for one
@@ -140,6 +167,14 @@ func BuildKubernetesItems(roles []healthscan.KubernetesAuthRoleConfig, allPolici
 			items = append(items, Item{Kind: KindOIDCBinding, Outcome: Unmappable, SourceRef: roleRef,
 				Category: CategoryWildcardIdentity,
 				Reason:   `bound_service_account_names/namespaces contains "*" — a Keyorix OIDC binding names one exact subject, and this tool has no Kubernetes API access to enumerate which service accounts actually exist in the cluster. Migrate the specific SAs you want individually: create a machine identity + OIDC binding for each, granting it this role's token_policies.`,
+			})
+			continue
+		}
+
+		if len(role.BoundServiceAccountNamespaces) == 0 || len(role.BoundServiceAccountNames) == 0 {
+			items = append(items, Item{Kind: KindOIDCBinding, Outcome: Unmappable, SourceRef: roleRef,
+				Category: CategoryWildcardIdentity,
+				Reason:   "the role names no concrete namespace or service account (an empty bound_service_account_namespaces/names, e.g. a namespace selector) — a Keyorix OIDC binding names one exact subject, so none can be built; migrate the specific SAs you want individually",
 			})
 			continue
 		}

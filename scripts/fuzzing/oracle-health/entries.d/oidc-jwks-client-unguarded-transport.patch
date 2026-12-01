@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc_jwks.go b/internal/oidcverify/oidc_jwks.go
+index 21cc8cbfd..ed3d075b4 100644
+--- a/internal/oidcverify/oidc_jwks.go
++++ b/internal/oidcverify/oidc_jwks.go
+@@ -113,7 +113,7 @@ func NewHTTPJWKSResolver(jwksURIs map[string]string) (*HTTPJWKSResolver, error)
+ 		jwksURIs: jwksURIs,
+ 		client: &http.Client{
+ 			Timeout:       10 * time.Second,
+-			Transport:     jwksEgressTransport,
++			Transport:     http.DefaultTransport.(*http.Transport).Clone(),
+ 			CheckRedirect: noCrossOriginRedirect,
+ 		},
+ 		cache:            map[string]*jwksEntry{},

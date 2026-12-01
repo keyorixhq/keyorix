@@ -1,0 +1,13 @@
+diff --git a/internal/auditverify/db.go b/internal/auditverify/db.go
+index 6087c00d7..af0ba9fdd 100644
+--- a/internal/auditverify/db.go
++++ b/internal/auditverify/db.go
+@@ -76,7 +76,7 @@ func OpenSQLiteReadOnlyInPlace(path string) (*DB, error) {
+ // openSQLite opens openPath read-only and reports errors against path (the
+ // name the operator gave). cleanup runs on any error and on Close.
+ func openSQLite(path, openPath string, cleanup func()) (*DB, error) {
+-	dsn := "file:" + sqliteURIPath.Replace(openPath) + "?mode=ro"
++	dsn := "file:" + sqliteURIPath.Replace(openPath) + "?mode=rw"
+ 	sqlDB, err := sql.Open("sqlite", dsn)
+ 	if err != nil {
+ 		cleanup()
