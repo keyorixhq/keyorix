@@ -1414,6 +1414,14 @@ func isBackendRoute(p string) bool {
 	return false
 }
 
+// isSecurityTxtPath reports whether p is one of the two RFC 9116 locations. The
+// product never serves the file (it is published on keyorix.com), so both answer 404
+// instead of falling through to the SPA shell. Exact match only: no other dot path
+// is affected.
+func isSecurityTxtPath(p string) bool {
+	return p == "/.well-known/security.txt" || p == "/security.txt"
+}
+
 // writeJSONNotFound sends a JSON 404: for an unmatched backend route, and for a
 // NotFound request whose Accept header indicates the caller is not a browser
 // expecting the SPA shell.
@@ -1522,6 +1530,13 @@ func registerWebUI(r chi.Router, fsys http.FileSystem) {
 		// An unmatched path under any known backend route family is a 404
 		// regardless of method — never the SPA shell.
 		if isBackendRoute(req.URL.Path) {
+			writeJSONNotFound(w)
+			return
+		}
+		// security.txt is published on keyorix.com, not served by a customer's
+		// instance (docs/security/security-txt.md): a clean 404 for any method,
+		// never the SPA shell, which a scanner would read as a 200 with an HTML body.
+		if isSecurityTxtPath(req.URL.Path) {
 			writeJSONNotFound(w)
 			return
 		}

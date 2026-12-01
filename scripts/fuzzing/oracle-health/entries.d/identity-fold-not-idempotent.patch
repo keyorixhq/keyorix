@@ -1,0 +1,14 @@
+diff --git a/internal/identity/identity.go b/internal/identity/identity.go
+index de382ddec..028c1124d 100644
+--- a/internal/identity/identity.go
++++ b/internal/identity/identity.go
+@@ -88,6 +88,9 @@ func NewFoldedName(raw string) (FoldedName, error) {
+ 	if folded == "" {
+ 		return FoldedName{}, ErrEmpty
+ 	}
++	if len(folded) > 1 {
++		folded = folded[1:]
++	}
+ 	return FoldedName{display: raw, folded: folded}, nil
+ }
+ 
