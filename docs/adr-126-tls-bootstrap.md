@@ -310,37 +310,41 @@ successor statement, no transition window: R1 is withdrawn from the well-known b
 plus removing R1 from every client store. CLIs pinned to R1 then refuse the server and say why.
 The ADR does not claim more than this.
 
-### 2.4 First CLI login: TOFU and its threat model
+### 2.4 First CLI login: no TOFU, and the threat model
 
 **The window.** On first contact the CLI cannot tell the real CA from one an on-path attacker
 presents. If the user accepts the attacker's CA, the next thing the CLI sends is the username and
 password (and a TOTP code, which a live relay can use at once). So the CLI must settle trust
-before any credential is sent, which `login` already does (`login.go:75-84`).
+before any credential is sent, which `login` already does (`login.go:75-84`). Decision 3: the
+settlement is never a prompt. **There is no trust-on-first-use path anywhere in the CLI**: no
+"trust this CA? (yes/no)" question on a TTY or off it, no flag or setting that accepts an unknown
+CA. An attacker can therefore win the window only by getting the admin's fingerprint or CA file
+wrong, not by a user typing `yes`.
 
-**Ranked mechanisms (strongest first):**
+**The two documented paths:**
 
-1. **Out-of-band fingerprint** (`keyorix login --ca-fingerprint SHA256:...`, also
-   `KEYORIX_CA_FINGERPRINT`): the kubeadm `--discovery-token-ca-cert-hash` model. The CLI fetches
-   the chain in the handshake, checks that the root in it has this fingerprint and that the chain
-   verifies for the host, then pins it. No prompt, no window. The install banner prints this exact
-   command, so the admin pastes it into onboarding instructions.
-2. **A CA file distributed by the organisation** (`ca_file`, today), or MDM installing the root in
-   the OS store.
-3. **Interactive TOFU**, only on a TTY: the CLI shows the root's fingerprint, the names it is
-   constrained to and where to compare it ("printed on the server console at install; `keyorix-server
-   admin tls status`"), and requires the user to type `yes`. Without a TTY, an unknown CA is
-   refused.
+1. **Out-of-band fingerprint** (`keyorix login --ca-fingerprint SHA256:...` on the CLI login
+   command, also `KEYORIX_CA_FINGERPRINT`): the kubeadm `--discovery-token-ca-cert-hash` model. The
+   CLI fetches the chain in the handshake, checks that the root in it has this fingerprint and that
+   the chain verifies for the host, then pins it. No prompt, no window. The install banner prints
+   this exact command, so the admin pastes it into onboarding instructions.
+2. **A CA file distributed by the organisation** (`ca_file`, today: `--ca-file`,
+   `KEYORIX_CA_FILE` or the stored setting), or MDM installing the root in the OS store.
 
-**Pinning** writes the root PEM to the CLI's config directory (0600, the same checks
+With neither, a server whose CA the machine does not trust is refused, before any credential
+prompt, and the error says how to use path 1 or 2 (it prints the fingerprint it saw only as a
+diagnostic, never with an "accept" option).
+
+**Pinning** (path 1) writes the root PEM to the CLI's config directory (0600, the same checks
 `LoadCAPool` applies) and sets `ca_file` to it, so every existing code path verifies against it. A
 pinned server whose chain no longer verifies is a hard error, SSH style ("the server's CA changed:
 this is either a CA rotation or an attack; compare..."), with no "accept anyway" prompt. The pin is
 the root CA, never the leaf, so leaf renewal is invisible to clients.
 
 The CLI takes the root from the TLS handshake (the server sends it in the chain), not from an
-unauthenticated HTTP fetch, so TOFU adds no "skip verification" request path. `/.well-known/keyorix/ca.pem`
-exists for humans and for browsers' "download, then install" step; its integrity comes only from
-the fingerprint comparison.
+unauthenticated HTTP fetch, so the fingerprint path adds no "skip verification" request path.
+`/.well-known/keyorix/ca.pem` exists for humans and for browsers' "download, then install" step;
+its integrity comes only from the fingerprint comparison.
 
 ### 2.5 `byo` (enterprise PKI)
 
@@ -495,7 +499,7 @@ it after the fix.
 | byo | key mismatch; chain does not verify; a name not covered; expired on a plausible clock; weak key | rotated pair fails any start check | serve a pair it would refuse at start |
 | acme | air-gapped build with a public directory; no domains; domain not in `names` | renewal failed (autocert keeps the cached one) | fall back to a self-signed certificate |
 | proxy | `trusted_proxies` empty | n/a | answer a non-proxy, non-loopback peer in cleartext |
-| any | cleartext on a non-loopback bind outside proxy; non-loopback bind with loopback-only names | | accept TOFU without a TTY; accept a changed pinned CA |
+| any | cleartext on a non-loopback bind outside proxy; non-loopback bind with loopback-only names | | offer or accept trust-on-first-use (there is no prompt); accept a changed pinned CA |
 
 ## 3. Test plan
 
@@ -522,8 +526,10 @@ Unit (default CI):
   peer filter refuses a non-proxy peer and accepts loopback.
 - Fresh vs upgraded config: the grace path warns in N and refuses in N+2 (driven by the release
   constant, not the calendar: `guardrules`, `docs/guard-rollout-contract.md`).
-- CLI: `--ca-fingerprint` match and mismatch; TOFU refused without a TTY; a changed pinned CA is a
-  hard error; no credential prompt before trust is settled.
+- CLI: `--ca-fingerprint` match and mismatch; no TOFU: no prompt exists (on a TTY or off it) and a
+  login with no fingerprint and no CA file for an untrusted CA is refused; a wrong fingerprint or
+  a CA file that does not verify the server is refused; a changed pinned CA is a hard error; no
+  credential prompt before trust is settled.
 - PQ: the existing `TestPQTransport_*` / `TestCreateGRPCTLSConfig_DoesNotSetCurvePreferences` run
   against each new source.
 
@@ -553,10 +559,10 @@ design is needed and sufficient. This matrix must pass before `private-ca` becom
 | PR-6 | Cleartext rule + proxy-mode peer filter + upgrade grace; posture deviations | ~250 + tests | **yes** (transport, fail-closed defaults) |
 | PR-7 | `admin init` question and flags, entrypoint env, names → webauthn/origins seeding | ~300 + tests | yes (init defaults) |
 | PR-8 | Docker compose: 8088 on loopback, private-ca through the web container; SELF_HOSTING/AIRGAP docs via `upgrading.d` / `configuration.d` fragments | ~150 | yes (deployment default) |
-| PR-9 | CLI: `--ca-fingerprint`, TOFU on TTY, pin-as-ca_file, changed-CA hard error, doctor wording; optional successor statement | ~350 + tests | **yes** (client trust) |
+| PR-9 | CLI: `--ca-fingerprint`, pin-as-ca_file, refusal when neither fingerprint nor CA file is given (no TOFU prompt), changed-CA hard error, doctor wording; optional successor statement | ~350 + tests | **yes** (client trust) |
 | PR-10 | `transport-certificate` compliance control + crypto inventory from the live source + web tile | ~250 + tests | no (read-only reporting) |
 | PR-11 | acme: `directory_url`, EAB, DB-backed autocert cache, air-gapped public-directory refusal | ~300 + tests | **yes** |
-| PR-12 | `admin tls rotate-ca`, `reissue-issuer --root-key`, `names add/remove`, `migrate` | ~350 + tests | **yes** |
+| PR-12 | `admin tls rotate-ca` (prints R2's fingerprint and the `--ca-fingerprint` re-login command, since there is no TOFU re-pin), `reissue-issuer --root-key`, `names add/remove`, `migrate` | ~350 + tests | **yes** |
 
 Order: 2 → 3 → 4 → (5, 6 in parallel) → 7 → 8, 9, 10; 11 and 12 after 4. PR-9 waits for CLI-UX-2
 (owns `cli/`). PR-5 touches `server/tls_config.go` / `server/grpc/server.go`; check overlap with
@@ -574,8 +580,9 @@ HARDEN-HTTP-1 first. PR-3 and PR-7 touch `internal/config/config.go` (hot file):
   no-re-trust issuer re-issue; `discard` remains as an explicit opt-in.
 - **Ship Caddy (or step-ca) for every mode.** Good for Docker, wrong for the single binary and the
   air-gapped edge device, and it moves the CA key outside Keyorix's encryption and audit.
-- **SSH-style TOFU as the primary path.** Rejected as primary: users accept prompts; the
-  fingerprint-in-the-command path costs the admin one paste and has no window.
+- **SSH-style TOFU, as the primary path or as a TTY fallback.** Rejected (decision 3; the first
+  draft kept it as a TTY-only fallback): users accept prompts; the fingerprint-in-the-command path
+  costs the admin one paste and has no window, and a CA file covers the rest.
 - **Feed the server certificate into the existing certificate-hygiene control.** Rejected (2.12).
 - **Refuse cleartext by bind address only.** Rejected: in a container the bind is always `0.0.0.0`;
   the peer filter in proxy mode is the enforceable property.
@@ -592,7 +599,9 @@ HARDEN-HTTP-1 first. PR-3 and PR-7 touch `internal/config/config.go` (hot file):
   place after first start; it is only needed at creation and at `reissue-issuer`.
 - No revocation is offered for the private CA; short leaves (90 days) and rotation are the controls,
   and no CRL/OCSP URL is advertised.
-- TOFU's window is real; it is never the only option and never available without a TTY.
+- TOFU's window is real, so there is none: first-login trust comes only from an out-of-band
+  fingerprint or a CA file (2.4). The residual risk is an admin who distributes a wrong
+  fingerprint or file; the banner and `admin tls status` print the exact command to avoid that.
 - The proxy-mode peer filter depends on `trusted_proxies` being correct; a too-wide CIDR reopens
   cleartext to that range. Posture shows the ranges.
 - Name and SAN parsing (`names`, `--name`) is an input-validation surface: exact-match, IDNA
