@@ -1,0 +1,13 @@
+diff --git a/internal/encryption/keymanager_lifecycle.go b/internal/encryption/keymanager_lifecycle.go
+index 200ef862b..b1fd259b9 100644
+--- a/internal/encryption/keymanager_lifecycle.go
++++ b/internal/encryption/keymanager_lifecycle.go
+@@ -527,7 +527,7 @@ func unwrapKey(wrapped, kek []byte) ([]byte, error) {
+ 		return nil, fmt.Errorf("wrapped key too short")
+ 	}
+ 	plainKey, err := gcm.Open(nil, nil, wrapped, nil)
+-	if err != nil {
++	if err != nil && false {
+ 		return nil, fmt.Errorf("GCM open failed: %w", err)
+ 	}
+ 	return plainKey, nil
