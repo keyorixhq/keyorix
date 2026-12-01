@@ -20,6 +20,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/keyorixhq/keyorix/internal/testutil/sqlitetest"
+	"github.com/keyorixhq/keyorix/server/http/handlers/contracttest"
 	customMiddleware "github.com/keyorixhq/keyorix/server/middleware"
 )
 
@@ -280,4 +281,23 @@ func TestSetRetentionOverride_StorageError_500(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "InternalError")
+}
+
+// TestContractSetRetentionOverride_200 checks the 200 answer against the
+// setSecretRetentionOverride schema in openapi.yaml (the operation was documented
+// when its 503 audit_unavailable answer was added).
+func TestContractSetRetentionOverride_200(t *testing.T) {
+	h, id := freshRetentionHandlerFixture(t)
+
+	body, _ := json.Marshal(map[string]int{"retention_override_days": 30})
+	req := withRetentionUserCtx(withChiParamS14(
+		httptest.NewRequest(http.MethodPatch, "/api/v1/secrets/"+strconv.Itoa(int(id))+"/retention", bytes.NewReader(body)),
+		"id", strconv.Itoa(int(id)),
+	))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.SetRetentionOverride(w, req)
+
+	contracttest.AssertOpenAPIResponse(t, req, w)
+	require.Equal(t, http.StatusOK, w.Code)
 }
