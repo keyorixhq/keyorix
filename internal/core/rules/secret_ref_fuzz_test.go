@@ -75,16 +75,15 @@ func FuzzParseSecretRef(f *testing.F) {
 // cuts instead of strings.SplitN.
 func refSplit(ref string) (p, e, n string, ok bool) {
 	r := strings.TrimSpace(ref)
-	i := strings.IndexByte(r, '/')
-	if i < 0 {
+	pRaw, rest, found := strings.Cut(r, "/")
+	if !found {
 		return "", "", "", false
 	}
-	rest := r[i+1:]
-	j := strings.IndexByte(rest, '/')
-	if j < 0 {
+	eRaw, nRaw, found := strings.Cut(rest, "/")
+	if !found {
 		return "", "", "", false
 	}
-	p, e, n = strings.TrimSpace(r[:i]), strings.TrimSpace(rest[:j]), strings.TrimSpace(rest[j+1:])
+	p, e, n = strings.TrimSpace(pRaw), strings.TrimSpace(eRaw), strings.TrimSpace(nRaw)
 	if p == "" || e == "" || n == "" {
 		return "", "", "", false
 	}
