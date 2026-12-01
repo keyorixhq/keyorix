@@ -177,9 +177,10 @@ fix it before real secrets go in ([CONFIGURATION.md](../CONFIGURATION.md#securit
 back ([QUICK_START.md](../../QUICK_START.md#use-it)).
 
 To check the connection from your workstation at any time, run `keyorix status` (server,
-logged in, health, version compatibility). There is no `keyorix doctor`; the host-side
-checks are `keyorix-server admin diagnose` (stop the backend first, like every `admin`
-command) and the posture check above. The `keyorix` CLI also runs on a Mac: the release has
+logged in, health, version compatibility) or `keyorix doctor` (v0.97.0 and newer: reachability,
+TLS, version, clock, login and the audit chain in one run, exit 1 if a check fails). The
+host-side checks are `keyorix-server admin diagnose` (stop the backend first, like every
+`admin` command) and the posture check above. The `keyorix` CLI also runs on a Mac: the release has
 `keyorix_darwin_arm64` and `keyorix_darwin_amd64` ([QUICK_START.md](../../QUICK_START.md#get-the-binaries)).
 
 ## 8. Backups
@@ -225,11 +226,14 @@ delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
   and be given that token; do not expose `/metrics` publicly. Metric names and ready-made
   alert expressions (scheduler health, notification delivery, SIEM forwarding):
   [SELF_HOSTING.md §8](../SELF_HOSTING.md#8-metrics-prometheus).
-- **Audit chain:** a restore drill (step 8) runs `admin verify-audit` for you. For an
-  ad-hoc or scheduled check on the live stack, use the maintenance window of step 8: stop
-  the backend, run `docker compose run --rm backend ./keyorix-server admin verify-audit`,
-  start the backend. Exit code 0 is `VALID`; 1 is `BROKEN` and 2 is `INDETERMINATE`, and
-  both need investigating ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
+- **Audit chain:** a restore drill (step 8) runs `admin verify-audit` for you. On the live
+  stack, `keyorix audit verify` (add `--full` to re-walk every row) and `keyorix doctor` check
+  the chain over the API without stopping the backend, and exit non-zero unless it is
+  `VALID`. The offline check is stronger, because it can use the checkpoint key and an anchor
+  you hold, but it needs the maintenance window of step 8: stop the backend, run
+  `docker compose run --rm backend ./keyorix-server admin verify-audit`, start the backend.
+  Its exit code 0 is `VALID`; 1 is `BROKEN` and 2 is `INDETERMINATE`, and both need
+  investigating ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
 - **SIEM:** for a regulated pilot, forward audit events (`audit.siem`) and alert on
   `rate(keyorix_siem_forwards_total{outcome=~"failed|dropped"}[5m]) > 0`
   ([CONFIGURATION.md](../CONFIGURATION.md#auditsiem)).
