@@ -22,6 +22,8 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/dynamic"
+	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -143,6 +145,7 @@ type perProject struct {
 	aclID            uint // ACL entry on secretID for targetUser
 	secrets          [4]fixtureSecret
 	deletedEnvID     uint   // soft-deleted environment (env.restore target)
+	dynConfigID      uint   // dynamic-secret config (fake engine) in this project (dynamic.issue target)
 	oidcBindingID    uint   // OIDC binding on machineID (oidc.delete target)
 	migrateUsername  string // a user migrate-from-user may convert (keep_user=true)
 	machineRoleID    uint   // role held by machineID at this project (role.remove target)
@@ -659,6 +662,12 @@ func seed(ctx context.Context, db *gorm.DB, enc *encryption.Service) (fx *fixtur
 		}
 		b := must(c.CreateOIDCBinding(ctx, pp.projectID, pp.machineID, "https://issuer.example.invalid", fmt.Sprintf("subject-%d", i), admin.ID))
 		pp.oidcBindingID = b.ID
+		dyn := must(c.CreateDynamicSecretConfig(ctx, &core.CreateDynamicSecretConfigRequest{
+			Name: fmt.Sprintf("authzdiff-dyn-%d", i), ProjectID: pp.projectID, EnvironmentID: pp.envID, BackendType: "postgres",
+			AdminDSN: "postgres://admin:fixture-secret@203.0.113.10:5432/app?sslmode=require", DefaultTTLSeconds: 3600,
+			CreatedBy: "kxadmin", ActorID: admin.ID,
+		}))
+		pp.dynConfigID = dyn.ID
 		pp.migrateUsername = fmt.Sprintf("u-mig-%d", i)
 		mkUser(pp.migrateUsername)
 	}
@@ -1035,6 +1044,10 @@ func newCore(ls *store.LocalStorage, enc *encryption.Service) *core.KeyorixCore 
 	// Keyorix Connect (R1 connect.read_secret): one platform-scoped fake connector, so the
 	// op has a real allow leg. Platform scope keeps the ownership rule to a global
 	// permission (connect.platform.use) and needs no project id at core-build time.
+	// Dynamic secrets (R1 dynamic.issue): an in-memory engine, so an allowed issue mints a lease
+	// without touching a database.
+	fakeEngine := &dynamictest.FakeEngine{NativeExpiry: true}
+	c.SetDynamicEngineFactory(func(string) (dynamic.CredentialEngine, error) { return fakeEngine, nil })
 	c.SetConnectManager(fakeConnectors{})
 	c.SetConnectOwnership(map[string]core.ConnectOwnership{fakeConnectorName: {Scope: "platform"}})
 	return c

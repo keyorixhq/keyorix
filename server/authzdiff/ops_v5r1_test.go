@@ -72,6 +72,29 @@ func v5r1Ops() []opSpec {
 			// No gRPC leg: matrix.json has no grpc row for TransferSecretOwnership.
 		},
 		{
+			// dynamic.issue: POST /api/v1/dynamic-secrets/configs/{id}/issue and
+			// DynamicSecretService.IssueLease. Gate: secrets.write at the scope of the CONFIG ROW's project
+			// (RequireScopedPermission with ScopeFromDynamicSecretConfigParam, router.go; loadConfigScoped
+			// in the gRPC service). Core IssueLease checks no permission (core_refusal="none"), so the core
+			// leg is transport-enforced and excluded. The harness wires a FakeEngine, so the admin's issue is
+			// a real allow.
+			name: "dynamic.issue", row: "IssueLease", targets: projTargets,
+			req: func(fx *fixtures, t tgt, _ byte) requirement {
+				return requirement{perms: []string{"secrets.write"}, scope: pid(fx, t)}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, t tgt, _ byte) error {
+				_, err := lg.c.IssueLease(ctx, lg.fx.proj(byte(t)).dynConfigID, 0, p.userID)
+				return err
+			},
+			rest: func(fx *fixtures, t tgt, _ byte) restReq {
+				return restReq{http.MethodPost, fmt.Sprintf("/api/v1/dynamic-secrets/configs/%d/issue", fx.proj(byte(t)).dynConfigID), map[string]any{}}
+			},
+			grpc: func(ctx context.Context, lg *leg, t tgt, _ byte) error {
+				_, err := pb.NewDynamicSecretServiceClient(lg.conn).IssueLease(ctx, &pb.IssueLeaseRequest{ConfigId: uint32(lg.fx.proj(byte(t)).dynConfigID)})
+				return err
+			},
+		},
+		{
 			// connect.read_secret: POST /api/v1/connect/{name}/secret:read and ConnectService.ReadSecret.
 			// Gate: connect.read at global scope (router.go:474; authorizeGlobal in the gRPC service).
 			// Core ReadFederatedSecret does not check connect.read (core_refusal="none": the transport

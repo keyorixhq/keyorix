@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 43 | 39 | 10 | 10 |
-| other | 128 | 42 | 22 | 12 |
-| **total** | **212** | **122** | **47** | **37** |
+| other | 128 | 43 | 22 | 13 |
+| **total** | **212** | **123** | **47** | **38** |
 
 ## groups
 
@@ -155,7 +155,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `GRPC keyorix.v1.ConnectService.ReadSecret` — connect.read_secret
 - [ ] `GRPC keyorix.v1.DynamicSecretService.ClassifyConfig` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.CreateConfig` — fixture: needs a dynamic-secret backend (database/cloud) configured
-- [ ] `GRPC keyorix.v1.DynamicSecretService.IssueLease` — fixture: needs a dynamic-secret backend (database/cloud) configured
+- [x] `GRPC keyorix.v1.DynamicSecretService.IssueLease` — dynamic.issue
 - [ ] `GRPC keyorix.v1.DynamicSecretService.RenewLease` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.RevokeAllLeases` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.RevokeLease` — fixture: needs a dynamic-secret backend (database/cloud) configured
@@ -232,7 +232,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST POST /api/v1/connect/ref-grants` — fixture: needs a Keyorix Connect connector configured
 - [x] `REST POST /api/v1/connect/{name}/secret:read` — connect.read_secret
 - [ ] `REST POST /api/v1/dynamic-secrets/configs` — fixture: needs a dynamic-secret backend (database/cloud) configured
-- [ ] `REST POST /api/v1/dynamic-secrets/configs/{id}/issue` — fixture: needs a dynamic-secret backend (database/cloud) configured
+- [x] `REST POST /api/v1/dynamic-secrets/configs/{id}/issue` — dynamic.issue
 - [ ] `REST POST /api/v1/dynamic-secrets/configs/{id}/revoke-all` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/renew` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke` — fixture: needs a dynamic-secret backend (database/cloud) configured
