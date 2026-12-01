@@ -63,6 +63,10 @@ func FuzzDSNTLSSettings_NeverMissesPgxVerification(f *testing.F) {
 		"postgres://u@h1,h2:5433/k?sslmode=verify-ca",
 		"postgresql://u@db/k?ssl%6Dode=verify-full",
 		"postgres://u@db/k?sslmode=disable&sslrootcert=system",
+		// A repeated sslmode in a URL: pgx takes the LAST one, so reading the first would
+		// see no verification where pgx verifies.
+		"postgres://u@db/k?sslmode=require&sslmode=verify-full",
+		"postgres://u@db/k?sslmode=disable&sslmode=verify-ca",
 	} {
 		f.Add(s, "")
 	}

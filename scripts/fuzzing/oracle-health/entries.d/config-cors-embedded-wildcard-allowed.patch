@@ -1,0 +1,13 @@
+diff --git a/internal/config/config_server.go b/internal/config/config_server.go
+index b2893323f..bd91ba58d 100644
+--- a/internal/config/config_server.go
++++ b/internal/config/config_server.go
+@@ -381,7 +381,7 @@ func validateAllowedOrigins(origins []string) error {
+ 		// grants every https origin a credentialed response (the effect the bare "*"
+ 		// ban exists to prevent) and "https://*.example.com" turns the exact-origin
+ 		// list into a subdomain pattern (#4382).
+-		if strings.Contains(o, "*") {
++		if strings.Contains(o, "*") && false {
+ 			return fmt.Errorf("server.http.allowed_origins entry %q must not contain \"*\" — list each origin explicitly; a wildcard pattern defeats the CORS allowlist", o)
+ 		}
+ 	}

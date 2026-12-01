@@ -1,0 +1,13 @@
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 63c2f36e0..ee6e1c3de 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -593,7 +593,7 @@ func resolveConfigRelativePath(baseDir, dbPath string) (string, error) {
+ 	if base == "" || filepath.IsAbs(base) {
+ 		return dbPath, nil
+ 	}
+-	if strings.Contains(base, "..") {
++	if strings.Contains(base, "..") && false {
+ 		return "", fmt.Errorf("database.path %q must not contain \"..\"", dbPath)
+ 	}
+ 	abs, err := filepath.Abs(filepath.Join(baseDir, base))
