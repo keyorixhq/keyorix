@@ -1,0 +1,3 @@
+### Documentation
+
+- **ADR-126 (TLS bootstrap) is Accepted.** All 12 open decisions are answered and recorded in a Decisions table. Two answers differ from the first draft and the text now follows them: the private CA's root key is exported to removable media by default (a passphrase from the environment or a 0600 file when there is no TTY, never an argument; without one the CA is not created and the server refuses to start; `discard` is an explicit opt-in), and the CLI has no trust-on-first-use prompt at all (first login trusts a CA only through `--ca-fingerprint` or a CA file). Lifetimes stay leaf 90 days, renew 30 days before expiry, CA 5 years; the demo-lan 10-year CA and 820-day leaf are noted as a demo-box exception. No behaviour change.
