@@ -1,0 +1,2 @@
+### Testing
+- **Oracle-health planted-defect entries for the key-lifecycle fuzzers.** `FuzzDEKRewrapCrashConsistency` (a re-wrap that never promotes the new wrapping, so the old provider stays valid; a re-wrap that wraps a corrupted DEK), `FuzzKEKRotationCrashConsistency` (a passphrase rotation that derives the new KEK from the old passphrase) and `FuzzAtRestKeyMaterial` (the DEK no longer zeroed on Shutdown; the raw DEK left on disk beside the key files). Each plants the defect its fuzzer is meant to catch, so a fuzzer that goes blind is caught. Test infrastructure only.
