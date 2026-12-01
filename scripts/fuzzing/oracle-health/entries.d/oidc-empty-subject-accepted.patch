@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+index cb505d5be..b77d9b0c9 100644
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -226,7 +226,7 @@ func (v *OIDCVerifier) VerifyWithExpiry(ctx context.Context, raw string) (issuer
+ 			return "", "", time.Time{}, fmt.Errorf("oidc token azp not allowed")
+ 		}
+ 	}
+-	if strings.TrimSpace(claims.Subject) == "" {
++	if false && strings.TrimSpace(claims.Subject) == "" {
+ 		return "", "", time.Time{}, fmt.Errorf("oidc token has no subject")
+ 	}
+ 	// exp alone doesn't bound how long ago a token was minted — a far-future exp

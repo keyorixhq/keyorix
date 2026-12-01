@@ -1,0 +1,1 @@
+{"request_id":"0a7c9e52-91d4-3b68-c2f7-d1e4a6b80c35","lease_id":"","renewable":false,"lease_duration":0,"data":{"name":"default","policy":"path \"auth/token/lookup-self\" {\n    capabilities = [\"read\"]\n}\n"},"wrap_info":null,"warnings":null,"auth":null}
