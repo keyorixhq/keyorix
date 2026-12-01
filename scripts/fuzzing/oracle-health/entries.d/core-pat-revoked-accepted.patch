@@ -1,0 +1,13 @@
+diff --git a/internal/core/pat.go b/internal/core/pat.go
+index d38d8abb5..1fc9f1e49 100644
+--- a/internal/core/pat.go
++++ b/internal/core/pat.go
+@@ -207,7 +207,7 @@ func (c *KeyorixCore) ValidatePATToken(ctx context.Context, raw string) (*models
+ 	if err != nil {
+ 		return nil, nil, nil, 0, credentialLookupError(err, "invalid token")
+ 	}
+-	if pat.Revoked {
++	if pat.Revoked && false {
+ 		return nil, nil, nil, 0, ErrPATRevoked
+ 	}
+ 	if IsPATExpired(pat, c.authEffectiveNow()) {
