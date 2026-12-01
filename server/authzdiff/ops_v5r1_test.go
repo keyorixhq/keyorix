@@ -1,0 +1,84 @@
+package authzdiff
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	"github.com/keyorixhq/keyorix/internal/core"
+)
+
+// V5R1 ops (EXTENSION-PLAN.md P2.3 batch R1: secret-disclosure and authority gates,
+// deny-first). This file binds the ops of R1 whose gate refuses before any new
+// backend, connector or ceremony is needed.
+//
+// # secret.transfer_ownership (TransferSecretOwnership)
+//
+// POST /api/v1/secrets/{id}/transfer-ownership, body {"new_owner_id": N}:
+//
+//	Route:   RequireScopedSecretPermission(permSecretsWrite, "id", core.SecretActionTransferOwner)
+//	         (server/http/router.go:826).
+//	Core:    TransferSecretOwnership(secretID, newOwnerID, actorID, actorKind)
+//	         (internal/core/secret_ownership.go) is STRICTER than the gate: the actor must be the
+//	         CURRENT OWNER, or the owner must be gone and the actor hold roles.assign at the secret's
+//	         scope; the new owner must differ from the owner, exist, and already hold secrets.write or
+//	         secrets.manage at that scope (the new-owner ceiling).
+//	Model:   requirement{perms:[secrets.write], scope: project, ownerUserID: admin}, the shape
+//	         secret.share and share.update carry: only the owner passes. Fixture secret arg 0 is
+//	         admin-owned, so the admin is the one allowed principal; every other principal, including
+//	         every holder of secrets.write, is refused by core with a typed permission refusal that
+//	         the REST layer maps to 403.
+//	Oracles: matrix.json core_refusal="typed", so core is enforced and compared (O1); the model is
+//	         compared against REST and core (O2) for arg 0 only (args 1-3 are the owner/share/ACL
+//	         fixtures, outside the model: O1 only).
+//
+// The new owner is the project-admin principal: it holds secrets.write in project A, so the admin's
+// own transfer passes the new-owner ceiling there. It holds nothing in project B, so there the
+// ceiling refuses even the owner; B is therefore skipped through invalidArg. This is a stated limit:
+// the cross-project case for this op is not exercised here.
+//
+// What this oracle does NOT verify:
+//   - the recovery path (ownerless or departed-owner secret, roles.assign at scope): the fixtures
+//     have no orphaned secret;
+//   - the new-owner ceiling as a separate decision: the new owner is fixed, so only the actor side of
+//     the check varies;
+//   - that ownership actually moved, that shares were re-stamped, or the audit row (a 2xx is taken as
+//     Allowed);
+//   - gRPC: the matrix has no gRPC leg for this operation.
+func v5r1Ops() []opSpec {
+	return []opSpec{
+		{
+			name: "secret.transfer_ownership", row: "TransferSecretOwnership", targets: projTargets, secretArgs: true,
+			// Arg 1 is owned by the viewer, who lacks the route's secrets.write: no principal that can
+			// pass the gate is the owner, so there is nothing to compare (same reason as secret.share).
+			// Project B: the fixed new owner holds no write there, see the doc comment.
+			invalidArg: func(t tgt, a byte) bool { return a == 1 || t == tB },
+			req: func(fx *fixtures, t tgt, a byte) requirement {
+				return requirement{perms: []string{"secrets.write"}, scope: pid(fx, t), ownerUserID: fx.adminID}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, t tgt, a byte) error {
+				kind := core.ActorTypeUser
+				if p.isMachine() {
+					kind = core.ActorTypeMachine
+				}
+				_, err := lg.c.TransferSecretOwnership(ctx, sec(lg.fx, t, a).id, lg.fx.principals[pkProjAdmin].userID, p.userID, kind)
+				return err
+			},
+			rest: func(fx *fixtures, t tgt, a byte) restReq {
+				return restReq{http.MethodPost, fmt.Sprintf("/api/v1/secrets/%d/transfer-ownership", sec(fx, t, a).id),
+					map[string]any{"new_owner_id": fx.principals[pkProjAdmin].userID}}
+			},
+			// No gRPC leg: matrix.json has no grpc row for TransferSecretOwnership.
+		},
+	}
+}
+
+// isV5r1Op reports whether name is one of the V5R1 bindings.
+func isV5r1Op(name string) bool {
+	for _, s := range v5r1Ops() {
+		if s.name == name {
+			return true
+		}
+	}
+	return false
+}

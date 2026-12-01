@@ -11,9 +11,9 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | invitations | 4 | 4 | 0 | 0 |
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
-| secrets | 43 | 38 | 10 | 10 |
+| secrets | 43 | 39 | 10 | 10 |
 | other | 128 | 41 | 22 | 11 |
-| **total** | **212** | **120** | **47** | **36** |
+| **total** | **212** | **121** | **47** | **36** |
 
 ## groups
 
@@ -137,7 +137,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `REST POST /api/v1/secrets/{id}/rotation/simulate` — secret.rotation.simulate
 - [x] `REST POST /api/v1/secrets/{id}/share` — secret.share
 - [x] `REST POST /api/v1/secrets/{id}/suspend` — secret.suspend
-- [ ] `REST POST /api/v1/secrets/{id}/transfer-ownership` — model: ownership semantics are not in the reference model
+- [x] `REST POST /api/v1/secrets/{id}/transfer-ownership` — secret.transfer_ownership
 - [x] `REST POST /api/v1/secrets/{id}/versions/{versionId}/comments` — secret.comment.add
 - [ ] `REST PUT /api/v1/secret-access-requests/{requestId}` — model: restricted-classification secret-access rules are not in the reference model
 - [x] `REST PUT /api/v1/secrets/{id}` — secret.update

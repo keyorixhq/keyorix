@@ -104,7 +104,7 @@ func withDerived(tb testing.TB, specs []opSpec) []opSpec {
 var humanOnlyOps = map[string]bool{
 	"secret.acl.grant": true, "secret.share": true, "accessrequest.create": true, "secret.certificate": true,
 	"secret.tags": true, "secret.description": true, "secret.move": true, "secret.copy": true,
-	"secret.extend.expiring": true,
+	"secret.extend.expiring": true, "secret.transfer_ownership": true,
 	// #4514: the three project-scope bulk ops refuse a machine actor typed
 	// (refuseMachineActor), REST answers 403. Formerly waiver known-10.
 	"bulk.rename": true, "bulk.suspend": true, "resume.all": true,

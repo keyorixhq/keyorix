@@ -46,6 +46,12 @@ type ownershipTransferDetail struct {
 // hold write-tier access. See transferOwnership's doc comment for why (G-secret-
 // ownership-ceiling). newOwnerID must be an existing user.
 func (c *KeyorixCore) TransferSecretOwnership(ctx context.Context, secretID, newOwnerID, actorID uint, actorKind string) (*models.SecretNode, error) {
+	// A machine has no user account to own a secret: refuse it with a typed permission error
+	// (#4162 pattern) instead of letting actor ID 0 fall through to the "actor ID is required"
+	// validation error, which REST answered 400 rather than 403.
+	if err := refuseMachineActor(ctx, actorID); err != nil {
+		return nil, err
+	}
 	updated, err := c.transferOwnership(ctx, secretID, newOwnerID, actorID, actorKind)
 	if err != nil {
 		return nil, err
@@ -90,6 +96,11 @@ func (c *KeyorixCore) TransferSecretOwnership(ctx context.Context, secretID, new
 //     already-write-tier principal (check 1) is not an escalation of what they could
 //     already do with it.
 func (c *KeyorixCore) transferOwnership(ctx context.Context, secretID, newOwnerID, actorID uint, actorKind string) (*models.SecretNode, error) {
+	// #4159: a suspended or deprovisioned account does not hand a secret off, whatever it
+	// owns. The single and the bulk path both go through this function, so the check lives here.
+	if err := c.requireActorActive(ctx, actorID); err != nil {
+		return nil, err
+	}
 	if secretID == 0 || newOwnerID == 0 || actorID == 0 {
 		return nil, errSecretInvalidf("%s: %s", i18n.T("ErrorValidation", nil), "secret ID, new owner ID and actor ID are required")
 	}
