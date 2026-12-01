@@ -134,7 +134,7 @@ box: a 10-year CA, a 820-day leaf (under the 825-day cap of Apple and Chrome), r
 timer when fewer than 30 days are left, with the CA key on disk readable by root only. Those
 numbers are a **demo-box exception, not the product default**. The product default is this ADR's:
 leaf 90 days renewed 30 days before expiry in-process, CA 5 years, CA key encrypted under the DEK
-(decision 10). No code change follows for #4814; when `private-ca` ships, the demo box may move to
+(decision 1). No code change follows for #4814; when `private-ca` ships, the demo box may move to
 it, and until then the two do not share code or lifetimes.
 
 ## 2. Decision
@@ -565,7 +565,7 @@ design is needed and sufficient. This matrix must pass before `private-ca` becom
 
 | PR | Content | Size | Security path (Andrei's gate) |
 |---|---|---|---|
-| PR-1 | This ADR (docs only) | ~590 lines docs | no |
+| PR-1 | This ADR (docs only) | ~650 lines docs | no |
 | PR-2 | `internal/localca`: pure package, CA/issuer/leaf templates, name constraints, verify helpers; no wiring | ~350 + tests | **yes** (crypto) |
 | PR-3 | `server.certificates` config block, validation, `config.d` fragments; legacy = absent; no behaviour change | ~250 + tests | yes (config validation) |
 | PR-4 | private-ca wiring: `tls_ca` table + encrypted storage, first-start creation under lock, root-key export (TTY prompt, env/file passphrase, fail closed without one) and `root_key: discard` opt-in, in-memory renewing `GetCertificate` source, audit events, banner, `admin tls status` | ~450 + tests | **yes** (keys, storage, TLS) |
