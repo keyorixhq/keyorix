@@ -14,12 +14,19 @@ Every release carries the air-gapped server build as `keyorix-server-airgap_linu
 (and `_arm64`; no cloud SDK linked, see `scripts/airgap-dependency-guard.sh`) next to the
 `keyorix_linux_amd64` CLI and `checksums.txt`. Download them on a connected machine, check
 them (`sha256sum -c --ignore-missing checksums.txt`), carry them over, and install the
-server as `bin/keyorix-server`. Then follow
-[INSTALL-WITH-AI.md](../INSTALL-WITH-AI.md), or the PostgreSQL variant in
-[operations/pilot-install.md](operations/pilot-install.md#binary-only-variant-no-published-images).
+server as `bin/keyorix-server`. Then follow the offline checklist,
+["Without an assistant"](../INSTALL-WITH-AI.md#without-an-assistant-offline-checklist),
+not the numbered steps at the top of INSTALL-WITH-AI.md: those begin with `git clone`,
+`make build` and `curl` from github.com. The checklist uses `docs/install/offline-install.sh`,
+which is a file of the repository at the release tag, **not a release asset**: copy it from a
+checkout on the connected machine. For PostgreSQL the same script takes `--postgres-dsn`; the
+[binary-only variant](operations/pilot-install.md#binary-only-variant-no-published-images)
+of the pilot install describes the same steps by hand.
 Nothing in the install, the first boot, MFA enrolment, a project and secret, a live
 PostgreSQL backup, the checkpoint export, a restore into a fresh database and the audit
-check below contacted the network when run with v0.96.2.
+check below contacted the network when run with v0.96.2. The same install with v0.97.0, run
+inside a network namespace that has only loopback, is recorded in
+[operations/airgap-proof.md](operations/airgap-proof.md).
 
 **What the air-gapped build refuses at startup.** Options that can only work by reaching
 the internet are refused before the server listens, so a config that cannot work fails at
