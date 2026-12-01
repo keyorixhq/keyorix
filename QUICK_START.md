@@ -16,7 +16,10 @@ passed by path.
 **From a release (no toolchain needed).** Each GitHub release publishes bare
 binaries, not tarballs, for `linux` and `darwin` (macOS), each as `amd64` and
 `arm64`: `keyorix-server_<os>_<arch>` (API server) and `keyorix_<os>_<arch>` (CLI),
-plus `checksums.txt` (signed: `checksums.txt.sig` / `.pem`, verify with `cosign`).
+plus `checksums.txt` (signed: `checksums.txt.sig` / `.pem`; download those two next to it
+and run the `cosign verify-blob` command in
+[SECURITY.md → Verifying a Release](SECURITY.md#verifying-a-release) before you trust the
+checksums).
 The `-airgap` server variant is Linux only. `install.sh` from the README installs
 only the CLI (Linux and macOS). For the server and CLI, pick your platform's suffix
 (`darwin_arm64` for Apple silicon, `darwin_amd64` for Intel Macs, `linux_amd64`,
@@ -29,6 +32,8 @@ BASE=https://github.com/keyorixhq/keyorix/releases/download/$V
 curl -fsSLO $BASE/keyorix-server_$P
 curl -fsSLO $BASE/keyorix_$P
 curl -fsSLO $BASE/checksums.txt
+curl -fsSLO $BASE/checksums.txt.sig
+curl -fsSLO $BASE/checksums.txt.pem
 shasum -a 256 -c --ignore-missing checksums.txt   # macOS; on Linux: sha256sum -c --ignore-missing checksums.txt
 mv keyorix-server_$P keyorix-server && mv keyorix_$P keyorix
 chmod +x keyorix-server keyorix
