@@ -127,7 +127,7 @@ func licenseIssue(args []string) error {
 		DeploymentID: *deployment,
 		KeyID:        *keyID,
 	}
-	for _, f := range strings.Split(*features, ",") {
+	for f := range strings.SplitSeq(*features, ",") {
 		if f = strings.TrimSpace(f); f != "" {
 			lic.Features = append(lic.Features, f)
 		}
