@@ -97,6 +97,16 @@ func TestOf_Priority(t *testing.T) {
 	assert.Equal(t, PermissionDenied, Of(fmt.Errorf("x: %w", core.ErrActorLacksPermission)))
 }
 
+// TestOf_ExpiredSecretIsNotFound: core.GetSecret refuses an expired secret before the
+// caller's ownership is judged, so every transport answers it as an absent secret
+// (ERRMAP-EXPIRED-NOV-1). It was Internal: a 500 on every such route.
+func TestOf_ExpiredSecretIsNotFound(t *testing.T) {
+	wrapped := fmt.Errorf("Operación fallida: %w", core.ErrSecretExpired)
+	assert.Equal(t, NotFound, Of(wrapped))
+	assert.Equal(t, 404, HTTPStatus(Of(wrapped)))
+	assert.Equal(t, codes.NotFound, GRPCCode(Of(wrapped)))
+}
+
 // TestOfMutation: a permission refusal reached through a recorded transient lookup
 // fault is Unavailable; without a recorded fault it stays PermissionDenied; an error
 // that is itself an authorize outage is Unavailable; an unrecognised error stays
