@@ -19,17 +19,20 @@ Kubernetes (see the [Helm chart](../../deploy/helm/keyorix/README.md) and
 Each step names the document that has the detail. This page was written from the code
 and the Compose files; run the whole procedure once on a staging host before the pilot.
 
-> **Check the release first.** This page lives on `main` and describes `main`; it is
-> not in any release tag up to v0.96.2 (`git clone --branch v0.96.2` has no
-> `docs/operations/`, no `scripts/drills/` and no `docs/operator/drill-*.md`), so read it
-> from the repository, not from your clone. Before you start, confirm that the tag you
-> chose has published images (`docker manifest inspect ghcr.io/keyorixhq/keyorix-server:<tag without v>`);
-> if it has none, use the [binary-only variant](#binary-only-variant-no-published-images)
-> below. As of v0.96.2 the release also rejects two settings this page uses
-> (`storage.database.audit_durability` in step 3 and `storage.database.ssl_root_cert`
-> in [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)): the
-> server stops with `field ... not found in type config.DatabaseConfig`. On v0.96.2,
-> give the server a PostgreSQL `dsn` with `sslrootcert=` instead of `ssl_root_cert`.
+> **Check the release first.** This page lives on `main` and describes `main`. The newest
+> tag, v0.97.0 (2026-11-25), has `docs/operations/`, `scripts/drills/`, a `docker-compose.yml`
+> pinned to the 0.97.0 images, `admin init --storage-type` and the two settings this page
+> uses (`storage.database.audit_durability` in step 3 and `storage.database.ssl_root_cert`
+> in [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)). It does not
+> have every drill script of `main` (`recover-admin.sh`, `break-glass.sh` and `kek-archive.sh`
+> are newer), so read the runbooks from the repository, not from your clone. Before you
+> start, confirm that the tag you chose has published images
+> (`docker manifest inspect ghcr.io/keyorixhq/keyorix-server:<tag without v>`); if it has
+> none, use the [binary-only variant](#binary-only-variant-no-published-images) below.
+> v0.96.2 and older have none of the above: `git clone --branch v0.96.2` has no
+> `docs/operations/`, no `scripts/drills/` and no `docs/operator/drill-*.md`, and the server
+> rejects both settings and stops with `field ... not found in type config.DatabaseConfig`.
+> On v0.96.2, give the server a PostgreSQL `dsn` with `sslrootcert=` instead of `ssl_root_cert`.
 
 ## 0. Before you start
 
@@ -42,7 +45,7 @@ and the Compose files; run the whole procedure once on a staging host before the
   the master passphrase and the admin recovery key.
 - The release tag you will run. Use the newest tag from the
   [releases page](https://github.com/keyorixhq/keyorix/releases); examples below use
-  `v0.96.1`.
+  `v0.97.0`.
 - Read the [known limitations](../operator/known-limitations.md) (what you can meet during
   the pilot, with the workaround for each) and [SIZING.md](../SIZING.md) (what decides the
   size of the host, and which figures are measured or not measured yet).
@@ -50,7 +53,7 @@ and the Compose files; run the whole procedure once on a staging host before the
 ## 1. Get the release
 
 ```bash
-git clone --branch v0.96.1 --depth 1 https://github.com/keyorixhq/keyorix.git
+git clone --branch v0.97.0 --depth 1 https://github.com/keyorixhq/keyorix.git
 cd keyorix
 ```
 
@@ -97,7 +100,7 @@ Pick `strict` if your compliance position is "every disclosed secret has an audi
 that survives power loss", or if you do not control the host's power and disk cache.
 `standard` is reasonable on a UPS-backed host or replicated block storage. To pick
 `strict`, add one line under `storage.database` in `keyorix.docker.yaml` **before the
-first start** (needs a release newer than v0.96.2; v0.96.2 refuses the key, see the
+first start** (needs v0.97.0 or newer; v0.96.2 and older refuse the key, see the
 note at the top):
 
 ```yaml
@@ -177,9 +180,10 @@ fix it before real secrets go in ([CONFIGURATION.md](../CONFIGURATION.md#securit
 back ([QUICK_START.md](../../QUICK_START.md#use-it)).
 
 To check the connection from your workstation at any time, run `keyorix status` (server,
-logged in, health, version compatibility). There is no `keyorix doctor`; the host-side
-checks are `keyorix-server admin diagnose` (stop the backend first, like every `admin`
-command) and the posture check above. The `keyorix` CLI also runs on a Mac: the release has
+logged in, health, version compatibility) or `keyorix doctor` (v0.97.0 and newer: reachability,
+TLS, version, clock, login and the audit chain in one run, exit 1 if a check fails). The
+host-side checks are `keyorix-server admin diagnose` (stop the backend first, like every
+`admin` command) and the posture check above. The `keyorix` CLI also runs on a Mac: the release has
 `keyorix_darwin_arm64` and `keyorix_darwin_amd64` ([QUICK_START.md](../../QUICK_START.md#get-the-binaries)).
 
 ## 8. Backups
@@ -198,8 +202,12 @@ delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
 
 - Keep `master_password` backed up separately from the archives; an archive without it
   cannot be restored.
-- Take an audit anchor and keep it on media you do not keep with the backups. It needs the
-  database to itself, so schedule it in a maintenance window:
+- Take an audit anchor and keep it on media you do not keep with the backups.
+  `export-checkpoint` only exports the latest checkpoint the scheduler wrote (every 24 hours
+  by default); it does not write a new one, so an anchor taken without a fresh checkpoint can
+  stop far behind the chain (a walk showed a head 100 events behind). First write one
+  with the backend still running: `keyorix audit checkpoint`. The export needs the database
+  to itself, so schedule it in a maintenance window:
   `docker compose stop backend`, then
   `docker compose run --rm -v "$PWD/anchors:/out" backend ./keyorix-server admin audit export-checkpoint --output /out/checkpoint-DATE.json`,
   then `docker compose start backend` (create `anchors/` first, writable by uid 1001).
@@ -225,11 +233,14 @@ delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
   and be given that token; do not expose `/metrics` publicly. Metric names and ready-made
   alert expressions (scheduler health, notification delivery, SIEM forwarding):
   [SELF_HOSTING.md §8](../SELF_HOSTING.md#8-metrics-prometheus).
-- **Audit chain:** a restore drill (step 8) runs `admin verify-audit` for you. For an
-  ad-hoc or scheduled check on the live stack, use the maintenance window of step 8: stop
-  the backend, run `docker compose run --rm backend ./keyorix-server admin verify-audit`,
-  start the backend. Exit code 0 is `VALID`; 1 is `BROKEN` and 2 is `INDETERMINATE`, and
-  both need investigating ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
+- **Audit chain:** a restore drill (step 8) runs `admin verify-audit` for you. On the live
+  stack, `keyorix audit verify` (add `--full` to re-walk every row) and `keyorix doctor` check
+  the chain over the API without stopping the backend, and exit non-zero unless it is
+  `VALID`. The offline check is stronger, because it can use the checkpoint key and an anchor
+  you hold, but it needs the maintenance window of step 8: stop the backend, run
+  `docker compose run --rm backend ./keyorix-server admin verify-audit`, start the backend.
+  Its exit code 0 is `VALID`; 1 is `BROKEN` and 2 is `INDETERMINATE`, and both need
+  investigating ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
 - **SIEM:** for a regulated pilot, forward audit events (`audit.siem`) and alert on
   `rate(keyorix_siem_forwards_total{outcome=~"failed|dropped"}[5m]) > 0`
   ([CONFIGURATION.md](../CONFIGURATION.md#auditsiem)).
@@ -271,6 +282,14 @@ The steps are those of [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md) with three
    of this page with `keyorix-server admin ...` in place of
    `docker compose run --rm backend ./keyorix-server admin ...` (stop the server first for
    everything except `admin backup`, which runs beside it on PostgreSQL).
+
+**A restore rehearsal on another host** needs the files [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md)
+lists for a new install directory (`bin/`, `keyorix.yaml`, `certs/`, `secrets/master_password`,
+`secrets/metrics_token`) and, on PostgreSQL, three more: an **empty database** named in the
+`dsn`, `secrets/db_password` (exported as `KEYORIX_DB_PASSWORD_FILE`, as for every `admin`
+command) and the CA file the `dsn` names in `sslrootcert=`. Without the CA file `admin restore`
+stops with `sslrootcert in storage.database.dsn: read CA file: open ...: no such file or
+directory`; with all of them it ended `verify-audit on the restored database: VALID`.
 
 The `keyorix` CLI keeps one credential file and one `ca_file` per operating-system user.
 If you run a second instance on the same account (a restore rehearsal, say), run
