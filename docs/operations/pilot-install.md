@@ -19,17 +19,20 @@ Kubernetes (see the [Helm chart](../../deploy/helm/keyorix/README.md) and
 Each step names the document that has the detail. This page was written from the code
 and the Compose files; run the whole procedure once on a staging host before the pilot.
 
-> **Check the release first.** This page lives on `main` and describes `main`; it is
-> not in any release tag up to v0.96.2 (`git clone --branch v0.96.2` has no
-> `docs/operations/`, no `scripts/drills/` and no `docs/operator/drill-*.md`), so read it
-> from the repository, not from your clone. Before you start, confirm that the tag you
-> chose has published images (`docker manifest inspect ghcr.io/keyorixhq/keyorix-server:<tag without v>`);
-> if it has none, use the [binary-only variant](#binary-only-variant-no-published-images)
-> below. As of v0.96.2 the release also rejects two settings this page uses
-> (`storage.database.audit_durability` in step 3 and `storage.database.ssl_root_cert`
-> in [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)): the
-> server stops with `field ... not found in type config.DatabaseConfig`. On v0.96.2,
-> give the server a PostgreSQL `dsn` with `sslrootcert=` instead of `ssl_root_cert`.
+> **Check the release first.** This page lives on `main` and describes `main`. The newest
+> tag, v0.97.0 (2026-11-25), has `docs/operations/`, `scripts/drills/`, a `docker-compose.yml`
+> pinned to the 0.97.0 images, `admin init --storage-type` and the two settings this page
+> uses (`storage.database.audit_durability` in step 3 and `storage.database.ssl_root_cert`
+> in [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)). It does not
+> have every drill script of `main` (`recover-admin.sh`, `break-glass.sh` and `kek-archive.sh`
+> are newer), so read the runbooks from the repository, not from your clone. Before you
+> start, confirm that the tag you chose has published images
+> (`docker manifest inspect ghcr.io/keyorixhq/keyorix-server:<tag without v>`); if it has
+> none, use the [binary-only variant](#binary-only-variant-no-published-images) below.
+> v0.96.2 and older have none of the above: `git clone --branch v0.96.2` has no
+> `docs/operations/`, no `scripts/drills/` and no `docs/operator/drill-*.md`, and the server
+> rejects both settings and stops with `field ... not found in type config.DatabaseConfig`.
+> On v0.96.2, give the server a PostgreSQL `dsn` with `sslrootcert=` instead of `ssl_root_cert`.
 
 ## 0. Before you start
 
@@ -42,12 +45,12 @@ and the Compose files; run the whole procedure once on a staging host before the
   the master passphrase and the admin recovery key.
 - The release tag you will run. Use the newest tag from the
   [releases page](https://github.com/keyorixhq/keyorix/releases); examples below use
-  `v0.96.1`.
+  `v0.97.0`.
 
 ## 1. Get the release
 
 ```bash
-git clone --branch v0.96.1 --depth 1 https://github.com/keyorixhq/keyorix.git
+git clone --branch v0.97.0 --depth 1 https://github.com/keyorixhq/keyorix.git
 cd keyorix
 ```
 
@@ -94,7 +97,7 @@ Pick `strict` if your compliance position is "every disclosed secret has an audi
 that survives power loss", or if you do not control the host's power and disk cache.
 `standard` is reasonable on a UPS-backed host or replicated block storage. To pick
 `strict`, add one line under `storage.database` in `keyorix.docker.yaml` **before the
-first start** (needs a release newer than v0.96.2; v0.96.2 refuses the key, see the
+first start** (needs v0.97.0 or newer; v0.96.2 and older refuse the key, see the
 note at the top):
 
 ```yaml
