@@ -9,4 +9,5 @@ cred="${HOME}/.config/keyorix/credentials.yaml"
 url=$(sed -n 's/^server_url: *//p' "$cred" | tr -d '"')
 tok=$(sed -n 's/^token: *//p' "$cred" | tr -d '"')
 ca=$(sed -n 's/^ca_file: *//p' "$cred" | tr -d '"')
-exec curl -fsS --cacert "$ca" -H "Authorization: Bearer $tok" "$url$1"
+# the header goes in on stdin (curl -K -), so the token is never on a command line where ps shows it
+printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -fsS --cacert "$ca" -K - "$url$1"
