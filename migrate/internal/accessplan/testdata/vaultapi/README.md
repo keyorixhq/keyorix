@@ -17,14 +17,19 @@ change. Each fixture is one of:
 |---|---|---|
 | Recorded from a live server by an earlier session (`internal/healthscan/fixtures_recorded_test.go`), reused verbatim | the `sys/mounts` entries for `cubbyhole/`, `identity/`, `secret/`, `sys/` and the `token/` entry of `sys/auth`, the envelope fields | Vault 1.15.6 (KV engine v0.16.1) |
 | Written from the documented API (sys/policies/acl, sys/auth, auth/approle, auth/kubernetes, auth/userpass, auth/ldap, auth/token roles, KV v1/v2 LIST) | every other file | the API as documented for Vault 1.15 (OpenBao 2.0 documents the same shapes); `selector-only.json` follows the Kubernetes auth plugin that ships with Vault 1.16+ and is the least certain |
-| `sys/policies/acl/root.json` | `root` appears in the policy list; the fixture answers 200 with an empty `policy`, which is what the Vault source's special case for the root policy is remembered to do. If a real server answers 404 instead, every real run warns "could not read policy root (permission denied)" and the warning text is wrong | unverified |
-| `legacy-policies-field/` | an AppRole role read that carries only the pre-`token_*` `policies` field, as Vault releases before the 1.2 token-params change returned it | documented deprecation; unverified against a server |
+| `sys/policies/acl/root.json` | `root` appears in the policy list; the fixture answers 200 with an empty `policy` | verified 2026-12-01: Vault 2.2.2 and OpenBao 2.7.3 answer `GET sys/policies/acl/root` with 200 and `"policy":""` (OpenBao adds `version` and `*_identity_templates` flags) |
+| `legacy-policies-field/` | an AppRole role read that carries the pre-`token_*` `policies` field | verified 2026-12-01: a role written with the legacy `policies` parameter is read back by both servers with `policies` AND `token_policies` set to the same list, so a role that only carries `policies` is not something a current server returns |
+| `k8s-auth/auth/kubernetes/role/*.json` | the three role reads | verified 2026-12-01 against Vault 2.2.2 and OpenBao 2.7.3: the selector field is `bound_service_account_namespace_selector` (a JSON string, `""` when unset), a selector-only role reads `bound_service_account_namespaces: null`, and no `audience` key is sent. Corrected from the first version, which had `[]` and `"audience":null` |
+| 403 and 404 bodies | `{"errors":["1 error occurred:\n\t* permission denied\n\n"]}` and `{"errors":[]}` | verified 2026-12-01: byte-identical on both servers for policy list/read, KV list, AppRole list/read |
 
-Nothing here has been checked against a running server yet. That is what the
-`vaultreal` run kit does (`realshape_vaultreal_test.go`, runbook in
-`docs/migrate-from-vault.md`, "Validating the access mapping against a real Vault"): it seeds the same policies and roles
-into a real Vault/OpenBao and compares the planner's grants with what the server
-itself reports. If it shows a field spelled differently, fix the fixture here.
+The `vaultreal` run kit (`realshape_vaultreal_test.go`, runbook in
+`docs/migrate-from-vault.md`, "Validating the access mapping against a real Vault")
+seeds the same policies and roles into a real Vault/OpenBao and compares the
+planner's grants with what the server itself reports. It passed on 2026-12-01
+against Vault 2.2.2 and OpenBao 2.7.3 (dev servers). Files not listed as verified
+above are still written from the documentation, not captured. Namespaces
+(Vault Enterprise), identity entities/groups, LDAP and token roles were not run.
+If a run shows a field spelled differently, fix the fixture here.
 
 ## Layout
 
