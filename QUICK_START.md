@@ -434,10 +434,17 @@ comes from a role, with a GRANTS column naming every grant they hold.
 ./bin/keyorix machine create --name my-ci-app --project default --type ci
 ```
 
-Issuing that machine a bearer token takes one more command
-(`keyorix machine token issue <name>`, see
+Issuing that machine a bearer token takes one more command. `--name` is the
+token's label (required), not the identity's name; `--output-file` writes the
+token to a new 0600 file instead of your terminal (see
 [`docs/operator/demo.md`](docs/operator/demo.md) step 5 for the full worked
-example). Grant it access to a project with `machine grant-role`:
+example):
+
+```bash
+./bin/keyorix machine token issue my-ci-app --project default --name quickstart --output-file ./ci.token
+```
+
+Grant it access to a project with `machine grant-role`:
 
 ```bash
 ./bin/keyorix machine grant-role my-ci-app --project default --role project_viewer
