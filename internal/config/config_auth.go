@@ -1,12 +1,16 @@
 package config
 
 type ClientConfig struct {
+	// Deprecated: never read; setting it warns at start-up (ignoredSettingPaths).
+	// Delete with Timeout and AuthConfig.Type after one minor release.
 	Endpoint string     `yaml:"endpoint"`
 	Auth     AuthConfig `yaml:"auth"`
-	Timeout  string     `yaml:"timeout"`
+	// Deprecated: never read; setting it warns at start-up (ignoredSettingPaths).
+	Timeout string `yaml:"timeout"`
 }
 
 type AuthConfig struct {
+	// Deprecated: never read; setting it warns at start-up (ignoredSettingPaths).
 	Type   string `yaml:"type"`    // "none", "api_key"
 	APIKey string `yaml:"api_key"` // use KEYORIX_API_KEY env var instead
 }
