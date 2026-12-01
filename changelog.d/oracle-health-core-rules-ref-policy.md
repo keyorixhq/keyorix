@@ -1,0 +1,1 @@
+Added oracle-health planted-defect entries for secret reference parsing and the secret value policy. FuzzParseSecretRef and FuzzSecretValuePolicyValidate now compare against independent references and cover the boundary and case-folding seeds.
