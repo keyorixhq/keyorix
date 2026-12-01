@@ -1,0 +1,13 @@
+diff --git a/internal/auditverify/verify.go b/internal/auditverify/verify.go
+index 09941fb11..afa6698ed 100644
+--- a/internal/auditverify/verify.go
++++ b/internal/auditverify/verify.go
+@@ -513,7 +513,7 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
+ 				result.ChainedEvents, result.UnchainedLegacyEvents = chainedEvents, unchained
+ 				return nil
+ 			}
+-			if e.PrevHash != prevHash {
++			if e.PrevHash != prevHash && e.ID < 0 {
+ 				id := e.ID
+ 				result.FirstBrokenID = &id
+ 				result.escalate(VerdictBroken, fmt.Sprintf(
