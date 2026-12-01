@@ -294,7 +294,13 @@ made since the archive was taken. Whichever you choose, do not rotate with an N-
 
 Every one of these leaves exactly one DEK under which every row decrypts. Rehearsed on SQLite
 with the commands below (DEK-ROTATE-SAFETY-1); the PostgreSQL fence and epoch steps are covered
-by the pg-gated tests named in `internal/encryption/INVARIANTS.d/`, not by a drill.
+by the pg-gated tests named in `internal/encryption/INVARIANTS.d/`, not by a drill. The first row
+is pinned in `internal/encryption` for both of its causes: a row damaged before the rotation
+(`TestRotateDEKWithSweep_RowCorruptedAtRest_CommitsNothing`: the canary refuses a damaged secret
+version, the sweep a damaged row of another table after it has rewritten the secret versions) and
+a rewrite the new DEK cannot open (`TestRotateDEKWithSweep_PreCommitVerify_UndecryptableRewrapCommitsNothing`).
+In each case nothing is committed, `dek.key.pending` and the redo marker are gone, and the old DEK
+on disk still decrypts every undamaged row.
 
 | What you see | State | What to do | What is lost |
 |---|---|---|---|
