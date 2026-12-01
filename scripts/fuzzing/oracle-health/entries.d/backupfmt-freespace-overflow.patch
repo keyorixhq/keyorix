@@ -1,0 +1,13 @@
+diff --git a/internal/backupfmt/preflight.go b/internal/backupfmt/preflight.go
+index 5d1bebacf..0096a274d 100644
+--- a/internal/backupfmt/preflight.go
++++ b/internal/backupfmt/preflight.go
+@@ -75,7 +75,7 @@ func CheckFreeSpace(path string, requiredBytes int64) error {
+ 	// exceeds half of MaxInt64 -- the margin can only ever push the refusal
+ 	// further in the fail-closed direction at that point, never the other way.
+ 	var needed int64
+-	if requiredBytes > math.MaxInt64/2 {
++	if false {
+ 		needed = math.MaxInt64
+ 	} else {
+ 		needed = requiredBytes + int64(float64(requiredBytes)*safetyMarginFraction)
