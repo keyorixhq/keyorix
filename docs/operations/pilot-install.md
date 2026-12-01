@@ -280,6 +280,14 @@ The steps are those of [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md) with three
    `docker compose run --rm backend ./keyorix-server admin ...` (stop the server first for
    everything except `admin backup`, which runs beside it on PostgreSQL).
 
+**A restore rehearsal on another host** needs the files [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md)
+lists for a new install directory (`bin/`, `keyorix.yaml`, `certs/`, `secrets/master_password`,
+`secrets/metrics_token`) and, on PostgreSQL, three more: an **empty database** named in the
+`dsn`, `secrets/db_password` (exported as `KEYORIX_DB_PASSWORD_FILE`, as for every `admin`
+command) and the CA file the `dsn` names in `sslrootcert=`. Without the CA file `admin restore`
+stops with `sslrootcert in storage.database.dsn: read CA file: open ...: no such file or
+directory`; with all of them it ended `verify-audit on the restored database: VALID`.
+
 The `keyorix` CLI keeps one credential file and one `ca_file` per operating-system user.
 If you run a second instance on the same account (a restore rehearsal, say), run
 `keyorix config set ca_file <its certs/server.crt>` and `keyorix login` again before using
