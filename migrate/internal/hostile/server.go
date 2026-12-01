@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -192,7 +191,7 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 type Config struct {
 	Routes  []Route
 	Program Program
-	TLS     bool // serve HTTPS with httptest's certificate (see CAPEM)
+	TLS     bool // serve HTTPS with httptest's certificate (see CertPool)
 
 	// CallTimeout is the context deadline handed to the connector call
 	// (default 500ms). The call must return within CallTimeout+1s.
@@ -278,15 +277,6 @@ func New(cfg Config) *Harness {
 // URL is the backend base URL.
 func (h *Harness) URL() string { return h.srv.URL }
 
-// CAPEM is the PEM of the backend's certificate (TLS mode).
-func (h *Harness) CAPEM() string {
-	c := h.srv.Certificate()
-	if c == nil {
-		return ""
-	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
-}
-
 // CertPool trusts the backend's certificate (TLS mode).
 func (h *Harness) CertPool() *x509.CertPool {
 	p := x509.NewCertPool()
@@ -295,9 +285,6 @@ func (h *Harness) CertPool() *x509.CertPool {
 	}
 	return p
 }
-
-// AttackerURL is the sentinel standing in for an internal address.
-func (h *Harness) AttackerURL() string { return h.attacker.URL }
 
 // Served returns the records for a route, oldest first.
 func (h *Harness) Served(route string) []Served {

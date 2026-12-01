@@ -152,7 +152,7 @@ function fromStyle(el: Element, kind: 'text' | 'bg', theme: Theme): Rgba | null 
 }
 
 /** The colour the text of `el` is painted in: nearest own/ancestor inline style or class colour. */
-export function textColour(el: Element, theme: Theme): Rgba {
+function textColour(el: Element, theme: Theme): Rgba {
     for (let cur: Element | null = el; cur; cur = cur.parentElement) {
         const c = fromStyle(cur, 'text', theme) ?? fromClasses(cur, 'text', theme);
         if (c) return c;
@@ -161,7 +161,7 @@ export function textColour(el: Element, theme: Theme): Rgba {
 }
 
 /** What `el` sits on: its own/ancestor backgrounds composited, down to the page background. */
-export function backgroundColour(el: Element, theme: Theme): Rgba {
+function backgroundColour(el: Element, theme: Theme): Rgba {
     const layers: Rgba[] = [];
     for (let cur: Element | null = el; cur; cur = cur.parentElement) {
         const c = fromStyle(cur, 'bg', theme) ?? fromClasses(cur, 'bg', theme);
@@ -210,7 +210,7 @@ export function contrastOf(el: Element, theme: Theme): ContrastResult {
     return { ratio: contrastRatio(fg, bg), fg, bg };
 }
 
-export const AA_TEXT = 4.5;
+const AA_TEXT = 4.5;
 
 /** True when `el` or an ancestor is visually hidden (Tailwind sr-only): not a visible title. */
 export function isSrOnly(el: Element): boolean {

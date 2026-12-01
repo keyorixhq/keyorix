@@ -87,6 +87,13 @@ var ignoredSettingPaths = []string{
 	// SUBTRACT-202611: only server.grpc.keepalive is read (server/grpc/server.go);
 	// the HTTP twin exists because both listeners share ServerInstanceConfig.
 	"server.http.keepalive",
+	// SUBTRACT-202612 (Andrei 2026-12-01): the deleted thick CLI's settings, and a
+	// notary selector with one possible value. client.auth.api_key is still read
+	// (ConfiguredSecretValues) and stays.
+	"client.endpoint",
+	"client.timeout",
+	"client.auth.type",
+	"audit.checkpoint_notary.type",
 }
 
 // DeprecatedSettingAliasPaths returns every (old, new) dotted-path pair Load

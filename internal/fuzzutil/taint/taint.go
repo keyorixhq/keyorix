@@ -31,7 +31,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,9 +158,6 @@ func buildNeedles(m string) []needle {
 	return ns
 }
 
-// Enabled reports whether this binary was built with the sink hooks.
-func Enabled() bool { return overlayActive }
-
 // RequireOverlay fails the test when the oracle is not active.
 func RequireOverlay(fatalf func(string, ...any)) {
 	if !overlayActive {
@@ -288,9 +284,6 @@ func PathStr(s string) string {
 	}
 	return marker + "/../../" + s
 }
-
-// Bytes is Str for byte slices.
-func Bytes(b []byte) []byte { return []byte(Str(string(b))) }
 
 // hook is installed by hook_overlay.go.
 func hook(kind int, op, s string) {
@@ -465,20 +458,6 @@ func shortFile(f string) string {
 		}
 	}
 	return f
-}
-
-// Summary lists classes of the given flows, e.g. "path:2 host:1".
-func Summary(vs []Violation) string {
-	c := map[Class]int{}
-	for _, v := range vs {
-		c[v.Class]++
-	}
-	var ks []string
-	for k, n := range c {
-		ks = append(ks, fmt.Sprintf("%s:%d", k, n))
-	}
-	sort.Strings(ks)
-	return strings.Join(ks, " ")
 }
 
 // rootVariants returns root and its symlink-resolved form.

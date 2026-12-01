@@ -221,27 +221,6 @@ func (m *ProtoMsg) Depth() int {
 	return maxD + 1
 }
 
-// Count returns the total number of fields in the message tree (recursive,
-// counting fields inside nested messages and groups).
-func (m *ProtoMsg) Count() int {
-	if m == nil {
-		return 0
-	}
-	total := len(m.Fields)
-	for _, f := range m.Fields {
-		if f == nil {
-			continue
-		}
-		switch f.Kind {
-		case ProtoLenDel:
-			total += f.Nested.Count()
-		case ProtoGroup:
-			total += f.Group.Count()
-		}
-	}
-	return total
-}
-
 // appendProtoVarint appends the minimal varint encoding of v to b.
 func appendProtoVarint(b []byte, v uint64) []byte {
 	for v >= 0x80 {
