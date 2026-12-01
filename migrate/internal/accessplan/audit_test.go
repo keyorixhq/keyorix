@@ -133,3 +133,37 @@ func TestAuditWidenedGrants_SharedRoleName(t *testing.T) {
 		t.Fatalf("got %+v, want one dev (env 10) finding flagged AlsoGrantedByCurrentRules", got)
 	}
 }
+
+// audit-access must report what v0.96.x actually created, so its legacy model keeps v0.96.3's
+// parser, attachment and overlap test even where the current rules were since corrected
+// (REVIEW-4866-DEEP-1 M3). Each case below is a stanza shape v0.96.3 granted and the current
+// rules refuse: the grant must be reported, not hidden by the corrected helpers.
+func TestAuditWidenedGrants_ShapesV096CouldNotSee(t *testing.T) {
+	const prod = "policy:p path:secret/data/team-a/prod/*"
+	cases := []struct {
+		name     string
+		policies []edgePolicy
+		tokens   []string
+		wantEnv  int
+		wantRef  string
+	}{
+		{"deny-with-plus-segment", []edgePolicy{{"p", allowProdRead}, {"d", `path "secret/data/+/prod/db" { capabilities = ["deny"] }`}}, []string{"p", "d"}, 10, prod},
+		{"legacy-policy-deny-shorthand", []edgePolicy{{"p", allowProdRead}, {"d", `path "secret/data/team-a/prod/db" { policy = "deny" }`}}, []string{"p", "d"}, 10, prod},
+		{"sudo-and-deny-in-one-stanza", []edgePolicy{{"p", allowProdRead}, {"d", `path "secret/data/team-a/prod/db" { capabilities = ["sudo", "deny"] }`}}, []string{"p", "d"}, 10, prod},
+		{"deny-in-the-default-policy", []edgePolicy{{"p", allowProdRead}, {"default", `path "secret/data/team-a/prod/db" { capabilities = ["deny"] }`}}, []string{"p"}, 10, prod},
+		{"stanza-in-a-comment", []edgePolicy{{"p", "# path \"secret/data/team-a/dev/*\" { capabilities = [\"read\"] }\n" + allowProdRead}}, []string{"p"}, 11, "policy:p path:secret/data/team-a/dev/*"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var pols []healthscan.Policy
+			for _, p := range tc.policies {
+				pols = append(pols, healthscan.Policy{Name: p.name, HCL: p.hcl, Blocks: healthscan.ParsePolicyHCL(p.hcl)})
+			}
+			in := BuildInput{Policies: pols, AppRoles: []healthscan.AppRoleRoleConfig{{Mount: "approle", Name: "r", TokenPolicies: tc.tokens}}}
+			got := AuditWidenedGrants(in, edgeMapper(t), "")
+			if len(got) != 1 || got[0].ProjectID != 1 || got[0].EnvironmentID != tc.wantEnv || got[0].SourceRef != tc.wantRef || got[0].Reason == "" {
+				t.Fatalf("got %+v, want one finding for %s (project 1 / environment %d)", got, tc.wantRef, tc.wantEnv)
+			}
+		})
+	}
+}

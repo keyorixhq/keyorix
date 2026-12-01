@@ -161,23 +161,24 @@ func BuildPolicyItems(policies []healthscan.Policy, mapper *PathMapper) []Item {
 				granting = append(granting, b)
 			}
 			switch {
+			case containsCapability(b.Capabilities, "deny"):
+				// Checked first: Vault ignores every other capability (sudo included) of a stanza
+				// that lists deny, so it is a deny whatever else it holds.
+				if !isTemplatedPath(b.Path) {
+					denyPaths = append(denyPaths, b.Path)
+					continue
+				}
+				// The template resolves per caller, so the deny may land anywhere under the
+				// literal prefix before it: treat it as a glob from there.
+				denyPaths = append(denyPaths, b.Path[:strings.IndexAny(b.Path, "{}")]+"*")
+				items = append(items, templatedItem(ref))
 			case containsCapability(b.Capabilities, "sudo"):
 				items = append(items, Item{Kind: KindRole, Outcome: Unmappable, SourceRef: ref,
 					Category: CategorySudo,
 					Reason:   `grants "sudo", a full bypass of every other restriction on this path — no Keyorix equivalent is ever granted by migration`,
 				})
 			case isTemplatedPath(b.Path):
-				if containsCapability(b.Capabilities, "deny") {
-					// The template resolves per caller, so the deny may land anywhere under the
-					// literal prefix before it: treat it as a glob from there.
-					denyPaths = append(denyPaths, b.Path[:strings.Index(b.Path, "{{")]+"*")
-				}
-				items = append(items, Item{Kind: KindRole, Outcome: Unmappable, SourceRef: ref,
-					Category: CategorySentinelOrTemplated,
-					Reason:   "templated path — its real target depends on who authenticates; no static grant can represent it",
-				})
-			case containsCapability(b.Capabilities, "deny"):
-				denyPaths = append(denyPaths, b.Path)
+				items = append(items, templatedItem(ref))
 			case b.Constrained:
 				items = append(items, Item{Kind: KindRole, Outcome: Unmappable, SourceRef: ref,
 					Category: CategorySentinelOrTemplated,
@@ -257,6 +258,13 @@ func unevaluableReason(pol healthscan.Policy) string {
 		return fmt.Sprintf("policy %q is JSON-format, which this tool does not parse: it may hold a deny stanza, so no allow attached with it can be migrated — rewrite it in HCL or grant manually", pol.Name)
 	}
 	return ""
+}
+
+func templatedItem(ref string) Item {
+	return Item{Kind: KindRole, Outcome: Unmappable, SourceRef: ref,
+		Category: CategorySentinelOrTemplated,
+		Reason:   "templated path — its real target depends on who authenticates; no static grant can represent it",
+	}
 }
 
 func overlapsAnyDeny(allowPath string, denyPaths []string) bool {

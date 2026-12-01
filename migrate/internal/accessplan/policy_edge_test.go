@@ -141,6 +141,22 @@ func TestPolicyEdge_DenyWins(t *testing.T) {
 		// The legacy `policy = "deny"` shorthand is still accepted by Vault and means the same.
 		{"legacy-policy-deny-shorthand", []edgePolicy{{"allow", allowProdRead}, {"deny", `path "secret/data/team-a/prod/db" { policy = "deny" }`}},
 			[]string{denyOverlap}},
+		// Vault applies the shorthand after the capability list: "deny" replaces it.
+		{"legacy-policy-deny-next-to-capabilities", []edgePolicy{{"p", "path \"secret/data/team-a/prod/*\" {\n capabilities = [\"read\"]\n policy = \"deny\"\n}"}},
+			nil},
+		{"legacy-policy-deny-next-to-capabilities-under-the-allow", []edgePolicy{{"allow", allowProdRead}, {"d", "path \"secret/data/team-a/prod/db\" {\n capabilities = [\"read\"]\n policy = \"deny\"\n}"}},
+			[]string{denyOverlap}},
+		// A deny next to sudo is still a deny: Vault ignores the stanza's other capabilities.
+		{"deny-with-sudo-in-one-stanza", []edgePolicy{{"allow", allowProdRead}, {"d", `path "secret/data/team-a/prod/db" { capabilities = ["sudo", "deny"] }`}},
+			[]string{denyOverlap}},
+		{"templated-deny-with-sudo", []edgePolicy{{"allow", allowProdRead}, {"d", `path "secret/data/team-a/prod/{{identity.entity.name}}" { capabilities = ["deny", "sudo"] }`}},
+			[]string{denyOverlap, "unmappable sentinel-or-templated secret/data/team-a/prod/{{identity.entity.name}}"}},
+		// A "capabilities" key inside a nested parameter map is a parameter name, not the
+		// stanza's capability list: the stanza's own deny still counts.
+		{"deny-after-a-nested-capabilities-key", []edgePolicy{{"allow", allowProdRead}, {"d", `path "secret/data/team-a/prod/db" {
+  allowed_parameters = { capabilities = ["read"] }
+  capabilities = ["deny"]
+}`}}, []string{denyOverlap}},
 		// A policy text Vault accepts but this parser cannot read cannot be shown to hold no deny.
 		{"json-format-policy-with-a-deny", []edgePolicy{{"allow", allowProdRead}, {"deny", `{"path":{"secret/data/team-a/prod/db":{"capabilities":["deny"]}}}`}},
 			[]string{denyOverlap, "unmappable sentinel-or-templated"}},
@@ -167,6 +183,8 @@ path "cubbyhole/*" { capabilities = ["create", "read", "update", "delete", "list
 		{"stock-default-adds-nothing", []edgePolicy{{"default", stock}, {"p", allowProdRead}}, []string{createProd}},
 		{"default-alone-adds-nothing", []edgePolicy{{"default", stock}}, nil},
 		{"default-with-an-org-wide-deny", []edgePolicy{{"default", stock + "\npath \"secret/data/team-a/prod/db\" { capabilities = [\"deny\"] }"}, {"p", allowProdRead}},
+			[]string{denyOverlap}},
+		{"default-with-a-deny-and-sudo", []edgePolicy{{"default", stock + "\npath \"secret/data/team-a/prod/db\" { capabilities = [\"deny\", \"sudo\"] }"}, {"p", allowProdRead}},
 			[]string{denyOverlap}},
 		{"default-with-an-unrelated-deny", []edgePolicy{{"default", stock + "\npath \"secret/data/team-b/*\" { capabilities = [\"deny\"] }"}, {"p", allowProdRead}},
 			[]string{createProd}},
@@ -245,8 +263,8 @@ func TestPolicyEdge_ParameterConstraints(t *testing.T) {
   capabilities = ["read"]
   max_wrapping_ttl = "5m"
 }`}}, refused},
-		// The parser stops a stanza at its first "}": a nested map before "capabilities" hides them.
-		// That is fail-closed (no capabilities, no grant) and pinned so a parser fix keeps it so.
+		// A nested map before "capabilities" no longer ends the stanza early: the capabilities are
+		// read, and the parameter constraint refuses the stanza.
 		{"allowed-parameters-before-capabilities", []edgePolicy{{"p", `path "` + path + `" {
   allowed_parameters = { "data" = [] }
   capabilities = ["create", "update"]
@@ -291,4 +309,20 @@ func TestPolicyEdge_MultiplePolicies(t *testing.T) {
 		{"deny-in-one-allow-in-the-other-environment", []edgePolicy{{"a", allowProdRead}, {"b", `path "secret/data/team-a/dev/*" { capabilities = ["read"] }`}, {"c", `path "secret/data/team-a/dev/db" { capabilities = ["deny"] }`}},
 			[]string{createProd, "unmappable deny-overlap secret/data/team-a/dev/*"}},
 	})
+}
+
+// The planner treats a stanza listing deny as a deny whatever else it lists, independently of the
+// parser's own normalisation: stanzas built directly, not parsed, must not slip through as sudo.
+func TestBuildPolicyItems_DenyBeforeSudo(t *testing.T) {
+	for _, denyPath := range []string{"secret/data/team-a/prod/db", "secret/data/team-a/prod/{{identity.entity.name}}"} {
+		policies := []healthscan.Policy{
+			{Name: "allow", Blocks: []healthscan.PolicyPathBlock{{Path: "secret/data/team-a/prod/*", Capabilities: []string{"read"}}}},
+			{Name: "d", Blocks: []healthscan.PolicyPathBlock{{Path: denyPath, Capabilities: []string{"sudo", "deny"}}}},
+		}
+		for _, it := range BuildPolicyItems(policies, edgeMapper(t)) {
+			if it.Outcome == Create || it.Category == CategorySudo {
+				t.Fatalf("deny path %s: got %+v, want the allow refused and no sudo line for the deny", denyPath, it)
+			}
+		}
+	}
 }

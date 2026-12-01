@@ -2,6 +2,7 @@ package healthscan
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -50,16 +51,26 @@ func ParsePolicyHCL(raw string) []PolicyPathBlock {
 		body := text[bodyStart:bodyEnd]
 		pos = bodyEnd + 1
 
+		// Only the stanza's own (depth-0) assignments count: a `capabilities` or `policy` key
+		// inside a nested map such as allowed_parameters = {...} is a parameter name, not the
+		// stanza's capability list.
+		top := topLevelOnly(body)
 		var caps []string
-		if cm := capabilitiesRE.FindStringSubmatch(body); cm != nil {
+		if cm := capabilitiesRE.FindStringSubmatch(top); cm != nil {
 			for _, cim := range capabilityItemRE.FindAllStringSubmatch(cm[1], -1) {
 				caps = append(caps, cim[1])
 			}
-		} else if lm := legacyPolicyRE.FindStringSubmatch(body); lm != nil {
-			// The deprecated `policy = "deny"` shorthand Vault still accepts. Only the two
-			// values that restrict or bypass are mapped; "read"/"write" stay capability-less
-			// (and so unmappable downstream) rather than guessing their expansion.
-			caps = []string{lm[1]}
+		}
+		if lm := legacyPolicyRE.FindStringSubmatch(top); lm != nil {
+			// The deprecated `policy = "..."` shorthand Vault still accepts, applied after the
+			// capability list as Vault does: "deny" replaces it, "sudo" adds to it. Only the two
+			// values that restrict or bypass are mapped; "read"/"write" add nothing here, which
+			// can only make the result narrower than Vault's.
+			caps = append(caps, lm[1])
+		}
+		if slices.Contains(caps, "deny") {
+			// Vault ignores every other capability of a stanza that lists deny.
+			caps = []string{"deny"}
 		}
 		blocks = append(blocks, PolicyPathBlock{Path: path, Capabilities: caps, Constrained: constraintRE.MatchString(body)})
 	}
@@ -92,6 +103,43 @@ func matchingBrace(text string, from int) int {
 		}
 	}
 	return -1
+}
+
+// topLevelOnly returns body with everything inside nested braces blanked (quoted strings are
+// skipped when counting braces), so only the stanza's own assignments remain visible.
+func topLevelOnly(body string) string {
+	b := []byte(body)
+	depth := 0
+	inString := false
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		blank := depth > 0
+		switch {
+		case inString:
+			if c == '\\' && i+1 < len(b) {
+				if blank {
+					b[i] = ' '
+				}
+				i++
+			} else if c == '"' {
+				inString = false
+			}
+		case c == '"':
+			inString = true
+		case c == '{':
+			depth++
+			blank = true
+		case c == '}':
+			if depth > 0 {
+				depth--
+			}
+			blank = true
+		}
+		if blank {
+			b[i] = ' '
+		}
+	}
+	return string(b)
 }
 
 // stripHCLComments blanks HCL's three comment forms (# and // to end of line, /* */) outside
