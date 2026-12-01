@@ -52,6 +52,12 @@ import (
 // refusal path (totpFIPSEnforced is process state), and the 30 s period being the
 // value the authenticator app uses (that is the URI oracle's job, below).
 
+// rfcTOTPPeriod is the 30 s step of RFC 6238 and of the authenticator apps, written out
+// here on purpose: the oracle must not read the period from the code under test, or a
+// change to that constant would move the code and its oracle together and go unseen
+// (oracle-health plant totp-period-60 survived while this read totpPeriod).
+const rfcTOTPPeriod = 30
+
 type validateStepFn func(secret, code string, now time.Time) (int64, bool)
 
 func realValidateStep(secret, code string, now time.Time) (int64, bool) {
@@ -92,7 +98,7 @@ func libDecode(secret string) ([]byte, bool) {
 func checkTOTPWindow(validate validateStepFn, key []byte, nowSec int64) error {
 	secret := b32secret(key)
 	now := time.Unix(nowSec, 0).UTC()
-	s := nowSec / totpPeriod
+	s := nowSec / rfcTOTPPeriod
 	window := map[string]bool{}
 	for d := int64(-1); d <= 1; d++ {
 		window[refHOTP(key, uint64(s+d))] = true
@@ -126,7 +132,7 @@ func checkTOTPWindow(validate validateStepFn, key []byte, nowSec int64) error {
 func checkTOTPCodeShape(validate validateStepFn, key []byte, nowSec int64, typed string) error {
 	secret := b32secret(key)
 	now := time.Unix(nowSec, 0).UTC()
-	s := nowSec / totpPeriod
+	s := nowSec / rfcTOTPPeriod
 	if _, ok := validate(secret, typed, now); !ok {
 		return nil
 	}
@@ -154,7 +160,7 @@ func checkTOTPStoredSecret(validate validateStepFn, rawSecret, typed string, now
 	if !decodable {
 		return fmt.Errorf("accepted a code against the undecodable secret %q", rawSecret)
 	}
-	s := nowSec / totpPeriod
+	s := nowSec / rfcTOTPPeriod
 	trimmed := strings.TrimSpace(typed)
 	for d := int64(-1); d <= 1; d++ {
 		if s+d >= 0 && refHOTP(key, uint64(s+d)) == trimmed {
@@ -187,9 +193,15 @@ func FuzzValidateTOTPStep(f *testing.F) {
 			}
 			// the typed text, tried alone and as the code of a neighbouring step
 			cands := []string{typed}
-			if st := nowSec/totpPeriod + int64(offset)%4; st >= 0 {
+			if st := nowSec/rfcTOTPPeriod + int64(offset)%4; st >= 0 {
 				code := refHOTP(key, uint64(st))
 				cands = append(cands, code, " "+code+"\t", typed+code, code+typed)
+				// A truncated code is not a code: the expected code is always six digits, so a
+				// shorter prefix of it can never be accepted (oracle-health plant
+				// totp-prefix-accepted survived without these candidates).
+				if len(code) >= 6 {
+					cands = append(cands, code[:1], code[:3], code[:5])
+				}
 			}
 			for _, cand := range cands {
 				if err := checkTOTPCodeShape(realValidateStep, key, nowSec, cand); err != nil {
@@ -266,8 +278,8 @@ func checkEnrollmentURI(username, uri, secret string) error {
 	if utf8.ValidString(username) && key.AccountName() != username {
 		return fmt.Errorf("account name = %q, want %q", key.AccountName(), username)
 	}
-	if key.Period() != totpPeriod || key.Digits() != otp.DigitsSix || key.Algorithm() != otp.AlgorithmSHA1 {
-		return fmt.Errorf("period/digits/algorithm = %d/%v/%v, the verifier is fixed at %d/6/SHA1", key.Period(), key.Digits(), key.Algorithm(), totpPeriod)
+	if key.Period() != rfcTOTPPeriod || key.Digits() != otp.DigitsSix || key.Algorithm() != otp.AlgorithmSHA1 {
+		return fmt.Errorf("period/digits/algorithm = %d/%v/%v, the verifier is fixed at %d/6/SHA1", key.Period(), key.Digits(), key.Algorithm(), rfcTOTPPeriod)
 	}
 	if key.Secret() != secret {
 		return fmt.Errorf("the URI secret %q differs from the returned manual-entry secret %q", key.Secret(), secret)
@@ -332,7 +344,7 @@ func TestTOTPOracles_RedGreen(t *testing.T) {
 	wrap := func(offsets []int64, stepOf func(s, d int64) int64) validateStepFn {
 		return func(secret, code string, now time.Time) (int64, bool) {
 			raw, _ := libDecode(secret)
-			s := now.Unix() / totpPeriod
+			s := now.Unix() / rfcTOTPPeriod
 			for _, d := range offsets {
 				if refHOTP(raw, uint64(s+d)) == strings.TrimSpace(code) {
 					return stepOf(s, d), true
@@ -367,7 +379,7 @@ func TestTOTPOracles_RedGreen(t *testing.T) {
 	// shape oracle: a numeric-value compare accepts "12345" for "012345" (and "+..").
 	numeric := func(secret, code string, now time.Time) (int64, bool) {
 		raw, _ := libDecode(secret)
-		s := now.Unix() / totpPeriod
+		s := now.Unix() / rfcTOTPPeriod
 		for d := int64(-1); d <= 1; d++ {
 			want := refHOTP(raw, uint64(s+d))
 			if strings.TrimLeft(strings.TrimSpace(code), "0+") == strings.TrimLeft(want, "0") && code != "" {
@@ -378,7 +390,7 @@ func TestTOTPOracles_RedGreen(t *testing.T) {
 	}
 	found := false
 	for now := int64(30); now < 30*2000 && !found; now += 30 {
-		s := now / totpPeriod
+		s := now / rfcTOTPPeriod
 		if want := refHOTP(key, uint64(s)); want[0] == '0' {
 			found = checkTOTPCodeShape(numeric, key, now, want[1:]) != nil
 		}

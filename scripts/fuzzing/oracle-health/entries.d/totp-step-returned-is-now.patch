@@ -1,0 +1,13 @@
+diff --git a/internal/core/mfa.go b/internal/core/mfa.go
+index 123b04759..a339bbd74 100644
+--- a/internal/core/mfa.go
++++ b/internal/core/mfa.go
+@@ -899,7 +899,7 @@ func (c *KeyorixCore) validateTOTPStep(secret, code string) (int64, bool) {
+ 			Period: totpPeriod, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
+ 		})
+ 		if err == nil && subtle.ConstantTimeCompare([]byte(code), []byte(expected)) == 1 {
+-			return t.Unix() / totpPeriod, true
++			return now.Unix() / totpPeriod, true
+ 		}
+ 	}
+ 	return 0, false
