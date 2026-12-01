@@ -1,0 +1,13 @@
+diff --git a/server/middleware/pat_restriction_writes.go b/server/middleware/pat_restriction_writes.go
+index ae0630ac8..96cbcbb6a 100644
+--- a/server/middleware/pat_restriction_writes.go
++++ b/server/middleware/pat_restriction_writes.go
+@@ -25,7 +25,7 @@ func RefuseRestrictedPATUngatedWrites(routes chi.Routes, prefix string) func(htt
+ 	return func(next http.Handler) http.Handler {
+ 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 			switch r.Method {
+-			case http.MethodGet, http.MethodHead, http.MethodOptions:
++			case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodDelete:
+ 				next.ServeHTTP(w, r)
+ 				return
+ 			}

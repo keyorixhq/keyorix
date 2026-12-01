@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/scim_token.go b/internal/core/rules/scim_token.go
+index bffa1ed34..711fa6cd6 100644
+--- a/internal/core/rules/scim_token.go
++++ b/internal/core/rules/scim_token.go
+@@ -32,7 +32,7 @@ func ValidateSCIMTokenStrength(token string) error {
+ 	if token == "" {
+ 		return nil
+ 	}
+-	if len(token) < MinSCIMTokenLength {
++	if len(token) <= MinSCIMTokenLength {
+ 		return fmt.Errorf("SCIM token is too short (%d chars, minimum %d) — configure a longer, high-entropy token via KEYORIX_SCIM_TOKEN", len(token), MinSCIMTokenLength)
+ 	}
+ 	return nil

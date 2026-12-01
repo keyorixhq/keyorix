@@ -10,7 +10,7 @@ import { useAuth } from './api';
 // secret responses, so the UI can be exact instead of a superset.
 //
 // The names are the server's (internal/core/auth_bootstrap.go).
-export const PERM = {
+const PERM = {
     secretsWrite: 'secrets.write',
     secretsDelete: 'secrets.delete',
     auditRead: 'audit.read',

@@ -1,0 +1,13 @@
+diff --git a/server/middleware/pat_restriction_writes.go b/server/middleware/pat_restriction_writes.go
+index ae0630ac8..1f515f1a6 100644
+--- a/server/middleware/pat_restriction_writes.go
++++ b/server/middleware/pat_restriction_writes.go
+@@ -47,7 +47,7 @@ func RefuseRestrictedPATUngatedWrites(routes chi.Routes, prefix string) func(htt
+ 				pattern = strings.TrimSuffix(pattern, "/")
+ 			}
+ 			if pattern != "" {
+-				if err := core.RestrictedPATWriteRefusal(r.Method + " " + prefix + pattern); err != nil {
++				if err := core.RestrictedPATWriteRefusal(r.Method + " " + pattern); err != nil {
+ 					forbiddenResponse(w, err.Error())
+ 					return
+ 				}

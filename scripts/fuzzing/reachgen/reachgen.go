@@ -35,7 +35,6 @@ package reachgen
 
 import (
 	"go/ast"
-	"go/token"
 	"go/types"
 	"slices"
 	"sort"
@@ -723,6 +722,3 @@ func baseFuncToken(fn string) string {
 	}
 	return fn
 }
-
-// Pos is a convenience for tests.
-func Pos(fset *token.FileSet, p token.Pos) token.Position { return fset.Position(p) }

@@ -54,7 +54,6 @@ func (m *KDFMeter) Install() func(kdfmeter.Op) {
 	})
 }
 
-// Generates/Compares/Total expose live totals outside the Probe.
+// Generates/Compares expose live totals outside the Probe.
 func (m *KDFMeter) Generates() int { return int(m.generates.Load()) }
 func (m *KDFMeter) Compares() int  { return int(m.compares.Load()) }
-func (m *KDFMeter) Total() int     { return int(m.generates.Load() + m.compares.Load()) }

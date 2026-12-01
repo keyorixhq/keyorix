@@ -24,7 +24,7 @@ export const useSecrets = (params?: {
 // secret -- including a plain value read -- makes them stale. Call this from
 // every such mutation; invalidating the narrower keys explicitly keeps it working
 // even if the detail prefix is ever narrowed.
-export const invalidateSecretActivity = (id: number) => {
+const invalidateSecretActivity = (id: number) => {
     const detail = queryKeys.secrets.detail(id);
     queryClient.invalidateQueries({ queryKey: [...detail, 'audit'] });
     queryClient.invalidateQueries({ queryKey: [...detail, 'access-log'] });
