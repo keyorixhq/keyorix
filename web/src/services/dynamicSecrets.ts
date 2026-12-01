@@ -18,7 +18,7 @@ export const DYNAMIC_BACKENDS: DynamicBackend[] = ['postgres', 'mysql', 'mongodb
 // Cloud-IAM backends mint self-expiring tokens (not a DB role): their "admin DSN" is
 // a JSON config, the issued credential comes back as `fields`, and the creation
 // template is a session policy (aws-sts) or unused (gcp/azure).
-export const CLOUD_BACKENDS: DynamicBackend[] = ['aws-sts', 'gcp', 'azure'];
+const CLOUD_BACKENDS: DynamicBackend[] = ['aws-sts', 'gcp', 'azure'];
 
 export const isCloudBackend = (b: DynamicBackend): boolean => CLOUD_BACKENDS.includes(b);
 

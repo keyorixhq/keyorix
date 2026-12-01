@@ -19,7 +19,7 @@ export interface RoleGrantScope {
 const ASSIGNABLE_SCOPES: readonly RoleAssignableScope[] = ['global', 'project', 'any'];
 
 /** An unknown or missing value is read as 'project', the most restrictive for a global grant. */
-export function normalizeAssignableScope(s: unknown): RoleAssignableScope {
+function normalizeAssignableScope(s: unknown): RoleAssignableScope {
     return ASSIGNABLE_SCOPES.includes(s as RoleAssignableScope) ? (s as RoleAssignableScope) : 'project';
 }
 

@@ -39,7 +39,7 @@
 import { randomInt } from 'node:crypto';
 
 /** DefaultPasswordPolicy()'s character-class and length requirements. */
-export const E2E_PASSWORD_POLICY = {
+const E2E_PASSWORD_POLICY = {
     minLength: 16,
     requireUppercase: true,
     requireLowercase: true,
