@@ -11,10 +11,16 @@ Background: [ADR-029](../adr-029-audit-log-tamper-evidence.md),
 
 Output captured on `deb388fb3`, 2026-11-22, native (SQLite copies; sections 3a and 3b). It includes #4553 (the `--db` private copy). Tokens, keys and paths are replaced by placeholders.
 
-**There is no command that repairs or re-seals a broken chain, on purpose.** Silently
+**No command repairs a broken chain or restarts it, on purpose.** Silently
 "fixing" a chain that may reflect tampering would destroy the evidence
-(`server/admin/recover_admin_logic.go` says so). Everything below is
-triage, containment and evidence. Section 5 lists what does exist and what is missing.
+(`server/admin/recover_admin_logic.go` says so). The one command that changes how a
+break reads is `keyorix-server admin audit accept-loss`, and only for rows that are
+**gone** (a gap or a proven tail truncation): it records the loss in a signed seal, and the
+chain then reads **sealed**, never valid again. A break caused by a **modified** row cannot be
+sealed: `accept-loss` refuses it (`that is a modified row, not a lost one`), writes nothing, and
+`verify-audit` keeps reading BROKEN with the same first broken id
+(`TestAcceptLoss_ModifiedRow_RefusedAndStaysBroken`, `server/admin`). Everything else below is
+triage, containment and evidence. Section 7 lists what does exist, section 8 what is missing.
 
 ## 1. Which verifier said it
 
@@ -440,9 +446,11 @@ applies to a key change by an older binary, where checkpoints signed before it n
 verify under the new key. Online, that reads as "does not verify under the current signing key ... a KEK-provider
 migration occurred and no fresh checkpoint has been written yet", and a checkpoint write
 under the new key (the scheduler, or `keyorix audit checkpoint`) re-baselines it, provided
-the chain itself walks clean. Offline, `verify-audit` has no notion of key versions and
-reports the same mismatch as BROKEN, so compare the key version on the `Checkpoint:` line
-with your rotation history before reading it as tampering. See
+the chain itself walks clean. Offline, `verify-audit` reports the same mismatch as BROKEN when the key you
+supply is not the one that signed the newest checkpoint and high-water mark, so compare the key
+version on the `Checkpoint:` line with your rotation history before reading it as tampering.
+After a key change by the current binary, verify with the new key and pass the old one with
+`--previous-checkpoint-key-file` (section 8). See
 [key-rotation-runbook.md](key-rotation-runbook.md).
 
 On an install that has had a **retention purge**, a key change that did not carry the state
@@ -710,12 +718,19 @@ after the break is not notarised: decide soon.
 - A tail truncation is sealed against the newest certification the database still holds. If
   rows were written after the truncation on SQLite and reused the lost ids, the certified head
   reads rewritten and the command refuses; seal before restarting the server when you can.
-- `verify-audit` has no key-version awareness, so a pre-rotation checkpoint under a rotated KEK
-  reads BROKEN offline (section 4c).
+- After a `rotate-kek` or `migrate-provider`, a checkpoint exported before it reads BROKEN offline
+  when verified with the **old** key alone (a key mismatch, not tampering). With the new key it reads
+  VALID and the pre-rotation export stays unauthenticated; add the old key with
+  `--previous-checkpoint-key-file` to authenticate it (key-rotation-runbook.md section 5,
+  `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` in `internal/encryptionops`). There is no
+  per-checkpoint key-version lookup: keep every old checkpoint key with the exports it signed.
 - **Known limitation (product decision pending):** there is no marked chain-segment restart after a
   verified break. `accept-loss` seals rows that are gone; a break caused by a **modified** row
   stays broken in every report and every checkpoint stays refused, so the only ways forward are the
   options in section 7 (keep running on the broken chain, or restore a known-good archive).
+  Pinned by `TestAcceptLoss_ModifiedRow_RefusedAndStaysBroken` (`server/admin`): with the id
+  `verify-audit` names and `--confirm`, `accept-loss` refuses, writes no seal, and the verdict
+  stays BROKEN (exit 1) at the same first broken id. No restart command exists (#4824).
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. Whether `admin backup` accepts a
   broken chain has not been checked, so it is not recommended here.
