@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -179,7 +180,7 @@ func FuzzClientIPParsing(f *testing.F) {
 		if xffHeader != "" {
 			// A newline in the fuzzed value starts another header LINE (not another
 			// comma-separated entry): a proxy that appends its own hop as a second line.
-			for _, line := range strings.Split(xffHeader, "\n") {
+			for line := range strings.SplitSeq(xffHeader, "\n") {
 				req.Header.Add("X-Forwarded-For", line)
 			}
 		}
@@ -225,8 +226,8 @@ func FuzzClientIPParsing(f *testing.F) {
 			if xff := strings.TrimSpace(strings.Join(strings.Split(xffHeader, "\n"), ",")); xff != "" {
 				want := ""
 				parts := strings.Split(xff, ",")
-				for i := len(parts) - 1; i >= 0; i-- {
-					hop := strings.TrimSpace(parts[i])
+				for _, part := range slices.Backward(parts) {
+					hop := strings.TrimSpace(part)
 					ip := net.ParseIP(hop)
 					if hop == "" || ip == nil {
 						continue
