@@ -10,33 +10,9 @@ behind it is ADR-112 §3 and its Amendment 6.
 Output captured on `deb388fb3`, 2026-11-22, native (SQLite, server on 127.0.0.1 with `break_glass.enabled:
 true` and `emergency_role: project_developer`; section 1 only). Times, ids and the user names are those of
 the throwaway capture instance. The degraded-mode section 2 and the last-resort section 3 were **not**
-captured there: they need a failing audit log or database. They were walked on 2026-12-01 on PostgreSQL
-(binaries built from `d75fe44e0`, TLS `verify-full`) by making the audit table refuse the rows, and
-behaved as written below, apart from the CLI wording corrected in section 2. To rehearse them, create a
-trigger as the database owner, activate as a project member, and drop it afterwards:
-
-```sql
--- section 2: the audit log refuses the activation's two rows (the owed record is still written)
-CREATE FUNCTION rehearse_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-  IF TG_TABLE_NAME = 'pending_audit_events' OR NEW.event_type IN ('role.assigned','break_glass.activated')
-  THEN RAISE EXCEPTION 'rehearsal: refused'; END IF; RETURN NEW; END $$;
-CREATE TRIGGER rehearse_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION rehearse_refuse();
--- section 3: also refuse the owed record
-CREATE TRIGGER rehearse_pending BEFORE INSERT ON pending_audit_events FOR EACH ROW EXECUTE FUNCTION rehearse_refuse();
--- afterwards
-DROP TRIGGER rehearse_pending ON pending_audit_events; DROP TRIGGER rehearse_audit ON audit_events; DROP FUNCTION rehearse_refuse();
-```
-
-Only on a throwaway database: while the trigger exists nobody can be given a role.
+captured: they need a failing audit log or database, which the capture environment did not stage.
 
 ## 1. Normal activation
-
-Turn it on first: add the `break_glass` block of [CONFIGURATION.md](../CONFIGURATION.md#break_glass)
-(`enabled: true` and an `emergency_role`) to the config and restart the server. Then give the
-install a **second administrator** before anyone relies on it: the activator cannot review their own
-activation, and with one administrator `admin validate --posture` reports
-`[break-glass-review/explicit] independent review impossible: the install has exactly one administrator`
-(exit 1).
 
 ```bash
 keyorix break-glass activate --project-id 3 --justification "INC-4711: prod DB down, paging on-call"
@@ -206,15 +182,10 @@ within the audit write path's 10-second bound), the server does this instead:
    and in `security.break_glass_degraded` from the moment it exists, with no grace window.
 
 The user who activated sees the shortened expiry in the usual "until ..." line of
-`keyorix break-glass activate`, and a line of its own under it: `DEGRADED: the audit log was
-refusing writes, so this activation's audit rows are owed (written when the log recovers); it
-expires sooner than a normal one and its review is mandatory.` `keyorix break-glass list` has an
-`AUDIT` column that reads `DEGRADED` for such an activation (`-` for the others), with a legend under
-the table. The marker is also `"degraded": true` on the activation in the API
+`keyorix break-glass activate`; the CLI prints no separate note and `keyorix break-glass list` has
+no degraded column. The marker is `"degraded": true` on the activation in the API
 (`GET /api/v1/projects/{id}/break-glass`) and the web badge; the log line, notification and
-banner above are what tell an operator. After the backfill the audit row reads `break-glass
-(DEGRADED: the audit log refused this row at activation; activation <id>, short expiry, review
-mandatory): ... (recorded late: it happened at <original time>, when the audit log refused the write)`.
+banner above are what tell an operator.
 
 ### What an operator should do
 

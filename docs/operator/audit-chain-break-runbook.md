@@ -87,14 +87,6 @@ How the server treats a break (`docs/specs/audit-incremental-verification.md` §
    echo $?    # 0 VALID, 1 BROKEN, 2 INDETERMINATE, 3 input error
    ```
 
-   `--pg-dsn` gets its password from outside the DSN: `PGPASSWORD`, or a `.pgpass` / `PGPASSFILE`
-   entry. `KEYORIX_DB_PASSWORD_FILE` is **not** read there, and without a password the command
-   exits 3 with `failed SASL auth: ... password authentication failed`. The role needs `SELECT`
-   on `audit_events`, `audit_checkpoints`, `system_metadata` **and** `break_glass_activations`
-   (the recipe in [OFFLINE-AUDIT-VERIFICATION.md](../compliance/OFFLINE-AUDIT-VERIFICATION.md)
-   lists the first three): without the last, the verdict is the same but "Owed break-glass audit
-   records" says `NOT CHECKED ... permission denied for table break_glass_activations`.
-
    `--db` / `--pg-dsn` take no lock and never write. Without `--db`/`--pg-dsn` the command
    verifies the configured live database under the exclusive admin lock, so the server must
    be stopped (`--force` overrides the refusal; do not use it for evidence).
@@ -305,15 +297,11 @@ ID     TIME (UTC)           ACTOR            KIND      EVENT                    
 Showing 1 of 1 total event(s).
 ```
 
-and a checkpoint is refused while the break stands (`keyorix audit checkpoint`, exit 1). After the
-detection above, which recorded the failure, the refusal reads (PostgreSQL walk, 2026-12-01):
+and a checkpoint is refused while the break stands (`keyorix audit checkpoint`, exit 1):
 
 ```text
-Error: write audit checkpoint failed: refusing to checkpoint: a verification failure was recorded at 2026-12-01T16:02:01Z (job: the recorded entry_hash does not match this row's contents, so the row was changed after it was written (event modified)) — investigate, then run a full verification (GET /api/v1/audit/verify?full=true) (HTTP 409)
+Error: write audit checkpoint failed: refusing to checkpoint a chain that does not verify: the recorded entry_hash does not match this row's contents, so the row was changed after it was written (event modified) (HTTP 409)
 ```
-
-Before any detection has recorded the failure, the 2026-11-22 SQLite capture of the same command
-read `refusing to checkpoint a chain that does not verify: <reason> (HTTP 409)`.
 
 ### 3b. A gap that was accepted: SEALED (captured, #4230)
 

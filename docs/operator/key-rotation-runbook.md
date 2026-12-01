@@ -86,11 +86,7 @@ does. That matters for the audit chain: section 5.
    setup is valid`.
 
 3. **Baseline the audit chain** so any change afterwards is yours to explain, and write a fresh
-   external anchor (details in [audit-chain-break-runbook.md](audit-chain-break-runbook.md) §2, §7).
-   `export-checkpoint` only exports the latest checkpoint the scheduler wrote (every 24 hours by
-   default) and writes none itself: while the server is still up, run `keyorix audit checkpoint`
-   first, or the anchor can stop far behind the chain (a PostgreSQL walk exported head 8 of a chain
-   at 105):
+   external anchor (details in [audit-chain-break-runbook.md](audit-chain-break-runbook.md) §2, §7):
 
    ```bash
    keyorix-server admin verify-audit --config ./keyorix.yaml          # server stopped; expect VALID, exit 0
