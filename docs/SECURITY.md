@@ -15,6 +15,12 @@ advisories and patch releases are announced. Nothing on this page overrides it.
 
 Do not open a public GitHub issue for a suspected vulnerability.
 
+## Verifying a release
+
+Checking `checksums.txt`, its keyless cosign signature, the SBOMs and the SLSA
+build provenance of a downloaded release is documented in one place, with the
+exact commands: **[`/SECURITY.md` → Verifying a Release](../SECURITY.md#verifying-a-release)**.
+
 ## Security documentation
 
 | Document | Covers |

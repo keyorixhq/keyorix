@@ -16,7 +16,10 @@ passed by path.
 **From a release (no toolchain needed).** Each GitHub release publishes bare
 binaries, not tarballs, for `linux` and `darwin` (macOS), each as `amd64` and
 `arm64`: `keyorix-server_<os>_<arch>` (API server) and `keyorix_<os>_<arch>` (CLI),
-plus `checksums.txt` (signed: `checksums.txt.sig` / `.pem`, verify with `cosign`).
+plus `checksums.txt` (signed: `checksums.txt.sig` / `.pem`; download those two next to it
+and run the `cosign verify-blob` command in
+[SECURITY.md → Verifying a Release](SECURITY.md#verifying-a-release) before you trust the
+checksums).
 The `-airgap` server variant is Linux only. `install.sh` from the README installs
 only the CLI (Linux and macOS). For the server and CLI, pick your platform's suffix
 (`darwin_arm64` for Apple silicon, `darwin_amd64` for Intel Macs, `linux_amd64`,
@@ -29,6 +32,8 @@ BASE=https://github.com/keyorixhq/keyorix/releases/download/$V
 curl -fsSLO $BASE/keyorix-server_$P
 curl -fsSLO $BASE/keyorix_$P
 curl -fsSLO $BASE/checksums.txt
+curl -fsSLO $BASE/checksums.txt.sig
+curl -fsSLO $BASE/checksums.txt.pem
 shasum -a 256 -c --ignore-missing checksums.txt   # macOS; on Linux: sha256sum -c --ignore-missing checksums.txt
 mv keyorix-server_$P keyorix-server && mv keyorix_$P keyorix
 chmod +x keyorix-server keyorix
@@ -242,8 +247,24 @@ What you will see on first start, and what it means:
 - **`storage: opening existing SQLite database ...` several times** from every
   `admin` command. Harmless, including after a brand-new `admin init`.
 
-For Postgres instead of SQLite, `docker compose up -d postgres` starts one, and
-`configs/dev.yaml` shows the connection block.
+**PostgreSQL instead of SQLite**, with an empty database and a role that owns it
+(from a source checkout, `docker compose up -d postgres` starts one). In a fresh
+directory, write a Postgres config, fill in the connection block, then carry on from
+`admin encryption init` exactly as in "Initialise the server host":
+
+```bash
+export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'
+./bin/keyorix-server admin init --storage-type postgres --config ./keyorix.yaml
+# edit keyorix.yaml: under storage.database uncomment "Option B" and set host, port,
+# name, user and ssl_mode (require or verify-full outside a throwaway test)
+(umask 077 && printf %s 'the-database-password' > db_password)
+export KEYORIX_DB_PASSWORD_FILE="$PWD/db_password"   # or KEYORIX_DB_PASSWORD
+./bin/keyorix-server admin init --config ./keyorix.yaml   # finishes: no SQLite file is created
+```
+
+Keep `KEYORIX_DB_PASSWORD_FILE` (or `KEYORIX_DB_PASSWORD`) exported for every `admin`
+command and for the server itself. `admin validate --posture` reports an unencrypted
+database connection (`ssl_mode: disable`) as a deviation.
 
 ## Log in
 
@@ -434,10 +455,17 @@ comes from a role, with a GRANTS column naming every grant they hold.
 ./bin/keyorix machine create --name my-ci-app --project default --type ci
 ```
 
-Issuing that machine a bearer token takes one more command
-(`keyorix machine token issue <name>`, see
+Issuing that machine a bearer token takes one more command. `--name` is the
+token's label (required), not the identity's name; `--output-file` writes the
+token to a new 0600 file instead of your terminal (see
 [`docs/operator/demo.md`](docs/operator/demo.md) step 5 for the full worked
-example). Grant it access to a project with `machine grant-role`:
+example):
+
+```bash
+./bin/keyorix machine token issue my-ci-app --project default --name quickstart --output-file ./ci.token
+```
+
+Grant it access to a project with `machine grant-role`:
 
 ```bash
 ./bin/keyorix machine grant-role my-ci-app --project default --role project_viewer
@@ -455,6 +483,38 @@ with `machine roles`:
 
 See [`docs/operator/demo.md`](docs/operator/demo.md) for the full worked
 example including revocation.
+
+## Back up and restore
+
+A backup is one archive holding the database **and** the encryption keys; neither
+is usable alone. With SQLite the database must be to itself: stop the server, back
+up, start it again (beside a live server the command is refused). On Postgres
+the same command runs beside the live server.
+
+```bash
+export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'   # the same one as at init
+./bin/keyorix-server admin backup --output ./keyorix-backup.tar.gz --config ./keyorix.yaml
+```
+
+Keep the archive off this host and record `KEYORIX_MASTER_PASSWORD` separately: the
+archive cannot be unwrapped without it. To restore, use an **empty** directory (or, on
+Postgres, an empty database) with the same `keyorix.yaml`, `certs/` and `secrets/`
+copied in, but **not** `keys/`: restore installs the key files from the archive.
+The server must not be running there.
+
+```bash
+chmod 600 ./keyorix-backup.tar.gz
+export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'
+./bin/keyorix-server admin restore --input ./keyorix-backup.tar.gz --config ./keyorix.yaml
+# last line: verify-audit on the restored database: VALID
+```
+
+Start the server from that directory; `login` (with the authenticator code) and
+`secret get --id 1 --show-value` then work as before, and `keyorix audit verify`
+reports `Audit chain: VALID`. Two installs on one machine need different `server.http.port`
+values in their configs and, for the CLI, separate credentials (see "Log in"). The
+full procedure, including Docker Compose, the Postgres snapshot details, rollback and
+SQLite-to-Postgres moves, is [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#5-backup-and-restore).
 
 ## Known gaps
 
