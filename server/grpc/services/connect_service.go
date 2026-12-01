@@ -65,7 +65,7 @@ func (s *ConnectGRPCService) ReadSecret(ctx context.Context, req *pb.ReadFederat
 			return nil, out
 		}
 		if errors.Is(err, core.ErrPermissionDenied) {
-			return nil, status.Error(codes.PermissionDenied, err.Error())
+			return nil, status.Error(codes.PermissionDenied, err.Error()) // nosemgrep: keyorix-raw-error-to-client -- matched by errors.Is(core.ErrPermissionDenied), a typed core authorization refusal built from core's own fixed text (no backend/driver text; storage faults are handled above by storageUnavailableStatus); REST sends the same text with its 403
 		}
 		msg := err.Error()
 		code := codes.FailedPrecondition
