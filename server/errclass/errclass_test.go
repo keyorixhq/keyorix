@@ -7,7 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -168,16 +168,27 @@ var errSentinelName = regexp.MustCompile(`^Err[A-Z]\w*$`)
 //     type's Unwrap is seen only where its constructor names it.
 func secretReadSentinels(t *testing.T) map[string]string {
 	t.Helper()
-	pkgs, err := parser.ParseDir(token.NewFileSet(), filepath.Join("..", "..", "internal", "core"),
-		func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	dir := filepath.Join("..", "..", "internal", "core")
+	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	pkg := pkgs["core"]
-	require.NotNil(t, pkg, "package core not found")
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, 0)
+		require.NoError(t, err)
+		if f.Name.Name == "core" {
+			files = append(files, f)
+		}
+	}
+	require.NotEmpty(t, files, "package core not found")
 
 	type node struct{ errs, callees map[string]bool }
 	declared := map[string]bool{}
 	funcs := map[string]*node{}
-	for _, f := range pkg.Files {
+	for _, f := range files {
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.GenDecl:
