@@ -108,7 +108,7 @@ func TestParseNames_Rejected(t *testing.T) {
 func TestParseNames_ErrorNamesTheOffender(t *testing.T) {
 	_, err := ParseNames([]string{"ok.example", "*.example.com"})
 	var e *Error
-	if !errors.As(err, &e) ||len(e.Names) != 1 || e.Names[0] != "*.example.com" {
+	if !errors.As(err, &e) || len(e.Names) != 1 || e.Names[0] != "*.example.com" {
 		t.Fatalf("error should name the offending entry, got %#v", err)
 	}
 }

@@ -24,6 +24,7 @@ const (
 	ProblemNotChained         Problem = "not-chained"
 	ProblemNameOutsideCA      Problem = "name-outside-constraints"
 	ProblemNameNotCovered     Problem = "name-not-covered"
+	ProblemNameNotConfigured  Problem = "name-not-configured"
 	ProblemWrongKeyUsage      Problem = "wrong-key-usage"
 	ProblemIssuerInvalid      Problem = "issuer-invalid"
 	ProblemPassphraseTooShort Problem = "passphrase-too-short"
