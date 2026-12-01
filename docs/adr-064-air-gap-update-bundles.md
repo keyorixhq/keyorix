@@ -59,6 +59,14 @@ newer than what is installed, and enforces `min_upgrade_from` (anti-skip). A fir
   side, verifying offline against the embedded pinned key and reporting version, key-id, and
   components. Fails closed.
 
+**As shipped in v0.97.0 (checked 2026-12-01, [operations/airgap-proof.md](operations/airgap-proof.md)).**
+`bundle build` is not in any shipped binary: it was removed from the public CLI
+(`docs/cli-migration.md`) and has no replacement in this repository.
+`scripts/airgap-proof/airgapkit bundle-build` takes the flags above (`--src`, `--version`,
+`--key-id`, `--sign-key`, `--min-upgrade-from`, `--out`) for a proof or a test. The shipped
+`keyorix` also embeds **no** update key: a release binary refuses every bundle
+(`no trusted keys configured for purpose`) until a release is built with the key.
+
 ## Alternatives considered
 
 - **Sign each artifact separately (cosign/sigstore).** Strong tooling, but sigstore's

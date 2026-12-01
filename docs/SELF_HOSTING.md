@@ -22,6 +22,12 @@ The stack is three containers:
 - Docker Engine 24+ and the Compose plugin (`docker compose version`).
 - A Linux host. The secrets layout in §3 (group-readable files, `KEYORIX_SECRETS_GID`)
   is for Linux; Docker Desktop maps file ownership differently.
+- **A network.** The Compose path pulls `ghcr.io/keyorixhq/keyorix-*`, `postgres:15-alpine`
+  and `caddy:2-alpine` and clones from github.com, and the `tls` profile's automatic
+  certificate (ACME) needs ports 80 and 443 reachable from the internet. The server itself
+  makes no outbound call. On a host with no network use the single binary instead, see
+  [AIRGAP_RUNBOOK.md](AIRGAP_RUNBOOK.md); the Compose path is not covered offline
+  (no runbook describes `docker save` / `docker load` of these images yet).
 
 ## 2. Quick start
 
