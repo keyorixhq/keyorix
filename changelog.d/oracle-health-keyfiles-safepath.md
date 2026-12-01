@@ -1,2 +1,2 @@
 ### Testing
-- **Oracle-health planted-defect entry for `FuzzSafePathConfinement`.** Plants a SafePath that accepts ".." in config-driven key paths, so the fuzzer's ability to go red is checked. Test infrastructure only.
+- **Oracle-health planted-defect entries for `FuzzSafePathConfinement`, `FuzzSSRFGuardDifferential` and `FuzzPATValidateLifecycle`.** Each plants the defect its fuzzer was red-proofed against (SafePath accepting "..", NAT64 local-use prefix no longer decoded, revoked PAT accepted), so a fuzzer that goes blind is caught. Test infrastructure only.
