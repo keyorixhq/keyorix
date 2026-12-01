@@ -58,7 +58,11 @@ cmd_up() {
 		mount --bind "$1.nss" /etc/nsswitch.conf
 		ip link set lo up
 		tcpdump -Z root -i lo -n -U -w "$2" >/dev/null 2>"$3" &
-		exec sleep "$4"
+		tp=$!
+		sleep "$4" &
+		sp=$!
+		trap "kill $tp $sp" TERM EXIT
+		wait $sp
 	' _ "$PIDF" "$D/lo.pcap" "$D/tcpdump.err" "$TTL" >/dev/null 2>"$D/holder.err" &
 	for _ in $(seq 1 50); do [ -s "$PIDF" ] && break; sleep 0.1; done
 	[ -s "$PIDF" ] || { echo "ns.sh: namespace did not start; see $D/holder.err" >&2; cat "$D/holder.err" >&2; exit 4; }
