@@ -210,8 +210,11 @@ bind address is non-loopback but whose names are loopback-only is refused at sta
 encrypted with the DEK, which exists only after `admin encryption init`):
 
 - **Root:** self-signed ECDSA P-256, `IsCA`, `MaxPathLen 1`, critical
-  `nameConstraints` = the configured `names` (DNS subtrees, IP /32 or /128) plus `localhost`,
-  `127.0.0.1/32`, `::1/128`; `ca_lifetime` (default 5 years).
+  `nameConstraints` = exactly the configured `names` (decision 9: no permitted-domain-suffix
+  option; IP names as /32 or /128) plus `localhost`, `127.0.0.1/32`, `::1/128`; `ca_lifetime`
+  (default 5 years, decision 10). X.509 offers no narrower DNS form than a name: a `dNSName`
+  constraint also matches subdomains of that name, so the leaf SANs, not the constraint, stay
+  exact. A name outside the constraints (a rename, a new alias) needs `admin tls rotate-ca`.
 - **Intermediate ("issuer"):** signed by the root, `MaxPathLen 0` (`MaxPathLenZero`), the same
   critical name constraints, EKU `serverAuth`, lifetime = the root's.
 - **Leaf:** signed by the issuer, ECDSA P-256, SANs = `names` (+ loopback), EKU `serverAuth`,
