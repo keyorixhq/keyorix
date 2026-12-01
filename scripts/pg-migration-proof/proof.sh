@@ -19,6 +19,7 @@
 #   DRILL_KEEP=1              keep the work area (see scripts/drills/lib.sh)
 # The last line is `SQLITE -> POSTGRESQL PROOF PASSED`.
 set -euo pipefail
+shopt -s inherit_errexit
 # shellcheck source=../drills/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../drills/lib.sh"
 
@@ -78,6 +79,9 @@ pg_target() {
             -e "s|^    path: \"keyorix.db\"|    host: \"$PG_HOST\"\n    port: \"$PG_PORT\"\n    name: \"$PG_DB\"\n    user: \"$PG_USER\"\n    ssl_mode: disable|" \
             "$d/keyorix.yaml"
     else
+        # PostgreSQL -> PostgreSQL: only the database name is rewritten. Host, port and user stay those
+        # of the first database, so both databases must live on ONE server under ONE user (as with kpg);
+        # the password comes from the second DSN through pg_parse.
         sed -i.bak -E -e "s/port: \"$fromport\"/port: \"$port\"/" -e "s/name: \"[a-z0-9_]+\"/name: \"$PG_DB\"/" "$d/keyorix.yaml"
     fi
     rm -f "$d/keyorix.yaml.bak"
@@ -94,11 +98,21 @@ secret_hash() {
 # hashes_of <inst> <port> <bearer-file> <outfile>: "id hash" for every proof secret
 SECRET_IDS=""
 hashes_of() {
-    local id
+    local id h
     : >"$4"
     for id in $SECRET_IDS; do
-        printf '%s %s\n' "$id" "$(secret_hash "$1" "$2" "$id" "$3")" >>"$4"
+        # assign first: a failure inside "$(...)" used as a printf argument would not trip errexit
+        h="$(secret_hash "$1" "$2" "$id" "$3")"
+        printf '%s %s\n' "$id" "$h" >>"$4"
     done
+    hashes_complete "$4"
+}
+# hashes_complete <file>: one "<id> <64-hex>" line per proof secret, nothing empty or malformed
+hashes_complete() {
+    local want got
+    want="$(wc -w <<<"$SECRET_IDS" | tr -d ' ')"
+    got="$(grep -cE '^[0-9]+ [0-9a-f]{64}$' "$1" || true)"
+    [ "$want" -ge 1 ] && [ "$got" = "$want" ] || fail "incomplete hash file $1: $got valid lines, want $want"
 }
 # check_hashes <inst> <port> <label>: login as admin over the API, every secret hash equals the baseline
 check_hashes() {
@@ -136,7 +150,8 @@ probe_audit() {
     shift 2
     out="$(inst_admin "$name" verify-audit "$@" 2>&1)" || rc=$?
     echo "    probe [$label] exit=$rc $(grep -E '^Verdict:' <<<"$out" | head -1)"
-    grep -E '^(reason|Checkpoint):' <<<"$out" | head -2 | cut -c1-230 | sed 's/^/        /'
+    # verify-audit indents "reason:" and prints the checkpoint verdict on the line AFTER "Checkpoint:"
+    { grep -E -A1 '^( +reason: |Checkpoint:$)' <<<"$out" | grep -vE '^(--|Checkpoint:)$' | head -3 | cut -c1-230 | sed -E 's/^ +/        /'; } || true
 }
 # fresh_key <inst> <name>: export the checkpoint key and anchor as the instance holds them NOW
 fresh_key() {
@@ -148,8 +163,8 @@ fresh_key() {
 rotate_kek() { # <inst> <old-pw> <new-pw> (server stopped)
     local out
     out="$(KEYORIX_MASTER_PASSWORD="$2" KEYORIX_NEW_MASTER_PASSWORD="$3" inst_admin "$1" encryption rotate-kek --confirm 2>&1)" \
-        || { echo "$out" | sed -E 's/(password|passphrase)[^ ]*/\1<redacted>/gI' >&2; fail "rotate-kek failed on $1"; }
-    grep -q 'KEK rotation complete' <<<"$out" || { echo "$out" >&2; fail "rotate-kek did not report completion on $1"; }
+        || { echo "$out" | sed -E 's/(password|passphrase)[^ ]*( +[^ ]+)?/\1<redacted>/gI' >&2; fail "rotate-kek failed on $1"; }
+    grep -q 'KEK rotation complete' <<<"$out" || { echo "$out" | sed -E 's/(password|passphrase)[^ ]*( +[^ ]+)?/\1<redacted>/gI' >&2; fail "rotate-kek did not report completion on $1"; }
 }
 
 # ============================================================================
@@ -217,6 +232,10 @@ step "break-glass: carol activates (config: break_glass.enabled)"
 carol_cli break-glass activate --project-id 1 --justification "proof: page at 03:00" --ttl 1h >/dev/null || fail "break-glass activate"
 out="$(cli "$SRC" "$PSRC" break-glass list --project-id 1)" || fail "break-glass list"
 BG_LINES="$(echo "$out" | wc -l | tr -d ' ')"
+# id, user, role of each activation (the state column can change with the clock, so it is not compared)
+bg_rows() { awk '/^[0-9]/ {print $1, $2, $4}' <<<"$1"; }
+bg_rows "$out" >"$DRILL_DIR/bg.before"
+[ -s "$DRILL_DIR/bg.before" ] || fail "break-glass list shows no activation rows to compare"
 echo "$out" | head -5
 ok "break-glass activation recorded ($BG_LINES output lines)"
 srv_stop "$SRC"
@@ -315,17 +334,22 @@ CAROL_PORT="$PDST"
 srv_start "$DST" "$PDST"
 admin_cli_login "$DST" "$PDST" "postgres"
 carol_totp_login "postgres"
-KEYORIX_MFA_CODE="$(sed -n 1p "$d/carol.recovery")" carol_cli login --server "https://127.0.0.1:$PDST" --username carol >/dev/null 2>&1 \
-    && fail "recovery code #1 (consumed on SQLite) was accepted again on PostgreSQL"
-ok "carol: recovery code #1, consumed on SQLite, is refused on PostgreSQL"
+if KEYORIX_MFA_CODE="$(sed -n 1p "$d/carol.recovery")" carol_cli login --server "https://127.0.0.1:$PDST" --username carol >"$DRILL_DIR/rc1.out" 2>&1; then
+    fail "recovery code #1 (consumed on SQLite) was accepted again on PostgreSQL"
+fi
+# refused for the right reason (the server's invalid-code answer), not a transient connection error
+grep -qi 'invalid or expired code' "$DRILL_DIR/rc1.out" || fail "recovery code #1 failed, but not with the invalid-code answer (see $DRILL_DIR/rc1.out)"
+ok "carol: recovery code #1, consumed on SQLite, is refused on PostgreSQL (invalid-code answer)"
 KEYORIX_MFA_CODE="$(sed -n 2p "$d/carol.recovery")" carol_cli login --server "https://127.0.0.1:$PDST" --username carol >/dev/null \
     || fail "carol recovery-code #2 login failed on PostgreSQL"
 ok "carol: login with the unused recovery code #2 works on PostgreSQL"
 check_pat "$DST" "$PDST" "postgres"
 check_machine "$DST" "$PDST" "postgres"
 check_hashes "$DST" "$PDST" "postgres, right after the move"
-out="$(cli "$DST" "$PDST" break-glass list --project-id 1)" || fail "break-glass list on PostgreSQL"
-[ "$(echo "$out" | wc -l | tr -d ' ')" = "$BG_LINES" ] || fail "break-glass list differs after the move"
+out2="$(cli "$DST" "$PDST" break-glass list --project-id 1)" || fail "break-glass list on PostgreSQL"
+[ "$(echo "$out2" | wc -l | tr -d ' ')" = "$BG_LINES" ] || fail "break-glass list differs after the move"
+bg_rows "$out2" >"$DRILL_DIR/bg.after"
+cmp -s "$DRILL_DIR/bg.before" "$DRILL_DIR/bg.after" || { diff "$DRILL_DIR/bg.before" "$DRILL_DIR/bg.after" >&2 || true; fail "break-glass list rows (id, user, role) differ after the move"; }
 ok "break-glass activation history unchanged"
 cli "$DST" "$PDST" project list >/dev/null || fail "project list on PostgreSQL"
 (umask 077 && printf 'post-migration-%s' "$(rand_hex 6)" >"$DRILL_DIR/$DST/val.new")
@@ -344,7 +368,8 @@ rotate_kek "$DST" "$NEW_PW1" "$NEW_PW2"
 : >"$DRILL_DIR/$DST/server.log"
 if (srv_start "$DST" "$PDST") >/dev/null 2>&1; then srv_stop "$DST"; fail "server started with the OLD passphrase after rotate-kek on PostgreSQL"; fi
 rm -f "$DRILL_DIR/$DST/server.pid"
-ok "the previous passphrase is refused at start"
+grep -q 'KEK derivation' "$DRILL_DIR/$DST/server.log" || fail "the old passphrase start failed, but not on KEK derivation (see $DRILL_DIR/$DST/server.log)"
+ok "the previous passphrase is refused at start (KEK derivation failed)"
 export KEYORIX_MASTER_PASSWORD="$NEW_PW2"
 srv_start "$DST" "$PDST"
 check_hashes "$DST" "$PDST" "postgres, after rotate-kek"
