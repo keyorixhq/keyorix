@@ -207,7 +207,6 @@ func (p *TPMKeyProvider) seal(secret []byte) (tpmSealedBlob, error) {
 	}, nil
 }
 
-// unseal reloads the sealed blob under a fresh primary and returns the secret.
 // unmarshalSealedPublic and unmarshalSealedPrivate are the two decode calls unseal makes on the bytes read
 // from the sealed-blob file, before it opens the TPM. They are separate functions so FuzzTPMSealedBlobDecode
 // drives the provider's own decode, not a copy of it.
@@ -219,6 +218,7 @@ func unmarshalSealedPrivate(b []byte) (*tpm2.TPM2BPrivate, error) {
 	return tpm2.Unmarshal[tpm2.TPM2BPrivate](b)
 }
 
+// unseal reloads the sealed blob under a fresh primary and returns the secret.
 func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
 	pub, err := unmarshalSealedPublic(blob.Public)
 	if err != nil {

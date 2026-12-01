@@ -1,8 +1,8 @@
 diff --git a/internal/crypto/tpm_provider.go b/internal/crypto/tpm_provider.go
-index 842961d2e..e5c50843f 100644
+index 8dbe8e69e..a782ee5f3 100644
 --- a/internal/crypto/tpm_provider.go
 +++ b/internal/crypto/tpm_provider.go
-@@ -216,7 +216,11 @@ func unmarshalSealedPublic(b []byte) (*tpm2.TPM2BPublic, error) {
+@@ -215,7 +215,11 @@ func unmarshalSealedPublic(b []byte) (*tpm2.TPM2BPublic, error) {
  }
  
  func unmarshalSealedPrivate(b []byte) (*tpm2.TPM2BPrivate, error) {
@@ -14,4 +14,4 @@ index 842961d2e..e5c50843f 100644
 +	return v, err
  }
  
- func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
+ // unseal reloads the sealed blob under a fresh primary and returns the secret.
