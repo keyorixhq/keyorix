@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/pat_codec.go b/internal/core/rules/pat_codec.go
+index 150912544..949842a6b 100644
+--- a/internal/core/rules/pat_codec.go
++++ b/internal/core/rules/pat_codec.go
+@@ -155,7 +155,7 @@ func DecodePATCIDRs(raw string) []string {
+ 		// silently granted global network access on a corrupted row. Same for a
+ 		// column that parses but names nothing (`null`, `[]`): the middleware's
+ 		// `len(AllowedCIDRs) > 0` reads an empty list as "no network restriction".
+-		return PATCIDRCorrupted
++		return nil
+ 	}
+ 	return out
+ }

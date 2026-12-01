@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/pat_codec.go b/internal/core/rules/pat_codec.go
+index 150912544..6737f2242 100644
+--- a/internal/core/rules/pat_codec.go
++++ b/internal/core/rules/pat_codec.go
+@@ -79,7 +79,7 @@ func namesSomething(list []string) bool {
+ 		return false
+ 	}
+ 	for _, s := range list {
+-		if strings.TrimSpace(s) == "" {
++		if s == "" {
+ 			return false
+ 		}
+ 	}

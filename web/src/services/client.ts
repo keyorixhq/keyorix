@@ -150,7 +150,7 @@ export const MFA_ENROLMENT_URL = '/profile?tab=security&mfa=required';
 // The `error` code of a 403 for a secret value read outside the secret's access schedule
 // (server: SecretReadRefused in openapi.yaml). Expired, suspended and max-reads-exhausted
 // secrets answer 409 with their own codes; the server's `message` says which.
-export const SECRET_OUTSIDE_SCHEDULE = 'SecretAccessOutsideSchedule';
+const SECRET_OUTSIDE_SCHEDULE = 'SecretAccessOutsideSchedule';
 
 const handle403 = (error: AxiosError, authStore: ReturnType<typeof useAuthStore.getState>): void => {
     // ADR-025: a restricted account is blocked from everything but the

@@ -50,7 +50,7 @@ const REVIEW_NOTE_MAX = 2000;
 
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 
-export const formatTtl = (seconds: number): string => {
+const formatTtl = (seconds: number): string => {
     if (seconds % 3600 === 0) return plural(seconds / 3600, 'hour');
     if (seconds % 60 === 0) {
         const m = seconds / 60;
@@ -59,7 +59,7 @@ export const formatTtl = (seconds: number): string => {
     return plural(seconds, 'second');
 };
 
-export const ttlChoices = (settings?: BreakGlassSettings): { value: string; label: string }[] => {
+const ttlChoices = (settings?: BreakGlassSettings): { value: string; label: string }[] => {
     const defaultLabel =
         settings && settings.defaultTtlSeconds > 0
             ? `Server default (${formatTtl(settings.defaultTtlSeconds)})`
