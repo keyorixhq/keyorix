@@ -47,7 +47,6 @@ package http
 //                                   (default: <os.TempDir()>/osf_findings.log)
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -891,35 +890,17 @@ func osReport(t *testing.T, key, format string, args ...any) {
 	t.Fatalf(format, args...)
 }
 
-// osLogSink is the buffer osExec points the standard logger at. It takes its own lock
-// because the logger's mutex does not cover every writer: the access-log writer writes
-// to log.Writer() directly, and background timers (the last-used coalescer's flush) call
-// log.Printf while a request is being served.
-type osLogSink struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (s *osLogSink) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.buf.Write(p)
-}
-
-func (s *osLogSink) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.buf.String()
-}
-
 func osExec(w *osWorld, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	var logs osLogSink
+	// A lockedBuffer, not a bytes.Buffer: the router's access-log writer writes to
+	// log.Writer() without the std logger's mutex, while a goroutine left behind by an
+	// earlier test (a core's last-used flush timer) can call log.Printf at any time.
+	var logs lockedBuffer
 	prev := log.Writer()
 	log.SetOutput(&logs)
 	defer func() {
 		log.SetOutput(prev)
-		osLastServerLog = logs.String()
+		osLastServerLog = string(logs.Bytes())
 	}()
 	w.router.ServeHTTP(rec, req)
 	return rec
@@ -930,7 +911,8 @@ func osExec(w *osWorld, req *http.Request) *httptest.ResponseRecorder {
 // "Error <op>: <cause>" log line, and the fuzz engine's worker processes do not forward
 // their stderr, so the nightly strict failure (#4786) carried no cause. The strict no-5xx
 // failure prints this line. The root package of server/http runs no parallel tests, so
-// swapping the global logger around one request is safe here.
+// swapping the global logger around one request is safe here; background goroutines of
+// earlier tests still log, which is why the capture sink is synchronised (#4855).
 var osLastServerLog string
 
 // osBindResponse scans a 2xx JSON body for integer "id" values and binds them into the

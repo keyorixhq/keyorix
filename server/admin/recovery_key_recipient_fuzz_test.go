@@ -329,8 +329,16 @@ func FuzzRecoveryKeyRecipientSpec(f *testing.F) {
 		b[i] = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"[(strings.IndexByte("qpzry9x8gf2tvdw0s3jn54khce6mua7l", b[i])+1)%32]
 		f.Add(string(b))
 	}
+	hybrid := h.Recipient().String()
 	f.Fuzz(func(t *testing.T, spec string) {
 		fuzzutil.Guard(t.Fatalf, "parseRecoveryKeyRecipient(age1...)", func() {
+			// A refusal is a legal answer for any other spec, so nothing above notices a parser
+			// that stops accepting a valid recipient. These two are valid, and must be accepted.
+			if spec == orig || spec == hybrid {
+				if r, err := parseRecoveryKeyRecipient(spec); err != nil || r == nil {
+					t.Errorf("RECIPIENT ACCEPT ORACLE: valid recipient %.60q was refused: %v", spec, err)
+				}
+			}
 			if err := checkRecipientSpecOracles(spec, parseRecoveryKeyRecipient); err != nil {
 				t.Errorf("RECIPIENT SPEC ORACLE: %v", err)
 			}

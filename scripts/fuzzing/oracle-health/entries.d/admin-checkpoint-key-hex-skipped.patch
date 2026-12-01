@@ -1,0 +1,13 @@
+diff --git a/server/admin/audit_verify.go b/server/admin/audit_verify.go
+index eccc95391..909171f0b 100644
+--- a/server/admin/audit_verify.go
++++ b/server/admin/audit_verify.go
+@@ -353,7 +353,7 @@ func readCheckpointKeyFile(path string) ([]byte, error) {
+ 	if trimmed == "" {
+ 		return nil, fmt.Errorf("%q is empty", path)
+ 	}
+-	if key, err := hex.DecodeString(trimmed); err == nil && len(key) > 0 {
++	if key, err := hex.DecodeString(trimmed); err == nil && len(key) > 0 && false {
+ 		return key, nil
+ 	}
+ 	if key, err := base64.StdEncoding.DecodeString(trimmed); err == nil && len(key) > 0 {
