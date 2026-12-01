@@ -1,0 +1,14 @@
+diff --git a/internal/config/config_storage.go b/internal/config/config_storage.go
+index 3566a8560..56eafd8dc 100644
+--- a/internal/config/config_storage.go
++++ b/internal/config/config_storage.go
+@@ -387,6 +387,9 @@ func (s AuditDurabilityStatus) Meaning() string {
+ // "Deferred work" section) removed the now-dead client/server plumbing
+ // this gate makes unreachable, but explicitly did NOT touch this function.
+ func validateRemoteStorageNotServer(c *Config) error {
++	if !c.Server.HTTP.Enabled && !c.Server.GRPC.Enabled {
++		return nil
++	}
+ 	return fmt.Errorf("storage.type: remote cannot back a server process: " +
+ 		"remote storage is a CLI/client mode only, not a deployable server backend " +
+ 		"(this includes a scheduler-only process with server.http.enabled and " +
