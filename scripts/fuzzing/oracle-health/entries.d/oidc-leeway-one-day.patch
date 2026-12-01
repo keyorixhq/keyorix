@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+index cb505d5be..872f9c572 100644
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -151,7 +151,7 @@ func (v *OIDCVerifier) VerifyWithExpiry(ctx context.Context, raw string) (issuer
+ 	var claims oidcClaims
+ 	parser := jwt.NewParser(
+ 		jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}),
+-		jwt.WithLeeway(v.leeway),
++		jwt.WithLeeway(24*time.Hour),
+ 		jwt.WithExpirationRequired(),
+ 		// WithIssuedAt rejects an iat set more than v.leeway into the future
+ 		// (golang-jwt's verifyIssuedAt: fails iff now < iat-leeway). It does

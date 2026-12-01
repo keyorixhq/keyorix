@@ -63,6 +63,10 @@ type Policy struct {
 	Name   string
 	HCL    string
 	Blocks []PolicyPathBlock
+	// Unreadable marks a policy that exists but whose body Vault refused to return (403): its
+	// text is unknown, so it may hold a deny. Set by the caller from ListPolicies' unreadable
+	// list, never by ListPolicies itself.
+	Unreadable bool
 }
 
 // ListPolicies lists every ACL policy and reads+parses each one. status is StatusForbidden if

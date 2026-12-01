@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/shamir_provider.go b/internal/crypto/shamir_provider.go
+index b418d5703..6a47e27df 100644
+--- a/internal/crypto/shamir_provider.go
++++ b/internal/crypto/shamir_provider.go
+@@ -106,7 +106,7 @@ func combineKEK(shares [][]byte, commitment []byte) ([]byte, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	if len(commitment) > 0 {
++	if false {
+ 		if !hmac.Equal(CommitKEK(kek), commitment) {
+ 			return nil, fmt.Errorf("shamir: reconstructed KEK failed its commitment check (shamir_commitment mismatch) — this indicates a forged/incorrect share, refusing to unseal")
+ 		}

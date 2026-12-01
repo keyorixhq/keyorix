@@ -147,6 +147,18 @@ func FuzzOIDCVerifierClaims(f *testing.F) {
 			t.Fatalf("LIVENESS: Verify rejected a multi-audience token with a trusted azp: %v", aerr)
 		}
 
+		// FAIL-CLOSED (max age): a token minted far longer ago than the issuer's max age
+		// MUST be rejected even though its exp is still in the future -- exp alone does
+		// not bound how long ago a token was minted. The fuzzer only ever sends a fresh
+		// iat, so without this the max-age check was unexercised (oracle-health plant
+		// oidc-max-age-not-enforced survived).
+		staleRaw := signHdr(func(_ *jwt.Token, c jwt.MapClaims) {
+			c["iat"] = now.Add(-10 * defaultOIDCMaxTokenAge).Unix()
+		})
+		if _, _, serr := v.Verify(context.Background(), staleRaw); serr == nil {
+			t.Fatalf("MAX-AGE BYPASS: Verify accepted a token issued %s ago (max age %s)", 10*defaultOIDCMaxTokenAge, defaultOIDCMaxTokenAge)
+		}
+
 		claims := jwt.MapClaims{
 			"iss":   iss,
 			"sub":   sub,
