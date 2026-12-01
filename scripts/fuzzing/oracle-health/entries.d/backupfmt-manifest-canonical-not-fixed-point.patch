@@ -1,0 +1,14 @@
+diff --git a/internal/backupfmt/manifest_sign.go b/internal/backupfmt/manifest_sign.go
+index 9159de826..5b4c9e6ad 100644
+--- a/internal/backupfmt/manifest_sign.go
++++ b/internal/backupfmt/manifest_sign.go
+@@ -17,6 +17,9 @@ import (
+ // predates this struct existing at all).
+ func canonicalManifestBytes(m Manifest) ([]byte, error) {
+ 	m.Signature = ""
++	if len(m.Tables) > 1 {
++		m.Tables = append([]TableEntry{m.Tables[len(m.Tables)-1]}, m.Tables[:len(m.Tables)-1]...)
++	}
+ 	b, err := json.Marshal(m)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("canonicalize manifest: %w", err)

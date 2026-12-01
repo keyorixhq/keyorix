@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc_jwks.go b/internal/oidcverify/oidc_jwks.go
+index 21cc8cbfd..a2c32594b 100644
+--- a/internal/oidcverify/oidc_jwks.go
++++ b/internal/oidcverify/oidc_jwks.go
+@@ -299,7 +299,7 @@ func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[strin
+ 		if len(out) >= maxJWKSKeys {
+ 			break // cap retained keys so a pathological JWKS can't bloat the cache
+ 		}
+-		if k.Use != "" && k.Use != "sig" {
++		if false && k.Use != "" && k.Use != "sig" {
+ 			continue // not a signing key
+ 		}
+ 		key, err := parseJWK(k)

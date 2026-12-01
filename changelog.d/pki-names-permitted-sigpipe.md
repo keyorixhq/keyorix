@@ -1,0 +1,2 @@
+### Fixed
+- **`deploy/demo-lan/pki.sh` no longer refuses a name its CA permits.** The permitted-names check piped `printf` into `grep -q` under `pipefail`; when `grep` exited on its first match before `printf` finished writing, the SIGPIPE status made a permitted name look refused ("the existing CA ... does not permit"), intermittently on a loaded machine. The check now reads the list through a here-string.
