@@ -65,6 +65,9 @@ func readAccessInputs(ctx context.Context, vc *healthscan.Client, reader *access
 	}
 	for _, name := range unreadablePolicies {
 		warn("policy " + name)
+		// Kept in the list, marked: an attached policy the planner cannot read may hold a deny,
+		// so every allow attached with it is refused instead of migrated without it.
+		policies = append(policies, healthscan.Policy{Name: name, Unreadable: true})
 	}
 
 	appRoles, unreadableApproles, _, status, err := healthscan.ListAppRoleRoleConfigs(ctx, vc)

@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+index cb505d5be..66a41e270 100644
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -235,7 +235,7 @@ func (v *OIDCVerifier) VerifyWithExpiry(ctx context.Context, raw string) (issuer
+ 	if claims.IssuedAt == nil {
+ 		return "", "", time.Time{}, fmt.Errorf("oidc token has no iat claim")
+ 	}
+-	if age := v.effectiveNow().Sub(claims.IssuedAt.Time); age > trust.maxAge+v.leeway {
++	if age := v.effectiveNow().Sub(claims.IssuedAt.Time); age > trust.maxAge+v.leeway && age < 0 {
+ 		return "", "", time.Time{}, fmt.Errorf("oidc token exceeds max age (issued %s ago)", age.Round(time.Second))
+ 	}
+ 	if claims.ExpiresAt == nil {

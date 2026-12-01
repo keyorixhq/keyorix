@@ -2,6 +2,8 @@ package accessplan
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -38,7 +40,7 @@ func AuditWidenedGrants(in BuildInput, mapper *PathMapper, k8sIssuer string) []W
 	byName := policiesByName(in.Policies)
 	var out []WidenedGrant
 	for _, role := range in.AppRoles {
-		out = append(out, widenedFor(sanitizeIdentityName("vault-approle", role.Name), resolveAttachedPolicies(role.TokenPolicies, byName), mapper)...)
+		out = append(out, widenedFor(sanitizeIdentityName("vault-approle", role.Name), role.TokenPolicies, byName, mapper)...)
 	}
 	if k8sIssuer != "" {
 		for _, role := range in.KubernetesRoles {
@@ -48,7 +50,7 @@ func AuditWidenedGrants(in BuildInput, mapper *PathMapper, k8sIssuer string) []W
 			for _, ns := range role.BoundServiceAccountNamespaces {
 				for _, name := range role.BoundServiceAccountNames {
 					machine := sanitizeIdentityName("vault-k8s", role.Name+"-"+ns+"-"+name)
-					out = append(out, widenedFor(machine, resolveAttachedPolicies(role.TokenPolicies, byName), mapper)...)
+					out = append(out, widenedFor(machine, role.TokenPolicies, byName, mapper)...)
 				}
 			}
 		}
@@ -83,8 +85,12 @@ type grantKey struct {
 	env     int
 }
 
-func widenedFor(machine string, policies []healthscan.Policy, mapper *PathMapper) []WidenedGrant {
-	current := BuildPolicyItems(policies, mapper)
+// widenedFor compares the two rule sets for one machine. Each side attaches and parses the
+// role's policies its own way: the current rules through resolveAttachedPolicies (default's
+// denies included), v0.96.x through legacyV096Attached, so a grant v0.96.x made because it
+// could not see a deny is still reported.
+func widenedFor(machine string, tokenPolicies []string, byName map[string]healthscan.Policy, mapper *PathMapper) []WidenedGrant {
+	current := BuildPolicyItems(resolveAttachedPolicies(tokenPolicies, byName), mapper)
 	granted := map[grantKey]bool{}
 	grantedRoleInProject := map[grantKey]bool{}
 	bySource := map[string][]Item{}
@@ -101,7 +107,7 @@ func widenedFor(machine string, policies []healthscan.Policy, mapper *PathMapper
 	// sets refuse (sudo, templated, deny overlap, unresolvable path) yields no legacy grant.
 	var out []WidenedGrant
 	seen := map[grantKey]bool{}
-	for _, g := range legacyV096Grants(policies, mapper) {
+	for _, g := range legacyV096Grants(legacyV096Attached(tokenPolicies, byName), mapper) {
 		k := grantKey{role: g.role, project: g.project, env: g.env}
 		if granted[k] || seen[k] {
 			continue
@@ -145,8 +151,11 @@ type legacyGrant struct {
 
 // legacyV096Grants reproduces the Create outcomes of keyorix-migrate v0.96.0–v0.96.3's
 // BuildPolicyItems (git tag v0.96.3, migrate/internal/accessplan/policies.go and
-// pathmapper.go) for one machine's policies: the same sudo/templated/deny-overlap filtering,
-// "read" and "list" both mapping to secrets.read, and legacyV096Resolve's scope. It exists
+// pathmapper.go, healthscan/policyparse.go) for one machine's policies: v0.96.3's parse
+// (legacyV096Blocks), the same sudo/templated/deny-overlap filtering with v0.96.3's overlap
+// test (legacyV096PathsOverlap), "read" and "list" both mapping to secrets.read, and
+// legacyV096Resolve's scope. It never uses the live parser or overlap helpers: those now refuse
+// shapes v0.96.x granted, and using them here would hide exactly those grants. It exists
 // only so audit-access can name the grants those releases created; nothing builds a plan from
 // it. TestLegacyV096_MatchesShippedBehaviour pins it to the v0.96.3 test expectations.
 func legacyV096Grants(policies []healthscan.Policy, mapper *PathMapper) []legacyGrant {
@@ -157,7 +166,7 @@ func legacyV096Grants(policies []healthscan.Policy, mapper *PathMapper) []legacy
 	var allows []allow
 	var denyPaths []string
 	for _, pol := range policies {
-		for _, b := range pol.Blocks {
+		for _, b := range legacyV096Blocks(pol) {
 			switch {
 			case containsCapability(b.Capabilities, "sudo"), isTemplatedPath(b.Path):
 			case containsCapability(b.Capabilities, "deny"):
@@ -185,7 +194,7 @@ func legacyV096Grants(policies []healthscan.Policy, mapper *PathMapper) []legacy
 	}
 	var out []legacyGrant
 	for _, a := range allows {
-		if overlapsAnyDeny(a.path, denyPaths) {
+		if slices.ContainsFunc(denyPaths, func(d string) bool { return legacyV096PathsOverlap(a.path, d) }) {
 			continue
 		}
 		res, ok := mapper.legacyV096Resolve(a.path)
@@ -195,6 +204,64 @@ func legacyV096Grants(policies []healthscan.Policy, mapper *PathMapper) []legacy
 		out = append(out, legacyGrant{role: roleName(a.perms), perms: a.perms, project: res.ProjectID, env: res.EnvironmentID, sourceRef: a.ref})
 	}
 	return out
+}
+
+// legacyV096Attached is v0.96.3's resolveAttachedPolicies: the role's token_policies in order,
+// with "default" always left out (its denies included). See legacyV096Grants.
+func legacyV096Attached(tokenPolicies []string, byName map[string]healthscan.Policy) []healthscan.Policy {
+	var out []healthscan.Policy
+	for _, name := range tokenPolicies {
+		if name == "default" {
+			continue
+		}
+		if p, ok := byName[name]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// legacyV096BlockRE and legacyV096CapsRE are v0.96.3's healthscan.ParsePolicyHCL regexes: the
+// body ends at the first "}", comments are not stripped, and only a `capabilities` list counts
+// (no `policy = "deny"` shorthand).
+var legacyV096BlockRE = regexp.MustCompile(`(?s)path\s+"([^"]+)"\s*\{(.*?)\}`)
+var legacyV096CapsRE = regexp.MustCompile(`capabilities\s*=\s*\[([^\]]*)\]`)
+var legacyV096CapItemRE = regexp.MustCompile(`"([^"]+)"`)
+
+// legacyV096Blocks parses pol.HCL the way v0.96.3 did. A Policy built without HCL text (tests
+// that construct stanzas directly) falls back to its Blocks. See legacyV096Grants.
+func legacyV096Blocks(pol healthscan.Policy) []healthscan.PolicyPathBlock {
+	if pol.HCL == "" {
+		return pol.Blocks
+	}
+	var blocks []healthscan.PolicyPathBlock
+	for _, m := range legacyV096BlockRE.FindAllStringSubmatch(pol.HCL, -1) {
+		var caps []string
+		if cm := legacyV096CapsRE.FindStringSubmatch(m[2]); cm != nil {
+			for _, cim := range legacyV096CapItemRE.FindAllStringSubmatch(cm[1], -1) {
+				caps = append(caps, cim[1])
+			}
+		}
+		blocks = append(blocks, healthscan.PolicyPathBlock{Path: m[1], Capabilities: caps})
+	}
+	return blocks
+}
+
+// legacyV096PathsOverlap is v0.96.3's pathsOverlap: literal prefixes only, so a "+" segment
+// is compared as the literal character. See legacyV096Grants.
+func legacyV096PathsOverlap(a, b string) bool {
+	aLit, aWild := wildcardSplit(a)
+	bLit, bWild := wildcardSplit(b)
+	switch {
+	case aWild && bWild:
+		return strings.HasPrefix(aLit, bLit) || strings.HasPrefix(bLit, aLit)
+	case aWild:
+		return strings.HasPrefix(b, aLit)
+	case bWild:
+		return strings.HasPrefix(a, bLit)
+	default:
+		return a == b
+	}
 }
 
 // legacyV096Resolve is v0.96.3's PathMapper.Resolve: the first override whose prefix the path

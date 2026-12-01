@@ -200,3 +200,39 @@ Instead of a Vault token, you can authenticate with an
 
 AWS Secrets Manager, Azure Key Vault, and GCP Secret Manager sources are
 also supported — see `docs/migrate-from-cloud.md`.
+
+## Validating the access mapping against a real Vault
+
+`vault plan-access` maps Vault policies and auth-method roles to Keyorix roles under
+one rule: a migrated grant is narrower than Vault's, never wider. Its unit tests
+decode Vault-shaped JSON fixtures (`migrate/internal/accessplan/testdata/vaultapi`,
+with a README naming the Vault version each file follows), but those fixtures were
+written from the API documentation, not captured from a server. The `vaultreal` test
+checks the same rule against a real Vault or OpenBao: it seeds policies and AppRole
+roles through the HTTP API, runs the plan-access reads and planner, runs apply-access's
+`Apply` against an in-memory writer (no Keyorix server is involved) and audit-access's
+audit, then, for every seeded secret, asks Vault (`sys/capabilities-self`, with the
+AppRole token of the role the identity was migrated from) what that role can do and
+fails if a migrated grant allows more.
+
+Use a **throwaway dev-mode server**: the run writes policies and roles named
+`kxrs-*`, a KV v1 mount `kxrs-kv1/`, and placeholder secrets under `secret/team-a/`,
+and removes them afterwards on a best-effort basis. It expects the dev server's
+KV v2 mount at `secret/`. The address and a root token come from the environment;
+neither is stored anywhere:
+
+```bash
+export KEYORIX_TEST_VAULT_ADDR=<dev server address>
+export KEYORIX_TEST_VAULT_TOKEN=<its root token>
+go -C migrate test -tags vaultreal -run TestVaultReal -count=1 -v ./internal/accessplan
+```
+
+Without both variables the test skips and says why. The run is not part of any CI job.
+A failure line names the case, the secret path, the Keyorix permission and what
+Vault's capabilities were. A seeding failure (Vault refusing a policy text, a field
+spelled differently) is a finding about the fixtures or the planner's assumptions:
+report it rather than editing the seed to pass.
+
+What the run does not cover: Kubernetes and userpass roles (the seeded principals are
+AppRole), the Keyorix side beyond "a grant covers its whole project/environment", and
+values (no secret value is read).
