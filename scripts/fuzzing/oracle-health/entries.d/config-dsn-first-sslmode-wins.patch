@@ -1,0 +1,15 @@
+diff --git a/internal/config/database_tls.go b/internal/config/database_tls.go
+index 3b9c8b897..3bc096925 100644
+--- a/internal/config/database_tls.go
++++ b/internal/config/database_tls.go
+@@ -433,7 +433,9 @@ func urlTLSSettings(dsn string) (dsnTLS, error) {
+ 	for _, kv := range pairs {
+ 		switch kv[0] {
+ 		case "sslmode":
+-			s.sslmode = kv[1]
++			if s.sslmode == "" {
++				s.sslmode = kv[1]
++			}
+ 			sslWasLast = false
+ 		case "ssl":
+ 			ssl = kv[1]
