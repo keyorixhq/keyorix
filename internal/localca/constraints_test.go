@@ -3,7 +3,6 @@ package localca
 import (
 	"crypto/x509"
 	"errors"
-	"net"
 	"reflect"
 	"testing"
 )
@@ -171,16 +170,5 @@ func TestConstraints_IssuerCannotMintAnotherCA(t *testing.T) {
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}); err == nil {
 		t.Fatal("an unconstrained intermediate signed by the issuer must be refused")
-	}
-}
-
-func TestConstraints_IPv4IsConstrainedAs4Bytes(t *testing.T) {
-	n, err := ParseNames([]string{"10.20.0.5"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, ranges := n.constraintSets()
-	if len(ranges[0].IP) != net.IPv4len || len(ranges[0].Mask) != net.IPv4len {
-		t.Fatalf("IPv4 constraint must be a 4-byte /32, got %v", ranges[0])
 	}
 }

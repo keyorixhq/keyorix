@@ -47,7 +47,7 @@ type CAParams struct {
 	// Passphrase encrypts the root key export. Required (MinPassphraseLen bytes)
 	// for RootKeyExport; ignored for RootKeyDiscard. Never a command-line
 	// argument: the caller reads it from a TTY, the environment or a 0600 file.
-	Passphrase []byte
+	Passphrase Secret
 	// Clock and BuildDate feed the plausible-clock rule.
 	Clock     Clock
 	BuildDate string
