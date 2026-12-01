@@ -46,6 +46,9 @@ and the Compose files; run the whole procedure once on a staging host before the
 - The release tag you will run. Use the newest tag from the
   [releases page](https://github.com/keyorixhq/keyorix/releases); examples below use
   `v0.97.0`.
+- Read the [known limitations](../operator/known-limitations.md) (what you can meet during
+  the pilot, with the workaround for each) and [SIZING.md](../SIZING.md) (what decides the
+  size of the host, and which figures are measured or not measured yet).
 
 ## 1. Get the release
 
