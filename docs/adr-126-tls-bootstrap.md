@@ -1,7 +1,7 @@
 # ADR-126: TLS bootstrap: correct HTTPS for an unfamiliar on-prem or air-gapped install
 
-**Status:** Proposed (2026-11-28). Design only. It becomes Accepted when Andrei has answered the
-`NEEDS DECISION` items at the end. No code follows from this ADR until then.
+**Status:** Accepted (2026-11-28). Andrei answered all 12 `NEEDS DECISION` items the same day; the
+answers are recorded in the Decisions table at the end. The implementation PRs in §4 follow.
 **Date:** 2026-11-28
 **Origin:** The hosted demo box got HTTPS by hand (Andrei, 2026-11-28). A person who has never seen
 Keyorix should get working, trusted, self-renewing HTTPS from the install alone, also on a LAN or
@@ -126,7 +126,7 @@ open PR #4814 (`deploy/demo-lan`, a shell local CA for a demo box: the prototype
 4. **Cleartext by accident:** the Docker default publishes cleartext on the LAN (§1.2); a dev
   config on `0.0.0.0` only warns.
 
-## 2. Decision (Proposed)
+## 2. Decision
 
 One identity per server, chosen once, declared in config, applied to both listeners, checked at
 start, renewed in-process, visible in posture, compliance and audit.
@@ -394,7 +394,7 @@ review.
 - Certificates stay classical (ECDSA P-256). This protects recorded traffic against later
   decryption, not authentication against a future quantum attacker. Post-quantum signatures in
   X.509 for TLS are not supported by the clients that matter at the time of writing; that must be
-  re-checked before Accepted.
+  re-checked before `private-ca` ships.
 - CA rotation (2.3) is the migration path to post-quantum or composite certificates; the 5-year
   default CA lifetime is chosen so a rotation happens anyway well within that horizon.
 - `keyorix doctor` already reports the negotiated group (`tlsinspect.go:39-44`); `admin tls status`
@@ -582,4 +582,4 @@ HARDEN-HTTP-1 first. PR-3 and PR-7 touch `internal/config/config.go` (hot file):
 This ADR enforces nothing yet. The facts in §1 were read on main at `36325a505`. Statements about
 RFC 5280 trust-anchor constraint processing, browser and OS verifier behaviour, Firefox's store and
 the per-OS trust commands are general knowledge and are to be confirmed by the verifier matrix (§3)
-before this ADR is accepted.
+before `private-ca` ships (acceptance of the decisions does not wait for it).
