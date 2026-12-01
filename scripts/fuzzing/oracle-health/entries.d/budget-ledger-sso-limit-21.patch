@@ -1,0 +1,13 @@
+diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
+index 075be5128..72c8fce66 100644
+--- a/internal/core/rate_limit.go
++++ b/internal/core/rate_limit.go
+@@ -306,7 +306,7 @@ func (c *KeyorixCore) RecordPasswordResetAttempt(ctx context.Context, ip string)
+ const ssoRateLimitPrefix = "sso:" // NOSONAR
+ 
+ // SSOBeginMaxAttempts is the request budget per IP within SSOBeginWindow.
+-const SSOBeginMaxAttempts = 20
++const SSOBeginMaxAttempts = 21
+ 
+ // SSOBeginWindow is the sliding window over which attempts are counted.
+ const SSOBeginWindow = 15 * time.Minute

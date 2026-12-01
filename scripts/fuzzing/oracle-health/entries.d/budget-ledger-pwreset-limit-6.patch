@@ -1,0 +1,13 @@
+diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
+index 075be5128..d156ef2e5 100644
+--- a/internal/core/rate_limit.go
++++ b/internal/core/rate_limit.go
+@@ -264,7 +264,7 @@ const (
+ 	// PasswordResetWindow. Deliberately tighter than LoginMaxAttempts: each
+ 	// request potentially triggers a real outbound email, so the budget is a
+ 	// mail-bombing defense, not just a guess-throttle.
+-	PasswordResetMaxAttempts = 5
++	PasswordResetMaxAttempts = 6
+ 	// PasswordResetWindow is the sliding window over which attempts are counted.
+ 	PasswordResetWindow = 15 * time.Minute
+ )

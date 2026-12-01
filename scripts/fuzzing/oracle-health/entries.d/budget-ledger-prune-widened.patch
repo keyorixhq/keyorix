@@ -1,0 +1,13 @@
+diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
+index 075be5128..4d03878e1 100644
+--- a/internal/core/rate_limit.go
++++ b/internal/core/rate_limit.go
+@@ -230,7 +230,7 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
+ // equivalent of at all.
+ func (c *KeyorixCore) PruneLoginAttempts(ctx context.Context, before time.Time, actorID uint) (int64, error) {
+ 	cutoff := c.now().Add(-LoginWindow)
+-	if !before.IsZero() && before.Before(cutoff) {
++	if !before.IsZero() {
+ 		cutoff = before
+ 	}
+ 
