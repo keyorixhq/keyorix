@@ -173,5 +173,16 @@ container above with `ssl = on`):
 - `admin backup` ran beside the running server (78 tables, 2 key files); `admin restore` of that
   archive into a second database ended with `verify-audit on the restored database: VALID`.
 
-Not run on a release: `admin init --storage-type postgres` (no release has the flag yet) and the
-field form (Form B) with `ssl_root_cert`.
+Verified 2026-12-01 on v0.97.0 (the release binary `keyorix-server-airgap_linux_amd64`, PostgreSQL
+17 with `ssl = on` and a throwaway CA, on the e2e VM inside a network namespace that has only
+loopback; evidence in [airgap-proof.md](airgap-proof.md)):
+
+- `admin init --storage-type postgres` exists in the release: it printed `Config written with
+  storage.type: postgres and no SQLite file` and no `keyorix.db` was created.
+- DSN form with `sslmode=verify-full` and `sslrootcert=<ca.pem>` (`host=localhost`), password from
+  `KEYORIX_DB_PASSWORD_FILE`: `admin init`, `admin encryption init`, `admin migrate` ran,
+  `admin validate --posture` printed `No deviations found.`, the server started, a secret was
+  created and read back, `keyorix audit verify` reported the chain `VALID` and `admin backup`
+  wrote an archive (80 tables, 2 key files) beside the running server.
+
+Not run on a release: the field form (Form B) with `ssl_root_cert`.
