@@ -565,7 +565,7 @@ design is needed and sufficient. This matrix must pass before `private-ca` becom
 
 | PR | Content | Size | Security path (Andrei's gate) |
 |---|---|---|---|
-| PR-1 | This ADR (docs only) | ~590 lines docs | no |
+| PR-1 | This ADR (docs only) | ~650 lines docs | no |
 | PR-2 | `internal/localca`: pure package, CA/issuer/leaf templates, name constraints, verify helpers; no wiring | ~350 + tests | **yes** (crypto) |
 | PR-3 | `server.certificates` config block, validation, `config.d` fragments; legacy = absent; no behaviour change | ~250 + tests | yes (config validation) |
 | PR-4 | private-ca wiring: `tls_ca` table + encrypted storage, first-start creation under lock, root-key export (TTY prompt, env/file passphrase, fail closed without one) and `root_key: discard` opt-in, in-memory renewing `GetCertificate` source, audit events, banner, `admin tls status` | ~450 + tests | **yes** (keys, storage, TLS) |
