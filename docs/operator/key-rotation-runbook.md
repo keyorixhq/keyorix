@@ -235,7 +235,9 @@ carried over, not cleared.
 - **Older checkpoints and the key you verify with.** `rotate-kek` writes the fresh checkpoint
   itself ("a fresh checkpoint is signed under it when the chain verified"); no separate command
   is needed. What reads differently afterwards is which key you hand to `verify-audit`
-  (reproduced on SQLite with the native binary, one checkpoint exported before the rotation):
+  (reproduced on SQLite with the native binary, one checkpoint exported before the rotation;
+  the three rows are pinned by `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` in
+  `internal/encryptionops`, which drives `rotate-kek` and the verifier `verify-audit` calls):
 
   | `verify-audit` run against the rotated database | Result |
   |---|---|

@@ -428,9 +428,11 @@ applies to a key change by an older binary, where checkpoints signed before it n
 verify under the new key. Online, that reads as "does not verify under the current signing key ... a KEK-provider
 migration occurred and no fresh checkpoint has been written yet", and a checkpoint write
 under the new key (the scheduler, or `keyorix audit checkpoint`) re-baselines it, provided
-the chain itself walks clean. Offline, `verify-audit` has no notion of key versions and
-reports the same mismatch as BROKEN, so compare the key version on the `Checkpoint:` line
-with your rotation history before reading it as tampering. See
+the chain itself walks clean. Offline, `verify-audit` reports the same mismatch as BROKEN when the key you
+supply is not the one that signed the newest checkpoint and high-water mark, so compare the key
+version on the `Checkpoint:` line with your rotation history before reading it as tampering.
+After a key change by the current binary, verify with the new key and pass the old one with
+`--previous-checkpoint-key-file` (section 8). See
 [key-rotation-runbook.md](key-rotation-runbook.md).
 
 On an install that has had a **retention purge**, a key change that did not carry the state
@@ -698,8 +700,12 @@ after the break is not notarised: decide soon.
 - A tail truncation is sealed against the newest certification the database still holds. If
   rows were written after the truncation on SQLite and reused the lost ids, the certified head
   reads rewritten and the command refuses; seal before restarting the server when you can.
-- `verify-audit` has no key-version awareness, so a pre-rotation checkpoint under a rotated KEK
-  reads BROKEN offline (section 4c).
+- After a `rotate-kek` or `migrate-provider`, a checkpoint exported before it reads BROKEN offline
+  when verified with the **old** key alone (a key mismatch, not tampering). With the new key it reads
+  VALID and the pre-rotation export stays unauthenticated; add the old key with
+  `--previous-checkpoint-key-file` to authenticate it (key-rotation-runbook.md section 5,
+  `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` in `internal/encryptionops`). There is no
+  per-checkpoint key-version lookup: keep every old checkpoint key with the exports it signed.
 - **Known limitation (product decision pending):** there is no marked chain-segment restart after a
   verified break. `accept-loss` seals rows that are gone; a break caused by a **modified** row
   stays broken in every report and every checkpoint stays refused, so the only ways forward are the
