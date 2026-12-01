@@ -239,7 +239,9 @@ carried over, not cleared.
 - **Older checkpoints and the key you verify with.** `rotate-kek` writes the fresh checkpoint
   itself ("a fresh checkpoint is signed under it when the chain verified"); no separate command
   is needed. What reads differently afterwards is which key you hand to `verify-audit`
-  (reproduced on SQLite with the native binary, one checkpoint exported before the rotation):
+  (reproduced on SQLite with the native binary, one checkpoint exported before the rotation;
+  the three rows are pinned by `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` in
+  `internal/encryptionops`, which drives `rotate-kek` and the verifier `verify-audit` calls):
 
   | `verify-audit` run against the rotated database | Result |
   |---|---|
@@ -296,7 +298,13 @@ made since the archive was taken. Whichever you choose, do not rotate with an N-
 
 Every one of these leaves exactly one DEK under which every row decrypts. Rehearsed on SQLite
 with the commands below (DEK-ROTATE-SAFETY-1); the PostgreSQL fence and epoch steps are covered
-by the pg-gated tests named in `internal/encryption/INVARIANTS.d/`, not by a drill.
+by the pg-gated tests named in `internal/encryption/INVARIANTS.d/`, not by a drill. The first row
+is pinned in `internal/encryption` for both of its causes: a row damaged before the rotation
+(`TestRotateDEKWithSweep_RowCorruptedAtRest_CommitsNothing`: the canary refuses a damaged secret
+version, the sweep a damaged row of another table after it has rewritten the secret versions) and
+a rewrite the new DEK cannot open (`TestRotateDEKWithSweep_PreCommitVerify_UndecryptableRewrapCommitsNothing`).
+In each case nothing is committed, `dek.key.pending` and the redo marker are gone, and the old DEK
+on disk still decrypts every undamaged row.
 
 | What you see | State | What to do | What is lost |
 |---|---|---|---|

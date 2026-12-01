@@ -493,16 +493,8 @@ func TestGetSystemInfo_WithConfig_S22(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// GetAuditLogs — unauthenticated / permission-denied / success
+// GetAuditLogs — success (permission-denied: audit_service_test.go)
 // ---------------------------------------------------------------------------
-
-func TestGetAuditLogs_PermissionDenied_S22(t *testing.T) {
-	svc := newAuditService(t)
-	ctx := authCtx(7, "nobody")
-	_, err := svc.GetAuditLogs(ctx, &pb.GetAuditLogsRequest{})
-	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-}
 
 func TestGetAuditLogs_Success_S22(t *testing.T) {
 	svc := newAuditService(t)

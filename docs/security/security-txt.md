@@ -12,26 +12,28 @@ which is not part of this repository, so **publishing is a hosting change that
 this repository cannot make**. Copy the file unchanged to that path (and
 `/security.txt`), over HTTPS, `Content-Type: text/plain; charset=utf-8`.
 
-### Status and how to publish it
+### Decision and product behaviour
 
-As of 2026-11-18 nothing in this repository serves the file: `web/public/` has no
-`.well-known/` directory, no route in the product server returns it, and no
-workflow deploys it. Whether the marketing site already carries a copy has not
-been checked from here (the site is outside this repository).
+Decided by Andrei on 2026-11-28 (ask `pilot-securitytxt-serve-from-product`, option a): the
+file stays **off the product server** and is published on keyorix.com only. The product
+answers a clean **404** for both paths, so a scanner pointed at a customer's instance gets a
+"no security.txt here" answer rather than the dashboard's `index.html` (the single-page-app
+fallback, which was a `200 text/html` and is not a valid security.txt).
 
-Re-checked on 2026-11-28 against the server built from `origin/main` (`476a87938`, native
-SQLite install, self-signed TLS): `curl -sk -o /dev/null -w '%{http_code} %{content_type}'
-https://localhost:8080/.well-known/security.txt` prints `200 text/html; charset=utf-8`, and
-`/security.txt` prints the same. The product server answers both paths with the dashboard's
-`index.html` (the single-page-app fallback), not with this file. A scanner that fetches the
-path therefore gets a 200 whose body is HTML, which is not a valid security.txt, and not a
-clean 404 either.
+The 404 is in place in each way the product serves its web build, for these two exact paths only:
 
-**Open decision (Andrei):** keep the file off the product server (the reasons below still
-hold, and the decision stays as it was) or serve it from the product build anyway. If it is
-served from the product, the `Canonical` line cannot name `keyorix.com`, so it needs a
-per-deployment value or an `Expires` the operator renews; neither exists today. Until that
-is decided, publishing is the website task below.
+- Native server and single-binary build: `registerWebUI` in `server/http/router.go` checks
+  `isSecurityTxtPath` before the SPA fallback (any method, JSON 404 body, never `text/html`).
+  Tests: `server/http/webui_security_txt_test.go`.
+- Docker image: `location = /.well-known/security.txt` and `location = /security.txt` in
+  `web/nginx.conf` (`return 404`). An exact-match location outranks the `location ~ /\.`
+  dot-path deny, so these two paths move from 403 to 404 and every other dot path stays 403.
+- Helm chart: the same two locations in `deploy/helm/keyorix/templates/web-config.yaml`.
+  Tests for both nginx configs: `deploy/security_txt_nginx_test.go`.
+
+Publishing is therefore the website task below (the `keyorixhq/keyorix-landing` repository).
+As of 2026-12-01 the file is not deployed from this repository, and whether the live site
+carries a copy is outside what this repository can show.
 
 To publish it on the website:
 
@@ -56,10 +58,8 @@ there was considered and rejected:
 - The file carries an `Expires` date. A file baked into a versioned image goes
   stale in every image already deployed, and an expired file must be ignored by
   clients.
-- It would need real changes: `web/nginx.conf` denies every path starting with a
-  dot (`location ~ /\.`), so `/.well-known/` would return 403 until an exact-match
-  location was added, and the embedded server build (`server/webui`) would need
-  the same treatment.
+- Serving it from the product would need a per-deployment `Canonical` and an `Expires` the
+  operator renews; neither exists, and the decision above is not to build them.
 
 ## Renewal
 

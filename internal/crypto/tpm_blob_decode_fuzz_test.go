@@ -21,14 +21,11 @@ const tpmDecodeAllocCap = 1 << 20
 
 // decodeSealedPublic and decodeSealedPrivate are the two decode calls
 // TPMKeyProvider.unseal makes on the bytes read from the sealed-blob file, before
-// it opens the TPM. They are the seam a red-proof swaps.
+// it opens the TPM. They ARE the provider's own functions (unmarshalSealedPublic and
+// unmarshalSealedPrivate), held in variables only so a red-proof can swap them.
 var (
-	decodeSealedPublic = func(b []byte) (*tpm2.TPM2BPublic, error) {
-		return tpm2.Unmarshal[tpm2.TPM2BPublic](b)
-	}
-	decodeSealedPrivate = func(b []byte) (*tpm2.TPM2BPrivate, error) {
-		return tpm2.Unmarshal[tpm2.TPM2BPrivate](b)
-	}
+	decodeSealedPublic  = unmarshalSealedPublic
+	decodeSealedPrivate = unmarshalSealedPrivate
 )
 
 // FuzzTPMSealedBlobDecode fuzzes the decode step of the TPM KEK provider's unseal
@@ -59,10 +56,8 @@ var (
 // see FuzzTPMUnsealHostileResponse for the TPM side); the private's inner
 // encrypted structure (go-tpm treats TPM2B_PRIVATE as opaque bytes); whether a
 // decoded public describes a sensible sealed object (attributes, policy); go-tpm's
-// command marshalling; the provider's own decode calls (decodeSealedPublic and
-// decodeSealedPrivate mirror tpm_provider.go's two tpm2.Unmarshal calls instead of
-// calling unseal, so a change there does not reach this target until the mirror
-// is updated). Inputs are capped at 8 KiB per field.
+// command marshalling; the rest of unseal (the decode functions are the provider's
+// own, but the TPM calls that follow them are not run here). Inputs are capped at 8 KiB per field.
 func FuzzTPMSealedBlobDecode(f *testing.F) {
 	pub := tpm2.Marshal(tpm2.New2B(tpm2.TPMTPublic{
 		Type:    tpm2.TPMAlgKeyedHash,

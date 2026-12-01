@@ -57,6 +57,10 @@ func FuzzParseHighWater(f *testing.F) {
 			if cp.SealDigest == "" {
 				t.Fatalf("ParseHighWater accepted a v2 mark with an empty SealDigest from %q", val)
 			}
+		} else if cp.SealDigest != "" {
+			// A seal digest only exists on a v2 mark, which carries at least one seal. Without
+			// this arm a v2 mark with a zero count slipped past: Seals==0 skipped the block above.
+			t.Fatalf("ParseHighWater accepted a mark with a SealDigest but Seals=0 from %q", val)
 		}
 	})
 }

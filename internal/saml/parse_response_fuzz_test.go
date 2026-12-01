@@ -174,6 +174,15 @@ func FuzzParseResponse(f *testing.F) {
 		f.Add(validResponse[:len(validResponse)-8]) // truncated
 		f.Add(validResponse + "QUFB")               // trailing garbage
 	}
+	// Signed response followed by bytes after its root element. The signature covers only
+	// the assertion, so the library alone accepts these; the epilogue check is what refuses
+	// them. (The "trailing garbage" seed above is appended to the base64 text, after the
+	// padding, so it fails to decode and never reaches that check.)
+	if signed, derr := base64.StdEncoding.DecodeString(validResponse); derr == nil {
+		f.Add(base64.StdEncoding.EncodeToString(append(append([]byte{}, signed...), "<!-- tail -->"...)))
+		f.Add(base64.StdEncoding.EncodeToString(append(append([]byte{}, signed...), "<x/>"...)))
+		f.Add(base64.StdEncoding.EncodeToString(append(append([]byte{}, signed...), " tail"...)))
+	}
 	// Library-failure seed (#4750): well-formed, one Assertion with one Subject/NameID and
 	// one Conditions, no signature. It passes the epilogue and strict-shape pre-checks and
 	// is refused by the library, the one branch where ParseResponse could hand back

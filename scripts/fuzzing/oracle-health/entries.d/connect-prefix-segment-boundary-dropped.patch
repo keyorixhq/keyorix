@@ -1,0 +1,13 @@
+diff --git a/internal/core/ports/ports.go b/internal/core/ports/ports.go
+index f504ab3e8..d876eed08 100644
+--- a/internal/core/ports/ports.go
++++ b/internal/core/ports/ports.go
+@@ -91,7 +91,7 @@ func RefWithinPrefix(p, ref string) bool {
+ 	if strings.HasSuffix(p, "/") {
+ 		return true
+ 	}
+-	return ref[len(p)] == '/'
++	return true
+ }
+ 
+ // RotationExecutor applies a new credential to an upstream system during

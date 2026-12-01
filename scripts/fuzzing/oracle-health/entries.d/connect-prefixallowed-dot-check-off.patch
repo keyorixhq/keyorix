@@ -1,0 +1,13 @@
+diff --git a/internal/connect/connect.go b/internal/connect/connect.go
+index 1e54dbd2e..c6787f843 100644
+--- a/internal/connect/connect.go
++++ b/internal/connect/connect.go
+@@ -40,7 +40,7 @@ func RefHasDotSegment(ref string) bool {
+ // traversal-shaped ref is rejected outright, before the prefix comparison, so it can
+ // never be considered "allowed" regardless of the configured allowlist.
+ func prefixAllowed(allowed []string, ref string) bool {
+-	if RefHasDotSegment(ref) {
++	if RefHasDotSegment(ref) && false {
+ 		return false
+ 	}
+ 	if len(allowed) == 0 {

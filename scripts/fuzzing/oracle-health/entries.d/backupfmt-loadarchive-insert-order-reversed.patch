@@ -1,0 +1,14 @@
+diff --git a/internal/backupfmt/loader.go b/internal/backupfmt/loader.go
+index 7cf522373..25f07ddfe 100644
+--- a/internal/backupfmt/loader.go
++++ b/internal/backupfmt/loader.go
+@@ -286,6 +286,9 @@ func LoadArchiveWithProgress(db *gorm.DB, manifest Manifest, stagingDir string,
+ 	// come from the same element as the model, never from a parallel slice
+ 	// in a different (registry) order (#3086).
+ 	byName := modelsByTypeName()
++	for i, j := 0, len(order)-1; i < j; i, j = i+1, j-1 {
++		order[i], order[j] = order[j], order[i]
++	}
+ 
+ 	archivedByTable := make(map[string]TableEntry, len(manifest.Tables))
+ 	for _, te := range manifest.Tables {

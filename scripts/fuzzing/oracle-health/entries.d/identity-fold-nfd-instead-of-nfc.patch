@@ -1,0 +1,13 @@
+diff --git a/internal/identity/identity.go b/internal/identity/identity.go
+index de382ddec..af69d5588 100644
+--- a/internal/identity/identity.go
++++ b/internal/identity/identity.go
+@@ -68,7 +68,7 @@ var ErrEmpty = errors.New("name must not be empty")
+ // precis.UsernameCaseMapped's Identifier class, which rejects them) since
+ // usernames/role/group/project names in this codebase are permitted to
+ // contain spaces today (see internal/core/catalog.go's validateIdentifier).
+-var foldedProfile = precis.NewFreeform(precis.LowerCase(), precis.Norm(norm.NFC))
++var foldedProfile = precis.NewFreeform(precis.LowerCase(), precis.Norm(norm.NFD))
+ 
+ // FoldedName is a case-folded, NFC-normalized identity string — the display
+ // form as the user typed it, and the folded form used for storage-key
