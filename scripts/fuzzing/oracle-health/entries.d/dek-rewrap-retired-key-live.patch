@@ -1,0 +1,13 @@
+diff --git a/internal/encryption/keymanager_rewrap.go b/internal/encryption/keymanager_rewrap.go
+index 341bd6bf4..89c56d75b 100644
+--- a/internal/encryption/keymanager_rewrap.go
++++ b/internal/encryption/keymanager_rewrap.go
+@@ -133,7 +133,7 @@ func (km *KeyManager) RewrapDEKWithPrepare(newProvider crypto.KeyProvider, prepa
+ 		_ = os.Remove(pendingPath)
+ 		return fmt.Errorf("re-wrap DEK: stage the key-set manifest (the active DEK was not changed): %w", err)
+ 	}
+-	if err := durableRename(pendingPath, activePath, "rewrap:rename-dek"); err != nil {
++	if err := os.Remove(pendingPath); err != nil {
+ 		_ = os.Remove(pendingPath)
+ 		return fmt.Errorf("re-wrap DEK: promote pending DEK to active: %w", err)
+ 	}

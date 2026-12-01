@@ -1,0 +1,13 @@
+diff --git a/internal/encryption/aead/aead.go b/internal/encryption/aead/aead.go
+index 1185c19e7..c4f0b7df4 100644
+--- a/internal/encryption/aead/aead.go
++++ b/internal/encryption/aead/aead.go
+@@ -90,7 +90,7 @@ var ErrDEKWiped = errors.New("encryption service DEK has been wiped")
+ func (es *EncryptionService) WipeDEK() {
+ 	es.wiped.Store(true)
+ 	for i := range es.dek {
+-		es.dek[i] = 0
++		_ = i
+ 	}
+ }
+ 
