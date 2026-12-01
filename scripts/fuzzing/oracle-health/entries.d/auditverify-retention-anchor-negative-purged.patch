@@ -1,0 +1,13 @@
+diff --git a/internal/auditverify/retention.go b/internal/auditverify/retention.go
+index c82680e34..de5b81632 100644
+--- a/internal/auditverify/retention.go
++++ b/internal/auditverify/retention.go
+@@ -87,7 +87,7 @@ func ParseRetentionAnchorValue(val string) (StoredRetentionAnchor, bool) {
+ 		return StoredRetentionAnchor{}, false
+ 	}
+ 	purged, err := strconv.ParseInt(parts[4], 10, 64)
+-	if err != nil || purged < 0 {
++	if err != nil {
+ 		return StoredRetentionAnchor{}, false
+ 	}
+ 	return StoredRetentionAnchor{Layout: "v2", RowID: id, PrevHash: parts[2], EntryHash: parts[3],

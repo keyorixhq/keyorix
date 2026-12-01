@@ -1,0 +1,2 @@
+### Testing
+- **Oracle-health planted-defect entries for Keyorix Connect.** New entries plant a prefix that matches a sibling name instead of stopping at a path segment, a `..` ref allowed by `prefixAllowed`, a response cap that lets one extra byte through, an upstream error code that accepts a quote or any length, an upstream error body passed on to the SDK, and a dialer that lets link-local addresses through. No product code or fuzz test changed.

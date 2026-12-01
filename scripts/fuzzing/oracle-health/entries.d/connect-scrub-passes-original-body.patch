@@ -1,0 +1,14 @@
+diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
+index e3d436c05..87050a47e 100644
+--- a/internal/connect/hardened_client.go
++++ b/internal/connect/hardened_client.go
+@@ -322,7 +322,8 @@ func scrubbedErrorBody(original []byte) string {
+ 	if json.Unmarshal(original, &parsed) == nil && validErrorCode(parsed.Error.Code) {
+ 		code = parsed.Error.Code
+ 	}
+-	return `{"error":{"code":"` + code + `","message":"upstream error response body suppressed"}}`
++	_ = code
++	return string(original)
+ }
+ 
+ func validErrorCode(s string) bool {

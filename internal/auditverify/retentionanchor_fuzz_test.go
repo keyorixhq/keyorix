@@ -44,6 +44,7 @@ func FuzzRetentionAnchorParse(f *testing.F) {
 	f.Add(true, uint64(7), "ph", "eh", "kv", "sg", int64(3))
 	f.Add(false, uint64(0), "p", "e", "k", "s", int64(0))
 	f.Add(true, uint64(9), "p", "e", "k", "s", int64(-1))
+	f.Add(true, uint64(0), "p", "e", "k", "s", int64(2)) // v2 anchor naming row 0
 
 	f.Fuzz(func(t *testing.T, isV2 bool, rowID uint64, prevHash, entryHash, keyVersion, sig string, purged int64) {
 		defer func() {

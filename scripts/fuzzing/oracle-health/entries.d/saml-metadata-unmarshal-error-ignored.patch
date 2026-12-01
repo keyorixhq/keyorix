@@ -1,0 +1,14 @@
+diff --git a/internal/saml/provider.go b/internal/saml/provider.go
+index a918fee1b..7cd113783 100644
+--- a/internal/saml/provider.go
++++ b/internal/saml/provider.go
+@@ -548,9 +548,6 @@ func parseIDPMetadata(data []byte) (*csaml.EntityDescriptor, error) {
+ 		}
+ 		return nil, errors.New("no IDPSSODescriptor in metadata")
+ 	}
+-	if err != nil {
+-		return nil, err
+-	}
+ 	if len(entity.IDPSSODescriptors) == 0 {
+ 		return nil, errors.New("metadata has no IDPSSODescriptor")
+ 	}

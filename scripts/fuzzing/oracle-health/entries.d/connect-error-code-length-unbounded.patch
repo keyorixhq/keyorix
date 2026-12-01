@@ -1,0 +1,13 @@
+diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
+index e3d436c05..0fb36cabb 100644
+--- a/internal/connect/hardened_client.go
++++ b/internal/connect/hardened_client.go
+@@ -326,7 +326,7 @@ func scrubbedErrorBody(original []byte) string {
+ }
+ 
+ func validErrorCode(s string) bool {
+-	if s == "" || len(s) > 64 {
++	if s == "" || len(s) > 6400 {
+ 		return false
+ 	}
+ 	for i := 0; i < len(s); i++ {
