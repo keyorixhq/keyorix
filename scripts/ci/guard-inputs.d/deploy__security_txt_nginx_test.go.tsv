@@ -1,0 +1,1 @@
+deploy/security_txt_nginx_test.go	web/nginx.conf,deploy/helm/keyorix/templates/web-config.yaml	the security.txt 404 locations in the web nginx config and the rendered Helm web ConfigMap

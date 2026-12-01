@@ -1,0 +1,14 @@
+diff --git a/internal/identity/identity.go b/internal/identity/identity.go
+index de382ddec..5cadbb6bf 100644
+--- a/internal/identity/identity.go
++++ b/internal/identity/identity.go
+@@ -124,7 +124,8 @@ func NewAddressName(raw string) (AddressName, error) {
+ 	if err != nil {
+ 		return AddressName{}, invalidNameError(addressProfile, raw, err)
+ 	}
+-	return AddressName{value: v}, nil
++	lv, _ := precis.NewFreeform(precis.LowerCase()).String(v)
++	return AddressName{value: lv}, nil
+ }
+ 
+ // String returns the NFC-normalized value — the single form to store and

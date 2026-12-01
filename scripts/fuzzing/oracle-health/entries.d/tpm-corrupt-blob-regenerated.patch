@@ -1,0 +1,14 @@
+diff --git a/internal/crypto/tpm_provider.go b/internal/crypto/tpm_provider.go
+index bccda1273..95170b1c7 100644
+--- a/internal/crypto/tpm_provider.go
++++ b/internal/crypto/tpm_provider.go
+@@ -115,7 +115,8 @@ func (p *TPMKeyProvider) KEK() ([]byte, error) {
+ 	}
+ 	var blob tpmSealedBlob
+ 	if jerr := json.Unmarshal(data, &blob); jerr != nil {
+-		return nil, fmt.Errorf("tpm key provider: corrupt sealed blob %s: %w", p.blobPath, jerr)
++		_ = jerr
++		return p.generateAndSeal()
+ 	}
+ 	kek, uerr := p.unseal(blob)
+ 	if uerr != nil {

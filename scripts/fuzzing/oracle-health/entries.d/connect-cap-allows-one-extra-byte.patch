@@ -1,0 +1,13 @@
+diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
+index e3d436c05..4695e7e0b 100644
+--- a/internal/connect/hardened_client.go
++++ b/internal/connect/hardened_client.go
+@@ -181,7 +181,7 @@ func (c *cappedBodyReader) Read(p []byte) (int, error) {
+ 		p = p[:c.remaining+1]
+ 	}
+ 	n, err := c.r.Read(p)
+-	if int64(n) <= c.remaining {
++	if int64(n) <= c.remaining+1 {
+ 		c.remaining -= int64(n)
+ 		c.err = err
+ 		return n, err

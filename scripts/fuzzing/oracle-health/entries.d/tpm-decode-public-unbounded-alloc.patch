@@ -1,0 +1,15 @@
+diff --git a/internal/crypto/tpm_provider.go b/internal/crypto/tpm_provider.go
+index 842961d2e..144afd4ac 100644
+--- a/internal/crypto/tpm_provider.go
++++ b/internal/crypto/tpm_provider.go
+@@ -211,7 +211,10 @@ func (p *TPMKeyProvider) seal(secret []byte) (tpmSealedBlob, error) {
+ // unmarshalSealedPublic and unmarshalSealedPrivate are the two decode calls unseal makes on the bytes read
+ // from the sealed-blob file, before it opens the TPM. They are separate functions so FuzzTPMSealedBlobDecode
+ // drives the provider's own decode, not a copy of it.
++var tpmDecodeSink []byte
++
+ func unmarshalSealedPublic(b []byte) (*tpm2.TPM2BPublic, error) {
++	tpmDecodeSink = make([]byte, 4<<20)
+ 	return tpm2.Unmarshal[tpm2.TPM2BPublic](b)
+ }
+ 
