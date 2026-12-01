@@ -28,7 +28,7 @@ func newTestRoot(t *testing.T, names []string) *RootKey {
 }
 
 // keyBytes is the 32-byte big-endian private scalar, for "is it in there" scans.
-func keyBytes(r *RootKey) []byte { return r.key.D.FillBytes(make([]byte, 32)) }
+func keyBytes(r *RootKey) []byte { return append([]byte(nil), r.scalar...) }
 
 func TestParseRootKeyMode(t *testing.T) {
 	var zero RootKeyMode
@@ -89,7 +89,11 @@ func TestRootKeyExport_BlobHoldsNoPlaintextKey(t *testing.T) {
 	if bytes.Contains(blob, keyBytes(r)) {
 		t.Fatal("the private scalar appears in the export blob in the clear")
 	}
-	der, _ := x509.MarshalPKCS8PrivateKey(r.key)
+	key, err := r.signer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
 	if bytes.Contains(blob, der) || bytes.Contains(blob, der[:24]) {
 		t.Fatal("the PKCS#8 encoding (or its header) appears in the export blob")
 	}
@@ -187,9 +191,9 @@ func TestNewRoot_Refusals(t *testing.T) {
 
 func TestSignIssuerAndZero_WipesTheRootKey(t *testing.T) {
 	r := newTestRoot(t, labNames)
-	words := r.key.D.Bits() // shares the backing array with the key
-	if len(words) == 0 {
-		t.Fatal("test premise: the scalar has words")
+	scalar := r.scalar // shares the backing array with the key held by the root
+	if len(scalar) != 32 || bytes.Equal(scalar, make([]byte, 32)) {
+		t.Fatal("test premise: a 32-byte non-zero scalar")
 	}
 	issuerKey := genKey(t)
 	der, err := r.SignIssuerAndZero(&issuerKey.PublicKey, testOpts(labNames))
@@ -199,10 +203,8 @@ func TestSignIssuerAndZero_WipesTheRootKey(t *testing.T) {
 	if !r.Zeroed() {
 		t.Fatal("the root key must be wiped after signing")
 	}
-	for i, w := range words {
-		if w != 0 {
-			t.Fatalf("word %d of the private scalar survived the wipe", i)
-		}
+	if !bytes.Equal(scalar, make([]byte, 32)) {
+		t.Fatal("the private scalar buffer was not overwritten with zeros")
 	}
 	// The issuer it signed is good.
 	if err := VerifyIssuer(der, r.certDER, testOpts(labNames)); err != nil {

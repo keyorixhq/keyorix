@@ -116,8 +116,9 @@ func CreateCA(p CAParams) (*NewCA, error) {
 // lives until the root does and no longer (ADR-126 2.3).
 func (r *RootKey) SignIssuerAndZero(pub *ecdsa.PublicKey, o VerifyOptions) ([]byte, error) {
 	defer r.zero()
-	if r.key == nil {
-		return nil, newError(ProblemRootKeyGone, nil, nil, "the root key has already been wiped from memory")
+	key, err := r.signer()
+	if err != nil {
+		return nil, err
 	}
 	names, err := ParseNames(o.Names)
 	if err != nil {
@@ -141,7 +142,7 @@ func (r *RootKey) SignIssuerAndZero(pub *ecdsa.PublicKey, o VerifyOptions) ([]by
 	if tmpl.NotBefore.Before(r.cert.NotBefore) {
 		tmpl.NotBefore = r.cert.NotBefore
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, r.cert, pub, r.key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, r.cert, pub, key)
 	if err != nil {
 		return nil, newError(ProblemKeyGeneration, err, nil, "the issuer certificate could not be signed")
 	}

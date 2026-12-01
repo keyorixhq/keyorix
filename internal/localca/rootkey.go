@@ -12,27 +12,11 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/pem"
-	"math/big"
 	"time"
 )
 
 // wipe overwrites b. Best effort; see RootKey.zero.
-func wipe(b []byte) {
-	for i := range b {
-		b[i] = 0
-	}
-}
-
-func zeroBig(b *big.Int) {
-	if b == nil {
-		return
-	}
-	w := b.Bits()
-	for i := range w {
-		w[i] = 0
-	}
-	b.SetInt64(0)
-}
+func wipe(b []byte) { clear(b) }
 
 // RootKeyMode says what happens to the root key after the issuer is signed
 // (ADR-126 2.3, decision 2). The zero value is RootKeyExport: an absent setting
@@ -97,10 +81,27 @@ const (
 // RootKey is the in-memory root of a CA being created or re-issued. Its private
 // key is reachable only through the methods below: ExportEncrypted,
 // VerifyExport-style checks and SignIssuerAndZero. There is no accessor.
+//
+// The key is held as its 32-byte P-256 scalar, a buffer this package owns and
+// wipes; an *ecdsa.PrivateKey is rebuilt from it only for the instant of one
+// signature or export (crypto/ecdsa gives no way to wipe its own copies, and
+// ecdsa.PrivateKey.D is deprecated for exactly that kind of use).
 type RootKey struct {
 	cert    *x509.Certificate
 	certDER []byte
-	key     *ecdsa.PrivateKey
+	scalar  []byte
+}
+
+// signer rebuilds the transient signing key from the scalar.
+func (r *RootKey) signer() (*ecdsa.PrivateKey, error) {
+	if r.scalar == nil {
+		return nil, newError(ProblemRootKeyGone, nil, nil, "the root key has already been wiped from memory")
+	}
+	k, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), r.scalar)
+	if err != nil {
+		return nil, newError(ProblemKeyGeneration, err, nil, "the root key in memory is not a valid P-256 key")
+	}
+	return k, nil
 }
 
 // NewRoot generates a root key and its self-signed certificate for names.
@@ -130,7 +131,11 @@ func NewRoot(names []string, lifetime time.Duration, o VerifyOptions) (*RootKey,
 	if err != nil {
 		return nil, newError(ProblemMalformedCert, err, nil, "the new root certificate could not be read back")
 	}
-	return &RootKey{cert: cert, certDER: der, key: key}, nil
+	scalar, err := key.Bytes()
+	if err != nil {
+		return nil, newError(ProblemKeyGeneration, err, nil, "the new root key could not be read back")
+	}
+	return &RootKey{cert: cert, certDER: der, scalar: scalar}, nil
 }
 
 // CertDER returns the root certificate (public).
@@ -144,36 +149,32 @@ func newKey() (*ecdsa.PrivateKey, error) {
 	return k, nil
 }
 
-// zero wipes the private scalar. Best effort, and honest about it: it clears the
-// words behind the big.Int and resets it, which removes the copy this package
-// holds; the Go runtime gives no guarantee about copies made inside crypto/ecdsa
-// or by the garbage collector. The defence in depth is that the key is never
-// written anywhere.
+// zero wipes the private scalar buffer. Best effort, and honest about it: it
+// removes the copy this package holds for the longest time; the Go runtime gives
+// no guarantee about the short-lived copies inside crypto/ecdsa or made by the
+// garbage collector. The defence in depth is that the key is never written
+// anywhere except the operator's encrypted export.
 func (r *RootKey) zero() {
-	if r.key == nil {
-		return
-	}
-	zeroBig(r.key.D)
-	zeroBig(r.key.X)
-	zeroBig(r.key.Y)
-	r.key = nil
+	wipe(r.scalar)
+	r.scalar = nil
 }
 
 // Zeroed reports whether the key has been wiped.
-func (r *RootKey) Zeroed() bool { return r.key == nil }
+func (r *RootKey) Zeroed() bool { return r.scalar == nil }
 
 // ExportEncrypted returns the root key as a PEM blob encrypted under
 // passphrase. It is the only form in which this package lets a root key leave
 // memory. It does not zero the key; SignIssuerAndZero does.
 func (r *RootKey) ExportEncrypted(passphrase []byte) ([]byte, error) {
-	if r.key == nil {
-		return nil, newError(ProblemRootKeyGone, nil, nil, "the root key has already been wiped from memory")
+	key, err := r.signer()
+	if err != nil {
+		return nil, err
 	}
 	if len(passphrase) < MinPassphraseLen {
 		return nil, newError(ProblemPassphraseTooShort, nil, nil,
 			"the root key passphrase is too short: use at least %d characters", MinPassphraseLen)
 	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(r.key)
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return nil, newError(ProblemSealFailed, err, nil, "the root key could not be encoded for export")
 	}
@@ -221,16 +222,16 @@ func OpenRootKeyExport(blob, passphrase, rootCertDER []byte) (*RootKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := decryptExport(blob, passphrase)
+	scalar, pub, err := decryptExport(blob, passphrase)
 	if err != nil {
 		return nil, err
 	}
-	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	if !ok || !pub.Equal(&key.PublicKey) {
-		zeroBig(key.D)
+	certPub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok || !certPub.Equal(pub) {
+		wipe(scalar)
 		return nil, newError(ProblemRootKeyMismatch, nil, nil, "this root key export belongs to a different root certificate")
 	}
-	return &RootKey{cert: cert, certDER: append([]byte(nil), rootCertDER...), key: key}, nil
+	return &RootKey{cert: cert, certDER: append([]byte(nil), rootCertDER...), scalar: scalar}, nil
 }
 
 // VerifyRootKeyExport is the read-back check of ADR-126 2.3: decrypt blob with
@@ -245,49 +246,54 @@ func VerifyRootKeyExport(blob, passphrase, rootCertDER []byte) error {
 	return nil
 }
 
-func decryptExport(blob, passphrase []byte) (*ecdsa.PrivateKey, error) {
+// decryptExport returns the root scalar and its public key.
+func decryptExport(blob, passphrase []byte) ([]byte, *ecdsa.PublicKey, error) {
 	malformed := func(why string) error {
 		return newError(ProblemExportMalformed, nil, nil, "the root key export is not readable: %s", why)
 	}
 	block, rest := pem.Decode(blob)
 	if block == nil || block.Type != exportPEMType || len(block.Headers) != 0 {
-		return nil, malformed("it is not a Keyorix root key export file")
+		return nil, nil, malformed("it is not a Keyorix root key export file")
 	}
 	if len(bytes.TrimSpace(rest)) != 0 {
-		return nil, malformed("unexpected data after the export")
+		return nil, nil, malformed("unexpected data after the export")
 	}
 	body := block.Bytes
 	if len(body) < headerLen+16 || string(body[:4]) != exportMagic {
-		return nil, malformed("it is truncated or damaged")
+		return nil, nil, malformed("it is truncated or damaged")
 	}
 	if body[4] != exportVersion || body[5] != kdfPBKDF2SHA256 {
-		return nil, malformed("it was written by a different version of Keyorix")
+		return nil, nil, malformed("it was written by a different version of Keyorix")
 	}
 	iter := int(binary.BigEndian.Uint32(body[6:10]))
 	if iter < ExportKDFIterations || iter > maxKDFIterations {
-		return nil, malformed("its key-derivation cost is outside the accepted range")
+		return nil, nil, malformed("its key-derivation cost is outside the accepted range")
 	}
 	if len(passphrase) < MinPassphraseLen {
-		return nil, newError(ProblemPassphraseTooShort, nil, nil,
+		return nil, nil, newError(ProblemPassphraseTooShort, nil, nil,
 			"the root key passphrase is too short: use at least %d characters", MinPassphraseLen)
 	}
 	aead, err := aeadFor(passphrase, body[10:10+saltLen], iter)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pkcs8, err := aead.Open(nil, body[10+saltLen:headerLen], body[headerLen:], body[:headerLen])
 	if err != nil {
-		return nil, newError(ProblemPassphraseWrong, err, nil,
+		return nil, nil, newError(ProblemPassphraseWrong, err, nil,
 			"the root key export could not be decrypted: the passphrase is wrong or the file is damaged")
 	}
 	defer wipe(pkcs8)
 	parsed, err := x509.ParsePKCS8PrivateKey(pkcs8)
 	if err != nil {
-		return nil, newError(ProblemExportMalformed, err, nil, "the decrypted root key is not a valid key")
+		return nil, nil, newError(ProblemExportMalformed, err, nil, "the decrypted root key is not a valid key")
 	}
 	key, ok := parsed.(*ecdsa.PrivateKey)
 	if !ok || key.Curve != elliptic.P256() {
-		return nil, newError(ProblemExportMalformed, nil, nil, "the decrypted root key is not an ECDSA P-256 key")
+		return nil, nil, newError(ProblemExportMalformed, nil, nil, "the decrypted root key is not an ECDSA P-256 key")
 	}
-	return key, nil
+	scalar, err := key.Bytes()
+	if err != nil {
+		return nil, nil, newError(ProblemExportMalformed, err, nil, "the decrypted root key is not a valid key")
+	}
+	return scalar, &key.PublicKey, nil
 }

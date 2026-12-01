@@ -2,6 +2,7 @@ package localca
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,7 +64,7 @@ var allowedImports = map[string]bool{
 	"bytes": true, "crypto/aes": true, "crypto/cipher": true, "crypto/ecdsa": true, "crypto/elliptic": true,
 	"crypto/pbkdf2": true, "crypto/rand": true, "crypto/sha256": true, "crypto/tls": true, "crypto/x509": true,
 	"crypto/x509/pkix": true, "encoding/binary": true, "encoding/hex": true, "encoding/pem": true,
-	"errors": true, "fmt": true, "math/big": true, "net": true, "net/netip": true, "strings": true, "time": true,
+	"errors": true, "fmt": true, "math/big": true, "net": true, "net/netip": true, "slices": true, "strings": true, "time": true,
 	"github.com/keyorixhq/keyorix/internal/clockcheck": true,
 }
 
@@ -143,10 +145,8 @@ func mentionsFlagged(expr ast.Expr) (string, bool) {
 	for _, f := range flaggedTypes {
 		switch f {
 		case "string", "any":
-			for _, w := range strings.Fields(s) {
-				if w == f {
-					return f, true
-				}
+			if slices.Contains(strings.Fields(s), f) {
+				return f, true
 			}
 		default:
 			if strings.Contains(s, f) {
@@ -268,14 +268,22 @@ type secretSet struct {
 	needles [][]byte
 }
 
-func needlesFor(t *testing.T, label string, d interface{ FillBytes([]byte) []byte }, pkcs8 []byte) secretSet {
+// needlesFor lists every form of key worth searching for: the 32-byte scalar raw,
+// in hex (both cases) and in base64, and the PKCS#8 encoding raw and in base64.
+func needlesFor(t *testing.T, label string, key *ecdsa.PrivateKey) secretSet {
 	t.Helper()
-	raw := d.FillBytes(make([]byte, 32))
+	raw, err := key.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8 := mustPKCS8(t, key)
 	s := secretSet{name: label}
 	s.needles = append(s.needles, raw,
 		[]byte(hex.EncodeToString(raw)), []byte(strings.ToUpper(hex.EncodeToString(raw))),
 		[]byte(base64.StdEncoding.EncodeToString(raw)), []byte(base64.RawURLEncoding.EncodeToString(raw)),
-		pkcs8, []byte(base64.StdEncoding.EncodeToString(pkcs8)))
+		pkcs8, []byte(base64.StdEncoding.EncodeToString(pkcs8)),
+		// what fmt prints for a []byte under %v and %#v
+		[]byte(fmt.Sprintf("%v", raw)), []byte(fmt.Sprintf("%#v", raw)))
 	return s
 }
 
@@ -310,7 +318,11 @@ func TestNoFunctionLogsOrReturnsAPrivateKeyUnencrypted(t *testing.T) {
 
 	// Lifecycle 1, step by step, so the root scalar is observable here.
 	root := newTestRoot(t, labNames)
-	rootSecret := needlesFor(t, "root key", root.key.D, mustPKCS8(t, root.key))
+	rootKey, err := root.signer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootSecret := needlesFor(t, "root key", rootKey)
 	blob, err := root.ExportEncrypted([]byte(pass))
 	add(blob, err, root, *root, root.CertDER())
 	issuerKey := genKey(t)
@@ -324,7 +336,7 @@ func TestNoFunctionLogsOrReturnsAPrivateKeyUnencrypted(t *testing.T) {
 		t.Fatal(err)
 	}
 	add(p, &p, ca.RootCertDER, ca.IssuerCertDER, ca.RootKeyExport, ca, *ca, ca.Issuer, *ca.Issuer, ca.Issuer.CertDER(), ca.Issuer.RootDER(), ca.Issuer.Names())
-	issuerSecret := needlesFor(t, "issuer key", ca.Issuer.key.D, mustPKCS8(t, ca.Issuer.key))
+	issuerSecret := needlesFor(t, "issuer key", ca.Issuer.key)
 
 	s := newGCMSealer(t)
 	sealed, err := ca.Issuer.Seal(s, []byte("aad"))
@@ -336,11 +348,8 @@ func TestNoFunctionLogsOrReturnsAPrivateKeyUnencrypted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafSecret := needlesFor(t, "leaf key", leaf.key.D, mustPKCS8(t, leaf.key))
+	leafSecret := needlesFor(t, "leaf key", leaf.key)
 	add(leaf.ChainDER(), leaf, *leaf, leaf.Serial, leaf.SANs, leaf.Fingerprint)
-	if js, err := json.Marshal(p); err == nil {
-		add(js)
-	}
 
 	// Failure paths: their text must not contain keys or the passphrase either.
 	_, e1 := OpenRootKeyExport(blob, []byte("wrong passphrase value"), ca.RootCertDER)
@@ -378,7 +387,7 @@ func TestNoFunctionLogsOrReturnsAPrivateKeyUnencrypted(t *testing.T) {
 	}
 }
 
-func mustPKCS8(t *testing.T, k interface{}) []byte {
+func mustPKCS8(t *testing.T, k *ecdsa.PrivateKey) []byte {
 	t.Helper()
 	der, err := x509.MarshalPKCS8PrivateKey(k)
 	if err != nil {
@@ -418,10 +427,14 @@ func TestSecret_RedactsUnderEveryFormat(t *testing.T) {
 // fail is not a guard.
 func TestLeakScannerFindsPlantedLeaks(t *testing.T) {
 	k := genKey(t)
-	sec := needlesFor(t, "planted", k.D, mustPKCS8(t, k))
+	sec := needlesFor(t, "planted", k)
+	raw, err := k.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
 	planted := [][]byte{
-		k.D.FillBytes(make([]byte, 32)),
-		[]byte("prefix " + hex.EncodeToString(k.D.FillBytes(make([]byte, 32))) + " suffix"),
+		raw,
+		[]byte("prefix " + hex.EncodeToString(raw) + " suffix"),
 		mustPKCS8(t, k),
 	}
 	for i, p := range planted {

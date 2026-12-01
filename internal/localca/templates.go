@@ -6,6 +6,7 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -143,14 +144,7 @@ func (n Names) withLoopback() ([]string, []net.IP) {
 	return dns, ips
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
+func contains(list []string, s string) bool { return slices.Contains(list, s) }
 
 // window computes NotBefore (now minus NotBeforeBackdate) and NotAfter.
 func window(now time.Time, lifetime, def time.Duration) (time.Time, time.Time, error) {

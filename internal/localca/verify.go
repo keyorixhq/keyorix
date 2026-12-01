@@ -147,12 +147,10 @@ func VerifyLeaf(chainDER [][]byte, rootDER []byte, o VerifyOptions) error {
 
 // mapX509Error turns a crypto/x509 verification error into a Problem.
 func mapX509Error(err error) error {
-	var unknown x509.UnknownAuthorityError
-	var inv x509.CertificateInvalidError
-	switch {
-	case errors.As(err, &unknown):
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
 		return newError(ProblemNotChained, err, nil, "the server certificate does not chain to this private CA's root through its issuer")
-	case errors.As(err, &inv):
+	}
+	if inv, ok := errors.AsType[x509.CertificateInvalidError](err); ok {
 		who := "a certificate in the chain"
 		if inv.Cert != nil {
 			who = fmt.Sprintf("the certificate %q", inv.Cert.Subject.CommonName)
@@ -169,8 +167,7 @@ func mapX509Error(err error) error {
 		}
 		return newError(ProblemNotChained, err, nil, "the server certificate chain is not valid: %s", inv.Detail)
 	}
-	var host x509.HostnameError
-	if errors.As(err, &host) {
+	if host, ok := errors.AsType[x509.HostnameError](err); ok {
 		return newError(ProblemNameNotCovered, err, []string{host.Host}, "the server certificate does not cover %q", host.Host)
 	}
 	return newError(ProblemNotChained, err, nil, "the server certificate chain could not be verified")

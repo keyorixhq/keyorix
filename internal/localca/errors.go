@@ -56,8 +56,7 @@ func newError(p Problem, cause error, names []string, format string, args ...any
 
 // ProblemOf returns the Problem of err when err is (or wraps) an *Error.
 func ProblemOf(err error) (Problem, bool) {
-	var e *Error
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Problem, true
 	}
 	return "", false

@@ -186,7 +186,7 @@ func TestIssueLeaf_FreshKeyAndSerialEachTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Serial == b.Serial || a.key.D.Cmp(b.key.D) == 0 {
+	if a.Serial == b.Serial || a.key.Equal(b.key) {
 		t.Fatal("each renewal needs a new serial and a new key")
 	}
 }
@@ -236,8 +236,8 @@ func TestLeaf_ServesARealTLSHandshake(t *testing.T) {
 	}
 	roots, _ := ca.pools(t)
 	c1, c2 := net.Pipe()
-	defer c1.Close()
-	defer c2.Close()
+	defer func() { _ = c1.Close() }()
+	defer func() { _ = c2.Close() }()
 	errc := make(chan error, 1)
 	go func() {
 		s := tls.Server(c1, &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
@@ -261,7 +261,8 @@ func TestIssuerSealAndOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	der, _ := x509.MarshalPKCS8PrivateKey(ca.Issuer.key)
-	if bytes.Contains(sealed, der) || bytes.Contains(sealed, ca.Issuer.key.D.FillBytes(make([]byte, 32))) {
+	scalar, _ := ca.Issuer.key.Bytes()
+	if bytes.Contains(sealed, der) || bytes.Contains(sealed, scalar) {
 		t.Fatal("the sealed issuer key holds the plaintext key")
 	}
 	o := testOpts(labNames)
