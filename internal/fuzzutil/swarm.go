@@ -139,10 +139,6 @@ func (s Swarm) Pick(raw int) int {
 // slice must not be mutated by the caller.
 func (s Swarm) Enabled() []int { return s.enabled }
 
-// Mask returns the raw mask this Swarm was built from; useful for logging which
-// features an execution ran with.
-func (s Swarm) Mask() uint64 { return s.mask }
-
 // IsFull reports whether every alphabet element is enabled — because the mask
 // was all-ones, selected density 1, or an empty selection fell back to the full
 // alphabet. Callers logging swarm diversity use this to tell a genuine

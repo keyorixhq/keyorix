@@ -43,7 +43,7 @@ const ALL_PERMISSION_OPTIONS = [
 // share never covers suspend/resume, expiry or read limits, moving, ownership,
 // rollback, classification, auto-rotation, re-sharing, ACLs or delete: those keep
 // needing a project role.
-export const PERMISSION_HINTS: Record<'read' | 'write', string> = {
+const PERMISSION_HINTS: Record<'read' | 'write', string> = {
     read: 'The recipient can read this secret.',
     write:
         'The recipient can read this secret, update its value and metadata (description, tags), and rotate it. ' +

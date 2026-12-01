@@ -74,18 +74,6 @@ const (
 	OpCompare
 )
 
-// String renders an Op for logs/labels.
-func (o Op) String() string {
-	switch o {
-	case OpGenerate:
-		return "generate"
-	case OpCompare:
-		return "compare"
-	default:
-		return "unknown"
-	}
-}
-
 // observer holds the installed invocation observer, or nil (the production
 // default). atomic.Pointer so SetObserver races a concurrent credential op
 // safely — the worst case is an in-flight call observing the previous observer,

@@ -19,7 +19,7 @@ export { ADMIN_PASSWORD, ADMIN_USERNAME, BACKEND_URL, apiLogin, realLogin, totpC
 const WEB_PORT = process.env.KEYORIX_E2E_WEB_PORT || '18190';
 export const WEB_URL = `http://localhost:${WEB_PORT}`;
 
-export const SEED_PROJECT_NAME = process.env.KEYORIX_E2E_PROJECT_NAME as string;
+const SEED_PROJECT_NAME = process.env.KEYORIX_E2E_PROJECT_NAME as string;
 export const LOWPRIV_USERNAME = process.env.KEYORIX_E2E_LOWPRIV_USERNAME as string;
 export const LOWPRIV_PASSWORD = process.env.KEYORIX_E2E_LOWPRIV_PASSWORD as string;
 
