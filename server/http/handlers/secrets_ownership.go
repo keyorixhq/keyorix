@@ -45,7 +45,7 @@ func (h *SecretHandler) TransferOwnership(w http.ResponseWriter, r *http.Request
 
 	secret, err := h.coreService.TransferSecretOwnership(r.Context(), uint(id), reqBody.NewOwnerID, userCtx.UserID, userCtx.ActorKind())
 	if err != nil {
-		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
+		if sendAuditUnavailable(w, err) || sendStorageUnavailable(w, err) { // the row could not be written, or the acting account could not be read: nothing changed (503)
 			return
 		}
 		switch {
