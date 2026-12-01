@@ -51,7 +51,8 @@ func RootTemplate(names []string, now time.Time, lifetime time.Duration) (*x509.
 		MaxPathLen:            rootMaxPathLen,
 		KeyUsage:              x509.KeyUsageCertSign,
 	}
-	return t, applyConstraints(t, nm)
+	applyConstraints(t, nm)
+	return t, nil
 }
 
 // IssuerTemplate is the intermediate ("issuer") of ADR-126 2.3: CA, MaxPathLen 0
@@ -83,7 +84,8 @@ func IssuerTemplate(names []string, now time.Time, lifetime time.Duration) (*x50
 		KeyUsage:              x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-	return t, applyConstraints(t, nm)
+	applyConstraints(t, nm)
+	return t, nil
 }
 
 // LeafTemplate is the server certificate of ADR-126 2.3: not a CA, serverAuth,
@@ -176,6 +178,3 @@ func newSerial() (*big.Int, error) {
 		}
 	}
 }
-
-// applyConstraints is filled in by the name-constraint step (ADR-126 2.3).
-func applyConstraints(*x509.Certificate, Names) error { return nil }
