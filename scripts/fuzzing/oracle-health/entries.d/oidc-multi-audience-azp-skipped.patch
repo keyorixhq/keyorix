@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+index cb505d5be..68d837ed3 100644
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -218,7 +218,7 @@ func (v *OIDCVerifier) VerifyWithExpiry(ctx context.Context, raw string) (issuer
+ 	// DIFFERENT (also-trusted) party could replay it here. azp (authorized party)
+ 	// disambiguates the true recipient and must itself be one of our trusted
+ 	// audiences.
+-	if len(claims.Audience) > 1 {
++	if len(claims.Audience) > 2 {
+ 		if claims.Azp == "" {
+ 			return "", "", time.Time{}, fmt.Errorf("oidc token has multiple audiences but no azp claim")
+ 		}

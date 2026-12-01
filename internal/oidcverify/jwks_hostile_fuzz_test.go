@@ -135,6 +135,14 @@ func FuzzJWKSHostileIdP(f *testing.F) {
 	} {
 		f.Add(hostile.Encode(p))
 	}
+	// A non-signing "use" value (odd string " ") on every field of the document: the
+	// resolver must not accept such a key as a signing key, and the strict decoder
+	// above only allows use absent or "sig". Located by sweep, not by index, so a
+	// reordered document does not move the seed off the field (oracle-health plant
+	// oidc-jwks-enc-key-accepted survived without it).
+	for field := range 16 {
+		f.Add(hostile.Encode(hostile.Program{Ops: []hostile.Op{{Code: 6, A: byte(field), B: 1}}}))
+	}
 
 	a, b := hostileKeys()
 
