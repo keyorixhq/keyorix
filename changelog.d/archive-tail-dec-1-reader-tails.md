@@ -4,3 +4,6 @@
 
 ### Testing
 - `TestAdminRestore_RefusesTamperInEveryArchiveRegion` is the deterministic, in-process form of the `scripts/airgap-e2e.sh` tamper leg ("admin restore accepted a tampered archive", flaky). It flips one byte in each region of a real archive, a real v0.95.0 v1 archive and a fresh v2 `admin backup` archive: tar header, entry body, entry padding, end-of-archive marker, gzip CRC-32 and length trailer, a truncated trailer, and bytes after the gzip stream or the tar end. It requires a refusal for every region and the restore target left untouched, with an untouched recompressed archive as the green control.
+
+### Documentation
+- `docs/operator/restore-failure-modes.md` says what integrity checks `admin restore` performs on the archive file itself (per-entry size and SHA-256, and the gzip checksum over the whole stream).
