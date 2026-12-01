@@ -1,0 +1,1174 @@
+=== isolation proof 2026-12-01T15:58:50Z
+--- counters (before-dialing) 2026-12-01T15:58:51Z
+Ip.OutNoRoutes 0
+Ip6.OutNoRoutes 0
+sockets:
+lo.pcap packets: 0
+lo.pcap packets not loopback-to-loopback: 0
+lo.pcap packets to/from port 53 (DNS): 0
+PROBE dns getent hosts github.com: failed as required (exit 2): 
+PROBE dns getent hosts one.one.one.one: failed as required (exit 2): 
+PROBE ping -c1 -W2 1.1.1.1: failed as required (exit 2): ping: connect: Network is unreachable 
+PROBE ping -c1 -W2 8.8.8.8: failed as required (exit 2): ping: connect: Network is unreachable 
+PROBE curl https://github.com: failed as required (exit 6): curl: (6) Could not resolve host: github.com 
+PROBE curl http://1.1.1.1: failed as required (exit 7): curl: (7) Failed to connect to 1.1.1.1 port 80 after 0 ms: Could not connect to server 
+PROBE curl -6 http://[2606:4700:4700::1111]: failed as required (exit 7): curl: (7) Failed to connect to 2606:4700:4700::1111 port 80 after 0 ms: Could not connect to server 
+--- counters (after-dialing) 2026-12-01T15:58:56Z
+Ip.OutNoRoutes 3
+Ip6.OutNoRoutes 1
+sockets:
+lo.pcap packets: 24
+lo.pcap packets not loopback-to-loopback: 0
+lo.pcap packets to/from port 53 (DNS): 12
+(the Ip.OutNoRoutes line must be HIGHER than before-dialing: it is the witness used during the proof run)
+ISOLATION PROOF OK: every external probe failed
+
+$ sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && sha256sum -c --quiet SHA256SUMS && echo CARRY-INTACT    [2026-12-01T15:58:56Z, in netns, uid 1000]
+CARRY-INTACT
+[exit 0]
+
+$ sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs && bash scripts/release/verify-release.sh v0.97.0 --assets-dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/release --offline --no-cosign --skip-images --skip-charts 2>&1 | tail -22    [2026-12-01T15:58:58Z, in netns, uid 1000]
+  [12/14] binary keyorix_darwin_arm64
+  [13/14] binary keyorix_linux_amd64
+  [14/14] binary keyorix_linux_arm64
+PASS  release.checksums.binaries               all 14 binaries match checksums.txt
+== checksums.txt signature
+SKIP  release.signature.cosign                 cosign not installed (or --no-cosign): signature chain/Rekor NOT verified. Run: cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig --certificate-identity https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/v0.97.0 --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+PASS  release.signature.cert                   certificate names https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/v0.97.0, issuer https://token.actions.githubusercontent.com (PARTIAL, consistency only: a self-signed certificate passes this; only cosign proves who signed)
+PASS  release.signature.offline                checksums.txt.sig matches the certificate key over checksums.txt (PARTIAL, consistency only: proves nothing about who signed without cosign)
+PASS  release.sbom                             all 15 CycloneDX SBOMs parse and list components
+== binary provenance
+SKIP  release.provenance                       --offline: GitHub attestations API not queried
+== CI evidence (workflow runs)
+SKIP  ci.release-run                           needs the GitHub API and the tag commit (--offline / commit unknown)
+SKIP  ci.docker-publish-run                    needs the GitHub API and the tag commit (--offline / commit unknown)
+SKIP  images                                   --skip-images
+SKIP  charts                                   --skip-charts
+
+Summary for keyorixhq/keyorix v0.97.0: 7 PASS, 0 FAIL, 7 SKIP
+SCOPE REDUCED: --skip-images --skip-charts: the image and chart signatures were not verified by this run; verify them where the registry is reachable.
+RESULT: INCOMPLETE - 7 check(s) did not run (see SKIP lines); this is not a pass.
+SIGNATURES NOT VERIFIED: 1 cosign signature check(s) did not run, so nothing here proves who signed this release
+                         (the openssl checks accept a self-signed certificate). --allow-skip does not cover this; exit 2.
+[exit 0]
+--- counters (baseline-before-install) 2026-12-01T15:59:08Z
+Ip.OutNoRoutes 3
+Ip6.OutNoRoutes 1
+sockets:
+
+$ sh -c mkdir -m 700 /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin && cp /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/release/keyorix-server-airgap_linux_amd64 /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix-server && cp /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/release/keyorix_linux_amd64 /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix && chmod +x /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/* && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix --version; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix-server --version    [2026-12-01T15:59:08Z, in netns, uid 1000]
+keyorix version v0.97.0
+keyorix-server v0.97.0
+commit: 2695b6f
+built: 2026-11-25T19:15:33Z
+go: go1.27.4
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh setup --bin-dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin --admin-email admin@example.com --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite    [2026-12-01T15:59:11Z, in netns, uid 1000]
+
+== 1. install directory /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite
+
+== 2. secrets (0600 files, never printed)
+Install secrets in /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets (values are never printed):
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets/master_password (0600)
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets/bootstrap_token (0600)
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets/admin_password (0600)
+
+Pass them by path, never by value:
+  export KEYORIX_MASTER_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets/master_password
+  export KEYORIX_BOOTSTRAP_TOKEN_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets/bootstrap_token
+  export KEYORIX_ADMIN_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets/admin_password
+
+Back up master_password offline, away from keys/ and the database: losing it makes every stored secret undecryptable.
+
+== 3. config, TLS certificate, metrics token
+Keyorix Server Admin: init
+==========================
+Generating config file: ./keyorix.yaml
+Config file created: ./keyorix.yaml (secure baseline)
+TLS certificate: generated a self-signed certificate certs/server.crt (key certs/server.key, both 0600)
+   valid until 2028-01-02 for localhost, keyorix-e2e, 127.0.0.1, ::1
+   Trust it in the keyorix CLI with ONE of:
+     keyorix config set ca_file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/certs/server.crt
+     export KEYORIX_CA_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/certs/server.crt
+   Replace it with a CA-issued certificate (same paths) for production.
+Metrics token: generated secrets/metrics_token (0600, not printed). Scrape /metrics with "Authorization: Bearer <contents of that file>".
+Database: SQLite (storage.type "sqlite"), file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db created (run 'keyorix-server admin migrate' to create the schema)
+ran `keyorix-server admin init` (config=./keyorix.yaml)
+2026/12/01 15:59:16 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+
+Keyorix system initialization completed successfully.
+Config file: ./keyorix.yaml
+Using PostgreSQL instead? Delete the SQLite files created here (keyorix.db, keyorix.db-wal, keyorix.db-shm and keyorix.db.*.lock) and run 'keyorix-server admin init --storage-type postgres' in a fresh directory (or set storage.type: postgres and storage.database.dsn in the config BEFORE the steps below).
+Next, in this order (add --config <path> to each if you did not use the default keyorix.yaml):
+  1. 'keyorix-server admin encryption init'  generate encryption keys (required before the server can start)
+  2. 'keyorix-server admin migrate'  create the database schema
+  3. 'keyorix-server admin validate --posture'  check the setup
+  4. 'keyorix-server admin recovery-key rotate'  create the admin recovery key (shown once; the server warns at every start until one exists)
+Also available: 'keyorix-server admin audit' to check file permissions
+
+== 4. encryption keys and database
+🔐 Initializing encryption...
+✅ Generated and wrapped new DEK at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keys/dek.key
+✅ Encryption initialized successfully
+📋 Key version: v1
+ran `keyorix-server admin encryption init`
+2026/12/01 15:59:25 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+Keyorix Server Admin: migrate
+==============================
+Applying pending migrations (idempotent — safe to re-run)...
+2026/12/01 15:59:25 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+ran `keyorix-server admin migrate` — database migrated successfully
+2026/12/01 15:59:25 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+
+== 5. admin recovery key: skipped (no --recipient); the operator generates it during 'finish'
+
+== 6. posture before the first start
+2026/12/01 15:59:25 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+ADR-112 Secure Baseline Posture
+===============================
+No deviations found.
+
+Informational (not counted toward the exit code):
+  - HTTP listener TLS mode: default (TLS 1.2 floor, forward-secret AEAD suites; ADR-112 keeps this compliant, set tls_mode: strict for TLS 1.3 only)
+  - KEK salt file age: 0s (no rotation-age threshold is defined — informational only)
+  - storage.database.audit_durability: strict (committed and synced to disk before every disclosure; no audit entry is lost to any crash or power loss)
+  - integrity/secure-boot: unknown — no SecureBoot EFI variable visible (legacy BIOS boot, no efivarfs, or a container without /sys/firmware); cannot tell whether Secure Boot is on [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/kernel-lockdown: degraded — kernel lockdown mode is none [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/ima: unknown — the IMA policy (usually root-only) could not be read (open /sys/kernel/security/ima/policy: permission denied); treated as unknown, never ok [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/fs-verity: degraded — fs-verity is not enabled on the running binary /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/bin/keyorix-server [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/release-manifest: not checked — no release manifest (checksums.txt) next to the binary; nothing to compare, nothing fetched [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tpm-sealing: degraded — the KEK is not sealed to a TPM (key_provider.type is not tpm) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/keylime-agent: degraded — no keylime_agent process found [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tier: 0 of 6 (detected, informational — never affects /health, startup or any exit code; next rung not reached: Secure Boot enabled (secure-boot unknown)) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - Go FIPS 140-3 mode: off
+  - fips140 enforced: no (self-test not run)
+
+== 7. start the server
+server healthy on https://localhost:8080
+
+== 8. trust the certificate, create the first admin
+ca_file set to /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/certs/server.crt
+Keyorix initialised successfully
+
+Your workspace is ready:
+  +-- Project: default
+  +-- Environments: development, staging, production
+  +-- Admin user: admin (change password after first login)
+
+Next steps:
+  keyorix login --server https://localhost:8080 --username admin
+  keyorix mfa enroll      (required by default: secrets stay locked until the admin has a second factor)
+  keyorix mfa activate
+  keyorix secret create --name my-first-secret --interactive
+
+== 9. OPERATOR STEP (run it yourself; this script and any assistant must not)
+In a terminal of your own on this host:
+
+  cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite
+  ./bin/keyorix login --server https://localhost:8080 --username admin < secrets/admin_password
+  ./bin/keyorix mfa enroll        # add the printed secret to your authenticator app
+  KEYORIX_PASSWORD_FILE=secrets/admin_password ./bin/keyorix mfa activate   # asks for a code from the app
+  (a CLI older than v0.96.4 ignores KEYORIX_PASSWORD_FILE and asks for the password at a prompt)
+
+Move secrets/admin_password into your password manager, save the recovery codes
+'mfa activate' prints, then delete the file (shred -u, or rm -P on macOS).
+Then run:  sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite && ./bin/keyorix login --server https://localhost:8080 --username admin < secrets/admin_password    [2026-12-01T15:59:38Z, in netns, uid 1000]
+Password: Logged in to https://localhost:8080 as admin.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite && ./bin/keyorix mfa enroll    [2026-12-01T15:59:38Z, in netns, uid 1000]
+Add this to your authenticator app (no QR code is shown here: paste the otpauth:// link
+into an app that accepts one, or use the secret below):
+
+  otpauth://totp/Keyorix:admin?algorithm=SHA1&digits=6&issuer=Keyorix&period=30&secret=<redacted>
+
+Or enter this secret manually (account type: time-based, 6 digits, SHA1):
+
+  <redacted-totp-secret>
+
+Then run "keyorix mfa activate" with a code from the app to finish enabling MFA.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home KEYORIX_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/secrets/admin_password sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite && ./bin/keyorix mfa activate < /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/code.txt    [2026-12-01T15:59:57Z, in netns, uid 1000]
+Enter TOTP code from your authenticator app: MFA enabled. This session stays signed in; other sessions were signed out, and your next "keyorix login" asks for a code.
+
+Save these recovery codes now -- they will not be shown again:
+
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite    [2026-12-01T16:00:01Z, in netns, uid 1000]
+
+== 10. stop the server, drop the bootstrap token
+server stopped
+
+== OPERATOR STEP: no recovery key was encrypted to a recipient. While the server is
+stopped, run this yourself, in your own terminal, and store the printed key offline:
+
+  cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite
+  KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml
+
+Then run:  KEYORIX_RECOVERY_KEY_DONE=1 sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite && ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml | head -c 20; echo ...[key printed once; truncated here]    [2026-12-01T16:00:06Z, in netns, uid 1000]
+2026/12/01 16:00:06 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+Recovery key generat2026/12/01 16:00:06 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+...[key printed once
+sh: 1: truncated: not found
+[exit 127]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home KEYORIX_RECOVERY_KEY_DONE=1 sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite    [2026-12-01T16:00:06Z, in netns, uid 1000]
+
+== 10. stop the server, drop the bootstrap token
+no server.pid: server not started by this script
+
+== 11. proof: posture check
+2026/12/01 16:00:06 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/keyorix.db")
+ADR-112 Secure Baseline Posture
+===============================
+No deviations found.
+
+Informational (not counted toward the exit code):
+  - HTTP listener TLS mode: default (TLS 1.2 floor, forward-secret AEAD suites; ADR-112 keeps this compliant, set tls_mode: strict for TLS 1.3 only)
+  - KEK salt file age: 0s (no rotation-age threshold is defined — informational only)
+  - storage.database.audit_durability: strict (committed and synced to disk before every disclosure; no audit entry is lost to any crash or power loss)
+  - integrity/secure-boot: unknown — no SecureBoot EFI variable visible (legacy BIOS boot, no efivarfs, or a container without /sys/firmware); cannot tell whether Secure Boot is on [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/kernel-lockdown: degraded — kernel lockdown mode is none [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/ima: unknown — the IMA policy (usually root-only) could not be read (open /sys/kernel/security/ima/policy: permission denied); treated as unknown, never ok [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/fs-verity: degraded — fs-verity is not enabled on the running binary /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/bin/keyorix-server [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/release-manifest: not checked — no release manifest (checksums.txt) next to the binary; nothing to compare, nothing fetched [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tpm-sealing: degraded — the KEK is not sealed to a TPM (key_provider.type is not tpm) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/keylime-agent: degraded — no keylime_agent process found [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tier: 0 of 6 (detected, informational — never affects /health, startup or any exit code; next rung not reached: Secure Boot enabled (secure-boot unknown)) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - Go FIPS 140-3 mode: off
+  - fips140 enforced: no (self-test not run)
+
+== 12. start the server
+server healthy on https://localhost:8080
+
+Done. Back up keys/, the database, keyorix.yaml, secrets/metrics_token (and
+secrets/db_password for PostgreSQL) together, and secrets/master_password
+SEPARATELY and offline: without it every stored secret is lost. Replace certs/server.crt
+with a CA-issued certificate (same paths) before other machines connect.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite && ./bin/keyorix secret create --help 2>&1 | head -40    [2026-12-01T16:00:13Z, in netns, uid 1000]
+Create a new secret
+
+Usage:
+  keyorix secret create [flags]
+
+Examples:
+  # Prompts for the value on a hidden line
+  keyorix secret create --project 3 --environment 2 --name DB_PASSWORD --interactive
+  # Or read it from a file
+  keyorix secret create --project 3 --environment 2 --name TLS_KEY --from-file ./tls.key
+
+Flags:
+      --description string                                      Optional free-text note about the secret
+      --environment keyorix project environments <project-id>   Environment ID. With --project and no --environment the project's "development" environment is used; if it has none, --environment is required (see keyorix project environments <project-id>). Without --project: 1 (default 1)
+      --expires string                                          Expiration time (RFC3339 format)
+      --from-file string                                        Read the secret value from a file (relative path), or from stdin with "-"
+  -h, --help[=true|false]                                       help for create
+      --interactive[=true|false]                                Interactive mode (value read from a hidden prompt)
+      --max-reads int                                           Maximum number of reads (0 = unlimited)
+      --name string                                             Secret name (required)
+      --project int                                             Project ID (default 1)
+      --type string                                             Secret type (default "generic")
+
+Global Flags:
+      --ca-file string   PEM CA/certificate file to trust for the server's TLS certificate, instead of the system roots (or set KEYORIX_CA_FILE, or: keyorix config set ca_file <path>)
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite && ./bin/keyorix secret create --name airgap-proof --from-file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/secret.txt && ./bin/keyorix secret get --help 2>&1 | head -12    [2026-12-01T16:00:16Z, in netns, uid 1000]
+Error: absolute paths are not allowed: /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/secret.txt (use a path relative to the current directory, e.g. --from-file ./secret.txt)
+[exit 1]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/bin/keyorix secret create --name airgap-proof --from-file secret.txt && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/bin/keyorix secret get --name airgap-proof    [2026-12-01T16:00:19Z, in netns, uid 1000]
+Secret created successfully!
+ID:          1
+Name:        airgap-proof
+Type:        generic
+Project:     1
+Environment: 1
+Created:     2026-12-01 16:00:19 UTC
+Secret Information
+==================
+ID:          1
+Name:        airgap-proof
+Type:        generic
+Status:      active
+Project:     1
+Environment: 1
+Created By:  admin
+Created:     2026-12-01 16:00:19 UTC
+Updated:     2026-12-01 16:00:19 UTC
+Total Reads: 0
+
+Use --show-value to display the decrypted value.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite/bin/keyorix secret get --name airgap-proof --show-value    [2026-12-01T16:00:22Z, in netns, uid 1000]
+Secret Information
+==================
+ID:          1
+Name:        airgap-proof
+Type:        generic
+Status:      active
+Project:     1
+Environment: 1
+Created By:  admin
+Created:     2026-12-01 16:00:19 UTC
+Updated:     2026-12-01 16:00:19 UTC
+Total Reads: 1
+
+Decrypted Value
+---------------
+airgap-proof-value-1
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix bundle verify bundles/good-v0.97.1.tar.gz --installed-version v0.97.0; echo; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix license status --license licenses/good.lic; echo rc=$?; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix license install licenses/good.lic --dest /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/published.lic; echo rc=$?; ls /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home    [2026-12-01T16:00:26Z, in netns, uid 1000]
+Error: verification failed (fail-closed): bundle: manifest signature: trust: no trusted keys configured for purpose (update)
+
+  state:    invalid
+  features: (community baseline -- no commercial features)
+  note:     signature: trust: no trusted keys configured for purpose (license)
+rc=0
+Error: refusing to install an invalid license: signature: trust: no trusted keys configured for purpose (license)
+rc=1
+code.txt
+secret.txt
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh stop --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite    [2026-12-01T16:00:30Z, in netns, uid 1000]
+server stopped
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite && ./bin/keyorix-server admin verify-audit --config ./keyorix.yaml 2>&1 | tail -25; echo exit=$?    [2026-12-01T16:00:31Z, in netns, uid 1000]
+Offline audit-chain verification
+=================================
+Verdict: VALID
+  range:            id 1..20
+  chained events:   20
+  unchained legacy: 0
+
+Checkpoint:
+  present but UNAUTHENTICATED -- no --checkpoint-key-file was supplied, or it did not verify
+
+Retention gap:
+  none -- the chain reaches genesis
+
+Anchor source: none
+
+Owed break-glass audit records:
+  none -- every break-glass activation's audit rows are in the chain
+
+What this run does NOT prove:
+  - a host admin holding both this database and its checkpoint signing key can fabricate a fully self-consistent, validly-checkpointed history; this verification proves only that a DB-only actor (without that key) could not have tampered undetectably
+  - no checkpoint signing key was supplied: tail-truncation and genesis re-seed are not detected by a bare linkage re-walk alone (a shorter, self-consistent chain still verifies) — only the linkage of rows still present in the table was checked
+  - that each SETTLED degraded break-glass activation's owed rows are in the chain: the server marks it settled in the same transaction as the append of its last owed row, and this run does not re-derive that from audit_events
+
+Generated at 2026-12-01T16:00:31Z by auditverify/v1.
+exit=0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin/keyorix audit --help 2>&1 | head -20    [2026-12-01T16:00:35Z, in netns, uid 1000]
+Verify and export the tamper-evident audit trail
+
+Usage:
+  keyorix audit [flags]
+  keyorix audit [command]
+
+Available Commands:
+  checkpoint             Write a signed checkpoint of the current audit-chain head
+  export                 Stream the audit feed as NDJSON (one event per line) for SIEM pull
+  logs                   Query the audit trail with filters (human-readable table)
+  migrate-chain-encoding One-time re-derivation of the audit hash chain under the current encoding
+  search                 Search the audit trail with structured filters
+  verify                 Report the audit hash chain's integrity (non-zero exit unless valid)
+
+Flags:
+  -h, --help[=true|false]   help for audit
+
+Global Flags:
+      --ca-file string   PEM CA/certificate file to trust for the server's TLS certificate, instead of the system roots (or set KEYORIX_CA_FILE, or: keyorix config set ca_file <path>)
+
+[exit 0]
+--- counters (after-sqlite-published) 2026-12-01T16:00:36Z
+Ip.OutNoRoutes 3
+Ip6.OutNoRoutes 1
+sockets:
+lo.pcap packets: 297
+lo.pcap packets not loopback-to-loopback: 0
+lo.pcap packets to/from port 53 (DNS): 12
+
+$ sh -c mkdir -m 700 /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed && cp /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/testbin/keyorix-server-airgap /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix-server && cp /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/testbin/keyorix /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix && chmod +x /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/*    [2026-12-01T16:01:19Z, in netns, uid 1000]
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh setup --bin-dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed --admin-email admin@example.com --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed --http-port 8080    [2026-12-01T16:01:19Z, in netns, uid 1000]
+
+== 1. install directory /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed
+
+== 2. secrets (0600 files, never printed)
+Install secrets in /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets (values are never printed):
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets/master_password (0600)
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets/bootstrap_token (0600)
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets/admin_password (0600)
+
+Pass them by path, never by value:
+  export KEYORIX_MASTER_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets/master_password
+  export KEYORIX_BOOTSTRAP_TOKEN_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets/bootstrap_token
+  export KEYORIX_ADMIN_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets/admin_password
+
+Back up master_password offline, away from keys/ and the database: losing it makes every stored secret undecryptable.
+
+== 3. config, TLS certificate, metrics token
+Keyorix Server Admin: init
+==========================
+Generating config file: ./keyorix.yaml
+Config file created: ./keyorix.yaml (secure baseline)
+TLS certificate: generated a self-signed certificate certs/server.crt (key certs/server.key, both 0600)
+   valid until 2028-01-02 for localhost, keyorix-e2e, 127.0.0.1, ::1
+   Trust it in the keyorix CLI with ONE of:
+     keyorix config set ca_file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/certs/server.crt
+     export KEYORIX_CA_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/certs/server.crt
+   Replace it with a CA-issued certificate (same paths) for production.
+Metrics token: generated secrets/metrics_token (0600, not printed). Scrape /metrics with "Authorization: Bearer <contents of that file>".
+Database: SQLite (storage.type "sqlite"), file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db created (run 'keyorix-server admin migrate' to create the schema)
+ran `keyorix-server admin init` (config=./keyorix.yaml)
+2026/12/01 16:01:21 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+
+Keyorix system initialization completed successfully.
+Config file: ./keyorix.yaml
+Using PostgreSQL instead? Delete the SQLite files created here (keyorix.db, keyorix.db-wal, keyorix.db-shm and keyorix.db.*.lock) and run 'keyorix-server admin init --storage-type postgres' in a fresh directory (or set storage.type: postgres and storage.database.dsn in the config BEFORE the steps below).
+Next, in this order (add --config <path> to each if you did not use the default keyorix.yaml):
+  1. 'keyorix-server admin encryption init'  generate encryption keys (required before the server can start)
+  2. 'keyorix-server admin migrate'  create the database schema
+  3. 'keyorix-server admin validate --posture'  check the setup
+  4. 'keyorix-server admin recovery-key rotate'  create the admin recovery key (shown once; the server warns at every start until one exists)
+Also available: 'keyorix-server admin audit' to check file permissions
+
+== 4. encryption keys and database
+🔐 Initializing encryption...
+✅ Generated and wrapped new DEK at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keys/dek.key
+✅ Encryption initialized successfully
+📋 Key version: v1
+ran `keyorix-server admin encryption init`
+2026/12/01 16:01:22 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+Keyorix Server Admin: migrate
+==============================
+Applying pending migrations (idempotent — safe to re-run)...
+2026/12/01 16:01:22 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+ran `keyorix-server admin migrate` — database migrated successfully
+2026/12/01 16:01:22 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+
+== 5. admin recovery key: skipped (no --recipient); the operator generates it during 'finish'
+
+== 6. posture before the first start
+2026/12/01 16:01:23 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+ADR-112 Secure Baseline Posture
+===============================
+No deviations found.
+
+Informational (not counted toward the exit code):
+  - HTTP listener TLS mode: default (TLS 1.2 floor, forward-secret AEAD suites; ADR-112 keeps this compliant, set tls_mode: strict for TLS 1.3 only)
+  - KEK salt file age: 0s (no rotation-age threshold is defined — informational only)
+  - storage.database.audit_durability: strict (committed and synced to disk before every disclosure; no audit entry is lost to any crash or power loss)
+  - integrity/secure-boot: unknown — no SecureBoot EFI variable visible (legacy BIOS boot, no efivarfs, or a container without /sys/firmware); cannot tell whether Secure Boot is on [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/kernel-lockdown: degraded — kernel lockdown mode is none [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/ima: unknown — the IMA policy (usually root-only) could not be read (open /sys/kernel/security/ima/policy: permission denied); treated as unknown, never ok [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/fs-verity: degraded — fs-verity is not enabled on the running binary /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/bin/keyorix-server [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/release-manifest: not checked — no release manifest (checksums.txt) next to the binary; nothing to compare, nothing fetched [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tpm-sealing: degraded — the KEK is not sealed to a TPM (key_provider.type is not tpm) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/keylime-agent: degraded — no keylime_agent process found [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tier: 0 of 6 (detected, informational — never affects /health, startup or any exit code; next rung not reached: Secure Boot enabled (secure-boot unknown)) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - Go FIPS 140-3 mode: off
+  - fips140 enforced: no (self-test not run)
+
+== 7. start the server
+server healthy on https://localhost:8080
+
+== 8. trust the certificate, create the first admin
+ca_file set to /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/certs/server.crt
+Keyorix initialised successfully
+
+Your workspace is ready:
+  +-- Project: default
+  +-- Environments: development, staging, production
+  +-- Admin user: admin (change password after first login)
+
+Next steps:
+  keyorix login --server https://localhost:8080 --username admin
+  keyorix mfa enroll      (required by default: secrets stay locked until the admin has a second factor)
+  keyorix mfa activate
+  keyorix secret create --name my-first-secret --interactive
+
+== 9. OPERATOR STEP (run it yourself; this script and any assistant must not)
+In a terminal of your own on this host:
+
+  cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed
+  ./bin/keyorix login --server https://localhost:8080 --username admin < secrets/admin_password
+  ./bin/keyorix mfa enroll        # add the printed secret to your authenticator app
+  KEYORIX_PASSWORD_FILE=secrets/admin_password ./bin/keyorix mfa activate   # asks for a code from the app
+  (a CLI older than v0.96.4 ignores KEYORIX_PASSWORD_FILE and asks for the password at a prompt)
+
+Move secrets/admin_password into your password manager, save the recovery codes
+'mfa activate' prints, then delete the file (shred -u, or rm -P on macOS).
+Then run:  sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed && ./bin/keyorix login --server https://localhost:8080 --username admin < secrets/admin_password    [2026-12-01T16:01:25Z, in netns, uid 1000]
+Password: Logged in to https://localhost:8080 as admin.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed && ./bin/keyorix mfa enroll    [2026-12-01T16:01:26Z, in netns, uid 1000]
+Add this to your authenticator app (no QR code is shown here: paste the otpauth:// link
+into an app that accepts one, or use the secret below):
+
+  otpauth://totp/Keyorix:admin?algorithm=SHA1&digits=6&issuer=Keyorix&period=30&secret=<redacted>
+
+Or enter this secret manually (account type: time-based, 6 digits, SHA1):
+
+  <redacted-totp-secret>
+
+Then run "keyorix mfa activate" with a code from the app to finish enabling MFA.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home env KEYORIX_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/secrets/admin_password sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed && ./bin/keyorix mfa activate < /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/code.txt    [2026-12-01T16:01:26Z, in netns, uid 1000]
+Enter TOTP code from your authenticator app: MFA enabled. This session stays signed in; other sessions were signed out, and your next "keyorix login" asks for a code.
+
+Save these recovery codes now -- they will not be shown again:
+
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed    [2026-12-01T16:01:27Z, in netns, uid 1000]
+
+== 10. stop the server, drop the bootstrap token
+server stopped
+
+== OPERATOR STEP: no recovery key was encrypted to a recipient. While the server is
+stopped, run this yourself, in your own terminal, and store the printed key offline:
+
+  cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed
+  KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml
+
+Then run:  KEYORIX_RECOVERY_KEY_DONE=1 sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home env KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed && ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml >/dev/null && echo 'recovery key generated, not kept: throwaway instance'    [2026-12-01T16:01:28Z, in netns, uid 1000]
+2026/12/01 16:01:28 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+2026/12/01 16:01:28 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+2026/12/01 16:01:28 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+recovery key generated, not kept: throwaway instance
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home env KEYORIX_RECOVERY_KEY_DONE=1 sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed    [2026-12-01T16:01:28Z, in netns, uid 1000]
+
+== 10. stop the server, drop the bootstrap token
+no server.pid: server not started by this script
+
+== 11. proof: posture check
+2026/12/01 16:01:29 storage: opening existing SQLite database at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db (configured: "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/keyorix.db")
+ADR-112 Secure Baseline Posture
+===============================
+No deviations found.
+
+Informational (not counted toward the exit code):
+  - HTTP listener TLS mode: default (TLS 1.2 floor, forward-secret AEAD suites; ADR-112 keeps this compliant, set tls_mode: strict for TLS 1.3 only)
+  - KEK salt file age: 0s (no rotation-age threshold is defined — informational only)
+  - storage.database.audit_durability: strict (committed and synced to disk before every disclosure; no audit entry is lost to any crash or power loss)
+  - integrity/secure-boot: unknown — no SecureBoot EFI variable visible (legacy BIOS boot, no efivarfs, or a container without /sys/firmware); cannot tell whether Secure Boot is on [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/kernel-lockdown: degraded — kernel lockdown mode is none [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/ima: unknown — the IMA policy (usually root-only) could not be read (open /sys/kernel/security/ima/policy: permission denied); treated as unknown, never ok [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/fs-verity: degraded — fs-verity is not enabled on the running binary /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/bin/keyorix-server [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/release-manifest: not checked — no release manifest (checksums.txt) next to the binary; nothing to compare, nothing fetched [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tpm-sealing: degraded — the KEK is not sealed to a TPM (key_provider.type is not tpm) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/keylime-agent: degraded — no keylime_agent process found [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tier: 0 of 6 (detected, informational — never affects /health, startup or any exit code; next rung not reached: Secure Boot enabled (secure-boot unknown)) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - Go FIPS 140-3 mode: off
+  - fips140 enforced: no (self-test not run)
+
+== 12. start the server
+server healthy on https://localhost:8080
+
+Done. Back up keys/, the database, keyorix.yaml, secrets/metrics_token (and
+secrets/db_password for PostgreSQL) together, and secrets/master_password
+SEPARATELY and offline: without it every stored secret is lost. Replace certs/server.crt
+with a CA-issued certificate (same paths) before other machines connect.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c echo "## token: none"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license status ; echo rc=$?    [2026-12-01T16:01:52Z, in netns, uid 1000]
+## token: none
+  state:    none
+  features: (community baseline -- no commercial features)
+  note:     no license installed — running the community baseline
+rc=0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c echo "## token: good"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license status --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/licenses/good.lic; echo rc=$?    [2026-12-01T16:01:52Z, in netns, uid 1000]
+## token: good
+  state:    active
+  licensee: Airgap Proof Ltd
+  plan:     air-gap
+  expires:  2027-03-01T15:58:34Z
+  features: airgap_updates
+rc=0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c echo "## token: no-feature"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license status --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/licenses/no-feature.lic; echo rc=$?    [2026-12-01T16:01:52Z, in netns, uid 1000]
+## token: no-feature
+  state:    active
+  licensee: Airgap Proof Ltd
+  plan:     community
+  expires:  2027-03-01T15:58:34Z
+  features: other_feature
+rc=0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c echo "## token: expired"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license status --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/licenses/expired.lic; echo rc=$?    [2026-12-01T16:01:52Z, in netns, uid 1000]
+## token: expired
+  state:    expired
+  licensee: Airgap Proof Ltd
+  plan:     air-gap
+  expires:  2026-10-02T15:58:34Z
+  features: (community baseline -- no commercial features)
+  note:     license expired on 2026-10-02T15:58:34Z — running the community baseline
+rc=0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c echo "## token: untrusted-key"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license status --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/licenses/untrusted-key.lic; echo rc=$?    [2026-12-01T16:01:52Z, in netns, uid 1000]
+## token: untrusted-key
+  state:    invalid
+  features: (community baseline -- no commercial features)
+  note:     signature: trust: no trusted key for key-id (license/update-rogue)
+rc=0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c echo "## token: tampered"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license status --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/licenses/tampered.lic; echo rc=$?    [2026-12-01T16:01:52Z, in netns, uid 1000]
+## token: tampered
+  state:    invalid
+  features: (community baseline -- no commercial features)
+  note:     signature: trust: signature verification failed
+rc=0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && for b in good-v0.97.1 older-v0.96.0 rogue-key-v0.97.1 tampered-v0.97.1; do echo "## bundle verify $b (installed v0.97.0)"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle verify bundles/$b.tar.gz --installed-version v0.97.0; echo rc=$?; done; echo "## verify without --installed-version"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle verify bundles/good-v0.97.1.tar.gz; echo rc=$?; echo "## verify with installed == bundle version"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle verify bundles/good-v0.97.1.tar.gz --installed-version v0.97.1; echo rc=$?    [2026-12-01T16:01:57Z, in netns, uid 1000]
+## bundle verify good-v0.97.1 (installed v0.97.0)
+Bundle verified
+  version:    v0.97.1
+  signed by:  key-id update-airgap-proof (trusted, embedded)
+  released:   2026-12-01T15:58:19Z
+  min from:   v0.97.0
+  components: 3 (all digests match)
+    - bin/keyorix-server-airgap_linux_amd64
+    - bin/keyorix_linux_amd64
+    - checksums.txt
+rc=0
+## bundle verify older-v0.96.0 (installed v0.97.0)
+Error: bundle: version is not an upgrade over the installed version: bundle v0.96.0 <= installed v0.97.0
+rc=1
+## bundle verify rogue-key-v0.97.1 (installed v0.97.0)
+Error: verification failed (fail-closed): bundle: manifest signature: trust: no trusted key for key-id (update/update-rogue)
+rc=1
+## bundle verify tampered-v0.97.1 (installed v0.97.0)
+Error: verification failed (fail-closed): bundle: component digest mismatch: checksums.txt
+rc=1
+## verify without --installed-version
+Error: --installed-version is required to check the no-downgrade / anti-skip (min-upgrade-from) guarantees for this deployment: pass --installed-version <currently-running-version>. Re-run with --force to verify only the signature and component digests, with no downgrade check
+Run with --help for usage.
+rc=2
+## verify with installed == bundle version
+Error: bundle: version is not an upgrade over the installed version: bundle v0.97.1 <= installed v0.97.1
+rc=1
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && mkdir -m 700 stage-a stage-b; echo "## import, no license"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/good-v0.97.1.tar.gz --dest stage-a --installed-version v0.97.0; echo rc=$?; ls stage-a | wc -l; for l in no-feature expired untrusted-key tampered; do echo "## import with $l license"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/good-v0.97.1.tar.gz --dest stage-a --installed-version v0.97.0 --license licenses/$l.lic; echo rc=$?; done; ls -A stage-a | wc -l    [2026-12-01T16:02:06Z, in netns, uid 1000]
+## import, no license
+Error: `bundle import` is a commercial feature ("airgap_updates") and requires a valid license (current state: none). Install one with `keyorix license install` and pass it via --license, or check `keyorix license status`. `bundle verify` remains available without a license
+rc=1
+0
+## import with no-feature license
+Error: `bundle import` is a commercial feature ("airgap_updates") and requires a valid license (current state: active). Install one with `keyorix license install` and pass it via --license, or check `keyorix license status`. `bundle verify` remains available without a license
+rc=1
+## import with expired license
+Error: `bundle import` is a commercial feature ("airgap_updates") and requires a valid license (current state: expired). Install one with `keyorix license install` and pass it via --license, or check `keyorix license status`. `bundle verify` remains available without a license
+rc=1
+## import with untrusted-key license
+Error: `bundle import` is a commercial feature ("airgap_updates") and requires a valid license (current state: invalid). Install one with `keyorix license install` and pass it via --license, or check `keyorix license status`. `bundle verify` remains available without a license
+rc=1
+## import with tampered license
+Error: `bundle import` is a commercial feature ("airgap_updates") and requires a valid license (current state: invalid). Install one with `keyorix license install` and pass it via --license, or check `keyorix license status`. `bundle verify` remains available without a license
+rc=1
+0
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && echo "## license install"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license install licenses/good.lic --dest /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo rc=$?; ls -l /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix license status --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo "## import with the installed license"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/good-v0.97.1.tar.gz --dest stage-a --installed-version v0.97.0 --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo rc=$?; find stage-a -type f | sort; (cd stage-a && sha256sum bin/* checksums.txt); echo "## source hashes"; (cd release && sha256sum keyorix_linux_amd64 keyorix-server-airgap_linux_amd64 checksums.txt)    [2026-12-01T16:02:12Z, in netns, uid 1000]
+## license install
+Installed license for "Airgap Proof Ltd" (plan air-gap) -> /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token
+  state:    active
+  licensee: Airgap Proof Ltd
+  plan:     air-gap
+  expires:  2027-03-01T15:58:34Z
+  features: airgap_updates
+rc=0
+-rw------- 1 e2e e2e 355 Dec  1 16:02 /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token
+  state:    active
+  licensee: Airgap Proof Ltd
+  plan:     air-gap
+  expires:  2027-03-01T15:58:34Z
+  features: airgap_updates
+## import with the installed license
+Error: import failed (fail-closed, nothing staged on a verify failure): bundle: create external install-state directory: bundle: mkdir "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/.keyorix/bundle-installs": mkdir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/.keyorix/bundle-installs: no such file or directory
+rc=1
+stage-a/.keyorix-installed-version
+stage-a/bin/keyorix-server-airgap_linux_amd64
+stage-a/bin/keyorix_linux_amd64
+stage-a/checksums.txt
+d1d050a44dc72c9e07ac1400ee1cfc2c72fd05db410966ca480d7a5ceaa7a47a  bin/keyorix-server-airgap_linux_amd64
+ea53b5888d46eff137b1e4604bcc961d261a4df33270b38dcc3960f3c721d896  bin/keyorix_linux_amd64
+2148cb8656d82eab2bc900d93d05975abcbd3f56f6a3cf2fb416970ea47789e9  checksums.txt
+## source hashes
+ea53b5888d46eff137b1e4604bcc961d261a4df33270b38dcc3960f3c721d896  keyorix_linux_amd64
+d1d050a44dc72c9e07ac1400ee1cfc2c72fd05db410966ca480d7a5ceaa7a47a  keyorix-server-airgap_linux_amd64
+2148cb8656d82eab2bc900d93d05975abcbd3f56f6a3cf2fb416970ea47789e9  checksums.txt
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && rm -rf stage-b && mkdir -m 700 stage-b && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/good-v0.97.1.tar.gz --dest stage-b --installed-version v0.97.0 --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo rc=$?; ls -la /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home; echo XDG=$XDG_STATE_HOME XDGC=$XDG_CONFIG_HOME    [2026-12-01T16:02:17Z, in netns, uid 1000]
+Error: import failed (fail-closed, nothing staged on a verify failure): bundle: create external install-state directory: bundle: mkdir "/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/.keyorix/bundle-installs": mkdir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/.keyorix/bundle-installs: no such file or directory
+rc=1
+total 20
+drwxrwxr-x  3 e2e e2e 4096 Dec  1 16:00 .
+drwxrwxr-x 15 e2e e2e 4096 Dec  1 16:02 ..
+drwx------  3 e2e e2e 4096 Dec  1 15:59 .config
+-rw-rw-r--  1 e2e e2e    7 Dec  1 16:01 code.txt
+-rw-rw-r--  1 e2e e2e   20 Dec  1 16:00 secret.txt
+XDG= XDGC=
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && mkdir -m 700 /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/.keyorix && echo "## retry import into the half-staged dest stage-a after mkdir ~/.keyorix" && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/good-v0.97.1.tar.gz --dest stage-a --installed-version v0.97.0 --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo rc=$?; echo "## fresh dest stage-c"; mkdir -m 700 stage-c; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/good-v0.97.1.tar.gz --dest stage-c --installed-version v0.97.0 --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo rc=$?; ls -A stage-c stage-c/bin; ls -l /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/.keyorix/bundle-installs    [2026-12-01T16:02:57Z, in netns, uid 1000]
+## retry import into the half-staged dest stage-a after mkdir ~/.keyorix
+Imported v0.97.1 -- staged 3 verified components under stage-a
+  signed by: key-id update-airgap-proof (trusted, embedded)
+    - bin/keyorix-server-airgap_linux_amd64
+    - bin/keyorix_linux_amd64
+    - checksums.txt
+
+Next (operator-controlled rollout -- Keyorix never pushes to your registry):
+  1. Load images into your internal registry, e.g.:
+       for img in stage-a/images/*; do docker load -i "$img"; done
+  2. Apply CRDs and run the Helm upgrade from the staged charts:
+       kubectl apply -f stage-a/crds/   # if present
+       helm upgrade keyorix stage-a/charts/keyorix-*.tgz
+rc=0
+## fresh dest stage-c
+Imported v0.97.1 -- staged 3 verified components under stage-c
+  signed by: key-id update-airgap-proof (trusted, embedded)
+    - bin/keyorix-server-airgap_linux_amd64
+    - bin/keyorix_linux_amd64
+    - checksums.txt
+
+Next (operator-controlled rollout -- Keyorix never pushes to your registry):
+  1. Load images into your internal registry, e.g.:
+       for img in stage-c/images/*; do docker load -i "$img"; done
+  2. Apply CRDs and run the Helm upgrade from the staged charts:
+       kubectl apply -f stage-c/crds/   # if present
+       helm upgrade keyorix stage-c/charts/keyorix-*.tgz
+rc=0
+stage-c:
+.keyorix-installed-version
+bin
+checksums.txt
+
+stage-c/bin:
+keyorix-server-airgap_linux_amd64
+keyorix_linux_amd64
+total 8
+-rw------- 1 e2e e2e 92 Dec  1 16:02 6b91c667787122240079c28ddec00c113abf535df8b1655b03a2a0d312a24dc2.json
+-rw------- 1 e2e e2e 92 Dec  1 16:03 f4b262bad0fa34592741c4d769f3363068efe205de70dd344bc4326dc0f5da8a.json
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host && for b in older-v0.96.0 rogue-key-v0.97.1 tampered-v0.97.1; do echo "## import $b into stage-c (already at v0.97.1)"; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/$b.tar.gz --dest stage-c --installed-version v0.97.0 --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo rc=$?; done; echo "## tampered import into a fresh dest"; mkdir -m 700 stage-d; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix bundle import bundles/tampered-v0.97.1.tar.gz --dest stage-d --installed-version v0.97.0 --license /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token; echo rc=$?; echo files in stage-d:; find stage-d -type f; sha256sum stage-c/bin/* stage-c/checksums.txt    [2026-12-01T16:03:21Z, in netns, uid 1000]
+## import older-v0.96.0 into stage-c (already at v0.97.1)
+Error: import failed (fail-closed, nothing staged on a verify failure): bundle: version is not an upgrade over the installed version: bundle v0.96.0 <= installed v0.97.1
+rc=1
+## import rogue-key-v0.97.1 into stage-c (already at v0.97.1)
+Error: import failed (fail-closed, nothing staged on a verify failure): bundle: manifest signature: trust: no trusted key for key-id (update/update-rogue)
+rc=1
+## import tampered-v0.97.1 into stage-c (already at v0.97.1)
+Error: import failed (fail-closed, nothing staged on a verify failure): bundle: component digest mismatch: checksums.txt
+rc=1
+## tampered import into a fresh dest
+Error: import failed (fail-closed, nothing staged on a verify failure): bundle: component digest mismatch: checksums.txt
+rc=1
+files in stage-d:
+stage-d/bin/keyorix-server-airgap_linux_amd64
+stage-d/bin/keyorix_linux_amd64
+d1d050a44dc72c9e07ac1400ee1cfc2c72fd05db410966ca480d7a5ceaa7a47a  stage-c/bin/keyorix-server-airgap_linux_amd64
+ea53b5888d46eff137b1e4604bcc961d261a4df33270b38dcc3960f3c721d896  stage-c/bin/keyorix_linux_amd64
+2148cb8656d82eab2bc900d93d05975abcbd3f56f6a3cf2fb416970ea47789e9  stage-c/checksums.txt
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed && printf "\nlicense:\n  path: /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token\n" >> keyorix.yaml && tail -4 keyorix.yaml    [2026-12-01T16:03:36Z, in netns, uid 1000]
+  absolute_ttl: "12h"
+
+license:
+  path: /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed/license.token
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh stop --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed    [2026-12-01T16:03:36Z, in netns, uid 1000]
+server stopped
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh start --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed    [2026-12-01T16:03:37Z, in netns, uid 1000]
+server healthy on https://localhost:8080
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh api-get.sh /api/v1/license/status    [2026-12-01T16:03:52Z, in netns, uid 1000]
+sh: 0: cannot open api-get.sh: No such file
+[exit 2]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/api-get.sh /api/v1/license/status    [2026-12-01T16:03:54Z, in netns, uid 1000]
+{"data":{"state":"active","licensee":"Airgap Proof Ltd","plan":"air-gap","features":["airgap_updates"],"grants":true,"expires_at":"2027-03-01T15:58:34Z"},"success":true}
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed && sed -i "s|^  path: .*license.token|  path: /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/licenses/expired.lic|" keyorix.yaml && tail -2 keyorix.yaml    [2026-12-01T16:04:01Z, in netns, uid 1000]
+license:
+  path: /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/licenses/expired.lic
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh stop --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed    [2026-12-01T16:04:01Z, in netns, uid 1000]
+server stopped
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh start --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed    [2026-12-01T16:04:02Z, in netns, uid 1000]
+server healthy on https://localhost:8080
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/api-get.sh /api/v1/license/status    [2026-12-01T16:04:04Z, in netns, uid 1000]
+{"data":{"state":"expired","licensee":"Airgap Proof Ltd","plan":"air-gap","features":[],"grants":false,"expires_at":"2026-10-02T15:58:34Z","reason":"license expired on 2026-10-02T15:58:34Z — running the community baseline"},"success":true}
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix secret get --name airgap-proof --show-value | tail -2    [2026-12-01T16:04:04Z, in netns, uid 1000]
+Error: secret "airgap-proof" not found
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix secret create --name airgap-proof-2 --from-file secret.txt | head -2 && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix secret get --name airgap-proof-2 --show-value | tail -2; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin-keyed/keyorix audit verify 2>&1 | head -12    [2026-12-01T16:04:09Z, in netns, uid 1000]
+Secret created successfully!
+ID:          1
+---------------
+airgap-proof-value-1
+Audit chain: VALID
+  chained events:   25
+  unchained events: 0
+  head id:          25
+  head hash:        3af2533396295fdbe30ff9f6856cc299b80b6a9437695bce5e278d6afc00f9c9
+  checkpoint:       checked against a signed in-DB checkpoint (on-box truncation detection)
+  this check:       rows 10..25 after signed checkpoint #1 (complete: true)
+  full re-walk:     every row through id 9 re-hashed, completed 2026-12-01T16:01:24.791461733Z
+[exit 0]
+--- counters (after-sqlite-keyed) 2026-12-01T16:04:14Z
+Ip.OutNoRoutes 3
+Ip6.OutNoRoutes 1
+sockets:
+tcp   LISTEN    0      4096       127.0.0.1:8080      0.0.0.0:*           
+tcp   TIME-WAIT 0      0          127.0.0.1:8080    127.0.0.1:48570       
+lo.pcap packets: 710
+lo.pcap packets not loopback-to-loopback: 0
+lo.pcap packets to/from port 53 (DNS): 12
+lo.pcap last DNS packet at: 15:58:53.058874 (UTC time of day; compare with the run start)
+
+$ sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pg-local.sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pg /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork up    [2026-12-01T16:04:47Z, in netns, uid 1000]
+waiting for server to start.... done
+server started
+postgres up on 127.0.0.1:5432 (TLS), database keyorix_install, role keyorix; CA /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork/pgtls/ca.pem; password file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork/pg_password
+[exit 0]
+
+$ sh -c mkdir -m 700 -p /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets && (umask 077; cat /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork/pg_password > /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/db_password) && ls -l /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets    [2026-12-01T16:04:58Z, in netns, uid 1000]
+total 4
+-rw------- 1 e2e e2e 33 Dec  1 16:04 db_password
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh setup --bin-dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/kx-bin --admin-email admin@example.com --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg --http-port 8081 --postgres-dsn host=localhost port=5432 user=keyorix dbname=keyorix_install sslmode=verify-full sslrootcert=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork/pgtls/ca.pem    [2026-12-01T16:04:58Z, in netns, uid 1000]
+
+== 1. install directory /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg
+
+== 2. secrets (0600 files, never printed)
+Install secrets in /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets (values are never printed):
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/master_password (0600)
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/bootstrap_token (0600)
+  created  /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/admin_password (0600)
+
+Pass them by path, never by value:
+  export KEYORIX_MASTER_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/master_password
+  export KEYORIX_BOOTSTRAP_TOKEN_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/bootstrap_token
+  export KEYORIX_ADMIN_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/admin_password
+
+Back up master_password offline, away from keys/ and the database: losing it makes every stored secret undecryptable.
+
+== 3. config, TLS certificate, metrics token
+Keyorix Server Admin: init
+==========================
+Generating config file: ./keyorix.yaml
+Config file created: ./keyorix.yaml (secure baseline)
+TLS certificate: generated a self-signed certificate certs/server.crt (key certs/server.key, both 0600)
+   valid until 2028-01-02 for localhost, keyorix-e2e, 127.0.0.1, ::1
+   Trust it in the keyorix CLI with ONE of:
+     keyorix config set ca_file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/certs/server.crt
+     export KEYORIX_CA_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/certs/server.crt
+   Replace it with a CA-issued certificate (same paths) for production.
+Metrics token: generated secrets/metrics_token (0600, not printed). Scrape /metrics with "Authorization: Bearer <contents of that file>".
+
+Config written with storage.type: postgres and no SQLite file. Set storage.database.dsn (or host/name/user and KEYORIX_DB_PASSWORD) in ./keyorix.yaml, then run 'keyorix-server admin init' again to finish.
+storage: postgres (dsn set, password from secrets/db_password)
+Keyorix Server Admin: init
+==========================
+Generating config file: ./keyorix.yaml
+Config file already exists: ./keyorix.yaml
+   Use --overwrite-existing to overwrite
+Database: storage.type is "postgres", no local database file to create (run 'keyorix-server admin migrate' to create the schema)
+database TLS: the dsn's sslmode=verify-full -- encrypted; certificate chain and host name verified against CA file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork/pgtls/ca.pem (1 certificate(s))
+ran `keyorix-server admin init` (config=./keyorix.yaml)
+note: not recorded to the audit chain: the database has no schema yet, and init leaves it alone; 'keyorix-server admin migrate' creates it
+
+Keyorix system initialization completed successfully.
+Config file: ./keyorix.yaml
+Next, in this order (add --config <path> to each if you did not use the default keyorix.yaml):
+  1. 'keyorix-server admin encryption init'  generate encryption keys (required before the server can start)
+  2. 'keyorix-server admin migrate'  create the database schema
+  3. 'keyorix-server admin validate --posture'  check the setup
+  4. 'keyorix-server admin recovery-key rotate'  create the admin recovery key (shown once; the server warns at every start until one exists)
+Also available: 'keyorix-server admin audit' to check file permissions
+ports: http 8081, grpc 9090
+
+== 4. encryption keys and database
+🔐 Initializing encryption...
+✅ Generated and wrapped new DEK at /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/keys/dek.key
+✅ Encryption initialized successfully
+📋 Key version: v1
+ran `keyorix-server admin encryption init`
+2026/12/01 16:05:01 audit index build: creating idx_audit_events_event_time_id CONCURRENTLY (writes to audit_events continue)
+2026/12/01 16:05:01 audit index build: idx_audit_events_event_time_id done in 70ms
+2026/12/01 16:05:01 audit index build: creating idx_audit_events_project_event_time CONCURRENTLY (writes to audit_events continue)
+2026/12/01 16:05:01 audit index build: idx_audit_events_project_event_time done in 25ms
+2026/12/01 16:05:01 audit index build: creating idx_audit_events_secret_event_time CONCURRENTLY (writes to audit_events continue)
+2026/12/01 16:05:01 audit index build: idx_audit_events_secret_event_time done in 25ms
+2026/12/01 16:05:01 audit index build: creating idx_secret_access_logs_secret_time_action CONCURRENTLY (writes to secret_access_logs continue)
+2026/12/01 16:05:01 audit index build: idx_secret_access_logs_secret_time_action done in 49ms
+2026/12/01 16:05:01 audit index build: creating idx_secret_access_logs_access_time_brin CONCURRENTLY (writes to secret_access_logs continue)
+2026/12/01 16:05:01 audit index build: idx_secret_access_logs_access_time_brin done in 24ms
+Keyorix Server Admin: migrate
+==============================
+Applying pending migrations (idempotent — safe to re-run)...
+ran `keyorix-server admin migrate` — database migrated successfully
+
+== 5. admin recovery key: skipped (no --recipient); the operator generates it during 'finish'
+
+== 6. posture before the first start
+ADR-112 Secure Baseline Posture
+===============================
+No deviations found.
+
+Informational (not counted toward the exit code):
+  - HTTP listener TLS mode: default (TLS 1.2 floor, forward-secret AEAD suites; ADR-112 keeps this compliant, set tls_mode: strict for TLS 1.3 only)
+  - database TLS: the dsn's sslmode=verify-full -- encrypted; certificate chain and host name verified against CA file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork/pgtls/ca.pem (1 certificate(s))
+  - KEK salt file age: 0s (no rotation-age threshold is defined — informational only)
+  - storage.database.audit_durability: standard (committed before every disclosure; up to ~600 ms of entries can be lost to an OS crash or power loss; set audit_durability: strict to wait for the disk sync)
+  - integrity/secure-boot: unknown — no SecureBoot EFI variable visible (legacy BIOS boot, no efivarfs, or a container without /sys/firmware); cannot tell whether Secure Boot is on [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/kernel-lockdown: degraded — kernel lockdown mode is none [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/ima: unknown — the IMA policy (usually root-only) could not be read (open /sys/kernel/security/ima/policy: permission denied); treated as unknown, never ok [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/fs-verity: degraded — fs-verity is not enabled on the running binary /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/bin/keyorix-server [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/release-manifest: not checked — no release manifest (checksums.txt) next to the binary; nothing to compare, nothing fetched [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tpm-sealing: degraded — the KEK is not sealed to a TPM (key_provider.type is not tpm) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/keylime-agent: degraded — no keylime_agent process found [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tier: 0 of 6 (detected, informational — never affects /health, startup or any exit code; next rung not reached: Secure Boot enabled (secure-boot unknown)) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - Go FIPS 140-3 mode: off
+  - fips140 enforced: no (self-test not run)
+
+== 7. start the server
+server healthy on https://localhost:8081
+
+== 8. trust the certificate, create the first admin
+ca_file set to /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/certs/server.crt
+Keyorix initialised successfully
+
+Your workspace is ready:
+  +-- Project: default
+  +-- Environments: development, staging, production
+  +-- Admin user: admin (change password after first login)
+
+Next steps:
+  keyorix login --server https://localhost:8081 --username admin
+  keyorix mfa enroll      (required by default: secrets stay locked until the admin has a second factor)
+  keyorix mfa activate
+  keyorix secret create --name my-first-secret --interactive
+
+== 9. OPERATOR STEP (run it yourself; this script and any assistant must not)
+In a terminal of your own on this host:
+
+  cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg
+  ./bin/keyorix login --server https://localhost:8081 --username admin < secrets/admin_password
+  ./bin/keyorix mfa enroll        # add the printed secret to your authenticator app
+  KEYORIX_PASSWORD_FILE=secrets/admin_password ./bin/keyorix mfa activate   # asks for a code from the app
+  (a CLI older than v0.96.4 ignores KEYORIX_PASSWORD_FILE and asks for the password at a prompt)
+
+Move secrets/admin_password into your password manager, save the recovery codes
+'mfa activate' prints, then delete the file (shred -u, or rm -P on macOS).
+Then run:  sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg && ./bin/keyorix login --server https://localhost:8081 --username admin < secrets/admin_password    [2026-12-01T16:05:06Z, in netns, uid 1000]
+Password: Logged in to https://localhost:8081 as admin.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg && ./bin/keyorix mfa enroll    [2026-12-01T16:05:07Z, in netns, uid 1000]
+Add this to your authenticator app (no QR code is shown here: paste the otpauth:// link
+into an app that accepts one, or use the secret below):
+
+  otpauth://totp/Keyorix:admin?algorithm=SHA1&digits=6&issuer=Keyorix&period=30&secret=<redacted>
+
+Or enter this secret manually (account type: time-based, 6 digits, SHA1):
+
+  <redacted-totp-secret>
+
+Then run "keyorix mfa activate" with a code from the app to finish enabling MFA.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home env KEYORIX_PASSWORD_FILE=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/secrets/admin_password sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg && ./bin/keyorix mfa activate < /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/code.txt    [2026-12-01T16:05:07Z, in netns, uid 1000]
+Enter TOTP code from your authenticator app: MFA enabled. This session stays signed in; other sessions were signed out, and your next "keyorix login" asks for a code.
+
+Save these recovery codes now -- they will not be shown again:
+
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+  <redacted-recovery-code>
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg    [2026-12-01T16:05:07Z, in netns, uid 1000]
+
+== 10. stop the server, drop the bootstrap token
+server stopped
+
+== OPERATOR STEP: no recovery key was encrypted to a recipient. While the server is
+stopped, run this yourself, in your own terminal, and store the printed key offline:
+
+  cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg
+  KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml
+
+Then run:  KEYORIX_RECOVERY_KEY_DONE=1 sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home env KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password KEYORIX_DB_PASSWORD_FILE=secrets/db_password sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg && ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml >/dev/null && echo 'recovery key generated, not kept: throwaway instance'    [2026-12-01T16:05:08Z, in netns, uid 1000]
+recovery key generated, not kept: throwaway instance
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home env KEYORIX_RECOVERY_KEY_DONE=1 sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh finish --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg    [2026-12-01T16:05:09Z, in netns, uid 1000]
+
+== 10. stop the server, drop the bootstrap token
+no server.pid: server not started by this script
+
+== 11. proof: posture check
+ADR-112 Secure Baseline Posture
+===============================
+No deviations found.
+
+Informational (not counted toward the exit code):
+  - HTTP listener TLS mode: default (TLS 1.2 floor, forward-secret AEAD suites; ADR-112 keeps this compliant, set tls_mode: strict for TLS 1.3 only)
+  - database TLS: the dsn's sslmode=verify-full -- encrypted; certificate chain and host name verified against CA file /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork/pgtls/ca.pem (1 certificate(s))
+  - KEK salt file age: 0s (no rotation-age threshold is defined — informational only)
+  - storage.database.audit_durability: standard (committed before every disclosure; up to ~600 ms of entries can be lost to an OS crash or power loss; set audit_durability: strict to wait for the disk sync)
+  - integrity/secure-boot: unknown — no SecureBoot EFI variable visible (legacy BIOS boot, no efivarfs, or a container without /sys/firmware); cannot tell whether Secure Boot is on [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/kernel-lockdown: degraded — kernel lockdown mode is none [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/ima: unknown — the IMA policy (usually root-only) could not be read (open /sys/kernel/security/ima/policy: permission denied); treated as unknown, never ok [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/fs-verity: degraded — fs-verity is not enabled on the running binary /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/bin/keyorix-server [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/release-manifest: not checked — no release manifest (checksums.txt) next to the binary; nothing to compare, nothing fetched [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tpm-sealing: degraded — the KEK is not sealed to a TPM (key_provider.type is not tpm) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/keylime-agent: degraded — no keylime_agent process found [advisory (self-reported); see docs/security/integrity-posture.md]
+  - integrity/tier: 0 of 6 (detected, informational — never affects /health, startup or any exit code; next rung not reached: Secure Boot enabled (secure-boot unknown)) [advisory (self-reported); see docs/security/integrity-posture.md]
+  - Go FIPS 140-3 mode: off
+  - fips140 enforced: no (self-test not run)
+
+== 12. start the server
+server healthy on https://localhost:8081
+
+Done. Back up keys/, the database, keyorix.yaml, secrets/metrics_token (and
+secrets/db_password for PostgreSQL) together, and secrets/master_password
+SEPARATELY and offline: without it every stored secret is lost. Replace certs/server.crt
+with a CA-issued certificate (same paths) before other machines connect.
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh -c cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/bin/keyorix secret create --name airgap-proof-pg --from-file secret.txt | head -2 && /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/bin/keyorix secret get --name airgap-proof-pg --show-value | tail -2; /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg/bin/keyorix audit verify 2>&1 | head -8; cd /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg && KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password KEYORIX_DB_PASSWORD_FILE=secrets/db_password ./bin/keyorix-server admin backup --output /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/pg-backup.tar.gz --config ./keyorix.yaml 2>&1 | tail -4; ls -l /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/pg-backup.tar.gz    [2026-12-01T16:05:17Z, in netns, uid 1000]
+Secret created successfully!
+ID:          1
+---------------
+airgap-proof-value-1
+Audit chain: VALID
+  chained events:   20
+  unchained events: 0
+  head id:          20
+  head hash:        a4666002f11b66565c39bfcd494771e7abdc09a13af9686656c0682654015ea0
+  checkpoint:       checked against a signed in-DB checkpoint (on-box truncation detection)
+  this check:       rows 9..20 after signed checkpoint #1 (complete: true)
+  full re-walk:     every row through id 8 re-hashed, completed 2026-12-01T16:05:05.501848292Z
+Backup written to /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/pg-backup.tar.gz (80 table(s), 149 row(s) total, 2 key file(s))
+Store this archive OFF this host. Restore with:
+  keyorix-server admin restore --input /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/pg-backup.tar.gz
+created backup archive /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/pg-backup.tar.gz (80 table(s), 149 row(s), 2 key file(s))
+-rw------- 1 e2e e2e 15831 Dec  1 16:05 /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home/pg-backup.tar.gz
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh stop --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-pg    [2026-12-01T16:05:28Z, in netns, uid 1000]
+server stopped
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh stop --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite-keyed    [2026-12-01T16:05:29Z, in netns, uid 1000]
+server stopped
+[exit 0]
+
+$ env HOME=/home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/home sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/repo-docs/docs/install/offline-install.sh stop --dir /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/install-sqlite    [2026-12-01T16:05:30Z, in netns, uid 1000]
+no server.pid: server not started by this script
+[exit 0]
+
+$ sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pg-local.sh /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pg /home/e2e/work/AIRGAP-INSTALL-PROOF-1/airgap-host/pgwork down    [2026-12-01T16:05:30Z, in netns, uid 1000]
+waiting for server to shut down....... done
+server stopped
+[exit 0]
+--- counters (final) 2026-12-01T16:05:40Z
+Ip.OutNoRoutes 3
+Ip6.OutNoRoutes 1
+sockets:
+lo.pcap packets: 18524
+lo.pcap packets not loopback-to-loopback: 0
+lo.pcap packets to/from port 53 (DNS): 12
+lo.pcap last DNS packet at: 15:58:53.058874 (UTC time of day; compare with the run start)
+2026-12-01T16:05:40Z ns.sh: namespace holder 16758 stopped; capture closed
