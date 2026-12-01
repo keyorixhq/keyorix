@@ -33,7 +33,9 @@ package core
 //     out of scope.
 //   - It does not drive ListAuditPage or any storage read; only the codec.
 import (
+	"encoding/base64"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +53,12 @@ func FuzzDecodeAuditCursor(f *testing.F) {
 	// A >64-char string to hit the length guard.
 	f.Add("djEuMTIzNDU2Nzg5MDEyMzQ1Njc4OS45OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5")
 
+	// version, part-count, and id-width boundaries (each must be refused)
+	f.Add(base64.RawURLEncoding.EncodeToString([]byte("v2.5.7")))
+	f.Add(base64.RawURLEncoding.EncodeToString([]byte("v1.5.7.9")))
+	f.Add(base64.RawURLEncoding.EncodeToString([]byte("v1.5.4294967296")))
+	f.Add(base64.RawURLEncoding.EncodeToString([]byte("v1.5.4294967295")))
+
 	f.Fuzz(func(t *testing.T, s string) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -64,6 +72,15 @@ func FuzzDecodeAuditCursor(f *testing.F) {
 		}
 		if cur.ID < 1 {
 			t.Fatalf("DecodeAuditCursor accepted a cursor with ID=%d (<1) from %q", cur.ID, s)
+		}
+		// Independent of the decoder's own checks: an accepted cursor is a
+		// "v1.<ns>.<id>" triple whose id fits 32 bits.
+		rawBytes, derr := base64.RawURLEncoding.DecodeString(s)
+		if derr != nil || !strings.HasPrefix(string(rawBytes), "v1.") || strings.Count(string(rawBytes), ".") != 2 {
+			t.Fatalf("DecodeAuditCursor accepted %q whose payload %q is not a v1.<ns>.<id> triple", s, rawBytes)
+		}
+		if cur.ID > math.MaxUint32 {
+			t.Fatalf("DecodeAuditCursor accepted an id %d wider than 32 bits from %q", cur.ID, s)
 		}
 		// Idempotence: a cursor it accepts must be one it could have issued.
 		re := EncodeAuditCursor(&models.AuditEvent{ID: cur.ID, EventTime: cur.EventTime})

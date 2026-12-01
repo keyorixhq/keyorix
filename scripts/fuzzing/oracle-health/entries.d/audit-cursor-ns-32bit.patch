@@ -1,0 +1,13 @@
+diff --git a/internal/core/audit_page.go b/internal/core/audit_page.go
+index 6f08f472f..13cfb411a 100644
+--- a/internal/core/audit_page.go
++++ b/internal/core/audit_page.go
+@@ -60,7 +60,7 @@ func DecodeAuditCursor(s string) (*storage.AuditCursor, error) {
+ 	if len(parts) != 3 || parts[0] != auditCursorVersion {
+ 		return nil, ErrInvalidAuditCursor
+ 	}
+-	ns, err := strconv.ParseInt(parts[1], 10, 64)
++	ns, err := strconv.ParseInt(parts[1], 10, 32)
+ 	if err != nil {
+ 		return nil, ErrInvalidAuditCursor
+ 	}
