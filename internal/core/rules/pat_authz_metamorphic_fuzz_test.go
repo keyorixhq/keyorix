@@ -47,6 +47,7 @@ func FuzzPATRestrictionAllows(f *testing.F) {
 	f.Add([]byte{0x03, 0x02, 0x02, 0x00, 0x00, 0x05, 0x01, 0x01, 0x00})
 	f.Add([]byte("\x04\x05\x02\x09\x00\x02\x03\x01\x02\x03\x04\x05\x06"))
 	f.Add([]byte{0x01, 0x00, 0x05, 0x03, 0x02, 0x00, 0x01, 0x03})
+	f.Add([]byte{0x01, 0x01, 0x02, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00}) // "secrets.*" must not allow "users.read"
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fuzzutil.Guard(t.Fatalf, "PATRestriction.Allows algebra", func() {
@@ -125,6 +126,17 @@ func checkPATAllowsAlgebra(data []byte) {
 		}
 	}
 
+	// REFERENCE: the decision equals an independent re-statement of the grammar
+	// (exact, "*", or "<prefix>.*" covering names that start with "<prefix>.").
+	// Order/monotonicity alone cannot see a wildcard that matches too much.
+	if !patScopePasses(projID, envID, qscope) {
+		if base {
+			panic(fmt.Sprintf("scope-gate: allowed %q outside the restriction scope (proj=%d env=%d scope=%+v)", qperm, projID, envID, qscope))
+		}
+	} else if want := patRefAllows(perms, qperm); n > 0 && base != want {
+		panic(fmt.Sprintf("reference: Allows=%v want %v (perms=%q perm=%q)", base, want, perms, qperm))
+	}
+
 	// MONOTONICITY: adding to a NON-EMPTY allowlist keeps every ALLOW an ALLOW.
 	if n > 0 && base {
 		for _, extra := range []string{"zzz.extra.unlikely", "another.pattern"} {
@@ -181,4 +193,21 @@ func (c *patCursor) token() string {
 		out = append(out, c.u8())
 	}
 	return string(out)
+}
+
+// patRefAllows is an independent statement of the allowlist grammar, written
+// with length/slice comparisons rather than the strings helpers Allows uses.
+func patRefAllows(perms []string, perm string) bool {
+	for _, p := range perms {
+		if p == "*" || p == perm {
+			return true
+		}
+		if len(p) >= 2 && p[len(p)-2:] == ".*" {
+			pre := p[:len(p)-1] // keeps the trailing dot
+			if len(perm) >= len(pre) && perm[:len(pre)] == pre {
+				return true
+			}
+		}
+	}
+	return false
 }
