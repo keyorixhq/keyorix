@@ -44,14 +44,8 @@ func (h *ShareHandler) ListSecretShares(w http.ResponseWriter, r *http.Request) 
 	// secrets.read can't enumerate another owner's share graph.
 	shares, err := h.coreService.ListSecretSharesWithPermissionCheck(r.Context(), uint(id), userCtx.UserID)
 	if err != nil {
-		// An expired secret is answered 404, like an absent one: core reads the secret
-		// before it judges ownership, so a 409 "expired" would tell a non-owner which
-		// secret ids are expired, and 404 adds nothing 404-vs-403 does not already say.
-		// It was a 500 (#4653): ErrSecretExpired is in no errclass class.
-		if errors.Is(err, core.ErrSecretExpired) {
-			h.sendError(w, "NotFound", "Secret not found", http.StatusNotFound, nil)
-			return
-		}
+		// An expired secret is errclass.NotFound (core reads the secret before it judges
+		// ownership, so a 409 "expired" would tell a non-owner which ids are expired).
 		answerCoreError(w, r, err, coreErrorAnswer{
 			op: fmt.Sprintf("listing shares of secret %d", id),
 			texts: coreErrorTexts{
