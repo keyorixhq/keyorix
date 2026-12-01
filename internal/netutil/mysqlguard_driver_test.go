@@ -87,10 +87,19 @@ func myServeOpts(raw net.Conn, o myServerOpts, reply [][]byte) {
 	if _, err := c.Write(myPkt(okSeq, ok)); err != nil {
 		return
 	}
+	// earlyDone closes once the early write has finished (or failed). The query
+	// branch waits for it before returning, so the deferred raw.Close cannot cut
+	// the pipe before the early header was written.
+	earlyDone := make(chan struct{})
 	if o.early != nil {
 		// From its own goroutine: on a net.Pipe the write completes only when the
 		// client reads, which it does after writing its next command.
-		go func(c net.Conn) { _, _ = c.Write(myPkt(1, o.early)) }(c)
+		go func(c net.Conn) {
+			defer close(earlyDone)
+			_, _ = c.Write(myPkt(1, o.early))
+		}(c)
+	} else {
+		close(earlyDone)
 	}
 	for {
 		p, err := readPkt()
@@ -112,6 +121,7 @@ func myServeOpts(raw net.Conn, o myServerOpts, reply [][]byte) {
 				b = append(b, myPkt(byte(i+1), pl)...)
 			}
 			_, _ = c.Write(b) // returns once the client read it all, or closed the pipe
+			<-earlyDone
 			return
 		case 0x01: // COM_QUIT
 			return
@@ -172,7 +182,7 @@ func myRunDriverOpts(t *testing.T, guarded bool, o myServerOpts, shape string, r
 	cfg.Logger = log
 	cfg.DialFunc = dial
 	if o.tls != nil {
-		cfg.TLS = &tls.Config{InsecureSkipVerify: true} // #nosec G402 -- tls=skip-verify against the test's own server
+		cfg.TLS = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // #nosec G402 -- tls=skip-verify against the test's own server
 	}
 	if guarded {
 		cfg.DialFunc, cfg.TLS = MySQLGuardDialerTLS(dial, cfg.TLS, MySQLLimits{})
