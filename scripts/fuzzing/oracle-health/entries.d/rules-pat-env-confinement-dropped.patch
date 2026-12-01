@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/pat_restriction.go b/internal/core/rules/pat_restriction.go
+index 66183efc5..14368dfaf 100644
+--- a/internal/core/rules/pat_restriction.go
++++ b/internal/core/rules/pat_restriction.go
+@@ -50,7 +50,7 @@ func (r *PATRestriction) Allows(permission string, scope Scope) bool {
+ 	}
+ 	// An environment-scoped token may act ONLY within its environment; a check at a
+ 	// different (or project-level/global) environment is denied.
+-	if r.EnvironmentID != 0 && scope.EnvironmentID != r.EnvironmentID {
++	if false {
+ 		return false
+ 	}
+ 	if len(r.Permissions) == 0 {
