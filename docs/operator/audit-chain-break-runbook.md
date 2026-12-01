@@ -11,10 +11,16 @@ Background: [ADR-029](../adr-029-audit-log-tamper-evidence.md),
 
 Output captured on `deb388fb3`, 2026-11-22, native (SQLite copies; sections 3a and 3b). It includes #4553 (the `--db` private copy). Tokens, keys and paths are replaced by placeholders.
 
-**There is no command that repairs or re-seals a broken chain, on purpose.** Silently
+**No command repairs a broken chain or restarts it, on purpose.** Silently
 "fixing" a chain that may reflect tampering would destroy the evidence
-(`server/admin/recover_admin_logic.go` says so). Everything below is
-triage, containment and evidence. Section 5 lists what does exist and what is missing.
+(`server/admin/recover_admin_logic.go` says so). The one command that changes how a
+break reads is `keyorix-server admin audit accept-loss`, and only for rows that are
+**gone** (a gap or a proven tail truncation): it records the loss in a signed seal, and the
+chain then reads **sealed**, never valid again. A break caused by a **modified** row cannot be
+sealed: `accept-loss` refuses it (`that is a modified row, not a lost one`), writes nothing, and
+`verify-audit` keeps reading BROKEN with the same first broken id
+(`TestAcceptLoss_ModifiedRow_RefusedAndStaysBroken`, `server/admin`). Everything else below is
+triage, containment and evidence. Section 7 lists what does exist, section 8 what is missing.
 
 ## 1. Which verifier said it
 
@@ -710,6 +716,9 @@ after the break is not notarised: decide soon.
   verified break. `accept-loss` seals rows that are gone; a break caused by a **modified** row
   stays broken in every report and every checkpoint stays refused, so the only ways forward are the
   options in section 7 (keep running on the broken chain, or restore a known-good archive).
+  Pinned by `TestAcceptLoss_ModifiedRow_RefusedAndStaysBroken` (`server/admin`): with the id
+  `verify-audit` names and `--confirm`, `accept-loss` refuses, writes no seal, and the verdict
+  stays BROKEN (exit 1) at the same first broken id. No restart command exists (#4824).
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. Whether `admin backup` accepts a
   broken chain has not been checked, so it is not recommended here.
