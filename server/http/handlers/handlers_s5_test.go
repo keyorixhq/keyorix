@@ -1856,12 +1856,32 @@ func TestUpdateSharePermission_ValidationError(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// TestUpdateSharePermission_NotFound: an ACTIVE caller updating a share id that does not
+// exist gets 404. It used a core with no user 1 (the shared s4 core), so core's actor
+// check (requireActorActive, #4159) refused the unknown actor with 403 before it ever
+// looked the share up: the test's premise ("absent share") was never exercised and its
+// result depended on whether an earlier test had created user 1. The fixture now owns an
+// active actor; the handler's 403 for an unknown actor is pinned by the next test.
 func TestUpdateSharePermission_NotFound(t *testing.T) {
-	h := newShareHandlerS4(t)
+	cs, _ := freshCoreS12WithAdmin(t) // user 1, active
+	h, err := NewShareHandler(cs)
+	require.NoError(t, err)
 	req := withUserCtx(withChiParam(httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"permission":"read"}`)), "id", "9999"))
 	w := httptest.NewRecorder()
 	h.UpdateSharePermission(w, req)
-	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+}
+
+// TestUpdateSharePermission_UnknownActorRefusedBeforeShareLookup: a caller whose account
+// does not exist (or is inactive) is refused 403 whether or not the share id exists, so a
+// deactivated account cannot probe share ids by telling 404 from 403.
+func TestUpdateSharePermission_UnknownActorRefusedBeforeShareLookup(t *testing.T) {
+	h, err := NewShareHandler(freshCoreS12(t)) // no users at all
+	require.NoError(t, err)
+	req := withUserCtx(withChiParam(httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"permission":"read"}`)), "id", "9999"))
+	w := httptest.NewRecorder()
+	h.UpdateSharePermission(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 }
 
 // ── break_glass_proxy.go — additional coverage ────────────────────────────────

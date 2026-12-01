@@ -303,9 +303,6 @@ func (h *Harness) CertPool() *x509.CertPool {
 	return p
 }
 
-// AttackerURL is the sentinel standing in for an internal address.
-func (h *Harness) AttackerURL() string { return h.attacker.URL }
-
 // Served returns the records for a route, oldest first.
 func (h *Harness) Served(route string) []Served {
 	h.mu.Lock()

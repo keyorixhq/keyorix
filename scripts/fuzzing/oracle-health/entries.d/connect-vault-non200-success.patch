@@ -1,0 +1,13 @@
+diff --git a/internal/connect/vault.go b/internal/connect/vault.go
+index a589ab768..e704afaf9 100644
+--- a/internal/connect/vault.go
++++ b/internal/connect/vault.go
+@@ -368,7 +368,7 @@ func (c *VaultConnector) GetSecret(ctx context.Context, ref string) (string, err
+ 		return "", fmt.Errorf("vault: get %q: %w", ref, netutil.RedactErrorURLs(err))
+ 	}
+ 	defer func() { _ = resp.Body.Close() }()
+-	if resp.StatusCode != http.StatusOK {
++	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+ 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, vaultMaxResponseBytes))
+ 		return "", fmt.Errorf("vault: %s returned HTTP %d for %q", netutil.RedactURLHost(c.address), resp.StatusCode, ref)
+ 	}

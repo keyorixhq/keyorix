@@ -1,0 +1,13 @@
+diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
+index e3d436c05..d0abc6a0a 100644
+--- a/internal/connect/hardened_client.go
++++ b/internal/connect/hardened_client.go
+@@ -350,7 +350,7 @@ func (rt errorBodyScrubRoundTripper) RoundTrip(req *http.Request) (*http.Respons
+ 	}
+ 	body := scrubbedErrorBody(original)
+ 	resp.Body = io.NopCloser(strings.NewReader(body))
+-	resp.ContentLength = int64(len(body))
++	_ = body
+ 	resp.TransferEncoding = nil
+ 	resp.Uncompressed = true
+ 	if resp.Header == nil {

@@ -31,6 +31,8 @@ func FuzzParseSecretRef(f *testing.F) {
 		"proj/env/name/",   // trailing slash -> 4 segments after split? (SplitN=3)
 		"a/b/c d",          // space inside name
 		"проект/среда/имя", // non-ASCII
+		"p/e/path/with/slashes",
+		"p/ e /n",
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -47,7 +49,15 @@ func FuzzParseSecretRef(f *testing.F) {
 			if project != "" || environment != "" || name != "" {
 				t.Fatalf("ParseSecretRef(%q) errored but returned a partial tuple: project=%q environment=%q name=%q err=%v", ref, project, environment, name, err)
 			}
+			if _, _, _, ok := refSplit(ref); ok {
+				t.Fatalf("ParseSecretRef(%q) rejected a well-formed reference: %v", ref, err)
+			}
 			return
+		}
+		// Success: the tuple equals an independent split (first two "/" cut the
+		// project and environment, the rest is the name, each trimmed).
+		if wp, we, wn, ok := refSplit(ref); !ok || wp != project || we != environment || wn != name {
+			t.Fatalf("ParseSecretRef(%q) = (%q,%q,%q), independent split gives (%q,%q,%q) ok=%v", ref, project, environment, name, wp, we, wn, ok)
 		}
 		// Success: no empty component, and each already trimmed (idempotent trim).
 		for label, v := range map[string]string{"project": project, "environment": environment, "name": name} {
@@ -59,4 +69,23 @@ func FuzzParseSecretRef(f *testing.F) {
 			}
 		}
 	})
+}
+
+// refSplit is an independent statement of the reference grammar using index
+// cuts instead of strings.SplitN.
+func refSplit(ref string) (p, e, n string, ok bool) {
+	r := strings.TrimSpace(ref)
+	pRaw, rest, found := strings.Cut(r, "/")
+	if !found {
+		return "", "", "", false
+	}
+	eRaw, nRaw, found := strings.Cut(rest, "/")
+	if !found {
+		return "", "", "", false
+	}
+	p, e, n = strings.TrimSpace(pRaw), strings.TrimSpace(eRaw), strings.TrimSpace(nRaw)
+	if p == "" || e == "" || n == "" {
+		return "", "", "", false
+	}
+	return p, e, n, true
 }

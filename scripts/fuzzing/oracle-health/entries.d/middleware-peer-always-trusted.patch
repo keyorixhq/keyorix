@@ -1,0 +1,13 @@
+diff --git a/server/middleware/client_ip.go b/server/middleware/client_ip.go
+index dfc0a4e08..33a0a0ace 100644
+--- a/server/middleware/client_ip.go
++++ b/server/middleware/client_ip.go
+@@ -90,7 +90,7 @@ func forwardedProtoIsHTTPS(r *http.Request) bool {
+ // peerIsTrustedProxy reports whether the request's immediate TCP peer is one of the
+ // configured trusted proxies. With none configured, nothing is trusted.
+ func peerIsTrustedProxy(r *http.Request, trusted []*net.IPNet) bool {
+-	return len(trusted) > 0 && ipInAny(hostOnly(r.RemoteAddr), trusted)
++	return true
+ }
+ 
+ // clientIPFromRequest returns the IP to attribute the request to, or "" to leave

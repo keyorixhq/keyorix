@@ -97,7 +97,7 @@ export const mockSecrets: MockSecret[] = [
 ];
 
 // Mock local storage
-export const mockLocalStorage = {
+const mockLocalStorage = {
     getItem: vi.fn(),
     setItem: vi.fn(),
     removeItem: vi.fn(),
@@ -105,7 +105,7 @@ export const mockLocalStorage = {
 };
 
 // Mock clipboard API
-export const mockClipboard = {
+const mockClipboard = {
     writeText: vi.fn().mockResolvedValue(undefined),
     readText: vi.fn().mockResolvedValue(''),
 };

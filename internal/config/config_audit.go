@@ -26,7 +26,9 @@ type AuditConfig struct {
 // type is currently always "rfc3161" (the default when enabled). URL is the TSA's
 // timestamp-query endpoint; Timeout is a Go duration (default 15s).
 type CheckpointNotaryConfig struct {
-	Enabled bool   `yaml:"enabled"`
+	Enabled bool `yaml:"enabled"`
+	// Deprecated: never read (RFC 3161 is the only kind); setting it warns at
+	// start-up (ignoredSettingPaths). Delete after one minor release.
 	Type    string `yaml:"type"` // "rfc3161" (default)
 	URL     string `yaml:"url"`  // TSA query endpoint, e.g. https://freetsa.org/tsr
 	Timeout string `yaml:"timeout"`
