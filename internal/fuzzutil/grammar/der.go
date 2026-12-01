@@ -227,15 +227,3 @@ func (n *DERNode) Depth() int {
 	}
 	return max + 1
 }
-
-// Count returns the total number of nodes in the subtree (including n).
-func (n *DERNode) Count() int {
-	if n == nil {
-		return 0
-	}
-	total := 1
-	for _, c := range n.Children {
-		total += c.Count()
-	}
-	return total
-}
