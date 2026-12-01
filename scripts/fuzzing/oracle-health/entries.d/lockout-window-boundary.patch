@@ -1,0 +1,13 @@
+diff --git a/internal/core/login_lockout.go b/internal/core/login_lockout.go
+index e42a91a28..41808e873 100644
+--- a/internal/core/login_lockout.go
++++ b/internal/core/login_lockout.go
+@@ -135,7 +135,7 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User)
+ 			return nil
+ 		}
+ 		// A stale failure (older than the window) starts a fresh count.
+-		if u.LastFailedLoginAt != nil && now.Sub(*u.LastFailedLoginAt) > c.loginLockout.Window {
++		if u.LastFailedLoginAt != nil && now.Sub(*u.LastFailedLoginAt) >= c.loginLockout.Window {
+ 			u.FailedLoginAttempts = 0
+ 		}
+ 		u.FailedLoginAttempts++

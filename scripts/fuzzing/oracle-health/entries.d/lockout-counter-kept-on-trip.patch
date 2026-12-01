@@ -1,0 +1,13 @@
+diff --git a/internal/core/login_lockout.go b/internal/core/login_lockout.go
+index e42a91a28..19a933548 100644
+--- a/internal/core/login_lockout.go
++++ b/internal/core/login_lockout.go
+@@ -146,7 +146,7 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User)
+ 			u.LoginLockoutCount++
+ 			until := now.Add(c.loginLockout.cooldownFor(u.LoginLockoutCount))
+ 			u.LoginLockedUntil = &until
+-			u.FailedLoginAttempts = 0 // window counter resets; the lock now gates
++			u.FailedLoginAttempts += 0 // window counter resets; the lock now gates
+ 		}
+ 		// Persist via the narrow UpdateLoginLockoutState, which writes only the four
+ 		// lockout-accounting columns (never a full-row save that could revert a
