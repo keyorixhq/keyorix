@@ -47,7 +47,6 @@ package http
 //                                   (default: <os.TempDir()>/osf_findings.log)
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -893,12 +892,15 @@ func osReport(t *testing.T, key, format string, args ...any) {
 
 func osExec(w *osWorld, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	var logs bytes.Buffer
+	// A lockedBuffer, not a bytes.Buffer: the router's access-log writer writes to
+	// log.Writer() without the std logger's mutex, while a goroutine left behind by an
+	// earlier test (a core's last-used flush timer) can call log.Printf at any time.
+	var logs lockedBuffer
 	prev := log.Writer()
 	log.SetOutput(&logs)
 	defer func() {
 		log.SetOutput(prev)
-		osLastServerLog = logs.String()
+		osLastServerLog = string(logs.Bytes())
 	}()
 	w.router.ServeHTTP(rec, req)
 	return rec
@@ -909,7 +911,8 @@ func osExec(w *osWorld, req *http.Request) *httptest.ResponseRecorder {
 // "Error <op>: <cause>" log line, and the fuzz engine's worker processes do not forward
 // their stderr, so the nightly strict failure (#4786) carried no cause. The strict no-5xx
 // failure prints this line. The root package of server/http runs no parallel tests, so
-// swapping the global logger around one request is safe here.
+// swapping the global logger around one request is safe here; background goroutines of
+// earlier tests still log, which is why the capture sink is synchronised (#4855).
 var osLastServerLog string
 
 // osBindResponse scans a 2xx JSON body for integer "id" values and binds them into the
