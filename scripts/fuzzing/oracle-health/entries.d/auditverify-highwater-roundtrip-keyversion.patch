@@ -1,0 +1,13 @@
+diff --git a/internal/auditverify/checkpoint.go b/internal/auditverify/checkpoint.go
+index 1cc6ed4f8..2ed347c2a 100644
+--- a/internal/auditverify/checkpoint.go
++++ b/internal/auditverify/checkpoint.go
+@@ -89,7 +89,7 @@ func EncodeHighWater(cp *Checkpoint, sig string) string {
+ 			strconv.FormatInt(cp.ChainedEvents, 10),
+ 			strconv.FormatUint(cp.HeadID, 10),
+ 			cp.HeadHash,
+-			cp.KeyVersion,
++			"",
+ 			sig,
+ 		}, auditHighWaterSep)
+ 	}

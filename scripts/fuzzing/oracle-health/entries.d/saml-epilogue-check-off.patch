@@ -1,0 +1,13 @@
+diff --git a/internal/saml/provider.go b/internal/saml/provider.go
+index a918fee1b..ed788fcaa 100644
+--- a/internal/saml/provider.go
++++ b/internal/saml/provider.go
+@@ -215,7 +215,7 @@ func validatePostedResponseHasNoEpilogue(r *http.Request) error {
+ 			}
+ 			return nil // let crewjam's own XML error path report this
+ 		}
+-		epilogue := depth == 0 && sawRoot
++		epilogue := false && depth == 0 && sawRoot
+ 		switch t := tok.(type) {
+ 		case xml.StartElement:
+ 			if epilogue {
