@@ -133,22 +133,23 @@ func (p *principal) isMachine() bool { return p.machineID != 0 }
 
 // perProject holds the fixtures that exist once in each of project A and B.
 type perProject struct {
-	projectID, envID uint
-	projectName      string
-	secretID         uint
-	secretRef        string // "<project>/<env>/<name>"
-	machineID        uint   // target machine identity (not the principal)
-	machineCredID    uint   // an issued credential on it (revoke target)
-	invitationID     uint
-	accessRequestID  uint
-	membershipID     uint
-	aclID            uint // ACL entry on secretID for targetUser
-	secrets          [4]fixtureSecret
-	deletedEnvID     uint   // soft-deleted environment (env.restore target)
-	dynConfigID      uint   // dynamic-secret config (fake engine) in this project (dynamic.issue target)
-	oidcBindingID    uint   // OIDC binding on machineID (oidc.delete target)
-	migrateUsername  string // a user migrate-from-user may convert (keep_user=true)
-	machineRoleID    uint   // role held by machineID at this project (role.remove target)
+	projectID, envID  uint
+	projectName       string
+	secretID          uint
+	secretRef         string // "<project>/<env>/<name>"
+	machineID         uint   // target machine identity (not the principal)
+	machineCredID     uint   // an issued credential on it (revoke target)
+	invitationID      uint
+	accessRequestID   uint
+	secretAccessReqID uint // pending secret-scoped access request by the project's requester (secret pp.secretID)
+	membershipID      uint
+	aclID             uint // ACL entry on secretID for targetUser
+	secrets           [4]fixtureSecret
+	deletedEnvID      uint   // soft-deleted environment (env.restore target)
+	dynConfigID       uint   // dynamic-secret config (fake engine) in this project (dynamic.issue target)
+	oidcBindingID     uint   // OIDC binding on machineID (oidc.delete target)
+	migrateUsername   string // a user migrate-from-user may convert (keep_user=true)
+	machineRoleID     uint   // role held by machineID at this project (role.remove target)
 	// breakGlassActivationID is an ACTIVE break-glass activation in this project
 	// (activated by u-bg, a dedicated member), the breakglass.revoke target (V5EXT).
 	breakGlassActivationID uint
@@ -553,6 +554,8 @@ func seed(ctx context.Context, db *gorm.DB, enc *encryption.Service) (fx *fixtur
 		}
 		ar := must(c.RequestProjectAccess(ctx, pp.projectID, req.ID, "project_viewer", "synthetic"))
 		pp.accessRequestID = ar.ID
+		sar := must(c.RequestSecretAccess(ctx, pp.secretID, req.ID, "synthetic"))
+		pp.secretAccessReqID = sar.ID
 		mem := must(c.InviteMember(ctx, pp.projectID, target.ID, "project_viewer", admin.ID, 0, false))
 		pp.membershipID = mem.ID
 		if e := c.GrantSecretACL(ctx, admin.ID, sec.ID, target.ID, []string{"secrets.read"}); e != nil {

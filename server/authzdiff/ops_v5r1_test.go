@@ -102,6 +102,72 @@ func v5r1Ops() []opSpec {
 			},
 		},
 		{
+			// secretaccess.approve / reject: PUT /api/v1/secret-access-requests/{id}. No route gate: the
+			// authorization IS core's requireAccessRequestAuthorityAt: admin authority (a role that
+			// bypasses permission checks) effective at the request's project, plus the restricted-PAT
+			// roles.assign check. A refusal is the uniform "access request not found" (AUTHZ-ORACLE-1).
+			name: "secretaccess.approve", row: "ApproveSecretAccessRequest", targets: projTargets,
+			req: func(fx *fixtures, t tgt, _ byte) requirement {
+				return requirement{perms: []string{"roles.assign"}, scope: pid(fx, t), projectAdminRole: true}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, t tgt, _ byte) error {
+				_, err := lg.c.ApproveSecretAccessRequest(ctx, lg.fx.proj(byte(t)).secretAccessReqID, p.userID)
+				return err
+			},
+			rest: func(fx *fixtures, t tgt, _ byte) restReq {
+				return restReq{http.MethodPut, fmt.Sprintf("/api/v1/secret-access-requests/%d", fx.proj(byte(t)).secretAccessReqID), map[string]any{"action": "approve"}}
+			},
+		},
+		{
+			name: "secretaccess.reject", row: "RejectSecretAccessRequest", targets: projTargets,
+			req: func(fx *fixtures, t tgt, _ byte) requirement {
+				return requirement{perms: []string{"roles.assign"}, scope: pid(fx, t), projectAdminRole: true}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, t tgt, _ byte) error {
+				_, err := lg.c.RejectSecretAccessRequest(ctx, lg.fx.proj(byte(t)).secretAccessReqID, p.userID, p.machineID, "synthetic")
+				return err
+			},
+			rest: func(fx *fixtures, t tgt, _ byte) restReq {
+				return restReq{http.MethodPut, fmt.Sprintf("/api/v1/secret-access-requests/%d", fx.proj(byte(t)).secretAccessReqID), map[string]any{"action": "reject", "reason": "synthetic"}}
+			},
+		},
+		{
+			// secretaccess.withdraw: POST /api/v1/secret-access-requests/{id}/withdraw. Requester-only
+			// (WithdrawAccessRequest: "not your" is refused); the positive control is the requester.
+			name: "secretaccess.withdraw", row: "WithdrawAccessRequest", targets: []tgt{tA}, controlAs: []principalKind{pkRequester},
+			req: func(fx *fixtures, t tgt, _ byte) requirement {
+				return requirement{scope: pid(fx, t), requesterUserID: fx.requesterIDs[0]}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, _ tgt, _ byte) error {
+				return lg.c.WithdrawAccessRequest(ctx, lg.fx.A.secretAccessReqID, p.userID)
+			},
+			rest: func(fx *fixtures, _ tgt, _ byte) restReq {
+				return restReq{http.MethodPost, fmt.Sprintf("/api/v1/secret-access-requests/%d/withdraw", fx.A.secretAccessReqID), nil}
+			},
+		},
+		{
+			// secretaccess.create: POST /api/v1/secret-access-requests. The handler first reads the secret
+			// through GetSecretWithPermissionCheck (uniform 404 on any verdict), then RequestSecretAccess,
+			// which checks no permission itself (coreGateExcluded). Model: secrets.read at the project;
+			// args 1-3 (owner/share/ACL fixtures) are outside it.
+			name: "secretaccess.create", row: "RequestSecretAccess", targets: projTargets, secretArgs: true,
+			coreGateExcluded: true,
+			req: func(fx *fixtures, t tgt, _ byte) requirement {
+				// humanOnly: a machine's user ID 0 never reaches a verdict (REST: uniform 404 from the read check).
+				return requirement{perms: []string{"secrets.read"}, scope: pid(fx, t), humanOnly: true}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, t tgt, a byte) error {
+				if p.isMachine() {
+					return errNotAuthzLayer
+				}
+				_, err := lg.c.RequestSecretAccess(ctx, sec(lg.fx, t, a).id, p.userID, "synthetic")
+				return err
+			},
+			rest: func(fx *fixtures, t tgt, a byte) restReq {
+				return restReq{http.MethodPost, "/api/v1/secret-access-requests", map[string]any{"secret_id": sec(fx, t, a).id, "reason": "synthetic"}}
+			},
+		},
+		{
 			// dynamic.issue: POST /api/v1/dynamic-secrets/configs/{id}/issue and
 			// DynamicSecretService.IssueLease. Gate: secrets.write at the scope of the CONFIG ROW's project
 			// (RequireScopedPermission with ScopeFromDynamicSecretConfigParam, router.go; loadConfigScoped

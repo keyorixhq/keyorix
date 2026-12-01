@@ -55,6 +55,8 @@ func coreOutcome(err error) result {
 		return result{Denied, "ErrAccessOutsideSchedule"}
 	case errors.Is(err, core.ErrConnectRefNotPermitted):
 		return result{Denied, "ErrConnectRefNotPermitted"}
+	case errors.Is(err, core.ErrAccessRequestNotFound):
+		return result{Denied, "ErrAccessRequestNotFound"}
 	case errors.Is(err, core.ErrSecretRefNotFound):
 		// Template render (TMPL-002/#181): a reference to a secret the caller cannot read gets the
 		// same not-found refusal as a missing one, so the refusal does not confirm the secret exists.

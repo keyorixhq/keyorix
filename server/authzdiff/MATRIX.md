@@ -27,7 +27,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `ApproveAccessRequestWithExpiry` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | PUT /api/v1/projects/{id}/access-requests/{requestId} | — | no gRPC |
 | `ApproveMFAReset` | Y |  | none | Authorize | POST /api/v1/mfa-reset-requests/{id}/approve | — | no gRPC |
 | `ApproveRiskException` | Y |  | typed |  | POST /api/v1/risk-exceptions/{id}/approve | — | no gRPC |
-| `ApproveSecretAccessRequest` | Y |  | untyped | requireAdminAuthorityAt, requireAccessRequestAuthorityAt | PUT /api/v1/secret-access-requests/{requestId} | — | no gRPC |
+| `ApproveSecretAccessRequest` | Y |  | typed+untyped | requireAdminAuthorityAt, requireAccessRequestAuthorityAt | PUT /api/v1/secret-access-requests/{requestId} | — | no gRPC |
 | `AssignGroupRoleWithExpiry` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | POST /api/v1/groups/{id}/roles | — | no gRPC |
 | `AssignMachineRole` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | DELETE /api/v1/projects/{id}/machine-identities/{machineId}/roles/{roleId}<br>POST /api/v1/projects/{id}/machine-identities/{machineId}/roles | — | no gRPC |
 | `AssignPermissionToRole` | Y |  | typed | Authorize | POST /api/v1/roles/{id}/permissions | — | no gRPC |
@@ -201,7 +201,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `RegenerateMFARecoveryCodes` | Y |  | typed |  | POST /api/v1/auth/mfa/recovery-codes/regenerate | — | no gRPC |
 | `ReissueOneTimePassword` | Y |  | none | Authorize | POST /api/v1/users/{id}/reissue-one-time-password | keyorix.v1.UserService.ReissueOneTimePassword |  |
 | `RejectAccessRequest` | Y |  | none |  | PUT /api/v1/projects/{id}/access-requests/{requestId} | — | no gRPC |
-| `RejectSecretAccessRequest` | Y |  | untyped | requireAdminAuthorityAt, requireAccessRequestAuthorityAt | PUT /api/v1/secret-access-requests/{requestId} | — | no gRPC |
+| `RejectSecretAccessRequest` | Y |  | typed+untyped | requireAdminAuthorityAt, requireAccessRequestAuthorityAt | PUT /api/v1/secret-access-requests/{requestId} | — | no gRPC |
 | `ReleaseLoginAttempt` | Y |  | none |  | DELETE /api/v1/auth/webauthn/credentials/{id}<br>POST /api/v1/auth/change-password<br>POST /api/v1/auth/mfa/activate<br>POST /api/v1/auth/mfa/disable<br>POST /api/v1/auth/mfa/recovery-codes/regenerate<br>POST /api/v1/auth/mfa/stepup<br>POST /api/v1/auth/webauthn/register/finish<br>POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/refresh<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish<br>PUT /api/v1/auth/profile | — | no gRPC |
 | `RemoveMachineRole` | Y |  | none |  | DELETE /api/v1/projects/{id}/machine-identities/{machineId}/roles/{roleId}<br>POST /api/v1/projects/{id}/machine-identities/{machineId}/roles | — | no gRPC |
 | `RemovePermissionFromRole` | Y |  | none |  | DELETE /api/v1/roles/{id}/permissions/{permissionId} | — | no gRPC |

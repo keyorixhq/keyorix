@@ -308,6 +308,10 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 	return created, nil
 }
 
+// ErrAccessRequestNotFound is the uniform refusal of a secret access request the caller may not
+// resolve and one that does not exist (AUTHZ-ORACLE-1). The text is unchanged: handlers match it.
+var ErrAccessRequestNotFound = errors.New("access request not found")
+
 // loadSecretAccessRequestForResolver loads requestID for approve/reject and checks
 // the caller's admin authority at the request's own project BEFORE anything about
 // the request is reported (AUTHZ-ORACLE-1). These routes carry no permission gate,
@@ -324,7 +328,12 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 // A failure to RESOLVE the caller's authority is returned as is: it fails closed
 // and is not read as a refusal.
 func (c *KeyorixCore) loadSecretAccessRequestForResolver(ctx context.Context, requestID, approverID uint) (*models.AccessRequest, error) {
-	notFound := fmt.Errorf("access request not found")
+	// A suspended or deprovisioned account may not resolve a request, even one that still
+	// holds an admin role (the transports refuse it at authentication first; core did not).
+	if err := c.requireActorActive(ctx, approverID); err != nil {
+		return nil, err
+	}
+	notFound := ErrAccessRequestNotFound
 	req, err := c.storage.GetAccessRequest(ctx, requestID)
 	if err != nil {
 		// A read FAULT is a retry answer; it is storage-wide, so it says nothing
