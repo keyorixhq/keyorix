@@ -65,6 +65,10 @@ func FuzzParseSeals(f *testing.F) {
 	line2, _ := buildSealLine(f, two, dig1)
 	f.Add(line1 + "\n" + line2)
 
+	// A two-record chain whose second record names the wrong previous digest (a spliced record).
+	lineBadPrev, _ := buildSealLine(f, two, strings.Repeat("0", 64))
+	f.Add(line1 + "\n" + lineBadPrev)
+
 	// A truncation-only record (the other valid shape).
 	trunc := &Seal{Seq: 1, Truncation: &SealTruncation{CertifiedHeadID: 100, CertifiedHeadHash: "hc", SurvivingHeadID: 90}}
 	tline, _ := buildSealLine(f, trunc, "")
