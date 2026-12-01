@@ -347,14 +347,12 @@ func g4ResetIteration(t testing.TB, w *g4World) uint {
 	t.Helper()
 	ctx := context.Background()
 
-	// secret/project/environment: live again.
-	_ = w.c0.RestoreSecret(ctx, w.adminID, w.shareSecretID)
-	if err := w.c0.RestoreProject(ctx, w.adminID, w.projID); err != nil {
-		t.Logf("reset: restore project (probably already live): %v", err)
-	}
-	if err := w.c0.RestoreEnvironment(ctx, w.adminID, w.projID, w.envID); err != nil {
-		t.Logf("reset: restore environment (probably already live): %v", err)
-	}
+	// Admins first. Every restore below acts as w.adminID, so an adminID left without
+	// its global role by a previous input's op 36 (and a project left deleted by op 2)
+	// made RestoreProject/RestoreEnvironment fail with "insufficient permissions"; the
+	// grant that fixes that sat further down, after them. The project then stayed deleted,
+	// the dependency secrets could not be restored, and the baseline-edge re-seed failed
+	// with a Fatalf that does not reproduce on replay (the state that caused it is gone).
 	// Both seeded admins: re-grant the global admin role if a previous
 	// iteration's op 36/37 (remove each admin's global role) actually
 	// removed it — every reset op below acts as w.adminID, so that actor
@@ -367,6 +365,14 @@ func g4ResetIteration(t testing.TB, w *g4World) uint {
 		}
 	}
 
+	// secret/project/environment: live again.
+	_ = w.c0.RestoreSecret(ctx, w.adminID, w.shareSecretID)
+	if err := w.c0.RestoreProject(ctx, w.adminID, w.projID); err != nil {
+		t.Logf("reset: restore project (probably already live): %v", err)
+	}
+	if err := w.c0.RestoreEnvironment(ctx, w.adminID, w.projID, w.envID); err != nil {
+		t.Logf("reset: restore environment (probably already live): %v", err)
+	}
 	// DeleteProject(force=true) cascades to every secret in the project, not
 	// just shareSecretID — the dependency-graph secrets live in the same
 	// project, so they need restoring too before the dependency edge below
