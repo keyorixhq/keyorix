@@ -93,3 +93,25 @@ func TestSecretAccessRequest_ExpiredPendingCannotBeApproved(t *testing.T) {
 	_, err = c.GetSecretValueWithPermissionCheck(ctx, secretID, requesterID)
 	require.Error(t, err, "the restricted read gate stays closed")
 }
+
+// A request that does not exist and a request the caller may not resolve are the same answer,
+// down to the error identity: errors.Is must not tell them apart (AUTHZ-ORACLE-1).
+func TestSecretAccessRequest_MissingAndForbiddenAreIndistinguishable(t *testing.T) {
+	t.Parallel()
+	c, st := newBootstrappedCore(t)
+	secretID, requesterID, approverID, _ := seedClassificationGateFixture(t, st, ClassificationRestricted)
+	ctx := context.Background()
+	req, err := c.RequestSecretAccess(ctx, secretID, requesterID, "need it")
+	require.NoError(t, err)
+
+	const missingID = 987654
+	_, errMissing := c.ApproveSecretAccessRequest(ctx, missingID, approverID)
+	_, errForbidden := c.ApproveSecretAccessRequest(ctx, req.ID, requesterID)
+	for name, e := range map[string]error{"approve missing": errMissing, "approve forbidden": errForbidden} {
+		require.ErrorIs(t, e, ErrAccessRequestNotFound, name)
+	}
+	assert.Equal(t, errMissing.Error(), errForbidden.Error())
+
+	_, errGet := c.GetSecretAccessRequest(ctx, missingID, approverID)
+	require.ErrorIs(t, errGet, ErrAccessRequestNotFound)
+}

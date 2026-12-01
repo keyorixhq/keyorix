@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log"
 
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -60,6 +61,12 @@ func (s *ConnectGRPCService) ReadSecret(ctx context.Context, req *pb.ReadFederat
 	}
 	value, err := s.core.ReadFederatedSecret(ctx, actor.ActorKind(), actor.PrincipalID(), req.GetConnector(), req.GetRef())
 	if err != nil {
+		if out, ok := storageUnavailableStatus(err); ok {
+			return nil, out
+		}
+		if errors.Is(err, core.ErrPermissionDenied) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
+		}
 		msg := err.Error()
 		code := codes.FailedPrecondition
 		if !isSafeConnectError(err) {
