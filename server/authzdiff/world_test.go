@@ -312,6 +312,8 @@ var customPermUniverse = []string{
 	"secrets.read", "secrets.write", "secrets.delete", "secrets.manage",
 	"users.read", "users.write", "users.delete", "roles.read", "roles.write", "roles.assign",
 	"audit.read", "system.read", "system.write",
+	// Appended (R1 connect.read_secret): indexes of the entries above are unchanged.
+	"connect.read", "connect.platform.use",
 }
 
 var (
@@ -1030,6 +1032,11 @@ func newCore(ls *store.LocalStorage, enc *encryption.Service) *core.KeyorixCore 
 	c.SetBreakGlassPolicy(core.BreakGlassPolicy{
 		Enabled: true, EmergencyRole: "project_developer", DefaultTTL: time.Hour, MaxTTL: time.Hour,
 	})
+	// Keyorix Connect (R1 connect.read_secret): one platform-scoped fake connector, so the
+	// op has a real allow leg. Platform scope keeps the ownership rule to a global
+	// permission (connect.platform.use) and needs no project id at core-build time.
+	c.SetConnectManager(fakeConnectors{})
+	c.SetConnectOwnership(map[string]core.ConnectOwnership{fakeConnectorName: {Scope: "platform"}})
 	return c
 }
 

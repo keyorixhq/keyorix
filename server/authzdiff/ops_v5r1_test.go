@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	pb "github.com/keyorixhq/keyorix/server/proto/pb"
 )
 
 // V5R1 ops (EXTENSION-PLAN.md P2.3 batch R1: secret-disclosure and authority gates,
@@ -69,6 +70,36 @@ func v5r1Ops() []opSpec {
 					map[string]any{"new_owner_id": fx.principals[pkProjAdmin].userID}}
 			},
 			// No gRPC leg: matrix.json has no grpc row for TransferSecretOwnership.
+		},
+		{
+			// connect.read_secret: POST /api/v1/connect/{name}/secret:read and ConnectService.ReadSecret.
+			// Gate: connect.read at global scope (router.go:474; authorizeGlobal in the gRPC service).
+			// Core ReadFederatedSecret does not check connect.read (core_refusal="none": the transport
+			// enforces it) but does check ownership: a platform connector needs connect.platform.use at
+			// global scope (ADR-082 branch 4), refusing with the opaque unknown-connector error.
+			name: "connect.read_secret", row: "ReadFederatedSecret", targets: []tgt{tGlobal},
+			// coreGateExcluded: core does not re-check connect.read (the transports do), it applies only
+			// the ownership rule (connect.platform.use). A principal holding platform.use alone is allowed
+			// by core and refused by both transports, so the core leg is recorded but not compared.
+			coreGateExcluded: true,
+			req: func(*fixtures, tgt, byte) requirement {
+				return requirement{perms: []string{"connect.read", "connect.platform.use"}}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, _ tgt, _ byte) error {
+				kind := core.ActorTypeUser
+				if p.isMachine() {
+					kind = core.ActorTypeMachine
+				}
+				_, err := lg.c.ReadFederatedSecret(ctx, kind, p.userID, fakeConnectorName, "ref")
+				return err
+			},
+			rest: func(*fixtures, tgt, byte) restReq {
+				return restReq{http.MethodPost, "/api/v1/connect/" + fakeConnectorName + "/secret:read", map[string]any{"ref": "ref"}}
+			},
+			grpc: func(ctx context.Context, lg *leg, _ tgt, _ byte) error {
+				_, err := pb.NewConnectServiceClient(lg.conn).ReadSecret(ctx, &pb.ReadFederatedSecretRequest{Connector: fakeConnectorName, Ref: "ref"})
+				return err
+			},
 		},
 	}
 }

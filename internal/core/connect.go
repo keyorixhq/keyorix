@@ -324,6 +324,12 @@ func (c *KeyorixCore) ReadFederatedSecret(ctx context.Context, actorType string,
 	if actorType == ActorTypeMachine {
 		ctx = WithMachineActor(ctx, principalID)
 	}
+	// A suspended or deleted account is refused here too, not only at authentication:
+	// core is the layer a new transport would reach directly (authzdiff
+	// TestCoreRefusesSuspendedActor). A machine actor is checked by machine authentication.
+	if err := c.requireActorActive(ctx, principalID); err != nil {
+		return "", err
+	}
 	uid := principalID
 
 	if c.connectManager == nil {

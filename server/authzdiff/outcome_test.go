@@ -55,6 +55,11 @@ func coreOutcome(err error) result {
 		return result{Denied, "ErrAccessOutsideSchedule"}
 	case errors.Is(err, core.ErrConnectRefNotPermitted):
 		return result{Denied, "ErrConnectRefNotPermitted"}
+	case errors.Is(err, core.ErrConnectUnknownConnector):
+		// ADR-082/ADR-096 "Connect" convention: a caller who may not reach a KNOWN connector is
+		// refused with the unknown-connector error, so the refusal does not confirm the connector
+		// exists. REST (502) and gRPC (FailedPrecondition) carry the same text and map to Denied above.
+		return result{Denied, "ErrConnectUnknownConnector"}
 	}
 	return result{Other, "untyped-error"}
 }

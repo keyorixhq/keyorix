@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 43 | 39 | 10 | 10 |
-| other | 128 | 41 | 22 | 11 |
-| **total** | **212** | **121** | **47** | **36** |
+| other | 128 | 42 | 22 | 12 |
+| **total** | **212** | **122** | **47** | **37** |
 
 ## groups
 
@@ -152,7 +152,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `GRPC keyorix.v1.BreakGlassService.RevokeBreakGlass` — breakglass.revoke
 - [ ] `GRPC keyorix.v1.ConnectService.CreateRefGrant` — fixture: needs a Keyorix Connect connector configured
 - [ ] `GRPC keyorix.v1.ConnectService.DeleteRefGrant` — fixture: needs a Keyorix Connect connector configured
-- [ ] `GRPC keyorix.v1.ConnectService.ReadSecret` — fixture: needs a Keyorix Connect connector configured
+- [x] `GRPC keyorix.v1.ConnectService.ReadSecret` — connect.read_secret
 - [ ] `GRPC keyorix.v1.DynamicSecretService.ClassifyConfig` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.CreateConfig` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.IssueLease` — fixture: needs a dynamic-secret backend (database/cloud) configured
@@ -230,7 +230,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST POST /api/v1/compliance/evidence/verify` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/compliance/snapshots` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/connect/ref-grants` — fixture: needs a Keyorix Connect connector configured
-- [ ] `REST POST /api/v1/connect/{name}/secret:read` — fixture: needs a Keyorix Connect connector configured
+- [x] `REST POST /api/v1/connect/{name}/secret:read` — connect.read_secret
 - [ ] `REST POST /api/v1/dynamic-secrets/configs` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/configs/{id}/issue` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/configs/{id}/revoke-all` — fixture: needs a dynamic-secret backend (database/cloud) configured

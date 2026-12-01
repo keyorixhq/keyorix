@@ -189,7 +189,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `ProvisionSCIMUser` | Y |  | none |  | POST /scim/v2/Users | — | no gRPC |
 | `PurgeAuditLogs` | Y |  | none |  | POST /api/v1/admin/jobs/purge-audit-logs | — | no gRPC |
 | `ReactivateUser` | Y |  | none | Authorize | POST /api/v1/users/{id}/reactivate | — | no gRPC |
-| `ReadFederatedSecret` | Y | Y | untyped | Authorize | POST /api/v1/connect/{name}/secret:read | keyorix.v1.ConnectService.ReadSecret |  |
+| `ReadFederatedSecret` | Y | Y | typed+untyped | Authorize | POST /api/v1/connect/{name}/secret:read | keyorix.v1.ConnectService.ReadSecret |  |
 | `ReassignOwnedSecrets` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/secrets/reassign-owner | — | no gRPC |
 | `RecordHygieneTrendPoint` | Y |  | none |  | POST /api/v1/admin/jobs/record-hygiene-snapshot | — | no gRPC |
 | `RecordLogin` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
