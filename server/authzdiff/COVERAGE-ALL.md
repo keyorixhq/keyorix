@@ -11,9 +11,9 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | invitations | 4 | 4 | 0 | 0 |
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
-| secrets | 43 | 39 | 10 | 10 |
+| secrets | 43 | 40 | 10 | 10 |
 | other | 128 | 43 | 22 | 13 |
-| **total** | **212** | **123** | **47** | **38** |
+| **total** | **212** | **124** | **47** | **38** |
 
 ## groups
 
@@ -120,7 +120,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `REST POST /api/v1/projects/{id}/secrets/bulk-rotate` — bulk.rotate
 - [x] `REST POST /api/v1/projects/{id}/secrets/extend-expiring` — secret.extend.expiring
 - [x] `REST POST /api/v1/projects/{id}/secrets/reassign-owner` — secret.reassign.owner
-- [ ] `REST POST /api/v1/projects/{id}/secrets/render` — fixture: needs a template referencing secrets
+- [x] `REST POST /api/v1/projects/{id}/secrets/render` — secret.render
 - [x] `REST POST /api/v1/projects/{id}/secrets/resume-all` — resume.all
 - [x] `REST POST /api/v1/projects/{id}/secrets/suspend-all` — bulk.suspend
 - [ ] `REST POST /api/v1/secret-access-requests` — model: restricted-classification secret-access rules are not in the reference model

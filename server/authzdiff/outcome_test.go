@@ -55,6 +55,11 @@ func coreOutcome(err error) result {
 		return result{Denied, "ErrAccessOutsideSchedule"}
 	case errors.Is(err, core.ErrConnectRefNotPermitted):
 		return result{Denied, "ErrConnectRefNotPermitted"}
+	case errors.Is(err, core.ErrSecretRefNotFound):
+		// Template render (TMPL-002/#181): a reference to a secret the caller cannot read gets the
+		// same not-found refusal as a missing one, so the refusal does not confirm the secret exists.
+		// Every harness reference names a fixture secret that does exist, so here it is a denial.
+		return result{Denied, "ErrSecretRefNotFound"}
 	case errors.Is(err, core.ErrConnectUnknownConnector):
 		// ADR-082/ADR-096 "Connect" convention: a caller who may not reach a KNOWN connector is
 		// refused with the unknown-connector error, so the refusal does not confirm the connector

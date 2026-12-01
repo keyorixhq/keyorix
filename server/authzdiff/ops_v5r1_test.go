@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	pb "github.com/keyorixhq/keyorix/server/proto/pb"
@@ -72,6 +73,35 @@ func v5r1Ops() []opSpec {
 			// No gRPC leg: matrix.json has no grpc row for TransferSecretOwnership.
 		},
 		{
+			// secret.render: POST /api/v1/projects/{id}/secrets/render, body {"template": "${secret:<env>/<name>}"}.
+			// Gate: secrets.read at the project (RequireScopedPermission(permSecretsRead, projectScope), plus
+			// the denial-audit wrapper). Core RenderSecretTemplate then checks each referenced secret (stageRenderRef:
+			// per-secret read access, ACL and share paths included) and gives a denied reference the same
+			// not-found shape as a missing one. The reference model is the one secret value reads use:
+			// secrets.read at the secret's project; args 1-3 (ACL/share fixtures) are outside the model (O1 only).
+			// No gRPC leg: matrix.json has no gRPC row for RenderSecretTemplate.
+			name: "secret.render", row: "RenderSecretTemplate", targets: projTargets, secretArgs: true,
+			// Args 1-3 (owner, share, ACL fixtures): a principal holding a SHARE or ACL grant but no
+			// project-level secrets.read is allowed by core (the share-only path the #G10 note in
+			// secret_render.go protects) and refused by the route gate, so core is left out of the
+			// comparison (coreGateExcluded); the REST leg and the model still agree (INV-AUTHZDIFF-v5r1-render).
+			coreGateExcluded: true,
+			req: func(fx *fixtures, t tgt, _ byte) requirement {
+				return requirement{perms: []string{"secrets.read"}, scope: pid(fx, t)}
+			},
+			core: func(ctx context.Context, lg *leg, p *principal, t tgt, a byte) error {
+				if p.isMachine() {
+					return errNotAuthzLayer // the REST handler passes a machine's user ID 0, which core rejects as input
+				}
+				_, err := lg.c.RenderSecretTemplate(ctx, renderTemplateFor(sec(lg.fx, t, a)), pid(lg.fx, t), p.userID, p.username, "192.0.2.1", "authzdiff")
+				return err
+			},
+			rest: func(fx *fixtures, t tgt, a byte) restReq {
+				return restReq{http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/secrets/render", pid(fx, t)),
+					map[string]any{"template": renderTemplateFor(sec(fx, t, a))}}
+			},
+		},
+		{
 			// dynamic.issue: POST /api/v1/dynamic-secrets/configs/{id}/issue and
 			// DynamicSecretService.IssueLease. Gate: secrets.write at the scope of the CONFIG ROW's project
 			// (RequireScopedPermission with ScopeFromDynamicSecretConfigParam, router.go; loadConfigScoped
@@ -125,6 +155,13 @@ func v5r1Ops() []opSpec {
 			},
 		},
 	}
+}
+
+// renderTemplateFor is a one-reference template for a fixture secret: ref is
+// "<project>/<env>/<name>", the template form is ${secret:<env>/<name>}.
+func renderTemplateFor(s fixtureSecret) string {
+	parts := strings.SplitN(s.ref, "/", 2)
+	return "${secret:" + parts[len(parts)-1] + "}"
 }
 
 // isV5r1Op reports whether name is one of the V5R1 bindings.
