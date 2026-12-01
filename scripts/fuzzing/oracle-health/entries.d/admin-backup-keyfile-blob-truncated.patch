@@ -1,0 +1,13 @@
+diff --git a/server/admin/backup.go b/server/admin/backup.go
+index 2f8bbce99..409b88513 100644
+--- a/server/admin/backup.go
++++ b/server/admin/backup.go
+@@ -747,7 +747,7 @@ func readKeyFilesForBackup(cfg *config.Config) ([]backupfmt.KeyFileEntry, [][]by
+ 			SHA256:       hex.EncodeToString(sum[:]),
+ 			Size:         int64(len(data)),
+ 		}
+-		blobs[i] = data
++		blobs[i] = data[:len(data)-1]
+ 	}
+ 	return entries, blobs, nil
+ }
