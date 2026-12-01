@@ -1,0 +1,13 @@
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 63c2f36e0..e0970686e 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -583,7 +583,7 @@ func explicitSecurityKeys(data []byte) (map[string]bool, error) {
+ // Load() itself, closes that gap for both callers at once, not just the one
+ // that happened to remember to check.
+ func resolveConfigRelativePath(baseDir, dbPath string) (string, error) {
+-	if dbPath == "" || dbPath == ":memory:" || strings.Contains(dbPath, "mode=memory") {
++	if dbPath == "" || dbPath == ":memory:" {
+ 		return dbPath, nil
+ 	}
+ 	base, suffix := dbPath, ""
