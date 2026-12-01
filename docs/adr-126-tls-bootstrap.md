@@ -10,7 +10,8 @@ an air-gapped network where ACME cannot reach a public CA.
 [ADR-125](adr-125-certificate-issuing.md) (certificate issuing; built-in CA deferred),
 [ADR-055](adr-055-certificate-expiry-monitoring.md) / [ADR-056](adr-056-certificate-hygiene-posture.md)
 (certificate-typed secrets), [post-quantum-transport.md](demo/post-quantum-transport.md),
-open PR #4814 (`deploy/demo-lan`, a shell local CA for a demo box: the prototype of `private-ca`).
+PR #4814 (merged 2026-11-28; `deploy/demo-lan`, a shell local CA for a demo box: the prototype of
+`private-ca`; see "Relation to #4814" below).
 
 ## Non-negotiable invariants this ADR must not weaken
 
@@ -125,6 +126,16 @@ open PR #4814 (`deploy/demo-lan`, a shell local CA for a demo box: the prototype
 3. **Silent expiry:** 397 days, no renewal, one log line at a start that may never happen (§1.1).
 4. **Cleartext by accident:** the Docker default publishes cleartext on the LAN (§1.2); a dev
   config on `0.0.0.0` only warns.
+
+## Relation to #4814 (demo-lan)
+
+`deploy/demo-lan` (merged in #4814, `docs/demo/LAN-TLS.md`) is a shell-script local CA for a demo
+box: a 10-year CA, a 820-day leaf (under the 825-day cap of Apple and Chrome), renewed by a root
+timer when fewer than 30 days are left, with the CA key on disk readable by root only. Those
+numbers are a **demo-box exception, not the product default**. The product default is this ADR's:
+leaf 90 days renewed 30 days before expiry in-process, CA 5 years, CA key encrypted under the DEK
+(decision 10). No code change follows for #4814; when `private-ca` ships, the demo box may move to
+it, and until then the two do not share code or lifetimes.
 
 ## 2. Decision
 
