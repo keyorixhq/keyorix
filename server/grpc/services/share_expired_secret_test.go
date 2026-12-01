@@ -23,7 +23,11 @@ import (
 func TestShareService_ExpiredSecret_IsNotFound(t *testing.T) {
 	r := newShareTestRig(t)
 	past := time.Now().Add(-time.Hour)
-	require.NoError(t, r.db.Model(&models.SecretNode{}).Where("id = ?", r.secretID).Update("expiration", past).Error)
+	// Through Save() so SecretNode's BeforeSave hook runs (G1619).
+	var row models.SecretNode
+	require.NoError(t, r.db.First(&row, r.secretID).Error)
+	row.Expiration = &past
+	require.NoError(t, r.db.Save(&row).Error)
 	require.NoError(t, r.db.Create(&models.Group{ID: 10, Name: "expired-share-group"}).Error)
 
 	_, err := r.svc.ShareSecret(ownerCtx(), &pb.ShareSecretRequest{SecretId: r.secretID, RecipientId: 2, Permission: "read"})
