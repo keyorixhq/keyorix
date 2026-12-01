@@ -5,9 +5,12 @@ states **no throughput, latency or footprint figures**, the same rule as
 [PERFORMANCE.md](PERFORMANCE.md): benchmark results depend on the host, the
 storage and the workload, and a number copied from someone else's rig is a
 guess about yours. Where a tier would need a measured figure, the table says
-**not measured**. The sections below give what the code and the docs do
+**not measured yet**. The sections below give what the code and the docs do
 establish (limits, defaults, what costs what) and a procedure for measuring the
-rest.
+rest. [Status of every figure](#status-of-every-figure-on-this-page) says, for
+each number that does appear, whether it is measured (and by what) or an
+estimate. The benchmark that would fill the tier table (on UpCloud) has not
+been run yet; this page is updated when its report exists.
 
 ## What decides the size
 
@@ -28,11 +31,11 @@ they read), then confirm it with the procedure further down.
 |---|---|---|---|
 | Intended use | One team, a few services, occasional reads | Several teams, services reading at startup and on rotation | Many services reading continuously, multiple replicas |
 | Backend | SQLite | SQLite or PostgreSQL | PostgreSQL |
-| CPU | not measured | not measured | not measured |
-| RAM | not measured | not measured | not measured |
-| Disk | not measured | not measured | not measured |
-| Expected requests/s | not measured | not measured | not measured |
-| Idle footprint | not measured | not measured | not measured |
+| CPU | not measured yet | not measured yet | not measured yet |
+| RAM | not measured yet | not measured yet | not measured yet |
+| Disk | not measured yet | not measured yet | not measured yet |
+| Expected requests/s | not measured yet | not measured yet | not measured yet |
+| Idle footprint | not measured yet | not measured yet | not measured yet |
 
 What can be said without a measurement:
 
@@ -53,6 +56,18 @@ What can be said without a measurement:
   rig, which is evidence for the change, not a sizing figure). On your hardware
   the gap is set by your disk's sync latency, so measure it (below) before
   choosing `strict` for a high-read workload.
+
+## Status of every figure on this page
+
+| Figure | Where | Status | Source |
+|---|---|---|---|
+| 8 open connections, SQLite default | What decides the size | **measured**, on one rig: real server over HTTP, 30 s runs, 4 vCPU, plus `BenchmarkPoolSize`; 8 against the old 25 did more total work and roughly halved read p99 | PERF-2, #2631; summarised in the comment above `DefaultSQLiteMaxOpenConns` in `internal/storage/factory_pool.go`. The result tables are **not in the repository**, so this page cannot cite a report file |
+| 25 open connections, PostgreSQL default | What decides the size | **measured**, same runs: 10, 25 and 50 were within noise for reads, 25 was best for writes | same |
+| Every CPU, RAM, disk, requests/s and idle-footprint cell | Tiers | **not measured yet** | the UpCloud benchmark, a later task |
+| Audit `strict` against `standard` cost | Audit write cost | no figure on this page; one measurement on one rig is in [specs/fast-audit-mode.md](specs/fast-audit-mode.md) section 8, as evidence for that change, not a sizing figure | n/a |
+
+No figure on this page is an estimate. The two pool defaults are the only numbers, and
+both are defaults chosen from a measurement on a 4 vCPU rig, not a promise about your host.
 
 ## Measure on your own hardware
 
