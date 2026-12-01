@@ -147,7 +147,10 @@ server:
       leaf_lifetime: 90d
       renew_before: 30d
       ca_lifetime: 5y
-      root_key: discard        # discard | export (see 2.3)
+      root_key: export         # export (default) | discard (explicit opt-in); see 2.3
+      root_key_export_path: "" # export: where the encrypted root key is written (removable media)
+      root_key_passphrase_file: "" # export without a TTY: file holding the passphrase (0600); or env
+                               # KEYORIX_CA_ROOT_KEY_PASSPHRASE. Never a command-line argument.
       export_ca_file: ""       # optional public copy of the root (0644), e.g. for nginx/Caddy
     acme:
       directory_url: ""        # empty = Let's Encrypt; set for an internal ACME CA (step-ca, ...)
@@ -189,6 +192,13 @@ without flags, init picks **private-ca with `localhost` names and the loopback b
 reach as today's config, which binds 127.0.0.1) and prints one line saying how to add names. The
 container entrypoint keeps `KEYORIX_TLS_DNS_NAMES` and gains `KEYORIX_CERT_SOURCE`.
 
+Because `root_key` defaults to `export` (2.3), that no-flag config also needs a passphrase source
+and an export path before the server can create its CA; init writes `root_key: export`, prints one
+line saying what to provide (or to opt in to `root_key: discard`), and the server refuses to start
+until one of the two is done (fail closed, 2.3). An unattended Docker or CI install therefore sets
+the passphrase source (`KEYORIX_CA_ROOT_KEY_PASSPHRASE` or a mounted file) and the export path, or
+explicitly chooses `discard`; the entrypoint gains the matching variables.
+
 The challenge to the brief's starting point: the question is really "**which names**", not "which
 mode". Modes 1 and 2 are the same mechanism with different names, so the default for anything
 not public is one mode, and the names are asked explicitly instead of guessed. A config whose
@@ -214,12 +224,34 @@ anchor, so constraints on the root alone protect only some clients. Constraints 
 intermediate are processed by every RFC 5280 path validator. They only mean something if the root
 key cannot mint a fresh, unconstrained intermediate, hence `root_key`:
 
-- **`discard` (default):** the root key exists in memory only long enough to sign the issuer, and
-  is then zeroed and never written. A stolen box yields the issuer key, which can sign only for
-  the Keyorix names. Cost: replacing the issuer means a new root (re-trust).
-- **`export`:** the root key is written once, encrypted with a passphrase the operator types, to
-  a path the operator names (removable media), and never kept on the box. Re-issuing the issuer
-  later (`admin tls reissue-issuer --root-key <path>`) keeps the root and avoids re-trust.
+- **`export` (default, decision 2):** the root key exists in memory only long enough to sign the
+  issuer. It is written once, encrypted with a passphrase, to a path the operator names (removable
+  media), and never kept on the box. The operator keeps that copy offline, as Vault, OpenBao and
+  Infisical advise for a root. A stolen box yields the issuer key, which can sign only for the
+  Keyorix names. Re-issuing the issuer later (`admin tls reissue-issuer --root-key <path>`) keeps
+  the root and avoids re-trust.
+- **`discard` (explicit opt-in):** the same, but the key is zeroed and never written anywhere. Cost:
+  replacing the issuer means a new root (re-trust). For installs with no removable media and no
+  wish to keep a root copy; it must be written in config (`root_key: discard`), never implied.
+
+**How the export works, with and without a TTY.** The CA is created at first start (below), so that
+is when the export happens. The passphrase and the path come from one of:
+
+1. **A TTY:** the server prompts for the export path (if `root_key_export_path` is empty) and for
+   the passphrase twice, without echo.
+2. **No TTY (service, container, CI):** the passphrase comes from the environment variable
+   `KEYORIX_CA_ROOT_KEY_PASSPHRASE` or from `root_key_passphrase_file` (refused unless it is a
+   regular file, 0600, owned by the server user, the same checks as the other secret files), and
+   the path from `root_key_export_path`. **A passphrase is never accepted as a command-line
+   argument** (it would show in `ps` and shell history).
+
+The passphrase is read once, used to encrypt the root key, and never stored by Keyorix. The file is
+written 0600 on the named path, refused when that path is inside the server's data directory, then
+read back and decrypted to check it before the root key is zeroed and the CA row committed. **If no
+passphrase source or no path is available, or the write or the read-back fails, the CA is not
+created and the server refuses to start in `private-ca` mode** (fail closed; the message names
+what to set, or `root_key: discard`). Only the replica that creates the CA needs the passphrase
+source; a replica that finds the row already written does not (2.9).
 
 The CA's purpose is **only the server's own listeners**. It has no API, issues nothing for anyone
 else, and is not ADR-125 option B (a general CA), which stays deferred. A PR that exposes issuance
@@ -239,6 +271,7 @@ row the first wrote. The server then prints to stdout and the log, on the box's 
 
 ```
 Keyorix private CA created (names: keyorix.lab.example, 10.20.0.5)
+  Root key        exported, encrypted, to /media/usb/keyorix-root.key: keep it offline, off this box
   CA fingerprint  SHA256:3f:9a:...:c1
   CA certificate  https://keyorix.lab.example:8080/.well-known/keyorix/ca.pem
   CLI             keyorix login --server https://keyorix.lab.example:8080 --ca-fingerprint SHA256:3f9a...c1
@@ -262,7 +295,8 @@ The 30-day margin is what makes audit-before-use safe: an audit outage delays re
 cause a TLS outage until it has lasted 30 days. The source feeds `tlsmetrics.Wrap` like the other
 two, so the existing gauge works unchanged, and it never sets `CurvePreferences`.
 
-**CA rotation.** `admin tls rotate-ca` creates root R2 and issuer I2 while R1 is valid; the server
+**CA rotation.** `admin tls rotate-ca` creates root R2 (exported or discarded per `root_key`, the
+same passphrase rules) and issuer I2 while R1 is valid; the server
 serves leaves from I2, and `/.well-known/keyorix/ca.pem` serves R1+R2 for a transition window
 (default 30 days). Browsers and OS stores need R2 installed (printed as above). The CLI follows
 automatically only with a **successor statement**: I1 signs "R2 replaces R1, fingerprint X" and the
@@ -457,7 +491,7 @@ it after the fix.
 
 | Mode | Refuses to start | Keeps serving the old certificate | Never does |
 |---|---|---|---|
-| private-ca | implausible clock at CA or first leaf creation; CA row unreadable or undecryptable; issuer outside its own constraints; names outside the CA's constraints | renewal failed (sign, verify, audit) | write the leaf key or the root key (discard mode) to disk; serve a leaf that does not verify for every name |
+| private-ca | implausible clock at CA or first leaf creation; `root_key: export` with no passphrase source or no export path and no TTY, or an export that cannot be written and read back (the CA is not created); CA row unreadable or undecryptable; issuer outside its own constraints; names outside the CA's constraints | renewal failed (sign, verify, audit) | write the leaf key to disk; write the root key anywhere except the operator's export file (never at all in `discard`); take a passphrase as an argument; serve a leaf that does not verify for every name |
 | byo | key mismatch; chain does not verify; a name not covered; expired on a plausible clock; weak key | rotated pair fails any start check | serve a pair it would refuse at start |
 | acme | air-gapped build with a public directory; no domains; domain not in `names` | renewal failed (autocert keeps the cached one) | fall back to a self-signed certificate |
 | proxy | `trusted_proxies` empty | n/a | answer a non-proxy, non-loopback peer in cleartext |
@@ -469,8 +503,16 @@ Unit (default CI):
 - CA and leaf templates: name constraints critical on root and issuer, `MaxPathLen` values, no CRL
   DP/AIA, SANs = names; a certificate for another name signed by the issuer fails Go verification;
   an unconstrained intermediate signed by the issuer is refused (`MaxPathLenZero`).
-- Discard mode: no file and no column holds the root key after creation (scan the DB row and the
-  data directory).
+- Export mode (default): after creation the only copy of the root key is the export file; no DB
+  column and no file in the data directory holds it (scan both); the export decrypts with the
+  passphrase and not with another; an export path inside the data directory is refused.
+- Export without a TTY: passphrase from the environment variable or a 0600 file works; a
+  group/other-readable passphrase file is refused; no flag or argument accepts a passphrase; with
+  no passphrase source, or no export path, or an unwritable path, the CA row is not created and
+  the server refuses to start (`private-ca`), with a message naming what to set.
+- Discard mode (explicit `root_key: discard` only): no file and no column holds the root key after
+  creation (scan the DB row and the data directory); an absent `root_key` is `export`, never
+  `discard`.
 - Renewal: fake clock at `renew_before` ± 1 day; failure at each step (sign, verify, audit) keeps
   the old leaf; the pointer swap is race-free (`-race`, concurrent handshakes during renewal).
 - Audit before use: a failing audit sink means the new leaf is never served.
@@ -506,7 +548,7 @@ design is needed and sufficient. This matrix must pass before `private-ca` becom
 | PR-1 | This ADR (docs only) | ~590 lines docs | no |
 | PR-2 | `internal/localca`: pure package, CA/issuer/leaf templates, name constraints, verify helpers; no wiring | ~350 + tests | **yes** (crypto) |
 | PR-3 | `server.certificates` config block, validation, `config.d` fragments; legacy = absent; no behaviour change | ~250 + tests | yes (config validation) |
-| PR-4 | private-ca wiring: `tls_ca` table + encrypted storage, first-start creation under lock, in-memory renewing `GetCertificate` source, audit events, banner, `admin tls status` | ~400 + tests | **yes** (keys, storage, TLS) |
+| PR-4 | private-ca wiring: `tls_ca` table + encrypted storage, first-start creation under lock, root-key export (TTY prompt, env/file passphrase, fail closed without one) and `root_key: discard` opt-in, in-memory renewing `GetCertificate` source, audit events, banner, `admin tls status` | ~450 + tests | **yes** (keys, storage, TLS) |
 | PR-5 | byo validator at start and on reload (extends tlsreload with a validate hook), posture checks, `admin diagnose` tls section | ~300 + tests | **yes** (TLS acceptance) |
 | PR-6 | Cleartext rule + proxy-mode peer filter + upgrade grace; posture deviations | ~250 + tests | **yes** (transport, fail-closed defaults) |
 | PR-7 | `admin init` question and flags, entrypoint env, names → webauthn/origins seeding | ~300 + tests | yes (init defaults) |
@@ -514,7 +556,7 @@ design is needed and sufficient. This matrix must pass before `private-ca` becom
 | PR-9 | CLI: `--ca-fingerprint`, TOFU on TTY, pin-as-ca_file, changed-CA hard error, doctor wording; optional successor statement | ~350 + tests | **yes** (client trust) |
 | PR-10 | `transport-certificate` compliance control + crypto inventory from the live source + web tile | ~250 + tests | no (read-only reporting) |
 | PR-11 | acme: `directory_url`, EAB, DB-backed autocert cache, air-gapped public-directory refusal | ~300 + tests | **yes** |
-| PR-12 | `admin tls rotate-ca`, `names add/remove`, `migrate`, export-root mode | ~350 + tests | **yes** |
+| PR-12 | `admin tls rotate-ca`, `reissue-issuer --root-key`, `names add/remove`, `migrate` | ~350 + tests | **yes** |
 
 Order: 2 → 3 → 4 → (5, 6 in parallel) → 7 → 8, 9, 10; 11 and 12 after 4. PR-9 waits for CLI-UX-2
 (owns `cli/`). PR-5 touches `server/tls_config.go` / `server/grpc/server.go`; check overlap with
@@ -527,6 +569,9 @@ HARDEN-HTTP-1 first. PR-3 and PR-7 touch `internal/config/config.go` (hot file):
 - **One-level constrained root, key kept online.** Simpler, but its constraints bind only verifiers
   that apply trust-anchor constraints, and a stolen box gives an unconstrained-intermediate minting
   key. Kept as the fallback if the verifier matrix shows root constraints are universally enforced.
+- **`discard` as the default root-key mode** (this ADR's first recommendation). Rejected by
+  decision 2: an offline exported root is what comparable products advise, and it keeps the
+  no-re-trust issuer re-issue; `discard` remains as an explicit opt-in.
 - **Ship Caddy (or step-ca) for every mode.** Good for Docker, wrong for the single binary and the
   air-gapped edge device, and it moves the CA key outside Keyorix's encryption and audit.
 - **SSH-style TOFU as the primary path.** Rejected as primary: users accept prompts; the
@@ -539,8 +584,12 @@ HARDEN-HTTP-1 first. PR-3 and PR-7 touch `internal/config/config.go` (hot file):
 
 - Installing any CA on employee machines widens their trust; name constraints and the two-level
   design limit it to Keyorix's names, and `byo` avoids it. Docs must say so plainly.
-- The issuer key is as safe as the DEK; with `discard`, no key that can sign an unconstrained CA
-  exists anywhere after creation.
+- The issuer key is as safe as the DEK. After creation the box holds no root key: by default the
+  only copy is the operator's passphrase-encrypted export, so no key that can sign an unconstrained
+  CA is on the box (with the explicit `discard` opt-in, none exists anywhere). The export is then
+  as safe as the media and the passphrase; losing both means a new root (re-trust), the same cost
+  as `discard`. A passphrase source on the box (environment variable or file) must not be left in
+  place after first start; it is only needed at creation and at `reissue-issuer`.
 - No revocation is offered for the private CA; short leaves (90 days) and rotation are the controls,
   and no CRL/OCSP URL is advertised.
 - TOFU's window is real; it is never the only option and never available without a TTY.
