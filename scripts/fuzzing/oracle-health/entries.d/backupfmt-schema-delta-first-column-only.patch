@@ -1,0 +1,13 @@
+diff --git a/internal/backupfmt/loader.go b/internal/backupfmt/loader.go
+index 7cf522373..24139d169 100644
+--- a/internal/backupfmt/loader.go
++++ b/internal/backupfmt/loader.go
+@@ -49,7 +49,7 @@ func checkSchemaDelta(modelName string, currentColumns []string, archived TableE
+ 			removed[rc.Column] = true
+ 		}
+ 	}
+-	for _, col := range archived.Columns {
++	for _, col := range archived.Columns[:min(1, len(archived.Columns))] {
+ 		if current[col] || removed[col] || isLegacyColumn(modelName, col) {
+ 			continue
+ 		}

@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+index cb505d5be..45236ea5c 100644
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -208,7 +208,7 @@ func (v *OIDCVerifier) VerifyWithExpiry(ctx context.Context, raw string) (issuer
+ 			break
+ 		}
+ 	}
+-	if !audOK {
++	if false && !audOK {
+ 		return "", "", time.Time{}, fmt.Errorf("oidc token audience not allowed")
+ 	}
+ 	// A token naming MORE THAN ONE audience is, per OIDC, ambiguous about which
