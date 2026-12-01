@@ -549,33 +549,27 @@ HARDEN-HTTP-1 first. PR-3 and PR-7 touch `internal/config/config.go` (hot file):
 - Name and SAN parsing (`names`, `--name`) is an input-validation surface: exact-match, IDNA
   rejected or normalised, fuzzed like the other parsers.
 
-## NEEDS DECISION
+## Decisions
 
-1. **CA key at rest:** issuer key encrypted under the DEK in the database (recommended) vs a 0600
-   file like today's leaf key vs KMS/HSM signing only.
-2. **Root key:** `discard` by default (recommended; rotation = re-trust) vs keep it online encrypted
-   (in-place issuer re-issue, but a stolen box can mint unconstrained intermediates) vs `export` by
-   default (needs removable media at install).
-3. **First-login trust:** fingerprint-in-command as the documented path plus interactive TOFU on a
-   TTY (recommended) vs fingerprint/CA file only (no TOFU at all).
-4. **Default when nothing is configured** (fresh, non-interactive, no flags): private-ca with
-   loopback names and loopback bind (recommended) vs today's self-signed leaf vs refuse to init.
-5. **Plain HTTP behind `--dev` on a non-loopback bind:** refuse (recommended; use private-ca) vs allow
-   with a registered `insecure_` setting.
-6. **Upgrade grace for the cleartext rule:** warn in N, refuse in N+2 (recommended) vs refuse at once
-   vs warn forever for configs that explicitly wrote `require_transport_tls: false`.
-7. **byo expiry at start:** refuse when expired on a plausible clock, warn on an implausible one
-   (recommended) vs always warn (edge first) vs always refuse.
-8. **Audit-before-use for leaf renewal:** a renewal whose audit record cannot be committed is not
-   served (recommended, safe because of the 30-day margin) vs serve and retry the audit.
-9. **Name-constraint breadth:** exact configured names (recommended; a rename outside them needs a CA
-   rotation) vs a permitted domain suffix (`--ca-permit-domain corp.example`, easier renames, wider
-   blast radius).
-10. **Lifetimes:** leaf 90 days / renew 30 days before / CA 5 years (recommended) vs PR #4814's
-    820-day leaf / 10-year CA.
-11. **Built-in ACME vs Caddy** as the documented internet path for the single binary (recommended:
-    built-in with `directory_url`; Caddy stays for Docker).
-12. **Proxy-mode peer filter:** enforce (recommended) vs advisory only.
+Andrei answered all 12 items on 2026-11-28 (asks `adr126-*`, ref #4815). Ten took the option this
+ADR recommended; two (root key, first-login trust) took another one, and the text above was
+rewritten to match them. Andrei's note on every answer: "opinionated-security balance,
+competitor-checked".
+
+| # | Ask id | Choice | Meaning | Andrei's note |
+|---|---|---|---|---|
+| 1 | `adr126-ca-key-at-rest` | a | The issuer key is encrypted under the DEK in the database (not a 0600 file, not KMS/HSM-only) | none beyond the common note |
+| 2 | `adr126-root-key-mode` | **c** | The root key is **exported** to removable media at creation and never kept on the box; `discard` stays as an explicit opt-in. **Reverses the Proposed text** (it recommended `discard`) | "offline/exported root by default, as Vault/OpenBao/Infisical docs advise" |
+| 3 | `adr126-first-login-trust` | **b** | CLI first login trusts a CA only through `--ca-fingerprint` or a CA file (`ca_file`); **no TOFU anywhere**. **Reverses the Proposed text** (it recommended TOFU on a TTY) | none beyond the common note |
+| 4 | `adr126-default-mode` | a | Fresh non-interactive `admin init` with no flags: `private-ca`, loopback names, loopback bind | none beyond the common note |
+| 5 | `adr126-dev-cleartext-lan` | a | Plain HTTP with `--dev` on a non-loopback bind is refused; use `private-ca` for LAN demos | none beyond the common note |
+| 6 | `adr126-cleartext-upgrade-grace` | a | Upgraded installs: the cleartext rule warns in release N and refuses in N+2 | none beyond the common note |
+| 7 | `adr126-byo-expiry-at-start` | a | `byo`: refuse to start on an expired certificate when the clock is plausible, warn when it is implausible | none beyond the common note |
+| 8 | `adr126-audit-before-leaf` | a | A renewed leaf is served only after its `tls.leaf_issued` audit record is committed (renewal waits) | none beyond the common note |
+| 9 | `adr126-name-constraint-breadth` | a | CA name constraints are the exact configured names (a rename outside them needs a CA rotation) | none beyond the common note |
+| 10 | `adr126-lifetimes` | a | Leaf 90 days, renew 30 days before expiry, CA 5 years (not #4814's 820-day leaf / 10-year CA) | none beyond the common note |
+| 11 | `adr126-acme-path` | a | Single binary: built-in autocert with `directory_url` and EAB; Caddy stays the Docker path | none beyond the common note |
+| 12 | `adr126-proxy-peer-filter` | a | Proxy mode enforces the peer filter: cleartext only to peers in `trusted_proxies` (and loopback) | none beyond the common note |
 
 ## Verification
 
