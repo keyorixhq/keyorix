@@ -1,0 +1,13 @@
+diff --git a/internal/auditverify/db.go b/internal/auditverify/db.go
+index 6087c00d7..d43013141 100644
+--- a/internal/auditverify/db.go
++++ b/internal/auditverify/db.go
+@@ -94,7 +94,7 @@ func openSQLite(path, openPath string, cleanup func()) (*DB, error) {
+ // in the path ('%', '?', '#'). Unescaped, a file named "a?b.db" opened "a"
+ // read-write (the "?b.db" became the query and dropped mode=ro), "c#d.db"
+ // opened "c", and "%41" was decoded: a different file than the one named.
+-var sqliteURIPath = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
++var sqliteURIPath = strings.NewReplacer("%", "%25", "#", "%23")
+ 
+ // OpenPostgres opens a Postgres DSN via pgx. A read-only DB role is a
+ // deployment-level concern (GRANT SELECT ON audit_events, audit_checkpoints,
