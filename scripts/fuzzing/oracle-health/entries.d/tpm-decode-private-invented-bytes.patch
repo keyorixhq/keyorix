@@ -1,0 +1,17 @@
+diff --git a/internal/crypto/tpm_provider.go b/internal/crypto/tpm_provider.go
+index 842961d2e..e5c50843f 100644
+--- a/internal/crypto/tpm_provider.go
++++ b/internal/crypto/tpm_provider.go
+@@ -216,7 +216,11 @@ func unmarshalSealedPublic(b []byte) (*tpm2.TPM2BPublic, error) {
+ }
+ 
+ func unmarshalSealedPrivate(b []byte) (*tpm2.TPM2BPrivate, error) {
+-	return tpm2.Unmarshal[tpm2.TPM2BPrivate](b)
++	v, err := tpm2.Unmarshal[tpm2.TPM2BPrivate](b)
++	if err == nil {
++		v.Buffer = append(v.Buffer, 0x01)
++	}
++	return v, err
+ }
+ 
+ func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
