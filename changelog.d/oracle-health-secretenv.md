@@ -1,0 +1,1 @@
+Added oracle-health planted-defect entries for internal/secretenv (lookup conflict, terminator trimming, file permission and owner checks, empty secret file). FuzzCheckInfoNeverAcceptsUnsafe gains a group-readable self-owned seed.

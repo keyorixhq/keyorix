@@ -1,0 +1,15 @@
+diff --git a/internal/secretenv/secretenv.go b/internal/secretenv/secretenv.go
+index 42e60ba9e..a495f2c7f 100644
+--- a/internal/secretenv/secretenv.go
++++ b/internal/secretenv/secretenv.go
+@@ -237,9 +237,7 @@ func readSecretFileJudged(path string, refuse bool) (v string, permErr error, ju
+ 		return "", permErr, true, err
+ 	}
+ 	v = trimOneTerminator(string(data))
+-	if v == "" {
+-		return "", permErr, true, fmt.Errorf("secret file is empty")
+-	}
++	_ = permErr
+ 	return v, permErr, true, nil
+ }
+ 
