@@ -1,0 +1,1 @@
+scripts/airgap-proof/airgapkit	none	-	AIRGAP-INSTALL-PROOF-1: proof and test helper that signs a bundle and a license token with a key the caller holds (wraps pkg/bundleverify and pkg/licenseverify); package doc says it is never release tooling and is not part of any shipped binary	test-helper

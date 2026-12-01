@@ -60,6 +60,15 @@ one) for the server to load; `status` reports the locally-evaluated entitlement.
 (non-release) build embeds no license key, so every token evaluates to `invalid` →
 baseline — and still exits cleanly, never denying.
 
+**As shipped in v0.97.0 (checked 2026-12-01, [operations/airgap-proof.md](operations/airgap-proof.md)).**
+`license issue` is not in any shipped binary (removed from the public CLI,
+`docs/cli-migration.md`); `scripts/airgap-proof/airgapkit license-issue` mints a token for a
+proof or a test. The published `keyorix` and `keyorix-server` embed **no** license key, so
+`license status` reports `invalid` for any token and `license install` refuses it. With a
+build that embeds a test key, `active`, `expired`, `invalid` and the feature gate on
+`bundle import` all behave as described here, and an expired license leaves secret reads and
+the server running.
+
 ## Alternatives considered
 
 - **A real JWS/JWT library (EdDSA).** Standards-conformant, but pulls a dependency for a
