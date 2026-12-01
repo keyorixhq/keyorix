@@ -39,16 +39,6 @@ func (c *SleepClock) Sleep(d time.Duration) {
 	c.count.Add(1)
 }
 
-// After is a time.After-shaped helper that returns an already-fired channel
-// after recording d, so select-on-timer backoff loops run at full speed while
-// their requested delay is still metered.
-func (c *SleepClock) After(d time.Duration) <-chan time.Time {
-	c.Sleep(d)
-	ch := make(chan time.Time, 1)
-	ch <- time.Unix(0, c.total.Load())
-	return ch
-}
-
 func (c *SleepClock) reset() { c.total.Store(0); c.count.Store(0) }
 
 // Total is the summed requested sleep since the last reset.

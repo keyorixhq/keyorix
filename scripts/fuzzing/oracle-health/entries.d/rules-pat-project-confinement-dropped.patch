@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/pat_restriction.go b/internal/core/rules/pat_restriction.go
+index 66183efc5..34baeb03d 100644
+--- a/internal/core/rules/pat_restriction.go
++++ b/internal/core/rules/pat_restriction.go
+@@ -45,7 +45,7 @@ func (r *PATRestriction) Allows(permission string, scope Scope) bool {
+ 	// A project-scoped token may act ONLY within its project. A check at global
+ 	// scope (ProjectID 0 — system-wide actions like users.read) is therefore
+ 	// denied for a project-scoped token: it is not a system credential.
+-	if r.ProjectID != 0 && scope.ProjectID != r.ProjectID {
++	if false {
+ 		return false
+ 	}
+ 	// An environment-scoped token may act ONLY within its environment; a check at a

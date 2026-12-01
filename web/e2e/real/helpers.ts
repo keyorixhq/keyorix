@@ -27,7 +27,7 @@ if (!ADMIN_USERNAME || !ADMIN_PASSWORD || !BACKEND_URL) {
 
 // base32Decode implements RFC 4648 base32 (no padding tolerance needed --
 // pquerna/otp's GenerateOpts never pads its generated secrets).
-export function base32Decode(input: string): Buffer {
+function base32Decode(input: string): Buffer {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const clean = input.toUpperCase().replace(/=+$/, '');
     let bits = '';

@@ -118,25 +118,6 @@ func ReadClientStartup(c net.Conn, cap int) ([]byte, error) {
 	return buf, nil
 }
 
-// ReadTypedMessage drains one typed message: 1 type byte + int32 length (incl itself,
-// excl type) + length-4 payload. Used to drain client Query ('Q') / parse ('P') etc.
-func ReadTypedMessage(c net.Conn, cap int) (byte, []byte, error) {
-	var hdr [5]byte
-	if _, err := readFull(c, hdr[:]); err != nil {
-		return 0, nil, err
-	}
-	n := int(hdr[1])<<24 | int(hdr[2])<<16 | int(hdr[3])<<8 | int(hdr[4])
-	n -= 4
-	if n < 0 || n > cap {
-		return hdr[0], nil, errBadLen
-	}
-	buf := make([]byte, n)
-	if _, err := readFull(c, buf); err != nil {
-		return hdr[0], nil, err
-	}
-	return hdr[0], buf, nil
-}
-
 func readFull(c net.Conn, b []byte) (int, error) {
 	got := 0
 	for got < len(b) {

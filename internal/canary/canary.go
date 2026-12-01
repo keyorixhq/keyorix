@@ -211,9 +211,6 @@ func (s *Scanner) Add(c Canary) {
 	}
 }
 
-// Canaries returns the registered canaries.
-func (s *Scanner) Canaries() []Canary { return append([]Canary(nil), s.cans...) }
-
 // Scan returns all hits of any registered canary in hay, de-duplicated by
 // (canary, variant). The sliding-window pass reports "core-window" only when
 // no full variant of the same canary matched, so a plain leak is not

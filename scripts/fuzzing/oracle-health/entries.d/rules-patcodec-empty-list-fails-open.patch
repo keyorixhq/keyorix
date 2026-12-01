@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/pat_codec.go b/internal/core/rules/pat_codec.go
+index 150912544..3cb4a75bb 100644
+--- a/internal/core/rules/pat_codec.go
++++ b/internal/core/rules/pat_codec.go
+@@ -76,7 +76,7 @@ func DecodePATScopes(raw string) []string {
+ // blanks and encode an empty result as "").
+ func namesSomething(list []string) bool {
+ 	if len(list) == 0 {
+-		return false
++		return true
+ 	}
+ 	for _, s := range list {
+ 		if strings.TrimSpace(s) == "" {
