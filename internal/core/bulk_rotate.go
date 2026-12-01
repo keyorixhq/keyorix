@@ -50,11 +50,45 @@ type BulkRotateResult struct {
 	Total     int               `json:"total"`
 }
 
-// BulkRotateError is a per-secret failure entry in BulkRotateResult.
+// Stable machine-readable codes of a BulkRotateError item. Clients branch on the code,
+// never on the message. audit_unavailable and storage_unavailable are the retryable
+// outages (BulkErrCodeAuditUnavailable / BulkErrCodeStorageUnavailable, shared with
+// bulk delete): nothing was rotated for that item and the call can be repeated.
+const (
+	BulkRotateCodeNotFound         = "secret_not_found"
+	BulkRotateCodeNotASecret       = "not_a_secret"
+	BulkRotateCodeNoRotationConfig = "no_rotation_config"
+	BulkRotateCodeValueGeneration  = "value_generation_failed"
+	BulkRotateCodePermissionDenied = "permission_denied"
+	BulkRotateCodeRotationFailed   = "rotation_failed"
+)
+
+// BulkRotateError is a per-secret failure entry in BulkRotateResult. Code is the stable
+// class of the failure (the BulkRotateCode* constants, plus the shared outage codes); it
+// is set on every item. Error stays the human-readable text.
 type BulkRotateError struct {
 	SecretID uint   `json:"secret_id"`
 	Name     string `json:"name,omitempty"`
 	Error    string `json:"error"`
+	Code     string `json:"code"`
+}
+
+// bulkRotateFailure classifies a failed per-item rotation into its message and stable
+// code. The message is err's text, except an audit outage, whose wrapped cause names the
+// storage driver failure: that gets the fixed sentence (as bulkDeleteFailure does).
+func bulkRotateFailure(ctx context.Context, err error) (msg, code string) {
+	switch {
+	case errors.Is(err, ErrMutationAuditUnavailable):
+		return MutationAuditUnavailableMessage, BulkErrCodeAuditUnavailable
+	case errors.Is(err, ErrPermissionDenied):
+		return err.Error(), BulkRotateCodePermissionDenied
+	case isPositiveNotFound(err):
+		return err.Error(), BulkRotateCodeNotFound
+	case IsStorageReadUnavailable(err) || IsAuthorizeTransient(ctx, err):
+		return err.Error(), BulkErrCodeStorageUnavailable
+	default:
+		return err.Error(), BulkRotateCodeRotationFailed
+	}
 }
 
 // maxBulkRotateBatchSize bounds an explicit req.SecretIDs list — each ID does a
@@ -157,6 +191,7 @@ func (c *KeyorixCore) BulkRotateSecrets(ctx context.Context, actorID uint, req B
 				SecretID: s.ID,
 				Name:     s.Name,
 				Error:    "no rotation config",
+				Code:     BulkRotateCodeNoRotationConfig,
 			})
 			continue
 		}
@@ -195,7 +230,7 @@ func (c *KeyorixCore) bulkRotateExplicit(ctx, rotCtx context.Context, req BulkRo
 	}
 	for _, id := range req.SecretIDs {
 		if !found[id] {
-			result.Failed = append(result.Failed, BulkRotateError{SecretID: id, Error: "secret not found"})
+			result.Failed = append(result.Failed, BulkRotateError{SecretID: id, Error: "secret not found", Code: BulkRotateCodeNotFound})
 			result.Total++
 		}
 	}
@@ -205,15 +240,15 @@ func (c *KeyorixCore) bulkRotateExplicit(ctx, rotCtx context.Context, req BulkRo
 			// #G31: a secret from another project is reported identically to a
 			// nonexistent one — the caller has no right to learn that another
 			// tenant's secret exists at all, let alone its name.
-			result.Failed = append(result.Failed, BulkRotateError{SecretID: s.ID, Error: "secret not found"})
+			result.Failed = append(result.Failed, BulkRotateError{SecretID: s.ID, Error: "secret not found", Code: BulkRotateCodeNotFound})
 			continue
 		}
 		if !s.IsSecret {
-			result.Failed = append(result.Failed, BulkRotateError{SecretID: s.ID, Name: s.Name, Error: "not a secret (folder nodes cannot be rotated)"})
+			result.Failed = append(result.Failed, BulkRotateError{SecretID: s.ID, Name: s.Name, Error: "not a secret (folder nodes cannot be rotated)", Code: BulkRotateCodeNotASecret})
 			continue
 		}
 		if !s.AutoRotate {
-			result.Failed = append(result.Failed, BulkRotateError{SecretID: s.ID, Name: s.Name, Error: "no rotation config"})
+			result.Failed = append(result.Failed, BulkRotateError{SecretID: s.ID, Name: s.Name, Error: "no rotation config", Code: BulkRotateCodeNoRotationConfig})
 			continue
 		}
 		_ = c.bulkRotateOne(rotCtx, s.ID, s.RotationLength, s.RotationCharset, req.RotatedBy, result)
@@ -230,6 +265,7 @@ func (c *KeyorixCore) bulkRotateOne(ctx context.Context, secretID uint, rotation
 		result.Failed = append(result.Failed, BulkRotateError{
 			SecretID: secretID,
 			Error:    fmt.Sprintf("generate value: %v", err),
+			Code:     BulkRotateCodeValueGeneration,
 		})
 		return err
 	}
@@ -238,15 +274,11 @@ func (c *KeyorixCore) bulkRotateOne(ctx context.Context, secretID uint, rotation
 	// user" sentinel (see RotateSecret's #G09 doc); only degrades the no-op
 	// comparison for a classification-restricted secret, never blocks rotation.
 	if _, err := c.RotateSecretOnDemand(ctx, secretID, []byte(val), 0, rotatedBy); err != nil {
-		msg := err.Error()
-		if errors.Is(err, ErrMutationAuditUnavailable) {
-			// The wrapped cause names the storage driver failure: send the fixed
-			// sentence instead (as bulkDeleteFailure does). Nothing was rotated.
-			msg = MutationAuditUnavailableMessage
-		}
+		msg, code := bulkRotateFailure(ctx, err)
 		result.Failed = append(result.Failed, BulkRotateError{
 			SecretID: secretID,
 			Error:    msg,
+			Code:     code,
 		})
 		return nil // rotation error is per-secret, not fatal
 	}

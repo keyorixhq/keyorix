@@ -5656,9 +5656,19 @@ export interface components {
             /** @description How many of `failed` are retryable outages. */
             retryable?: number;
         };
+        BulkRotateError: {
+            secret_id?: number;
+            name?: string;
+            error?: string;
+            /**
+             * @description Stable class of the failure; branch on it, never on `error`. audit_unavailable and storage_unavailable are retryable outages: nothing was rotated for that item and the call can be repeated.
+             * @enum {string}
+             */
+            code?: "secret_not_found" | "not_a_secret" | "no_rotation_config" | "value_generation_failed" | "permission_denied" | "rotation_failed" | "audit_unavailable" | "storage_unavailable";
+        };
         BulkRotateResult: {
             triggered?: number[];
-            failed?: components["schemas"]["BulkOpError"][];
+            failed?: components["schemas"]["BulkRotateError"][];
             total?: number;
         };
         SecretRenameOutcome: {

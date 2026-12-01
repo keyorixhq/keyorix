@@ -202,4 +202,11 @@ func TestBulkRotate_WrongProject(t *testing.T) {
 	failedSlice, ok := failed.([]any)
 	require.True(t, ok, "failed must be an array: %v", failed)
 	assert.Len(t, failedSlice, 2, "both cross-project secrets must appear in failed")
+	// N3: every failed item names its class in a stable `code`; a secret of another
+	// project is indistinguishable from a missing one.
+	for _, item := range failedSlice {
+		m, ok := item.(map[string]any)
+		require.True(t, ok, "failed item must be an object: %v", item)
+		assert.Equal(t, core.BulkRotateCodeNotFound, m["code"], "item: %v", m)
+	}
 }
