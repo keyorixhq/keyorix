@@ -4,6 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -95,6 +103,191 @@ func TestOf_Priority(t *testing.T) {
 	assert.Equal(t, PermissionDenied, Of(fmt.Errorf("x: %w", core.ErrBuiltinRole)))
 	assert.Equal(t, PermissionDenied, Of(fmt.Errorf("x: %w", core.ErrMachinePrivilegeCeilingDenied)))
 	assert.Equal(t, PermissionDenied, Of(fmt.Errorf("x: %w", core.ErrActorLacksPermission)))
+}
+
+// secretReadRoots are the core entry points of the secret-read paths (ERRMAP-EXPIRED-
+// NOV-1): the unguarded and permission-checked secret and version reads, the value reads,
+// the by-reference resolution, and the permission and guard steps they run. The guard
+// below follows calls from these.
+var secretReadRoots = []string{
+	"GetSecret", "GetSecretByName", "GetSecretWithPermissionCheck", "GetSecretByNameWithPermissionCheck",
+	"GetSecretForRead", "GetSecretForValueRead", "GetSecretValue", "GetSecretValueResolved",
+	"GetSecretValueWithPermissionCheck", "GetSecretVersion", "GetSecretVersionWithPermissionCheck",
+	"GetSecretVersions", "GetSecretVersionsWithPermissionCheck", "GetSecretValueByVersion",
+	"GetSecretValueByVersionWithPermissionCheck", "GetPermittedSecretValue", "ResolveSecretRef",
+	"checkSecretReadPermission", "EnforceSecretReadPermission", "enforceSecretReadGuardsWith", "unexpiredSecret",
+}
+
+// secretReadExempt are the sentinels reachable from secretReadRoots that are deliberately
+// not rows of sentinelTable. Each carries the reason and a check that the reason still
+// holds, so an exemption cannot go stale silently.
+var secretReadExempt = map[string]struct {
+	err    error
+	reason string
+	holds  func(t *testing.T, err error)
+}{
+	"ErrAccessOutsideSchedule":   {core.ErrAccessOutsideSchedule, refusalFamilyReason, holdsRefusalFamily},
+	"ErrSecretSuspended":         {core.ErrSecretSuspended, refusalFamilyReason, holdsRefusalFamily},
+	"ErrSecretMaxReadsExhausted": {core.ErrSecretMaxReadsExhausted, refusalFamilyReason, holdsRefusalFamily},
+	"ErrShareActionNotElevated": {core.ErrShareActionNotElevated,
+		"a permission sentinel: it matches core.ErrPermissionDenied, which Of consults before the table",
+		func(t *testing.T, err error) {
+			assert.True(t, errors.Is(err, core.ErrPermissionDenied))
+			assert.Equal(t, PermissionDenied, Of(fmt.Errorf("x: %w", err)))
+		}},
+	"ErrSecretRefNotFound": {core.ErrSecretRefNotFound,
+		"must stay unclassified: it is one sentinel for 'no such secret' and 'exists, you cannot read it' " +
+			"(#181), and only the render handler, which knows the caller's global secrets.read, may tell 404 " +
+			"from 403; a table class would answer both the same way for every caller and every route",
+		func(t *testing.T, err error) {
+			assert.Equal(t, Internal, Of(fmt.Errorf("x: %w", err)))
+		}},
+}
+
+const refusalFamilyReason = "a secret-state refusal of the value read: every transport renders it through " +
+	"core.ClassifySecretReadRefusal (REST sendSecretReadRefusal, gRPC mapSecretReadError) before the table"
+
+func holdsRefusalFamily(t *testing.T, err error) {
+	_, ok := core.SecretReadRefusalFamily()[err]
+	assert.True(t, ok, "%v is no longer a member of core.SecretReadRefusalFamily", err)
+}
+
+var errSentinelName = regexp.MustCompile(`^Err[A-Z]\w*$`)
+
+// secretReadSentinels derives, from the source of package core, the exported Err*
+// sentinels that functions reachable from secretReadRoots return or wrap. How the set is
+// established, and what it does not see (so it is not read as complete):
+//   - calls are followed by NAME within package core (a method and a function with the
+//     same name are one node), which can over-include; Is, As, Error and Unwrap are not
+//     followed, or every error type would reach every sentinel;
+//   - an identifier inside errors.Is / errors.As or a comparison is a check, not a
+//     return, and is skipped;
+//   - only sentinels declared in package core are seen: storage.Err* and rules.Err*
+//     sentinels are covered by TestOf_EverySentinelClassifiesWrapped's table and
+//     core's re-exports; a sentinel that reaches the caller only through an error
+//     type's Unwrap is seen only where its constructor names it.
+func secretReadSentinels(t *testing.T) map[string]string {
+	t.Helper()
+	pkgs, err := parser.ParseDir(token.NewFileSet(), filepath.Join("..", "..", "internal", "core"),
+		func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	require.NoError(t, err)
+	pkg := pkgs["core"]
+	require.NotNil(t, pkg, "package core not found")
+
+	type node struct{ errs, callees map[string]bool }
+	declared := map[string]bool{}
+	funcs := map[string]*node{}
+	for _, f := range pkg.Files {
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.GenDecl:
+				for _, s := range d.Specs {
+					if vs, ok := s.(*ast.ValueSpec); ok {
+						for _, n := range vs.Names {
+							if errSentinelName.MatchString(n.Name) {
+								declared[n.Name] = true
+							}
+						}
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Body == nil {
+					continue
+				}
+				n := funcs[d.Name.Name]
+				if n == nil {
+					n = &node{errs: map[string]bool{}, callees: map[string]bool{}}
+					funcs[d.Name.Name] = n
+				}
+				ast.Inspect(d.Body, func(x ast.Node) bool {
+					switch x := x.(type) {
+					case *ast.Ident:
+						if errSentinelName.MatchString(x.Name) {
+							n.errs[x.Name] = true
+						}
+					case *ast.BinaryExpr:
+						return false
+					case *ast.CallExpr:
+						switch c := x.Fun.(type) {
+						case *ast.Ident:
+							n.callees[c.Name] = true
+						case *ast.SelectorExpr:
+							if p, ok := c.X.(*ast.Ident); ok && p.Name == "errors" && (c.Sel.Name == "Is" || c.Sel.Name == "As") {
+								return false
+							}
+							switch c.Sel.Name {
+							case "Is", "As", "Error", "Unwrap":
+							default:
+								n.callees[c.Sel.Name] = true
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	for _, r := range secretReadRoots {
+		require.NotNil(t, funcs[r], "secret-read root %s no longer exists in internal/core: update secretReadRoots", r)
+	}
+	found := map[string]string{} // sentinel → the function that names it
+	seen := map[string]bool{}
+	queue := append([]string(nil), secretReadRoots...)
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if seen[name] || funcs[name] == nil {
+			continue
+		}
+		seen[name] = true
+		for e := range funcs[name].errs {
+			if _, dup := found[e]; !dup && declared[e] {
+				found[e] = name
+			}
+		}
+		for c := range funcs[name].callees {
+			queue = append(queue, c)
+		}
+	}
+	return found
+}
+
+// TestSecretReadSentinels_AreClassedOrExempt: every core.Err* sentinel the secret-read
+// paths return is a row of sentinelTable (or core's permission sentinel) or an entry of
+// secretReadExempt with its reason, so a new sentinel on those paths cannot become a
+// silent 500 on the routes that answer through errclass (ERRMAP-EXPIRED-NOV-1:
+// core.ErrSecretExpired was in neither, and every such route answered 500).
+func TestSecretReadSentinels_AreClassedOrExempt(t *testing.T) {
+	found := secretReadSentinels(t)
+	// The derivation must see the sentinel that motivated it; an empty or tiny result
+	// means the parse stopped finding the paths, not that they are clean.
+	require.Contains(t, found, "ErrSecretExpired")
+	require.GreaterOrEqual(t, len(found), 6, "the derivation lost the secret-read sentinels: %v", found)
+
+	tabled := map[string]bool{}
+	for _, s := range Sentinels() {
+		tabled[strings.TrimPrefix(s.Name, "core.")] = true
+	}
+	var unclassified []string
+	for name, via := range found {
+		if tabled[name] {
+			continue
+		}
+		if _, ok := secretReadExempt[name]; !ok {
+			unclassified = append(unclassified, name+" (named in "+via+")")
+		}
+	}
+	sort.Strings(unclassified)
+	assert.Empty(t, unclassified, "core sentinels returned by the secret-read paths that are in no errclass class: "+
+		"add a row to sentinelTable (and its rendering is free), or an entry to secretReadExempt with the reason")
+
+	for name, ex := range secretReadExempt {
+		assert.Contains(t, found, name, "exemption %s is no longer reachable from the secret-read paths: remove it", name)
+		assert.False(t, tabled[name], "exemption %s is also a table row: remove the exemption", name)
+		assert.NotEmpty(t, ex.reason, name)
+		ex.holds(t, ex.err)
+	}
 }
 
 // TestOf_ExpiredSecretIsNotFound: core.GetSecret refuses an expired secret before the
