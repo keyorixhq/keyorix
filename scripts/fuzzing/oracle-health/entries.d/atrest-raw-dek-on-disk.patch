@@ -1,0 +1,14 @@
+diff --git a/internal/encryption/keymanager_rewrap.go b/internal/encryption/keymanager_rewrap.go
+index 341bd6bf4..5468a5f09 100644
+--- a/internal/encryption/keymanager_rewrap.go
++++ b/internal/encryption/keymanager_rewrap.go
+@@ -120,6 +120,9 @@ func (km *KeyManager) RewrapDEKWithPrepare(newProvider crypto.KeyProvider, prepa
+ 	// declare success. A non-durable write that is lost to a power failure after
+ 	// the operator retires the old KEK would orphan all ciphertext irreversibly.
+ 	pendingDEKPath := km.dekPath + ".pending"
++	if err := durableWriteSync(km.baseDir, km.dekPath+".bak", cur.dek, 0600, "rewrap:write-dek-bak"); err != nil {
++		return err
++	}
+ 	if err := durableWriteSync(km.baseDir, pendingDEKPath, wrapped, 0600, "rewrap:write-dek-pending"); err != nil {
+ 		return fmt.Errorf("re-wrap DEK: write pending DEK: %w", err)
+ 	}
