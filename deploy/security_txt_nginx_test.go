@@ -44,7 +44,7 @@ func assertNginxSecurityTxt404(t *testing.T, name, conf string) {
 	if !regexp.MustCompile(`(?m)^\s*location\s+~\s+/\\\.\s*\{[^{}]*deny all;`).MatchString(conf) {
 		t.Errorf("%s: the `location ~ /\\.` deny-all block is gone: other dot paths are no longer refused", name)
 	}
-	for _, line := range strings.Split(conf, "\n") {
+	for line := range strings.SplitSeq(conf, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "#") || !strings.HasPrefix(trimmed, "location") {
 			continue
