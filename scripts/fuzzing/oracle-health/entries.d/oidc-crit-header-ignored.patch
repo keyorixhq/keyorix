@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+index cb505d5be..df94497f2 100644
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -193,7 +193,7 @@ func (v *OIDCVerifier) VerifyWithExpiry(ctx context.Context, raw string) (issuer
+ 	// RFC 7515 §4.1.11: a recipient MUST reject a JWS whose "crit" header
+ 	// names an extension it doesn't understand. This verifier understands
+ 	// none, so ANY crit header — regardless of what it names — is rejected.
+-	if _, hasCrit := token.Header["crit"]; hasCrit {
++	if _, hasCrit := token.Header["crit"]; hasCrit && false {
+ 		return "", "", time.Time{}, fmt.Errorf("oidc token has an unrecognized crit header")
+ 	}
+ 

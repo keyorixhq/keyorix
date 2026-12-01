@@ -141,7 +141,9 @@ trap drop_work EXIT
 names_permitted() {
   local l
   while IFS= read -r l; do
-    printf '%s\n' "$2" | grep -qxF "$l" || return 1
+    # A here-string, not `printf | grep -q`: under pipefail grep -q may exit on its first match
+    # while printf is still writing, and the SIGPIPE (141) then reads as "name not permitted".
+    grep -qxF "$l" <<<"$2" || return 1
   done <<<"$1"
 }
 
