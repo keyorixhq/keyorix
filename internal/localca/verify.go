@@ -373,13 +373,16 @@ func checkCAConstraintsEqual(ca *x509.Certificate, n Names) error {
 			extra = append(extra, g)
 		}
 	}
-	if len(extra) > 0 {
-		return newError(ProblemIssuerInvalid, nil, extra,
-			"%q permits %s beyond the configured names: it is broader than this server's configuration allows", ca.Subject.CommonName, strings.Join(extra, ", "))
-	}
+	// A configured name the CA does not permit is reported first: it is what the
+	// operator can act on (rotate the CA), and when names were replaced both
+	// lists are non-empty.
 	if len(missing) > 0 {
 		return newError(ProblemNameOutsideCA, nil, missing,
 			"%q does not permit %s: a name added after the CA was created needs `admin tls rotate-ca`", ca.Subject.CommonName, strings.Join(missing, ", "))
+	}
+	if len(extra) > 0 {
+		return newError(ProblemIssuerInvalid, nil, extra,
+			"%q permits %s beyond the configured names: it is broader than this server's configuration allows", ca.Subject.CommonName, strings.Join(extra, ", "))
 	}
 	return nil
 }
