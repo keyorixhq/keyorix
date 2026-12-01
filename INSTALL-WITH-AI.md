@@ -512,7 +512,9 @@ binaries come in as described in
 1. On a connected machine: download `keyorix-server-airgap_linux_amd64` (or `_arm64`),
    `keyorix_linux_amd64` and `checksums.txt`, run
    `sha256sum -c --ignore-missing checksums.txt`, and copy the two binaries plus
-   `docs/install/offline-install.sh` to the host. Rename them to `keyorix-server` and
+   `docs/install/offline-install.sh` to the host. The script is a file of the repository
+   (take it from a checkout of the release tag), not a release asset. Run the checksum
+   check in the directory that holds the files: the names in `checksums.txt` are relative. Rename them to `keyorix-server` and
    `keyorix` in one directory, say `~/kx-bin`, and `chmod +x` them.
 2. SQLite:
    `sh offline-install.sh setup --bin-dir ~/kx-bin --admin-email ADMIN_EMAIL`

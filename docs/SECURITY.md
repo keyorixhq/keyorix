@@ -20,6 +20,18 @@ Do not open a public GitHub issue for a suspected vulnerability.
 Checking `checksums.txt`, its keyless cosign signature, the SBOMs and the SLSA
 build provenance of a downloaded release is documented in one place, with the
 exact commands: **[`/SECURITY.md` → Verifying a Release](../SECURITY.md#verifying-a-release)**.
+Download `checksums.txt.sig` and `checksums.txt.pem` next to `checksums.txt`, and use
+cosign 3 or newer for images and charts. To pin the exact tag instead of any
+`release.yml` run, and for the full step-by-step including the SBOMs, charts and the
+`verify-release.sh` script, use
+[operator/verifying-releases.md](operator/verifying-releases.md).
+
+**Air-gapped hosts cannot run the cosign check.** The signature of `checksums.txt` is
+verified against Sigstore's transparency log, which needs the network. Verify on a
+connected host, carry `checksums.txt` and the files across, and check the files with
+`sha256sum -c` inside; what that does and does not prove is in
+[operator/verifying-releases.md](operator/verifying-releases.md#air-gapped-or-mirrored-registries).
+The recorded offline run is [operations/airgap-proof.md](operations/airgap-proof.md).
 
 ## Security documentation
 

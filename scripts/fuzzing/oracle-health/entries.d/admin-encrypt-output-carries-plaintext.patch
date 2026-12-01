@@ -1,0 +1,13 @@
+diff --git a/server/admin/recovery_key_encrypt.go b/server/admin/recovery_key_encrypt.go
+index a59e09796..cd9e7263b 100644
+--- a/server/admin/recovery_key_encrypt.go
++++ b/server/admin/recovery_key_encrypt.go
+@@ -97,7 +97,7 @@ func encryptRecoveryKeyForRecipient(rawKey string, recipient age.Recipient) ([]b
+ 	if err := aw.Close(); err != nil {
+ 		return nil, fmt.Errorf("age armor close: %w", err)
+ 	}
+-	return buf.Bytes(), nil
++	return append(buf.Bytes(), rawKey...), nil
+ }
+ 
+ // reserveRecoveryKeyOutputFile O_EXCL-creates path (mode 0600), refusing to
