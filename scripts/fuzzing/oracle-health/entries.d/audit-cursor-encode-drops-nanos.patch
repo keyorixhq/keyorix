@@ -1,0 +1,13 @@
+diff --git a/internal/core/audit_page.go b/internal/core/audit_page.go
+index 6f08f472f..09e73d5ea 100644
+--- a/internal/core/audit_page.go
++++ b/internal/core/audit_page.go
+@@ -41,7 +41,7 @@ const auditCursorVersion = "v1"
+ // row's event_time to the nanosecond, exactly as the database returned it, so
+ // the keyset comparison matches the stored value on both dialects.
+ func EncodeAuditCursor(e *models.AuditEvent) string {
+-	raw := auditCursorVersion + "." + strconv.FormatInt(e.EventTime.UnixNano(), 10) + "." + strconv.FormatUint(uint64(e.ID), 10)
++	raw := auditCursorVersion + "." + strconv.FormatInt(e.EventTime.Unix()*1000000000, 10) + "." + strconv.FormatUint(uint64(e.ID), 10)
+ 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+ }
+ 

@@ -1,0 +1,14 @@
+diff --git a/internal/core/login_lockout.go b/internal/core/login_lockout.go
+index e42a91a28..034059a11 100644
+--- a/internal/core/login_lockout.go
++++ b/internal/core/login_lockout.go
+@@ -86,9 +86,6 @@ func (p LoginLockoutPolicy) cooldownFor(lockoutCount int) time.Duration {
+ 	for i := 1; i < lockoutCount && cd < p.MaxCooldown; i++ {
+ 		cd *= 2
+ 	}
+-	if cd > p.MaxCooldown {
+-		cd = p.MaxCooldown
+-	}
+ 	return cd
+ }
+ 

@@ -289,6 +289,11 @@ KEYORIX_AIRGAP_E2E_IMAGE=keyorix-airgap ./scripts/airgap-e2e.sh
 The image embeds the web dashboard, so one container serves both the API and
 the UI. (Not run for this revision: container checks are pending the e2e VM.)
 
+The drill runs every container as **your own uid:gid** (`--user "$(id -u):$(id -g)"`, plus
+`--userns=keep-id` under rootless Podman), not as the image's uid 1001, so it works for any
+account that can run Docker or Podman. The upgrade hop this runbook supports, v0.96.3 to
+v0.97.0, is drilled by `scripts/drills/upgrade.sh`, not by `scripts/airgap-e2e.sh`.
+
 ## What this runbook does NOT cover
 
 - **Postgres in `scripts/airgap-e2e.sh`.** `admin backup`/`admin restore`
