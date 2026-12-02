@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -78,12 +80,15 @@ func FuzzExtractArchiveIntegrity(f *testing.F) {
 				t.Fatalf("a clean archive was refused: %v", err)
 			}
 		case 1:
-			if err == nil {
-				t.Fatalf("an entry whose sha256 differs from the manifest was accepted")
+			// Only the checksum gate may refuse it: any other refusal would hide a
+			// disabled gate behind an unrelated earlier check.
+			if err == nil || !strings.Contains(err.Error(), "(checksum mismatch)") {
+				t.Fatalf("an entry whose sha256 differs from the manifest was not refused by the checksum gate: %v", err)
 			}
 		case 2:
-			if err == nil {
-				t.Fatalf("an archive with a damaged gzip trailer was accepted (flip at trailer byte %d)", int(pos)%8)
+			// compress/gzip reports both a CRC-32 and an ISIZE mismatch as ErrChecksum.
+			if !errors.Is(err, gzip.ErrChecksum) {
+				t.Fatalf("an archive with a damaged gzip trailer was not refused by the gzip checksum gate (flip at trailer byte %d): %v", int(pos)%8, err)
 			}
 		}
 	})
