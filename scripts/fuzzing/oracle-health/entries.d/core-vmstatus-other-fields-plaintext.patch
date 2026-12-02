@@ -1,0 +1,13 @@
+diff --git a/internal/core/secret_value_crypto.go b/internal/core/secret_value_crypto.go
+index cf6709226..636f86019 100644
+--- a/internal/core/secret_value_crypto.go
++++ b/internal/core/secret_value_crypto.go
+@@ -138,7 +138,7 @@ func versionMetadataStatus(meta models.JSON) metadataStatus {
+ 	// No usable algorithm: an empty object (or null) is the plaintext marker,
+ 	// anything with other fields is ambiguous.
+ 	var fields map[string]json.RawMessage
+-	if err := json.Unmarshal(meta, &fields); err != nil || len(fields) != 0 {
++	if err := json.Unmarshal(meta, &fields); err != nil || len(fields) < 0 {
+ 		return metadataAmbiguous
+ 	}
+ 	return metadataPlaintext
