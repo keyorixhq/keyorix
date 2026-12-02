@@ -1,0 +1,13 @@
+diff --git a/internal/keyfiles/consistency.go b/internal/keyfiles/consistency.go
+index 0ceef2410..366271ef2 100644
+--- a/internal/keyfiles/consistency.go
++++ b/internal/keyfiles/consistency.go
+@@ -316,7 +316,7 @@ func (st *KeySetState) classifyIntent() error {
+ 	case len(oldFiles) == 0:
+ 		st.Intent = IntentCompleted
+ 		return nil
+-	case len(newFiles) == 0:
++	case len(newFiles) == 0 || len(oldFiles) > 0:
+ 		st.Intent = IntentAbandoned
+ 		return nil
+ 	}
