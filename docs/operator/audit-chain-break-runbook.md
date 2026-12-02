@@ -732,5 +732,23 @@ after the break is not notarised: decide soon.
   `verify-audit` names and `--confirm`, `accept-loss` refuses, writes no seal, and the verdict
   stays BROKEN (exit 1) at the same first broken id. No restart command exists (#4824).
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
-  own tooling: this runbook uses file copies and `pg_dump`. Whether `admin backup` accepts a
-  broken chain has not been checked, so it is not recommended here.
+  own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the
+  chain. On a chain broken by a modified row (`UPDATE audit_events SET description=... WHERE id=18`,
+  walked 2026-12-02 on PostgreSQL and SQLite, same result) it exits 0 and writes an archive that
+  carries nothing about the break (`Backup written to ./broken.tar.gz (80 table(s), 188 row(s) total,
+  2 key file(s))`). `admin restore` of that archive into an empty database loads all of it
+  (`Restored 80 table(s), 188 row(s), 2 key file(s)`), then runs its own `verify-audit` and exits 1:
+
+  ```text
+  verify-audit on the restored database: BROKEN (event #18's recorded entry_hash does not match the row's contents — the row was changed after it was written)
+  Error: the restored database failed automatic audit-chain verification (BROKEN) -- do not trust this restore; run 'keyorix-server admin verify-audit' directly for the full report
+  ```
+
+  The rows stay loaded and `verify-audit` on the restored database reads BROKEN at the same first
+  broken id (18), so the archive reproduces the break. Do not use such an archive as a
+  known-good restore point (option 2 of section 7 needs an archive taken before the break), and
+  do not count the exit 0 of `admin backup` as evidence that the chain was sound: run
+  `verify-audit` first and record its result with the archive. An archive of a broken chain is
+  usable as a second evidence copy to examine in a scratch environment. It holds the key files
+  too, so store it like the key material, off the host. It does not replace the file copy or
+  `pg_dump` of section 2: those are what this runbook's evidence digest is taken over.
