@@ -1,0 +1,13 @@
+diff --git a/internal/core/login_lockout.go b/internal/core/login_lockout.go
+index e42a91a28..0d9d74792 100644
+--- a/internal/core/login_lockout.go
++++ b/internal/core/login_lockout.go
+@@ -141,7 +141,7 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User)
+ 		u.FailedLoginAttempts++
+ 		u.LastFailedLoginAt = &now
+ 
+-		tripped := u.FailedLoginAttempts >= c.loginLockout.MaxAttempts
++		tripped := u.FailedLoginAttempts > c.loginLockout.MaxAttempts
+ 		if tripped {
+ 			u.LoginLockoutCount++
+ 			until := now.Add(c.loginLockout.cooldownFor(u.LoginLockoutCount))
