@@ -231,7 +231,9 @@ notified when a request is opened, approved or cancelled; the user gets an in-ap
 signing in. Admin B hands the one-time password to the user out of band.
 
 Run end to end by `TestJourney_MFAResetTwoAdmin_SQLite` and `TestJourney_MFAResetTwoAdmin_Postgres`
-(`scripts/e2e/journeys`, native 2026-11-28, both PASS). Two global administrators and a user with
+(`scripts/e2e/journeys`, native 2026-11-28, both PASS); the CLI commands above are driven the same
+way by `TestJourney_MFAResetCLI_SQLite` (native 2026-12-02, PASS: refusals with exit codes 4, 5 and
+1, request, list, approve, the user's sign-in with the printed one-time password, cancel). Two global administrators and a user with
 a lost authenticator, all with MFA. Refused with nothing changed (the user's session kept
 working): a plain user (403 `Insufficient permissions`, stopped at the route before the reset
 rules), a request for your own account (400), for a global administrator (422, pointing at
