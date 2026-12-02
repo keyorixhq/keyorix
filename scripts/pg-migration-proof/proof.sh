@@ -17,12 +17,19 @@
 #   A: target of the SQLite -> PostgreSQL move.  B: target of the PostgreSQL -> PostgreSQL restore.
 #   PROOF_FILLER_SECRETS=20   extra secrets, so the audit chain holds well over 50 events
 #   DRILL_KEEP=1              keep the work area (see scripts/drills/lib.sh)
+# Without either DSN file it prints `SKIP postgres: ...` and exits 0. After the rotate-kek on
+# PostgreSQL the pre-move checkpoint key must read INDETERMINATE (checkpoint_key_superseded), not BROKEN.
 # The last line is `SQLITE -> POSTGRESQL PROOF PASSED`.
 set -euo pipefail
 shopt -s inherit_errexit
 # shellcheck source=../drills/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../drills/lib.sh"
 
+# No PostgreSQL at all: say so and exit 0 (a skipped proof, not a failed one). One of the two set is a
+# misconfiguration and still fails below.
+if [ -z "${PROOF_PG_DSN_FILE:-}${PROOF_PG_DSN_FILE2:-}" ]; then
+    drill_skip_all postgres "PROOF_PG_DSN_FILE and PROOF_PG_DSN_FILE2 are not set (no EMPTY PostgreSQL databases): the SQLite -> PostgreSQL proof, including its stale-checkpoint-key probe, did not run"
+fi
 : "${PROOF_PG_DSN_FILE:?set PROOF_PG_DSN_FILE to a file holding the URL of an EMPTY PostgreSQL database}"
 : "${PROOF_PG_DSN_FILE2:?set PROOF_PG_DSN_FILE2 to a file holding the URL of a second EMPTY database}"
 FILLER="${PROOF_FILLER_SECRETS:-20}"
@@ -378,6 +385,8 @@ srv_stop "$DST"
 step "audit verification after rotate-kek: the pre-move key/anchor versus a freshly exported key"
 probe_audit "$DST" "no key, no anchor"
 probe_audit "$DST" "pre-move key + pre-move anchor" --anchor "$EXT/checkpoint-export.json" --checkpoint-key-file "$EXT/checkpoint.key"
+# the pre-move key was exported before this rotate-kek: superseded, never read as tampering (#4922)
+stale_key_probe "$DST" "$EXT/checkpoint.key" --anchor "$EXT/checkpoint-export.json"
 fresh_key "$DST" after-kek2
 probe_audit "$DST" "fresh key, no anchor" --checkpoint-key-file "$EXT/after-kek2.key"
 probe_audit "$DST" "fresh key + fresh anchor" --anchor "$EXT/after-kek2.json" --checkpoint-key-file "$EXT/after-kek2.key"

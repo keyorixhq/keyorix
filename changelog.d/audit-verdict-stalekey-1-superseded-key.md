@@ -3,3 +3,6 @@
 
 ### Documentation
 - **Re-export the checkpoint key and the checkpoint after every `rotate-kek`.** `docs/SELF_HOSTING.md` (SQLite to PostgreSQL step 3), `docs/operator/key-rotation-runbook.md` and `docs/operator/audit-chain-break-runbook.md` say so and quote the new `checkpoint_key_superseded` verdict, including when to treat it as tampering.
+
+### Testing
+- **Stale-key probe in the rotate-kek drills.** `scripts/drills/key-rotation.sh` and `scripts/pg-migration-proof/proof.sh` export the checkpoint key before `rotate-kek` and require it to read `INDETERMINATE` / `checkpoint_key_superseded` (exit 2) afterwards, failing on the old `BROKEN` (`stale_key_probe` in `scripts/drills/lib.sh`). `proof.sh` with neither DSN file set now prints `SKIP postgres: ...` and exits 0 instead of failing.

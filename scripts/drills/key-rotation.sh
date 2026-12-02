@@ -11,7 +11,8 @@
 #      completes.
 #   C. KEK rotation (`rotate-kek`): the OLD passphrase is then refused at start with a
 #      clear message, the NEW one works, data and audit chain intact; a backup taken
-#      BEFORE the rotation still restores with the OLD passphrase.
+#      BEFORE the rotation still restores with the OLD passphrase; a checkpoint key exported
+#      before it reads INDETERMINATE (checkpoint_key_superseded, exit 2), not BROKEN (#4922).
 #   D. Provider migration password -> file -> password: the server starts with no
 #      KEYORIX_MASTER_PASSWORD under the `file` provider, and the data survives each hop.
 # Cloud KMS, TPM and Shamir need external infrastructure and are not covered here.
@@ -111,6 +112,7 @@ check_all "after killed rotations + a clean one"
 
 # ---- C. KEK rotation ----------------------------------------------------------------
 step "C. rotate the KEK (new master passphrase)"
+inst_admin "$I" audit export-checkpoint-key --output ./pre-kek.key >/dev/null || fail "export-checkpoint-key before rotate-kek failed"
 out="$(env KEYORIX_NEW_MASTER_PASSWORD="$NEW_PW" bash -c 'cd "$1" && shift && exec "$@"' _ "$d" \
     env KEYORIX_CONFIG_PATH=./keyorix.yaml ${PG_PASS:+KEYORIX_DB_PASSWORD="$PG_PASS"} \
     "$DRILL_SERVER_BIN" admin encryption rotate-kek --confirm --config ./keyorix.yaml 2>&1)" \
@@ -130,6 +132,9 @@ ok "refused: $(grep -iE 'passphrase|unwrap|decrypt|master' "$d/server.log" | hea
 
 export KEYORIX_MASTER_PASSWORD="$NEW_PW"
 check_all "with the NEW passphrase"
+
+step "C. the checkpoint key exported BEFORE rotate-kek reads superseded, not tampered"
+stale_key_probe "$I" ./pre-kek.key
 
 step "C. a backup taken BEFORE the rotation restores with the OLD passphrase"
 tgt="$DRILL_DIR/tgt"

@@ -485,5 +485,26 @@ $out"
     ok "verify-audit VALID ($name, ${AUDIT_COUNT:-?} chained events)"
 }
 
+# stale_key_probe <name> <key-file> [extra args]: offline verify-audit with a checkpoint key exported
+# BEFORE a rotate-kek, with the server stopped. Must read INDETERMINATE (exit 2) with reason code
+# checkpoint_key_superseded: never VALID, and never the tamper verdict BROKEN (#4922).
+stale_key_probe() {
+    local name="$1" key="$2" out rc=0
+    shift 2
+    out="$(inst_admin "$name" verify-audit --checkpoint-key-file "$key" "$@" 2>&1)" || rc=$?
+    case "$rc" in
+    2) ;;
+    1) fail "verify-audit read a pre-rotation checkpoint key as tampering (BROKEN, exit 1) on $name (#4922):
+$out" ;;
+    *) fail "verify-audit with a pre-rotation checkpoint key exited $rc on $name, want 2 (INDETERMINATE):
+$out" ;;
+    esac
+    grep -qE '^Verdict: INDETERMINATE$' <<<"$out" || fail "stale key: no 'Verdict: INDETERMINATE' on $name:
+$out"
+    grep -qE '^ +reason code: +checkpoint_key_superseded$' <<<"$out" || fail "stale key: reason code is not checkpoint_key_superseded on $name:
+$out"
+    ok "pre-rotation checkpoint key: INDETERMINATE, exit 2, checkpoint_key_superseded ($name)"
+}
+
 # free_port <index>: deterministic, per-run-index port.
 drill_port() { echo $((DRILL_PORT_BASE + $1)); }
