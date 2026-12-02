@@ -184,8 +184,31 @@ enrol a new authenticator.
 With the server running, a reset needs two different global administrators, each with a second
 factor of their own; neither may be the user being reset. Admin A opens the request, admin B
 approves it within 24 hours. Each proves their own factor again in `code`: a current TOTP code,
-or (passkey-only account) the account password right after a passkey re-authentication. There is
-no `keyorix` CLI subcommand for this yet; use the API (or `curl`):
+or (passkey-only account) the account password right after a passkey re-authentication.
+
+With the CLI (`keyorix login` first; each administrator uses their own session):
+
+```bash
+# admin A: opens the request. Prompts for A's current TOTP code; for a script set
+# KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE). The code is never a flag.
+keyorix mfa-reset request --user alice --reason "lost phone" --verified-by video \
+  --evidence "call 10:05, ticket T-123"
+# admin B: find the request id, then approve it. Prompts for B's own current code. The
+# one-time password is printed once; it expires after security.one_time_password_ttl (default 72h)
+keyorix mfa-reset list --status pending
+keyorix mfa-reset approve 7
+# either administrator can withdraw a pending request (no code needed)
+keyorix mfa-reset cancel 7
+```
+
+`--user` takes a username, an email address or a numeric user id; `--verified-by` is required.
+`list` and `request` take `-o json|yaml`; `approve -o json` prints the approval (including the
+one-time password) as one object, so keep that out of logs and CI output. Exit codes are the
+CLI's usual ones: 4 for a refusal (not an administrator, own request), 5 for an unknown user or
+request, 1 for a conflict (a request already pending, a request already decided or expired) and 3
+when you are not signed in.
+
+The same steps with `curl`, against the API:
 
 ```bash
 # admin A
