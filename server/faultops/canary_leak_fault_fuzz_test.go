@@ -195,6 +195,15 @@ func scrapeMetrics(ctx context.Context, w *faultWorld) (string, error) {
 	return string(body), nil
 }
 
+// faultRowDataToken stands for row data inside a storage error (a database driver
+// error can quote the failing row or key). The injected error carries it, so a
+// handler that returns or records err.Error() puts it where a client or an audit
+// reader can see it. The operator's log may carry it; every other channel may not.
+// With a fixed message there was nothing to echo, and such a handler passed.
+const faultRowDataToken = "ROWDATA-3f9a71c2e5b8"
+
+var errFaultRowData = fmt.Errorf("%w: failing row (%s)", errFuzzInjected, faultRowDataToken)
+
 // scanLeakChannels is this oracle's single check, applied identically by
 // both passes: body/log/audit/metrics must not contain ANY needle derived
 // from ANY canary the caller cares about this run. Mirrors checkOracles'
@@ -213,6 +222,21 @@ func scanLeakChannels(t *testing.T, label string, needles []string, httpOrGRPCDe
 			}
 		}
 	}
+	// Known open: POST /secrets/{id}/rotation/simulate returns the raw storage error in
+	// its policy_exists check message ("could not list rotation policies: %v",
+	// internal/core/rotation_dryrun.go). Reported in
+	// docs/findings/2026-12-02-FINDING-rotation-simulate-echoes-storage-error.md; remove
+	// this tolerance with the fix.
+	knownRotationSimulateEcho := strings.Contains(label, "rotation/simulate") && strings.Contains(label, "ListRotationPolicies")
+	if strings.Contains(httpOrGRPCDetail, faultRowDataToken) && !knownRotationSimulateEcho {
+		t.Errorf("CANARY-LEAK VIOLATION — %s: the storage error's row data leaked into the http/grpc response", label)
+	}
+	if strings.Contains(metricsSnapshot, faultRowDataToken) {
+		t.Errorf("CANARY-LEAK VIOLATION — %s: the storage error's row data leaked into metrics output", label)
+	}
+	// Audit rows are the operator's own failure trail and record the cause by design
+	// (notification.failed: "... was not delivered: <err>"), so the token is allowed
+	// there: audit rows are read by admins, not returned to the failing caller.
 	check("http/grpc response", httpOrGRPCDetail)
 	check("server log output", logSlice)
 	check("metrics output", metricsSnapshot)
@@ -266,8 +290,8 @@ func faultVariants(t *testing.T, method string) []faultVariant {
 	}
 	return []faultVariant{
 		{"no-fault", nil},
-		{"error", &faultstorage.FaultSpec{Method: method, NthCall: 1, Kind: faultstorage.KindError, Err: errFuzzInjected}},
-		{"panic", &faultstorage.FaultSpec{Method: method, NthCall: 1, Kind: faultstorage.KindPanic, Err: errFuzzInjected}},
+		{"error", &faultstorage.FaultSpec{Method: method, NthCall: 1, Kind: faultstorage.KindError, Err: errFaultRowData}},
+		{"panic", &faultstorage.FaultSpec{Method: method, NthCall: 1, Kind: faultstorage.KindPanic, Err: errFaultRowData}},
 	}
 }
 
@@ -536,10 +560,49 @@ func TestCanaryLeakAcrossSecretOperations(t *testing.T) {
 					method, kind := method, kind
 					t.Run(fmt.Sprintf("%s_%s", method, kind), func(t *testing.T) {
 						runCanaryLeakCheck(t, op, &faultstorage.FaultSpec{
-							Method: method, NthCall: 1, Kind: kind, Err: errFuzzInjected,
+							Method: method, NthCall: 1, Kind: kind, Err: errFaultRowData,
 						}, logBuf)
 					})
 				}
+			}
+		})
+	}
+}
+
+// maxCallsPerOp bounds the seed enumeration: the most distinct storage methods any
+// secret-touching op calls is 20 today. TestCanaryLeakSeedsCoverEveryCall fails when
+// an op grows past it.
+const maxCallsPerOp = 24
+
+var (
+	callMethodsMu    sync.Mutex
+	callMethodsCache = map[string][]string{}
+)
+
+// cachedCallMethods is distinctCallMethods once per op and process: the dry run is a
+// fresh world, and the seeds ask for the same op's calls up to maxCallsPerOp times.
+func cachedCallMethods(t *testing.T, op operation) []string {
+	t.Helper()
+	callMethodsMu.Lock()
+	m, ok := callMethodsCache[op.Key]
+	callMethodsMu.Unlock()
+	if ok {
+		return m
+	}
+	m = distinctCallMethods(t, op)
+	callMethodsMu.Lock()
+	callMethodsCache[op.Key] = m
+	callMethodsMu.Unlock()
+	return m
+}
+
+// TestCanaryLeakSeedsCoverEveryCall fails when an op makes more distinct storage calls
+// than the fuzz seeds enumerate, which would leave its later calls without a seed.
+func TestCanaryLeakSeedsCoverEveryCall(t *testing.T) {
+	for _, op := range secretTouchingOps() {
+		t.Run(strings.ReplaceAll(op.Key, " ", "_"), func(t *testing.T) {
+			if n := len(cachedCallMethods(t, op)); n > maxCallsPerOp {
+				t.Fatalf("%s makes %d distinct storage calls, above maxCallsPerOp=%d: raise it", op.Key, n, maxCallsPerOp)
 			}
 		})
 	}
@@ -558,18 +621,35 @@ func FuzzCanaryLeakUnderFault(f *testing.F) {
 	if len(methods) == 0 {
 		f.Skip("no storage.Storage methods found via reflection")
 	}
+	// The method byte indexes the storage calls the op really makes (found by a dry
+	// run below), not the whole storage interface. Index 0 of the whole interface is
+	// a method almost no op calls, so the seeds used to arm a fault that never fired
+	// and the replay checked nothing under a fault.
+	// methodHi 0 names the call exactly (methodLo is its index among the op's calls,
+	// the input is skipped past the last one), so the seeds arm every call of every op
+	// once. A nonzero methodHi wraps instead, so mutated inputs always reach a call.
 	for i := range ops {
-		f.Add(uint8(i), uint8(0), uint8(0), uint8(faultstorage.KindError))
+		for lo := range maxCallsPerOp {
+			f.Add(uint8(i), uint8(0), uint8(lo), uint8(faultstorage.KindError))
+		}
 	}
 	logBuf := redirectLog(f)
 
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
 	f.Fuzz(func(t *testing.T, opSel, methodHi, methodLo, kindSel uint8) {
 		op := ops[int(opSel)%len(ops)]
-		methodIdx := (int(methodHi)<<8 | int(methodLo)) % len(methods)
+		opMethods := cachedCallMethods(t, op)
+		if len(opMethods) == 0 {
+			t.Skip("no storage calls observed on an unfaulted dry run — nothing to fault")
+		}
+		idx := int(methodHi)<<8 | int(methodLo)
+		if methodHi == 0 && idx >= len(opMethods) {
+			t.Skip("seed index past this op's last storage call")
+		}
+		method := opMethods[idx%len(opMethods)]
 		kind := kinds[int(kindSel)%len(kinds)]
 		runCanaryLeakCheck(t, op, &faultstorage.FaultSpec{
-			Method: methods[methodIdx], NthCall: 1, Kind: kind, Err: errFuzzInjected,
+			Method: method, NthCall: 1, Kind: kind, Err: errFaultRowData,
 		}, logBuf)
 	})
 }

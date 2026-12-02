@@ -1,0 +1,15 @@
+diff --git a/internal/core/audit_owed.go b/internal/core/audit_owed.go
+index f6d6ca24ca..5ccf4688ca 100644
+--- a/internal/core/audit_owed.go
++++ b/internal/core/audit_owed.go
+@@ -343,8 +343,8 @@ func (c *KeyorixCore) recordOwedOn(ctx context.Context, tgt auditTarget, event *
+ 		}
+ 		p := &models.PendingAuditEvent{EventType: event.EventType, Event: string(encoded), RequestID: owedRequestID(ctx)}
+ 		if err := tgt.st.CreatePendingAuditEvent(ctx, p); err != nil {
+-			s.failOwed(err)
+-			return false
++			log.Printf("owed record: %v", err)
++			return true
+ 		}
+ 		entry.pendingID = p.ID
+ 	}
