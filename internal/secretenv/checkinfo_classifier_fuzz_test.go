@@ -70,6 +70,7 @@ func FuzzCheckInfoNeverAcceptsUnsafe(f *testing.F) {
 	f.Add(uint32(0o620), 1000, 1000, 1000, true, true)                       // group-write -> refuse
 	f.Add(uint32(0o640), 4242, 5555, 1000, true, true)                       // foreign owner -> refuse
 	f.Add(uint32(0o640), 0, 5555, 1000, true, false)                         // group not held -> refuse
+	f.Add(uint32(0o640), 1000, 5555, 1000, true, true)                       // group-readable, owned by the running user -> refuse
 	f.Add(uint32(0o600), 1000, 1000, 1000, false, true)                      // owner undeterminable -> refuse
 
 	f.Fuzz(func(t *testing.T, modeBits uint32, fileUID, fileGID, procUID int, ownerOK, groupHeld bool) {
