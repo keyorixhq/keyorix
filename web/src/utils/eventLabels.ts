@@ -215,6 +215,20 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'admin.encryption.auth_encryption_enable': 'Auth data encryption enabled',
     'admin.encryption.auth_encryption_rotate': 'Auth data encryption key rotated',
     'admin.encryption.auth_encryption_migrate': 'Auth data encrypted',
+    // The admin tree records these before the command acts, then
+    // `<event>_failed` when the command fails after that (server/admin
+    // runAuditedAdminAction / runEncryptionopsAuditedAction).
+    'admin.encryption.init_failed': 'Encryption initialization failed',
+    'admin.encryption.rotate_failed': 'Data encryption key rotation failed',
+    'admin.encryption.rotate_kek_failed': 'Key encryption key rotation failed',
+    'admin.encryption.upgrade_aad_failed': 'Encrypted data upgrade to bound context failed',
+    'admin.encryption.fix_perms_failed': 'Key file permission fix failed',
+    'admin.encryption.migrate_provider_failed': 'Key provider migration failed',
+    'admin.encryption.migrate_provider_cleanup_failed': 'Old key provider cleanup failed',
+    'admin.encryption.clear_stale_salt_pending_failed': 'Unused key rotation staging file removal failed',
+    'admin.encryption.auth_encryption_enable_failed': 'Auth data encryption enable failed',
+    'admin.encryption.auth_encryption_rotate_failed': 'Auth data encryption key rotation failed',
+    'admin.encryption.auth_encryption_migrate_failed': 'Auth data encryption failed',
     // Audit log integrity
     'system.audit_chain_verification_failed': 'Audit chain verification failed',
     'system.audit_loss_accepted': 'Audit gap accepted by admin',
@@ -295,6 +309,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'notification_channel.updated': 'Notification channel updated',
     'notification_channel.deleted': 'Notification channel deleted',
     'notification_channel.retry_policy_updated': 'Notification retry policy updated',
+    'notification.failed': 'Notification not delivered',
     // Compliance, data retention, Connect
     'compliance.snapshot_taken': 'Compliance snapshot taken',
     'compliance.digest_sent': 'Compliance digest sent',
