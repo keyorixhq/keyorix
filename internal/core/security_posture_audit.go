@@ -182,6 +182,16 @@ func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snap
 		return
 	}
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// #4971: the snapshot is saved BEFORE the audit rows, the order every other
+		// state-then-audit mutation keeps. Both commit together or not at all, so
+		// the order is not visible to the next start; it keeps the rows (whose
+		// append takes the audit chain's transaction-scoped lock on PostgreSQL,
+		// held to the end of the transaction) the last statements before the commit.
+		if out != nil {
+			if err := tx.SetSystemMetadata(ctx, securityPostureSnapshotMetadataKey, string(out)); err != nil {
+				return fmt.Errorf("failed to persist this start's snapshot: %w", err)
+			}
+		}
 		if firstStart && !c.logSecurityPostureBaseline(ctx, tgt, snapshot) {
 			return errSecurityPostureEventNotRecorded
 		}
@@ -193,12 +203,6 @@ func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snap
 			}) {
 				return errSecurityPostureEventNotRecorded
 			}
-		}
-		if out == nil {
-			return nil // the events stand; the snapshot could not be built (logged above)
-		}
-		if err := tx.SetSystemMetadata(ctx, securityPostureSnapshotMetadataKey, string(out)); err != nil {
-			return fmt.Errorf("failed to persist this start's snapshot: %w", err)
 		}
 		return nil
 	}); err != nil {
