@@ -308,9 +308,14 @@ There is no network pull. Updates travel as signed update bundles
    artifacts against what you expect.
 2. Carry it to the site on removable media.
 3. On the site, `keyorix bundle verify <file>` checks the signature against the
-   embedded, pinned public key, offline and fail-closed. Do not skip it; it is
-   the offline equivalent of an image-digest check
+   public key compiled into that `keyorix` binary, offline and fail-closed. Do not
+   skip it; it is the offline equivalent of an image-digest check
    ([hardening guide §10](security/hardening-guide.md#10-supply-chain-and-updates)).
+   The published v0.97.0 binaries compile in no key (issue
+   [#4889](https://github.com/keyorixhq/keyorix/issues/4889)), so with them every
+   bundle is refused; you need a `keyorix` built with your trusted key, and the
+   hardening guide says how
+   ([airgap-proof.md](operations/airgap-proof.md) has the measurement).
    `bundle import` re-verifies and is a licensed capability; see the design
    document for the exact gating.
 4. **Take a backup and an audit anchor first** (§6), read
