@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"path"
 	"strings"
@@ -513,11 +514,12 @@ var errConnectRefGrantDirectionChanged = errors.New("connect ref-grant set chang
 // everyone: that fails closed (withAuditedMutation). When the grant's connector
 // cannot be read the delete is treated as the widening one.
 //
-// Not covered: two concurrent deletes of a connector's last two grants each see
-// one other grant inside their transaction (neither sees the other's uncommitted
-// delete), so both run as revocations and the connector ends unscoped with both
-// rows owed rather than refused. Both rows are still durable; closing it needs a
-// per-connector lock this storage interface does not have.
+// #4968: the transaction takes connectRefGrantLockKey(connector) first, so two
+// deletes on one connector run one after the other. Without it, two concurrent
+// deletes of a connector's last two grants each saw the other's grant (neither
+// sees an uncommitted delete), both ran as revocations, and the connector ended
+// unscoped with no widening refused. Under the lock the second one counts again
+// after the first committed, finds none left and retries as the widening.
 func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uint) error {
 	// Lookup of the grant's connector (for the audit ProjectID and the direction)
 	// BEFORE deleting — the storage interface has no fetch-by-id or
@@ -546,6 +548,9 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 		err := c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
 			desc := fmt.Sprintf("connect ref-grant %d deleted", id)
 			if found {
+				if err := lockNamedKeysInTxOn(ctx, tx, connectRefGrantLockKey(connector)); err != nil {
+					return err
+				}
 				others, err := otherConnectRefGrants(ctx, tx, connector, id)
 				if err != nil {
 					return err
@@ -572,6 +577,21 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 		}
 		return err
 	}
+}
+
+// connectRefGrantLockKey is the in-transaction named lock serializing the
+// deletes of one connector's ref-grants (#4968), so "is this the connector's
+// last grant" is decided against the state the previous delete committed.
+// Connectors are named, not numbered: the key carries the FNV-1a hash of the
+// name (a collision only serializes two connectors' deletes).
+func connectRefGrantLockKey(connector string) string {
+	return fmt.Sprintf("connect-ref-grant:%d", connectorLockID(connector))
+}
+
+func connectorLockID(connector string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(connector))
+	return h.Sum64()
 }
 
 // otherConnectRefGrants counts connector's ref-grants other than id, through st.
