@@ -252,6 +252,9 @@ func (e *PostgresEngine) SupportsNativeExpiry() bool { return true }
 // a connection whose client library panics (see openMySQLAdmin).
 var dialPostgresAdmin = dialPostgresTracked
 
+// dialPostgresRevokeAdmin opens Revoke's admin connection; a variable for the same reason.
+var dialPostgresRevokeAdmin = dialPostgresForRevoke
+
 // Issue creates a `kx_dyn_<random>` LOGIN role with a random password and a
 // VALID UNTIL of now+ttl, then runs the operator's creation template ({{name}} →
 // the role). Role name and password are crypto/rand from an identifier/quote-safe
@@ -308,7 +311,7 @@ func (e *PostgresEngine) Issue(ctx context.Context, adminDSN, creationTemplate s
 func (e *PostgresEngine) Revoke(ctx context.Context, adminDSN, roleName string) error {
 	tracker := &ConnTracker{}
 	defer tracker.ReleaseOnPanic()()
-	conn, err := dialPostgresForRevoke(ctx, adminDSN, e.allowPrivateNetwork, e.transport, tracker)
+	conn, err := dialPostgresRevokeAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.transport, tracker)
 	if err != nil {
 		return err
 	}

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/redis/go-redis/v9"
 )
@@ -28,9 +27,6 @@ type RedisExecutor struct {
 	dsn         string
 	allowedRefs []string
 	newConn     func(ctx context.Context, dsn string) (redisConn, error)
-	// configure, when set, edits the parsed options before the client is built. Tests
-	// inject a client-library panic into the real connect path with it.
-	configure func(*redis.Options)
 }
 
 // NewRedisExecutor builds a Redis rotation executor. dsn is the admin connection URL
@@ -61,13 +57,9 @@ func (e *RedisExecutor) conn(ctx context.Context) (redisConn, error) {
 	if opt.Dialer == nil {
 		opt.Dialer = redis.NewDialer(opt)
 	}
-	tracker := &dynamic.ConnTracker{}
-	opt.Dialer = tracker.Wrap(netutil.RESPGuardDialer(opt.Dialer, netutil.RESPLimits{}))
-	if e.configure != nil {
-		e.configure(opt)
-	}
+	opt.Dialer = netutil.RESPGuardDialer(opt.Dialer, netutil.RESPLimits{})
 
-	return &redisClientConn{client: redis.NewClient(opt), tracker: tracker}, nil
+	return &redisClientConn{client: redis.NewClient(opt)}, nil
 }
 
 // Rotate replaces ACL user `ref`'s password with newValue.
@@ -107,14 +99,9 @@ func (e *RedisExecutor) Rotate(ctx context.Context, ref, newValue string) error 
 }
 
 // redisClientConn adapts *redis.Client to the redisConn seam.
-type redisClientConn struct {
-	client *redis.Client
-	// tracker closes the dialed connections when the client library panics in a command.
-	tracker *dynamic.ConnTracker
-}
+type redisClientConn struct{ client *redis.Client }
 
 func (r *redisClientConn) SetUserPassword(ctx context.Context, user, password string) error {
-	defer r.tracker.ReleaseOnPanic()()
 	cctx, cancel := context.WithTimeout(ctx, redisOpTimeout)
 	defer cancel()
 	// resetpass clears existing passwords, then >password adds the new one — the user's

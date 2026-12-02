@@ -14,6 +14,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 
 	"github.com/keyorixhq/keyorix/internal/core/dsn"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
@@ -304,8 +305,9 @@ func connectMongoTracked(ctx context.Context, adminDSN string, allowPrivateNetwo
 	case !allowPrivateNetwork:
 		opts = opts.SetDialer(DialerFunc(tracker.Wrap(guard.Dial.DialContext)))
 	case tracker != nil:
-		// The driver's own default dialer is a bare net.Dialer; timeouts come from the context.
-		opts = opts.SetDialer(DialerFunc(tracker.Wrap(netutil.DialPlain)))
+		// The driver's own default dialer, unchanged (no SSRF guard: the operator allowed
+		// private networks); installed only so the tracker sees the connections.
+		opts = opts.SetDialer(DialerFunc(tracker.Wrap(topology.DefaultDialer.DialContext)))
 	}
 	client, err := mongo.Connect(opts)
 	if err != nil {

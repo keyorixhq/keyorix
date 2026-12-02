@@ -100,15 +100,6 @@ func (d Dialer) DialContext(ctx context.Context, network, addr string) (net.Conn
 	return dial(ctx, network, pinnedAddr)
 }
 
-// DialPlain is an unguarded dial: no address validation and no resolution of its own,
-// exactly what a client library's default dialer does. It exists for a connect path
-// that has opted out of the SSRF guard (allow_private_network) but still has to hand
-// the library a dial hook, so the connections it opens can be tracked and closed
-// (dynamic.ConnTracker). Never use it where Dialer applies.
-func DialPlain(ctx context.Context, network, addr string) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, network, addr)
-}
-
 // ValidateHost resolves (or, for a literal IP, parses) host and confirms
 // every candidate address passes Disallow — the same check DialContext
 // performs before dialing — WITHOUT dialing anything. For a caller that must

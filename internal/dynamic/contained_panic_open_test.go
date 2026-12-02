@@ -89,6 +89,34 @@ func TestPostgresIssue_PanicDuringOpenClosesDialedConn(t *testing.T) {
 	assertSiteContained(t, eng, err, logs, closed)
 }
 
+// Revoke dials through its own seam (dialPostgresForRevoke rewrites the admin_dsn);
+// this pins that it is tracked like Issue's.
+func TestPostgresRevoke_PanicDuringOpenClosesDialedConn(t *testing.T) {
+	addr, closed := postgresStartupServer(t)
+	orig := dialPostgresRevokeAdmin
+	t.Cleanup(func() { dialPostgresRevokeAdmin = orig })
+	dialPostgresRevokeAdmin = func(_ context.Context, _ string, _ bool, _ sqlTransportPolicy, tr *ConnTracker) (*pgx.Conn, error) {
+		postgresOpenThenPanic(t, addr)(tr)
+		return nil, nil
+	}
+	logs := captureLog(t)
+	eng, err := New("postgres", true, true)
+	if err != nil {
+		t.Fatalf("New(postgres): %v", err)
+	}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("panic reached the caller of the contained postgres engine: %v", r)
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err = eng.Revoke(ctx, sitePanicDSN, "kx_dyn_x")
+	}()
+	assertSiteContainedOp(t, eng, "Revoke", err, logs, closed)
+}
+
 func TestPostgresOpen_PanicWithoutTrackerLeavesConnOpen(t *testing.T) {
 	addr, closed := postgresStartupServer(t)
 	openThenPanic(t, postgresOpenThenPanic(t, addr))

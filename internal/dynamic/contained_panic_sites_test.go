@@ -132,9 +132,14 @@ func issueThroughContain(t *testing.T, backend string) (eng CredentialEngine, er
 
 func assertSiteContained(t *testing.T, eng CredentialEngine, err error, logs *bytes.Buffer, clientClosed <-chan struct{}) {
 	t.Helper()
+	assertSiteContainedOp(t, eng, "Issue", err, logs, clientClosed)
+}
+
+func assertSiteContainedOp(t *testing.T, eng CredentialEngine, op string, err error, logs *bytes.Buffer, clientClosed <-chan struct{}) {
+	t.Helper()
 	var pe *EngineClientPanicError
-	if !errors.As(err, &pe) || pe.Name != eng.BackendType() || pe.Op != "Issue" {
-		t.Fatalf("want *EngineClientPanicError{%s, Issue}, got %#v", eng.BackendType(), err)
+	if !errors.As(err, &pe) || pe.Name != eng.BackendType() || pe.Op != op {
+		t.Fatalf("want *EngineClientPanicError{%s, %s}, got %#v", eng.BackendType(), op, err)
 	}
 	for _, leak := range []string{"hunter2", "db.internal", "boom while", "127.0.0.1"} {
 		if strings.Contains(err.Error(), leak) {
@@ -144,7 +149,7 @@ func assertSiteContained(t *testing.T, eng CredentialEngine, err error, logs *by
 			t.Errorf("log leaks %q:\n%s", leak, logs.String())
 		}
 	}
-	if !strings.Contains(logs.String(), "panicked in Issue") && !strings.Contains(logs.String(), "SECURITY") {
+	if !strings.Contains(logs.String(), "panicked in "+op) && !strings.Contains(logs.String(), "SECURITY") {
 		t.Errorf("Contain must still log the contained panic:\n%s", logs.String())
 	}
 	select {

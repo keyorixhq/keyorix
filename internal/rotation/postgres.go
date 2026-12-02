@@ -63,7 +63,7 @@ func (e *PostgresExecutor) conn(ctx context.Context) (pgConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgresql: connect: %w", err)
 	}
-	return &pgxConn{c: c, tracker: tracker}, nil
+	return &pgxConn{c: c}, nil
 }
 
 // Rotate sets role `ref`'s password to newValue via ALTER ROLE.
@@ -123,14 +123,9 @@ func quoteIdentifier(s string) string { return quote.QuoteIdentifier(s) }
 func quoteLiteral(s string) string { return quote.QuoteLiteral(s) }
 
 // pgxConn adapts *pgx.Conn to the pgConn seam.
-type pgxConn struct {
-	c *pgx.Conn
-	// tracker closes the dialed connection when the driver panics in Exec.
-	tracker *dynamic.ConnTracker
-}
+type pgxConn struct{ c *pgx.Conn }
 
 func (p *pgxConn) Exec(ctx context.Context, sql string) error {
-	defer p.tracker.ReleaseOnPanic()()
 	_, err := p.c.Exec(ctx, sql)
 	return err
 }
