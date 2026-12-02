@@ -59,7 +59,11 @@ cd keyorix
 
 At a release tag `docker-compose.yml` pins the server and web images to that same release
 (a test keeps them in step). Do not run `main` for a pilot, and never `latest`.
-Verifying the release artifacts: [hardening guide §10](../security/hardening-guide.md#10-supply-chain-and-updates).
+Verifying the release artifacts (checksums, signature, SBOMs, provenance, images): run
+`scripts/release/verify-release.sh v0.97.0` from this clone and read
+[operator/verifying-releases.md](../operator/verifying-releases.md). The
+[hardening guide §10](../security/hardening-guide.md#10-supply-chain-and-updates) is the
+policy (pin a tag, check digests), not the procedure.
 
 ## 2. Generate the secrets
 
