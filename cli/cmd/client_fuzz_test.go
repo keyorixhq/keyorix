@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"unicode"
 )
@@ -24,6 +26,12 @@ func FuzzApiError(f *testing.F) {
 	f.Add(400, []byte(`not json at all`))
 	f.Add(403, []byte(``))
 	f.Add(200, []byte(`{"message":""}`))
+	f.Add(401, []byte(`{"message":"session expired"}`))
+	f.Add(403, []byte(`{"message":"not allowed"}`))
+	f.Add(404, []byte(`{"error":"x","message":"gone"}`))
+	f.Add(409, []byte(`{"message":"tab\there"}`))
+	f.Add(401, []byte(``))
+	f.Add(-7, []byte(`{"message":"odd status"}`))
 
 	// The actual terminal-injection payload: an escape sequence in the server's
 	// message field, built via json.Marshal so the seed body is properly
@@ -58,6 +66,48 @@ func FuzzApiError(f *testing.F) {
 		}
 
 		msg := err.Error()
+
+		// Independent expectations written as literals, not through statusExitCode or
+		// SanitizeForTerminal: the status always appears, the exit code follows the
+		// documented 401/403/404 mapping, and a message the server did send is shown
+		// (tab as a space, every control rune dropped).
+		if !strings.Contains(msg, fmt.Sprintf("HTTP %d", statusCode)) {
+			t.Fatalf("apiError(%d, %q) = %q does not name the HTTP status", statusCode, body, msg)
+		}
+		if !strings.HasPrefix(msg, "do thing failed") {
+			t.Fatalf("apiError(%d, %q) = %q does not start with the action", statusCode, body, msg)
+		}
+		wantCode := 1
+		switch statusCode {
+		case 401:
+			wantCode = 3
+		case 403:
+			wantCode = 4
+		case 404:
+			wantCode = 5
+		}
+		if code, _ := classifyError(err, true); code != wantCode {
+			t.Fatalf("apiError(%d, %q) exit code %d, want %d", statusCode, body, code, wantCode)
+		}
+		var eb struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(body, &eb) == nil && eb.Message != "" {
+			var want strings.Builder
+			for _, r := range eb.Message {
+				switch {
+				case r == '\t':
+					want.WriteRune(' ')
+				case unicode.Is(unicode.Cc, r):
+				default:
+					want.WriteRune(r)
+				}
+			}
+			if !strings.Contains(msg, want.String()) {
+				t.Fatalf("apiError(%d, %q) = %q does not carry the server message %q", statusCode, body, msg, want.String())
+			}
+		}
+
 		for _, r := range msg {
 			if unicode.IsControl(r) {
 				t.Fatalf("apiError(%d, %q).Error() = %q contains raw control rune %U -- unsanitized server text reaches the terminal", statusCode, body, msg, r)
