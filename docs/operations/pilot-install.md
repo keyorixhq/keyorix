@@ -268,8 +268,11 @@ The steps are those of [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md) with three
    `keyorix_linux_amd64` and `checksums.txt` (on an air-gapped host take
    `keyorix-server-airgap_linux_amd64` instead of the server, see
    [AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)), check them with
-   `sha256sum -c --ignore-missing checksums.txt`, and save them as `bin/keyorix-server` and
-   `bin/keyorix`.
+   `sha256sum -c --ignore-missing checksums.txt` (macOS: `shasum -a 256 -c --ignore-missing
+   checksums.txt`), and save them as `bin/keyorix-server` and `bin/keyorix`. Also take
+   `checksums.txt.sig` and `checksums.txt.pem` and verify the signature of `checksums.txt`
+   ([operator/verifying-releases.md](../operator/verifying-releases.md), step 1): the checksum
+   alone shows the download is intact, not that Keyorix's release workflow published it.
 2. **PostgreSQL.** You provide an empty database, a role that owns it and a server
    certificate (the bundled container is not part of this variant). Run
    `admin init --storage-type postgres` (v0.96.3 and older do not have that flag and fail with
