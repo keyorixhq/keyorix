@@ -3,6 +3,7 @@ package recoverykey
 import (
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
 )
@@ -44,6 +45,16 @@ func FuzzHashAndVerify(f *testing.F) {
 			verified = Verify(raw, hash)
 		})
 
+		// Invariant 0: Normalize is "drop dashes and whitespace, upper-case", checked
+		// against a second spelling of that rule. Every later check derives its
+		// expectation from the production Normalize, so without this one a Normalize
+		// that kept a newline or left letters lower-case would move Hash, Verify and
+		// the well-formedness oracle together and nothing would disagree.
+		ref := strings.ToUpper(strings.Join(strings.FieldsFunc(raw, func(r rune) bool { return r == '-' || unicode.IsSpace(r) }), ""))
+		if normalized != ref {
+			t.Fatalf("Normalize(%q) = %q, want %q", raw, normalized, ref)
+		}
+
 		// Invariant 1: Hash always returns a fixed-length hex digest,
 		// regardless of input shape or length.
 		if len(hash) != 64 {
@@ -80,6 +91,19 @@ func FuzzHashAndVerify(f *testing.F) {
 		// accepts (a raw input that hashes to all-zero-equivalent bytes is
 		// vanishingly unlikely but the check is cheap and catches a
 		// constant-return regression outright).
+		// ... and a stored hash that differs in any single position, including the
+		// last, never verifies (the whole digest is compared, not a prefix).
+		for _, i := range []int{0, 31, 32, 63} {
+			b := []byte(hash)
+			if b[i] == 'f' {
+				b[i] = 'e'
+			} else {
+				b[i] = 'f'
+			}
+			if Verify(raw, string(b)) {
+				t.Fatalf("Verify(%q) accepted a hash that differs from the real one at position %d", raw, i)
+			}
+		}
 		bogus := strings.Repeat("0", 64)
 		if hash != bogus && Verify(raw, bogus) {
 			t.Fatalf("Verify(%q, all-zero hash) = true, want false", raw)
