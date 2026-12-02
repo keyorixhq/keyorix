@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,6 +47,21 @@ func FuzzExtractArchive(f *testing.F) {
 	f.Add(craftArchive(f, "../escaped.txt", []byte("attacker-controlled")))
 	f.Add(craftArchive(f, "tables/../../escaped.txt", []byte("attacker-controlled")))
 	f.Add(craftManyEntriesUnderPerEntryCapOverTotalCap(f))
+	// Acceptance-direction seeds: each must be REFUSED, and each is built so that
+	// exactly one check stands between it and a clean accept.
+	emptySum := sha256.Sum256(nil)
+	emptyHex := hex.EncodeToString(emptySum[:])
+	f.Add(craftCustomArchive(f, Manifest{Tables: []TableEntry{{Name: "t", TarName: "tables/t.ndjson", SHA256: emptyHex}}}, nil, 0))
+	f.Add(craftCustomArchive(f, Manifest{KeyFiles: []KeyFileEntry{{OriginalPath: "k", TarName: "keyfiles/k0", SHA256: emptyHex}}}, nil, 0))
+	big := bytes.Repeat([]byte{'z'}, fuzzExtractCapEntry+904) // over the per-entry cap, under the total cap
+	bigSum := sha256.Sum256(big)
+	f.Add(craftCustomArchive(f, Manifest{KeyFiles: []KeyFileEntry{{OriginalPath: "k", TarName: "keyfiles/big", Size: int64(len(big)), SHA256: hex.EncodeToString(bigSum[:])}}},
+		map[string][]byte{"keyfiles/big": big}, 0))
+	okBlob := []byte("key-bytes")
+	okSum := sha256.Sum256(okBlob)
+	okManifest := Manifest{KeyFiles: []KeyFileEntry{{OriginalPath: "k", TarName: "keyfiles/ok", Size: int64(len(okBlob)), SHA256: hex.EncodeToString(okSum[:])}}}
+	f.Add(craftCustomArchive(f, okManifest, map[string][]byte{"keyfiles/ok": okBlob}, 0))
+	f.Add(craftCustomArchive(f, okManifest, map[string][]byte{"keyfiles/ok": okBlob}, 200<<10)) // 200 KiB of data after the tar end marker
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		stagingDir := t.TempDir()
@@ -68,6 +84,26 @@ func FuzzExtractArchive(f *testing.F) {
 		})
 		if walkErr != nil {
 			t.Fatalf("walk staging dir: %v", walkErr)
+		}
+		if err == nil {
+			// Accepted archive: no staged file is over the per-entry cap, and the
+			// decompressed stream (tar data plus anything trailing it) stays within a
+			// small multiple of the total cap.
+			_ = filepath.WalkDir(stagingDir, func(path string, d fs.DirEntry, werr error) error {
+				if werr != nil || d.IsDir() {
+					return werr
+				}
+				if info, ierr := d.Info(); ierr == nil && info.Size() > fuzzExtractCapEntry {
+					t.Fatalf("ExtractArchive accepted an archive that staged %q at %d bytes, over the %d-byte per-entry cap", path, info.Size(), fuzzExtractCapEntry)
+				}
+				return nil
+			})
+			if gz, gerr := gzip.NewReader(bytes.NewReader(data)); gerr == nil {
+				n, _ := io.Copy(io.Discard, io.LimitReader(gz, 1<<22))
+				if n > 2*fuzzExtractCapTotal+(64<<10) {
+					t.Fatalf("ExtractArchive accepted an archive that decompresses to %d bytes (total cap %d)", n, fuzzExtractCapTotal)
+				}
+			}
 		}
 		if totalOnDisk > fuzzExtractCapTotal {
 			t.Fatalf("ExtractArchive wrote %d bytes under staging, exceeding its own %d-byte total cap "+
@@ -170,4 +206,42 @@ func seedRealArchive(f *testing.F) {
 		f.Fatalf("build seed archive: %v", err)
 	}
 	f.Add(buf.Bytes())
+}
+
+// craftCustomArchive writes MANIFEST.json for m, then the named entries (map
+// order is irrelevant: only the manifest-listed names are written), then trailing
+// bytes of zeros after the tar end marker, all inside one gzip stream.
+func craftCustomArchive(t testing.TB, m Manifest, entries map[string][]byte, trailing int) []byte {
+	t.Helper()
+	mj, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	put := func(name string, data []byte) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("MANIFEST.json", mj)
+	for name, data := range entries {
+		put(name, data)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if trailing > 0 {
+		if _, err := gz.Write(make([]byte, trailing)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

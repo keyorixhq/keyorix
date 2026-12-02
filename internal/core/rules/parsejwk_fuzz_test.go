@@ -41,6 +41,28 @@ func FuzzParseJWK(f *testing.F) {
 			f.Add(j)
 		}
 	}
+	// Boundary seeds: modulus sizes either side of [MinRSABits,MaxRSABits],
+	// exponents 0, the cap and cap+1, and an EC y coordinate wider than the field.
+	rsaSeed := func(bits int, e *big.Int) []byte {
+		n := make([]byte, (bits+7)/8)
+		for i := range n {
+			n[i] = 0xff
+		}
+		n[0] = byte(0xff) >> (uint(len(n)*8 - bits)) // exactly `bits` significant bits
+		j, _ := json.Marshal(JWK{Kty: "RSA", N: b64(n), E: b64(e.Bytes())})
+		return j
+	}
+	for _, bits := range []int{MinRSABits - 1, MinRSABits, MaxRSABits, MaxRSABits + 1} {
+		f.Add(rsaSeed(bits, big.NewInt(65537)))
+	}
+	for _, e := range []*big.Int{big.NewInt(0), big.NewInt(1), big.NewInt(MaxRSAPublicExponent), big.NewInt(MaxRSAPublicExponent + 1)} {
+		f.Add(rsaSeed(MinRSABits, e))
+	}
+	if ek, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err == nil {
+		wide := append([]byte{1}, make([]byte, 32)...) // 33 bytes: wider than the P-256 field
+		j, _ := json.Marshal(JWK{Kty: "EC", Crv: "P-256", X: b64(ek.X.Bytes()), Y: b64(wide)})
+		f.Add(j)
+	}
 	for _, s := range []string{
 		`{}`,
 		`{"kty":"RSA"}`,
@@ -62,12 +84,28 @@ func FuzzParseJWK(f *testing.F) {
 		}
 		var key any
 		var err error
+		// Reference for the RSA accept direction: a modulus and exponent inside the
+		// documented bounds must be accepted, so a bound that is too strict (or off
+		// by one) cannot hide behind "an error is always safe".
+		wantRSAOK := false
+		if k.Kty == "RSA" {
+			nb, e1 := base64.RawURLEncoding.DecodeString(k.N)
+			eb, e2 := base64.RawURLEncoding.DecodeString(k.E)
+			if e1 == nil && e2 == nil {
+				bits := new(big.Int).SetBytes(nb).BitLen()
+				e := new(big.Int).SetBytes(eb)
+				wantRSAOK = bits >= MinRSABits && bits <= MaxRSABits && e.IsInt64() && e.Int64() > 0 && e.Int64() <= MaxRSAPublicExponent
+			}
+		}
 		fuzzutil.Guard(t.Fatalf, "rules.ParseJWK", func() {
 			key, err = ParseJWK(k)
 		})
 		if err != nil {
 			if key != nil {
 				t.Fatalf("ParseJWK returned an error but a non-nil key (%T): %v", key, err)
+			}
+			if wantRSAOK {
+				t.Fatalf("ParseJWK rejected an RSA key inside the documented bounds: %v", err)
 			}
 			return
 		}

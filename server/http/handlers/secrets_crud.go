@@ -481,6 +481,13 @@ func (h *SecretHandler) GetSecretByName(w http.ResponseWriter, r *http.Request) 
 		if sendStorageUnavailable(w, err) {
 			return
 		}
+		// Authorization has passed for both principal kinds (the route gate for a machine,
+		// the permission check before core's expiry check for a human), so an expired
+		// secret answers the stable 409 SecretExpired, like GET /secrets/{id}. It was a
+		// 500 (ERRMAP-EXPIRED-NOV-1).
+		if h.sendSecretReadRefusal(w, err) {
+			return
+		}
 		log.Printf("Error getting secret by name: %v", err)
 		if isSecretNotFound(err) {
 			h.sendError(w, "NotFound", errSecretNotFound, http.StatusNotFound, nil)

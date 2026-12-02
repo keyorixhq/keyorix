@@ -1,0 +1,14 @@
+diff --git a/server/middleware/client_ip.go b/server/middleware/client_ip.go
+index dfc0a4e08..eb9069003 100644
+--- a/server/middleware/client_ip.go
++++ b/server/middleware/client_ip.go
+@@ -143,9 +143,6 @@ func clientIPFromRequest(r *http.Request, trusted []*net.IPNet) string {
+ 	xriValues := r.Header.Values("X-Real-IP")
+ 	for _, xriValue := range slices.Backward(xriValues) {
+ 		if xri := strings.TrimSpace(xriValue); xri != "" && net.ParseIP(xri) != nil {
+-			if ipInAny(xri, trusted) {
+-				return ""
+-			}
+ 			return xri
+ 		}
+ 	}

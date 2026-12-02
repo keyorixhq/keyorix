@@ -500,7 +500,11 @@ Keep the archive off this host and record `KEYORIX_MASTER_PASSWORD` separately: 
 archive cannot be unwrapped without it. To restore, use an **empty** directory (or, on
 Postgres, an empty database) with the same `keyorix.yaml`, `certs/` and `secrets/`
 copied in, but **not** `keys/`: restore installs the key files from the archive.
-The server must not be running there.
+The server must not be running there. On Postgres also have the database password file
+(`KEYORIX_DB_PASSWORD_FILE`, exported as for every `admin` command; it is not in `secrets/`
+if you followed the Postgres block above), the CA file the connection names
+(`ssl_root_cert` or `sslrootcert=`, if the config has one) and a config whose
+`storage.database` names the empty database.
 
 ```bash
 chmod 600 ./keyorix-backup.tar.gz

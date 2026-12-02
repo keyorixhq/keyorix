@@ -144,7 +144,7 @@ Go, Python, Node.js, and Java SDKs live together in
 [keyorixhq/keyorix-sdks](https://github.com/keyorixhq/keyorix-sdks)
 (`github.com/keyorixhq/keyorix-go` is archived — superseded by the `go/`
 directory there). Recommended for an app running unattended: authenticate
-with a machine identity token (`keyorix machine token issue <name|id>`),
+with a machine identity token (`keyorix machine token issue <name|id> --name <label>`),
 not a user's password — see [docs/sdks.md](docs/sdks.md) for the full
 picture, including PATs, error handling, and TLS with a private CA.
 
