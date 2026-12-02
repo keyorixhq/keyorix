@@ -514,6 +514,11 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		return restoreInterruptedError(journalPath, err)
 	}
 
+	// Reported only once finishRestore has recorded it in the audit chain.
+	if err := finishRestore(cfg, journalPath, journal, ""); err != nil {
+		return err
+	}
+
 	var totalRows int64
 	for _, te := range manifest.Tables {
 		totalRows += te.RowCount
@@ -524,10 +529,6 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		fmt.Printf("The replaced key files and database were kept as <path>.pre-restore-%s.\n", restoreTS)
 	}
 	fmt.Println("Run 'keyorix-server admin diagnose' to further confirm the restore.")
-
-	if err := finishRestore(cfg, journalPath, journal); err != nil {
-		return err
-	}
 	if isPG {
 		return verifyRestoredAuditPostgres(cfg)
 	}
@@ -922,6 +923,21 @@ func runAdminRestoreV1(cfg *config.Config) error {
 	entries = append(entries, dbEntry[0])
 	journal := restorejournal.Journal{Backend: "sqlite", Timestamp: restoreTS, Overwrite: restoreOverwriteExisting, Entries: entries,
 		CompletedEvent: fmt.Sprintf("restored from backup archive %s (created %s, format v1)", restoreInput, manifest.CreatedAt.Format(time.RFC3339))}
+	// The journal carries the witness and the override event as v2's does, so
+	// a --recover after a failed audit write below writes the same events.
+	if rollbackCheck.archiveEncoded != "" {
+		witnessPath, werr := filepath.Abs(auditverify.WitnessPath(dbPath))
+		if werr != nil {
+			discardStagedEntries(entries)
+			return fmt.Errorf("resolve the rollback-protection witness path: %w", werr)
+		}
+		journal.WitnessPath, journal.WitnessValue = witnessPath, rollbackCheck.archiveEncoded
+	}
+	if rollbackCheck.overrodeRollback {
+		journal.RollbackOverrideEvent = fmt.Sprintf("restored a backup that is %d audit event(s) behind this host's last known state "+
+			"(--allow-rollback was used) -- any user/credential revocation recorded after that point is undone by this restore",
+			rollbackCheck.gapEvents)
+	}
 	if err := restorejournal.Write(journalPath, journal); err != nil {
 		discardStagedEntries(entries)
 		return err
@@ -929,35 +945,28 @@ func runAdminRestoreV1(cfg *config.Config) error {
 	if err := installJournalEntries(journalPath, &journal); err != nil {
 		return restoreInterruptedError(journalPath, err)
 	}
+
+	// The journal stays until the restore is recorded in the audit chain
+	// (#4720): a failure from here on keeps it, so the server refuses to start
+	// and --recover finishes the restore.
+	fmt.Println("Applying pending migrations to the restored database (idempotent)...")
+	migrated, err := storage.NewStorageFactory().CreateStorage(cfg)
+	if err != nil {
+		return fmt.Errorf("migrate restored database: %w -- the restored database and key files are installed; the journal %s "+
+			"is kept and the server refuses to start until `keyorix-server admin restore --recover` finishes the restore", err, journalPath)
+	}
+	closeStorage(migrated) // only needed to run the migrations
+
+	if err := recordRestoreEvents(cfg, journalPath, journal); err != nil {
+		return err
+	}
 	if err := restorejournal.Remove(journalPath); err != nil {
 		return err
 	}
 
-	fmt.Println("Applying pending migrations to the restored database (idempotent)...")
-	migrated, err := storage.NewStorageFactory().CreateStorage(cfg)
-	if err != nil {
-		return fmt.Errorf("migrate restored database: %w", err)
-	}
-	closeStorage(migrated) // only needed to run the migrations
-
 	fmt.Printf("Restored database (%d bytes) and %d key file(s) from %s (backup created %s)\n",
 		len(dbBytes), len(manifest.KeyFiles), restoreInput, manifest.CreatedAt.Format(time.RFC3339))
 	fmt.Println("Run 'keyorix-server admin diagnose' to further confirm the restore.")
-
-	recordAdminAction(cfg, "admin.restore_completed",
-		fmt.Sprintf("restored from backup archive %s (created %s, format v1)", restoreInput, manifest.CreatedAt.Format(time.RFC3339)), true)
-
-	if rollbackCheck.archiveEncoded != "" {
-		if _, werr := auditverify.WriteWitnessIfHigher(auditverify.WitnessPath(dbPath), rollbackCheck.archiveEncoded); werr != nil {
-			fmt.Printf("note: could not update the rollback-protection witness file: %v\n", werr)
-		}
-	}
-	if rollbackCheck.overrodeRollback {
-		recordAdminAction(cfg, "admin.restore_rollback_override",
-			fmt.Sprintf("restored a backup that is %d audit event(s) behind this host's last known state "+
-				"(--allow-rollback was used) -- any user/credential revocation recorded after that point is undone by this restore",
-				rollbackCheck.gapEvents), true)
-	}
 
 	return verifyRestoredAudit(cfg, dbPath)
 }
