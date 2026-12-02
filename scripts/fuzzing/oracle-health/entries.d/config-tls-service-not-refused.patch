@@ -1,0 +1,13 @@
+diff --git a/internal/config/database_tls.go b/internal/config/database_tls.go
+index 3b9c8b8977..55832a35b5 100644
+--- a/internal/config/database_tls.go
++++ b/internal/config/database_tls.go
+@@ -519,7 +519,7 @@ func dsnSelectsService(dsn string) (bool, error) {
+ 	}
+ 	_, svc := settings["service"]
+ 	_, file := settings["servicefile"]
+-	return svc || file, nil
++	return svc && false || file, nil
+ }
+ 
+ // urlQuery returns the query string of a postgres:// URL the way pgx's
