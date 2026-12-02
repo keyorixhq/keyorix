@@ -61,6 +61,11 @@ func FuzzEvaluate(f *testing.F) {
 	want := map[string]State{}
 	issue := func(l License, key ed25519.PrivateKey, st State) string {
 		l.Licensee, l.IssuedAt, l.KeyID = "acme", ref, "lic-1"
+		// Every seed carries a feature, so a state that must not grant can be seen
+		// leaking it.
+		if len(l.Features) == 0 {
+			l.Features = []string{FeatureAirgapUpdates}
+		}
 		tok, ierr := Issue(l, key)
 		if ierr != nil {
 			f.Fatalf("issue seed token: %v", ierr)
