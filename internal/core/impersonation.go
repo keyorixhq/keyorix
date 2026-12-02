@@ -302,14 +302,9 @@ func (c *KeyorixCore) SessionImpersonator(ctx context.Context, token string) *ui
 	return session.ImpersonatedBy
 }
 
-// writeImpersonationEvent records an audit event with explicit impersonation
-// attribution (ImpersonatedBy = admin, ActingAs = target, Impersonation = true).
-func (c *KeyorixCore) writeImpersonationEvent(ctx context.Context, eventType string, adminID, targetID uint, ip, description, diff string) {
-	c.writeImpersonationEventOn(ctx, c.auditNow(), eventType, adminID, targetID, ip, description, diff)
-}
-
-// writeImpersonationEventOn is writeImpersonationEvent against an explicit audit
-// target (audit_target.go). A panic building or emitting the event is recovered
+// writeImpersonationEventOn records an audit event with explicit impersonation
+// attribution (ImpersonatedBy = admin, ActingAs = target, Impersonation = true)
+// against an explicit audit target (audit_target.go). A panic building or emitting the event is recovered
 // the way writeAuditEventOutcomeOn recovers it: a fail-closed target fails (the
 // start rolls back), an owing target records the failure (the end's row is not lost
 // silently), and the best-effort case only logs.
@@ -342,7 +337,7 @@ func (c *KeyorixCore) writeImpersonationEventOn(ctx context.Context, tgt auditTa
 }
 
 // writeImpersonationDeniedEvent records a REFUSED impersonation attempt
-// (Success=false) — the failure counterpart of writeImpersonationEvent,
+// (Success=false) — the failure counterpart of writeImpersonationEventOn,
 // following this codebase's dedicated `<domain>.<action>_failed` convention
 // for auditing failures alongside successes (auth.login_failed alongside
 // auth.login, secret.rotate_failed alongside secret.rotated). Without this,

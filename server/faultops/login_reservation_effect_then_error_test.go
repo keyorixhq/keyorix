@@ -22,6 +22,7 @@
 package faultops
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
@@ -68,7 +69,7 @@ func TestMFAVerifyCreateSessionEffectThenError_RollsBackLikeTheError(t *testing.
 	if in.result.Success {
 		t.Fatalf("the insert rolled back with its transaction, so the login must be denied; got success")
 	}
-	if diff := diffTables(in.before, in.after); slicesContains(diff, "Session") {
+	if diff := diffTables(in.before, in.after); slices.Contains(diff, "Session") {
 		t.Fatalf("a session row exists after the rolled-back insert (tables differing from before: %v)", diff)
 	}
 	sink := &driveSink{t: t}
@@ -76,13 +77,4 @@ func TestMFAVerifyCreateSessionEffectThenError_RollsBackLikeTheError(t *testing.
 	for _, f := range sink.findings {
 		t.Error(f)
 	}
-}
-
-func slicesContains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }
