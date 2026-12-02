@@ -58,6 +58,12 @@ type PostgresEngine struct {
 // connection that does not verify the server certificate is refused unless the
 // operator allowed insecure transport (sqlTransportPolicy).
 func dialPostgres(ctx context.Context, adminDSN string, allowPrivateNetwork bool, transport sqlTransportPolicy) (*pgx.Conn, error) {
+	return dialPostgresTracked(ctx, adminDSN, allowPrivateNetwork, transport, nil)
+}
+
+// dialPostgresTracked is dialPostgres with the dialed connections recorded in tracker
+// (nil: not recorded), so the caller can close them if the driver panics.
+func dialPostgresTracked(ctx context.Context, adminDSN string, allowPrivateNetwork bool, transport sqlTransportPolicy, tracker *ConnTracker) (*pgx.Conn, error) {
 	cfg, err := parsePostgresAdminDSN(adminDSN)
 	if err != nil {
 		return nil, err
@@ -65,7 +71,7 @@ func dialPostgres(ctx context.Context, adminDSN string, allowPrivateNetwork bool
 	if err := transport.check(postgresTransportWeakness(&cfg.Config)); err != nil {
 		return nil, err
 	}
-	return connectPostgres(ctx, cfg, allowPrivateNetwork)
+	return connectPostgres(ctx, cfg, allowPrivateNetwork, tracker)
 }
 
 // dialPostgresForRevoke is dialPostgres for Revoke only: the options that make
@@ -73,7 +79,7 @@ func dialPostgres(ctx context.Context, adminDSN string, allowPrivateNetwork bool
 // config stored before #3952 can still drop the roles it issued. For the same
 // reason a connection the transport policy refuses is not refused here: it is
 // upgraded to sslmode=verify-full (#4374), so verification stays on.
-func dialPostgresForRevoke(ctx context.Context, adminDSN string, allowPrivateNetwork bool, transport sqlTransportPolicy) (*pgx.Conn, error) {
+func dialPostgresForRevoke(ctx context.Context, adminDSN string, allowPrivateNetwork bool, transport sqlTransportPolicy, tracker *ConnTracker) (*pgx.Conn, error) {
 	cfg, removed, err := parsePostgresRevokeDSN(adminDSN)
 	if err != nil {
 		return nil, err
@@ -85,11 +91,11 @@ func dialPostgresForRevoke(ctx context.Context, adminDSN string, allowPrivateNet
 	} else if err := transport.check(w); err != nil {
 		return nil, err
 	}
-	conn, err := connectPostgres(ctx, cfg, allowPrivateNetwork)
+	conn, err := connectPostgres(ctx, cfg, allowPrivateNetwork, tracker)
 	return conn, revokeTransportUpgradedError(upgraded, revokeStrippedError(removed, slices.Contains(removed, "sslrootcert"), err))
 }
 
-func connectPostgres(ctx context.Context, cfg *pgx.ConnConfig, allowPrivateNetwork bool) (*pgx.Conn, error) {
+func connectPostgres(ctx context.Context, cfg *pgx.ConnConfig, allowPrivateNetwork bool, tracker *ConnTracker) (*pgx.Conn, error) {
 	// admin_dsn is project-admin input, so the server it names is not trusted: bound
 	// the length it may claim for one message (see pgxlimits.MaxProtocolMessageBodyLen).
 	pgxlimits.Apply(cfg)
@@ -107,6 +113,9 @@ func connectPostgres(ctx context.Context, cfg *pgx.ConnConfig, allowPrivateNetwo
 		}
 		cfg.DialFunc = (&netutil.Dialer{Disallow: netutil.IsPrivateOrLinkLocal, Resolve: dialResolve}).DialContext
 	}
+	// Outermost dial hook (ParseConfig always sets one): a panic while connecting never
+	// returns the connection, so the caller's tracker closes what was dialed.
+	cfg.DialFunc = tracker.Wrap(cfg.DialFunc)
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect to target: %w", err)
@@ -241,7 +250,10 @@ func (e *PostgresEngine) SupportsNativeExpiry() bool { return true }
 
 // dialPostgresAdmin opens Issue's admin connection. A variable so tests can hand Issue
 // a connection whose client library panics (see openMySQLAdmin).
-var dialPostgresAdmin = dialPostgres
+var dialPostgresAdmin = dialPostgresTracked
+
+// dialPostgresRevokeAdmin opens Revoke's admin connection; a variable for the same reason.
+var dialPostgresRevokeAdmin = dialPostgresForRevoke
 
 // Issue creates a `kx_dyn_<random>` LOGIN role with a random password and a
 // VALID UNTIL of now+ttl, then runs the operator's creation template ({{name}} →
@@ -250,7 +262,10 @@ var dialPostgresAdmin = dialPostgres
 // quoted via pgx.Identifier. The template is operator-authored (trusted) and is
 // the documented SQL-injection trust boundary.
 func (e *PostgresEngine) Issue(ctx context.Context, adminDSN, creationTemplate string, ttl time.Duration) (Credential, string, error) {
-	conn, err := dialPostgresAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.transport)
+	// Registered first so it runs last, after conn.Close (see ConnTracker).
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	conn, err := dialPostgresAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.transport, tracker)
 	if err != nil {
 		return Credential{}, "", err
 	}
@@ -294,7 +309,9 @@ func (e *PostgresEngine) Issue(ctx context.Context, adminDSN, creationTemplate s
 // for reading a server file is removed instead of refused (#3980), and an sslmode
 // the transport policy refuses is replaced by verify-full (#4374).
 func (e *PostgresEngine) Revoke(ctx context.Context, adminDSN, roleName string) error {
-	conn, err := dialPostgresForRevoke(ctx, adminDSN, e.allowPrivateNetwork, e.transport)
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	conn, err := dialPostgresRevokeAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.transport, tracker)
 	if err != nil {
 		return err
 	}
@@ -313,7 +330,9 @@ func (e *PostgresEngine) Revoke(ctx context.Context, adminDSN, roleName string) 
 // Renew extends the role's VALID UNTIL to expiresAt, so the credential stays
 // usable for the renewed window without re-issuing.
 func (e *PostgresEngine) Renew(ctx context.Context, adminDSN, roleName string, expiresAt time.Time) error {
-	conn, err := dialPostgres(ctx, adminDSN, e.allowPrivateNetwork, e.transport)
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	conn, err := dialPostgresTracked(ctx, adminDSN, e.allowPrivateNetwork, e.transport, tracker)
 	if err != nil {
 		return err
 	}

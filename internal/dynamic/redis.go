@@ -63,12 +63,15 @@ const redisOpTimeout = 10 * time.Second
 
 // connectRedisAdmin opens Issue's admin connection. A variable so tests can hand Issue
 // a client whose library panics (see openMySQLAdmin).
-var connectRedisAdmin = connectRedis
+var connectRedisAdmin = connectRedisTracked
 
 func (e *RedisEngine) Issue(ctx context.Context, adminDSN, creationTemplate string, _ time.Duration) (Credential, string, error) {
 	rules := parseRedisACLRules(creationTemplate)
 
-	client, err := connectRedisAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport)
+	// Registered first so it runs last, after client.Close (see ConnTracker).
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	client, err := connectRedisAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport, tracker)
 	if err != nil {
 		return Credential{}, "", err
 	}
@@ -119,7 +122,9 @@ func (e *RedisEngine) Revoke(ctx context.Context, adminDSN, roleName string) err
 	if !e.allowInsecureTransport {
 		revokeDSN = redisDSNWithoutSkipVerify(adminDSN)
 	}
-	client, err := connectRedis(ctx, revokeDSN, e.allowPrivateNetwork, e.allowInsecureTransport)
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	client, err := connectRedisTracked(ctx, revokeDSN, e.allowPrivateNetwork, e.allowInsecureTransport, tracker)
 	if err != nil {
 		if _, refused := errors.AsType[*dsn.ForbiddenOptionError](err); refused || revokeDSN == adminDSN {
 			return err
@@ -172,6 +177,12 @@ func parseRedisACLRules(template string) []string {
 // codebase (docs, tests, or shipped examples) uses unix://; grepped repo-wide
 // before making this call.
 func connectRedis(ctx context.Context, adminDSN string, allowPrivateNetwork, allowInsecureTransport bool) (*redis.Client, error) {
+	return connectRedisTracked(ctx, adminDSN, allowPrivateNetwork, allowInsecureTransport, nil)
+}
+
+// connectRedisTracked is connectRedis with the dialed connections recorded in tracker
+// (nil: not recorded), so the caller can close them if the client library panics.
+func connectRedisTracked(ctx context.Context, adminDSN string, allowPrivateNetwork, allowInsecureTransport bool, tracker *ConnTracker) (*redis.Client, error) {
 	opts, err := redis.ParseURL(adminDSN)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis admin URI: %w", err)
@@ -223,7 +234,7 @@ func connectRedis(ctx context.Context, adminDSN string, allowPrivateNetwork, all
 	if opts.Dialer == nil {
 		opts.Dialer = redis.NewDialer(opts)
 	}
-	opts.Dialer = netutil.RESPGuardDialer(opts.Dialer, netutil.RESPLimits{})
+	opts.Dialer = tracker.Wrap(netutil.RESPGuardDialer(opts.Dialer, netutil.RESPLimits{}))
 
 	client := redis.NewClient(opts)
 	pingCtx, cancel := context.WithTimeout(ctx, redisOpTimeout)
