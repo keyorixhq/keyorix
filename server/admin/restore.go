@@ -2,9 +2,9 @@
 // design-b3-backup-v2.md): the other half of admin backup. Dispatches on
 // the archive's own declared format_version: v2 (backupfmt, the only format
 // `admin backup` writes now) is the normal path; v1 (physical, SQLite-only,
-// #2099) is read-only-supported until Keyorix 1.0 (design §3.6 decision 3),
-// implemented in backup_v1_legacy.go's readBackupArchive plus this file's
-// runAdminRestoreV1.
+// #2099) is refused unless --accept-unsigned-v1 is given, because it has no
+// manifest signature (KFZ-2026-186), and is then read by backup_v1_legacy.go's
+// readBackupArchive plus this file's runAdminRestoreV1.
 //
 // Refuses, rather than silently overwriting, an existing non-empty database
 // or key file unless --overwrite-existing is given -- restoring into
@@ -64,6 +64,7 @@ var (
 	restoreInput             string
 	restoreOverwriteExisting bool
 	restoreAllowRollback     bool
+	restoreAcceptUnsignedV1  bool
 	restoreMaxEntryBytes     int64
 	restoreMaxTotalBytes     int64
 	restorePassphraseSource  crypto.PassphraseSource
@@ -142,6 +143,7 @@ func init() {
 	restoreCmd.Flags().BoolVar(&restoreOverwriteExisting, "overwrite-existing", false, "Overwrite an existing, non-empty database or key file (dangerous)")
 	restoreCmd.Flags().BoolVar(&restoreReplaceExistingData, "replace-existing-data", false,
 		"With --overwrite-existing: also replace a target database that holds data (PostgreSQL: its rows are deleted; dangerous)")
+	restoreCmd.Flags().BoolVar(&restoreAcceptUnsignedV1, "accept-unsigned-v1", false, "Restore an archive in the retired v1 format. A v1 archive carries no manifest signature, so nothing proves its database file is the one that was backed up (refused by default)")
 	restoreCmd.Flags().BoolVar(&restoreAllowRollback, "allow-rollback", false, "Proceed even though this backup is behind this host's own audit trail (dangerous -- see the rollback-protection note above)")
 	restoreCmd.Flags().Int64Var(&restoreMaxEntryBytes, "max-entry-bytes", defaultMaxRestoreEntryBytes,
 		"Reject the archive if any single entry decompresses to more than this many bytes")
@@ -197,8 +199,19 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 	}
 	switch version {
 	case backupFormatVersion: // 1
-		fmt.Println("NOTE: this archive uses the deprecated v1 (physical, pre-2026-09-28) backup format -- " +
-			"it still restores, but take a fresh backup under the current format when convenient.")
+		// A v1 archive has no manifest signature, and this dispatch trusts the archive's own
+		// format_version: a signed v2 archive whose database was edited and relabelled 1 would
+		// otherwise skip the signature check altogether (KFZ-2026-186). Refuse unless the operator
+		// opts in, knowing the database file is unauthenticated.
+		if !restoreAcceptUnsignedV1 {
+			return fmt.Errorf("backup archive %q is in the retired v1 format, which carries no manifest signature, "+
+				"so nothing proves its database file is the one that was backed up (a v2 archive relabelled as v1 would skip the "+
+				"signature check). Refusing to restore it. If you trust the whole path this file took, restore it into an "+
+				"intermediate SQLite database with --accept-unsigned-v1, then take a v2 backup (docs/UPGRADING.md, section 4)",
+				restoreInput)
+		}
+		fmt.Println("WARNING: restoring an unsigned v1 archive (--accept-unsigned-v1): its database file is NOT authenticated. " +
+			"Take a fresh backup under the current format as soon as the restore is verified.")
 		return runAdminRestoreV1(cfg)
 	case backupfmt.FormatVersion: // 2
 		return runAdminRestoreV2(cfg)

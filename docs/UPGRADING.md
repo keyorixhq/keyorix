@@ -499,12 +499,13 @@ skip.
 
 - **v0.95.2 writes only the v2 format.** `admin backup` produces the new
   backend-neutral, NDJSON/logical archive — there is no v1-output mode.
-- **v1 archives still restore.** `admin restore` auto-detects the archive's
-  declared format version and dispatches to the right reader; v1-reading
-  support is kept "until 1.0" per the design doc's own decision
-  (`design-b3-backup-v2.md` §3.6 decision 3). You do not need to convert an
-  old v1 archive before restoring it — `admin restore --input old.tar.gz`
-  works directly on v0.95.2.
+- **v1 archives restore only with an explicit flag.** `admin restore`
+  auto-detects the archive's declared format version. v0.95.2 reads a v1
+  archive directly (`admin restore --input old.tar.gz`). Releases that add
+  `--accept-unsigned-v1` refuse a v1 archive without it, because a v1 archive
+  carries no manifest signature and nothing proves its database file is the
+  one that was backed up. Pass the flag only for a file you trust end to end,
+  restore it into an intermediate SQLite database, and take a v2 backup.
 - **v2 supports PostgreSQL.** `admin backup`/`admin restore` now work
   against both SQLite and PostgreSQL targets, not SQLite-only as before.
 - **The manifest signing key depends on the KEK, not on anything global.**
