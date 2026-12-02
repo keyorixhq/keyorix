@@ -1,0 +1,13 @@
+diff --git a/server/middleware/body_limit.go b/server/middleware/body_limit.go
+index acfe477eb3..dc1b363d4f 100644
+--- a/server/middleware/body_limit.go
++++ b/server/middleware/body_limit.go
+@@ -30,7 +30,7 @@ func MaxBodyBytesFor(limitFor func(*http.Request) int64) func(http.Handler) http
+ 					writePayloadTooLarge(w)
+ 					return
+ 				}
+-				r.Body = http.MaxBytesReader(w, r.Body, limit)
++				r.Body = http.MaxBytesReader(w, r.Body, limit<<20)
+ 			}
+ 			next.ServeHTTP(w, r)
+ 		})

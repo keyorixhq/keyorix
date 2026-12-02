@@ -320,6 +320,26 @@ func FuzzGRPCEdgeAuthMetadata(f *testing.F) {
 		if v := edgeViolation(obs, budget); v != "" {
 			t.Fatalf("%s data=%q mode=%d", v, data, ctxMode)
 		}
+		// Accept direction, from the world's own tokens rather than the chain's
+		// verdict: a request may reach the handler only with a first authorization
+		// header that is exactly "Bearer " plus a token the world minted, and a clean
+		// session bearer on a plain context must reach it.
+		first := ""
+		if v := md.Get("authorization"); len(v) > 0 {
+			first = v[0]
+		}
+		validHeader := false
+		for _, tok := range nonEmpty([]string{w.sessTok, w.patTok, w.machineTok}) {
+			if first == "Bearer "+tok {
+				validHeader = true
+			}
+		}
+		if reached && !validHeader {
+			t.Fatalf("GE1[accept]: handler reached with authorization %q, which is no minted bearer token (mode=%d)", first, ctxMode)
+		}
+		if !reached && validHeader && ctxMode%4 <= 1 && err != nil && status.Code(err) == codes.Unauthenticated {
+			t.Fatalf("GE1[liveness]: a minted bearer token (%q...) was refused: %v (mode=%d)", first[:min(len(first), 12)], err, ctxMode)
+		}
 	})
 }
 
@@ -562,6 +582,23 @@ func edgeSeeds(w *edgeWorld) [][]byte {
 		{9, 2, 'z'},                // kx_ prefix near-miss
 		{10, 3},                    // whitespace token
 		{0, 2},                     // raw value + cancelled ctx
+		{4, 0},                     // valid machine token
+		{4, 1},                     // valid machine token, peer address
+		{3, 1},                     // valid PAT, peer address
+		{2, 1},                     // valid session, peer address
+		{2, 2},                     // valid session, cancelled context
+		{2, 3},                     // valid session, expired deadline
+		{7, 0},                     // PAT first, repeated header second
+	}
+	// A minted token as the bare authorization value (no scheme), and the odd
+	// scheme spellings: only "Bearer <token>" may authenticate.
+	for _, tok := range []string{w.sessTok, w.patTok, w.machineTok} {
+		if tok != "" {
+			s = append(s, append([]byte{0, 0}, tok...), append([]byte{5, 0}, "x"...))
+		}
+	}
+	for v := byte(0); v < 5; v++ {
+		s = append(s, []byte{6, v})
 	}
 	return s
 }

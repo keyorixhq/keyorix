@@ -1,0 +1,13 @@
+diff --git a/server/grpc/interceptors/auth.go b/server/grpc/interceptors/auth.go
+index 0f3a44dca2..8b6e5efe2c 100644
+--- a/server/grpc/interceptors/auth.go
++++ b/server/grpc/interceptors/auth.go
+@@ -336,7 +336,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
+ 		patID       uint
+ 		err         error
+ 	)
+-	viaPAT := strings.HasPrefix(token, patTokenPrefix)
++	viaPAT := strings.HasPrefix(token, patTokenPrefix) && false
+ 	if viaPAT {
+ 		user, _, restriction, patID, err = coreService.ValidatePATToken(ctx, token)
+ 	} else {
