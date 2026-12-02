@@ -199,6 +199,54 @@ Then take a second backup (`admin backup`, as in the preflight) with the post-ro
 keep the **old** passphrase for as long as you keep any archive taken before a `rotate-kek`: that
 archive restores only with the passphrase that was current when it was taken.
 
+### An archive taken before `rotate-kek`
+
+Run on 2026-12-02 (SQLite, binaries built from `origin/main`, throwaway instance, server stopped;
+PostgreSQL not run, pending e2e VM). `admin backup` took the archive, then `rotate-kek --confirm`
+ran, then the archive was restored. The archive's manifest signature is made with a key derived
+from the KEK that was current at backup time, so the archive is tied to the **old** passphrase.
+There is no separate `backup verify` command: `admin restore` verifies the signature before it
+writes anything, and a restore into an empty directory is the check.
+
+With the **old** passphrase, into a fresh directory (same config): it verifies and restores.
+
+```
+Restored 80 table(s), 6 row(s), 2 key file(s) from ../i4c/pre-rotation.tar.gz (backup created 2026-12-02T04:23:15Z)
+verify-audit on the restored database: VALID
+```
+
+`admin encryption validate` then prints `Encryption setup is valid`, and `rotate --dry-run`
+(decrypts every row) prints `Dry run complete — no changes were made`.
+
+With the **new** passphrase it is refused, nothing is written, exit 1:
+
+```
+Error: failed to derive/verify the KEK: failed to initialize key manager: failed to unwrap DEK — wrong passphrase or corrupted key file: GCM open failed: cipher: message authentication failed
+```
+
+Restoring that archive over the already-rotated instance is refused first, because the archive is
+behind the host's audit state (exit 1):
+
+```
+Error: refusing to restore: this backup's audit trail (3 event(s)) is 3 event(s) BEHIND this host's own last known state (7 event(s)) -- restoring it would silently un-revoke any user/credential access revoked since this backup was taken. Pass --allow-rollback if this is a genuine disaster-recovery restore of an intentionally older backup
+```
+
+With `--overwrite-existing --replace-existing-data --allow-rollback` and the old passphrase it
+restores, keeps the replaced files as `<path>.pre-restore-<timestamp>`, and ends with
+`verify-audit on the restored database: VALID`. The restored key files are the old ones, so after
+that restore the **new** passphrase no longer opens the instance (`failed to unwrap DEK`); use the
+old one, and rotate again if you still want the new one.
+
+If a pre-rotation archive does not restore:
+
+1. `failed to unwrap DEK — wrong passphrase`: you are using the new passphrase. Use the one that
+   was current when the archive was taken (your offline copy).
+2. Any other error from `admin restore` (not observed in this run): treat the archive as damaged.
+   Do not use `--allow-rollback` to get past it; fetch another copy from the off-host store, or
+   use the post-rotation archive from step 4.
+3. If the old passphrase is gone and no post-rotation archive exists, the pre-rotation archive
+   cannot be opened: take the post-rotation backup now, while the live instance still runs.
+
 ## 5. After `rotate-kek`: the audit chain
 
 `rotate-kek` and `migrate-provider` carry the audit verification state over to the new key
