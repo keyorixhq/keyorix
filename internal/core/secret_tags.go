@@ -7,9 +7,14 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/keyorixhq/keyorix/internal/i18n"
 )
@@ -63,18 +68,26 @@ func (c *KeyorixCore) SetSecretTags(ctx context.Context, secretID, actorID uint,
 }
 
 // normalizeTags trims, lowercases, de-duplicates (preserving first-seen order), and
-// bounds a tag list. Returns a validation error if a tag is too long or there are too
-// many.
+// bounds a tag list. Returns a validation error if a tag is too long, contains a
+// control character (NUL included) or invalid UTF-8, or there are too many. A rejected
+// tag is never quoted back: the error names its position in the input, so a value
+// pasted into a tag field is not echoed into the response or the log (fuzz-corpus#227,
+// the same rule as fuzz-corpus#186 for names).
 func normalizeTags(in []string) ([]string, error) {
 	seen := make(map[string]bool, len(in))
 	out := make([]string, 0, len(in))
-	for _, raw := range in {
+	for i, raw := range in {
+		// Checked on the raw text: ToLower would turn invalid bytes into U+FFFD and
+		// hide them, and PostgreSQL rejects both NUL and invalid UTF-8 in text.
+		if !utf8.ValidString(raw) || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+			return nil, errSecretInvalidf("%s: tag %d contains a control character or invalid UTF-8", i18n.T("ErrorValidation", nil), i+1)
+		}
 		t := strings.ToLower(strings.TrimSpace(raw))
 		if t == "" {
 			continue
 		}
 		if len(t) > maxSecretTagLen {
-			return nil, errSecretInvalidf("%s: tag %q exceeds %d characters", i18n.T("ErrorValidation", nil), t, maxSecretTagLen)
+			return nil, errSecretInvalidf("%s: tag %d exceeds %d characters", i18n.T("ErrorValidation", nil), i+1, maxSecretTagLen)
 		}
 		if seen[t] {
 			continue
@@ -87,4 +100,16 @@ func normalizeTags(in []string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// tagWriteFailureLogLine is the operator-log line for a create whose best-effort tag
+// write failed. It carries the secret id and, for a PostgreSQL error, the SQLSTATE
+// code (a server constant), never the secret name or the error text: the text of a
+// storage error quotes the rejected tag and the driver message (fuzz-corpus#227).
+func tagWriteFailureLogLine(secretID uint, err error) string {
+	cause := "storage error"
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code != "" {
+		cause = "sqlstate " + pgErr.Code
+	}
+	return fmt.Sprintf("warning: secret %d created successfully but tags could not be set (%s)", secretID, cause)
 }
