@@ -473,7 +473,7 @@ secrets and cannot read storefront (`secret get --id 2`).
 
 ```sh
 printf %s 'sk_live_v1' | ./bin/keyorix secret create --name stripe-api-key --project 2 --environment 6 --from-file -
-printf %s 'pk_live_v1' | ./bin/keyorix secret create --name storefront-key --project 3 --environment 9 --from-file -   # id 2: the secret step 6's machine identity is refused
+printf %s 'pk_live_v1' | ./bin/keyorix secret create --name storefront-key --project 3 --environment 9 --from-file -   # id 2: the secret step 6's machine identity must be refused
 printf %s 'sk_live_v2' | ./bin/keyorix secret update --id 1 --from-file -      # version 2
 ./bin/keyorix secret rotate --id 1                                              # hidden prompt: version 3
 ./bin/keyorix secret versions --id 1                                            # 3 versions
@@ -553,7 +553,8 @@ then) and delete the two deprecated keys the old config carries: see
 ### 10. Recovery and break-glass (~2 min)
 
 Locked-out admin (lost phone), on the host with the server stopped (the recovery
-key is an `age` file, so `age` must be installed: `brew install age`, or the distro package):
+key is an `age` file, so the `age` binary must be installed: `brew install age`, or
+`apt install age` / `dnf install age`):
 
 ```sh
 age -d -i ~/.ssh/id_ed25519 recovery-key.age | \
