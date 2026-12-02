@@ -1,0 +1,13 @@
+diff --git a/server/middleware/client_ip.go b/server/middleware/client_ip.go
+index dfc0a4e08..af2dc385b 100644
+--- a/server/middleware/client_ip.go
++++ b/server/middleware/client_ip.go
+@@ -111,7 +111,7 @@ func clientIPFromRequest(r *http.Request, trusted []*net.IPNet) string {
+ 	// have its trusted hop silently dropped by Get, leaving only the attacker-controlled
+ 	// line. Use Header.Values and join every occurrence with "," first, so the walk below
+ 	// always sees the full chain regardless of how the proxy emitted it.
+-	if xff := strings.TrimSpace(strings.Join(r.Header.Values("X-Forwarded-For"), ",")); xff != "" {
++	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+ 		parts := strings.Split(xff, ",")
+ 		for _, part := range slices.Backward(parts) {
+ 			hop := strings.TrimSpace(part)
