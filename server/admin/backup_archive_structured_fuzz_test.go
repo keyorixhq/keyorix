@@ -100,7 +100,7 @@ func FuzzReadBackupArchiveStructured(f *testing.F) {
 	f.Add([]byte{171, 10, 0})  // database 1026 bytes: over the per-entry cap
 	f.Add([]byte{170, 170, 0}) // 1020 + 1020 + manifest: over the 2048 total cap
 	f.Add([]byte{160, 160, 0}) // 960 + 960 + manifest: fits
-	for bit := 0; bit < 8; bit++ {
+	for bit := range 8 {
 		f.Add([]byte{10, 10, 1 << bit})
 	}
 	f.Add([]byte{255, 255, 0})
