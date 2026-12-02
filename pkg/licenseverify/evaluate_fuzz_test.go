@@ -36,11 +36,12 @@ func FuzzEvaluate(f *testing.F) {
 	const deployment = "dep-1"
 	ref := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	// want records, for each token the harness signed, the state it must evaluate to
-	// ("" means it must not grant). Any other token must not grant at all.
+	// want records, for each token the harness signed, the state it must evaluate to.
+	// Any other token must not grant at all.
 	want := map[string]State{}
 	issue := func(l License, key ed25519.PrivateKey, st State) string {
-		l.Licensee, l.IssuedAt, l.KeyID = "acme", ref, "lic-1"
+		// Every seed carries a feature, so a non-granting state that leaks them is visible.
+		l.Licensee, l.IssuedAt, l.KeyID, l.Features = "acme", ref, "lic-1", []string{FeatureAirgapUpdates}
 		tok, ierr := Issue(l, key)
 		if ierr != nil {
 			f.Fatalf("issue seed token: %v", ierr)
@@ -49,7 +50,7 @@ func FuzzEvaluate(f *testing.F) {
 		f.Add(tok)
 		return tok
 	}
-	valid := issue(License{Plan: "enterprise", Features: []string{FeatureAirgapUpdates}, NotAfter: ref.Add(90 * 24 * time.Hour)}, priv, StateActive)
+	valid := issue(License{Plan: "enterprise", NotAfter: ref.Add(90 * 24 * time.Hour)}, priv, StateActive)
 	issue(License{NotAfter: ref.Add(24 * time.Hour)}, priv, StateExpiringSoon)                          // inside the expiring-soon window
 	issue(License{NotAfter: ref.Add(-24 * time.Hour)}, priv, StateExpiringSoon)                         // expired, inside the grace period
 	issue(License{NotAfter: ref.Add(-grace - time.Hour)}, priv, StateExpired)                           // past grace
@@ -59,11 +60,14 @@ func FuzzEvaluate(f *testing.F) {
 	issue(License{NotAfter: ref.Add(90 * 24 * time.Hour)}, otherPriv, StateInvalid)                     // signed by a key we do not trust
 	// A token whose signature is damaged, and one whose payload no longer matches it.
 	if i := strings.LastIndex(valid, "."); i > 0 && len(valid) > i+2 {
+		// Damage the first signature char: all its 6 bits are data. The last char of a
+		// 64-byte signature carries 4 padding bits that dec()'s non-strict decoder
+		// ignores, so changing it can leave the signature valid.
 		c := byte('A')
-		if valid[len(valid)-1] == 'A' {
+		if valid[i+1] == 'A' {
 			c = 'B'
 		}
-		bad := valid[:len(valid)-1] + string(c)
+		bad := valid[:i+1] + string(c) + valid[i+2:]
 		want[bad] = StateInvalid
 		f.Add(bad)
 		swapped := valid[i+1:] + "." + valid[:i]
@@ -81,6 +85,10 @@ func FuzzEvaluate(f *testing.F) {
 		st := Evaluate(token, reg, deployment, ref, grace)
 		if st.Grants() && st.State != StateActive && st.State != StateExpiringSoon {
 			t.Fatalf("Grants() true for state %q, which should never grant", st.State)
+		}
+		// Status.Features is the effective set: empty whenever the state does not grant.
+		if !st.Grants() && len(st.Features) != 0 {
+			t.Fatalf("state %q carries features %v", st.State, st.Features)
 		}
 		if w, known := want[token]; known {
 			if st.State != w {
