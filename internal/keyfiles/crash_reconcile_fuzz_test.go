@@ -112,7 +112,7 @@ func verifyCoherent(t *testing.T, enc *config.EncryptionConfig, dir, context str
 }
 
 func FuzzKeySetCrashReconcile(f *testing.F) {
-	for s := range byte(7) {
+	for s := range byte(8) {
 		f.Add(s, []byte("salt-0000000000000000"), []byte("dek-00000000000000000000000000000000"), []byte("NEWVAL"))
 	}
 	f.Add(byte(3), []byte{}, []byte{0x00}, []byte{})
@@ -152,7 +152,7 @@ func FuzzKeySetCrashReconcile(f *testing.F) {
 
 		mpath, _ := ManifestPath(enc, dir)
 
-		switch scenario % 7 {
+		switch scenario % 8 {
 		case 0:
 			// CLEAN set — reconcile is a no-op, stays coherent.
 			reconcileOK(t, enc, dir, "clean")
@@ -240,6 +240,24 @@ func FuzzKeySetCrashReconcile(f *testing.F) {
 			}
 			if string(ksRead(t, dekPath)) != string(oldDek) {
 				t.Fatalf("OLD-OR-NEW(d): a refused reconcile modified the dek of a stuck set")
+			}
+
+		case 7:
+			// STUCK with a WRONG staging file: salt is new, dek is old and
+			// dek.key.pending exists but holds something other than the staged
+			// content. Boot must not rename it into place.
+			if string(newSalt) == string(oldSalt) {
+				t.Skip("new salt collides with old")
+			}
+			if err := w.StageManifest(OpRotateKEK, map[string][]byte{saltPath: newSalt, dekPath: newDek}); err != nil {
+				t.Fatalf("StageManifest: %v", err)
+			}
+			ksWrite(t, saltPath, newSalt)
+			wrong := append([]byte("WRONG:"), newSeed...)
+			ksWrite(t, dekPath+".pending", wrong)
+			mustRefuse(t, enc, dir, "stuck-wrong-staging")
+			if string(ksRead(t, dekPath)) != string(oldDek) {
+				t.Fatalf("OLD-OR-NEW(d): a refused reconcile replaced the dek with a staging file that does not match the staged hash")
 			}
 
 		case 6:

@@ -1,0 +1,13 @@
+diff --git a/internal/keyfiles/consistency.go b/internal/keyfiles/consistency.go
+index 0ceef2410..f48f2e4c7 100644
+--- a/internal/keyfiles/consistency.go
++++ b/internal/keyfiles/consistency.go
+@@ -212,7 +212,7 @@ func InspectKeySet(enc *config.EncryptionConfig, baseDir string) (*KeySetState,
+ 		}
+ 		present = append(present, p)
+ 	}
+-	if len(missing) > 0 && len(present) > 0 {
++	if len(missing) > 0 && len(present) > 0 && false {
+ 		sort.Strings(present)
+ 		sort.Strings(missing)
+ 		return nil, fmt.Errorf(
