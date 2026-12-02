@@ -77,6 +77,8 @@ func FuzzSetupLinkEmailMIMERoundTrip(f *testing.F) {
 		{"a@example.com", "x\r\nBcc: evil@example.com", "y\r\nContent-Type: text/html", "", "", "https://k/s"},
 		{"a@example.com\r\nBcc: e@example.com", "n", "", "", "", "https://k/s"},
 		{"a@example.com", "ünïcödé", "Ключ", "role=admin; scope=*", "line1\rline2\n.\r\n..", "https://k/s"},
+		{"a@example.com", "Dana", "<img src=x onerror=alert(1)>", "", "", "https://k/s"},
+		{"a@example.com", "Dana Display", "Acme", "", "", "https://k/s"},
 		{"a@example.com", "&amp; &lt;", "=?utf-8?q?spoof?=", "", "\x00nul", "javascript:alert(1)"},
 	} {
 		f.Add(s[0], s[1], s[2], s[3], s[4], s[5])
@@ -162,8 +164,14 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 	// M4 subject.
 	if !encodedWordLookalike.MatchString(req.InstallName) {
 		got, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
-		if err != nil || normFolding(got) != normFolding(subjectFor(req)) {
-			t.Fatalf("M4 SUBJECT: Subject %q decodes to %q (err %v), want %q%s", msg.Header.Get("Subject"), got, err, subjectFor(req), ctx())
+		// The expected subject is written out, not taken from subjectFor: a subject that
+		// also carried the display name or another caller field would still equal itself.
+		wantSubject := "Set up your " + req.InstallName + " access"
+		if req.InstallName == "" {
+			wantSubject = "Set up your Keyorix access"
+		}
+		if err != nil || normFolding(got) != normFolding(wantSubject) {
+			t.Fatalf("M4 SUBJECT: Subject %q decodes to %q (err %v), want %q%s", msg.Header.Get("Subject"), got, err, wantSubject, ctx())
 		}
 	}
 
