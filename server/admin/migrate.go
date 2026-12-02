@@ -55,6 +55,12 @@ func runAdminMigrate(cmd *cobra.Command, args []string) error {
 	}
 	closeStorage(migrated) // only needed to run the migrations
 
-	recordAdminAction(cfg, "admin.migrate", "ran `keyorix-server admin migrate` — database migrated successfully", true)
+	// Strict, after the migration: an audit outage makes migrate exit non-zero
+	// instead of printing a note. It cannot come first: the audit write opens
+	// storage through the same factory, and that open is the migration. The
+	// migrations are idempotent, so re-running migrate retries the record.
+	if err := auditAdminAction(cfg, "admin.migrate", "ran `keyorix-server admin migrate` — database migrated successfully"); err != nil {
+		return fmt.Errorf("the migrations were applied, but they are not recorded in the audit chain; re-run `keyorix-server admin migrate` to record them (it is idempotent): %w", err)
+	}
 	return nil
 }
