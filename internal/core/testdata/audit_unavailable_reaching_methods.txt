@@ -68,6 +68,10 @@ DeleteSoDPolicy
 ExportComplianceEvidence
 ExportSecretAccessLog
 ExtendExpiringSecrets
+FinishWebAuthnLogin
+FinishWebAuthnLoginPending
+FinishWebAuthnPasswordlessLogin
+FinishWebAuthnPasswordlessLoginPending
 GrantSecretACL
 InviteGlobal
 InviteGlobalWithLink
@@ -151,3 +155,5 @@ UpdateSecret
 UpdateSecretWithPermissionCheck
 UpdateSharePermission
 UpdateUser
+VerifyMFALogin
+VerifyMFALoginPending

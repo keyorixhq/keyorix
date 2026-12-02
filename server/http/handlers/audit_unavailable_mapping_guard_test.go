@@ -63,6 +63,10 @@ var auditUnavailableMappingExempt = map[string]string{
 		"(AUDIT-DISCLOSURE-NOV-1)",
 	"sso.go:CompleteSSO":   "login callback: answers with a redirect, not a status; login handlers are owned by FIX-3277",
 	"saml.go:CompleteSAML": "login callback: answers with a redirect, not a status; login handlers are owned by FIX-3277",
+	// AUDIT-FAILCLOSED-LOGIN-1: transparent release-on-panic wrappers; the one handler
+	// that calls each maps the outage on the error it returns.
+	"mfa.go:verifyMFALoginReleasingOnPanic":           "transparent panic wrapper: its caller VerifyMFA maps the outage (sendAuditUnavailable)",
+	"webauthn.go:finishWebAuthnLoginReleasingOnPanic": "transparent panic wrapper: its caller FinishWebAuthnLogin maps the outage (sendAuditUnavailable)",
 	// MSG-ACCURACY-1 (#3912): core.BulkDeleteSecrets never returns the sentinel as a request
 	// error; bulkDeleteFailureMessage turns it into a per-item entry with
 	// core.MutationAuditUnavailableMessage and the code audit_unavailable. The handler tags
