@@ -138,11 +138,9 @@ func osStrictReproducers(w *osWorld) map[string]func(t *testing.T) int {
 	}
 
 	return map[string]func(t *testing.T) int{
-		"getSecretAuditTrail":           machineRead("audit"),
-		"getSecretOwnershipHistory":     machineRead("ownership-history"),
-		"listAccessors":                 machineRead("access"),
-		"createSecretTemplate":          dupCreate("/api/v1/secret-templates", `{"name":"osf-strict-dup"}`),
-		"createRejectionReasonTemplate": dupCreate("/api/v1/rejection-reason-templates", `{"name":"osf-strict-dup","reason":"because"}`),
+		"getSecretAuditTrail":       machineRead("audit"),
+		"getSecretOwnershipHistory": machineRead("ownership-history"),
+		"listAccessors":             machineRead("access"),
 		// OPENAPI-STATEFUL-9 (createFolder): duplicate folder name in the same project/environment
 		// hits the secret_nodes unique index; the raw constraint error is not wrapped in a Conflict
 		// sentinel, so answerCoreError classifies it errclass.Internal -> undeclared 500.

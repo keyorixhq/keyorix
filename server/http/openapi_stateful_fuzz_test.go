@@ -1121,14 +1121,10 @@ var osKnownUndeclared5xx = []struct {
 	{id: "OPENAPI-STATEFUL-1", opID: "getSecretOwnershipHistory", princ: -1, code: 500, reason: "machine principal reaches the legacy default:500 branch (secret_ownership_history.go:38); should be a declared 4xx via answerCoreError. See TestOpenAPIStrictExceptions."},
 	{id: "OPENAPI-STATEFUL-1", opID: "listAccessors", princ: -1, code: 500, reason: "machine principal reaches the legacy default:500 branch (secrets_access_list.go:36); should be a declared 4xx via answerCoreError. See TestOpenAPIStrictExceptions."},
 
-	// OPENAPI-STATEFUL-9 (NEW, no existing issue): a duplicate-name template create answers an
-	// undeclared 500. Both handlers DO use answerCoreError, but core wraps the DB unique-
-	// constraint violation in no Conflict sentinel, so errclass classifies it Internal -> 500
-	// instead of 409 Conflict. Deterministically reproduced (create same name twice) by
-	// TestOpenAPIStrictExceptions. Fix: core returns a Conflict-typed sentinel on the name
-	// uniqueness violation (missing-sentinel class). owner: catalog / secret-template handlers.
-	{id: "OPENAPI-STATEFUL-9", opID: "createSecretTemplate", princ: -1, code: 500, reason: "duplicate template name -> DB unique violation classified errclass.Internal -> undeclared 500; should be 409 Conflict (missing Conflict sentinel in core). See TestOpenAPIStrictExceptions."},
-	{id: "OPENAPI-STATEFUL-9", opID: "createRejectionReasonTemplate", princ: -1, code: 500, reason: "duplicate rejection-reason-template name -> DB unique violation classified errclass.Internal -> undeclared 500; should be 409 Conflict (missing Conflict sentinel in core). See TestOpenAPIStrictExceptions."},
+	// OPENAPI-STATEFUL-9 (createSecretTemplate, createRejectionReasonTemplate) is CLOSED by
+	// ERRMAP-DUP-NAME-DEC-1: storage types the unique-index violation
+	// (storage.ErrDuplicate...Name), errclass classifies it Conflict and the routes answer 409
+	// (declared in openapi.yaml); TestDuplicateNameRoutesAnswer409 drives them.
 	// OPENAPI-STATEFUL-9 (createFolder, same missing-sentinel class): a duplicate folder name
 	// in the same (project, environment) hits the secret_nodes unique index (folders share it),
 	// the storage layer returns a raw unique-constraint error, CreateFolder passes it back

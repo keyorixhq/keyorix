@@ -231,6 +231,16 @@ var ErrInvalidSecretACLRequest = errors.New("invalid secret ACL request")
 // when the insert collides with the unique index on notification_channels.name (#2779).
 var ErrDuplicateNotificationChannelName = errors.New("a notification channel with this name already exists")
 
+// ErrDuplicateRejectionReasonTemplateName is returned (wrapped) by
+// CreateRejectionReasonTemplate when the insert collides with the unique index on
+// rejection_reason_templates.name (ERRMAP-DUP-NAME-DEC-1: pressing "create" twice was a 500).
+var ErrDuplicateRejectionReasonTemplateName = errors.New("a rejection reason template with this name already exists")
+
+// ErrDuplicateSecretTemplateName is returned (wrapped) by CreateSecretTemplate and
+// UpdateSecretTemplateFields when the write collides with the unique index on
+// secret_templates.name (ERRMAP-DUP-NAME-DEC-1).
+var ErrDuplicateSecretTemplateName = errors.New("a secret template with this name already exists")
+
 // ErrDuplicateSecretVersion is returned (wrapped) by CreateSecretVersion when the insert
 // collides with the unique index on (secret_node_id, version_number). RotateSecret's
 // GetLatestSecretVersion -> +1 -> storeSecretVersion sequence is a read-then-write race

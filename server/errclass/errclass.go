@@ -216,6 +216,8 @@ var sentinelTable = []Sentinel{
 	{"storage.ErrDuplicateRoleName", storage.ErrDuplicateRoleName, Conflict},
 	{"storage.ErrDuplicateGroupName", storage.ErrDuplicateGroupName, Conflict},
 	{"storage.ErrDuplicateNotificationChannelName", storage.ErrDuplicateNotificationChannelName, Conflict},
+	{"storage.ErrDuplicateRejectionReasonTemplateName", storage.ErrDuplicateRejectionReasonTemplateName, Conflict},
+	{"storage.ErrDuplicateSecretTemplateName", storage.ErrDuplicateSecretTemplateName, Conflict},
 	{"storage.ErrDuplicateSecretVersion", storage.ErrDuplicateSecretVersion, Conflict},
 	{"storage.ErrDuplicateDynamicSecretConfig", storage.ErrDuplicateDynamicSecretConfig, Conflict},
 	{"storage.ErrDuplicateRolePermission", storage.ErrDuplicateRolePermission, Conflict},
