@@ -77,6 +77,9 @@ func (ls *LocalStorage) UpdateNotificationChannel(ctx context.Context, ch *model
 		"events":   ch.Events,
 	})
 	if res.Error != nil {
+		if isUniqueViolation(res.Error) {
+			return fmt.Errorf("%w: %v", storage.ErrDuplicateNotificationChannelName, res.Error)
+		}
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
 	}
 	if res.RowsAffected == 0 {

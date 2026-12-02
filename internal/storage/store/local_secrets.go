@@ -506,6 +506,11 @@ func (ls *LocalStorage) RestoreProject(ctx context.Context, id uint) (restoredEn
 		// Clear the project last.
 		if err := tx.Unscoped().Model(&models.Project{}).
 			Where(sqlWhereID, id).Update("deleted_at", nil).Error; err != nil {
+			if isDuplicateProjectNameViolation(err) {
+				// A live project took the name while this one was in the bin: the same
+				// refusal as creating or renaming onto it. The transaction rolls back.
+				return fmt.Errorf("%w: %v", storage.ErrDuplicateProjectName, err)
+			}
 			return fmt.Errorf("failed to restore project: %w", err)
 		}
 		return nil
@@ -751,6 +756,12 @@ func (ls *LocalStorage) RestoreEnvironment(ctx context.Context, projectID, id ui
 // instead -- see their own doc comments.
 func (ls *LocalStorage) CreateSecret(ctx context.Context, secret *models.SecretNode, _ ...string) (*models.SecretNode, error) {
 	if err := ls.db.WithContext(ctx).Create(secret).Error; err != nil {
+		if isUniqueViolation(err) {
+			// secret_nodes' only unique constraint besides the primary key is the live-row
+			// (project_id, environment_id, name) index, so the driver-message match is
+			// unambiguous here.
+			return nil, fmt.Errorf("%w: %v", storage.ErrDuplicateSecretName, err)
+		}
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return secret, nil
@@ -997,6 +1008,10 @@ func (ls *LocalStorage) UpdateSecretFields(ctx context.Context, id uint, f stora
 	}
 	res := ls.db.WithContext(ctx).Model(&models.SecretNode{}).Where(sqlWhereID, id).Updates(cols)
 	if res.Error != nil {
+		if isUniqueViolation(res.Error) {
+			// A rename or a move into a folder that already holds the name: see CreateSecret.
+			return false, fmt.Errorf("%w: %v", storage.ErrDuplicateSecretName, res.Error)
+		}
 		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
 	}
 	return res.RowsAffected == 1, nil
@@ -1244,6 +1259,10 @@ func (ls *LocalStorage) RestoreSecret(ctx context.Context, id uint) error {
 			result := tx.Unscoped().Model(&models.SecretNode{}).
 				Where("id = ? AND deleted_at IS NOT NULL", id).Update("deleted_at", nil)
 			if result.Error != nil {
+				if isUniqueViolation(result.Error) {
+					// A live secret or folder took the name while this one was in the bin.
+					return fmt.Errorf("%w: %v", storage.ErrDuplicateSecretName, result.Error)
+				}
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 			}
 			if result.RowsAffected == 0 {

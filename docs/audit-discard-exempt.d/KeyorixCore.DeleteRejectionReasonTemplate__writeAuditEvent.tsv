@@ -1,0 +1,1 @@
+(*KeyorixCore).DeleteRejectionReasonTemplate#writeAuditEvent	not a security state change: deletes a reusable text for access-request rejections; it grants and removes no access	AUDIT-FAILCLOSED-GOVERN-2	AUDIT-FAILCLOSED-GOVERN-2-REVIEW

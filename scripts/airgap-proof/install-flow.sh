@@ -11,6 +11,9 @@
 # (this is a throwaway instance). Env: AIRGAP_W (work dir), AIRGAP_HOME (the CLI's HOME, so the
 # host user's own ~/.config/keyorix is never touched; default $AIRGAP_W/airgap-host/home).
 set -euo pipefail
+# SC2016: the single-quoted sh -c texts below are meant to be expanded by the inner sh from its
+# positional parameters, not by this shell.
+# shellcheck disable=SC2016
 
 W=${AIRGAP_W:-$HOME/work/AIRGAP-INSTALL-PROOF-1}
 HOME_DIR=${AIRGAP_HOME:-$W/airgap-host/home}
@@ -27,20 +30,33 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$DIR" ] && [ -n "$BIN" ] || { echo "install-flow: --dir and --bin-dir are required" >&2; exit 2; }
 NS=$W/ns.sh
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The transcript (ns.sh exec appends every command and its output) holds the TOTP secret, the otpauth
+# link and the recovery codes `mfa enroll` / `mfa activate` print. Redact it when this script ends,
+# whether it finished or died, so the file that is carried off the host never has them.
+trap '"$HERE/redact-transcript.sh" "$W/transcript.txt"' EXIT
 x() { "$NS" exec env HOME="$HOME_DIR" "$@"; }
-inst() { x sh -c "cd $DIR && $*"; }
+# inst CMD [ARG...]: run CMD inside the namespace with $DIR as the working directory. CMD is shell
+# text in single quotes; DIR and the ARGs reach it as positional parameters ("$1", "$2", ...), never
+# spliced into the text, so a value with a space or a quote cannot change what runs.
+inst() {
+	local cmd=$1
+	shift
+	x sh -c 'dir=$1; cmd=$2; shift 2; cd "$dir" && eval "$cmd"' sh "$DIR" "$cmd" "$@"
+}
 
 args=(--bin-dir "$BIN" --admin-email admin@example.com --dir "$DIR" --http-port "$PORT")
 [ -z "$DSN" ] || args+=(--postgres-dsn "$DSN")
 
 x sh "$DOCS/docs/install/offline-install.sh" setup "${args[@]}"
-inst "./bin/keyorix login --server https://localhost:$PORT --username admin < secrets/admin_password"
-enroll=$("$NS" exec env HOME="$HOME_DIR" sh -c "cd $DIR && ./bin/keyorix mfa enroll" | tee /dev/stderr)
+inst './bin/keyorix login --server "https://localhost:$1" --username admin < secrets/admin_password' "$PORT"
+enroll=$(inst './bin/keyorix mfa enroll' | tee /dev/stderr)
 secret=$(printf '%s\n' "$enroll" | sed -n 's/^  \([A-Z2-7]\{16,\}\)$/\1/p' | head -n 1)
 [ -n "$secret" ] || { echo "install-flow: could not read the TOTP secret from 'mfa enroll'" >&2; exit 1; }
 python3 -I "$W/tools/totp.py" "$secret" >"$HOME_DIR/code.txt"
-x env KEYORIX_PASSWORD_FILE="$DIR/secrets/admin_password" sh -c "cd $DIR && ./bin/keyorix mfa activate < $HOME_DIR/code.txt"
+x env KEYORIX_PASSWORD_FILE="$DIR/secrets/admin_password" sh -c 'cd "$1" && ./bin/keyorix mfa activate < "$2"' sh "$DIR" "$HOME_DIR/code.txt"
 x sh "$DOCS/docs/install/offline-install.sh" finish --dir "$DIR"
-dbpw=; [ -z "$DSN" ] || dbpw=KEYORIX_DB_PASSWORD_FILE=secrets/db_password
-x env KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password $dbpw sh -c "cd $DIR && ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml >/dev/null && echo 'recovery key generated, not kept: throwaway instance'"
+dbenv=()
+[ -z "$DSN" ] || dbenv=(KEYORIX_DB_PASSWORD_FILE=secrets/db_password)
+x env KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password ${dbenv[@]+"${dbenv[@]}"} sh -c 'cd "$1" && ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml >/dev/null && echo "recovery key generated, not kept: throwaway instance"' sh "$DIR"
 x env KEYORIX_RECOVERY_KEY_DONE=1 sh "$DOCS/docs/install/offline-install.sh" finish --dir "$DIR"
