@@ -22,9 +22,10 @@ import (
 // to offer TLS, complete the handshake (self-signed certificate: connect with
 // tls=skip-verify) and accept any credentials, then answers a hostile reply.
 //
-// netutil.MySQLGuardDialer steps aside once the client asks for TLS, so a test that
-// needs the driver to see a malformed reply the guard would refuse in plaintext has to
-// negotiate TLS first. reply is the raw packet bytes sent in answer to every command
+// It was written when netutil.MySQLGuardDialer stepped aside once the client asked for
+// TLS; since the guard terminates TLS itself (MySQLGuardDialerTLS) the frames it refuses
+// in plaintext are refused here too, and only what it passes reaches the driver.
+// reply is the raw packet bytes sent in answer to every command
 // after the handshake (with the sequence numbers of a plaintext conversation: the first
 // reply is seq 1); when stage is "auth" it answers the handshake response instead, with
 // the sequence number rewritten from 2 to 3.

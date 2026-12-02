@@ -72,15 +72,8 @@ func runEncClearStaleSalt(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	removed, err := clearStaleSaltPending(cfg, encClearStaleSaltDryRun)
-	if err != nil || removed == "" || encClearStaleSaltDryRun {
-		return err
-	}
-	recordAdminAction(cfg, clearStaleSaltEventType, fmt.Sprintf(
-		"ran `keyorix-server admin encryption clear-stale-salt-pending`: removed %s, a KEK salt staging file left by an "+
-			"interrupted rotate-kek (no DEK staging file present, the active key set opened with the current passphrase without it)",
-		removed), true)
-	return nil
+	_, err = clearStaleSaltPending(cfg, encClearStaleSaltDryRun)
+	return err
 }
 
 // clearStaleSaltRefusal prefixes every refusal, so each says that nothing changed.
@@ -157,7 +150,17 @@ func clearStaleSaltPending(cfg *config.Config, dryRun bool) (string, error) {
 			"passphrase without it); nothing was removed\n", salt)
 		return salt, nil
 	}
-	if err := removeStaleSaltPending(salt); err != nil {
+	// Recorded BEFORE the removal, still under both locks (#4720): an audit
+	// outage refuses it with the file in place.
+	description := fmt.Sprintf("ran `keyorix-server admin encryption clear-stale-salt-pending`: removed %s, a KEK salt staging "+
+		"file left by an interrupted rotate-kek (no DEK staging file present, the active key set opened with the current "+
+		"passphrase without it)", salt)
+	if err := runAuditedAdminAction(cfg, clearStaleSaltEventType, description, func() error {
+		return removeStaleSaltPending(salt)
+	}); err != nil {
+		if errors.Is(err, errAuditBeforeAction) {
+			return "", clearStaleSaltRefusal("%v", err)
+		}
 		return "", err
 	}
 	fmt.Printf("removed %s. Run `keyorix-server admin backup` again.\n", salt)

@@ -1,0 +1,13 @@
+diff --git a/internal/secretenv/secretenv.go b/internal/secretenv/secretenv.go
+index 42e60ba9e..b878d159a 100644
+--- a/internal/secretenv/secretenv.go
++++ b/internal/secretenv/secretenv.go
+@@ -394,7 +394,7 @@ func checkInfo(info os.FileInfo) error {
+ 	bad := func(why string) error {
+ 		return fmt.Errorf("mode %04o is too open (%s) -- refusing to trust it; chmod 0600/0400, or mount it from the orchestrator owned by root with a group the process belongs to (fsGroup / group_add) and mode 0440", perm, why)
+ 	}
+-	if mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
++	if false {
+ 		return bad("setuid/setgid/sticky bit")
+ 	}
+ 	if perm&0o007 != 0 {

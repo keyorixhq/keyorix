@@ -1,0 +1,15 @@
+diff --git a/internal/secretenv/secretenv.go b/internal/secretenv/secretenv.go
+index 42e60ba9e..8c8c10705 100644
+--- a/internal/secretenv/secretenv.go
++++ b/internal/secretenv/secretenv.go
+@@ -358,9 +358,7 @@ func (e *ForeignOwnerError) Error() string {
+ // Secret volume), so the target's owner is what is judged.
+ func CheckOwner(info os.FileInfo) error {
+ 	uid, _, ok := fileOwner(info)
+-	if !ok {
+-		return errors.New("owner cannot be determined -- refusing to trust it")
+-	}
++	_ = ok
+ 	if euid := processUID(); uid != euid && uid != 0 {
+ 		return &ForeignOwnerError{UID: uid, ProcessUID: euid}
+ 	}

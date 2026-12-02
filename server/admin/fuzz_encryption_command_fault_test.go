@@ -22,11 +22,14 @@
 //
 //	(a) the exclusive database lock (serverguard) is released on every path —
 //	    a leaked lock would refuse every subsequent admin command forever.
-//	(b) an audit event is written if and only if the underlying encryptionops
-//	    call actually changed durable state. Every runXxx here only calls
-//	    recordAdminAction AFTER a nil error from its encryptionops call — this
-//	    oracle verifies that contract empirically (by counting real rows),
-//	    not by re-reading the source.
+//	(b) the audit chain never claims an action that did not happen, and
+//	    never misses one that did. Every runXxx here writes its event BEFORE
+//	    its encryptionops call (runAuditedAdminAction, #4720) and appends a
+//	    <event>_failed row when that call fails, so: a success leaves new rows
+//	    and none of them a failure row; a failure leaves either no new row (the
+//	    audit write itself failed, nothing ran) or ends in a Success=false
+//	    <event>_failed row. Verified empirically by reading the real rows, not
+//	    by re-reading the source.
 //	(c) the command returns a non-nil error if and only if the operation
 //	    failed — the real cobra exit-code contract (RunE returning non-nil is
 //	    what makes `keyorix-server admin` exit non-zero).
@@ -41,6 +44,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,7 +63,7 @@ const (
 
 // adminFuzzCommands is the representative, real subset of state-changing
 // `encryption`-family commands this fuzzer drives — every one takes the
-// exclusive lock and calls recordAdminAction on success, the two mechanisms
+// exclusive lock and audits through runAuditedAdminAction, the two mechanisms
 // under test. encryption rotate/rotate-kek/migrate-provider are excluded here
 // (they need --confirm plus, for migrate-provider, a --to-type target — real
 // but orthogonal complexity already covered structurally by
@@ -130,20 +134,25 @@ func probeCfg(dbPath string) *config.Config {
 	return &config.Config{Storage: config.StorageConfig{Type: "local", Database: config.DatabaseConfig{Path: dbPath}}}
 }
 
-func countAuditEvents(t *testing.T, dbPath string) int64 {
+// auditEventsAfter returns the audit rows with an id above afterID, oldest
+// first, and the highest id seen (afterID when there is none).
+func auditEventsAfter(t *testing.T, dbPath string, afterID uint) ([]models.AuditEvent, uint) {
 	t.Helper()
 	db, err := storage.OpenGormDB(probeCfg(dbPath))
 	if err != nil {
-		return 0 // no DB yet == no rows
+		return nil, afterID // no DB yet == no rows
 	}
 	defer func() {
 		if sqlDB, e := db.DB(); e == nil {
 			_ = sqlDB.Close()
 		}
 	}()
-	var n int64
-	db.Model(&models.AuditEvent{}).Count(&n)
-	return n
+	var evs []models.AuditEvent
+	db.Where("id > ?", afterID).Order("id").Find(&evs)
+	if n := len(evs); n > 0 {
+		return evs, evs[n-1].ID
+	}
+	return nil, afterID
 }
 
 // lockIsFree reports whether cfg's exclusive lock can be acquired right now —
@@ -299,7 +308,7 @@ func runAdminEncFaultHandlingCase(t *testing.T, cmdSel, faultSel byte) {
 	}
 	configPathFlag = activeCfgPath
 
-	beforeCount := countAuditEvents(t, dbPath)
+	_, beforeID := auditEventsAfter(t, dbPath, 0)
 
 	if fault == adminFaultReadOnlyDir {
 		if chmodAdminFuzzDir(dir, 0o500) {
@@ -309,7 +318,7 @@ func runAdminEncFaultHandlingCase(t *testing.T, cmdSel, faultSel byte) {
 	stdout, runErr := captureStdout(t, func() error { return cmdCase.run(nil, nil) })
 	if fault == adminFaultReadOnlyDir {
 		// Restore write access BEFORE any oracle check below — lockIsFree
-		// and countAuditEvents both need to write (a lock file, WAL/journal
+		// and auditEventsAfter both need to write (a lock file, WAL/journal
 		// sidecars) against dir.
 		chmodAdminFuzzDir(dir, 0o700)
 	}
@@ -320,15 +329,20 @@ func runAdminEncFaultHandlingCase(t *testing.T, cmdSel, faultSel byte) {
 		t.Fatalf("LOCK LEAK: cmd=%s fault=%v the exclusive database lock is still held after the command returned (err=%v)", cmdCase.label, fault, runErr)
 	}
 
-	afterCount := countAuditEvents(t, dbPath)
-	wroteAudit := afterCount > beforeCount
+	added, _ := auditEventsAfter(t, dbPath, beforeID)
 
-	// oracle (b): audit event written iff the call succeeded.
+	// oracle (b): the chain matches the outcome.
+	failedRow := func(e models.AuditEvent) bool {
+		return strings.HasSuffix(e.EventType, "_failed") && e.Success != nil && !*e.Success
+	}
 	switch {
-	case runErr == nil && !wroteAudit:
+	case runErr == nil && len(added) == 0:
 		t.Fatalf("AUDIT GAP: cmd=%s fault=%v the command reported success but no audit event was recorded", cmdCase.label, fault)
-	case runErr != nil && wroteAudit:
-		t.Fatalf("AUDIT OVER-REPORT: cmd=%s fault=%v the command reported failure (%v) but an audit event was recorded anyway", cmdCase.label, fault, runErr)
+	case runErr == nil && slices.ContainsFunc(added, failedRow):
+		t.Fatalf("AUDIT OVER-REPORT: cmd=%s fault=%v the command reported success but recorded a failure event", cmdCase.label, fault)
+	case runErr != nil && len(added) > 0 && !failedRow(added[len(added)-1]):
+		t.Fatalf("AUDIT OVER-REPORT: cmd=%s fault=%v the command reported failure (%v) but its last audit event (%s) does not record the failure",
+			cmdCase.label, fault, runErr, added[len(added)-1].EventType)
 	}
 
 	// oracle (d): no success glyph in stdout on a failure path.
