@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..885603693a 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -146,7 +146,7 @@ func (c *Config) validate() error {
+ 			return fmt.Errorf("invalid interval %q: %w", c.Interval, err)
+ 		}
+ 	}
+-	if g := c.GetOnSuspend(); g != OnSuspendRetain && g != OnSuspendClear {
++	if g := c.GetOnSuspend(); g != OnSuspendRetain && g != OnSuspendClear && false {
+ 		return fmt.Errorf("invalid on_suspend %q: must be %q or %q", c.OnSuspend, OnSuspendRetain, OnSuspendClear)
+ 	}
+ 	if c.MassPruneAck != "" {
