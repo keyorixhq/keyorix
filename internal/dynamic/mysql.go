@@ -245,9 +245,11 @@ func openMySQLConfigTracked(ctx context.Context, cfg *mysql.Config, allowPrivate
 	}
 	// A hostile or intercepted server announces the result set's column count and
 	// the driver sizes its column slice from it before reading any column packet;
-	// refuse an absurd count on the wire. Does not cover TLS connections, see
-	// netutil/mysqlguard.go and INV-NETUTIL-mysql-column-count.
-	cfg.DialFunc = tracker.Wrap(netutil.MySQLGuardDialer(cfg.DialFunc, netutil.MySQLLimits{}))
+	// refuse an absurd count on the wire. With TLS the guard terminates the driver's
+	// session and verifies the server with cfg.TLS itself, see netutil/mysqlguard.go
+	// and INV-NETUTIL-mysql-column-count.
+	cfg.DialFunc, cfg.TLS = netutil.MySQLGuardDialerTLS(cfg.DialFunc, cfg.TLS, netutil.MySQLLimits{})
+	cfg.DialFunc = tracker.Wrap(cfg.DialFunc)
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("invalid mysql admin DSN: %w", err)

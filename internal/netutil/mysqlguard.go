@@ -26,12 +26,13 @@ package netutil
 //     only when the caller calls rows.NextResultSet, which no caller in this
 //     repository does, or skips them without allocating when rows close.
 //   - Once the client asks for TLS (an SSLRequest packet with CLIENT_SSL set) the
-//     stream is ciphertext and the guard steps aside: a TLS connection is NOT
-//     covered, because the driver wraps the connection it dials in its own TLS
-//     layer, which a dial-time wrapper cannot sit above. That includes
-//     tls=skip-verify (an interceptor can terminate TLS itself) and tls=preferred
-//     when the server offers TLS; tls=preferred stays guarded only when the
-//     server, or an interceptor stripping SSL, does not offer it.
+//     driver wraps the connection it dialed in its own TLS layer, which a dial-time
+//     wrapper cannot sit above. MySQLGuardDialerTLS ends that TLS session inside
+//     the process and opens its own to the server (mysqlguard_tls.go), so the scan
+//     continues on the plaintext with the same rules; this covers tls=true,
+//     tls=skip-verify and tls=preferred alike. A connection from MySQLGuardDialer,
+//     which has no TLS config for the server side, refuses an SSLRequest instead
+//     of passing ciphertext through.
 //   - The compressed protocol changes the framing; a client that asks for
 //     CLIENT_COMPRESS is refused rather than left unguarded.
 //   - Arming follows wire order. A header the server sends before the client's
@@ -46,12 +47,15 @@ package netutil
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 // DefaultMySQLMaxColumns is the largest column count accepted in a result set header.
@@ -117,6 +121,8 @@ type mysqlScanner struct {
 	hsDone    bool // the client's handshake response (capability flags) has been seen
 	cacheMeta bool // MariaDB cache-metadata negotiated: a column count is followed by a flag byte
 	sealed    bool // TLS requested: ciphertext from here on, nothing more to inspect
+	sealRest  int  // bytes of the client stream that followed the SSLRequest in the same feed
+	resumed   bool // the guard terminated TLS: the handshake response follows as sequence 2
 	c, s      mysqlFrame
 }
 
@@ -131,6 +137,7 @@ func (m *mysqlScanner) feed(server bool, p []byte) error {
 	}
 	for len(p) > 0 {
 		if m.sealed {
+			m.sealRest += len(p)
 			return nil
 		}
 		if !f.inPkt {
@@ -156,7 +163,7 @@ func (m *mysqlScanner) feed(server bool, p []byte) error {
 					m.armed = false
 					f.want = min(f.plen, mysqlHeadCap)
 				}
-			case !m.hsDone && f.seq == 1:
+			case !m.hsDone && f.seq == m.handshakeSeq():
 				m.hsDone = true
 				if f.plen >= 4 {
 					f.want = min(f.plen, mysqlHeadCap) // handshake response / SSLRequest
@@ -192,6 +199,24 @@ func (m *mysqlScanner) feed(server bool, p []byte) error {
 	return nil
 }
 
+// handshakeSeq is the sequence id of the client's handshake response: 1, or 2 when it
+// follows an SSLRequest inside TLS the guard terminated.
+func (m *mysqlScanner) handshakeSeq() byte {
+	if m.resumed {
+		return 2
+	}
+	return 1
+}
+
+// resumeAfterTLS continues the scan on the plaintext inside a TLS session the guard
+// terminated itself (mysqlguard_tls.go): the SSLRequest was the last plaintext client
+// packet, the handshake response (capability flags) follows as sequence 2, and both
+// directions start at a packet boundary.
+func (m *mysqlScanner) resumeAfterTLS() {
+	m.sealed, m.sealRest, m.resumed, m.hsDone, m.armed = false, 0, true, false, false
+	m.c, m.s = mysqlFrame{}, mysqlFrame{}
+}
+
 // mysqlLenEncSize is the size of the length-encoded integer starting with b, as the
 // driver's readLengthEncodedInteger counts it.
 func mysqlLenEncSize(b byte) int {
@@ -223,6 +248,9 @@ func (m *mysqlScanner) headComplete(server bool, f *mysqlFrame) error {
 			return &mysqlLimitError{"compressed protocol is not supported on a guarded connection"}
 		}
 		if f.plen == mysqlSSLReqLen && caps&mysqlCapSSL != 0 {
+			if m.resumed {
+				return &mysqlLimitError{"TLS requested inside TLS"}
+			}
 			m.sealed = true
 			return nil
 		}
@@ -304,9 +332,13 @@ func (m *mysqlScanner) okPacket(f *mysqlFrame) error {
 
 type mysqlGuardConn struct {
 	net.Conn
-	mu  sync.Mutex
-	sc  *mysqlScanner
-	err error
+	up   *tls.Config // TLS terminated toward the server with this config; nil: an SSLRequest is refused
+	mu   sync.Mutex
+	sc   *mysqlScanner
+	err  error
+	term *mysqlTLSTerm // set once the driver asked for TLS (mysqlguard_tls.go)
+	rdl  atomic.Int64  // read deadline (UnixNano, 0: none), kept for the TLS termination's waits
+	wdl  atomic.Int64  // write deadline, likewise
 }
 
 func (c *mysqlGuardConn) failed() error {
@@ -315,14 +347,24 @@ func (c *mysqlGuardConn) failed() error {
 	return c.err
 }
 
+func (c *mysqlGuardConn) terminated() *mysqlTLSTerm {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.term
+}
+
 func (c *mysqlGuardConn) scan(server bool, p []byte) error {
 	c.mu.Lock()
 	err := c.sc.feed(server, p)
 	if err != nil {
 		c.err = err
 	}
+	term := c.term
 	c.mu.Unlock()
 	if err != nil {
+		if term != nil {
+			term.fail(err)
+		}
 		_ = c.Conn.Close()
 	}
 	return err
@@ -331,6 +373,9 @@ func (c *mysqlGuardConn) scan(server bool, p []byte) error {
 func (c *mysqlGuardConn) Read(p []byte) (int, error) {
 	if err := c.failed(); err != nil {
 		return 0, err
+	}
+	if t := c.terminated(); t != nil {
+		return t.read(p)
 	}
 	n, err := c.Conn.Read(p)
 	if n > 0 {
@@ -346,16 +391,101 @@ func (c *mysqlGuardConn) Write(p []byte) (int, error) {
 	if err := c.failed(); err != nil {
 		return 0, err
 	}
+	if t := c.terminated(); t != nil {
+		return t.write(p)
+	}
 	if verr := c.scan(false, p); verr != nil {
 		return 0, verr
 	}
+	c.mu.Lock()
+	sealed := c.sc.sealed
+	c.mu.Unlock()
+	if sealed {
+		return c.startTLS(p)
+	}
 	return c.Conn.Write(p)
+}
+
+// startTLS forwards the SSLRequest that ends p and terminates the TLS session the
+// driver starts next (mysqlguard_tls.go), so the scan continues on plaintext. Without
+// a TLS config for the server side the guard cannot see past the SSLRequest and
+// refuses the connection rather than step aside.
+func (c *mysqlGuardConn) startTLS(p []byte) (int, error) {
+	c.mu.Lock()
+	var err error
+	switch {
+	case c.up == nil:
+		err = &mysqlLimitError{"TLS requested on a connection the guard cannot terminate"}
+	case c.sc.sealRest != 0:
+		err = &mysqlLimitError{"client bytes after the SSLRequest"}
+	}
+	if err != nil {
+		c.err = err
+		c.mu.Unlock()
+		_ = c.Conn.Close()
+		return 0, err
+	}
+	c.sc.resumeAfterTLS()
+	c.mu.Unlock()
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		return n, err
+	}
+	t := newMySQLTLSTerm(c)
+	c.mu.Lock()
+	c.term = t
+	c.mu.Unlock()
+	go t.run()
+	return n, nil
+}
+
+func (c *mysqlGuardConn) SetDeadline(t time.Time) error {
+	c.rdl.Store(deadlineNanos(t))
+	c.wdl.Store(deadlineNanos(t))
+	c.wake()
+	return c.Conn.SetDeadline(t)
+}
+
+func (c *mysqlGuardConn) SetReadDeadline(t time.Time) error {
+	c.rdl.Store(deadlineNanos(t))
+	c.wake()
+	return c.Conn.SetReadDeadline(t)
+}
+
+func (c *mysqlGuardConn) SetWriteDeadline(t time.Time) error {
+	c.wdl.Store(deadlineNanos(t))
+	c.wake()
+	return c.Conn.SetWriteDeadline(t)
+}
+
+// wake lets a TLS termination wait re-read a changed deadline.
+func (c *mysqlGuardConn) wake() {
+	if t := c.terminated(); t != nil {
+		t.broadcast()
+	}
+}
+
+func (c *mysqlGuardConn) Close() error {
+	if t := c.terminated(); t != nil {
+		t.close()
+	}
+	return c.Conn.Close()
+}
+
+func deadlineNanos(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
 }
 
 // mysqlGuardSysConn is a mysqlGuardConn over a connection with syscall access. It
 // keeps the driver's pre-reuse liveness check (connCheck) working through the
 // wrapper; over a connection without it the driver skips that check, which an
 // erroring SyscallConn would instead turn into a bad connection on every reuse.
+// Under a terminated TLS session the check still peeks the server's socket: the
+// guard reads from the server only when the driver reads, so unsolicited bytes stay
+// there exactly as they would under the driver's own TLS.
 type mysqlGuardSysConn struct {
 	*mysqlGuardConn
 	sys syscall.Conn
@@ -365,8 +495,39 @@ func (c *mysqlGuardSysConn) SyscallConn() (syscall.RawConn, error) { return c.sy
 
 // MySQLGuardDialer wraps next (nil selects a plain net.Dialer) so every connection it
 // returns enforces lim on the MySQL packet stream. Install it as mysql.Config.DialFunc.
+// A connection from it refuses TLS (the guard cannot see past the SSLRequest without
+// terminating TLS itself): a config with TLS uses MySQLGuardDialerTLS instead.
 // See the file comment for exactly what is and is not covered.
 func MySQLGuardDialer(next func(ctx context.Context, network, addr string) (net.Conn, error), lim MySQLLimits) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return mysqlGuardDial(next, nil, lim)
+}
+
+// MySQLGuardDialerTLS is MySQLGuardDialer for a config that may negotiate TLS. upstream
+// is the TLS config the driver would have used (mysql.Config.TLS after ParseDSN, nil
+// for none); the guard verifies the server with it and returns driverTLS, which
+// replaces mysql.Config.TLS: the driver's TLS then ends inside this process, and the
+// guard scans the plaintext between the two sessions. Install both together:
+//
+//	cfg.DialFunc, cfg.TLS = netutil.MySQLGuardDialerTLS(cfg.DialFunc, cfg.TLS, lim)
+//
+// driverTLS trusts only a key generated in this process, so a driver that is handed
+// it without the dialer fails its handshake instead of connecting unguarded. With
+// upstream nil it returns MySQLGuardDialer and nil. tls=preferred keeps its meaning:
+// a server that does not offer TLS gets a guarded plaintext connection.
+func MySQLGuardDialerTLS(next func(ctx context.Context, network, addr string) (net.Conn, error), upstream *tls.Config, lim MySQLLimits) (dial func(ctx context.Context, network, addr string) (net.Conn, error), driverTLS *tls.Config) {
+	if upstream == nil {
+		return mysqlGuardDial(next, nil, lim), nil
+	}
+	_, client, err := mysqlTermConfigs()
+	if err != nil {
+		return func(context.Context, string, string) (net.Conn, error) {
+			return nil, fmt.Errorf("netutil: MySQL TLS guard unavailable: %w", err)
+		}, &tls.Config{MinVersion: tls.VersionTLS13}
+	}
+	return mysqlGuardDial(next, upstream.Clone(), lim), client.Clone()
+}
+
+func mysqlGuardDial(next func(ctx context.Context, network, addr string) (net.Conn, error), up *tls.Config, lim MySQLLimits) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	if next == nil {
 		next = (&net.Dialer{}).DialContext
 	}
@@ -379,7 +540,7 @@ func MySQLGuardDialer(next func(ctx context.Context, network, addr string) (net.
 		if tc, ok := conn.(*net.TCPConn); ok {
 			_ = tc.SetKeepAlive(true)
 		}
-		gc := &mysqlGuardConn{Conn: conn, sc: newMySQLScanner(lim)}
+		gc := &mysqlGuardConn{Conn: conn, up: up, sc: newMySQLScanner(lim)}
 		if sys, ok := conn.(syscall.Conn); ok {
 			return &mysqlGuardSysConn{mysqlGuardConn: gc, sys: sys}, nil
 		}
