@@ -237,11 +237,13 @@ oidc:
       jwks_uri: http://127.0.0.1:%s/jwks.json
       audiences: ["keyorix-demo"]
 # DEMO-ONLY, for scripts/demo/scenario-dynamic-credentials.sh: sweep expired leases every 10 s
-# and allow a database on this machine as the target.
+# and allow a database on this machine as the target. The target is a loopback PostgreSQL with
+# no server certificate, which the TLS rule for dynamic-secret admin DSNs refuses by default.
 dynamic_secrets:
   sweep_enabled: true
   sweep_interval: 10s
   insecure_allow_private_network_dynamic_secret_targets: true
+  insecure_allow_plaintext_dynamic_secret_transport: true
 """ % (oidc_port, oidc_port)
 open(p, "w").write(s)
 PY
