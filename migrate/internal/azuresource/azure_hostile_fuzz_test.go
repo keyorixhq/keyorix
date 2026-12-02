@@ -128,6 +128,7 @@ func FuzzAzureSourceHostileEndpoint(f *testing.F) {
 		{Route: 1, Enc: 2},                                    // get: gzip bomb
 		{Route: 1, Status: 16},                                // get: 500 on everything
 		{Route: 0, Redir: 1},                                  // list: redirect to attacker (SSRF sentinel)
+		{Route: 48, Ops: []hostile.Op{{Code: 48, A: 66}}},     // list: duplicate "enabled" key (false then true): importing "off" is correct
 	} {
 		f.Add(hostile.Encode(p))
 	}
@@ -177,10 +178,15 @@ func FuzzAzureSourceHostileEndpoint(f *testing.F) {
 			h.Violate("VALUE-LEAK: the Azure secret value appears in azuresource.List error or log")
 		}
 
-		// ACCEPT-DIRECTION: the disabled secret is never imported, pristine or mutated.
-		for _, e := range entries {
-			if e.value == azOffValue || e.name == "off" {
-				h.Violate("ACCEPT: the disabled Key Vault secret %q was imported", e.name)
+		// ACCEPT-DIRECTION: the disabled secret is never imported while the list response
+		// that marks it enabled=false reached the client unmutated. A mutated list may
+		// legitimately enable it (duplicate key with the last value true, null, deleted or
+		// flipped "enabled"), so the premise is the list delivery, not the program.
+		if azListUnmutated(h) {
+			for _, e := range entries {
+				if e.value == azOffValue || e.name == "off" {
+					h.Violate("ACCEPT: the disabled Key Vault secret %q was imported", e.name)
+				}
 			}
 		}
 
@@ -198,6 +204,18 @@ func FuzzAzureSourceHostileEndpoint(f *testing.F) {
 
 		h.Finish(t.Fatalf)
 	})
+}
+
+// azListUnmutated reports whether the list route was requested and every response to it
+// was served without a mutation, i.e. the client saw "off" with enabled=false.
+func azListUnmutated(h *hostile.Harness) bool {
+	served := h.Served("list")
+	for _, s := range served {
+		if s.Active {
+			return false
+		}
+	}
+	return len(served) > 0
 }
 
 // azHE pairs a raw name with its value for the LIVENESS check.
