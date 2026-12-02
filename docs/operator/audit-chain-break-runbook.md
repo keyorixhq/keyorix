@@ -674,10 +674,31 @@ after the break is not notarised: decide soon.
    | `check` | Printed | Meaning |
    |---|---|---|
    | `not_supplied` | `not checked: pass that file with --anchor` | no `--anchor` given |
-   | `differs` | `DIFFERS from the supplied --anchor (sha256 ...)` | another file: find the one the seal names |
+   | `differs` | `DIFFERS from the supplied --anchor (sha256 ...): that is another file` | another file: find the one the seal names. A **fresh** anchor exported after the seal always reads this (below) |
    | `unauthenticated` | `matches the supplied --anchor, but the file did not authenticate ...` | add `--checkpoint-key-file` (or `--tsa-roots`) |
    | `not_covering` | `matches ..., but it certifies the chain through #N only ...` | the file predates the lost rows and is no evidence for this loss |
    | `matches` | `matches the supplied --anchor, which authenticates and covers the lost range` | the recorded anchor is confirmed |
+
+   The seal's anchor line compares the file you pass with the anchor named **at acceptance**,
+   not with the newest one. `--anchor` takes one file per run, so a verification after the seal
+   needs two runs: one with the acceptance anchor (`matches`, the seal's anchor is confirmed) and
+   one with the fresh anchor exported after it (it authenticates and is cross-checked against the
+   live chain). On its own the fresh one prints, under the seal (PostgreSQL and SQLite, 2026-12-02,
+   an acceptance made with `--anchor`; the digests are the two files'):
+
+   ```text
+   Verdict: SEALED
+   ...
+       anchor sha256 5372b7de7748... (verified at acceptance): DIFFERS from the supplied --anchor (sha256 a7e656ea00be...): that is another file
+   ...
+   External anchor bundle (--anchor):
+     sha256 a7e656ea00be...
+     authenticated and cross-checked against the live chain
+   ```
+
+   The verdict stays SEALED and the exit code 4, and the bundle block under it is the one that
+   says the fresh file is sound. `DIFFERS` there is not an alarm: keep the acceptance anchor
+   with the evidence and pass it too, or the seal's anchor line never reads `matches`.
 
    None of these changes the verdict or the exit code (4). A digest-only anchor that is not
    `matches`, and every `unpinned` span, are listed under "What this run does NOT prove". The
