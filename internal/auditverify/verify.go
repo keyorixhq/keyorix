@@ -660,10 +660,14 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 			} else {
 				// A key rotate-kek replaced cannot authenticate anything signed
 				// since; that is not tamper evidence (#4922). Only a proof the key
-				// itself signed qualifies (stalekey.go); anything else stays BROKEN.
-				stale, err := supersededCheckpointKey(ctx, db, opts.CheckpointKey, hwCP.KeyVersion, cp, result.seals)
+				// itself signed qualifies, and what that proof certified must hold
+				// (stalekey.go); anything else stays BROKEN.
+				stale, err := supersededCheckpointKey(ctx, db, opts.CheckpointKey, hwCP.KeyVersion, result)
 				if err != nil {
 					return err
+				}
+				if result.Verdict == VerdictBroken {
+					return nil
 				}
 				if stale != nil {
 					result.checkpointKeySuperseded = stale
@@ -773,8 +777,9 @@ func buildNotProven(opts Options, result *Result) []string {
 	if s := result.checkpointKeySuperseded; s != nil {
 		notProven = append(notProven, fmt.Sprintf(
 			"the supplied checkpoint key (key version %q) was superseded by %q: the high-water mark, the latest "+
-				"checkpoint and the verification state row were not authenticated, so truncation and rollback below "+
-				"them are not detected by this run", s.supplied, s.current))
+				"checkpoint and the verification state row were not authenticated; only what key transition #%d "+
+				"certified under this key (through event #%d) was checked, so changes after it are not detected by this run",
+			s.supplied, s.current, s.seq, s.headID))
 	}
 	if result.RetentionGap.Present && !result.RetentionGap.Authenticated {
 		notProven = append(notProven, fmt.Sprintf(

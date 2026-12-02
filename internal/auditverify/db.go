@@ -292,6 +292,12 @@ func (d *DB) CheckpointByID(ctx context.Context, id uint64) (*Checkpoint, error)
 	return d.scanCheckpoint(d.sql.QueryRowContext(ctx, d.rebind(checkpointColumns+`WHERE id = ?`), id))
 }
 
+// NextCheckpointAfter returns the audit_checkpoints row with the smallest id
+// greater than id, or (nil, nil) when none exists.
+func (d *DB) NextCheckpointAfter(ctx context.Context, id uint64) (*Checkpoint, error) {
+	return d.scanCheckpoint(d.sql.QueryRowContext(ctx, d.rebind(checkpointColumns+`WHERE id > ? ORDER BY id LIMIT 1`), id))
+}
+
 const checkpointColumns = `SELECT id, chained_events, head_id, head_hash, key_version, signature, ` +
 	`anchor_token, anchored_at, anchor_provider FROM audit_checkpoints `
 

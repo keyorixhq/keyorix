@@ -95,6 +95,35 @@ func (r *staleKeyRig) editHighWater(field int, val string) {
 	r.setMetadata("audit_checkpoint_highwater", strings.Join(parts, "\x1f"))
 }
 
+// zeroLatestCheckpointSig overwrites the newest checkpoint's signature: a
+// DB-only actor cannot sign, only break a signature.
+func (r *staleKeyRig) zeroLatestCheckpointSig() {
+	r.t.Helper()
+	require.NoError(r.t, r.db.Exec(`UPDATE audit_checkpoints SET signature = ? WHERE id = (SELECT MAX(id) FROM audit_checkpoints)`,
+		strings.Repeat("0", 64)).Error)
+}
+
+// appendJunkCheckpoint adds an unsigned checkpoint row claiming version.
+func (r *staleKeyRig) appendJunkCheckpoint(version string) {
+	r.t.Helper()
+	require.NoError(r.t, r.db.Create(&models.AuditCheckpoint{ChainedEvents: 1, HeadID: 1, HeadHash: "junk", KeyVersion: version,
+		Signature: strings.Repeat("0", 64)}).Error)
+}
+
+// lastEventID is the id of the newest audit event.
+func (r *staleKeyRig) lastEventID() uint {
+	r.t.Helper()
+	var ev models.AuditEvent
+	require.NoError(r.t, r.db.Order("id DESC").First(&ev).Error)
+	return ev.ID
+}
+
+// truncateTail deletes every audit event after the second one.
+func (r *staleKeyRig) truncateTail() {
+	r.t.Helper()
+	require.NoError(r.t, r.db.Exec(`DELETE FROM audit_events WHERE id > (SELECT MIN(id) + 1 FROM audit_events)`).Error)
+}
+
 func assertBrokenNotSuperseded(t *testing.T, res *auditverify.Result) {
 	t.Helper()
 	assert.Equal(t, auditverify.VerdictBroken, res.Verdict, res.Reason)
@@ -179,6 +208,175 @@ func runStaleKeyCases(t *testing.T, newRig func(*testing.T) *staleKeyRig) {
 		res := r.verify(fixedCheckpointKey)
 		assertBrokenNotSuperseded(t, res)
 		assert.Contains(t, res.Reason, "high-water mark fails its signature")
+	})
+
+	// REVIEW-4979 F1: the supplied key is the current one; a pending record
+	// it signed plus one broken checkpoint signature must not turn tamper
+	// evidence into "superseded".
+	t.Run("pending transition, mark forged, recorded checkpoint's signature zeroed, is BROKEN under the current key", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		require.NoError(t, r.core.PrepareAuditKeyTransition(r.ctx, ktKey2, "v2"))
+		r.editHighWater(1, "1")
+		r.editHighWater(4, "v2")
+		r.zeroLatestCheckpointSig()
+		assertBrokenNotSuperseded(t, r.verify(fixedCheckpointKey))
+		// A junk row after it, so the "a later checkpoint exists" condition
+		// holds: the recorded checkpoint's digest still catches it.
+		r.appendJunkCheckpoint("v2")
+		res := r.verify(fixedCheckpointKey)
+		assertBrokenNotSuperseded(t, res)
+		assert.Contains(t, res.Reason, "differs from the one key transition #1 recorded")
+	})
+
+	t.Run("pending transition, tail truncated, recorded checkpoint's signature zeroed, is BROKEN under the current key", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		require.NoError(t, r.core.PrepareAuditKeyTransition(r.ctx, ktKey2, "v2"))
+		r.truncateTail()
+		r.editHighWater(4, "v2")
+		r.zeroLatestCheckpointSig()
+		assertBrokenNotSuperseded(t, r.verify(fixedCheckpointKey))
+		r.appendJunkCheckpoint("v2")
+		res := r.verify(fixedCheckpointKey)
+		assertBrokenNotSuperseded(t, res)
+		assert.Contains(t, res.Reason, "truncated below what key transition #1 certified")
+	})
+
+	t.Run("pending transition, tail truncated, junk checkpoint appended, is BROKEN under the current key", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		require.NoError(t, r.core.PrepareAuditKeyTransition(r.ctx, ktKey2, "v2"))
+		r.truncateTail()
+		r.editHighWater(4, "v2")
+		r.appendJunkCheckpoint("v2")
+		res := r.verify(fixedCheckpointKey)
+		assertBrokenNotSuperseded(t, res)
+		assert.Contains(t, res.Reason, "truncated below")
+	})
+
+	t.Run("pending transition, junk checkpoint appended after a later one the key signed, is BROKEN under the current key", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		require.NoError(t, r.core.PrepareAuditKeyTransition(r.ctx, ktKey2, "v2"))
+		r.logEvents(2, 0)
+		_, _, err := r.core.WriteAuditCheckpoint(r.ctx)
+		require.NoError(t, err)
+		r.editHighWater(4, "v2")
+		r.appendJunkCheckpoint("v2")
+		assertBrokenNotSuperseded(t, r.verify(fixedCheckpointKey))
+	})
+
+	t.Run("stale key after rotate-kek, later checkpoints under the new key, is INDETERMINATE", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		r.rotate(ktKey2, "v2")
+		_, _, err := r.core.WriteAuditCheckpoint(r.ctx)
+		require.NoError(t, err)
+		r.logEvents(2, 0)
+		res := r.verify(fixedCheckpointKey)
+		assert.Equal(t, auditverify.VerdictIndeterminate, res.Verdict, res.Reason)
+		assert.Equal(t, auditverify.ReasonCodeCheckpointKeySuperseded, res.ReasonCode)
+		assert.Contains(t, res.Reason, "through event #")
+	})
+
+	// A purge the stale key cannot authenticate (its anchor is signed under the
+	// new key) must not read as truncation below what the record certified,
+	// including when it removed the record's head.
+	t.Run("stale key, retention purge before rotate-kek, is not BROKEN", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.logEvents(4, 30*24*time.Hour)
+		r.certify()
+		_, err := r.core.PurgeAuditLogs(r.ctx, core.AuditLogRetentionConfig{RetentionDays: 7})
+		require.NoError(t, err)
+		_, _, err = r.core.WriteAuditCheckpoint(r.ctx)
+		require.NoError(t, err)
+		r.rotate(ktKey2, "v2")
+		require.Equal(t, auditverify.VerdictValid, r.verify(ktKey2).Verdict, "control: the current key reads VALID")
+		res := r.verify(fixedCheckpointKey)
+		assert.Equal(t, auditverify.VerdictIndeterminate, res.Verdict, res.Reason)
+		assert.True(t, res.RetentionGap.Present && !res.RetentionGap.Authenticated, "fixture: the stale key cannot authenticate the purge")
+	})
+
+	t.Run("stale key, retention purge after rotate-kek removed the record's head, is not BROKEN", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.logEvents(6, 30*24*time.Hour)
+		_, _, err := r.core.WriteAuditCheckpoint(r.ctx)
+		require.NoError(t, err)
+		recHead := r.lastEventID()
+		r.rotate(ktKey2, "v2")
+		_, err = r.core.PurgeAuditLogs(r.ctx, core.AuditLogRetentionConfig{RetentionDays: 7})
+		require.NoError(t, err)
+		_, _, err = r.core.WriteAuditCheckpoint(r.ctx)
+		require.NoError(t, err)
+		var n int64
+		require.NoError(t, r.db.Model(&models.AuditEvent{}).Where("id = ?", recHead).Count(&n).Error)
+		require.Zero(t, n, "fixture: the purge removed the head the transition certified")
+		require.Equal(t, auditverify.VerdictValid, r.verify(ktKey2).Verdict, "control: the current key reads VALID")
+		res := r.verify(fixedCheckpointKey)
+		assert.Equal(t, auditverify.VerdictIndeterminate, res.Verdict, res.Reason)
+		assert.True(t, res.RetentionGap.Present && !res.RetentionGap.Authenticated, "fixture: the stale key cannot authenticate the purge")
+	})
+
+	// REVIEW-4979 L1: the record the old key signed says the chain was already
+	// broken when the key changed; that key must not read "no tamper found".
+	t.Run("stale key, chain broken before rotate-kek, is BROKEN with the recorded reason", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		r.truncateTail()
+		require.Equal(t, auditverify.VerdictBroken, r.verify(fixedCheckpointKey).Verdict, "control: truncation reads BROKEN before the rotation")
+		r.rotate(ktKey2, "v2")
+		r.logEvents(3, 0)
+		_, _, err := r.core.WriteAuditCheckpoint(r.ctx)
+		require.NoError(t, err)
+		res := r.verify(fixedCheckpointKey)
+		assertBrokenNotSuperseded(t, res)
+		assert.Contains(t, res.Reason, "chain was not valid when key transition #1")
+	})
+
+	// The documented residual (INV-AUDITVERIFY-superseded-key-never-tamper-never-valid):
+	// a rotate-back whose later record and every checkpoint the key signed
+	// since are gone, with nothing touched up to the record's head, reads
+	// INDETERMINATE, never VALID. Pinned so a change to it is deliberate.
+	t.Run("rotated back, later record dropped, key's later checkpoint broken, is INDETERMINATE (residual)", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		r.rotate(ktKey2, "v2")
+		_, _, err := r.core.WriteAuditCheckpoint(r.ctx)
+		require.NoError(t, err)
+		r.rotate(fixedCheckpointKey, "v1")
+		r.setMetadata("audit_key_transitions", strings.SplitN(r.metadata("audit_key_transitions"), "\n", 2)[0])
+		r.editHighWater(1, "1")
+		r.editHighWater(4, "v2")
+		r.zeroLatestCheckpointSig()
+		res := r.verify(fixedCheckpointKey)
+		assert.Equal(t, auditverify.VerdictIndeterminate, res.Verdict, res.Reason)
+		assert.Equal(t, auditverify.ReasonCodeCheckpointKeySuperseded, res.ReasonCode)
+		assert.Equal(t, 2, res.ExitCode())
+	})
+
+	t.Run("pending transition, events after its head deleted, junk checkpoint appended, is INDETERMINATE (residual)", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.certify()
+		require.NoError(t, r.core.PrepareAuditKeyTransition(r.ctx, ktKey2, "v2"))
+		r.logEvents(2, 0)
+		require.NoError(t, r.db.Exec(`DELETE FROM audit_events WHERE id > (SELECT MAX(id) - 2 FROM audit_events)`).Error)
+		r.editHighWater(4, "v2")
+		r.appendJunkCheckpoint("v2")
+		res := r.verify(fixedCheckpointKey)
+		assert.Equal(t, auditverify.VerdictIndeterminate, res.Verdict, res.Reason)
+		assert.Equal(t, auditverify.ReasonCodeCheckpointKeySuperseded, res.ReasonCode)
+		assert.Equal(t, 2, res.ExitCode())
 	})
 
 	t.Run("rotated back to the first key, modified mark under it is BROKEN", func(t *testing.T) {

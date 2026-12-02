@@ -22,7 +22,10 @@ const (
 	auditKeyTransitionDomain = "auditkeytrans-v1\x00"
 )
 
-// KeyTransition is one parsed, not yet authenticated record.
+// KeyTransition is one parsed, not yet authenticated record. Certified,
+// ChainValid and Reason are the walk the old key's process ran at prepare:
+// events certified through HeadID (purged ones included) and whether the
+// chain verified then.
 type KeyTransition struct {
 	V            int    `json:"v"`
 	Seq          int    `json:"seq"`
@@ -30,6 +33,9 @@ type KeyTransition struct {
 	NewKID       string `json:"new_kid"`
 	HeadID       uint64 `json:"head_id"`
 	HeadHash     string `json:"head_hash"`
+	Certified    int64  `json:"certified"`
+	ChainValid   bool   `json:"chain_valid"`
+	Reason       string `json:"reason"`
 	CheckpointID uint64 `json:"checkpoint_id"`
 	Checkpoint   string `json:"checkpoint"`
 	// State is the digest of the verification state row the record carries
