@@ -71,8 +71,18 @@
   PostgreSQL pg-gated), and the static guard `internal/core/guards`
   `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt` (a committed change that discards
   its post-commit audit writer's result; exemptions in `docs/audit-discard-exempt.d/`).
+  Since AUDIT-FAILCLOSED-LOGIN-1 (#4718): a login completed by TOTP / recovery code /
+  WebAuthn / passkey / SAML / OIDC commits its session with its login row
+  (`mintAuditedLoginSession`), as do SSO JIT provisioning, impersonation start, the
+  setup-link spend and password-setup consume, and the invitation accept's account and
+  accept steps (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
+  `TestCompleteSAML_LoginRowRefused_NoSession`,
+  `TestProvisionSSOUser_JITRowRefused_NoAccountAndNoSession`,
+  `TestStartImpersonation_RefusedWhenItsRowIsRefused`,
+  `TestCompletePasswordSetup_RefusedWhenItsRowsAreRefused`,
+  `TestCompleteInvitationAccept_AcceptRowRefused_Undone`).
   **Not covered**: the rows the inventory's "Remaining" section lists with a
   reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
-  whole, the login/setup family); a new grant path that does not use
+  whole, MFA/WebAuthn credential lifecycle and step-up); a new grant path that does not use
   `withAuditedMutation` is detected only in the shape the post-commit discard guard
   recognises (its doc comment lists what it does not see).
