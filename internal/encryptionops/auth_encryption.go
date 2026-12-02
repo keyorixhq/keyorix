@@ -169,7 +169,7 @@ func AuthStatusWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) e
 //
 // --force re-runs the full path when the keys already exist; it cannot enable
 // encryption that the configuration disables (F1).
-func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc crypto.PassphraseSource) error {
+func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if err := requireAuthEncryptionEnabled(cfg, "enable"); err != nil {
 		return err
 	}
@@ -187,7 +187,17 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 	// AuthEncryption is never initialized, so IsInitialized() here could never be
 	// true. Initialize (which verifies the passphrase against the existing DEK) and
 	// the lock still run; only the final message differs.
-	alreadyEnabled := authEnc.WrappedDEKExists() && !force
+	keysExist := authEnc.WrappedDEKExists()
+	alreadyEnabled := keysExist && !force
+	// Without keys, Initialize creates them: the audit write goes first. With
+	// keys, Initialize only loads them and checks the passphrase, a refusal, so
+	// the write follows it and the lock below.
+	o := collectOptions(opts)
+	if !keysExist {
+		if err := o.beforeFirstWrite(); err != nil {
+			return err
+		}
+	}
 	if err := authEnc.Initialize(passphrase); err != nil {
 		return fmt.Errorf("failed to initialize auth encryption: %w", err)
 	}
@@ -199,6 +209,9 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 		return withLockContentionHint(err, "a live server or an in-progress rotation/migrate-provider is using this key directory; stop it or wait for it to finish, then retry")
 	}
 	defer authEnc.Shutdown()
+	if err := o.beforeFirstWrite(); err != nil {
+		return err
+	}
 	if alreadyEnabled {
 		fmt.Println("✅ Authentication encryption is already enabled")
 		return nil
@@ -234,7 +247,7 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 // RotateDEKWithSweep sweep-transaction + redo-marker mechanism, ADR-010) — a
 // kill at any point leaves exactly one of the old or new DEK consistently
 // active and every row decryptable under it.
-func RotateAuthEncryptionWithConfig(cfg *config.Config, confirm bool, passSrc crypto.PassphraseSource) error {
+func RotateAuthEncryptionWithConfig(cfg *config.Config, confirm bool, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if !confirm {
 		return fmt.Errorf("key rotation requires --confirm flag. This operation will re-encrypt all authentication data")
 	}
@@ -258,6 +271,9 @@ func RotateAuthEncryptionWithConfig(cfg *config.Config, confirm bool, passSrc cr
 		return err
 	}
 	defer authEnc.Shutdown()
+	if err := collectOptions(opts).beforeFirstWrite(); err != nil {
+		return err
+	}
 
 	fmt.Println("🔄 Starting authentication encryption key rotation...")
 	if err := authEnc.RotateAuthEncryption(passphrase); err != nil {
@@ -270,7 +286,7 @@ func RotateAuthEncryptionWithConfig(cfg *config.Config, confirm bool, passSrc cr
 
 // MigrateAuthDataWithConfig is the testable core of `encryption
 // auth-encryption migrate`.
-func MigrateAuthDataWithConfig(cfg *config.Config, dryRun bool, passSrc crypto.PassphraseSource) error {
+func MigrateAuthDataWithConfig(cfg *config.Config, dryRun bool, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if err := requireAuthEncryptionEnabled(cfg, "migrate"); err != nil {
 		return err
 	}
@@ -295,6 +311,11 @@ func MigrateAuthDataWithConfig(cfg *config.Config, dryRun bool, passSrc crypto.P
 		return err
 	}
 	defer authEnc.Shutdown()
+	if !dryRun {
+		if err := collectOptions(opts).beforeFirstWrite(); err != nil {
+			return err
+		}
+	}
 
 	if dryRun {
 		fmt.Println("🔍 DRY RUN: Analyzing authentication data for migration...")

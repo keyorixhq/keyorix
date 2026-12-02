@@ -1,10 +1,9 @@
 //go:build !windows
 
 // encryption_audit_failclosed_test.go: #4720 for the encryption commands and
-// runAuditedAdminAction. An audit outage refuses a state-changing encryption
-// command with nothing changed; rotate-kek and migrate-provider keep their
-// best-effort admin_cli row because the core key-transition record already
-// gates the key change. The outage is real: a trigger on audit_events refuses
+// runEncryptionopsAuditedAction. An audit outage refuses a state-changing
+// encryption command with nothing changed (rotate-kek and migrate-provider:
+// encryption_audit_refusal_test.go). The outage is real: a trigger on audit_events refuses
 // the insert (setAuditOutage, audit_outage_helpers_test.go).
 //
 // Not t.Parallel(): these tests mutate package-level cobra flag vars, the
@@ -12,7 +11,6 @@
 package admin
 
 import (
-	"bytes"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -22,9 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/keyorixhq/keyorix/internal/crypto"
 	"github.com/keyorixhq/keyorix/internal/encryption"
-	"github.com/keyorixhq/keyorix/internal/encryptionops"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/spf13/cobra"
 )
@@ -161,56 +157,6 @@ func TestClearStaleSaltPending_AuditOutage_RemovesNothing(t *testing.T) {
 	require.Zero(t, code, "stdout:\n%s\nstderr:\n%s", out, stderr)
 	require.NoFileExists(t, testSaltPending)
 	require.Len(t, auditEventsNamed(t, clearStaleSaltEventType), 1)
-}
-
-// TestRotateKEK_AdminAuditOutage_KeyChangeStillRecordedByTransition pins the
-// remainder #4720 keeps on purpose: rotate-kek's key change is gated on the
-// core key-transition record (prepared in system_metadata before any key file
-// is written), so its admin.encryption.rotate_kek row stays best effort: an
-// outage of audit_events leaves the key change done, recorded by the
-// transition, with a printed note and exit 0.
-func TestRotateKEK_AdminAuditOutage_KeyChangeStillRecordedByTransition(t *testing.T) {
-	dir, dbPath := setUpEncryptionCommandTarget(t)
-	setBoolFlag(t, &encRotateKEKConfirm, true)
-	t.Setenv(encryptionops.NewMasterPassphraseEnvVar, "admin-fuzz-new-pass")
-	before := readFileT(t, filepath.Join(dir, "dek.key"))
-	withProbeDB(t, dbPath, func(db *gorm.DB) { setAuditOutage(t, db, "admin.encryption.rotate_kek") })
-
-	out, err := captureStdout(t, func() error { return runEncRotateKEK(nil, nil) })
-	require.NoError(t, err, "output:\n%s", out)
-	require.Contains(t, out, "note: could not record this action to the audit chain")
-	require.NotEqual(t, before, readFileT(t, filepath.Join(dir, "dek.key")), "the DEK must be re-wrapped")
-	withProbeDB(t, dbPath, func(db *gorm.DB) {
-		var n int64
-		require.NoError(t, db.Table("system_metadata").Where("key = ?", "audit_key_transitions").Count(&n).Error)
-		require.EqualValues(t, 1, n, "the key change must be recorded by the core key-transition record")
-		require.Zero(t, countEventsOfType(t, db, "admin.encryption.rotate_kek"))
-	})
-}
-
-// TestMigrateProvider_AdminAuditOutage_KeyChangeStillRecordedByTransition is
-// the same remainder for migrate-provider.
-func TestMigrateProvider_AdminAuditOutage_KeyChangeStillRecordedByTransition(t *testing.T) {
-	dir, dbPath := setUpEncryptionCommandTarget(t)
-	keyFile := filepath.Join(dir, "raw.key")
-	require.NoError(t, os.WriteFile(keyFile, []byte(hex.EncodeToString(bytes.Repeat([]byte{9}, crypto.KEKSize))), 0o600))
-	setBoolFlag(t, &encMPConfirm, true)
-	origType, origPath := encMPToType, encMPToFilePath
-	t.Cleanup(func() { encMPToType, encMPToFilePath = origType, origPath })
-	encMPToType, encMPToFilePath = "file", keyFile
-	before := readFileT(t, filepath.Join(dir, "dek.key"))
-	withProbeDB(t, dbPath, func(db *gorm.DB) { setAuditOutage(t, db, "admin.encryption.migrate_provider") })
-
-	out, err := captureStdout(t, func() error { return runEncMigrateProvider(nil, nil) })
-	require.NoError(t, err, "output:\n%s", out)
-	require.Contains(t, out, "note: could not record this action to the audit chain")
-	require.NotEqual(t, before, readFileT(t, filepath.Join(dir, "dek.key")), "the DEK must be re-wrapped")
-	withProbeDB(t, dbPath, func(db *gorm.DB) {
-		var n int64
-		require.NoError(t, db.Table("system_metadata").Where("key = ?", "audit_key_transitions").Count(&n).Error)
-		require.EqualValues(t, 1, n, "the key change must be recorded by the core key-transition record")
-		require.Zero(t, countEventsOfType(t, db, "admin.encryption.migrate_provider"))
-	})
 }
 
 // TestRotateCommands_NewerRotationProtocol_RefusedBeforeAuditWrite: the two
