@@ -114,6 +114,12 @@ func FuzzEvaluate(f *testing.F) {
 		if st.Grants() && st.State != StateActive && st.State != StateExpiringSoon {
 			t.Fatalf("Grants() true for state %q, which should never grant", st.State)
 		}
+		// A status that does not grant must not carry the licence's features either:
+		// HasFeature checks the state first today, but a caller reading Features directly
+		// would otherwise see an expired or invalid licence's entitlements.
+		if !st.Grants() && len(st.Features) != 0 {
+			t.Fatalf("state %q does not grant but exposes features %v", st.State, st.Features)
+		}
 		if w, known := want[canonical(token)]; known {
 			if st.State != w {
 				t.Fatalf("a token the harness signed evaluated to %q (%s), want %q", st.State, st.Reason, w)
