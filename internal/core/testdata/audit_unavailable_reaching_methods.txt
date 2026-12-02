@@ -135,6 +135,7 @@ SetSecretRetentionOverride
 SetUserRoles
 ShareSecret
 ShareSecretWithGroup
+StartImpersonation
 SuspendInactiveUsers
 SuspendUser
 TransferSecretOwnership

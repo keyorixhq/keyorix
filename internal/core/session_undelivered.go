@@ -88,13 +88,21 @@ func (c *KeyorixCore) revokeUndeliveredSession(ctx context.Context, token string
 				fmt.Sprintf("%s failed for user %d, and the session it may have written could not be looked up: %v; a live session the user never received may exist", origin, userID, err))
 			return err
 		}
-		if err := c.storage.DeleteSession(ctx, row.ID); err != nil {
+		// A revocation is never blocked by the audit log (#4718): the delete commits
+		// with a pending_audit_events record of its row, which is appended after the
+		// commit or left owed for the backfill (withOwedAuditMutation).
+		if err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			if err := tx.DeleteSession(ctx, row.ID); err != nil {
+				return err
+			}
+			c.writeAuditEventFullOn(ctx, tgt, EventUndeliveredSessionRevoked, &uid, nil, nil, ip,
+				fmt.Sprintf("%s failed for user %d after its session %d was written; the undelivered session was deleted", origin, userID, row.ID))
+			return nil
+		}); err != nil {
 			c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
 				fmt.Sprintf("%s failed for user %d after its session %d was written, and deleting it failed: %v; the session is live and was never delivered", origin, userID, row.ID, err))
 			return err
 		}
-		c.writeAuditEventFull(ctx, EventUndeliveredSessionRevoked, &uid, nil, nil, ip,
-			fmt.Sprintf("%s failed for user %d after its session %d was written; the undelivered session was deleted", origin, userID, row.ID))
 		return nil
 	})
 }

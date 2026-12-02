@@ -362,17 +362,12 @@ func (c *KeyorixCore) enforceSessionLimitBestEffort(ctx context.Context, userID 
 }
 
 // mintAuditedLoginSession is mintLoginSession for a login whose success row must
-// commit with its session (#4718, AUDIT-FAILCLOSED-LOGIN-1): the insert and the rows that
-// audit writes through tgt run in ONE withAuditedMutation, the rows last. A row the audit log
-// refuses rolls the session back, and the error wraps ErrMutationAuditUnavailable: no
-// session exists and none is delivered.
-//
-// The rule of session_undelivered.go still holds. An insert error inside the
-// transaction rolls it back, so nothing landed. Only a lost commit acknowledgement
-// (errAuditCommitUnacknowledged) can hide a committed row; the row is then read back
-// by its token, delivered if present (its rows are forwarded off-box only then), and
-// the error stands otherwise. A panic rolls the transaction back and is denied like
-// mintLoginSession's (ErrLoginWritePanicked), with nothing to revoke.
+// commit with its session (#4718, AUDIT-FAILCLOSED-LOGIN-1): the insert and the rows
+// that audit writes through tgt run in ONE withAuditedMutation, the rows last
+// (insertAuditedSession). A row the audit log refuses rolls the session back, and the
+// error wraps ErrMutationAuditUnavailable: no session exists and none is delivered.
+// A panic rolls the transaction back and is denied like mintLoginSession's
+// (ErrLoginWritePanicked), with nothing to revoke.
 func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (session *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -385,31 +380,45 @@ func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, 
 	if err != nil {
 		return nil, err
 	}
-	token := row.SessionToken
-	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		created, err := tx.CreateSession(ctx, row)
-		if err != nil {
-			return err
-		}
-		session = created
-		audit(tgt)
-		return nil
-	})
+	session, err = c.insertAuditedSession(ctx, row, ip, "login", audit)
 	if err != nil {
-		session = nil
-		if _, ok := errors.AsType[*errAuditCommitUnacknowledged](err); !ok {
-			return nil, fmt.Errorf("failed to create session: %w", err)
-		}
-		landed := c.sessionWriteLanded(ctx, token, userID, ip, "login", err)
-		if landed == nil {
-			return nil, fmt.Errorf("failed to create session: %w", err)
-		}
-		c.flushDeliveredAudit(err)
-		row.ID, row.SessionToken = landed.ID, token
-		session = row
+		return nil, fmt.Errorf("failed to create session: %w", err)
 	}
 	c.enforceSessionLimitBestEffort(ctx, userID)
 	return session, nil
+}
+
+// insertAuditedSession inserts row and the audit rows that audit writes through tgt
+// in ONE withAuditedMutation. The rule of session_undelivered.go still holds: an
+// insert error inside the transaction rolls it back, so nothing landed, and only a
+// lost commit acknowledgement (errAuditCommitUnacknowledged) can hide a committed
+// row. That row is read back by its token, delivered if present (its audit rows are
+// forwarded off-box only then), and the error stands otherwise.
+func (c *KeyorixCore) insertAuditedSession(ctx context.Context, row *models.Session, ip, origin string, audit func(tgt auditTarget)) (*models.Session, error) {
+	token, userID := row.SessionToken, row.UserID
+	var created *models.Session
+	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		s, err := tx.CreateSession(ctx, row)
+		if err != nil {
+			return err
+		}
+		created = s
+		audit(tgt)
+		return nil
+	})
+	if err == nil {
+		return created, nil
+	}
+	if _, ok := errors.AsType[*errAuditCommitUnacknowledged](err); !ok {
+		return nil, err
+	}
+	landed := c.sessionWriteLanded(ctx, token, userID, ip, origin, err)
+	if landed == nil {
+		return nil, err
+	}
+	c.flushDeliveredAudit(err)
+	row.ID, row.SessionToken = landed.ID, token
+	return row, nil
 }
 
 // newSessionRow builds (does not write) a session row for userID: fresh token

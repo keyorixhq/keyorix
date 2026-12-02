@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/logging"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -148,22 +149,27 @@ func (c *KeyorixCore) StartImpersonation(ctx context.Context, adminID, targetID 
 		LastSeenAt:             &now,
 		ExpiresAt:              &expiresAt,
 	}
-	created, err := c.createImpersonationSession(ctx, session, ip)
+	// The session and its impersonation.start row commit together (#4718,
+	// AUDIT-FAILCLOSED-LOGIN-1): an impersonation nobody can see in the audit log
+	// must not start, so a refused row rolls the session back and the call returns
+	// ErrMutationAuditUnavailable.
+	created, err := c.createImpersonationSession(ctx, session, ip, func(tgt auditTarget) {
+		c.writeImpersonationEventOn(ctx, tgt, EventImpersonationStart, adminID, targetID, ip,
+			fmt.Sprintf("%s started impersonating %s", admin.Username, target.Username), "")
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create impersonation session: %w", err)
 	}
-	c.writeImpersonationEvent(ctx, EventImpersonationStart, adminID, targetID, ip,
-		fmt.Sprintf("%s started impersonating %s", admin.Username, target.Username), "")
 	return created, target, nil
 }
 
-// createImpersonationSession is createSession for StartImpersonation. A panic
-// in the insert comes back as an error wrapping ErrLoginWritePanicked (#3277
-// follow-up), so the handler answers it exactly like the insert's error ("Failed
-// to start impersonation") instead of the Recovery 500. createSession has
-// already deleted a row that landed, and no token is returned, so no
-// impersonation session survives the failure.
-func (c *KeyorixCore) createImpersonationSession(ctx context.Context, session *models.Session, ip string) (created *models.Session, err error) {
+// createImpersonationSession is insertAuditedSession for StartImpersonation: the
+// session and the rows audit writes commit together. A panic in the insert comes
+// back as an error wrapping ErrLoginWritePanicked (#3277 follow-up), so the handler
+// answers it exactly like the insert's error ("Failed to start impersonation")
+// instead of the Recovery 500. The transaction rolled the row back, and no token is
+// returned, so no impersonation session survives the failure.
+func (c *KeyorixCore) createImpersonationSession(ctx context.Context, session *models.Session, ip string, audit func(tgt auditTarget)) (created *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: impersonation session write for user %d panicked; refusing it like its error: %v\n%s",
@@ -171,7 +177,7 @@ func (c *KeyorixCore) createImpersonationSession(ctx context.Context, session *m
 			created, err = nil, fmt.Errorf("%w: impersonation session write: %v", ErrLoginWritePanicked, r)
 		}
 	}()
-	return c.createSession(ctx, session, ip, "impersonation start")
+	return c.insertAuditedSession(ctx, session, ip, "impersonation start", audit)
 }
 
 // EndImpersonation terminates the impersonation session identified by token,
@@ -216,13 +222,23 @@ func (c *KeyorixCore) EndImpersonation(ctx context.Context, token string) (uint,
 	// of a plain error return when a state-changing storage call fails
 	// mid-operation, reserving the explicit failed-audit-event helper for
 	// pre-mutation authorization denials instead.
-	if err := c.storage.DeleteSession(ctx, session.ID); err != nil {
-		return 0, fmt.Errorf("failed to end impersonation session: %w", err)
-	}
-
+	//
+	// Ending an impersonation is a revocation, so the audit log never blocks it
+	// (#4718, AUDIT-FAILCLOSED-LOGIN-1): the delete commits with a
+	// pending_audit_events record of impersonation.end, appended after the commit
+	// or left owed for the backfill (withOwedAuditMutation). The record rolls
+	// back with a failed delete, so the #G60 ordering above still holds.
 	diff := fmt.Sprintf(`{"duration_seconds":%d,"action_count":%d}`, int64(duration.Seconds()), actions)
 	desc := fmt.Sprintf("impersonation ended after %s (%d action(s))", duration.Round(time.Second), actions)
-	c.writeImpersonationEvent(ctx, EventImpersonationEnd, adminID, targetID, session.IPAddress, desc, diff)
+	if err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.DeleteSession(ctx, session.ID); err != nil {
+			return err
+		}
+		c.writeImpersonationEventOn(ctx, tgt, EventImpersonationEnd, adminID, targetID, session.IPAddress, desc, diff)
+		return nil
+	}); err != nil {
+		return 0, fmt.Errorf("failed to end impersonation session: %w", err)
+	}
 
 	return adminID, nil
 }
@@ -289,6 +305,25 @@ func (c *KeyorixCore) SessionImpersonator(ctx context.Context, token string) *ui
 // writeImpersonationEvent records an audit event with explicit impersonation
 // attribution (ImpersonatedBy = admin, ActingAs = target, Impersonation = true).
 func (c *KeyorixCore) writeImpersonationEvent(ctx context.Context, eventType string, adminID, targetID uint, ip, description, diff string) {
+	c.writeImpersonationEventOn(ctx, c.auditNow(), eventType, adminID, targetID, ip, description, diff)
+}
+
+// writeImpersonationEventOn is writeImpersonationEvent against an explicit audit
+// target (audit_target.go). A panic building or emitting the event is recovered
+// the way writeAuditEventOutcomeOn recovers it: a fail-closed target fails (the
+// start rolls back), an owing target records the failure (the end's row is not lost
+// silently), and the best-effort case only logs.
+func (c *KeyorixCore) writeImpersonationEventOn(ctx context.Context, tgt auditTarget, eventType string, adminID, targetID uint, ip, description, diff string) {
+	defer func() {
+		if r := recover(); r != nil {
+			logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeImpersonationEventOn panicked building/emitting audit event %q: %v", eventType, r), "event_type", eventType)
+			if tgt.sink != nil && tgt.sink.owing {
+				tgt.sink.failOwed(fmt.Errorf("audit write panicked: %v", r))
+			} else {
+				tgt.sink.fail(eventType, fmt.Errorf("audit write panicked: %v", r))
+			}
+		}
+	}()
 	t := true
 	ab, ta := adminID, targetID
 	event := &models.AuditEvent{
@@ -303,7 +338,7 @@ func (c *KeyorixCore) writeImpersonationEvent(ctx context.Context, eventType str
 		ActingAs:       &ta,
 		Impersonation:  true,
 	}
-	c.emitAudit(ctx, event)
+	c.emitAuditOn(ctx, tgt, event)
 }
 
 // writeImpersonationDeniedEvent records a REFUSED impersonation attempt
