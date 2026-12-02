@@ -1,0 +1,15 @@
+diff --git a/internal/config/database_tls.go b/internal/config/database_tls.go
+index 3b9c8b8977..3de00edc0a 100644
+--- a/internal/config/database_tls.go
++++ b/internal/config/database_tls.go
+@@ -636,7 +636,9 @@ func parseKeywordValueDSN(s string) (map[string]string, error) {
+ 		if key == "" {
+ 			return nil, errors.New("invalid keyword/value connection string: empty keyword")
+ 		}
+-		settings[key] = val
++		if _, dup := settings[key]; !dup {
++			settings[key] = val
++		}
+ 	}
+ 	return settings, nil
+ }
