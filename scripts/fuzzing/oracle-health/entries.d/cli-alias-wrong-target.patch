@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/flag_aliases.go b/cli/cmd/flag_aliases.go
+index 7d41c83330..8440dba9a1 100644
+--- a/cli/cmd/flag_aliases.go
++++ b/cli/cmd/flag_aliases.go
+@@ -54,7 +54,7 @@ func addScopeFlagAliases(c *cobra.Command) {
+ 		}
+ 		for _, name := range family {
+ 			if name != defined[0] {
+-				alias[name] = defined[0]
++				alias[name] = family[len(family)-1]
+ 			}
+ 		}
+ 	}

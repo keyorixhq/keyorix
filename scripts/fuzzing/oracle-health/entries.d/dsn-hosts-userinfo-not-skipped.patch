@@ -1,0 +1,14 @@
+diff --git a/internal/core/dsn/dsn.go b/internal/core/dsn/dsn.go
+index 3bbeef3a74..a2afb40f44 100644
+--- a/internal/core/dsn/dsn.go
++++ b/internal/core/dsn/dsn.go
+@@ -224,9 +224,6 @@ func uriStyleHosts(dsn string) []string {
+ 	if !ok {
+ 		return nil
+ 	}
+-	if i := strings.IndexAny(p, "@/"); i >= 0 && p[i] == '@' {
+-		p = p[i+1:]
+-	}
+ 	// mongo reading: the authority up to '/' or '?', split on ',', each element
+ 	// decoded, then host:port / [v6]:port split.
+ 	end := strings.IndexAny(p, "/?")
