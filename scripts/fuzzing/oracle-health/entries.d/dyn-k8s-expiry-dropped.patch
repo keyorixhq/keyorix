@@ -1,0 +1,13 @@
+diff --git a/internal/dynamic/kubernetes.go b/internal/dynamic/kubernetes.go
+index 20b8593871..c5831e0586 100644
+--- a/internal/dynamic/kubernetes.go
++++ b/internal/dynamic/kubernetes.go
+@@ -472,7 +472,7 @@ func (m *realK8sMinter) mintToken(ctx context.Context, namespace, serviceAccount
+ 	// a missing, unparsable or already-past expirationTimestamp is an error.
+ 	expiry, err := time.Parse(time.RFC3339, out.Status.ExpirationTimestamp)
+ 	if err != nil {
+-		return "", time.Time{}, fmt.Errorf("TokenRequest returned a missing or invalid expirationTimestamp")
++		return out.Status.Token, time.Time{}, nil
+ 	}
+ 	if !expiry.After(time.Now()) {
+ 		return "", time.Time{}, fmt.Errorf("TokenRequest returned an expirationTimestamp in the past")
