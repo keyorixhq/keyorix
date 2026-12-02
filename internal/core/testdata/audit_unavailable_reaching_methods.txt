@@ -21,6 +21,7 @@ BulkRenameSecrets
 BulkRotateSecrets
 ClassifyMachineIdentity
 ClassifyMachineToken
+ClassifyMachineTokenByID
 ClassifySecret
 CloneEnvironment
 CloseAccessReviewCampaign
@@ -36,6 +37,7 @@ CreateFolder
 CreateGroup
 CreateMachineIdentity
 CreateNotificationChannel
+CreateOIDCBinding
 CreateOwnPAT
 CreateProject
 CreateProjectWithEnvs
@@ -52,6 +54,7 @@ CreateUserWithOneTimePassword
 CreateUserWithSetupLink
 DeleteAlertEscalationPolicy
 DeleteNotificationChannel
+DeleteOIDCBinding
 DeleteRotationPolicy
 DeleteSecret
 DeleteSecretWithPermissionCheck
