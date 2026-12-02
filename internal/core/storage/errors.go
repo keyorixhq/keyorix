@@ -241,6 +241,11 @@ var ErrDuplicateRejectionReasonTemplateName = errors.New("a rejection reason tem
 // secret_templates.name (ERRMAP-DUP-NAME-DEC-1).
 var ErrDuplicateSecretTemplateName = errors.New("a secret template with this name already exists")
 
+// ErrDuplicateAlertEscalationPolicyName is returned (wrapped) by
+// CreateAlertEscalationPolicy and UpdateAlertEscalationPolicy when the write collides with
+// the unique index on alert_escalation_policies.name (ERRMAP-DUP-NAME-DEC-1).
+var ErrDuplicateAlertEscalationPolicyName = errors.New("an alert escalation policy with this name already exists")
+
 // ErrDuplicateSecretVersion is returned (wrapped) by CreateSecretVersion when the insert
 // collides with the unique index on (secret_node_id, version_number). RotateSecret's
 // GetLatestSecretVersion -> +1 -> storeSecretVersion sequence is a read-then-write race
