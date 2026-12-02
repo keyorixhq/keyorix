@@ -3,6 +3,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -46,9 +47,9 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 	// steps that had succeeded. The steps are independent, so a failure is
 	// recorded (the first error is returned) and the remaining steps still run.
 	// A failed step contributes 0 to the result (record zeroes it even if a
-	// storage implementation returned a count with its error); the result and the
-	// data.purged audit row are built only after this transaction committed, so
-	// they count only rows that are really gone.
+	// storage implementation returned a count with its error); the result is
+	// returned only once this transaction committed, so it counts only rows that
+	// are really gone.
 	res := &PurgeResult{}
 	var firstErr error
 	record := func(n int64, err error) int64 {
@@ -61,7 +62,13 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 		return n
 	}
 
-	txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	//
+	// #4718: the data.purged row is written through the same transaction, last
+	// (withAuditedMutation, fail closed): a purge that removed records commits
+	// with its row or not at all. A purge that removed nothing writes no row and
+	// commits nothing (errNothingRemoved). A failed step contributes 0, so the row
+	// counts only rows that are really gone.
+	txErr := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		hold, err := tx.GetActiveLegalHold(ctx)
 		if err != nil {
 			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
@@ -73,18 +80,25 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 		res.Projects = record(tx.PurgeDeletedProjectsBefore(ctx, before))
 		res.Environments = record(tx.PurgeDeletedEnvironmentsBefore(ctx, before))
 		res.Secrets = record(tx.PurgeDeletedSecretsBefore(ctx, before))
+		if res.Total() == 0 {
+			return errNothingRemoved
+		}
+		sysCtx := WithActorType(ctx, ActorTypeSystem)
+		c.writeAuditEventFullOn(sysCtx, tgt, "data.purged", nil, nil, nil, "",
+			fmt.Sprintf("retention purge removed %d soft-deleted records (users=%d, projects=%d, environments=%d, secrets=%d) older than %s",
+				res.Total(), res.Users, res.Projects, res.Environments, res.Secrets, before.UTC().Format(time.RFC3339)))
 		return nil
 	})
+	if errors.Is(txErr, errNothingRemoved) {
+		return &PurgeResult{}, firstErr
+	}
 	if txErr != nil {
 		return &PurgeResult{}, txErr
 	}
-
-	if res.Total() > 0 {
-		sysCtx := WithActorType(ctx, ActorTypeSystem)
-		c.writeAuditEvent(sysCtx, "data.purged", nil, nil,
-			fmt.Sprintf("retention purge removed %d soft-deleted records (users=%d, projects=%d, environments=%d, secrets=%d) older than %s",
-				res.Total(), res.Users, res.Projects, res.Environments, res.Secrets, before.UTC().Format(time.RFC3339)))
-	}
-
 	return res, firstErr
 }
+
+// errNothingRemoved ends a retention purge's audited transaction that removed
+// nothing: there is no row to write, so withAuditedMutation would refuse the
+// commit, and there is nothing to commit. Callers read it as success.
+var errNothingRemoved = errors.New("retention purge removed nothing")

@@ -279,6 +279,8 @@ func TestInviteMember_OpenActivationFailure_RevertsOrphanedActiveMembership(t *t
 		return m.ID == 51 && m.State == MembershipRevoked && m.RevokedAt != nil
 	}), MembershipActive).Return(true, nil)
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
+	// #4718: the revert owes its membership.activation_reverted row.
+	store.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	stubActiveActors(store) // the acting user is active (#4159)
 	m, err := c.InviteMember(ctx, 1, 2, "project_viewer", 9, 0, false)
@@ -332,6 +334,8 @@ func TestTransitionMembership_ActivationFailure_RevertsToPriorState(t *testing.T
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 
 	stubActiveActors(store) // the acting user is active (#4159)
+	// #4718: the revert owes its membership.activation_reverted row.
+	store.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil).Maybe()
 	m, err := c.TransitionMembership(ctx, 1, 50, MembershipActive, 9, false)
 
 	require.Error(t, err)
@@ -467,6 +471,8 @@ func TestTransitionMembership_RevokeRefusedForLastAdmin_RevertsAndReturnsError(t
 		return x.State == MembershipActive
 	}), MembershipRevoked).Return(true, nil).Once()
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
+	// #4718: the revoke and the revert each owe their membership row.
+	store.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	stubActiveActors(store) // the acting user is active (#4159)
 	out, err := c.TransitionMembership(ctx, 1, 50, MembershipRevoked, 9, false)

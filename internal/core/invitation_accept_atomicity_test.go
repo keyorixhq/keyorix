@@ -19,6 +19,8 @@ import (
 // completeInvitationAccept uses when inv.SystemRole == "" && inv.AssignmentsJSON == "").
 func failOnceCreateProjectMembershipStorage(inner storage.Storage, armed *bool) storage.Storage {
 	return hooked(inner, &storeHooks{
+		// The membership is created inside its own audited transaction (#4718).
+		WrapTx: true,
 		CreateProjectMembership: func(next storage.Storage, ctx context.Context, m *models.ProjectMembership) (*models.ProjectMembership, error) {
 			if *armed {
 				*armed = false
