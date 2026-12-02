@@ -39,9 +39,10 @@ var reviewedEquivalents = map[string][]string{
 	// DecryptChunked documents that chunks may arrive out of order; the
 	// fieldswap keeps every chunk and only changes arrival order.
 	"aead-chunked-stream": slices.Concat(jsonMemberNames, jsonWhitespace, aeadUnsignedMetadata, []string{`|fieldswap\[0\]`}),
-	// Unused trailing bits of the last base64url character of the payload.
+	// Unused trailing bits of the last base64url character of the payload
+	// (which record has them depends on its payload length mod 3).
 	"audit-seal-records":    {"line1/payload|bitflip"},
-	"audit-key-transitions": {"line1/payload|bitflip"},
+	"audit-key-transitions": {"line0/payload|bitflip", "line1/payload|bitflip"},
 	// Normalize folds case and separators and trims surrounding whitespace.
 	"recoverykey-entered-key": {"|bitflip", "|del", "|extend+0x0a", "|extend+0x20", "|prepend+space"},
 	// The MAC is compared after hex decoding, so hex case is free.

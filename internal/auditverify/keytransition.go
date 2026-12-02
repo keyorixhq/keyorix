@@ -35,7 +35,7 @@ type KeyTransition struct {
 	HeadHash     string `json:"head_hash"`
 	Certified    int64  `json:"certified"`
 	ChainValid   bool   `json:"chain_valid"`
-	Reason       string `json:"reason"`
+	Reason       string `json:"reason,omitempty"`
 	CheckpointID uint64 `json:"checkpoint_id"`
 	Checkpoint   string `json:"checkpoint"`
 	// State is the digest of the verification state row the record carries
