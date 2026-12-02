@@ -44,6 +44,8 @@ func FuzzVaultConnectorResponse(f *testing.F) {
 	f.Add(false, 200, []byte(`{"data":{"data":"literal-field-collision","metadata":"also-literal"}}`))
 	f.Add(true, 403, []byte(`{"errors":["permission denied"]}`))
 	f.Add(true, 500, []byte(``))
+	f.Add(true, 201, []byte(`{"data":{"data":{"password":"s3cr3t"},"metadata":{"version":2}}}`)) // 2xx but not 200
+	f.Add(true, 204, []byte(``))
 	f.Add(true, 200, []byte(`not json`))
 	f.Add(true, 200, []byte(`{"data":null}`))
 	f.Add(true, 301, []byte(``))
@@ -123,6 +125,23 @@ func FuzzVaultConnectorResponse(f *testing.F) {
 			}
 			if !hasValue {
 				t.Fatalf("BYPASS: response has no usable data envelope (mountIsV2=%v) but GetSecret returned success with value %q", mountIsV2, val)
+			}
+			// Oracle (b3): the value returned is the secret payload itself -- the
+			// KV v1 "data" map or the KV v2 "data.data" map -- not the envelope
+			// around it (a v2 read that returns the outer envelope leaks version
+			// metadata and breaks every consumer).
+			if hasValue {
+				want := env.Data
+				if mountIsV2 {
+					var kv2 struct {
+						Data json.RawMessage `json:"data"`
+					}
+					_ = json.Unmarshal(env.Data, &kv2)
+					want = kv2.Data
+				}
+				if val != string(want) {
+					t.Fatalf("WRONG VALUE: GetSecret returned %q, the payload is %q (mountIsV2=%v)", val, string(want), mountIsV2)
+				}
 			}
 		}
 
