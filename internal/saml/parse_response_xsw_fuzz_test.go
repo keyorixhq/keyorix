@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/xml"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -138,6 +139,13 @@ func FuzzParseResponseXSW(f *testing.F) {
 	f.Add(uint8(0), uint16(len(signedXML)/2), []byte("x"))                       // comment mid-document
 	f.Add(uint8(2), uint16(len(signedXML)-len("</samlp:Response>")), []byte("")) // evil assertion near end
 	f.Add(uint8(1), uint16(0), []byte("<x/>"))
+	// Structural-injection seeds: a foreign-namespace Assertion/Subject/NameID, a
+	// NameID child, and a second Assertion injected directly under the Response.
+	f.Add(uint8(1), uint16(len(signedXML)-len("</samlp:Response>")), []byte(`<a:Assertion xmlns:a="urn:x:other"><a:Subject><a:NameID>evil</a:NameID></a:Subject></a:Assertion>`))
+	f.Add(uint8(1), uint16(len(signedXML)-len("</samlp:Response>")), []byte(`<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><saml:Subject><saml:NameID>evil</saml:NameID></saml:Subject><saml:Conditions/></saml:Assertion>`))
+	f.Add(uint8(1), uint16(len(signedXML)-len("</samlp:Response>")), []byte(`<saml:EncryptedAssertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"/>`))
+	f.Add(uint8(1), uint16(len(signedXML)), []byte(`<second/>`))
+	f.Add(uint8(0), uint16(strings.Index(string(signedXML), originalSubject)+4), []byte("x"))
 
 	f.Fuzz(func(t *testing.T, op uint8, off uint16, blob []byte) {
 		x := string(signedXML)
@@ -171,6 +179,34 @@ func FuzzParseResponseXSW(f *testing.F) {
 		}
 		if info == nil {
 			t.Fatalf("ParseResponse returned nil error but nil AssertionInfo (op=%d off=%d)", op, off)
+		}
+		// Independent accept-direction shape reference: a response that verified must
+		// still contain exactly the one signed Assertion/Subject/Conditions/NameID and
+		// no EncryptedAssertion or extra root, however the mutation spelled them. The
+		// production strict-shape walk is defence in depth the subject check alone
+		// cannot see (the library returns the signed assertion regardless).
+		counts := map[string]int{}
+		roots, depth := 0, 0
+		dec := xml.NewDecoder(strings.NewReader(x))
+		for {
+			tok, derr := dec.Token()
+			if derr != nil {
+				break
+			}
+			switch e := tok.(type) {
+			case xml.StartElement:
+				if depth == 0 {
+					roots++
+				}
+				depth++
+				counts[e.Name.Local]++
+			case xml.EndElement:
+				depth--
+			}
+		}
+		if roots != 1 || counts["Assertion"] != 1 || counts["Subject"] != 1 || counts["Conditions"] != 1 || counts["NameID"] != 1 || counts["EncryptedAssertion"] != 0 {
+			t.Fatalf("SAML XSW SHAPE BYPASS: verified response has roots=%d Assertion=%d Subject=%d Conditions=%d NameID=%d EncryptedAssertion=%d (op=%d off=%d)",
+				roots, counts["Assertion"], counts["Subject"], counts["Conditions"], counts["NameID"], counts["EncryptedAssertion"], op, off)
 		}
 		if info.Subject != originalSubject {
 			t.Fatalf("SAML XSW BYPASS: mutated response verified with subject %q, but only the signed subject %q may verify (op=%d off=%d)", info.Subject, originalSubject, op, off)
