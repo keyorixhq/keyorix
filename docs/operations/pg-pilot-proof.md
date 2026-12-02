@@ -437,6 +437,78 @@ it is not committed.
 
 Item 3: **NOT RUN** (sandbox: no pty); every row of 5.3 is pending.
 
+### 5.4 Lost admin with an SSO-created account
+
+[j5-lost-admin.md](../operator/j5-lost-admin.md) for an install whose only administrator was created by
+the identity provider. `scripts/drills/recover-admin-sso.sh` (new, with a row in
+`scripts/drills/README.md`) walks it on SQLite and on PostgreSQL:
+
+```
+DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=<file holding the url of an empty database> \
+  DRILL_SERVER_BIN=<keyorix-server> DRILL_CLI_BIN=<keyorix> scripts/drills/recover-admin-sso.sh   # RECOVER ADMIN SSO DRILL PASSED
+```
+
+**What is real and what is seeded.** There is no identity provider in the session, so the account is
+written into the database in the shape a JIT-provisioned SSO account has (the shape of
+`server/admin/recover_admin_sso_only_test.go`, which runs on in-memory SQLite only): a provider-scoped
+external id, no password hash, admin held through an IdP-synced group and no direct role. That is SQL
+(`INSERT INTO users / groups / group_roles / user_groups`, then `UPDATE users SET is_active = false` for the
+bootstrap admin so that the SSO account is the only active administrator). Every step after that is the
+product's own commands. The IdP login itself (Keycloak) is `scripts/e2e/journeys/journey5_sso_login_test.go`
+and needs the e2e VM.
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| SSO-1 | seed through the CLI (local admin, MFA, 3 secrets, share, machine token), stop; insert the SSO account `ada` (external id `sso:corp:corp\|123`, empty password hash, active), group `idp-admins` with the built-in `admin` role, `ada` in the group; disable the bootstrap admin | the SSO account is the only active administrator, with no direct role | user id 3, 0 direct `user_roles` rows | PASS |
+| SSO-2 | start; `keyorix login --username ada` with a password | refused: the account has none | refused | PASS |
+| SSO-3 | stop; `admin verify-audit`; `admin recovery-key rotate` | VALID; a key | VALID; key (not printed) | PASS |
+| SSO-4 | `printf '%s' '<key>' \| admin recover-admin --user ada@corp.example --recovery-key -` | one-time password, expiry | `Recovered admin account: ada (user id 3).`, a one-time password, `Expires: ... (UTC)`; exit 0 | PASS |
+| SSO-5 | `admin verify-audit`; the account's external id | VALID, two events longer; id unchanged | VALID, the chain grew by 2; `sso:corp:corp\|123` unchanged | PASS |
+| SSO-6 | restart; `keyorix login --username ada` with the one-time password; `keyorix project list` | a setup session that can do nothing else | `Finish account setup before continuing: change your password and enrol a second factor (MFA), in either order. (HTTP 403)`, exit 4 | PASS |
+| SSO-7 | `keyorix mfa enroll`, `keyorix mfa activate`, `keyorix change-password` (the documented environment variables) | MFA on, setup ended | `MFA enabled`, then `session has ended` | PASS |
+| SSO-8 | the one-time password; the new password alone; the new password and a code; then `keyorix user list` and `keyorix secret get --id 1 --show-value` | refused; refused; full access | refused; refused; both work; external id still `sso:corp:corp\|123` | PASS |
+| SSO-9 | `keyorix audit logs`; stop; `admin verify-audit` | `admin.recover_admin` (host user named) and `auth.account_setup_completed`; VALID | present; `Verdict: VALID` | PASS |
+
+The same script passed on SQLite in a separate run (a temporary SQLite file, not this database).
+
+Item 4a: **PASS** on PostgreSQL. Not shown, and still pending: the IdP login and the group sync that
+precede and follow it (does the next SSO login keep the recovered password and the admin group), and the
+SCIM-provisioned variant (`pending_first_login`).
+
+### 5.5 Accept-loss drill step 6 on PostgreSQL
+
+`DRILL_BACKEND=postgres scripts/drills/accept-loss.sh` on this database: **ACCEPT-LOSS DRILL PASSED**
+(steps 1 to 5, 7, 8 and 9 run; step 6 ends in `SKIP postgres`, see below).
+
+Step 6 is the host witness file (`.audit-highwater-witness`, AUDIT-SEAL-TAILS-1 finding 2): its leg
+rolls the database's metadata back below the witness and deletes rows, so that only the witness still
+certifies the tail. **It cannot run natively on PostgreSQL, and what is missing is the witness itself.**
+`wireAuditHighWaterWitness` (`server/wire_audit.go`) sets the witness path only for `storage.type`
+`local` or `sqlite`, from the database file's path (`auditverify.WitnessPath(dbPath)`, a file "sibling to
+the database"); a PostgreSQL install has no database file to put one next to, and nothing writes one.
+[audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md) section 8 ("Whole-trail rollback") already says what that
+means ("PostgreSQL ... Not detected"). The comment in that function gives as its reason that PostgreSQL
+installs "have no `admin restore` path"; section 2 above shows they do, so the reason is stale even though
+the behaviour is documented.
+
+What changed in the drill: the skip is no longer taken on trust. After steps 1 to 5 (server running,
+checkpoints, a seal, `rotate-kek`) the drill runs `find <instance directory> -name
+.audit-highwater-witness` and fails if it finds one, because then step 6 has something to check and needs
+its leg (the SQLite leg is the model). On this run:
+
+```
+==> 6. witness above the database (finding 2)
+    ok: no .audit-highwater-witness exists in the instance directory after steps 1-5
+SKIP postgres: step 6 (witness above the database): PostgreSQL installs have no host witness file (checked above); the property is SQLite only ...
+```
+
+To run step 6 on PostgreSQL the product needs a witness location for PostgreSQL installs (a data
+directory or a config key) and the wiring and `admin restore` / `accept-loss` reads that follow from it.
+That is a change in `server/` and `internal/auditverify`, outside this pass; it is a product decision, not
+a test gap.
+
+Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
+
 ## Existing drills, run on PostgreSQL in the same session
 
 Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
