@@ -99,10 +99,9 @@ func TestCTAReview_DeleteLastTwoConnectRefGrants_CrossReplicaPostgres(t *testing
 	require.EqualValues(t, 1, grantsLeft(),
 		"#4968: both of the connector's last two grants were deleted under an audit outage, so it is unscoped "+
 			"(every principal may read it) although no widening row was written")
-	switch {
-	case errA == nil:
+	if errA == nil {
 		require.ErrorIs(t, errB, ErrMutationAuditUnavailable, "the later delete is the widening one and must fail closed")
-	default:
+	} else {
 		require.ErrorIs(t, errA, ErrMutationAuditUnavailable, "the later delete is the widening one and must fail closed")
 		require.NoError(t, errB)
 	}
