@@ -69,3 +69,34 @@ Verdict: VALID   (anchor authenticated)                            [exit 0]
 
 Item 1: **PASS**. 1.6 is a PASS only because the test database has no TLS; the verify-full variant is
 listed under "Pending e2e VM".
+
+## 2. Backup and restore drill
+
+Same instance as item 1 (server stopped for the anchor, key and verdicts). The database is wiped by
+`DROP SCHEMA public CASCADE; CREATE SCHEMA public;` behind the server's back, the step
+[upgrade-rollback.md](../operator/upgrade-rollback.md) 4B names.
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| 2.1 | `keyorix-server admin audit export-checkpoint` and `export-checkpoint-key` (off-host anchor) | files written | exit 0 each | PASS |
+| 2.2 | `keyorix-server admin backup --output ./backup.tar.gz --config ./keyorix.yaml` | archive | `Backup written to ./backup.tar.gz (80 table(s), 224 row(s) total, 2 key file(s))`; exit 0 | PASS |
+| 2.3 | the same command again, same path | refuses to overwrite | exit 1 | PASS |
+| 2.4 | `verify-audit` at backup time | VALID | `chained events: 44` (includes the backup's own `admin.backup_created`) | PASS |
+| 2.5 | wipe the database | empty | `verify-audit` now says `relation "audit_events" does not exist`, exit 3 | PASS |
+| 2.6 | `admin restore --input ./backup.tar.gz` on the same host (key files still there) | refused | `Error: key file "keys/kek.salt" already exists and is not empty -- restore refuses to overwrite it (pass --overwrite-existing ...)`; exit 1 | PASS |
+| 2.7 | `admin restore --input ./backup.tar.gz --overwrite-existing` | restores, verifies | `Restored 80 table(s), 224 row(s), 2 key file(s)`, `verify-audit on the restored database: VALID`; exit 0 | PASS |
+| 2.8 | `admin restore --input ./backup.tar.gz` again (database now has data) | refused | `Error: target Postgres database already has 80 table(s) -- restore refuses to overwrite it (pass --overwrite-existing ...)`; exit 1 | PASS |
+| 2.9 | `admin restore ... --overwrite-existing` again | refused, nothing changed | `Error: the restore target database holds data (tables with rows: ...) ... pass --replace-existing-data as well`; exit 1 | PASS |
+| 2.10 | `verify-audit` on the restored database | VALID, 44 events | `chained events: 44` | PASS |
+| 2.11 | `verify-audit --anchor ./checkpoint-export.json --checkpoint-key-file ./checkpoint.key` | VALID, anchor authenticated | exit 0 | PASS |
+| 2.12 | start the server on the restored database; admin login with password and TOTP; all three secrets decrypt to the written values (secret 1 at its latest version, three versions); share intact; machine token reads secret 1 | all work | all work | PASS |
+| 2.13 | `keyorix secret create` after the restore, then `keyorix audit verify --full` and `admin verify-audit` | new events chain onto the restored head | `chained events: 44 -> 54`, VALID online and offline | PASS |
+
+A restore onto a replacement host (no key files, a second empty database), a one-byte-flipped archive
+and a stale backup over a newer database are the legs of `scripts/drills/backup-restore.sh`, which
+passed on PostgreSQL in the same session (see "Existing drills" below).
+
+Item 2: **PASS**. Note for operators: after a database loss on the **same** host the plain command of
+[SELF_HOSTING.md](../SELF_HOSTING.md#5-backup-and-restore) is refused because the key files exist
+(step 2.6); `--overwrite-existing` moves them aside (`*.pre-restore-<timestamp>`) and is the documented
+flag for that case. On a replacement host no flag is needed.
