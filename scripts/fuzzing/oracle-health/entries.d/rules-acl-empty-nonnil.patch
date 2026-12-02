@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/secret_acl_codec.go b/internal/core/rules/secret_acl_codec.go
+index 747a6d322..e6d23d051 100644
+--- a/internal/core/rules/secret_acl_codec.go
++++ b/internal/core/rules/secret_acl_codec.go
+@@ -6,7 +6,7 @@ import "encoding/json"
+ // An empty or invalid column yields nil.
+ func DecodeSecretACLPerms(raw string) []string {
+ 	if raw == "" {
+-		return nil
++		return []string{}
+ 	}
+ 	var out []string
+ 	if err := json.Unmarshal([]byte(raw), &out); err != nil {

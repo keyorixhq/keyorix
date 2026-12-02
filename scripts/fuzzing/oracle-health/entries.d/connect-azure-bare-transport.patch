@@ -1,0 +1,13 @@
+diff --git a/internal/connect/azurekv.go b/internal/connect/azurekv.go
+index cbea500ea..9a0e32af4 100644
+--- a/internal/connect/azurekv.go
++++ b/internal/connect/azurekv.go
+@@ -91,7 +91,7 @@ func (c *AzureKeyVaultConnector) client(ctx context.Context) (azSecretGetter, er
+ // exact client this backend uses, not a re-built copy of its transport.
+ func azureKVHTTPClient() *http.Client {
+ 	return &http.Client{
+-		Transport:     newAzureHardenedTransport(azureBaseTransport()),
++		Transport:     azureBaseTransport(),
+ 		CheckRedirect: refuseRedirect,
+ 	}
+ }

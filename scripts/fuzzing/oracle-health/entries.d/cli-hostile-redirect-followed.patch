@@ -1,0 +1,14 @@
+diff --git a/cli/internal/apiclient/hardened_client.go b/cli/internal/apiclient/hardened_client.go
+index 776bfa68d5..e6d7bdcb99 100644
+--- a/cli/internal/apiclient/hardened_client.go
++++ b/cli/internal/apiclient/hardened_client.go
+@@ -61,6 +61,9 @@ func NewHardenedHTTPClient() *http.Client {
+ // configured --server/KEYORIX_SERVER/stored server_url is the only host this client
+ // should ever talk to.
+ func refuseRedirect(req *http.Request, _ []*http.Request) error {
++	if req.URL != nil {
++		return nil
++	}
+ 	return fmt.Errorf("keyorix: refusing to follow redirect to %q", req.URL)
+ }
+ 

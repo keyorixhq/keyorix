@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -111,17 +112,27 @@ func (c *KeyorixCore) CreateOIDCBinding(ctx context.Context, projectID, machineI
 	if err != nil {
 		return nil, err
 	}
-	b, err := c.storage.CreateOIDCBinding(ctx, &models.MachineIdentityOIDCBinding{
-		MachineIdentityID: machineID,
-		Issuer:            strings.TrimSpace(issuer),
-		Subject:           strings.TrimSpace(subject),
-		CreatedBy:         actorID,
-		CreatedAt:         c.now(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create OIDC binding (already bound?): %w", err)
+	// #4718: the binding and its machine_identity.oidc_bound row commit in ONE
+	// transaction (fail closed): a binding hands a workload the machine's
+	// authority, so an audit log that refuses the row binds nothing.
+	var b *models.MachineIdentityOIDCBinding
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		var cerr error
+		b, cerr = tx.CreateOIDCBinding(ctx, &models.MachineIdentityOIDCBinding{
+			MachineIdentityID: machineID,
+			Issuer:            strings.TrimSpace(issuer),
+			Subject:           strings.TrimSpace(subject),
+			CreatedBy:         actorID,
+			CreatedAt:         c.now(),
+		})
+		if cerr != nil {
+			return fmt.Errorf("failed to create OIDC binding (already bound?): %w", cerr)
+		}
+		c.logMachineEventOn(ctx, tgt, "machine_identity.oidc_bound", m, actorID)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	c.logMachineEvent(ctx, "machine_identity.oidc_bound", m, actorID)
 	return b, nil
 }
 
@@ -147,9 +158,14 @@ func (c *KeyorixCore) DeleteOIDCBinding(ctx context.Context, projectID, machineI
 	if b.MachineIdentityID != machineID {
 		return notFoundAs(ErrMachineIdentityNotFound, "binding not found")
 	}
-	if err := c.storage.DeleteOIDCBinding(ctx, bindingID); err != nil {
-		return err
-	}
-	c.logMachineEvent(ctx, "machine_identity.oidc_unbound", m, actorID)
-	return nil
+	// #4718: removing a binding revokes trust, so it is never blocked by the audit
+	// log: the removal and a record of its machine_identity.oidc_unbound row commit
+	// together and the row is appended after the commit (owed, AUDIT-TX-3).
+	return c.withAuditedOrOwedMutation(ctx, false, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.DeleteOIDCBinding(ctx, bindingID); err != nil {
+			return err
+		}
+		c.logMachineEventOn(ctx, tgt, "machine_identity.oidc_unbound", m, actorID)
+		return nil
+	})
 }

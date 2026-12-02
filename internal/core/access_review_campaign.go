@@ -265,7 +265,7 @@ func targetDecisionForAction(action string) (string, error) {
 // audits inside one transaction (access_review_decide_tx.go) rather than
 // calling the standalone entry point after the fact.
 
-// claimItemDecision atomically transitions item from pending to targetDecision via a
+// claimItemDecisionOn atomically transitions item from pending to targetDecision via a
 // conditional UPDATE (WHERE decision='pending'), BEFORE the real attest/revoke action
 // runs -- not after, as this codebase's own #G04 comment used to describe (#1646). That
 // conditional UPDATE is enforced by Postgres/SQLite itself, not an in-process mutex, so
@@ -279,13 +279,10 @@ func targetDecisionForAction(action string) (string, error) {
 // revoked grant end up persisted as "attested"). ok==false means this call lost the
 // race (or the campaign closed underneath it); the re-read is cosmetic only — the
 // decision was already made atomically by the UPDATE, win or lose.
-func (c *KeyorixCore) claimItemDecision(ctx context.Context, item *models.AccessReviewItem, itemID, actorID uint, targetDecision, reason string) error {
-	return c.claimItemDecisionOn(ctx, c.storage, item, itemID, actorID, targetDecision, reason)
-}
-
-// claimItemDecisionOn is claimItemDecision through an explicit storage handle, so
-// the revoke path can claim INSIDE the transaction that also performs the removal
-// (#2676, access_review_decide_tx.go). ONE body, two entry points.
+//
+// It runs through an explicit storage handle: both the attest (#4718) and the revoke
+// (#2676, access_review_decide_tx.go) claim INSIDE the transaction that commits the
+// decision's audit row (and, for a revoke, the removal).
 //
 // Running the conditional UPDATE inside a transaction does not weaken its
 // cross-replica guarantee: the UPDATE still decides the race, and the row stays
@@ -402,11 +399,17 @@ func (c *KeyorixCore) DecideAccessReviewItem(ctx context.Context, actorID, proje
 		}
 	}
 	if action == "attest" {
-		if err := c.claimItemDecision(ctx, item, itemID, actorID, targetDecision, reason); err != nil {
-			return err
-		}
-		c.logAccessReviewDecision(ctx, EventAccessReviewAttested, "attested", actorID, projectID, decision)
-		return nil
+		// #4718: the claim and its access_review.attested row commit in ONE
+		// transaction (withAuditedMutation, fail closed): an attestation is
+		// certification evidence, and an item recorded as attested with no row
+		// naming who attested it is not evidence.
+		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			if err := c.claimItemDecisionOn(ctx, tx, item, itemID, actorID, targetDecision, reason); err != nil {
+				return err
+			}
+			c.logAccessReviewDecisionOn(ctx, tgt, EventAccessReviewAttested, "attested", actorID, projectID, decision)
+			return nil
+		})
 	}
 	// #2676: a revoke claims, removes the grant and records its evidence in ONE
 	// transaction. The claim-after-nothing-can-fail trick #2570 used for attest

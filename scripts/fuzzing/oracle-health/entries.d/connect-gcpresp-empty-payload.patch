@@ -1,0 +1,13 @@
+diff --git a/internal/connect/gcpsm.go b/internal/connect/gcpsm.go
+index c6c6d9809..8b809802c 100644
+--- a/internal/connect/gcpsm.go
++++ b/internal/connect/gcpsm.go
+@@ -151,7 +151,7 @@ func (c *GCPSecretManagerConnector) GetSecret(ctx context.Context, ref string) (
+ 	if err != nil {
+ 		return "", fmt.Errorf("gcp-secret-manager: access %q: %w", ref, err)
+ 	}
+-	if out.GetPayload() == nil || len(out.GetPayload().GetData()) == 0 {
++	if out.GetPayload() == nil {
+ 		return "", fmt.Errorf("gcp-secret-manager: secret %q has no value", ref)
+ 	}
+ 	return string(out.GetPayload().GetData()), nil

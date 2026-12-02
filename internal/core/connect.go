@@ -5,6 +5,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"path"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -471,44 +473,120 @@ func (c *KeyorixCore) CreateConnectRefGrant(ctx context.Context, actorID, roleID
 		u := expiresAt.UTC()
 		expiresAt = &u
 	}
-	g, err := c.storage.CreateConnectRefGrant(ctx, &models.ConnectRefGrant{
-		RoleID:    roleID,
-		Connector: connectorName,
-		RefPrefix: refPrefix,
-		ExpiresAt: expiresAt,
-	})
-	if err != nil {
+	// #4718: the grant and its row commit in ONE transaction (withAuditedMutation,
+	// fail closed).
+	uid := actorID
+	var g *models.ConnectRefGrant
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		var cerr error
+		g, cerr = tx.CreateConnectRefGrant(ctx, &models.ConnectRefGrant{
+			RoleID:    roleID,
+			Connector: connectorName,
+			RefPrefix: refPrefix,
+			ExpiresAt: expiresAt,
+		})
+		if cerr != nil {
+			return cerr
+		}
+		c.writeAuditEventFullOn(ctx, tgt, EventConnectRefGrantCreate, &uid, nil, connectAuditProjectID(c.connectOwnership[connectorName]), "",
+			fmt.Sprintf("connect ref-grant: role %d may read ref-prefix %q on connector %q", roleID, refPrefix, connectorName))
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	uid := actorID
-	c.writeAuditEventFull(ctx, EventConnectRefGrantCreate, &uid, nil, connectAuditProjectID(c.connectOwnership[connectorName]), "",
-		fmt.Sprintf("connect ref-grant: role %d may read ref-prefix %q on connector %q", roleID, refPrefix, connectorName))
 	return g, nil
 }
 
+// errConnectRefGrantDirectionChanged: DeleteConnectRefGrant classified the delete
+// from a read outside its transaction and the transaction found the other answer
+// (a concurrent create or delete on the same connector). The transaction rolled
+// back; the call is retried once with the direction it found.
+var errConnectRefGrantDirectionChanged = errors.New("connect ref-grant set changed concurrently")
+
 // DeleteConnectRefGrant removes a per-reference grant by id. Audited.
+//
+// #4718: the delete and its row commit together. Ref-grants are opt-in per
+// connector (connectRefAllowed): while a connector has any, only the granted roles
+// may read it; with none, every principal may. So deleting a grant narrows access
+// (a revocation, never blocked by the audit log, its row owed), EXCEPT deleting a
+// connector's LAST grant, which unscopes the connector and widens access to
+// everyone: that fails closed (withAuditedMutation). When the grant's connector
+// cannot be read the delete is treated as the widening one.
+//
+// Not covered: two concurrent deletes of a connector's last two grants each see
+// one other grant inside their transaction (neither sees the other's uncommitted
+// delete), so both run as revocations and the connector ends unscoped with both
+// rows owed rather than refused. Both rows are still durable; closing it needs a
+// per-connector lock this storage interface does not have.
 func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uint) error {
-	// Best-effort lookup of the grant's connector (for the audit ProjectID) BEFORE
-	// deleting — the storage interface has no fetch-by-id or delete-returning-row
-	// primitive, and adding one is out of scope here (ADR-082 branch 3 must not
-	// change ConnectRefGrant's own storage shape). If this lookup fails or finds
-	// nothing, the event is still written, just without a ProjectID.
+	// Lookup of the grant's connector (for the audit ProjectID and the direction)
+	// BEFORE deleting — the storage interface has no fetch-by-id or
+	// delete-returning-row primitive, and adding one is out of scope here (ADR-082
+	// branch 3 must not change ConnectRefGrant's own storage shape). If this lookup
+	// fails or finds nothing, the event is still written, just without a ProjectID.
 	var projectID *uint
+	connector, found := "", false
 	if grants, gerr := c.storage.ListConnectRefGrants(ctx); gerr == nil {
 		for _, g := range grants {
 			if g.ID == id {
 				projectID = connectAuditProjectID(c.connectOwnership[g.Connector])
+				connector, found = g.Connector, true
 				break
 			}
 		}
 	}
-	if err := c.storage.DeleteConnectRefGrant(ctx, id); err != nil {
-		return err
+	widens := true
+	if found {
+		if others, err := otherConnectRefGrants(ctx, c.storage, connector, id); err == nil {
+			widens = others == 0
+		}
 	}
 	uid := actorID
-	c.writeAuditEventFull(ctx, EventConnectRefGrantDelete, &uid, nil, projectID, "",
-		fmt.Sprintf("connect ref-grant %d deleted", id))
-	return nil
+	for attempt := 0; ; attempt++ {
+		err := c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
+			desc := fmt.Sprintf("connect ref-grant %d deleted", id)
+			if found {
+				others, err := otherConnectRefGrants(ctx, tx, connector, id)
+				if err != nil {
+					return err
+				}
+				if (others == 0) != widens {
+					return errConnectRefGrantDirectionChanged
+				}
+				if widens {
+					desc += fmt.Sprintf("; connector %q has no ref-grants left, so every principal may read it", connector)
+				}
+			}
+			if err := tx.DeleteConnectRefGrant(ctx, id); err != nil {
+				return err
+			}
+			c.writeAuditEventFullOn(ctx, tgt, EventConnectRefGrantDelete, &uid, nil, projectID, "", desc)
+			return nil
+		})
+		if errors.Is(err, errConnectRefGrantDirectionChanged) {
+			if attempt == 0 {
+				widens = !widens
+				continue
+			}
+			return fmt.Errorf("connect ref-grants of connector %q are changing concurrently; nothing was deleted, retry: %w", connector, err)
+		}
+		return err
+	}
+}
+
+// otherConnectRefGrants counts connector's ref-grants other than id, through st.
+func otherConnectRefGrants(ctx context.Context, st storage.Storage, connector string, id uint) (int, error) {
+	grants, err := st.ListConnectRefGrantsByConnector(ctx, connector)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, g := range grants {
+		if g.ID != id {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // connectRefAllowed applies the per-reference RBAC policy (ADR-045) for a federated

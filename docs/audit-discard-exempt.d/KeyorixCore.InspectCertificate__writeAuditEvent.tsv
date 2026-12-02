@@ -1,0 +1,1 @@
+(*KeyorixCore).InspectCertificate#writeAuditEvent	not a security state change: the commit is a best-effort cache of the parsed certificate expiry for the posture view (ADR-056); the inspection itself is a read	AUDIT-FAILCLOSED-GOVERN-2	AUDIT-FAILCLOSED-GOVERN-2-REVIEW

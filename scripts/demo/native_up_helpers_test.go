@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -67,7 +68,10 @@ func (e *nativeEnv) run(t *testing.T, extraEnv []string, args ...string) (string
 	t.Helper()
 	cmd := exec.Command("bash", append([]string{filepath.Join(e.root, "scripts", "demo", "native-up.sh")}, args...)...)
 	cmd.Dir = e.root
-	cmd.Env = append(os.Environ(), "PATH="+e.path, "FAKE="+e.fake, "KEYORIX_DEMO_DIR="+filepath.Join(e.root, ".demo-native"))
+	// A free port by default: native-up.sh refuses a held one (native_up_port_test.go), and the
+	// default 18490 may belong to a demo running on the machine that runs the tests.
+	cmd.Env = append(os.Environ(), "PATH="+e.path, "FAKE="+e.fake, "KEYORIX_DEMO_DIR="+filepath.Join(e.root, ".demo-native"),
+		"KEYORIX_DEMO_PORT="+strconv.Itoa(freePort(t)))
 	cmd.Env = append(cmd.Env, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	code := 0
