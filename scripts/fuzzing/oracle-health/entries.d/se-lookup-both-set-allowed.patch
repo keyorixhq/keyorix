@@ -1,0 +1,13 @@
+diff --git a/internal/secretenv/secretenv.go b/internal/secretenv/secretenv.go
+index 42e60ba9e..d93a8fafa 100644
+--- a/internal/secretenv/secretenv.go
++++ b/internal/secretenv/secretenv.go
+@@ -70,7 +70,7 @@ func lookup(name string, checkPerms bool) (value string, found bool, err error)
+ 	path := os.Getenv(fileVar)
+ 
+ 	switch {
+-	case direct != "" && path != "":
++	case false:
+ 		return "", false, fmt.Errorf("both %s and %s are set; set exactly one (the secret may come from the environment or from a file, never both)", name, fileVar)
+ 	case path != "":
+ 		v, err := readSecretFile(path, checkPerms)
