@@ -137,6 +137,9 @@ func runAuthRotate(cmd *cobra.Command, args []string) error {
 	if err := refuseForcedDEKRotation(cfg, false); err != nil {
 		return err
 	}
+	if err := refuseNewerRecordedRotationProtocol(cfg, sqliteDBPath(cfg), "rotate", "admin encryption auth-encryption rotate"); err != nil {
+		return err
+	}
 	return runAuditedAdminAction(cfg, "admin.encryption.auth_encryption_rotate", "ran `keyorix-server admin encryption auth-encryption rotate`", func() error {
 		return encryptionops.RotateAuthEncryptionWithConfig(cfg, authRotateConfirm, encPassphraseSource)
 	})

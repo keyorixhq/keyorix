@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/crypto"
+	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/encryptionops"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/spf13/cobra"
@@ -210,4 +211,37 @@ func TestMigrateProvider_AdminAuditOutage_KeyChangeStillRecordedByTransition(t *
 		require.EqualValues(t, 1, n, "the key change must be recorded by the core key-transition record")
 		require.Zero(t, countEventsOfType(t, db, "admin.encryption.migrate_provider"))
 	})
+}
+
+// TestRotateCommands_NewerRotationProtocol_RefusedBeforeAuditWrite: the two
+// DEK-rotating commands refuse a database whose recorded rotation protocol is
+// newer than this binary's before their audit-first write, so the database is
+// left byte-identical (INV-ENCRYPTION-rotation-protocol-never-older, which
+// server/sqlite_rotation_protocol_integration_test.go checks with the real
+// binaries).
+func TestRotateCommands_NewerRotationProtocol_RefusedBeforeAuditWrite(t *testing.T) {
+	cases := []struct {
+		name    string
+		confirm *bool
+		run     func(cmd *cobra.Command, args []string) error
+	}{
+		{"rotate", &encRotateConfirm, runEncRotate},
+		{"auth-encryption rotate", &authRotateConfirm, runAuthRotate},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dbPath := setUpEncryptionCommandTarget(t)
+			setBoolFlag(t, tc.confirm, true)
+			withProbeDB(t, dbPath, func(db *gorm.DB) {
+				require.NoError(t, db.Exec(`INSERT INTO system_metadata (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+					ON CONFLICT(key) DO UPDATE SET value = excluded.value`, encryption.DEKRotationProtocolKey, "999").Error)
+			})
+			before := readFileT(t, dbPath)
+
+			out, err := captureStdout(t, func() error { return tc.run(nil, nil) })
+			require.Error(t, err, "output:\n%s", out)
+			require.ErrorIs(t, err, encryption.ErrRotationProtocolTooOld)
+			require.Equal(t, before, readFileT(t, dbPath), "a refused rotation must leave the database file unchanged")
+		})
+	}
 }

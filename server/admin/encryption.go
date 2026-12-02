@@ -153,6 +153,9 @@ func runEncRotate(cmd *cobra.Command, args []string) error {
 	if encRotateDryRun || !encRotateConfirm {
 		return rotate() // changes nothing: a preview, or the missing --confirm refusal
 	}
+	if err := refuseNewerRecordedRotationProtocol(cfg, sqliteDBPath(cfg), "rotate", "admin encryption rotate"); err != nil {
+		return err
+	}
 	return runAuditedAdminAction(cfg, "admin.encryption.rotate", "ran `keyorix-server admin encryption rotate` (full DEK re-encryption sweep)", rotate)
 }
 
