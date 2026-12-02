@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/local_principal_permission.go b/internal/storage/store/local_principal_permission.go
+index e241ecd5f..3de293ee4 100644
+--- a/internal/storage/store/local_principal_permission.go
++++ b/internal/storage/store/local_principal_permission.go
+@@ -59,7 +59,7 @@ FROM (
+   LEFT JOIN projects ON projects.id = user_roles.project_id
+   LEFT JOIN environments ON environments.id = user_roles.environment_id
+   WHERE user_roles.user_id = ?
+-   AND (user_roles.project_id = 0 OR (user_roles.project_id = ? AND projects.id IS NOT NULL AND projects.deleted_at IS NULL))
++   AND (user_roles.project_id = 0 OR (user_roles.project_id <> ? AND projects.id IS NOT NULL AND projects.deleted_at IS NULL))
+    AND (user_roles.environment_id = 0 OR (user_roles.environment_id = ? AND environments.id IS NOT NULL AND environments.deleted_at IS NULL))
+    AND (user_roles.expires_at IS NULL OR user_roles.expires_at > ?)
+  UNION

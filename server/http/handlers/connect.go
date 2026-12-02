@@ -103,6 +103,13 @@ func (h *ConnectHandler) ReadSecret(w http.ResponseWriter, r *http.Request) {
 		// Vault error) — log it server-side and return a generic message to the client
 		// unless it's one of the deliberately-crafted, safe messages core.ReadFederatedSecret
 		// itself produces (backlog #116).
+		if sendStorageUnavailable(w, err) {
+			return
+		}
+		if isPermissionRefusal(err) {
+			sendError(w, "PermissionDenied", err.Error(), http.StatusForbidden, nil)
+			return
+		}
 		msg := err.Error()
 		if !isSafeConnectError(err) {
 			log.Printf("Error reading federated secret via connector %q: %v", name, err)

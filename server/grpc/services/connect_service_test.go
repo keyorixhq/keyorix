@@ -35,6 +35,7 @@ func newConnectService(t *testing.T) *ConnectGRPCService {
 	// Admin-context user (id 1) = super_admin (global, holds connect.read); denied
 	// tests use an ungranted user id so core.Authorize refuses them.
 	h.AssignUserRole(t, 1, 1, nil)
+	h.EnsureActiveUser(t, 1) // ReadFederatedSecret refuses an absent or inactive account
 	h.CoreService.SetConnectManager(connect.NewManager([]connect.Connector{
 		fakeConnector{name: "aws", value: "s3cr3t"},
 	}))

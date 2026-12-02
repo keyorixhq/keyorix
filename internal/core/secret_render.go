@@ -40,6 +40,16 @@ var (
 // channel invisible to the audit trail and the anomaly detector. username/ip/ua attribute
 // the reads (pass-through from the request); empty is tolerated.
 func (c *KeyorixCore) RenderSecretTemplate(ctx context.Context, template string, projectID, userID uint, username, ip, ua string) (string, error) {
+	// A machine identity has no user ID, so it never got past the "user ID is required" check
+	// below: REST answered 400. It is refused with the typed refusal the other human-only
+	// operations give (#4162). A suspended or deprovisioned account is refused here too, not
+	// only at authentication (authzdiff TestCoreRefusesSuspendedActor).
+	if err := refuseMachineActor(ctx, userID); err != nil {
+		return "", err
+	}
+	if err := c.requireActorActive(ctx, userID); err != nil {
+		return "", err
+	}
 	if projectID == 0 {
 		return "", secretInvalidInput(fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "project ID is required"))
 	}
