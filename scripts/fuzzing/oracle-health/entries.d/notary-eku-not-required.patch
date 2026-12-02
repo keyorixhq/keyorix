@@ -1,0 +1,13 @@
+diff --git a/internal/notary/notary.go b/internal/notary/notary.go
+index 7f773bbae3..ffff5eeb98 100644
+--- a/internal/notary/notary.go
++++ b/internal/notary/notary.go
+@@ -179,7 +179,7 @@ func VerifyReceipt(roots *x509.CertPool, message, token []byte) (_ time.Time, er
+ 	if err := p7.VerifyWithOpts(x509.VerifyOptions{
+ 		Roots:         roots,
+ 		Intermediates: intermediates,
+-		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
++		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+ 		// Verify the chain AS OF the timestamp's asserted time, not time.Now(): an
+ 		// RFC 3161 timestamp must remain verifiable AFTER the TSA's signing cert
+ 		// expires — that durability is the whole point of trusted timestamping.
