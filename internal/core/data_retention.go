@@ -125,8 +125,8 @@ func (c *KeyorixCore) PurgeExpiredComplianceRecords(ctx context.Context, now tim
 	cutoff := func(days int) time.Time { return now.AddDate(0, 0, -days) }
 	txErr := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		res, firstErr = &RetentionResult{}, nil
-		step := func(f func(st storage.Storage) error) {
-			if err := tx.WithTransaction(ctx, f); err != nil && firstErr == nil {
+		rec := func(err error) {
+			if err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
@@ -141,40 +141,40 @@ func (c *KeyorixCore) PurgeExpiredComplianceRecords(ctx context.Context, now tim
 			if policy.AnomalyAlertsUnackedCeilingDays > 0 {
 				unackCeiling = cutoff(policy.AnomalyAlertsUnackedCeilingDays)
 			}
-			step(func(st storage.Storage) error {
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
 				n, err := st.DeleteAnomalyAlertsBefore(ctx, ackBefore, unackCeiling)
 				if err == nil {
 					res.AnomalyAlerts = n
 				}
 				return err
-			})
+			}))
 		}
 		if policy.ClosedAccessReviewsDays > 0 {
-			step(func(st storage.Storage) error {
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
 				camp, items, err := st.DeleteClosedAccessReviewsBefore(ctx, cutoff(policy.ClosedAccessReviewsDays))
 				if err == nil {
 					res.ClosedAccessReviews, res.AccessReviewItems = camp, items
 				}
 				return err
-			})
+			}))
 		}
 		if policy.BreakGlassDays > 0 {
-			step(func(st storage.Storage) error {
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
 				n, err := st.DeleteExpiredBreakGlassBefore(ctx, cutoff(policy.BreakGlassDays))
 				if err == nil {
 					res.BreakGlass = n
 				}
 				return err
-			})
+			}))
 		}
 		if policy.ResolvedAccessRequestsDays > 0 {
-			step(func(st storage.Storage) error {
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
 				reqs, appr, err := st.DeleteResolvedAccessRequestsBefore(ctx, cutoff(policy.ResolvedAccessRequestsDays))
 				if err == nil {
 					res.ResolvedAccessRequests, res.AccessRequestApprovals = reqs, appr
 				}
 				return err
-			})
+			}))
 		}
 		if res.Total() == 0 {
 			return errNothingRemoved
