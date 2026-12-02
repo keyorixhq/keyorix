@@ -114,7 +114,7 @@ func licenseIssue(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read signing key: %w", err)
 	}
-	priv, err := bundleverify.ParsePrivateKeyPEM(pemBytes)
+	priv, err := licenseverify.ParsePrivateKeyPEM(pemBytes)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,27 @@
+$ env HOME=/home/e2e/h sh -c cd /home/e2e/i && ./bin/keyorix mfa enroll    [2026-12-01T15:59:40Z, in netns, uid 1000]
+Add this to your authenticator app (no QR code is shown here: paste the otpauth:// link
+into an app that accepts one, or use the secret below):
+
+  otpauth://totp/Keyorix:admin?algorithm=SHA1&digits=6&issuer=Keyorix&period=30&secret=JBSWY3DPEHPK3PXP
+
+Or enter this secret manually (account type: time-based, 6 digits, SHA1):
+
+  JBSWY3DPEHPK3PXP
+
+Then run "keyorix mfa activate" with a code from the app to finish enabling MFA.
+[exit 0]
+
+$ env HOME=/home/e2e/h sh -c cd /home/e2e/i && ./bin/keyorix mfa activate < code.txt    [2026-12-01T15:59:57Z, in netns, uid 1000]
+Enter TOTP code from your authenticator app: MFA enabled. This session stays signed in.
+
+Save these recovery codes now -- they will not be shown again:
+
+  ab12-cd34-ef56
+  gh78-ij90-kl12
+  mn34-op56-qr78
+[exit 0]
+
+$ ./bin/keyorix secret get --name airgap-proof
+  Total Reads: 1
+value: hello
+[exit 0]
