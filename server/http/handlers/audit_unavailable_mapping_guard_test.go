@@ -61,8 +61,10 @@ var auditUnavailableMappingExempt = map[string]string{
 	"auth.go:PasswordReset": "RequestPasswordReset always returns nil (enumeration-safe): the reachable IssueSetupToken " +
 		"runs in a detached goroutine whose error is discarded, so the outage never reaches this handler " +
 		"(AUDIT-DISCLOSURE-NOV-1)",
-	"sso.go:CompleteSSO":   "login callback: answers with a redirect, not a status; login handlers are owned by FIX-3277",
-	"saml.go:CompleteSAML": "login callback: answers with a redirect, not a status; login handlers are owned by FIX-3277",
+	"sso.go:CompleteSSO": "login callback: answers with a redirect, not a status; the outage is mapped to " +
+		"core.MutationAuditUnavailableMessage in the fragment (AUDIT-FAILCLOSED-LOGIN-1)",
+	"saml.go:CompleteSAML": "login callback: answers with a redirect, not a status; the outage is mapped to " +
+		"core.MutationAuditUnavailableMessage in the fragment (AUDIT-FAILCLOSED-LOGIN-1)",
 	// AUDIT-FAILCLOSED-LOGIN-1: transparent release-on-panic wrappers; the one handler
 	// that calls each maps the outage on the error it returns.
 	"mfa.go:verifyMFALoginReleasingOnPanic":           "transparent panic wrapper: its caller VerifyMFA maps the outage (sendAuditUnavailable)",
