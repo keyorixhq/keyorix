@@ -12,6 +12,27 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Keys and audit chain
 
+- **What `audit verify` proves on PostgreSQL: a whole-database rollback is not detected.**
+  `keyorix audit verify` and `keyorix-server admin verify-audit` detect a changed, inserted,
+  deleted or reordered audit event still in the database, and a cut of the newest events while a
+  signed checkpoint, high-water mark or verification-state trace of them survives. They do not
+  detect the restore of the whole database to an earlier consistent point (a snapshot, an older
+  dump, point-in-time recovery) made while no server runs: the events written after that point
+  are gone without trace, and the next checkpoint certifies the shorter trail. A server that keeps
+  running through such a restore detects it at its next verification or checkpoint and records
+  the failure. SQLite is in the same position for `audit verify`: its witness file is read only by
+  `admin restore` and `accept-loss`.
+  - You see: `Audit chain: VALID` after such a restore.
+  - Data or access: revocations, role changes and secret changes made after that point are undone
+    with the trail, and nothing in the database shows it.
+  - Workaround: run `keyorix-server admin audit export-checkpoint --output <new file>` on a
+    schedule, keep the files off the host on write-once media, and check with
+    `admin verify-audit --anchor <newest file> --checkpoint-key-file <key>`: a rollback to any
+    point before that export reads BROKEN. Events written after the newest export are not
+    covered. Keep the anchors on a different volume from the database, or a snapshot rolls them
+    back too.
+  - Tracked: #5016, design in [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md)
+    (Proposed). Fix trigger: ADR-127 accepted.
 - **No marked chain-segment restart after a verified break.** `admin audit accept-loss` seals rows
   that are gone; a break caused by a modified row stays broken in every report and every
   checkpoint stays refused.

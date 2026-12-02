@@ -56,6 +56,7 @@ flowchart TB
 | AUDIT-3 | Repudiation | An actor denies performing a security-relevant action. | Every such action is audited with actor identity, `actor_type`, and outcome, including impersonation attribution. | [`../../compliance/AUDIT-LOG-PROVISIONS.md`](../../compliance/AUDIT-LOG-PROVISIONS.md) | Retention is bounded only by the operator's own PostgreSQL retention policy — Keyorix imposes no cap. Documented operator responsibility, not a gap. |
 | AUDIT-4 | Information disclosure | The audit trail itself becomes a secondary leak channel for secret values. | Secret-update audit diffs carry only a `{"value":{"changed":true}}` marker, never the before/after value. Audit-before-disclosure ensures a secret-value read's audit write is confirmed durable *before* the value is released, so a failed audit write can't silently decouple from a successful disclosure. | `../../compliance/AUDIT-LOG-PROVISIONS.md` §3; [`../SECURE-CODING.md`](../SECURE-CODING.md) §4 | None identified. |
 | AUDIT-5 | Denial of service / tampering (via race) | `WriteAuditCheckpoint` reachable from three unsynchronized triggers (scheduler, HTTP, gRPC) landing on different HA replicas could commit a checkpoint out of chain-length order, silently missing coverage of events in the interleaving window — even with a fully intact, validly-signed chain. | The whole sequence now runs under `storage.WithAuditCheckpointLock`. | `#300` | **Closed.** |
+| AUDIT-11 | Tampering / repudiation | Whole-trail rollback: a DB-level actor restores an older, consistent copy of the whole database (snapshot, older dump, point-in-time recovery, a copy of the SQLite file). Rows, checkpoints, high-water mark, verification state and seals all come from the same moment, so nothing signed contradicts anything else. | A server that runs through the restore catches it (in-memory watermark) and records the failure. Off the host: an `export-checkpoint` file taken after the rollback point, checked with `verify-audit --anchor`. Proposed: [ADR-127](../../adr-127-published-audit-anchors-rollback-detection.md) publishes every checkpoint as such a file and has the server read them back. | `TestRollbackProof_WholeSnapshotRestored_UndetectedOnBox_AnchorCatches` and `TestRollbackProof_WholeSnapshotRestored_UnderRunningServer_Detected` in `internal/auditverify/rollback_proof_test.go` (today: offline and restarted-server verdicts VALID; the after-anchor BROKEN) | **GAP** on PostgreSQL and, for `audit verify`, on SQLite (its witness file is read only by `admin restore` and `accept-loss`). #5016. |
 
 ### Proposed: signed checkpoint statements (ADR-116, not implemented)
 
@@ -96,6 +97,13 @@ PR replaces the cited test with the one that proves the mitigation
   external anchor taken beforehand (`--anchor`), which catches it even with
   every local trace erased (ADR-029 "Residual (honest scope)"). Without
   `--checkpoint-key-file` none of the on-box checks run.
+- **A consistent rollback needs no erasing at all (AUDIT-11).** Putting back
+  an older copy of the whole database restores every signed trace as it was,
+  so the cases above never fire: offline and on a restarted server the trail
+  verifies VALID, and the next checkpoint certifies it. Only a server that ran
+  through the restore, or an anchor exported after the rollback point and held
+  off the host, sees it. ADR-127 (Proposed) designs the automatic version of
+  that anchor.
 - **No full WORM immutability.** This is tamper-*evidence*, not
   tamper-*prevention* — stated as a deliberate design choice in ADR-029's
   own Context section: full write-once-read-many immutability needs
