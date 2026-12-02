@@ -1,0 +1,1 @@
+(*KeyorixCore).AlertNewAnomalies#writeAuditEvent	not a security state change: admin_job.anomaly_alerts_run is the scheduled job-ran marker for an empty queue (no anomaly was announced or changed); each announced anomaly has its own row	AUDIT-FAILCLOSED-GOVERN-2	AUDIT-FAILCLOSED-GOVERN-2-REVIEW

@@ -1,0 +1,1 @@
+(*KeyorixCore).PurgeAuditLogs#writeAuditEventFull	mitigated: the delete commits with a SIGNED re-anchor that counts the purged chained rows, so a refused system.audit_purge row still leaves an authenticated record of the purge (#4718 table); pinned by TestPurgeAuditLogs_RefusedPurgeRowStillLeavesSignedReAnchor	AUDIT-FAILCLOSED-GOVERN-2	AUDIT-FAILCLOSED-GOVERN-2-REVIEW
