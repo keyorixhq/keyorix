@@ -79,6 +79,16 @@ func strictK8sUID(b []byte) bool {
 
 func FuzzK8sTokenRequestHostileAPI(f *testing.F) {
 	f.Add([]byte{})
+	// Node numbering is the harness's own, so remove / null / blank every node of the
+	// token and the bound-Secret bodies (apiVersion, kind, status, token, expiry,
+	// metadata, name, uid) rather than rely on one index meaning one field.
+	for route := 0; route <= 1; route++ {
+		for a := byte(1); a <= 6; a++ {
+			for _, code := range []byte{0, 1, 11} {
+				f.Add(hostile.Encode(hostile.Program{Route: route, Ops: []hostile.Op{{Code: code, A: a}}}))
+			}
+		}
+	}
 	for _, p := range []hostile.Program{
 		{Route: 0, Ops: []hostile.Op{{Code: 0, A: 2}}},       // status -> null
 		{Route: 0, Ops: []hostile.Op{{Code: 1, A: 3}}},       // token removed
