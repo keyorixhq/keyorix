@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/secret_acl_codec.go b/internal/core/rules/secret_acl_codec.go
+index 747a6d322..d0456b510 100644
+--- a/internal/core/rules/secret_acl_codec.go
++++ b/internal/core/rules/secret_acl_codec.go
+@@ -10,7 +10,7 @@ func DecodeSecretACLPerms(raw string) []string {
+ 	}
+ 	var out []string
+ 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+-		return nil
++		return out
+ 	}
+ 	return out
+ }
