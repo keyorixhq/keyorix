@@ -1,0 +1,1 @@
+(*KeyorixCore).revokeUndeliveredSession#writeAuditEventFull	owner: FIX-3277 (the accounts/sessions/MFA/WebAuthn/SSO rows of #4718, out of AUDIT-FAILCLOSED-GOVERN-2 scope): revocation of a session that was never delivered (session_undelivered.go); fix it in its own transaction and delete this file	AUDIT-FAILCLOSED-GOVERN-2	AUDIT-FAILCLOSED-GOVERN-2-REVIEW

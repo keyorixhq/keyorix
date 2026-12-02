@@ -61,6 +61,8 @@ func connectTestCore(t *testing.T, platformUseGranted bool, conns ...connect.Con
 // mock that happens to always say yes.
 func stubConnectPlatformUseCheckUser(ms *MockStorage, principalID uint, granted bool) {
 	const testRoleID = 9001
+	// ReadFederatedSecret first checks the acting account is still active (requireActorActive).
+	ms.On("GetUser", mock.Anything, principalID).Return(&models.User{ID: principalID, IsActive: true, AccountState: AccountActive}, nil).Maybe()
 	ms.On("GetUserRoleIDsAt", mock.Anything, principalID, mock.Anything).Return([]uint{testRoleID}, nil)
 	ms.On("GetUserGroupRoleIDsAt", mock.Anything, principalID, mock.Anything).Return([]uint{}, nil)
 	ms.On("RoleSetBypassesPermissionChecks", mock.Anything, []uint{testRoleID}).Return(false, nil)
@@ -121,6 +123,7 @@ func TestReadFederatedSecret_DisabledWhenNoManager(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
 	ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil).Maybe()
 	c := NewKeyorixCore(ms)
 	assert.False(t, c.ConnectEnabled())
 	_, err := c.ReadFederatedSecret(context.Background(), ActorTypeUser, 1, "aws", "ref")
@@ -211,6 +214,7 @@ func TestConnectErrors_AreTypedSentinels(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
 	ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil).Maybe()
 	c := NewKeyorixCore(ms)
 	_, err := c.ReadFederatedSecret(context.Background(), ActorTypeUser, 1, "aws", "ref")
 	require.Error(t, err)

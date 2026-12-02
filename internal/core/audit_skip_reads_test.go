@@ -136,6 +136,8 @@ func TestInsecureAuditSkipReads_SuccessfulReadWritesNothingAndOpensNoTransaction
 // (Native-read denials write no audit row at either setting today.)
 func TestInsecureAuditSkipReads_DeniedReadIsStillAudited(t *testing.T) {
 	c, _, db := newAuditSkipReadsWorld(t, true)
+	// ReadFederatedSecret first checks the acting account is active.
+	require.NoError(t, db.Create(&models.User{ID: 1, Username: "reader", Email: "reader@example.invalid", IsActive: true, AccountState: AccountActive}).Error)
 
 	_, err := c.ReadFederatedSecret(context.Background(), ActorTypeUser, 1, "vault", "kv/app")
 	require.ErrorIs(t, err, ErrConnectDisabled)

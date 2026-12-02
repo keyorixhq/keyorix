@@ -103,6 +103,13 @@ func (h *ConnectHandler) ReadSecret(w http.ResponseWriter, r *http.Request) {
 		// Vault error) — log it server-side and return a generic message to the client
 		// unless it's one of the deliberately-crafted, safe messages core.ReadFederatedSecret
 		// itself produces (backlog #116).
+		if sendStorageUnavailable(w, err) {
+			return
+		}
+		if isPermissionRefusal(err) {
+			sendError(w, "PermissionDenied", err.Error(), http.StatusForbidden, nil)
+			return
+		}
 		msg := err.Error()
 		if !isSafeConnectError(err) {
 			log.Printf("Error reading federated secret via connector %q: %v", name, err)
@@ -166,6 +173,9 @@ func (h *ConnectHandler) CreateRefGrant(w http.ResponseWriter, r *http.Request) 
 	}
 	g, err := h.coreService.CreateConnectRefGrant(r.Context(), userCtx.UserID, body.RoleID, body.Connector, body.RefPrefix, body.ExpiresAt)
 	if err != nil {
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		msg := err.Error()
 		status := http.StatusBadRequest
 		if !isSafeConnectError(err) {
@@ -198,6 +208,9 @@ func (h *ConnectHandler) DeleteRefGrant(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.coreService.DeleteConnectRefGrant(r.Context(), userCtx.UserID, uint(id)); err != nil {
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		log.Printf("Error deleting connect ref-grant %d: %v", id, err)
 		sendError(w, "ConnectError", clientSafe(err), http.StatusInternalServerError, nil)
 		return

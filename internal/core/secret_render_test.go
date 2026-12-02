@@ -36,7 +36,13 @@ func newRenderFixture(t *testing.T) (*KeyorixCore, *gorm.DB, uint, uint) {
 		&models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{}, &models.Group{}, &models.UserGroup{}, &models.UserRole{},
 		&models.SecretAccessSchedule{},
 	))
-	require.NoError(t, db.Create(&models.User{ID: 1, Username: "owner", Email: "o@test.com"}).Error)
+	for _, u := range []models.User{
+		{ID: 1, Username: "owner", Email: "o@test.com"},
+		{ID: 2, Username: "viewer", Email: "v@test.com"},
+	} {
+		u.IsActive, u.AccountState = true, AccountActive
+		require.NoError(t, db.Create(&u).Error)
+	}
 
 	st := store.NewLocalStorage(db)
 	c := &KeyorixCore{storage: st, now: time.Now}

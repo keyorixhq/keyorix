@@ -29,9 +29,11 @@ package encryption
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +98,13 @@ func FuzzKEKRotationCrashConsistency(f *testing.F) {
 		f.Add(uint8(i), "same-pass", "same-pass")
 	}
 	f.Add(uint8(3), "\x00\x01", "\xff\xfe") // hazard window, non-UTF8 passphrases
+	// Different strings, same KEK: PBKDF2-HMAC-SHA256 keys the HMAC with the passphrase, which
+	// HMAC zero-pads (trailing NULs) and, past 64 bytes, replaces by its SHA-256. Found on the rig
+	// 2026-12-01 as a "RETIRED-KEY LIVE" report: the "retired" passphrase derived the new KEK.
+	for i := range crashLabels {
+		f.Add(uint8(i), "\x01", "\x01\x00")
+		f.Add(uint8(i), strings.Repeat("k", 70), hmacLongKeyDigest(strings.Repeat("k", 70)))
+	}
 
 	f.Fuzz(func(t *testing.T, crashSel uint8, oldPass, newPass string) {
 		if oldPass == "" {
@@ -158,7 +167,7 @@ func runCrashConsistencyCase(dir, oldPass, newPass, target string) {
 	// longer open the active DEK. Only meaningful when the passphrase actually
 	// changed (same-passphrase rotation legitimately keeps it valid).
 	completed := target == "" || target == "kek:after-rename-salt" || target == "kek:after-commit-manifest"
-	if completed && newPass != oldPass {
+	if completed && !samePBKDF2Key(oldPass, newPass) {
 		kmOld := NewKeyManager(dir, "dek.key", "kek.salt")
 		if err := kmOld.Initialize(oldPass); err == nil {
 			panic(fmt.Sprintf("RETIRED-KEY LIVE: old passphrase still unwraps the active DEK after a completed rotation (target=%q)", target))
@@ -232,4 +241,28 @@ func tryOpen(dir, passphrase string) ([]byte, bool) {
 		return nil, false
 	}
 	return append([]byte(nil), km.GetDEK()...), true
+}
+
+// hmacLongKeyDigest is what HMAC-SHA256 uses in place of a key longer than its 64-byte block.
+func hmacLongKeyDigest(p string) string {
+	sum := sha256.Sum256([]byte(p))
+	return string(sum[:])
+}
+
+// samePBKDF2Key reports whether two passphrases are the same HMAC-SHA256 key, i.e. derive the same
+// KEK for any salt and iteration count: equal after zero-padding to the 64-byte block, with a key
+// longer than the block first replaced by its SHA-256 (RFC 2104 section 2). Equal strings are
+// the trivial case; the rest are the passphrases a "rotation" cannot retire.
+func samePBKDF2Key(a, b string) bool {
+	norm := func(p string) [64]byte {
+		var k [64]byte
+		if len(p) > 64 {
+			sum := sha256.Sum256([]byte(p))
+			copy(k[:], sum[:])
+		} else {
+			copy(k[:], p)
+		}
+		return k
+	}
+	return norm(a) == norm(b)
 }

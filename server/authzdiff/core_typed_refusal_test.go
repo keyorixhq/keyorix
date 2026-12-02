@@ -21,7 +21,7 @@ import (
 func TestCoreRefusalsAreTyped(t *testing.T) {
 	names := []string{"secret.acl.grant", "secret.share", "accessrequest.create", "secret.certificate", "secret.tags",
 		"secret.description", "secret.move", "secret.copy", "secret.extend.expiring",
-		"membership.transition", "share.update", "breakglass.activate"}
+		"membership.transition", "share.update", "breakglass.activate", "secret.transfer_ownership", "secret.render"}
 	principals := []principalKind{pkMachine, pkViewer, pkNone, pkPAT, pkCustom}
 	specs := withDerived(t, ops())
 	for _, name := range names {

@@ -605,7 +605,10 @@ func (h *SecretHandler) RestoreSecret(w http.ResponseWriter, r *http.Request) {
 		// restore under a deleted environment or project (core's own text names the parent).
 		// The not-found body is core's own text, as it was before the route moved onto the
 		// classifier (TestSecretRestore_MissingSecretStays404WithSameBody).
-		texts := coreErrorTexts{errclass.NotFound: err.Error()}
+		texts := coreErrorTexts{
+			errclass.NotFound: err.Error(),
+			errclass.Conflict: "A secret or folder with that name already exists in the environment",
+		}
 		switch {
 		case errors.Is(err, core.ErrSecretNotDeleted):
 			texts[errclass.Precondition] = fmt.Sprintf("secret %d is not deleted; nothing to restore", id)

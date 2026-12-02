@@ -1,0 +1,1 @@
+TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt	internal/core/guards	#4718	new repo-wide guard: a core function that commits through c.storage must not discard its post-commit audit row (#4718)

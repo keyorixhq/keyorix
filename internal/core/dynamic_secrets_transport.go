@@ -47,13 +47,14 @@ func (c *KeyorixCore) checkAdminDSNTransportOnSave(backendType, adminDSN string)
 
 // auditAdminDSNTransportAllowedOnSave records that a saved admin_dsn does not
 // verify the server certificate and was accepted under the operator's flag. It
-// names the config, backend and option, never the DSN.
-func (c *KeyorixCore) auditAdminDSNTransportAllowedOnSave(ctx context.Context, actorID uint, cfg *models.DynamicSecretConfig, w *dsn.TransportWeakness) {
+// names the config, backend and option, never the DSN. It is written through the
+// save's own audit target, so it commits with the config or not at all (#4718).
+func (c *KeyorixCore) auditAdminDSNTransportAllowedOnSave(ctx context.Context, tgt auditTarget, actorID uint, cfg *models.DynamicSecretConfig, w *dsn.TransportWeakness) {
 	if w == nil {
 		return
 	}
 	pid := cfg.ProjectID
-	c.writeAuditEventFull(ctx, "dynamic_secret.config_insecure_transport", &actorID, nil, &pid, "",
+	c.writeAuditEventFullOn(ctx, tgt, "dynamic_secret.config_insecure_transport", &actorID, nil, &pid, "",
 		fmt.Sprintf("dynamic-secret config %d %q (%s) saved with admin_dsn option %s: %s; allowed by %s",
 			cfg.ID, cfg.Name, w.Backend, w.Option, w.Effect(), dsn.TransportPolicyKey))
 }
