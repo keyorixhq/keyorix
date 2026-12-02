@@ -1,0 +1,1 @@
+(*KeyorixCore).RecordHygieneTrendPoint#writeAuditEvent	not a security state change: the commit is a hygiene metrics snapshot (stale/expired PAT and machine counts); the row is the scheduled job-ran marker	AUDIT-FAILCLOSED-GOVERN-2	AUDIT-FAILCLOSED-GOVERN-2-REVIEW

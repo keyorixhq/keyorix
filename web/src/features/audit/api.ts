@@ -67,6 +67,12 @@ export interface AuditFeedParams {
     actorType?: string;
     /** Exact event type (the server's `action`). */
     eventType?: string;
+    /**
+     * Also list the scheduler's admin_job.* heartbeat rows (#4807). The server hides them by
+     * default; the parameter is sent only when true, and only to /audit/logs (the search
+     * endpoint does not take it).
+     */
+    includeSystemJobs?: boolean;
 }
 
 export const useAuditLogFeed = (params?: AuditFeedParams) => {
@@ -86,6 +92,7 @@ export const useAuditLogFeed = (params?: AuditFeedParams) => {
                     ...(byActor ? { actor: params?.actor } : {}),
                     ...(!byActor && params?.actorType ? { actor_type: params.actorType } : {}),
                     ...(params?.eventType ? { action: params.eventType } : {}),
+                    ...(!byActor && params?.includeSystemJobs ? { include_system_jobs: true } : {}),
                     ...(pageParam ? { cursor: pageParam } : {}),
                 },
             });

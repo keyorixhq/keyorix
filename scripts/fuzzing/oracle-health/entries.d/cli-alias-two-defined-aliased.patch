@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/flag_aliases.go b/cli/cmd/flag_aliases.go
+index 7d41c83330..23908ca4db 100644
+--- a/cli/cmd/flag_aliases.go
++++ b/cli/cmd/flag_aliases.go
+@@ -49,7 +49,7 @@ func addScopeFlagAliases(c *cobra.Command) {
+ 		}
+ 		// A command that defines two spellings gave them different meanings (`run
+ 		// --project` is a name, `--project-id` the numeric ID): leave it alone.
+-		if len(defined) != 1 {
++		if len(defined) == 0 {
+ 			continue
+ 		}
+ 		for _, name := range family {
