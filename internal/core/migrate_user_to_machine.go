@@ -66,6 +66,21 @@ func (c *KeyorixCore) MigrateUserToMachine(ctx context.Context, username string,
 	// event below, which is gated behind audit.read.
 	desc := fmt.Sprintf("Migrated from user %q (id %d)", user.Username, user.ID)
 
+	// Full detail, including the source user's email, goes in the audit event
+	// rather than the machine identity's Description: the audit log is gated
+	// behind audit.read, whereas Description is readable by any project
+	// member with project-scoped users.read (see the comment above).
+	//
+	// #4718: every row of the migration is written through the transaction that
+	// creates the identity (withAuditedMutation, fail closed), last. The
+	// migration mints a principal, so an audit log that refuses a row leaves no
+	// identity behind and, with suspendSource, the source account untouched.
+	aid, pid := actorID, projectID
+	writeMigrated := func(tgt auditTarget, created *models.MachineIdentity) {
+		c.writeAuditEventFullOn(ctx, tgt, "machine_identity.migrated_from_user", &aid, nil, &pid, "",
+			fmt.Sprintf("user %q (id %d, %s) migrated to machine identity %q (id %d) in project %d", user.Username, user.ID, user.Email, created.Name, created.ID, projectID))
+	}
+
 	var m *models.MachineIdentity
 	if suspendSource {
 		// #2867: the identity's insert and the source user's suspension now
@@ -123,7 +138,7 @@ func (c *KeyorixCore) MigrateUserToMachine(ctx context.Context, username string,
 			c.accountStateMu.Lock()
 			defer c.accountStateMu.Unlock()
 			var created *models.MachineIdentity
-			if txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+			if txErr := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 				// NAMEDLOCK-OVERLAP-1: the guard above ran under the named lock only;
 				// re-check it on the grant row locks (fenceLastAdminDeactivationOn).
 				if ferr := fenceLastAdminDeactivationOn(ctx, tx, user.ID); ferr != nil {
@@ -139,6 +154,10 @@ func (c *KeyorixCore) MigrateUserToMachine(ctx context.Context, username string,
 					return fmt.Errorf("failed to update account state: %w", serr)
 				}
 				evictHashes = hashes
+				c.logMachineEventOn(ctx, tgt, "machine_identity.created", created, actorID)
+				c.writeAuditEventFullOn(ctx, tgt, "account.suspended", &aid, nil, nil, "",
+					fmt.Sprintf("user %d account state set to %s", user.ID, AccountSuspended))
+				writeMigrated(tgt, created)
 				return nil
 			}); txErr != nil {
 				// Nothing committed: no identity, and the user is untouched.
@@ -151,33 +170,31 @@ func (c *KeyorixCore) MigrateUserToMachine(ctx context.Context, username string,
 			return nil, lockErr
 		}
 		// ---- after commit ----
-		// Cache eviction and both audit events run only now, so a rolled-back
-		// transaction never evicts a still-valid cache entry (setAccountState's
-		// own ordering) and never claims an identity was created.
+		// Cache eviction runs only now, so a rolled-back transaction never evicts
+		// a still-valid cache entry (setAccountState's own ordering).
 		// AccountSuspended blocks login, so the TOMBSTONING primitive is the
 		// right one here — see accountStateNeedsEvictionSweep.
 		c.evictSessionsAndAudit(ctx, user.ID, evictHashes, evictTombstone, "MigrateUserToMachine")
 		// post-commit-purge: the account was suspended in the transaction; a surviving grant is refused at use
 		purgeStepUpGrants(ctx, c.storage, user.ID)
-		c.logMachineEvent(ctx, "machine_identity.created", m, actorID)
-		aid := actorID
-		c.writeAuditEventFull(ctx, "account.suspended", &aid, nil, nil, "",
-			fmt.Sprintf("user %d account state set to %s", user.ID, AccountSuspended))
-	} else {
-		var err error
-		m, err = c.CreateMachineIdentity(ctx, projectID, name, identityType, desc, "", actorID, actorMachineID)
-		if err != nil {
-			return nil, err
-		}
+		return m, nil
 	}
 
-	// Full detail, including the source user's email, goes in the audit event
-	// rather than the machine identity's Description: the audit log is gated
-	// behind audit.read, whereas Description is readable by any project
-	// member with project-scoped users.read (see the comment above).
-	aid, pid := actorID, projectID
-	c.writeAuditEventFull(ctx, "machine_identity.migrated_from_user", &aid, nil, &pid, "",
-		fmt.Sprintf("user %q (id %d, %s) migrated to machine identity %q (id %d) in project %d", user.Username, user.ID, user.Email, m.Name, m.ID, projectID))
-
+	pending, err := c.newMachineIdentityForCreate(projectID, name, identityType, desc, "", actorID, actorMachineID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		created, cerr := tx.CreateMachineIdentity(ctx, pending)
+		if cerr != nil {
+			return fmt.Errorf("failed to create machine identity: %w", cerr)
+		}
+		c.logMachineEventOn(ctx, tgt, "machine_identity.created", created, actorID)
+		writeMigrated(tgt, created)
+		m = created
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 	return m, nil
 }

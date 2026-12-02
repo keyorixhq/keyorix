@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/password_policy.go b/internal/core/rules/password_policy.go
+index 0082265e9..c3d54539f 100644
+--- a/internal/core/rules/password_policy.go
++++ b/internal/core/rules/password_policy.go
+@@ -142,7 +142,7 @@ func (p PasswordPolicy) Unmet(pw string, user *models.User) []Requirement { // N
+ 		unmet = append(unmet, ReqSpecial)
+ 	}
+ 
+-	if p.RejectPersonalInfo && user != nil && containsPersonalInfo(pw, user) {
++	if p.RejectPersonalInfo && user != nil && containsPersonalInfo(pw, user) && false {
+ 		unmet = append(unmet, ReqNoPersonalInfo)
+ 	}
+ 

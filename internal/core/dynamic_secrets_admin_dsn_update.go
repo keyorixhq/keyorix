@@ -81,12 +81,12 @@ func (c *KeyorixCore) UpdateDynamicSecretConfigAdminDSN(ctx context.Context, req
 		}
 		c.writeAuditEventFullOn(ctx, tgt, "dynamic_secret.config_admin_dsn_updated", &actor, nil, &pid, "",
 			fmt.Sprintf("admin_dsn of dynamic-secret config %d %q (%s) replaced in project %d", cfg.ID, cfg.Name, cfg.BackendType, cfg.ProjectID))
+		c.auditAdminDSNTransportAllowedOnSave(ctx, tgt, req.ActorID, cfg, transportWeakness)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
 	cfg.AdminDSNEnc, cfg.AdminDSNMeta = dsnEnc, dsnMeta
-	c.auditAdminDSNTransportAllowedOnSave(ctx, req.ActorID, cfg, transportWeakness)
 	return cfg, nil
 }
 

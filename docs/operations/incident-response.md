@@ -274,6 +274,8 @@ Notes and open points (each is for counsel):
   note that pre-1.0 development tags may be outside it (`SUPPORT.md` says they are not
   placed on the EU market). Reconcile before relying on either.
   `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel]`.
+  The step-by-step CRA reporting procedure (deadline template, report templates,
+  evidence list) is [`../security/cra-reporting-process.md`](../security/cra-reporting-process.md).
 - **What triggers the 24 h clock** for a vendor is *actively exploited* vulnerability or
   *severe incident*; a report without evidence of exploitation is not obviously either.
   The record states why a decision "not yet" was taken and when it is re-checked.

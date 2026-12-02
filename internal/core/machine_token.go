@@ -453,21 +453,29 @@ func (c *KeyorixCore) ClassifyMachineTokenByID(ctx context.Context, credentialID
 	// see its comment. This function has no production caller today, which is
 	// precisely why it must not be left holding the full-row primitive for
 	// whoever adds one.
-	matched, err := c.storage.SetMachineIdentityCredentialClassification(ctx, cred.ID, old, level)
-	if err != nil {
-		return err
-	}
-	if !matched {
-		return fmt.Errorf("token classification changed concurrently; re-read and retry")
-	}
-	cred.Classification = level
+	//
+	// #4718: the new label and its audit row commit together (fail closed), as in
+	// ClassifyMachineToken.
 	var pid *uint
 	if m, err := c.storage.GetMachineIdentity(ctx, cred.MachineIdentityID); err == nil {
 		pid = &m.ProjectID
 	}
-	diff := fmt.Sprintf(`{"classification":{"before":%q,"after":%q}}`, old, level)
-	c.writeAuditEventDiff(ctx, "machine_identity.token_classified", nil, nil, pid, "",
-		fmt.Sprintf("machine credential %d (machine %d) classification set to %q", cred.ID, cred.MachineIdentityID, level), diff)
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		matched, terr := tx.SetMachineIdentityCredentialClassification(ctx, cred.ID, old, level)
+		if terr != nil {
+			return terr
+		}
+		if !matched {
+			return fmt.Errorf("token classification changed concurrently; re-read and retry")
+		}
+		diff := fmt.Sprintf(`{"classification":{"before":%q,"after":%q}}`, old, level)
+		c.writeAuditEventDiffOn(ctx, tgt, "machine_identity.token_classified", nil, nil, pid, "",
+			fmt.Sprintf("machine credential %d (machine %d) classification set to %q", cred.ID, cred.MachineIdentityID, level), diff)
+		return nil
+	}); err != nil {
+		return err
+	}
+	cred.Classification = level
 	return nil
 }
 

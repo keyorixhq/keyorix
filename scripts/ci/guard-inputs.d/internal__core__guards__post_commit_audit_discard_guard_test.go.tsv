@@ -1,0 +1,1 @@
+internal/core/guards/post_commit_audit_discard_guard_test.go	docs/audit-discard-exempt.d/*	post-commit audit discard guard (#4718): its exemption ledger, one reviewed file per row
