@@ -597,7 +597,7 @@ func edgeSeeds(w *edgeWorld) [][]byte {
 			s = append(s, append([]byte{0, 0}, tok...), append([]byte{5, 0}, "x"...))
 		}
 	}
-	for v := byte(0); v < 5; v++ {
+	for v := range byte(5) {
 		s = append(s, []byte{6, v})
 	}
 	return s
