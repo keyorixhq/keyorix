@@ -310,8 +310,13 @@ func (c *KeyorixCore) CreateDynamicSecretConfig(ctx context.Context, req *Create
 	// CreateDynamicSecretConfig's lockLiveParent takes FOR SHARE on the project row
 	// inside this transaction, so DeleteProject's cascade waits for our commit and
 	// then disables the committed row.
+	//
+	// #4718: the config_created row (and, for an allowed weak transport, the
+	// config_insecure_transport row) are written through the same transaction,
+	// last (withAuditedMutation, fail closed): binding a backend is a grant of
+	// standing authority to mint credentials, so a refused row binds nothing.
 	var cfg *models.DynamicSecretConfig
-	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		row, err := insertDynamicSecretConfigRow(ctx, tx, c.now(), req)
 		if err != nil {
 			return err
@@ -333,15 +338,15 @@ func (c *KeyorixCore) CreateDynamicSecretConfig(ctx context.Context, req *Create
 		if err := tx.SetDynamicSecretConfigAdminDSN(ctx, row.ID, row.AdminDSNEnc, row.AdminDSNMeta); err != nil {
 			return fmt.Errorf("failed to persist encrypted admin DSN: %w", err)
 		}
+		pid := row.ProjectID
+		c.writeAuditEventFullOn(ctx, tgt, "dynamic_secret.config_created", nil, nil, &pid, "",
+			fmt.Sprintf("dynamic-secret config %q (%s) created in project %d", row.Name, row.BackendType, row.ProjectID))
+		c.auditAdminDSNTransportAllowedOnSave(ctx, tgt, req.ActorID, row, transportWeakness)
 		cfg = row
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	pid := cfg.ProjectID
-	c.writeAuditEventFull(ctx, "dynamic_secret.config_created", nil, nil, &pid, "",
-		fmt.Sprintf("dynamic-secret config %q (%s) created in project %d", cfg.Name, cfg.BackendType, cfg.ProjectID))
-	c.auditAdminDSNTransportAllowedOnSave(ctx, req.ActorID, cfg, transportWeakness)
 	return cfg, nil
 }
 
@@ -482,19 +487,27 @@ func (c *KeyorixCore) ClassifyDynamicSecretConfig(ctx context.Context, actorID u
 	// silently undone, and IssueLease could mint real database credentials again. A
 	// no-match means another classifier moved the label; fail closed rather than
 	// clobber it, and write no audit event (nothing of ours was persisted).
-	matched, err := c.storage.SetDynamicSecretConfigClassification(ctx, cfg.ID, old, level, c.now())
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		return nil, fmt.Errorf("dynamic-secret config classification changed concurrently; re-read and retry")
-	}
-	cfg.Classification = level
+	//
+	// #4718: the label and its row commit together (fail closed), like
+	// ClassifyMachineToken.
 	aid := actorID
 	pid := cfg.ProjectID
-	diff := fmt.Sprintf(`{"classification":{"before":%q,"after":%q}}`, old, level)
-	c.writeAuditEventDiff(ctx, "dynamic_secret.config_classified", &aid, nil, &pid, "",
-		fmt.Sprintf("dynamic-secret config %q classification set to %q", cfg.Name, level), diff)
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		matched, terr := tx.SetDynamicSecretConfigClassification(ctx, cfg.ID, old, level, c.now())
+		if terr != nil {
+			return terr
+		}
+		if !matched {
+			return fmt.Errorf("dynamic-secret config classification changed concurrently; re-read and retry")
+		}
+		diff := fmt.Sprintf(`{"classification":{"before":%q,"after":%q}}`, old, level)
+		c.writeAuditEventDiffOn(ctx, tgt, "dynamic_secret.config_classified", &aid, nil, &pid, "",
+			fmt.Sprintf("dynamic-secret config %q classification set to %q", cfg.Name, level), diff)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	cfg.Classification = level
 	return cfg, nil
 }
 
@@ -556,27 +569,35 @@ func (c *KeyorixCore) SetDynamicSecretConfigEnabled(ctx context.Context, actorID
 	old := cfg.Disabled
 	cfg.Disabled = disabled
 	cfg.UpdatedAt = c.now()
-	matched, err := c.storage.TransitionDynamicSecretConfigDisabled(ctx, cfg, old)
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		// Lost the race: the row's persisted disabled value moved away from old
-		// between the GetDynamicSecretConfig read and this write (a concurrent
-		// enable/disable, or an unrelated concurrent edit) — treat as a rejected
-		// write, not silently applied, exactly like TransitionMachineIdentityState's
-		// #388/#518 lost-race handling.
-		return nil, fmt.Errorf("dynamic-secret config %d's enabled state changed concurrently; retry", configID)
-	}
 	aid := actorID
 	pid := cfg.ProjectID
 	state := "enabled"
 	if disabled {
 		state = "disabled"
 	}
-	diff := fmt.Sprintf(`{"disabled":{"before":%t,"after":%t}}`, old, disabled)
-	c.writeAuditEventDiff(ctx, "dynamic_secret.config_"+state, &aid, nil, &pid, "",
-		fmt.Sprintf("dynamic-secret config %q %s", cfg.Name, state), diff)
+	// #4718: the flag and its row commit together. Enabling lets the config mint
+	// credentials again, a grant: fail closed. Disabling is the kill switch, a
+	// revocation: never blocked by the audit log, its row owed.
+	if err := c.withAuditedOrOwedMutation(ctx, enabled, func(tx storage.Storage, tgt auditTarget) error {
+		matched, terr := tx.TransitionDynamicSecretConfigDisabled(ctx, cfg, old)
+		if terr != nil {
+			return terr
+		}
+		if !matched {
+			// Lost the race: the row's persisted disabled value moved away from old
+			// between the GetDynamicSecretConfig read and this write (a concurrent
+			// enable/disable, or an unrelated concurrent edit) — treat as a rejected
+			// write, not silently applied, exactly like TransitionMachineIdentityState's
+			// #388/#518 lost-race handling.
+			return fmt.Errorf("dynamic-secret config %d's enabled state changed concurrently; retry", configID)
+		}
+		diff := fmt.Sprintf(`{"disabled":{"before":%t,"after":%t}}`, old, disabled)
+		c.writeAuditEventDiffOn(ctx, tgt, "dynamic_secret.config_"+state, &aid, nil, &pid, "",
+			fmt.Sprintf("dynamic-secret config %q %s", cfg.Name, state), diff)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -1227,22 +1248,39 @@ func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds
 	// MaxActiveLeases slot until the sweep), and a `revoke_failed` record was
 	// erased with its error. engine.Renew is a documented no-op on several
 	// backends, so nothing downstream would have noticed.
-	matched, err := c.storage.ExtendDynamicSecretLeaseExpiry(ctx, lease.LeaseID, newExpiry)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if !matched {
-		return time.Time{}, dynamicPreconditionf("lease %s is no longer active; renewal refused", lease.LeaseID)
-	}
-	lease.ExpiresAt = newExpiry
+	//
+	// #4718: the new expiry and its dynamic_lease.renewed row commit together
+	// (fail closed): a renewal extends a live credential. When the row is refused
+	// the lease keeps its old expiry, which the sweep enforces, and the target is
+	// put back to it as well (best effort) so a native-expiry backend does not
+	// outlive the expiry on record.
 	uid := userID
 	var uidPtr *uint
 	if userID != 0 {
 		uidPtr = &uid
 	}
 	pid := lease.ProjectID
-	c.writeAuditEventFull(ctx, "dynamic_lease.renewed", uidPtr, nil, &pid, "",
-		fmt.Sprintf("renewed dynamic lease %s (new expiry %s)", lease.LeaseID, newExpiry.UTC().Format(time.RFC3339)))
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		matched, terr := tx.ExtendDynamicSecretLeaseExpiry(ctx, lease.LeaseID, newExpiry)
+		if terr != nil {
+			return terr
+		}
+		if !matched {
+			return dynamicPreconditionf("lease %s is no longer active; renewal refused", lease.LeaseID)
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "dynamic_lease.renewed", uidPtr, nil, &pid, "",
+			fmt.Sprintf("renewed dynamic lease %s (new expiry %s)", lease.LeaseID, newExpiry.UTC().Format(time.RFC3339)))
+		return nil
+	}); err != nil {
+		if errors.Is(err, ErrMutationAuditUnavailable) {
+			if rerr := engine.Renew(ctx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
+				log.Printf("SECURITY: dynamic lease %s: renewal refused (audit log unavailable) but the target kept the new expiry %s: %v",
+					lease.LeaseID, newExpiry.UTC().Format(time.RFC3339), rerr)
+			}
+		}
+		return time.Time{}, err
+	}
+	lease.ExpiresAt = newExpiry
 	return newExpiry, nil
 }
 

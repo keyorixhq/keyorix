@@ -19,6 +19,7 @@ BulkApproveAccessRequests
 BulkDeleteSecrets
 BulkRenameSecrets
 BulkRotateSecrets
+ClassifyDynamicSecretConfig
 ClassifyMachineIdentity
 ClassifyMachineToken
 ClassifyMachineTokenByID
@@ -32,6 +33,7 @@ CompleteSetupHoldingLoginSlot
 CopyEnvironmentSecrets
 CopySecret
 CreateAlertEscalationPolicy
+CreateDynamicSecretConfig
 CreateEnvironment
 CreateFolder
 CreateGroup
@@ -90,6 +92,7 @@ ReconcileRBACPermissions
 ReconcileUserBaselineRoles
 ReissueOneTimePassword
 RemoveSecretDependency
+RenewLease
 ReplaceSCIMGroup
 RequestMFAReset
 RequestPasswordReset
@@ -110,6 +113,7 @@ RotateSecret
 RotateSecretOnDemand
 RunAutoRotation
 RunScheduledRecertification
+SetDynamicSecretConfigEnabled
 SetNotificationRetryPolicy
 SetProjectMemberRole
 SetSecretAutoRotate

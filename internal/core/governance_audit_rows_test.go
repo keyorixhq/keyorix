@@ -20,6 +20,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/dynamic"
+	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 )
@@ -31,6 +33,7 @@ type govWorld struct {
 	c      *KeyorixCore
 	ctx    context.Context
 	outage *auditOutage
+	fake   *dynamictest.FakeEngine
 }
 
 func newGovWorld(t *testing.T, f *ctaReview) *govWorld {
@@ -38,7 +41,11 @@ func newGovWorld(t *testing.T, f *ctaReview) *govWorld {
 	o := &auditOutage{}
 	c := NewKeyorixCore(failAuditTxStorage(localstore.NewLocalStorage(f.dbA), o))
 	c.SetAuthEncryptor(f.enc)
-	return &govWorld{t: t, f: f, c: c, ctx: context.Background(), outage: o}
+	// A backend with DB-level expiry, like newDynamicTestCore's: issuing and
+	// renewing do not need the sweeper.
+	fake := &dynamictest.FakeEngine{NativeExpiry: true}
+	c.SetDynamicEngineFactory(func(string) (dynamic.CredentialEngine, error) { return fake, nil })
+	return &govWorld{t: t, f: f, c: c, ctx: context.Background(), outage: o, fake: fake}
 }
 
 func (w *govWorld) count(model any, where string, args ...any) int64 {
@@ -56,15 +63,22 @@ func (w *govWorld) pending(eventType string) int64 {
 	return w.count(&models.PendingAuditEvent{}, "event_type = ?", eventType)
 }
 
-// govRowKind is one site. setup prepares a fresh target (the outage is not armed)
-// and returns the mutation and a check that its change is visible.
+// govTarget is one prepared site: the mutation, a check that its change is
+// visible, and an optional extra check after the outage leg.
+type govTarget struct {
+	mutate      func() error
+	committed   func() bool
+	afterOutage func()
+}
+
+// govRowKind is one site. setup prepares a fresh target (the outage is not armed).
 type govRowKind struct {
 	name      string
 	eventType string
 	// owed: a revocation. Under the outage the change still commits and reports
 	// success, and its row is a pending_audit_events record instead.
 	owed  bool
-	setup func(w *govWorld, tag string) (mutate func() error, committed func() bool)
+	setup func(w *govWorld, tag string) govTarget
 }
 
 func runGovRowKinds(t *testing.T, kinds []govRowKind) {
@@ -75,32 +89,35 @@ func runGovRowKinds(t *testing.T, kinds []govRowKind) {
 func runGovRowKindsOn(t *testing.T, w *govWorld, kinds []govRowKind) {
 	for _, k := range kinds {
 		t.Run(k.name+"/success", func(t *testing.T) {
-			mutate, committed := k.setup(w, k.name+"-ok")
+			tg := k.setup(w, k.name+"-ok")
 			before := w.rows(k.eventType)
-			require.NoError(t, mutate())
-			require.True(t, committed(), "precondition: %s must have committed", k.name)
+			require.NoError(t, tg.mutate())
+			require.True(t, tg.committed(), "precondition: %s must have committed", k.name)
 			require.EqualValues(t, 1, w.rows(k.eventType)-before,
 				"%s committed, so exactly one %s row must exist when the call returns", k.name, k.eventType)
 		})
 		t.Run(k.name+"/audit-outage", func(t *testing.T) {
-			mutate, committed := k.setup(w, k.name+"-down")
+			tg := k.setup(w, k.name+"-down")
 			rowsBefore, pendingBefore := w.rows(k.eventType), w.pending(k.eventType)
 			w.outage.arm(k.eventType)
-			err := mutate()
+			err := tg.mutate()
 			fired := w.outage.fired()
 			w.outage.arm("")
 			require.Positive(t, fired, "%s never appended a %s row", k.name, k.eventType)
 			require.Equal(t, rowsBefore, w.rows(k.eventType), "the refused %s row must not exist", k.eventType)
 			if k.owed {
 				require.NoError(t, err, "%s is a revocation: the audit log never blocks it", k.name)
-				require.True(t, committed(), "%s is a revocation: it takes effect although its row was refused", k.name)
+				require.True(t, tg.committed(), "%s is a revocation: it takes effect although its row was refused", k.name)
 				require.EqualValues(t, 1, w.pending(k.eventType)-pendingBefore,
 					"the refused %s row must be owed: a pending_audit_events record committed with the change", k.eventType)
-				return
+			} else {
+				require.ErrorIs(t, err, ErrMutationAuditUnavailable,
+					"%s whose %s row was refused must not report success", k.name, k.eventType)
+				require.False(t, tg.committed(), "%s committed although its %s row could not be written", k.name, k.eventType)
 			}
-			require.ErrorIs(t, err, ErrMutationAuditUnavailable,
-				"%s whose %s row was refused must not report success", k.name, k.eventType)
-			require.False(t, committed(), "%s committed although its %s row could not be written", k.name, k.eventType)
+			if tg.afterOutage != nil {
+				tg.afterOutage()
+			}
 		})
 	}
 	v, err := w.c.Storage().VerifyAuditChain(context.Background(), nil)
@@ -128,36 +145,42 @@ func machineTrustRowKinds() []govRowKind {
 	return []govRowKind{
 		{
 			name: "oidc-bind", eventType: "machine_identity.oidc_bound",
-			setup: func(w *govWorld, tag string) (func() error, func() bool) {
+			setup: func(w *govWorld, tag string) govTarget {
 				m := w.machine(tag)
-				return func() error {
+				return govTarget{
+					mutate: func() error {
 						_, err := w.c.CreateOIDCBinding(w.ctx, w.f.projectID, m.ID, issuer, "sub-"+tag, w.f.adminID)
 						return err
 					},
-					func() bool { return bindings(w, m.ID) == 1 }
+					committed: func() bool { return bindings(w, m.ID) == 1 },
+				}
 			},
 		},
 		{
 			name: "oidc-unbind", eventType: "machine_identity.oidc_unbound", owed: true,
-			setup: func(w *govWorld, tag string) (func() error, func() bool) {
+			setup: func(w *govWorld, tag string) govTarget {
 				m := w.machine(tag)
 				b, err := w.c.CreateOIDCBinding(w.ctx, w.f.projectID, m.ID, issuer, "sub-"+tag, w.f.adminID)
 				require.NoError(w.t, err)
-				return func() error { return w.c.DeleteOIDCBinding(w.ctx, w.f.projectID, m.ID, b.ID, w.f.adminID) },
-					func() bool { return bindings(w, m.ID) == 0 }
+				return govTarget{
+					mutate:    func() error { return w.c.DeleteOIDCBinding(w.ctx, w.f.projectID, m.ID, b.ID, w.f.adminID) },
+					committed: func() bool { return bindings(w, m.ID) == 0 },
+				}
 			},
 		},
 		{
 			name: "token-classify-by-id", eventType: "machine_identity.token_classified",
-			setup: func(w *govWorld, tag string) (func() error, func() bool) {
+			setup: func(w *govWorld, tag string) govTarget {
 				m := w.machine(tag)
 				res, err := w.c.IssueMachineToken(w.ctx, w.f.projectID, m.ID, w.f.adminID, IssueMachineTokenParams{Name: tag})
 				require.NoError(w.t, err)
 				id := res.Credential.ID
-				return func() error { return w.c.ClassifyMachineTokenByID(w.ctx, id, ClassificationRestricted) },
-					func() bool {
+				return govTarget{
+					mutate: func() error { return w.c.ClassifyMachineTokenByID(w.ctx, id, ClassificationRestricted) },
+					committed: func() bool {
 						return w.count(&models.MachineIdentityCredential{}, "id = ? AND classification = ?", id, ClassificationRestricted) == 1
-					}
+					},
+				}
 			},
 		},
 		{
@@ -174,18 +197,132 @@ func machineTrustRowKinds() []govRowKind {
 // migrateUserKind migrates a fresh user. committed is "any part of the migration
 // is visible": a refused row must leave neither the identity nor, when the source
 // is suspended, the suspension behind.
-func migrateUserKind(suspend bool) func(w *govWorld, tag string) (func() error, func() bool) {
-	return func(w *govWorld, tag string) (func() error, func() bool) {
+func migrateUserKind(suspend bool) func(w *govWorld, tag string) govTarget {
+	return func(w *govWorld, tag string) govTarget {
 		u := w.f.user("mig-"+tag, "")
 		name := "mig-" + tag + "-machine"
-		return func() error {
+		return govTarget{
+			mutate: func() error {
 				_, err := w.c.MigrateUserToMachine(w.ctx, u.Username, w.f.projectID, "", name, w.f.adminID, 0, suspend)
 				return err
 			},
-			func() bool {
+			committed: func() bool {
 				identity := w.count(&models.MachineIdentity{}, "name = ?", name) == 1
 				suspended := w.count(&models.User{}, "id = ? AND account_state = ?", u.ID, AccountSuspended) == 1
 				return identity || suspended
+			},
+		}
+	}
+}
+
+// --- item 2: dynamic secrets ---
+
+func TestDynamicSecretAuditRows_ChangeCommitsWithItsRowOrIsOwed(t *testing.T) {
+	runGovRowKinds(t, dynamicSecretRowKinds())
+}
+
+// dynConfig creates a dynamic-secret config over the world's fake engine.
+func (w *govWorld) dynConfig(tag string) *models.DynamicSecretConfig {
+	w.t.Helper()
+	cfg, err := w.c.CreateDynamicSecretConfig(w.ctx, w.dynConfigRequest(tag))
+	require.NoError(w.t, err)
+	return cfg
+}
+
+func (w *govWorld) dynConfigRequest(tag string) *CreateDynamicSecretConfigRequest {
+	return &CreateDynamicSecretConfigRequest{
+		Name: "dyn-" + tag, ProjectID: w.f.projectID, EnvironmentID: w.f.envID, BackendType: "postgres",
+		AdminDSN: adminDSNPlain, DefaultTTLSeconds: 3600, CreatedBy: "admin", ActorID: w.f.adminID,
+	}
+}
+
+func (w *govWorld) dynDisabled(id uint) bool {
+	w.t.Helper()
+	var cfg models.DynamicSecretConfig
+	require.NoError(w.t, w.f.dbA.First(&cfg, id).Error)
+	return cfg.Disabled
+}
+
+func dynamicSecretRowKinds() []govRowKind {
+	setEnabled := func(enabled bool) func(w *govWorld, tag string) govTarget {
+		return func(w *govWorld, tag string) govTarget {
+			cfg := w.dynConfig(tag)
+			if enabled {
+				_, err := w.c.SetDynamicSecretConfigEnabled(w.ctx, w.f.adminID, cfg.ID, false)
+				require.NoError(w.t, err)
 			}
+			return govTarget{
+				mutate: func() error {
+					_, err := w.c.SetDynamicSecretConfigEnabled(w.ctx, w.f.adminID, cfg.ID, enabled)
+					return err
+				},
+				committed: func() bool { return w.dynDisabled(cfg.ID) != enabled },
+			}
+		}
+	}
+	return []govRowKind{
+		{
+			name: "config-create", eventType: "dynamic_secret.config_created",
+			setup: func(w *govWorld, tag string) govTarget {
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.CreateDynamicSecretConfig(w.ctx, w.dynConfigRequest(tag))
+						return err
+					},
+					committed: func() bool { return w.count(&models.DynamicSecretConfig{}, "name = ?", "dyn-"+tag) == 1 },
+				}
+			},
+		},
+		{
+			name: "config-classify", eventType: "dynamic_secret.config_classified",
+			setup: func(w *govWorld, tag string) govTarget {
+				cfg := w.dynConfig(tag)
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.ClassifyDynamicSecretConfig(w.ctx, w.f.adminID, cfg.ID, ClassificationRestricted)
+						return err
+					},
+					committed: func() bool {
+						return w.count(&models.DynamicSecretConfig{}, "id = ? AND classification = ?", cfg.ID, ClassificationRestricted) == 1
+					},
+				}
+			},
+		},
+		{name: "config-enable", eventType: "dynamic_secret.config_enabled", setup: setEnabled(true)},
+		{name: "config-disable", eventType: "dynamic_secret.config_disabled", owed: true, setup: setEnabled(false)},
+		{
+			name: "lease-renew", eventType: "dynamic_lease.renewed",
+			setup: func(w *govWorld, tag string) govTarget {
+				cfg := w.dynConfig(tag)
+				issued, err := w.c.IssueLease(w.ctx, cfg.ID, 60, w.f.adminID)
+				require.NoError(w.t, err)
+				var lease models.DynamicSecretLease
+				require.NoError(w.t, w.f.dbA.Where("lease_id = ?", issued.LeaseID).First(&lease).Error)
+				renewedOnTarget := func() int {
+					n := 0
+					for _, r := range w.fake.Renewed {
+						if r == lease.RoleName {
+							n++
+						}
+					}
+					return n
+				}
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.RenewLease(w.ctx, issued.LeaseID, 3600, w.f.adminID)
+						return err
+					},
+					committed: func() bool {
+						var cur models.DynamicSecretLease
+						require.NoError(w.t, w.f.dbA.Where("lease_id = ?", issued.LeaseID).First(&cur).Error)
+						return cur.ExpiresAt.After(lease.ExpiresAt)
+					},
+					afterOutage: func() {
+						require.Equal(w.t, 2, renewedOnTarget(),
+							"a renewal refused by the audit log must put the target back to the expiry on record (renew, then renew back)")
+					},
+				}
+			},
+		},
 	}
 }
