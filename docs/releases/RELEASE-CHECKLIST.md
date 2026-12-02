@@ -211,8 +211,10 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
   k8s-sync): need Docker. CI's `release-dry-run` builds them without pushing.
 - Keyless signing, SLSA attestations, the GHCR chart push and `install.sh` against the
   real release: tag-time.
-- Helm install on a cluster, multi-replica rollout, the upgrade drill from PREV
-  (`scripts/drills/upgrade.sh`): e2e VM.
+- Helm install on a cluster, multi-replica rollout and the container and kind variants of
+  the upgrade drill: pending e2e VM. The native upgrade drill from PREV
+  (`scripts/drills/upgrade.sh`, SQLite and PostgreSQL) runs on a laptop; its last
+  recorded run is v0.96.3 to v0.97.0 in `docs/operator/drill-upgrade.md`.
 - linux/arm (armv7) and linux/arm64 *running*: only compile-checked (`scripts/edge/cross-build.sh`).
 - `keyorix-operator` has no version stamp and no SBOM, and is not in `make release`
   (it ships only as an image built by `docker-publish.yml`).
