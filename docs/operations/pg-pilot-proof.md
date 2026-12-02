@@ -238,6 +238,100 @@ Item 4: **PASS** (4a, 4b, 4c). The runbooks match the product on PostgreSQL; the
 (4.24, 4.31, 4.34) are corrections for `audit-chain-break-runbook.md`, listed in the session report
 because that page belongs to AUDIT-OPS-TAILS-DEC-1.
 
+## 5. Second pass: several replicas, an older binary, interactive prompts, an SSO administrator
+
+Session PG-MULTIREPLICA-PROOF-DEC-1 (backlog R1.11, the items section 1 to 4 left under "Pending e2e VM"
+that need no container), run 2026-12-02 on the same Mac with `keyorix-server` and `keyorix` built from
+`main` at `0ab0b7b51`, PostgreSQL 16.16 on loopback (`sslmode=disable`). One database served the whole
+pass; it was emptied with `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` between the walks (the
+step [upgrade-rollback.md](../operator/upgrade-rollback.md) 4B names), with nothing running on it. The
+database URL came only from `KEYORIX_TEST_PG_DSN`. Every walk is a script that starts and stops its own
+servers, so it is one time-limited job; the rows below are its `RESULT` lines. No timings are recorded.
+
+### 5.1 Two replicas on one database
+
+`scripts/pg-migration-proof/multireplica.sh`: two `keyorix-server` processes on two loopback ports, both
+with `storage.encryption.key_dir_lock: database` ([multi-replica-keys.md](../multi-replica-keys.md)), one
+database. B's directory is a copy of A's (config, certificate, key files), as a second host would have it.
+
+```
+KEYORIX_TEST_PG_DSN=<url of an empty database> DRILL_SERVER_BIN=<keyorix-server> DRILL_CLI_BIN=<keyorix> \
+  scripts/pg-migration-proof/multireplica.sh        # last line: PG MULTIREPLICA WALK PASSED
+```
+
+Writes, reads and the audit chain through both replicas:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-1.1 | start A and B; through A: `keyorix system init`, MFA enrolment, 2 projects, 3 secrets (one with 3 versions), a user, a share, a machine identity and token | both healthy | both `/health` healthy, data seeded | PASS |
+| MR-1.2 | through B: `keyorix login` (password and TOTP), `secret get --id 1..3 --show-value`, `secret versions --id 1`, `share list --secret-id 1`, the machine token reading secret 1 over the API | what A wrote | every value equal, 3 versions, share and token intact | PASS |
+| MR-1.3 | `keyorix secret create` through B, `secret get --show-value` through A | the value B wrote | equal | PASS |
+| MR-1.4 | `keyorix audit verify --full` through A, then through B | VALID | `Audit chain: VALID` on both | PASS |
+
+Key operations beside running replicas (each command is `keyorix-server admin ... --config ./keyorix.yaml` in A's directory):
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-2.1 | `encryption rotate --confirm`, A and B running | refused | `Error: a Keyorix server (or another admin command) appears to be using this database (another process holds this database (a live server, or another admin command) via postgres advisory lock 872342) ...`, exit 1 | PASS |
+| MR-2.2 | the same with `--force` | refused | `Error: could not acquire this database's exclusive lock (...), and --force cannot override it with storage.encryption.key_dir_lock: database: running replicas hold no key-directory lock, so this lock is what keeps admin commands away from them. Stop every replica first (scale to 0); ...`, exit 1 | PASS |
+| MR-2.3 | `encryption rotate-kek --confirm` (new passphrase in `KEYORIX_NEW_MASTER_PASSWORD`), A and B running | refused | the 2.1 text, exit 1 | PASS |
+| MR-2.4 | A stopped, B still running: `encryption rotate --confirm` on A | refused (B holds the presence lock too) | the 2.1 text, exit 1 | PASS |
+| MR-2.5 | `keyorix secret get --id 1` through B meanwhile | B keeps serving | reads | PASS |
+
+DEK rotation on A, with both replicas stopped, and what B does until its key set is refreshed:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-3.1 | `encryption rotate --dry-run` on A | dry run | exit 0 | PASS |
+| MR-3.2 | `encryption rotate --confirm` on A | rotated | `DEK rotation: encrypted writes are now refused on every replica; waiting 10s for replicas to observe it`, `Sweep committed: 6 secret_versions, ... 1 mfa_secrets ...`, `DEK rotated successfully`, exit 0 | PASS |
+| MR-3.3 | compare the key directories | A's `dek.key` is new, B's directory is untouched | `dek.key dek.lock kek.salt keyset.manifest.json` on B, old | PASS |
+| MR-3.4 | start `keyorix-server` on B's old key set | refused at start | `refusing to start: this server's DEK is not the DEK the database is encrypted under: the database's DEK epoch is "<fingerprint>", this server's DEK fingerprint is "<fingerprint>". The DEK was rotated on another host (or this host has another installation's key files): copy ...`; the process exits | PASS |
+| MR-3.5 | `admin verify-audit` from B's old key directory | VALID (the chain does not depend on the DEK) | `Verdict: VALID` | PASS |
+| MR-3.6 | copy only A's `dek.key` to B (the runbook says never to), start B | refused | `key file consistency: key material does not match the key-set manifest keys/keyset.manifest.json: keys/dek.key (recorded by first-boot at generation 1) -- these files come from a different generation than the rest of the set ...` | PASS |
+| MR-3.7 | copy A's whole `keys/` to B, start A and B | both start | both healthy | PASS |
+| MR-3.8 | through both: every seeded secret, the versions, the share, the machine token, and the secret written through B before the rotation | all read | all equal | PASS |
+| MR-3.9 | `secret create` through A under the new DEK, `secret get` through B | the value | equal | PASS |
+| MR-3.10 | `keyorix audit verify --full` through A and B | VALID | `Audit chain: VALID` on both | PASS |
+
+**What B does between the rotation and its refresh.** A replica cannot be running when the rotation starts
+(MR-2.1 to MR-2.4: a rotation takes the presence lock exclusively and `--force` cannot override it with
+`key_dir_lock: database`), so the "fence" line of MR-3.2 is the rotation's own protocol, not something a
+live B has to react to. Until B's key directory is refreshed, B is simply a replica that cannot start:
+MR-3.4 (old key set: the DEK epoch) and MR-3.6 (new `dek.key` without the new `keyset.manifest.json`: the
+manifest). Its offline `verify-audit` still works (MR-3.5). With the whole key set copied (MR-3.7 to
+MR-3.10) it serves the rotated data.
+
+Master passphrase change on A, with both replicas stopped:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-4.1 | `encryption rotate-kek --confirm` on A | re-wrapped | `KEK rotation complete`, exit 0 | PASS |
+| MR-4.3 | copy A's whole `keys/` to B, start both with the new passphrase | both start | both healthy | PASS |
+| MR-4.4 | through both: every seeded secret | all read | all equal | PASS |
+| MR-4.5 | `keyorix audit verify --full` through A and B | VALID | `Audit chain: VALID` on both | PASS |
+| MR-4.6 | both stopped: `admin verify-audit` from A's and from B's directory | VALID | `Verdict: VALID` twice | PASS |
+
+(There is no MR-4.2: the experiment that was 4.2 in the first runs moved to MR-5 because it can leave the
+audit chain BROKEN, so it runs last.)
+
+**A replica that missed `rotate-kek` is not refused, and breaks the audit status
+([#4992](https://github.com/keyorixhq/keyorix/issues/4992)).** B on its pre-rotation key files with the
+old passphrase, started after A's `rotate-kek`:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-5.1 | start `keyorix-server` on B's pre-`rotate-kek` key files with the old passphrase | refused, as for the DEK (MR-3.4) | **not refused**: it starts and serves (the DEK and its epoch did not change, so the DEK-epoch check passes). Its log: `SECURITY: audit verification state discontinuity (other key epoch): the persisted verification state fails its signature under the current key version "ack-..." and claims key version "ack-..." (a key change that did not carry the state over, or a relabelled row)`, then `Audit checkpoint written: #3 ...` | **FINDING** |
+| MR-5.2 | stop B, start A on the new key set, `keyorix audit verify --full` | VALID | `Audit chain: BROKEN`, `first broken id: 0`, `reason: audit verification state discontinuity (other key epoch) ... This alarm is sticky; no verification clears it` | **FINDING** |
+
+No row was lost or changed: the alarm is about the verification state B re-signed under the old key.
+The walk prints MR-5.1 and MR-5.2 as `FINDING` and does not fail on them; when the refusal exists they become
+`PASS` rows. Until then, after `rotate-kek` copy the new key files and the new passphrase to **every**
+replica before any starts, and delete the old ones.
+
+Item 1: **PASS** for the walk (26 steps, 0 failed); one **FINDING** (MR-5.1, MR-5.2, #4992). A replica on
+another host, containers and Kubernetes (the Secret-mode walk `scripts/k8s-e2e/multi-replica-secret.sh`) stay
+under "Pending e2e VM".
+
 ## Existing drills, run on PostgreSQL in the same session
 
 Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
