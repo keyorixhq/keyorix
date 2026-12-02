@@ -6,7 +6,10 @@
   refusal checks and before its first write; `clear-stale-salt-pending` writes it before it
   acts (`runAuditedAdminAction`). An audit outage exits non-zero with nothing changed, a
   command encryptionops refuses (key lock held, wrong passphrase) writes no row, and a failed
-  action appends `<event>_failed`. `admin restore` and `--recover` keep the restore journal
+  action appends `<event>_failed`. `admin init` and `admin migrate` write theirs strictly after
+  the action (`auditAdminAction`; neither can come first: init runs before the chain exists, and
+  migrate's audit write opens the storage whose open is the migration), so an outage exits
+  non-zero and a re-run records it. `admin restore` and `--recover` keep the restore journal
   (the server refuses to start) until `admin.restore_completed`, `admin.restore_rollback_override`
   and `admin.restore_recovered` are written. The first-boot connector binding commits with its
   audit event. Why: these commands used to print a note and exit 0 when the write failed. Guard:
@@ -14,11 +17,12 @@
   `TestClearStaleSaltPending_AuditOutage_RemovesNothing`), `encryption_audit_refusal_test.go`
   (`TestEncryptionCommands_RefusedByEncryptionops_WriteNoAuditRows`,
   `TestRotateKEKAndMigrateProvider_AuditOutage_KeysUntouched`), internal/encryptionops
-  `audit_first_test.go`, `restore_audit_failclosed_test.go`
+  `audit_first_test.go`, `init_migrate_audit_strict_test.go`, `restore_audit_failclosed_test.go`
   (the Postgres roll-back case pg-gated), `admin_audit_failclosed_test.go`,
   `server/connect_ownership_audit_failclosed_test.go`. Not covered, best effort on purpose: the
   `<event>_failed` write after a failed action (for `init` and `auth-encryption enable`
   without keys also after a wrong passphrase: their key creation is the passphrase check),
-  `admin init`/`migrate`, the commands that print or write key material, and the key-set
+  `admin init` on PostgreSQL before the schema exists (the write would migrate it, #3523;
+  `TestAdminInit_PostgresWithoutSchema_UnrecordedByDesign`, pg-gated), the commands that print or write key material, and the key-set
   manifest boot events (`TestReconcileKeySet_AuditSinkFailureIsBestEffort`).
 <!-- section: Backup and restore -->

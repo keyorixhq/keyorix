@@ -367,9 +367,8 @@ func withLockBypassNote(description string) string {
 // action and prints what it did. Best-effort on the audit write: a failure only
 // downgrades to a printed note, never a hard failure. State-changing commands
 // whose record must not be lost use admin_audit_failclosed.go instead (#4720:
-// restore, the encryption commands). What still uses this, and why:
-//   - admin init and migrate: on a fresh database the audit chain does not exist
-//     until this write's own storage open creates it;
+// restore, the encryption commands, admin init and migrate). What still uses
+// this, and why:
 //   - the commands that print or write key material or credentials (backup,
 //     recovery-key, audit checkpoint exports), tracked separately.
 func recordAdminAction(cfg *config.Config, eventType, description string, success bool) {
