@@ -214,8 +214,8 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=go1.26.6 go build \
   -ldflags "-X github.com/keyorixhq/keyorix/internal/cli.version=v0.0.0-sizetest \
             -X github.com/keyorixhq/keyorix/internal/version.Version=v0.0.0-sizetest \
             -X github.com/keyorixhq/keyorix/internal/version.Commit=0000000 \
-            -X github.com/keyorixhq/keyorix/internal/trust.updateKeysB64= \
-            -X github.com/keyorixhq/keyorix/internal/trust.licenseKeysB64=" \
+            -X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64= \
+            -X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=" \
   -trimpath -o keyorix-server_linux_amd64 ./server
 git checkout -- server/webui/dist/index.html
 ```
