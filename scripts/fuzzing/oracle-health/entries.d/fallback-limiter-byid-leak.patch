@@ -1,0 +1,13 @@
+diff --git a/internal/core/auth_budget.go b/internal/core/auth_budget.go
+index 96401a985..469d722e9 100644
+--- a/internal/core/auth_budget.go
++++ b/internal/core/auth_budget.go
+@@ -519,7 +519,7 @@ func (f *authFallbackLimiter) add(e *authFallbackEntry, now time.Time, maxPerKey
+ 
+ // forget drops a's index entries. Caller holds f.mu.
+ func (f *authFallbackLimiter) forget(a authFallbackAttempt) {
+-	delete(f.byID, a.id)
++	_ = a.id
+ 	if a.storedID != 0 {
+ 		delete(f.byStored, a.storedID)
+ 	}

@@ -211,6 +211,7 @@ func TestEnforcedSetMatchesADR074(t *testing.T) {
 		"rotateSecret":                    true,
 		"simulateSecretRotation":          true,
 		"setSecretAutoRotate":             true,
+		"setSecretRetentionOverride":      true,
 		"getSecretAuditTrail":             true,
 		"getSecretOwnershipHistory":       true,
 		"getSecretCertificate":            true,

@@ -17929,6 +17929,7 @@ type GetComplianceEvidenceResponse struct {
 	HTTPResponse *http.Response
 	JSON401      *Error
 	JSON403      *Error
+	JSON503      *ExportAuditUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -19773,6 +19774,7 @@ type CloneEnvironmentResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuditUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -19804,6 +19806,7 @@ type CopyEnvironmentSecretsResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuditUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -21958,8 +21961,15 @@ type SetSecretAutoRotateResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON404 *Error
-	JSON503 *Error
+	JSON503 *struct {
+		// Code Always 503.
+		Code    *int                         `json:"code,omitempty"`
+		Error   *SetSecretAutoRotate503Error `json:"error,omitempty"`
+		Message *string                      `json:"message,omitempty"`
+		Success *bool                        `json:"success,omitempty"`
+	}
 }
+type SetSecretAutoRotate503Error string
 
 // Status returns HTTPResponse.Status
 func (r SetSecretAutoRotateResponse) Status() string {
@@ -22131,6 +22141,7 @@ type AddSecretDependencyResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuditUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22155,6 +22166,7 @@ type RemoveSecretDependencyResponse struct {
 	JSON401      *Error
 	JSON403      *Error
 	JSON404      *Error
+	JSON503      *AuditUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -28090,6 +28102,13 @@ func ParseGetComplianceEvidenceResponse(rsp *http.Response) (*GetComplianceEvide
 		}
 		response.JSON403 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ExportAuditUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -31279,6 +31298,13 @@ func ParseCloneEnvironmentResponse(rsp *http.Response) (*CloneEnvironmentRespons
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuditUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -31337,6 +31363,13 @@ func ParseCopyEnvironmentSecretsResponse(rsp *http.Response) (*CopyEnvironmentSe
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuditUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -35142,7 +35175,13 @@ func ParseSetSecretAutoRotateResponse(rsp *http.Response) (*SetSecretAutoRotateR
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
-		var dest Error
+		var dest struct {
+			// Code Always 503.
+			Code    *int                         `json:"code,omitempty"`
+			Error   *SetSecretAutoRotate503Error `json:"error,omitempty"`
+			Message *string                      `json:"message,omitempty"`
+			Success *bool                        `json:"success,omitempty"`
+		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -35488,6 +35527,13 @@ func ParseAddSecretDependencyResponse(rsp *http.Response) (*AddSecretDependencyR
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuditUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -35527,6 +35573,13 @@ func ParseRemoveSecretDependencyResponse(rsp *http.Response) (*RemoveSecretDepen
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuditUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

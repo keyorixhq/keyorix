@@ -1,0 +1,13 @@
+diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
+index 075be5128..2ca17c22f 100644
+--- a/internal/core/rate_limit.go
++++ b/internal/core/rate_limit.go
+@@ -38,7 +38,7 @@ import (
+ // handlers that derive a rate-limit key from r.RemoteAddr directly).
+ func CanonicalIP(addr string) string {
+ 	host := addr
+-	if h, _, err := net.SplitHostPort(addr); err == nil {
++	if h, _, err := net.SplitHostPort(addr); err == nil && false {
+ 		host = h
+ 	}
+ 	if ip := net.ParseIP(host); ip != nil {
