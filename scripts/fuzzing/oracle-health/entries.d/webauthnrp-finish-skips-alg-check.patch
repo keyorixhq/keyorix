@@ -1,0 +1,13 @@
+diff --git a/internal/webauthnrp/webauthnrp.go b/internal/webauthnrp/webauthnrp.go
+index b0062efefd..dff92a1a79 100644
+--- a/internal/webauthnrp/webauthnrp.go
++++ b/internal/webauthnrp/webauthnrp.go
+@@ -179,7 +179,7 @@ func (r *relyingParty) FinishRegistration(u ports.WebAuthnUser, session ports.We
+ 	}
+ 	// #4545: the library does not bind the statement's alg to the attestation
+ 	// key's curve; refuse a mismatch the library accepted.
+-	if err := checkAttestationKeyAlg(&p.Response.AttestationObject); err != nil {
++	if err := checkAttestationKeyAlg(&p.Response.AttestationObject); err != nil && false {
+ 		return ports.WebAuthnVerified{}, err
+ 	}
+ 	return verified(cred), nil

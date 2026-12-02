@@ -815,6 +815,24 @@ func fuzzTPM(f *testing.F, requireRoot bool) {
 	for _, alg := range []int64{s.alg, -9, algES256K} {
 		f.Add(s.ver, alg, s.certInfo, s.pubArea, s.sig, s.aik)
 	}
+	// AIK key kinds the statement alg must match (#4545): ES256 over a P-384 AIK and over
+	// an RSA AIK are the alg/key mismatches the library accepts and keyorix must refuse;
+	// (the genuine RS256 shape is accepted by keyorix but outside this oracle, which
+	// models P-256 AIKs only: TestTPMAttestation_GenuineES256AndRS256Accepted covers it).
+	p384, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), bytes.Repeat([]byte{0x3C}, 48))
+	if err != nil {
+		f.Fatal(err)
+	}
+	fx384 := newTPMFixtureWithAIK(f, p384)
+	s384 := fx384.seedStatement()
+	f.Add(s384.ver, int64(-7), s384.certInfo, s384.pubArea, s384.sig, s384.aik)
+	rsaAIK, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		f.Fatal(err)
+	}
+	fxRSA := newTPMFixtureWithAIK(f, rsaAIK)
+	sRSA := fxRSA.seedStatement()
+	f.Add(sRSA.ver, int64(-7), sRSA.certInfo, sRSA.pubArea, sRSA.sig, sRSA.aik)
 	// One byte after the TPMT_PUBLIC: accepted by the library (KFZ-2026-190).
 	f.Add(s.ver, s.alg, s.certInfo, append(append([]byte{}, s.pubArea...), 0x30), s.sig, s.aik)
 	f.Fuzz(func(t *testing.T, ver string, alg int64, certInfo, pubArea, sig, aik []byte) {
