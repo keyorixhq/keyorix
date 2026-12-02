@@ -180,7 +180,7 @@ func (h *CatalogHandler) ResolveSecretAccessRequest(w http.ResponseWriter, r *ht
 		// act, not a state conflict. A caller lacking admin authority at the request's
 		// project never reaches here: core answers it "access request not found"
 		// (loadSecretAccessRequestForResolver, AUTHZ-ORACLE-1), so it is a 404 above.
-		case strings.Contains(msg, "cannot approve their own"):
+		case strings.Contains(msg, "cannot approve their own"), isPermissionRefusal(resolveErr):
 			status = http.StatusForbidden
 		case strings.Contains(msg, "not a secret-scoped"):
 			status = http.StatusBadRequest
