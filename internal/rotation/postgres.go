@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/rotation/quote"
 )
 
@@ -27,6 +28,9 @@ type PostgresExecutor struct {
 	allowedRefs []string
 	// newConn opens an admin connection; nil uses the real pgx connection. Tests inject.
 	newConn func(ctx context.Context, dsn string) (pgConn, error)
+	// configure, when set, edits the parsed config before it is used. Tests inject a
+	// client-library panic into the real connect path with it.
+	configure func(*pgx.ConnConfig)
 }
 
 // NewPostgresExecutor builds a PostgreSQL rotation executor. dsn is the admin connection
@@ -43,7 +47,19 @@ func (e *PostgresExecutor) conn(ctx context.Context) (pgConn, error) {
 	if e.newConn != nil {
 		return e.newConn(ctx, e.dsn)
 	}
-	c, err := pgx.Connect(ctx, e.dsn)
+	// Closes what a panic while connecting leaves open: the connection is not handed
+	// back, so neither Rotate's deferred Close nor the pool can reach it.
+	tracker := &dynamic.ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	cfg, err := pgx.ParseConfig(e.dsn)
+	if err != nil {
+		return nil, fmt.Errorf("postgresql: connect: %w", err)
+	}
+	if e.configure != nil {
+		e.configure(cfg)
+	}
+	cfg.DialFunc = tracker.Wrap(cfg.DialFunc)
+	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("postgresql: connect: %w", err)
 	}

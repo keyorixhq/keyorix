@@ -40,14 +40,17 @@ config directory (~/.config on Linux, ~/Library/Application Support on macOS).
 
 The password is read from KEYORIX_PASSWORD or the file named by KEYORIX_PASSWORD_FILE,
 then from a no-echo prompt. It is never taken from the command line (visible in ps and
-shell history). With no terminal and neither variable set, login stops with an error.
+shell history). With no terminal and neither variable set, login reads the password from
+the first line of stdin (keyorix login ... < password-file); it stops with an error only
+when stdin holds no password.
 
 When the account has TOTP multi-factor authentication enabled, /auth/login answers with a
 second-factor challenge instead of a token; login then asks for an authenticator code (or
 an unused recovery code) and completes the challenge via POST /auth/mfa/verify. To
 supply it non-interactively set KEYORIX_MFA_CODE, or KEYORIX_MFA_CODE_FILE to a file that
 holds it; a code on the command line would show in ps and in shell history, so it is
-never accepted there. The code is used for that one request only: it is never echoed, never
+never accepted there. Unlike the password, the code has no stdin form: with no terminal
+and neither variable set, login stops with an error naming KEYORIX_MFA_CODE. The code is used for that one request only: it is never echoed, never
 logged, and never written to the credential file.`,
 	RunE: runLogin,
 }

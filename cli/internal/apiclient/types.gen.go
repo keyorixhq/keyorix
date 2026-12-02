@@ -1695,6 +1695,17 @@ type Error struct {
 	Success      *bool     `json:"success,omitempty"`
 }
 
+// ExportAuditUnavailable defines model for ExportAuditUnavailable.
+type ExportAuditUnavailable struct {
+	// Code Always 503.
+	Code *int `json:"code,omitempty"`
+
+	// Error Always `audit_unavailable`.
+	Error   *string `json:"error,omitempty"`
+	Message *string `json:"message,omitempty"`
+	Success *bool   `json:"success,omitempty"`
+}
+
 // SecretReadRefused defines model for SecretReadRefused.
 type SecretReadRefused struct {
 	Code *int `json:"code,omitempty"`

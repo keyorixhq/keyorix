@@ -132,9 +132,14 @@ func issueThroughContain(t *testing.T, backend string) (eng CredentialEngine, er
 
 func assertSiteContained(t *testing.T, eng CredentialEngine, err error, logs *bytes.Buffer, clientClosed <-chan struct{}) {
 	t.Helper()
+	assertSiteContainedOp(t, eng, "Issue", err, logs, clientClosed)
+}
+
+func assertSiteContainedOp(t *testing.T, eng CredentialEngine, op string, err error, logs *bytes.Buffer, clientClosed <-chan struct{}) {
+	t.Helper()
 	var pe *EngineClientPanicError
-	if !errors.As(err, &pe) || pe.Name != eng.BackendType() || pe.Op != "Issue" {
-		t.Fatalf("want *EngineClientPanicError{%s, Issue}, got %#v", eng.BackendType(), err)
+	if !errors.As(err, &pe) || pe.Name != eng.BackendType() || pe.Op != op {
+		t.Fatalf("want *EngineClientPanicError{%s, %s}, got %#v", eng.BackendType(), op, err)
 	}
 	for _, leak := range []string{"hunter2", "db.internal", "boom while", "127.0.0.1"} {
 		if strings.Contains(err.Error(), leak) {
@@ -144,7 +149,7 @@ func assertSiteContained(t *testing.T, eng CredentialEngine, err error, logs *by
 			t.Errorf("log leaks %q:\n%s", leak, logs.String())
 		}
 	}
-	if !strings.Contains(logs.String(), "panicked in Issue") && !strings.Contains(logs.String(), "SECURITY") {
+	if !strings.Contains(logs.String(), "panicked in "+op) && !strings.Contains(logs.String(), "SECURITY") {
 		t.Errorf("Contain must still log the contained panic:\n%s", logs.String())
 	}
 	select {
@@ -176,7 +181,7 @@ func TestRedisIssue_ContainedClientPanic(t *testing.T) {
 	addr, closed := serveObserved(t, func(c net.Conn, _ bool, _ []byte) { _, _ = c.Write([]byte("+OK\r\n")) })
 	orig := connectRedisAdmin
 	t.Cleanup(func() { connectRedisAdmin = orig })
-	connectRedisAdmin = func(context.Context, string, bool, bool) (*redis.Client, error) {
+	connectRedisAdmin = func(context.Context, string, bool, bool, *ConnTracker) (*redis.Client, error) {
 		c := redis.NewClient(&redis.Options{Addr: addr, Protocol: 2, DisableIdentity: true, MaxRetries: -1})
 		c.AddHook(redisPanicHook{})
 		return c, nil
@@ -204,7 +209,7 @@ func TestPostgresIssue_ContainedClientPanic(t *testing.T) {
 	})
 	orig := dialPostgresAdmin
 	t.Cleanup(func() { dialPostgresAdmin = orig })
-	dialPostgresAdmin = func(ctx context.Context, _ string, _ bool, _ sqlTransportPolicy) (*pgx.Conn, error) {
+	dialPostgresAdmin = func(ctx context.Context, _ string, _ bool, _ sqlTransportPolicy, _ *ConnTracker) (*pgx.Conn, error) {
 		cfg, err := pgx.ParseConfig("postgres://u:p@" + addr + "/db?sslmode=disable")
 		if err != nil {
 			return nil, err
@@ -223,7 +228,7 @@ func TestMongoIssue_ContainedClientPanic(t *testing.T) {
 	uri, closed := serveFakeMongoObserved(t)
 	orig := connectMongoAdmin
 	t.Cleanup(func() { connectMongoAdmin = orig })
-	connectMongoAdmin = func(context.Context, string, bool, bool) (*mongo.Client, error) {
+	connectMongoAdmin = func(context.Context, string, bool, bool, *ConnTracker) (*mongo.Client, error) {
 		return mongo.Connect(options.Client().ApplyURI(uri).SetMonitor(&event.CommandMonitor{
 			Started: func(_ context.Context, e *event.CommandStartedEvent) {
 				if e.CommandName == "createUser" { // runs on the caller's goroutine, after the handshake

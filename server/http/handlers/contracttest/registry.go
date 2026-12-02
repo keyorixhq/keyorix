@@ -394,4 +394,7 @@ var exercisingTests = map[string][]string{
 	// DYNAMIC-ADMIN-DSN-1 -- openapi_contract_dynamic_admin_dsn_test.go.
 	"updateDynamicSecretConfigAdminDSN":           {"TestContractDynamicAdminDSN_UpdateDynamicSecretConfigAdminDSN"},
 	"listDynamicSecretConfigsWithRefusedAdminDSN": {"TestContractDynamicAdminDSN_ListDynamicSecretConfigsWithRefusedAdminDSN"},
+	// AUDIT-503-TAILS-NOV-1: documented together with its 503 audit_unavailable answer --
+	// secrets_retention_override_test.go.
+	"setSecretRetentionOverride": {"TestContractSetRetentionOverride_200"},
 }
