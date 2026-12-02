@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"path"
 	"strings"
@@ -513,11 +514,14 @@ var errConnectRefGrantDirectionChanged = errors.New("connect ref-grant set chang
 // everyone: that fails closed (withAuditedMutation). When the grant's connector
 // cannot be read the delete is treated as the widening one.
 //
-// Not covered: two concurrent deletes of a connector's last two grants each see
-// one other grant inside their transaction (neither sees the other's uncommitted
-// delete), so both run as revocations and the connector ends unscoped with both
-// rows owed rather than refused. Both rows are still durable; closing it needs a
-// per-connector lock this storage interface does not have.
+// Two concurrent deletes of a connector's last two grants are serialized per
+// connector (#4968): the delete runs under WithNamedLock(connectRefGrantLockKey)
+// and its transaction takes the same key with LockNamedKeyInTx before counting the
+// other grants. Without it each transaction saw the other's grant (neither sees the
+// other's uncommitted delete), both ran as revocations and the connector ended
+// unscoped with both rows owed rather than refused. With it the second
+// transaction waits for the first to commit, counts zero others, finds the
+// direction changed and retries as the widening, fail-closed delete.
 func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uint) error {
 	// Lookup of the grant's connector (for the audit ProjectID and the direction)
 	// BEFORE deleting — the storage interface has no fetch-by-id or
@@ -542,9 +546,26 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 		}
 	}
 	uid := actorID
+	return c.storage.WithNamedLock(ctx, connectRefGrantLockKey(connector), func(ctx context.Context) error {
+		return c.deleteConnectRefGrantLocked(ctx, uid, id, connector, found, widens, projectID)
+	})
+}
+
+// deleteConnectRefGrantLocked is DeleteConnectRefGrant's transaction loop, run
+// inside the connector's named lock (the transaction opens INSIDE the lock, the
+// order mutation_audit_tx.go's connection budget requires).
+func (c *KeyorixCore) deleteConnectRefGrantLocked(ctx context.Context, actorID, id uint, connector string, found, widens bool, projectID *uint) error {
+	uid := actorID
 	for attempt := 0; ; attempt++ {
 		err := c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
 			desc := fmt.Sprintf("connect ref-grant %d deleted", id)
+			// #4968 (NAMEDLOCK-OVERLAP-2 txFence): the connector's key with
+			// LockNamedKeyInTx, as the first statement, so a delete on another
+			// replica (or a lost session lock) waits for this transaction to end and
+			// counts the remaining grants after it.
+			if err := lockNamedKeysInTxOn(ctx, tx, connectRefGrantLockKey(connector)); err != nil {
+				return err
+			}
 			if found {
 				others, err := otherConnectRefGrants(ctx, tx, connector, id)
 				if err != nil {
@@ -572,6 +593,21 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 		}
 		return err
 	}
+}
+
+// connectRefGrantLockKey is the WithNamedLock key serializing the deletes of one
+// connector's ref-grants (#4968). Lock keys end in numeric IDs
+// (storage.NamedLockOrder) and a connector is named by a string, so the key
+// carries a 64-bit FNV-1a hash of the name: two connectors that collide only
+// share a lock, never a decision.
+func connectRefGrantLockKey(connector string) string {
+	return fmt.Sprintf("connect-ref-grants:%d", connectorLockID(connector))
+}
+
+func connectorLockID(connector string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(connector))
+	return h.Sum64()
 }
 
 // otherConnectRefGrants counts connector's ref-grants other than id, through st.

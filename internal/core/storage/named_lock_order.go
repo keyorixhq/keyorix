@@ -80,6 +80,7 @@ var NamedLockOrder = []NamedLockFamily{
 	{Prefix: "sod-grant:group:", Nestable: true, Constructor: `core.sodGrantLockKey("group", ...)`},
 	{Prefix: "sod-grant:user:", Nestable: true, Constructor: `core.sodGrantLockKey("user", ...)`},
 	{Prefix: "sod-grant:machine:", Constructor: `core.sodGrantLockKey("machine", ...)`},
+	{Prefix: "connect-ref-grants:", Constructor: "core.connectRefGrantLockKey"},
 	{Prefix: "secret-dependency-graph:", Constructor: "core.secretDependencyGraphLockKey"},
 	{Prefix: "environment-secret-guard:", Constructor: "storage.EnvironmentSecretGuardLockKey"},
 }
