@@ -1,0 +1,13 @@
+diff --git a/internal/core/authz.go b/internal/core/authz.go
+index f2b1bb8ea..448ff1bae 100644
+--- a/internal/core/authz.go
++++ b/internal/core/authz.go
+@@ -179,7 +179,7 @@ func (c *KeyorixCore) userHasScopedPermission(ctx context.Context, userID uint,
+ 	if r.BypassesPermissionChecks {
+ 		return true, nil
+ 	}
+-	return r.HasPermission, nil
++	return true, nil
+ }
+ 
+ // Authorize reports whether userID may exercise permission (e.g. "secrets.read")
