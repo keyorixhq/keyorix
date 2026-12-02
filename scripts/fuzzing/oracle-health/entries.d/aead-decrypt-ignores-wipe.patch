@@ -1,0 +1,13 @@
+diff --git a/internal/encryption/aead/aead.go b/internal/encryption/aead/aead.go
+index 1185c19e7..18a13b690 100644
+--- a/internal/encryption/aead/aead.go
++++ b/internal/encryption/aead/aead.go
+@@ -206,7 +206,7 @@ func (es *EncryptionService) Encrypt(plaintext []byte, keyVersion string) (*Encr
+ 
+ // Decrypt decrypts data using AES-GCM with the KEK
+ func (es *EncryptionService) Decrypt(encryptedData *EncryptedData) ([]byte, error) {
+-	if es.wiped.Load() {
++	if es.wiped.Load() && false {
+ 		return nil, ErrDEKWiped
+ 	}
+ 	if encryptedData.Metadata.Algorithm != AESCipherSuite { //nolint:goconst

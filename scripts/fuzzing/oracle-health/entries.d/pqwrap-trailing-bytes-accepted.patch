@@ -1,0 +1,13 @@
+diff --git a/internal/pqwrap/pqwrap.go b/internal/pqwrap/pqwrap.go
+index 365d99c95..7484a4619 100644
+--- a/internal/pqwrap/pqwrap.go
++++ b/internal/pqwrap/pqwrap.go
+@@ -390,7 +390,7 @@ func ParseEnvelope(b []byte) (*Envelope, error) {
+ 	if !sealedLenOK(n) {
+ 		return nil, fmt.Errorf("pqwrap: sealed key length %d out of range", n)
+ 	}
+-	if len(rest) != n {
++	if len(rest) < n {
+ 		return nil, fmt.Errorf("pqwrap: sealed key is %d bytes, header says %d", len(rest), n)
+ 	}
+ 	e.Sealed = bytes.Clone(rest)
