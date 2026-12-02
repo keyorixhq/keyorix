@@ -1,0 +1,13 @@
+diff --git a/internal/keyfiles/manifest.go b/internal/keyfiles/manifest.go
+index 80b5f0385..d22d57b65 100644
+--- a/internal/keyfiles/manifest.go
++++ b/internal/keyfiles/manifest.go
+@@ -84,7 +84,7 @@ type Manifest struct {
+ 	Generation uint64                   `json:"generation"`
+ 	Files      map[string]ManifestEntry `json:"files"`
+ 	// Next is a staged, not yet committed operation (see the package comment).
+-	Next *ManifestIntent `json:"next,omitzero"`
++	Next *ManifestIntent `json:"-"`
+ }
+ 
+ // ManifestEntry records one key file: its content hash and the generation and

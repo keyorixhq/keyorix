@@ -1,13 +1,13 @@
 diff --git a/internal/core/mfa.go b/internal/core/mfa.go
-index 123b04759..79c97bed5 100644
+index 123b04759..26d754988 100644
 --- a/internal/core/mfa.go
 +++ b/internal/core/mfa.go
-@@ -877,7 +877,7 @@ func isTOTPShaped(code string) bool {
- }
- 
- // totpPeriod is the TOTP step length in seconds.
--const totpPeriod = 30
-+const totpPeriod = 60
- 
- // validateTOTPStep verifies code against the current step and ±1 skew and, on a match,
- // returns the matched time-step (unix/period) so the caller can enforce single-use
+@@ -896,7 +896,7 @@ func (c *KeyorixCore) validateTOTPStep(secret, code string) (int64, bool) {
+ 	for _, delta := range []int64{0, -1, 1} {
+ 		t := now.Add(time.Duration(delta*totpPeriod) * time.Second)
+ 		expected, err := totp.GenerateCodeCustom(secret, t, totp.ValidateOpts{
+-			Period: totpPeriod, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
++			Period: 60, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
+ 		})
+ 		if err == nil && subtle.ConstantTimeCompare([]byte(code), []byte(expected)) == 1 {
+ 			return t.Unix() / totpPeriod, true

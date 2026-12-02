@@ -177,6 +177,10 @@ func FuzzValidateTOTPStep(f *testing.F) {
 	f.Add(k20, int64(1111111111), int8(-1), "\u0660\u0661\u0662\u0663\u0664\u0665", strings.ToLower(b32secret(k20)))
 	f.Add(k20, int64(2000000000), int8(2), "+12345", b32secret(k20)+"==")
 	f.Add([]byte{0x00}, int64(0), int8(0), "000000", "")
+	// Prefixes of the live code (RFC 6238 key, t=59 -> step 1 -> "287082"): a partial
+	// code must never be accepted.
+	f.Add(k20, int64(59), int8(0), "28708", b32secret(k20))
+	f.Add(k20, int64(59), int8(0), "2", b32secret(k20))
 	f.Add(make([]byte, 64), int64(4102444799), int8(-3), "0000000", "!!!")
 	f.Add(k20, int64(30), int8(0), "\u00a0123456\u00a0", "MFRGGZDF")
 	f.Fuzz(func(t *testing.T, key []byte, nowSec int64, offset int8, typed, rawSecret string) {
