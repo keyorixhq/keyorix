@@ -108,11 +108,9 @@ func runAuthEnable(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
-	if err := encryptionops.EnableAuthEncryptionWithConfig(cfg, authEnableForce, encPassphraseSource); err != nil {
-		return err
-	}
-	recordAdminAction(cfg, "admin.encryption.auth_encryption_enable", "ran `keyorix-server admin encryption auth-encryption enable`", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.auth_encryption_enable", "ran `keyorix-server admin encryption auth-encryption enable`", func() error {
+		return encryptionops.EnableAuthEncryptionWithConfig(cfg, authEnableForce, encPassphraseSource)
+	})
 }
 
 func runAuthRotate(cmd *cobra.Command, args []string) error {
@@ -139,11 +137,9 @@ func runAuthRotate(cmd *cobra.Command, args []string) error {
 	if err := refuseForcedDEKRotation(cfg, false); err != nil {
 		return err
 	}
-	if err := encryptionops.RotateAuthEncryptionWithConfig(cfg, authRotateConfirm, encPassphraseSource); err != nil {
-		return err
-	}
-	recordAdminAction(cfg, "admin.encryption.auth_encryption_rotate", "ran `keyorix-server admin encryption auth-encryption rotate`", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.auth_encryption_rotate", "ran `keyorix-server admin encryption auth-encryption rotate`", func() error {
+		return encryptionops.RotateAuthEncryptionWithConfig(cfg, authRotateConfirm, encPassphraseSource)
+	})
 }
 
 func runAuthMigrate(cmd *cobra.Command, args []string) error {
@@ -156,14 +152,13 @@ func runAuthMigrate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
-	if err := encryptionops.MigrateAuthDataWithConfig(cfg, authMigrateDryRun, encPassphraseSource); err != nil {
-		return err
+	migrate := func() error {
+		return encryptionops.MigrateAuthDataWithConfig(cfg, authMigrateDryRun, encPassphraseSource)
 	}
 	if authMigrateDryRun {
-		return nil
+		return migrate() // a preview: changes nothing
 	}
-	recordAdminAction(cfg, "admin.encryption.auth_encryption_migrate", "ran `keyorix-server admin encryption auth-encryption migrate`", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.auth_encryption_migrate", "ran `keyorix-server admin encryption auth-encryption migrate`", migrate)
 }
 
 func runAuthValidate(cmd *cobra.Command, args []string) error {
