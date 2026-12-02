@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
 	"github.com/keyorixhq/keyorix/internal/kdfmeter"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -168,4 +169,40 @@ func errText(err error) string {
 		return "<nil>"
 	}
 	return err.Error()
+}
+
+// TestRecordFailedLogin_PanicReleasesTheShard: a panic inside the lockout transaction
+// must not leave the account's loginFailureMu shard held. The shard also serialises
+// recheckLoginLockFailClosed, so a leaked lock would hang every later login (failed or
+// successful) of every account in that shard until restart. Found by the
+// AUDIT-FAILCLOSED-LOGIN-1 review of the owed-lock change.
+func TestRecordFailedLogin_PanicReleasesTheShard(t *testing.T) {
+	t.Parallel()
+	c, _, _ := newLockoutTestCore(t, true)
+	base := c.storage
+	fired := false
+	c.storage = hooked(base, &storeHooks{
+		WrapTx: true,
+		LockUserForUpdate: func(next storage.Storage, ctx context.Context, id uint) (*models.User, error) {
+			if !fired {
+				fired = true
+				panic("injected: LockUserForUpdate")
+			}
+			return next.LockUserForUpdate(ctx, id)
+		},
+	})
+	user := &models.User{ID: 1}
+	require.Panics(t, func() { c.recordFailedLogin(context.Background(), user) })
+	require.True(t, fired)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.recordFailedLogin(context.Background(), user)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the second failed login never finished: the panic left the account's lockout shard locked")
+	}
 }

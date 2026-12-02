@@ -122,10 +122,15 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) 
 	}
 	uid := user.ID
 
-	mu := c.loginFailureLock(uid)
-	mu.Lock()
-	settle, persisted, err := c.recordFailedLoginTx(ctx, uid, c.now())
-	mu.Unlock()
+	// The shard is released by a defer so a panic in the transaction cannot leave it
+	// held (it also serialises recheckLoginLockFailClosed for every account in the
+	// shard), and released before settle, which may wait on the audit log.
+	settle, persisted, err := func() (func(), *models.User, error) {
+		mu := c.loginFailureLock(uid)
+		mu.Lock()
+		defer mu.Unlock()
+		return c.recordFailedLoginTx(ctx, uid, c.now())
+	}()
 	if err != nil {
 		// The caller's outcome is unchanged, but the failure still counts.
 		c.budgetRecordFallback(ctx, c.accountBudget(), accountBudgetKey(uid), &uid, err)
