@@ -87,6 +87,32 @@ describe('useAuditLog', () => {
     });
 });
 
+describe('useAuditLogFeed include_system_jobs (#4807)', () => {
+    const feedParams = async (hookParams: Parameters<typeof useAuditLogFeed>[0]) => {
+        mock.get.mockResolvedValueOnce({ data: { data: { logs: [], events: [], next_cursor: null } } });
+        const { result } = renderHook(() => useAuditLogFeed(hookParams), { wrapper: createWrapper() });
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        return mock.get.mock.calls[0];
+    };
+
+    it('sends include_system_jobs=true to /audit/logs only when asked', async () => {
+        const [url, cfg] = await feedParams({ includeSystemJobs: true });
+        expect(url).toBe('/api/v1/audit/logs');
+        expect(cfg.params).toMatchObject({ include_system_jobs: true });
+    });
+
+    it('sends nothing when it is off or unset', async () => {
+        const [, cfg] = await feedParams({ includeSystemJobs: false });
+        expect(cfg.params).not.toHaveProperty('include_system_jobs');
+    });
+
+    it('does not send it to /audit/search (the actor search), which does not take it', async () => {
+        const [url, cfg] = await feedParams({ actor: 'alice', includeSystemJobs: true });
+        expect(url).toBe('/api/v1/audit/search');
+        expect(cfg.params).not.toHaveProperty('include_system_jobs');
+    });
+});
+
 describe('useAuditLogFeed', () => {
     it('loads the first page without a cursor, then follows next_cursor until it is null', async () => {
         mock.get

@@ -49,6 +49,9 @@ import (
 const (
 	awsFuzzAccessKeyID = "AKIAFUZZCANARY7E91XY"
 	awsFuzzSecretKey   = "fuzzSecretAccessKeyCanary7e91xyfuzzSecretKey"
+	// awsFuzzBodyCanary marks response content: the connector reports a response
+	// by status only, so it must never appear in a returned error.
+	awsFuzzBodyCanary = "RESPBODYCANARY7e91"
 )
 
 // awsAccessSecretValueRef is a minimal reference decode of GetSecretValueOutput's
@@ -80,6 +83,16 @@ func FuzzAWSSMConnectorResponse(f *testing.F) {
 	// fuzzer-mutated inputs -- see clampHTTPStatus's own remap arithmetic for
 	// why these specific raw values were chosen.
 	f.Add(1200, []byte(`{"SecretString":"s3cr3t"}`))
+	// 2xx other than 200 carrying a perfectly good secret: must still be refused.
+	f.Add(201, []byte(`{"SecretString":"s3cr3t"}`))
+	f.Add(202, []byte(`{"SecretString":"s3cr3t"}`))
+	// A body over the response cap that would otherwise decode to a value.
+	f.Add(200, append(append([]byte(`{"SecretString":"`), bytes.Repeat([]byte("A"), connectMaxResponseBytes+1024)...), []byte(`"}`)...))
+	// Response text must never reach the caller's error: a canary in an undecodable
+	// 2xx body and in an API error message.
+	f.Add(200, []byte(awsFuzzBodyCanary+` not json`))
+	f.Add(400, []byte(`{"__type":"ResourceNotFoundException","Message":"`+awsFuzzBodyCanary+`"}`))
+	f.Add(500, []byte(awsFuzzBodyCanary))
 	f.Add(1203, []byte(`{"SecretString":"s3cr3t"}`))
 
 	f.Fuzz(func(t *testing.T, status int, body []byte) {
@@ -189,6 +202,19 @@ func FuzzAWSSMConnectorResponse(f *testing.F) {
 		//     docs/findings/2026-09-20-FINDING-awssm-empty-secret-response.md).
 		if (code < 200 || code >= 300) && err == nil {
 			t.Fatalf("BYPASS: status %d outside [200,300) treated as success, returned value %q", code, val)
+		}
+		// Only 200 is a success (status200Client): a 2xx other than 200 is refused even
+		// when its body carries a usable secret.
+		if code != http.StatusOK && err == nil {
+			t.Fatalf("BYPASS: status %d (only 200 is accepted) treated as success, returned value %q", code, val)
+		}
+		// The response cap: a 2xx body over connectMaxResponseBytes is refused whole.
+		if code == http.StatusOK && len(body) > connectMaxResponseBytes && err == nil {
+			t.Fatalf("BYPASS: a %d-byte body over the %d-byte cap was accepted", len(body), connectMaxResponseBytes)
+		}
+		// Response content never reaches the caller's error.
+		if err != nil && bytes.Contains(body, []byte(awsFuzzBodyCanary)) && strings.Contains(err.Error(), awsFuzzBodyCanary) {
+			t.Fatalf("LEAK: response body content appeared in a returned error: %v", err)
 		}
 		// Decoded with json.NewDecoder(...).Decode, not json.Unmarshal: the two
 		// disagree on trailing bytes after the first JSON value, and this

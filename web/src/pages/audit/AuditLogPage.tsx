@@ -298,6 +298,8 @@ interface FilterBarProps {
     onDateToChange: (v: string) => void;
     actorTypeFilter: ActorTypeFilter;
     onActorTypeChange: (v: ActorTypeFilter) => void;
+    showSystemJobs?: boolean;
+    onShowSystemJobsChange?: (v: boolean) => void;
     availableTypes: string[];
     resultCount: number;
     onExport: () => void;
@@ -320,6 +322,8 @@ const FilterBar: React.FC<FilterBarProps> = ({
     onDateToChange,
     actorTypeFilter,
     onActorTypeChange,
+    showSystemJobs = false,
+    onShowSystemJobsChange,
     availableTypes,
     resultCount,
     onExport,
@@ -366,6 +370,18 @@ const FilterBar: React.FC<FilterBarProps> = ({
                 </button>
             ))}
         </div>
+
+        {/* Scheduler heartbeats (admin_job.*) are hidden by the server unless asked for (#4807) */}
+        {onShowSystemJobsChange && (
+            <label className="flex items-center gap-1.5 text-xs text-base-secondary select-none">
+                <input
+                    type="checkbox"
+                    checked={showSystemJobs}
+                    onChange={(e) => onShowSystemJobsChange(e.target.checked)}
+                />
+                Show system job events
+            </label>
+        )}
 
         {/* Date range */}
         <div className="flex items-center gap-1.5">
@@ -859,6 +875,8 @@ const AnomalyTable: React.FC<AnomalyTableProps> = ({ anomalies, isLoading, isDar
 
 type ActiveTab = 'audit' | 'rbac' | 'anomalies';
 
+const SYSTEM_JOBS_PARAM = 'system_jobs';
+
 function resolveInitialTab(tab: string | null): ActiveTab {
     if (tab === 'anomalies') return 'anomalies';
     if (tab === 'rbac') return 'rbac';
@@ -1015,9 +1033,21 @@ const AuditTabPanel: React.FC<AuditTabPanelProps> = ({
 );
 
 export const AuditLogPage: React.FC = () => {
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const [activeTab, setActiveTab] = useState<ActiveTab>(resolveInitialTab(searchParams.get('tab')));
     const urlFilter = searchParams.get('filter');
+    // Off by default; kept in the URL (?system_jobs=1) so a reload or a shared link keeps the view.
+    const showSystemJobs = searchParams.get(SYSTEM_JOBS_PARAM) === '1';
+    const setShowSystemJobs = (on: boolean) =>
+        setSearchParams(
+            (prev) => {
+                const next = new URLSearchParams(prev);
+                if (on) next.set(SYSTEM_JOBS_PARAM, '1');
+                else next.delete(SYSTEM_JOBS_PARAM);
+                return next;
+            },
+            { replace: true }
+        );
 
     // Shared filter state (used by both audit and rbac tabs)
     const [actorFilter, setActorFilter] = useState('');
@@ -1034,6 +1064,7 @@ export const AuditLogPage: React.FC = () => {
         ...(serverActor ? { actor: serverActor } : {}),
         ...(actorTypeFilter !== 'all' ? { actorType: actorTypeFilter } : {}),
         ...(eventTypeFilter !== 'all' ? { eventType: eventTypeFilter } : {}),
+        ...(showSystemJobs ? { includeSystemJobs: true } : {}),
     });
     const { isLoading, error } = feed;
     const loadMore: LoadMoreProps = {
@@ -1205,6 +1236,8 @@ export const AuditLogPage: React.FC = () => {
                             onDateToChange: setDateTo,
                             actorTypeFilter,
                             onActorTypeChange: setActorTypeFilter,
+                            showSystemJobs,
+                            onShowSystemJobsChange: setShowSystemJobs,
                             availableTypes: activeTypes,
                             onExport: handleExport,
                         }}

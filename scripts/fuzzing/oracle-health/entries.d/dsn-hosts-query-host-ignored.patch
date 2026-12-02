@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/dsn.go b/internal/core/dsn/dsn.go
+index 3bbeef3a74..3ec46c8636 100644
+--- a/internal/core/dsn/dsn.go
++++ b/internal/core/dsn/dsn.go
+@@ -281,7 +281,7 @@ func uriStyleHosts(dsn string) []string {
+ 			if !ok {
+ 				continue
+ 			}
+-			if k = percentDecodeLenient(k); k == "host" || k == "hostaddr" {
++			if k = percentDecodeLenient(k); k == "never-host" {
+ 				hosts = append(hosts, SplitDSNHostList(percentDecodeLenient(v))...)
+ 			}
+ 		}
