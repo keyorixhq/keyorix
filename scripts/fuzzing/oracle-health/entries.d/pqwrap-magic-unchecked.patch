@@ -1,0 +1,13 @@
+diff --git a/internal/pqwrap/pqwrap.go b/internal/pqwrap/pqwrap.go
+index 365d99c95..24371483c 100644
+--- a/internal/pqwrap/pqwrap.go
++++ b/internal/pqwrap/pqwrap.go
+@@ -358,7 +358,7 @@ func ParseEnvelope(b []byte) (*Envelope, error) {
+ 	if len(b) < headerSize {
+ 		return nil, errors.New("pqwrap: envelope shorter than its header")
+ 	}
+-	if [4]byte(b[:4]) != magic {
++	if [4]byte(b[:4]) != magic && false {
+ 		return nil, errors.New("pqwrap: not a pqwrap envelope")
+ 	}
+ 	e := &Envelope{

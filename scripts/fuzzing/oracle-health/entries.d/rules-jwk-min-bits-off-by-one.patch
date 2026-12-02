@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/jwk.go b/internal/core/rules/jwk.go
+index 09cd40bcc..0f89995db 100644
+--- a/internal/core/rules/jwk.go
++++ b/internal/core/rules/jwk.go
+@@ -69,7 +69,7 @@ func ParseJWK(k JWK) (any, error) { // NOSONAR -- cognitive complexity 17, suppr
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		if bits := n.BitLen(); bits < MinRSABits || bits > MaxRSABits {
++		if bits := n.BitLen(); bits < MinRSABits-1 || bits > MaxRSABits {
+ 			return nil, fmt.Errorf("rsa modulus size %d bits outside allowed range [%d,%d]", bits, MinRSABits, MaxRSABits)
+ 		}
+ 		eBytes, err := base64.RawURLEncoding.DecodeString(k.E)

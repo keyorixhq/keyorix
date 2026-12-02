@@ -45,6 +45,37 @@ func leaks(verdict, canary string) bool {
 	return strings.Contains(unknownKeyEcho.ReplaceAllString(verdict, `-`), canary)
 }
 
+// chainTexts returns Error() of err and of every error reachable from it: the errors.Unwrap
+// chain, each branch of a multi-error Unwrap() []error, and the entries of a *yaml.LoadErrors
+// (the library hands those to errors.As, not to Unwrap). A secret one link down is as much a
+// disclosure as one in the top-level text: a logger that walks the chain prints it. A shared
+// error reached twice is listed twice, which only repeats a check.
+func chainTexts(err error) []string {
+	var out []string
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil {
+			return
+		}
+		out = append(out, e.Error())
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap())
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c)
+			}
+		}
+	}
+	walk(err)
+	if le, ok := errors.AsType[*yaml.LoadErrors](err); ok {
+		for _, e := range le.Errors {
+			walk(e)
+		}
+	}
+	return out
+}
+
 // i4Leak is the I4 verdict: does this error text disclose a secret? It fails closed and
 // exempts exactly one case, an echo of fuzzCanary that the document placed only under
 // non-secret paths of a config that loaded (KFZ-2026-167: Validate echoing an invalid
@@ -192,7 +223,7 @@ func FuzzConfigLoadValidate(f *testing.F) {
 		if err := os.WriteFile(cfgPath, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		load := func() (verdict string, cfg *config.Config) {
+		load := func() (verdict string, cfg *config.Config, chain []string) {
 			defer func() {
 				if r := recover(); r != nil {
 					t.Fatalf("panic in Load/Validate: %v", r)
@@ -200,21 +231,26 @@ func FuzzConfigLoadValidate(f *testing.F) {
 			}()
 			c, err := config.Load(cfgPath)
 			if err != nil {
-				return "load: " + err.Error(), nil
+				return "load: " + err.Error(), nil, chainTexts(err)
 			}
 			if c.Storage.Type == "" {
 				c.Storage.Type = "local"
 			}
 			if err := c.Validate(); err != nil {
-				return "validate: " + err.Error(), c
+				return "validate: " + err.Error(), c, chainTexts(err)
 			}
-			return "", c
+			return "", c, nil
 		}
-		v1, cfg := load()
+		v1, cfg, chain := load()
 		if i4Leak(v1, data, cfg != nil) {
 			t.Fatalf("secret value in error text: %s", v1)
 		}
-		if v2, _ := load(); v2 != v1 {
+		for i, link := range chain {
+			if i4Leak(link, data, cfg != nil) {
+				t.Fatalf("secret value in error chain link %d of %d: %s\n(top-level: %s)", i, len(chain), link, v1)
+			}
+		}
+		if v2, _, _ := load(); v2 != v1 {
 			t.Fatalf("non-deterministic verdict: %q vs %q", v1, v2)
 		}
 		if v1 != "" || cfg == nil {

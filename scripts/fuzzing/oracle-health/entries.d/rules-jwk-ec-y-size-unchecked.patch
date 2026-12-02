@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/jwk.go b/internal/core/rules/jwk.go
+index 09cd40bcc..d1faa0ec8 100644
+--- a/internal/core/rules/jwk.go
++++ b/internal/core/rules/jwk.go
+@@ -112,7 +112,7 @@ func ParseJWK(k JWK) (any, error) { // NOSONAR -- cognitive complexity 17, suppr
+ 		// contract ParseJWK controls. maxJWKSBytes bounds the whole JWKS response
+ 		// but not an individual coordinate within it.
+ 		fieldBits := curve.Params().BitSize
+-		if x.BitLen() > fieldBits || y.BitLen() > fieldBits {
++		if x.BitLen() > fieldBits {
+ 			return nil, fmt.Errorf("ec coordinate size exceeds curve %q field size (%d bits)", k.Crv, fieldBits)
+ 		}
+ 		byteLen := (fieldBits + 7) / 8

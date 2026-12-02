@@ -3,8 +3,9 @@
 What a pilot operator can meet today that the product does not do, or does only in part. Each
 entry says what you see, whether data or access decisions are affected, the workaround, where it
 is tracked and when the fix is due. Every entry was re-checked against `origin/main`
-(`95085b82b`, 2026-12-01) in the code or the test named in it. Update this page when a decision
-lands.
+(`95085b82b`, 2026-12-01) in the code or the test named in it; the anomaly-detection,
+password-KEK salt and CAPTCHA entries were checked against `7d6f84d9d` (2026-12-02). Update
+this page when a decision lands.
 
 The status of every runbook gap, with the command or test that proves it, is in
 [pilot-runbook-gaps.md](pilot-runbook-gaps.md).
@@ -31,6 +32,19 @@ The status of every runbook gap, with the command or test that proves it, is in
   backup-manifest signing for archives taken before the rotation has not been exercised.
   - Workaround: take a fresh backup right after every KEK rotation and rely on that one.
   - Tracked: [pilot-runbook-gaps.md](pilot-runbook-gaps.md) row 4c. Fix trigger: none set.
+- **No warning when replicas use the password KEK provider without a shared `kek.salt`.** Every
+  replica must have the same master passphrase **and** the same `kek.salt` and DEK file
+  (ADR-039). Nothing checks this when the configuration is loaded: a replica that is missing
+  `kek.salt` generates a new random one on start (`ensureSaltExists`) and then cannot unwrap
+  the DEK.
+  - You see: `failed to unwrap DEK — wrong passphrase or corrupted key file` on that replica,
+    although the passphrase is right.
+  - Data or access: that replica does not start; nothing is written with a wrong key and the
+    other replicas are not affected.
+  - Workaround: copy the DEK file, `kek.salt` and `keyset.manifest.json` to every replica's key
+    directory before its first start ([multi-replica-keys.md](../multi-replica-keys.md)), or
+    use the `file` or `env` key provider, which needs no salt (ADR-039).
+  - Tracked: ADR-039, "Deferred". Fix trigger: none set.
 
 ## Emergency access
 
@@ -85,10 +99,25 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Data or access: a many-IP attack against one account can lock that account out until the
     cooldown ends or an admin unlocks it; no data is exposed by this.
   - Workaround: enforce request-rate limiting at your load balancer, API gateway or WAF, as
-    ADR-040 advises. A CAPTCHA challenge is listed as deferred in ADR-040 and was not
-    re-checked here.
+    ADR-040 advises. There is no CAPTCHA challenge on sign-in: no CAPTCHA code exists in the
+    Go, web or Helm sources (`rg -i captcha` finds nothing outside the docs).
   - Tracked: ADR-040, "Deferred" (its per-account lockout and backoff items have since
-    shipped). Fix trigger: none set.
+    shipped; the CAPTCHA item has not). Fix trigger: none set.
+
+## Monitoring and alerting
+
+- **Anomaly detection cannot be switched off; only the alert push is opt-in.** The scan job
+  starts on every server (`server/main.go` `schedulerStarts`, `server/scheduler_anomaly_detection.go`)
+  and there is no setting that stops it. `anomaly_alerts.enabled` (default off) only controls
+  whether each new anomaly is also pushed to project admins and the audit/SIEM pipeline
+  ([CONFIGURATION.md](../CONFIGURATION.md), `anomaly_alerts`).
+  - You see: anomalies listed by `keyorix anomalies list` and the API although
+    `anomaly_alerts.enabled` is off; `Anomaly detection: first pass in ...` in the server log.
+  - Data or access: none; the scan reads secret access logs and writes anomaly alert rows
+    (`internal/core/anomaly.go`). It is background load you cannot turn off.
+  - Workaround: leave `anomaly_alerts.enabled` off to get no pushed alerts; set `schedule` to a
+    longer interval to scan less often.
+  - Tracked: ADR-039, "Deferred" (making anomaly detection opt-in). Fix trigger: none set.
 
 ## Tenancy
 

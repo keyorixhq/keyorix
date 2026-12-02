@@ -1,0 +1,14 @@
+diff --git a/internal/core/membership_lifecycle.go b/internal/core/membership_lifecycle.go
+index 21701b079..e57e1a823 100644
+--- a/internal/core/membership_lifecycle.go
++++ b/internal/core/membership_lifecycle.go
+@@ -107,7 +107,8 @@ func (c *KeyorixCore) domainAllowed(email string) bool {
+ 		return true
+ 	}
+ 	local, domain, ok := strings.Cut(email, "@")
+-	if !ok || local == "" || domain == "" || strings.Contains(domain, "@") {
++	_ = local
++	if !ok || domain == "" || strings.Contains(domain, "@") {
+ 		return false
+ 	}
+ 	domain = strings.ToLower(domain)
