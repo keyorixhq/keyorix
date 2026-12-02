@@ -8,6 +8,8 @@
 package licenseverify
 
 import (
+	"crypto/ed25519"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,16 +25,52 @@ func FuzzEvaluate(f *testing.F) {
 	if err := reg.Add(trust.PurposeLicense, "lic-1", pub); err != nil {
 		f.Fatalf("register seed key: %v", err)
 	}
-
-	valid, err := Issue(License{
-		Licensee: "acme", Plan: "enterprise", Features: []string{FeatureAirgapUpdates},
-		IssuedAt: time.Now(), NotAfter: time.Now().Add(24 * time.Hour), KeyID: "lic-1",
-	}, priv)
+	_, otherPriv, err := trust.GenerateKey()
 	if err != nil {
-		f.Fatalf("issue seed token: %v", err)
+		f.Fatalf("generate foreign keypair: %v", err)
 	}
 
-	f.Add(valid)
+	// The clock, grace window and deployment are pinned so every seed has a fixed,
+	// independently stated verdict; a saved crasher replays the same way.
+	const grace = 14 * 24 * time.Hour
+	const deployment = "dep-1"
+	ref := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	// want records, for each token the harness signed, the state it must evaluate to
+	// ("" means it must not grant). Any other token must not grant at all.
+	want := map[string]State{}
+	issue := func(l License, key ed25519.PrivateKey, st State) string {
+		l.Licensee, l.IssuedAt, l.KeyID = "acme", ref, "lic-1"
+		tok, ierr := Issue(l, key)
+		if ierr != nil {
+			f.Fatalf("issue seed token: %v", ierr)
+		}
+		want[tok] = st
+		f.Add(tok)
+		return tok
+	}
+	valid := issue(License{Plan: "enterprise", Features: []string{FeatureAirgapUpdates}, NotAfter: ref.Add(90 * 24 * time.Hour)}, priv, StateActive)
+	issue(License{NotAfter: ref.Add(24 * time.Hour)}, priv, StateExpiringSoon)                          // inside the expiring-soon window
+	issue(License{NotAfter: ref.Add(-24 * time.Hour)}, priv, StateExpiringSoon)                         // expired, inside the grace period
+	issue(License{NotAfter: ref.Add(-grace - time.Hour)}, priv, StateExpired)                           // past grace
+	issue(License{NotAfter: ref.Add(-grace - 400*24*time.Hour)}, priv, StateExpired)                    // long expired
+	issue(License{NotAfter: ref.Add(90 * 24 * time.Hour), DeploymentID: deployment}, priv, StateActive) // bound to this deployment
+	issue(License{NotAfter: ref.Add(90 * 24 * time.Hour), DeploymentID: "dep-2"}, priv, StateInvalid)   // bound to another one
+	issue(License{NotAfter: ref.Add(90 * 24 * time.Hour)}, otherPriv, StateInvalid)                     // signed by a key we do not trust
+	// A token whose signature is damaged, and one whose payload no longer matches it.
+	if i := strings.LastIndex(valid, "."); i > 0 && len(valid) > i+2 {
+		c := byte('A')
+		if valid[len(valid)-1] == 'A' {
+			c = 'B'
+		}
+		bad := valid[:len(valid)-1] + string(c)
+		want[bad] = StateInvalid
+		f.Add(bad)
+		swapped := valid[i+1:] + "." + valid[:i]
+		want[swapped] = StateInvalid
+		f.Add(swapped)
+	}
+
 	f.Add("")
 	f.Add("not-a-token")
 	f.Add("..")
@@ -40,15 +78,21 @@ func FuzzEvaluate(f *testing.F) {
 	f.Add("a." + valid)
 
 	f.Fuzz(func(t *testing.T, token string) {
-		st := Evaluate(token, reg, "", time.Now(), 14*24*time.Hour)
+		st := Evaluate(token, reg, deployment, ref, grace)
 		if st.Grants() && st.State != StateActive && st.State != StateExpiringSoon {
 			t.Fatalf("Grants() true for state %q, which should never grant", st.State)
 		}
-		// Only the one seed token (or a byte-identical resubmission) may ever validate
-		// against this registry; anything else reaching Active/ExpiringSoon would mean a
-		// signature check was bypassed.
-		if st.Grants() && token != valid {
-			t.Fatalf("token %q (not the seeded valid token) evaluated to a feature-granting state %q", token, st.State)
+		if w, known := want[token]; known {
+			if st.State != w {
+				t.Fatalf("a token the harness signed evaluated to %q (%s), want %q", st.State, st.Reason, w)
+			}
+			return
+		}
+		// Only a token the harness signed may ever validate against this registry;
+		// anything else reaching Active/ExpiringSoon would mean a signature check
+		// was bypassed.
+		if st.Grants() {
+			t.Fatalf("token %q (not signed by the harness) evaluated to a feature-granting state %q", token, st.State)
 		}
 	})
 }
