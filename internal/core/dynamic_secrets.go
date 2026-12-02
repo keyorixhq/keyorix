@@ -950,6 +950,11 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 // manual clock reset.
 const leaseClockRegressionTolerance = 30 * time.Second
 
+// dynamicRenewPutBackTimeout bounds the put-back of a lease's old expiry on the
+// target after a failed renewal (RenewLease), which runs on a context detached
+// from the request's cancellation (#4970).
+const dynamicRenewPutBackTimeout = 15 * time.Second
+
 // checkLeaseRenewClockNotRegressed refuses to trust now for RenewLease's
 // !now.Before(lease.ExpiresAt) recheck if it looks EARLIER than a time this
 // process has already legitimately observed for a lease operation
@@ -1275,7 +1280,14 @@ func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds
 		// Whatever failed (the row, the write, the commit), the target goes back to
 		// the expiry on record. If the commit did land unacknowledged, the target
 		// then ends earlier than the row says: the safe direction.
-		if rerr := engine.Renew(ctx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
+		//
+		// #4970: the failure may BE the request's cancellation (a client that hung up
+		// mid-renewal), in which case ctx is already dead and a put-back on it would
+		// fail at once, leaving the target on the new expiry. It runs on a context
+		// detached from that cancellation, bounded by its own timeout.
+		putBackCtx, cancelPutBack := context.WithTimeout(context.WithoutCancel(ctx), dynamicRenewPutBackTimeout)
+		defer cancelPutBack()
+		if rerr := engine.Renew(putBackCtx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
 			log.Printf("SECURITY: dynamic lease %s: renewal failed (%s) but the target kept the new expiry %s: %s",
 				lease.LeaseID, ports.SanitizeErrorMessage(err), newExpiry.UTC().Format(time.RFC3339), ports.SanitizeErrorMessage(rerr))
 		}
