@@ -29,6 +29,50 @@ DROP TRIGGER rehearse_pending ON pending_audit_events; DROP TRIGGER rehearse_aud
 
 Only on a throwaway database: while the trigger exists nobody can be given a role.
 
+Both sections were also run on 2026-12-02 on SQLite (binaries built from `origin/main`, a live server
+on 127.0.0.1, `require_mfa: false` on the throwaway instance, a `project_viewer` member activating).
+The same two rehearsals on SQLite, run with `sqlite3` while the server is up:
+
+```sql
+CREATE TRIGGER rehearse_audit BEFORE INSERT ON audit_events WHEN NEW.event_type IN ('role.assigned','break_glass.activated') BEGIN SELECT RAISE(ABORT,'rehearsal: refused'); END;
+CREATE TRIGGER rehearse_pending BEFORE INSERT ON pending_audit_events BEGIN SELECT RAISE(ABORT,'rehearsal: refused'); END;  -- section 3 only
+DROP TRIGGER rehearse_pending; DROP TRIGGER rehearse_audit;
+```
+
+**Section 2 observed (fails open for the activation, never unrecorded).** With `rehearse_audit` only,
+`keyorix break-glass activate` succeeded (exit 0) and printed the expiry 15 minutes out, with the
+`DEGRADED:` line of section 2 under it. `break-glass list` showed `AUDIT` = `DEGRADED`. The server log
+carried `SECURITY: failed to persist audit event "role.assigned"`, the same for `break_glass.activated`,
+then `SECURITY: break-glass activation 1 is DEGRADED: user 2 self-granted "project_developer" on
+project 1 while the audit log refused its rows ... its 2 audit row(s) are owed in pending_audit_events
+until the backfill writes them, and its post-activation review is mandatory`.
+`keyorix_breakglass_degraded_activations_total` read 1, `pending_audit_events` held the two rows and
+the activation was `degraded` with no `audit_settled_at`. `verify-audit --force` (server running)
+printed `Verdict: INDETERMINATE`, exit 2, `1 UNSETTLED -- activation ids [1]`. While the trigger was
+still there the backfill logged `Owed audit backfill scheduler error: pending audit event 1
+(role.assigned): the audit log refused the event`; one minute after `DROP TRIGGER` it logged
+`Audit backfill: wrote owed audit event "role.assigned"` and the same for `break_glass.activated`,
+`pending_audit_events` was empty, the activation was settled, and `verify-audit` was `VALID`, `Owed
+break-glass audit records: none`. The written rows read `... (recorded late: it happened at
+2026-12-02T04:30:57Z, when the audit log refused the write)`, and the `break_glass.activated` row starts
+`break-glass (DEGRADED: the audit log refused this row at activation; activation 1, short expiry, review
+mandatory)`, as quoted above.
+
+**Section 3 observed (fails closed).** With both triggers, the activation was refused, exit 1
+(the previous activation had been revoked first, since an active one cannot be renewed):
+
+```
+Error: activate break-glass failed: Storage operation failed: emergency access was NOT granted: the audit log refused the activation and it could not be recorded as owed either; the database itself is failing: an operator with host access can restore administrative access offline with 'keyorix-server admin recover-admin' (see docs/operator/break-glass-runbook.md, "Last resort") (HTTP 503)
+```
+
+The server logged `SECURITY: break-glass activation REFUSED for user 2 on project 1: the audit log
+refused it (...) and the degraded commit with an owed-audit record failed too (...); the database
+itself is failing`. No new activation row, no owed row and no new role grant exist afterwards. The CLI
+does not print the error code `BreakGlassUnrecordable`, and the HTTP body was not captured in this run
+(the gRPC mapping to `Unavailable` naming `recover-admin` is
+`TestBreakGlassError_UnrecordableIsUnavailableNamingRecoverAdmin`, `server/grpc/services`). PostgreSQL and
+container variants of this SQLite run: pending e2e VM (the 2026-12-01 PostgreSQL walk above stands).
+
 ## 1. Normal activation
 
 Turn it on first: add the `break_glass` block of [CONFIGURATION.md](../CONFIGURATION.md#break_glass)
