@@ -1,0 +1,13 @@
+diff --git a/internal/audit/siem/spool.go b/internal/audit/siem/spool.go
+index 249cfcdbc3..322df16b0e 100644
+--- a/internal/audit/siem/spool.go
++++ b/internal/audit/siem/spool.go
+@@ -110,7 +110,7 @@ func (s *spool) add(event *models.AuditEvent) {
+ 		return
+ 	}
+ 	defer func() { _ = f.Close() }()
+-	if _, err := f.Write(append(line, '\n')); err != nil {
++	if _, err := f.Write(append(line, '\n', '\n')); err != nil {
+ 		log.Printf("siem: write spool for audit event %d failed: %v", event.ID, err)
+ 		return
+ 	}
