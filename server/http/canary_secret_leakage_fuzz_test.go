@@ -173,6 +173,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/encoding/prototext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -925,9 +926,19 @@ func checkValueEndpoint(t *testing.T, w *canaryWorld, opIdx int, channel, princi
 	}
 	// The authorized value may appear exactly once in the response: in the value field.
 	// A second copy (another field, a message, a header-like echo) is a leak even though
-	// it is the very value this principal is allowed to read.
-	if n := bytes.Count(body, []byte(wantVal)); n > 1 {
-		t.Fatalf("CANARY LEAK [%s:duplicate] op #%d principal=%s: the authorized value appears %d times in the response body, want exactly 1 (the value field)",
+	// it is the very value this principal is allowed to read. A hex copy counts too:
+	// scanCanaryLeaks exempts the allowed value in its hex pass as well, so it would
+	// not flag one (base64 needs no count here, the prefix patterns already catch it).
+	// What this does not catch: a truncated or partial second copy, which
+	// scanCanaryLeaks accepts via matchesAcceptedPartial(allowed). On a response to a
+	// principal who may read the full value anyway that is hygiene, not a leak.
+	hv := hex.EncodeToString([]byte(wantVal))
+	n := bytes.Count(body, []byte(wantVal)) + bytes.Count(body, []byte(hv))
+	if uv := strings.ToUpper(hv); uv != hv {
+		n += bytes.Count(body, []byte(uv))
+	}
+	if n > 1 {
+		t.Fatalf("CANARY LEAK [%s:duplicate] op #%d principal=%s: the authorized value appears %d times (raw or hex) in the response body, want exactly 1 (the value field)",
 			channel, opIdx, principal, n)
 	}
 	scanCanaryLeaks(t, channel+":allow-body-cross-check", opIdx, principal, body, w.knownCanaries, wantVal, w.fixedCreds, nil)
@@ -1773,6 +1784,9 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 			var body []byte
 			if statusOK {
 				gotVal = resp.GetValue()
+				// The whole message is the response body: without it the duplicate-value
+				// check and the cross-secret scan in checkValueEndpoint see nothing on gRPC.
+				body = []byte(prototext.Format(resp))
 			} else {
 				body = []byte(err.Error())
 			}
