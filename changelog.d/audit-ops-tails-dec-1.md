@@ -1,0 +1,2 @@
+### Fixed
+- **Anomaly detection: `cumulative_rate` no longer counts the last hour's reads twice (#4941).** On SQLite and PostgreSQL the 30-day baseline query already includes the live detection window, and the live reads were appended again, so 11 reads of a secret with no history raised `cumulative_rate` ("22 reads in the last 24h") next to `frequency_spike`. Live reads are now de-duplicated by access-log row before they are added; the alert fires above 20 reads in 24h, as documented. Guarded by `TestCumulativeRate_LiveWindowCountedOnce_SQLite` and its Postgres twin.
