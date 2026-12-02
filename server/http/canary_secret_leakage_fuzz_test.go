@@ -1018,7 +1018,7 @@ func scanDBGeneric(t *testing.T, sqlDB *sql.DB, known map[string]struct{}, fixed
 	_ = rows.Close()
 
 	for _, tbl := range tables {
-		colRows, err := sqlDB.Query("PRAGMA table_info(" + tbl + ")")
+		colRows, err := sqlDB.Query("PRAGMA table_info(" + tbl + ")") // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- tbl is a sqlite_master name filtered by canaryTableNameRe ([A-Za-z0-9_]+); PRAGMA takes no bind parameter
 		if err != nil {
 			t.Fatalf("db scan: table_info %s: %v", tbl, err)
 		}
