@@ -332,6 +332,62 @@ Item 1: **PASS** for the walk (26 steps, 0 failed); one **FINDING** (MR-5.1, MR-
 another host, containers and Kubernetes (the Secret-mode walk `scripts/k8s-e2e/multi-replica-secret.sh`) stay
 under "Pending e2e VM".
 
+### 5.2 An older binary against the migrated database
+
+`scripts/pg-migration-proof/older-binary.sh`: the current binary provisions an install on PostgreSQL
+(config, keys, schema, the seed data of the drills) and stops. Then `keyorix-server` **v0.96.3** is run
+against that database: the GitHub release binary `keyorix-server_darwin_arm64`, its SHA-256 equal to the
+line in the release's `checksums.txt` (the signature of that file was not verified). The database holds `schema_epoch` 10 and
+`schema_min_compatible_epoch` 3; v0.96.3's own schema epoch is 2. A first attempt with the current
+config was refused by the older config reader (`field key_dir_lock not found in type
+config.EncryptionConfig`), which says nothing about the schema; the walk therefore starts the older
+binary on a copy of the instance with that one key removed, so that what stops it is the schema check.
+
+```
+KEYORIX_TEST_PG_DSN=<url of an empty database> DRILL_SERVER_BIN=<keyorix-server> DRILL_CLI_BIN=<keyorix> \
+  MR_OLD_SERVER_BIN=<v0.96.3 keyorix-server> scripts/pg-migration-proof/older-binary.sh   # PG OLDER BINARY WALK PASSED
+```
+
+"Fingerprint" is, taken with a query before and after: the `system_metadata` rows (except the scheduler's),
+the number of `audit_events` and the hash of every `entry_hash` in id order, the number of secrets and a
+hash of every secret version's ciphertext, the number of users.
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| OB-1.1 | current binary: `admin init`, `encryption init`, `migrate`, start, seed, stop; `admin verify-audit` | install on PostgreSQL | `schema_epoch=10 schema_min_compatible_epoch=3`, `Verdict: VALID` | PASS |
+| OB-2.1 | start `keyorix-server` v0.96.3 against the database | refuses | `failed to initialize core service: failed to initialize storage: failed to migrate database: database declares a minimum compatible schema epoch of 3 (database schema epoch 10), above this binary's schema epoch 2 (floor recorded at <time>, <age> ago) -- a migration this database has already applied was declared unsafe for binaries this old, so this binary must not run against it. If this is a rolling upgrade, this pod is expected to be replaced by the new image; if this binary was rolled back, roll forward to a version with schema epoch 3 or later, or restore a backup taken before the newer version ran. Refusing to start (ADR-101)`; the process exits | PASS |
+| OB-2.2 | the fingerprint before and after OB-2.1 | identical | identical | PASS |
+| OB-3.1 | v0.96.3 `admin migrate --config ./keyorix.yaml` | refuses | `Error: migration failed: failed to migrate database: database declares a minimum compatible schema epoch of 3 ...` (the OB-2.1 text), exit 1; fingerprint unchanged | PASS |
+| OB-3.2 | v0.96.3 `admin verify-audit` | read only | exit 0, `Generated at ... by auditverify/v1`; fingerprint unchanged | PASS (read only; not refused) |
+| OB-3.3 | v0.96.3 `admin encryption rotate --dry-run` | read only | `Dry run complete -- no changes were made`, exit 0; fingerprint unchanged | PASS (read only; not refused) |
+| OB-4.1 | the current binary starts again: every seeded secret, the versions, the share and the machine token read; `keyorix audit verify --full` | unchanged | all read; `Audit chain: VALID` | PASS |
+
+The schema floor stops the older **server** and the older `admin migrate` and nothing was written
+(OB-2.1 to OB-3.1). It does not stop an older `admin` command that never migrates: `verify-audit` and
+`encryption rotate --dry-run` ran (OB-3.2, OB-3.3), and both are read-only.
+
+The last step changes the database, so it runs last:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| OB-5.1 | v0.96.3 `admin encryption rotate --confirm` | refused (the brief's expectation) | **not refused**: exit 0, the whole database re-encrypted under a new DEK; `note: could not record this action to the audit chain (database not usable: failed to migrate database: database declares a minimum compatible schema epoch of 3 ...)` | KNOWN |
+| OB-5.2 | current binary started on the key set v0.96.3 wrote | refused | refused at start, exit 78: `key file consistency: key material does not match the key-set manifest keys/keyset.manifest.json: keys/dek.key (recorded by first-boot at generation 1) -- these files come from a different generation than the rest of the set ...` (the manifest still names the DEK from before the rotation) | PASS |
+| OB-5.3 | current binary started on its own, pre-rotation key set (the epoch row still names that DEK), `keyorix secret get --id 1 --show-value` | | it starts; the read fails: `Error: get secret: Failed to get secret value (HTTP 500)` (every row is under the new DEK) | KNOWN |
+
+OB-5.1 to OB-5.3 are exactly the "Rotated with an older admin binary" row of
+[key-rotation-runbook.md](../operator/key-rotation-runbook.md) section 6 and its section 2 step 7
+(v0.96.x does not read `dek.rotation_protocol`, so "never rotate with an N-1 admin binary" is the only
+protection for it): `KNOWN`, not a new defect, and no issue is filed for it. Nothing in the current schema can change what
+a released v0.96.3 binary does; a database-side guard (a trigger on `secret_versions`) would be a new
+design, and the recovery stays the runbook's (restore the pre-rotation archive with `--allow-rollback`).
+What the walk adds: the older rotation leaves **no audit event** (the line above), so on the chain
+side it does not show; and the key set it writes is refused by the current binary at the manifest check,
+while the old key set starts and cannot read.
+
+Item 2: **PASS**: the older server refuses and writes nothing (OB-2.1, OB-2.2); the older `migrate` refuses
+(OB-3.1); the older admin `encryption rotate --confirm` is the documented, unfixable-in-v0.96.x exception
+(OB-5.1 to OB-5.3).
+
 ## Existing drills, run on PostgreSQL in the same session
 
 Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
