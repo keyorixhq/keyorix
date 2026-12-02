@@ -520,6 +520,8 @@ every step below on a seeded instance):
 3. Recommended: export an off-host audit anchor first (`admin audit export-checkpoint`,
    `admin audit export-checkpoint-key`; the server must have run for one checkpoint
    interval). You can then prove after the move that the chain continues from it.
+   Export the checkpoint key again after every `rotate-kek`: a key exported before the
+   rotation makes `verify-audit` report BROKEN (its reason names the two key versions).
 4. `keyorix-server admin backup --output migrate.tar.gz`. This is the only write the
    procedure makes to the SQLite source: one `admin.backup_created` audit event.
 5. On the new host (or the same one): copy `keyorix.yaml`, `certs/` and the secrets

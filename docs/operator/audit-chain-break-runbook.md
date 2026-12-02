@@ -141,6 +141,8 @@ How the server treats a break (`docs/specs/audit-incremental-verification.md` §
 
    The master passphrase comes from `KEYORIX_MASTER_PASSWORD` / `--passphrase-file` /
    `--passphrase-fd` / `--passphrase-stdin`. The command needs `storage.encryption` enabled.
+   Export the checkpoint key again after every `rotate-kek` (and `migrate-provider`): a key
+   exported before the change reads BROKEN against the instance's newer state (section 4c).
 5. If you hold an external anchor (an `export-checkpoint` file, ideally from write-once media),
    add `--anchor /path/checkpoint-<date>.json`; with `--tsa-roots <pem>` an RFC 3161 token is
    re-verified with no shared secret at all. The report's `Anchor source:` line says whether
@@ -167,7 +169,8 @@ INDETERMINATE beats VALID). Strings are from `internal/auditverify/verify.go`.
 | `audit event #N certified by checkpoint #M is missing (tail-truncation or genesis re-seed)` | truncation | Same; "genesis re-seed" means a whole replacement chain. |
 | `audit event #N hash differs from signed checkpoint #M (certified head was rewritten)` | content | Tampering of the certified head row. |
 | `audit checkpoint #N does not verify under the supplied checkpoint key (tampered, or the wrong key was supplied)` | key | Check the key version first (section 4c); tampering only if the key is right. |
-| `audit high-water mark fails its signature` / `is missing or malformed although a signed checkpoint exists` | key / tamper | Wrong key, key changed by a KEK rotation or provider migration, or the row was deleted/forged. |
+| `audit high-water mark fails its signature under the supplied checkpoint key: supplied checkpoint key is version X, the instance signed with Y: re-export the key after every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file` | key | Still BROKEN, exit 1, but a stale key: a key transition record signed by the supplied key proves a later `rotate-kek`/`migrate-provider` replaced it (#4922). Export the key again and re-run; pass the old one with `--previous-checkpoint-key-file`. A break that remains with the current key is real. |
+| `audit high-water mark fails its signature ... — the high-water row was tampered with, or the wrong key was supplied` / `is missing or malformed although a signed checkpoint exists` | key / tamper | No key transition record names the supplied key as replaced (or the row claims that key's own version): the wrong key (never this instance's, or from an older binary's key change with no record, section 4c), or the row was deleted/forged. |
 | `earliest surviving audit event #N does not match the authenticated retention re-anchor` | gap | Rows removed outside a sanctioned purge, a stale anchor, or an older binary reading a newer anchor (section 4d). |
 | `INDETERMINATE: retention gap present before event #N, unauthenticated` | gap | Usually a sanctioned retention purge verified without the key. Re-run with `--checkpoint-key-file`. |
 | `Owed break-glass audit records: N UNSETTLED` | owed | Not a chain defect: [break-glass-runbook.md](break-glass-runbook.md) §2. |
@@ -719,7 +722,8 @@ after the break is not notarised: decide soon.
   rows were written after the truncation on SQLite and reused the lost ids, the certified head
   reads rewritten and the command refuses; seal before restarting the server when you can.
 - After a `rotate-kek` or `migrate-provider`, a checkpoint exported before it reads BROKEN offline
-  when verified with the **old** key alone (a key mismatch, not tampering). With the new key it reads
+  when verified with the **old** key alone (a key mismatch, not tampering; the reason names both key
+  versions and says to re-export the key, section 3). With the new key it reads
   VALID and the pre-rotation export stays unauthenticated; add the old key with
   `--previous-checkpoint-key-file` to authenticate it (key-rotation-runbook.md section 5,
   `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` in `internal/encryptionops`). There is no
