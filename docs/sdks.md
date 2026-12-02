@@ -49,7 +49,7 @@ All three token types the server issues present identically over the wire
 constructor accepts any of them with no code difference:
 
 - **Machine identity token** (recommended for an app running unattended).
-  Issue one via `keyorix machine token issue <name|id>` or the web UI
+  Issue one via `keyorix machine token issue <name|id> --name <label>` or the web UI
   (Project → Machine Identities → Issue Token), then load it from your
   app's own secret store or environment — never hardcode it.
 - **Personal access token (PAT)** — `keyorix pat create`. Scoped to the

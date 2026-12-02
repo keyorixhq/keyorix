@@ -5,7 +5,7 @@
 // used by Keyorix to sign update bundles / licenses); the public key is embedded into
 // release builds so a deployment can verify offline.
 //
-// The old CLI's internal/cli/trust imports internal/trust (for GenerateKey/purpose
+// The old CLI's internal/cli/trust imports pkg/trust (for GenerateKey/purpose
 // constants) and internal/securefiles (for the symlink/overwrite-safe key writes);
 // neither can be imported here (depguard). GenerateKey is one line of stdlib
 // (crypto/ed25519.GenerateKey) reimplemented directly below; the secure-write guarantee
@@ -45,6 +45,11 @@ func init() {
 const (
 	trustPurposeUpdate  = "update"
 	trustPurposeLicense = "license"
+
+	// trustLdflagsPkg is the package that owns the updateKeysB64/licenseKeysB64 variables
+	// (pkg/trust/keys.go). TestTrustKeygen_LdflagsPackageIsPkgTrust pins it to the real import
+	// path, so a move of the package cannot leave keygen printing a flag that embeds nothing.
+	trustLdflagsPkg = "github.com/keyorixhq/keyorix/pkg/trust"
 )
 
 var (
@@ -134,7 +139,7 @@ var trustKeygenCmd = &cobra.Command{
 		fmt.Printf("  private key: %s  (KEEP OFFLINE — never commit or ship)\n", privPath)
 		fmt.Printf("  public key:  %s\n\n", pubPath)
 		fmt.Printf("Embed the public key into release builds via:\n")
-		fmt.Printf("  -ldflags \"-X github.com/keyorixhq/keyorix/internal/trust.%s=%s\"\n", ldVar, spec)
+		fmt.Printf("  -ldflags \"-X %s.%s=%s\"\n", trustLdflagsPkg, ldVar, spec)
 		return nil
 	},
 }

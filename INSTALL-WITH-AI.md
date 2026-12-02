@@ -300,7 +300,13 @@ Show the step 13 output, then tell the user:
   host, create an empty install directory with `bin/`, `keyorix.yaml`, `certs/`,
   `secrets/master_password` (the same passphrase) and `secrets/metrics_token` (the config
   names it, the server will not start without it) and run `admin restore --input <archive> --config ./keyorix.yaml`;
-  it ends with `verify-audit on the restored database: VALID`. Back up
+  it ends with `verify-audit on the restored database: VALID`. On the PostgreSQL
+  path the new host needs three more things: an **empty database** named in the
+  `dsn`, `secrets/db_password` (export `KEYORIX_DB_PASSWORD_FILE=secrets/db_password`
+  for `admin restore`, as for every `admin` command) and the CA file the `dsn` names
+  in `sslrootcert=`; without the CA file `admin restore` stops with
+  `sslrootcert in storage.database.dsn: read CA file: open ...: no such file or directory`
+  ([docs/operations/pilot-install.md](docs/operations/pilot-install.md)). Back up
   `secrets/master_password` **separately** (a password manager or a sealed
   envelope): without it every stored secret is lost, and there is no recovery.
   Keep `recovery-key.age` (or the key from step 12) away from this host too.

@@ -1,0 +1,13 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+index 1e70228d3..1d8aaf729 100644
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -1474,7 +1474,7 @@ func (c *KeyorixCore) verifyIDToken(ctx context.Context, p *SSOProvider, expecte
+ 		return "", "", "", false, fmt.Errorf("id_token has an unrecognized crit header")
+ 	}
+ 	audOK := slices.Contains(claims.Audience, p.ClientID)
+-	if !audOK {
++	if !audOK && false {
+ 		return "", "", "", false, fmt.Errorf("id_token audience does not match the client id")
+ 	}
+ 	// A token naming MORE THAN ONE audience is, per OIDC, ambiguous about which

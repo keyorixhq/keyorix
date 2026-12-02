@@ -1,0 +1,13 @@
+diff --git a/internal/core/mfa.go b/internal/core/mfa.go
+index 123b04759..3a4868e28 100644
+--- a/internal/core/mfa.go
++++ b/internal/core/mfa.go
+@@ -123,7 +123,7 @@ func (c *KeyorixCore) BeginMFAEnrollment(ctx context.Context, userID uint) (otpa
+ 	if user.MFAEnabled {
+ 		return "", "", ErrMFAAlreadyEnabled
+ 	}
+-	key, err := totp.Generate(totp.GenerateOpts{Issuer: mfaIssuer, AccountName: user.Username})
++	key, err := totp.Generate(totp.GenerateOpts{Issuer: mfaIssuer, AccountName: user.Username, Period: 60})
+ 	if err != nil {
+ 		return "", "", fmt.Errorf("failed to generate TOTP secret: %w", err)
+ 	}
