@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // DEMO-REHEARSAL-2: check.sh's latency step reads one secret 50 times in a burst. On a seeded
@@ -22,6 +24,7 @@ type verifyWriteAPI struct {
 	mu      sync.Mutex
 	refs    []string
 	rotated bool
+	delay   time.Duration // added to every admin by-ref read (latency baseline tests)
 }
 
 func (v *verifyWriteAPI) adminReads() []string {
@@ -72,6 +75,7 @@ func (v *verifyWriteAPI) handler(base http.Handler) http.Handler {
 		v.mu.Lock()
 		v.refs = append(v.refs, r.URL.Query().Get("ref"))
 		v.mu.Unlock()
+		time.Sleep(v.delay)
 		reply(w, map[string]any{"value": "v"})
 	})
 	return mux
@@ -98,4 +102,57 @@ func TestCheck_LatencyProbeReadsTheScratchSecretNotASeededOne(t *testing.T) {
 				"because a burst on a seeded secret leaves frequency_spike alerts open on the demo", ref)
 		}
 	}
+}
+
+// DEMO-CHECK-DEC-1 item 3: the shared latency-baseline.txt was recorded on another host, so a
+// slower box tripped the 10x gate (100.2 ms against 100.0 ms). A per-host file or an env var now
+// replaces it; without either the shared one still gates. Every read here takes about 30 ms, so
+// a shared baseline of 2 ms gates at 20 ms (red) and a host baseline of 10 ms at 100 ms (green).
+func TestCheck_LatencyGateUsesThePerHostBaselineBeforeTheSharedOne(t *testing.T) {
+	setup := func(t *testing.T) (*checkEnv, string) {
+		e := newCheckEnv(t)
+		vw := &verifyWriteAPI{delay: 30 * time.Millisecond}
+		srv := httptest.NewServer(vw.handler(e.api.handler()))
+		t.Cleanup(srv.Close)
+		e.writeNativeState(t, filepath.Join(e.root, ".demo-native", "state.env"), srv.URL)
+		if err := os.WriteFile(filepath.Join(e.root, "scripts", "demo", "latency-baseline.txt"), []byte("2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return e, srv.URL
+	}
+	const only = "admin login|verify-write|latency"
+
+	t.Run("shared baseline alone still gates", func(t *testing.T) {
+		e, url := setup(t)
+		out, code := e.runEnv(t, only, []string{"KEYORIX_DEMO_LATENCY_HOST=testhost"}, "--url", url)
+		if code != 1 || !strings.Contains(out, ">=10x the recorded baseline 2ms") || !strings.Contains(out, "latency-baseline.testhost.txt") {
+			t.Fatalf("the shared baseline must still fail a slow host and say how to record its own, got %d:\n%s", code, out)
+		}
+	})
+	t.Run("per-host file wins", func(t *testing.T) {
+		e, url := setup(t)
+		if err := os.WriteFile(filepath.Join(e.root, "scripts", "demo", "latency-baseline.testhost.txt"), []byte("10\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, code := e.runEnv(t, only, []string{"KEYORIX_DEMO_LATENCY_HOST=testhost"}, "--url", url)
+		if code != 0 || !strings.Contains(out, "latency-baseline.testhost.txt (this host)") {
+			t.Fatalf("the per-host baseline must replace the shared one, got %d:\n%s", code, out)
+		}
+		// Another host's file is not this host's.
+		out, code = e.runEnv(t, only, []string{"KEYORIX_DEMO_LATENCY_HOST=otherhost"}, "--url", url)
+		if code != 1 {
+			t.Fatalf("a baseline file for another host must not apply, got %d:\n%s", code, out)
+		}
+	})
+	t.Run("env var wins over both", func(t *testing.T) {
+		e, url := setup(t)
+		out, code := e.runEnv(t, only, []string{"KEYORIX_DEMO_LATENCY_HOST=testhost", "KEYORIX_DEMO_LATENCY_BASELINE_MS=10"}, "--url", url)
+		if code != 0 || !strings.Contains(out, "from KEYORIX_DEMO_LATENCY_BASELINE_MS") {
+			t.Fatalf("KEYORIX_DEMO_LATENCY_BASELINE_MS must override the shared file, got %d:\n%s", code, out)
+		}
+		out, code = e.runEnv(t, only, []string{"KEYORIX_DEMO_LATENCY_HOST=testhost", "KEYORIX_DEMO_LATENCY_BASELINE_MS=fast"}, "--url", url)
+		if code != 1 || !strings.Contains(out, "not a number of milliseconds") {
+			t.Fatalf("a non-numeric override must fail loudly, got %d:\n%s", code, out)
+		}
+	})
 }

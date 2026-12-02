@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/password_policy.go b/internal/core/rules/password_policy.go
+index 0082265e9..670534106 100644
+--- a/internal/core/rules/password_policy.go
++++ b/internal/core/rules/password_policy.go
+@@ -166,7 +166,7 @@ func (p PasswordPolicy) Validate(pw string, user *models.User) error {
+ // part of their email, or any word (3+ chars) of their display name — all
+ // case-insensitively.
+ func containsPersonalInfo(pw string, user *models.User) bool {
+-	lpw := strings.ToLower(pw)
++	lpw := pw
+ 
+ 	candidates := []string{strings.ToLower(strings.TrimSpace(user.Username))}
+ 	if at := strings.IndexByte(user.Email, '@'); at > 0 {

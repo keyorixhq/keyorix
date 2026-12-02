@@ -4,7 +4,10 @@
   included) / role removal, PAT and
   session revoke, user suspend / deactivate / delete, SCIM deactivate / deprovision, break-glass
   revoke, JIT role expiry sweep, invitation revoke, access-request withdraw and reject, risk-exception
-  revoke, project delete, environment delete, enabling a project's MFA requirement, a role update
+  revoke, project delete, environment delete, enabling a project's MFA requirement, and since
+  AUDIT-FAILCLOSED-GOVERN-2 (#4718) OIDC binding delete, dynamic-secret config disable, a
+  membership transition to revoked and the revert of a failed activation, and a Connect
+  ref-grant delete that leaves the connector other grants, a role update
   that adds no permission and a share update that widens nothing (`UpdateRole`,
   `UpdateSharePermission`), and the narrowing half of a mixed request, INV-CORE-mixed-request-split)
   is never blocked, delayed or failed by the audit log (Andrei 2026-10-14), and its audit row is

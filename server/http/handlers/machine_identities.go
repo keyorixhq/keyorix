@@ -614,7 +614,7 @@ func (h *CatalogHandler) CreateOIDCBinding(w http.ResponseWriter, r *http.Reques
 	auditCtx := core.WithClientOrigin(r.Context(), r.Header.Get(core.ClientOriginHeader))
 	b, err := h.coreService.CreateOIDCBinding(auditCtx, projectID, machineID, body.Issuer, body.Subject, actor.UserID)
 	if err != nil {
-		if sendStorageUnavailable(w, err) || sendMachineRefusal(w, err) {
+		if sendAuditUnavailable(w, err) || sendStorageUnavailable(w, err) || sendMachineRefusal(w, err) {
 			return
 		}
 		log.Printf("Error creating OIDC binding for machine %d in project %d: %v", machineID, projectID, err)
@@ -660,7 +660,7 @@ func (h *CatalogHandler) DeleteOIDCBinding(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := h.coreService.DeleteOIDCBinding(r.Context(), projectID, machineID, uint(bindingID), actor.UserID); err != nil {
-		if sendStorageUnavailable(w, err) || sendMachineRefusal(w, err) {
+		if sendAuditUnavailable(w, err) || sendStorageUnavailable(w, err) || sendMachineRefusal(w, err) {
 			return
 		}
 		log.Printf("Error deleting OIDC binding %d for machine %d in project %d: %v", bindingID, machineID, projectID, err)

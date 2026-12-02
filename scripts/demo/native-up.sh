@@ -76,6 +76,40 @@ command -v go >/dev/null 2>&1 || { echo "go is required" >&2; exit 1; }
 
 healthy() { curl -s -o /dev/null --max-time 3 "$SERVER_URL/health"; }
 
+# This demo's own server: the pid file names a live process. A /health answer alone proves
+# only that SOMETHING listens on the port (maybe another demo).
+own_server_alive() { [ -s "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
+
+# port_in_use: true when 127.0.0.1:$PORT cannot be bound (any listener, HTTP or not).
+port_in_use() {
+  ! python3 -c 'import socket, sys
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))' "$PORT" 2>/dev/null
+}
+
+# listener_pids: pids listening on $PORT; prints nothing when lsof is missing or sees none.
+listener_pids() {
+  command -v lsof >/dev/null 2>&1 || return 0
+  lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null || true
+}
+
+# port_holder: one line naming what holds $PORT, for error messages.
+port_holder() {
+  local pids; pids="$(listener_pids | tr '\n' ' ')"
+  if [ -n "${pids// /}" ]; then
+    echo "pid(s) ${pids}(see: lsof -nP -iTCP:$PORT -sTCP:LISTEN)"
+  else
+    echo "a process lsof could not name (lsof missing or not permitted)"
+  fi
+}
+
+port_busy_message() {
+  echo "port $PORT on 127.0.0.1 is already in use, held by $(port_holder)." >&2
+  echo "  Another demo is probably running there. Stop it (scripts/demo/native-down.sh, with its KEYORIX_DEMO_DIR) or start this one on a free port: KEYORIX_DEMO_PORT=<port> scripts/demo/native-up.sh" >&2
+  echo "  Nothing was started and no demo state was changed." >&2
+}
+
 start_server() {
   # `;` not `&&` before the background job: `a && b &` backgrounds the whole list, and
   # $! would then be the subshell, not the server.
@@ -83,9 +117,25 @@ start_server() {
     export KEYORIX_MASTER_PASSWORD="$MASTER_PASSWORD" KEYORIX_BOOTSTRAP_TOKEN="$BOOTSTRAP_TOKEN" KEYORIX_CONFIG_PATH=keyorix.yaml
     nohup "$SERVER_BIN" >> "$DEMO_SERVER_LOG" 2>&1 &
     echo $! > "$PID_FILE" )
-  local _
+  local _ pid lp
+  pid="$(cat "$PID_FILE")"
   for _ in $(seq 1 40); do
-    healthy && return 0
+    if ! kill -0 "$pid" 2>/dev/null; then
+      tail -20 "$DEMO_SERVER_LOG" >&2
+      echo "the server (pid $pid) exited before it became healthy (log tail above); port $PORT is held by $(port_holder)" >&2
+      return 1
+    fi
+    if healthy; then
+      # Healthy is only ours when the listener on the port is our pid (a bind that failed
+      # because another demo holds the port leaves that demo answering /health).
+      lp="$(listener_pids)"
+      if [ -z "$lp" ] || printf '%s\n' "$lp" | grep -qx "$pid"; then
+        return 0
+      fi
+      if kill -0 "$pid" 2>/dev/null; then sleep 1; continue; fi
+      port_busy_message
+      return 1
+    fi
     sleep 1
   done
   tail -20 "$DEMO_SERVER_LOG" >&2
@@ -127,13 +177,21 @@ build_helpers() {
 }
 
 # ── Idempotent re-run ──────────────────────────────────────────────────────
-if [ -f "$STATE_ENV" ] && healthy; then
+if [ -f "$STATE_ENV" ] && own_server_alive && healthy; then
   info "Demo already running and seeded — reprinting"
   mkdir -p "$BIN"
   build_helpers || true   # already reported on stderr; the running demo is unaffected
   # shellcheck disable=SC1090
   . "$STATE_ENV"; echo "URL: $DEMO_URL   (admin / $DEMO_ADMIN_PASSWORD; TOTP setup key in $WORK/admin-mfa)"
   exit 0
+fi
+
+# ── Port must be free: fail before building or touching any state ──────────
+# Not our server (no live pid of ours) yet something holds the port: most likely another demo.
+# Starting anyway would let its /health pass as ours and the seed would bootstrap against it.
+if [ "$BUILD_ONLY" != true ] && ! own_server_alive && port_in_use; then
+  port_busy_message
+  exit 1
 fi
 
 # ── Build ──────────────────────────────────────────────────────────────────

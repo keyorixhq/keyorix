@@ -14,12 +14,14 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -48,7 +50,10 @@ type securityPostureSettingChange struct {
 // still reported as a change, not silently skipped, since "newly appeared at
 // a non-default value" is exactly the kind of thing an operator reviewing
 // the audit trail needs to see.
-func (c *KeyorixCore) logSecurityPostureSettingChanged(ctx context.Context, change securityPostureSettingChange) {
+//
+// tgt is the audit target of the transaction that also persists the new
+// snapshot; persisted is false when the row was not written (#4718).
+func (c *KeyorixCore) logSecurityPostureSettingChanged(ctx context.Context, tgt auditTarget, change securityPostureSettingChange) (persisted bool) {
 	// Builds its event before emitAudit's recover: a panic here is logged and
 	// counted, never escapes (INV-CORE-audit-writer-recovers-own-build).
 	defer besteffort.RunRecover("audit.logSecurityPostureSettingChanged")()
@@ -57,7 +62,7 @@ func (c *KeyorixCore) logSecurityPostureSettingChanged(ctx context.Context, chan
 	// operations" in any success-filtered view of the trail.
 	ok := true
 	diff, _ := json.Marshal(change)
-	c.emitAudit(ctx, &models.AuditEvent{
+	return c.emitAuditOn(ctx, tgt, &models.AuditEvent{
 		EventType: EventSecurityPostureSettingChanged,
 		Description: fmt.Sprintf(
 			"security-relevant setting %q changed since the previous start: %q -> %q",
@@ -73,14 +78,15 @@ func (c *KeyorixCore) logSecurityPostureSettingChanged(ctx context.Context, chan
 // first start, carrying every registry setting's initial value in its Diff.
 const EventSecurityPostureBaselineRecorded = "security.posture_baseline_recorded" // #nosec G101 -- audit event type, not a credential
 
-// logSecurityPostureBaseline records the first start's complete settings snapshot.
-func (c *KeyorixCore) logSecurityPostureBaseline(ctx context.Context, snapshot map[string]string) {
+// logSecurityPostureBaseline records the first start's complete settings
+// snapshot through tgt; persisted as logSecurityPostureSettingChanged.
+func (c *KeyorixCore) logSecurityPostureBaseline(ctx context.Context, tgt auditTarget, snapshot map[string]string) (persisted bool) {
 	// Builds its event before emitAudit's recover: a panic here is logged and
 	// counted, never escapes (INV-CORE-audit-writer-recovers-own-build).
 	defer besteffort.RunRecover("audit.logSecurityPostureBaseline")()
 	ok := true
 	diff, _ := json.Marshal(snapshot)
-	c.emitAudit(ctx, &models.AuditEvent{
+	return c.emitAuditOn(ctx, tgt, &models.AuditEvent{
 		EventType:   EventSecurityPostureBaselineRecorded,
 		Description: fmt.Sprintf("security posture baseline recorded at first start: %d security-relevant settings", len(snapshot)),
 		Diff:        string(diff),
@@ -104,6 +110,11 @@ func (c *KeyorixCore) logSecurityPostureBaseline(ctx context.Context, snapshot m
 // runs (server/main.go calls it right after initializeCoreService succeeds,
 // alongside AuditLicenseState) and a transient audit-metadata hiccup must
 // not take an otherwise-healthy server back down.
+//
+// #4718: the events and the new snapshot commit in ONE transaction
+// (withAuditedMutation). When the audit log refuses an event the snapshot is
+// NOT saved, so the next start diffs against the same older snapshot and
+// reports the change again, instead of never.
 func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snapshot map[string]string) {
 	raw, found, err := c.storage.GetSystemMetadata(ctx, securityPostureSnapshotMetadataKey)
 	// firstStart is only true when the read SUCCEEDED and found nothing: a failed
@@ -130,7 +141,6 @@ func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snap
 		// not read as off ("false") still gets its own change event, so a deployment
 		// that boots with a weakening already in effect (or a non-boolean mode) is as
 		// visible as before.
-		c.logSecurityPostureBaseline(ctx, snapshot)
 		for k, newVal := range snapshot {
 			if newVal != "false" {
 				changedKeys[k] = true
@@ -156,20 +166,47 @@ func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snap
 		sortedKeys = append(sortedKeys, k)
 	}
 	sort.Strings(sortedKeys)
-	for _, k := range sortedKeys {
-		c.logSecurityPostureSettingChanged(ctx, securityPostureSettingChange{
-			Setting:  k,
-			OldValue: previous[k], // "" (Go zero value) when absent from the previous snapshot
-			NewValue: snapshot[k], // "" when removed from the registry since the previous start
-		})
-	}
 
 	out, err := json.Marshal(snapshot)
 	if err != nil {
 		log.Printf("security posture snapshot: failed to serialize this start's snapshot (NOT persisted -- the next start will diff against the OLDER one instead): %v", err)
+		out = nil
+	}
+	if !firstStart && len(sortedKeys) == 0 {
+		// Nothing to report: the snapshot is the previous one, rewritten as before.
+		if out != nil {
+			if err := c.storage.SetSystemMetadata(ctx, securityPostureSnapshotMetadataKey, string(out)); err != nil {
+				log.Printf("security posture snapshot: failed to persist this start's snapshot: %v", err)
+			}
+		}
 		return
 	}
-	if err := c.storage.SetSystemMetadata(ctx, securityPostureSnapshotMetadataKey, string(out)); err != nil {
-		log.Printf("security posture snapshot: failed to persist this start's snapshot: %v", err)
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if firstStart && !c.logSecurityPostureBaseline(ctx, tgt, snapshot) {
+			return errSecurityPostureEventNotRecorded
+		}
+		for _, k := range sortedKeys {
+			if !c.logSecurityPostureSettingChanged(ctx, tgt, securityPostureSettingChange{
+				Setting:  k,
+				OldValue: previous[k], // "" (Go zero value) when absent from the previous snapshot
+				NewValue: snapshot[k], // "" when removed from the registry since the previous start
+			}) {
+				return errSecurityPostureEventNotRecorded
+			}
+		}
+		if out == nil {
+			return nil // the events stand; the snapshot could not be built (logged above)
+		}
+		if err := tx.SetSystemMetadata(ctx, securityPostureSnapshotMetadataKey, string(out)); err != nil {
+			return fmt.Errorf("failed to persist this start's snapshot: %w", err)
+		}
+		return nil
+	}); err != nil {
+		log.Printf("security posture snapshot: the change event(s) or this start's snapshot could not be recorded, so neither was (NOT persisted -- the next start reports the change again): %v", err)
 	}
 }
+
+// errSecurityPostureEventNotRecorded: a posture event's writer did not persist
+// its row (a panic it recovered while building the event, which leaves the
+// fail-closed sink untouched); the snapshot transaction rolls back.
+var errSecurityPostureEventNotRecorded = errors.New("security posture event not recorded")

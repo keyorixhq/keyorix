@@ -1,0 +1,1 @@
+scripts/demo/native_up_port_test.go	scripts/demo/**/*.sh,!demo/**	native-up port check; "first-demo"/"demo" are temp dir names, not repo paths
