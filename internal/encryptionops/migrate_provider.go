@@ -215,7 +215,11 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 		return err
 	}
 	defer oldSvc.Shutdown()
-	closeGormDB(db)
+	defer closeGormDB(db)
+	epoch, err := newKEKEpochChange(db, oldSvc)
+	if err != nil {
+		return err
+	}
 	audit, err := openAuditKeyChange(cfg, oldSvc)
 	if err != nil {
 		return err
@@ -243,7 +247,7 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 		return fmt.Errorf("failed to build target provider: %w", err)
 	}
 	fmt.Printf("🔄 Re-wrapping DEK: %s → %s provider...\n", ProviderLabel(enc.KeyProvider.Type), opts.ToType)
-	if err := oldSvc.RewrapDEKWithProviderPrepare(newProvider, audit.prepare); err != nil {
+	if err := oldSvc.RewrapDEKWithProviderPrepare(newProvider, epoch.prepareWith(audit)); err != nil {
 		// RewrapDEK leaves the active DEK untouched on failure — drop the backup.
 		_ = os.Remove(filepath.Join(baseDir, backupRel))
 		return fmt.Errorf("re-wrap failed — no changes made to the active DEK: %w", err)
@@ -262,8 +266,10 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 		RestoreBackup(baseDir, backupRel, enc.DEKPath, keySetWriter(enc, baseDir))
 		return fmt.Errorf("verification failed (probe did not round-trip under the target provider) — restored previous DEK (its copy %s is kept; `migrate-provider cleanup` removes it)", backupRel)
 	}
-	// The audit checkpoint key is KEK-derived: carry the audit verification
-	// state over to the target provider's key (prepared before the re-wrap).
+	// The target set is verified: move the KEK epoch to it. The audit checkpoint
+	// key is KEK-derived: carry the audit verification state over to the target
+	// provider's key (prepared before the re-wrap).
+	epoch.commit()
 	audit.complete(verifySvc)
 
 	// The target set just opened and round-tripped the probe: record it in the

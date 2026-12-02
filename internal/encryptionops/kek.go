@@ -64,13 +64,18 @@ func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto
 	// message (RotateKEKPassphrase also takes the key-file rewrite lock
 	// internally). Then crash recovery: the re-wrap writes dek.key.pending, which
 	// after an interrupted DEK rotation holds the only copy of the new DEK. The
-	// database is opened only to read that rotation's redo marker.
+	// database is opened to read that rotation's redo marker and to move the KEK
+	// epoch (kek_epoch.go).
 	service, db, err := openKeyWriter(cfg, baseDir, oldPassphrase, "rotate KEK")
 	if err != nil {
 		return err
 	}
 	defer service.Shutdown()
-	closeGormDB(db)
+	defer closeGormDB(db)
+	epoch, err := newKEKEpochChange(db, service)
+	if err != nil {
+		return err
+	}
 
 	// The audit checkpoint key is KEK-derived, so it changes too: the audit
 	// verification state is carried over under both keys (prepared before the
@@ -82,9 +87,10 @@ func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto
 	defer audit.close()
 
 	fmt.Println("Rotating KEK — re-wrapping DEK under new passphrase...")
-	if err := service.RotateKEKPassphraseWithPrepare(oldPassphrase, newPassphrase, audit.prepare); err != nil {
+	if err := service.RotateKEKPassphraseWithPrepare(oldPassphrase, newPassphrase, epoch.prepareWith(audit)); err != nil {
 		return fmt.Errorf("KEK rotation failed: %w", err)
 	}
+	epoch.commit()
 	audit.complete(service)
 
 	// EvidenceSignKey/AuditCheckpointKey return fresh copies of the raw 32-byte
