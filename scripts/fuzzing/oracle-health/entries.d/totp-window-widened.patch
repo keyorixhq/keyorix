@@ -1,0 +1,13 @@
+diff --git a/internal/core/mfa.go b/internal/core/mfa.go
+index 123b04759..212797061 100644
+--- a/internal/core/mfa.go
++++ b/internal/core/mfa.go
+@@ -893,7 +893,7 @@ func (c *KeyorixCore) validateTOTPStep(secret, code string) (int64, bool) {
+ 		return 0, false
+ 	}
+ 	now := c.now().UTC()
+-	for _, delta := range []int64{0, -1, 1} {
++	for _, delta := range []int64{0, -1, 1, -2, 2} {
+ 		t := now.Add(time.Duration(delta*totpPeriod) * time.Second)
+ 		expected, err := totp.GenerateCodeCustom(secret, t, totp.ValidateOpts{
+ 			Period: totpPeriod, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
