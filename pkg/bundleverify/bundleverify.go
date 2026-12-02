@@ -64,7 +64,17 @@ const maxComponentBytes = 2 << 30 // 2 GiB
 // while bounding a pathological archive's total iteration cost.
 const maxComponentEntries = 1000
 
+// maxTailBytes caps how much decompressed data process reads past the last tar entry while
+// checking the gzip trailer. A tar writer pads the end-of-archive marker to its record size
+// (10 KiB with GNU tar's default), so a legitimate tail is a few KiB of zeros; anything beyond
+// 1 MiB is refused rather than inflated, so trailing bytes cannot become a decompression bomb.
+const maxTailBytes = 1 << 20
+
 var (
+	// ErrDamagedTail means the gzip stream is corrupted or truncated after the last tar entry
+	// (checksum or length mismatch, a damaged trailer, garbage after the stream) or carries
+	// more than maxTailBytes past the tar end-of-archive marker.
+	ErrDamagedTail = errors.New("bundle: archive is corrupted or has been tampered with after its last entry")
 	// ErrNoManifest means the archive did not begin with manifest.json + manifest.sig.
 	ErrNoManifest = errors.New("bundle: manifest.json/manifest.sig missing or out of order")
 	// ErrDigestMismatch means a component's bytes did not match its pinned sha256.
@@ -380,6 +390,14 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 	if err := streamBundleComponents(tr, m.byPath(), optsDest(opts)); err != nil {
 		return nil, err
 	}
+	// The tar reader skips entry padding and never reads past the end-of-archive marker, so a
+	// byte flipped there or in the gzip trailer leaves every component digest and the manifest
+	// signature valid. Reading the gzip stream to EOF makes compress/gzip check its CRC-32 and
+	// length over everything it inflated, and the next-member probe refuses trailing garbage.
+	// This runs before the installed-version marker below is advanced.
+	if err := drainBundleTail(gz); err != nil {
+		return nil, err
+	}
 
 	// Record the just-staged version so a subsequent import enforces no-downgrade against
 	// reality without the operator having to pass --installed-version.
@@ -392,6 +410,21 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 		}
 	}
 	return &m, nil
+}
+
+// drainBundleTail reads gz to EOF, discarding at most maxTailBytes, and returns ErrDamagedTail
+// when the stream's checksum or framing is damaged or it keeps inflating past the cap. It is
+// a local copy of backupfmt.DrainGzip: this package is the offline verifier and deliberately
+// imports nothing from internal/ (backupfmt would pull in gorm and the audit verifier).
+func drainBundleTail(gz *gzip.Reader) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(gz, maxTailBytes+1))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrDamagedTail, err)
+	}
+	if n > maxTailBytes {
+		return fmt.Errorf("%w: more than %d bytes after the tar end-of-archive marker", ErrDamagedTail, int64(maxTailBytes))
+	}
+	return nil
 }
 
 // validateAndPrepareExtract gates extraction: validates the destination, enforces the
