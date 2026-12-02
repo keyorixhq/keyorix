@@ -170,7 +170,7 @@ KEYORIX_MFA_CODE="$MFA_CODE" KEYORIX_PASSWORD="$ADMIN_PASSWORD" "$CLI_BIN" mfa a
 # is kept, #2978), so a pre-MFA session elsewhere cannot outlive the upgrade.
 # Log in again anyway, to exercise the MFA login path: the account now has MFA
 # enabled, so this second attempt gets mfa_required instead of a token
-# directly -- exercises the exact two-step login path (`--mfa-code`,
+# directly -- exercises the exact two-step login path (`KEYORIX_MFA_CODE`,
 # completing POST /auth/mfa/verify) a real operator's SECOND-and-later
 # login goes through from now on.
 echo "==> keyorix login (again, now MFA-enabled)"

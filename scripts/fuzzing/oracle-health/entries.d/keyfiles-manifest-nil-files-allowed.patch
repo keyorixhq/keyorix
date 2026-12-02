@@ -1,0 +1,13 @@
+diff --git a/internal/keyfiles/manifest.go b/internal/keyfiles/manifest.go
+index 80b5f0385..b99c4895a 100644
+--- a/internal/keyfiles/manifest.go
++++ b/internal/keyfiles/manifest.go
+@@ -236,7 +236,7 @@ func LoadManifest(path string) (*Manifest, error) {
+ 	if m.Format != manifestFormat {
+ 		return nil, fmt.Errorf("%w: %s: format %d, this binary reads format %d", ErrManifestInvalid, path, m.Format, manifestFormat)
+ 	}
+-	if m.Files == nil {
++	if m.Files == nil && false {
+ 		return nil, fmt.Errorf("%w: %s: no files section", ErrManifestInvalid, path)
+ 	}
+ 	for k, e := range m.Files {

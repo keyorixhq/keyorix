@@ -30,6 +30,7 @@ package keyfiles
 //     exercised; bytes are written to a throwaway temp file.
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -43,9 +44,17 @@ func FuzzManifestRoundTrip(f *testing.F) {
 		`","generation":2,"operation":"rotate-dek"}}}`))
 	f.Add([]byte(`{"format":1,"generation":3,"files":{},"next":{"generation":4,"operation":"rotate-kek","files":{"dek":"` +
 		"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" + `"}}}`))
-	f.Add([]byte(`{"format":2,"files":{}}`)) // wrong format — rejected
-	f.Add([]byte(`{"format":1}`))            // no files section — rejected
+	f.Add([]byte(`{"format":2,"files":{}}`))                                                              // wrong format — rejected
+	f.Add([]byte(`{"format":1,"files":{},"next":{"generation":2,"operation":"x","files":{"dek":"zz"}}}`)) // bad staged hash — rejected
+	f.Add([]byte(`{"format":1}`))                                                                         // no files section — rejected
 	f.Add([]byte(`{"format":1,"files":{"x":{"sha256":"short"}}}`))
+	// Uppercase hex is accepted by LoadManifest (validHash uses hex.DecodeString):
+	// pin the contract for an entry hash and for a staged hash.
+	f.Add([]byte(`{"format":1,"generation":1,"files":{"dek":{"sha256":"` +
+		"ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789" +
+		`","generation":1,"operation":"rotate-dek"}}}`))
+	f.Add([]byte(`{"format":1,"generation":3,"files":{},"next":{"generation":4,"operation":"rotate-kek","files":{"dek":"` +
+		"FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF" + `"}}}`))
 	f.Add([]byte(`not json`))
 	f.Add([]byte{})
 	// A multi-file manifest, so the determinism check exercises map-key ordering.
@@ -70,6 +79,49 @@ func FuzzManifestRoundTrip(f *testing.F) {
 		m, err := LoadManifest(path)
 		if err != nil {
 			return // malformed manifest rejected — the safe outcome
+		}
+
+		// Accept-direction (independent of LoadManifest's own checks): an accepted
+		// manifest has format 1, a files section, and only 64-char hex hashes
+		// (either case, as validHash's hex.DecodeString accepts), including the
+		// staged ones.
+		isHex64 := func(h string) bool {
+			if len(h) != 64 {
+				return false
+			}
+			for _, c := range h {
+				if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+					return false
+				}
+			}
+			return true
+		}
+		if m.Format != 1 || m.Files == nil {
+			t.Fatalf("LoadManifest accepted format %d / nil files for %q", m.Format, data)
+		}
+		for k, e := range m.Files {
+			if !isHex64(e.SHA256) {
+				t.Fatalf("LoadManifest accepted entry %q with hash %q in %q", k, e.SHA256, data)
+			}
+		}
+		if m.Next != nil {
+			for k, h := range m.Next.Files {
+				if !isHex64(h) {
+					t.Fatalf("LoadManifest accepted staged entry %q with hash %q in %q", k, h, data)
+				}
+			}
+		}
+
+		// Independent of the Manifest struct tags: a "next" object present in the
+		// input must still be present after parsing (a tag change would drop it
+		// on load and on encode alike, which the round-trip below cannot see).
+		var raw map[string]any
+		if json.Unmarshal(data, &raw) == nil {
+			if v, ok := raw["next"]; ok {
+				if _, isObj := v.(map[string]any); isObj && m.Next == nil {
+					t.Fatalf("LoadManifest dropped the staged next intent from %q", data)
+				}
+			}
 		}
 
 		enc, err := encodeManifest(m)

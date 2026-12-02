@@ -54,9 +54,11 @@ func (e *MySQLExecutor) conn(ctx context.Context) (mysqlConn, error) {
 		return nil, fmt.Errorf("mysql: open: %w", err)
 	}
 	// Refuse an absurd announced column count on the wire (the driver sizes its column
-	// slice from it); does not cover TLS connections, see netutil/mysqlguard.go.
+	// slice from it); with TLS the guard terminates the driver's session and verifies
+	// the server with cfg.TLS itself, see netutil/mysqlguard.go.
 	tracker := &dynamic.ConnTracker{}
-	cfg.DialFunc = tracker.Wrap(netutil.MySQLGuardDialer(cfg.DialFunc, netutil.MySQLLimits{}))
+	cfg.DialFunc, cfg.TLS = netutil.MySQLGuardDialerTLS(cfg.DialFunc, cfg.TLS, netutil.MySQLLimits{})
+	cfg.DialFunc = tracker.Wrap(cfg.DialFunc)
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: open: %w", err)
