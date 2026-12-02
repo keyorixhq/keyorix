@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/password_policy.go b/internal/core/rules/password_policy.go
+index 0082265e9..63061f5b4 100644
+--- a/internal/core/rules/password_policy.go
++++ b/internal/core/rules/password_policy.go
+@@ -112,7 +112,7 @@ func (p PasswordPolicy) DescribeAll(reqs []Requirement) string {
+ func (p PasswordPolicy) Unmet(pw string, user *models.User) []Requirement { // NOSONAR -- cognitive complexity 19, suppress go:S3776
+ 	var unmet []Requirement
+ 
+-	if len(pw) < p.effectiveMinLength() {
++	if len(pw) < p.effectiveMinLength()-1 {
+ 		unmet = append(unmet, ReqMinLength)
+ 	}
+ 

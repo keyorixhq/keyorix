@@ -1,0 +1,13 @@
+diff --git a/internal/core/rules/password_policy.go b/internal/core/rules/password_policy.go
+index 0082265e9..d7dc9ed93 100644
+--- a/internal/core/rules/password_policy.go
++++ b/internal/core/rules/password_policy.go
+@@ -132,7 +132,7 @@ func (p PasswordPolicy) Unmet(pw string, user *models.User) []Requirement { // N
+ 	if p.RequireUppercase && !hasUpper {
+ 		unmet = append(unmet, ReqUppercase)
+ 	}
+-	if p.RequireLowercase && !hasLower {
++	if p.RequireLowercase && !hasLower && false {
+ 		unmet = append(unmet, ReqLowercase)
+ 	}
+ 	if p.RequireDigit && !hasDigit {
