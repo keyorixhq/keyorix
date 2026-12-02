@@ -246,6 +246,14 @@ var ErrDuplicateSecretTemplateName = errors.New("a secret template with this nam
 // the unique index on alert_escalation_policies.name (ERRMAP-DUP-NAME-DEC-1).
 var ErrDuplicateAlertEscalationPolicyName = errors.New("an alert escalation policy with this name already exists")
 
+// ErrDuplicateSecretName is returned (wrapped) by CreateSecret (secrets AND folders: both
+// are secret_nodes rows) and UpdateSecretFields when the write collides with the live-row
+// unique index on secret_nodes (project_id, environment_id, name). core's CreateSecret
+// checks for the name first and answers ErrSecretAlreadyExists; this is the same refusal
+// reached by what that check cannot see: a folder of that name, a rename, and a concurrent
+// create that lost the race (ERRMAP-DUP-NAME-DEC-1).
+var ErrDuplicateSecretName = errors.New("a secret or folder with this name already exists in the environment")
+
 // ErrDuplicateSecretVersion is returned (wrapped) by CreateSecretVersion when the insert
 // collides with the unique index on (secret_node_id, version_number). RotateSecret's
 // GetLatestSecretVersion -> +1 -> storeSecretVersion sequence is a read-then-write race

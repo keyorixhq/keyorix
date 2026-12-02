@@ -1121,17 +1121,10 @@ var osKnownUndeclared5xx = []struct {
 	{id: "OPENAPI-STATEFUL-1", opID: "getSecretOwnershipHistory", princ: -1, code: 500, reason: "machine principal reaches the legacy default:500 branch (secret_ownership_history.go:38); should be a declared 4xx via answerCoreError. See TestOpenAPIStrictExceptions."},
 	{id: "OPENAPI-STATEFUL-1", opID: "listAccessors", princ: -1, code: 500, reason: "machine principal reaches the legacy default:500 branch (secrets_access_list.go:36); should be a declared 4xx via answerCoreError. See TestOpenAPIStrictExceptions."},
 
-	// OPENAPI-STATEFUL-9 (createSecretTemplate, createRejectionReasonTemplate) is CLOSED by
-	// ERRMAP-DUP-NAME-DEC-1: storage types the unique-index violation
-	// (storage.ErrDuplicate...Name), errclass classifies it Conflict and the routes answer 409
-	// (declared in openapi.yaml); TestDuplicateNameRoutesAnswer409 drives them.
-	// OPENAPI-STATEFUL-9 (createFolder, same missing-sentinel class): a duplicate folder name
-	// in the same (project, environment) hits the secret_nodes unique index (folders share it),
-	// the storage layer returns a raw unique-constraint error, CreateFolder passes it back
-	// unwrapped, and answerCoreError classifies it errclass.Internal -> undeclared 500. Fix:
-	// same as createSecretTemplate — wrap the unique-constraint in a Conflict sentinel in core.
-	// Caught by the STRICT fuzz pass (nightly gate working as intended). See TestOpenAPIStrictExceptions.
-	{id: "OPENAPI-STATEFUL-9", opID: "createFolder", princ: -1, code: 500, reason: "duplicate folder name in same project/environment -> DB unique violation classified errclass.Internal -> undeclared 500; should be 409 Conflict (missing Conflict sentinel in core, same class as createSecretTemplate). See TestOpenAPIStrictExceptions."},
+	// OPENAPI-STATEFUL-9 (createSecretTemplate, createRejectionReasonTemplate, createFolder) is
+	// CLOSED by ERRMAP-DUP-NAME-DEC-1: storage types the unique-index violation
+	// (storage.ErrDuplicate...Name), errclass classifies it Conflict, the three routes answer
+	// 409 (declared in openapi.yaml), and TestDuplicateNameRoutesAnswer409 drives them.
 
 	// OPENAPI-STATEFUL-10 (NEW, caught by the STRICT fuzz pass itself, not the sweep — the
 	// nightly gate working as intended): createRotationPolicy answers an undeclared 500 when
