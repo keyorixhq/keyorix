@@ -15,10 +15,11 @@ import (
 )
 
 // DBCLIENT-PANIC-NOV-3 item 4 (#4777), rotation side: the MySQL executor opens its own
-// connection (rotation/mysql.go), and netutil.MySQLGuardDialer does not cover a TLS
-// connection, so the containment NewManager applies is the only defence against a
-// malformed reply on it. See internal/dynamic/hostile_mysql_tls_test.go for the same
-// check on the dynamic-secret engine, including why two frames are left out. Like that
+// connection (rotation/mysql.go); over TLS the guard (terminating TLS since
+// NETGUARD-TLS-DEC-1) refuses what it refuses in plaintext, and the containment
+// NewManager applies is the defence against the rest. See
+// internal/dynamic/hostile_mysql_tls_test.go for the same check on the dynamic-secret
+// engine, including why one frame is left out. Like that
 // test it asserts the connection of a panicked call is released (dynamic.ConnTracker):
 // the call returns well before the hostile server's 3 s deadline and the server sees the
 // client close.
@@ -26,7 +27,7 @@ import (
 const releaseBudget = 1500 * time.Millisecond
 
 func TestHostileMySQLOverTLSNeverPanicsIntoRotationCaller(t *testing.T) {
-	skip := map[string]bool{"column-count-huge": true, "prepare-ok-huge-param-count": true}
+	skip := map[string]bool{"prepare-ok-huge-param-count": true}
 	var contained atomic.Int32
 	t.Run("cases", func(t *testing.T) {
 		for _, tc := range myCases {

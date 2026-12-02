@@ -1,0 +1,13 @@
+diff --git a/internal/keyfiles/manifest.go b/internal/keyfiles/manifest.go
+index 80b5f0385..f0a8a2bf0 100644
+--- a/internal/keyfiles/manifest.go
++++ b/internal/keyfiles/manifest.go
+@@ -263,7 +263,7 @@ func validHash(h string) bool {
+ }
+ 
+ func encodeManifest(m *Manifest) ([]byte, error) {
+-	data, err := json.Marshal(m, json.Deterministic(true))
++	data, err := json.Marshal(m)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("encode key-set manifest: %w", err)
+ 	}

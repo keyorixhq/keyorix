@@ -22,12 +22,23 @@ import (
 )
 
 func refuseNewerRotationProtocolAtRestoreTarget(cfg *config.Config, dbPath string) error {
+	return refuseNewerRecordedRotationProtocol(cfg, dbPath, "restore over it", "admin restore")
+}
+
+// refuseNewerRecordedRotationProtocol reads cfg's recorded DEK rotation
+// protocol read-only and refuses (encryption.CheckRecordedRotationProtocol)
+// when it is newer than this binary's. `admin encryption rotate` and
+// `auth-encryption rotate` run it before their audit-first write (#4720):
+// RotateDEKWithSweep refuses the same case itself, but only after the command
+// would have written its audit rows, and an older admin binary must leave such
+// a database unchanged (INV-ENCRYPTION-rotation-protocol-never-older).
+func refuseNewerRecordedRotationProtocol(cfg *config.Config, dbPath, verb, command string) error {
 	isPG := isPostgresStorage(cfg)
 	var db *sql.DB
 	if isPG {
 		var err error
 		if db, err = postgresOpenSQL(cfg); err != nil {
-			return fmt.Errorf("read the restore target's DEK rotation protocol (nothing was changed): %w", err)
+			return fmt.Errorf("read the database's DEK rotation protocol (nothing was changed): %w", err)
 		}
 	} else {
 		info, err := os.Stat(dbPath)
@@ -56,15 +67,15 @@ func refuseNewerRotationProtocolAtRestoreTarget(cfg *config.Config, dbPath strin
 	if err := db.QueryRow(existsQ).Scan(&one); errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("read the restore target's DEK rotation protocol (nothing was changed): %w", err)
+		return fmt.Errorf("read the database's DEK rotation protocol (nothing was changed): %w", err)
 	}
 	var value string
 	if err := db.QueryRow(valueQ, encryption.DEKRotationProtocolKey).Scan(&value); errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("read the restore target's DEK rotation protocol (nothing was changed): %w", err)
+		return fmt.Errorf("read the database's DEK rotation protocol (nothing was changed): %w", err)
 	}
-	if err := encryption.CheckRecordedRotationProtocol(value, "restore over it", "admin restore"); err != nil {
+	if err := encryption.CheckRecordedRotationProtocol(value, verb, command); err != nil {
 		return fmt.Errorf("%w (nothing was changed)", err)
 	}
 	return nil

@@ -21,7 +21,6 @@ import (
 	"github.com/keyorixhq/keyorix/internal/serverguard"
 	"github.com/keyorixhq/keyorix/internal/solewriter"
 	"github.com/keyorixhq/keyorix/internal/storage"
-	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/version"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -364,31 +363,22 @@ func withLockBypassNote(description string) string {
 		"): a live server or another admin command may have used this database at the same time"
 }
 
-// recordAdminAction writes an audit-chain event for a state-changing admin
-// command and prints what it did (both parts of the task-2 requirement).
-// Best-effort on the audit write: if the database isn't usable yet (e.g.
-// `admin init` running against a brand-new, not-yet-migrated database on a
-// backend the factory then fails to open for some unrelated reason), the
-// command's own outcome is not affected -- this only ever downgrades to a
-// printed note, never a hard failure, since the primary action already
-// happened (or didn't) on its own terms before this is called.
+// recordAdminAction writes an audit-chain event for an admin command after its
+// action and prints what it did. Best-effort on the audit write: a failure only
+// downgrades to a printed note, never a hard failure. State-changing commands
+// whose record must not be lost use admin_audit_failclosed.go instead (#4720:
+// restore, the encryption commands). What still uses this, and why:
+//   - encryption rotate-kek and migrate-provider: their key change is gated on
+//     the core key-transition record (encryptionops' audit_transition.go), which
+//     fails closed before any key file is written; only this admin_cli row can
+//     be lost (TestRotateKEK_AdminAuditOutage_KeyChangeStillRecordedByTransition);
+//   - admin init and migrate: on a fresh database the audit chain does not exist
+//     until this write's own storage open creates it;
+//   - the commands that print or write key material or credentials (backup,
+//     recovery-key, audit checkpoint exports), tracked separately.
 func recordAdminAction(cfg *config.Config, eventType, description string, success bool) {
 	fmt.Println(description)
-	err := withUsableStorage(cfg, func(st corestorage.Storage) error {
-		ok := success
-		// audit-direct-ok: hardcodes ActorType adminActorType ("admin_cli") and never sets UserID --
-		// a host-side `keyorix-server admin` CLI action with no HTTP/gRPC request context to derive a
-		// machine identity from (ADR-108 §B: no admin command starts a network listener), so never
-		// machine-identity-typed.
-		return st.LogAuditEvent(context.Background(), &models.AuditEvent{
-			EventType:   eventType,
-			Description: withLockBypassNote(description),
-			Success:     &ok,
-			ActorType:   adminActorType,
-			EventTime:   time.Now(),
-		})
-	})
-	if err != nil {
+	if err := writeAdminAuditEvent(cfg, eventType, description, success); err != nil {
 		fmt.Printf("note: could not record this action to the audit chain (%v)\n", err)
 	}
 }

@@ -2,6 +2,7 @@ package netutil
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql/driver"
 	"encoding/binary"
 	"fmt"
@@ -19,12 +20,22 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// myServe is a scripted MySQL server on one end of a net.Pipe: it completes the
-// handshake (as MariaDB with cache metadata when maria is set), answers pings and
-// prepares, and answers the first query or statement execution with reply (payloads
-// sent as sequence 1, 2, ...), then hangs up.
-func myServe(c net.Conn, maria bool, reply [][]byte) {
-	defer func() { _ = c.Close() }()
+// myServerOpts configures myServeOpts: maria makes it a MariaDB server with cache
+// metadata, tls offers TLS with that config (the conversation continues inside it when
+// the client asks), early is sent as sequence 1 after the handshake's OK without
+// waiting for a command.
+type myServerOpts struct {
+	maria bool
+	tls   *tls.Config
+	early []byte
+}
+
+// myServeOpts is a scripted MySQL server on one end of a net.Pipe: it completes the
+// handshake, answers pings and prepares, and answers the first query or statement
+// execution with reply (payloads sent as sequence 1, 2, ...), then hangs up.
+func myServeOpts(raw net.Conn, o myServerOpts, reply [][]byte) {
+	defer func() { _ = raw.Close() }()
+	c := raw
 	readPkt := func() ([]byte, error) {
 		h := make([]byte, 4)
 		if _, err := io.ReadFull(c, h); err != nil {
@@ -35,14 +46,18 @@ func myServe(c net.Conn, maria bool, reply [][]byte) {
 		return p, err
 	}
 	capsLow, ext := byte(0x01), uint32(0) // LONG_PASSWORD (CLIENT_MYSQL): a MySQL server
-	if maria {
+	if o.maria {
 		capsLow, ext = 0x00, 0x10 // MariaDB, MARIADB_CLIENT_CACHE_METADATA
+	}
+	capsMid := byte(0x82) // PROTOCOL_41|SECURE_CONNECTION
+	if o.tls != nil {
+		capsMid |= 0x08 // CLIENT_SSL
 	}
 	g := []byte{0x0a}
 	g = append(g, "8.0.0-fake\x00"...)
 	g = append(g, 1, 0, 0, 0)                // connection id
 	g = append(g, 1, 2, 3, 4, 5, 6, 7, 8, 0) // auth data part 1 + filler
-	g = append(g, capsLow, 0x82)             // caps low: PROTOCOL_41|SECURE_CONNECTION
+	g = append(g, capsLow, capsMid)          // caps low
 	g = append(g, 45, 2, 0)                  // charset, status
 	g = append(g, 0x08, 0x00)                // caps high: PLUGIN_AUTH
 	g = append(g, 21, 0, 0, 0, 0, 0, 0)      // auth data length, reserved
@@ -53,11 +68,38 @@ func myServe(c net.Conn, maria bool, reply [][]byte) {
 	if _, err := c.Write(myPkt(0, g)); err != nil {
 		return
 	}
-	if _, err := readPkt(); err != nil {
+	resp, err := readPkt()
+	if err != nil {
 		return
 	}
-	if _, err := c.Write(myPkt(2, ok)); err != nil {
+	okSeq := byte(2)
+	if o.tls != nil && len(resp) == 32 && binary.LittleEndian.Uint32(resp)&0x800 != 0 { // SSLRequest
+		sc := tls.Server(raw, o.tls)
+		if sc.Handshake() != nil {
+			return
+		}
+		c = sc
+		if _, err := readPkt(); err != nil { // handshake response, sequence 2
+			return
+		}
+		okSeq = 3
+	}
+	if _, err := c.Write(myPkt(okSeq, ok)); err != nil {
 		return
+	}
+	// earlyDone closes once the early write has finished (or failed). The query
+	// branch waits for it before returning, so the deferred raw.Close cannot cut
+	// the pipe before the early header was written.
+	earlyDone := make(chan struct{})
+	if o.early != nil {
+		// From its own goroutine: on a net.Pipe the write completes only when the
+		// client reads, which it does after writing its next command.
+		go func(c net.Conn) {
+			defer close(earlyDone)
+			_, _ = c.Write(myPkt(1, o.early))
+		}(c)
+	} else {
+		close(earlyDone)
 	}
 	for {
 		p, err := readPkt()
@@ -79,6 +121,7 @@ func myServe(c net.Conn, maria bool, reply [][]byte) {
 				b = append(b, myPkt(byte(i+1), pl)...)
 			}
 			_, _ = c.Write(b) // returns once the client read it all, or closed the pipe
+			<-earlyDone
 			return
 		case 0x01: // COM_QUIT
 			return
@@ -118,9 +161,17 @@ type myDriverRun struct {
 // MySQLGuardDialer when guarded, and runs one query of the given shape.
 func myRunDriver(t *testing.T, guarded, maria bool, shape string, reply [][]byte) (r myDriverRun) {
 	t.Helper()
+	return myRunDriverOpts(t, guarded, myServerOpts{maria: maria}, shape, reply)
+}
+
+// myRunDriverOpts is myRunDriver against a server with options. When the server offers
+// TLS the client asks for it as tls=skip-verify does, and the guarded run goes through
+// MySQLGuardDialerTLS.
+func myRunDriverOpts(t *testing.T, guarded bool, o myServerOpts, shape string, reply [][]byte) (r myDriverRun) {
+	t.Helper()
 	dial := func(context.Context, string, string) (net.Conn, error) {
 		cli, srv := net.Pipe()
-		go myServe(srv, maria, reply)
+		go myServeOpts(srv, o, reply)
 		return cli, nil
 	}
 	cfg := mysql.NewConfig()
@@ -130,8 +181,11 @@ func myRunDriver(t *testing.T, guarded, maria bool, shape string, reply [][]byte
 	log := &myLogSink{}
 	cfg.Logger = log
 	cfg.DialFunc = dial
+	if o.tls != nil {
+		cfg.TLS = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // #nosec G402 -- tls=skip-verify against the test's own server
+	}
 	if guarded {
-		cfg.DialFunc = MySQLGuardDialer(dial, MySQLLimits{})
+		cfg.DialFunc, cfg.TLS = MySQLGuardDialerTLS(dial, cfg.TLS, MySQLLimits{})
 	}
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
