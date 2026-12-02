@@ -200,12 +200,8 @@ func diffVersionFP(v *models.SecretVersion) string {
 	if v == nil {
 		return "<nil>"
 	}
-	// Normalisation 7 (known difference A; added after campaign 1, declared in the doc's
-	// Outcome section, not part of the pre-registered list): an empty value reads back as nil on SQLite and
-	// as []byte{} on PostgreSQL, so nil-ness of EncryptedValue is not compared (length and
-	// bytes are). Real values are ciphertext and never empty.
-	return fmt.Sprintf("v%d len=%d crc=%08x meta=%q metaNil=%v reads=%d", v.VersionNumber, len(v.EncryptedValue),
-		crc32.ChecksumIEEE(v.EncryptedValue), string(v.EncryptionMetadata), v.EncryptionMetadata == nil, v.ReadCount)
+	return fmt.Sprintf("v%d len=%d valNil=%v crc=%08x meta=%q metaNil=%v reads=%d", v.VersionNumber, len(v.EncryptedValue),
+		v.EncryptedValue == nil, crc32.ChecksumIEEE(v.EncryptedValue), string(v.EncryptionMetadata), v.EncryptionMetadata == nil, v.ReadCount)
 }
 
 func diffValueOfKind(kind int, fill byte) []byte {
