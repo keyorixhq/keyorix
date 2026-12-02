@@ -150,11 +150,19 @@ func adminConfigForProbe(path string) (*config.Config, error) {
 // logged "an admin operation is running against this database" the instant it
 // started). So on Postgres it reads pg_locks and takes no lock at all.
 //
-// Not closed: on SQLite it still uses ProbeRunning. A flock cannot be observed
-// without taking it; the exclusive hold there spans two syscalls, not a network
-// round trip, and no SQLite caller has been seen to flake on it.
+// On SQLite a flock cannot be observed without taking it, so the poll still
+// uses ProbeRunning, but only once the server's HTTP listener accepts: the
+// server takes its presence lock (main.go, AcquirePresence) long before it
+// starts listening, so from then on the probe's exclusive hold cannot land on
+// the server's startup try-lock. Probing from the first iteration did exactly
+// that in merge-queue run 46784980344: the probe's exclusive hold met the
+// server's non-blocking shared try-lock, the server logged "an admin operation
+// is running against this database" and exited, and the poll waited out its
+// 30 s for a server that was gone
+// (TestAdminGuard_RefusesWhileServerRunning_ThenForceOverrides).
 func waitForPresence(t *testing.T, cfg *config.Config, timeoutSeconds int) bool {
 	t.Helper()
+	deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
 	held := func() bool {
 		running, _, err := serverguard.ProbeRunning(cfg)
 		if err != nil {
@@ -166,8 +174,22 @@ func waitForPresence(t *testing.T, cfg *config.Config, timeoutSeconds int) bool 
 		db := openPresenceObserver(t, cfg)
 		defer db.Close() //nolint:errcheck
 		held = func() bool { return postgresPresenceHeld(t, db) }
+	} else if cfg.Server.HTTP.Enabled {
+		addr := cfg.Server.HTTP.ListenAddr()
+		listening := false
+		for time.Now().Before(deadline) {
+			conn, err := net.DialTimeout("tcp", addr, time.Second)
+			if err == nil {
+				_ = conn.Close()
+				listening = true
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !listening {
+			return false
+		}
 	}
-	deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
 	for time.Now().Before(deadline) {
 		if held() {
 			return true

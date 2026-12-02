@@ -207,7 +207,25 @@ func runPropertyRoundTrip(t *testing.T, srcBackend, dstBackend string) {
 
 	for name, te1 := range m1 {
 		te2 := m2[name]
-		require.Equal(t, te1.RowCount, te2.RowCount, "table %q: row count differs after restore(backup(state))", name)
+		switch name {
+		case "system_metadata":
+			// The loader never restores the rows the target's own migration
+			// writes (internal/backupfmt's isSystemMetadataSchemaEpochRow): the
+			// schema epochs, and the legacy service-accounts marker, which the
+			// migration drops once the restored legacy tables hold a row (this
+			// seed gives each a row). Compared without them.
+			require.Equal(t, len(withoutMigrationMetadata(normalizedNDJSONRows(t, filepath.Join(stage1, te1.TarName)))),
+				len(withoutMigrationMetadata(normalizedNDJSONRows(t, filepath.Join(stage2, te2.TarName)))),
+				"table %q: row count differs after restore(backup(state))", name)
+		case "audit_events":
+			// The restore records itself: admin.restore_completed is appended to
+			// the restored chain (dropOperationSelfEvents), compared below
+			// without it. Until #4720 that write failed silently here (the
+			// seeded names failed the migration on open), hiding the row.
+			require.Equal(t, te1.RowCount+1, te2.RowCount, "table %q: row count after restore(backup(state)) is not the source's plus the restore's own event", name)
+		default:
+			require.Equal(t, te1.RowCount, te2.RowCount, "table %q: row count differs after restore(backup(state))", name)
+		}
 		if name == "system_metadata" { // internal/backupfmt's unexported systemMetadataTableName
 			// EXCEPTION, not an oversight: system_metadata's schema_epoch row
 			// is deliberately regenerated, not restored -- LoadArchive skips
@@ -221,9 +239,26 @@ func runPropertyRoundTrip(t *testing.T, srcBackend, dstBackend string) {
 		}
 		rows1 := normalizedNDJSONRows(t, filepath.Join(stage1, te1.TarName))
 		rows2 := normalizedNDJSONRows(t, filepath.Join(stage2, te2.TarName))
+		if name == "audit_events" {
+			rows1, rows2 = dropOperationSelfEvents(rows1), dropOperationSelfEvents(rows2)
+		}
 		require.Equal(t, rows1, rows2,
 			"table %q: rows differ after restore(backup(state)) -- restore did not preserve this table's rows exactly", name)
 	}
+}
+
+// withoutMigrationMetadata drops the system_metadata rows a target's own
+// migration writes and the archive loader never restores.
+func withoutMigrationMetadata(rows []map[string]any) []map[string]any {
+	out := rows[:0:0]
+	for _, r := range rows {
+		switch r["Key"] {
+		case "schema_epoch", "schema_min_compatible_epoch", "service_accounts_purge_v1":
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func TestBackupRestore_PropertyRoundTrip(t *testing.T) {
