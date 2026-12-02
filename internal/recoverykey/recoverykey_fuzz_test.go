@@ -28,6 +28,8 @@ func FuzzHashAndVerify(f *testing.F) {
 	f.Add("not even close to a key")
 	f.Add("ABCDE\nFGHJK\r\nLMNPQ\t")
 	f.Add(string([]byte{0xff, 0xfe, 0xfd}))
+	// Stray bytes that would form a valid rune if the space between them were dropped.
+	f.Add("0\xf1\xb2\x8a \xb20")
 	// Well-formed (52 symbols) in canonical, lower-case and re-wrapped entry forms,
 	// so the accept branch of invariant 2 is seeded, not only the refuse branch.
 	f.Add("ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2-34567-89ABC-DEFGH-JKLMN-PQRST-UV")
@@ -50,7 +52,16 @@ func FuzzHashAndVerify(f *testing.F) {
 		// expectation from the production Normalize, so without this one a Normalize
 		// that kept a newline or left letters lower-case would move Hash, Verify and
 		// the well-formedness oracle together and nothing would disagree.
-		ref := strings.ToUpper(strings.Join(strings.FieldsFunc(raw, func(r rune) bool { return r == '-' || unicode.IsSpace(r) }), ""))
+		// The reference walks runes (an invalid byte is one U+FFFD), as Normalize does:
+		// joining FieldsFunc slices instead would glue stray bytes on either side of a
+		// dropped space into a valid rune that Normalize never sees.
+		var kept strings.Builder
+		for _, r := range raw {
+			if r != '-' && !unicode.IsSpace(r) {
+				kept.WriteRune(r)
+			}
+		}
+		ref := strings.ToUpper(kept.String())
 		if normalized != ref {
 			t.Fatalf("Normalize(%q) = %q, want %q", raw, normalized, ref)
 		}
