@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/azurekms/azurekms.go b/internal/crypto/azurekms/azurekms.go
+index bbbb99868c..1f628aa6ba 100644
+--- a/internal/crypto/azurekms/azurekms.go
++++ b/internal/crypto/azurekms/azurekms.go
+@@ -183,7 +183,7 @@ var azureKMSResolve netutil.Resolver = netutil.DefaultResolver
+ var azureKMSTransport = &http.Client{
+ 	Transport: &http.Transport{
+ 		DialContext: (&netutil.Dialer{
+-			Disallow: netutil.IsPrivateOrLinkLocal,
++			Disallow: nil,
+ 			Resolve:  func(ctx context.Context, host string) ([]net.IPAddr, error) { return azureKMSResolve(ctx, host) },
+ 		}).DialContext,
+ 	},
