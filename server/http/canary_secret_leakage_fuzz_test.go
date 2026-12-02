@@ -923,6 +923,13 @@ func checkValueEndpoint(t *testing.T, w *canaryWorld, opIdx int, channel, princi
 		t.Fatalf("op #%d [%s]: INTEGRITY -- authorized read by %s returned a value that does not match the requested secret's canary (got len=%d want len=%d) -- possible cross-secret leak",
 			opIdx, channel, principal, len(gotValue), len(wantVal))
 	}
+	// The authorized value may appear exactly once in the response: in the value field.
+	// A second copy (another field, a message, a header-like echo) is a leak even though
+	// it is the very value this principal is allowed to read.
+	if n := bytes.Count(body, []byte(wantVal)); n > 1 {
+		t.Fatalf("CANARY LEAK [%s:duplicate] op #%d principal=%s: the authorized value appears %d times in the response body, want exactly 1 (the value field)",
+			channel, opIdx, principal, n)
+	}
 	scanCanaryLeaks(t, channel+":allow-body-cross-check", opIdx, principal, body, w.knownCanaries, wantVal, w.fixedCreds, nil)
 }
 
@@ -1600,6 +1607,13 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 	f.Add([]byte{2, 0, 0})
 	f.Add([]byte{9, 1, 0})
 	f.Add([]byte{11, 0, 0, 10, 1, 0})
+	// Authorized disclosure calls: an admin read by ref, by id and over gRPC, and a
+	// granted principal reading by ref and by id, so the value-disclosure response
+	// bodies are scanned for a second copy of the value (not only denied calls).
+	f.Add([]byte{2, 2, 0})
+	f.Add([]byte{3, 2, 0})
+	f.Add([]byte{4, 2, 0})
+	f.Add([]byte{0, 0, 0, 2, 3, 0, 3, 3, 0})
 	f.Add([]byte{})
 
 	var probeSeq atomic.Int64
