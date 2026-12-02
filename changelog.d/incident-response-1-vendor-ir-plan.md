@@ -1,0 +1,2 @@
+### Documentation
+- **Vendor incident response plan and tabletop.** `docs/operations/incident-response.md` covers vendor-side scenarios (reported vulnerability, compromised release or signing key, compromised CI or account, data-affecting defect), the yank-or-supersede decision, the advisory and CVE path, update and licence key rotation (issue #4889), and EU notification clocks cited from the official texts. `docs/operations/incident-tabletop-1.md` is a facilitator script with a blank record; no exercise has been held. Open decisions are marked `[VENDOR TO CONFIRM]`.

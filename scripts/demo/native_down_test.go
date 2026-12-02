@@ -1,6 +1,8 @@
 package demo_test
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +99,39 @@ func TestNativeDown_StalePidFileIsSaidAndCleared(t *testing.T) {
 	}
 	if !exists(filepath.Join(work, "keyorix.db")) {
 		t.Error("no --wipe given, but the state dir was touched")
+	}
+}
+
+// DEMO-REHEARSAL-4: a shell that cannot signal or list processes (the sandbox) sees every pid
+// as dead, so a live server was reported "not running" and --wipe deleted the state dir under
+// it. The recorded server.url still answering /health is the second witness.
+func TestNativeDown_PidLooksDeadButServerStillAnswersIsNotWiped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(srv.Close)
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	work := demoWork(t, strconv.Itoa(gone.Process.Pid))
+	if err := os.WriteFile(filepath.Join(work, "server.url"), []byte(srv.URL+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runNativeDown(t, work, "--wipe")
+	if code != 1 || !strings.Contains(out, "still answers /health") {
+		t.Fatalf("want exit 1 and a 'still answers /health' line, got %d:\n%s", code, out)
+	}
+	if strings.Contains(out, "wiped") || strings.Contains(out, "stale pid file removed") {
+		t.Errorf("reported success while the server still answers:\n%s", out)
+	}
+	if !exists(filepath.Join(work, "keyorix.db")) || !exists(filepath.Join(work, "server.pid")) {
+		t.Error("state dir or pid file was removed while the server still answers")
+	}
+
+	// Once nothing answers any more the same pid file is a stale one again.
+	srv.Close()
+	out, code = runNativeDown(t, work)
+	if code != 0 || !strings.Contains(out, "was not running (stale pid file removed)") {
+		t.Fatalf("with no server answering the pid file is stale: want exit 0, got %d:\n%s", code, out)
 	}
 }
 
