@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/azure.go b/internal/rotation/azure.go
+index 14407b8771..09a96a1302 100644
+--- a/internal/rotation/azure.go
++++ b/internal/rotation/azure.go
+@@ -180,7 +180,7 @@ func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref strin
+ 	// an operator to remove the leftover secret.
+ 	var undeleted []string
+ 	var lastErr error
+-	for _, kid := range prior {
++	for _, kid := range prior[:0] {
+ 		if derr := cl.RemovePassword(ctx, ref, kid); derr != nil {
+ 			undeleted = append(undeleted, kid)
+ 			lastErr = derr
