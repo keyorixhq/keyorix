@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/shamir_provider.go b/internal/crypto/shamir_provider.go
+index b418d57030..9ee5cf4902 100644
+--- a/internal/crypto/shamir_provider.go
++++ b/internal/crypto/shamir_provider.go
+@@ -102,7 +102,7 @@ func combineKEK(shares [][]byte, commitment []byte) ([]byte, error) {
+ 	if len(shares) < threshold {
+ 		return nil, fmt.Errorf("shamir: %d shares supplied but the split requires %d (threshold)", len(shares), threshold)
+ 	}
+-	kek, err := validateKEK(payload[len(kekShareMagic)+1:], "shamir")
++	kek, err := validateKEK(payload[len(kekShareMagic):len(payload)-1], "shamir")
+ 	if err != nil {
+ 		return nil, err
+ 	}
