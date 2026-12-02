@@ -52,7 +52,26 @@ type propertySeedOverride struct {
 	Value        func(n int64) any
 }
 
-var propertySeedOverrides = []propertySeedOverride{}
+var propertySeedOverrides = []propertySeedOverride{
+	// Names the storage migration's normalization accepts, with the folded
+	// column it would backfill: it refuses an empty name in each of these
+	// columns (internal/storage/factory.go's backfillFoldedColumn and
+	// normalizeColumnInPlace calls), failing every open of the restored
+	// database. Hidden until #4720: the failing open only cost restore its
+	// best-effort audit note.
+	{Model: "Group", Field: "Name", Value: seedName("seed-group")},
+	{Model: "Group", Field: "NameFolded", Value: seedName("seed-group")},
+	{Model: "User", Field: "Username", Value: seedName("seed-user")},
+	{Model: "User", Field: "UsernameFolded", Value: seedName("seed-user")},
+	{Model: "Role", Field: "Name", Value: seedName("seed-role")},
+	{Model: "Role", Field: "NameFolded", Value: seedName("seed-role")},
+	{Model: "SecretNode", Field: "Name", Value: seedName("seed-secret")},
+}
+
+// seedName is a fixed, already case-folded and normalized name (one row per
+// model, so no counter is needed), equal to the folded column the migration
+// would backfill from it.
+func seedName(name string) func(int64) any { return func(int64) any { return name } }
 
 func propertySeedOverrideValue(model, field string, n int64) (any, bool) {
 	for _, o := range propertySeedOverrides {
