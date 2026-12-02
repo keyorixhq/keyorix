@@ -1,0 +1,13 @@
+diff --git a/pkg/bundleverify/bundleverify.go b/pkg/bundleverify/bundleverify.go
+index 548c8d31c1..2f72056afd 100644
+--- a/pkg/bundleverify/bundleverify.go
++++ b/pkg/bundleverify/bundleverify.go
+@@ -536,7 +536,7 @@ func streamBundleComponents(tr *tar.Reader, pinned map[string]Component, dest st
+ 		if hdr.Typeflag != tar.TypeReg {
+ 			continue
+ 		}
+-		if hdr.Size > maxComponentBytes {
++		if hdr.Size >= maxComponentBytes {
+ 			return fmt.Errorf("%w: %s declares %d bytes (max %d)", ErrEntryTooLarge, hdr.Name, hdr.Size, int64(maxComponentBytes))
+ 		}
+ 		name, err := cleanComponentPath(hdr.Name)
