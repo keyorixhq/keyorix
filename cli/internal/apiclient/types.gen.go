@@ -49,6 +49,18 @@ const (
 	BreakGlassActivationStateRevoked BreakGlassActivationState = "revoked"
 )
 
+// Defines values for BulkRotateErrorCode.
+const (
+	BulkRotateErrorCodeAuditUnavailable      BulkRotateErrorCode = "audit_unavailable"
+	BulkRotateErrorCodeNoRotationConfig      BulkRotateErrorCode = "no_rotation_config"
+	BulkRotateErrorCodeNotASecret            BulkRotateErrorCode = "not_a_secret"
+	BulkRotateErrorCodePermissionDenied      BulkRotateErrorCode = "permission_denied"
+	BulkRotateErrorCodeRotationFailed        BulkRotateErrorCode = "rotation_failed"
+	BulkRotateErrorCodeSecretNotFound        BulkRotateErrorCode = "secret_not_found"
+	BulkRotateErrorCodeStorageUnavailable    BulkRotateErrorCode = "storage_unavailable"
+	BulkRotateErrorCodeValueGenerationFailed BulkRotateErrorCode = "value_generation_failed"
+)
+
 // Defines values for ComplianceTrendDirection.
 const (
 	Improving  ComplianceTrendDirection = "improving"
@@ -545,11 +557,23 @@ type BulkRenameReport struct {
 	Skipped  *int                   `json:"skipped,omitempty"`
 }
 
+// BulkRotateError defines model for BulkRotateError.
+type BulkRotateError struct {
+	// Code Stable class of the failure; branch on it, never on `error`. audit_unavailable and storage_unavailable are retryable outages: nothing was rotated for that item and the call can be repeated.
+	Code     *BulkRotateErrorCode `json:"code,omitempty"`
+	Error    *string              `json:"error,omitempty"`
+	Name     *string              `json:"name,omitempty"`
+	SecretId *int                 `json:"secret_id,omitempty"`
+}
+
+// BulkRotateErrorCode Stable class of the failure; branch on it, never on `error`. audit_unavailable and storage_unavailable are retryable outages: nothing was rotated for that item and the call can be repeated.
+type BulkRotateErrorCode string
+
 // BulkRotateResult defines model for BulkRotateResult.
 type BulkRotateResult struct {
-	Failed    *[]BulkOpError `json:"failed,omitempty"`
-	Total     *int           `json:"total,omitempty"`
-	Triggered *[]int         `json:"triggered,omitempty"`
+	Failed    *[]BulkRotateError `json:"failed,omitempty"`
+	Total     *int               `json:"total,omitempty"`
+	Triggered *[]int             `json:"triggered,omitempty"`
 }
 
 // CertificateInfo Public X.509 metadata of a certificate-valued secret. Never the value or key.

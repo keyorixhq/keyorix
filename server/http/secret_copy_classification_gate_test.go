@@ -34,6 +34,7 @@ import (
 
 type copyGateWorld struct {
 	router   http.Handler
+	db       *gorm.DB
 	c        *core.KeyorixCore
 	srcID    uint
 	dstEnvID uint
@@ -112,7 +113,7 @@ func newCopyGateWorld(t *testing.T, gate func(c *core.KeyorixCore)) *copyGateWor
 
 	r, err := NewRouter(&config.Config{}, c)
 	require.NoError(t, err)
-	return &copyGateWorld{router: r, c: c, srcID: sec.ID, dstEnvID: dst.ID, ids: ids, tokens: map[string]string{
+	return &copyGateWorld{router: r, db: db, c: c, srcID: sec.ID, dstEnvID: dst.ID, ids: ids, tokens: map[string]string{
 		"reader": user("reader", []uint{readWrite}, []storage.Scope{here}),
 		// May write the target environment but cannot read this project's
 		// secrets (secrets.read only in another project).
