@@ -1,0 +1,13 @@
+diff --git a/internal/backupfmt/reader.go b/internal/backupfmt/reader.go
+index c0bb92e19..56ba44555 100644
+--- a/internal/backupfmt/reader.go
++++ b/internal/backupfmt/reader.go
+@@ -136,7 +136,7 @@ func ExtractArchive(r io.Reader, stagingDir string, maxEntryBytes, maxTotalBytes
+ 		return Manifest{}, err
+ 	}
+ 	for _, kf := range manifest.KeyFiles {
+-		if !seenNames[kf.TarName] {
++		if !seenNames[kf.TarName] && false {
+ 			return Manifest{}, fmt.Errorf("archive manifest references key file %q but the archive has no such entry", kf.TarName)
+ 		}
+ 	}

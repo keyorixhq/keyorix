@@ -1,0 +1,13 @@
+diff --git a/internal/backupfmt/reader.go b/internal/backupfmt/reader.go
+index c0bb92e19..ddf18e2a0 100644
+--- a/internal/backupfmt/reader.go
++++ b/internal/backupfmt/reader.go
+@@ -114,7 +114,7 @@ func ExtractArchive(r io.Reader, stagingDir string, maxEntryBytes, maxTotalBytes
+ 			return Manifest{}, fmt.Errorf(
+ 				"archive contains entry %q, which is not referenced by its own MANIFEST.json -- restore refuses unlisted entries", hdr.Name)
+ 		}
+-		if declaredSize < 0 || declaredSize > maxEntryBytes {
++		if declaredSize < 0 {
+ 			return Manifest{}, fmt.Errorf(
+ 				"archive manifest declares %q at %d bytes, exceeding the %d-byte per-entry limit (if you trust this archive, e.g. you made it yourself, raise it with `admin restore --max-entry-bytes`)", hdr.Name, declaredSize, maxEntryBytes)
+ 		}
