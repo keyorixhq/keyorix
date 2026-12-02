@@ -36,7 +36,10 @@ when missing; `--no-helpers` skips them, `--build-only` builds and stops) into `
 0600), starts the server, enrols MFA for the three seeded accounts, seeds, then waits for the
 first anomaly-detection pass and acknowledges the low-severity "first observed access" alerts the
 seed itself caused. The bootstrap token is generated per demo (`openssl rand -hex 32`) into a
-0600 file; it is never a fixed value and never on a command line.
+0600 file; it is never a fixed value and never on a command line. If the port is already held by
+another demo the script stops before building or writing anything, names the holder, and leaves
+that demo alone: stop it with `scripts/demo/native-down.sh` or start this one on a free port with
+`KEYORIX_DEMO_PORT=<port>`.
 
 It is idempotent. Run again with the demo up and it reprints the logins; with the data present and
 the server stopped it restarts the server without reseeding. Stop with
@@ -161,7 +164,12 @@ It finds `.demo-native/state.env` by itself (the file whose `DEMO_URL` matches `
 the server has been up 6 minutes before it counts open anomalies; its own scratch viewer
 (`mfa-demo`) is not counted. On a fresh demo it is strict: any other open anomaly alert, or a
 second compliance gap, fails. After reads or scenarios have run, add `--used`: open `new_user`/`new_ip` alerts from those
-reads are then a printed WARN (exit 0), while any other alert still fails.
+reads are then a printed WARN (exit 0), while any other alert still fails. `--used` also turns the
+`emergency-access` gap (break-glass activations from earlier rehearsals that nobody has reviewed)
+into a WARN that names the way to clear it. The latency step compares against a baseline from
+`KEYORIX_DEMO_LATENCY_BASELINE_MS`, else `scripts/demo/latency-baseline.<host>.txt` (`hostname -s`;
+keep it local, do not commit it), else the shared `scripts/demo/latency-baseline.txt` recorded on
+another machine; the step output says which one it used.
 
 ## 4. Scenario catalogue
 
