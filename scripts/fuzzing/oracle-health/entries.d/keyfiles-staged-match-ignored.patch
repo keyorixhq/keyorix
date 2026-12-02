@@ -1,0 +1,13 @@
+diff --git a/internal/keyfiles/consistency.go b/internal/keyfiles/consistency.go
+index 0ceef2410..41c9fe0f5 100644
+--- a/internal/keyfiles/consistency.go
++++ b/internal/keyfiles/consistency.go
+@@ -251,7 +251,7 @@ func InspectKeySet(enc *config.EncryptionConfig, baseDir string) (*KeySetState,
+ 		f.Entry, f.Recorded = m.Files[f.Key]
+ 		f.MatchesRecorded = f.Recorded && f.Entry.SHA256 == h
+ 		if m.Next != nil {
+-			f.MatchesStaged = m.Next.Files[f.Key] == h
++			f.MatchesStaged = m.Next.Files[f.Key] == h && false
+ 		}
+ 		if f.Recorded && !f.MatchesRecorded && !f.MatchesStaged {
+ 			foreign = append(foreign, fmt.Sprintf("%s (recorded by %s at generation %d)", p, f.Entry.Operation, f.Entry.Generation))

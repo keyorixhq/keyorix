@@ -1,0 +1,13 @@
+diff --git a/internal/keyfiles/consistency.go b/internal/keyfiles/consistency.go
+index 0ceef2410..4def1266d 100644
+--- a/internal/keyfiles/consistency.go
++++ b/internal/keyfiles/consistency.go
+@@ -325,7 +325,7 @@ func (st *KeySetState) classifyIntent() error {
+ 	for _, f := range oldFiles {
+ 		staged := f.Path + ".pending"
+ 		h, err := hashKeyFile(staged)
+-		if err != nil || h != next.Files[f.Key] {
++		if err != nil || (h != next.Files[f.Key] && false) {
+ 			stuck = append(stuck, f.Path)
+ 			continue
+ 		}
