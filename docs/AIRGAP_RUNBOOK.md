@@ -77,6 +77,20 @@ check that on your own installation, open the UI with the browser's network tab 
 a machine whose firewall drops everything but your Keyorix host) and look for any request to another
 host. The firewall rule above watches the server's account, not your browser.
 
+## Importing an update bundle: the install-state record
+
+`keyorix bundle import` writes, besides the verified components in `--dest`, a second copy of the
+installed version outside `--dest`, so that deleting the whole destination cannot reset the
+downgrade check to "first install" without a signal. The record lives in
+`$XDG_CONFIG_HOME/keyorix/bundle-installs/` or, when that is unset, `~/.keyorix/bundle-installs/`
+(directories created mode 0700 on the first import; a symlink in that path is refused). To keep
+it elsewhere, for example on a mounted volume that survives a re-image, set
+`KEYORIX_BUNDLE_STATE_DIR=<dir>`: the record then goes to `<dir>/bundle-installs/`. Setting it to
+`-` turns the external record off, leaving only the marker file inside `--dest`; an import then
+cannot tell that a wiped destination was once at a higher version, so use `-` only when the
+destination is guarded some other way. If the record and the destination disagree, the import
+refuses with the reset error; re-run with `--reset-install-state` only if the reset was intended.
+
 ## What a complete backup is
 
 A complete backup is **two files' worth of content, bundled into one
