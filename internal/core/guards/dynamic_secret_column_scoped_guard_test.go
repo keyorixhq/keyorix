@@ -17,16 +17,17 @@ import (
 // TestCTAReview_{ClassifyDynamicSecretConfig,RenewLease}_vs_* Postgres tests are
 // the behavioural proof, and they need real Postgres).
 //
-// Hops checked: ClassifyDynamicSecretConfig -> c.storage.SetDynamicSecretConfigClassification;
-// RenewLease -> c.storage.ExtendDynamicSecretLeaseExpiry; both -> their LocalStorage bodies.
+// Hops checked: ClassifyDynamicSecretConfig -> tx.SetDynamicSecretConfigClassification;
+// RenewLease -> tx.ExtendDynamicSecretLeaseExpiry (both inside their audited
+// transaction since #4718); both -> their LocalStorage bodies.
 func TestDynamicSecretWrites_AreColumnScoped(t *testing.T) {
 	assertColumnScopedStorageWrite(t, "../../storage/store/local_dynamic.go", "SetDynamicSecretConfigClassification")
 	assertColumnScopedStorageWrite(t, "../../storage/store/local_dynamic.go", "ExtendDynamicSecretLeaseExpiry")
 	assertColumnScopedStorageWrite(t, "../../storage/store/local_dynamic.go", "RecordDynamicSecretLeaseRevocation")
 
-	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "ClassifyDynamicSecretConfig", "storage",
+	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "ClassifyDynamicSecretConfig", "tx",
 		"SetDynamicSecretConfigClassification", "Save", "UpdateDynamicSecretConfig")
-	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "RenewLease", "storage",
+	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "RenewLease", "tx",
 		"ExtendDynamicSecretLeaseExpiry", "Save", "UpdateDynamicSecretLease")
 	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "RevokeLease", "storage",
 		"RecordDynamicSecretLeaseRevocation", "Save", "UpdateDynamicSecretLease")

@@ -565,3 +565,25 @@ func TestConnect_DeleteRefGrant_NotFound_S13(t *testing.T) {
 func uintToStrS13(n uint) string {
 	return strconv.FormatUint(uint64(n), 10)
 }
+
+// ReadSecret — an account suspended after authentication is refused by core with a
+// permission-denied error; the handler maps it to 403, not the 502 reserved for a failing
+// upstream connector.
+func TestConnect_ReadSecret_SuspendedActorIs403(t *testing.T) {
+	cs, db := freshCoreS12WithAdmin(t)
+	cs.SetConnectManager(connect.NewManager([]connect.Connector{fakeSpoofConnector{name: "spoof"}}))
+	cs.SetConnectOwnership(map[string]core.ConnectOwnership{"spoof": {Scope: "platform"}})
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", 1).
+		Updates(map[string]any{"is_active": false, "account_state": core.AccountSuspended}).Error)
+	h := NewConnectHandler(cs)
+
+	req := withUserCtx(withChiParam(
+		httptest.NewRequest(http.MethodPost, "/api/v1/connect/spoof/secret:read", connectReadBody("prod/db")),
+		"name", "spoof",
+	))
+	w := httptest.NewRecorder()
+	h.ReadSecret(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.NotContains(t, w.Body.String(), "10.0.0.5")
+}

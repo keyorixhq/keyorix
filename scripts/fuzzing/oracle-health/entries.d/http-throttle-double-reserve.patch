@@ -1,0 +1,12 @@
+diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
+index 075be5128..eb5997aa6 100644
+--- a/internal/core/rate_limit.go
++++ b/internal/core/rate_limit.go
+@@ -102,6 +102,7 @@ func (c *KeyorixCore) ReserveLoginAttempt(ctx context.Context, ip string) (id ui
+ 	if ip == "" {
+ 		return 0, false
+ 	}
++	_ = c.budgetReserve(ctx, loginBudget, CanonicalIP(ip))
+ 	return c.budgetReserve(ctx, loginBudget, CanonicalIP(ip)), true
+ }
+ 

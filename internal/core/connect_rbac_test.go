@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -33,7 +34,13 @@ func connectRBACCore(t *testing.T, conns ...connect.Connector) (*KeyorixCore, *g
 		&models.Project{}, &models.Environment{},
 		&models.ConnectorProjectBinding{},
 		&models.Permission{}, &models.RolePermission{},
+		&models.User{},
 	))
+	// ReadFederatedSecret first checks the acting account is active (requireActorActive), so
+	// every user id these suites act as needs an active account row.
+	for _, id := range []uint{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 999} {
+		require.NoError(t, db.Create(&models.User{ID: id, Username: fmt.Sprintf("connect-user-%d", id), Email: fmt.Sprintf("connect-user-%d@example.invalid", id), IsActive: true, AccountState: AccountActive}).Error)
+	}
 	// #1653: connectRefAllowed/connectRefGrantDelegates/etc. now call
 	// c.connectEffectiveNow(), which calls c.now() -- needs the same default
 	// the NewKeyorixCore constructor sets, or every grant-resolution test

@@ -97,7 +97,7 @@ func readExternalInstallState(destDir string) (version string, ok bool, err erro
 	} else if !fi.IsDir() {
 		return "", false, fmt.Errorf("bundle: external install-state path %q exists and is not a directory", base)
 	}
-	if err := verifyNoSymlink(base, base); err != nil {
+	if err := verifyNoSymlink(filepath.Dir(base), base); err != nil {
 		return "", false, err
 	}
 	b, err := readFileNoFollow(base, name)
@@ -117,6 +117,39 @@ func readExternalInstallState(destDir string) (version string, ok bool, err erro
 	return strings.TrimSpace(rec.Version), true, nil
 }
 
+// mkdirStateDirNoSymlink creates the external install-state directory base and its parent
+// (for example ~/.keyorix and ~/.keyorix/bundle-installs on a clean account), mode 0700.
+// Ancestors above the parent are created if missing (a custom KEYORIX_BUNDLE_STATE_DIR may be
+// several levels deep) and are the operator's own configured path. The parent and base are
+// Lstat-checked one by one and refused when either is a symlink or not a directory, so the
+// record can never be written through a planted link. mkdirAllNoSymlink(base, base) cannot do
+// this: it only creates the final component and never looks at the parent.
+func mkdirStateDirNoSymlink(base string) error {
+	parent := filepath.Dir(base)
+	if err := os.MkdirAll(filepath.Dir(parent), 0o700); err != nil {
+		return fmt.Errorf("bundle: mkdir %q: %w", filepath.Dir(parent), err)
+	}
+	for _, dir := range []string{parent, base} {
+		fi, err := os.Lstat(dir)
+		switch {
+		case err == nil:
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("bundle: refusing to follow pre-existing symlink at %q", dir)
+			}
+			if !fi.IsDir() {
+				return fmt.Errorf("bundle: %q exists and is not a directory", dir)
+			}
+		case os.IsNotExist(err):
+			if mkErr := os.Mkdir(dir, 0o700); mkErr != nil {
+				return fmt.Errorf("bundle: mkdir %q: %w", dir, mkErr)
+			}
+		default:
+			return fmt.Errorf("bundle: stat %q: %w", dir, err)
+		}
+	}
+	return nil
+}
+
 // writeExternalInstallState persists version as the external install-state record for
 // destDir. A non-resolvable external directory (externalStateBaseDir returning "") is not
 // an error — the write is silently skipped, and protection degrades to the internal marker
@@ -130,7 +163,7 @@ func writeExternalInstallState(destDir, version string) error {
 		return nil
 	}
 	base, name := filepath.Dir(path), filepath.Base(path)
-	if err := mkdirAllNoSymlink(base, base); err != nil {
+	if err := mkdirStateDirNoSymlink(base); err != nil {
 		return fmt.Errorf("bundle: create external install-state directory: %w", err)
 	}
 	abs, err := filepath.Abs(destDir)

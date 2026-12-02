@@ -86,7 +86,7 @@ Same instance as item 1 (server stopped for the anchor, key and verdicts). The d
 | 2.4 | `verify-audit` at backup time | VALID | `chained events: 44` (includes the backup's own `admin.backup_created`) | PASS |
 | 2.5 | wipe the database | empty | `verify-audit` now says `relation "audit_events" does not exist`, exit 3 | PASS |
 | 2.6 | `admin restore --input ./backup.tar.gz` on the same host (key files still there) | refused | `Error: key file "keys/kek.salt" already exists and is not empty -- restore refuses to overwrite it (pass --overwrite-existing ...)`; exit 1 | PASS |
-| 2.7 | `admin restore --input ./backup.tar.gz --overwrite-existing` | restores, verifies | `Restored 80 table(s), 224 row(s), 2 key file(s)`, `verify-audit on the restored database: VALID`; exit 0 | PASS |
+| 2.7 | `admin restore --input ./backup.tar.gz --overwrite-existing` (the database was wiped in 2.5) | restores into the empty database, verifies | `Restored 80 table(s), 224 row(s), 2 key file(s)`, `verify-audit on the restored database: VALID`; exit 0 | PASS |
 | 2.8 | `admin restore --input ./backup.tar.gz` again (database now has data) | refused | `Error: target Postgres database already has 80 table(s) -- restore refuses to overwrite it (pass --overwrite-existing ...)`; exit 1 | PASS |
 | 2.9 | `admin restore ... --overwrite-existing` again | refused, nothing changed | `Error: the restore target database holds data (tables with rows: ...) ... pass --replace-existing-data as well`; exit 1 | PASS |
 | 2.10 | `verify-audit` on the restored database | VALID, 44 events | `chained events: 44` | PASS |

@@ -242,13 +242,36 @@ its `user.updated` row to the owed record and adds
   above; the summary itself changes nothing.
 - **Access-review revoke proxy (`AuditCampaignCreated`)**: the `/system` proxy path
   scheduled for deletion under ADR-108; the human path above is covered.
-- **Operator-configured startup settings** (`SetPasswordPolicy`, `SetSessionTTLs`, …)
-  and **the security-posture snapshot diff**: process configuration read at start,
-  not runtime mutations; `security.posture_setting_changed` already records a change
-  between starts.
-- **Dynamic-secret config enable/disable, lease revoke**: audited by the dynamic
-  secrets engine in its own transaction family (`dynamic_secrets.go`), outside this
-  inventory's scope.
+- **Operator-configured startup settings** (`SetPasswordPolicy`, `SetSessionTTLs`, …):
+  process configuration read at start, not runtime mutations;
+  `security.posture_setting_changed` records a change between starts, and since #4718
+  the snapshot it diffs against is saved in the same transaction as those events, so a
+  refused event is reported again at the next start.
+- **Lease revoke**: audited by the dynamic secrets engine in its own transaction
+  family (`dynamic_secrets.go`, #2406), outside this inventory's scope. Config
+  create / classify / enable / disable and lease renew moved into fail-closed or owed
+  transactions with #4718 (below).
 - **`user.deactivation_cleanup_failed`**: a diagnostic failure record written after
   the deactivation commits; losing it loses no security-relevant fact (the
   deactivation row itself is owed).
+
+## #4718 governance rows (AUDIT-FAILCLOSED-GOVERN-2)
+
+| Change | Function | Row(s) | Shape |
+|---|---|---|---|
+| OIDC binding create / delete | `CreateOIDCBinding`, `DeleteOIDCBinding` | `machine_identity.oidc_bound` / `.oidc_unbound` | fail closed / owed |
+| Machine token classify by id | `ClassifyMachineTokenByID` | `machine_identity.token_classified` | fail closed |
+| User to machine migration | `MigrateUserToMachine` | `machine_identity.created`, `account.suspended`, `machine_identity.migrated_from_user` | fail closed, one transaction |
+| Dynamic-secret config create / classify / enable / disable | `CreateDynamicSecretConfig`, `ClassifyDynamicSecretConfig`, `SetDynamicSecretConfigEnabled` | `dynamic_secret.config_created` (+ `config_insecure_transport`), `.config_classified`, `.config_enabled` / `.config_disabled` | fail closed; disable owed |
+| Lease renew | `RenewLease` | `dynamic_lease.renewed` | fail closed; the target is renewed back on refusal |
+| Membership invite / transition / failed-activation revert | `inviteMemberWithMode`, `TransitionMembership`, `revertFailedActivation` | `membership.*` | fail closed; to revoked and the revert owed |
+| Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; delete owed unless it removes the connector's last grant |
+| Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
+| Audit chain re-encoding | `MigrateAuditChainEncoding` | `audit.chain_migrated` | fail closed (migration nested in the transaction) |
+| Retention purges | `PurgeExpiredSoftDeletes`, `PurgeExpiredComplianceRecords`, `PruneLoginAttempts` | `data.purged`, `data.retention_purged`, `data.login_attempts_pruned` | fail closed |
+| Security posture snapshot | `ReconcileSecurityPostureSnapshot` | `security.posture_*` | events and snapshot in one transaction |
+
+Not changed: `PurgeAuditLogs` (its signed re-anchor, committed with the delete, records
+the purge; `TestPurgeAuditLogs_RefusedPurgeRowStillLeavesSignedReAnchor`) and
+`completeInvitationAccept` (FIX-3277, above). The remaining post-commit discards are
+listed one per file, with their reason, in `docs/audit-discard-exempt.d/`.

@@ -159,6 +159,9 @@ func (h *CatalogHandler) DecideAccessReviewCampaignItem(w http.ResponseWriter, r
 		return
 	}
 	if err := h.coreService.DecideAccessReviewItem(r.Context(), userCtx.UserID, uint(projectID), uint(campaignID), uint(itemID), body.Action, body.Reason); err != nil {
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		sendCampaignError(w, "deciding access-review campaign item", err)
 		return
 	}

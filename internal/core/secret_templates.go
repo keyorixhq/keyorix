@@ -196,7 +196,7 @@ func (c *KeyorixCore) UpdateSecretTemplate(ctx context.Context, id uint, req *Up
 		return nil, fmt.Errorf("failed to update secret template: %w", uerr)
 	}
 	if !matched {
-		return nil, fmt.Errorf("%s", i18n.T("ErrorNotFound", nil))
+		return nil, storage.NotFound(storage.ErrSecretTemplateNotFound, i18n.T("ErrorNotFound", nil), nil)
 	}
 	tmpl.Name = req.Name
 	tmpl.Description = req.Description

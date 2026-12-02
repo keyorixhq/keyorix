@@ -13,6 +13,7 @@ import (
 	"log"
 	"slices"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -44,17 +45,22 @@ func (c *KeyorixCore) AcknowledgeAnomalyAlert(ctx context.Context, actorID, aler
 	if !slices.ContainsFunc(alerts, func(a models.AnomalyAlert) bool { return a.ID == alertID }) {
 		return ErrAnomalyAlertNotFound
 	}
-	if err := c.storage.AcknowledgeAnomalyAlert(ctx, alertID, actorID, c.now()); err != nil {
-		return fmt.Errorf("failed to acknowledge anomaly alert: %w", err)
-	}
 	var aid *uint
 	if actorID != 0 {
 		a := actorID
 		aid = &a
 	}
-	c.writeAuditEventFull(ctx, EventAnomalyAcknowledged, aid, nil, nil, "",
-		fmt.Sprintf("anomaly alert %d acknowledged (dismissed) by user %d", alertID, actorID))
-	return nil
+	// #4718: the acknowledgement and its row commit in ONE transaction
+	// (withAuditedMutation, fail closed): dismissing a detection takes it out of
+	// the open-alert views, so it must not happen without a record of who did it.
+	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.AcknowledgeAnomalyAlert(ctx, alertID, actorID, c.now()); err != nil {
+			return fmt.Errorf("failed to acknowledge anomaly alert: %w", err)
+		}
+		c.writeAuditEventFullOn(ctx, tgt, EventAnomalyAcknowledged, aid, nil, nil, "",
+			fmt.Sprintf("anomaly alert %d acknowledged (dismissed) by user %d", alertID, actorID))
+		return nil
+	})
 }
 
 // AlertNewAnomalies pushes every not-yet-alerted anomaly to the project's admins

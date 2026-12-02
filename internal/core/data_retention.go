@@ -12,10 +12,12 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -110,54 +112,94 @@ func (c *KeyorixCore) PurgeExpiredComplianceRecords(ctx context.Context, now tim
 	if err := c.legalHoldGuard(ctx); err != nil {
 		return &RetentionResult{}, err
 	}
-	res := &RetentionResult{}
+	// #4718: every delete and the data.retention_purged row run in ONE
+	// transaction, the row last (withAuditedMutation, fail closed): a purge that
+	// removed records commits with its row or not at all. Each type's delete runs
+	// in its own nested transaction (a SAVEPOINT), so a failed type rolls back to
+	// it and leaves the others and the transaction usable (on PostgreSQL a bare
+	// failed statement would abort the whole transaction); it is recorded (the
+	// first error is returned) and counts 0. A purge that removed nothing writes
+	// no row and commits nothing (errNothingRemoved).
+	var res *RetentionResult
 	var firstErr error
-	rec := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
 	cutoff := func(days int) time.Time { return now.AddDate(0, 0, -days) }
-
-	if policy.AnomalyAlertsDays > 0 || policy.AnomalyAlertsUnackedCeilingDays > 0 {
-		// Zero time.Time means "no bound" here — DeleteAnomalyAlertsBefore skips
-		// whichever clause is passed the zero value, so a type left at 0 in the
-		// policy is not silently treated as "purge everything before year 1".
-		var ackBefore, unackCeiling time.Time
-		if policy.AnomalyAlertsDays > 0 {
-			ackBefore = cutoff(policy.AnomalyAlertsDays)
+	txErr := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		res, firstErr = &RetentionResult{}, nil
+		// The authoritative hold check, under this transaction (as in
+		// PurgeExpiredSoftDeletes): the one above is an early refusal.
+		hold, err := tx.GetActiveLegalHold(ctx)
+		if err != nil {
+			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
 		}
-		if policy.AnomalyAlertsUnackedCeilingDays > 0 {
-			unackCeiling = cutoff(policy.AnomalyAlertsUnackedCeilingDays)
+		if hold != nil {
+			return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
 		}
-		n, err := c.storage.DeleteAnomalyAlertsBefore(ctx, ackBefore, unackCeiling)
-		rec(err)
-		res.AnomalyAlerts = n
-	}
-	if policy.ClosedAccessReviewsDays > 0 {
-		camp, items, err := c.storage.DeleteClosedAccessReviewsBefore(ctx, cutoff(policy.ClosedAccessReviewsDays))
-		rec(err)
-		res.ClosedAccessReviews = camp
-		res.AccessReviewItems = items
-	}
-	if policy.BreakGlassDays > 0 {
-		n, err := c.storage.DeleteExpiredBreakGlassBefore(ctx, cutoff(policy.BreakGlassDays))
-		rec(err)
-		res.BreakGlass = n
-	}
-	if policy.ResolvedAccessRequestsDays > 0 {
-		reqs, appr, err := c.storage.DeleteResolvedAccessRequestsBefore(ctx, cutoff(policy.ResolvedAccessRequestsDays))
-		rec(err)
-		res.ResolvedAccessRequests = reqs
-		res.AccessRequestApprovals = appr
-	}
-
-	if res.Total() > 0 {
+		rec := func(err error) {
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if policy.AnomalyAlertsDays > 0 || policy.AnomalyAlertsUnackedCeilingDays > 0 {
+			// Zero time.Time means "no bound" here — DeleteAnomalyAlertsBefore skips
+			// whichever clause is passed the zero value, so a type left at 0 in the
+			// policy is not silently treated as "purge everything before year 1".
+			var ackBefore, unackCeiling time.Time
+			if policy.AnomalyAlertsDays > 0 {
+				ackBefore = cutoff(policy.AnomalyAlertsDays)
+			}
+			if policy.AnomalyAlertsUnackedCeilingDays > 0 {
+				unackCeiling = cutoff(policy.AnomalyAlertsUnackedCeilingDays)
+			}
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
+				n, err := st.DeleteAnomalyAlertsBefore(ctx, ackBefore, unackCeiling)
+				if err == nil {
+					res.AnomalyAlerts = n
+				}
+				return err
+			}))
+		}
+		if policy.ClosedAccessReviewsDays > 0 {
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
+				camp, items, err := st.DeleteClosedAccessReviewsBefore(ctx, cutoff(policy.ClosedAccessReviewsDays))
+				if err == nil {
+					res.ClosedAccessReviews, res.AccessReviewItems = camp, items
+				}
+				return err
+			}))
+		}
+		if policy.BreakGlassDays > 0 {
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
+				n, err := st.DeleteExpiredBreakGlassBefore(ctx, cutoff(policy.BreakGlassDays))
+				if err == nil {
+					res.BreakGlass = n
+				}
+				return err
+			}))
+		}
+		if policy.ResolvedAccessRequestsDays > 0 {
+			rec(tx.WithTransaction(ctx, func(st storage.Storage) error {
+				reqs, appr, err := st.DeleteResolvedAccessRequestsBefore(ctx, cutoff(policy.ResolvedAccessRequestsDays))
+				if err == nil {
+					res.ResolvedAccessRequests, res.AccessRequestApprovals = reqs, appr
+				}
+				return err
+			}))
+		}
+		if res.Total() == 0 {
+			return errNothingRemoved
+		}
 		sysCtx := WithActorType(ctx, ActorTypeSystem)
-		c.writeAuditEvent(sysCtx, "data.retention_purged", nil, nil,
+		c.writeAuditEventFullOn(sysCtx, tgt, "data.retention_purged", nil, nil, nil, "",
 			fmt.Sprintf("data-retention purge removed %d compliance records (anomaly_alerts=%d, closed_campaigns=%d, review_items=%d, break_glass=%d, access_requests=%d, approvals=%d)",
 				res.Total(), res.AnomalyAlerts, res.ClosedAccessReviews, res.AccessReviewItems,
 				res.BreakGlass, res.ResolvedAccessRequests, res.AccessRequestApprovals))
+		return nil
+	})
+	if errors.Is(txErr, errNothingRemoved) {
+		return &RetentionResult{}, firstErr
+	}
+	if txErr != nil {
+		return &RetentionResult{}, txErr
 	}
 	return res, firstErr
 }

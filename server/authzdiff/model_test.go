@@ -219,6 +219,10 @@ func (m model) allowed(p *principal, req requirement) bool {
 		// authority" (CreateOIDCBinding → requireAdminAuthorityAt(actor, 0))
 		return false
 	}
+	if req.projectAdminRole && !m.holdsAdminRoleEffectiveAt(p, req.scope) {
+		// documented: resolving a secret access request needs admin authority at the request's project
+		return false
+	}
 	if req.ownerUserID != 0 {
 		// documented owner rules (ErrShareNotOwner / ErrShareOwnerNotMember,
 		// internal/core/share_authz.go): only the owner, and only while holding
@@ -373,6 +377,10 @@ type requirement struct {
 	requesterUserID uint
 	// globalAdminRole: the actor must hold an admin role (bypasses_permission_checks) at global scope.
 	globalAdminRole bool
+	// projectAdminRole: the actor must hold an admin role (bypasses_permission_checks) effective AT
+	// scope: a grant at that project or an install-wide one (requireAdminAuthorityAt(actor, project),
+	// the gate of secret access request approve/reject; scopedRoleIDs includes global grants).
+	projectAdminRole bool
 	// recipientUserIDs non-nil: only these users may act (self-share removal).
 	recipientUserIDs []uint
 	// memberOnly: the op has NO permission gate — eligibility is project
@@ -483,6 +491,24 @@ func (m model) isImpersonatingSession(p *principal) bool {
 	var n int64
 	m.db.Raw(`SELECT COUNT(*) FROM sessions WHERE session_token = ? AND impersonated_by IS NOT NULL`, h).Scan(&n)
 	return n > 0
+}
+
+// holdsAdminRoleEffectiveAt: p holds a live, unexpired admin role effective at proj: granted at proj or
+// install-wide (project 0), project-wide (not environment-scoped). Machines never hold the override.
+func (m model) holdsAdminRoleEffectiveAt(p *principal, proj uint) bool {
+	if p.machineID != 0 {
+		return false
+	}
+	now := time.Now().UTC()
+	for _, g := range m.grants(p) {
+		if (g.projectID != proj && g.projectID != 0) || g.envID != 0 || !g.appliesAt(proj) || (g.expires != nil && !g.expires.After(now)) {
+			continue
+		}
+		if _, adminRole := m.rolePerms(g.roleID); adminRole {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsAdminRoleAt: p holds a live, unexpired admin role granted exactly at proj.

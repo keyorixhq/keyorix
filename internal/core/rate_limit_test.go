@@ -19,7 +19,8 @@ func newRateLimitCore(t *testing.T) (*KeyorixCore, func(time.Time)) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.LoginAttempt{}))
+	// audit_events: a prune commits with its data.login_attempts_pruned row (#4718).
+	require.NoError(t, db.AutoMigrate(&models.LoginAttempt{}, &models.AuditEvent{}))
 	now := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
 	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: func() time.Time { return now }, passwordPolicy: DefaultPasswordPolicy()}
 	setNow := func(t time.Time) { c.now = func() time.Time { return t } }

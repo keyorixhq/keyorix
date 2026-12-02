@@ -18,6 +18,9 @@ import (
 
 func (ls *LocalStorage) CreateAlertEscalationPolicy(ctx context.Context, p *models.AlertEscalationPolicy) error {
 	if err := ls.db.WithContext(ctx).Create(p).Error; err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: %v", storage.ErrDuplicateAlertEscalationPolicyName, err)
+		}
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return nil
@@ -55,6 +58,9 @@ func (ls *LocalStorage) UpdateAlertEscalationPolicy(ctx context.Context, p *mode
 		"updated_at":             p.UpdatedAt.UTC(),
 	})
 	if res.Error != nil {
+		if isUniqueViolation(res.Error) {
+			return fmt.Errorf("%w: %v", storage.ErrDuplicateAlertEscalationPolicyName, res.Error)
+		}
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
 	}
 	if res.RowsAffected == 0 {

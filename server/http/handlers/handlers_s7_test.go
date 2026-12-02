@@ -499,7 +499,14 @@ func TestTransferOwnership_MissingOwnerID_S7(t *testing.T) {
 // the "not found" error branch → 404).
 func TestTransferOwnership_NotFound_S7(t *testing.T) {
 	h := newSecretHandlerS7(t)
-	req := withUserCtxS7(withChiParamS7(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"new_owner_id":2}`)), "id", "99999"))
+	// Core refuses a transfer by an absent or inactive account before it looks the secret
+	// up (#4159), so the actor needs a real, active account. A dedicated ID, not
+	// withUserCtxS7's shared UserID 1, keeps this independent of the shared DB's ambient state.
+	const actorID uint = 900000107
+	require.NoError(t, sharedS4DB.Create(&models.User{ID: actorID, Username: "s7-transfer-notfound", UsernameFolded: "s7-transfer-notfound", Email: "s7-transfer-notfound@example.com", EmailFolded: "s7-transfer-notfound@example.com", IsActive: true, AccountState: "active"}).Error)
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"new_owner_id":2}`))
+	req = withChiParamS7(req, "id", "99999")
+	req = req.WithContext(context.WithValue(req.Context(), middleware.GetUserContextKey(), &middleware.UserContext{UserID: actorID, Username: "s7-transfer-notfound", Email: "s7-transfer-notfound@example.com"}))
 	w := httptest.NewRecorder()
 	h.TransferOwnership(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
