@@ -9,7 +9,13 @@
 import { describe, it, expect } from 'vitest';
 import { EVENT_LABELS } from '../eventLabels';
 // @ts-expect-error plain .mjs helper without type declarations
-import { extractEmittedActions, extractFromSource } from '../../../scripts/audit-actions.mjs';
+import {
+    extractDeclarations,
+    extractDerivedFromSource,
+    extractEmittedActions,
+    extractFromSource,
+    extractSuffixRules,
+} from '../../../scripts/audit-actions.mjs';
 // @ts-expect-error plain .mjs data file without type declarations
 import { INTENTIONALLY_UNLABELLED } from '../../../scripts/audit-intentionally-unlabelled.mjs';
 
@@ -32,6 +38,23 @@ describe('audit event label parity', () => {
         // extractor cannot drop it, and the label assertion below then covers it.
         expect(emitted.has('auth.sso_login_session_failed')).toBe(true);
         expect(EVENT_LABELS['auth.sso_login_session_failed']).toBeTruthy();
+        // AUDIT-ADMIN-TAILS-DEC-1: the `<event>_failed` rows server/admin derives
+        // at run time (eventType+"_failed"), for a literal and for a constant
+        // argument, and a `const` event whose name lacks "event".
+        expect(emitted.has('admin.encryption.rotate_kek_failed')).toBe(true);
+        expect(emitted.has('admin.encryption.clear_stale_salt_pending_failed')).toBe(true);
+        expect(emitted.has('notification.failed')).toBe(true);
+    });
+
+    it('every derived admin.encryption.*_failed type has its own label', () => {
+        const derived = [...emitted.keys()].filter((a) => a.startsWith('admin.encryption.') && a.endsWith('_failed'));
+        expect(derived.length).toBeGreaterThanOrEqual(11);
+        for (const action of derived) {
+            const base = action.slice(0, -'_failed'.length);
+            expect(emitted.has(base), `${action}: its base event is emitted`).toBe(true);
+            expect(EVENT_LABELS[action], `${action}: label`).toBeTruthy();
+            expect(EVENT_LABELS[action]).not.toBe(EVENT_LABELS[base]);
+        }
     });
 
     it('every emitted event has a label or an intentionallyUnlabelled entry', () => {
@@ -86,6 +109,39 @@ describe('audit event label parity', () => {
         const decls = new Map([['actionApproved', 'a.approved']]);
         const src = 'c.writeAuditEvent(ctx, actionApproved, nil)\nx := AuditEvent{EventType: actionApproved}';
         expect([...extractFromSource(src, decls)]).toEqual(['a.approved']);
+    });
+
+    it('extractor derives param + "_suffix" types from the calls of the enclosing function', () => {
+        const helper = [
+            'func runAudited(cfg *config.Config, eventType, description string, action func() error) error {',
+            '\tif err := action(); err != nil {',
+            '\t\twriteAdminAuditEvent(cfg, eventType+"_failed", description+" -- FAILED", false)',
+            '\t}',
+            '\treturn nil',
+            '}',
+        ].join('\n');
+        const caller = [
+            'const doThingEvent = "a.const_thing"',
+            'func run() error {',
+            '\trunAudited(cfg, "a.thing", "ran (target: "+x+")", func() error { return nil })',
+            '\treturn runAudited(cfg, doThingEvent, "d", nil)',
+            '}',
+        ].join('\n');
+        const rules = extractSuffixRules(helper);
+        expect([...rules.entries()]).toEqual([['runAudited', [[1, '_failed']]]]);
+        expect([...extractDerivedFromSource(caller, rules, extractDeclarations(caller))].sort()).toEqual([
+            'a.const_thing_failed',
+            'a.thing_failed',
+        ]);
+        // RED: without the rule nothing is derived, so the parity check would not ask for a label.
+        expect(extractFromSource(helper + '\n' + caller).has('a.thing_failed')).toBe(false);
+    });
+
+    it('extractor resolves `const name = ...` and `var name = ...` to name, not the keyword', () => {
+        const decls = extractDeclarations('const auditX = "a.x"\nvar auditY = "a.y"');
+        expect([...(decls.get('auditX') ?? [])]).toEqual(['a.x']);
+        expect([...(decls.get('auditY') ?? [])]).toEqual(['a.y']);
+        expect(decls.has('const')).toBe(false);
     });
 
     it('extractor skips notification constants (not audit events)', () => {
