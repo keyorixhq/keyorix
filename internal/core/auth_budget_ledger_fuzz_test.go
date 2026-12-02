@@ -53,7 +53,7 @@ import (
 //	6 advance to the instant the oldest counted attempt leaves the window
 //	7 advance 1us past that instant
 //	8 prune with a zero before     9 prune with before = one of 4 offsets (x%4)
-//	10 relay: key = relayKeys[x%len], at = now / now-5m / now+1s by (x/len)%3
+//	10 relay: key = relayKeys[arg%len], at = now / now-5m / now+1s by (arg/len)%3
 //	11 check only
 //
 // No bcrypt / KDF; the world is one in-memory SQLite per process, emptied per
@@ -67,7 +67,27 @@ func FuzzAuthBudgetLedger(f *testing.F) {
 	f.Add([]byte{1, 0, 1, 1, 1, 2, 1, 3, 1, 4, 11, 0, 2, 0, 11, 0})                  // pwreset budget of 5
 	f.Add([]byte{3, 0, 3, 0, 3, 0, 4, 0, 4, 0, 4, 0, 11, 0})                         // reserve / double release
 	f.Add([]byte{0, 0, 0, 0, 5, 7, 8, 0, 11, 0, 9, 3, 11, 0})                        // prune
-	f.Add([]byte{10, 0, 10, 4, 10, 8, 10, 12, 10, 20, 10, 24, 11, 0})                // relay variants
+	pw := make([]byte, 0, 14)
+	for range 5 {
+		pw = append(pw, 1, 0)
+	}
+	f.Add(append(pw, 11, 0)) // 5 password resets from one source: limited
+	relay := make([]byte, 0, 60)
+	for a := range 30 {
+		relay = append(relay, 10, byte(a)) // every relay key at now, now-5m and now+1s
+	}
+	f.Add(append(relay, 11, 0))
+	sso := make([]byte, 0, 44)
+	for range 20 {
+		sso = append(sso, 2, 0)
+	}
+	f.Add(append(sso, 11, 0)) // 20 SSO begins: limited
+	sso19 := make([]byte, 0, 40)
+	for range 19 {
+		sso19 = append(sso19, 2, 0)
+	}
+	f.Add(append(sso19, 11, 0))                                       // 19: still open
+	f.Add([]byte{10, 0, 10, 4, 10, 8, 10, 12, 10, 20, 10, 24, 11, 0}) // relay variants
 
 	w := authBudgetWorldInit(f)
 	f.Fuzz(func(t *testing.T, prog []byte) { authBudgetProgram(t, w, prog) })
@@ -332,8 +352,10 @@ func authBudgetProgram(t *testing.T, w *authBudgetWorldT, prog []byte) {
 			}
 			prune(before)
 		case 10:
-			rk := authBudgetRelayKeys[x%len(authBudgetRelayKeys)]
-			at := [...]time.Time{clock, clock.Add(-5 * time.Minute), clock.Add(time.Second)}[(x/len(authBudgetRelayKeys))%3]
+			// arg (not x): x is arg/13 and tops out at 19, which could never reach the
+			// "now+1s" time (index 2), so the future-timestamp refusal was unreachable.
+			rk := authBudgetRelayKeys[arg%len(authBudgetRelayKeys)]
+			at := [...]time.Time{clock, clock.Add(-5 * time.Minute), clock.Add(time.Second)}[(arg/len(authBudgetRelayKeys))%3]
 			err := c.RecordLoginAttemptRelay(ctx, rk.key, at)
 			future := at.After(clock)
 			switch {

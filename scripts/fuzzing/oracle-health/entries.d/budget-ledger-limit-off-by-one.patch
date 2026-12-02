@@ -1,0 +1,13 @@
+diff --git a/internal/core/auth_budget.go b/internal/core/auth_budget.go
+index 96401a985..f0285bdcf 100644
+--- a/internal/core/auth_budget.go
++++ b/internal/core/auth_budget.go
+@@ -240,7 +240,7 @@ func (c *KeyorixCore) budgetLimitedDecision(ctx context.Context, b authBudget, k
+ 		c.noteAuthBudgetFallback(ctx, b, "check", key, nil, err)
+ 		return int64(f.count(key, since, true)) >= int64(c.fallbackLimit(b))
+ 	}
+-	return n+mem >= int64(b.limit)
++	return n+mem > int64(b.limit)
+ }
+ 
+ // budgetRecord counts one attempt against key, in memory when storage fails.
