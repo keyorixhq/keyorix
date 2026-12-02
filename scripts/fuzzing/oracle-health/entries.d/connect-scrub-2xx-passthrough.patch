@@ -1,0 +1,13 @@
+diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
+index e3d436c05..423114dcf 100644
+--- a/internal/connect/hardened_client.go
++++ b/internal/connect/hardened_client.go
+@@ -340,7 +340,7 @@ func validErrorCode(s string) bool {
+ 
+ func (rt errorBodyScrubRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+ 	resp, err := rt.Transport.RoundTrip(req)
+-	if err != nil || resp == nil || resp.StatusCode == 200 {
++	if err != nil || resp == nil || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
+ 		return resp, err
+ 	}
+ 	var original []byte
