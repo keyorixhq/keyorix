@@ -9,11 +9,16 @@
 //     reservations: core generates the key before the write and retries once
 //     with it (internal/core/rate_limit.go ReserveLoginAttempt), and storage is
 //     idempotent per key (local_login_attempts.go).
-//   - CreateSession#1/effect-then-error on /auth/login and /auth/mfa/verify: the
-//     session row landed but the write reported an error, so the login was
-//     denied post-verdict (slot kept, auth.login_error) while the session stayed
-//     live. Fixed by #3046's read-back (internal/core/session_undelivered.go):
-//     the committed session is delivered and the slot returned.
+//   - CreateSession#1/effect-then-error on /auth/login: the session row landed
+//     but the write reported an error, so the login was denied post-verdict
+//     (slot kept, auth.login_error) while the session stayed live. Fixed by
+//     #3046's read-back (internal/core/session_undelivered.go): the committed
+//     session is delivered and the slot returned.
+//
+// /auth/mfa/verify's CreateSession#1/effect-then-error left this list with
+// AUDIT-FAILCLOSED-LOGIN-1 (#4718): its insert now runs inside the login's
+// audited transaction, so the statement's error rolls it back and nothing landed.
+// TestMFAVerifyCreateSessionEffectThenError_RollsBackLikeTheError pins that.
 package faultops
 
 import (
@@ -28,7 +33,6 @@ func TestLoginEffectThenErrorTuples_PassEveryOracleWithoutARow(t *testing.T) {
 		{"REST POST /auth/mfa/verify", "ReserveLoginAttempt"},
 		{"REST POST /auth/webauthn/login/finish", "ReserveLoginAttempt"},
 		{"REST POST /auth/login", "CreateSession"},
-		{"REST POST /auth/mfa/verify", "CreateSession"},
 	}
 	for _, c := range cases {
 		t.Run(c.op+"/"+c.method, func(t *testing.T) {
@@ -47,4 +51,38 @@ func TestLoginEffectThenErrorTuples_PassEveryOracleWithoutARow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMFAVerifyCreateSessionEffectThenError_RollsBackLikeTheError: the MFA login's
+// session insert runs inside its audited transaction (#4718), so an insert that
+// lands and then reports an error is rolled back: the login is denied like the
+// insert's plain error (no session, slot and lockout counted, auth.login_error), and
+// every oracle passes with the effect-then-error exclusion that names that end state
+// (effect_then_error_exclusion_entry_post_auth_mfa_verify_createsession_test.go).
+func TestMFAVerifyCreateSessionEffectThenError_RollsBackLikeTheError(t *testing.T) {
+	const op = "REST POST /auth/mfa/verify"
+	in, outcome, reason := driveFaultCase(t, op, "CreateSession", 1, faultstorage.KindEffectThenError)
+	if outcome != driveObserved {
+		t.Fatalf("could not drive %s CreateSession#1/effect-then-error (%s: %s): a pin that cannot run proves nothing", op, outcome, reason)
+	}
+	if in.result.Success {
+		t.Fatalf("the insert rolled back with its transaction, so the login must be denied; got success")
+	}
+	if diff := diffTables(in.before, in.after); slicesContains(diff, "Session") {
+		t.Fatalf("a session row exists after the rolled-back insert (tables differing from before: %v)", diff)
+	}
+	sink := &driveSink{t: t}
+	checkOraclesReporting(sink, in)
+	for _, f := range sink.findings {
+		t.Error(f)
+	}
+}
+
+func slicesContains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
