@@ -83,11 +83,9 @@ func runEncInit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
-	if err := encryptionops.InitWithConfig(cfg, encPassphraseSource); err != nil {
-		return err
-	}
-	recordAdminAction(cfg, "admin.encryption.init", "ran `keyorix-server admin encryption init`", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.init", "ran `keyorix-server admin encryption init`", func() error {
+		return encryptionops.InitWithConfig(cfg, encPassphraseSource)
+	})
 }
 
 var encStatusCmd = &cobra.Command{
@@ -149,14 +147,16 @@ func runEncRotate(cmd *cobra.Command, args []string) error {
 	if err := refuseForcedDEKRotation(cfg, encRotateDryRun); err != nil {
 		return err
 	}
-	if err := encryptionops.RotateWithConfig(cfg, encRotateConfirm, encRotateDryRun, encPassphraseSource); err != nil {
+	rotate := func() error {
+		return encryptionops.RotateWithConfig(cfg, encRotateConfirm, encRotateDryRun, encPassphraseSource)
+	}
+	if encRotateDryRun || !encRotateConfirm {
+		return rotate() // changes nothing: a preview, or the missing --confirm refusal
+	}
+	if err := refuseNewerRecordedRotationProtocol(cfg, sqliteDBPath(cfg), "rotate", "admin encryption rotate"); err != nil {
 		return err
 	}
-	if encRotateDryRun {
-		return nil
-	}
-	recordAdminAction(cfg, "admin.encryption.rotate", "ran `keyorix-server admin encryption rotate` (full DEK re-encryption sweep)", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.rotate", "ran `keyorix-server admin encryption rotate` (full DEK re-encryption sweep)", rotate)
 }
 
 var encUpgradeAADCmd = &cobra.Command{
@@ -180,11 +180,9 @@ func runEncUpgradeAAD(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
-	if err := encryptionops.UpgradeAADWithConfig(cfg, encPassphraseSource); err != nil {
-		return err
-	}
-	recordAdminAction(cfg, "admin.encryption.upgrade_aad", "ran `keyorix-server admin encryption upgrade-aad`", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.upgrade_aad", "ran `keyorix-server admin encryption upgrade-aad`", func() error {
+		return encryptionops.UpgradeAADWithConfig(cfg, encPassphraseSource)
+	})
 }
 
 var encValidateCmd = &cobra.Command{
@@ -219,11 +217,9 @@ func runEncFixPerms(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
-	if err := encryptionops.FixPermsWithConfig(cfg, encPassphraseSource); err != nil {
-		return err
-	}
-	recordAdminAction(cfg, "admin.encryption.fix_perms", "ran `keyorix-server admin encryption fix-perms`", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.fix_perms", "ran `keyorix-server admin encryption fix-perms`", func() error {
+		return encryptionops.FixPermsWithConfig(cfg, encPassphraseSource)
+	})
 }
 
 var (
@@ -411,12 +407,11 @@ func runEncMigrateProviderCleanup(cmd *cobra.Command, args []string) error {
 	}
 	defer lock.Release() //nolint:errcheck
 	baseDir, _ := os.Getwd()
-	if err := encryptionops.MigrateProviderCleanupWithConfig(cfg, baseDir, encMPCleanupDryRun, encMPCleanupConfirm); err != nil {
-		return err
+	cleanup := func() error {
+		return encryptionops.MigrateProviderCleanupWithConfig(cfg, baseDir, encMPCleanupDryRun, encMPCleanupConfirm)
 	}
-	if encMPCleanupDryRun {
-		return nil
+	if encMPCleanupDryRun || !encMPCleanupConfirm {
+		return cleanup() // changes nothing: a preview, or the missing --confirm refusal
 	}
-	recordAdminAction(cfg, "admin.encryption.migrate_provider_cleanup", "ran `keyorix-server admin encryption migrate-provider cleanup`", true)
-	return nil
+	return runAuditedAdminAction(cfg, "admin.encryption.migrate_provider_cleanup", "ran `keyorix-server admin encryption migrate-provider cleanup`", cleanup)
 }

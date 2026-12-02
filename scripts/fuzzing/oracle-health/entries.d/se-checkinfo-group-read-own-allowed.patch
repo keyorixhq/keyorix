@@ -1,0 +1,13 @@
+diff --git a/internal/secretenv/secretenv.go b/internal/secretenv/secretenv.go
+index 42e60ba9e..fac06cfbe 100644
+--- a/internal/secretenv/secretenv.go
++++ b/internal/secretenv/secretenv.go
+@@ -415,7 +415,7 @@ func checkInfo(info os.FileInfo) error {
+ 		return nil
+ 	}
+ 	// Group-readable: only a root-owned (orchestrator) file with a group we hold.
+-	if uid == euid {
++	if false && uid == euid {
+ 		return bad("group-readable but owned by the running user")
+ 	}
+ 	if slices.Contains(processGroups(), gid) {
