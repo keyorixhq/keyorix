@@ -171,15 +171,11 @@ export HOME=./.demo-2-cli-home   # the isolated CLI credential store up.sh used
                                            # paste alice's password (from the up.sh output) at the hidden prompt;
                                            # alice is enrolled by up.sh, so the CLI then prompts for a 6-digit
                                            # code: generate it from her setup key (".demo-2-state", "Alice TOTP key")
-./bin/keyorix secret list --project 2     # numeric ID — alice holds no deployment-wide role,
-                                           # so a project NAME needs one; the CLI says so
-                                           # and tells you the numeric ID to use instead
+./bin/keyorix secret list --project backend-api   # the project name works for a scoped user
 ```
 
-(Fixed since DEMO-1's #2562 — a scoped user can now reach their own project
-via the CLI, with a clear error pointing at the numeric-ID workaround when
-they use a name instead.) Or just log in as alice in the web UI and show
-`backend-api` is the only project she can see.
+Or just log in as alice in the web UI and show `backend-api` is the only
+project she can see.
 
 ## 3b. Share, then revoke: a share elevates one secret (~1.5 min)
 
