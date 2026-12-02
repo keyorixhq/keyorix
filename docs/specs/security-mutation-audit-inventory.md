@@ -232,8 +232,16 @@ its `user.updated` row to the owed record and adds
 ## Remaining, with the reason each is not in a fail-closed or owed transaction
 
 - **Setup-token issuance (`setup_token.issued`)**: its row stays after the commit
-  (not in #4718's login rows; invitation accept and the setup consume moved with
-  AUDIT-FAILCLOSED-LOGIN-1, below).
+  (not in #4718's login rows; invitation accept moved with AUDIT-FAILCLOSED-LOGIN-1,
+  below).
+- **Password setup consume (`completePasswordSetup`)**: its one transaction spends the
+  link, sets the password and mints the session (grants) AND revokes every PAT and
+  session (R1.16), all or nothing (#3298). Fail-closed rows would let the audit log
+  block the revocation; owed rows would not fail the grant closed. Needs the split
+  decision (NEEDS ADMIN, ask `4718-setup-consume-split`); its rows stay after the
+  commit (`docs/audit-discard-exempt.d/`).
+- **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
+  the transport writes `auth.login` after delivery, as for the password login.
 - **`ChangePassword`, MFA and WebAuthn credential enrolment and removal, step-up
   grants, re-auth, the password login's `auth.login`**: MFA/WebAuthn credential
   lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's; the password login has no core
@@ -294,5 +302,4 @@ setup-link endpoint answers like a dead link and the link stays usable).
 | Undelivered session delete | `revokeUndeliveredSession` | `auth.undelivered_session_revoked` | owed |
 | Impersonation start / end | `StartImpersonation`, `EndImpersonation` | `impersonation.start` / `.end` | fail closed with the session / owed |
 | Setup-link expiry / spend | `expireSetupToken`, `consumeInspectedToken` | `setup_token.expired` / `.consumed` | owed / fail closed |
-| Password setup consume | `completePasswordSetup` | `setup_token.consumed`, `account.setup_completed` | fail closed, in the consume's transaction |
 | Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted` | fail closed per step; a refused step is undone like a failed one |

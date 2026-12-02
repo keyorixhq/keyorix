@@ -153,8 +153,7 @@ func (c *KeyorixCore) completeValidSetupToken(ctx context.Context, tok *models.S
 // used again. The account's existing sessions are deleted in the same transaction
 // (R1.16): a reset never completes with a stolen session still live. What runs after
 // the commit cannot report a failure: the cache eviction, password history, the
-// session cap are best-effort and recover their own panics. The audit rows commit
-// inside the transaction (#4718): a refused row refuses the consume whole.
+// session cap and the audit events are best-effort and recover their own panics.
 //
 // This replaces consume-first: the token used to be spent before the password was
 // set and the session minted, so a later fault answered "link could not be
@@ -243,20 +242,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 
 	var revokedPATs []string
 	var ev sessionEvictions
-	// The consume's audit rows commit with it, last (#4718, AUDIT-FAILCLOSED-LOGIN-1):
-	// a row the audit log refuses rolls the whole consume back, the link stays live,
-	// and the error is ErrSetupPostVerdict (answered like a dead token) wrapping
-	// ErrMutationAuditUnavailable.
-	writeRows := func(tgt auditTarget) {
-		c.writeAuditEventFullOn(ctx, tgt, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
-			fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
-		desc := fmt.Sprintf("account setup completed via %s", tok.Purpose)
-		if secondFactor {
-			desc += " (MFA required before session)"
-		}
-		c.writeAuditEventFullOn(ctx, tgt, "account.setup_completed", &user.ID, nil, nil, ip, desc)
-	}
-	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		ok, err := tx.MarkSetupTokenConsumed(ctx, tok.ID, now)
 		if err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
@@ -299,7 +285,6 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 			if err := tx.CreateMFAChallenge(ctx, challengeRow); err != nil {
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 			}
-			writeRows(tgt)
 			return nil
 		}
 		created, err := tx.CreateSession(ctx, session)
@@ -307,7 +292,6 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
 		session = created
-		writeRows(tgt)
 		return nil
 	})
 	if errors.Is(err, errSetupTokenAlreadyUsed) {
@@ -323,8 +307,6 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		if !c.setupConsumeLanded(ctx, user.ID, ip, session, challengeRow, err) {
 			return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, err)
 		}
-		// Landed: its audit rows committed with it; forward them now.
-		c.flushDeliveredAudit(err)
 	}
 	user.PasswordHash = string(hash)
 	user.PasswordChangedAt = &now
@@ -344,11 +326,18 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 			return c.storage.PrunePasswordHistory(ctx, user.ID, c.passwordPolicy.HistoryCount)
 		})
 	}
+	c.writeAuditEventFull(ctx, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
+		fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
+
 	if secondFactor {
+		c.writeAuditEventFull(ctx, "account.setup_completed", &user.ID, nil, nil, ip,
+			fmt.Sprintf("account setup completed via %s (MFA required before session)", tok.Purpose))
 		return &SetupConsumeResult{User: user, MFAChallenge: challenge}, ErrMFARequired
 	}
 
 	c.enforceSessionLimitBestEffort(ctx, user.ID)
+	c.writeAuditEventFull(ctx, "account.setup_completed", &user.ID, nil, nil, ip,
+		fmt.Sprintf("account setup completed via %s", tok.Purpose))
 
 	return &SetupConsumeResult{Session: session, User: user, Identity: identity}, nil
 }

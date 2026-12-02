@@ -99,6 +99,11 @@ func (c *KeyorixCore) revokeUndeliveredSession(ctx context.Context, token string
 				fmt.Sprintf("%s failed for user %d after its session %d was written; the undelivered session was deleted", origin, userID, row.ID))
 			return nil
 		}); err != nil {
+			// A lost commit acknowledgement may hide a delete that landed (its owed
+			// record with it): read back before reporting the session as live.
+			if _, gerr := c.storage.GetSession(ctx, token); storage.IsSessionNotFound(gerr) {
+				return nil
+			}
 			c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
 				fmt.Sprintf("%s failed for user %d after its session %d was written, and deleting it failed: %v; the session is live and was never delivered", origin, userID, row.ID, err))
 			return err

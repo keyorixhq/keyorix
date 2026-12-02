@@ -5,9 +5,9 @@ package core
 //
 //   - expireSetupToken is a revocation: the token expires when its setup_token.expired
 //     row is refused, and the row is owed.
-//   - completePasswordSetup commits setup_token.consumed and account.setup_completed
-//     with the consume: a refused row leaves the link live, the password unchanged
-//     and no session (ErrSetupPostVerdict, answered like a dead link).
+//   - completePasswordSetup is NOT changed: its transaction also revokes every PAT and
+//     session (a revocation the audit log must not block), so making it fail closed
+//     needs the split decision recorded in its exemption row (NEEDS ADMIN).
 //   - completeInvitationAccept creates the account with its user.created row
 //     (createUser's audited path), spends the link with its setup_token.consumed row
 //     (consumeInspectedToken) and marks the invitation accepted with its
@@ -61,42 +61,6 @@ func TestExpireSetupToken_ExpiresAndRowIsOwedWhenAuditRefuses(t *testing.T) {
 		require.EqualValues(t, 1, w.pending("setup_token.expired")-pendingBefore, "the refused row must be owed")
 		w.verifyChain()
 	})
-}
-
-func TestCompletePasswordSetup_RefusedWhenItsRowsAreRefused(t *testing.T) {
-	for _, event := range []string{"setup_token.consumed", "account.setup_completed"} {
-		t.Run(event, func(t *testing.T) {
-			runSessionAuditRows(t, func(t *testing.T, w *govWorld) {
-				u := w.f.user("setup-pw", "")
-				var before models.User
-				require.NoError(t, w.f.dbA.First(&before, u.ID).Error)
-				raw := setupPrefix + "setup-pw-refused"
-				w.setupLink(raw, SetupPurposeAccountSetup, u, time.Now().Add(time.Hour))
-
-				w.outage.arm(event)
-				res, err := w.c.CompleteSetup(w.ctx, raw, strongPw, "ua", "198.51.100.11")
-				fired := w.outage.fired()
-				w.outage.arm("")
-				require.Positive(t, fired, "the consume never appended %s", event)
-				require.ErrorIs(t, err, ErrSetupPostVerdict, "answered like a dead link")
-				require.ErrorIs(t, err, ErrMutationAuditUnavailable)
-				require.Nil(t, res)
-				require.Equal(t, SetupTokenActive, w.tokenState(raw), "the consume rolled back: the link still works")
-				var after models.User
-				require.NoError(t, w.f.dbA.First(&after, u.ID).Error)
-				require.Equal(t, before.PasswordHash, after.PasswordHash, "the password is unchanged")
-				require.Zero(t, w.sessionsOf(u.ID), "no session")
-				require.Zero(t, w.rows("setup_token.consumed")+w.rows("account.setup_completed"))
-
-				res, err = w.c.CompleteSetup(w.ctx, raw, strongPw, "ua", "198.51.100.11")
-				require.NoError(t, err, "the same link works once the audit log accepts the rows")
-				require.NotNil(t, res.Session)
-				require.EqualValues(t, 1, w.rows("setup_token.consumed"))
-				require.EqualValues(t, 1, w.rows("account.setup_completed"))
-				w.verifyChain()
-			})
-		})
-	}
 }
 
 func TestCompleteInvitationAccept_AccountRowRefused_NothingCreatedAndLinkLive(t *testing.T) {
