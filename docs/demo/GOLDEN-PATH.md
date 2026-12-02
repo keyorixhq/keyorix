@@ -449,6 +449,8 @@ new project's Production secrets.
 ### 4. People and least privilege (~3 min)
 
 ```sh
+# the initial passwords: 0600 files, never typed or printed (the policy wants upper, lower, digit and a special character)
+(umask 077; for u in bob carol; do printf '%s-Aa1\n' "$(openssl rand -hex 12)" > $u.pw; done)
 KEYORIX_INITIAL_PASSWORD_FILE=bob.pw   ./bin/keyorix user create --username bob   --email bob@acme.example
 KEYORIX_INITIAL_PASSWORD_FILE=carol.pw ./bin/keyorix user create --username carol --email carol@acme.example
 ./bin/keyorix group add-member team-payments --user bob
@@ -460,14 +462,18 @@ KEYORIX_INITIAL_PASSWORD_FILE=carol.pw ./bin/keyorix user create --username caro
 
 Log in as carol in the web UI: she is confined to enrolling MFA (Profile →
 Security → Enable, setup key + code + password), then sees only `storefront`.
-From the CLI as carol: `secret get` on a payments secret is `Insufficient
-permissions`, and so are `audit logs`, `user list` and writing her own project's
-secret. bob can write payments secrets and cannot read storefront.
+Once step 5 has created the secrets, the CLI shows the same grants (bob and carol
+enrol MFA first, as in step 2, in their own `HOME` so the admin session stays).
+As carol, `secret get --id 1 --show-value` (a payments secret) is `Insufficient
+permissions`, and so are `audit logs`, `user list` and `secret update --id 2`
+(her own project's secret: she can read it, not write it). bob can write payments
+secrets and cannot read storefront (`secret get --id 2`).
 
 ### 5. Secrets: create, version, reveal, rotate, delete, restore (~3 min)
 
 ```sh
 printf %s 'sk_live_v1' | ./bin/keyorix secret create --name stripe-api-key --project 2 --environment 6 --from-file -
+printf %s 'pk_live_v1' | ./bin/keyorix secret create --name storefront-key --project 3 --environment 9 --from-file -   # id 2: the secret step 6's machine identity is refused
 printf %s 'sk_live_v2' | ./bin/keyorix secret update --id 1 --from-file -      # version 2
 ./bin/keyorix secret rotate --id 1                                              # hidden prompt: version 3
 ./bin/keyorix secret versions --id 1                                            # 3 versions
@@ -493,7 +499,7 @@ keyorix secret get --ref payments/production/stripe-api-key --show-value
 keyorix run --project payments --env production --var STRIPE_KEY=stripe-api-key -- ./deploy.sh
 curl --cacert certs/server.crt -H "Authorization: Bearer $(cat ci.token)" \
   "https://localhost:8080/api/v1/secrets/1?include_value=true"
-keyorix secret get --id 3 --show-value      # storefront: Insufficient permissions
+keyorix secret get --id 2 --show-value      # storefront: Insufficient permissions
 ```
 
 ### 7. Audit: find it, export it, prove it (~3 min)
@@ -546,7 +552,8 @@ then) and delete the two deprecated keys the old config carries: see
 
 ### 10. Recovery and break-glass (~2 min)
 
-Locked-out admin (lost phone), on the host with the server stopped:
+Locked-out admin (lost phone), on the host with the server stopped (the recovery
+key is an `age` file, so `age` must be installed: `brew install age`, or the distro package):
 
 ```sh
 age -d -i ~/.ssh/id_ed25519 recovery-key.age | \
