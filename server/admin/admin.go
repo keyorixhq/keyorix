@@ -368,10 +368,6 @@ func withLockBypassNote(description string) string {
 // downgrades to a printed note, never a hard failure. State-changing commands
 // whose record must not be lost use admin_audit_failclosed.go instead (#4720:
 // restore, the encryption commands). What still uses this, and why:
-//   - encryption rotate-kek and migrate-provider: their key change is gated on
-//     the core key-transition record (encryptionops' audit_transition.go), which
-//     fails closed before any key file is written; only this admin_cli row can
-//     be lost (TestRotateKEK_AdminAuditOutage_KeyChangeStillRecordedByTransition);
 //   - admin init and migrate: on a fresh database the audit chain does not exist
 //     until this write's own storage open creates it;
 //   - the commands that print or write key material or credentials (backup,
