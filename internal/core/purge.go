@@ -40,7 +40,7 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 	// PlaceLegalHold's INSERT cannot land partway through.
 	//
 	// Partial success: every Purge*Before step runs in its OWN nested
-	// transaction (a SAVEPOINT inside this one), so a step that fails rolls back
+	// transaction (step below: a SAVEPOINT inside this one), so a step that fails rolls back
 	// to its savepoint and leaves this transaction usable. That matters on
 	// PostgreSQL, where a bare failed statement aborts the whole transaction: the
 	// later steps would fail too and the COMMIT would become a ROLLBACK, losing the
@@ -52,7 +52,20 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 	// are really gone.
 	res := &PurgeResult{}
 	var firstErr error
-	record := func(n int64, err error) int64 {
+	// step runs one Purge*Before call in its own nested transaction (#4969),
+	// opened here in core as the account-state revocations do, so the savepoint
+	// does not depend on the storage implementation opening one itself: a step
+	// that fails at the database rolls back to it and this transaction stays
+	// usable. Without it, on PostgreSQL the failed step aborted the whole
+	// transaction, the commit became a rollback and the caller got "audit
+	// unavailable" instead of the step's own error.
+	step := func(tx storage.Storage, purge func(storage.Storage) (int64, error)) int64 {
+		var n int64
+		err := tx.WithTransaction(ctx, func(sp storage.Storage) error {
+			var perr error
+			n, perr = purge(sp)
+			return perr
+		})
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -76,10 +89,10 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 		if hold != nil {
 			return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
 		}
-		res.Users = record(tx.PurgeDeletedUsersBefore(ctx, before))
-		res.Projects = record(tx.PurgeDeletedProjectsBefore(ctx, before))
-		res.Environments = record(tx.PurgeDeletedEnvironmentsBefore(ctx, before))
-		res.Secrets = record(tx.PurgeDeletedSecretsBefore(ctx, before))
+		res.Users = step(tx, func(sp storage.Storage) (int64, error) { return sp.PurgeDeletedUsersBefore(ctx, before) })
+		res.Projects = step(tx, func(sp storage.Storage) (int64, error) { return sp.PurgeDeletedProjectsBefore(ctx, before) })
+		res.Environments = step(tx, func(sp storage.Storage) (int64, error) { return sp.PurgeDeletedEnvironmentsBefore(ctx, before) })
+		res.Secrets = step(tx, func(sp storage.Storage) (int64, error) { return sp.PurgeDeletedSecretsBefore(ctx, before) })
 		if res.Total() == 0 {
 			return errNothingRemoved
 		}
