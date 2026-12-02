@@ -9,7 +9,6 @@ import (
 	"net"
 	"slices"
 	"testing"
-	"time"
 )
 
 func myPkt(seq byte, payload []byte) []byte {
@@ -435,26 +434,4 @@ func TestMySQLGuardConnRefusesCompression(t *testing.T) {
 	if _, err := c.Write(myResponse(0x820d|0x20, 40).data); !errors.Is(err, ErrMySQLLimit) {
 		t.Fatalf("compress capability: err = %v, want ErrMySQLLimit", err)
 	}
-}
-
-func TestMySQLGuardConnTLSStepsAside(t *testing.T) {
-	c, s := pipeGuard(t)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		buf := make([]byte, 64)
-		_, _ = s.Read(buf)
-		_, _ = s.Write([]byte{0x16, 0x03, 0x03, 0xfd, 0xff, 0xff, 0xff, 0xff}) // "TLS" bytes shaped like a huge header
-	}()
-	if _, err := c.Write(myResponse(0x820d|0x800, 32).data); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	buf := make([]byte, 16)
-	if n, err := c.Read(buf); err != nil || n == 0 {
-		t.Fatalf("after SSLRequest the guard must pass bytes through, got n=%d err=%v", n, err)
-	}
-	<-done
 }

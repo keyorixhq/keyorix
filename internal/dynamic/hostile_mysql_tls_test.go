@@ -13,13 +13,15 @@ import (
 	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
 )
 
-// DBCLIENT-PANIC-NOV-3 item 4 (#4777): netutil.MySQLGuardDialer steps aside once the
-// client asks for TLS (the stream is ciphertext), so on a TLS connection the frames it
-// refuses in plaintext reach the driver. The containment around the engine
-// (dynamic.Contain, applied by dynamic.New) is then the only defence. This drives the
-// real MySQL engine against a hostile server that negotiates TLS first and then sends
-// the malformed replies of myCases, and checks what core would see: no panic escapes
-// and a contained panic is the typed error without target bytes.
+// DBCLIENT-PANIC-NOV-3 item 4 (#4777): this drives the real MySQL engine against a
+// hostile server that negotiates TLS first and then sends the malformed replies of
+// myCases, and checks what core would see: no panic escapes and a contained panic is
+// the typed error without target bytes. When it was written netutil.MySQLGuardDialer
+// stepped aside once the client asked for TLS, so the containment around the engine
+// (dynamic.Contain, applied by dynamic.New) was the only defence; since
+// NETGUARD-TLS-DEC-1 the guard terminates TLS and refuses the frames it refuses in
+// plaintext (TestOpenMySQLRejectsHostileColumnCountOverTLS), and the containment stays
+// the defence for the rest.
 //
 // DBCLIENT-CLOSE-NOV-4: it also asserts the connection is released. A panicking driver
 // never hands its connection back to database/sql, so before ConnTracker (conntrack.go)
@@ -27,11 +29,9 @@ import (
 // contained panic must now return well before that deadline, and the server must see
 // the client close every connection (stages that keep reading: "query").
 //
-// Two frames are left out: column-count-huge and prepare-ok-huge-param-count make the
-// driver size an allocation from an attacker-announced count, which is exactly what the
-// plaintext guard prevents and nothing prevents here; running them would risk the
-// runner's memory instead of testing containment (an allocation failure is not a panic
-// recover can catch).
+// One frame is left out: prepare-ok-huge-param-count announces 65535 parameters, a
+// count the guard accepts (a prepared statement's counts are uint16 on the wire) and
+// the driver sizes an allocation from; it tests the driver's memory, not containment.
 
 // releaseBudget is how long a contained panic may take to return, and how long the
 // server may wait to see the client's close. The hostile server holds a connection for
@@ -39,7 +39,6 @@ import (
 const releaseBudget = 1500 * time.Millisecond
 
 var tlsSkippedCases = map[string]bool{
-	"column-count-huge":           true,
 	"prepare-ok-huge-param-count": true,
 }
 
