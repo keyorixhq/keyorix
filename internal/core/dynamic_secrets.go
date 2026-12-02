@@ -1250,9 +1250,9 @@ func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds
 	// backends, so nothing downstream would have noticed.
 	//
 	// #4718: the new expiry and its dynamic_lease.renewed row commit together
-	// (fail closed): a renewal extends a live credential. When the row is refused
-	// the lease keeps its old expiry, which the sweep enforces, and the target is
-	// put back to it as well (best effort) so a native-expiry backend does not
+	// (fail closed): a renewal extends a live credential. When the transaction
+	// fails the lease keeps its old expiry, which the sweep enforces, and the target
+	// is put back to it as well (best effort) so a native-expiry backend does not
 	// outlive the expiry on record.
 	uid := userID
 	var uidPtr *uint
@@ -1272,11 +1272,12 @@ func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds
 			fmt.Sprintf("renewed dynamic lease %s (new expiry %s)", lease.LeaseID, newExpiry.UTC().Format(time.RFC3339)))
 		return nil
 	}); err != nil {
-		if errors.Is(err, ErrMutationAuditUnavailable) {
-			if rerr := engine.Renew(ctx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
-				log.Printf("SECURITY: dynamic lease %s: renewal refused (audit log unavailable) but the target kept the new expiry %s: %v",
-					lease.LeaseID, newExpiry.UTC().Format(time.RFC3339), rerr)
-			}
+		// Whatever failed (the row, the write, the commit), the target goes back to
+		// the expiry on record. If the commit did land unacknowledged, the target
+		// then ends earlier than the row says: the safe direction.
+		if rerr := engine.Renew(ctx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
+			log.Printf("SECURITY: dynamic lease %s: renewal failed (%v) but the target kept the new expiry %s: %v",
+				lease.LeaseID, err, newExpiry.UTC().Format(time.RFC3339), rerr)
 		}
 		return time.Time{}, err
 	}

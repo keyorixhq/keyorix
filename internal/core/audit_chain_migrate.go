@@ -37,12 +37,11 @@ import (
 // encoding — becoming the chain's fresh, self-consistent head. All three
 // commit together or not at all (#4718).
 func (c *KeyorixCore) MigrateAuditChainEncoding(ctx context.Context, actorID uint, dryRun bool) (*storage.AuditChainMigrationResult, error) {
-	anchor, err := c.loadAuditRetentionAnchor(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load audit chain re-anchor: %w", err)
-	}
-
 	if dryRun {
+		anchor, err := c.loadAuditRetentionAnchor(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load audit chain re-anchor: %w", err)
+		}
 		result, err := c.storage.MigrateAuditChainEncoding(ctx, true, anchor)
 		if err != nil {
 			return nil, migrateAuditChainError(err)
@@ -63,6 +62,12 @@ func (c *KeyorixCore) MigrateAuditChainEncoding(ctx context.Context, actorID uin
 	// is the last statement, chained under the new encoding as the fresh head.
 	var result *storage.AuditChainMigrationResult
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// Read through tx: a purge committing between an outside read and the
+		// migration would make the pre-flight refuse an intact chain.
+		anchor, aerr := c.loadAuditRetentionAnchorFrom(ctx, tx)
+		if aerr != nil {
+			return fmt.Errorf("failed to load audit chain re-anchor: %w", aerr)
+		}
 		var merr error
 		result, merr = tx.MigrateAuditChainEncoding(ctx, false, anchor)
 		if merr != nil {

@@ -557,9 +557,12 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 			c.writeAuditEventFullOn(ctx, tgt, EventConnectRefGrantDelete, &uid, nil, projectID, "", desc)
 			return nil
 		})
-		if errors.Is(err, errConnectRefGrantDirectionChanged) && attempt == 0 {
-			widens = !widens
-			continue
+		if errors.Is(err, errConnectRefGrantDirectionChanged) {
+			if attempt == 0 {
+				widens = !widens
+				continue
+			}
+			return fmt.Errorf("connect ref-grants of connector %q are changing concurrently; nothing was deleted, retry: %w", connector, err)
 		}
 		return err
 	}
