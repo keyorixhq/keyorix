@@ -33,8 +33,10 @@ var trustCmd = &cobra.Command{
 	Use:   "trust",
 	Short: "Air-gap signing-key tooling (ed25519 keypairs for update bundles / licenses)",
 	Long: `Generate and inspect the asymmetric keys Keyorix uses to sign air-gapped update
-bundles and offline licenses. The private key never ships; its public key is
-embedded into release builds so an air-gapped deployment can verify offline.`,
+bundles and offline licenses. The private key never ships. A binary trusts only the
+public keys compiled into it at build time (keygen prints the build flag); a build
+without any, which includes the published release binaries until release signing
+keys exist (issue #4889), refuses every bundle and license.`,
 }
 
 func init() {
