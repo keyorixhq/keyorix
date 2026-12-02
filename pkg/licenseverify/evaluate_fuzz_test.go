@@ -16,6 +16,26 @@ import (
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
+// canonical maps every spelling Evaluate treats as one token (surrounding whitespace,
+// non-zero trailing padding bits in a base64 part) to a single string, so the harness
+// compares what Evaluate verifies rather than the raw bytes of the input. A token that
+// does not split into two decodable parts is its own canonical form.
+func canonical(token string) string {
+	t := strings.TrimSpace(token)
+	a, b, ok := strings.Cut(t, ".")
+	if !ok {
+		return t
+	}
+	pa, errA := dec(a)
+	pb, errB := dec(b)
+	if errA != nil || errB != nil {
+		return t
+	}
+	return enc(pa) + "." + enc(pb)
+}
+
+const b64alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
 func FuzzEvaluate(f *testing.F) {
 	reg := trust.NewRegistry()
 	pub, priv, err := trust.GenerateKey()
@@ -45,7 +65,7 @@ func FuzzEvaluate(f *testing.F) {
 		if ierr != nil {
 			f.Fatalf("issue seed token: %v", ierr)
 		}
-		want[tok] = st
+		want[canonical(tok)] = st
 		f.Add(tok)
 		return tok
 	}
@@ -59,16 +79,28 @@ func FuzzEvaluate(f *testing.F) {
 	issue(License{NotAfter: ref.Add(90 * 24 * time.Hour)}, otherPriv, StateInvalid)                     // signed by a key we do not trust
 	// A token whose signature is damaged, and one whose payload no longer matches it.
 	if i := strings.LastIndex(valid, "."); i > 0 && len(valid) > i+2 {
-		c := byte('A')
-		if valid[len(valid)-1] == 'A' {
-			c = 'B'
+		// Flip a real bit of the decoded signature. Editing the last base64 character is
+		// not enough: it carries 4 padding bits, and the lenient decoder ignores a change
+		// confined to them, so about one key in four turned this seed into the valid token.
+		sig, derr := dec(valid[i+1:])
+		if derr != nil {
+			f.Fatalf("decode seed signature: %v", derr)
 		}
-		bad := valid[:len(valid)-1] + string(c)
-		want[bad] = StateInvalid
+		sig[0] ^= 0x01
+		bad := valid[:i+1] + enc(sig)
+		want[canonical(bad)] = StateInvalid
 		f.Add(bad)
 		swapped := valid[i+1:] + "." + valid[:i]
-		want[swapped] = StateInvalid
+		want[canonical(swapped)] = StateInvalid
 		f.Add(swapped)
+	}
+
+	// Spellings of the valid token that Evaluate also accepts: surrounding whitespace, and
+	// the last signature character with its (unused) padding bits set. Both must evaluate
+	// like the token itself; canonical() maps them onto it.
+	f.Add(" \n" + valid + "\t")
+	if pos := strings.IndexByte(b64alphabet, valid[len(valid)-1]); pos >= 0 && pos&1 == 0 {
+		f.Add(valid[:len(valid)-1] + string(b64alphabet[pos|1]))
 	}
 
 	f.Add("")
@@ -82,7 +114,7 @@ func FuzzEvaluate(f *testing.F) {
 		if st.Grants() && st.State != StateActive && st.State != StateExpiringSoon {
 			t.Fatalf("Grants() true for state %q, which should never grant", st.State)
 		}
-		if w, known := want[token]; known {
+		if w, known := want[canonical(token)]; known {
 			if st.State != w {
 				t.Fatalf("a token the harness signed evaluated to %q (%s), want %q", st.State, st.Reason, w)
 			}
