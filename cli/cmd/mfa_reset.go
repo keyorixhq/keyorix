@@ -13,7 +13,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -147,6 +149,21 @@ func mfaResetCode(what string) (string, error) {
 	return code, nil
 }
 
+// mfaResetStatusError is httpStatusError with a 403 hint that fits this flow: the generic
+// "ask a project admin" does not apply to an MFA reset, which only a global administrator
+// can request and only a different one can approve. The server's own text always comes first.
+func mfaResetStatusError(what string, status int, body []byte) error {
+	err := httpStatusError(what, status, body)
+	generic := statusHint(what, status)
+	// Only the generic 403 hint is replaced; a hint chosen from the server's own error code
+	// (MFA enrolment required) is kept as it is.
+	if status != http.StatusForbidden || generic == "" || !strings.HasSuffix(err.Error(), generic) {
+		return err
+	}
+	return withExitCode(statusExitCode(status), errors.New(strings.TrimSuffix(err.Error(), generic)+
+		" Next step: an MFA reset is made by a global administrator with MFA of their own, and approved by a different one."))
+}
+
 // mfaResetID parses the positional request id.
 func mfaResetID(args []string) (int, error) {
 	id, err := strconv.Atoi(args[0])
@@ -191,7 +208,7 @@ func runMFAResetRequest(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	if resp.JSON201 == nil || resp.JSON201.Data == nil {
-		return httpStatusError("request MFA reset failed", resp.StatusCode(), resp.Body)
+		return mfaResetStatusError("request MFA reset failed", resp.StatusCode(), resp.Body)
 	}
 	req := resp.JSON201.Data.Request
 	if mfaResetFormat != outputTable {
@@ -224,7 +241,7 @@ func runMFAResetList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	if resp.JSON200 == nil || resp.JSON200.Data == nil {
-		return httpStatusError("list MFA reset requests failed", resp.StatusCode(), resp.Body)
+		return mfaResetStatusError("list MFA reset requests failed", resp.StatusCode(), resp.Body)
 	}
 	reqs := resp.JSON200.Data.Requests
 	return emitList(mfaResetFormat, reqs, func() error {
@@ -266,7 +283,7 @@ func runMFAResetApprove(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if resp.JSON200 == nil || resp.JSON200.Data == nil {
-		return httpStatusError("approve MFA reset failed", resp.StatusCode(), resp.Body)
+		return mfaResetStatusError("approve MFA reset failed", resp.StatusCode(), resp.Body)
 	}
 	a := resp.JSON200.Data
 	if mfaResetFormat != outputTable {
@@ -294,7 +311,7 @@ func runMFAResetCancel(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if resp.StatusCode() != 200 {
-		return httpStatusError("cancel MFA reset request failed", resp.StatusCode(), resp.Body)
+		return mfaResetStatusError("cancel MFA reset request failed", resp.StatusCode(), resp.Body)
 	}
 	fmt.Printf("Cancelled MFA reset request %d.\n", id)
 	return nil

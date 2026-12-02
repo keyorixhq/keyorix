@@ -408,6 +408,20 @@ func TestMFAResetApprove_ServerRefusalsNeverPrintThePassword(t *testing.T) {
 	}
 }
 
+// The generic 403 hint ("ask a project admin, or request access") does not apply to an MFA
+// reset; the command names who can do it instead, and keeps the MFA-enrolment hint.
+func TestMFAReset_403HintFitsTheFlow(t *testing.T) {
+	mfaResetServer(t, 403, `{"error":"PermissionDenied","message":"the requester cannot approve their own MFA reset request"}`)
+	resetMFAResetFlags(t)
+	err := runMFAResetApprove(mfaResetApproveCmd, []string{"7"})
+	if err == nil || !strings.Contains(err.Error(), "approved by a different one") || strings.Contains(err.Error(), "request access") {
+		t.Fatalf("err = %v, want the MFA-reset hint and not the generic one", err)
+	}
+	if exitCodeOf(err) != exitPermission {
+		t.Errorf("exit code = %d, want %d", exitCodeOf(err), exitPermission)
+	}
+}
+
 func TestMFAResetApproveAndCancel_BadIDSendsNothing(t *testing.T) {
 	_, _, calls := mfaResetServer(t, 200, `{}`)
 	resetMFAResetFlags(t)
