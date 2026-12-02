@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/connect"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -321,6 +322,140 @@ func dynamicSecretRowKinds() []govRowKind {
 						require.Equal(w.t, 2, renewedOnTarget(),
 							"a renewal refused by the audit log must put the target back to the expiry on record (renew, then renew back)")
 					},
+				}
+			},
+		},
+	}
+}
+
+// --- item 3: membership and Connect ---
+
+func TestMembershipConnectAuditRows_ChangeCommitsWithItsRowOrIsOwed(t *testing.T) {
+	runGovRowKinds(t, membershipConnectRowKinds())
+}
+
+// membershipIn invites a fresh user under the allowlist mode (state invited) and
+// walks it to state.
+func (w *govWorld) membershipIn(tag, state string) *models.ProjectMembership {
+	w.t.Helper()
+	w.c.SetMembershipValidationMode(ValidationModeAllowlist)
+	u := w.f.user("mem-"+tag, "")
+	m, err := w.c.InviteMember(w.ctx, w.f.projectID, u.ID, "project_viewer", w.f.adminID, 0, false)
+	require.NoError(w.t, err)
+	for _, next := range []string{MembershipIdentityVerified, MembershipProvisioned, MembershipActive} {
+		if m.State == state {
+			break
+		}
+		m, err = w.c.TransitionMembership(w.ctx, w.f.projectID, m.ID, next, w.f.adminID, false)
+		require.NoError(w.t, err)
+	}
+	require.Equal(w.t, state, m.State)
+	return m
+}
+
+func (w *govWorld) membershipState(id uint) string {
+	w.t.Helper()
+	var m models.ProjectMembership
+	require.NoError(w.t, w.f.dbA.First(&m, id).Error)
+	return m.State
+}
+
+// connectWorld gives the world one project-scoped connector.
+func (w *govWorld) connectWorld() {
+	w.c.SetConnectManager(connect.NewManager([]connect.Connector{fakeConnector{name: "gov", val: "v"}}))
+	w.c.SetConnectOwnership(map[string]ConnectOwnership{"gov": {Scope: "project", ProjectID: w.f.projectID}})
+}
+
+func (w *govWorld) viewerRoleID() uint {
+	w.t.Helper()
+	r, err := w.c.Storage().GetRoleByName(w.ctx, "project_viewer")
+	require.NoError(w.t, err)
+	return r.ID
+}
+
+func membershipConnectRowKinds() []govRowKind {
+	transition := func(from, to string) func(w *govWorld, tag string) govTarget {
+		return func(w *govWorld, tag string) govTarget {
+			m := w.membershipIn(tag, from)
+			return govTarget{
+				mutate: func() error {
+					_, err := w.c.TransitionMembership(w.ctx, w.f.projectID, m.ID, to, w.f.adminID, false)
+					return err
+				},
+				committed: func() bool { return w.membershipState(m.ID) == to },
+			}
+		}
+	}
+	grants := func(w *govWorld, prefix string) int64 {
+		return w.count(&models.ConnectRefGrant{}, "connector = ? AND ref_prefix = ?", "gov", prefix)
+	}
+	// refGrant creates a grant on the gov connector, plus another one when
+	// keepAnother, so deleting the first one is a revocation, not an unscoping.
+	refGrant := func(w *govWorld, tag string, keepAnother bool) uint {
+		w.connectWorld()
+		g, err := w.c.CreateConnectRefGrant(w.ctx, w.f.adminID, w.viewerRoleID(), "gov", "del-"+tag, nil)
+		require.NoError(w.t, err)
+		if keepAnother {
+			_, err := w.c.CreateConnectRefGrant(w.ctx, w.f.adminID, w.viewerRoleID(), "gov", "keep-"+tag, nil)
+			require.NoError(w.t, err)
+		}
+		return g.ID
+	}
+	return []govRowKind{
+		{
+			name: "invite-open-mode", eventType: "membership.invited",
+			setup: func(w *govWorld, tag string) govTarget {
+				u := w.f.user("mem-"+tag, "")
+				return govTarget{
+					mutate: func() error {
+						w.c.SetMembershipValidationMode(ValidationModeOpen)
+						defer w.c.SetMembershipValidationMode(ValidationModeAllowlist)
+						_, err := w.c.InviteMember(w.ctx, w.f.projectID, u.ID, "project_viewer", w.f.adminID, 0, false)
+						return err
+					},
+					committed: func() bool {
+						return w.count(&models.ProjectMembership{}, "project_id = ? AND user_id = ?", w.f.projectID, u.ID) > 0
+					},
+				}
+			},
+		},
+		{name: "transition-verify", eventType: "membership.identity_verified", setup: transition(MembershipInvited, MembershipIdentityVerified)},
+		{name: "transition-activate", eventType: "membership.activated", setup: transition(MembershipProvisioned, MembershipActive)},
+		{name: "transition-revoke", eventType: "membership.revoked", owed: true, setup: transition(MembershipActive, MembershipRevoked)},
+		{
+			name: "connect-grant-create", eventType: EventConnectRefGrantCreate,
+			setup: func(w *govWorld, tag string) govTarget {
+				w.connectWorld()
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.CreateConnectRefGrant(w.ctx, w.f.adminID, w.viewerRoleID(), "gov", "new-"+tag, nil)
+						return err
+					},
+					committed: func() bool { return grants(w, "new-"+tag) == 1 },
+				}
+			},
+		},
+		{
+			name: "connect-grant-delete", eventType: EventConnectRefGrantDelete, owed: true,
+			setup: func(w *govWorld, tag string) govTarget {
+				id := refGrant(w, tag, true)
+				return govTarget{
+					mutate:    func() error { return w.c.DeleteConnectRefGrant(w.ctx, w.f.adminID, id) },
+					committed: func() bool { return grants(w, "del-"+tag) == 0 },
+				}
+			},
+		},
+		{
+			// Deleting a connector's last grant unscopes it (every principal may
+			// read it): a widening, so it fails closed.
+			name: "connect-grant-delete-last", eventType: EventConnectRefGrantDelete,
+			setup: func(w *govWorld, tag string) govTarget {
+				w.connectWorld()
+				require.NoError(w.t, w.f.dbA.Where("connector = ?", "gov").Delete(&models.ConnectRefGrant{}).Error)
+				id := refGrant(w, tag, false)
+				return govTarget{
+					mutate:    func() error { return w.c.DeleteConnectRefGrant(w.ctx, w.f.adminID, id) },
+					committed: func() bool { return grants(w, "del-"+tag) == 0 },
 				}
 			},
 		},

@@ -166,6 +166,9 @@ func (h *ConnectHandler) CreateRefGrant(w http.ResponseWriter, r *http.Request) 
 	}
 	g, err := h.coreService.CreateConnectRefGrant(r.Context(), userCtx.UserID, body.RoleID, body.Connector, body.RefPrefix, body.ExpiresAt)
 	if err != nil {
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		msg := err.Error()
 		status := http.StatusBadRequest
 		if !isSafeConnectError(err) {
@@ -198,6 +201,9 @@ func (h *ConnectHandler) DeleteRefGrant(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.coreService.DeleteConnectRefGrant(r.Context(), userCtx.UserID, uint(id)); err != nil {
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		log.Printf("Error deleting connect ref-grant %d: %v", id, err)
 		sendError(w, "ConnectError", clientSafe(err), http.StatusInternalServerError, nil)
 		return

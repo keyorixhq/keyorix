@@ -117,6 +117,9 @@ func (s *ConnectGRPCService) CreateRefGrant(ctx context.Context, req *pb.CreateC
 	}
 	g, err := s.core.CreateConnectRefGrant(ctx, actor.PrincipalID(), uint(req.GetRoleId()), req.GetConnector(), req.GetRefPrefix(), tsToTimePtr(req.GetExpiresAt()))
 	if err != nil {
+		if aerr, ok := auditUnavailableStatus(err); ok {
+			return nil, aerr
+		}
 		msg := err.Error()
 		code := codes.InvalidArgument
 		if !isSafeConnectError(err) {
@@ -145,6 +148,9 @@ func (s *ConnectGRPCService) DeleteRefGrant(ctx context.Context, req *pb.DeleteC
 		return nil, err
 	}
 	if err := s.core.DeleteConnectRefGrant(ctx, actor.PrincipalID(), uint(req.GetId())); err != nil {
+		if aerr, ok := auditUnavailableStatus(err); ok {
+			return nil, aerr
+		}
 		log.Printf("Error deleting connect ref-grant %d: %v", req.GetId(), err)
 		return nil, status.Error(codes.Internal, clientSafe(err))
 	}
