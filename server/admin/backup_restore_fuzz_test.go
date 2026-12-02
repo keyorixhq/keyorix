@@ -118,8 +118,8 @@ func referenceV1Accepts(data []byte, maxEntry, maxTotal int64) bool {
 			continue
 		}
 		var size int64
-		switch {
-		case h.Name == m.DBFile.TarName:
+		switch h.Name {
+		case m.DBFile.TarName:
 			size = m.DBFile.Size
 		default:
 			found := false
