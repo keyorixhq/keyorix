@@ -363,6 +363,14 @@ Next: start the server. The status reads not_proven until a full verification co
 anchor with 'keyorix-server admin audit export-checkpoint' and keep it with the evidence.
 ```
 
+The two `not_proven` sentences above are the command's own text. Read them as "may read `not_proven`
+briefly, then `sealed`". Walked 2026-12-02 on PostgreSQL and SQLite (an acceptance on a 35-event chain,
+then a server start): the first `keyorix audit verify` after the start, before any `--full`, already read
+`SEALED` (exit 4), and so did the next three calls. The acceptance writes the verification state, so a
+start has a trusted one to answer from. `not_proven` is what a request reads while the server has none
+(until its first verification cycle completes), so a script waiting on the seal should accept
+`not_proven` for a short while and treat `sealed` (exit 4) as the settled reading. `valid` does not come back.
+
 Afterwards, offline with the key and the anchor (exit 4, `Error: audit chain verification: SEALED` on stderr):
 
 ```text
@@ -637,7 +645,7 @@ after the break is not notarised: decide soon.
 
    | View | Reads |
    |---|---|
-   | `keyorix audit verify`, `GET /api/v1/audit/verify`, posture | `not_proven` until a full verification completes, then `sealed` (`state_reason` names each seal); `valid` is false |
+   | `keyorix audit verify`, `GET /api/v1/audit/verify`, posture | may read `not_proven` briefly (while the server has no trusted verification state), then `sealed` (`state_reason` names each seal); the first read after a start was already `sealed` on PostgreSQL and SQLite (2026-12-02); `valid` is false |
    | `keyorix-server admin verify-audit --checkpoint-key-file ...` | `Verdict: SEALED`, exit code 4, the seals listed; without the key, BROKEN (a seal is only trusted with the key) |
    | Deleted, altered, moved or replayed seal record, removed seal event, rows removed or put back around the gap | BROKEN, on both verifiers (except a rollback that reads as an unfinished acceptance, section 8) |
 
