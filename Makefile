@@ -30,11 +30,15 @@ BUILD_DATE?=$(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT
 # exact value to use.
 TRUST_UPDATE_KEYS?=
 TRUST_LICENSE_KEYS?=
+# Shared by the server (VERSION_LDFLAGS) and the CLI (CLI_VERSION_LDFLAGS): both link
+# pkg/trust and call trust.DefaultRegistry(). cli/cmd/trust_ldflags_test.go fails if the CLI
+# loses either flag.
+TRUST_LDFLAGS=-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=$(TRUST_UPDATE_KEYS) -X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=$(TRUST_LICENSE_KEYS)
 # Inject the build identity into keyorix-server plus the shared internal/version package
 # (read by the server's /health + /system/info). Commit is deterministic per source
 # revision, so release builds stay reproducible: BUILD_DATE is the commit date, never the
 # wall clock.
-VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/internal/version.Version=$(VERSION) -X github.com/keyorixhq/keyorix/internal/version.Commit=$(GIT_COMMIT) -X github.com/keyorixhq/keyorix/internal/version.BuildDate=$(BUILD_DATE) -X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=$(TRUST_UPDATE_KEYS) -X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=$(TRUST_LICENSE_KEYS)
+VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/internal/version.Version=$(VERSION) -X github.com/keyorixhq/keyorix/internal/version.Commit=$(GIT_COMMIT) -X github.com/keyorixhq/keyorix/internal/version.BuildDate=$(BUILD_DATE) $(TRUST_LDFLAGS)
 LDFLAGS=-ldflags "$(VERSION_LDFLAGS)"
 # RELEASE_LDFLAGS additionally strips the symbol table + DWARF debug info (-s -w):
 # makes the keyorix-server binary substantially smaller. Only the `release` target uses this — build-cli/
@@ -45,9 +49,10 @@ RELEASE_LDFLAGS=-ldflags "-s -w $(VERSION_LDFLAGS)"
 # The new CLI (cli/) is a separate Go module (ADR-108 Decision A) with its own build
 # identity package, cli/internal/cliversion -- it cannot see internal/cli.version or
 # internal/version, and must not: importing either would violate the no-server-deps
-# guarantee cli/internal/depguard enforces. No commit/trust keys: the thin CLI has no
-# air-gap update/license verification surface of its own.
-CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION)
+# guarantee cli/internal/depguard enforces. No commit, but it DOES carry the pkg/trust keys:
+# `bundle verify|import` and `license install|status` verify offline through
+# trust.DefaultRegistry(), which is empty (everything refused) unless these -X flags embed keys.
+CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION) $(TRUST_LDFLAGS)
 CLI_LDFLAGS=-ldflags "$(CLI_VERSION_LDFLAGS)"
 CLI_RELEASE_LDFLAGS=-ldflags "-s -w $(CLI_VERSION_LDFLAGS)"
 # migrate/ (keyorix-migrate) is likewise its own Go module (ADR-108) with its own build
