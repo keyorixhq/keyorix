@@ -91,3 +91,111 @@ and PostgreSQL 16 (2026-10-22): every check passed, including a DEK rotation bef
 upgrade. Both releases are epoch 2, so v0.96.1 started on the upgraded data and served it.
 The rollback paths that came out of that run, including restoring the pre-upgrade backup
 in place, are in [upgrade-rollback.md](upgrade-rollback.md).
+
+## v0.96.3 -> v0.97.0 (2026-12-02), SQLite
+
+Previous release `v0.96.3` (`b9ef49625`) to published release `v0.97.0` (`2695b6f52`), natively
+on a laptop (no container engine). Both `keyorix-server` binaries and the v0.97.0 CLI were
+built from the tags with plain `go build` (so `--version` prints `dev`); the drill script is
+the one on main (`a2cbc32eb`).
+
+```sh
+go build -o "$BIN/server-v0.96.3" ./server        # in a clone at v0.96.3
+go build -o "$BIN/server-v0.97.0" ./server        # in a clone at v0.97.0
+(cd cli && GOWORK=off go build -o "$BIN/keyorix-v0.97.0" .)
+
+DRILL_OLD_SERVER_BIN="$BIN/server-v0.96.3" DRILL_SERVER_BIN="$BIN/server-v0.97.0" \
+DRILL_CLI_BIN="$BIN/keyorix-v0.97.0" scripts/drills/upgrade.sh
+```
+
+Result: every check passed, ending `UPGRADE DRILL PASSED` (106 s). The steps, in order:
+
+```
+==> verify the seed on the OLD release          (v0.96.3)
+    ok: admin MFA login
+    ok: 3 secrets decrypt to the seeded values (secret 1 at its latest version)
+    ok: secret 1 still has its 3 versions
+    ok: share intact
+    ok: machine token still authenticates and reads
+==> pre-upgrade backup with the OLD binary (server stopped; the rollback leg restores it)
+    ok: archive 19695 bytes
+    ok: verify-audit VALID (inst, 70 chained events)
+==> start the NEW binary on the OLD data        (v0.97.0, in place)
+    ok: no error lines at startup
+==> verify the seed on the NEW release
+    ok: (the same five checks)
+==> write after the upgrade
+    ok: post-upgrade write + read
+==> verify-audit with the NEW binary
+    ok: verify-audit VALID (inst, 87 chained events)
+    ok: audit trail grew: 70 -> 87 chained events
+==> downgrade probe: the OLD binary on the migrated data
+    ok: old binary refused the migrated database with the schema-epoch message
+==> rollback: restore the pre-upgrade backup into the OLD binary (4B)
+    ok: restore finished; its own verify-audit said VALID
+==> start the OLD binary on the restored data and verify the seed
+    ok: (the same five checks)
+    ok: post-upgrade write is absent: the recovery point is the pre-upgrade backup
+    ok: verify-audit VALID (inst, 80 chained events)
+```
+
+The v0.97.0 start logged the one-off audit index build (`audit index build: creating
+idx_audit_events_event_time_id ... done in 0s` and three more indexes), `INFO: audit
+durability: strict` and the first checkpoint (`Audit checkpoint written: #2 head=77 events=77`);
+no error line. The 80 events after the rollback are the 70 restored ones plus the logins and
+reads of the verification itself.
+
+A second run of the same drill, with `keyorix audit verify` (the CLI, against the running
+server) and the `system_metadata` schema rows read at three points, also passed. Only those
+read-outs differ from `upgrade.sh`:
+
+| point | `keyorix audit verify` | `schema_epoch` / `schema_min_compatible_epoch` |
+|---|---|---|
+| v0.96.3 before the upgrade | `VALID`, 69 chained events, 0 unchained, head id 69 | 2 / 2 |
+| v0.97.0 after the in-place upgrade | `VALID`, 85 chained events, 0 unchained, head id 85; "every row through id 77 re-hashed" (the whole pre-upgrade history, under the new binary) | 10 / 3 |
+| v0.96.3 after the rollback | `VALID`, 80 chained events, 0 unchained | 2 / 2 |
+
+The old binary's refusal on the migrated data is the ADR-101 floor (3 is above its epoch 2); the
+way back is the restore the drill performs, and the epoch rows above show it returns the
+database to 2 / 2.
+
+## v0.96.3 -> v0.97.0 (2026-12-02), PostgreSQL
+
+The same two binaries and drill script as the SQLite run above, against an empty PostgreSQL
+database (the URL in a 0600 file passed as `DRILL_PG_DSN_FILE`, removed afterwards; the
+database was dropped at the end):
+
+```sh
+DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=./pg-dsn.txt \
+DRILL_OLD_SERVER_BIN="$BIN/server-v0.96.3" DRILL_SERVER_BIN="$BIN/server-v0.97.0" \
+DRILL_CLI_BIN="$BIN/keyorix-v0.97.0" scripts/drills/upgrade.sh
+```
+
+Result: every check passed, ending `UPGRADE DRILL PASSED` (106 s). This run also had the
+`keyorix audit verify` and `system_metadata` read-outs (the drill itself is unchanged
+otherwise). What differs from SQLite:
+
+```
+    ok: log carries the 6c audit durability line            (v0.97.0 start, UPGRADING.md 6c)
+    ok: verify-audit VALID (inst, 69 chained events)        (pre-upgrade backup, v0.96.3)
+    ok: verify-audit VALID (inst, 86 chained events)        (v0.97.0 after the post-upgrade write)
+    ok: audit trail grew: 69 -> 86 chained events
+    ok: public schema emptied (documented step for a v0.96.x restore)
+    ok: restore finished; its own verify-audit said VALID
+    ok: post-upgrade write is absent: the recovery point is the pre-upgrade backup
+    ok: verify-audit VALID (inst, 78 chained events)        (v0.96.3 after the rollback)
+```
+
+| point | `keyorix audit verify` | `schema_epoch` / `schema_min_compatible_epoch` |
+|---|---|---|
+| v0.96.3 before the upgrade | `VALID`, 68 chained events, 0 unchained, head id 68 | 2 / 2 |
+| v0.97.0 after the in-place upgrade | `VALID`, 84 chained events, 0 unchained, head id 84; "every row through id 76 re-hashed" | 10 / 3 |
+| v0.96.3 after the rollback | `VALID`, 78 chained events, 0 unchained | 2 / 2 |
+
+Audit chain continuity across the upgrade: the chain verified from the first row to the head
+under v0.97.0 after the v0.96.3 rows were written (the full re-walk covers rows 1 to 76, all
+written by v0.96.3), and the head moved forward from 68 to 84 without a gap or an unchained
+event. The old binary again refused the migrated database with the schema-epoch message, and
+in-place restore needed the emptied `public` schema, as in `upgrade-rollback.md` 4B.
+
+Not covered by this run: the container image and kind variants (pending e2e VM).

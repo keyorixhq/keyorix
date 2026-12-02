@@ -158,9 +158,13 @@ func (s *Service) reportKeySet(res *keyfiles.ReconcileResult) {
 }
 
 // recordKeySetEvent writes a key-set audit event through the Service's audit
-// sink. Best-effort, like auditKeyProviderDowngrade: the key-file change it
-// reports has already happened, and the WARN log line above it stays the
-// record when no sink is wired or the write fails.
+// sink. Best-effort, like auditKeyProviderDowngrade, and deliberately so
+// (#4720): the key-file change it reports (keyfiles' manifest write or staged
+// renames) is already durable when this runs, and the next start finds a
+// coherent set with nothing left to report, so failing this start over the
+// write would lose the record just the same and add a refused boot. The WARN
+// log line stays the record when no sink is wired or the write fails.
+// TestReconcileKeySet_AuditSinkFailureIsBestEffort pins this.
 func (s *Service) recordKeySetEvent(eventType, description string) {
 	s.auditSinkMu.RLock()
 	sink := s.auditSink

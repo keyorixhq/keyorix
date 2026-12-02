@@ -1,0 +1,13 @@
+diff --git a/internal/secretenv/secretenv.go b/internal/secretenv/secretenv.go
+index 42e60ba9e..f072ef84a 100644
+--- a/internal/secretenv/secretenv.go
++++ b/internal/secretenv/secretenv.go
+@@ -267,7 +267,7 @@ func ReadCapped(f *os.File, info os.FileInfo) ([]byte, error) {
+ // (internal/crypto/passphrase.go), so KEYORIX_MASTER_PASSWORD_FILE and
+ // --passphrase-file derive the same KEK from the same file.
+ func trimOneTerminator(s string) string {
+-	return strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r")
++	return strings.TrimSuffix(strings.TrimSuffix(s, "\r"), "\n")
+ }
+ 
+ // unwrapPathError drops the path prefix os errors carry (the caller already

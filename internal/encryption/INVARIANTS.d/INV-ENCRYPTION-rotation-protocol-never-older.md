@@ -10,7 +10,9 @@
   `rotation_protocol_test.go:TestRotateDEKWithSweep_RefusesNewerRecordedRotationProtocol`,
   `rotation_protocol_unit_test.go`, `sweep_verify_postgres_test.go:TestDEKEpoch_Postgres_StartRecordsRotationProtocol`
   (pg-gated), `rotation_protocol_sqlite_start_test.go:TestStartDEKEpochGuard_SQLiteRecordsRotationProtocol`,
-  `server/sqlite_rotation_protocol_integration_test.go` (the real server binary on SQLite). **Not covered**: binaries that predate the marker (v0.96.x, protocol 1) never read
+  `server/sqlite_rotation_protocol_integration_test.go` (the real server binary on SQLite),
+  `server/admin/encryption_audit_failclosed_test.go:TestRotateCommands_NewerRotationProtocol_RefusedBeforeAuditWrite`
+  (the admin commands refuse before their audit-first write, #4720). **Not covered**: binaries that predate the marker (v0.96.x, protocol 1) never read
   it; for them the runbook rule "never rotate with an admin binary older than the servers"
   (docs/operator/key-rotation-runbook.md) is the only protection. Bump `dekRotationProtocol`
   with any rotation change an older binary would get wrong.

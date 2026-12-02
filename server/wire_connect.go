@@ -65,16 +65,26 @@ func resolveConnectorOwnership(ctx context.Context, st corestorage.Storage, conn
 				problems = append(problems, fmt.Sprintf("%s: project %q not found: %v", cn.Name, cn.Project, perr))
 				continue
 			}
-			created, cerr := st.CreateConnectorProjectBinding(ctx, &models.ConnectorProjectBinding{
-				Connector:   cn.Name,
-				ProjectID:   project.ID,
-				ProjectName: project.Name,
+			// The binding and its audit event commit together (#4720): an audit
+			// outage leaves no unaudited binding and fails this boot, and the next
+			// boot resolves the connector again.
+			var created *models.ConnectorProjectBinding
+			cerr := st.WithTransaction(ctx, func(tx corestorage.Storage) error {
+				var err error
+				created, err = tx.CreateConnectorProjectBinding(ctx, &models.ConnectorProjectBinding{
+					Connector:   cn.Name,
+					ProjectID:   project.ID,
+					ProjectName: project.Name,
+				})
+				if err != nil {
+					return err
+				}
+				return auditConnectorProjectBindingCreate(ctx, tx, created, "boot-time first resolution")
 			})
 			if cerr != nil {
 				problems = append(problems, fmt.Sprintf("%s: failed to persist project binding: %v", cn.Name, cerr))
 				continue
 			}
-			auditConnectorProjectBindingCreate(ctx, st, created, "boot-time first resolution")
 			ownership[cn.Name] = core.ConnectOwnership{Scope: "project", ProjectID: created.ProjectID}
 		case err != nil:
 			problems = append(problems, fmt.Sprintf("%s: %v", cn.Name, err))
@@ -106,13 +116,12 @@ func resolveConnectorOwnership(ctx context.Context, st corestorage.Storage, conn
 // connectOwnershipSatisfied) regardless of which door the write comes through.
 // This unattended boot-time path was originally paired with a second call site,
 // the now-deleted RemoteStorage proxy's write; source distinguishes call sites
-// in the Description in case a second one is reintroduced. A logging
-// failure here does not fail boot — the binding itself already persisted
-// successfully — but is surfaced loudly (SECURITY-prefixed, matching
-// internal/core's own emitAudit convention) since a silently-dropped audit
-// write for an authorization-input change is exactly the kind of gap this
-// branch exists to close.
-func auditConnectorProjectBindingCreate(ctx context.Context, st corestorage.Storage, b *models.ConnectorProjectBinding, source string) {
+// in the Description in case a second one is reintroduced. It runs in the
+// binding's own transaction and returns the write error, so a failed write
+// rolls the binding back and fails boot (#4720): a silently-dropped audit write
+// for an authorization-input change is exactly the kind of gap this branch
+// exists to close.
+func auditConnectorProjectBindingCreate(ctx context.Context, st corestorage.Storage, b *models.ConnectorProjectBinding, source string) error {
 	t := true
 	event := &models.AuditEvent{
 		EventType:   core.EventConnectorProjectBindingCreate,
@@ -126,8 +135,9 @@ func auditConnectorProjectBindingCreate(ctx context.Context, st corestorage.Stor
 	// nil) -- an unattended boot-time binding-creation event with no actor, same shape as the
 	// anomaly.go auditBusinessHoursConfig site.
 	if err := st.LogAuditEvent(ctx, event); err != nil {
-		log.Printf("SECURITY: failed to persist audit event %q for connector %q: %v", core.EventConnectorProjectBindingCreate, b.Connector, err)
+		return fmt.Errorf("write the %s audit event: %w", core.EventConnectorProjectBindingCreate, err)
 	}
+	return nil
 }
 
 // connectOwnershipKeySetMismatch returns every connector name whose presence in

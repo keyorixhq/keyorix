@@ -333,16 +333,11 @@ func moveAsideSQLiteDB(dbPath, ts string, overwrite bool) error {
 // finishRestore runs the steps after the install: the audit events the
 // restore owes, the rollback-protection witness, the encryption of any
 // plaintext credential column an older archive carried, then the journal's
-// removal.
-func finishRestore(cfg *config.Config, journalPath string, j restorejournal.Journal) error {
-	recordAdminAction(cfg, "admin.restore_completed", j.CompletedEvent, true)
-	if j.WitnessValue != "" {
-		if _, werr := auditverify.WriteWitnessIfHigher(j.WitnessPath, j.WitnessValue); werr != nil {
-			fmt.Printf("note: could not update the rollback-protection witness file: %v\n", werr)
-		}
-	}
-	if j.RollbackOverrideEvent != "" {
-		recordAdminAction(cfg, "admin.restore_rollback_override", j.RollbackOverrideEvent, true)
+// removal. recovered, when not empty, is the admin.restore_recovered event of a
+// --recover that rolled forward, written before the journal goes too.
+func finishRestore(cfg *config.Config, journalPath string, j restorejournal.Journal, recovered string) error {
+	if err := recordRestoreEvents(cfg, journalPath, j); err != nil {
+		return err
 	}
 	// Before the journal goes: a failure here keeps it, so the server stays
 	// refused and --recover retries the encryption instead of the restore
@@ -354,6 +349,11 @@ func finishRestore(cfg *config.Config, journalPath string, j restorejournal.Jour
 	}
 	if err := restoreStepHook("finishing"); err != nil {
 		return err
+	}
+	if recovered != "" {
+		if err := auditAdminAction(cfg, "admin.restore_recovered", recovered); err != nil {
+			return restoreAuditError(journalPath, err)
+		}
 	}
 	if err := restorejournal.Remove(journalPath); err != nil {
 		return fmt.Errorf("the restore is complete, but its journal could not be removed (%w) -- the server refuses "+
@@ -371,6 +371,36 @@ func finishRestore(cfg *config.Config, journalPath string, j restorejournal.Jour
 func restoreInterruptedError(journalPath string, err error) error {
 	return fmt.Errorf("%w -- the restored data is committed but not every key file is installed; the journal %s is "+
 		"kept and the server refuses to start until `keyorix-server admin restore --recover` completes the restore", err, journalPath)
+}
+
+// recordRestoreEvents writes the audit events a committed restore owes and
+// advances the rollback-protection witness. It runs while the journal still
+// exists: a failed write keeps it (restoreAuditError), so the server refuses
+// to start and --recover writes the events again. admin.restore_rollback_override
+// is the only record that the restore undid later revocations (#4720), so it
+// must not be lost; a retry may repeat admin.restore_completed, never drop it.
+func recordRestoreEvents(cfg *config.Config, journalPath string, j restorejournal.Journal) error {
+	if err := auditAdminAction(cfg, "admin.restore_completed", j.CompletedEvent); err != nil {
+		return restoreAuditError(journalPath, err)
+	}
+	if j.WitnessValue != "" {
+		if _, werr := auditverify.WriteWitnessIfHigher(j.WitnessPath, j.WitnessValue); werr != nil {
+			fmt.Printf("note: could not update the rollback-protection witness file: %v\n", werr)
+		}
+	}
+	if j.RollbackOverrideEvent != "" {
+		if err := auditAdminAction(cfg, "admin.restore_rollback_override", j.RollbackOverrideEvent); err != nil {
+			return restoreAuditError(journalPath, err)
+		}
+	}
+	return nil
+}
+
+// restoreAuditError is what a failed audit write after the commit point returns.
+func restoreAuditError(journalPath string, err error) error {
+	return fmt.Errorf("%w -- the restored data is committed, but the restore is not recorded in the audit chain yet; "+
+		"the journal %s is kept and the server refuses to start until `keyorix-server admin restore --recover` "+
+		"records it", err, journalPath)
 }
 
 // clearPostgresRestoreTarget empties every table the model registry defines,
@@ -475,13 +505,19 @@ func runAdminRestoreRecover(cfg *config.Config) error {
 	}
 	if !forward {
 		discardStagedEntries(j.Entries)
+		// Recorded before the journal goes: a failed write keeps it, and the
+		// next --recover discards again (idempotent) and records it then.
+		if err := auditAdminAction(cfg, "admin.restore_recovered",
+			fmt.Sprintf("rolled back an interrupted restore started %s (its data was never committed)", j.Timestamp)); err != nil {
+			return fmt.Errorf("%w -- the restore's data was never committed and its staged files were removed, but the "+
+				"rollback is not recorded in the audit chain yet; the journal %s is kept and the server refuses to start "+
+				"until `keyorix-server admin restore --recover` records it", err, journalPath)
+		}
 		if err := restorejournal.Remove(journalPath); err != nil {
 			return err
 		}
 		fmt.Println("Rolled back: the restore's data was never committed. The key files and the database are unchanged " +
 			"from before the restore; its staged files were removed.")
-		recordAdminAction(cfg, "admin.restore_recovered",
-			fmt.Sprintf("rolled back an interrupted restore started %s (its data was never committed)", j.Timestamp), true)
 		return nil
 	}
 
@@ -492,12 +528,11 @@ func runAdminRestoreRecover(cfg *config.Config) error {
 		}
 		return restoreInterruptedError(journalPath, err)
 	}
-	if err := finishRestore(cfg, journalPath, j); err != nil {
+	if err := finishRestore(cfg, journalPath, j,
+		fmt.Sprintf("completed an interrupted restore started %s (its data had been committed)", j.Timestamp)); err != nil {
 		return err
 	}
 	fmt.Println("Rolled forward: the restore's data was committed; its key files are now installed (originals kept as *.pre-restore-" + j.Timestamp + ").")
-	recordAdminAction(cfg, "admin.restore_recovered",
-		fmt.Sprintf("completed an interrupted restore started %s (its data had been committed)", j.Timestamp), true)
 	if j.Backend == "postgres" {
 		return verifyRestoredAuditPostgres(cfg)
 	}
