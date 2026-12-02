@@ -1,0 +1,1 @@
+internal/docsdrift/migratecheck_exempt_columns_test.go	docs/SELF_HOSTING.md,docs/operator/drill-sqlite-to-postgres.md,scripts/migrate/sqlite-to-pg-check.sh,scripts/migrate/migratecheck/main.go	migratecheck deliberateColumns vs the docs that list them
