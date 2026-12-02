@@ -476,6 +476,9 @@ option there, but it does not bundle the key-material files.
   (`keyorix bundle verify`) against the embedded, pinned `ed25519` public
   key before `import` — this is the offline equivalent of image-digest
   verification, and skipping it defeats the entire point of a signed bundle.
+  Caveat (2026-12-02): a published release cannot do this yet; see
+  [embedded-keys-caveat.md](embedded-keys-caveat.md).
+  <!-- EMBEDDED-KEY-CAVEAT -->
 - **Pin a release tag, not `latest`**, in production
   (`docker-compose.yml` image tags) — `latest` makes an upgrade
   non-reproducible and complicates rollback.
