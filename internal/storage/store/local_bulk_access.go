@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -14,6 +15,9 @@ import (
 
 func (ls *LocalStorage) CreateRejectionReasonTemplate(ctx context.Context, t *models.RejectionReasonTemplate) error {
 	if err := ls.db.WithContext(ctx).Create(t).Error; err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: %v", storage.ErrDuplicateRejectionReasonTemplateName, err)
+		}
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return nil
