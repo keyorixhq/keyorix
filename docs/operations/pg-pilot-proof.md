@@ -15,7 +15,9 @@ under test. Exit codes are the commands' own.
 
 ## Verdict
 
-See "Verdict" at the end of the page (filled in after items 1 to 4).
+**PG PILOT PROOF: PASS (items 1-4)** on PostgreSQL 16.16, native binaries, loopback, `sslmode=disable`.
+What this does not cover is listed under "Pending e2e VM". Details: items 1 to 4 below; the drills
+that back them are under "Existing drills".
 
 ## 1. Fresh install on PostgreSQL
 
@@ -235,3 +237,32 @@ Fresh instance, anchor and checkpoint key exported, then `DELETE FROM audit_even
 Item 4: **PASS** (4a, 4b, 4c). The runbooks match the product on PostgreSQL; the three wording points
 (4.24, 4.31, 4.34) are corrections for `audit-chain-break-runbook.md`, listed in the session report
 because that page belongs to AUDIT-OPS-TAILS-DEC-1.
+
+## Existing drills, run on PostgreSQL in the same session
+
+Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
+(none was broken):
+
+| Drill | Result |
+|---|---|
+| `backup-restore.sh` (live backup, tampered archive, stale backup refused, restore into a fresh host, anchor, boot) | `BACKUP/RESTORE DRILL PASSED` |
+| `key-rotation.sh` (DEK dry run, live refusal, SIGKILL during rotation x6, `rotate-kek`, provider migration, pre-rotation archive) | `KEY ROTATION DRILL PASSED` |
+| `kek-archive.sh` (archive before and after `rotate-kek`, `--allow-rollback`) | `KEK ARCHIVE DRILL PASSED` |
+| `recover-admin.sh` (j5, with refusals and the confined setup session) | `RECOVER ADMIN DRILL PASSED` |
+| `accept-loss.sh` (deleted row, plan, seal, `rotate-kek` carry-over, resume; step 6 is `SKIP postgres`, no host witness file) | `ACCEPT-LOSS DRILL PASSED` |
+
+## Pending e2e VM (not proven here)
+
+- TLS `verify-full` (or `verify-ca`) to PostgreSQL, and `admin validate --posture` reporting
+  "No deviations found" on a TLS-verified database (1.6 shows the `sslmode=disable` deviation instead).
+- Container (compose) and Helm/Kubernetes variants of the install, backup, restore and rotation.
+- Several replicas on one database (key-set distribution, the epoch fence, an older admin binary).
+- SSO accounts in the lost-admin walk; PostgreSQL 17.
+- Interactive prompts (`Password:`, `Authenticator code`): the walk had no terminal and used the
+  documented environment variables.
+
+## Not run, by choice
+
+- A cloud or managed PostgreSQL, PITR and replica lag (section 5 of the audit-chain-break runbook
+  names them as evidence sources): no such service in the sandbox.
+- No timings or sizes are recorded on this page.
