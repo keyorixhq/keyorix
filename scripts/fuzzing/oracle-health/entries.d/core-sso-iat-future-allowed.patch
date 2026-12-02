@@ -1,0 +1,13 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+index 1e70228d3..8e160e393 100644
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -1443,7 +1443,7 @@ func (c *KeyorixCore) verifyIDToken(ctx context.Context, p *SSOProvider, expecte
+ 		// the long-lived-bearer-token replay surface a max-age check would
+ 		// otherwise guard against (docs/findings/
+ 		// 2026-09-23-FINDING-oidc-future-iat-and-crit.md).
+-		jwt.WithIssuedAt(),
++
+ 		// Without this, golang-jwt reads the real wall clock directly for
+ 		// exp/nbf/iat-future, independent of and unsynchronized with every
+ 		// other auth-adjacent expiry check on KeyorixCore (session/PAT/
