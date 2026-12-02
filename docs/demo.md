@@ -46,14 +46,18 @@ the script attached and stops the server on Ctrl-C.
 Demo-only settings the script writes to the demo's own config: the anomaly detector runs every 15
 seconds instead of hourly, loopback is a trusted proxy (so a script can present another client
 address), break-glass is on, a local stand-in CI issuer is trusted for the OIDC scenario, and the
-dynamic-secret sweeper runs every 10 seconds. None of this is a production recommendation.
+dynamic-secret sweeper runs every 10 seconds with a loopback PostgreSQL allowed as a target even
+without TLS (the dynamic-credentials scenario's database). None of this is a production
+recommendation.
 
 One side effect of the 15-second cadence: every detector pass writes an
 `admin_job.anomaly_alerts_run` audit row (actor `system`), four rows a minute with nobody using
-the demo. Dashboard Recent Activity hides them; the Audit page does not (#4807), so use its
-Human or Machine toggle, or the event-type filter, to look at people and machines only. The
-dashboard's Audit Events (30d), the Audit page's event total and the audit chain head all count
-them, so those three numbers only match at the same moment.
+the demo. The audit list hides them by default (#4829), and so does dashboard Recent Activity:
+`keyorix audit logs` and the list behind the Audit page show people and machines only, and
+`--event-type admin_job.anomaly_alerts_run` (or `include_system_jobs=true` on the API) brings
+the rows back. `keyorix audit export`, `keyorix audit verify`, the audit chain head and the
+dashboard's Audit Events (30d) still count them, so the Audit page's event total runs below
+those three numbers by the number of passes so far.
 
 ### Seeding a server you started yourself (hosted demo kits)
 
@@ -88,15 +92,17 @@ clean. There is exactly one deliberate, explainable gap:
 
 `scripts/demo/trigger-anomaly.sh status` prints `calm: 0 open anomalies`.
 
-The calm has a budget. The two volume rules count every row of a secret's access log in their
-window, not only value reads (`keyorix secret access-log --id N` lists them; create, rotate,
-update, `versions_list` and `read` all count, #4808). The seed leaves `stripe-api-key`, the
-secret a walk opens first, with 5 rows. 10 rows within an hour raise `frequency_spike` and more
-than 20 within 24 hours raise `cumulative_rate` (both medium: the dashboard Security tile turns
-into Alerts). A visit to a secret's detail page adds one `versions_list` row and each Reveal adds
-one `read` row; nothing else on that page is logged. Keep to about four more accesses of one
-secret in the first hour, and after a rehearsal wipe and re-seed (`native-down.sh --wipe`, then
-`native-up.sh`, about 90 seconds) instead of reusing the demo.
+The calm has a budget. The two volume rules count only value reads, the `read` rows of a
+secret's access log (`keyorix secret access-log --id N` lists them); create, rotate, update,
+`versions_list` and `metadata_read` rows do not count (#4829). The seed leaves `stripe-api-key`,
+the secret a walk opens first, with 2 reads. 10 reads within an hour raise `frequency_spike` and
+more than 20 within 24 hours raise `cumulative_rate` (both medium: the dashboard Security tile
+turns into Alerts); today `cumulative_rate` counts each read of the last hour twice and so
+arrives with `frequency_spike` at 11 reads (#4941). A visit to a secret's detail page adds a
+`versions_list` row, which does not count, and each Reveal adds one `read` row. Keep to about
+seven more Reveals or reads of one secret in the first hour, and after a rehearsal wipe and
+re-seed (`native-down.sh --wipe`, then `native-up.sh`, about 90 seconds) instead of reusing the
+demo.
 
 The Compliance "Audit chain verified" tile and `keyorix audit verify` read the same chain but not
 at the same moment. A Compliance request re-walks the chain when its last check is more than 5
@@ -151,8 +157,10 @@ produces its evidence, and that each reset returns to zero open anomalies.
 
 Readiness walk of the running native demo: `scripts/demo/check.sh --url http://127.0.0.1:18490 --no-ui`.
 It finds `.demo-native/state.env` by itself (the file whose `DEMO_URL` matches `--url`), or take
-`--state FILE`. On a fresh demo it is strict: any open anomaly alert, or a second compliance gap,
-fails. After reads or scenarios have run, add `--used`: open `new_user`/`new_ip` alerts from those
+`--state FILE`. On a demo that has just come up it takes about 4 minutes, because it waits until
+the server has been up 6 minutes before it counts open anomalies; its own scratch viewer
+(`mfa-demo`) is not counted. On a fresh demo it is strict: any other open anomaly alert, or a
+second compliance gap, fails. After reads or scenarios have run, add `--used`: open `new_user`/`new_ip` alerts from those
 reads are then a printed WARN (exit 0), while any other alert still fails.
 
 ## 4. Scenario catalogue
@@ -160,6 +168,8 @@ reads are then a printed WARN (exit 0), while any other alert still fails.
 Each scenario is a repeatable script (`scripts/demo/scenario-<name>.sh`, secrets never on a command
 line) with a short talk track. They share the native demo's state file; run them in any order.
 Afterwards `trigger-anomaly.sh reset` clears the low "first observed" alerts they cause.
+`scripts/demo/catalogue-check.sh [name ...]` runs them all against the running demo and prints one
+PASS, FAIL, PENDING (needs Docker or kind) or SKIPPED (an input is missing) line each.
 
 **1. Tamper-evident audit** (`scenario-tamper-audit.sh`). "An insider with database access edits
 one audit row. The chain breaks at exactly that row, the posture control turns to a gap, and

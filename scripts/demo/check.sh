@@ -534,12 +534,15 @@ step_admin_login() {
 }
 
 # classify_open_anomalies: splits the open (unacknowledged) alerts, minus check.sh's own
-# scratch secret, into ANOM_EXPECTED (new_user / new_ip: what earlier reads of a USED demo
-# cause) and ANOM_OTHER (anything else). Returns 1 with a message when the API call fails.
+# scratch secret and its own scratch viewer (mfa-demo, which step_mfa creates and reads
+# db-password as: on the native demo's 15 s detector cadence that read is flagged
+# new_user/new_ip/off_hours within the 6-minute wait), into ANOM_EXPECTED (new_user / new_ip:
+# what earlier reads of a USED demo cause) and ANOM_OTHER (anything else). Returns 1 with a
+# message when the API call fails.
 ANOM_EXPECTED="" ANOM_OTHER=""
 classify_open_anomalies() {
   local open
-  open="$(demo_open_anomalies "$SERVER_URL" "$ADMIN_TOKEN" | awk '$5 != "check-secret"')"
+  open="$(demo_open_anomalies "$SERVER_URL" "$ADMIN_TOKEN" | awk '$5 != "check-secret" && $4 != "mfa-demo"')"
   case "$open" in
     ERROR*) echo "GET /api/v1/audit/anomalies failed (${open#ERROR })"; return 1 ;;
   esac
@@ -971,7 +974,8 @@ step_ui() {
 # "seed activity") or fixed at its source (class "detector false positive"); anything
 # still open here is a new regression, or a real finding (a high-severity alert, a
 # spike) that the demo must explain and the seed must not trigger. check.sh's own
-# scratch secret ("check-secret") is ignored: it is created after the seed's pass.
+# scratch secret ("check-secret") and scratch viewer ("mfa-demo") are ignored: both are
+# created, and read, after the seed's pass.
 step_no_open_anomalies() {
   local up
   up="$(demo_uptime_seconds "$SERVER_URL" "$ADMIN_TOKEN")" || { echo "could not read the server uptime from GET /api/v1/system/info (detail above)"; return 1; }

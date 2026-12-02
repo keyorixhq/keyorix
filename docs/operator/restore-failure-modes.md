@@ -14,7 +14,10 @@ journal"). Older releases (v0.96.x and earlier) installed the archive's key file
 ## The order
 
 1. **Checks.** Archive signature, schema epoch, key-file set, rollback protection. Nothing
-   is written.
+   is written. Restore also reads the whole archive file first and refuses it if any entry
+   differs from the size and SHA-256 its manifest declares or the gzip checksum over the
+   stream fails, so a flipped, truncated or appended byte anywhere in the file (a failing
+   USB stick, say) is refused, in the current and the legacy v1 format alike.
 2. **Stage.** Each archive key file is written and fsynced next to its target as
    `<path>.restoring-<random>`, and so is the key-set manifest that records them
    (`keyset.manifest.json`: their SHA-256 hashes, one generation past the replaced

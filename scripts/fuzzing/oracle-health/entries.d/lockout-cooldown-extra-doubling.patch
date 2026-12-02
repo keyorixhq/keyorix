@@ -1,0 +1,13 @@
+diff --git a/internal/core/login_lockout.go b/internal/core/login_lockout.go
+index e42a91a28..bcf2fd9bf 100644
+--- a/internal/core/login_lockout.go
++++ b/internal/core/login_lockout.go
+@@ -83,7 +83,7 @@ func (c *KeyorixCore) accountFailuresSpent(u *models.User) bool {
+ // exponential backoff BaseCooldown * 2^(n-1), capped at MaxCooldown.
+ func (p LoginLockoutPolicy) cooldownFor(lockoutCount int) time.Duration {
+ 	cd := p.BaseCooldown
+-	for i := 1; i < lockoutCount && cd < p.MaxCooldown; i++ {
++	for i := 1; i <= lockoutCount && cd < p.MaxCooldown; i++ {
+ 		cd *= 2
+ 	}
+ 	if cd > p.MaxCooldown {
