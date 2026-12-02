@@ -249,6 +249,26 @@ func TestCheck_UsedDemoStillFailsOnOtherAlerts(t *testing.T) {
 	}
 }
 
+// DEMO-REHEARSAL-4: check.sh's own scratch viewer (mfa-demo, step_mfa) reads db-password, and on
+// the native demo's 15 s detector cadence those reads raised new_user, new_ip and off_hours alerts
+// that failed check.sh's own "no open anomalies" step on a fresh demo. Its alerts are ignored;
+// an alert for a seeded principal on the same demo is not.
+func TestCheck_FreshDemoIgnoresItsOwnScratchViewer(t *testing.T) {
+	e := newCheckEnv(t)
+	e.writeNativeState(t, filepath.Join(e.root, ".demo-native", "state.env"), e.url)
+	e.api.setAlerts(alert(1, "new_user", "low", "mfa-demo"), alert(2, "new_ip", "low", "mfa-demo"), alert(3, "off_hours", "medium", "mfa-demo"))
+	out, code := e.run(t, "admin login|no open anomalies", "--url", e.url)
+	if code != 0 || !strings.Contains(out, "no open anomaly alerts") {
+		t.Fatalf("alerts for check.sh's own scratch viewer must not fail a fresh demo, got %d:\n%s", code, out)
+	}
+
+	e.api.setAlerts(alert(1, "new_user", "low", "mfa-demo"), alert(4, "off_hours", "medium", "alice"))
+	out, code = e.run(t, "admin login|no open anomalies", "--url", e.url)
+	if code != 1 || !strings.Contains(out, "alice") {
+		t.Fatalf("an alert for a seeded principal must still fail a fresh demo, got %d:\n%s", code, out)
+	}
+}
+
 func TestCheck_ComplianceGapFreshStrictUsedWarns(t *testing.T) {
 	e := newCheckEnv(t)
 	e.writeNativeState(t, filepath.Join(e.root, ".demo-native", "state.env"), e.url)
