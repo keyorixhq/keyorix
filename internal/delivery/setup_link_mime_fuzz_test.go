@@ -151,6 +151,18 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 		tos = []*mail.Address{wantRcpt}
 		err = nil
 	}
+	if err == nil && len(tos) == 1 && wantRcpt != nil && tos[0].Address != wantRcpt.Address &&
+		stdlibCollapsesFoldedAddress(wantRcpt, tos[0], raw) {
+		// A quoted local part holding runs of spaces: go-mail folds the To line
+		// between two of them, which RFC 5322 section 2.2.3 unfolds by removing
+		// only the CRLF, but net/textproto (behind net/mail's header reader)
+		// trims the continuation line and joins with one space. The header is
+		// RFC-correct and the envelope (W1 in the wire harness) carries the exact
+		// address; the reader loses whitespace (fuzz-corpus#229). Only a folded
+		// To line whose address differs from the recipient in whitespace alone is
+		// waived; M2 still pins the header set.
+		tos = []*mail.Address{wantRcpt}
+	}
 	if err != nil || len(tos) != 1 || wantRcpt == nil || tos[0].Address != wantRcpt.Address {
 		t.Fatalf("M3 ADDRESS: To %q parses to %v (err %v), want exactly %v%s", msg.Header.Get("To"), tos, err, wantRcpt, ctx())
 	}
@@ -360,6 +372,31 @@ func stdlibCannotRoundTripAddress(want *mail.Address, header string) bool {
 	}
 	_, err := mail.ParseAddress(header)
 	return err != nil
+}
+
+// stdlibCollapsesFoldedAddress reports whether got differs from want only in
+// space and tab characters AND the To header line in raw is folded (a
+// continuation line follows it). It is false for an unfolded header, and for any
+// difference that is not whitespace, so a real rewrite of the recipient still
+// fails M3.
+func stdlibCollapsesFoldedAddress(want, got *mail.Address, raw []byte) bool {
+	if want == nil || got == nil || want.Address == got.Address {
+		return false
+	}
+	strip := func(s string) string { return strings.NewReplacer(" ", "", "\t", "").Replace(s) }
+	if strip(want.Address) != strip(got.Address) {
+		return false
+	}
+	lines := strings.Split(string(raw), "\r\n")
+	for i, l := range lines {
+		if l == "" {
+			return false // end of the header block
+		}
+		if strings.HasPrefix(l, "To:") {
+			return i+1 < len(lines) && (strings.HasPrefix(lines[i+1], " ") || strings.HasPrefix(lines[i+1], "\t"))
+		}
+	}
+	return false
 }
 
 var foldingWS = regexp.MustCompile(`[ \t]+`)
