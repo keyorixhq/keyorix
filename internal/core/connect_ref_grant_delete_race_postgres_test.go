@@ -55,17 +55,13 @@ func TestDeleteConnectRefGrant_LastTwoConcurrent_ExactlyOneIsTheWideningDelete_P
 	defer cancel()
 	var wg sync.WaitGroup
 	var errA, errB error
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		errA = replicaA.DeleteConnectRefGrant(ctx, 1, g1.ID)
-	}()
+	})
 	time.Sleep(750 * time.Millisecond) // A is now blocked on g1's row lock
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		errB = replicaB.DeleteConnectRefGrant(ctx, 1, g2.ID)
-	}()
+	})
 	time.Sleep(750 * time.Millisecond) // B has run (main) or waits for A's connector lock (fixed)
 	require.NoError(t, holder.Rollback().Error)
 	wg.Wait()
