@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
@@ -30,6 +31,7 @@ func FuzzSecretValuePolicyValidate(f *testing.F) {
 		nil, {}, []byte("x"), []byte("changeme"), []byte("CHANGEME"),
 		[]byte("  changeme  "), []byte("corp-shared"), []byte("a-strong-enough-value"),
 		[]byte("\xff\xfe\x00weird"), []byte("1234567"), []byte("12345678"),
+		[]byte("abcdefgh"), []byte("abcdefg"), []byte("rotate-me"), []byte("ROTATE-ME  "), []byte("  Corp-Shared"), []byte("CHANGEME12"),
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -46,6 +48,18 @@ func FuzzSecretValuePolicyValidate(f *testing.F) {
 		}
 		if len(value) < minLen && errEnabled == nil {
 			t.Fatalf("enabled SecretValuePolicy accepted a %d-byte value below the %d-byte minimum", len(value), minLen)
+		}
+		// Reference: a value of at least minLen bytes is rejected exactly when its
+		// trimmed, lower-cased form is on the built-in or configured denylist.
+		norm := strings.ToLower(strings.TrimSpace(string(value)))
+		listed := commonWeakValues[norm] || norm == "corp-shared" || norm == "rotate-me"
+		if len(value) >= minLen {
+			if listed && errEnabled == nil {
+				t.Fatalf("enabled SecretValuePolicy accepted denylisted value %q", norm)
+			}
+			if !listed && errEnabled != nil {
+				t.Fatalf("enabled SecretValuePolicy rejected an acceptable %d-byte value: %v", len(value), errEnabled)
+			}
 		}
 	})
 }

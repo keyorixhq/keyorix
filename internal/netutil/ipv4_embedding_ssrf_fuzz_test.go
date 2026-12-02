@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/egressref"
 )
 
 // FuzzIPv4EmbeddingSSRFParity is the encoding-parity invariant that locks the NAT64 /
@@ -43,7 +45,16 @@ func FuzzIPv4EmbeddingSSRFParity(f *testing.F) {
 			return // 0.0.0.0/8 reserved; compat form collides with ::/::1
 		}
 		v4 := net.IPv4(a, b, c, d)
-		want := IsPrivateOrLinkLocal(v4)
+		// The raw verdict is the independent reference (egressref), not
+		// IsPrivateOrLinkLocal itself: comparing every encoding with the raw verdict of
+		// the function under test only proves the encodings agree, so a range dropped
+		// from the blocklist moved the raw verdict and every encoding together
+		// (oracle-health plants netutil-link-local-not-blocked and
+		// netutil-cgnat-not-blocked survived).
+		_, want, _ := egressref.RawV4(a, b)
+		if got := IsPrivateOrLinkLocal(v4); got != want {
+			t.Fatalf("RAW VERDICT: IsPrivateOrLinkLocal(%d.%d.%d.%d)=%v, the independent reference says %v", a, b, c, d, got, want)
+		}
 
 		mapped := net.ParseIP(fmt.Sprintf("::ffff:%d.%d.%d.%d", a, b, c, d))
 
