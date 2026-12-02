@@ -524,7 +524,7 @@ failed to initialize encryption: refusing to start: this server's DEK is not the
 Error: DEK rotation failed: DEK rotation with sweep failed: re-encryption sweep failed — old DEK remains active: this server's DEK is not the DEK the database is encrypted under: refusing to rotate: the database's DEK epoch is "03f85f47..." but this host's DEK fingerprint is "8de31139...", so this host's key files are not the database's current key set
 ```
 
-Older admin binary: the `keyorix-server_darwin_arm64` of the v0.96.3 release (`keyorix-server v0.96.3`, commit
+Older admin binary: the `keyorix-server_darwin_arm64` of the v0.96.3 release (version `v0.96.3`, commit
 `b9ef496`, SHA-256 checked against that release's `checksums.txt`; the cosign signature was not verified) ran
 `admin encryption rotate --dry-run` and `--confirm` against a database the current server had used
 (`dek.epoch` and `dek.rotation_protocol` = 2 beforehand). Both exited 0 and printed `✅ DEK rotated successfully`;
