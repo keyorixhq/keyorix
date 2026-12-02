@@ -4,7 +4,7 @@
 // docs/operator/key-rotation-runbook.md ("Older checkpoints and the key you
 // verify with"), which were reproduced by hand with the native binary:
 //
-//	old key alone                     -> BROKEN (key mismatch, not tampering)
+//	old key alone                     -> INDETERMINATE, checkpoint_key_superseded (#4922)
 //	new key                           -> VALID, pre-rotation anchor unauthenticated
 //	new key + previous key            -> VALID, anchor authenticated, old-key signature checked
 //
@@ -86,13 +86,16 @@ func TestRotateKEK_PreRotationCheckpoint_OfflineVerify(t *testing.T) {
 		t.Fatal("fixture: rotate-kek did not change the audit checkpoint key")
 	}
 
-	t.Run("old key alone reads BROKEN (key mismatch)", func(t *testing.T) {
+	t.Run("old key alone reads INDETERMINATE (superseded key, not tamper)", func(t *testing.T) {
 		r := offlineVerify(t, cfg, anchor, oldKey)
-		if r.Verdict != auditverify.VerdictBroken {
-			t.Fatalf("verdict %s, want BROKEN: %s", r.Verdict, r.Reason)
+		if r.Verdict != auditverify.VerdictIndeterminate || r.ExitCode() != 2 {
+			t.Fatalf("verdict %s (exit %d), want INDETERMINATE (exit 2): %s", r.Verdict, r.ExitCode(), r.Reason)
 		}
-		if !strings.Contains(r.Reason, "wrong key was supplied") {
-			t.Errorf("the reason must name the key mismatch the runbook quotes: %q", r.Reason)
+		if r.ReasonCode != auditverify.ReasonCodeCheckpointKeySuperseded {
+			t.Errorf("reason code %q, want %q", r.ReasonCode, auditverify.ReasonCodeCheckpointKeySuperseded)
+		}
+		if !strings.Contains(r.Reason, "the supplied checkpoint key is superseded") {
+			t.Errorf("the reason must name the superseded key the runbook quotes: %q", r.Reason)
 		}
 	})
 

@@ -184,6 +184,10 @@ type Result struct {
 	// authenticated records it was taken from.
 	seals    sealBinding
 	sealRecs []*Seal
+	// checkpointKeySuperseded is set when the supplied key is an earlier key
+	// epoch's (ReasonCodeCheckpointKeySuperseded); the checks that need the
+	// current key are then skipped and listed in NotProven.
+	checkpointKeySuperseded *supersededKey
 }
 
 // escalate raises r's verdict to v (with reason) only if v outranks the
@@ -354,7 +358,13 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 		if err := checkKeyTransitions(ctx, db, opts, result); err != nil {
 			return nil, err
 		}
-		if err := checkVerifyState(ctx, db, opts, result); err != nil {
+		stateOpts := opts
+		if result.checkpointKeySuperseded != nil {
+			// The state row is signed under the current key: run only the
+			// keyless part (a row deleted although the chain says it exists).
+			stateOpts.CheckpointKey = nil
+		}
+		if err := checkVerifyState(ctx, db, stateOpts, result); err != nil {
 			return nil, err
 		}
 	} else {
@@ -601,8 +611,10 @@ func sealedGapAt(gaps []sealedGap, id uint64) *sealedGap {
 // is handed a single raw key by the operator (design Q1) with no separate
 // version-rotation concept to reconcile against — so a signature that fails
 // to verify under the supplied key is reported as tamper evidence directly,
-// not excused as a possible rotation. That is a deliberate simplification
-// for a read-only, single-shot tool, not an oversight; see this function's
+// not excused as a possible rotation. The one exception is a key the
+// audit_key_transitions records prove was replaced (its own old-key MAC names
+// the version the high-water mark claims): that run is INDETERMINATE with
+// ReasonCodeCheckpointKeySuperseded (stalekey.go, #4922). See this function's
 // call sites in verify_test.go for the exact behavior this produces on a
 // forged checkpoint.
 func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result) error {
@@ -646,6 +658,18 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 				markAuthenticated = true
 				floor = hwCP.ChainedEvents
 			} else {
+				// A key rotate-kek replaced cannot authenticate anything signed
+				// since; that is not tamper evidence (#4922). Only a proof the key
+				// itself signed qualifies (stalekey.go); anything else stays BROKEN.
+				stale, err := supersededCheckpointKey(ctx, db, opts.CheckpointKey, hwCP.KeyVersion, cp, result.seals)
+				if err != nil {
+					return err
+				}
+				if stale != nil {
+					result.checkpointKeySuperseded = stale
+					result.escalateCode(VerdictIndeterminate, ReasonCodeCheckpointKeySuperseded, stale.reason())
+					return nil
+				}
 				result.escalate(VerdictBroken, fmt.Sprintf(
 					"audit high-water mark fails its signature under the supplied checkpoint key (claims key "+
 						"version %q) — the high-water row was tampered with, or the wrong key was supplied", hwCP.KeyVersion))
@@ -745,6 +769,12 @@ func buildNotProven(opts Options, result *Result) []string {
 			"no checkpoint signing key was supplied: tail-truncation and genesis re-seed are not detected by a "+
 				"bare linkage re-walk alone (a shorter, self-consistent chain still verifies) — only the linkage "+
 				"of rows still present in the table was checked")
+	}
+	if s := result.checkpointKeySuperseded; s != nil {
+		notProven = append(notProven, fmt.Sprintf(
+			"the supplied checkpoint key (key version %q) was superseded by %q: the high-water mark, the latest "+
+				"checkpoint and the verification state row were not authenticated, so truncation and rollback below "+
+				"them are not detected by this run", s.supplied, s.current))
 	}
 	if result.RetentionGap.Present && !result.RetentionGap.Authenticated {
 		notProven = append(notProven, fmt.Sprintf(

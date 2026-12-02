@@ -112,9 +112,16 @@ the loss was accepted) and the anchor it names: the SHA-256 of an --anchor file
 is compared with that digest, which is how a seal accepted with --anchor-sha256
 gets checked at all. Neither changes the verdict.
 
+A --checkpoint-key-file key that rotate-kek (or migrate-provider) has since
+replaced cannot authenticate anything signed after the rotation. When the
+key transition record that key itself signed names the version the
+high-water mark claims, the run is INDETERMINATE with reason code
+checkpoint_key_superseded (not BROKEN): re-export the checkpoint key and
+verify with it, passing the old one as --previous-checkpoint-key-file.
+
 Exit codes: 0 VALID, 1 BROKEN (tamper detected), 2 INDETERMINATE (could not
-fully verify -- e.g. an unauthenticated retention gap, or no key to check a
-real truncation), 3 usage/input error (bad DSN, unreadable file, malformed
+fully verify -- e.g. an unauthenticated retention gap, no key to check a
+real truncation, or a superseded checkpoint key), 3 usage/input error (bad DSN, unreadable file, malformed
 key or anchor, or an unloadable config file that could have configured one),
 4 SEALED (verified since an accepted audit loss; never VALID again).
 Never 0 when something was silently left unverified.`,
@@ -463,6 +470,9 @@ func printVerifyAuditReport(r *auditverify.Result) {
 	fmt.Printf("Verdict: %s\n", r.Verdict)
 	if r.Reason != "" {
 		fmt.Printf("  reason:           %s\n", r.Reason)
+	}
+	if r.ReasonCode != "" {
+		fmt.Printf("  reason code:      %s\n", r.ReasonCode)
 	}
 	if r.FirstBrokenID != nil {
 		fmt.Printf("  first broken id:  %d\n", *r.FirstBrokenID)

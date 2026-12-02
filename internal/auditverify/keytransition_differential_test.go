@@ -82,8 +82,11 @@ func TestKeyTransition_NormalRotationValidOffline(t *testing.T) {
 	assert.Equal(t, 1, r.KeyTransition.OldKeyVerified, "the old-key MAC verifies under the previous key")
 	assert.NotContains(t, strings.Join(r.NotProven, "\n"), "--previous-checkpoint-key-file")
 
-	// Under the old key alone the latest (new-key) checkpoint fails, as before.
-	assert.Equal(t, auditverify.VerdictBroken, f.verifyWith(fixedCheckpointKey).Verdict)
+	// Under the old key alone nothing current authenticates: the record proves
+	// the key was replaced, so INDETERMINATE, not the tamper verdict (#4922).
+	old := f.verifyWith(fixedCheckpointKey)
+	assert.Equal(t, auditverify.VerdictIndeterminate, old.Verdict, old.Reason)
+	assert.Equal(t, auditverify.ReasonCodeCheckpointKeySuperseded, old.ReasonCode)
 }
 
 // The core writes exactly what the independent parser reads, and both MACs
