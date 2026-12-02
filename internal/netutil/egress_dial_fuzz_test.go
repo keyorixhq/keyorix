@@ -192,7 +192,7 @@ func FuzzEgressDialEnforcement(f *testing.F) {
 		{100, 64, 0, 0}, {100, 127, 255, 255}, {100, 63, 255, 255}, {100, 128, 0, 0},
 	}
 	for _, e := range edges {
-		for enc := byte(0); enc < 4; enc++ {
+		for enc := range byte(4) {
 			f.Add("example.internal", uint16(443), []byte{0, enc, e[0], e[1], e[2], e[3]}, false, false)
 		}
 	}
