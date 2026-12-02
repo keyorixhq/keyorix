@@ -488,6 +488,41 @@ func ugCheckOracles(t testing.TB, tag string, chainVerifiable bool, dbPath strin
 		}
 	}
 
+	// Oracle 2, upgrade-written columns: the folded identity columns a backfill fills equal
+	// the fold of their source for every live row, and the legacy roles' assignable scope
+	// is global after the boot that tightens it. Neither shows in an Authorize verdict, so
+	// a backfill that selected no rows, or stored the raw value, passed the probes above.
+	for _, fc := range []struct{ table, src, fold, where string }{
+		{"roles", "name", "name_folded", ""},
+		{"users", "username", "username_folded", "deleted_at IS NULL"},
+		{"groups", "name", "name_folded", "deleted_at IS NULL"},
+	} {
+		q := "SELECT " + fc.src + ", " + fc.fold + " FROM " + fc.table
+		if fc.where != "" {
+			q += " WHERE " + fc.where
+		}
+		rows, err := raw.Query(q)
+		if err != nil {
+			continue // a source release without the table or column: nothing to compare
+		}
+		for rows.Next() {
+			var src, folded sql.NullString
+			if err := rows.Scan(&src, &folded); err != nil {
+				break
+			}
+			want, ferr := foldIdentity(src.String)
+			if ferr == nil && folded.String != want {
+				fail(2, "%s.%s = %q after upgrading from %s, want the fold %q of %q", fc.table, fc.fold, folded.String, tag, want, src.String)
+			}
+		}
+		_ = rows.Close()
+	}
+	var looseRoles int64
+	if err := raw.QueryRow("SELECT COUNT(*) FROM roles WHERE assignable_scope <> ? AND name IN ("+strings.TrimSuffix(strings.Repeat("?,", len(models.LegacyRoleNames())), ",")+")",
+		append([]any{models.RoleAssignableGlobal}, ugAnyNames(models.LegacyRoleNames())...)...).Scan(&looseRoles); err == nil && looseRoles > 0 {
+		fail(2, "%d legacy role row(s) kept a non-global assignable_scope after upgrading from %s", looseRoles, tag)
+	}
+
 	// Oracle 3: audit log intact.
 	var n int64
 	if err := raw.QueryRow("SELECT COUNT(*) FROM audit_events").Scan(&n); err != nil {
@@ -793,4 +828,12 @@ func FuzzUpgradeInterrupted(f *testing.F) {
 			t.Error(fnd)
 		}
 	})
+}
+
+func ugAnyNames(in []string) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
 }
