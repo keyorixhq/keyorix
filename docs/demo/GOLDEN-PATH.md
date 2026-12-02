@@ -493,10 +493,11 @@ Values never go on the command line: a hidden prompt, a relative file, or stdin
 ./bin/keyorix machine token issue payments-ci --name ci --project payments \
   --expires-in-days 30 --output-file ci.token            # 0600 file, never printed
 
-# in the CI job: no login, just the token
-export KEYORIX_SERVER=https://localhost:8080 KEYORIX_TOKEN_FILE=$PWD/ci.token KEYORIX_CA_FILE=$PWD/certs/server.crt
+# in the CI job: no login, just the token (a CI image has keyorix on its PATH; here bin/ is put on it)
+export KEYORIX_SERVER=https://localhost:8080 KEYORIX_TOKEN_FILE=$PWD/ci.token KEYORIX_CA_FILE=$PWD/certs/server.crt PATH=$PWD/bin:$PATH
 keyorix secret get --ref payments/production/stripe-api-key --show-value
-keyorix run --project payments --env production --var STRIPE_KEY=stripe-api-key -- ./deploy.sh
+keyorix run --project payments --env production --var STRIPE_KEY=stripe-api-key -- \
+  sh -c 'echo "deploying with a ${#STRIPE_KEY}-character STRIPE_KEY"'    # stands in for ./deploy.sh: the value is in its environment, never printed
 curl --cacert certs/server.crt -H "Authorization: Bearer $(cat ci.token)" \
   "https://localhost:8080/api/v1/secrets/1?include_value=true"
 keyorix secret get --id 2 --show-value      # storefront: Insufficient permissions
@@ -507,7 +508,7 @@ keyorix secret get --id 2 --show-value      # storefront: Insufficient permissio
 ```sh
 ./bin/keyorix audit search --action secret.read --actor admin          # the reveal
 ./bin/keyorix audit logs --actor-type machine_identity --limit 5        # the CI reads, and the refused one
-./bin/keyorix audit search --action secret.read --actor carol           # "was refused a secret value read"
+./bin/keyorix audit search --action secret.read --actor carol           # "was refused a secret value read" (carol's checks from step 4)
 ./bin/keyorix audit export --all > audit.ndjson
 ./bin/keyorix audit verify                                              # Audit chain: VALID
 ```
@@ -517,8 +518,8 @@ Tamper evidence without stopping anything, on a copy (SQLite):
 ```sh
 sqlite3 keyorix.db ".backup audit-copy.db"
 ./bin/keyorix-server admin verify-audit --db audit-copy.db      # Verdict: VALID
-sqlite3 audit-copy.db "UPDATE audit_events SET description='TAMPERED' WHERE id=47;"
-./bin/keyorix-server admin verify-audit --db audit-copy.db      # Verdict: BROKEN, first broken id: 47
+sqlite3 audit-copy.db "UPDATE audit_events SET description='TAMPERED' WHERE id=5;"
+./bin/keyorix-server admin verify-audit --db audit-copy.db      # Verdict: BROKEN, first broken id: 5 (exit 1)
 ```
 
 (`verify-audit` also takes `--pg-dsn` for a PostgreSQL copy; DEMO-1 walked the
@@ -567,8 +568,11 @@ pipe is the same input, decrypted with the key step 1 encrypted it to.)
 It prints a one-time password valid for 24 hours. That login can only change the
 password and enrol MFA (the CLI says so). Every use is in the audit log, naming
 the host user who ran it. Break-glass (off by default; enable it in
-`keyorix.yaml` and restart) is the "Optional: emergency access" section above, run
-exactly as written.
+`keyorix.yaml` and restart) is the "Optional: emergency access" section above. This
+walk has no alice and project 2 is `payments`, so run its three commands with carol
+(`project_viewer` on `storefront` through her group) and `--project-id 3`: carol
+activates, an administrator lists and revokes, and `--project-id 2` is refused for her
+("available only to members of the project").
 
 ## Known rough edges
 
@@ -614,16 +618,17 @@ secret should count as "new" remains a product question, not a demo one.
 
 **Found re-walking from the release binaries (DEMO-1, 2026-10-27; all
 `demo-polish`, none blocks the demo):**
-- `keyorix logout` forgets `ca_file`, so switching users on stage needs
-  `keyorix config set ca_file ...` again before the next `login`:
-  [#3735](https://github.com/keyorixhq/keyorix/issues/3735).
+- `keyorix logout` used to forget `ca_file`; it now keeps it, so switching users on
+  stage needs no `keyorix config set ca_file ...`
+  ([#3735](https://github.com/keyorixhq/keyorix/issues/3735)).
 - `audit search --actor payments-ci` found nothing: fixed, the actor term now
   matches a machine identity's name as well as a username
   ([#3736](https://github.com/keyorixhq/keyorix/issues/3736)).
-- `secret restore` on a secret that is not deleted says "Storage operation failed:
-  Secret not found": [#3737](https://github.com/keyorixhq/keyorix/issues/3737).
-- `break-glass list` shows the user as a number:
-  [#3741](https://github.com/keyorixhq/keyorix/issues/3741).
+- `secret restore` on a secret that is not deleted now says "secret 1 is not deleted;
+  nothing to restore" (HTTP 409), not "Storage operation failed: Secret not found"
+  ([#3737](https://github.com/keyorixhq/keyorix/issues/3737)).
+- `break-glass list` now shows the user's name, not a number
+  ([#3741](https://github.com/keyorixhq/keyorix/issues/3741)).
 - A missing key directory used to be reported as "a live server ... is using this
   key directory"; it now says the directory does not exist and to run
   `keyorix-server admin init` ([#3742](https://github.com/keyorixhq/keyorix/issues/3742)).
