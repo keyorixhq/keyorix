@@ -1,0 +1,13 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+index 1e70228d3..156dbaf25 100644
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -233,7 +233,7 @@ func (c *KeyorixCore) validateSSOLoginState(ctx context.Context, providerName, s
+ 	if st.Provider != providerName {
+ 		return nil, fmt.Errorf("login state does not match the callback provider")
+ 	}
+-	if c.now().After(st.ExpiresAt) {
++	if c.now().After(st.ExpiresAt) && false {
+ 		return nil, fmt.Errorf("login state expired")
+ 	}
+ 	return st, nil
