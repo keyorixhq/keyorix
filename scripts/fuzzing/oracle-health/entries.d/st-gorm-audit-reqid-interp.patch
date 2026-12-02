@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/local_audit_list.go b/internal/storage/store/local_audit_list.go
+index ebcf048b93..fac26ac8c6 100644
+--- a/internal/storage/store/local_audit_list.go
++++ b/internal/storage/store/local_audit_list.go
+@@ -215,7 +215,7 @@ func applyAuditFilter(q *gorm.DB, f *storage.AuditFilter) *gorm.DB {
+ 		q = q.Where("ip_address = ?", *f.IPAddress)
+ 	}
+ 	if f.RequestID != nil {
+-		q = q.Where("request_id = ?", *f.RequestID)
++		q = q.Where("request_id = '" + *f.RequestID + "'")
+ 	}
+ 	if f.ActorUsername != nil {
+ 		// Resolve username → user_id via a subquery so we stay on the
