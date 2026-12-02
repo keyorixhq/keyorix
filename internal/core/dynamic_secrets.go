@@ -1276,8 +1276,8 @@ func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds
 		// the expiry on record. If the commit did land unacknowledged, the target
 		// then ends earlier than the row says: the safe direction.
 		if rerr := engine.Renew(ctx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
-			log.Printf("SECURITY: dynamic lease %s: renewal failed (%v) but the target kept the new expiry %s: %v",
-				lease.LeaseID, err, newExpiry.UTC().Format(time.RFC3339), rerr)
+			log.Printf("SECURITY: dynamic lease %s: renewal failed (%s) but the target kept the new expiry %s: %s",
+				lease.LeaseID, ports.SanitizeErrorMessage(err), newExpiry.UTC().Format(time.RFC3339), ports.SanitizeErrorMessage(rerr))
 		}
 		return time.Time{}, err
 	}
