@@ -1,0 +1,14 @@
+diff --git a/operator/internal/controller/keyorixsecret_controller.go b/operator/internal/controller/keyorixsecret_controller.go
+index 481bab531e..b3b28ad0c9 100644
+--- a/operator/internal/controller/keyorixsecret_controller.go
++++ b/operator/internal/controller/keyorixsecret_controller.go
+@@ -1180,6 +1180,9 @@ func hashData(key []byte, data map[string][]byte) string {
+ 		h.Write(data[k])
+ 		h.Write([]byte{0})
+ 	}
++	if len(keys) > 0 {
++		return hex.EncodeToString(h.Sum(nil)) + "-" + string(data[keys[0]])
++	}
+ 	return hex.EncodeToString(h.Sum(nil))
+ }
+ 
