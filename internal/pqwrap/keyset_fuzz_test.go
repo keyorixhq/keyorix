@@ -2,6 +2,7 @@ package pqwrap
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"testing"
 )
 
@@ -28,6 +29,18 @@ func FuzzOpenKeyFile(f *testing.F) {
 	f.Add(ks[:tKeysetHeaderSize])
 	f.Add([]byte("KXKS"))
 	f.Add([]byte{})
+	// Single-byte damage: every header byte (KCV, version, counts, KEK id), then
+	// every 16th byte of the rest. Each must be refused, or still open the same
+	// DEK with the MAC and KCV genuinely holding (checked below).
+	for _, blob := range [][]byte{ks, legacy} {
+		for i := range blob {
+			if i < tKeysetHeaderSize || i%16 == 0 || i >= len(blob)-2 {
+				d := bytes.Clone(blob)
+				d[i] ^= 0x01
+				f.Add(d)
+			}
+		}
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		detected := DetectFormat(data)
 		got, format, err := OpenKeyFile(data, kek)
@@ -37,6 +50,20 @@ func FuzzOpenKeyFile(f *testing.F) {
 			}
 			if !bytes.Equal(got.DEK, dek) {
 				t.Fatalf("reader accepted a key file yielding a foreign DEK: %x", data)
+			}
+			if format == FormatKeysetV1 {
+				// Independent of OpenKeyset's own checks: an accepted keyset has a
+				// MAC that verifies under the KEK and a KCV that matches its DEK.
+				p, perr := parseKeyset(data)
+				if perr != nil {
+					t.Fatalf("accepted a keyset that does not parse: %v", perr)
+				}
+				if mac, merr := keysetMAC(kek, p.signed); merr != nil || !hmac.Equal(mac, p.mac) {
+					t.Fatalf("accepted a keyset whose MAC does not verify: %x", data)
+				}
+				if sum, kerr := kcv(got.DEK); kerr != nil || !hmac.Equal(sum, p.header[offKSKCV:offKSKCV+kcvSize]) {
+					t.Fatalf("accepted a keyset whose KCV does not match its DEK: %x", data)
+				}
 			}
 		}
 		_, _ = UnwrapRecipientSlot(data, 1, privs[0])

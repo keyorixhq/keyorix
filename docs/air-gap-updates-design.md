@@ -177,7 +177,7 @@ Each phase is independently shippable and gets its own ADR; nothing here changes
 behaviour until built.
 
 1. **Phase 0 (done):** this design + ADR-062, plus the verify-only **trust foundation** —
-   `internal/trust` (a purpose-scoped `ed25519` public-key registry that fails closed)
+   `pkg/trust` (a purpose-scoped `ed25519` public-key registry that fails closed)
    wired to embed the trusted public keys at build time via `-ldflags`
    (`TRUST_UPDATE_KEYS` / `TRUST_LICENSE_KEYS` in the Makefile), and `keyorix trust keygen`
    to mint a keypair and print the embed snippet. No behaviour change — the registry has

@@ -38,8 +38,9 @@ func describeUnknownKeys(err error) error {
 	out := make([]*yaml.LoadError, len(le.Errors))
 	changed := false
 	for i, e := range le.Errors {
-		ne := *e
-		ne.Message = unknownFieldRE.ReplaceAllStringFunc(e.Message, func(m string) string {
+		// Built fresh, not copied: a copy keeps the library's unexported cause, which holds the
+		// original "field X not found in type config.T" text one Unwrap below the rewritten one.
+		msg := unknownFieldRE.ReplaceAllStringFunc(e.Message, func(m string) string {
 			sm := unknownFieldRE.FindStringSubmatch(m)
 			paths := sections[sm[2]]
 			if len(paths) == 0 {
@@ -52,7 +53,7 @@ func describeUnknownKeys(err error) error {
 			}
 			return fmt.Sprintf("unknown key %q %s (check its spelling and section in docs/CONFIGURATION.md)", sm[1], where)
 		})
-		out[i] = &ne
+		out[i] = rebuiltLoadError(e, msg)
 	}
 	if !changed {
 		return err
@@ -136,7 +137,8 @@ func walkYAMLFields(t reflect.Type, path string, stack []reflect.Type) {
 
 // yamlAliasError is a YAML error whose text no longer quotes an anchor, alias name, scalar or
 // tag. Unwrap returns nil or an error that was itself built without the value: the library's
-// original keeps the quoted text, so it must not stay reachable through errors.Unwrap.
+// original keeps the quoted text, so it must not stay reachable through errors.Unwrap. Only
+// redactConstructValues sets cause, and only to a rebuiltLoadError, which has no cause itself.
 type yamlAliasError struct {
 	msg   string
 	cause error
@@ -213,22 +215,13 @@ func redactConstructValues(err error) error {
 	}
 	if le, ok := errors.AsType[*yaml.LoadErrors](err); ok {
 		out := make([]*yaml.LoadError, len(le.Errors))
-		changed := false
 		for i, e := range le.Errors {
-			ne := redactedLoadError(e)
-			changed = changed || ne.Message != e.Message
-			out[i] = ne
-		}
-		if !changed {
-			return err
+			out[i] = rebuiltLoadError(e, redactConstructMessage(e.Message))
 		}
 		return &yaml.LoadErrors{Errors: out}
 	}
 	if e, ok := errors.AsType[*yaml.LoadError](err); ok {
-		ne := redactedLoadError(e)
-		if ne.Message == e.Message {
-			return err
-		}
+		ne := rebuiltLoadError(e, redactConstructMessage(e.Message))
 		// The library's "yaml: " prefix comes from an unexported formatter that a fresh
 		// LoadError lacks, so take the text from a copy and keep the clean error as the cause.
 		cp := *e
@@ -238,9 +231,12 @@ func redactConstructValues(err error) error {
 	return err
 }
 
-// redactedLoadError returns e's position and context with a redacted message and no cause.
-func redactedLoadError(e *yaml.LoadError) *yaml.LoadError {
-	ne := yaml.NewLoadError(e.Stage, redactConstructMessage(e.Message), e.Mark, nil)
+// rebuiltLoadError returns e's position and context with message msg and no cause. It is built
+// even when msg equals e.Message: the library's own error keeps the original in an unexported
+// cause that errors.Unwrap returns, so "nothing to redact" is decided on the text, but the
+// chain never carries the library's object.
+func rebuiltLoadError(e *yaml.LoadError, msg string) *yaml.LoadError {
+	ne := yaml.NewLoadError(e.Stage, msg, e.Mark, nil)
 	ne.ContextMark, ne.ContextMsg = e.ContextMark, e.ContextMsg
 	return ne
 }

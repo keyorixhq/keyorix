@@ -1,0 +1,14 @@
+diff --git a/internal/backupfmt/reader.go b/internal/backupfmt/reader.go
+index c0bb92e19..b0984e239 100644
+--- a/internal/backupfmt/reader.go
++++ b/internal/backupfmt/reader.go
+@@ -251,7 +251,8 @@ func stageEntry(tr io.Reader, stagingDir, name string, declaredSize int64, decla
+ 	}()
+ 
+ 	remaining := max(maxTotalBytes-*totalRead, 0)
+-	effLimit := min(remaining, declaredSize)
++	_ = remaining
++	effLimit := declaredSize
+ 	h := sha256.New()
+ 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(tr, effLimit+1))
+ 	if err != nil {
