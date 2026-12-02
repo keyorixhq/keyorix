@@ -146,7 +146,7 @@ func cleanComponentPath(p string) (string, error) {
 	if isUnsafeCleanComponentPath(clean) {
 		return "", fmt.Errorf("bundle: component path escapes the bundle: %q", p)
 	}
-	if clean == manifestName || clean == sigName {
+	if clean == manifestName || clean == sigName || strings.HasPrefix(clean, stageDirPrefix) {
 		return "", fmt.Errorf("bundle: component path %q collides with a reserved name", p)
 	}
 	return clean, nil
@@ -322,8 +322,10 @@ func Verify(r io.Reader, reg *trust.KeyRegistry) (*Manifest, error) {
 
 // Extract verifies a bundle (exactly as Verify) and, only after the signature and the
 // no-downgrade gate pass, stages every verified component under destDir — preserving the
-// component's relative path, contained within destDir, written atomically (temp + rename)
-// so a digest failure never leaves a poisoned file in place. installedVersion enforces
+// component's relative path, contained within destDir. Components are first written to a
+// private stage directory inside destDir and moved into place only after every component and
+// the archive tail verified, so a refusal at any point (digest mismatch, unlisted or missing
+// component, damaged tail) leaves destDir exactly as it was. installedVersion enforces
 // no-downgrade / min_upgrade_from *before* any component is written. Re-running it
 // overwrites identical verified content, so import is idempotent.
 func Extract(r io.Reader, reg *trust.KeyRegistry, destDir, installedVersion string) (*Manifest, error) {
@@ -387,7 +389,19 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 		return nil, err
 	}
 
-	if err := streamBundleComponents(tr, m.byPath(), optsDest(opts)); err != nil {
+	// Components are written into a private stage directory inside destDir, never into their
+	// final place: destDir only changes once EVERY component, the archive tail and the
+	// signature have been verified (commitStaged below). A refusal at any point leaves destDir
+	// exactly as it was.
+	stage := ""
+	if opts != nil && len(m.Components) > 0 {
+		stage, err = os.MkdirTemp(opts.destDir, stageDirPrefix)
+		if err != nil {
+			return nil, fmt.Errorf("bundle: create stage directory: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(stage) }()
+	}
+	if err := streamBundleComponents(tr, m.byPath(), stage); err != nil {
 		return nil, err
 	}
 	// The tar reader skips entry padding and never reads past the end-of-archive marker, so a
@@ -402,6 +416,9 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 	// Record the just-staged version so a subsequent import enforces no-downgrade against
 	// reality without the operator having to pass --installed-version.
 	if opts != nil {
+		if err := commitStaged(stage, opts.destDir, &m); err != nil {
+			return nil, err
+		}
 		if err := writeInstalledVersion(opts.destDir, m.Version); err != nil {
 			return nil, err
 		}
@@ -410,6 +427,34 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 		}
 	}
 	return &m, nil
+}
+
+// stageDirPrefix names the per-import stage directory created inside destDir. It is dot-
+// prefixed, mode 0700, removed when the import ends, and ignored by destDirHasContent so a
+// leftover from a killed process does not make the destination look like a half-finished import.
+const stageDirPrefix = ".kxbundle-stage-"
+
+// commitStaged moves every verified component from stage into destDir, in manifest order,
+// creating missing directories without following symlinks. It runs only after the whole bundle
+// verified. stage lives inside destDir, so each move is a same-filesystem rename.
+func commitStaged(stage, destDir string, m *Manifest) error {
+	for _, c := range m.Components {
+		from, err := safeJoin(stage, c.Path)
+		if err != nil {
+			return err
+		}
+		to, err := safeJoin(destDir, c.Path)
+		if err != nil {
+			return err
+		}
+		if err := mkdirAllNoSymlink(destDir, filepath.Dir(to)); err != nil {
+			return fmt.Errorf("bundle: mkdir for %s: %w", c.Path, err)
+		}
+		if err := os.Rename(from, to); err != nil {
+			return fmt.Errorf("bundle: stage %s: %w", c.Path, err)
+		}
+	}
+	return nil
 }
 
 // drainBundleTail reads gz to EOF, discarding at most maxTailBytes, and returns ErrDamagedTail
@@ -580,7 +625,13 @@ func destDirHasContent(destDir string) (bool, error) {
 		}
 		return false, err
 	}
-	return len(entries) > 0, nil
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), stageDirPrefix) {
+			continue // a stage directory is scratch space, not staged content
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // writeInstalledVersion persists version as the installed-version marker at destDir.
@@ -589,13 +640,6 @@ func writeInstalledVersion(destDir, version string) error {
 		return fmt.Errorf("bundle: write installed-version marker: %w", err)
 	}
 	return nil
-}
-
-func optsDest(opts *extractOpts) string {
-	if opts == nil {
-		return ""
-	}
-	return opts.destDir
 }
 
 // streamComponent reads exactly comp.Size bytes of the current tar entry, verifying the

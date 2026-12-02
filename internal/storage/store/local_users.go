@@ -645,6 +645,10 @@ func (ls *LocalStorage) RestoreGroup(ctx context.Context, id uint) error {
 	result := ls.db.WithContext(ctx).Unscoped().Model(&models.Group{}).
 		Where("id = ? AND deleted_at IS NOT NULL", id).Update("deleted_at", nil)
 	if result.Error != nil {
+		if isUniqueViolation(result.Error) {
+			// A live group took the name while this one was in the bin.
+			return fmt.Errorf("%w: %v", storage.ErrDuplicateGroupName, result.Error)
+		}
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {

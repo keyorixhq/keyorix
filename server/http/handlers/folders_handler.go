@@ -118,6 +118,7 @@ func (h *FolderHandler) CreateFolder(w http.ResponseWriter, r *http.Request) {
 		answerCoreError(w, r, err, coreErrorAnswer{op: "creating folder", texts: coreErrorTexts{
 			errclass.NotFound: notFound,
 			errclass.Internal: "Failed to create folder",
+			errclass.Conflict: "A secret or folder with that name already exists in the environment",
 		}})
 		return
 	}

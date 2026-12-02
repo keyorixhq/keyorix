@@ -21,8 +21,8 @@ import "testing"
 // c.storage.SetMachineIdentityCredentialClassification -> its LocalStorage body.
 func TestClassifyMachineToken_IsColumnScoped(t *testing.T) {
 	assertColumnScopedStorageWrite(t, "../../storage/store/local_machine_credentials.go", "SetMachineIdentityCredentialClassification")
-	// AUDIT-TX-3: ClassifyMachineToken writes through its audited transaction's handle.
-	for fn, recv := range map[string]string{"ClassifyMachineToken": "tx", "ClassifyMachineTokenByID": "storage"} {
+	// AUDIT-TX-3 / #4718: both write through their audited transaction's handle.
+	for fn, recv := range map[string]string{"ClassifyMachineToken": "tx", "ClassifyMachineTokenByID": "tx"} {
 		assertCoreWritesOnlyVia(t, "../machine_token.go", fn, recv,
 			"SetMachineIdentityCredentialClassification", "Save", "UpdateMachineIdentityCredential")
 	}

@@ -28,8 +28,15 @@
 #   --used        the target is a USED demo (reads, scenarios or a rehearsal already
 #                 ran): open new_user/new_ip alerts from those reads are expected, so
 #                 "no open anomalies" and "exactly one compliance gap" print a note
-#                 and count as WARN, not FAIL. Without --used both stay strict: a
-#                 fresh demo must show neither. Any other alert still FAILs.
+#                 and count as WARN, not FAIL. The compliance step also WARNs (naming
+#                 the action that clears it) on emergency-access: unreviewed
+#                 break-glass activations from earlier rehearsals. Without --used
+#                 these stay strict: a fresh demo must show none. Any other alert
+#                 still FAILs.
+#   Latency gate: p50 secret read FAILs at >=10x a baseline. The baseline is, in order,
+#                 KEYORIX_DEMO_LATENCY_BASELINE_MS, scripts/demo/latency-baseline.<host>.txt
+#                 (<host> = `hostname -s`, or KEYORIX_DEMO_LATENCY_HOST; local, not
+#                 committed), then the shared scripts/demo/latency-baseline.txt.
 #   --sqlite      bring up via scripts/demo/up.sh (default).
 #   --postgres    bring up via docker compose (docker-compose.yml) against a
 #                 throwaway Postgres, seeded by this script.
@@ -571,16 +578,27 @@ step_seed_posture() {
   gaps="$(jget '",".join(c["id"] for c in d["data"]["controls"] if c["status"]=="gap")')"
   unknown="$(jget '",".join(c["id"] for c in d["data"]["controls"] if c["status"] in ("unknown","partially_evaluated"))')"
   [ -z "$unknown" ] || { echo "controls with an unknown/partial status on a fresh demo: $unknown -- the posture could not be collected, internal/core/control_framework.go"; return 1; }
-  # --used: the anomaly-detection control is red because of new_user/new_ip alerts that
-  # earlier reads caused; that is expected there, and only those alerts are excused.
+  # --used: two tiles go red on a demo that was rehearsed on. Each is excused here, as a
+  # WARNING that names the action that clears it, and only for the cause rehearsals produce:
+  #  - anomaly-detection: open new_user/new_ip alerts from earlier reads (any other alert
+  #    class keeps the gap, and the "no open anomalies" step fails on it too);
+  #  - emergency-access: break-glass activations nobody has reviewed yet.
+  # A fresh demo shows neither, so without --used both stay failures.
   local used_note=""
   if [ "$USED" = true ]; then
-    case "$gaps" in
-      anomaly-detection,secret-rotation|secret-rotation,anomaly-detection)
+    case ",$gaps," in
+      *,emergency-access,*)
+        local ea_detail; ea_detail="$(jget 'next(c["detail"] for c in d["data"]["controls"] if c["id"]=="emergency-access")')"
+        gaps="$(printf '%s' ",$gaps," | sed 's/,emergency-access,/,/; s/^,//; s/,$//')"
+        used_note="used demo: emergency-access is red (${ea_detail:-no detail}): break-glass activations from earlier rehearsals are not reviewed yet (expected; --used). Clear it by having an independent reviewer (not the activator) review each activation: UI > the project > Break-glass tab > Review, or POST /api/v1/projects/<id>/break-glass/<activation-id>/review; keyorix break-glass list --project-id <id> lists them" ;;
+    esac
+    case ",$gaps," in
+      *,anomaly-detection,*)
         classify_open_anomalies || return 1
         if [ -z "$ANOM_OTHER" ] && [ -n "$ANOM_EXPECTED" ]; then
-          gaps="secret-rotation"
-          used_note="used demo: the anomaly-detection control is red only because of new_user/new_ip alerts from earlier reads (expected; --used); a fresh demo must show none"
+          gaps="$(printf '%s' ",$gaps," | sed 's/,anomaly-detection,/,/; s/^,//; s/,$//')"
+          used_note="${used_note:+$used_note
+}used demo: anomaly-detection is red only because of new_user/new_ip alerts from earlier reads (expected; --used). Clear it by acknowledging them: keyorix anomalies list, then keyorix anomalies acknowledge <id> (or the Alerts page in the UI); a fresh demo must show none"
         fi ;;
     esac
   fi
@@ -915,15 +933,42 @@ step_latency() {
   local p50; p50="$(sort -n "$times_file" | awk -v n="$n" 'NR==int(n/2)+1{print; exit}')"
   [ -n "$p50" ] || { echo "could not measure any secret-read latency samples"; return 1; }
   LAST_P50_MS="$(python3 -c "print(round(float('$p50')*1000,1))")"
-  local baseline_file="$REPO_ROOT/scripts/demo/latency-baseline.txt"
-  if [ -f "$baseline_file" ]; then
-    local baseline; baseline="$(head -1 "$baseline_file" | tr -d '[:space:]')"
-    local is_10x; is_10x="$(python3 -c "b=float('$baseline') if '$baseline' else 0; print('1' if b>0 and float('$LAST_P50_MS')>=10*b else '0')")"
-    if [ "$is_10x" = "1" ]; then
-      echo "p50 ${LAST_P50_MS}ms is >=10x the recorded baseline ${baseline}ms -- scripts/demo/latency-baseline.txt"
+  # The baseline is a property of the host it was recorded on, so a per-host one wins:
+  #   1. KEYORIX_DEMO_LATENCY_BASELINE_MS  a number, for this run;
+  #   2. scripts/demo/latency-baseline.<host>.txt  (first line, ms; <host> is `hostname -s`,
+  #      or KEYORIX_DEMO_LATENCY_HOST) -- local to the machine, do not commit it;
+  #   3. scripts/demo/latency-baseline.txt  the shared one (recorded on another host).
+  local baseline_file="" baseline_src="" baseline_hint=""
+  local host="${KEYORIX_DEMO_LATENCY_HOST:-$(hostname -s 2>/dev/null || hostname)}"
+  host="$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_')"
+  local host_file="$REPO_ROOT/scripts/demo/latency-baseline.$host.txt"
+  local baseline=""
+  if [ -n "${KEYORIX_DEMO_LATENCY_BASELINE_MS:-}" ]; then
+    baseline="$KEYORIX_DEMO_LATENCY_BASELINE_MS"; baseline_src="KEYORIX_DEMO_LATENCY_BASELINE_MS"
+  elif [ -f "$host_file" ]; then
+    baseline_file="$host_file"; baseline_src="scripts/demo/latency-baseline.$host.txt (this host)"
+  elif [ -f "$REPO_ROOT/scripts/demo/latency-baseline.txt" ]; then
+    baseline_file="$REPO_ROOT/scripts/demo/latency-baseline.txt"; baseline_src="scripts/demo/latency-baseline.txt (shared)"
+    baseline_hint="; the shared baseline was recorded on another host: for this host record its own in scripts/demo/latency-baseline.$host.txt or set KEYORIX_DEMO_LATENCY_BASELINE_MS"
+  fi
+  [ -z "$baseline_file" ] || baseline="$(head -1 "$baseline_file" | tr -d '[:space:]')"
+  if [ -n "$baseline_src" ]; then
+    local is_10x; is_10x="$(python3 -c "
+import sys
+try:
+    b = float(sys.argv[1]) if sys.argv[1] else 0
+except ValueError:
+    print('bad'); sys.exit(0)
+print('1' if b > 0 and float(sys.argv[2]) >= 10 * b else '0')" "$baseline" "$LAST_P50_MS")"
+    if [ "$is_10x" = "bad" ]; then
+      echo "latency baseline '$baseline' from $baseline_src is not a number of milliseconds"
       return 1
     fi
-    echo "p50=${LAST_P50_MS}ms over $n reads (baseline ${baseline}ms, informational)"
+    if [ "$is_10x" = "1" ]; then
+      echo "p50 ${LAST_P50_MS}ms is >=10x the recorded baseline ${baseline}ms -- $baseline_src$baseline_hint"
+      return 1
+    fi
+    echo "p50=${LAST_P50_MS}ms over $n reads (baseline ${baseline}ms from $baseline_src, informational)"
   else
     echo "p50=${LAST_P50_MS}ms over $n reads (no baseline on file yet, informational)"
   fi
