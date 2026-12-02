@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 )
 
@@ -172,6 +173,14 @@ func readBackupArchive(path string, maxEntryBytes, maxTotalBytes int64) (backupM
 
 	if !manifestRead {
 		return backupManifest{}, nil, nil, fmt.Errorf("archive has no MANIFEST.json -- not a keyorix-server admin backup")
+	}
+	// The tar reader skips entry padding and never reads past the end-of-archive
+	// marker, so a byte flipped there or in the gzip trailer matches every
+	// entry's SHA-256 and would be accepted. Draining the gzip stream makes
+	// compress/gzip verify its CRC-32 and length over everything it inflated
+	// (the same check as v2's backupfmt.ExtractArchive).
+	if err := backupfmt.DrainGzip(gz, maxTotalBytes); err != nil {
+		return backupManifest{}, nil, nil, err
 	}
 	if dbBytes == nil {
 		return backupManifest{}, nil, nil, fmt.Errorf("archive has no %s entry", manifest.DBFile.TarName)
