@@ -472,10 +472,24 @@ option there, but it does not bundle the key-material files.
   pull` against the specific OCI reference (not the GitHub packages API, which
   does not reliably enumerate OCI-chart artifacts) and check the digest
   against what you expect.
+- **Verify the release files themselves** (checksums, cosign signature, SBOMs,
+  provenance) with the steps in
+  [verifying-releases.md](../operator/verifying-releases.md). The release
+  v0.97.0 binaries carry **no** update-signing public key
+  (issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889): the release
+  signing keys do not exist yet), so that guide, not a signed bundle, is how you
+  establish what you downloaded.
 - **For air-gapped installs, verify update bundles**
-  (`keyorix bundle verify`) against the embedded, pinned `ed25519` public
-  key before `import` — this is the offline equivalent of image-digest
-  verification, and skipping it defeats the entire point of a signed bundle.
+  (`keyorix bundle verify`) before `import` — this is the offline equivalent
+  of image-digest verification, and skipping it defeats the entire point of a
+  signed bundle. The check is against an `ed25519` public key compiled into the
+  `keyorix` binary at build time; there is no flag or environment variable that
+  supplies a key at run time. The published v0.97.0 binaries embed none, so
+  `keyorix bundle verify` refuses every bundle there (`no trusted keys configured
+  for purpose (update)`). To use it you build the CLI yourself with the key you
+  trust, for example `make build-cli TRUST_UPDATE_KEYS=<key-id>=<base64 public key>`
+  (the value `keyorix trust keygen` prints; the Makefile variable is the supported
+  route), and keep that binary for as long as you verify bundles with that key.
 - **Pin a release tag, not `latest`**, in production
   (`docker-compose.yml` image tags) — `latest` makes an upgrade
   non-reproducible and complicates rollback.
