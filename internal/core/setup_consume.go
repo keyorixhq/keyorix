@@ -153,7 +153,8 @@ func (c *KeyorixCore) completeValidSetupToken(ctx context.Context, tok *models.S
 // used again. The account's existing sessions are deleted in the same transaction
 // (R1.16): a reset never completes with a stolen session still live. What runs after
 // the commit cannot report a failure: the cache eviction, password history, the
-// session cap and the audit events are best-effort and recover their own panics.
+// session cap are best-effort and recover their own panics. The audit rows commit
+// inside the transaction (#4718): a refused row refuses the consume whole.
 //
 // This replaces consume-first: the token used to be spent before the password was
 // set and the session minted, so a later fault answered "link could not be
@@ -242,7 +243,20 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 
 	var revokedPATs []string
 	var ev sessionEvictions
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	// The consume's audit rows commit with it, last (#4718, AUDIT-FAILCLOSED-LOGIN-1):
+	// a row the audit log refuses rolls the whole consume back, the link stays live,
+	// and the error is ErrSetupPostVerdict (answered like a dead token) wrapping
+	// ErrMutationAuditUnavailable.
+	writeRows := func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
+			fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
+		desc := fmt.Sprintf("account setup completed via %s", tok.Purpose)
+		if secondFactor {
+			desc += " (MFA required before session)"
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "account.setup_completed", &user.ID, nil, nil, ip, desc)
+	}
+	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		ok, err := tx.MarkSetupTokenConsumed(ctx, tok.ID, now)
 		if err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
@@ -285,6 +299,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 			if err := tx.CreateMFAChallenge(ctx, challengeRow); err != nil {
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 			}
+			writeRows(tgt)
 			return nil
 		}
 		created, err := tx.CreateSession(ctx, session)
@@ -292,6 +307,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
 		session = created
+		writeRows(tgt)
 		return nil
 	})
 	if errors.Is(err, errSetupTokenAlreadyUsed) {
@@ -307,6 +323,8 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		if !c.setupConsumeLanded(ctx, user.ID, ip, session, challengeRow, err) {
 			return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, err)
 		}
+		// Landed: its audit rows committed with it; forward them now.
+		c.flushDeliveredAudit(err)
 	}
 	user.PasswordHash = string(hash)
 	user.PasswordChangedAt = &now
@@ -326,24 +344,22 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 			return c.storage.PrunePasswordHistory(ctx, user.ID, c.passwordPolicy.HistoryCount)
 		})
 	}
-	c.writeAuditEventFull(ctx, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
-		fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
-
 	if secondFactor {
-		c.writeAuditEventFull(ctx, "account.setup_completed", &user.ID, nil, nil, ip,
-			fmt.Sprintf("account setup completed via %s (MFA required before session)", tok.Purpose))
 		return &SetupConsumeResult{User: user, MFAChallenge: challenge}, ErrMFARequired
 	}
 
 	c.enforceSessionLimitBestEffort(ctx, user.ID)
-	c.writeAuditEventFull(ctx, "account.setup_completed", &user.ID, nil, nil, ip,
-		fmt.Sprintf("account setup completed via %s", tok.Purpose))
 
 	return &SetupConsumeResult{Session: session, User: user, Identity: identity}, nil
 }
 
 // errSetupTokenAlreadyUsed is the consume transaction's lost-race refusal.
 var errSetupTokenAlreadyUsed = errors.New("setup token already used")
+
+// errInvitationAcceptRaceLost rolls back the accept transaction when the
+// conditional update found the invitation no longer pending: nothing was written,
+// so the transaction owes no audit row.
+var errInvitationAcceptRaceLost = errors.New("invitation is no longer pending")
 
 // setupConsumeLanded reports whether completePasswordSetup's transaction
 // committed although it returned txErr, by reading back the one row the call
@@ -464,16 +480,24 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	if refusal := c.refuseUnmetRules(newPassword, &models.User{Username: username, Email: inv.Email, DisplayName: displayName}); refusal != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidSetupPassword, refusal)
 	}
-	user, err := c.CreateUser(ctx, &CreateUserRequest{
+	// The account and its user.created row commit together (createUser's audited
+	// path, #4718): a refused row creates nothing and the link stays live, so the
+	// refusal is post-verdict (answered like a dead link, the invitee retries).
+	// Actor 0: self-service, the invitee (not yet an account) consumes their own
+	// invite link.
+	noActor := uint(0)
+	user, err := c.createUser(ctx, &CreateUserRequest{
 		Username:    username,
 		Email:       inv.Email,
 		DisplayName: displayName,
 		Password:    newPassword,
-	})
+	}, &noActor)
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
-	c.LogUserCreated(ctx, 0, user.ID, user.Username) // self-service: the invitee (not yet an account) is consuming their own invite link
 
 	// From here on the account exists, so every step runs through
 	// runInvitationAcceptStep (#4409): a panic in it comes back as that step's
@@ -524,12 +548,31 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	// and flipped the row to revoked in the window since the pending check at the
 	// top of this function, this write must not silently re-establish "accepted"
 	// over a revoke — and the grant that already landed must not survive it.
+	//
+	// The accept and its invitation.accepted row commit together (#4718,
+	// AUDIT-FAILCLOSED-LOGIN-1): a refused row leaves the invitation pending, and
+	// the accept is undone below like any failed write.
 	now := c.now()
 	inv.State = InvitationAccepted
 	inv.AcceptedAt = &now
 	var ok bool
-	uerr := runInvitationAcceptStep(invitationAcceptStepAccept, func() (err error) {
-		ok, err = c.storage.UpdateProjectInvitation(ctx, inv)
+	uerr := runInvitationAcceptStep(invitationAcceptStepAccept, func() error {
+		err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			var werr error
+			if ok, werr = tx.UpdateProjectInvitation(ctx, inv); werr != nil {
+				return werr
+			}
+			if !ok {
+				return errInvitationAcceptRaceLost
+			}
+			c.auditProjectScopedOn(ctx, tgt, "invitation.accepted", user.ID, inv.ProjectID,
+				fmt.Sprintf("invitation %d accepted by %s (user %d)", inv.ID, inv.Email, user.ID))
+			return nil
+		})
+		if errors.Is(err, errInvitationAcceptRaceLost) {
+			ok = false
+			return nil
+		}
 		return err
 	})
 	if uerr != nil {
@@ -539,8 +582,10 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		// does for the account.
 		switch landed, state, rerr := c.invitationAcceptLanded(ctx, inv.ID); {
 		case landed:
-			// Committed: the accept stands, with its account and grants.
+			// Committed: the accept stands, with its account and grants, and its
+			// invitation.accepted row committed with it: forward it now.
 			log.Printf("invitation %d: marking it accepted reported %v but it reads accepted; the accept committed", inv.ID, uerr)
+			c.flushDeliveredAudit(uerr)
 			ok, uerr = true, nil
 		case rerr == nil && state != InvitationPending:
 			// Not ours: a concurrent revoke or expiry won. The race path below.
@@ -578,9 +623,6 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 			fmt.Sprintf("invitation %d was concurrently revoked/resolved while %s (user %d) was accepting it; %s; %s", inv.ID, inv.Email, user.ID, reverted, account))
 		return nil, fmt.Errorf("%s: this invitation was revoked", i18n.T("ErrorValidation", nil))
 	}
-
-	c.auditProjectScoped(ctx, "invitation.accepted", user.ID, inv.ProjectID,
-		fmt.Sprintf("invitation %d accepted by %s (user %d)", inv.ID, inv.Email, user.ID))
 
 	// The token is spent: a panic in the insert is answered like its error
 	// (#3277 follow-up, mintLoginSession), never the Recovery 500 a dead token
