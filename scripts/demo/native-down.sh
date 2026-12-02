@@ -18,14 +18,24 @@ failed=0
 # permitted" for a process of another user; ps still sees it).
 alive() { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }
 
+# answers_health: the URL native-up.sh recorded in server.url still serves /health.
+answers_health() {
+  [ -s "$WORK/server.url" ] && curl -s -o /dev/null --max-time 3 "$(cat "$WORK/server.url")/health"
+}
+
 if [ -f "$WORK/server.pid" ]; then
   pid="$(cat "$WORK/server.pid")"
   if ! [[ "$pid" =~ ^[0-9]+$ ]]; then
     echo "could not stop the server: $WORK/server.pid does not hold a pid (\"$pid\"); find the server process by hand, then remove that file" >&2
     failed=1
-  elif ! alive "$pid"; then
+  elif ! alive "$pid" && ! answers_health; then
     echo "server pid $pid was not running (stale pid file removed)"
     rm -f "$WORK/server.pid"
+  elif ! alive "$pid"; then
+    # A shell that cannot signal or list processes (a sandbox, another user, another PID
+    # namespace) sees every pid as dead. The server's own /health is the second witness.
+    echo "could not stop the server: pid $pid is not visible from this shell, but $(cat "$WORK/server.url") still answers /health; stop that server by hand, then re-run" >&2
+    failed=1
   elif ! kill "$pid" 2>/dev/null; then
     echo "could not stop server pid $pid: kill was refused (another user's process?); stop it by hand: kill $pid" >&2
     failed=1

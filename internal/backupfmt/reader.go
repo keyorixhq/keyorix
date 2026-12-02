@@ -132,7 +132,7 @@ func ExtractArchive(r io.Reader, stagingDir string, maxEntryBytes, maxTotalBytes
 	// Draining the gzip stream to EOF makes compress/gzip verify the CRC-32
 	// and length over everything it inflated. The drain is capped so trailing
 	// bytes after the tar end cannot become a decompression bomb.
-	if err := drainGzip(gz, maxTotalBytes); err != nil {
+	if err := DrainGzip(gz, maxTotalBytes); err != nil {
 		return Manifest{}, err
 	}
 	for _, kf := range manifest.KeyFiles {
@@ -148,10 +148,13 @@ func ExtractArchive(r io.Reader, stagingDir string, maxEntryBytes, maxTotalBytes
 	return manifest, nil
 }
 
-// drainGzip reads gz to EOF, discarding at most limit bytes, and refuses a
+// DrainGzip reads gz to EOF, discarding at most limit bytes, and refuses a
 // stream whose gzip checksum or framing is damaged (gzip.ErrChecksum,
 // gzip.ErrHeader, a truncated stream) or that keeps inflating past limit.
-func drainGzip(gz *gzip.Reader, limit int64) error {
+// Every archive reader calls it after its last tar entry (server/admin's v1
+// reader shares it), since archive/tar never reads entry padding or anything
+// past the end-of-archive marker.
+func DrainGzip(gz *gzip.Reader, limit int64) error {
 	n, err := io.Copy(io.Discard, io.LimitReader(gz, limit+1))
 	switch {
 	case err != nil && errors.Is(err, gzip.ErrChecksum):

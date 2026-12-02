@@ -1,0 +1,14 @@
+diff --git a/internal/encryption/aead/aead.go b/internal/encryption/aead/aead.go
+index 1185c19e7..4596b5f97 100644
+--- a/internal/encryption/aead/aead.go
++++ b/internal/encryption/aead/aead.go
+@@ -346,7 +346,8 @@ func (es *EncryptionService) EncryptChunked(plaintext []byte, chunkSize int, key
+ // decryption from the chunk's claimed metadata, so a reordered, truncated, or spliced-in
+ // chunk yields a different AAD than it was sealed with and fails the AES-GCM tag check.
+ func chunkAAD(streamID string, index, total int) []byte {
+-	return []byte(fmt.Sprintf("keyorix:chunk:v1:%s:%d:%d", streamID, index, total))
++	_ = index
++	return []byte(fmt.Sprintf("keyorix:chunk:v1:%s:%d", streamID, total))
+ }
+ 
+ // DecryptChunked decrypts chunked data and reassembles it. Every chunk must belong to the
