@@ -12,17 +12,34 @@ package dynamic
 //     testdata/contain_call_sites.tsv with the wrapper that covers it and a reason, and
 //     every listed file still has such a site. A new driver call in an unlisted file, or
 //     a stale entry, fails.
-//  2. Wiring: newEngine is only called from New, and New calls Contain; the only writes
-//     to Manager.execs go through containExecutor in NewManager; nothing outside the two
-//     packages builds an engine or an executor by composite literal (a literal skips the
-//     factory and so the wrapper).
-//  3. Calibration: both checks fire on planted sources (no production file is edited).
+//  2. Wiring, in the packages and in every consumer of them:
+//     - dynamic: newEngine is only called from New, and New calls Contain; a composite
+//     literal, new() or zero-value var of a concrete engine type appears only in
+//     newEngine and in the registerCloudEngine constructors.
+//     - rotation: the only writes to Manager.execs (an index write, a whole-map
+//     assignment or a composite-literal field) are the containExecutor store in
+//     NewManager and the make() that creates the map.
+//     - consumers: every non-test .go file of the main module (nested modules such as
+//     cli/ and operator/ excluded) that imports internal/dynamic or internal/rotation
+//     is scanned, found by its imports, not from a fixed directory list. It must not
+//     name a concrete engine or executor type (so no literal, new(), var, pointer or
+//     alias of one), must not dot-import either package, and may reference an exported
+//     function that returns a raw engine or executor (rotation.New*Executor,
+//     rotation.LookupCloudExecutor, or any later one: the set is derived from the
+//     package's result types) only inside a function that also calls
+//     rotation.NewManager, which wraps them. dynamic has no such allowance: dynamic.New
+//     and dynamic.Contain are its only exported ways to an engine.
+//  3. Calibration: every check fires on planted sources (no production file is edited),
+//     including the five bypass shapes found in review of the first version, and the
+//     real server wiring shape stays accepted.
 //
 // Recognised idioms, all resolved by import path so an alias does not hide them: ANY
 // reference (a call or a function value) to a name in clientEntryPoints through an
 // import of the listed package, and a dot import of one. The name list was taken from
 // the exported functions of those packages that dial a server or wrap an already
-// dialled connection; extend it when a client library grows another.
+// dialled connection; extend it when a client library grows another. A concrete type
+// is an exported struct type whose name ends in Engine or Executor, read from the two
+// packages' own sources.
 //
 // What this does NOT cover: a client call in a package other than the two scanned (the
 // storage layer opens operator-trusted databases and is out of scope), a connect
@@ -31,7 +48,15 @@ package dynamic
 // hostile_*_test.go matrices cover that). The wrapper recovers around a whole
 // Issue/Revoke/Renew/Rotate call, not around each library call: a panic in this
 // package's own code on those paths is contained too, and reported with the same typed
-// error and a logged stack.
+// error and a logged stack. Also not covered: a consumer function that calls a raw
+// rotation constructor AND rotation.NewManager but uses the raw value itself instead of
+// handing it to NewManager (the check is per function, not a data-flow one); Manager.execs
+// passed to a function that writes it (maps.Copy) or aliased before a write; New
+// returning a raw engine on one branch while calling Contain on another (the check is
+// that New calls Contain, not that every return is wrapped); and the cloud engines and executors (awssts, azure, gcp, kubernetes,
+// rotation/awsiam, azure_sdk, gcpsa), whose SDK entry points are not in
+// clientEntryPoints. They are wrapped by the same factories, and the wiring checks above
+// do cover them, but the inventory does not list their files.
 
 import (
 	"bufio"
@@ -143,8 +168,63 @@ func containWiringProblems(t testing.TB, dynamicSrc, rotationSrc, otherSrc map[s
 		return n
 	}
 
+	// surface derives, from a package's own sources, the concrete (uncontained) types and
+	// the exported functions that hand one out (or hand out the engine/executor
+	// interface), so a constructor added later is covered without editing this list.
+	surface := func(src map[string]string, ifaces, safe map[string]bool) (concrete, raw map[string]bool) {
+		concrete, raw = map[string]bool{}, map[string]bool{}
+		var funcs []*ast.FuncDecl
+		parse(src, func(_ string, f *ast.File) {
+			for _, d := range f.Decls {
+				switch v := d.(type) {
+				case *ast.GenDecl:
+					for _, s := range v.Specs {
+						ts, ok := s.(*ast.TypeSpec)
+						if !ok || !ts.Name.IsExported() {
+							continue
+						}
+						if _, isStruct := ts.Type.(*ast.StructType); isStruct &&
+							(strings.HasSuffix(ts.Name.Name, "Engine") || strings.HasSuffix(ts.Name.Name, "Executor")) {
+							concrete[ts.Name.Name] = true
+						}
+					}
+				case *ast.FuncDecl:
+					if v.Recv == nil && v.Name.IsExported() && !safe[v.Name.Name] {
+						funcs = append(funcs, v)
+					}
+				}
+			}
+		})
+		for _, fd := range funcs {
+			if fd.Type.Results == nil {
+				continue
+			}
+			for _, r := range fd.Type.Results.List {
+				t := r.Type
+				if st, ok := t.(*ast.StarExpr); ok {
+					t = st.X
+				}
+				if id, ok := t.(*ast.Ident); ok && (concrete[id.Name] || ifaces[id.Name]) {
+					raw[fd.Name.Name] = true
+				}
+			}
+		}
+		return concrete, raw
+	}
+	dynConcrete, dynRaw := surface(dynamicSrc,
+		map[string]bool{"CredentialEngine": true}, map[string]bool{"New": true, "Contain": true})
+	rotConcrete, rotRaw := surface(rotationSrc,
+		map[string]bool{"Executor": true, "GeneratingExecutor": true}, nil)
+	if len(dynConcrete) == 0 || len(rotConcrete) == 0 {
+		problems = append(problems, "found no concrete engine or executor type in internal/dynamic or internal/rotation: "+
+			"the guard no longer recognises their naming, and a guard that sees nothing proves nothing")
+	}
+
 	newCallsContain := false
 	parse(dynamicSrc, func(name string, f *ast.File) {
+		// The only places a concrete engine may be built: newEngine, and the
+		// constructors handed to registerCloudEngine (New applies Contain to both).
+		var allowed [][2]token.Pos
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok {
@@ -156,7 +236,49 @@ func containWiringProblems(t testing.TB, dynamicSrc, rotationSrc, otherSrc map[s
 			if callsTo(fd, "newEngine") > 0 && !(fd.Name.Name == "New" && fd.Recv == nil) {
 				problems = append(problems, name+": "+fd.Name.Name+" calls newEngine; only New may (it applies Contain)")
 			}
+			if fd.Name.Name == "newEngine" && fd.Recv == nil {
+				allowed = append(allowed, [2]token.Pos{fd.Pos(), fd.End()})
+			}
 		}
+		ast.Inspect(f, func(x ast.Node) bool {
+			if c, ok := x.(*ast.CallExpr); ok {
+				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "registerCloudEngine" {
+					for _, a := range c.Args {
+						if fl, ok := a.(*ast.FuncLit); ok {
+							allowed = append(allowed, [2]token.Pos{fl.Pos(), fl.End()})
+						}
+					}
+				}
+			}
+			return true
+		})
+		ast.Inspect(f, func(x ast.Node) bool {
+			var id *ast.Ident
+			what := ""
+			switch v := x.(type) {
+			case *ast.CompositeLit:
+				id, _ = v.Type.(*ast.Ident)
+				what = "composite literal"
+			case *ast.CallExpr:
+				if fn, ok := v.Fun.(*ast.Ident); ok && fn.Name == "new" && len(v.Args) == 1 {
+					id, _ = v.Args[0].(*ast.Ident)
+					what = "new()"
+				}
+			case *ast.ValueSpec:
+				id, _ = v.Type.(*ast.Ident)
+				what = "zero-value var"
+			}
+			if id == nil || !dynConcrete[id.Name] {
+				return true
+			}
+			for _, r := range allowed {
+				if x.Pos() >= r[0] && x.End() <= r[1] {
+					return true
+				}
+			}
+			problems = append(problems, name+": "+what+" of "+id.Name+" outside newEngine and the registerCloudEngine constructors skips dynamic.New (and so Contain)")
+			return true
+		})
 	})
 	if !newCallsContain {
 		problems = append(problems, "dynamic.New no longer calls Contain")
@@ -174,30 +296,51 @@ func containWiringProblems(t testing.TB, dynamicSrc, rotationSrc, otherSrc map[s
 				switch v := x.(type) {
 				case *ast.AssignStmt:
 					for i, lhs := range v.Lhs {
-						ix, ok := lhs.(*ast.IndexExpr)
-						if !ok {
-							continue
+						// m.execs = ... and m.execs[k] = ... are both writes to the map.
+						base, indexed := lhs, false
+						for {
+							if p, ok := base.(*ast.ParenExpr); ok {
+								base = p.X
+							} else if ix, ok := base.(*ast.IndexExpr); ok {
+								base, indexed = ix.X, true
+							} else {
+								break
+							}
 						}
-						if se, ok := ix.X.(*ast.SelectorExpr); !ok || se.Sel.Name != "execs" {
+						if se, ok := base.(*ast.SelectorExpr); !ok || se.Sel.Name != "execs" {
 							continue
 						}
 						viaContain := false
 						if i < len(v.Rhs) {
-							if c, ok := v.Rhs[i].(*ast.CallExpr); ok {
-								if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "containExecutor" {
-									viaContain = true
-								}
+							if c, ok := v.Rhs[i].(*ast.CallExpr); ok && isIdentCall(c, "containExecutor") {
+								viaContain = true
 							}
 						}
-						if !inNewManager || !viaContain {
+						if !inNewManager || !indexed || !viaContain {
 							problems = append(problems, name+": "+fd.Name.Name+" writes Manager.execs without containExecutor in NewManager")
 						} else {
 							managerWritesContained = true
 						}
 					}
 				case *ast.CompositeLit:
-					if id, ok := v.Type.(*ast.Ident); ok && id.Name == "Manager" && !inNewManager {
-						problems = append(problems, name+": "+fd.Name.Name+" builds a Manager by composite literal; use NewManager")
+					if id, ok := v.Type.(*ast.Ident); ok && id.Name == "Manager" {
+						if !inNewManager {
+							problems = append(problems, name+": "+fd.Name.Name+" builds a Manager by composite literal; use NewManager")
+							break
+						}
+						// In NewManager the literal may only create the (empty) map.
+						for _, el := range v.Elts {
+							kv, ok := el.(*ast.KeyValueExpr)
+							if !ok {
+								continue
+							}
+							if k, ok := kv.Key.(*ast.Ident); !ok || k.Name != "execs" {
+								continue
+							}
+							if c, ok := kv.Value.(*ast.CallExpr); !ok || !isIdentCall(c, "make") {
+								problems = append(problems, name+": "+fd.Name.Name+" writes Manager.execs without containExecutor in NewManager (a literal field must be make(...))")
+							}
+						}
 					}
 				}
 				return true
@@ -208,38 +351,136 @@ func containWiringProblems(t testing.TB, dynamicSrc, rotationSrc, otherSrc map[s
 		problems = append(problems, "NewManager no longer stores executors through containExecutor")
 	}
 
+	concrete := map[string]map[string]bool{"dynamic": dynConcrete, "rotation": rotConcrete}
+	raw := map[string]map[string]bool{"dynamic": dynRaw, "rotation": rotRaw}
 	parse(otherSrc, func(name string, f *ast.File) {
-		local := map[string]string{}
+		local := map[string]string{} // local import name -> "dynamic" | "rotation"
 		for _, imp := range f.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
-			var pkg, suffix string
+			var pkg string
 			switch path {
-			case "github.com/keyorixhq/keyorix/internal/dynamic":
-				pkg, suffix = "dynamic", "Engine"
-			case "github.com/keyorixhq/keyorix/internal/rotation":
-				pkg, suffix = "rotation", "Executor"
+			case dynamicImportPath:
+				pkg = "dynamic"
+			case rotationImportPath:
+				pkg = "rotation"
 			default:
 				continue
 			}
+			n := pkg
 			if imp.Name != nil {
-				pkg = imp.Name.Name
+				n = imp.Name.Name
 			}
-			local[pkg] = suffix
+			switch n {
+			case ".":
+				problems = append(problems, name+": dot import of "+path+" hides every reference to its engines and executors")
+			case "_":
+			default:
+				local[n] = pkg
+			}
 		}
-		ast.Inspect(f, func(x ast.Node) bool {
-			lit, ok := x.(*ast.CompositeLit)
-			if !ok {
-				return true
-			}
-			if se, ok := lit.Type.(*ast.SelectorExpr); ok {
-				if id, ok := se.X.(*ast.Ident); ok && local[id.Name] != "" && strings.HasSuffix(se.Sel.Name, local[id.Name]) {
-					problems = append(problems, name+": composite literal of "+id.Name+"."+se.Sel.Name+" skips the containment factory")
+		if len(local) == 0 {
+			return
+		}
+		for _, d := range f.Decls {
+			// A raw rotation constructor is fine in a function that registers executors
+			// through rotation.NewManager (which wraps them); nowhere else.
+			wiresManager := false
+			ast.Inspect(d, func(x ast.Node) bool {
+				if se, ok := x.(*ast.SelectorExpr); ok {
+					if id, ok := se.X.(*ast.Ident); ok && local[id.Name] == "rotation" && se.Sel.Name == "NewManager" {
+						_, isFunc := d.(*ast.FuncDecl)
+						wiresManager = isFunc
+					}
 				}
-			}
-			return true
-		})
+				return true
+			})
+			ast.Inspect(d, func(x ast.Node) bool {
+				se, ok := x.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				id, ok := se.X.(*ast.Ident)
+				if !ok || local[id.Name] == "" {
+					return true
+				}
+				pkg, ref := local[id.Name], id.Name+"."+se.Sel.Name
+				switch {
+				case concrete[pkg][se.Sel.Name]:
+					problems = append(problems, name+": references concrete type "+ref+" (a literal, new(), var or alias of it skips the containment factory)")
+				case raw[pkg][se.Sel.Name] && !(pkg == "rotation" && wiresManager):
+					problems = append(problems, name+": "+ref+" hands out an uncontained "+pkg+" value outside a function that registers executors through rotation.NewManager")
+				}
+				return true
+			})
+		}
 	})
 	return problems
+}
+
+const (
+	dynamicImportPath  = "github.com/keyorixhq/keyorix/internal/dynamic"
+	rotationImportPath = "github.com/keyorixhq/keyorix/internal/rotation"
+)
+
+func isIdentCall(c *ast.CallExpr, name string) bool {
+	id, ok := c.Fun.(*ast.Ident)
+	return ok && id.Name == name
+}
+
+// wantedContainWrapper is the wrapper that must cover a file under internal/<dir>/.
+func wantedContainWrapper(file string) string {
+	switch {
+	case strings.HasPrefix(file, "dynamic/"):
+		return "dynamic.Contain"
+	case strings.HasPrefix(file, "rotation/"):
+		return "rotation.containExecutor"
+	}
+	return ""
+}
+
+// readConsumerSources returns every non-test .go file of the main module under root that
+// imports internal/dynamic or internal/rotation, except the two packages themselves
+// (file name relative to root -> source). Nested modules (cli/, operator/), testdata,
+// vendored and hidden directories are skipped.
+func readConsumerSources(t testing.TB, root string) map[string]string {
+	t.Helper()
+	src := map[string]string{}
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if p == root {
+				return nil
+			}
+			if n := d.Name(); strings.HasPrefix(n, ".") || n == "testdata" || n == "node_modules" || n == "vendor" ||
+				rel == "internal/dynamic" || rel == "internal/rotation" {
+				return filepath.SkipDir
+			}
+			if _, statErr := os.Stat(filepath.Join(p, "go.mod")); statErr == nil {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		s := string(b)
+		if strings.Contains(s, `"`+dynamicImportPath+`"`) || strings.Contains(s, `"`+rotationImportPath+`"`) {
+			src[rel] = s
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return src
 }
 
 // readGoSources returns the non-test, non-generated .go files directly in dir
@@ -325,8 +566,8 @@ func TestEveryDBClientCallSiteIsBehindContainment(t *testing.T) {
 				"wrapper that covers it and a reason", file, got[file])
 			continue
 		}
-		if e.Wrapper != "dynamic.Contain" && e.Wrapper != "rotation.containExecutor" {
-			t.Errorf("%s: wrapper %q must be dynamic.Contain or rotation.containExecutor", file, e.Wrapper)
+		if want := wantedContainWrapper(file); e.Wrapper != want {
+			t.Errorf("%s: wrapper %q must be %q (the wrapper of the package the file is in)", file, e.Wrapper, want)
 		}
 	}
 	for _, file := range slices.Sorted(maps.Keys(allow)) {
@@ -335,10 +576,13 @@ func TestEveryDBClientCallSiteIsBehindContainment(t *testing.T) {
 		}
 	}
 
-	other := readGoSources(t, base, "core", true)
-	maps.Copy(other, readGoSources(t, base, filepath.Join("..", "server"), true))
-	if len(other) == 0 {
-		t.Fatal("read no consumer sources: the guard's relative paths are wrong")
+	other := readConsumerSources(t, filepath.Join(base, ".."))
+	// The real wiring is the GREEN case the scan must keep seeing: if it vanished from the
+	// consumer set, the importer discovery is broken (or the wiring moved) and nothing
+	// would prove the raw-constructor rule accepts it.
+	if _, ok := other["server/wire_backend_rotation.go"]; !ok {
+		t.Fatalf("consumer scan did not find server/wire_backend_rotation.go (found %d files): "+
+			"the importer discovery is broken or the rotation wiring moved", len(other))
 	}
 	dyn := readGoSources(t, base, "dynamic", false)
 	rot := readGoSources(t, base, "rotation", false)
@@ -376,12 +620,36 @@ func parseOnly() { _, _ = mysql.ParseDSN("") }`})
 	}
 
 	const (
-		goodDyn = "package dynamic\nfunc New() { _ = Contain(newEngine()) }\nfunc newEngine() {}"
-		goodRot = "package rotation\ntype Manager struct{ execs map[string]int }\nfunc NewManager() *Manager { m := &Manager{}; m.execs[\"a\"] = containExecutor(1); return m }"
+		goodDyn = "package dynamic\n" +
+			"type CredentialEngine interface{}\ntype PostgresEngine struct{}\ntype GCPEngine struct{}\n" +
+			"func New() { _ = Contain(newEngine()) }\n" +
+			"func newEngine() { _ = &PostgresEngine{} }\n" +
+			"func init() { registerCloudEngine(\"gcp\", func() (CredentialEngine, error) { return &GCPEngine{}, nil }) }"
+		goodRot = "package rotation\n" +
+			"type Executor interface{}\ntype MySQLExecutor struct{}\ntype Manager struct{ execs map[string]int }\n" +
+			"func NewMySQLExecutor() *MySQLExecutor { return &MySQLExecutor{} }\n" +
+			"func LookupCloudExecutor() (Executor, bool) { return nil, false }\n" +
+			"func NewManager() *Manager { m := &Manager{execs: make(map[string]int)}; m.execs[\"a\"] = containExecutor(1); return m }"
+		rotImport = "import r \"github.com/keyorixhq/keyorix/internal/rotation\"\n"
+		dynImport = "import \"github.com/keyorixhq/keyorix/internal/dynamic\"\n"
 	)
+	// The real server wiring shape: raw constructors appended to a slice that one function
+	// hands to NewManager, and the factory for engines.
+	goodConsumer := map[string]string{
+		"server/wire_backend_rotation.go": "package server\n" + rotImport +
+			"func wire() { var execs []r.Executor; execs = append(execs, r.NewMySQLExecutor()); if e, ok := r.LookupCloudExecutor(); ok { execs = append(execs, e) }; _ = r.NewManager(execs) }",
+		"server/wire_dynamic_secrets.go": "package server\n" + dynImport + "func wire() { _ = dynamic.New() }",
+	}
 	good := map[string]string{"engine.go": goodDyn}
-	if p := containWiringProblems(t, good, map[string]string{"rotation.go": goodRot}, nil); len(p) != 0 {
+	if p := containWiringProblems(t, good, map[string]string{"rotation.go": goodRot}, goodConsumer); len(p) != 0 {
 		t.Fatalf("GREEN: the real wiring shape must be accepted, got %v", p)
+	}
+	for file, want := range map[string]string{
+		"dynamic/x.go": "dynamic.Contain", "rotation/x.go": "rotation.containExecutor", "other/x.go": "",
+	} {
+		if got := wantedContainWrapper(file); got != want {
+			t.Errorf("wantedContainWrapper(%s) = %q, want %q", file, got, want)
+		}
 	}
 
 	cases := map[string]struct {
@@ -415,27 +683,90 @@ func parseOnly() { _, _ = mysql.ParseDSN("") }`})
 		},
 		"engine literal in a consumer": {
 			dyn: goodDyn, rot: goodRot,
-			other: "package core\nimport \"github.com/keyorixhq/keyorix/internal/dynamic\"\nvar e = &dynamic.PostgresEngine{}",
-			want:  "composite literal of dynamic.PostgresEngine",
+			other: "package core\n" + dynImport + "var e = &dynamic.PostgresEngine{}",
+			want:  "concrete type dynamic.PostgresEngine",
 		},
 		"executor literal in a consumer": {
 			dyn: goodDyn, rot: goodRot,
-			other: "package server\nimport r \"github.com/keyorixhq/keyorix/internal/rotation\"\nvar e = r.MySQLExecutor{}",
-			want:  "composite literal of r.MySQLExecutor",
+			other: "package server\n" + rotImport + "var e = r.MySQLExecutor{}",
+			want:  "concrete type r.MySQLExecutor",
+		},
+		// The five bypass shapes the first version of this guard accepted (review of #5023).
+		"probe 1: raw constructor used directly": {
+			dyn: goodDyn, rot: goodRot,
+			other: "package server\n" + rotImport + "func f() { _ = r.NewMySQLExecutor().Rotate() }",
+			want:  "r.NewMySQLExecutor hands out an uncontained rotation value",
+		},
+		"probe 2: new() of a concrete engine": {
+			dyn: goodDyn, rot: goodRot,
+			other: "package core\n" + dynImport + "var e = new(dynamic.PostgresEngine)",
+			want:  "concrete type dynamic.PostgresEngine",
+		},
+		"probe 3: zero-value var of a concrete engine": {
+			dyn: goodDyn, rot: goodRot,
+			other: "package core\n" + dynImport + "func f() { var e dynamic.PostgresEngine; _ = e.Issue() }",
+			want:  "concrete type dynamic.PostgresEngine",
+		},
+		"probe 4: whole-map execs write": {
+			dyn:  goodDyn,
+			rot:  goodRot + "\nfunc (m *Manager) Swap(e int) { m.execs = map[string]int{\"b\": e} }",
+			want: "writes Manager.execs without containExecutor",
+		},
+		"probe 5: engine literal in another dynamic function": {
+			dyn:  goodDyn + "\nfunc other() { _ = &PostgresEngine{} }",
+			rot:  goodRot,
+			want: "composite literal of PostgresEngine outside newEngine",
+		},
+		"engine new() in another dynamic function": {
+			dyn:  goodDyn + "\nfunc other() { _ = new(PostgresEngine) }",
+			rot:  goodRot,
+			want: "new() of PostgresEngine outside newEngine",
+		},
+		"engine zero-value var in another dynamic function": {
+			dyn:  goodDyn + "\nfunc other() { var e PostgresEngine; _ = e }",
+			rot:  goodRot,
+			want: "zero-value var of PostgresEngine outside newEngine",
+		},
+		"raw cloud executor lookup outside NewManager wiring": {
+			dyn: goodDyn, rot: goodRot,
+			other: "package core\n" + rotImport + "func f() { e, _ := r.LookupCloudExecutor(); _ = e }",
+			want:  "r.LookupCloudExecutor hands out an uncontained rotation value",
+		},
+		"raw constructor in a package-level var": {
+			dyn: goodDyn, rot: goodRot,
+			other: "package server\n" + rotImport + "var e = r.NewMySQLExecutor()",
+			want:  "r.NewMySQLExecutor hands out an uncontained rotation value",
+		},
+		"raw dynamic constructor added later": {
+			dyn: goodDyn + "\nfunc NewPostgresEngine() *PostgresEngine { return nil }", rot: goodRot,
+			other: "package server\n" + dynImport + "func f() { _ = dynamic.NewPostgresEngine() }",
+			want:  "dynamic.NewPostgresEngine hands out an uncontained dynamic value",
+		},
+		"dot import of rotation": {
+			dyn: goodDyn, rot: goodRot,
+			other: "package server\nimport . \"github.com/keyorixhq/keyorix/internal/rotation\"\nfunc f() {}",
+			want:  "dot import of",
+		},
+		"Manager literal field is not make": {
+			dyn:  goodDyn,
+			rot:  "package rotation\ntype Manager struct{ execs map[string]int }\nfunc NewManager() *Manager { return &Manager{execs: raw} }",
+			want: "a literal field must be make(...)",
 		},
 	}
 	for name, c := range cases {
-		other := map[string]string{}
-		if c.other != "" {
-			other["consumer.go"] = c.other
-		}
-		probs := containWiringProblems(t, map[string]string{"engine.go": c.dyn}, map[string]string{"rotation.go": c.rot}, other)
-		found := false
-		for _, p := range probs {
-			found = found || strings.Contains(p, c.want)
-		}
-		if !found {
-			t.Errorf("RED %s: want a problem containing %q, got %v", name, c.want, probs)
-		}
+		t.Run(name, func(t *testing.T) {
+			other := map[string]string{}
+			if c.other != "" {
+				other["consumer.go"] = c.other
+			}
+			probs := containWiringProblems(t, map[string]string{"engine.go": c.dyn}, map[string]string{"rotation.go": c.rot}, other)
+			found := false
+			for _, p := range probs {
+				found = found || strings.Contains(p, c.want)
+			}
+			if !found {
+				t.Errorf("RED %s: want a problem containing %q, got %v", name, c.want, probs)
+			}
+		})
 	}
 }
