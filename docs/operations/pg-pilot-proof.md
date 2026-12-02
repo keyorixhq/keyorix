@@ -19,6 +19,15 @@ under test. Exit codes are the commands' own.
 What this does not cover is listed under "Pending e2e VM". Details: items 1 to 4 below; the drills
 that back them are under "Existing drills".
 
+**Second pass (section 5, PG-MULTIREPLICA-PROOF-DEC-1, 2026-12-02).** Two replicas on one database:
+**PASS**, with one finding ([#4992](https://github.com/keyorixhq/keyorix/issues/4992): a replica that
+missed `rotate-kek` is not refused and leaves `audit verify` BROKEN). An older binary against the migrated
+database: **PASS** (the v0.96.3 server and `migrate` refuse and write nothing; the older `encryption rotate
+--confirm` is the documented exception). Lost admin with an SSO-created account: **PASS** (the account is
+seeded in the SSO shape, there is no IdP). Accept-loss step 6 on PostgreSQL: **cannot run** (PostgreSQL
+installs have no host witness file; the skip is now asserted, not assumed). Interactive prompts under a
+terminal: **NOT RUN** (the sandbox cannot open a pty).
+
 ## 1. Fresh install on PostgreSQL
 
 The steps are those of [postgres-single-binary.md](postgres-single-binary.md), run in an empty
@@ -160,8 +169,8 @@ value reads back and the chain verifies.
   `secret_versions.cache_epoch` differs after a restore of a rotated instance (#4923, above).
 - From the existing `kek-archive.sh` drill (passed, below): on PostgreSQL a second restore in place of
   the post-rotation archive also needs `--allow-rollback`, because ids rather than rows are compared.
-- The runbook's section 8 says the PostgreSQL-only rows are covered by tests, not a drill. The `--force`
-  refusal is now run on PostgreSQL (3.4); the epoch fence and the older-admin-binary refusal are not.
+- The runbook's section 8 says the PostgreSQL-only rows are covered by tests, not a drill. refusal is now run on PostgreSQL (3.4); the epoch fence and the older admin binary are run in section 5
+  (MR-3.4, MR-3.6, OB-5.1 to OB-5.3).
 
 Item 3: **PASS**.
 
@@ -526,11 +535,15 @@ Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing i
 
 - TLS `verify-full` (or `verify-ca`) to PostgreSQL, and `admin validate --posture` reporting
   "No deviations found" on a TLS-verified database (1.6 shows the `sslmode=disable` deviation instead).
-- Container (compose) and Helm/Kubernetes variants of the install, backup, restore and rotation.
-- Several replicas on one database (key-set distribution, the epoch fence, an older admin binary).
-- SSO accounts in the lost-admin walk; PostgreSQL 17.
-- Interactive prompts (`Password:`, `Authenticator code`): the walk had no terminal and used the
-  documented environment variables.
+- Container (compose) and Helm/Kubernetes variants of the install, backup, restore and rotation, and the
+  Kubernetes Secret-mode multi-replica walk (`scripts/k8s-e2e/multi-replica-secret.sh`).
+- Several replicas: walked natively in 5.1 (two processes, loopback, the key set copied with `cp`); what is
+  pending is a replica on another host and the container/Kubernetes shape (previous item).
+- SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
+  journey) and PostgreSQL 17.
+- Interactive prompts (`Password:`, `Authenticator code`, `Master passphrase:`): **not run**, the sandbox
+  cannot open a pty (5.3 lists each prompt, the command and what to look for). Needs a session that has a
+  terminal; the walks of sections 1 to 4 and 5.1 to 5.4 use the documented environment variables.
 
 ## Not run, by choice
 
