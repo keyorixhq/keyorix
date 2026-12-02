@@ -36,7 +36,7 @@ var trustCmd = &cobra.Command{
 bundles and offline licenses. The private key never ships. A binary trusts only the
 public keys compiled into it at build time (keygen prints the build flag); a build
 without any, which includes the published release binaries until release signing
-keys exist (issue #4889), refuses every bundle and license.`,
+keys exist, refuses every bundle and license.`,
 }
 
 func init() {
