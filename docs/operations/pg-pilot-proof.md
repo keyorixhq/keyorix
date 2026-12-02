@@ -388,6 +388,55 @@ Item 2: **PASS**: the older server refuses and writes nothing (OB-2.1, OB-2.2); 
 (OB-3.1); the older admin `encryption rotate --confirm` is the documented, unfixable-in-v0.96.x exception
 (OB-5.1 to OB-5.3).
 
+### 5.3 Interactive prompts under a real terminal: NOT RUN
+
+**Blocked by the sandbox, not done.** The session had no terminal and could not make one:
+
+```
+$ python3 -I -c 'import pty; pty.fork()'
+OSError: out of pty devices
+$ script -q /dev/null tty
+script: openpty: Operation not permitted
+```
+
+The sandbox denies `/dev/ptmx`, so neither the standard-library `pty` module nor `script(1)` can open
+a pseudo-terminal, and nothing was tried around that. No prompt below was seen on a terminal; the
+`Password:`, `Authenticator code` and passphrase prompts are still proven only through the documented
+environment variables (sections 1 and 4). Every row of this table is pending (a session that can open a
+pty, or the e2e VM).
+
+What reading the code says each prompt does, so the run knows what to look for (`cli/cmd/login.go`,
+`cli/cmd/mfa.go`, `internal/crypto/passphrase.go`). "Hidden" means the prompt calls
+`term.ReadPassword` when stdin is a terminal; "line" means it reads a line with the terminal in its
+default mode, which echoes what is typed.
+
+| # | Command to run on a terminal | Prompt | Expected from the code | Result |
+|---|---|---|---|---|
+| 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | pending |
+| 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | pending |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | **line: the code is echoed** | pending |
+| 5.3.4 | the same | `Account password: ` | hidden | pending |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | **line: a recovery code typed here is echoed** | pending |
+| 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | pending |
+| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): ` | hidden | pending |
+| 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | pending |
+| 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | `Master passphrase: ` twice, with the same wording for the old and the new passphrase and no second entry to confirm the new one | hidden; **the two prompts cannot be told apart and a typo in the new passphrase is not caught** | pending |
+| 5.3.10 | any of the above, the prompt left unanswered | the prompt text | no command may hang silently: the prompt is on screen before it waits | pending |
+
+The two "echoed" rows are expectations from reading `promptLine` (`mfa activate`, `mfa stepup`): a
+TOTP code is one-time, a recovery code is a long-lived credential until used. If a terminal run
+confirms either, file it against `cli/` (CLI-UX-2 owns that tree); if 5.3.9 confirms the
+missing confirmation, `internal/encryptionops` is the place.
+
+How to run it: type the commands above in a terminal against a running server (sections 1 and 4 show
+the set-up), and note for each prompt whether the characters appear and whether the command returns.
+A pty driver for this (answers the prompts from environment variable names so no secret is on a
+command line, reads the terminal's own echo flag at each prompt, reports a hang) is saved with the
+session report as `PG-MULTIREPLICA-PROOF-DEC-1-ptyrun.py`; it was written here and could not be run, so
+it is not committed.
+
+Item 3: **NOT RUN** (sandbox: no pty); every row of 5.3 is pending.
+
 ## Existing drills, run on PostgreSQL in the same session
 
 Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
