@@ -27,7 +27,7 @@ import (
 // its wrapping), a kill leaves the database fully readable under whichever of
 // the old or new passphrase matches whichever wrapped-DEK file survived —
 // never a state where no passphrase works.
-func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto.PassphraseSource) error {
+func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto.PassphraseSource, opts ...Option) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
@@ -80,6 +80,9 @@ func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto
 		return err
 	}
 	defer audit.close()
+	if err := collectOptions(opts).beforeFirstWrite(); err != nil {
+		return err
+	}
 
 	fmt.Println("Rotating KEK — re-wrapping DEK under new passphrase...")
 	if err := service.RotateKEKPassphraseWithPrepare(oldPassphrase, newPassphrase, audit.prepare); err != nil {

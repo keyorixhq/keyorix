@@ -13,6 +13,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/encryptionops"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -98,6 +99,55 @@ func runAuditedAdminAction(cfg *config.Config, eventType, description string, ac
 			return fmt.Errorf("%w (and the %s_failed audit event could not be written: %v)", err, eventType, aerr)
 		}
 		return err
+	}
+	fmt.Println(description)
+	return nil
+}
+
+// runEncryptionopsAuditedAction is runAuditedAdminAction for an action in
+// internal/encryptionops: the action writes eventType itself, through
+// encryptionops.WithAuditFirst, once its own refusal checks have passed and
+// before its first write. A command encryptionops refuses (wrong passphrase, a
+// live server holding the key lock, missing keys, an unresolved restore) so
+// leaves no row at all, where runAuditedAdminAction left the event and its
+// `_failed` row for an action that never started. An audit outage still
+// refuses the command with nothing changed, and a failure after the write still
+// appends eventType+"_failed" (best effort, as in runAuditedAdminAction).
+//
+// Every encryptionops operation calls the write on each path that returns nil;
+// should one ever return nil without it, the event is written after it with
+// auditAdminAction, so the record is never lost. Without an audit chain yet the
+// shape is runAuditedAdminAction's: the action first, then a strict write.
+func runEncryptionopsAuditedAction(cfg *config.Config, eventType, description string, action func(opts ...encryptionops.Option) error) error {
+	exists, err := adminAuditChainExists(cfg)
+	if err != nil {
+		return fmt.Errorf("%s -- nothing was changed: cannot tell whether the database has an audit chain to record it in: %w", description, err)
+	}
+	if !exists {
+		return runAuditedAdminAction(cfg, eventType, description, func() error { return action() })
+	}
+	written := false
+	auditFirst := encryptionops.WithAuditFirst(func() error {
+		if err := writeAdminAuditEvent(cfg, eventType, description, true); err != nil {
+			return fmt.Errorf("%w (%s): %w", errAuditBeforeAction, eventType, err)
+		}
+		written = true
+		return nil
+	})
+	if err := action(auditFirst); err != nil {
+		if !written {
+			return err // refused before its first write, or the audit write itself failed: nothing changed
+		}
+		if aerr := writeAdminAuditEvent(cfg, eventType+"_failed", description+" -- FAILED: "+err.Error(), false); aerr != nil {
+			return fmt.Errorf("%w (and the %s_failed audit event could not be written: %v)", err, eventType, aerr)
+		}
+		return err
+	}
+	if !written {
+		if err := auditAdminAction(cfg, eventType, description); err != nil {
+			return fmt.Errorf("%s completed, but it is not recorded in the audit chain: %w", description, err)
+		}
+		return nil
 	}
 	fmt.Println(description)
 	return nil
