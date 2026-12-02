@@ -1210,10 +1210,10 @@ func (c *KeyorixCore) SetPasswordPolicy(p PasswordPolicy) {
 // (audit_checkpoint.go) mirrors the audit high-water mark it persists —
 // design-b3-backup-v2.md §6.3's rollback-protection witness file. The server
 // calls this at startup with auditverify.WitnessPath(dbPath) for a
-// local/sqlite deployment (the only backend `admin backup`/`admin restore`
-// support); leaving it unset (empty string) disables witness maintenance
-// entirely, e.g. for Postgres deployments or a test core with no real
-// database file.
+// local/sqlite deployment only; leaving it unset (empty string) disables
+// witness maintenance entirely, e.g. for PostgreSQL deployments (a known gap,
+// #5016; see wireAuditHighWaterWitness) or a test core with no real database
+// file.
 func (c *KeyorixCore) SetAuditHighWaterWitnessPath(path string) {
 	c.auditHighWaterWitnessPath = path
 }
