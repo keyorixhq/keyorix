@@ -67,6 +67,19 @@ func coreErrorDefaultText(class errclass.Class, err error) string {
 	}
 }
 
+// answerConflict answers err through answerCoreError when the classifier says it is a
+// Conflict (a typed unique-index refusal from storage: ErrDuplicate...Name), with text as
+// the client text, and reports whether it did. It is for handlers that still classify the
+// rest of their errors themselves: they ask it first, so a duplicate name is a 409 and
+// never falls into their 500 default (ERRMAP-DUP-NAME-DEC-1).
+func answerConflict(w http.ResponseWriter, r *http.Request, err error, op, text string) bool {
+	if errclass.Of(err) != errclass.Conflict {
+		return false
+	}
+	answerCoreError(w, r, err, coreErrorAnswer{op: op, texts: coreErrorTexts{errclass.Conflict: text}})
+	return true
+}
+
 // answerCoreError writes the HTTP answer for a core or storage error. Order: a partial
 // mutation (503 with the applied/not-applied body), an audit outage (503
 // audit_unavailable), a storage read fault (503 storage_unavailable), a permission

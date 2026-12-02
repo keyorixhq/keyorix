@@ -185,6 +185,9 @@ func (h *NotificationChannelHandler) Update(w http.ResponseWriter, r *http.Reque
 			sendError(w, "BadRequest", err.Error(), http.StatusBadRequest, nil)
 			return
 		}
+		if answerConflict(w, r, err, "updating notification channel", "A notification channel with that name already exists") {
+			return
+		}
 		log.Printf("Error updating notification channel %d: %v", id, err)
 		sendError(w, "InternalError", clientSafe(err), http.StatusInternalServerError, nil)
 		return
