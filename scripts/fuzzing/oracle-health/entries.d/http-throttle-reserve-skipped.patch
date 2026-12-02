@@ -1,0 +1,13 @@
+diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
+index 075be5128..df49978bc 100644
+--- a/internal/core/rate_limit.go
++++ b/internal/core/rate_limit.go
+@@ -102,7 +102,7 @@ func (c *KeyorixCore) ReserveLoginAttempt(ctx context.Context, ip string) (id ui
+ 	if ip == "" {
+ 		return 0, false
+ 	}
+-	return c.budgetReserve(ctx, loginBudget, CanonicalIP(ip)), true
++	return 0, false
+ }
+ 
+ // ReleaseLoginAttempt undoes a ReserveLoginAttempt reservation. Best-effort,
