@@ -642,13 +642,6 @@ func writeInstalledVersion(destDir, version string) error {
 	return nil
 }
 
-func optsDest(opts *extractOpts) string {
-	if opts == nil {
-		return ""
-	}
-	return opts.destDir
-}
-
 // streamComponent reads exactly comp.Size bytes of the current tar entry, verifying the
 // sha256 digest. The read is bounded to size+1 (a decompression-bomb guard that also
 // rejects an oversized entry before its digest is compared). If destDir is non-empty the
