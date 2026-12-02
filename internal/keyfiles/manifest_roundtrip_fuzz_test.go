@@ -48,6 +48,13 @@ func FuzzManifestRoundTrip(f *testing.F) {
 	f.Add([]byte(`{"format":1,"files":{},"next":{"generation":2,"operation":"x","files":{"dek":"zz"}}}`)) // bad staged hash — rejected
 	f.Add([]byte(`{"format":1}`))                                                                         // no files section — rejected
 	f.Add([]byte(`{"format":1,"files":{"x":{"sha256":"short"}}}`))
+	// Uppercase hex is accepted by LoadManifest (validHash uses hex.DecodeString):
+	// pin the contract for an entry hash and for a staged hash.
+	f.Add([]byte(`{"format":1,"generation":1,"files":{"dek":{"sha256":"` +
+		"ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789" +
+		`","generation":1,"operation":"rotate-dek"}}}`))
+	f.Add([]byte(`{"format":1,"generation":3,"files":{},"next":{"generation":4,"operation":"rotate-kek","files":{"dek":"` +
+		"FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF" + `"}}}`))
 	f.Add([]byte(`not json`))
 	f.Add([]byte{})
 	// A multi-file manifest, so the determinism check exercises map-key ordering.
@@ -75,14 +82,15 @@ func FuzzManifestRoundTrip(f *testing.F) {
 		}
 
 		// Accept-direction (independent of LoadManifest's own checks): an accepted
-		// manifest has format 1, a files section, and only 64-char lowercase-hex
-		// hashes, including the staged ones.
+		// manifest has format 1, a files section, and only 64-char hex hashes
+		// (either case, as validHash's hex.DecodeString accepts), including the
+		// staged ones.
 		isHex64 := func(h string) bool {
 			if len(h) != 64 {
 				return false
 			}
 			for _, c := range h {
-				if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
 					return false
 				}
 			}
