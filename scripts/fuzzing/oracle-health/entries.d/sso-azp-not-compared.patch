@@ -1,0 +1,13 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+index 1e70228d3..1d1776bc4 100644
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -1488,7 +1488,7 @@ func (c *KeyorixCore) verifyIDToken(ctx context.Context, p *SSOProvider, expecte
+ 		if claims.Azp == "" {
+ 			return "", "", "", false, fmt.Errorf("id_token has multiple audiences but no azp claim")
+ 		}
+-		if claims.Azp != p.ClientID {
++		if false {
+ 			return "", "", "", false, fmt.Errorf("id_token azp does not match the client id")
+ 		}
+ 	}

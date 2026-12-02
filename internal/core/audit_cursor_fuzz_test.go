@@ -33,7 +33,9 @@ package core
 //     out of scope.
 //   - It does not drive ListAuditPage or any storage read; only the codec.
 import (
+	"encoding/base64"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +50,8 @@ func FuzzDecodeAuditCursor(f *testing.F) {
 	f.Add("dg==") // valid base64, wrong structure
 	// base64("v1.5.0") — zero id must be rejected.
 	f.Add("djEuNS4w")
+	// base64("v2.5.7") — a well-formed cursor of another version must be rejected.
+	f.Add("djIuNS43")
 	// A >64-char string to hit the length guard.
 	f.Add("djEuMTIzNDU2Nzg5MDEyMzQ1Njc4OS45OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5")
 
@@ -64,6 +68,12 @@ func FuzzDecodeAuditCursor(f *testing.F) {
 		}
 		if cur.ID < 1 {
 			t.Fatalf("DecodeAuditCursor accepted a cursor with ID=%d (<1) from %q", cur.ID, s)
+		}
+		// Version: an accepted cursor is a v1 cursor. Idempotence alone cannot see a
+		// decoder that ignores the version, because re-encoding always writes v1
+		// (oracle-health plant audit-cursor-version-ignored survived without this).
+		if raw, derr := base64.RawURLEncoding.DecodeString(s); derr != nil || !strings.HasPrefix(string(raw), "v1.") {
+			t.Fatalf("DecodeAuditCursor accepted %q, which is not a v1 cursor (decoded %q, err %v)", s, raw, derr)
 		}
 		// Idempotence: a cursor it accepts must be one it could have issued.
 		re := EncodeAuditCursor(&models.AuditEvent{ID: cur.ID, EventTime: cur.EventTime})
