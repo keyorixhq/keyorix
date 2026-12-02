@@ -1,0 +1,13 @@
+diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
+index e3d436c05..3fd016a4a 100644
+--- a/internal/connect/hardened_client.go
++++ b/internal/connect/hardened_client.go
+@@ -359,7 +359,7 @@ func (rt errorBodyScrubRoundTripper) RoundTrip(req *http.Request) (*http.Respons
+ 	resp.Header.Del("Content-Encoding")
+ 	resp.Header.Del("Content-Range")
+ 	resp.Header.Del("Content-Md5")
+-	resp.Header.Set("Content-Type", "application/json")
++	resp.Header.Set("Content-Type", "text/plain")
+ 	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+ 	return resp, nil
+ }

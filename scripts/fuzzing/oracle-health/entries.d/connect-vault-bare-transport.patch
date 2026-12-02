@@ -1,0 +1,13 @@
+diff --git a/internal/connect/vault.go b/internal/connect/vault.go
+index a589ab768..fb3996016 100644
+--- a/internal/connect/vault.go
++++ b/internal/connect/vault.go
+@@ -62,7 +62,7 @@ func NewVaultConnector(name, address, token string, allowedRefs []string) *Vault
+ 			// this is belt-and-suspenders at the same bound, not a replacement.
+ 			// vaultBaseTransport() is Go's own stdlib default -- Vault never had
+ 			// any SDK layer or custom transport tuning to preserve here.
+-			Transport: newConnectHardenedTransport(vaultBaseTransport()),
++			Transport: vaultBaseTransport(),
+ 			// Refuse to follow any redirect. Go's default redirect policy strips
+ 			// Authorization/Cookie/WWW-Authenticate on a cross-host hop, but
+ 			// X-Vault-Token is a custom header it does NOT know to strip — so a
