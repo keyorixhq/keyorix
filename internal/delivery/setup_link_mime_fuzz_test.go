@@ -157,10 +157,10 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 		// between two of them, which RFC 5322 section 2.2.3 unfolds by removing
 		// only the CRLF, but net/textproto (behind net/mail's header reader)
 		// trims the continuation line and joins with one space. The header is
-		// RFC-correct and the envelope (W1 in the wire harness) carries the exact
-		// address; the reader loses whitespace (fuzz-corpus#229). Only a folded
-		// To line whose address differs from the recipient in whitespace alone is
-		// waived; M2 still pins the header set.
+		// RFC-correct; the reader loses whitespace (fuzz-corpus#229). Only a folded
+		// To line that, unfolded the RFC way, parses to exactly the recipient is
+		// waived, so the header itself is checked (the envelope check, W1, backs
+		// up the wire fuzzer only, not this one); M2 still pins the header set.
 		tos = []*mail.Address{wantRcpt}
 	}
 	if err != nil || len(tos) != 1 || wantRcpt == nil || tos[0].Address != wantRcpt.Address {
@@ -374,29 +374,45 @@ func stdlibCannotRoundTripAddress(want *mail.Address, header string) bool {
 	return err != nil
 }
 
-// stdlibCollapsesFoldedAddress reports whether got differs from want only in
-// space and tab characters AND the To header line in raw is folded (a
-// continuation line follows it). It is false for an unfolded header, and for any
-// difference that is not whitespace, so a real rewrite of the recipient still
-// fails M3.
+// stdlibCollapsesFoldedAddress reports whether the To field in raw is folded and,
+// unfolded as RFC 5322 section 2.2.3 says (remove only the CRLF), parses to
+// exactly want AND net/textproto's reading (trim each line, join with one space)
+// parses to exactly got. A header that does not itself encode want, a got that
+// textproto would not produce from it, or an unfolded header, still fails M3.
 func stdlibCollapsesFoldedAddress(want, got *mail.Address, raw []byte) bool {
 	if want == nil || got == nil || want.Address == got.Address {
 		return false
 	}
-	strip := func(s string) string { return strings.NewReplacer(" ", "", "\t", "").Replace(s) }
-	if strip(want.Address) != strip(got.Address) {
+	head, _, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
+	if !ok {
 		return false
 	}
-	lines := strings.Split(string(raw), "\r\n")
-	for i, l := range lines {
-		if l == "" {
-			return false // end of the header block
-		}
-		if strings.HasPrefix(l, "To:") {
-			return i+1 < len(lines) && (strings.HasPrefix(lines[i+1], " ") || strings.HasPrefix(lines[i+1], "\t"))
+	var lines []string
+	inTo := false
+	for l := range strings.SplitSeq(string(head), "\r\n") {
+		cont := strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t")
+		switch {
+		case inTo && cont:
+			lines = append(lines, l)
+		case inTo:
+			inTo = false
+		case lines == nil && strings.HasPrefix(l, "To:"):
+			lines, inTo = []string{strings.TrimPrefix(l, "To:")}, true
 		}
 	}
-	return false
+	if len(lines) < 2 {
+		return false // not folded
+	}
+	rfc, err := mail.ParseAddress(strings.TrimSpace(strings.Join(lines, "")))
+	if err != nil || rfc.Address != want.Address {
+		return false
+	}
+	trimmed := make([]string, len(lines))
+	for i, l := range lines {
+		trimmed[i] = strings.TrimSpace(l)
+	}
+	tp, err := mail.ParseAddress(strings.Join(trimmed, " "))
+	return err == nil && tp.Address == got.Address
 }
 
 var foldingWS = regexp.MustCompile(`[ \t]+`)
