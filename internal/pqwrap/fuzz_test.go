@@ -28,6 +28,19 @@ func FuzzParseEnvelope(f *testing.F) {
 	f.Add(genuine)
 	f.Add(genuine1024)
 	f.Add(genuine[:offKeyID])
+	// One-byte tampers of a genuine envelope, each aimed at one parser or Unwrap
+	// check (magic, version, key id) or at the length rule (trailing bytes).
+	flip := func(off int) []byte {
+		b := bytes.Clone(genuine)
+		b[off] ^= 0x01
+		return b
+	}
+	f.Add(flip(0))
+	f.Add(flip(offVersion))
+	f.Add(flip(offKeyID))
+	f.Add(flip(offKeyID + 15))
+	f.Add(append(bytes.Clone(genuine), 0x00))
+	f.Add(append(bytes.Clone(genuine1024), 0xff, 0xff))
 	f.Add([]byte("KXPW"))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {

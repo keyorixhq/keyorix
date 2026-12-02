@@ -1,0 +1,135 @@
+==> building keyorix-server from /Users/abeshkov/proj/work/VERIFY-SQLITE-TO-PG-MIGRATION/keyorix-verify
+==> building keyorix CLI from /Users/abeshkov/proj/work/VERIFY-SQLITE-TO-PG-MIGRATION/keyorix-verify/cli
+==> drill dir: <work-area> (backend: sqlite)
+==> SQLite installation: init + migrate (break-glass enabled, signed checkpoints every 3 s)
+==> bootstrap admin (src)
+==> MFA enrolment (require_mfa defaults on)
+==> projects, secrets, versions
+==> users, roles, share
+==> machine identity + token
+    ok: seeded: 2 projects, 3 secrets (secret 1 has 3 versions), 2 users, 1 share, 1 machine identity+token
+==> second MFA user (carol) with recovery codes kept in a 0600 file
+    ok: carol enrolled; 10 recovery codes captured (not printed)
+    ok: second user (carol): password + TOTP login (sqlite)
+    ok: carol: login with recovery code #1 works on SQLite (consumed)
+==> personal access token (PAT)
+    ok: personal access token authenticates (sqlite)
+==> more secrets: a 2-version secret, 20 filler secrets (audit volume)
+    ok: secrets: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24
+==> break-glass: carol activates (config: break_glass.enabled)
+Break-glass activations — project 1:
+ID    USER  STATE     ROLE              EXPIRES (UTC)        JUSTIFICATION
+1     carol active    project_developer 2026-12-01 23:24:31  proof: page at 03:00
+    ok: break-glass activation recorded (4 output lines)
+==> rotate-kek on the SQLite install (server stopped): the new passphrase is the one the migration uses
+    ok: rotate-kek complete; SQLite install now opens with the new passphrase
+    ok: baseline: 24 secret value hashes taken on SQLite after rotate-kek
+    ok: machine-identity token reads a secret (sqlite)
+==> export the off-host audit anchor + checkpoint key (BEFORE the move)
+==> SQLite baseline: keyorix-server admin verify-audit
+    ok: verify-audit VALID (src, 102 chained events)
+    ok: verify-audit VALID (src, 102 chained events)
+    audit event types matching 'kek' in the source chain:
+         1 admin.encryption.rotate_kek
+    ok: SQLite chain: 102 events, VALID (also against the off-host anchor); rotate-kek event present
+    ok: source: 25 non-empty tables, 389 rows, newest audit id 102
+==> SQLITE_SHA before: the SQLite file
+    ok: keyorix.db sha256 835a87e395e3a33edb77efe0962d97375eb00582dfb076993863c63dfeec2f98
+==> admin backup of the stopped SQLite instance
+    ok: archive 32649 bytes; keyorix.db sha256 after backup 21e18ac1cbaafc35e86bedae9583831fec5a5550db42b11ea9f04c65eee13780 (backup appends one admin.backup_created event)
+==> admin restore into an EMPTY PostgreSQL database
+    ok: restore took 1s; its own verify-audit said VALID
+    ok: the SQLite file is byte-identical before and after the restore
+==> per-table row counts + checksums, SQLite source vs PostgreSQL
+    ok: all 80 tables equal (counts + order-independent SHA-256 of every row), 389 rows
+    non-empty tables (name, rows) -> <work-area>/table-counts.tsv
+      audit_checkpoints	19
+      audit_events	102
+      break_glass_activations	1
+      environments	9
+      machine_identities	1
+      machine_identity_credentials	1
+      machine_identity_roles	1
+      mfa_challenges	4
+      mfa_recovery_codes	20
+      mfa_secrets	2
+      notifications	2
+      password_histories	3
+      permissions	15
+      personal_access_tokens	1
+      projects	3
+      role_permissions	60
+      roles	11
+      secret_access_logs	52
+      secret_nodes	24
+      secret_versions	27
+      sessions	6
+      share_records	1
+      system_metadata	13
+      user_roles	8
+      users	3
+==> audit chain continues (no new genesis)
+    events appended by the restore:    1 admin.restore_completed
+    ok: head row 102 keeps its entry hash; the next event chains onto it
+    ok: verify-audit VALID (dst, 103 chained events)
+    ok: verify-audit VALID (dst, 103 chained events)
+==> PostgreSQL server boots; logins, PAT, machine token, secrets
+    ok: admin: password + TOTP login through the CLI (postgres)
+    ok: second user (carol): password + TOTP login (postgres)
+    ok: carol: recovery code #1, consumed on SQLite, is refused on PostgreSQL
+    ok: carol: login with the unused recovery code #2 works on PostgreSQL
+    ok: personal access token authenticates (postgres)
+    ok: machine-identity token reads a secret (postgres)
+    ok: 24 secret values read back with the same SHA-256 (postgres, right after the move)
+    ok: break-glass activation history unchanged
+    ok: a new secret can be written on PostgreSQL
+    ok: verify-audit VALID (dst, 143 chained events)
+    ok: chain after the server ran on PostgreSQL: 143 events (source 102), VALID against the pre-move anchor
+==> rotate-kek ON PostgreSQL (second rotation), then a DEK rotation
+    ok: the previous passphrase is refused at start
+    ok: 24 secret values read back with the same SHA-256 (postgres, after rotate-kek)
+==> audit verification after rotate-kek: the pre-move key/anchor versus a freshly exported key
+    probe [no key, no anchor] exit=0 Verdict: VALID
+        Checkpoint:
+    probe [pre-move key + pre-move anchor] exit=1 Verdict: BROKEN
+        Checkpoint:
+    probe [fresh key, no anchor] exit=0 Verdict: VALID
+        Checkpoint:
+    probe [fresh key + fresh anchor] exit=0 Verdict: VALID
+        Checkpoint:
+    probe [fresh key + pre-move anchor] exit=0 Verdict: VALID
+        Checkpoint:
+    ok: DEK rotation complete
+    ok: 24 secret values read back with the same SHA-256 (postgres, after DEK rotation)
+    ok: personal access token authenticates (postgres, after DEK rotation)
+    ok: encryption validate passes
+==> audit verification after the DEK rotation
+    probe [pre-move key + pre-move anchor] exit=1 Verdict: BROKEN
+        Checkpoint:
+    probe [after-kek2 key + anchor] exit=0 Verdict: VALID
+        Checkpoint:
+    ok: verify-audit VALID (dst, 206 chained events)
+    ok: chain: 206 events, VALID; both rotate-kek events present
+==> backup of the PostgreSQL instance, restored into a second EMPTY PostgreSQL database
+    ok: archive 45211 bytes
+    ok: restore into the second database: all 80 tables equal; secret_versions differs ONLY in cache_epoch (28 rows, all other columns incl. ciphertext identical)
+    ok: verify-audit VALID (bak, 207 chained events)
+    ok: 24 secret values read back with the same SHA-256 (restored PostgreSQL copy)
+    ok: personal access token authenticates (restored PostgreSQL copy)
+    ok: admin: password + TOTP login through the CLI (restored PostgreSQL copy)
+==> rollback: point the config back at the SQLite file
+    ok: keyorix.db is byte-identical to its state right after the backup (only the backup's own event was ever written)
+    ok: 24 secret values read back with the same SHA-256 (sqlite after the move)
+    ok: personal access token authenticates (sqlite after the move)
+    ok: admin: password + TOTP login through the CLI (sqlite after the move)
+    ok: verify-audit VALID (src, 133 chained events)
+    ok: SQLite rollback target: starts, same secrets, PAT and MFA login work, chain VALID (133 events = source 102 + backup event + runtime events)
+==> summary
+    sqlite chain before the move : 102 events (VALID)
+    postgres after the restore   : 103 events (VALID)
+    postgres after server runs   : 143 events (VALID)
+    postgres after KEK+DEK rot.  : 206 events (VALID)
+    tables compared              : 80, rows 389
+    elapsed: 290s (backend: sqlite)
+SQLITE -> POSTGRESQL PROOF PASSED
+    work area kept: <work-area>

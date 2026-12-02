@@ -90,11 +90,20 @@ A read-only role is sufficient for verification — `verify-audit` issues only
 CREATE ROLE keyorix_audit_verify WITH LOGIN PASSWORD '...';
 GRANT CONNECT ON DATABASE keyorix TO keyorix_audit_verify;
 GRANT USAGE ON SCHEMA public TO keyorix_audit_verify;
-GRANT SELECT ON audit_events, audit_checkpoints, system_metadata TO keyorix_audit_verify;
+GRANT SELECT ON audit_events, audit_checkpoints, system_metadata, break_glass_activations TO keyorix_audit_verify;
 ```
 
-Adjust the schema name if your deployment does not use `public`. No other
-tables are read; no writes are ever issued.
+Adjust the schema name if your deployment does not use `public`. These four
+are the only tables read; no writes are ever issued.
+
+`break_glass_activations` is how the verifier finds emergency elevations that
+were granted while the audit log refused their rows and still owe them to the
+chain (the verdict is `INDETERMINATE` while any exist). Without `SELECT` on it
+the run does not fail: the owed-break-glass check is reported as not checked
+(`owed_break_glass.checked: false` with the database error, and the run's
+`not_proven` list says so), so a role that lacks the grant silently gives up that
+one check. A database older than schema epoch 5 has no such table and reports
+the same way.
 
 ## Exit codes
 

@@ -53,6 +53,12 @@ func checkAllowlistAgreesWithFold(allow []string, email string, allowed allowlis
 	if len(allow) == 0 || !allowed(allow, email) {
 		return nil
 	}
+	// Shape contract, independent of the fold: an accepted address has exactly one
+	// '@' and a non-empty local part (a malformed address is rejected outright, not
+	// guessed at).
+	if at := strings.Count(email, "@"); at != 1 || strings.HasPrefix(email, "@") {
+		return fmt.Errorf("allowlist accepted %q, which does not have exactly one '@' with a non-empty local part", email)
+	}
 	if _, ok := foldedOrEmpty(email); !ok {
 		return nil // the identity layer refuses this email later; no account can be formed
 	}
@@ -83,6 +89,8 @@ var allowlistSeeds = []struct{ allow, email string }{
 	{"example.com", "Alice@EXAMPLE.COM"},
 	{"Example.COM", "alice@example.com"},
 	{"example.com", "alice@evil.com"},
+	{"example.com", "alice@evilexample.com"}, // suffix of the allowed domain, not the domain
+	{"example.com", "@example.com"},          // empty local part
 	{"example.com", "attacker@evil.com@example.com"},
 	{"inc.com", "alice@\u0130nc.com"},     // U+0130: ToLower -> "i", fold -> "i"+U+0307
 	{"keyorix.com", "a@\u212aeyorix.com"}, // Kelvin sign: both fold it to "k"

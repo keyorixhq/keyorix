@@ -489,5 +489,21 @@ func FuzzSSOIDTokenSingleConstraintViolation(f *testing.F) {
 		if verr == nil {
 			t.Fatalf("CONSTRAINT BYPASS: violation kind %d was accepted by verifyIDToken (subject=%q)", kind, subject)
 		}
+		// Two variants of a violation the plain kind does not reach on its own:
+		// a whitespace-only subject names nobody, and a token with no nonce must not
+		// pass when the caller expects none either (an empty expectation is "no
+		// login in flight", never "anything goes").
+		switch kind {
+		case jwtViolationSubEmpty:
+			claims["sub"] = " \t"
+			ws := signJWTViolation(t, kind, claims, key, trustedKid)
+			if _, _, _, _, werr := c.verifyIDToken(context.Background(), p, correctNonce, ws); werr == nil {
+				t.Fatalf("CONSTRAINT BYPASS: a whitespace-only subject was accepted by verifyIDToken")
+			}
+		case jwtViolationNonceMissing:
+			if _, _, _, _, nerr := c.verifyIDToken(context.Background(), p, "", raw); nerr == nil {
+				t.Fatalf("CONSTRAINT BYPASS: a token without a nonce was accepted when no nonce was expected")
+			}
+		}
 	})
 }
