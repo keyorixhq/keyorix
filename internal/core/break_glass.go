@@ -1094,15 +1094,21 @@ func (c *KeyorixCore) ReviewBreakGlass(ctx context.Context, actorID, projectID, 
 			"activation is still active; revoke it or wait for it to expire before reviewing")
 	}
 	now := c.now()
-	if err := c.storage.ReviewBreakGlassActivation(ctx, activationID, actorID, note, now); err != nil {
-		if errors.Is(err, storage.ErrBreakGlassAlreadyReviewed) {
-			return fmt.Errorf("%w: %s: %s", storage.ErrBreakGlassAlreadyReviewed, i18n.T("ErrorValidation", nil), "activation has already been reviewed")
+	// #4718: the review and its break_glass.reviewed row commit in ONE
+	// transaction (withAuditedMutation, fail closed): the review closes the
+	// activation's oversight obligation, so a review with no record of who
+	// signed it off must not stand.
+	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.ReviewBreakGlassActivation(ctx, activationID, actorID, note, now); err != nil {
+			if errors.Is(err, storage.ErrBreakGlassAlreadyReviewed) {
+				return fmt.Errorf("%w: %s: %s", storage.ErrBreakGlassAlreadyReviewed, i18n.T("ErrorValidation", nil), "activation has already been reviewed")
+			}
+			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
-		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
-	}
-	c.auditProjectScoped(ctx, EventBreakGlassReviewed, actorID, projectID,
-		fmt.Sprintf("break-glass: activation %d (user %d, role %q) reviewed", activationID, activation.UserID, activation.RoleName))
-	return nil
+		c.auditProjectScopedOn(ctx, tgt, EventBreakGlassReviewed, actorID, projectID,
+			fmt.Sprintf("break-glass: activation %d (user %d, role %q) reviewed", activationID, activation.UserID, activation.RoleName))
+		return nil
+	})
 }
 
 // ListUnreviewedBreakGlassActivations returns every activation (across all

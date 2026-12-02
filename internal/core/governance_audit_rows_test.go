@@ -17,8 +17,10 @@ package core
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/connect"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
@@ -460,4 +462,205 @@ func membershipConnectRowKinds() []govRowKind {
 			},
 		},
 	}
+}
+
+// --- item 4: governance and retention ---
+
+func TestGovernanceRetentionAuditRows_ChangeCommitsWithItsRowOrNothing(t *testing.T) {
+	runGovRowKinds(t, governanceRetentionRowKinds())
+	t.Run("posture-snapshot/sqlite", func(t *testing.T) { postureSnapshotOutage(t, newGovWorld(t, newCTAReviewSQLite(t))) })
+	t.Run("posture-snapshot/postgres", func(t *testing.T) { postureSnapshotOutage(t, newGovWorld(t, newCTAReview(t))) })
+}
+
+func governanceRetentionRowKinds() []govRowKind {
+	old := func() time.Time { return time.Now().Add(-48 * time.Hour) }
+	return []govRowKind{
+		{
+			name: "break-glass-review", eventType: EventBreakGlassReviewed,
+			setup: func(w *govWorld, tag string) govTarget {
+				u := w.f.user("bg-"+tag, "")
+				a := &models.BreakGlassActivation{ProjectID: w.f.projectID, UserID: u.ID, RoleName: "project_admin",
+					Justification: "incident " + tag, State: "expired", CreatedAt: old()}
+				require.NoError(w.t, w.f.dbA.Create(a).Error)
+				return govTarget{
+					mutate: func() error {
+						return w.c.ReviewBreakGlass(w.ctx, w.f.adminID, w.f.projectID, a.ID, "reviewed after the incident "+tag)
+					},
+					committed: func() bool {
+						var cur models.BreakGlassActivation
+						require.NoError(w.t, w.f.dbA.First(&cur, a.ID).Error)
+						return cur.ReviewedBy != 0
+					},
+				}
+			},
+		},
+		{
+			name: "access-review-attest", eventType: EventAccessReviewAttested,
+			setup: func(w *govWorld, tag string) govTarget {
+				u := w.f.user("rev-"+tag, "project_viewer")
+				camp := &models.AccessReviewCampaign{ProjectID: w.f.projectID, Name: "gov " + tag, State: CampaignStateOpen,
+					CreatedBy: w.f.adminID, CreatedAt: time.Now()}
+				require.NoError(w.t, w.f.dbA.Create(camp).Error)
+				item := &models.AccessReviewItem{CampaignID: camp.ID, PrincipalType: "user", PrincipalID: u.ID,
+					PrincipalName: u.Username, Source: "role", RoleID: w.viewerRoleID(), RoleName: "project_viewer",
+					Decision: ReviewItemPending}
+				require.NoError(w.t, w.f.dbA.Create(item).Error)
+				return govTarget{
+					mutate: func() error {
+						return w.c.DecideAccessReviewItem(w.ctx, w.f.adminID, w.f.projectID, camp.ID, item.ID, "attest", "still needed")
+					},
+					committed: func() bool {
+						return w.count(&models.AccessReviewItem{}, "id = ? AND decision = ?", item.ID, ReviewItemPending) == 0
+					},
+				}
+			},
+		},
+		{
+			name: "anomaly-acknowledge", eventType: EventAnomalyAcknowledged,
+			setup: func(w *govWorld, tag string) govTarget {
+				a := &models.AnomalyAlert{SecretName: "s-" + tag, AlertType: "new_ip", Severity: "high",
+					Description: "gov " + tag, AccessedBy: "gov-" + tag, IPAddress: "198.51.100.7", DetectedAt: time.Now()}
+				require.NoError(w.t, w.f.dbA.Create(a).Error)
+				return govTarget{
+					mutate:    func() error { return w.c.AcknowledgeAnomalyAlert(w.ctx, w.f.adminID, a.ID) },
+					committed: func() bool { return w.count(&models.AnomalyAlert{}, "id = ? AND acknowledged = ?", a.ID, true) == 1 },
+				}
+			},
+		},
+		{
+			// The chain is already in the current encoding, so the re-encoding
+			// rewrites nothing visible: the change is observed as the migration's
+			// own row heading the chain, and the chain must verify either way.
+			name: "audit-chain-migrate", eventType: "audit.chain_migrated",
+			setup: func(w *govWorld, tag string) govTarget {
+				before := w.rows("audit.chain_migrated")
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.MigrateAuditChainEncoding(w.ctx, w.f.adminID, false)
+						return err
+					},
+					committed: func() bool { return w.rows("audit.chain_migrated") > before },
+				}
+			},
+		},
+		{
+			name: "purge-soft-deletes", eventType: "data.purged",
+			setup: func(w *govWorld, tag string) govTarget {
+				u := w.f.user("purge-"+tag, "")
+				require.NoError(w.t, w.f.dbA.Model(&models.User{}).Where("id = ?", u.ID).Update("deleted_at", old()).Error)
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.PurgeExpiredSoftDeletes(w.ctx, time.Now().Add(-time.Hour))
+						return err
+					},
+					committed: func() bool {
+						var n int64
+						require.NoError(w.t, w.f.dbA.Unscoped().Model(&models.User{}).Where("id = ?", u.ID).Count(&n).Error)
+						return n == 0
+					},
+				}
+			},
+		},
+		{
+			name: "purge-compliance-records", eventType: "data.retention_purged",
+			setup: func(w *govWorld, tag string) govTarget {
+				a := &models.AnomalyAlert{SecretName: "s-" + tag, AlertType: "new_ip", Severity: "low", Description: "gov " + tag,
+					AccessedBy: "gov-" + tag, IPAddress: "198.51.100.8", DetectedAt: old().Add(-72 * time.Hour), Acknowledged: true}
+				require.NoError(w.t, w.f.dbA.Create(a).Error)
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.PurgeExpiredComplianceRecords(w.ctx, time.Now(), RetentionPolicy{AnomalyAlertsDays: 1})
+						return err
+					},
+					committed: func() bool { return w.count(&models.AnomalyAlert{}, "id = ?", a.ID) == 0 },
+				}
+			},
+		},
+		{
+			name: "prune-login-attempts", eventType: "data.login_attempts_pruned",
+			setup: func(w *govWorld, tag string) govTarget {
+				ip := "prune-" + tag
+				require.NoError(w.t, w.f.dbA.Create(&models.LoginAttempt{IP: ip, AttemptedAt: old()}).Error)
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.PruneLoginAttempts(w.ctx, time.Time{}, w.f.adminID)
+						return err
+					},
+					committed: func() bool { return w.count(&models.LoginAttempt{}, "ip = ?", ip) == 0 },
+				}
+			},
+		},
+	}
+}
+
+// postureSnapshotOutage: a refused security.posture_setting_changed row leaves the
+// previous snapshot in place, so the next start reports the change again. Red on
+// main: the snapshot was saved anyway and the change was never reported.
+func postureSnapshotOutage(t *testing.T, w *govWorld) {
+	const key = "gov.test_setting"
+	snapshot := func() string {
+		raw, found, err := w.c.Storage().GetSystemMetadata(w.ctx, securityPostureSnapshotMetadataKey)
+		require.NoError(t, err)
+		require.True(t, found)
+		return raw
+	}
+	w.c.ReconcileSecurityPostureSnapshot(w.ctx, map[string]string{key: "false"})
+	baseline := snapshot()
+	changes := func() int64 { return w.rows(EventSecurityPostureSettingChanged) }
+
+	before := changes()
+	w.outage.arm(EventSecurityPostureSettingChanged)
+	w.c.ReconcileSecurityPostureSnapshot(w.ctx, map[string]string{key: "true"})
+	fired := w.outage.fired()
+	w.outage.arm("")
+	require.Positive(t, fired, "the change event was never attempted")
+	require.Equal(t, before, changes(), "the refused change row must not exist")
+	require.Equal(t, baseline, snapshot(), "a refused change event must leave the previous snapshot in place")
+
+	w.c.ReconcileSecurityPostureSnapshot(w.ctx, map[string]string{key: "true"})
+	require.EqualValues(t, 1, changes()-before, "the next start must report the change the refused row missed")
+	require.NotEqual(t, baseline, snapshot(), "once the change is recorded the new snapshot is saved")
+
+	v, err := w.c.Storage().VerifyAuditChain(context.Background(), nil)
+	require.NoError(t, err)
+	require.True(t, v.Valid, v.Reason)
+}
+
+// TestPurgeAuditLogs_RefusedPurgeRowStillLeavesSignedReAnchor pins why PurgeAuditLogs
+// is not moved into a fail-closed transaction (#4718): its system.audit_purge row
+// is written after the commit, but the delete commits together with a SIGNED
+// re-anchor that records the cumulative count of purged chained rows. So when the
+// audit log refuses the row, the purge is still on record: the anchor counts it
+// and the chain verifies from it. Passes on main and with this change; it fails if
+// the re-anchor stops being written with the delete or stops counting.
+func TestPurgeAuditLogs_RefusedPurgeRowStillLeavesSignedReAnchor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	c, _, fixed := newReanchorTestCore(t)
+	for i := range 5 {
+		logChainedEvent(t, c, "secret.read", fixed.AddDate(0, 0, -(40+i)))
+	}
+	for i := range 3 {
+		logChainedEvent(t, c, "secret.updated", fixed.AddDate(0, 0, -(1+i)))
+	}
+	base := c.storage
+	c.storage = failLogAuditEventStorage(base, "system.audit_purge")
+	res, err := c.PurgeAuditLogs(ctx, AuditLogRetentionConfig{RetentionDays: 30, ActorID: 1})
+	c.storage = base
+	require.NoError(t, err)
+	require.EqualValues(t, 5, res.DeletedCount)
+
+	var rows int64
+	require.NoError(t, c.storage.(interface{ DB() *gorm.DB }).DB().Model(&models.AuditEvent{}).
+		Where("event_type = ?", "system.audit_purge").Count(&rows).Error)
+	require.Zero(t, rows, "precondition: the purge row was refused")
+
+	anchor, err := c.loadAuditRetentionAnchor(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, anchor, "the purge must leave a signed re-anchor, committed with the delete")
+	require.EqualValues(t, 5, anchor.PurgedEvents, "the re-anchor must count the purged chained rows: it is the purge's record")
+	v, err := c.VerifyAuditChain(ctx) // composes the raw walk with the retention anchor
+	require.NoError(t, err)
+	require.True(t, v.Valid, "the surviving chain verifies from the re-anchor: %s", v.Reason)
+	require.EqualValues(t, 3, v.ChainedEvents, "the 3 surviving events, and no purge row")
 }

@@ -34,25 +34,19 @@ import (
 // entry_hash (its PrevHash is unchanged — it represents an already-purged
 // predecessor that cannot be recomputed under any encoding). A new audit
 // event recording the migration is then appended, chained under the new
-// encoding — becoming the chain's fresh, self-consistent head.
+// encoding — becoming the chain's fresh, self-consistent head. All three
+// commit together or not at all (#4718).
 func (c *KeyorixCore) MigrateAuditChainEncoding(ctx context.Context, actorID uint, dryRun bool) (*storage.AuditChainMigrationResult, error) {
 	anchor, err := c.loadAuditRetentionAnchor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load audit chain re-anchor: %w", err)
 	}
 
-	result, err := c.storage.MigrateAuditChainEncoding(ctx, dryRun, anchor)
-	if err != nil {
-		// A pre-flight refusal (gap, broken link, changed row) is a precondition
-		// failure the operator must read, with its own text: transports classify it
-		// by storage.ErrAuditChainReencodeRefused (HTTP: 409), so it is not wrapped
-		// in the generic failure prefix.
-		if errors.Is(err, storage.ErrAuditChainReencodeRefused) {
-			return nil, err
-		}
-		return nil, fmt.Errorf("failed to migrate audit chain encoding: %w", err)
-	}
 	if dryRun {
+		result, err := c.storage.MigrateAuditChainEncoding(ctx, true, anchor)
+		if err != nil {
+			return nil, migrateAuditChainError(err)
+		}
 		// No audit event on a dry run (F5, audit-completeness campaign):
 		// confirmed intentional, not a gap — the dry run persists nothing and
 		// has no effect to record, and TestMigrateAuditChainEncoding_Core_
@@ -61,17 +55,42 @@ func (c *KeyorixCore) MigrateAuditChainEncoding(ctx context.Context, actorID uin
 		return result, nil
 	}
 
-	if result.AnchorRowID != 0 {
-		if err := c.persistAuditRetentionAnchor(ctx, c.storage, result.AnchorRowID, anchor.PrevHash, result.AnchorNewEntryHash, anchor.PurgedEvents); err != nil {
-			return nil, fmt.Errorf(
-				"audit chain rows were migrated successfully, but re-signing the retention anchor failed (%w) — "+
-					"re-run the migration to retry; row hashes are already correct and re-running is safe", err)
+	// #4718: the re-encoding, the re-signed retention anchor and the
+	// audit.chain_migrated row commit in ONE transaction (withAuditedMutation,
+	// fail closed). The storage migration runs nested (a SAVEPOINT of this
+	// transaction), so a refused row, or a failed anchor re-sign, leaves every row
+	// under its old encoding and the anchor untouched; re-running is safe. The row
+	// is the last statement, chained under the new encoding as the fresh head.
+	var result *storage.AuditChainMigrationResult
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		var merr error
+		result, merr = tx.MigrateAuditChainEncoding(ctx, false, anchor)
+		if merr != nil {
+			return migrateAuditChainError(merr)
 		}
+		if result.AnchorRowID != 0 {
+			if err := c.persistAuditRetentionAnchor(ctx, tx, result.AnchorRowID, anchor.PrevHash, result.AnchorNewEntryHash, anchor.PurgedEvents); err != nil {
+				return fmt.Errorf("re-signing the audit chain retention anchor failed, so nothing was migrated (re-running is safe): %w", err)
+			}
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "audit.chain_migrated", &actorID, nil, nil, "",
+			fmt.Sprintf("audit hash-chain re-encoded: %d rows migrated, %d unchained legacy rows skipped, new head id %d",
+				result.RowsMigrated, result.UnchainedRowsSkipped, result.HeadID))
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-
-	c.writeAuditEventFull(ctx, "audit.chain_migrated", &actorID, nil, nil, "",
-		fmt.Sprintf("audit hash-chain re-encoded: %d rows migrated, %d unchained legacy rows skipped, new head id %d",
-			result.RowsMigrated, result.UnchainedRowsSkipped, result.HeadID))
-
 	return result, nil
+}
+
+// migrateAuditChainError classifies a storage migration failure. A pre-flight
+// refusal (gap, broken link, changed row) is a precondition failure the operator
+// must read, with its own text: transports classify it by
+// storage.ErrAuditChainReencodeRefused (HTTP: 409), so it is not wrapped in the
+// generic failure prefix.
+func migrateAuditChainError(err error) error {
+	if errors.Is(err, storage.ErrAuditChainReencodeRefused) {
+		return err
+	}
+	return fmt.Errorf("failed to migrate audit chain encoding: %w", err)
 }

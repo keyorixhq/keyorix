@@ -402,11 +402,17 @@ func (c *KeyorixCore) DecideAccessReviewItem(ctx context.Context, actorID, proje
 		}
 	}
 	if action == "attest" {
-		if err := c.claimItemDecision(ctx, item, itemID, actorID, targetDecision, reason); err != nil {
-			return err
-		}
-		c.logAccessReviewDecision(ctx, EventAccessReviewAttested, "attested", actorID, projectID, decision)
-		return nil
+		// #4718: the claim and its access_review.attested row commit in ONE
+		// transaction (withAuditedMutation, fail closed): an attestation is
+		// certification evidence, and an item recorded as attested with no row
+		// naming who attested it is not evidence.
+		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			if err := c.claimItemDecisionOn(ctx, tx, item, itemID, actorID, targetDecision, reason); err != nil {
+				return err
+			}
+			c.logAccessReviewDecisionOn(ctx, tgt, EventAccessReviewAttested, "attested", actorID, projectID, decision)
+			return nil
+		})
 	}
 	// #2676: a revoke claims, removes the grant and records its evidence in ONE
 	// transaction. The claim-after-nothing-can-fail trick #2570 used for attest

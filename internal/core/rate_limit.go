@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 )
 
@@ -234,17 +235,33 @@ func (c *KeyorixCore) PruneLoginAttempts(ctx context.Context, before time.Time, 
 		cutoff = before
 	}
 
-	n, err := c.storage.PruneLoginAttempts(ctx, cutoff)
-	if err != nil {
-		return n, err
+	// #4718: the prune and its row commit in ONE transaction, the row last
+	// (withAuditedMutation, fail closed): the rows are the only record of where a
+	// brute-force campaign came from, so they are never removed without a record
+	// of who removed them. A prune that removed nothing writes no row.
+	var actor *uint
+	if actorID != 0 {
+		actor = &actorID
 	}
-	if n > 0 {
-		var actor *uint
-		if actorID != 0 {
-			actor = &actorID
+	var n int64
+	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		var perr error
+		n, perr = tx.PruneLoginAttempts(ctx, cutoff)
+		if perr != nil {
+			return perr
 		}
-		c.writeAuditEvent(ctx, "data.login_attempts_pruned", actor, nil,
+		if n == 0 {
+			return errNothingRemoved
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "data.login_attempts_pruned", actor, nil, nil, "",
 			fmt.Sprintf("login-attempts prune removed %d row(s) older than %s", n, cutoff.UTC().Format(time.RFC3339)))
+		return nil
+	})
+	if errors.Is(err, errNothingRemoved) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
 	}
 	return n, nil
 }

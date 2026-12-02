@@ -1,3 +1,4 @@
+AcknowledgeAnomalyAlert
 ActivateBreakGlass
 AddProjectMember
 AddSecretDependency
@@ -55,6 +56,7 @@ CreateUserAudited
 CreateUserWithAssignments
 CreateUserWithOneTimePassword
 CreateUserWithSetupLink
+DecideAccessReviewItem
 DeleteAlertEscalationPolicy
 DeleteConnectRefGrant
 DeleteNotificationChannel
@@ -80,6 +82,7 @@ LockedCreateSecretDependencyExclusive
 LogAuditLogExported
 LogComplianceEvidenceExported
 LogCryptoInventoryRead
+MigrateAuditChainEncoding
 MigrateUserToMachine
 MoveSecret
 OpenAccessReviewCampaign
@@ -87,10 +90,14 @@ PatchSCIMGroup
 PlaceLegalHold
 ProvisionSCIMGroup
 ProvisionSCIMUser
+PruneLoginAttempts
+PurgeExpiredComplianceRecords
+PurgeExpiredSoftDeletes
 ReactivateUser
 ReassignOwnedSecrets
 ReconcileAlertsWriteRole
 ReconcileRBACPermissions
+ReconcileSecurityPostureSnapshot
 ReconcileUserBaselineRoles
 ReissueOneTimePassword
 RemoveSecretDependency
@@ -110,6 +117,7 @@ RestoreSecret
 RestoreUser
 ResumeProjectSecrets
 ResumeSecret
+ReviewBreakGlass
 RollbackSecret
 RotateSecret
 RotateSecretOnDemand
