@@ -162,3 +162,76 @@ value reads back and the chain verifies.
   refusal is now run on PostgreSQL (3.4); the epoch fence and the older-admin-binary refusal are not.
 
 Item 3: **PASS**.
+
+## 4. Lost admin and audit-chain break on PostgreSQL
+
+Two runbooks, each command as the page writes it, on a seeded instance with a recovery key generated
+beforehand (j5 section 0) and an off-host anchor taken before the incident.
+
+### 4a. Lost admin: [j5-lost-admin.md](../operator/j5-lost-admin.md)
+
+| # | Step and command | Expected (the page) | Actual | Result |
+|---|---|---|---|---|
+| 4.1 | s0 `admin recovery-key rotate` | `Recovery key generated (generation 1).` + banner | same | PASS |
+| 4.2 | s1/s2 `printf '%s' '<key>' \| admin recover-admin --user <email> --recovery-key -` with the server **running** | refused, nothing changed | `... appears to be using this database ... stop it first`; exit 1 | PASS |
+| 4.3 | s2 same, server stopped | `Recovered admin account: admin (user id 1).`, `Reset: account state, password, MFA enrollment,`, `0 WebAuthn credential(s), login-lockout state, N active session(s).`, one-time password, `Expires: ... (UTC). After that, login with it is refused ...` | all lines as written; exit 0 | PASS |
+| 4.4 | `admin verify-audit` | VALID | VALID, chain one event longer | PASS |
+| 4.5 | s3 restart; `keyorix login --server https://127.0.0.1:<port> --ca-file certs/server.crt --username admin` with the one-time password | `Logged in to <url> as admin.` | same | PASS |
+| 4.6 | s3 `keyorix secret list` in the setup session | `Finish account setup before continuing: change your password and enrol a second factor (MFA), in either order. (HTTP 403) Next step: ...`, exit 4 | same text, exit 4 | PASS |
+| 4.7 | the pre-recovery CLI session | refused | refused | PASS |
+| 4.8 | s4 `keyorix mfa enroll`, `keyorix mfa activate` (code + one-time password) | new secret; `MFA enabled. This session stays signed in; other sessions were signed out, ...`; recovery codes shown once | same | PASS |
+| 4.9 | s4 `keyorix change-password` | `Password changed. Account setup is complete and this session has ended: run "keyorix login" with the new password and a code from your authenticator app.` | same | PASS |
+| 4.10 | s5 `keyorix secret list` before login | `Invalid or expired token (HTTP 401) Next step: run `keyorix login` ...`, exit 3 | same | PASS |
+| 4.11 | s5 `keyorix login ...` with the new password and a code | `Logged in ...` | same | PASS |
+| 4.12 | s5 the one-time password again | refused | `login failed: Invalid credentials (HTTP 401)`, exit 3 | PASS |
+| 4.13 | s5 `keyorix secret list`; `keyorix audit logs --event-type admin.recover_admin` | listing; one event naming the host user | 3 secrets; `admin.recover_admin ... run by host user "<user>" (uid ...), restored account "admin" (user id 1): reactivated, password reset required, MFA cleared, ... session(s) revoked` | PASS |
+| 4.14 | seeded secrets, versions, share and machine token afterwards | untouched | all read back | PASS |
+
+The page's own caveat stands: the hidden `Password:` / `Authenticator code` prompts need a terminal, so
+the walk fed the password, code and new password through `KEYORIX_PASSWORD`, `KEYORIX_MFA_CODE`,
+`KEYORIX_CURRENT_PASSWORD` and `KEYORIX_NEW_PASSWORD` (the page documents these). Item 4a: **PASS**.
+
+### 4b. Audit-chain break, a MODIFIED row: [audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md)
+
+The server is stopped, `pg_dump` takes the evidence copy (section 2 step 2), then
+`UPDATE audit_events SET description = 'edited by hand' WHERE id = 18` is run directly in the database.
+
+| # | Step and command | Expected (the page) | Actual | Result |
+|---|---|---|---|---|
+| 4.15 | s2.3 `PGPASSWORD=... admin verify-audit --json --pg-dsn "host=... user=... dbname=... sslmode=..." > verify-no-key.json` | exit 1, BROKEN, `first_broken_id` 18, `event #18's recorded entry_hash does not match the row's contents — the row was changed after it was written` | exactly that; `chained_events: 17` | PASS |
+| 4.16 | s2.4 `admin audit export-checkpoint-key`, then the same with `--checkpoint-key-file` | still BROKEN, same id | BROKEN, 18 | PASS |
+| 4.17 | start the server; `keyorix audit verify` | `Audit chain: BROKEN`, first broken id, "event modified", exit 1 | same | PASS |
+| 4.18 | `keyorix audit verify --full` | same, exit 1 | same | PASS |
+| 4.19 | `keyorix audit logs --event-type system.audit_chain_verification_failed` | one event appended at first detection | one event | PASS |
+| 4.20 | `keyorix audit checkpoint` | refused with 409 | `refusing to checkpoint: a verification failure was recorded at ... (HTTP 409)`; exit 1 | PASS |
+| 4.21 | s7 option 3 `admin audit accept-loss --first-broken-id 18 --operator ops --reason INC-12 --evidence-sha256 <digest> --anchor ./anchor.json` | refused, `that is a modified row, not a lost one`, nothing written | `Error: audit loss not accepted: audit event #18 does not verify (...): that is a modified row, not a lost one`; exit 1 | PASS |
+| 4.22 | the same with `--confirm` | refused too | same error; exit 1 | PASS |
+| 4.23 | `admin verify-audit --checkpoint-key-file ...` afterwards | still BROKEN at #18, no seal | BROKEN, 18; no `SEALED` | PASS |
+| 4.24 | s8 "whether `admin backup` accepts a broken chain has not been checked" | (open) | `admin backup` **succeeds** (exit 0); `admin restore` of that archive into an empty database loads it, then its own check prints `verify-audit on the restored database: BROKEN (event #18's ...)` and `Error: the restored database failed automatic audit-chain verification (BROKEN) -- do not trust this restore`, exit 1 | recorded |
+
+**The modified row cannot reach SEALED.** The brief for this proof expected "detect, `accept-loss`
+plan/result, sealed" for a modified row; the runbook says (and 4.21 to 4.23 show on PostgreSQL) that
+`accept-loss` refuses a modified row and the chain stays BROKEN (#4824, product decision pending). So
+the sealed path was walked on a **deleted** row, below. The runbook is right and the brief's
+expectation was wrong; there is no runbook defect in 4.15 to 4.23.
+
+### 4c. Audit-chain break, a DELETED row: seal it
+
+Fresh instance, anchor and checkpoint key exported, then `DELETE FROM audit_events WHERE id = 17`.
+
+| # | Step and command | Expected (the page) | Actual | Result |
+|---|---|---|---|---|
+| 4.25 | s2.3 `admin verify-audit --json --pg-dsn ...` | BROKEN at the row **after** the hole: `event #18's prev_hash does not link to the preceding event (row inserted, deleted, or reordered)` | exactly that; `chained_events: 16` | PASS |
+| 4.26 | s7 `accept-loss --first-broken-id 19 ...` (wrong id) | refused | `the walk breaks at audit event #18, not at #19` ; exit 1 | PASS |
+| 4.27 | s7 `accept-loss --first-broken-id 18 --operator "ops" --reason "INC-12" --evidence-sha256 <digest> --anchor anchor.json` (plan) | `Seal #1 accepts 1 event(s) between audit event #16 and #18.`, anchor authenticated, `Error: nothing was written: re-run with --confirm to accept this loss`, exit 1 | same lines; exit 1; the chain still reads BROKEN afterwards | PASS |
+| 4.28 | same with `--confirm` | `Writing the seal record, the audit event, a fresh checkpoint and the verification state...`, `Accepted: seal #1 (record ...). New checkpoint #N certifies ...`, `Next: start the server. ...` | same three lines; exit 0 | PASS |
+| 4.29 | `admin verify-audit --checkpoint-key-file ... --anchor ...` | `Verdict: SEALED`, exit 4, seal listed, authenticated | same; `Accepted audit losses (seals): 1 recorded, authenticated: true` | PASS |
+| 4.30 | the same without the key | BROKEN, `the audit seal record cannot be trusted: no --checkpoint-key-file was supplied` | exactly that; exit 1 | PASS |
+| 4.31 | start; `keyorix audit verify`, `--full` | `not_proven` until a full verification completes, then `sealed`, exit 4 | `Audit chain: SEALED`, exit 4, from the first call after the start (`not_proven` not seen: the start's own full walk had finished) | PASS (wording nit, see report) |
+| 4.32 | `keyorix audit logs --event-type system.audit_loss_accepted` | one event | one event naming `ops` | PASS |
+| 4.33 | `keyorix audit checkpoint`, then `admin audit export-checkpoint` | checkpoints resume; fresh anchor | both exit 0 | PASS |
+| 4.34 | `verify-audit --checkpoint-key-file ... --anchor <fresh anchor>` | SEALED, anchor authenticated | SEALED, exit 4; the seal's own anchor line reads `DIFFERS from the supplied --anchor ... that is another file` (it compares with the anchor named at acceptance, not the fresh one) | PASS (wording nit, see report) |
+
+Item 4: **PASS** (4a, 4b, 4c). The runbooks match the product on PostgreSQL; the three wording points
+(4.24, 4.31, 4.34) are corrections for `audit-chain-break-runbook.md`, listed in the session report
+because that page belongs to AUDIT-OPS-TAILS-DEC-1.
