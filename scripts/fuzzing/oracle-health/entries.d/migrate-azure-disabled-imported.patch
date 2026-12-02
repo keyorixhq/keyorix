@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/azuresource/azure.go b/migrate/internal/azuresource/azure.go
+index 11dd37a0e8..71c0cc857d 100644
+--- a/migrate/internal/azuresource/azure.go
++++ b/migrate/internal/azuresource/azure.go
+@@ -117,7 +117,7 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
+ 			// enabled flag only gates the DATA-PLANE default-version resolution used by other
+ 			// consumers, not this direct-by-name-and-version read), so this check has to
+ 			// happen here, from the listed properties, not be inferred from a read failure.
+-			if p.Attributes != nil && p.Attributes.Enabled != nil && !*p.Attributes.Enabled {
++			if false && p.Attributes != nil && p.Attributes.Enabled != nil && !*p.Attributes.Enabled {
+ 				skipped = append(skipped, cloudentry.Skipped{Locator: locator, Reason: "secret is disabled"})
+ 				continue
+ 			}

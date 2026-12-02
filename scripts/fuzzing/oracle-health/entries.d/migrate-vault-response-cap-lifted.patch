@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/vaultsource/vault.go b/migrate/internal/vaultsource/vault.go
+index 854de85501..9a2f0ac93f 100644
+--- a/migrate/internal/vaultsource/vault.go
++++ b/migrate/internal/vaultsource/vault.go
+@@ -33,7 +33,7 @@ const clientTimeout = 30 * time.Second
+ // maxResponseBytes caps how much of a Vault HTTP response body this client reads into memory,
+ // matching source_vault.go's maxVaultResponseBytes precedent -- generous enough for large KV
+ // trees/secrets, still bounded against a malicious or misbehaving Vault response.
+-const maxResponseBytes = 10 << 20 // 10MB
++const maxResponseBytes = 1 << 40 // 10MB
+ 
+ // maxWalkDepth bounds how deep Walk recurses into a KV tree. A hostile or misconfigured Vault
+ // that returns a folder key at every level (LIST /a -> ["b/"], LIST /a/b -> ["b/"], ...) would

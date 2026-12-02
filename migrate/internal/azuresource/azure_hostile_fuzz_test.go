@@ -53,6 +53,9 @@ import (
 // conflated with a real secret-value leak. Same pattern as awssource's awsValueCanary.
 const azValueCanary = "kx-azure-value-canary-8e2f"
 
+// azOffValue is the value of the disabled secret "off"; no entry may carry it.
+const azOffValue = "kx-azure-disabled-value-4b7c"
+
 // azFakeCred satisfies azcore.TokenCredential with a static bearer token. No Azure identity
 // chain or token-endpoint network calls happen during the fuzz run.
 type azFakeCred struct{}
@@ -79,7 +82,13 @@ func azHostileRoutes() []hostile.Route {
 	return []hostile.Route{
 		{Name: "list", Method: "GET", Prefix: "/secrets", Valid: func(int, *http.Request) hostile.Resp {
 			// nextLink absent: pager.More() = false after this page, no additional list requests.
-			return js(`{"value":[{"id":"https://vault.azure.net/secrets/db","attributes":{"enabled":true,"created":1748304000,"updated":1748304000}}]}`)
+			// "off" is listed with enabled=false: it must be skipped, never imported
+			// (azOffValue is its value, served by the "off" route below).
+			return js(`{"value":[{"id":"https://vault.azure.net/secrets/db","attributes":{"enabled":true,"created":1748304000,"updated":1748304000}},` +
+				`{"id":"https://vault.azure.net/secrets/off","attributes":{"enabled":false,"created":1748304000,"updated":1748304000}}]}`)
+		}},
+		{Name: "off", Method: "GET", Prefix: "/secrets/off", Valid: func(int, *http.Request) hostile.Resp {
+			return js(`{"value":"` + azOffValue + `","id":"https://vault.azure.net/secrets/off/v1","attributes":{"enabled":false,"created":1748304000,"updated":1748304000}}`)
 		}},
 		{Name: "get", Method: "GET", Prefix: "/secrets/db", Valid: func(int, *http.Request) hostile.Resp {
 			return js(`{"value":"` + azValueCanary + `","id":"https://vault.azure.net/secrets/db/v1","attributes":{"enabled":true,"created":1748304000,"updated":1748304000}}`)
@@ -166,6 +175,13 @@ func FuzzAzureSourceHostileEndpoint(f *testing.F) {
 		scan += "\n" + h.Logs()
 		if strings.Contains(scan, azValueCanary) {
 			h.Violate("VALUE-LEAK: the Azure secret value appears in azuresource.List error or log")
+		}
+
+		// ACCEPT-DIRECTION: the disabled secret is never imported, pristine or mutated.
+		for _, e := range entries {
+			if e.value == azOffValue || e.name == "off" {
+				h.Violate("ACCEPT: the disabled Key Vault secret %q was imported", e.name)
+			}
 		}
 
 		// O6 LIVENESS: pristine program must return exactly the planted secret.
