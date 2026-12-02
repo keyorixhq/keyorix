@@ -1,0 +1,5 @@
+### Fixed
+- **`admin verify-audit` no longer reports a pre-rotation checkpoint key as tampering (#4922).** A checkpoint key exported before `admin encryption rotate-kek` (or `migrate-provider`), supplied after it, read `Verdict: BROKEN` with the tamper wording. When the key transition record that key itself signed names the version the high-water mark claims, the run now reads `Verdict: INDETERMINATE` (exit 2, `reason_code` `checkpoint_key_superseded`) and says to re-export the key. A modified high-water mark under the current key, a forged transition record and a key change by an older binary still read `BROKEN` (exit 1). Guarded by `TestStaleCheckpointKey_SQLite` / `_Postgres` (`internal/auditverify`) and `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` (`internal/encryptionops`, the real `rotate-kek`).
+
+### Documentation
+- **Re-export the checkpoint key and the checkpoint after every `rotate-kek`.** `docs/SELF_HOSTING.md` (SQLite to PostgreSQL step 3), `docs/operator/key-rotation-runbook.md` and `docs/operator/audit-chain-break-runbook.md` say so and quote the new `checkpoint_key_superseded` verdict, including when to treat it as tampering.

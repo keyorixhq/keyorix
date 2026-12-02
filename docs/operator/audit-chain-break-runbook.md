@@ -29,7 +29,7 @@ triage, containment and evidence. Section 7 lists what does exist, section 8 wha
 | Running server | `keyorix audit verify` (add `--full` for a full walk now, `--json` for the raw result) | `VALID`, `BROKEN`, `NOT PROVEN`, `SEALED` (prints the seal's `state_reason`); non-zero exit unless `VALID`, and `SEALED` exits 4 like `keyorix-server admin verify-audit` |
 | Prometheus (these series are on the authenticated `GET /api/v1/admin/scheduler-metrics`, **not** on `/metrics`: a scrape of `/metrics` on a server with a recorded break has none of them, RUNBOOK-CAPTURE-2) | `keyorix_audit_verify_failure_recorded` (1 while a break is recorded: page on it), `keyorix_audit_verify_state_discontinuity` (1 while a sticky state discontinuity is recorded), `keyorix_audit_verify_state_rejected`, `keyorix_audit_verify_last_success_timestamp_seconds{check="tail"\|"full"}` | |
 | Compliance posture | `GET /api/v1/compliance/posture`, field `audit_integrity` | reads the persisted state, walks nothing |
-| Offline, independent code | `keyorix-server admin verify-audit` | exit `0` VALID, `1` BROKEN, `2` INDETERMINATE, `3` usage/input error |
+| Offline, independent code | `keyorix-server admin verify-audit` | exit `0` VALID, `1` BROKEN, `2` INDETERMINATE (including a superseded checkpoint key, reason code `checkpoint_key_superseded`), `3` usage/input error, `4` SEALED |
 | Restore | `keyorix-server admin restore` runs `verify-audit` on the restored database | fails (non-zero) on BROKEN |
 
 How the server treats a break (`docs/specs/audit-incremental-verification.md` §3-§5):
@@ -167,7 +167,8 @@ INDETERMINATE beats VALID). Strings are from `internal/auditverify/verify.go`.
 | `audit event #N certified by checkpoint #M is missing (tail-truncation or genesis re-seed)` | truncation | Same; "genesis re-seed" means a whole replacement chain. |
 | `audit event #N hash differs from signed checkpoint #M (certified head was rewritten)` | content | Tampering of the certified head row. |
 | `audit checkpoint #N does not verify under the supplied checkpoint key (tampered, or the wrong key was supplied)` | key | Check the key version first (section 4c); tampering only if the key is right. |
-| `audit high-water mark fails its signature` / `is missing or malformed although a signed checkpoint exists` | key / tamper | Wrong key, key changed by a KEK rotation or provider migration, or the row was deleted/forged. |
+| `audit high-water mark fails its signature` / `is missing or malformed although a signed checkpoint exists` | key / tamper | Wrong key, key changed by an older binary's KEK rotation or provider migration (section 4c), or the row was deleted/forged. A key the current binary's `rotate-kek` replaced reads as the next row instead. |
+| `INDETERMINATE` (exit 2, `reason code: checkpoint_key_superseded`): `the supplied checkpoint key is superseded: it is key version "X", which key transition #N (rotate-kek or migrate-provider) replaced with "Y" ...` | key | Not tampering and not a pass: the key was exported before a `rotate-kek`/`migrate-provider`, and the key transition record that key itself signed names the version the high-water mark claims. Re-export the checkpoint key and the checkpoint (`admin audit export-checkpoint-key`, `admin audit export-checkpoint`) and verify again, passing the old key as `--previous-checkpoint-key-file`. If a key exported **after** the last rotation reads this, treat it as tampering (section 5): a DB-write actor can replay a record the key signed in an earlier rotation away from it (an aborted `rotate-kek`, or a rotate-back whose later records and checkpoints were deleted). |
 | `earliest surviving audit event #N does not match the authenticated retention re-anchor` | gap | Rows removed outside a sanctioned purge, a stale anchor, or an older binary reading a newer anchor (section 4d). |
 | `INDETERMINATE: retention gap present before event #N, unauthenticated` | gap | Usually a sanctioned retention purge verified without the key. Re-run with `--checkpoint-key-file`. |
 | `Owed break-glass audit records: N UNSETTLED` | owed | Not a chain defect: [break-glass-runbook.md](break-glass-runbook.md) §2. |
@@ -450,7 +451,9 @@ the chain itself walks clean. Offline, `verify-audit` reports the same mismatch 
 supply is not the one that signed the newest checkpoint and high-water mark, so compare the key
 version on the `Checkpoint:` line with your rotation history before reading it as tampering.
 After a key change by the current binary, verify with the new key and pass the old one with
-`--previous-checkpoint-key-file` (section 8). See
+`--previous-checkpoint-key-file` (section 8); the old key alone reads `INDETERMINATE` with
+reason code `checkpoint_key_superseded` (section 3), not `BROKEN`. **Re-export the checkpoint
+key and the checkpoint after every `rotate-kek`** (and `migrate-provider`). See
 [key-rotation-runbook.md](key-rotation-runbook.md).
 
 On an install that has had a **retention purge**, a key change that did not carry the state

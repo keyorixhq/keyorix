@@ -272,7 +272,9 @@ carried over, not cleared.
   missing, forged or for another key epoch. A key change by an older binary after a recorded
   one also reads this way. Treat it like any discontinuity
   ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 1 and 2).
-- Offline, export the **new** key and a **new** anchor, and keep the old key:
+- Offline, export the **new** key and a **new** anchor, and keep the old key. **Re-export the
+  checkpoint key and the checkpoint after every `rotate-kek`** (and `migrate-provider`): a key
+  exported before the rotation no longer authenticates the audit state (see the table below).
 
   ```bash
   keyorix-server admin audit export-checkpoint-key --output /secure/checkpoint-<date>.key --config ./keyorix.yaml
@@ -293,12 +295,17 @@ carried over, not cleared.
 
   | `verify-audit` run against the rotated database | Result |
   |---|---|
-  | `--anchor <pre-rotation export> --checkpoint-key-file <old key>` | `Verdict: BROKEN`, exit 1: `audit high-water mark fails its signature under the supplied checkpoint key (claims key version "ack-<new>") — the high-water row was tampered with, or the wrong key was supplied`. The database now carries state signed under the new key; the old key no longer authenticates it. This is the key mismatch, not tampering. |
+  | `--anchor <pre-rotation export> --checkpoint-key-file <old key>` | `Verdict: INDETERMINATE`, exit 2, `reason code: checkpoint_key_superseded`: `the supplied checkpoint key is superseded: it is key version "ack-<old>", which key transition #N (rotate-kek or migrate-provider) replaced with "ack-<new>", the version the high-water mark is signed under, so this key cannot authenticate the current audit state — not a tamper finding and not a pass; re-export the checkpoint key ...`. The database now carries state signed under the new key; the old key no longer authenticates it. The verifier tells this apart from tampering with the transition record the old key itself signed, so only a key that a recorded rotation replaced reads this way; a modified high-water row under the current key stays `BROKEN` (#4922). |
   | `--anchor <pre-rotation export> --checkpoint-key-file <new key>` | `Verdict: VALID`, but the anchor is `present but UNAUTHENTICATED`: it was signed under the old key, so its claims are advisory and not cross-checked. |
   | the same, plus `--previous-checkpoint-key-file <old key>` | `Verdict: VALID`; the anchor is `authenticated and cross-checked against the live chain`, and `old-key signatures checked: 1`. |
 
   So after a `rotate-kek`, verify with the **new** key and pass the old one as
-  `--previous-checkpoint-key-file`. To anchor going forward, export a new anchor with
+  `--previous-checkpoint-key-file`. If a key you exported **after** the last rotation reads
+  `checkpoint_key_superseded`, treat it as tampering
+  ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 3). A rotation by an
+  older binary wrote no transition record, so its old key still reads `BROKEN`
+  (`audit high-water mark fails its signature ... or the wrong key was supplied`); compare the
+  key versions as in that runbook's section 4c. To anchor going forward, export a new anchor with
   `admin audit export-checkpoint` as above.
 - `compliance verify` still reports evidence packs signed before the rotation as "superseded
   key version", not tampered (the evidence-signing key is not carried over).
