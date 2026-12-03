@@ -323,7 +323,7 @@ compare_sums() {
 step "per-table row counts + checksums: SQLite source vs PostgreSQL target"
 compare_to_source "$DST"
 ok "all $(jq -s 'map(select(.table!="__audit_max_id")) | length' "$DRILL_DIR/src.sums") tables equal (counts + checksums), $SRC_ROWS rows"
-echo "    (not compared, by design: secret_nodes.cache_epoch, and system_metadata schema_epoch /"
+echo "    (not compared, by design: secret_nodes.cache_epoch, secret_versions.cache_epoch, and system_metadata schema_epoch /"
 echo "     schema_min_compatible_epoch / role_permissions_generation -- see scripts/migrate/migratecheck)"
 TAIL="$(mc "$DST" audit-tail --after "$SRC_AUDIT_MAX")" || fail "audit-tail on the target"
 echo "$TAIL" | cut -f2 | sort | uniq -c | sed 's/^/    audit events appended by the restore: /'
