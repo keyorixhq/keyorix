@@ -506,6 +506,11 @@ func (h *AuthHandler) writeWebAuthnErr(w http.ResponseWriter, err error) {
 	if writeTOTPUnavailable(w, err) {
 		return
 	}
+	// The passkey change's (or the re-auth grant's) audit row was refused, so
+	// nothing changed (#4718): retryable 503, not a 400.
+	if sendAuditUnavailable(w, err) {
+		return
+	}
 	// The caller's own account read failed before any proof was evaluated
 	// (AUTH-LANE-FOLDS-1): retry, not 400 "user not found".
 	if sendStorageUnavailable(w, err) {

@@ -68,10 +68,12 @@ DeleteRotationPolicy
 DeleteSecret
 DeleteSecretWithPermissionCheck
 DeleteSoDPolicy
+DeleteWebAuthnCredential
 DisableMFA
 ExportComplianceEvidence
 ExportSecretAccessLog
 ExtendExpiringSecrets
+FinishWebAuthnRegistration
 GrantSecretACL
 InviteGlobal
 InviteGlobalWithLink
