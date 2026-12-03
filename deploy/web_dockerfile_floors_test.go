@@ -57,7 +57,7 @@ func TestApkFloorsMeetRequiredMinimums(t *testing.T) {
 }
 
 func TestApkFloorMinimumProblem(t *testing.T) {
-	args := []string{"'curl>=8.23.0-r0'", "'libssl3>=3.5.10-r0'", "'tiff>=4.7.2-r0'"}
+	args := []string{"'curl>=8.23.0-r0'", "'libssl3>=3.5.10-r0'", "'tiff>=4.7.2-r0'", "'zlib>=3.5-r20'"}
 	cases := []struct {
 		name string
 		pkg  string
@@ -69,6 +69,7 @@ func TestApkFloorMinimumProblem(t *testing.T) {
 		{"numeric not lexical", "libssl3", "3.5.9-r0", ""},
 		{"below", "libssl3", "3.5.11-r0", "below the required"},
 		{"release below", "libssl3", "3.5.10-r1", "below the required"},
+		{"fewer components", "zlib", "3.5.10-r0", "below the required"},
 		{"missing", "libxml2", "2.13.9-r5", "no floor"},
 		{"bad minimum", "libssl3", "three", "unparseable"},
 	}
@@ -82,7 +83,7 @@ func TestApkFloorMinimumProblem(t *testing.T) {
 	}
 }
 
-// TestWebDockerfileApkFloorsWellFormedAndSorted: web/Dockerfile's production
+// TestApkFloorsWellFormedAndSorted: web/Dockerfile's production
 // stage pulls security fixes that the pinned nginx:alpine digest lacks with
 // `apk add --upgrade 'pkg>=ver-rN' ...` (see the policy comment above that line).
 // The nightly docker-publish trivy gate is the only thing that notices a bad
@@ -102,8 +103,9 @@ func TestApkFloorMinimumProblem(t *testing.T) {
 // it vacuous.
 //
 // server/Dockerfile (the server and server-airgap images) is checked the same
-// way; its line may also name plain, unfloored packages (ca-certificates, tzdata).
-func TestWebDockerfileApkFloorsWellFormedAndSorted(t *testing.T) {
+// way; only its line may also name plain, unfloored packages (ca-certificates,
+// tzdata).
+func TestApkFloorsWellFormedAndSorted(t *testing.T) {
 	for _, df := range []string{"web/Dockerfile", "server/Dockerfile"} {
 		lines := apkUpgradeArgs(readRepoFile(t, df))
 		if len(lines) != 1 {
@@ -114,7 +116,7 @@ func TestWebDockerfileApkFloorsWellFormedAndSorted(t *testing.T) {
 			t.Errorf("the `apk add --upgrade` line in %s has no package arguments", df)
 			continue
 		}
-		for _, p := range apkFloorProblems(lines[0]) {
+		for _, p := range apkFloorProblems(lines[0], df == "server/Dockerfile") {
 			t.Error(df + ": " + p)
 		}
 	}
@@ -124,23 +126,25 @@ func TestWebDockerfileApkFloorsWellFormedAndSorted(t *testing.T) {
 // pass the real Dockerfile above no matter what it contains.
 func TestApkFloorProblems(t *testing.T) {
 	cases := []struct {
-		name string
-		args []string
-		want string // substring of the single expected problem; "" means clean
+		name       string
+		args       []string
+		allowPlain bool   // server/Dockerfile shape: unfloored names allowed
+		want       string // substring of the single expected problem; "" means clean
 	}{
-		{"sorted", []string{"'brotli-libs>=1.2.1-r0'", "'curl>=8.23.0-r0'", "'libuuid>=2.42.3-r1'", "'musl-utils>=1.2.6-r3'"}, ""},
-		{"single", []string{"'tiff>=4.7.2-r0'"}, ""},
-		{"plain names after floors", []string{"'libssl3>=3.5.10-r0'", "ca-certificates", "tzdata"}, ""},
-		{"unsorted", []string{"'libuuid>=2.42.3-r1'", "'curl>=8.23.0-r0'"}, "not sorted"},
-		{"duplicate", []string{"'curl>=8.23.0-r0'", "'curl>=8.24.0-r0'"}, "not sorted"},
-		{"unquoted", []string{"libuuid>=2.42.3-r1"}, "malformed"},
-		{"exact pin", []string{"'libexpat=2.8.5-r0'"}, "malformed"},
-		{"no release", []string{"'tiff>=4.7.2'"}, "malformed"},
-		{"no version", []string{"'tiff'"}, "malformed"},
+		{"sorted", []string{"'brotli-libs>=1.2.1-r0'", "'curl>=8.23.0-r0'", "'libuuid>=2.42.3-r1'", "'musl-utils>=1.2.6-r3'"}, false, ""},
+		{"single", []string{"'tiff>=4.7.2-r0'"}, false, ""},
+		{"plain names after floors", []string{"'libssl3>=3.5.10-r0'", "ca-certificates", "tzdata"}, true, ""},
+		{"plain name not allowed", []string{"'libssl3>=3.5.10-r0'", "tzdata"}, false, "malformed"},
+		{"unsorted", []string{"'libuuid>=2.42.3-r1'", "'curl>=8.23.0-r0'"}, false, "not sorted"},
+		{"duplicate", []string{"'curl>=8.23.0-r0'", "'curl>=8.24.0-r0'"}, false, "not sorted"},
+		{"unquoted", []string{"libuuid>=2.42.3-r1"}, false, "malformed"},
+		{"exact pin", []string{"'libexpat=2.8.5-r0'"}, false, "malformed"},
+		{"no release", []string{"'tiff>=4.7.2'"}, false, "malformed"},
+		{"no version", []string{"'tiff'"}, false, "malformed"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := apkFloorProblems(c.args)
+			got := apkFloorProblems(c.args, c.allowPlain)
 			switch {
 			case c.want == "" && len(got) != 0:
 				t.Fatalf("want no problems, got %v", got)
@@ -185,12 +189,13 @@ func apkUpgradeArgs(dockerfile string) [][]string {
 }
 
 // apkFloorProblems reports every malformed floor and every adjacent pair that is
-// not in strictly ascending package order.
-func apkFloorProblems(args []string) []string {
+// not in strictly ascending package order. allowPlain accepts unfloored package
+// names (ca-certificates, tzdata), which only server/Dockerfile carries.
+func apkFloorProblems(args []string, allowPlain bool) []string {
 	var problems []string
 	prev := ""
 	for _, a := range args {
-		if apkPlainPkgRE.MatchString(a) {
+		if allowPlain && apkPlainPkgRE.MatchString(a) {
 			continue // an unfloored package such as ca-certificates
 		}
 		m := apkFloorRE.FindStringSubmatch(a)
@@ -230,30 +235,51 @@ func apkFloorMinimumProblem(args []string, pkg, min string) string {
 	return fmt.Sprintf("no floor for %s (want >= %s): Trivy flagged it in the nightly scan", pkg, min)
 }
 
+// apkVersion is a parsed "3.5.10-r0": the dotted numeric components and the
+// release, kept apart so a release is never compared against a version digit.
+type apkVersion struct {
+	nums []int
+	rel  int
+}
+
 // parseApkVersion splits "3.5.10-r0" into its numeric components plus the
 // release; versions with letters or suffixes are not supported (none of the
 // floors use them) and report ok=false rather than comparing wrongly.
-func parseApkVersion(v string) ([]int, bool) {
+func parseApkVersion(v string) (apkVersion, bool) {
 	ver, rel, found := strings.Cut(v, "-r")
 	if !found {
-		return nil, false
+		return apkVersion{}, false
 	}
-	var out []int
-	for _, p := range append(strings.Split(ver, "."), rel) {
+	r, err := strconv.Atoi(rel)
+	if err != nil {
+		return apkVersion{}, false
+	}
+	out := apkVersion{rel: r}
+	for p := range strings.SplitSeq(ver, ".") {
 		n, err := strconv.Atoi(p)
 		if err != nil {
-			return nil, false
+			return apkVersion{}, false
 		}
-		out = append(out, n)
+		out.nums = append(out.nums, n)
 	}
 	return out, true
 }
 
-func apkVersionLess(a, b []int) bool {
-	for i := 0; i < len(a) && i < len(b); i++ {
-		if a[i] != b[i] {
-			return a[i] < b[i]
+// apkVersionLess orders versions as apk does: component by component with a
+// missing trailing component counting as 0, and the release only as the
+// tie-break once the versions are equal.
+func apkVersionLess(a, b apkVersion) bool {
+	for i := 0; i < len(a.nums) || i < len(b.nums); i++ {
+		var x, y int
+		if i < len(a.nums) {
+			x = a.nums[i]
+		}
+		if i < len(b.nums) {
+			y = b.nums[i]
+		}
+		if x != y {
+			return x < y
 		}
 	}
-	return len(a) < len(b)
+	return a.rel < b.rel
 }
