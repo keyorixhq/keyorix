@@ -423,19 +423,23 @@ default mode, which echoes what is typed.
 |---|---|---|---|---|
 | 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | pending |
 | 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | pending |
-| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | **line: the code is echoed** | pending |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
 | 5.3.4 | the same | `Account password: ` | hidden | pending |
-| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | **line: a recovery code typed here is echoed** | pending |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
 | 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | pending |
 | 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): ` | hidden | pending |
 | 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | pending |
 | 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | `Master passphrase: ` twice, with the same wording for the old and the new passphrase and no second entry to confirm the new one | hidden; **the two prompts cannot be told apart and a typo in the new passphrase is not caught** | pending |
 | 5.3.10 | any of the above, the prompt left unanswered | the prompt text | no command may hang silently: the prompt is on screen before it waits | pending |
 
-The two "echoed" rows are expectations from reading `promptLine` (`mfa activate`, `mfa stepup`): a
-TOTP code is one-time, a recovery code is a long-lived credential until used. If a terminal run
-confirms either, file it against `cli/` (CLI-UX-2 owns that tree); if 5.3.9 confirms the
-missing confirmation, `internal/encryptionops` is the place.
+Rows 5.3.3 and 5.3.5 (`mfa activate`, `mfa stepup`) read with `promptLine` and echoed the code until
+CLI-PROMPT-ECHO-1: a TOTP code is one-time, a recovery code is a long-lived credential until used. They
+now read through `promptSecretLine`, the same no-echo path as the password prompts; a unit test
+(`TestCodePrompts_HiddenOnTerminal`) drives each code prompt with stdin simulated as a terminal and
+asserts the code is not written to the output stream, but only a real terminal can confirm the screen,
+so both rows stay pending e2e VM. CLI-PROMPT-ECHO-1 could not open a pty either (`os.openpty()`:
+`PermissionError: [Errno 1] Operation not permitted`) and recorded no terminal result. If 5.3.9 confirms the
+missing confirmation, `internal/encryptionops` is the place (KEK-PASSPHRASE-PROMPT-DEC-1 owns it).
 
 How to run it: type the commands above in a terminal against a running server (sections 1 and 4 show
 the set-up), and note for each prompt whether the characters appear and whether the command returns.
