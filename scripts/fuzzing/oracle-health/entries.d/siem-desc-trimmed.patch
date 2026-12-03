@@ -1,0 +1,13 @@
+diff --git a/internal/audit/siem/forwarder.go b/internal/audit/siem/forwarder.go
+index 4fba1dc096..fa329f3252 100644
+--- a/internal/audit/siem/forwarder.go
++++ b/internal/audit/siem/forwarder.go
+@@ -384,7 +384,7 @@ func toPayload(e *models.AuditEvent) eventPayload {
+ 		UserID:         e.UserID,
+ 		ProjectID:      e.ProjectID,
+ 		SecretID:       e.SecretNodeID,
+-		Description:    e.Description,
++		Description:    strings.TrimRight(e.Description, "\n "),
+ 		IPAddress:      e.IPAddress,
+ 		ActorType:      e.ActorType,
+ 		Success:        success,

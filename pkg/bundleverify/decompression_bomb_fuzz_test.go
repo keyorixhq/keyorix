@@ -27,7 +27,7 @@ package bundleverify
 import (
 	"bytes"
 	"crypto/ed25519"
-	"encoding/json"
+	"errors"
 	"runtime"
 	"testing"
 	"time"
@@ -89,7 +89,7 @@ func FuzzBundleDecompressionBounded(f *testing.F) {
 			if err != nil {
 				t.Fatalf("Sign: %v", err)
 			}
-			manifestBytes, merr := json.Marshal(m)
+			manifestBytes, merr := m.MarshalCanonical() // the bytes Sign signs; json.Marshal differs, so the signature never verified and the component cap was never reached
 			if merr != nil {
 				t.Fatalf("marshal manifest: %v", merr)
 			}
@@ -112,6 +112,17 @@ func FuzzBundleDecompressionBounded(f *testing.F) {
 
 		if declaredSize > wantCap && err == nil {
 			t.Fatalf("BOUNDED-WORK: Verify accepted a tar entry declaring size %d, past the cap %d", declaredSize, wantCap)
+		}
+		// The refusal must be the size cap itself, taken from the header alone: a
+		// later failure (an EOF reading the absent body, a digest mismatch) would
+		// also return an error, but only after the work the cap exists to avoid.
+		if declaredSize > wantCap && !errors.Is(err, ErrEntryTooLarge) {
+			t.Fatalf("BOUNDED-WORK: a declared size of %d (cap %d) was not refused by the size cap: %v", declaredSize, wantCap, err)
+		}
+		// A declared size AT the cap is allowed through the cap (it then fails on the
+		// absent body); the cap is not off by one.
+		if declaredSize <= wantCap && errors.Is(err, ErrEntryTooLarge) {
+			t.Fatalf("BOUNDED-WORK: a declared size of %d, within the cap %d, was refused as too large", declaredSize, wantCap)
 		}
 
 		if elapsed > 3*time.Second {

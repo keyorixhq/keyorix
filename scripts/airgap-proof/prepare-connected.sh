@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # prepare-connected.sh: the CONNECTED half of the air-gap proof (docs/operations/airgap-proof.md).
 # Downloads the published release assets, verifies them as docs/operator/verifying-releases.md
-# says (cosign signature of checksums.txt, then the checksums), builds the test-keyed binaries
+# says (cosign signature of checksums.txt first, only then the names it lists, then the checksums), builds the test-keyed binaries
 # and the signed test bundles and licenses, and writes everything into ONE new directory, which
 # is what you carry across the gap.
 #
@@ -43,25 +43,37 @@ say() { printf '%s prepare-connected: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 mkdir -p "$W"/{dl,tools,keys} "$OUT"/{release,testbin,bundles,licenses}
 chmod 700 "$W/keys"
 
-say "1/7 download every published $TAG release asset (the 29 files checksums.txt lists, plus checksums.txt and its signature files)"
+say "1/7 fetch the three checksums files and a pinned cosign, then verify checksums.txt BEFORE trusting any name in it (docs/operator/verifying-releases.md, step 1)"
 for f in checksums.txt checksums.txt.sig checksums.txt.pem; do
 	[ -s "$W/dl/$f" ] || curl -fsSLo "$W/dl/$f" "$REL/$f"
 done
-for f in $(awk '{print $2}' "$W/dl/checksums.txt"); do
-	[ -s "$W/dl/$f" ] || curl -fsSLo "$W/dl/$f" "$REL/$f"
-done
-
-say "2/7 verify: cosign signature of checksums.txt, then every file against it (docs/operator/verifying-releases.md, step 1)"
+# cosign v3.0.6 linux/amd64, pinned: the value is the one in the release's own cosign_checksums.txt.
+# A cached binary is re-checked on every run; a mismatch stops the run and keeps nothing.
+COSIGN_URL=https://github.com/sigstore/cosign/releases/download/v3.0.6/cosign-linux-amd64
+COSIGN_SHA256=c956e5dfcac53d52bcf058360d579472f0c1d2d9b69f55209e256fe7783f4c74
 if [ ! -x "$W/tools/cosign" ]; then
-	curl -fsSLo "$W/tools/cosign" https://github.com/sigstore/cosign/releases/download/v3.0.6/cosign-linux-amd64
-	chmod +x "$W/tools/cosign"
+	curl -fsSLo "$W/tools/cosign.part" "$COSIGN_URL"
+	if ! printf '%s  %s\n' "$COSIGN_SHA256" "$W/tools/cosign.part" | sha256sum -c - >&2; then
+		rm -f "$W/tools/cosign.part"
+		echo "prepare-connected: downloaded cosign does not match the pinned SHA-256; removed, nothing run" >&2
+		exit 1
+	fi
+	chmod +x "$W/tools/cosign.part"
+	mv "$W/tools/cosign.part" "$W/tools/cosign"
 fi
+printf '%s  %s\n' "$COSIGN_SHA256" "$W/tools/cosign" | sha256sum -c - >&2 || { echo "prepare-connected: cached cosign does not match the pinned SHA-256" >&2; exit 1; }
 (
 	cd "$W/dl"
 	"$W/tools/cosign" verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
 		--certificate-identity "$ID/release.yml@refs/tags/$TAG" --certificate-oidc-issuer "$ISS" checksums.txt
-	sha256sum -c checksums.txt
 )
+
+say "2/7 download every file the verified checksums.txt lists (names checked: no '/' and no '..'), then check each against it"
+"$HERE/checksum-names.sh" "$W/dl/checksums.txt" >"$W/dl.names"
+while IFS= read -r f; do
+	[ -s "$W/dl/$f" ] || curl -fsSLo "$W/dl/$f" "$REL/$f"
+done <"$W/dl.names"
+(cd "$W/dl" && sha256sum -c checksums.txt)
 
 say "3/7 get the source of the tag"
 [ -d "$W/src/.git" ] || git clone -q --depth 1 --branch "$TAG" https://github.com/keyorixhq/keyorix.git "$W/src"

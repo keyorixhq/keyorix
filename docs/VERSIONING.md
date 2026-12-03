@@ -246,7 +246,7 @@ drill covers it, and the promise table above is changed in the same PR that adds
   deprecated-and-removed item is never used as the reason to withhold a fix.
 - **CRA.** Support periods, and the end-of-support date shown on a designated release,
   belong to `SUPPORT.md`. The CRA reporting path is the draft
-  `docs/security/cra-reporting-process.md` (PR #3572; not linked here until it merges).
+  [`security/cra-reporting-process.md`](security/cra-reporting-process.md).
   This page makes no CRA claim.
 
 ## 7. Open items before adoption

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log"
 
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -60,6 +61,12 @@ func (s *ConnectGRPCService) ReadSecret(ctx context.Context, req *pb.ReadFederat
 	}
 	value, err := s.core.ReadFederatedSecret(ctx, actor.ActorKind(), actor.PrincipalID(), req.GetConnector(), req.GetRef())
 	if err != nil {
+		if out, ok := storageUnavailableStatus(err); ok {
+			return nil, out
+		}
+		if errors.Is(err, core.ErrPermissionDenied) {
+			return nil, status.Error(codes.PermissionDenied, err.Error()) // nosemgrep: keyorix-raw-error-to-client -- matched by errors.Is(core.ErrPermissionDenied), a typed core authorization refusal built from core's own fixed text (no backend/driver text; storage faults are handled above by storageUnavailableStatus); REST sends the same text with its 403
+		}
 		msg := err.Error()
 		code := codes.FailedPrecondition
 		if !isSafeConnectError(err) {
@@ -117,6 +124,9 @@ func (s *ConnectGRPCService) CreateRefGrant(ctx context.Context, req *pb.CreateC
 	}
 	g, err := s.core.CreateConnectRefGrant(ctx, actor.PrincipalID(), uint(req.GetRoleId()), req.GetConnector(), req.GetRefPrefix(), tsToTimePtr(req.GetExpiresAt()))
 	if err != nil {
+		if aerr, ok := auditUnavailableStatus(err); ok {
+			return nil, aerr
+		}
 		msg := err.Error()
 		code := codes.InvalidArgument
 		if !isSafeConnectError(err) {
@@ -145,6 +155,9 @@ func (s *ConnectGRPCService) DeleteRefGrant(ctx context.Context, req *pb.DeleteC
 		return nil, err
 	}
 	if err := s.core.DeleteConnectRefGrant(ctx, actor.PrincipalID(), uint(req.GetId())); err != nil {
+		if aerr, ok := auditUnavailableStatus(err); ok {
+			return nil, aerr
+		}
 		log.Printf("Error deleting connect ref-grant %d: %v", req.GetId(), err)
 		return nil, status.Error(codes.Internal, clientSafe(err))
 	}

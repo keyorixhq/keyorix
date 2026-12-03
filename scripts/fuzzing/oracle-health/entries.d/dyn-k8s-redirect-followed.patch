@@ -1,0 +1,13 @@
+diff --git a/internal/dynamic/kubernetes.go b/internal/dynamic/kubernetes.go
+index 20b8593871..5a4e6840f9 100644
+--- a/internal/dynamic/kubernetes.go
++++ b/internal/dynamic/kubernetes.go
+@@ -352,7 +352,7 @@ func newRealK8sMinterWith(cfg k8sConfig, allowPrivateNetwork bool) (*realK8sMint
+ 		hc: &http.Client{
+ 			Timeout:       30 * time.Second,
+ 			Transport:     tr,
+-			CheckRedirect: refuseRedirect,
++			CheckRedirect: nil,
+ 		},
+ 	}
+ 	if err := validateAPIServerHost(m.host); err != nil {

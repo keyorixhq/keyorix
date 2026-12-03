@@ -19,7 +19,13 @@ import (
 )
 
 func (ls *LocalStorage) CreateSecretTemplate(ctx context.Context, t *models.SecretTemplate) error {
-	return ls.db.WithContext(ctx).Create(t).Error
+	if err := ls.db.WithContext(ctx).Create(t).Error; err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: %v", storage.ErrDuplicateSecretTemplateName, err)
+		}
+		return err
+	}
+	return nil
 }
 
 func (ls *LocalStorage) GetSecretTemplate(ctx context.Context, id uint) (*models.SecretTemplate, error) {
@@ -71,6 +77,9 @@ func (ls *LocalStorage) UpdateSecretTemplateFields(ctx context.Context, id uint,
 			"updated_at":             updatedAt.UTC(),
 		})
 	if res.Error != nil {
+		if isUniqueViolation(res.Error) {
+			return false, fmt.Errorf("%w: %v", storage.ErrDuplicateSecretTemplateName, res.Error)
+		}
 		return false, res.Error
 	}
 	return res.RowsAffected == 1, nil

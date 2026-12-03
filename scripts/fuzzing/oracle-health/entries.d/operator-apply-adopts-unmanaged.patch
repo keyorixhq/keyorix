@@ -1,0 +1,13 @@
+diff --git a/operator/internal/controller/keyorixsecret_controller.go b/operator/internal/controller/keyorixsecret_controller.go
+index 481bab531e..c4faf7f175 100644
+--- a/operator/internal/controller/keyorixsecret_controller.go
++++ b/operator/internal/controller/keyorixsecret_controller.go
+@@ -673,7 +673,7 @@ func (r *KeyorixSecretReconciler) applySecret(ctx context.Context, ks *secretsv1
+ 		// or by Helm) and replace its data — letting a CR author clobber another workload's
+ 		// same-named Secret. A Secret we created carries the managed-by label and is
+ 		// allowed through.
+-		if secret.ResourceVersion != "" && secret.Labels[ManagedByLabel] != ManagedByValue {
++		if false {
+ 			return fmt.Errorf("refusing to overwrite existing unmanaged Secret %s/%s", ks.Namespace, name)
+ 		}
+ 		if err := controllerutil.SetControllerReference(ks, secret, r.Scheme); err != nil {

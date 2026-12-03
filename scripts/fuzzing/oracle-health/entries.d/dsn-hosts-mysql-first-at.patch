@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/dsn.go b/internal/core/dsn/dsn.go
+index 3bbeef3a74..b6291a96a0 100644
+--- a/internal/core/dsn/dsn.go
++++ b/internal/core/dsn/dsn.go
+@@ -338,7 +338,7 @@ func mysqlDriverHost(dsn string) string {
+ 	if i <= 0 || dsn[i-1] != ')' {
+ 		return ""
+ 	}
+-	j := strings.LastIndexByte(dsn[:i], '@') // -1 when there is no userinfo
++	j := strings.IndexByte(dsn[:i], '@') // -1 when there is no userinfo
+ 	k := strings.IndexByte(dsn[j+1:i], '(')
+ 	if k < 0 {
+ 		return ""

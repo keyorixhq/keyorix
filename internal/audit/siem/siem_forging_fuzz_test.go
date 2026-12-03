@@ -42,7 +42,11 @@ package siem
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -76,7 +80,22 @@ func FuzzSIEMEventJSONForging(f *testing.F) {
 	add("\"injected\":true,\"description\":\"", "0.0.0.0", "user", "y")
 	add("\x00\x01\x02 control", "\n10.0.0.9\n", "user\n", "evt\ntype")
 	add("tab\there", "ip\twith\ttab", "user", "evt")
+	add("trailing newline and space\n ", "10.0.0.2", "user", "secret.read")
+	add(" \tleading whitespace", "10.0.0.3", "user", "secret.read")
+	add("", "", "", "")
 	add("unicode    line sep", "1.1.1.1", "user", "e")
+
+	// The real spool and the real request builder, so the bytes under test are the
+	// ones production writes and sends. A delivery that always fails keeps every
+	// record in the file; the replay interval is far beyond the run.
+	sp, err := newSpool(f.TempDir(), time.Hour, func(context.Context, *models.AuditEvent) error { return errors.New("held") })
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(sp.close)
+	fwd := func(p Provider) *Forwarder {
+		return &Forwarder{cfg: Config{Provider: p, Endpoint: "http://siem.invalid/in", Token: "tok"}}
+	}
 
 	f.Fuzz(func(t *testing.T, desc, ip, actor, etype string) {
 		ev := &models.AuditEvent{
@@ -90,16 +109,11 @@ func FuzzSIEMEventJSONForging(f *testing.F) {
 
 		// --- Path 1: spool JSONL record (the real bytes spool.add writes). ---
 		var line []byte
-		var mErr error
-		fuzzutil.Guard(t.Fatalf, "siem.spoolMarshal", func() {
-			b, err := json.Marshal(ev)
-			if err == nil {
-				line = append(b, '\n') // exactly what spool.add writes (spool.go:113)
-			}
-			mErr = err
-		})
-		if mErr != nil {
-			t.Fatalf("spool json.Marshal of audit event failed: %v", mErr)
+		_ = os.Remove(sp.path)
+		fuzzutil.Guard(t.Fatalf, "siem.spoolAdd", func() { sp.add(ev) })
+		line, rerr := os.ReadFile(sp.path)
+		if rerr != nil {
+			t.Fatalf("spool.add wrote no record: %v", rerr)
 		}
 		// Oracle 1: exactly one physical line (one trailing '\n', none embedded).
 		if n := bytes.Count(line, []byte{'\n'}); n != 1 {
@@ -129,10 +143,15 @@ func FuzzSIEMEventJSONForging(f *testing.F) {
 
 		// --- Path 2: forwarder webhook payload (toPayload -> json.Marshal). ---
 		payload := toPayload(ev)
-		pb, err := json.Marshal(payload)
-		if err != nil {
-			t.Fatalf("forwarder payload marshal failed: %v", err)
+		body := func(p Provider) []byte {
+			req, berr := fwd(p).buildRequest(context.Background(), ev)
+			if berr != nil {
+				t.Fatalf("buildRequest(%v) failed: %v", p, berr)
+			}
+			b, _ := io.ReadAll(req.Body)
+			return b
 		}
+		pb := body(ProviderWebhook)
 		if bytes.ContainsRune(pb, '\n') {
 			t.Fatalf("forwarder payload contains a raw newline (should be escaped): %q", pb)
 		}
@@ -145,16 +164,11 @@ func FuzzSIEMEventJSONForging(f *testing.F) {
 		}
 
 		// --- Path 3: Datadog envelope (top-level message := Description). ---
-		dd, err := json.Marshal(map[string]any{
-			"ddsource": "keyorix", "service": "keyorix",
-			"message": ev.Description, "audit": payload,
-		})
-		if err != nil {
-			t.Fatalf("datadog envelope marshal failed: %v", err)
-		}
+		dd := body(ProviderDatadog)
 		if bytes.ContainsRune(dd, '\n') {
 			t.Fatalf("datadog envelope contains a raw newline: %q", dd)
 		}
+		_ = payload
 		var dm map[string]any
 		if err := json.Unmarshal(dd, &dm); err != nil {
 			t.Fatalf("datadog envelope is not one JSON object: %v", err)

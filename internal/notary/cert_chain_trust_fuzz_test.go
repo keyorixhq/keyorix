@@ -390,9 +390,16 @@ type tspResponse struct {
 // certs in the token").
 func buildToken(tb testing.TB, signerCert *x509.Certificate, signerKey crypto.Signer, embed []*x509.Certificate, claimedTime time.Time, addSignerCert bool) []byte {
 	tb.Helper()
+	return buildTokenImprint(tb, signerCert, signerKey, embed, claimedTime, addSignerCert, crypto.SHA256, certChainMessageDigest[:])
+}
+
+// buildTokenImprint is buildToken with the message imprint chosen by the caller: the
+// hash algorithm the token declares and the digest bytes it carries.
+func buildTokenImprint(tb testing.TB, signerCert *x509.Certificate, signerKey crypto.Signer, embed []*x509.Certificate, claimedTime time.Time, addSignerCert bool, alg crypto.Hash, imprint []byte) []byte {
+	tb.Helper()
 	ts := &timestamp.Timestamp{
-		HashAlgorithm: crypto.SHA256,
-		HashedMessage: certChainMessageDigest[:],
+		HashAlgorithm: alg,
+		HashedMessage: imprint,
 		Time:          claimedTime,
 		// Policy must be a syntactically valid (>=2-arc) OID or asn1.Marshal rejects
 		// it outright; the value itself is never checked by VerifyReceipt.
@@ -496,6 +503,31 @@ func buildMultiSignerToken(tb testing.TB, signers []signerKeyPair, claimedTime t
 	return token
 }
 
+// buildTokenContentType is a one-signer token whose SignedData declares contentType
+// instead of id-ct-TSTInfo, signed for real by cert/key over the same TSTInfo bytes.
+func buildTokenContentType(tb testing.TB, cert *x509.Certificate, key crypto.Signer, claimedTime time.Time, contentType asn1.ObjectIdentifier) []byte {
+	tb.Helper()
+	base := buildToken(tb, cert, key, nil, claimedTime, true)
+	baseP7, err := pkcs7.Parse(base)
+	if err != nil {
+		tb.Fatalf("parsing base token: %v", err)
+	}
+	sd, err := pkcs7.NewSignedData(baseP7.Content)
+	if err != nil {
+		tb.Fatalf("pkcs7.NewSignedData: %v", err)
+	}
+	sd.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
+	sd.SetContentType(contentType)
+	if err := sd.AddSignerChain(cert, key, nil, pkcs7.SignerInfoConfig{}); err != nil {
+		tb.Fatalf("AddSignerChain: %v", err)
+	}
+	token, err := sd.Finish()
+	if err != nil {
+		tb.Fatalf("Finish: %v", err)
+	}
+	return token
+}
+
 // certChainScenario names one chain-composition shape and builds its token.
 type certChainScenario struct {
 	name  string
@@ -540,7 +572,37 @@ func buildScenarios(tb testing.TB, pki *certPKI) []certChainScenario {
 			{pki.leafUnderR, pki.leafUnderRKey},
 			{pki.rsaLeafUnderR, pki.rsaLeafUnderRKey},
 		}, now)},
+		// Appended (position-encoded corpus). Each is a genuinely signed token from a
+		// trusted signer that VerifyReceipt must still judge on its own terms:
+		//   - the token timestamps a different message: REJECT;
+		//   - the token declares SHA-384 yet carries a 32-byte (SHA-256 sized) imprint
+		//     equal to the message's SHA-256 digest: REJECT;
+		//   - the SignedData content type is not id-ct-TSTInfo: REJECT.
+		{"other-message-imprint", buildTokenImprint(tb, pki.leafUnderR, pki.leafUnderRKey, nil, now, true, crypto.SHA256, otherMessageDigest[:])},
+		{"sha384-declared-sha256-sized-imprint", buildTokenImprint(tb, pki.leafUnderR, pki.leafUnderRKey, nil, now, true, crypto.SHA384, certChainMessageDigest[:])},
+		{"content-type-not-tstinfo", buildTokenContentType(tb, pki.leafUnderR, pki.leafUnderRKey, now, asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1})},
 	}
+}
+
+var otherMessageDigest = sha256.Sum256([]byte("a different anchored message"))
+
+// scenarioVerdicts are the outcomes the scenarios above must have: a trusted signer's
+// token for this message is accepted; every other shape is refused. They back the
+// accept-only oracle in the fuzz body, which cannot see a validator that wrongly
+// refuses, or one that accepts a genuinely signed token for the wrong thing.
+var scenarioVerdicts = map[string]bool{
+	"legit-chain":                            true,
+	"legit-2tier-chain":                      true,
+	"rsa-leaf-legit-chain":                   true,
+	"impostor-subject-leaf-alone":            false,
+	"self-signed-leaf":                       false,
+	"wrong-eku":                              false,
+	"expired-relative-to-claimed-time":       false,
+	"not-yet-valid-relative-to-claimed-time": false,
+	"two-distinct-valid-signers":             false,
+	"other-message-imprint":                  false,
+	"sha384-declared-sha256-sized-imprint":   false,
+	"content-type-not-tstinfo":               false,
 }
 
 func hundredCopies(c *x509.Certificate) []*x509.Certificate {
@@ -582,6 +644,25 @@ func FuzzCertChainTrustInvariant(f *testing.F) {
 	}
 	if !referenceAccepts(legit.token, onlyR) {
 		f.Fatalf("positive control: reference crypto/x509 check rejected the legit chain — the fixture itself is broken")
+	}
+
+	for _, sc := range scenarios {
+		want, ok := scenarioVerdicts[sc.name]
+		if !ok {
+			continue
+		}
+		_, err := VerifyReceipt(onlyR, certChainMessage, sc.token)
+		if want && err != nil {
+			f.Fatalf("scenario %s: VerifyReceipt refused a token it must accept: %v", sc.name, err)
+		}
+		if !want && err == nil {
+			f.Fatalf("scenario %s: VerifyReceipt accepted a token it must refuse", sc.name)
+		}
+		// With no trust anchor nothing is accepted, whatever the token (pkcs7 skips the
+		// chain check entirely for nil roots, so this guard is the only thing standing).
+		if _, err := VerifyReceipt(nil, certChainMessage, sc.token); err == nil {
+			f.Fatalf("scenario %s: VerifyReceipt accepted a token with no trust anchor", sc.name)
+		}
 	}
 
 	for i, sc := range scenarios {

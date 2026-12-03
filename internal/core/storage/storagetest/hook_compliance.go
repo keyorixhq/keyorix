@@ -34,3 +34,10 @@ func (hs *HookStore) ListUnreviewedBreakGlassActivationsBefore(ctx context.Conte
 	}
 	return hs.Storage.ListUnreviewedBreakGlassActivationsBefore(ctx, cutoff)
 }
+
+func (hs *HookStore) PurgeDeletedProjectsBefore(ctx context.Context, before time.Time) (int64, error) {
+	if hk := hs.h.PurgeDeletedProjectsBefore; hk != nil {
+		return hk(hs.Storage, ctx, before)
+	}
+	return hs.Storage.PurgeDeletedProjectsBefore(ctx, before)
+}

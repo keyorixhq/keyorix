@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..d058726091 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -30,7 +30,7 @@ func QuoteIdentifier(s string) string {
+ func QuoteLiteral(s string) string {
+ 	s = strings.ReplaceAll(s, `\`, `\\`)
+ 	s = strings.ReplaceAll(s, `'`, `''`)
+-	return `E'` + s + `'`
++	return `'` + s + `'`
+ }
+ 
+ // QuoteMySQLString renders s as a single-quoted MySQL string literal with internal

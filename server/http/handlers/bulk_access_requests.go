@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/keyorixhq/keyorix/server/errclass"
 )
 
 // ── Bulk approve/reject ───────────────────────────────────────────────────────
@@ -97,7 +99,9 @@ func (h *CatalogHandler) CreateRejectionReasonTemplate(w http.ResponseWriter, r 
 	}
 	t, err := h.coreService.CreateRejectionReasonTemplate(r.Context(), actor.UserID, body.Name, body.Reason)
 	if err != nil {
-		answerCoreError(w, r, err, coreErrorAnswer{op: "creating rejection reason template"})
+		answerCoreError(w, r, err, coreErrorAnswer{op: "creating rejection reason template", texts: coreErrorTexts{
+			errclass.Conflict: "A rejection reason template with that name already exists",
+		}})
 		return
 	}
 	sendCreated(w, map[string]any{"template": t}, "Template created")

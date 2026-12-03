@@ -1,0 +1,13 @@
+diff --git a/internal/connect/awssm.go b/internal/connect/awssm.go
+index a7d093d76..bd3b1c495 100644
+--- a/internal/connect/awssm.go
++++ b/internal/connect/awssm.go
+@@ -202,7 +202,7 @@ func sdkSafeError(ctx context.Context, err error, what string) error {
+ 			// keep it matchable with errors.Is, drop the SDK's wrapper text
+ 			return fmt.Errorf("%s: unexpected response, status %d: %w", what, re.HTTPStatusCode(), errResponseTooLarge)
+ 		}
+-		return fmt.Errorf("%s: unexpected response, status %d", what, re.HTTPStatusCode())
++		return fmt.Errorf("%s: %w", what, err)
+ 	}
+ 	return fmt.Errorf("%s: %w", what, err)
+ }

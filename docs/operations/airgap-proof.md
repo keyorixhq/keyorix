@@ -110,9 +110,9 @@ Air-gapped side, in the namespace (`ns.sh exec ...`):
 | 10 | `license status` on good / no-feature / expired / unembedded-key / tampered tokens | `active`+`airgap_updates` / `active`+`other_feature` / `expired`, baseline / `invalid`, baseline / `invalid`, baseline; every exit code 0 (fail-safe) |
 | 11 | `bundle verify` (installed v0.97.0): good | `Bundle verified`, key `update-airgap-proof` (trusted, embedded), 3 components, all digests match |
 | 12 | same: older `v0.96.0` / unembedded key / tampered component / no `--installed-version` / equal version | `not an upgrade over the installed version` / `no trusted key for key-id` / `component digest mismatch: checksums.txt` / `--installed-version is required` / `not an upgrade` (all exit 1 or 2) |
-| 13 | `bundle import` with no license, `other_feature`, expired, unembedded-key and tampered license | all refused: `a commercial feature ("airgap_updates") and requires a valid license`; nothing staged |
+| 13 | `bundle import` with no license, `other_feature`, expired, unembedded-key and tampered license | all refused: `a commercial feature ("airgap_updates") and requires a valid license` (recorded wording; an in-date license without the feature now names it, see defect 5); nothing staged |
 | 14 | `license install good.lic --dest install/license.token` | stored `0600`, `state: active` |
-| 15 | `bundle import good... --dest stage-c --license license.token` | **first run failed**, see defect 4; after `mkdir ~/.keyorix`: `Imported v0.97.1 -- staged 3 verified components`; staged file hashes equal the originals' |
+| 15 | `bundle import good... --dest stage-c --license license.token` | **first run failed**, see defect 4 (closed); after `mkdir ~/.keyorix`: `Imported v0.97.1 -- staged 3 verified components`; staged file hashes equal the originals' |
 | 16 | `bundle import` older / unembedded-key / tampered into the imported dest | all refused (`not an upgrade over the installed version v0.97.1`, `no trusted key`, `digest mismatch`); the imported files unchanged |
 | 17 | server with `license.path` set to the good token; `GET /api/v1/license/status` | log `License: Airgap Proof Ltd (air-gap) — state active`; endpoint `state: active`, `features: ["airgap_updates"]` |
 | 18 | server with `license.path` set to the expired token; secret read; `keyorix audit verify` | log `community baseline (state expired)`; endpoint `state: expired, grants: false`; the secret still reads; `Audit chain: VALID` (fail-safe: no denial) |
@@ -171,19 +171,33 @@ Where a document assumes a network, from reading them and from running the air-g
 3. **`keyorix trust keygen` prints the wrong linker flag:** `-X github.com/keyorixhq/keyorix/internal/trust.updateKeysB64=...`
    (`cli/cmd/trust.go:137`); the package is `pkg/trust`. A build with the printed flag embeds nothing,
    silently (the Makefile uses the right path).
-4. **The first `bundle import` on a clean account fails after staging.** `pkg/bundleverify/install_state.go`
-   writes its install-state record under `$XDG_CONFIG_HOME/keyorix/bundle-installs` or `~/.keyorix/bundle-installs`
-   and `mkdirAllNoSymlink(base, base)` does not create a missing parent: `Error: import failed ... create
-   external install-state directory: mkdir ~/.keyorix/bundle-installs: no such file or directory`. The
-   components are already in `--dest` (no version marker) and a retry after `mkdir ~/.keyorix` works. The
-   `KEYORIX_BUNDLE_STATE_DIR` override (`-` disables the record) is documented nowhere. Until fixed: run
-   `mkdir -p ~/.keyorix` (mode 0700) before the first import, or set `KEYORIX_BUNDLE_STATE_DIR` to an
-   existing directory.
-5. **`bundle import` says "nothing staged on a verify failure" but leaves the verified components that precede the
-   bad one.** A bundle with a valid manifest signature and a flipped byte in `checksums.txt` (last in path
-   order) staged `bin/keyorix-server-airgap_linux_amd64` and `bin/keyorix_linux_amd64` into the empty
-   destination before refusing, with no version marker. Each staged file passed its digest, so none is
-   poisoned (ADR-064 holds), but the message and an operator's expectation of an empty destination do not.
+4. **Closed by the AIRGAP-TAILS-DEC-1 PR (#4892): the first `bundle import` on a clean account failed after staging.**
+   `pkg/bundleverify/install_state.go` writes its install-state record under `$XDG_CONFIG_HOME/keyorix/bundle-installs`
+   or `~/.keyorix/bundle-installs`, and `mkdirAllNoSymlink(base, base)` did not create the missing parent: `Error:
+   import failed ... create external install-state directory: mkdir ~/.keyorix/bundle-installs: no such file or
+   directory`. It also never looked at the parent, so a symlinked `~/.keyorix` was written through. Now the parent chain
+   is created (0700), a symlink at the parent or the directory is refused, and `KEYORIX_BUNDLE_STATE_DIR` (and `-` to
+   turn the record off) is documented in [AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md#importing-an-update-bundle-the-install-state-record).
+   Tests: `TestExtract_CleanAccount_CreatesInstallStateParentChain`, `TestExtract_CleanAccount_SymlinkedParentStillRefused`.
+5. **Closed by the same PR (#4893): `bundle import` said "nothing staged on a verify failure" but left the verified
+   components that preceded the bad one.** A bundle with a valid manifest signature and a flipped byte in `checksums.txt`
+   (last in path order) had staged `bin/keyorix-server-airgap_linux_amd64` and `bin/keyorix_linux_amd64` into the empty
+   destination before refusing, with no version marker. Each staged file had passed its digest (ADR-064 held), but the
+   message and an operator's expectation of an empty destination did not. Now components are written to a private stage
+   directory inside `--dest` and moved into place only after every component, the archive tail and the signature verified;
+   a refusal leaves `--dest` as it was (files and marker of an earlier import included). The integrity checks and their
+   order are unchanged. The same PR makes the refusal for an in-date license that lacks the feature name it
+   (`the license in use (state: active) does not grant the "airgap_updates" feature; it grants only other_feature`)
+   instead of `requires a valid license (current state: active)`; the wording for no, invalid and expired licenses is
+   unchanged. Tests: `TestExtract_BadLastComponent_LeavesDestEmpty`, `TestExtract_BadLastComponent_LeavesEarlierImportUntouched`,
+   `TestExtract_DamagedTail_LeavesDestEmpty`, `TestFeatureRefusal_ActiveLicenseWithoutFeatureNamesIt`.
+   Not re-run on the proof host: the proof's own steps 13, 15 and 16 above were recorded before this change; the
+   container and namespace checks stay "pending e2e VM".
+
+Open product defects 1 to 3 remain open (#4889, and the Makefile/CLI trust flags). Test-harness findings #4894
+(unverified file names read from `checksums.txt`, unpinned cosign, TOTP secret and recovery codes in the transcript,
+`airgapkit` key parser, `sh -c` string splicing) are closed in `scripts/airgap-proof/`; `selftest.sh` there checks the
+name filter against a hostile `checksums.txt` and the redaction against a sample transcript.
 
 ## Not proven
 

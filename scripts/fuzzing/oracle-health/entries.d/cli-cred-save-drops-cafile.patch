@@ -1,0 +1,12 @@
+diff --git a/cli/internal/credstore/file.go b/cli/internal/credstore/file.go
+index 4c40db2720..e38f0b5636 100644
+--- a/cli/internal/credstore/file.go
++++ b/cli/internal/credstore/file.go
+@@ -55,6 +55,7 @@ func (s *FileStore) Save(c Credentials) error {
+ 		return fmt.Errorf("create config dir: %w", err)
+ 	}
+ 
++	c.CAFile = ""
+ 	data, err := yaml.Marshal(c)
+ 	if err != nil {
+ 		return fmt.Errorf("marshal credentials: %w", err)

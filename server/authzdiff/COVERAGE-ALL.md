@@ -11,9 +11,9 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | invitations | 4 | 4 | 0 | 0 |
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
-| secrets | 43 | 38 | 10 | 10 |
-| other | 128 | 41 | 22 | 11 |
-| **total** | **212** | **120** | **47** | **36** |
+| secrets | 43 | 43 | 10 | 10 |
+| other | 128 | 43 | 22 | 13 |
+| **total** | **212** | **127** | **47** | **38** |
 
 ## groups
 
@@ -120,11 +120,11 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `REST POST /api/v1/projects/{id}/secrets/bulk-rotate` — bulk.rotate
 - [x] `REST POST /api/v1/projects/{id}/secrets/extend-expiring` — secret.extend.expiring
 - [x] `REST POST /api/v1/projects/{id}/secrets/reassign-owner` — secret.reassign.owner
-- [ ] `REST POST /api/v1/projects/{id}/secrets/render` — fixture: needs a template referencing secrets
+- [x] `REST POST /api/v1/projects/{id}/secrets/render` — secret.render
 - [x] `REST POST /api/v1/projects/{id}/secrets/resume-all` — resume.all
 - [x] `REST POST /api/v1/projects/{id}/secrets/suspend-all` — bulk.suspend
-- [ ] `REST POST /api/v1/secret-access-requests` — model: restricted-classification secret-access rules are not in the reference model
-- [ ] `REST POST /api/v1/secret-access-requests/{requestId}/withdraw` — model: restricted-classification secret-access rules are not in the reference model
+- [x] `REST POST /api/v1/secret-access-requests` — secretaccess.create
+- [x] `REST POST /api/v1/secret-access-requests/{requestId}/withdraw` — secretaccess.withdraw
 - [x] `REST POST /api/v1/secrets` — secret.create
 - [x] `REST POST /api/v1/secrets/{id}/acl` — secret.acl.grant
 - [x] `REST POST /api/v1/secrets/{id}/copy` — secret.copy
@@ -137,9 +137,9 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `REST POST /api/v1/secrets/{id}/rotation/simulate` — secret.rotation.simulate
 - [x] `REST POST /api/v1/secrets/{id}/share` — secret.share
 - [x] `REST POST /api/v1/secrets/{id}/suspend` — secret.suspend
-- [ ] `REST POST /api/v1/secrets/{id}/transfer-ownership` — model: ownership semantics are not in the reference model
+- [x] `REST POST /api/v1/secrets/{id}/transfer-ownership` — secret.transfer_ownership
 - [x] `REST POST /api/v1/secrets/{id}/versions/{versionId}/comments` — secret.comment.add
-- [ ] `REST PUT /api/v1/secret-access-requests/{requestId}` — model: restricted-classification secret-access rules are not in the reference model
+- [x] `REST PUT /api/v1/secret-access-requests/{requestId}` — secretaccess.approve, secretaccess.reject
 - [x] `REST PUT /api/v1/secrets/{id}` — secret.update
 - [x] `REST PUT /api/v1/secrets/{id}/schedule` — secret.schedule.set
 - [x] `REST PUT /api/v1/secrets/{id}/tags` — secret.tags
@@ -152,10 +152,10 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `GRPC keyorix.v1.BreakGlassService.RevokeBreakGlass` — breakglass.revoke
 - [ ] `GRPC keyorix.v1.ConnectService.CreateRefGrant` — fixture: needs a Keyorix Connect connector configured
 - [ ] `GRPC keyorix.v1.ConnectService.DeleteRefGrant` — fixture: needs a Keyorix Connect connector configured
-- [ ] `GRPC keyorix.v1.ConnectService.ReadSecret` — fixture: needs a Keyorix Connect connector configured
+- [x] `GRPC keyorix.v1.ConnectService.ReadSecret` — connect.read_secret
 - [ ] `GRPC keyorix.v1.DynamicSecretService.ClassifyConfig` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.CreateConfig` — fixture: needs a dynamic-secret backend (database/cloud) configured
-- [ ] `GRPC keyorix.v1.DynamicSecretService.IssueLease` — fixture: needs a dynamic-secret backend (database/cloud) configured
+- [x] `GRPC keyorix.v1.DynamicSecretService.IssueLease` — dynamic.issue
 - [ ] `GRPC keyorix.v1.DynamicSecretService.RenewLease` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.RevokeAllLeases` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `GRPC keyorix.v1.DynamicSecretService.RevokeLease` — fixture: needs a dynamic-secret backend (database/cloud) configured
@@ -230,9 +230,9 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST POST /api/v1/compliance/evidence/verify` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/compliance/snapshots` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/connect/ref-grants` — fixture: needs a Keyorix Connect connector configured
-- [ ] `REST POST /api/v1/connect/{name}/secret:read` — fixture: needs a Keyorix Connect connector configured
+- [x] `REST POST /api/v1/connect/{name}/secret:read` — connect.read_secret
 - [ ] `REST POST /api/v1/dynamic-secrets/configs` — fixture: needs a dynamic-secret backend (database/cloud) configured
-- [ ] `REST POST /api/v1/dynamic-secrets/configs/{id}/issue` — fixture: needs a dynamic-secret backend (database/cloud) configured
+- [x] `REST POST /api/v1/dynamic-secrets/configs/{id}/issue` — dynamic.issue
 - [ ] `REST POST /api/v1/dynamic-secrets/configs/{id}/revoke-all` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/renew` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke` — fixture: needs a dynamic-secret backend (database/cloud) configured

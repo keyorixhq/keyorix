@@ -22,6 +22,8 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/dynamic"
+	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -131,21 +133,23 @@ func (p *principal) isMachine() bool { return p.machineID != 0 }
 
 // perProject holds the fixtures that exist once in each of project A and B.
 type perProject struct {
-	projectID, envID uint
-	projectName      string
-	secretID         uint
-	secretRef        string // "<project>/<env>/<name>"
-	machineID        uint   // target machine identity (not the principal)
-	machineCredID    uint   // an issued credential on it (revoke target)
-	invitationID     uint
-	accessRequestID  uint
-	membershipID     uint
-	aclID            uint // ACL entry on secretID for targetUser
-	secrets          [4]fixtureSecret
-	deletedEnvID     uint   // soft-deleted environment (env.restore target)
-	oidcBindingID    uint   // OIDC binding on machineID (oidc.delete target)
-	migrateUsername  string // a user migrate-from-user may convert (keep_user=true)
-	machineRoleID    uint   // role held by machineID at this project (role.remove target)
+	projectID, envID  uint
+	projectName       string
+	secretID          uint
+	secretRef         string // "<project>/<env>/<name>"
+	machineID         uint   // target machine identity (not the principal)
+	machineCredID     uint   // an issued credential on it (revoke target)
+	invitationID      uint
+	accessRequestID   uint
+	secretAccessReqID uint // pending secret-scoped access request by the project's requester (secret pp.secretID)
+	membershipID      uint
+	aclID             uint // ACL entry on secretID for targetUser
+	secrets           [4]fixtureSecret
+	deletedEnvID      uint   // soft-deleted environment (env.restore target)
+	dynConfigID       uint   // dynamic-secret config (fake engine) in this project (dynamic.issue target)
+	oidcBindingID     uint   // OIDC binding on machineID (oidc.delete target)
+	migrateUsername   string // a user migrate-from-user may convert (keep_user=true)
+	machineRoleID     uint   // role held by machineID at this project (role.remove target)
 	// breakGlassActivationID is an ACTIVE break-glass activation in this project
 	// (activated by u-bg, a dedicated member), the breakglass.revoke target (V5EXT).
 	breakGlassActivationID uint
@@ -312,6 +316,8 @@ var customPermUniverse = []string{
 	"secrets.read", "secrets.write", "secrets.delete", "secrets.manage",
 	"users.read", "users.write", "users.delete", "roles.read", "roles.write", "roles.assign",
 	"audit.read", "system.read", "system.write",
+	// Appended (R1 connect.read_secret): indexes of the entries above are unchanged.
+	"connect.read", "connect.platform.use",
 }
 
 var (
@@ -548,6 +554,8 @@ func seed(ctx context.Context, db *gorm.DB, enc *encryption.Service) (fx *fixtur
 		}
 		ar := must(c.RequestProjectAccess(ctx, pp.projectID, req.ID, "project_viewer", "synthetic"))
 		pp.accessRequestID = ar.ID
+		sar := must(c.RequestSecretAccess(ctx, pp.secretID, req.ID, "synthetic"))
+		pp.secretAccessReqID = sar.ID
 		mem := must(c.InviteMember(ctx, pp.projectID, target.ID, "project_viewer", admin.ID, 0, false))
 		pp.membershipID = mem.ID
 		if e := c.GrantSecretACL(ctx, admin.ID, sec.ID, target.ID, []string{"secrets.read"}); e != nil {
@@ -657,6 +665,12 @@ func seed(ctx context.Context, db *gorm.DB, enc *encryption.Service) (fx *fixtur
 		}
 		b := must(c.CreateOIDCBinding(ctx, pp.projectID, pp.machineID, "https://issuer.example.invalid", fmt.Sprintf("subject-%d", i), admin.ID))
 		pp.oidcBindingID = b.ID
+		dyn := must(c.CreateDynamicSecretConfig(ctx, &core.CreateDynamicSecretConfigRequest{
+			Name: fmt.Sprintf("authzdiff-dyn-%d", i), ProjectID: pp.projectID, EnvironmentID: pp.envID, BackendType: "postgres",
+			AdminDSN: "postgres://admin:fixture-secret@203.0.113.10:5432/app?sslmode=require", DefaultTTLSeconds: 3600,
+			CreatedBy: "kxadmin", ActorID: admin.ID,
+		}))
+		pp.dynConfigID = dyn.ID
 		pp.migrateUsername = fmt.Sprintf("u-mig-%d", i)
 		mkUser(pp.migrateUsername)
 	}
@@ -1030,6 +1044,15 @@ func newCore(ls *store.LocalStorage, enc *encryption.Service) *core.KeyorixCore 
 	c.SetBreakGlassPolicy(core.BreakGlassPolicy{
 		Enabled: true, EmergencyRole: "project_developer", DefaultTTL: time.Hour, MaxTTL: time.Hour,
 	})
+	// Keyorix Connect (R1 connect.read_secret): one platform-scoped fake connector, so the
+	// op has a real allow leg. Platform scope keeps the ownership rule to a global
+	// permission (connect.platform.use) and needs no project id at core-build time.
+	// Dynamic secrets (R1 dynamic.issue): an in-memory engine, so an allowed issue mints a lease
+	// without touching a database.
+	fakeEngine := &dynamictest.FakeEngine{NativeExpiry: true}
+	c.SetDynamicEngineFactory(func(string) (dynamic.CredentialEngine, error) { return fakeEngine, nil })
+	c.SetConnectManager(fakeConnectors{})
+	c.SetConnectOwnership(map[string]core.ConnectOwnership{fakeConnectorName: {Scope: "platform"}})
 	return c
 }
 

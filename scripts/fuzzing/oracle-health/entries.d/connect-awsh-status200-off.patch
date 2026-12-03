@@ -1,0 +1,13 @@
+diff --git a/internal/connect/awssm.go b/internal/connect/awssm.go
+index a7d093d766..fc8158965c 100644
+--- a/internal/connect/awssm.go
++++ b/internal/connect/awssm.go
+@@ -227,7 +227,7 @@ func (c *AWSSecretsManagerConnector) GetSecret(ctx context.Context, ref string)
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	out, err := cl.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(ref)}, requireHTTP200)
++	out, err := cl.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(ref)})
+ 	if err != nil {
+ 		return "", sdkSafeError(ctx, err, fmt.Sprintf("aws-secrets-manager: get %q", ref))
+ 	}

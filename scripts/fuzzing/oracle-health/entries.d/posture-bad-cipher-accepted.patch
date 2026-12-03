@@ -1,0 +1,13 @@
+diff --git a/server/startup_checks.go b/server/startup_checks.go
+index 5eae44c1cb..fabb4a871b 100644
+--- a/server/startup_checks.go
++++ b/server/startup_checks.go
+@@ -49,7 +49,7 @@ func checkTransportTLSPosture(cfg *config.Config) error {
+ 		// allowed_ciphers is honored now (#333) — validate it up front so a
+ 		// misspelled/weak/deprecated cipher name fails closed at startup instead of
+ 		// only surfacing when a client fails to negotiate a TLS connection.
+-		if _, err := inst.TLS.ResolveCipherSuites(nil); err != nil {
++		if _, err := inst.TLS.ResolveCipherSuites(nil); false && err != nil {
+ 			return fmt.Errorf("%s %w", name, err)
+ 		}
+ 		// protocol_versions is parsed but still not wired into the TLS builders — warn

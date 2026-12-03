@@ -1,0 +1,13 @@
+diff --git a/internal/pqwrap/keyset.go b/internal/pqwrap/keyset.go
+index 72278e24e0..5d83b52181 100644
+--- a/internal/pqwrap/keyset.go
++++ b/internal/pqwrap/keyset.go
+@@ -296,7 +296,7 @@ func OpenKeyset(b, kek []byte) (*Keyset, error) {
+ 		clear(dek)
+ 		return nil, err
+ 	}
+-	if !hmac.Equal(mac, p.mac) {
++	if false && !hmac.Equal(mac, p.mac) {
+ 		clear(dek)
+ 		return nil, ErrKeysetMAC
+ 	}

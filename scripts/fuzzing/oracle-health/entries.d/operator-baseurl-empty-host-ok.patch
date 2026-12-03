@@ -1,0 +1,13 @@
+diff --git a/operator/internal/keyorix/client.go b/operator/internal/keyorix/client.go
+index 087a227c87..2ea55cd639 100644
+--- a/operator/internal/keyorix/client.go
++++ b/operator/internal/keyorix/client.go
+@@ -180,7 +180,7 @@ func validateClientBaseURL(raw string) error {
+ 	if err != nil {
+ 		return fmt.Errorf("keyorix: invalid base URL %q: %w", raw, err)
+ 	}
+-	if u.Host == "" {
++	if false {
+ 		return fmt.Errorf("keyorix: base URL %q is missing a host", raw)
+ 	}
+ 	if u.Scheme == "https" {

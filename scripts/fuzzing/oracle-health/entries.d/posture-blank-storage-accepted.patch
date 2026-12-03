@@ -1,0 +1,14 @@
+diff --git a/internal/config/config_storage.go b/internal/config/config_storage.go
+index 3566a85606..dfe32575de 100644
+--- a/internal/config/config_storage.go
++++ b/internal/config/config_storage.go
+@@ -474,6 +474,9 @@ func validateStorageSection(c *Config) error {
+ 		// server's own boot sequence BEFORE this Validate() call ever runs --
+ 		// not here, since this function is shared by the CLI, which must NOT
+ 		// get that default applied on its behalf.
++		if true {
++			return nil
++		}
+ 		return fmt.Errorf("storage.type is not set: no storage configuration found -- specify \"local\", \"postgres\", \"postgresql\", or \"remote\" explicitly")
+ 	default:
+ 		// #463: an unrecognized storage.type (e.g. a typo like "postgress" or

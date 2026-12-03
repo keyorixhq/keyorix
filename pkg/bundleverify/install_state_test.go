@@ -288,3 +288,56 @@ func TestVerifyNoSymlink_SymlinkedIntermediateDirectoryRefused(t *testing.T) {
 	require.NoError(t, rerr)
 	assert.Empty(t, entries, "verifyNoSymlink is read-only and must not create anything, including through the planted symlink")
 }
+
+// cleanAccountEnv points the external install-state record at the default
+// $HOME/.keyorix/bundle-installs of an EMPTY home, the situation of the first
+// `bundle import` on a fresh account (issue #4892).
+func cleanAccountEnv(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv(installStateDirEnvOverride, "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", home)
+	return home
+}
+
+// TestExtract_CleanAccount_CreatesInstallStateParentChain: on an empty HOME the record's
+// parent (~/.keyorix) does not exist; the import must create the whole chain (0700) instead
+// of failing after the components are already staged.
+func TestExtract_CleanAccount_CreatesInstallStateParentChain(t *testing.T) {
+	home := cleanAccountEnv(t)
+	dest := t.TempDir()
+
+	raw, reg, _ := signedBundle(t, map[string]string{"a.bin": "x"}, "v1.0.0", "k-clean", "")
+	_, err := Extract(bytes.NewReader(raw), reg, dest, "")
+	require.NoError(t, err, "first import on a clean account must not fail on a missing ~/.keyorix")
+
+	for _, d := range []string{filepath.Join(home, ".keyorix"), filepath.Join(home, ".keyorix", "bundle-installs")} {
+		fi, statErr := os.Lstat(d)
+		require.NoError(t, statErr)
+		assert.True(t, fi.IsDir(), d)
+		assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm(), d)
+	}
+	entries, rerr := os.ReadDir(filepath.Join(home, ".keyorix", "bundle-installs"))
+	require.NoError(t, rerr)
+	assert.Len(t, entries, 1, "the install-state record was written")
+}
+
+// TestExtract_CleanAccount_SymlinkedParentStillRefused: the parent chain is created without
+// following symlinks, so a planted ~/.keyorix -> elsewhere is refused and nothing is
+// written through it.
+func TestExtract_CleanAccount_SymlinkedParentStillRefused(t *testing.T) {
+	home := cleanAccountEnv(t)
+	outside := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(home, ".keyorix")))
+	dest := t.TempDir()
+
+	raw, reg, _ := signedBundle(t, map[string]string{"a.bin": "x"}, "v1.0.0", "k-clean-sym", "")
+	_, err := Extract(bytes.NewReader(raw), reg, dest, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "symlink")
+
+	entries, rerr := os.ReadDir(outside)
+	require.NoError(t, rerr)
+	assert.Empty(t, entries, "nothing may be created through the planted symlink")
+}

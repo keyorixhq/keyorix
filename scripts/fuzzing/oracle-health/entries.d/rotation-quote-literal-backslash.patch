@@ -1,0 +1,12 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..bd194aefaf 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -28,7 +28,6 @@ func QuoteIdentifier(s string) string {
+ // (TestQuoteLiteral_SafeWithStandardConformingStringsOff). See QuoteIdentifier's comment
+ // above: this is layer TWO of defense in depth alongside core.validateRotationRef.
+ func QuoteLiteral(s string) string {
+-	s = strings.ReplaceAll(s, `\`, `\\`)
+ 	s = strings.ReplaceAll(s, `'`, `''`)
+ 	return `E'` + s + `'`
+ }

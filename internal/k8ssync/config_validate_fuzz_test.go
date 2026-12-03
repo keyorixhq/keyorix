@@ -3,6 +3,7 @@ package k8ssync
 import (
 	"strings"
 	"testing"
+	"time"
 
 	yaml "go.yaml.in/yaml/v4"
 )
@@ -32,8 +33,13 @@ func FuzzConfigValidate(f *testing.F) {
 		"keyorix_url: http://localhost\nproject_id: 1\nmappings:\n  - ref: e/n\n    namespace: ns\n    name: s\n    key: k\n",
 		"keyorix_url: http://127.0.0.1\nproject_id: 1\nmappings:\n  - ref: e/n\n    namespace: ns\n    name: s\n    key: k\n",
 		"keyorix_url: https://x\nproject_id: 0\nmappings: []\n",
+		"keyorix_url: https://x\nproject_id: 0\nmappings:\n  - ref: a/b\n    namespace: n\n    name: s\n    key: k\n",
 		"keyorix_url: ftp://x\nproject_id: 9\nmappings:\n  - ref: a/b\n    namespace: NS\n    name: s\n    key: k\n",
 		"keyorix_url: https://x\nproject_id: 2\non_suspend: clear\nmappings:\n  - ref: a/b\n    namespace: n\n    name: s\n    key: ../etc\n",
+		"keyorix_url: https://x\nproject_id: 3\non_suspend: drop\nmappings:\n  - ref: a/b\n    namespace: n\n    name: s\n    key: k\n",
+		"keyorix_url: https://x\nproject_id: 3\ninterval: 5x\nmappings:\n  - ref: a/b\n    namespace: n\n    name: s\n    key: k\n",
+		"keyorix_url: https://x\nproject_id: 3\nmass_prune_ack: yesterday\nmappings:\n  - ref: a/b\n    namespace: n\n    name: s\n    key: k\n",
+		"keyorix_url: https://x\nproject_id: 3\nmass_prune_ack: 2026-12-02T10:00:00Z\nmappings:\n  - ref: a/b\n    namespace: n\n    name: s\n    key: k\n",
 		"not: valid: yaml: [",
 		"keyorix_url: https://x\nproject_id: 3\ninterval: 5m\nmappings:\n  - ref: a/b\n    namespace: n\n    name: s\n    key: k\n",
 	}
@@ -60,6 +66,21 @@ func FuzzConfigValidate(f *testing.F) {
 		}
 		if len(c.Mappings) == 0 {
 			t.Fatalf("validate() ACCEPTED a config with no mappings")
+		}
+		// The three optional settings the agent later acts on: an accepted config names a
+		// known on_suspend policy, a duration interval (or none), an RFC 3339 ack (or none).
+		if g := c.GetOnSuspend(); g != "retain" && g != "clear" {
+			t.Fatalf("validate() ACCEPTED on_suspend %q (resolves to %q): not retain or clear", c.OnSuspend, g)
+		}
+		if c.Interval != "" {
+			if _, err := time.ParseDuration(c.Interval); err != nil {
+				t.Fatalf("validate() ACCEPTED interval %q: %v", c.Interval, err)
+			}
+		}
+		if c.MassPruneAck != "" {
+			if _, err := time.Parse(time.RFC3339, c.MassPruneAck); err != nil {
+				t.Fatalf("validate() ACCEPTED mass_prune_ack %q: %v", c.MassPruneAck, err)
+			}
 		}
 		for i, m := range c.Mappings {
 			if strings.TrimSpace(m.Ref) == "" {

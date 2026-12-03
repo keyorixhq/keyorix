@@ -13,6 +13,7 @@ import (
 	"log"
 	"slices"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -44,28 +45,36 @@ func (c *KeyorixCore) AcknowledgeAnomalyAlert(ctx context.Context, actorID, aler
 	if !slices.ContainsFunc(alerts, func(a models.AnomalyAlert) bool { return a.ID == alertID }) {
 		return ErrAnomalyAlertNotFound
 	}
-	if err := c.storage.AcknowledgeAnomalyAlert(ctx, alertID, actorID, c.now()); err != nil {
-		return fmt.Errorf("failed to acknowledge anomaly alert: %w", err)
-	}
 	var aid *uint
 	if actorID != 0 {
 		a := actorID
 		aid = &a
 	}
-	c.writeAuditEventFull(ctx, EventAnomalyAcknowledged, aid, nil, nil, "",
-		fmt.Sprintf("anomaly alert %d acknowledged (dismissed) by user %d", alertID, actorID))
-	return nil
+	// #4718: the acknowledgement and its row commit in ONE transaction
+	// (withAuditedMutation, fail closed): dismissing a detection takes it out of
+	// the open-alert views, so it must not happen without a record of who did it.
+	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.AcknowledgeAnomalyAlert(ctx, alertID, actorID, c.now()); err != nil {
+			return fmt.Errorf("failed to acknowledge anomaly alert: %w", err)
+		}
+		c.writeAuditEventFullOn(ctx, tgt, EventAnomalyAcknowledged, aid, nil, nil, "",
+			fmt.Sprintf("anomaly alert %d acknowledged (dismissed) by user %d", alertID, actorID))
+		return nil
+	})
 }
 
 // AlertNewAnomalies pushes every not-yet-alerted anomaly to the project's admins
 // and the audit/SIEM pipeline, marking each alerted. Returns the number announced.
-// Idempotent: an already-alerted anomaly is skipped.
+// Idempotent: an already-alerted anomaly is skipped. An anomaly whose
+// security.anomaly_detected row could not be written stays unalerted and is
+// counted in the returned error; the others are still announced.
 func (c *KeyorixCore) AlertNewAnomalies(ctx context.Context) (int, error) {
 	alerts, err := c.storage.ListUnalertedAnomalyAlerts(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("failed to list unalerted anomalies: %w", err)
 	}
 	announced := 0
+	var failed []error
 	for i := range alerts {
 		a := &alerts[i]
 
@@ -96,23 +105,36 @@ func (c *KeyorixCore) AlertNewAnomalies(ctx context.Context) (int, error) {
 		if a.AccessedBy != "" {
 			desc += fmt.Sprintf(" [accessor: %s]", a.AccessedBy)
 		}
-		c.writeAuditEventFull(WithActorType(ctx, ActorTypeSystem), EventAnomalyDetected, nil, sid, pid, a.IPAddress, desc)
+		// The alert is marked alerted and its row written in ONE transaction, the
+		// row last (withAuditedMutation, fail closed). A row the audit log refuses
+		// leaves the alert unalerted, so the next pass announces it again; before,
+		// the row was best-effort and the alert was marked anyway, so a refused row
+		// meant the anomaly was never announced to the SOC.
+		if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			if err := tx.MarkAnomalyAlertAlerted(ctx, a.ID); err != nil {
+				return err
+			}
+			c.writeAuditEventFullOn(WithActorType(ctx, ActorTypeSystem), tgt, EventAnomalyDetected, nil, sid, pid, a.IPAddress, desc)
+			return nil
+		}); err != nil {
+			log.Printf("SECURITY: anomaly alert %d (project %d) could not be announced (left unalerted, retried on the next pass): %v", a.ID, projectID, err)
+			failed = append(failed, err)
+			continue
+		}
 
-		// In-app: alert the project's approver-role members. The audit/SIEM event
-		// above is already durable regardless, so this is a detection-latency gap
-		// on failure, not a control failure — surface it loudly rather than
+		// In-app: alert the project's approver-role members, after the commit. The
+		// audit/SIEM event above is already durable, so this is a detection-latency
+		// gap on failure, not a control failure — surface it loudly rather than
 		// swallowing it (#166, same silent-fail-on-ListProjectMembers-error pattern
 		// as notifyBreakGlassAdmins).
 		if nerr := c.notifyAnomalyAdmins(ctx, projectID, a); nerr != nil {
 			log.Printf("SECURITY: anomaly alert %d (project %d): admin notification failed: %v", a.ID, projectID, nerr)
 		}
-
-		if err := c.storage.MarkAnomalyAlertAlerted(ctx, a.ID); err != nil {
-			// Couldn't mark alerted — skip counting so a retry re-announces rather
-			// than silently dropping (the audit event is already out, harmless dup).
-			continue
-		}
 		announced++
+	}
+	if len(failed) > 0 {
+		return announced, fmt.Errorf("%d of %d new anomaly alert(s) could not be announced and stay unalerted for the next pass: %w",
+			len(failed), len(alerts), errors.Join(failed...))
 	}
 	if len(alerts) == 0 {
 		// No unalerted anomalies is the common case (this job runs on a schedule),

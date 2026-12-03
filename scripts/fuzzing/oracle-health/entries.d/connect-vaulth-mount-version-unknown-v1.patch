@@ -1,0 +1,13 @@
+diff --git a/internal/connect/vault.go b/internal/connect/vault.go
+index a589ab7686..fdc29c9f77 100644
+--- a/internal/connect/vault.go
++++ b/internal/connect/vault.go
+@@ -282,7 +282,7 @@ func mountInfoKVVersion(raw json.RawMessage) (int, error) {
+ 	case "2":
+ 		return 2, nil
+ 	}
+-	return 0, fmt.Errorf("data.options.version is not \"1\" or \"2\"")
++	return 1, nil
+ }
+ 
+ // isEmptyKVPayload reports whether a decoded KV secret body is null, not a JSON

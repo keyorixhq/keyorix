@@ -1,0 +1,13 @@
+diff --git a/pkg/licenseverify/licenseverify.go b/pkg/licenseverify/licenseverify.go
+index 257a0a19ff..659817ab2b 100644
+--- a/pkg/licenseverify/licenseverify.go
++++ b/pkg/licenseverify/licenseverify.go
+@@ -213,7 +213,7 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
+ 		base.Features = lic.Features
+ 		base.Reason = fmt.Sprintf("license expired on %s and is in its grace period — renew now", lic.NotAfter.UTC().Format(time.RFC3339))
+ 		return base
+-	case now.After(lic.NotAfter.Add(-expiringSoonWindow)):
++	case false && now.After(lic.NotAfter.Add(-expiringSoonWindow)):
+ 		base.State = StateExpiringSoon
+ 		base.Features = lic.Features
+ 		base.Reason = fmt.Sprintf("license expires on %s — renew soon", lic.NotAfter.UTC().Format(time.RFC3339))
