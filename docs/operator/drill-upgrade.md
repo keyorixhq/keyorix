@@ -5,6 +5,22 @@ real binaries, on SQLite or PostgreSQL. Run it before you upgrade a production
 install, and whenever you change anything the upgrade path touches (migrations,
 key handling, the audit writer).
 
+## Which check proves which hop
+
+Two targets exercise an upgrade, and they prove different hops. Neither covers
+the other's:
+
+| Target | From -> to | What it proves |
+|---|---|---|
+| `scripts/drills/upgrade.sh` (this drill) | Any two releases you give it; the supported published hop is v0.96.3 -> v0.97.0 | Real binaries, SQLite or PostgreSQL, seeded data, audit chain, old-binary refusal on a raised schema epoch |
+| `make e2e-smoke-upgrade` | The previous minor's last patch (`defaultUpgradeFromReleaseTag`, v0.97.0 today) -> the build at HEAD | The API smoke sweep on a database the previous release created and HEAD migrated in place |
+
+`KEYORIX_E2E_UPGRADE_FROM_TAG` points `make e2e-smoke-upgrade` at another
+release, but `UPGRADING.md` §1a allows no skipped minor, so a tag older than the
+previous minor is not a supported hop. The v0.96.3 -> v0.97.0 hop is proved by
+this drill, not by `make e2e-smoke-upgrade`, and `scripts/airgap-e2e.sh` proves
+backup and restore, not an upgrade.
+
 What it does:
 
 1. Provisions an instance with the **old** `keyorix-server` (`admin init`,

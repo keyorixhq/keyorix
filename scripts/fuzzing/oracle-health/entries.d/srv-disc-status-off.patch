@@ -1,0 +1,13 @@
+diff --git a/server/wire_sso.go b/server/wire_sso.go
+index 3484831c62..82188f166b 100644
+--- a/server/wire_sso.go
++++ b/server/wire_sso.go
+@@ -87,7 +87,7 @@ func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery,
+ 		return nil, err
+ 	}
+ 	defer func() { _ = resp.Body.Close() }()
+-	if resp.StatusCode != http.StatusOK {
++	if false && resp.StatusCode != http.StatusOK {
+ 		return nil, fmt.Errorf("discovery returned %s", resp.Status)
+ 	}
+ 	var d oidcDiscovery
