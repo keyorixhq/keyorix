@@ -491,11 +491,21 @@ func ugCheckOracles(t testing.TB, tag string, chainVerifiable bool, dbPath strin
 	// Oracle 2, upgrade-written columns: the folded identity columns a backfill fills equal
 	// the fold of their source for every live row, and the legacy roles' assignable scope
 	// is global after the boot that tightens it. Neither shows in an Authorize verdict, so
-	// a backfill that selected no rows, or stored the raw value, passed the probes above.
-	for _, fc := range []struct{ table, src, fold, where string }{
-		{"roles", "name", "name_folded", ""},
-		{"users", "username", "username_folded", "deleted_at IS NULL"},
-		{"groups", "name", "name_folded", "deleted_at IS NULL"},
+	// a backfill that stored the raw value passed the probes above (one that selected no
+	// rows already fails the unique-index build, invariant 0). The tables are the five
+	// folded columns the upgrade writes, each with the backfill's own row scope and fold.
+	// ugCheckOracles runs after CreateStorage succeeded, so every table and column read
+	// here exists in the current schema: a read error is a defect, never an old release.
+	foldProject := func(s string) (string, error) { return identity.FoldProjectName(s), nil }
+	for _, fc := range []struct {
+		table, src, fold, where string
+		fn                      func(string) (string, error)
+	}{
+		{"roles", "name", "name_folded", "", foldIdentity},
+		{"users", "username", "username_folded", "deleted_at IS NULL", foldIdentity},
+		{"groups", "name", "name_folded", "deleted_at IS NULL", foldIdentity},
+		{"users", "email", "email_folded", "deleted_at IS NULL AND email <> ''", foldIdentity},
+		{"projects", "name", "name_folded", "deleted_at IS NULL AND name <> ''", foldProject},
 	} {
 		q := "SELECT " + fc.src + ", " + fc.fold + " FROM " + fc.table
 		if fc.where != "" {
@@ -503,23 +513,34 @@ func ugCheckOracles(t testing.TB, tag string, chainVerifiable bool, dbPath strin
 		}
 		rows, err := raw.Query(q)
 		if err != nil {
-			continue // a source release without the table or column: nothing to compare
+			fail(2, "reading %s.%s after upgrading from %s: %v", fc.table, fc.fold, tag, err)
+			continue
 		}
 		for rows.Next() {
 			var src, folded sql.NullString
 			if err := rows.Scan(&src, &folded); err != nil {
+				fail(2, "scanning %s.%s after upgrading from %s: %v", fc.table, fc.fold, tag, err)
 				break
 			}
-			want, ferr := foldIdentity(src.String)
-			if ferr == nil && folded.String != want {
+			want, ferr := fc.fn(src.String)
+			if ferr != nil {
+				fail(2, "%s.%s: live source %q does not fold after upgrading from %s: %v", fc.table, fc.src, src.String, tag, ferr)
+				continue
+			}
+			if folded.String != want {
 				fail(2, "%s.%s = %q after upgrading from %s, want the fold %q of %q", fc.table, fc.fold, folded.String, tag, want, src.String)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			fail(2, "iterating %s.%s after upgrading from %s: %v", fc.table, fc.fold, tag, err)
 		}
 		_ = rows.Close()
 	}
 	var looseRoles int64
 	if err := raw.QueryRow("SELECT COUNT(*) FROM roles WHERE assignable_scope <> ? AND name IN ("+strings.TrimSuffix(strings.Repeat("?,", len(models.LegacyRoleNames())), ",")+")",
-		append([]any{models.RoleAssignableGlobal}, ugAnyNames(models.LegacyRoleNames())...)...).Scan(&looseRoles); err == nil && looseRoles > 0 {
+		append([]any{models.RoleAssignableGlobal}, ugAnyNames(models.LegacyRoleNames())...)...).Scan(&looseRoles); err != nil {
+		fail(2, "counting legacy roles with a non-global assignable_scope after upgrading from %s: %v", tag, err)
+	} else if looseRoles > 0 {
 		fail(2, "%d legacy role row(s) kept a non-global assignable_scope after upgrading from %s", looseRoles, tag)
 	}
 
