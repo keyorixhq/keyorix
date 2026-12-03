@@ -6,14 +6,20 @@
   absent epoch without refusing (first boot, upgrade); `rotate-kek` and `migrate-provider` record
   the new epoch as `kek.epoch.next` before any key file is written (refusing a host whose KEK is
   neither row) and swap it into `kek.epoch` once the new key files are committed and verified; a
-  server holding the KEK `kek.epoch.next` names completes an interrupted swap at start. On
+  server holding the KEK `kek.epoch.next` names completes an interrupted swap at start. Every key
+  writer (`openKeyWriter`: rotate, upgrade-aad, rotate-kek, migrate-provider) and `admin backup`
+  run the read-only `CheckKEKEpoch` (the same acceptance rule) before they write anything, so a
+  stale-KEK host cannot move the DEK or take an archive no server can start on. On
   PostgreSQL the DEK epoch watcher reads it too and fences `Encrypt*` (`ErrDEKWriteFenced`) when it
   moves away from this server's KEK. Why: #4992 (a replica on the pre-rotate-kek key files signed
   the audit state under the old audit key; `audit verify` read BROKEN on every replica). Guard:
   `kek_epoch_test.go` (`TestKEKEpoch_DerivationFollowsTheKEK`, `_DatabaseWithoutEpochSeedsAndStarts`,
   `_OtherKEKRefusedAtStart`, `_InterruptedChangeCompletedByNewKEK`, `_ChangeSteps`),
   `kek_epoch_postgres_test.go` (pg-gated, `TestKEKEpoch_Postgres_RunningReplicaFencedByKEKChangeElsewhere`),
-  end to end `server/kek_epoch_stale_replica_test.go` and `server/kek_epoch_cross_replica_postgres_test.go`
+  `kek_epoch_check_test.go` (`TestKEKEpoch_CheckDecisionTable`), `internal/encryptionops/kek_epoch_writers_test.go`
+  (`TestKEKEpoch_KeyWritersRefusedOnStaleKEKHost`), `server/admin/backup_kek_epoch_guard_test.go`
+  (`TestBackup_RefusesStaleKEKKeyDir`, `_Postgres` pg-gated), end to end
+  `server/kek_epoch_stale_writer_test.go`, `server/kek_epoch_stale_replica_test.go` and `server/kek_epoch_cross_replica_postgres_test.go`
   (pg-gated). **Not covered**: a server on the old key files that starts between the key files
   committing and the epoch swap (only a crash of the key-change command opens that window; the first
   start on the new key set closes it); audit checkpoint ticks of a replica fenced at runtime (a key

@@ -25,6 +25,9 @@
 //     An epoch behind a next row naming this server's KEK is a key change whose
 //     last database step was lost (a crash after the key files committed): this
 //     server holds the new KEK, so it completes the swap.
+//   - Other key writers and `admin backup` (CheckKEKEpoch, both dialects): the
+//     same acceptance rule, read-only, before they write a key file, a row or
+//     an archive.
 //   - Runtime (dekEpochWatch.poll, PostgreSQL): the DEK epoch's watcher reads
 //     this row too and fences encrypted writes, with the DEK fence's error, when
 //     it moves away from this server's KEK.
@@ -176,6 +179,40 @@ func verifyOrSeedKEKEpoch(db *gorm.DB, own string) error {
 		_ = db.Where("key = ? AND value = ?", kekEpochNextKey, own).Delete(&models.SystemMetadata{}).Error
 	}
 	return nil
+}
+
+// CheckKEKEpoch is the read-only form of the fence for every other command that
+// writes with this host's key files: a key writer (rotate, upgrade-aad, and
+// rotate-kek / migrate-provider before their prepare step) and `admin backup`.
+// It accepts what PrepareKEKEpochChange accepts: no system_metadata table or no
+// epoch row (nothing seeded yet), the epoch is own, or a prepared change's next
+// row is own (the change committed this host's key files and stopped before its
+// last database step). Anything else is ErrKEKEpochMismatch: a DEK rotation on
+// such a host leaves a database no key set can start on (the stale set is
+// refused for its KEK, the current one for its DEK), and its backup restores
+// into a server that is refused at start. A failed read is returned (fail closed).
+func CheckKEKEpoch(db *gorm.DB, own string) error {
+	if db == nil || !db.Migrator().HasTable(&models.SystemMetadata{}) {
+		return nil
+	}
+	v, found, err := readMetadata(db, kekEpochKey)
+	if err != nil {
+		return err
+	}
+	if !found || v == own {
+		return nil
+	}
+	next, nextFound, err := readMetadata(db, kekEpochNextKey)
+	if err != nil {
+		return err
+	}
+	if nextFound && next == own {
+		return nil
+	}
+	return fmt.Errorf("%w: the database's KEK epoch is %q, this host's KEK epoch is %q. The KEK was changed on another host "+
+		"(`admin encryption rotate-kek` or `migrate-provider`) and this host still has the key files and passphrase from before "+
+		"the change: copy the current key files (dek.key, kek.salt, keyset.manifest.json) from the host that changed the KEK, "+
+		"set the current master passphrase or key provider, then run the command again", ErrKEKEpochMismatch, v, own)
 }
 
 // PrepareKEKEpochChange is the key-change command's first database step, run

@@ -18,6 +18,16 @@ type kekEpochChange struct {
 	next string
 }
 
+// checkKEKEpoch refuses svc when its KEK is not the database's current one
+// (encryption.CheckKEKEpoch).
+func checkKEKEpoch(db *gorm.DB, svc *encryption.Service) error {
+	own, err := svc.KEKEpoch()
+	if err != nil {
+		return fmt.Errorf("read this host's KEK epoch (nothing was changed): %w", err)
+	}
+	return encryption.CheckKEKEpoch(db, own)
+}
+
 func newKEKEpochChange(db *gorm.DB, svc *encryption.Service) (*kekEpochChange, error) {
 	old, err := svc.KEKEpoch()
 	if err != nil {
