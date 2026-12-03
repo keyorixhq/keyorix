@@ -30,11 +30,20 @@ const auditUnavailableRetryAfterSeconds = 5
 // A core.PartialMutationError also unwraps to the sentinel but carries a body that
 // says which half was applied; it is left to sendPartialMutation (check that
 // first), so this reports false for it.
+//
+// A core.ErrLoginPostVerdict can unwrap to the sentinel too: a credential was
+// verified, then the grant it earns could not be recorded with its audit row
+// (#4718). That denial must read exactly like a wrong credential (#2740 option
+// C), never as a 503 that would confirm a correct guess, so this reports false
+// for it and the handler's post-verdict branch answers it.
 func sendAuditUnavailable(w http.ResponseWriter, err error) bool {
 	if !errors.Is(err, core.ErrMutationAuditUnavailable) {
 		return false
 	}
 	if _, partial := core.AsPartialMutationError(err); partial {
+		return false
+	}
+	if errors.Is(err, core.ErrLoginPostVerdict) {
 		return false
 	}
 	log.Printf("mutation refused, audit log unavailable (HTTP 503): %v", err)

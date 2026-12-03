@@ -31,11 +31,18 @@ const auditUnavailableRetryAfterSeconds = "5"
 //
 // A core.PartialMutationError also unwraps to the sentinel but has its own,
 // richer answer (partialMutationStatus); this reports false for it.
+//
+// A core.ErrLoginPostVerdict can unwrap to the sentinel too (a credential
+// verified, then its grant's audit row refused, #4718): it must read like a
+// wrong credential (#2740 option C), so this reports false for it as well.
 func auditUnavailableStatus(err error) (out error, ok bool) {
 	if !errors.Is(err, core.ErrMutationAuditUnavailable) {
 		return nil, false
 	}
 	if _, partial := core.AsPartialMutationError(err); partial {
+		return nil, false
+	}
+	if errors.Is(err, core.ErrLoginPostVerdict) {
 		return nil, false
 	}
 	log.Printf("mutation refused, audit log unavailable (gRPC Unavailable): %v", err)

@@ -52,6 +52,11 @@ func (h *AuthHandler) MFAStepUp(w http.ResponseWriter, r *http.Request) {
 		if sendStorageUnavailable(w, err) {
 			return
 		}
+		// A refused mfa.stepup_verified row comes back post-verdict (answered as a
+		// wrong code below); sendAuditUnavailable never answers that one (#4718).
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		if errors.Is(err, core.ErrMFAVerificationUnavailable) {
 			// FIX-1 (#2548 sibling) + #2740 review: no code was evaluated, so
 			// "retry" leaks nothing. See errMFAVerificationUnavailable (mfa.go).

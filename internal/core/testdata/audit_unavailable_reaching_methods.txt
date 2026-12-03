@@ -73,6 +73,7 @@ DisableMFA
 ExportComplianceEvidence
 ExportSecretAccessLog
 ExtendExpiringSecrets
+FinishWebAuthnReauth
 FinishWebAuthnRegistration
 GrantSecretACL
 InviteGlobal
@@ -158,3 +159,4 @@ UpdateSecret
 UpdateSecretWithPermissionCheck
 UpdateSharePermission
 UpdateUser
+VerifyMFAStepUp

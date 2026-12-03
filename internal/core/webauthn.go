@@ -539,17 +539,24 @@ func (c *KeyorixCore) FinishWebAuthnReauth(ctx context.Context, userID uint, ses
 		Purpose:   models.MFAStepUpPurposeReauth,
 		ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 	}
-	if err := c.storage.CreateMFAStepUpGrant(ctx, grant); err != nil {
+	uid := userID
+	// The grant and its mfa.reauth_verified row commit together (#4718): a grant
+	// that cannot be audited is not issued.
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.CreateMFAStepUpGrant(ctx, grant); err != nil {
+			return err
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.reauth_verified", &uid, nil, nil, "",
+			fmt.Sprintf("user %s completed WebAuthn re-authentication", user.Username))
+		return nil
+	}); err != nil {
 		// #2894: the assertion already verified, so this is a post-verdict storage
-		// fault. Count it exactly as a failed assertion would be counted (the
-		// recordFailedLogin two branches up), or a correct assertion plus an
-		// injected fault here is the cheaper probe.
+		// fault (a refused audit row included). Count it exactly as a failed
+		// assertion would be counted (the recordFailedLogin two branches up), or a
+		// correct assertion plus an injected fault here is the cheaper probe.
 		return c.denyAfterCredentialMatched(ctx, user, fmt.Errorf("failed to record MFA reauth step-up: %w", err))
 	}
 	c.clearLoginFailures(ctx, user)
-	uid := userID
-	c.writeAuditEventFull(ctx, "mfa.reauth_verified", &uid, nil, nil, "",
-		fmt.Sprintf("user %s completed WebAuthn re-authentication", user.Username))
 	return nil
 }
 

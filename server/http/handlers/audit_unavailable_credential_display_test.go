@@ -39,3 +39,13 @@ func TestSendAuditUnavailable_WithheldCredentialSaysReissue(t *testing.T) {
 		})
 	}
 }
+
+// #4718: a verified credential whose grant's audit row was refused comes back as
+// ErrLoginPostVerdict wrapping the sentinel. It must read like a wrong credential,
+// so sendAuditUnavailable leaves it to the handler's post-verdict branch.
+func TestSendAuditUnavailable_PostVerdictDenialIsNotA503(t *testing.T) {
+	err := fmt.Errorf("%w: failed to record MFA step-up: %w", core.ErrLoginPostVerdict, core.ErrMutationAuditUnavailable)
+	w := httptest.NewRecorder()
+	require.False(t, sendAuditUnavailable(w, err))
+	assert.Equal(t, http.StatusOK, w.Code, "nothing was written")
+}

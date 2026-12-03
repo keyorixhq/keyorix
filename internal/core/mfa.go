@@ -1192,12 +1192,25 @@ func (c *KeyorixCore) requireReauth(ctx context.Context, user *models.User, code
 		}
 		return &reauthRejectedError{msg: "invalid code or password"}
 	}
-	c.clearLoginFailures(ctx, user)
+	// The re-auth is the caller's licence to change a factor: one that cannot be
+	// audited is not granted (#4718). The TOTP step or grant stays consumed
+	// (consume-first), and the refusal is a post-verdict fault like a failed
+	// consume above: audited mfa.error, counted, answered like a wrong code.
 	uid := user.ID
-	c.writeAuditEventFull(ctx, "mfa.reauth_verified", &uid, nil, nil, "",
-		fmt.Sprintf("user %s completed MFA re-authentication (phase: %s)", user.Username, phase))
+	if !c.writeAuditEventFull(ctx, "mfa.reauth_verified", &uid, nil, nil, "",
+		fmt.Sprintf("user %s completed MFA re-authentication (phase: %s)", user.Username, phase)) {
+		log.Printf("SECURITY: MFA re-authentication for user %d (phase %s): proof verified but its audit row was not recorded (reported to the caller as an invalid code)", user.ID, phase)
+		c.auditMFAError(ctx, user.ID, phase, errReauthAuditUnrecorded)
+		c.recordFailedLogin(ctx, user)
+		return &reauthRejectedError{msg: "invalid code or password"}
+	}
+	c.clearLoginFailures(ctx, user)
 	return nil
 }
+
+// errReauthAuditUnrecorded is requireReauth's mfa.error cause when its
+// mfa.reauth_verified row was refused.
+var errReauthAuditUnrecorded = errors.New("the mfa.reauth_verified audit row was not recorded")
 
 // generateRecoveryCodes returns n human-friendly codes and their SHA-256 hashes.
 func generateRecoveryCodes(n int) (codes, hashes []string, err error) {
