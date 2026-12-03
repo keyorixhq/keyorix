@@ -822,6 +822,70 @@
   "type": "string"
  },
  {
+  "path": "server.certificates.acme.directory_url",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.acme.eab_hmac_key_file",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.acme.eab_key_id_file",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.acme.email",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.byo.ca_bundle_file",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.byo.cert_file",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.byo.key_file",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.names",
+  "type": "[]string"
+ },
+ {
+  "path": "server.certificates.private_ca.ca_lifetime",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.private_ca.export_ca_file",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.private_ca.leaf_lifetime",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.private_ca.renew_before",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.private_ca.root_key",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.private_ca.root_key_export_path",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.private_ca.root_key_passphrase_file",
+  "type": "string"
+ },
+ {
+  "path": "server.certificates.source",
+  "type": "string"
+ },
+ {
   "path": "server.grpc.allowed_origins",
   "type": "[]string"
  },

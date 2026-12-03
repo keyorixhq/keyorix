@@ -1,0 +1,40 @@
+http:
+    enabled: true
+    host: ""
+    port: "8080"
+    protocol_versions:
+        - "1.1"
+        - "2.0"
+    tls:
+        enabled: false
+        cert_file: ""
+        key_file: ""
+        allowed_ciphers: []
+    ratelimit:
+        enabled: true
+        requests_per_second: 50
+        burst: 100
+    trusted_proxies:
+        - 127.0.0.1/32
+    web_assets_path: /app/web/dist
+    allowed_origins:
+        - https://localhost
+        - https://www.localhost
+    domain: localhost
+grpc:
+    enabled: true
+    host: ""
+    port: "9090"
+    protocol_versions:
+        - "2.0"
+    tls:
+        enabled: false
+        cert_file: ""
+        key_file: ""
+        allowed_ciphers: []
+    ratelimit:
+        enabled: true
+        requests_per_second: 25
+        burst: 50
+---
+validate: ok
