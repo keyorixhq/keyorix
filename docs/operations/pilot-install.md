@@ -247,9 +247,13 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   alert expressions (scheduler health, notification delivery, SIEM forwarding):
   [SELF_HOSTING.md §8](../SELF_HOSTING.md#8-metrics-prometheus).
 - **Audit chain:** a restore drill (step 8) runs `admin verify-audit` for you. On the live
-  stack, `keyorix audit verify` (add `--full` to re-walk every row) and `keyorix doctor` check
-  the chain over the API without stopping the backend, and exit non-zero unless it is
-  `VALID`. The offline check is stronger, because it can use the checkpoint key and an anchor
+  stack, `keyorix audit verify` (add `--full` to re-walk every row) checks the chain over the
+  API without stopping the backend. It exits 0 only for `VALID`: 1 for `BROKEN` or
+  `NOT PROVEN` (no recent full verification covers the older rows yet), 4 for `SEALED`
+  (an accepted audit loss). **Monitor `audit verify`, not `keyorix doctor`, for the chain
+  state.** `doctor` reports `NOT PROVEN` as a warning and still exits 0, and shows
+  the audit check as `SKIP` (also exit 0) when the account lacks `audit.read` (HTTP 403), so a
+  green `doctor` does not prove the chain (its audit check fails only on a broken chain). The offline check is stronger, because it can use the checkpoint key and an anchor
   you hold, but it needs the maintenance window of step 8: stop the backend, run
   `docker compose run --rm backend ./keyorix-server admin verify-audit`, start the backend.
   Its exit code 0 is `VALID`; 1 is `BROKEN` and 2 is `INDETERMINATE`, and both need
