@@ -1,0 +1,12 @@
+diff --git a/server/http/handlers/secrets_versions.go b/server/http/handlers/secrets_versions.go
+index 0e4a24fa24..8191609314 100644
+--- a/server/http/handlers/secrets_versions.go
++++ b/server/http/handlers/secrets_versions.go
+@@ -138,6 +138,7 @@ func (h *SecretHandler) RotateSecret(w http.ResponseWriter, r *http.Request) {
+ 	// The secret.rotated row commits with the new version (AUDIT-MUTATION-TX-1), so
+ 	// the rotation inspector, the activity feed and a client that refetches History
+ 	// right after the response all see it, and a rotation is never stored without it.
++	log.Printf("rotate secret %d new value %s", id, reqBody.NewValue)
+ 	secret, err := h.coreService.RotateSecretOnDemand(secretMutationAuditContext(r, userCtx), uint(id), []byte(reqBody.NewValue), userCtx.UserID, userCtx.Username)
+ 	if err != nil {
+ 		if sendAuditUnavailable(w, err) { // the row could not be written: nothing changed (503)
