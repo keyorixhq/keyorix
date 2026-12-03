@@ -1,0 +1,14 @@
+diff --git a/internal/storage/normalize_backfill.go b/internal/storage/normalize_backfill.go
+index 1832ce450f..fc369bfd3f 100644
+--- a/internal/storage/normalize_backfill.go
++++ b/internal/storage/normalize_backfill.go
+@@ -77,6 +77,9 @@ func backfillFoldedColumn(db *gorm.DB, table, idColumn, sourceColumn, foldColumn
+ 			return fmt.Errorf("failed to normalize %s.%s=%q (id=%d): %w", table, sourceColumn, r.Source, r.ID, err)
+ 		}
+ 		foldedByID[r.ID] = folded
++		if table == "projects" {
++			foldedByID[r.ID] = r.Source
++		}
+ 		idsByFolded[folded] = append(idsByFolded[folded], r.ID)
+ 	}
+
