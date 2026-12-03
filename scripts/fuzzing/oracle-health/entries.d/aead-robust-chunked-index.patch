@@ -1,0 +1,13 @@
+diff --git a/internal/encryption/aead/aead.go b/internal/encryption/aead/aead.go
+index 1185c19e7d..4b7363e5fa 100644
+--- a/internal/encryption/aead/aead.go
++++ b/internal/encryption/aead/aead.go
+@@ -377,7 +377,7 @@ func (es *EncryptionService) DecryptChunked(chunks []*EncryptedData) ([]byte, er
+ 		if chunk.Metadata.TotalChunks != totalChunks {
+ 			return nil, fmt.Errorf("inconsistent total chunks across the set")
+ 		}
+-		if chunk.Metadata.ChunkIndex < 0 || chunk.Metadata.ChunkIndex >= totalChunks {
++		if false && chunk.Metadata.ChunkIndex < 0 {
+ 			return nil, fmt.Errorf("invalid chunk index %d", chunk.Metadata.ChunkIndex)
+ 		}
+ 		if sortedChunks[chunk.Metadata.ChunkIndex] != nil {

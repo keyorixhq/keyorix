@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/secret_import_parsers.go b/cli/cmd/secret_import_parsers.go
+index 0f4002bd37..8f5f18be39 100644
+--- a/cli/cmd/secret_import_parsers.go
++++ b/cli/cmd/secret_import_parsers.go
+@@ -57,7 +57,7 @@ func valueHasDangerousControlChars(s string) bool {
+ 		case '\t', '\n', '\r':
+ 			continue
+ 		}
+-		if unicode.IsControl(r) {
++		if unicode.IsControl(r) && r == 0x1b {
+ 			return true
+ 		}
+ 	}

@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/dialer.go b/internal/netutil/dialer.go
+index b26c055fdc..6cfbe44151 100644
+--- a/internal/netutil/dialer.go
++++ b/internal/netutil/dialer.go
+@@ -183,7 +183,7 @@ var privateNetworkCIDRs = func() []*net.IPNet {
+ 		"169.254.0.0/16", // NOSONAR -- link-local / cloud IMDS
+ 		"100.64.0.0/10",  // NOSONAR -- shared address space (RFC 6598)
+ 		"::1/128",        // IPv6 loopback
+-		"fc00::/7",       // IPv6 unique local
++		"fc00::/8",       // IPv6 unique local
+ 		"fe80::/10",      // IPv6 link-local
+ 	} {
+ 		_, n, _ := net.ParseCIDR(cidr)

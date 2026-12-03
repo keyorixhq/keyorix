@@ -1,0 +1,14 @@
+diff --git a/cli/cmd/secret_import_parsers.go b/cli/cmd/secret_import_parsers.go
+index 0f4002bd37..f05582bd6c 100644
+--- a/cli/cmd/secret_import_parsers.go
++++ b/cli/cmd/secret_import_parsers.go
+@@ -219,9 +219,6 @@ func parseVault(path string) ([]secretEntry, error) {
+ 				val := fmt.Sprintf("%v", fval)
+ 				if val != "" {
+ 					entry := secretEntry{Name: segment, Value: val}
+-					if err := validateImportedEntry(entry); err != nil {
+-						return nil, err
+-					}
+ 					entries = append(entries, entry)
+ 				}
+ 				continue

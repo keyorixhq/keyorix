@@ -1274,8 +1274,13 @@ func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds
 	}); err != nil {
 		// Whatever failed (the row, the write, the commit), the target goes back to
 		// the expiry on record. If the commit did land unacknowledged, the target
-		// then ends earlier than the row says: the safe direction.
-		if rerr := engine.Renew(ctx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
+		// then ends earlier than the row says: the safe direction. The put-back runs
+		// on a context detached from the request (#4970): a client that cancelled
+		// is the likeliest reason the transaction failed, and the put-back must
+		// not fail with it.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewRollbackTimeout)
+		defer cancel()
+		if rerr := engine.Renew(rctx, adminDSN, lease.RoleName, lease.ExpiresAt); rerr != nil {
 			log.Printf("SECURITY: dynamic lease %s: renewal failed (%s) but the target kept the new expiry %s: %s",
 				lease.LeaseID, ports.SanitizeErrorMessage(err), newExpiry.UTC().Format(time.RFC3339), ports.SanitizeErrorMessage(rerr))
 		}
@@ -1284,6 +1289,10 @@ func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds
 	lease.ExpiresAt = newExpiry
 	return newExpiry, nil
 }
+
+// renewRollbackTimeout bounds RenewLease's put-back of the old expiry on the
+// target, which runs on a context detached from the request.
+const renewRollbackTimeout = 15 * time.Second
 
 // validateCreationTemplate scans a SQL creation_statements template for
 // dangerous privilege constructs (DYN-005). We cannot connect to the target

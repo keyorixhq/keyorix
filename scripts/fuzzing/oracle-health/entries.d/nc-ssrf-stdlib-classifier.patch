@@ -1,0 +1,13 @@
+diff --git a/internal/notifychan/secure_transport.go b/internal/notifychan/secure_transport.go
+index b5a79112e5..56e7e0853e 100644
+--- a/internal/notifychan/secure_transport.go
++++ b/internal/notifychan/secure_transport.go
+@@ -107,7 +107,7 @@ func refuseDisallowedHost(host string) error {
+ // 100.64.0.0/10 (Alibaba cloud IMDS 100.100.100.200), which stdlib ip.IsPrivate()
+ // does not cover, keeping this guard in lockstep with its siblings.
+ func isDisallowedIP(ip net.IP) bool {
+-	return netutil.IsPrivateOrLinkLocalExceptLoopback(ip)
++	return ip.IsPrivate() || ip.IsLinkLocalUnicast()
+ }
+ 
+ // refuseRedirectDowngrade blocks a redirect to a different host or a downgrade from

@@ -1,0 +1,13 @@
+diff --git a/internal/delivery/smtp.go b/internal/delivery/smtp.go
+index f961a420e8..49a4836927 100644
+--- a/internal/delivery/smtp.go
++++ b/internal/delivery/smtp.go
+@@ -175,7 +175,7 @@ func subjectFor(req SetupLinkRequest) string {
+ 	if install == "" {
+ 		install = "Keyorix"
+ 	}
+-	return fmt.Sprintf("Set up your %s access", install)
++	return fmt.Sprintf("Set up your %s access", install+req.DisplayName)
+ }
+ 
+ // renderBody produces the plaintext and minimal-inline-HTML bodies. No remote

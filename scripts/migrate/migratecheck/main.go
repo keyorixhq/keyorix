@@ -65,6 +65,11 @@ import (
 //   - secret_nodes.cache_epoch: a read-path cache generation stamp maintained by a
 //     database trigger and read-only to the application (models.SecretNode.CacheEpoch);
 //     a fresh database starts its caches at 0.
+//   - secret_versions.cache_epoch: the same kind of stamp (models.SecretVersion.CacheEpoch,
+//     `<-:false`, a term of the latest-version cache generation). Its only writer is the
+//     DEK-rotation sweep, which raises it on every row it re-encrypts, so a source that was
+//     rotated carries values above 0 and a restore starts it at 0 (#4923). The ciphertext
+//     columns are still compared.
 //   - system_metadata schema_epoch, schema_min_compatible_epoch: written by the
 //     TARGET's own migration, which runs before the load; the archive's copy must
 //     never overwrite them (backupfmt/loader.go). The script compares their values.
@@ -74,7 +79,7 @@ import (
 //     TARGET's own migration writes (recordLegacyServiceAccountsState); the loader skips the
 //     archive's copy, so only its updated_at differs (backupfmt/loader.go).
 var (
-	deliberateColumns  = map[string]bool{"secret_nodes.cache_epoch": true}
+	deliberateColumns  = map[string]bool{"secret_nodes.cache_epoch": true, "secret_versions.cache_epoch": true}
 	deliberateMetaKeys = map[string]bool{
 		"schema_epoch": true, "schema_min_compatible_epoch": true, "role_permissions_generation": true,
 		"service_accounts_purge_v1": true,

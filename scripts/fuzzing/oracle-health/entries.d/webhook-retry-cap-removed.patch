@@ -1,0 +1,13 @@
+diff --git a/internal/evidencesink/webhook.go b/internal/evidencesink/webhook.go
+index 93bf4b88e3..91c822ad78 100644
+--- a/internal/evidencesink/webhook.go
++++ b/internal/evidencesink/webhook.go
+@@ -233,7 +233,7 @@ func (w *Webhook) ForwardEvidence(ctx context.Context, name string, data []byte,
+ 		if err == nil {
+ 			return nil
+ 		}
+-		if !retryable || attempt >= maxAttempts {
++		if !retryable || attempt >= 1000 {
+ 			return err
+ 		}
+ 		select {

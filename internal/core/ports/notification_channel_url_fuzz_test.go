@@ -54,6 +54,7 @@ func FuzzNotificationChannelURL(f *testing.F) {
 	f.Add(byte(0x03), []byte("unknown tag"))
 	f.Add(byte(0xff), []byte("ff tag"))
 	f.Add(byte(0x01), []byte{})
+	f.Add(byte(0x02), []byte{}) // encrypted tag, empty payload: an envelope with an empty aad_version is not bound
 	f.Add(byte(0x02), []byte("not json at all"))
 	f.Add(byte(0x02), []byte(`{}`))
 	f.Add(byte(0x01), []byte("\x00\x01\x02\x03"))
