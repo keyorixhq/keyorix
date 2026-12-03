@@ -5,9 +5,15 @@ missing) is the legacy behaviour: `server.http.tls` / `server.grpc.tls` certific
 reload, or `server.http.tls.auto_cert`. Nothing changes for a config without the block.
 
 The block declares one TLS identity for the server, chosen once (ADR-126). It is separate from
-the per-listener `tls_mode` (the TLS version policy). In this release the block is read and
-validated at start-up and a mistake is refused in plain words; the modes are wired in later
-changes, so setting it does not yet change what the listeners serve.
+the per-listener `tls_mode` (the TLS version policy). The block is read and validated at start-up
+and a mistake is refused in plain words. `private-ca` and `byo` are served; `acme` is not wired
+yet (the listeners keep their `server.http.tls` / `server.grpc.tls` files).
+
+With `private-ca`, every enabled listener must have `tls.enabled: true` and `auto_cert` off; its
+`cert_file`/`key_file` are not used (a log line says so) and need not be set. Storage encryption
+must be on: the CA's issuer key is kept in the database encrypted under the data encryption key.
+The first start creates the CA and prints its fingerprint; `keyorix-server admin tls status`
+prints the same block later.
 
 | Source | Meaning | Required |
 |---|---|---|
