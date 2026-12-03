@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/clockcheck"
@@ -63,17 +61,11 @@ func servedCertificateFiles(cfg *config.Config) []string {
 	return out
 }
 
-// readLeaf returns the first certificate in path, or nil.
+// readLeaf returns the first certificate in path, or nil. The read is bounded
+// and refuses a FIFO or device (servercert.ReadFirstCert): it also runs on the
+// daily watchBYOExpiry goroutine.
 func readLeaf(path string) *x509.Certificate {
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured certificate path, the same file the listener loads
-	if err != nil {
-		return nil
-	}
-	block, _ := pem.Decode(raw)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
+	cert, err := servercert.ReadFirstCert(path)
 	if err != nil {
 		return nil
 	}

@@ -151,7 +151,14 @@ type Result struct {
 	Problems []*Error
 	// Warnings do not refuse the pair: an implausible clock (dates not judged)
 	// or less than RenewWarnWithin left.
-	Warnings []string
+	Warnings []Warning
+}
+
+// Warning is one line that does not refuse the pair. Expiring marks the
+// fewer-than-RenewWarnWithin-left line, so callers do not match on its text.
+type Warning struct {
+	Expiring bool
+	Text     string
 }
 
 // Err is the first problem, or nil when the pair may be served.
@@ -194,22 +201,28 @@ func (v *Validator) Check(cert *tls.Certificate) Result {
 	// must still come up. The chain is then checked at the leaf's own NotBefore,
 	// so signatures, usages and the anchor are still verified.
 	ref := v.now()
+	leafDatesRefused := false
 	if ok, floor := clockcheck.Plausible(ref, v.buildDate); !ok {
-		res.Warnings = append(res.Warnings, clockcheck.ImplausibleMessage(ref, floor)+"; the certificate's validity dates are not checked until the clock is set")
+		res.Warnings = append(res.Warnings, Warning{Text: clockcheck.ImplausibleMessage(ref, floor) + "; the certificate's validity dates are not checked until the clock is set"})
 		ref = leaf.NotBefore
 	} else {
 		switch {
 		case ref.Before(leaf.NotBefore):
+			leafDatesRefused = true
 			add(refuse(ReasonNotYetValid, "the certificate is not valid until %s but the clock reads %s: replace %s, or set the clock if it is behind",
 				leaf.NotBefore.UTC().Format(time.RFC3339), ref.UTC().Format(time.RFC3339), v.certFile))
 		case ref.After(leaf.NotAfter):
+			leafDatesRefused = true
 			add(refuse(ReasonExpired, "the certificate expired on %s (the clock reads %s): replace %s with a renewed certificate from your CA",
 				leaf.NotAfter.UTC().Format(time.RFC3339), ref.UTC().Format(time.RFC3339), v.certFile))
 		case leaf.NotAfter.Sub(ref) < RenewWarnWithin:
-			res.Warnings = append(res.Warnings, ExpiryWarning(leaf.NotAfter, ref, v.certFile))
+			res.Warnings = append(res.Warnings, Warning{Expiring: true, Text: ExpiryWarning(leaf.NotAfter, ref, v.certFile)})
 		}
 	}
-	add(v.checkChain(leaf, cert.Certificate[1:], ref))
+	// A leaf outside its window on a plausible clock is already refused above;
+	// checkChain then leaves out its own (misleading "a CA certificate ... is
+	// expired") line for the same leaf.
+	add(v.checkChain(leaf, cert.Certificate[1:], ref, leafDatesRefused))
 	return res
 }
 
@@ -262,7 +275,7 @@ func (v *Validator) checkNames(leaf *x509.Certificate) *Error {
 	return e
 }
 
-func (v *Validator) checkChain(leaf *x509.Certificate, rest [][]byte, at time.Time) *Error {
+func (v *Validator) checkChain(leaf *x509.Certificate, rest [][]byte, at time.Time, leafDatesRefused bool) *Error {
 	inter := x509.NewCertPool()
 	for _, der := range rest {
 		if c, err := x509.ParseCertificate(der); err == nil {
@@ -287,6 +300,9 @@ func (v *Validator) checkChain(leaf *x509.Certificate, rest [][]byte, at time.Ti
 		case x509.IncompatibleUsage:
 			return refuse(ReasonWrongUsage, "the certificate (or a CA above it) is not allowed to be used for a TLS server: its extended key usage must include serverAuth")
 		case x509.Expired:
+			if leafDatesRefused && inv.Cert != nil && inv.Cert.Equal(leaf) {
+				return nil
+			}
 			return refuse(ReasonChain, "a CA certificate in the chain (%s) is expired or not yet valid on this clock", subjectOf(inv.Cert))
 		}
 		return refuse(ReasonChain, "the certificate chain is not valid: %s", inv.Detail)
@@ -358,7 +374,7 @@ func NewBYOReloader(c config.CertificatesConfig, buildDate, listener string, ev 
 				return err
 			}
 			for _, w := range res.Warnings {
-				log.Printf("WARNING: %s TLS certificate %s (source byo): %s", listener, c.BYO.CertFile, w)
+				log.Printf("WARNING: %s TLS certificate %s (source byo): %s", listener, c.BYO.CertFile, w.Text)
 			}
 			return nil
 		},

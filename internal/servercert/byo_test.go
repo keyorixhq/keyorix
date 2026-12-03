@@ -112,7 +112,21 @@ func TestBYOValidator_Table(t *testing.T) {
 					t.Fatalf("refusal %q does not say %q", err, tc.wantInMsg)
 				}
 			}
-			joined := strings.Join(res.Warnings, " | ")
+			// One problem per bad pair: an expired or not-yet-valid leaf is not
+			// also reported as "a CA certificate in the chain is expired" (L5).
+			if tc.wantReason != "" && len(res.Problems) != 1 {
+				t.Fatalf("%d problems, want 1: %v", len(res.Problems), res.Problems)
+			}
+			var texts []string
+			expiring := false
+			for _, w := range res.Warnings {
+				texts = append(texts, w.Text)
+				expiring = expiring || w.Expiring
+			}
+			if want := strings.Contains(tc.wantWarn, "expires in"); expiring != want {
+				t.Fatalf("Expiring warning = %v, want %v (%q)", expiring, want, texts)
+			}
+			joined := strings.Join(texts, " | ")
 			if tc.wantWarn != "" && !strings.Contains(joined, tc.wantWarn) {
 				t.Fatalf("warnings %q do not say %q", joined, tc.wantWarn)
 			}

@@ -4,14 +4,15 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/clockcheck"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/localca"
+	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/tlsreload"
 )
 
@@ -132,9 +133,18 @@ func inspectBYO(r *Report, cfg *config.Config, buildDate string, now time.Time) 
 	}
 	v.now = func() time.Time { return now }
 	r.add(KindInfo, "certificate source: byo (%s, checked against %s)", c.BYO.CertFile, v.rootsFrom)
+	// byo with auto_cert on the HTTP listener is refused at start
+	// (ListenerCertificate), so it is never reported as fine. gRPC auto_cert is
+	// refused by config validation whatever the source.
+	if h := cfg.Server.HTTP; h.Enabled && h.TLS.Enabled && h.TLS.AutoCert {
+		r.add(KindRefused, "server.http.tls.auto_cert is on but server.certificates.source is byo: the server would refuse to start; turn auto_cert off to serve the byo certificate, or use source acme")
+	}
 	files := ServedFiles(cfg)
 	if len(files) == 0 {
-		r.add(KindInfo, "no TLS listener is enabled, so the byo certificate is not served")
+		// The server never loads the pair then (ListenerCertificate is not
+		// called), so judging it here would report a refusal the server does not make.
+		r.add(KindInfo, "no TLS listener is enabled, so the byo certificate is not served or checked")
+		return
 	}
 	pair, err := tlsreload.LoadPair(c.BYO.CertFile, c.BYO.KeyFile)
 	if err != nil {
@@ -147,10 +157,10 @@ func inspectBYO(r *Report, cfg *config.Config, buildDate string, now time.Time) 
 	}
 	for _, w := range res.Warnings {
 		k := KindAdvisory
-		if strings.Contains(w, "source is byo: Keyorix cannot renew it") {
+		if w.Expiring {
 			k = KindExpiring
 		}
-		r.add(k, "%s", w)
+		r.add(k, "%s", w.Text)
 	}
 	if res.Leaf != nil {
 		r.add(KindInfo, "%s; compare it across replicas: each must serve the same certificate", describe(res.Leaf, now, "fingerprint "+res.Fingerprint))
@@ -161,7 +171,7 @@ func inspectBYO(r *Report, cfg *config.Config, buildDate string, now time.Time) 
 }
 
 func inspectLegacy(r *Report, f ServedFile, buildDate string, now time.Time) {
-	leaf, err := readFirstCert(f.CertFile)
+	leaf, err := ReadFirstCert(f.CertFile)
 	if err != nil {
 		r.add(KindAdvisory, "%s certificate %s cannot be read (%v): the listener will not start", f.Listeners, f.CertFile, err)
 		return
@@ -228,12 +238,21 @@ func describe(c *x509.Certificate, now time.Time, id string) string {
 	return fmt.Sprintf("%s, for %s, expires %s (%d days left)", id, names, c.NotAfter.UTC().Format("2006-01-02"), days)
 }
 
-// readFirstCert reads the first certificate of a PEM file, bounded like
-// tlsreload's reads.
-func readFirstCert(path string) (*x509.Certificate, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured certificate path, the file the listener serves
+// ReadFirstCert reads the first certificate of a PEM file, bounded like
+// tlsreload's reads: a regular file only (a mis-pointed FIFO or device is
+// refused, not waited on) and at most maxBundleSize bytes.
+func ReadFirstCert(path string) (*x509.Certificate, error) {
+	f, _, err := secretenv.OpenRegular(path, 0)
 	if err != nil {
 		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxBundleSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxBundleSize {
+		return nil, fmt.Errorf("larger than %d bytes", maxBundleSize)
 	}
 	for block, rest := pem.Decode(raw); block != nil; block, rest = pem.Decode(rest) {
 		if block.Type == "CERTIFICATE" {

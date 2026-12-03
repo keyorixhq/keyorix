@@ -1,8 +1,12 @@
 package servercert
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 )
@@ -145,5 +149,67 @@ func TestServedFiles(t *testing.T) {
 	cfg.Server.HTTP.TLS.AutoCert = false
 	if got := ServedFiles(cfg); len(got) != 1 || got[0].CertFile != "byo.crt" || got[0].Listeners != "HTTP, gRPC" {
 		t.Fatalf("byo: %+v", got)
+	}
+}
+
+// TestInspect_BYOMatchesWhatTheServerDoes: posture and diagnose report a
+// refusal exactly when the server would refuse (INV-SERVERCERT-byo-one-rule):
+// no TLS listener means the pair is never loaded, so a bad pair is not a
+// refusal; auto_cert on the HTTP listener under byo is refused at start, so it
+// is reported even with a good pair.
+func TestInspect_BYOMatchesWhatTheServerDoes(t *testing.T) {
+	root := newTestCA(t, "Org Root", nil)
+	names := []string{"keyorix.lab.example"}
+	setup := func(t *testing.T, spec leafSpec) *config.Config {
+		dir := t.TempDir()
+		der, key := issue(t, root, spec)
+		certFile, keyFile := writePair(t, dir, key, der)
+		cfg := listenerConfig("", "")
+		cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourceBYO, Names: names,
+			BYO: config.BYOCertConfig{CertFile: certFile, KeyFile: keyFile, CABundleFile: writeBundle(t, dir, root)}}
+		return cfg
+	}
+
+	t.Run("no TLS listener: a bad pair is not a refusal", func(t *testing.T) {
+		cfg := setup(t, leafSpec{cn: "cnonly"})
+		cfg.Server.HTTP.TLS.Enabled = false
+		r := Inspect(cfg, testBuildDate, testNow)
+		if got := findingsOf(r, KindRefused); len(got) != 0 {
+			t.Fatalf("the server never loads the pair without a TLS listener, yet refused: %q", got)
+		}
+		mustContainOne(t, findingsOf(r, KindInfo), "not served or checked")
+	})
+	t.Run("byo with HTTP auto_cert is refused", func(t *testing.T) {
+		cfg := setup(t, leafSpec{dns: names})
+		cfg.Server.HTTP.TLS.AutoCert = true
+		mustContainOne(t, findingsOf(Inspect(cfg, testBuildDate, testNow), KindRefused), "auto_cert is on but server.certificates.source is byo")
+	})
+}
+
+// TestReadFirstCert_Bounded: a FIFO is refused without blocking and an
+// oversized file is refused, like tlsreload's reads.
+func TestReadFirstCert_Bounded(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "cert.fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := ReadFirstCert(fifo); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a FIFO must be refused")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadFirstCert blocked on a FIFO")
+	}
+
+	big := filepath.Join(dir, "big.pem")
+	if err := os.WriteFile(big, make([]byte, maxBundleSize+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFirstCert(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("an oversized file must be refused, got %v", err)
 	}
 }
