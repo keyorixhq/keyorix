@@ -19,7 +19,7 @@ import "testing"
 //
 //	core.UpdateRotationPolicy          -> c.storage.UpdateRotationPolicyFields
 //	core.UpdateSecretTemplate          -> c.storage.UpdateSecretTemplateFields
-//	markWebAuthnCredentialClonedDisabled -> c.storage.DisableWebAuthnCredential
+//	markWebAuthnCredentialClonedDisabled -> tx.DisableWebAuthnCredential
 //
 //	AdvanceWebAuthnCredentialCounter  -> tx.SetWebAuthnCredentialCounterState
 //
@@ -43,7 +43,7 @@ func TestLowSeverityWrites_AreColumnScoped(t *testing.T) {
 		"UpdateRotationPolicyFields", "Save", "UpdateRotationPolicy")
 	assertCoreWritesOnlyVia(t, "../secret_templates.go", "UpdateSecretTemplate", "storage",
 		"UpdateSecretTemplateFields", "Save", "UpdateSecretTemplate")
-	assertCoreWritesOnlyVia(t, "../webauthn.go", "markWebAuthnCredentialClonedDisabled", "storage",
+	assertCoreWritesOnlyVia(t, "../webauthn.go", "markWebAuthnCredentialClonedDisabled", "tx", // #4718: written through its owed transaction
 		"DisableWebAuthnCredential", "Save", "UpdateWebAuthnCredential")
 	assertStorageWritesOnlyVia(t, "../../storage/store/local_webauthn.go", "AdvanceWebAuthnCredentialCounter", "tx",
 		"SetWebAuthnCredentialCounterState", "Save", "UpdateWebAuthnCredential")

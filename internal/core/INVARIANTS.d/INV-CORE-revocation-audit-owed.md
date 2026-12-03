@@ -11,7 +11,9 @@
   (#4718) the failed-login auto lock (its login response is the same either way), the delete
   of an undelivered session, ending an impersonation and setup-link expiry, a role update
   that adds no permission and a share update that widens nothing (`UpdateRole`,
-  `UpdateSharePermission`), and the narrowing half of a mixed request, INV-CORE-mixed-request-split)
+  `UpdateSharePermission`), and the narrowing half of a mixed request, INV-CORE-mixed-request-split;
+  since AUDIT-FAILCLOSED-MFA-1 (#4718) the disable of a passkey suspected cloned and the revoke
+  of a step-up grant that landed for a denied step-up)
   is never blocked, delayed or failed by the audit log (Andrei 2026-10-14), and its audit row is
   never silently lost (AUDIT-TX-3, extending INV-CORE-plain-suspend-audit-owed to every revocation).
   The change runs through `withOwedAuditMutation` / `runOwedAuditMutation` (`audit_owed.go`) in ONE

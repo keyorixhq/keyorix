@@ -1,5 +1,6 @@
 AcknowledgeAnomalyAlert
 ActivateBreakGlass
+ActivateMFA
 AddProjectMember
 AddSecretDependency
 AddUserToGroup
@@ -17,6 +18,7 @@ AssignRoleToUser
 AssignUserRole
 AssignUserRoleScoped
 AssignUserRoleWithExpiry
+BeginMFAEnrollment
 BulkApproveAccessRequests
 BulkDeleteSecrets
 BulkRenameSecrets
@@ -67,6 +69,8 @@ DeleteRotationPolicy
 DeleteSecret
 DeleteSecretWithPermissionCheck
 DeleteSoDPolicy
+DeleteWebAuthnCredential
+DisableMFA
 ExportComplianceEvidence
 ExportSecretAccessLog
 ExtendExpiringSecrets
@@ -74,6 +78,8 @@ FinishWebAuthnLogin
 FinishWebAuthnLoginPending
 FinishWebAuthnPasswordlessLogin
 FinishWebAuthnPasswordlessLoginPending
+FinishWebAuthnReauth
+FinishWebAuthnRegistration
 GrantSecretACL
 InviteGlobal
 InviteGlobalWithLink
@@ -105,6 +111,7 @@ ReconcileAlertsWriteRole
 ReconcileRBACPermissions
 ReconcileSecurityPostureSnapshot
 ReconcileUserBaselineRoles
+RegenerateMFARecoveryCodes
 ReissueOneTimePassword
 RemoveSecretDependency
 RenewLease
@@ -160,3 +167,4 @@ UpdateSharePermission
 UpdateUser
 VerifyMFALogin
 VerifyMFALoginPending
+VerifyMFAStepUp
