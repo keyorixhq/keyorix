@@ -58,6 +58,7 @@ import (
 	"log"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -279,7 +280,7 @@ type faultVariant struct {
 // exists but that the route no longer reaches.
 func faultVariants(t *testing.T, method string) []faultVariant {
 	t.Helper()
-	if _, ok := reflect.TypeFor[*faultstorage.FaultyStorage]().MethodByName(method); !ok {
+	if _, ok := reflect.TypeFor[*faultstorage.FaultyStorage]().MethodByName(method); !ok { // nosemgrep: go.lang.security.audit.unsafe-reflect-by-name.unsafe-reflect-by-name -- existence check on the test double's method set, nothing is called by name
 		t.Fatalf("faultVariants(%q): FaultyStorage has no such method, so the error/panic variants would inject nothing", method)
 	}
 	return []faultVariant{
@@ -591,14 +592,41 @@ func cachedCallMethods(t *testing.T, op operation) []string {
 }
 
 // TestCanaryLeakSeedsCoverEveryCall fails when an op makes more distinct storage calls
-// than the fuzz seeds enumerate, which would leave its later calls without a seed.
+// than the fuzz seeds enumerate, which would leave its later calls without a seed, and
+// when an op's dry run observed no call at all (its Setup or Execute errored, or it
+// stopped touching storage): the fuzz body skips such an op, so no seed would fault it.
 func TestCanaryLeakSeedsCoverEveryCall(t *testing.T) {
 	for _, op := range secretTouchingOps() {
 		t.Run(strings.ReplaceAll(op.Key, " ", "_"), func(t *testing.T) {
-			if n := len(cachedCallMethods(t, op)); n > maxCallsPerOp {
+			n := len(cachedCallMethods(t, op))
+			if n == 0 {
+				t.Fatalf("%s: the unfaulted dry run observed no storage call (Setup or Execute errored, or the op makes none), so no seed faults it", op.Key)
+			}
+			if n > maxCallsPerOp {
 				t.Fatalf("%s makes %d distinct storage calls, above maxCallsPerOp=%d: raise it", op.Key, n, maxCallsPerOp)
 			}
 		})
+	}
+}
+
+// canaryLeakFaultKinds is what FuzzCanaryLeakUnderFault's kindSel byte indexes.
+var canaryLeakFaultKinds = []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
+
+// canaryLeakSeedKinds are the kindSel values every seed call is replayed with: the
+// indexes of KindError (the echo of the error text) and KindPanic (Recovery's 500).
+var canaryLeakSeedKinds = []uint8{0, 1}
+
+// TestCanaryLeakSeedKindsArmErrorAndPanic fails when the seed kind bytes stop selecting
+// KindError and KindPanic, as they did when the seeds passed the enum value instead
+// of its index and every seed armed a panic.
+func TestCanaryLeakSeedKindsArmErrorAndPanic(t *testing.T) {
+	got := make([]faultstorage.FaultKind, 0, len(canaryLeakSeedKinds))
+	for _, k := range canaryLeakSeedKinds {
+		got = append(got, canaryLeakFaultKinds[int(k)%len(canaryLeakFaultKinds)])
+	}
+	want := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic}
+	if !slices.Equal(got, want) {
+		t.Fatalf("seed kind bytes %v select %v, want %v", canaryLeakSeedKinds, got, want)
 	}
 }
 
@@ -621,15 +649,20 @@ func FuzzCanaryLeakUnderFault(f *testing.F) {
 	// and the replay checked nothing under a fault.
 	// methodHi 0 names the call exactly (methodLo is its index among the op's calls,
 	// the input is skipped past the last one), so the seeds arm every call of every op
-	// once. A nonzero methodHi wraps instead, so mutated inputs always reach a call.
+	// once per seed kind. A nonzero methodHi wraps instead, so mutated inputs always
+	// reach a call.
+	// kindSel indexes canaryLeakFaultKinds, not the FaultKind enum: seeding the enum
+	// value KindError (1) selected KindPanic, so no seed injected the row-data error.
 	for i := range ops {
 		for lo := range maxCallsPerOp {
-			f.Add(uint8(i), uint8(0), uint8(lo), uint8(faultstorage.KindError))
+			for _, k := range canaryLeakSeedKinds {
+				f.Add(uint8(i), uint8(0), uint8(lo), k)
+			}
 		}
 	}
 	logBuf := redirectLog(f)
 
-	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
+	kinds := canaryLeakFaultKinds
 	f.Fuzz(func(t *testing.T, opSel, methodHi, methodLo, kindSel uint8) {
 		op := ops[int(opSel)%len(ops)]
 		opMethods := cachedCallMethods(t, op)
