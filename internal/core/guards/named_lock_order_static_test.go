@@ -127,11 +127,40 @@ func TestNamedLockOrder_EveryCallSiteKeyHasAFamily(t *testing.T) {
 		return false
 	}
 
+	keyName := func(e ast.Expr) (name string, args []ast.Expr) {
+		switch k := e.(type) {
+		case *ast.Ident:
+			name = k.Name
+		case *ast.CallExpr:
+			args = k.Args
+			switch fn := k.Fun.(type) {
+			case *ast.Ident:
+				name = fn.Name
+			case *ast.SelectorExpr:
+				name = fn.Sel.Name
+			}
+		}
+		return name, args
+	}
+
 	sites := 0
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			ce, ok := n.(*ast.CallExpr)
 			if !ok {
+				return true
+			}
+			// An in-transaction lock (lockNamedKeysInTxOn(ctx, tx, keys...)) also
+			// uses its keys' families. A key argument built by a *LockKey
+			// constructor must have one; any other shape (a spread of a key-list
+			// helper such as projectAdminGuardKeys) is not read here, and
+			// lockNamedKeysInTxOn refuses an undeclared family at run time.
+			if id, ok := ce.Fun.(*ast.Ident); ok && id.Name == "lockNamedKeysInTxOn" && ce.Ellipsis == token.NoPos {
+				for _, a := range ce.Args[min(2, len(ce.Args)):] {
+					if name, args := keyName(a); strings.HasSuffix(name, "LockKey") && !familyFor(name, args) {
+						t.Errorf("%s: lockNamedKeysInTxOn key %q has no family in storage.NamedLockOrder — declare it there, in its place in the order", fset.Position(a.Pos()), name)
+					}
+				}
 				return true
 			}
 			sel, ok := ce.Fun.(*ast.SelectorExpr)
@@ -140,20 +169,7 @@ func TestNamedLockOrder_EveryCallSiteKeyHasAFamily(t *testing.T) {
 			}
 			sites++
 			pos := fset.Position(ce.Pos())
-			var name string
-			var args []ast.Expr
-			switch k := ce.Args[1].(type) {
-			case *ast.Ident:
-				name = k.Name
-			case *ast.CallExpr:
-				args = k.Args
-				switch fn := k.Fun.(type) {
-				case *ast.Ident:
-					name = fn.Name
-				case *ast.SelectorExpr:
-					name = fn.Sel.Name
-				}
-			}
+			name, args := keyName(ce.Args[1])
 			if name == "" || !familyFor(name, args) {
 				t.Errorf("%s: WithNamedLock key %q has no family in storage.NamedLockOrder (or is built in a shape this guard does not recognise) — declare it there, in its place in the order", pos, name)
 			}
@@ -168,7 +184,7 @@ func TestNamedLockOrder_EveryCallSiteKeyHasAFamily(t *testing.T) {
 			continue // declared ahead of the PR that adds its constructor; see TestNamedLockOrder_PendingNotExpired
 		}
 		if !usedFamilies[fam.Prefix] {
-			t.Errorf("storage.NamedLockOrder declares family %q but no WithNamedLock call site uses it — delete the stale entry", fam.Prefix)
+			t.Errorf("storage.NamedLockOrder declares family %q but no WithNamedLock or lockNamedKeysInTxOn call site uses it — delete the stale entry", fam.Prefix)
 		}
 	}
 }

@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..ab6df92ff3 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -163,7 +163,7 @@ func (c *Config) validate() error {
+ // loopback host, for local development/testing).
+ func validateKeyorixURL(raw string) error {
+ 	u, err := url.Parse(raw)
+-	if err != nil || u.Host == "" {
++	if err != nil {
+ 		return fmt.Errorf("invalid keyorix_url %q", netutil.RedactURLHost(raw))
+ 	}
+ 	switch u.Scheme {

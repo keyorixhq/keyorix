@@ -33,6 +33,8 @@ func FuzzSanitizeForTerminal(f *testing.F) {
 		"\x00\x01\x02\x03",         // C0 controls
 		nel + csiC1,                // C1 controls
 		"café",                     // non-control multibyte, must survive
+		"a\x7fb\x80c\u009fd",       // DEL and the last C1 controls
+		"emoji 🔐 and 日本語",          // wide runes survive
 		"\xff\xfe not valid utf8",  // invalid UTF-8 bytes
 		string([]byte{0x1b, 0x5b}), // truncated CSI lead-in
 	}
@@ -59,6 +61,23 @@ func FuzzSanitizeForTerminal(f *testing.F) {
 
 		if strings.ContainsRune(out, 0x1b) {
 			t.Fatalf("SanitizeForTerminal(%q) = %q still contains ESC", s, out)
+		}
+
+		// Independent reference: a tab becomes one space, every other control rune (Cc:
+		// C0, DEL, C1) is dropped, everything else survives byte-for-byte (an invalid
+		// byte reads as U+FFFD, as the range loop and strings.Map both do).
+		var want strings.Builder
+		for _, r := range s {
+			switch {
+			case r == '\t':
+				want.WriteRune(' ')
+			case unicode.Is(unicode.Cc, r):
+			default:
+				want.WriteRune(r)
+			}
+		}
+		if out != want.String() {
+			t.Fatalf("SanitizeForTerminal(%q) = %q, reference %q", s, out, want.String())
 		}
 
 		again := SanitizeForTerminal(out)

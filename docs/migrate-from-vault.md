@@ -218,13 +218,25 @@ fails if a migrated grant allows more.
 Use a **throwaway dev-mode server**: the run writes policies and roles named
 `kxrs-*`, a KV v1 mount `kxrs-kv1/`, and placeholder secrets under `secret/team-a/`,
 and removes them afterwards on a best-effort basis. It expects the dev server's
-KV v2 mount at `secret/`. The address and a root token come from the environment;
-neither is stored anywhere:
+KV v2 mount at `secret/`.
+
+The easy way, with no Docker: point `scripts/vault-migration-testbed/run-real.sh` at an
+OpenBao or Vault binary (`BAO_BIN=/path/to/bao`; OpenBao releases are at
+<https://github.com/openbao/openbao/releases>). It starts `server -dev` on a free
+loopback port (`VAULT_PORT`, default 18200) with a random root token that only lives in
+the environment of the server and the test, runs the tagged test, and stops the server
+and removes its work directory on every path. It refuses to run if something already
+answers on the port, and a skipped test counts as a failure. Its own logic is covered by
+`run-real-selftest.sh` (run by `go test ./scripts/vault-migration-testbed`).
+
+By hand, against a dev server you started yourself (the address and a root token come
+from the environment; neither is stored anywhere). The `migrate` module is not part of
+the repository's `go.work`, so `GOWORK=off` is required:
 
 ```bash
 export KEYORIX_TEST_VAULT_ADDR=<dev server address>
 export KEYORIX_TEST_VAULT_TOKEN=<its root token>
-go -C migrate test -tags vaultreal -run TestVaultReal -count=1 -v ./internal/accessplan
+GOWORK=off go -C migrate test -tags vaultreal -run TestVaultReal -count=1 -v ./internal/accessplan
 ```
 
 Without both variables the test skips and says why. The run is not part of any CI job.
@@ -236,3 +248,25 @@ report it rather than editing the seed to pass.
 What the run does not cover: Kubernetes and userpass roles (the seeded principals are
 AppRole), the Keyorix side beyond "a grant covers its whole project/environment", and
 values (no secret value is read).
+
+### Recorded results
+
+First real-server run, 2026-12-02, on a Mac (darwin/arm64) with a native dev server and no
+Docker:
+
+| Server | Run | Result |
+|---|---|---|
+| OpenBao v2.7.3 (commit 0439ef5, released 2026-11-19), `server -dev` | `TestVaultReal_PlanApplyAuditEquivalence`, 13 seeded AppRole principals | PASS, twice in a row against the same server (the cleanup leaves it reusable) |
+| OpenBao v2.7.3, same binary | `scripts/demo/vault-migration-demo.sh` (`BACKEND=openbao VAULT_BIN=<bao>`): scan, plan, plan-access, apply, apply-access, access-equivalence check | PASS end to end; 3 secrets imported, 1 machine identity, 3 allowed reads, none beyond what Vault's `capabilities-self` allows, negative control denied |
+
+In the test run, 5 of the 13 principals received a grant (a plain read, a project-wide
+read, a write-only, a KV v1 mount, a commented-out stanza next to a live one) and
+the other 8 were refused as designed (four deny shapes, a `parameters` constraint, `sudo`,
+list-only, patch-only). No migrated grant was wider than Vault's own `sys/capabilities-self`
+for the AppRole token it came from, `Apply` reported no error, and the audit reported no
+legacy widened grant that the current plan still creates.
+
+**Open gap:** this is OpenBao, not HashiCorp Vault. HashiCorp Vault has not been run
+against this test (it needs the e2e VM's Docker or a Vault binary): HashiCorp Vault
+validation stays **pending e2e VM**. A case that behaves differently between the two is
+to be documented here, not coded around in the mapping.

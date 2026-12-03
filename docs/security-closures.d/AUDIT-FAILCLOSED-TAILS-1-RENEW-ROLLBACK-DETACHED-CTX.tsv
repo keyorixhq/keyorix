@@ -1,0 +1,1 @@
+AUDIT-FAILCLOSED-TAILS-1-RENEW-ROLLBACK-DETACHED-CTX	./internal/core	TestRenewLease_CancelledRequestStillPutsTheTargetBack	default-ci	pending-merge	#4970	A failed lease renewal put the target back to the old expiry on the request context, so after a client cancel the target kept the extended expiry. The put-back now runs on a detached context with a 15s bound.

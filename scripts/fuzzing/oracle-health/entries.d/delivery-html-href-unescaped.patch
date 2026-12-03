@@ -1,0 +1,13 @@
+diff --git a/internal/delivery/smtp.go b/internal/delivery/smtp.go
+index f961a420e8..0bf2518505 100644
+--- a/internal/delivery/smtp.go
++++ b/internal/delivery/smtp.go
+@@ -215,7 +215,7 @@ func renderBody(req SetupLinkRequest) (plain, htmlBody string) {
+ 	}
+ 	h.WriteString("<p>To set your password and finish setup, use this single-use link:</p>")
+ 	// The href and visible text are the same trusted setup URL; no redirect, no tracking.
+-	fmt.Fprintf(&h, "<p><a href=\"%s\">%s</a></p>", html.EscapeString(req.Link), html.EscapeString(req.Link))
++	fmt.Fprintf(&h, "<p><a href=\"%s\">%s</a></p>", req.Link, html.EscapeString(req.Link))
+ 	h.WriteString("<p style=\"color:#666\">The link can be used once and expires soon. If you weren't expecting this, you can ignore this email.</p>")
+ 	h.WriteString("</div>")
+ 

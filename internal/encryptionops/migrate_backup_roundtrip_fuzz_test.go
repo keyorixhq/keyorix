@@ -43,6 +43,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,13 @@ func FuzzMigrateBackupRoundTrip(f *testing.F) {
 			t.Fatalf("backup #1 content != source DEK: got %d bytes, want %d", len(got), len(dekV1))
 		}
 
+		// A backup of the wrapped DEK is key material: owner-only, like the DEK.
+		if runtime.GOOS != "windows" {
+			if fi, err := os.Stat(filepath.Join(dir, b1)); err != nil || fi.Mode().Perm()&0o077 != 0 {
+				t.Fatalf("backup #1 is group/world accessible or unreadable (stat err=%v, mode=%v)", err, fi)
+			}
+		}
+
 		// Simulate the re-wrap step: the active DEK is replaced in place.
 		if err := os.WriteFile(dekFull, dekV2, 0o600); err != nil {
 			t.Fatalf("re-wrap active DEK: %v", err)
@@ -111,6 +119,11 @@ func FuzzMigrateBackupRoundTrip(f *testing.F) {
 		}
 		if _, err := os.Stat(filepath.Join(dir, b1+".restoring")); !os.IsNotExist(err) {
 			t.Fatalf("a completed restore left its staging file %q.restoring behind (stat err=%v)", b1, err)
+		}
+		if runtime.GOOS != "windows" {
+			if fi, err := os.Stat(dekFull); err != nil || fi.Mode().Perm()&0o077 != 0 {
+				t.Fatalf("restored DEK is group/world accessible or unreadable (stat err=%v, mode=%v)", err, fi)
+			}
 		}
 		// The backup itself is untouched by a restore (it may still be needed).
 		if got := readBytes(t, filepath.Join(dir, b1)); !bytes.Equal(got, dekV1) {
