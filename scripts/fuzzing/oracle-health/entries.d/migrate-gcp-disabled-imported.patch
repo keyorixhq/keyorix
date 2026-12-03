@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/gcpsource/gcp.go b/migrate/internal/gcpsource/gcp.go
+index d4a697daa3..2e3d4ee6fe 100644
+--- a/migrate/internal/gcpsource/gcp.go
++++ b/migrate/internal/gcpsource/gcp.go
+@@ -156,7 +156,7 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
+ 		// fails with FAILED_PRECONDITION, which would otherwise be indistinguishable from a
+ 		// genuine backend error without this explicit check.
+ 		switch ver.GetState() {
+-		case secretmanagerpb.SecretVersion_DISABLED:
++		case secretmanagerpb.SecretVersion_STATE_UNSPECIFIED + 99:
+ 			skipped = append(skipped, cloudentry.Skipped{Locator: locator, Reason: "latest version is disabled"})
+ 			continue
+ 		case secretmanagerpb.SecretVersion_DESTROYED:

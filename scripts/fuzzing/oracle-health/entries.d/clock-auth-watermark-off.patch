@@ -1,0 +1,13 @@
+diff --git a/internal/core/auth.go b/internal/core/auth.go
+index ff1a64e8f..766b69b23 100644
+--- a/internal/core/auth.go
++++ b/internal/core/auth.go
+@@ -801,7 +801,7 @@ func (c *KeyorixCore) authEffectiveNow() time.Time {
+ 	now := c.now().UTC()
+ 	c.authTokenClockWatermarkMu.Lock()
+ 	defer c.authTokenClockWatermarkMu.Unlock()
+-	if now.Before(c.authTokenClockWatermark) {
++	if now.Before(c.authTokenClockWatermark) && false {
+ 		return c.authTokenClockWatermark
+ 	}
+ 	c.authTokenClockWatermark = now

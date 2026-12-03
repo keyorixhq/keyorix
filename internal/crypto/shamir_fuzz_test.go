@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"encoding/base64"
 	"encoding/hex"
@@ -44,6 +45,10 @@ func FuzzCombineKEK(f *testing.F) {
 	// A genuinely valid share (raw bytes) for the SAME split/KEK — completing the
 	// threshold, this must actually succeed and match the commitment.
 	f.Add(append([]byte{}, shares[threshold-1]...))
+	// The genuine share with its x-coordinate zeroed: a zero x is the secret's own point.
+	zeroX := append([]byte{}, shares[threshold-1]...)
+	zeroX[len(zeroX)-1] = 0
+	f.Add(zeroX)
 	// The same genuine share, but as hex/base64 TEXT — decodeShare must transparently
 	// decode either encoding, exactly as a share file/env var may contain.
 	f.Add([]byte(hex.EncodeToString(shares[threshold-1])))
@@ -85,8 +90,10 @@ func FuzzCombineKEK(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var kek []byte
 		var reconstructed bool
+		var isGenuine bool
 		fuzzutil.Guard(t.Fatalf, "combineKEK", func() {
 			thirdShare, derr := decodeShare(data)
+			isGenuine = derr == nil && bytes.Equal(thirdShare, shares[threshold-1])
 			if derr != nil {
 				// Too short to be any kind of share (decodeShare's only failure
 				// mode) — nothing meaningful to combine, and decodeShare itself
@@ -100,6 +107,15 @@ func FuzzCombineKEK(f *testing.F) {
 			}
 			kek, reconstructed = k, true
 		})
+		// Accept direction: the genuine threshold-th share, in any encoding decodeShare
+		// reads, must reconstruct exactly the original KEK; and whatever else succeeds
+		// must be that same KEK (the commitment binds it).
+		if isGenuine && !reconstructed {
+			t.Fatalf("combineKEK refused the genuine threshold share (data=%x)", data)
+		}
+		if reconstructed && !bytes.Equal(kek, testKEK()) {
+			t.Fatalf("combineKEK succeeded with a KEK that is not the original (data=%x kek=%x)", data, kek)
+		}
 		if reconstructed && !hmac.Equal(CommitKEK(kek), commitment) {
 			t.Fatalf("combineKEK returned success (no error) for a reconstructed KEK that fails its own HMAC commitment check — commitment bypass; data=%x kek=%x", data, kek)
 		}

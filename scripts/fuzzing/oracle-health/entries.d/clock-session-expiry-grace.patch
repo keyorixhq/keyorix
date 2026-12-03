@@ -1,0 +1,13 @@
+diff --git a/internal/core/auth.go b/internal/core/auth.go
+index ff1a64e8f..35b7a7e5e 100644
+--- a/internal/core/auth.go
++++ b/internal/core/auth.go
+@@ -838,7 +838,7 @@ func (c *KeyorixCore) ValidateSessionToken(ctx context.Context, token string) (*
+ 	if err != nil {
+ 		return nil, nil, credentialLookupError(err, "session not found")
+ 	}
+-	if session.ExpiresAt != nil && c.authEffectiveNow().After(*session.ExpiresAt) {
++	if session.ExpiresAt != nil && c.authEffectiveNow().After(session.ExpiresAt.Add(time.Minute)) {
+ 		return nil, nil, fmt.Errorf("session expired")
+ 	}
+ 	// Enforce the hard absolute-lifetime ceiling at the validation boundary, not only via

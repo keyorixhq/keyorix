@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/shamir_provider.go b/internal/crypto/shamir_provider.go
+index b418d57030..75f8dbae06 100644
+--- a/internal/crypto/shamir_provider.go
++++ b/internal/crypto/shamir_provider.go
+@@ -95,7 +95,7 @@ func combineKEK(shares [][]byte, commitment []byte) ([]byte, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	if len(payload) != kekFrameLen || string(payload[:len(kekShareMagic)]) != kekShareMagic {
++	if len(payload) != kekFrameLen+1 || string(payload[:len(kekShareMagic)]) != kekShareMagic {
+ 		return nil, fmt.Errorf("shamir: insufficient or incorrect shares — the reconstructed key failed its integrity check (supply at least the threshold many correct shares)")
+ 	}
+ 	threshold := int(payload[len(kekShareMagic)])

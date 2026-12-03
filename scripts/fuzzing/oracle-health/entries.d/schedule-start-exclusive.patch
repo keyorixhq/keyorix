@@ -1,0 +1,13 @@
+diff --git a/internal/core/secret_schedule.go b/internal/core/secret_schedule.go
+index f5efc09e3..02c80347d 100644
+--- a/internal/core/secret_schedule.go
++++ b/internal/core/secret_schedule.go
+@@ -79,7 +79,7 @@ func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
+ 
+ 	// Check hour window [StartHour, EndHour).
+ 	hour := local.Hour()
+-	if hour < sched.StartHour || hour >= sched.EndHour {
++	if hour <= sched.StartHour || hour >= sched.EndHour {
+ 		return ErrAccessOutsideSchedule
+ 	}
+ 	return nil
