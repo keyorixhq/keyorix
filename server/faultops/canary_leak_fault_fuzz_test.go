@@ -222,13 +222,7 @@ func scanLeakChannels(t *testing.T, label string, needles []string, httpOrGRPCDe
 			}
 		}
 	}
-	// Known open: POST /secrets/{id}/rotation/simulate returns the raw storage error in
-	// its policy_exists check message ("could not list rotation policies: %v",
-	// internal/core/rotation_dryrun.go). Reported in
-	// docs/findings/2026-12-02-FINDING-rotation-simulate-echoes-storage-error.md; remove
-	// this tolerance with the fix.
-	knownRotationSimulateEcho := strings.Contains(label, "rotation/simulate") && strings.Contains(label, "ListRotationPolicies")
-	if strings.Contains(httpOrGRPCDetail, faultRowDataToken) && !knownRotationSimulateEcho {
+	if strings.Contains(httpOrGRPCDetail, faultRowDataToken) {
 		t.Errorf("CANARY-LEAK VIOLATION — %s: the storage error's row data leaked into the http/grpc response", label)
 	}
 	if strings.Contains(metricsSnapshot, faultRowDataToken) {
