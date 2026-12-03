@@ -36,10 +36,15 @@ export default defineConfig({
     forbidOnly: !!process.env.CI,
     retries: 0,
     workers: 1,
-    reporter: 'list',
+    // 'list' for the live log, plus an HTML report in playwright-report/ -- the directory the
+    // CI job uploads on failure (the upload step was empty while this was 'list' alone). Each
+    // group is its own Playwright run and overwrites the folder; a failing group stops the
+    // script, so the report left behind is the failing group's.
+    reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
     use: {
         baseURL: `http://localhost:${webPort}`,
-        trace: 'on-first-retry',
+        // retries is 0, so 'on-first-retry' never recorded a trace. Keep one for a failure only.
+        trace: 'retain-on-failure',
         screenshot: 'only-on-failure',
     },
 
