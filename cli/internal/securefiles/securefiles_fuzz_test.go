@@ -57,6 +57,9 @@ func FuzzSafeRelComponents(f *testing.F) {
 			if p == "" {
 				t.Fatalf("safeRelComponents(%q) returned an empty component", relPath)
 			}
+			if p == "." {
+				t.Fatalf("safeRelComponents(%q) returned a %q component (the base directory itself)", relPath, ".")
+			}
 		}
 		rejoined := strings.Join(parts, string(os.PathSeparator))
 		if filepath.IsAbs(rejoined) {
@@ -85,6 +88,7 @@ func FuzzSecureOpenBeneath_SymlinkComponentNeverFollowed(f *testing.F) {
 		"a/b/c.txt",
 		string([]byte{0}),
 		"café.txt",
+		"canary.txt", // exists in the symlink target: a followed link opens it
 	}
 	for _, s := range seeds {
 		f.Add(s)

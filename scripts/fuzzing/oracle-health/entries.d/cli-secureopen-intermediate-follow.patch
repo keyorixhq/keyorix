@@ -1,0 +1,13 @@
+diff --git a/cli/internal/securefiles/securefiles.go b/cli/internal/securefiles/securefiles.go
+index 1207b71c2b..6901e00985 100644
+--- a/cli/internal/securefiles/securefiles.go
++++ b/cli/internal/securefiles/securefiles.go
+@@ -116,7 +116,7 @@ func SecureOpenBeneath(baseDir, relPath string, flags int, perm os.FileMode) (*o
+ 	}
+ 
+ 	for _, component := range parts[:len(parts)-1] {
+-		childFd, oerr := unix.Openat(dirFd, component, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_RDONLY, 0)
++		childFd, oerr := unix.Openat(dirFd, component, unix.O_DIRECTORY|unix.O_RDONLY, 0)
+ 		_ = unix.Close(dirFd)
+ 		if oerr != nil {
+ 			if errors.Is(oerr, unix.ELOOP) {
