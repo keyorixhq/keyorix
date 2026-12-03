@@ -1,0 +1,1 @@
+KEK-EPOCH-STALE-REPLICA-PG-4992	./server	TestKEKEpoch_StaleReplicaRefusedAfterRotateKEK_Postgres	pg-gated	pending-merge	4992	Two replicas on one PostgreSQL database: after rotate-kek on host A, replica B on its old key files and old passphrase is refused at start and leaves the audit checkpoints and verification state unchanged; A and B start once B has the current key set.
