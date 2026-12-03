@@ -48,6 +48,9 @@ package core
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,6 +61,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // kdfEnumResetTables is the explicit table list reset between inputs. Only the
@@ -158,6 +162,92 @@ func checkKDFParity(results map[string]resguard.Cost) error {
 	return nil
 }
 
+// kdfEnumSeededNames are the usernames seedKDFEnumWorld creates.
+var kdfEnumSeededNames = []string{"alice", "locked", "deact", "susp", "resetreq"}
+
+// kdfEnumAbsentSentinel is the absent username used when the fuzzer's candidate
+// cannot serve as one.
+const kdfEnumAbsentSentinel = "ghost-sentinel-xyz"
+
+// kdfEnumAbsentName returns a username that is guaranteed not to resolve to a
+// seeded account. GetUserByUsername looks the name up by its FOLDED form, so
+// "ALICE" (or any other spelling that folds to a seeded name) IS the seeded
+// account: used as the "absent" class it ran a wrong password against a real
+// user, whose lockout write costs 3 round-trips against the 1 of a true miss, and
+// the DB oracle fired on a test-side collision, not on a defect (#4959 run
+// 46837504591, baseline 3 for candidatePW "0"). The comparison therefore folds both
+// sides, exactly as the lookup does.
+func kdfEnumAbsentName(name string) string {
+	folded, err := identity.NewFoldedName(name)
+	if err != nil || name == "" {
+		return kdfEnumAbsentSentinel
+	}
+	for _, seeded := range kdfEnumSeededNames {
+		sf, serr := identity.NewFoldedName(seeded)
+		if serr != nil || sf.Folded() == folded.Folded() {
+			return kdfEnumAbsentSentinel
+		}
+	}
+	return name
+}
+
+// kdfEnumTrace records every statement the DB meter counts, with the SQL and the
+// calling goroutine's frames, so a DB-parity failure can say WHICH statements made
+// up each class's count and who issued them (#4959 flake: the absent baseline
+// counted 3 round-trips where every other class counted 1). It is installed next
+// to the DBMeter on the same world and reset together with it.
+type kdfEnumTrace struct {
+	mu    sync.Mutex
+	stmts []string
+}
+
+func (tr *kdfEnumTrace) install(db *gorm.DB) error {
+	rec := func(tx *gorm.DB) {
+		pcs := make([]uintptr, 24)
+		n := runtime.Callers(3, pcs)
+		frames := runtime.CallersFrames(pcs[:n])
+		var chain []string
+		for {
+			fr, more := frames.Next()
+			if strings.Contains(fr.Function, "keyorix") {
+				chain = append(chain, fr.Function[strings.LastIndex(fr.Function, "/")+1:])
+			}
+			if !more || len(chain) >= 6 {
+				break
+			}
+		}
+		tr.mu.Lock()
+		tr.stmts = append(tr.stmts, fmt.Sprintf("%s <- %s", tx.Statement.SQL.String(), strings.Join(chain, " < ")))
+		tr.mu.Unlock()
+	}
+	cb := db.Callback()
+	for name, reg := range map[string]func() error{
+		"create": func() error { return cb.Create().After("gorm:create").Register("kdfenum:trace_create", rec) },
+		"query":  func() error { return cb.Query().After("gorm:query").Register("kdfenum:trace_query", rec) },
+		"update": func() error { return cb.Update().After("gorm:update").Register("kdfenum:trace_update", rec) },
+		"delete": func() error { return cb.Delete().After("gorm:delete").Register("kdfenum:trace_delete", rec) },
+		"row":    func() error { return cb.Row().After("gorm:row").Register("kdfenum:trace_row", rec) },
+		"raw":    func() error { return cb.Raw().After("gorm:raw").Register("kdfenum:trace_raw", rec) },
+	} {
+		if err := reg(); err != nil {
+			return fmt.Errorf("trace %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (tr *kdfEnumTrace) reset() {
+	tr.mu.Lock()
+	tr.stmts = nil
+	tr.mu.Unlock()
+}
+
+func (tr *kdfEnumTrace) snapshot() []string {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return append([]string(nil), tr.stmts...)
+}
+
 // newKDFEnumCore builds a core over the world's DB with login lockout ENABLED
 // (MaxAttempts high so a single probe never actually locks within one input, but
 // recordFailedLogin still runs — the path that produces the accepted DB
@@ -187,6 +277,7 @@ func FuzzKDFEnumerationOracle(f *testing.F) {
 		w     *fuzzworld.World
 		core  *KeyorixCore
 		probe *resguard.Probe
+		trace *kdfEnumTrace
 	}
 	var wcs []wctx
 	for _, w := range worlds {
@@ -194,42 +285,45 @@ func FuzzKDFEnumerationOracle(f *testing.F) {
 		if err := dbm.Install(w.DB); err != nil {
 			f.Fatalf("install dbmeter (%s): %v", w.Backend, err)
 		}
+		tr := &kdfEnumTrace{}
+		if err := tr.install(w.DB); err != nil {
+			f.Fatalf("install statement trace (%s): %v", w.Backend, err)
+		}
 		wcs = append(wcs, wctx{
 			w:     w,
 			core:  newKDFEnumCore(w),
 			probe: resguard.New(f, resguard.Options{DB: dbm, KDF: kdf}),
+			trace: tr,
 		})
 	}
 
 	f.Add("guess-123", "ghost")
 	f.Add("", "")
 	f.Add("Correct#Horse9!", "alice-but-absent")
+	f.Add("0", "ALICE")
 
 	f.Fuzz(func(t *testing.T, candidatePW, absentName string) {
 		// Keep the absent username genuinely absent and foldable; fall back to a
-		// fixed sentinel when the fuzzer input collides with a seeded name or
-		// cannot be folded.
-		if _, err := identity.NewFoldedName(absentName); err != nil || absentName == "" {
-			absentName = "ghost-sentinel-xyz"
-		}
-		switch absentName {
-		case "alice", "locked", "deact", "susp", "resetreq":
-			absentName = "ghost-" + absentName
-		}
+		// fixed sentinel when the fuzzer input folds to a seeded name or cannot be
+		// folded.
+		absentName = kdfEnumAbsentName(absentName)
 
 		for _, wc := range wcs {
 			seedKDFEnumWorld(t, wc.w)
 			classes := kdfEnumClasses(absentName)
 			results := make(map[string]resguard.Cost, len(classes))
+			traces := make(map[string][]string, len(classes))
 			for _, cl := range classes {
 				pw := candidatePW
 				if cl.correctPW {
 					pw = kdfEnumKnownPassword
 				}
+				wc.trace.reset()
 				cost := wc.probe.Measure(len(pw), func() {
 					_, _ = wc.core.VerifyPasswordCredentials(context.Background(), cl.username, pw)
 				})
 				results[cl.name] = cost
+				traces[cl.name] = wc.trace.snapshot()
 			}
 
 			// HARD: KDF parity across every class.
@@ -245,8 +339,8 @@ func FuzzKDFEnumerationOracle(f *testing.F) {
 					continue
 				}
 				if got := results[cl.name].DBQueries; got != base {
-					t.Fatalf("[%s] DB ENUMERATION ORACLE fired: class %q DBQueries=%d != absent baseline %d (candidatePW=%q); a per-class DB-round-trip difference is a username-existence oracle",
-						wc.w.Backend, cl.name, got, base, candidatePW)
+					t.Fatalf("[%s] DB ENUMERATION ORACLE fired: class %q DBQueries=%d != absent baseline %d (candidatePW=%q absent=%q); a per-class DB-round-trip difference is a username-existence oracle\nstatements counted in the absent baseline: %q\nstatements counted in class %q: %q",
+						wc.w.Backend, cl.name, got, base, candidatePW, absentName, traces["absent_wrong"], cl.name, traces[cl.name])
 				}
 			}
 
@@ -296,5 +390,41 @@ func TestKDFEnumerationOracle_ParityCheckRedGreen(t *testing.T) {
 	}
 	if err := checkKDFParity(red2); err == nil {
 		t.Fatal("RED: a class spending an extra KDF compare must be caught, but checkKDFParity returned nil")
+	}
+}
+
+// TestKDFEnumAbsentName_NeverFoldsToASeededAccount pins the harness fix for the
+// #4959 flake: a spelling that folds to a seeded username must not be used as the
+// "absent" name. Each variant is first checked to really collide with a seeded
+// name under the lookup's own folding (so the test cannot pass vacuously), then
+// required to be replaced; an unrelated name must pass through unchanged.
+func TestKDFEnumAbsentName_NeverFoldsToASeededAccount(t *testing.T) {
+	for _, variant := range []string{"ALICE", "Alice", "LOCKED", "Deact", "SUSP", "ResetReq"} {
+		vf, err := identity.NewFoldedName(variant)
+		if err != nil {
+			t.Fatalf("fold %q: %v", variant, err)
+		}
+		collides := false
+		for _, seeded := range kdfEnumSeededNames {
+			sf, serr := identity.NewFoldedName(seeded)
+			if serr != nil {
+				t.Fatalf("fold %q: %v", seeded, serr)
+			}
+			collides = collides || sf.Folded() == vf.Folded()
+		}
+		if !collides {
+			t.Fatalf("premise: %q does not fold to a seeded name, so the case proves nothing", variant)
+		}
+		if got := kdfEnumAbsentName(variant); got != kdfEnumAbsentSentinel {
+			t.Fatalf("kdfEnumAbsentName(%q) = %q, want the sentinel: it folds to a seeded account", variant, got)
+		}
+	}
+	for _, name := range []string{"ghost", "alice-but-absent"} {
+		if got := kdfEnumAbsentName(name); got != name {
+			t.Fatalf("kdfEnumAbsentName(%q) = %q, want it unchanged", name, got)
+		}
+	}
+	if got := kdfEnumAbsentName(""); got != kdfEnumAbsentSentinel {
+		t.Fatalf("empty name: got %q, want the sentinel", got)
 	}
 }

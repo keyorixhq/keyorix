@@ -1,0 +1,13 @@
+diff --git a/internal/webauthnrp/attestation_alg.go b/internal/webauthnrp/attestation_alg.go
+index d1cb0f3031..250321c6b7 100644
+--- a/internal/webauthnrp/attestation_alg.go
++++ b/internal/webauthnrp/attestation_alg.go
+@@ -104,7 +104,7 @@ func attestationKeyMatchesAlg(alg webauthncose.COSEAlgorithmIdentifier, pub any)
+ 		_, ok := pub.(*rsa.PublicKey)
+ 		return ok
+ 	default:
+-		return false
++		return true
+ 	}
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/internal/notary/notary.go b/internal/notary/notary.go
+index 7f773bbae3..fc71f96bbf 100644
+--- a/internal/notary/notary.go
++++ b/internal/notary/notary.go
+@@ -102,7 +102,7 @@ func VerifyReceipt(roots *x509.CertPool, message, token []byte) (_ time.Time, er
+ 	// against that algorithm. digitorus/timestamp does not itself check that
+ 	// HashedMessage's length matches the declared algorithm's output size, so this
+ 	// check is the only thing tying the comparison to the algorithm the token claims.
+-	if ts.HashAlgorithm != crypto.SHA256 {
++	if ts.HashAlgorithm != crypto.SHA256 && false {
+ 		return time.Time{}, fmt.Errorf("notary: receipt uses unsupported message-imprint hash algorithm %v (want SHA-256)", ts.HashAlgorithm)
+ 	}
+ 	want := sha256.Sum256(message)

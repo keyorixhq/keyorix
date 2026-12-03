@@ -262,6 +262,43 @@ srv_stop() {
     rm -f "$d/server.pid"
 }
 
+# srv_refused <name> <port> [server-bin]: start the server and require it to EXIT before it is ever
+# healthy (a startup refusal: DEK epoch, key-set manifest, presence lock). The server's output is left
+# in <inst>/server.log for the caller to grep. Fails the drill if the server becomes healthy (a
+# refusal that did not happen) or neither exits nor becomes healthy within 60 s (a hang).
+srv_refused() {
+    local name="$1" port="$2" bin="${3:-$DRILL_SERVER_BIN}"
+    local d="$DRILL_DIR/$name" pid i
+    [ -f "$d/server.pid" ] && fail "$name already has a server (pid file present)"
+    : >"$d/server.log"
+    (
+        cd "$d"
+        if [ "$DRILL_BACKEND" = "postgres" ]; then
+            export KEYORIX_DB_PASSWORD="$PG_PASS"
+        fi
+        KEYORIX_CONFIG_PATH=./keyorix.yaml KEYORIX_BOOTSTRAP_TOKEN="$DRILL_BOOTSTRAP_TOKEN" \
+            nohup "$bin" >>"$d/server.log" 2>&1 &
+        echo $! >"$d/server.pid"
+    )
+    pid="$(cat "$d/server.pid")"
+    DRILL_PIDS+=("$pid")
+    for i in $(seq 1 120); do
+        if curl -fs --cacert "$d/certs/server.crt" "https://127.0.0.1:$port/health" >/dev/null 2>&1; then
+            kill "$pid" 2>/dev/null || true
+            rm -f "$d/server.pid"
+            fail "$name became healthy where a startup refusal was expected"
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$d/server.pid"
+            return 0
+        fi
+        sleep 0.5
+    done
+    kill "$pid" 2>/dev/null || true
+    rm -f "$d/server.pid"
+    fail "$name neither became healthy nor exited within 60s"
+}
+
 # srv_kill9 <name>
 srv_kill9() {
     local name="$1" d

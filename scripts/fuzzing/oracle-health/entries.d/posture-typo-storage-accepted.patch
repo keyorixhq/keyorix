@@ -1,0 +1,14 @@
+diff --git a/internal/config/config_storage.go b/internal/config/config_storage.go
+index 3566a85606..6a53c2b904 100644
+--- a/internal/config/config_storage.go
++++ b/internal/config/config_storage.go
+@@ -482,6 +482,9 @@ func validateStorageSection(c *Config) error {
+ 		// deployment intending shared Postgres/remote storage, that produced
+ 		// per-replica split-brain SQLite instances with no operator-visible
+ 		// signal. Fail fast at config-validation time instead.
++		if true {
++			return nil
++		}
+ 		return fmt.Errorf("invalid storage.type %q: must be one of \"local\", \"sqlite\", \"postgres\", \"postgresql\", or \"remote\"", c.Storage.Type)
+ 	}
+ 	return nil
