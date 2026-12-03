@@ -221,6 +221,7 @@ func armADR112MFAGrace(cfg *config.Config, coreService *core.KeyorixCore) {
 type adr112State struct {
 	fresh                             bool
 	fileMarker, mfaMarker, scimMarker string // the marker's value, "" when absent
+	cleartextMarker                   string // ADR-126 cleartext rule (cleartext_rule.go)
 	why                               string // fresh / undecidable reason, or "" for an upgrade
 	failClosed                        bool
 }
@@ -289,7 +290,7 @@ func adr112StateFromDB(db *gorm.DB) adr112State {
 	if !m.HasTable(&models.SystemMetadata{}) {
 		return st
 	}
-	for key, dst := range map[string]*string{adr112FilePermEnforcedKey: &st.fileMarker, adr112RequireMFAEnforcedKey: &st.mfaMarker, adr112SCIMTokenEnforcedKey: &st.scimMarker} {
+	for key, dst := range map[string]*string{adr112FilePermEnforcedKey: &st.fileMarker, adr112RequireMFAEnforcedKey: &st.mfaMarker, adr112SCIMTokenEnforcedKey: &st.scimMarker, config.ADR126CleartextEnforcedMarker: &st.cleartextMarker} {
 		var row models.SystemMetadata
 		err := db.Where("key = ?", key).Take(&row).Error
 		switch {
@@ -324,6 +325,9 @@ func recordADR112Markers(cfg *config.Config) {
 	}
 	if !adr112SCIMTokenSoftened.Load() {
 		keys = append(keys, adr112SCIMTokenEnforcedKey)
+	}
+	if !cleartextRuleSoftened.Load() {
+		keys = append(keys, config.ADR126CleartextEnforcedMarker)
 	}
 	if len(keys) == 0 {
 		return
