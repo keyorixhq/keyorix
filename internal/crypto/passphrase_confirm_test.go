@@ -16,7 +16,8 @@ import (
 
 // fakeTerminal makes stdin look like a terminal that answers each prompt with the next
 // entry. It returns the number of reads done, the slices handed out (to check they are
-// wiped) and the stderr path (the prompts).
+// wiped) and the stderr path (the prompts). Tests that use it must not run in parallel
+// (no t.Parallel()): it swaps the package seams and os.Stderr for the whole process.
 func fakeTerminal(t *testing.T, entries ...string) (reads *int, handed *[][]byte, stderrPath string) {
 	t.Helper()
 	origIs, origRead, origStderr := stdinIsTerminal, readTerminalPassword, os.Stderr

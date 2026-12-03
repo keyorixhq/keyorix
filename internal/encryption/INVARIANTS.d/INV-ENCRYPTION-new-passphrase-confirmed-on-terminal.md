@@ -9,7 +9,12 @@
   (KEK-PASSPHRASE-PROMPT-DEC-1). Guard: `internal/crypto/passphrase_confirm_test.go`
   (`TestResolvePassphrase_NewFromTerminal_IsConfirmed`,
   `TestResolvePassphrase_NewFromNonTerminal_NeverPromptsTwice`), through the
-  `stdinIsTerminal`/`readTerminalPassword` seams (no pty). **Not covered**: that every call site
-  that reads a new passphrase uses `AsNew()` (two today: `RotateKEKWithConfig`,
-  `TargetPassphrase`), and the real pty path, which the sandbox cannot open.
+  `stdinIsTerminal`/`readTerminalPassword` seams (no pty); and
+  `internal/encryptionops/new_passphrase_callsites_guard_test.go`
+  (`TestNewPassphraseCallSites_UseAsNewAndAsCurrent`), which checks on the syntax tree of
+  `internal/encryptionops` and `server/admin` that every `crypto.ResolvePassphrase` of the
+  new-passphrase env var passes `….AsNew()` (at least two: `RotateKEKWithConfig`,
+  `TargetPassphrase`) and that `RotateKEKWithConfig`/`MigrateProviderWithConfig` pass the
+  current source as `….AsCurrent()`. **Not covered**: a new passphrase resolved through another
+  helper or env var name, and the real pty path, which the sandbox cannot open.
 <!-- section: Key derivation / domain separation -->
