@@ -571,6 +571,15 @@ func FuzzEnforceScheduleDST(f *testing.F) {
 	f.Add(uint8(1), uint8(0), int64(3600), uint8(2), uint8(3), uint8(1)) // NY spring-forward gap hour
 	f.Add(uint8(3), uint8(1), int64(1800), uint8(1), uint8(2), uint8(2)) // Lord Howe 30-min DST
 	f.Add(uint8(7), uint8(6), int64(0), uint8(0), uint8(24), uint8(0))   // Apia skipped day
+	// Every day selector against every instant, in one zone east of UTC: the
+	// weekday filter (incl. "0,8,abc", which must match nothing) and the hour
+	// window at the instants where the zone's wall clock differs from UTC's.
+	for d := uint8(1); d < 6; d++ {
+		for i := range uint8(len(fkcScheduleInstants)) {
+			f.Add(uint8(2), i, int64(3600*int(d)), uint8(0), uint8(23), d)
+			f.Add(uint8(1), i, int64(1800), uint8(9), uint8(8), d)
+		}
+	}
 	f.Fuzz(func(t *testing.T, zoneSel, instSel uint8, offSec int64, startH, endH, daysSel uint8) {
 		zone := fkcZones[int(zoneSel)%len(fkcZones)]
 		loc, err := time.LoadLocation(zone)

@@ -1,0 +1,13 @@
+diff --git a/internal/core/secret_schedule.go b/internal/core/secret_schedule.go
+index f5efc09e3..290695445 100644
+--- a/internal/core/secret_schedule.go
++++ b/internal/core/secret_schedule.go
+@@ -67,7 +67,7 @@ func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
+ 		allowed := false
+ 		for part := range strings.SplitSeq(sched.AllowedDays, ",") {
+ 			d, _ := strconv.Atoi(strings.TrimSpace(part))
+-			if d == isoDay {
++			if d%7 == isoDay%7 {
+ 				allowed = true
+ 				break
+ 			}
