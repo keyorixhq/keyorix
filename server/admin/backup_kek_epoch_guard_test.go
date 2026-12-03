@@ -49,6 +49,7 @@ func sourceKEKEpoch(t *testing.T) string {
 }
 
 func TestBackup_RefusesStaleKEKKeyDir(t *testing.T) {
+	resetBackupRestoreFlags(t) // cobra flag values (--config) persist into later tests otherwise
 	dbPath := filepath.Join(filepath.Dir(sqliteBackupSource(t)), "secrets.db")
 	setKEKEpochRow(t, dbPath, "kep-rotated-elsewhere")
 	before := map[string][]byte{}
@@ -77,6 +78,7 @@ func TestBackup_RefusesStaleKEKKeyDir(t *testing.T) {
 // The guard does not refuse the current key set: the epoch is this key
 // directory's KEK.
 func TestBackup_AcceptsCurrentKEKKeyDir(t *testing.T) {
+	resetBackupRestoreFlags(t) // cobra flag values (--config) persist into later tests otherwise
 	dbPath := filepath.Join(filepath.Dir(sqliteBackupSource(t)), "secrets.db")
 	setKEKEpochRow(t, dbPath, sourceKEKEpoch(t))
 	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
