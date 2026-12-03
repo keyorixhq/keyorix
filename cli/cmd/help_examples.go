@@ -165,6 +165,14 @@ keyorix mfa enroll`,
 	"mfa stepup": `# Prompts for a fresh authenticator or recovery code
 keyorix mfa stepup`,
 
+	"mfa-reset request": `# Prompts for your own authenticator code; a second administrator then approves
+keyorix mfa-reset request --user alice --reason "lost phone, no recovery code" --verified-by video --evidence INC-1234`,
+	"mfa-reset list": `keyorix mfa-reset list --status pending
+keyorix mfa-reset list -o json`,
+	"mfa-reset approve": `# Run by a DIFFERENT administrator; prints the user's one-time password once
+keyorix mfa-reset approve 7`,
+	"mfa-reset cancel": `keyorix mfa-reset cancel 7`,
+
 	"notification channel add": `keyorix notification channel add ops-slack --type slack --url-file ./slack-url.txt --events secret.rotated,anomaly.detected
 keyorix notification channel add secops-mail --type email --email secops@example.com`,
 	"notification channel delete": `keyorix notification channel delete ops-slack --confirm`,

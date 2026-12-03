@@ -297,7 +297,7 @@ carried over, not cleared.
 
   | `verify-audit` run against the rotated database | Result |
   |---|---|
-  | `--anchor <pre-rotation export> --checkpoint-key-file <old key>` | `Verdict: BROKEN`, exit 1: `audit high-water mark fails its signature under the supplied checkpoint key (claims key version "ack-<new>") — the high-water row was tampered with, or the wrong key was supplied`. The database now carries state signed under the new key; the old key no longer authenticates it. This is the key mismatch, not tampering. |
+  | `--anchor <pre-rotation export> --checkpoint-key-file <old key>` | `Verdict: BROKEN`, exit 1: `audit high-water mark fails its signature under the supplied checkpoint key: supplied checkpoint key is version "ack-<old>", the instance signed with "ack-<new>": re-export the key after every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file` (#4922). The database now carries state signed under the new key; the old key no longer authenticates it. This is the key mismatch, not tampering. |
   | `--anchor <pre-rotation export> --checkpoint-key-file <new key>` | `Verdict: VALID`, but the anchor is `present but UNAUTHENTICATED`: it was signed under the old key, so its claims are advisory and not cross-checked. |
   | the same, plus `--previous-checkpoint-key-file <old key>` | `Verdict: VALID`; the anchor is `authenticated and cross-checked against the live chain`, and `old-key signatures checked: 1`. |
 

@@ -121,6 +121,7 @@ func TestVerifyMFAStepUp_GrantFailureAfterConsume_FailsClosed(t *testing.T) {
 
 func failCreateMFAStepUpGrantStorage(inner storage.Storage) storage.Storage {
 	return hooked(inner, &storeHooks{
+		WrapTx: true, // the grant is written inside its audited transaction (#4718)
 		CreateMFAStepUpGrant: func(_ storage.Storage, ctx context.Context, g *models.MFAStepUpGrant) error {
 			return errors.New("injected fault: CreateMFAStepUpGrant")
 		},
@@ -249,9 +250,10 @@ func failCreateMFARecoveryCodesStorage(inner storage.Storage) storage.Storage {
 // of this test saw ActivateMFA return nil. Same blind spot CLAUDE.md records
 // for raw_storage_bypass_guard_test.go's exportedCoreStorageWrappers ("not a
 // call through a tx handle inside WithTransaction"); the two
-// fail-on-c.storage-directly decorators above (CreateSession,
-// CreateMFAStepUpGrant) never needed it because their faulted calls are made
-// on c.storage, not on a tx.
+// fail-on-c.storage-directly decorator above (CreateSession) never needed it
+// because its faulted call is made on c.storage, not on a tx.
+// (CreateMFAStepUpGrant now runs in the grant's audited transaction, #4718, so
+// failCreateMFAStepUpGrantStorage sets WrapTx too.)
 // TestActivateMFA_ActivationFailureAfterConsume_FailsClosed verifies
 // ActivateMFA's class-B (consume-first) row in docs/atomicity-exempt.tsv: the
 // enrolment code's TOTP step is burned BEFORE the activation transaction, and a

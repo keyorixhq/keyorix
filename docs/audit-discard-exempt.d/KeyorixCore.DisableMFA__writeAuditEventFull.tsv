@@ -1,1 +1,0 @@
-(*KeyorixCore).DisableMFA#writeAuditEventFull	owner: FIX-3277 (the accounts/sessions/MFA/WebAuthn/SSO rows of #4718, out of AUDIT-FAILCLOSED-GOVERN-2 scope): MFA disable, listed in #4718 (mfa.go); fix it in its own transaction and delete this file	AUDIT-FAILCLOSED-GOVERN-2	AUDIT-FAILCLOSED-GOVERN-2-REVIEW

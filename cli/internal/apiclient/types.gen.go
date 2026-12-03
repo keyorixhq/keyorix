@@ -100,6 +100,29 @@ const (
 	MFAChallengeDataMfaRequiredTrue MFAChallengeDataMfaRequired = true
 )
 
+// Defines values for MFAResetRequestEffectiveStatus.
+const (
+	MFAResetRequestEffectiveStatusApproved  MFAResetRequestEffectiveStatus = "approved"
+	MFAResetRequestEffectiveStatusCancelled MFAResetRequestEffectiveStatus = "cancelled"
+	MFAResetRequestEffectiveStatusExpired   MFAResetRequestEffectiveStatus = "expired"
+	MFAResetRequestEffectiveStatusPending   MFAResetRequestEffectiveStatus = "pending"
+)
+
+// Defines values for MFAResetRequestStatus.
+const (
+	MFAResetRequestStatusApproved  MFAResetRequestStatus = "approved"
+	MFAResetRequestStatusCancelled MFAResetRequestStatus = "cancelled"
+	MFAResetRequestStatusPending   MFAResetRequestStatus = "pending"
+)
+
+// Defines values for MFAResetRequestVerifiedBy.
+const (
+	MFAResetRequestVerifiedByInPerson MFAResetRequestVerifiedBy = "in_person"
+	MFAResetRequestVerifiedByOther    MFAResetRequestVerifiedBy = "other"
+	MFAResetRequestVerifiedByTicket   MFAResetRequestVerifiedBy = "ticket"
+	MFAResetRequestVerifiedByVideo    MFAResetRequestVerifiedBy = "video"
+)
+
 // Defines values for MachineIdentityState.
 const (
 	MachineIdentityStateActive    MachineIdentityState = "active"
@@ -238,6 +261,19 @@ const (
 	ClassifyDynamicSecretConfigJSONBodyClassificationInternal     ClassifyDynamicSecretConfigJSONBodyClassification = "internal"
 	ClassifyDynamicSecretConfigJSONBodyClassificationPublic       ClassifyDynamicSecretConfigJSONBodyClassification = "public"
 	ClassifyDynamicSecretConfigJSONBodyClassificationRestricted   ClassifyDynamicSecretConfigJSONBodyClassification = "restricted"
+)
+
+// Defines values for ListMFAResetRequestsParamsStatus.
+const (
+	Pending ListMFAResetRequestsParamsStatus = "pending"
+)
+
+// Defines values for RequestMFAResetJSONBodyVerifiedBy.
+const (
+	RequestMFAResetJSONBodyVerifiedByInPerson RequestMFAResetJSONBodyVerifiedBy = "in_person"
+	RequestMFAResetJSONBodyVerifiedByOther    RequestMFAResetJSONBodyVerifiedBy = "other"
+	RequestMFAResetJSONBodyVerifiedByTicket   RequestMFAResetJSONBodyVerifiedBy = "ticket"
+	RequestMFAResetJSONBodyVerifiedByVideo    RequestMFAResetJSONBodyVerifiedBy = "video"
 )
 
 // Defines values for ListProjectsParamsIncludeDeleted.
@@ -924,6 +960,42 @@ type MFAGrace struct {
 	// EndsAt The 30-day hard stop (RFC 3339).
 	EndsAt time.Time `json:"ends_at"`
 }
+
+// MFAResetApproval defines model for MFAResetApproval.
+type MFAResetApproval struct {
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// OneTimePassword Shown once; never stored in clear
+	OneTimePassword string `json:"one_time_password"`
+	RequestId       int    `json:"request_id"`
+	UserId          int    `json:"user_id"`
+	Username        string `json:"username"`
+}
+
+// MFAResetRequest defines model for MFAResetRequest.
+type MFAResetRequest struct {
+	CreatedAt       time.Time                      `json:"created_at"`
+	DecidedAt       *time.Time                     `json:"decided_at,omitempty"`
+	DecidedBy       *int                           `json:"decided_by,omitempty"`
+	EffectiveStatus MFAResetRequestEffectiveStatus `json:"effective_status"`
+	Evidence        *string                        `json:"evidence,omitempty"`
+	ExpiresAt       time.Time                      `json:"expires_at"`
+	Id              int                            `json:"id"`
+	Reason          string                         `json:"reason"`
+	RequestedBy     int                            `json:"requested_by"`
+	Status          MFAResetRequestStatus          `json:"status"`
+	TargetUserId    int                            `json:"target_user_id"`
+	VerifiedBy      MFAResetRequestVerifiedBy      `json:"verified_by"`
+}
+
+// MFAResetRequestEffectiveStatus defines model for MFAResetRequest.EffectiveStatus.
+type MFAResetRequestEffectiveStatus string
+
+// MFAResetRequestStatus defines model for MFAResetRequest.Status.
+type MFAResetRequestStatus string
+
+// MFAResetRequestVerifiedBy defines model for MFAResetRequest.VerifiedBy.
+type MFAResetRequestVerifiedBy string
 
 // MachineAuditReport Deployment-wide machine identity audit report (GET /machine-identities/audit).
 type MachineAuditReport struct {
@@ -2178,6 +2250,39 @@ type MachineTokenHygieneParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
 }
 
+// ListMFAResetRequestsParams defines parameters for ListMFAResetRequests.
+type ListMFAResetRequestsParams struct {
+	Status *ListMFAResetRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListMFAResetRequestsParamsStatus defines parameters for ListMFAResetRequests.
+type ListMFAResetRequestsParamsStatus string
+
+// RequestMFAResetJSONBody defines parameters for RequestMFAReset.
+type RequestMFAResetJSONBody struct {
+	// Code The requester's own current TOTP code, or password after a passkey re-authentication
+	Code string `json:"code"`
+
+	// Evidence Free text: a ticket id, who was on the call
+	Evidence *string `json:"evidence,omitempty"`
+	Reason   string  `json:"reason"`
+
+	// User Username, email address or numeric user id
+	User string `json:"user"`
+
+	// VerifiedBy How the requester confirmed the user's identity
+	VerifiedBy RequestMFAResetJSONBodyVerifiedBy `json:"verified_by"`
+}
+
+// RequestMFAResetJSONBodyVerifiedBy defines parameters for RequestMFAReset.
+type RequestMFAResetJSONBodyVerifiedBy string
+
+// ApproveMFAResetJSONBody defines parameters for ApproveMFAReset.
+type ApproveMFAResetJSONBody struct {
+	// Code The approver's own current TOTP code, or password after a passkey re-authentication
+	Code string `json:"code"`
+}
+
 // CreateNotificationChannelJSONBody defines parameters for CreateNotificationChannel.
 type CreateNotificationChannelJSONBody struct {
 	Email   *string `json:"email,omitempty"`
@@ -2975,6 +3080,12 @@ type LiftLegalHoldJSONRequestBody LiftLegalHoldJSONBody
 
 // PlaceLegalHoldJSONRequestBody defines body for PlaceLegalHold for application/json ContentType.
 type PlaceLegalHoldJSONRequestBody PlaceLegalHoldJSONBody
+
+// RequestMFAResetJSONRequestBody defines body for RequestMFAReset for application/json ContentType.
+type RequestMFAResetJSONRequestBody RequestMFAResetJSONBody
+
+// ApproveMFAResetJSONRequestBody defines body for ApproveMFAReset for application/json ContentType.
+type ApproveMFAResetJSONRequestBody ApproveMFAResetJSONBody
 
 // CreateNotificationChannelJSONRequestBody defines body for CreateNotificationChannel for application/json ContentType.
 type CreateNotificationChannelJSONRequestBody CreateNotificationChannelJSONBody

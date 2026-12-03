@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -124,9 +125,6 @@ func (c *KeyorixCore) VerifyMFAStepUp(ctx context.Context, userID uint, code str
 		return perr
 	}
 	c.clearLoginFailures(ctx, user)
-	uid := userID
-	c.writeAuditEvent(ctx, "mfa.stepup_verified", &uid, nil,
-		fmt.Sprintf("user %d completed MFA step-up for restricted secret access", userID))
 	return nil
 }
 
@@ -143,6 +141,8 @@ const EventUndeliveredStepUpGrantUnresolved = "mfa.undelivered_stepup_grant_unre
 // createStepUpGrant writes grant for a step-up whose code has matched, and
 // settles the write's commit before VerifyMFAStepUp denies a failure (#3277
 // follow-up):
+//   - the grant and its mfa.stepup_verified row commit together (#4718): a
+//     refused row issues no grant and is denied like any other write fault;
 //   - a PANIC comes back as an error wrapping ErrLoginWritePanicked, so the
 //     caller denies it through the same post-verdict branch as the error
 //     (the wrong-code answer, counted, mfa.error) instead of the Recovery 500,
@@ -163,7 +163,15 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 			c.revokeUndeliveredStepUpGrant(ctx, grant, started)
 		}
 	}()
-	return c.storage.CreateMFAStepUpGrant(ctx, grant)
+	uid := grant.UserID
+	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.CreateMFAStepUpGrant(ctx, grant); err != nil {
+			return err
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.stepup_verified", &uid, nil, nil, "",
+			fmt.Sprintf("user %d completed MFA step-up for restricted secret access", uid))
+		return nil
+	})
 }
 
 // revokeUndeliveredStepUpGrant consumes the user's live restricted-secret-read
@@ -174,7 +182,9 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 // older live grant of the same purpose; that only happens when ours landed,
 // and it fails closed (the user steps up again). A grant from an earlier,
 // delivered step-up is left alone when nothing of ours landed. Best-effort
-// and panic-safe: the step-up is already being denied.
+// and panic-safe: the step-up is already being denied. The consume is a
+// revocation, so its row is owed (#4718, withOwedAuditMutation): the audit log
+// never keeps the undelivered grant live.
 func (c *KeyorixCore) revokeUndeliveredStepUpGrant(ctx context.Context, grant *models.MFAStepUpGrant, started time.Time) {
 	uid := grant.UserID
 	besteffort.Run(ctx, "core.revokeUndeliveredStepUpGrant", func() error {
@@ -189,13 +199,18 @@ func (c *KeyorixCore) revokeUndeliveredStepUpGrant(ctx context.Context, grant *m
 		if live == nil || (grant.ID == 0 && live.CreatedAt.Before(started)) {
 			return nil
 		}
-		if _, err := c.storage.ConsumeMFAStepUpGrant(ctx, grant.UserID, models.MFAStepUpPurposeRestrictedSecretRead, c.authEffectiveNow()); err != nil {
+		if err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			if _, err := tx.ConsumeMFAStepUpGrant(ctx, grant.UserID, models.MFAStepUpPurposeRestrictedSecretRead, c.authEffectiveNow()); err != nil {
+				return err
+			}
+			c.writeAuditEventFullOn(ctx, tgt, EventUndeliveredStepUpGrantRevoked, &uid, nil, nil, "",
+				fmt.Sprintf("the MFA step-up grant write for user %d failed after its grant %d landed; the undelivered grant was consumed", grant.UserID, live.ID))
+			return nil
+		}); err != nil {
 			c.writeAuditEventFailed(ctx, EventUndeliveredStepUpGrantUnresolved, &uid, nil, "",
 				fmt.Sprintf("the MFA step-up grant write for user %d failed after its grant %d landed, and consuming it failed: %v; the grant is live although the step-up was denied", grant.UserID, live.ID, err))
 			return err
 		}
-		c.writeAuditEventFull(ctx, EventUndeliveredStepUpGrantRevoked, &uid, nil, nil, "",
-			fmt.Sprintf("the MFA step-up grant write for user %d failed after its grant %d landed; the undelivered grant was consumed", grant.UserID, live.ID))
 		return nil
 	})
 }

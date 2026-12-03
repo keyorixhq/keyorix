@@ -585,6 +585,73 @@ describe('CompliancePage posture panel', () => {
         expect(score.style.color).toBe('var(--warning)');
     });
 
+    const matrixControl = (id: string, status: string) => ({
+        id,
+        name: `Control ${id}`,
+        area: 'a',
+        status: status as any,
+        detail: '',
+        frameworks: { iso27001: [`A.${id}`], soc2: [], nis2: [], dora: [], ens: [] },
+    });
+
+    // WEB-COMPLIANCE-UNKNOWN-1: the server sends status "unknown" when a control's evidence
+    // could not be collected (ControlStatusUnknown). It must not read as a neutral "N/A".
+    it('renders a control whose evidence could not be collected as Unknown in the warning tone, not N/A', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 1, pass: 0, gap: 0, notConfigured: 0 },
+            controls: [matrixControl('1', 'unknown')],
+        });
+        render(<CompliancePage />);
+
+        const badge = await screen.findByText('Unknown');
+        expect(badge.style.color).toBe('var(--warning)');
+        expect(badge.style.backgroundColor).toBe('var(--warning-subtle)');
+        expect(badge).toHaveAttribute('title', 'Evidence could not be collected; check the server log');
+        expect(screen.queryByText('N/A')).not.toBeInTheDocument();
+    });
+
+    it('counts an unknown control in its own header count, never as pass or gap', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 3, pass: 1, gap: 1, notConfigured: 0 },
+            controls: [matrixControl('1', 'pass'), matrixControl('2', 'gap'), matrixControl('3', 'unknown')],
+        });
+        render(<CompliancePage />);
+
+        expect(await screen.findByText(/3 controls · 1 pass · 1 gap · 1 unknown/)).toBeInTheDocument();
+    });
+
+    it('keeps unknown controls out of the framework score and says so in a warning note', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 3, pass: 1, gap: 1, notConfigured: 0 },
+            controls: [matrixControl('1', 'pass'), matrixControl('2', 'gap'), matrixControl('3', 'unknown')],
+        });
+        render(<CompliancePage />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'ISO 27001' }));
+        expect(await screen.findByText('50%')).toBeInTheDocument(); // 1 pass / (1 pass + 1 gap); unknown is not a pass
+        const note = screen.getByText(/1 control could not be evaluated and is not part of this score/i);
+        expect(note.style.color).toBe('var(--warning)');
+    });
+
+    it('omits the unknown count from the header when no control is unknown', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 2, pass: 1, gap: 1, notConfigured: 0 },
+            controls: [matrixControl('1', 'pass'), matrixControl('2', 'gap')],
+        });
+        render(<CompliancePage />);
+
+        expect(await screen.findByText(/2 controls · 1 pass · 1 gap/)).toBeInTheDocument();
+        expect(screen.queryByText(/unknown/i)).not.toBeInTheDocument();
+    });
+
     it('pluralizes the remediation note and renders a fallback N/A badge for an unrecognized control status', async () => {
         (complianceApi.getPosture as any).mockResolvedValue(posture);
         (complianceApi.getControls as any).mockResolvedValue({
@@ -624,12 +691,13 @@ describe('CompliancePage posture panel', () => {
                     frameworks: { iso27001: ['A.4'], soc2: [], nis2: [], dora: [], ens: [] },
                 },
                 {
-                    // The API contract only documents pass/gap/not_configured, but the matrix
-                    // falls back to an "N/A" badge for anything else rather than crashing.
+                    // A status string this build does not know (a future server value) falls
+                    // back to an "N/A" badge rather than crashing. "unknown" is NOT such a
+                    // value: it has its own entry, see the Unknown test above.
                     id: '5',
                     name: 'C5',
                     area: 'a',
-                    status: 'unknown' as any,
+                    status: 'some_future_status' as any,
                     detail: '',
                     frameworks: { iso27001: ['A.5'], soc2: [], nis2: [], dora: [], ens: [] },
                 },
