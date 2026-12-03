@@ -237,6 +237,9 @@ func validateCertificatesSection(c *Config) error {
 		if cert.BYO.CertFile == "" || cert.BYO.KeyFile == "" {
 			return fmt.Errorf("%s.byo.cert_file and %s.byo.key_file are both required with source byo: name the certificate chain file and its private key file", p, p)
 		}
+		if len(cert.Names) == 0 {
+			return fmt.Errorf("%s.names must list the names clients use to reach the server with source byo: the certificate is checked against every listed name", p)
+		}
 	case CertSourceACME:
 		return validateACME(p+".acme", cert.ACME, names)
 	case CertSourceProxy:
@@ -318,10 +321,10 @@ func validateProxyPeers(proxies []string) error {
 	for _, e := range proxies {
 		prefix, err := effectiveProxyPrefix(strings.TrimSpace(e))
 		if err != nil {
-			return fmt.Errorf("%s %w", key, err)
+			return fmt.Errorf("%s %w (entry %q)", key, err, e)
 		}
 		if prefix.Bits() == 0 {
-			return fmt.Errorf("%s has an entry that matches every address (a /0 network): in proxy mode that would let any client connect in cleartext; list only your proxies", key)
+			return fmt.Errorf("%s has an entry that matches every address (a /0 network): in proxy mode that would let any client connect in cleartext; list only your proxies (entry %q)", key, e)
 		}
 		if prefix.Addr().Is4() {
 			v4 = append(v4, prefix)

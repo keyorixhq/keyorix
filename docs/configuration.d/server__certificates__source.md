@@ -12,7 +12,7 @@ changes, so setting it does not yet change what the listeners serve.
 | Source | Meaning | Required |
 |---|---|---|
 | `private-ca` | Keyorix runs a small private CA limited to your names and issues and renews its own server certificate | `server.certificates.names` |
-| `byo` | A certificate and key from your organisation's PKI | `server.certificates.byo.cert_file`, `server.certificates.byo.key_file` |
+| `byo` | A certificate and key from your organisation's PKI | `server.certificates.names`, `server.certificates.byo.cert_file`, `server.certificates.byo.key_file` |
 | `acme` | A certificate from an ACME CA (Let's Encrypt, or an internal one) | a domain in `server.certificates.names` |
 | `proxy` | TLS ends at a proxy or load balancer; Keyorix answers only the proxies in cleartext | `server.http.trusted_proxies` |
 

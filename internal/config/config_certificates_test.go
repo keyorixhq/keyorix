@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -175,6 +176,9 @@ func TestValidateCertificates(t *testing.T) {
 		{"byo without any paths", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceBYO}
 		}, "both required"},
+		{"byo with paths but no names", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceBYO, BYO: BYOCertConfig{CertFile: "a", KeyFile: "b"}}
+		}, "server.certificates.names"},
 
 		{"acme with a domain", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceACME, Names: []string{"keyorix.example.com"}}
@@ -291,6 +295,15 @@ func TestValidateCertificates(t *testing.T) {
 // net.ParseCIDR and net.IPNet.Contains): a single entry whose runtime network
 // holds both the lowest and the highest address of a family matches every peer
 // of it and must be refused; one the runtime drops must be refused too.
+// An operator with many trusted_proxies entries must be told which one is wrong.
+func TestValidateProxyPeers_NamesTheOffendingEntry(t *testing.T) {
+	for _, bad := range []string{"10.0.0.0/33", "fe80::1%eth0", "::ffff:10.0.0.0/80", "0.0.0.0/0"} {
+		err := validateProxyPeers([]string{"192.0.2.10", bad})
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), fmt.Sprintf("%q", bad))
+	}
+}
+
 func TestValidateProxyPeers_AgreesWithRuntimeMatcher(t *testing.T) {
 	entries := []string{
 		"0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/8",
