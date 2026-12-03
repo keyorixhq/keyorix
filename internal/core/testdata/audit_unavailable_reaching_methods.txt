@@ -1,5 +1,6 @@
 AcknowledgeAnomalyAlert
 ActivateBreakGlass
+ActivateMFA
 AddProjectMember
 AddSecretDependency
 AddUserToGroup
@@ -17,6 +18,7 @@ AssignRoleToUser
 AssignUserRole
 AssignUserRoleScoped
 AssignUserRoleWithExpiry
+BeginMFAEnrollment
 BulkApproveAccessRequests
 BulkDeleteSecrets
 BulkRenameSecrets
@@ -66,6 +68,7 @@ DeleteRotationPolicy
 DeleteSecret
 DeleteSecretWithPermissionCheck
 DeleteSoDPolicy
+DisableMFA
 ExportComplianceEvidence
 ExportSecretAccessLog
 ExtendExpiringSecrets
@@ -100,6 +103,7 @@ ReconcileAlertsWriteRole
 ReconcileRBACPermissions
 ReconcileSecurityPostureSnapshot
 ReconcileUserBaselineRoles
+RegenerateMFARecoveryCodes
 ReissueOneTimePassword
 RemoveSecretDependency
 RenewLease
