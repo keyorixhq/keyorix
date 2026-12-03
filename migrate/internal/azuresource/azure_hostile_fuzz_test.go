@@ -19,8 +19,9 @@ package azuresource
 //   - SplitJSON path: not exercised; the pristine value is a plain string, not a JSON object.
 //   - Multi-page list pagination: single-page pristine only; the hostile mutation applies to one
 //     route occurrence, not a multi-page sequence.
-//   - Disabled-secret and nil-ID skip paths: not fuzzed; the valid list response always returns
-//     enabled:true with a non-empty id.
+//   - ACCEPT (disabled secret): "off" is listed with enabled:false and must never be imported;
+//     asserted only while the list route was served unmutated (azListUnmutated).
+//   - nil-ID skip path: not fuzzed; the valid list response always carries non-empty ids.
 //
 // FINDING F2 (fixed in this change, see TestReadSecret_NonOKResponseDoesNotEchoBody): a
 // GetSecret answer with any non-200 status and the secret in its body put the value into
@@ -67,9 +68,11 @@ func (azFakeCred) GetToken(_ context.Context, _ policy.TokenRequestOptions) (azc
 	}, nil
 }
 
-// azHostileRoutes serves two Azure Key Vault REST routes:
+// azHostileRoutes serves three Azure Key Vault REST routes:
 //   - "list" (GET /secrets): a one-page list response with no nextLink (pager terminates).
 //   - "get"  (GET /secrets/db): GetSecret response whose value is the azValueCanary.
+//   - "off"  (GET /secrets/off): the disabled secret's value (azOffValue); correct code
+//     never requests it.
 //
 // The id field in the list response uses a fixed vault hostname so that
 // internal/ParseID splits the path as ["secrets","db"] and returns Name()=="db".
@@ -87,11 +90,14 @@ func azHostileRoutes() []hostile.Route {
 			return js(`{"value":[{"id":"https://vault.azure.net/secrets/db","attributes":{"enabled":true,"created":1748304000,"updated":1748304000}},` +
 				`{"id":"https://vault.azure.net/secrets/off","attributes":{"enabled":false,"created":1748304000,"updated":1748304000}}]}`)
 		}},
-		{Name: "off", Method: "GET", Prefix: "/secrets/off", Valid: func(int, *http.Request) hostile.Resp {
-			return js(`{"value":"` + azOffValue + `","id":"https://vault.azure.net/secrets/off/v1","attributes":{"enabled":false,"created":1748304000,"updated":1748304000}}`)
-		}},
 		{Name: "get", Method: "GET", Prefix: "/secrets/db", Valid: func(int, *http.Request) hostile.Resp {
 			return js(`{"value":"` + azValueCanary + `","id":"https://vault.azure.net/secrets/db/v1","attributes":{"enabled":true,"created":1748304000,"updated":1748304000}}`)
+		}},
+		// "off" must stay after "get": hostile picks Route%len(routes), so inserting it
+		// earlier would shift every Route: 1 ("get") seed onto a route correct code
+		// never requests (TestAzHostileRoutes_SeedIndicesStable).
+		{Name: "off", Method: "GET", Prefix: "/secrets/off", Valid: func(int, *http.Request) hostile.Resp {
+			return js(`{"value":"` + azOffValue + `","id":"https://vault.azure.net/secrets/off/v1","attributes":{"enabled":false,"created":1748304000,"updated":1748304000}}`)
 		}},
 	}
 }
@@ -111,25 +117,30 @@ func azHostileClient(h *hostile.Harness) (azAPI, error) {
 	})
 }
 
+// azHostileSeeds are the regression seeds of FuzzAzureSourceHostileEndpoint. Each one
+// targets routes[Route%len(routes)]; TestAzHostileRoutes_SeedIndicesStable checks that
+// the targeted route is one correct code requests, so a seed cannot silently go inert.
+var azHostileSeeds = []hostile.Program{
+	{Route: 0, Ops: []hostile.Op{{Code: 1, A: 1}}},        // list: delete a field
+	{Route: 0, Ops: []hostile.Op{{Code: 7, A: 1, B: 2}}},  // list: oversized value array
+	{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 0}}},  // list: id -> "" (nil-name panic before the fix)
+	{Route: 0, Ops: []hostile.Op{{Code: 12, A: 3}}},       // list: id -> canary, one segment (same panic)
+	{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 11}}}, // list: id -> path traversal (4 segs)
+	{Route: 1, Ops: []hostile.Op{{Code: 1, A: 1}}},        // get: delete value field
+	{Route: 1, Ops: []hostile.Op{{Code: 4, A: 1, B: 2}}},  // get: huge value string
+	{Route: 1, Ops: []hostile.Op{{Code: 12, A: 1}}},       // get: value -> canary
+	{Route: 0, Frame: 3},                                  // list: truncated body (cl-too-short)
+	{Route: 1, Frame: 3},                                  // get: truncated body
+	{Route: 1, Fault: 2},                                  // get: rst-mid-body
+	{Route: 1, Enc: 2},                                    // get: gzip bomb
+	{Route: 1, Status: 16},                                // get: 500 on everything
+	{Route: 0, Redir: 1},                                  // list: redirect to attacker (SSRF sentinel)
+	{Route: 48, Ops: []hostile.Op{{Code: 48, A: 66}}},     // list: duplicate "enabled" key (false then true): importing "off" is correct
+}
+
 func FuzzAzureSourceHostileEndpoint(f *testing.F) {
 	f.Add([]byte{})
-	for _, p := range []hostile.Program{
-		{Route: 0, Ops: []hostile.Op{{Code: 1, A: 1}}},        // list: delete a field
-		{Route: 0, Ops: []hostile.Op{{Code: 7, A: 1, B: 2}}},  // list: oversized value array
-		{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 0}}},  // list: id -> "" (nil-name panic before the fix)
-		{Route: 0, Ops: []hostile.Op{{Code: 12, A: 3}}},       // list: id -> canary, one segment (same panic)
-		{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 11}}}, // list: id -> path traversal (4 segs)
-		{Route: 1, Ops: []hostile.Op{{Code: 1, A: 1}}},        // get: delete value field
-		{Route: 1, Ops: []hostile.Op{{Code: 4, A: 1, B: 2}}},  // get: huge value string
-		{Route: 1, Ops: []hostile.Op{{Code: 12, A: 1}}},       // get: value -> canary
-		{Route: 0, Frame: 3},                                  // list: truncated body (cl-too-short)
-		{Route: 1, Frame: 3},                                  // get: truncated body
-		{Route: 1, Fault: 2},                                  // get: rst-mid-body
-		{Route: 1, Enc: 2},                                    // get: gzip bomb
-		{Route: 1, Status: 16},                                // get: 500 on everything
-		{Route: 0, Redir: 1},                                  // list: redirect to attacker (SSRF sentinel)
-		{Route: 48, Ops: []hostile.Op{{Code: 48, A: 66}}},     // list: duplicate "enabled" key (false then true): importing "off" is correct
-	} {
+	for _, p := range azHostileSeeds {
 		f.Add(hostile.Encode(p))
 	}
 
