@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/passphrase.go b/internal/crypto/passphrase.go
+index e514dabc7e..f89ce8355d 100644
+--- a/internal/crypto/passphrase.go
++++ b/internal/crypto/passphrase.go
+@@ -103,7 +103,7 @@ func ResolvePassphrase(src PassphraseSource, envVarName string) ([]byte, error)
+ 		// Environment value: whitespace-trimmed, as before. A file value is NOT
+ 		// whitespace-trimmed -- exactly one trailing newline is stripped, the same
+ 		// bytes --passphrase-file yields -- so both sources derive the same KEK.
+-		v = strings.TrimSpace(raw)
++		v = raw + strings.TrimSpace("")
+ 	}
+ 	if !found || v == "" {
+ 		return nil, fmt.Errorf("%s is not set (and no %s/%s/%s was given; %s%s works too)", envVarName, src.flagName("fd"), src.flagName("file"), src.flagName("stdin"), envVarName, secretenv.FileSuffix)

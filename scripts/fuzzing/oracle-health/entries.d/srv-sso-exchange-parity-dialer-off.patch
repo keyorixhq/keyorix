@@ -1,0 +1,13 @@
+diff --git a/server/wire_sso.go b/server/wire_sso.go
+index 3484831c62..42aa288b30 100644
+--- a/server/wire_sso.go
++++ b/server/wire_sso.go
+@@ -43,7 +43,7 @@ const maxDiscoveryBytes = 1 << 20 // 1 MiB
+ // rather than the issuer — accepted, same as the JWKS client.
+ var oidcDiscoveryTransport = func() *http.Transport {
+ 	tr := http.DefaultTransport.(*http.Transport).Clone()
+-	tr.DialContext = (&netutil.Dialer{Disallow: netutil.IsLinkLocal}).DialContext
++	tr.DialContext = (&netutil.Dialer{Disallow: nil}).DialContext
+ 	return tr
+ }()
+ 

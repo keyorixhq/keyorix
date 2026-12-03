@@ -207,7 +207,7 @@ server:
 EOF
 
 pass "mid: admin restore (old-binary v1 archive -> HEAD/sqlite intermediate)"
-"$NEW_SERVER_BIN" admin restore --config "$MID_CONFIG" --input "$OLD_ARCHIVE" \
+"$NEW_SERVER_BIN" admin restore --config "$MID_CONFIG" --input "$OLD_ARCHIVE" --accept-unsigned-v1 \
     || fail "mid admin restore (v1->sqlite) exited non-zero"
 
 pass "mid: admin verify-audit (explicit, standalone re-check)"

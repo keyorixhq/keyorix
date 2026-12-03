@@ -748,8 +748,18 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	// #2936 item 4: the password step's slot (on the challenge) and Begin's (on
 	// the ceremony row) go back only if this login is delivered.
 	lc.holdLoginSlots(ch.LoginAttemptID, sess.LoginAttemptID)
-	// A panic in the insert is denied like its error (#3277, mintLoginSession).
-	session, err := c.mintLoginSession(ctx, ch.UserID, userAgent, ip, false)
+	// The session and its login row commit together (#4718): a row the audit log
+	// refuses leaves no session, and the refusal is not a credential verdict, so it
+	// is neither counted nor reported as one (the held slots stay counted). A panic
+	// in the insert is denied like its error (#3277, mintAuditedLoginSession).
+	uid := ch.UserID
+	session, err := c.mintAuditedLoginSession(ctx, ch.UserID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, "webauthn.login_verified", &uid, nil, nil, ip,
+			fmt.Sprintf("user %s passed WebAuthn", wu.user.Username))
+	})
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		return nil, wu.user, UserIdentity{}, nil, err
+	}
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, wu.user, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
@@ -784,9 +794,6 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 			ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 		})
 	})
-	uid := ch.UserID
-	c.writeAuditEventFull(ctx, "webauthn.login_verified", &uid, nil, nil, ip,
-		fmt.Sprintf("user %s passed WebAuthn", wu.user.Username))
 	return session, wu.user, identity, lc, nil
 }
 
@@ -948,8 +955,17 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 		lc.Failed(ctx)
 		return nil, resolved, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
 	}
-	// A panic in the insert is denied like its error (#3277, mintLoginSession).
-	session, err := c.mintLoginSession(ctx, resolved.ID, userAgent, ip, false)
+	// The session and its login row commit together (#4718), as in
+	// FinishWebAuthnLoginPending. A panic in the insert is denied like its error
+	// (#3277, mintAuditedLoginSession).
+	uid := resolved.ID
+	session, err := c.mintAuditedLoginSession(ctx, resolved.ID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, "webauthn.passwordless_login", &uid, nil, nil, ip,
+			fmt.Sprintf("user %s logged in passwordlessly via WebAuthn", resolved.Username))
+	})
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		return nil, resolved, UserIdentity{}, nil, err
+	}
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, resolved, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
@@ -977,9 +993,6 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 			ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 		})
 	})
-	uid := resolved.ID
-	c.writeAuditEventFull(ctx, "webauthn.passwordless_login", &uid, nil, nil, ip,
-		fmt.Sprintf("user %s logged in passwordlessly via WebAuthn", resolved.Username))
 	return session, resolved, identity, lc, nil
 }
 

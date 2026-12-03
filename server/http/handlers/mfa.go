@@ -204,6 +204,13 @@ func (h *AuthHandler) VerifyMFA(w http.ResponseWriter, r *http.Request) {
 	// reopen the very window this fix closed.
 	session, user, identity, lc, err := h.verifyMFALoginReleasingOnPanic(r.Context(), body.Challenge, body.Code, r.Header.Get("User-Agent"), ip, reserved, attemptID)
 	if err != nil {
+		// #4718 (AUDIT-FAILCLOSED-LOGIN-1): the factor matched but the login's audit
+		// row was refused, so core rolled the session back. 503 + Retry-After
+		// (audit_unavailable); nothing is counted toward the lockout and the slot
+		// stays counted.
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		// FIX-1 (#2548) + #2740 review (option C), #2888 round 2: 503 "retry" and
 		// the reservation release are BOTH ONLY for ErrMFAVerificationUnavailable
 		// -- the genuinely pre-verdict case (the code was never evaluated at

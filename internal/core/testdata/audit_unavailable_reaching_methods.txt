@@ -34,6 +34,7 @@ CompleteSAML
 CompleteSSO
 CompleteSetup
 CompleteSetupHoldingLoginSlot
+ConsumeSetupToken
 CopyEnvironmentSecrets
 CopySecret
 CreateAlertEscalationPolicy
@@ -73,6 +74,10 @@ DisableMFA
 ExportComplianceEvidence
 ExportSecretAccessLog
 ExtendExpiringSecrets
+FinishWebAuthnLogin
+FinishWebAuthnLoginPending
+FinishWebAuthnPasswordlessLogin
+FinishWebAuthnPasswordlessLoginPending
 FinishWebAuthnReauth
 FinishWebAuthnRegistration
 GrantSecretACL
@@ -139,6 +144,7 @@ SetSecretRetentionOverride
 SetUserRoles
 ShareSecret
 ShareSecretWithGroup
+StartImpersonation
 SuspendInactiveUsers
 SuspendUser
 TransferSecretOwnership
@@ -159,4 +165,6 @@ UpdateSecret
 UpdateSecretWithPermissionCheck
 UpdateSharePermission
 UpdateUser
+VerifyMFALogin
+VerifyMFALoginPending
 VerifyMFAStepUp

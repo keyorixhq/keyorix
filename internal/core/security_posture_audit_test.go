@@ -8,6 +8,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 // First boot (#3155): no previous snapshot exists, so there is no "change". One
@@ -215,4 +216,24 @@ func TestReconcileSecurityPostureSnapshot_ChangeEventRecordsSuccessTrue(t *testi
 		assert.True(t, *captured.Success,
 			"a recorded posture-setting change is not a failed operation: Success must be true")
 	}
+}
+
+// #4971: within the one transaction the new snapshot is written BEFORE the audit
+// rows (the codebase's state-then-audit order), not after them.
+func TestReconcileSecurityPostureSnapshot_SnapshotIsSavedBeforeTheAuditRows(t *testing.T) {
+	ms := new(MockStorage)
+	ms.On("GetSystemMetadata", mock.Anything, securityPostureSnapshotMetadataKey).Return("", false, nil)
+	var order []string
+	ms.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).
+		Run(func(mock.Arguments) { order = append(order, "audit") }).Return(nil)
+	ms.On("SetSystemMetadata", mock.Anything, securityPostureSnapshotMetadataKey, mock.AnythingOfType("string")).
+		Run(func(mock.Arguments) { order = append(order, "snapshot") }).Return(nil)
+
+	NewKeyorixCore(ms).ReconcileSecurityPostureSnapshot(context.Background(), map[string]string{
+		"security.insecure_startup_validation_mode": "warn",
+	})
+
+	require.GreaterOrEqual(t, len(order), 2, "a first start writes the snapshot and at least the baseline row")
+	assert.Equal(t, "snapshot", order[0], "the snapshot is saved first")
+	assert.NotContains(t, order[1:], "snapshot", "and saved once")
 }

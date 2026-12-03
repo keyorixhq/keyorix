@@ -815,8 +815,24 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 	}
 	lc := c.newLoginCompletion(user)
 	lc.holdLoginSlots(heldSlot)
-	// A panic in the insert is denied like its error (#3277, mintLoginSession).
-	session, err := c.mintLoginSession(ctx, user.ID, userAgent, ip, false)
+	// The session and its login rows commit together (#4718): a row the audit log
+	// refuses leaves no session. A panic in the insert is denied like its error
+	// (#3277, mintAuditedLoginSession).
+	uid := user.ID
+	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+		if usedRecovery {
+			c.writeAuditEventFullOn(ctx, tgt, "mfa.recovery_used", &uid, nil, nil, ip, fmt.Sprintf("user %s used a recovery code", user.Username))
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.login_verified", &uid, nil, nil, ip, fmt.Sprintf("user %s passed MFA", user.Username))
+	})
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		// Not a credential verdict: the code matched and nothing was delivered. The
+		// TOTP step goes back (the same code works on retry within its window), the
+		// lockout counter stays as the credential check left it, and the held slots
+		// stay counted (the strict side). A recovery code stays spent.
+		c.releaseTOTPStepAfterRefusedLogin(ctx, user.ID, consumedTOTPStep)
+		return nil, user, UserIdentity{}, nil, err
+	}
 	if err != nil {
 		// #2567: VerifyMFACredentials already consumed the TOTP step (anti-replay)
 		// before this, independent mintSession/CreateSession call. A failure here
@@ -828,13 +844,11 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 		// retroactively weaken anti-replay for a step a LATER request already
 		// legitimately consumed.
 		//
-		// Not after a PANIC in the insert (#3277): the row's absence then rests
-		// on createSession's best-effort delete, which can fail, so the code
-		// that was accepted stays used and the user retries with the next one.
-		if consumedTOTPStep != nil && !errors.Is(err, ErrLoginWritePanicked) {
-			if _, rerr := c.storage.ReleaseTOTPStepIfUnchanged(ctx, user.ID, *consumedTOTPStep); rerr != nil {
-				log.Printf("VerifyMFALogin: failed to release TOTP step after mintSession failure for user %d: %v", user.ID, rerr)
-			}
+		// Not after a PANIC in the insert (#3277): a panic is a bug, not an
+		// ambiguous acknowledgement, so the code that was accepted stays used and
+		// the user retries with the next one.
+		if !errors.Is(err, ErrLoginWritePanicked) {
+			c.releaseTOTPStepAfterRefusedLogin(ctx, user.ID, consumedTOTPStep)
 		}
 		// #2894: the code matched, so count this exactly as a wrong code would be
 		// counted, and mark it post-verdict so VerifyMFA audits auth.login_error.
@@ -854,12 +868,21 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 			return c.storage.UpsertMFAStepupToken(ctx, user.ID, c.now().Add(c.mfaStepUpWindow()))
 		})
 	}
-	uid := user.ID
-	if usedRecovery {
-		c.writeAuditEventFull(ctx, "mfa.recovery_used", &uid, nil, nil, ip, fmt.Sprintf("user %s used a recovery code", user.Username))
-	}
-	c.writeAuditEventFull(ctx, "mfa.login_verified", &uid, nil, nil, ip, fmt.Sprintf("user %s passed MFA", user.Username))
 	return session, user, identity, lc, nil
+}
+
+// releaseTOTPStepAfterRefusedLogin gives back the TOTP step VerifyMFACredentials
+// consumed (step is nil for a recovery code) when the login was refused for a reason
+// that has nothing to do with the code (#2567). Best-effort and CAS-guarded: it
+// releases only if nothing has advanced the step since, and a failure is logged,
+// never returned in place of the refusal.
+func (c *KeyorixCore) releaseTOTPStepAfterRefusedLogin(ctx context.Context, userID uint, step *int64) {
+	if step == nil {
+		return
+	}
+	if _, err := c.storage.ReleaseTOTPStepIfUnchanged(ctx, userID, *step); err != nil {
+		log.Printf("VerifyMFALogin: failed to release TOTP step after the refused login of user %d: %v", userID, err)
+	}
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────

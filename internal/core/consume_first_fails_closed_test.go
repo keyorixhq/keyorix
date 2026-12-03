@@ -18,6 +18,9 @@ import (
 // fail AFTER whatever single-use value the caller already consumed.
 func failCreateSessionStorage(inner storage.Storage) storage.Storage {
 	return hooked(inner, &storeHooks{
+		// WrapTx: a login's session insert runs inside its audited transaction
+		// (mintAuditedLoginSession), so the fault must reach the tx handle too.
+		WrapTx: true,
 		CreateSession: func(_ storage.Storage, ctx context.Context, session *models.Session) (*models.Session, error) {
 			return nil, errors.New("injected fault: CreateSession")
 		},

@@ -7,10 +7,11 @@
 // reference world in User/Session/AuditEvent whatever the fault did. #2910 made
 // the subject and RelayState deterministic; these tests keep that true:
 //
-//   - TestSAMLACSOp_IssueSuccessBranchFaultsPassTheOracles drives the four
-//     tuples #2839 reported (EnforceSessionLimit#1, LogAuditEvent#1,
-//     LogAuditEvent#2, UpdateLastLogin#1, all KindError) and requires each to
-//     fire, report success and pass every oracle. It logs the tables that still
+//   - TestSAMLACSOp_IssueSuccessBranchFaultsPassTheOracles drives the tuples
+//     #2839 reported that are still best-effort (EnforceSessionLimit#1,
+//     LogAuditEvent#2, UpdateLastLogin#1, all KindError; LogAuditEvent#1 is a
+//     fail-closed row since #4718) and requires each to fire, report success and
+//     pass every oracle. It logs the tables that still
 //     differ from the reference and the tolerance that covers each.
 //   - TestSAMLACSOp_OracleASeesAPerWorldSubject is the calibration: with a
 //     per-world subject swapped in, the same four tuples are oracle (a)
@@ -32,14 +33,16 @@ import (
 
 const samlACSOpKey = "REST POST /auth/saml/{provider}/acs"
 
-// samlACSIssueSuccessFaults are the four SUCCESS-branch diffs #2839 item 2
-// reported on this op, every one a best-effort step after the session commit.
+// samlACSIssueSuccessFaults are the SUCCESS-branch diffs #2839 item 2 reported on
+// this op that are still best-effort steps after the session commit. #2839 also
+// reported LogAuditEvent#1; since AUDIT-FAILCLOSED-LOGIN-1 (#4718) that append is
+// one of the login's fail-closed rows (it commits with the account or the session),
+// so it refuses the login instead: TestSAMLACSOp_FirstAuditRowRefusedRefusesTheLogin.
 var samlACSIssueSuccessFaults = []struct {
 	method string
 	nth    int
 }{
 	{"EnforceSessionLimit", 1},
-	{"LogAuditEvent", 1},
 	{"LogAuditEvent", 2},
 	{"UpdateLastLogin", 1},
 }
@@ -142,5 +145,28 @@ func TestSAMLACSOp_OracleASeesAPerWorldSubject(t *testing.T) {
 	}
 	if after != 0 {
 		t.Errorf("deterministic subject: %d of %d tuples are still oracle (a) findings", after, len(samlACSIssueSuccessFaults))
+	}
+}
+
+// TestSAMLACSOp_FirstAuditRowRefusedRefusesTheLogin: since AUDIT-FAILCLOSED-LOGIN-1
+// (#4718) the ACS's first audit append commits with what it records (the JIT account
+// or the session), so a refused append refuses the login: the redirect carries the
+// audit-unavailable sentence, no session or account is left, and every oracle passes
+// (only the single-use RelayState stays consumed, class B).
+func TestSAMLACSOp_FirstAuditRowRefusedRefusesTheLogin(t *testing.T) {
+	in, findings := driveSAMLACSFindings(t, "LogAuditEvent", 1)
+	if in.result.Success {
+		t.Fatalf("a refused fail-closed row must refuse the login: %s", in.result.Detail)
+	}
+	if !strings.Contains(in.result.Detail, "could+not+record+the+change+in+the+audit+log") {
+		t.Errorf("the refusal redirect must carry the audit-unavailable sentence: %s", in.result.Detail)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("oracle findings on a fail-closed refusal:\n%s", strings.Join(findings, "\n"))
+	}
+	for _, tbl := range diffTables(in.before, in.after) {
+		if tbl == "User" || tbl == "Session" {
+			t.Errorf("%s differs from the pre-fault state: a refused login left an account or a session", tbl)
+		}
 	}
 }

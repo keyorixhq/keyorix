@@ -308,6 +308,13 @@ func (h *AuthHandler) FinishWebAuthnLogin(w http.ResponseWriter, r *http.Request
 	// would reopen the very window this fix closed.
 	session, user, identity, lc, err := h.finishWebAuthnLoginReleasingOnPanic(r.Context(), body.Challenge, body.WebAuthnSession, r.Header.Get(hdrUserAgent), ip, parsed, reserved, attemptID)
 	if err != nil {
+		// #4718 (AUDIT-FAILCLOSED-LOGIN-1): the factor matched but the login's audit
+		// row was refused, so core rolled the session back. 503 + Retry-After
+		// (audit_unavailable); nothing is counted toward the lockout and the slot
+		// stays counted.
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		if errors.Is(err, core.ErrWebAuthnLoginNotEvaluated) {
 			log.Printf("FinishWebAuthnLogin: %v", err)
 			if reserved {
@@ -450,6 +457,13 @@ func (h *AuthHandler) FinishWebAuthnPasswordlessLogin(w http.ResponseWriter, r *
 	slot := h.reserveLoginAttempt(r.Context(), ip)
 	session, user, identity, lc, err := h.coreService.FinishWebAuthnPasswordlessLoginPending(r.Context(), body.WebAuthnSession, r.Header.Get(hdrUserAgent), ip, parsed)
 	if err != nil {
+		// #4718 (AUDIT-FAILCLOSED-LOGIN-1): the factor matched but the login's audit
+		// row was refused, so core rolled the session back. 503 + Retry-After
+		// (audit_unavailable); nothing is counted toward the lockout and the slot
+		// stays counted.
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		// #2894: as in FinishWebAuthnLogin -- same 401 either way (including an
 		// identity-read failure, which core now does before its writes, #2841),
 		// and auth.login_error for the operator when the assertion had in fact

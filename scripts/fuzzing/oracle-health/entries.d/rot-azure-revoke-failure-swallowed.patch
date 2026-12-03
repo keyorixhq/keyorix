@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/azure.go b/internal/rotation/azure.go
+index 14407b8771..27fc39ef4b 100644
+--- a/internal/rotation/azure.go
++++ b/internal/rotation/azure.go
+@@ -186,7 +186,7 @@ func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref strin
+ 			lastErr = derr
+ 		}
+ 	}
+-	if len(undeleted) > 0 {
++	if false && len(undeleted) > 0 {
+ 		return "", &PartialRotationError{
+ 			Value: secret,
+ 			Err: fmt.Errorf("azure-app: rotated %q but failed to delete prior secret(s) %v (the old secret is still live and must be removed manually): %w",
