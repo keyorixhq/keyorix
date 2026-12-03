@@ -306,6 +306,20 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
           exit 1
         fi
       fi
+      # ADR-126 2.7 refuses cleartext on 0.0.0.0 unless server.certificates.source
+      # is proxy; in proxy mode the server answers only trusted_proxies and
+      # loopback. Interim until PR-8 moves the demo to TLS: the published port
+      # reaches the container from the docker bridge (172.16.0.0/12).
+      if ! grep -q "^    trusted_proxies:" keyorix.yaml; then
+        sed -i "s|^    host: \"0.0.0.0\"|    host: \"0.0.0.0\"\n    trusted_proxies: [\"172.16.0.0/12\"]|" keyorix.yaml
+      fi
+      if ! grep -q "^  certificates:" keyorix.yaml; then
+        sed -i "s|^server:\$|server:\n  certificates:\n    source: proxy|" keyorix.yaml
+      fi
+      if ! grep -q "^    source: proxy" keyorix.yaml || ! grep -q "^    trusted_proxies:" keyorix.yaml; then
+        echo "up.sh: could not set server.certificates.source: proxy and server.http.trusted_proxies in keyorix.yaml; the server would refuse cleartext on 0.0.0.0" >&2
+        exit 1
+      fi
       exec /app/keyorix-server
     ' >/dev/null
   rm -f "$CONTAINER_ENV_FILE"
