@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/localfile.go b/internal/core/dsn/localfile.go
+index a5df06bb56..575d1da94c 100644
+--- a/internal/core/dsn/localfile.go
++++ b/internal/core/dsn/localfile.go
+@@ -44,7 +44,7 @@ var localFileOptions = map[string][]string{
+ 		"tlscertificatekeyfile", "sslclientcertificatekeyfile",
+ 		"tlscertificatefile", "tlsprivatekeyfile",
+ 	},
+-	"postgres": {"sslrootcert", "sslcert", "sslkey", "passfile", "servicefile", "service"},
++	"postgres": {"sslrootcert", "sslcert", "sslkey", "passfile", "servicefile"},
+ }
+ 
+ // ambientCredentialMechanisms lists, per backend type, option values that make

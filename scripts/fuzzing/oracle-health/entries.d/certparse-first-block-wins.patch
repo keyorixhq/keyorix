@@ -1,0 +1,13 @@
+diff --git a/internal/core/certparse/certparse.go b/internal/core/certparse/certparse.go
+index 32b3f03f87..ee1920bd57 100644
+--- a/internal/core/certparse/certparse.go
++++ b/internal/core/certparse/certparse.go
+@@ -55,7 +55,7 @@ func ParseLeafCertificate(value []byte) (*x509.Certificate, error) {
+ 	if len(certs) == 0 {
+ 		return nil, fmt.Errorf("no parseable X.509 certificate found")
+ 	}
+-	return SelectLeafCertificate(certs), nil
++	return certs[0], nil
+ }
+ 
+ // SelectLeafCertificate picks the certificate the expiry/hygiene control should key
