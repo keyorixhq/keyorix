@@ -1,0 +1,13 @@
+diff --git a/internal/restorejournal/journal.go b/internal/restorejournal/journal.go
+index 12864aadc3..a0ec1a64fe 100644
+--- a/internal/restorejournal/journal.go
++++ b/internal/restorejournal/journal.go
+@@ -234,7 +234,7 @@ func HashFile(path string) (string, error) {
+ 	}
+ 	defer f.Close() //nolint:errcheck
+ 	h := sha256.New()
+-	if _, err := io.Copy(h, f); err != nil {
++	if _, err := io.CopyN(h, f, 4); err != nil && err != io.EOF {
+ 		return "", err
+ 	}
+ 	return hex.EncodeToString(h.Sum(nil)), nil

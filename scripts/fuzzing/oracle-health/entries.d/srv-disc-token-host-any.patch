@@ -1,0 +1,13 @@
+diff --git a/server/wire_sso.go b/server/wire_sso.go
+index 3484831c62..2c7a7c8d18 100644
+--- a/server/wire_sso.go
++++ b/server/wire_sso.go
+@@ -133,7 +133,7 @@ func validateTokenEndpoint(raw string, iss *url.URL, extraHosts []string) error
+ 		return fmt.Errorf("discovery token_endpoint on host %q must use https (http only for a loopback issuer)", tok.Hostname())
+ 	}
+ 	host := tok.Hostname()
+-	if strings.EqualFold(host, iss.Hostname()) {
++	if true {
+ 		return nil
+ 	}
+ 	for _, h := range extraHosts {

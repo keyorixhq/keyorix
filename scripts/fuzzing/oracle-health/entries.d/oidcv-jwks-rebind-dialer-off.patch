@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc_jwks.go b/internal/oidcverify/oidc_jwks.go
+index 21cc8cbfd5..09313afd0d 100644
+--- a/internal/oidcverify/oidc_jwks.go
++++ b/internal/oidcverify/oidc_jwks.go
+@@ -38,7 +38,7 @@ import (
+ // no-proxy path is the one this guard is for.
+ var jwksEgressTransport = func() *http.Transport {
+ 	tr := http.DefaultTransport.(*http.Transport).Clone()
+-	tr.DialContext = (&netutil.Dialer{Disallow: netutil.IsLinkLocal}).DialContext
++	tr.DialContext = (&netutil.Dialer{Disallow: nil}).DialContext
+ 	return tr
+ }()
+ 

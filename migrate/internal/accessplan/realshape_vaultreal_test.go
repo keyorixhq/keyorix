@@ -17,7 +17,9 @@ package accessplan
 //	KEYORIX_TEST_VAULT_ADDR   e.g. the dev server's listen address
 //	KEYORIX_TEST_VAULT_TOKEN  its root token
 //
-// Run: go -C migrate test -tags vaultreal -run TestVaultReal -count=1 -v ./internal/accessplan
+// Run: scripts/vault-migration-testbed/run-real.sh (starts a native dev server, runs this, cleans up),
+// or by hand: GOWORK=off go -C migrate test -tags vaultreal -run TestVaultReal -count=1 -v ./internal/accessplan
+// (GOWORK=off: the migrate module is not in the repository's go.work).
 // Runbook: docs/migrate-from-vault.md, "Validating the access mapping against a real Vault".
 
 import (

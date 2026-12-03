@@ -235,6 +235,8 @@ func FuzzClockJumpNeverAuthorizesExpired(f *testing.F) {
 	f.Add([]byte{0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // session, exactly expiry+1ns
 	f.Add([]byte{1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}) // PAT, expiry+1ns, tz shift
 	f.Add([]byte{2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2}) // lease, expiry+1ns, then step back
+	f.Add([]byte{0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // session, expiry+1ns, then step back before expiry
+	f.Add([]byte{1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // PAT, expiry+1ns, then step back before expiry
 	f.Add([]byte{0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // session, exactly at expiry-1ns (must still authorize)
 	f.Add([]byte{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // PAT, exactly at expiry (must be expired: ExpiresAt is inclusive-denied)
 

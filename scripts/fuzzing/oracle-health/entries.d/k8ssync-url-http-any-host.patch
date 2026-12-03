@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..a6fc4ed982 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -171,7 +171,7 @@ func validateKeyorixURL(raw string) error {
+ 		return nil
+ 	case "http":
+ 		host := u.Hostname()
+-		if host == "localhost" {
++		if host != "" {
+ 			return nil
+ 		}
+ 		// K8SSYNC-007: only the hostname "localhost" is allowed over http, not any

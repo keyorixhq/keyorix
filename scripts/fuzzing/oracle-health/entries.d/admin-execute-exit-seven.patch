@@ -1,0 +1,14 @@
+diff --git a/server/admin/admin.go b/server/admin/admin.go
+index 9d7345544f..66dcc559e2 100644
+--- a/server/admin/admin.go
++++ b/server/admin/admin.go
+@@ -91,7 +91,8 @@ func Execute(args []string) int {
+ 		if ece, ok := errors.AsType[*exitCodeError](err); ok {
+ 			return ece.code
+ 		}
+-		return adminExitCode(err)
++		_ = adminExitCode(err)
++		return 7
+ 	}
+ 	return 0
+ }

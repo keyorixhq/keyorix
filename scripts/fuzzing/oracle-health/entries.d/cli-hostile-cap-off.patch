@@ -1,0 +1,13 @@
+diff --git a/cli/internal/apiclient/hardened_client.go b/cli/internal/apiclient/hardened_client.go
+index 776bfa68d5..f4674ea8c7 100644
+--- a/cli/internal/apiclient/hardened_client.go
++++ b/cli/internal/apiclient/hardened_client.go
+@@ -100,7 +100,7 @@ func (c *cappedReadCloser) Read(p []byte) (int, error) {
+ 	}
+ 	n, err := c.r.Read(p)
+ 	c.remaining -= int64(n)
+-	if c.remaining < 0 {
++	if c.remaining < -(1 << 60) {
+ 		c.tripped = true
+ 		return n, ErrResponseTooLarge
+ 	}

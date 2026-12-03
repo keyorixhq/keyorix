@@ -4,6 +4,7 @@ AddProjectMember
 AddSecretDependency
 AddUserToGroup
 AddUserToGroupGlobal
+AlertNewAnomalies
 ApproveAccessRequestWithExpiry
 ApproveMFAReset
 ApproveRiskException
