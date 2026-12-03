@@ -1,0 +1,13 @@
+diff --git a/server/admin/recovery_key_encrypt.go b/server/admin/recovery_key_encrypt.go
+index a59e097962..d5ea0dbc6d 100644
+--- a/server/admin/recovery_key_encrypt.go
++++ b/server/admin/recovery_key_encrypt.go
+@@ -51,7 +51,7 @@ func parseRecoveryKeyRecipient(spec string) (age.Recipient, error) {
+ 		return nil, fmt.Errorf("read recipient public key file %q: %w", spec, err)
+ 	}
+ 	pk, _, _, _, err := ssh.ParseAuthorizedKey(bytes.TrimSpace(data))
+-	if err != nil {
++	if err != nil && pk != nil {
+ 		return nil, fmt.Errorf("parse %q as an SSH public key: %w", spec, err)
+ 	}
+ 	if pk.Type() != ssh.KeyAlgoED25519 {

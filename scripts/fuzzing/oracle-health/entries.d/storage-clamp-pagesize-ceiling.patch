@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/entry.go b/internal/storage/store/entry.go
+index 9665d3aeb7..5675310e8e 100644
+--- a/internal/storage/store/entry.go
++++ b/internal/storage/store/entry.go
+@@ -41,7 +41,7 @@ import (
+ // legitimate call site in the repo — this clamp is a true no-op for existing
+ // behavior today, and only guards a FUTURE caller that forgets to clamp
+ // (or passes a hostile/overflowed value) from forcing an unbounded SQL LIMIT.
+-const maxStoragePageSize = 10000
++const maxStoragePageSize = 100000
+ 
+ // clampPageSize bounds a caller-supplied page size to (0, maxStoragePageSize].
+ // A non-positive size is passed through as 0 rather than negative — several

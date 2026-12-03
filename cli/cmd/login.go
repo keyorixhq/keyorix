@@ -328,10 +328,10 @@ func resolveMFACode(cmd *cobra.Command) (string, error) {
 	} else if found {
 		return strings.TrimSpace(c), nil
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		return "", fmt.Errorf("this account requires a second factor and there is no terminal to prompt on: set KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE) to an authenticator or recovery code")
 	}
-	code, err := promptPassword("Authenticator code (or an unused recovery code): ")
+	code, err := promptSecretLine("Authenticator code (or an unused recovery code): ")
 	if err != nil {
 		return "", fmt.Errorf("read second-factor code: %w", err)
 	}
@@ -485,15 +485,28 @@ func promptLine(prompt string) (string, error) {
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
+// Seams for the no-echo path: tests replace them to stand in for a terminal on stdin.
+var (
+	stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	readHiddenLine  = func() ([]byte, error) { return term.ReadPassword(int(os.Stdin.Fd())) }
+)
+
 func promptPassword(prompt string) (string, error) {
 	fmt.Fprint(os.Stderr, prompt)
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		return promptLine("")
 	}
-	b, err := term.ReadPassword(int(os.Stdin.Fd()))
+	b, err := readHiddenLine()
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// promptSecretLine reads a second-factor or recovery code: hidden on a terminal, a plain
+// line from a pipe or file. It is promptPassword under a name that fits a code; use it for
+// every prompt whose answer is a credential but not a password.
+func promptSecretLine(prompt string) (string, error) {
+	return promptPassword(prompt)
 }
