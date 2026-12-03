@@ -1,0 +1,14 @@
+diff --git a/server/http_server.go b/server/http_server.go
+index c9df973dd3..acd185d469 100644
+--- a/server/http_server.go
++++ b/server/http_server.go
+@@ -44,9 +44,6 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
+ 	return &http.Server{
+ 		Addr:              addr,
+ 		Handler:           handler,
+-		ReadHeaderTimeout: httpReadHeaderTimeout,
+-		ReadTimeout:       httpReadTimeout,
+-		WriteTimeout:      httpWriteTimeout,
+ 		IdleTimeout:       httpIdleTimeout,
+ 		MaxHeaderBytes:    httpMaxHeaderBytes,
+ 	}

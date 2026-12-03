@@ -1,0 +1,13 @@
+diff --git a/server/http_server.go b/server/http_server.go
+index c9df973dd3..abfd9d217f 100644
+--- a/server/http_server.go
++++ b/server/http_server.go
+@@ -35,7 +35,7 @@ const (
+ 	// httpMaxHeaderBytes caps the request line plus headers. net/http's default is
+ 	// 1 MiB; the largest legitimate header set (a session cookie, a CSRF cookie and
+ 	// header, a bearer token) is a few KiB.
+-	httpMaxHeaderBytes = 64 << 10
++	httpMaxHeaderBytes = 1 << 30
+ )
+ 
+ // newHTTPServer builds the http.Server for the REST API and web UI with the

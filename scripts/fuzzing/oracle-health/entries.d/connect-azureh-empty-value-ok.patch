@@ -1,0 +1,13 @@
+diff --git a/internal/connect/azurekv.go b/internal/connect/azurekv.go
+index cbea500ea3..aa03f68d28 100644
+--- a/internal/connect/azurekv.go
++++ b/internal/connect/azurekv.go
+@@ -136,7 +136,7 @@ func (c *AzureKeyVaultConnector) GetSecret(ctx context.Context, ref string) (str
+ 	// docs/findings/2026-09-20-FINDING-awssm-empty-secret-response.md): a
+ 	// response body like {"value":""} decodes to a non-nil pointer to "",
+ 	// which must not be treated as a real secret and returned as success.
+-	if out.Value == nil || *out.Value == "" {
++	if out.Value == nil {
+ 		return "", fmt.Errorf("azure-key-vault: secret %q has no value", ref)
+ 	}
+ 	return *out.Value, nil
