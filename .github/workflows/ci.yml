@@ -1258,10 +1258,23 @@ jobs:
   # merge queue guarantees test-suite runs against the exact merge result
   # before anything reaches main. See build-and-test's gate-logic step for
   # the truth table these two tiers combine into one required context.
+  #
+  # CI-QUICK-SPLIT-1: three matrix legs, each running one shard of the
+  # selection (ci-test-quick.py --shard, a greedy split by measured package
+  # time; the shards are disjoint and add up to exactly the unsharded set,
+  # scripts/ci/test_quick_shard_test.go). The legs report as
+  # "test-quick-root (0)".."(2)"; no ruleset names them, build-and-test
+  # reads needs.test-quick-root.result, which is success only when every leg
+  # succeeded. fail-fast is off so one red leg does not cancel the others and
+  # a PR sees all its quick-tier failures in one round.
   test-quick-root:
     needs: [preflight, changes]
     if: needs.preflight.result == 'success' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.go_unaffected != 'true' && needs.changes.outputs.operator_only != 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     permissions:
       contents: read
       pull-requests: read
@@ -1273,12 +1286,18 @@ jobs:
         with:
           go-version: '1.27.4'
 
-      - name: Select affected root-module packages and run go test -short
+      - name: Select this shard of the affected root-module packages and run go test -short
         env:
           GH_TOKEN: ${{ github.token }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
           changed=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')
-          pkgs=$(echo "$changed" | python3 scripts/ci-test-quick.py .)
+          # Prints "FULL" first when a fallback trigger fired (the script then
+          # expands the full root-module package list itself and shards it),
+          # followed by this leg's slice; a one-line layout summary goes to stderr.
+          sel=$(echo "$changed" | python3 scripts/ci-test-quick.py . --shard "$SHARD/$SHARDS")
+          pkgs=$(echo "$sel" | grep -vx 'FULL' || true)
           # 480s (8min) is right for the common case -- a handful of affected
           # packages. The FULL fallback runs the entire root-module package
           # list, which includes packages the full test-suite matrix gives
@@ -1294,20 +1313,20 @@ jobs:
           timeout=480s
           # internal/storage/store alone runs longer than 480s even with -short (test-suite
           # gives it two 1800s legs), so any PR whose affected set includes it timed out
-          # (#2054). Give the quick tier the 1800s clock whenever that package is selected.
+          # (#2054). Give the quick tier the 1800s clock whenever that package is selected
+          # (on the leg whose shard holds it).
           if echo "$pkgs" | grep -qx 'github.com/keyorixhq/keyorix/internal/storage/store'; then
             timeout=1800s
           fi
-          if [ "$pkgs" = "FULL" ]; then
-            echo "Fallback trigger fired (go.mod/go.sum/.github/ or internal/testutil/ changed) -- running the full root-module package list."
-            pkgs=$(go list ./... | grep -vE '^github\.com/keyorixhq/keyorix/(cli|operator)(/|$)')
+          if [ "$(echo "$sel" | head -n 1)" = "FULL" ]; then
+            echo "Fallback trigger fired (go.mod/go.sum/.github/ or internal/testutil/ changed) -- running shard $SHARD of $SHARDS of the full root-module package list."
             timeout=1800s
           fi
           if [ -z "$pkgs" ]; then
-            echo "No root-module package is affected by this PR's diff -- nothing to run."
+            echo "No root-module package affected by this PR's diff falls in shard $SHARD of $SHARDS -- nothing to run."
             exit 0
           fi
-          echo "Affected packages:"
+          echo "Affected packages (shard $SHARD of $SHARDS):"
           echo "$pkgs"
           # shellcheck disable=SC2086
           go test -short -timeout "$timeout" $pkgs
@@ -2429,6 +2448,9 @@ jobs:
               exit 1
             fi
           else
+            # test-quick-root is a 3-leg matrix: its result is success only when
+            # every leg succeeded (one failed or cancelled leg makes it
+            # failure/cancelled), and skipped when the job's if: skipped it.
             if [ "${{ needs.test-quick-root.result }}" != "success" ] || [ "${{ needs.test-quick-cli.result }}" != "success" ]; then
               echo "::error::quick tier (pull_request, no ci:full label) requires test-quick-root=success and test-quick-cli=success, got test-quick-root=${{ needs.test-quick-root.result }} test-quick-cli=${{ needs.test-quick-cli.result }}"
               exit 1
