@@ -1,0 +1,13 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+index 1e70228d38..28eb0116e1 100644
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -1431,7 +1431,7 @@ func (c *KeyorixCore) verifyIDToken(ctx context.Context, p *SSOProvider, expecte
+ 	}
+ 	parser := jwt.NewParser(
+ 		jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}),
+-		jwt.WithLeeway(ssoClockSkew),
++		jwt.WithLeeway(24*time.Hour),
+ 		jwt.WithExpirationRequired(),
+ 		// WithIssuedAt rejects an iat more than ssoClockSkew into the future
+ 		// (mirrors OIDCVerifier.Verify in oidc.go). It does NOT make iat

@@ -1,0 +1,13 @@
+diff --git a/operator/internal/controller/keyorixsecret_controller.go b/operator/internal/controller/keyorixsecret_controller.go
+index 481bab531e..085d67408d 100644
+--- a/operator/internal/controller/keyorixsecret_controller.go
++++ b/operator/internal/controller/keyorixsecret_controller.go
+@@ -932,7 +932,7 @@ func (r *KeyorixSecretReconciler) massRevocationSuspected(ctx context.Context, k
+ 	revokedInGroup = 1
+ 	probed := 0
+ 	for i := range list.Items {
+-		if probed >= massPruneProbeCap {
++		if probed >= massPruneProbeCap*100000 {
+ 			break
+ 		}
+ 		peer := &list.Items[i]
