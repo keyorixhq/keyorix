@@ -196,13 +196,20 @@ A complete backup is the database **and** the encryption keys in one archive. On
 PostgreSQL it runs beside the live backend:
 
 ```bash
-docker compose exec backend ./keyorix-server admin backup --output /tmp/keyorix-backup-$(date +%F).tar.gz
-docker compose cp backend:/tmp/keyorix-backup-$(date +%F).tar.gz ./
+docker compose exec -T backend ./keyorix-server admin backup --output /tmp/backup.tar.gz
+(umask 077 && docker compose exec -T backend cat /tmp/backup.tar.gz > ./keyorix-backup-$(date +%F).tar.gz)
+docker compose exec -T backend rm /tmp/backup.tar.gz
 ```
 
+Do not copy the archive out with `docker compose cp`: the backend's `/tmp` is a tmpfs, which
+`docker cp` cannot read (`Could not find the file ... in container`), so the archive is
+streamed out with `exec -T ... cat` as above (same form as
+[SELF_HOSTING.md §5](../SELF_HOSTING.md#5-backup-and-restore)). That `/tmp` is capped at
+64 MiB: raise `size=` in `docker-compose.yml` if your archive is larger.
+
 Schedule it (cron or a systemd timer), copy the archive **off the host** each time, and
-delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
-`docker-compose.yml` if your archive is larger). Also:
+remove the copy in the container's `/tmp` (the last line above). Use `exec -T` in the
+scheduled job: cron and systemd have no terminal, and `exec` allocates one unless you pass `-T`. Also:
 
 - Keep `master_password` backed up separately from the archives; an archive without it
   cannot be restored.
