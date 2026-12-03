@@ -135,6 +135,7 @@ type StoreHooks struct {
 	LogAuditEvent                             func(next storage.Storage, ctx context.Context, event *models.AuditEvent) error
 	LogAuditEventWithAccessLog                func(next storage.Storage, ctx context.Context, event *models.AuditEvent, accessLog *models.SecretAccessLog) error
 	MarkTOTPStepUsed                          func(next storage.Storage, ctx context.Context, userID uint, step int64) (bool, error)
+	PurgeDeletedProjectsBefore                func(next storage.Storage, ctx context.Context, before time.Time) (int64, error)
 	RecordDynamicSecretLeaseRevocation        func(next storage.Storage, ctx context.Context, leaseID string, status string, revokeReason string, revokeError string, revokedAt *time.Time) (bool, error)
 	RecordLoginAttempt                        func(next storage.Storage, ctx context.Context, ip string, at time.Time) error
 	RecordPendingAuditEventFailure            func(next storage.Storage, ctx context.Context, id uint, reason string) error
