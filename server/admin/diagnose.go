@@ -40,7 +40,8 @@ fails and why, without starting a listener.
 
 Exit codes: 0 if every check reports [ OK ] or [WARN], 1 if any check
 reports [FAIL] (see the printed error message). A [WARN] (e.g. "not yet
-migrated") does NOT fail the command -- only a [FAIL] does.`,
+migrated") does NOT fail the command -- only a [FAIL] does. [INFO] lines
+(the TLS certificate's source and fingerprint) are facts, not results.`,
 	RunE: runAdminDiagnose,
 }
 

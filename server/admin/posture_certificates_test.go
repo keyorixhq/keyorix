@@ -75,7 +75,7 @@ func TestDiagnoseTLS_Lines(t *testing.T) {
 		))
 	})
 	require.NoError(t, err, "no refusal: diagnose must not fail")
-	for _, want := range []string{"[ OK ] tls: certificate source: byo", "[WARN] tls: expires in 12 days", "[SKIP] tls: not observable"} {
+	for _, want := range []string{"[INFO] tls: certificate source: byo", "[WARN] tls: expires in 12 days", "[SKIP] tls: not observable"} {
 		assert.Contains(t, out, want)
 	}
 
@@ -96,7 +96,7 @@ func TestDiagnoseTLS_LegacyExpiredIsAWarning(t *testing.T) {
 	cfg := legacyExpiredTLSConfig(t)
 	out, err := captureStdout(t, func() error { return diagnoseTLS(cfg) })
 	require.NoError(t, err)
-	assert.Contains(t, out, "[ OK ] tls: certificate source not declared")
+	assert.Contains(t, out, "[INFO] tls: certificate source not declared")
 	assert.Contains(t, out, "[WARN] tls:")
 	assert.Contains(t, out, "expired on")
 	assert.Contains(t, out, "listens on 0.0.0.0 but its certificate names only localhost")

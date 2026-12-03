@@ -34,8 +34,10 @@ func applyCertificateReport(r servercert.Report, report *postureReport) {
 }
 
 // diagnoseTLS is `admin diagnose`'s tls section (ADR-126 2.11): the same
-// findings as posture, as [ OK ]/[SKIP]/[WARN]/[FAIL] lines. It returns an
-// error when the server would refuse to start on the certificate.
+// findings as posture, as [INFO]/[SKIP]/[WARN]/[FAIL] lines (facts such as the
+// fingerprint are [INFO], never [ OK ]: they are printed for a refused
+// certificate too). It returns an error when the server would refuse to start
+// on the certificate.
 func diagnoseTLS(cfg *config.Config) error {
 	return printCertificateReport(servercert.Inspect(cfg, version.BuildDate, time.Now()))
 }
@@ -43,7 +45,7 @@ func diagnoseTLS(cfg *config.Config) error {
 func printCertificateReport(r servercert.Report) error {
 	var refused []error
 	for _, f := range r.Findings {
-		tag := "[ OK ]"
+		tag := "[INFO]"
 		switch f.Kind {
 		case servercert.KindNotChecked:
 			tag = "[SKIP]"
