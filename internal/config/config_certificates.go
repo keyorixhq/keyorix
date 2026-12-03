@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -28,12 +29,19 @@ const (
 	CertRootKeyDiscard = "discard"
 )
 
-// Bounds for the day/year duration forms, so a typo such as "9000000y" is a
-// config error rather than an overflowed time.Duration.
+// Bounds for every lifetime, in every spelling, so a typo such as "9000000y" or
+// "1000000h" is a config error rather than an overflowed or absurd time.Duration.
 const (
 	maxCertLifetimeDays  = 36500 // 100 years
 	maxCertLifetimeYears = 100
+	maxCertLifetime      = maxCertLifetimeDays * 24 * time.Hour
 )
+
+// maxLeafLifetimeDays caps server.certificates.private_ca.leaf_lifetime (answer
+// tls-leaf-lifetime-cap a, 2026-12-03): the CA/Browser Forum ceiling for a TLS
+// server certificate. A longer leaf would defeat in-process renewal and the
+// short-expiry posture; loosening the cap later breaks no config, tightening would.
+const maxLeafLifetimeDays = 398
 
 // CertificatesConfig is the server.certificates block: one TLS identity per
 // server, chosen once, applied to both listeners (ADR-126 section 2.1). It is
@@ -143,6 +151,9 @@ func certDuration(key, raw string, def time.Duration) (time.Duration, error) {
 	if d <= 0 {
 		return 0, fmt.Errorf("%s must be longer than zero", key)
 	}
+	if d > maxCertLifetime {
+		return 0, fmt.Errorf("%s is not a valid duration (%q is more than the maximum of %d years)", key, raw, maxCertLifetimeYears)
+	}
 	return d, nil
 }
 
@@ -210,6 +221,11 @@ func validateCertificatesSection(c *Config) error {
 	if len(cert.Names) > 0 || cert.Source == CertSourcePrivateCA || cert.Source == CertSourceACME {
 		var err error
 		if names, err = localca.ParseNames(cert.Names); err != nil {
+			// localca words its wildcard refusal for the private CA; outside that
+			// mode the reason is ADR-126 decision 9 (exact names only), not the CA.
+			if lerr, ok := errors.AsType[*localca.Error](err); ok && lerr.Problem == localca.ProblemNameWildcard && cert.Source != CertSourcePrivateCA {
+				return fmt.Errorf("%s.names: %q is a wildcard or suffix name: Keyorix serves only the exact names you list, so list each name", p, strings.Join(lerr.Names, ", "))
+			}
 			return fmt.Errorf("%s.names: %w", p, err)
 		}
 	}
@@ -236,9 +252,25 @@ func validatePrivateCA(p string, pc PrivateCAConfig) error {
 		return fmt.Errorf("%s.root_key is not a known mode: use %s (the default: the root key is written only to an encrypted export file) or %s (the root key is destroyed)",
 			p, CertRootKeyExport, CertRootKeyDiscard)
 	}
+	if pc.RootKey == CertRootKeyDiscard {
+		// Export-only settings would silently do nothing with discard.
+		for _, f := range []struct{ key, val string }{
+			{"root_key_export_path", pc.RootKeyExportPath},
+			{"root_key_passphrase_file", pc.RootKeyPassphraseFile},
+		} {
+			if f.val != "" {
+				return fmt.Errorf("%s.%s is set but %s.root_key is %s: the root key is destroyed, so that setting would be ignored; remove it or use root_key: %s",
+					p, f.key, p, CertRootKeyDiscard, CertRootKeyExport)
+			}
+		}
+	}
 	leaf, renew, ca, err := pc.Lifetimes()
 	if err != nil {
 		return err
+	}
+	if leaf > maxLeafLifetimeDays*24*time.Hour {
+		return fmt.Errorf("%s.leaf_lifetime (%s) is longer than the maximum of %d days for a TLS server certificate: use %dd or less (the default is 90d)",
+			p, strings.TrimSpace(pc.LeafLifetime), maxLeafLifetimeDays, maxLeafLifetimeDays)
 	}
 	if renew >= leaf {
 		return fmt.Errorf("%s.renew_before (%s) must be shorter than %s.leaf_lifetime (%s), or the certificate would be renewed the moment it is issued", p, renew, p, leaf)
@@ -269,26 +301,101 @@ func validateACME(p string, a ACMECertConfig, names localca.Names) error {
 
 // validateProxyPeers checks server.http.trusted_proxies for source proxy: the
 // cleartext listener will answer only these peers (ADR-126 section 2.7, answer
-// proxy-peer-filter: enforce), so an empty list, an unparsable entry, or an entry
-// that matches every address defeats the point and is refused.
+// proxy-peer-filter: enforce), so an empty list, an unparsable entry, or entries
+// that together match every address defeat the point and are refused.
+//
+// Each entry is judged by the network the runtime matcher builds from it
+// (server/middleware parseCIDRs), not by its text: an IPv4-mapped prefix of 96
+// bits or more stays an IPv6-form net.IPNet, and net.IPNet.Contains applies only
+// its last 32 bits to an IPv4 client, so ::ffff:0.0.0.0/96 matches every IPv4
+// peer exactly like 0.0.0.0/0.
 func validateProxyPeers(proxies []string) error {
 	const key = "server.http.trusted_proxies"
 	if len(proxies) == 0 {
 		return fmt.Errorf("server.certificates.source is proxy but %s is empty: list the address or network of every proxy or load balancer that is allowed to connect, because in proxy mode the server accepts cleartext connections only from them", key)
 	}
+	var v4, v6 []netip.Prefix
 	for _, e := range proxies {
-		e = strings.TrimSpace(e)
-		prefix, err := netip.ParsePrefix(e)
+		prefix, err := effectiveProxyPrefix(strings.TrimSpace(e))
 		if err != nil {
-			addr, aerr := netip.ParseAddr(e)
-			if aerr != nil {
-				return fmt.Errorf("%s has an entry that is not an IP address or CIDR network (for example 10.0.0.5 or 10.0.0.0/24)", key)
-			}
-			prefix = netip.PrefixFrom(addr, addr.BitLen())
+			return fmt.Errorf("%s %w", key, err)
 		}
 		if prefix.Bits() == 0 {
 			return fmt.Errorf("%s has an entry that matches every address (a /0 network): in proxy mode that would let any client connect in cleartext; list only your proxies", key)
 		}
+		if prefix.Addr().Is4() {
+			v4 = append(v4, prefix)
+		} else {
+			v6 = append(v6, prefix)
+		}
+	}
+	for _, fam := range []struct {
+		name     string
+		prefixes []netip.Prefix
+		first    netip.Addr
+	}{{"IPv4", v4, netip.IPv4Unspecified()}, {"IPv6", v6, netip.IPv6Unspecified()}} {
+		if prefixesCoverFamily(fam.prefixes, fam.first) {
+			return fmt.Errorf("%s has entries that together match every %s address: in proxy mode that would let any client connect in cleartext; list only your proxies", key, fam.name)
+		}
 	}
 	return nil
+}
+
+// effectiveProxyPrefix returns the network the runtime matcher trusts for one
+// trusted_proxies entry, IPv4-mapped forms reduced to their IPv4 network.
+func effectiveProxyPrefix(e string) (netip.Prefix, error) {
+	if strings.Contains(e, "%") {
+		return netip.Prefix{}, errors.New("has an entry with an IPv6 zone (the part after %): the server cannot match a peer by zone; write the address without it")
+	}
+	prefix, err := netip.ParsePrefix(e)
+	if err != nil {
+		addr, aerr := netip.ParseAddr(e)
+		if aerr != nil {
+			return netip.Prefix{}, errors.New("has an entry that is not an IP address or CIDR network (for example 10.0.0.5 or 10.0.0.0/24)")
+		}
+		addr = addr.Unmap()
+		return netip.PrefixFrom(addr, addr.BitLen()), nil
+	}
+	if !prefix.Addr().Is4In6() {
+		return prefix.Masked(), nil
+	}
+	v4 := prefix.Addr().Unmap()
+	switch bits := prefix.Bits(); {
+	case bits >= 96:
+		return netip.PrefixFrom(v4, bits-96).Masked(), nil
+	case bits <= 32:
+		return netip.PrefixFrom(v4, bits).Masked(), nil
+	default:
+		return netip.Prefix{}, errors.New("has an IPv4-mapped entry whose prefix length has no IPv4 meaning (between /33 and /95): write the IPv4 network instead, for example 10.0.0.0/24")
+	}
+}
+
+// prefixesCoverFamily reports whether the prefixes (all of one family, first
+// being that family's lowest address) together contain every address of it.
+func prefixesCoverFamily(prefixes []netip.Prefix, first netip.Addr) bool {
+	slices.SortFunc(prefixes, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
+	next := first
+	for _, p := range prefixes {
+		if p.Addr().Compare(next) > 0 {
+			return false // a gap before this prefix
+		}
+		after := lastAddr(p).Next()
+		if !after.IsValid() {
+			return true // reached the family's last address
+		}
+		if after.Compare(next) > 0 {
+			next = after
+		}
+	}
+	return false
+}
+
+// lastAddr returns the highest address in a masked prefix.
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
 }
