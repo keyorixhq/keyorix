@@ -1,0 +1,13 @@
+diff --git a/server/middleware/auth.go b/server/middleware/auth.go
+index 68792faefb..7df6927987 100644
+--- a/server/middleware/auth.go
++++ b/server/middleware/auth.go
+@@ -1183,7 +1183,7 @@ func handleScopeResolutionError(w http.ResponseWriter, r *http.Request, cs *core
+ 		if aerr != nil && authorizeLookupUnavailable(w, r, aerr) {
+ 			return
+ 		}
+-		if aerr == nil && held {
++		if aerr == nil || held {
+ 			notFoundResponse(w, "Resource not found")
+ 		} else {
+ 			forbiddenResponse(w, denyMessage)

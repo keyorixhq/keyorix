@@ -97,6 +97,15 @@ func FuzzDecryptChunked(f *testing.F) {
 	f.Add([]byte("[]"))
 	f.Add([]byte("[{}]"))
 	f.Add([]byte("[{},{}]"))
+	// Chunk-set shape faults that must be refused before any index or allocation
+	// is derived from them: index out of range, negative, duplicated, a stream or
+	// total that disagrees inside one set, a negative total.
+	f.Add([]byte(`[{"metadata":{"total_chunks":1,"chunk_index":5}}]`))
+	f.Add([]byte(`[{"metadata":{"total_chunks":1,"chunk_index":-1}}]`))
+	f.Add([]byte(`[{"metadata":{"total_chunks":2,"chunk_index":0}},{"metadata":{"total_chunks":2,"chunk_index":0}}]`))
+	f.Add([]byte(`[{"metadata":{"total_chunks":2,"chunk_index":0,"chunk_stream_id":"a"}},{"metadata":{"total_chunks":2,"chunk_index":1,"chunk_stream_id":"b"}}]`))
+	f.Add([]byte(`[{"metadata":{"total_chunks":2,"chunk_index":0}},{"metadata":{"total_chunks":3,"chunk_index":1}}]`))
+	f.Add([]byte(`[{"metadata":{"total_chunks":-1}}]`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fuzzutil.Guard(t.Fatalf, "DecryptChunked", func() {

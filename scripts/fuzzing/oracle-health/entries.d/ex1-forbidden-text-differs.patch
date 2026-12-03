@@ -1,0 +1,13 @@
+diff --git a/server/middleware/auth.go b/server/middleware/auth.go
+index 68792faefb..f16e2708d8 100644
+--- a/server/middleware/auth.go
++++ b/server/middleware/auth.go
+@@ -1226,7 +1226,7 @@ func finishScopedPermissionRequest(next http.Handler, w http.ResponseWriter, r *
+ 	}
+ 	if err != nil || !allowed {
+ 		core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedForbidden)
+-		forbiddenResponse(w, denyMessage)
++		forbiddenResponse(w, denyMessage+" (insufficient role)")
+ 		return
+ 	}
+ 	// Per-project MFA policy (ADR-037): deny an interactive session without a
