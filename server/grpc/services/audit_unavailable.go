@@ -39,7 +39,13 @@ func auditUnavailableStatus(err error) (out error, ok bool) {
 		return nil, false
 	}
 	log.Printf("mutation refused, audit log unavailable (gRPC Unavailable): %v", err)
-	st := status.New(codes.Unavailable, core.MutationAuditUnavailableMessage)
+	// A withheld credential (#4963) committed: "nothing was changed" would be
+	// wrong, so it gets its own sentence telling the admin to issue a new one.
+	msg := core.MutationAuditUnavailableMessage
+	if errors.Is(err, core.ErrCredentialDisplayUnrecorded) {
+		msg = core.CredentialDisplayUnrecordedMessage
+	}
+	st := status.New(codes.Unavailable, msg)
 	if withInfo, derr := st.WithDetails(&errdetails.ErrorInfo{
 		Reason: auditUnavailableReason, Domain: partialMutationErrorDomain,
 		Metadata: map[string]string{"retry_after_seconds": auditUnavailableRetryAfterSeconds},

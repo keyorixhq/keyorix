@@ -39,6 +39,12 @@ func sendAuditUnavailable(w http.ResponseWriter, err error) bool {
 	}
 	log.Printf("mutation refused, audit log unavailable (HTTP 503): %v", err)
 	w.Header().Set("Retry-After", strconv.Itoa(auditUnavailableRetryAfterSeconds))
-	sendError(w, auditUnavailableCode, core.MutationAuditUnavailableMessage, http.StatusServiceUnavailable, nil)
+	// A withheld credential (#4963) committed: "nothing was changed" would be
+	// wrong, so it gets its own sentence telling the admin to issue a new one.
+	msg := core.MutationAuditUnavailableMessage
+	if errors.Is(err, core.ErrCredentialDisplayUnrecorded) {
+		msg = core.CredentialDisplayUnrecordedMessage
+	}
+	sendError(w, auditUnavailableCode, msg, http.StatusServiceUnavailable, nil)
 	return true
 }
