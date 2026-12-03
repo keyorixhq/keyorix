@@ -97,6 +97,7 @@ func runAdminValidatePosture(cfg *config.Config, configPath string) error {
 	collectKeyFileSetPosture(cfg, report)
 	collectBackupRefusalPosture(cfg, report)
 	collectTLSPosture(cfg, report)
+	collectServerCertificatePosture(cfg, report)
 	collectDatabaseTLSPosture(cfg, report)
 	collectKEKAgePosture(cfg, report)
 	collectSingleWriterPosture(cfg, report)

@@ -34,8 +34,9 @@ var diagnoseCmd = &cobra.Command{
 	Use:   "diagnose",
 	Short: "Run the startup checks the server would run, and report which one fails",
 	Long: `Runs, in order, the same checks server startup depends on: config parse,
-encryption key (KEK/passphrase) access, database open, and migration state
--- reporting exactly which check fails and why, without starting a listener.
+the TLS certificate the listeners would serve, encryption key (KEK/passphrase)
+access, database open, and migration state -- reporting exactly which check
+fails and why, without starting a listener.
 
 Exit codes: 0 if every check reports [ OK ] or [WARN], 1 if any check
 reports [FAIL] (see the printed error message). A [WARN] (e.g. "not yet
@@ -61,6 +62,10 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	// Before the key lock and the key checks: an interrupted rotation is also what
 	// can make those fail, and this line is the one that explains the backups.
 	diagnoseBackupRefusal(cfg)
+
+	// The certificate needs no database: reported first, and a refusal fails
+	// the command at the end so the checks below are still shown.
+	tlsErr := diagnoseTLS(cfg)
 
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
@@ -99,6 +104,10 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 
 	diagnoseRecoveryKey(db, cfg)
 
+	if tlsErr != nil {
+		fmt.Println("\nThe server would refuse to start on its TLS certificate (see the [FAIL] tls lines above).")
+		return tlsErr
+	}
 	fmt.Println("\nAll startup checks that can fail this server's boot passed.")
 	if !upToDate {
 		fmt.Println("The database schema is behind this binary; run `keyorix-server admin migrate` before starting.")
