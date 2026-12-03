@@ -550,7 +550,10 @@ from the SQLite instance, so there is **no new genesis**: the restore appends on
 retention anchor is byte-identical; the schema epoch matches the binary's.
 
 **Not carried over, by design:** `secret_nodes.cache_epoch` (a trigger-maintained
-read-cache stamp; a fresh database starts it at 0), and the `system_metadata` rows
+read-cache stamp; a fresh database starts it at 0), `secret_versions.cache_epoch` (the
+same kind of stamp; the DEK-rotation sweep raises it on every version it re-encrypts, so
+after `admin encryption rotate` the source holds values above 0 and the restore starts at
+0; the ciphertext is carried over unchanged), and the `system_metadata` rows
 `schema_epoch`, `schema_min_compatible_epoch` and `role_permissions_generation`, which
 the target's own migration writes before the load and the archive must not overwrite.
 TOTP anti-replay state *is* carried over: a user who logged in on SQLite is refused the
