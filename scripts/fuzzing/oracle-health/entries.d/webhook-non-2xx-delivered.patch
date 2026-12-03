@@ -1,0 +1,13 @@
+diff --git a/internal/evidencesink/webhook.go b/internal/evidencesink/webhook.go
+index 93bf4b88e3..88e4154c7c 100644
+--- a/internal/evidencesink/webhook.go
++++ b/internal/evidencesink/webhook.go
+@@ -267,7 +267,7 @@ func (w *Webhook) post(ctx context.Context, name string, data []byte, signature
+ 		return true, netutil.RedactErrorURLs(err) // transport / timeout — transient; strips the *url.Error that quotes the endpoint
+ 	}
+ 	defer func() { _ = resp.Body.Close() }()
+-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
++	if resp.StatusCode >= 200 && resp.StatusCode < 500 {
+ 		return false, nil
+ 	}
+ 	retryable = resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests

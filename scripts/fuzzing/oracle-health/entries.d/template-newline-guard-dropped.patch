@@ -1,0 +1,13 @@
+diff --git a/internal/secrettemplate/render.go b/internal/secrettemplate/render.go
+index bf2f5e30fb..402393b288 100644
+--- a/internal/secrettemplate/render.go
++++ b/internal/secrettemplate/render.go
+@@ -221,7 +221,7 @@ func RenderWithOptions(tmpl string, resolve Resolver, opts RenderOptions) (strin
+ 		// nothing failure model for a resolver error, and forces the operator to
+ 		// notice rather than silently ship injected content. NUL is rejected for the
+ 		// same reason (embedded NUL truncates/corrupts many downstream parsers).
+-		if strings.ContainsAny(val, "\n\r\x00") {
++		if strings.ContainsAny(val, "\r\x00") {
+ 			return "", fmt.Errorf("resolve %q: secret value contains a newline, carriage return, or NUL byte and cannot be safely substituted into a single-line template output", ref)
+ 		}
+ 		// The newline/CR/NUL check above closes the multi-line variant of the
