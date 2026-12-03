@@ -5,7 +5,8 @@
   inside ONE transaction with the change, after `LockUserForUpdate` under the account's
   `loginFailureMu` shard: a consume or change failure rolls both back (the code stays unused). A
   locked account (caller's snapshot, or the row under the lock) is refused before the code is
-  consumed. Every refusal after the match (the change's error or panic, the commit) answers the
+  consumed. Every refusal after the match (the change's error or panic, its refused audit row
+(#4718), the commit) answers the
   wrong-code `reauthRejectedError` text, is counted by `recordFailedLogin` and audited `mfa.error`;
   a wrong or used code is counted once (by `requireReauth`, which it falls through to); a fault on
   the row lock or the consume reaches no verdict and is not counted. Two concurrent requests with

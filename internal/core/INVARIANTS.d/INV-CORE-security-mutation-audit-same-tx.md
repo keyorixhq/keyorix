@@ -24,7 +24,11 @@
   access-review attest, anomaly acknowledge, an anomaly marked alerted with its
   security.anomaly_detected row (AUDIT-FAILCLOSED-TAILS-1), audit-chain re-encoding, the security-posture
   snapshot with its change events, and the soft-delete, compliance-record and login-attempt
-  purges) writes its audit row(s)
+  purges; since AUDIT-FAILCLOSED-MFA-1 (#4718, #4963), MFA enrolment start, activation, disable
+  and recovery-code regeneration, passkey registration and removal, the WebAuthn re-auth grant,
+  the restricted-read step-up grant, and the out-of-band display record of an MFA-reset or
+  reissued one-time password; a refused row on a re-auth or step-up grant is a post-verdict
+  denial answered like a wrong code, never 503) writes its audit row(s)
   through the transaction-scoped store as the LAST statements of its own
   transaction, via `withAuditedMutation` (`mutation_audit_tx.go`). A write that
   does not persist (error or panic) returns `ErrMutationAuditUnavailable` and the
