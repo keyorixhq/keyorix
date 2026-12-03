@@ -80,9 +80,11 @@ var NamedLockOrder = []NamedLockFamily{
 	{Prefix: "sod-grant:group:", Nestable: true, Constructor: `core.sodGrantLockKey("group", ...)`},
 	{Prefix: "sod-grant:user:", Nestable: true, Constructor: `core.sodGrantLockKey("user", ...)`},
 	{Prefix: "sod-grant:machine:", Constructor: `core.sodGrantLockKey("machine", ...)`},
-	{Prefix: "connect-ref-grants:", Constructor: "core.connectRefGrantLockKey"},
 	{Prefix: "secret-dependency-graph:", Constructor: "core.secretDependencyGraphLockKey"},
 	{Prefix: "environment-secret-guard:", Constructor: "storage.EnvironmentSecretGuardLockKey"},
+	// Taken alone, as the first statement of a ref-grant delete's transaction
+	// (LockNamedKeyInTx, #4968); nothing nests with it.
+	{Prefix: "connect-ref-grant:", Constructor: "core.connectRefGrantLockKey"},
 }
 
 // namedLockFamilyOf returns key's rank in NamedLockOrder and its numeric ID

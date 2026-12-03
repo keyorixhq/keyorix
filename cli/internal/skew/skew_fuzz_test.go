@@ -1,8 +1,31 @@
 package skew
 
 import (
+	"regexp"
+	"strconv"
 	"testing"
 )
+
+// strictSemver matches plain [v]MAJOR.MINOR.PATCH with nothing after it: for such inputs
+// the expected refuse decision is derived below without parseSemver or semver.less, so a
+// defect in either cannot hide behind the oracle using the same code.
+var strictSemver = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)$`)
+
+func strictTriple(s string) ([3]int, bool) {
+	m := strictSemver.FindStringSubmatch(s)
+	if m == nil {
+		return [3]int{}, false
+	}
+	var out [3]int
+	for i := range 3 {
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return [3]int{}, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
 
 // FuzzSkewCheck fuzzes Check against arbitrary CLI/server version identity
 // tuples. Check's own doc comment (skew.go) documents the exact contract this
@@ -48,6 +71,15 @@ func FuzzSkewCheck(f *testing.F) {
 		{"not-a-version", 1, 1, "1.0.0"}, // garbage/unparseable cliVersion -> fails open to epoch check
 		{"", 0, 0, ""},                   // all empty
 		{"dev", 1, 1, "1.5.0"},           // dev build fails open (skew.go's own documented case)
+		{"1.4.1", 1, 1, "1.4.2"},         // only the patch is lower -> refuse
+		{"1.3.9", 1, 1, "1.4.0"},         // only the minor is lower -> refuse
+		{"1.5.0", 1, 1, "1.4.9"},         // minor higher, patch lower -> compatible
+		{"1.4.2", 1, 1, "1.4.2"},         // exactly at the floor -> compatible
+		{"v1.4.2", 1, 1, "1.4.3"},        // leading v, patch lower -> refuse
+		{"1.4.2-rc1", 1, 1, "1.4.3"},     // prerelease suffix ignored, patch lower -> refuse
+		{"1.4.2+build", 1, 1, "1.4.2"},   // build suffix ignored -> compatible
+		{"2.0.0", 1, 1, "1.0.0"},         // newer major than the floor -> refuse (different line)
+		{"1.4.2", 3, 1, "1.0.0"},         // CLI epoch ahead -> warn, never refuse
 	}
 	for _, s := range seeds {
 		f.Add(s.cliVersion, s.cliTargetAPI, s.serverAPI, s.serverMinCLI)
@@ -78,6 +110,14 @@ func FuzzSkewCheck(f *testing.F) {
 			if err1 == nil && err2 == nil {
 				if cliV.major != minV.major || cliV.less(minV) {
 					wantRefuse = true
+				}
+			}
+		}
+		if a, ok := strictTriple(cliVersion); ok && serverMinCLI != "" {
+			if b, ok2 := strictTriple(serverMinCLI); ok2 {
+				indep := a[0] != b[0] || a[1] < b[1] || (a[1] == b[1] && a[2] < b[2])
+				if result.Refuse != indep {
+					t.Fatalf("strict semver: Refuse = %v, independent reference %v (cli=%q min=%q)", result.Refuse, indep, cliVersion, serverMinCLI)
 				}
 			}
 		}

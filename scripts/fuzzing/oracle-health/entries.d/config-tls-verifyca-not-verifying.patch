@@ -1,0 +1,13 @@
+diff --git a/internal/config/database_tls.go b/internal/config/database_tls.go
+index 3b9c8b8977..b905392496 100644
+--- a/internal/config/database_tls.go
++++ b/internal/config/database_tls.go
+@@ -61,7 +61,7 @@ func (d *DatabaseConfig) effectiveSSLMode() string {
+ // sslModeVerifies reports whether mode makes the client verify the server's
+ // certificate chain (verify-ca) or chain and host name (verify-full).
+ func sslModeVerifies(mode string) bool {
+-	return mode == "verify-full" || mode == "verify-ca"
++	return mode == "verify-full"
+ }
+ 
+ // validSSLModes is every sslmode pgx (and libpq) accepts, weakest first. pgx

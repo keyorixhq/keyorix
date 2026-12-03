@@ -162,7 +162,9 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 	// Before the closing hints (#3523): on SQLite this audit write opens the
 	// database and creates its -wal/-shm files, so the hints that tell an
 	// operator which files to delete come after everything init created.
-	recordInitAction(cfg, configPath)
+	if err := recordInitAction(cfg, configPath); err != nil {
+		return err
+	}
 
 	fmt.Println("\nKeyorix system initialization completed successfully.")
 	fmt.Printf("Config file: %s\n", configPath)
@@ -176,23 +178,44 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 	return nil
 }
 
-// recordInitAction records `admin init` in the audit chain. On PostgreSQL it
-// does so only when the database already has its schema: opening
-// storage migrates it, and init leaves a PostgreSQL database alone until
-// `admin migrate` (#3523). Like recordAdminAction, it never fails init.
-func recordInitAction(cfg *config.Config, configPath string) {
+// recordInitAction records `admin init` in the audit chain, strictly
+// (auditAdminAction): a failed write makes init exit non-zero instead of
+// printing a note. Re-running init is safe (it keeps every file that exists),
+// so the re-run retries the record.
+//
+// It cannot be audit-first like the encryption commands: on the install init is
+// for there is no audit chain yet. Its database step creates an empty SQLite
+// file, and this write's own storage open creates the schema the event lands
+// in.
+//
+// The one exception, unrecorded by design: PostgreSQL without the schema. Init
+// leaves a PostgreSQL database alone until `admin migrate` (#3523), and writing
+// the event would migrate it (TestAdminInit_PostgresWithoutSchema_UnrecordedByDesign,
+// docs/operator/known-limitations.md). `admin migrate`, which creates the
+// schema, records its own event strictly.
+func recordInitAction(cfg *config.Config, configPath string) error {
 	description := fmt.Sprintf("ran `keyorix-server admin init` (config=%s)", configPath)
 	if isPostgresStorage(cfg) {
 		migrated, err := databaseHasAuditSchema(cfg)
-		if err != nil || !migrated {
+		if err != nil {
+			return fmt.Errorf("init completed, but cannot tell whether the database has an audit chain to record it in: %w", err)
+		}
+		if !migrated {
 			fmt.Println(description)
-			fmt.Println("note: not recorded to the audit chain: the database has no schema yet, and init leaves it alone; " +
-				"'keyorix-server admin migrate' creates it")
-			return
+			fmt.Println(initUnrecordedNote)
+			return nil
 		}
 	}
-	recordAdminAction(cfg, "admin.init", description, true)
+	if err := auditAdminAction(cfg, "admin.init", description); err != nil {
+		return fmt.Errorf("init completed, but it is not recorded in the audit chain; re-run `keyorix-server admin init` to record it (it keeps every existing file): %w", err)
+	}
+	return nil
 }
+
+// initUnrecordedNote is what init prints for recordInitAction's PostgreSQL
+// exception.
+const initUnrecordedNote = "note: not recorded to the audit chain: the database has no schema yet, and init leaves it alone; " +
+	"'keyorix-server admin migrate' creates it, and its own event is recorded"
 
 // databaseHasAuditSchema reports whether the configured database already holds
 // the audit_events table, without migrating anything.

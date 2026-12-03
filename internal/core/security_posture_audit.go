@@ -112,8 +112,8 @@ func (c *KeyorixCore) logSecurityPostureBaseline(ctx context.Context, tgt auditT
 // not take an otherwise-healthy server back down.
 //
 // #4718: the events and the new snapshot commit in ONE transaction
-// (withAuditedMutation). When the audit log refuses an event the snapshot is
-// NOT saved, so the next start diffs against the same older snapshot and
+// (withAuditedMutation), the snapshot written first and the events last (#4971).
+// When the audit log refuses an event the snapshot is NOT saved, so the next start diffs against the same older snapshot and
 // reports the change again, instead of never.
 func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snapshot map[string]string) {
 	raw, found, err := c.storage.GetSystemMetadata(ctx, securityPostureSnapshotMetadataKey)
@@ -182,11 +182,9 @@ func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snap
 		return
 	}
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		// #4971: the snapshot is saved BEFORE the audit rows, the order every other
-		// state-then-audit mutation keeps. Both commit together or not at all, so
-		// the order is not visible to the next start; it keeps the rows (whose
-		// append takes the audit chain's transaction-scoped lock on PostgreSQL,
-		// held to the end of the transaction) the last statements before the commit.
+		// The snapshot first, the events last (#4971): the audit writes are the
+		// last statements of the transaction (mutation_audit_tx.go). A refused
+		// event still rolls the snapshot back with it.
 		if out != nil {
 			if err := tx.SetSystemMetadata(ctx, securityPostureSnapshotMetadataKey, string(out)); err != nil {
 				return fmt.Errorf("failed to persist this start's snapshot: %w", err)
@@ -204,7 +202,7 @@ func (c *KeyorixCore) ReconcileSecurityPostureSnapshot(ctx context.Context, snap
 				return errSecurityPostureEventNotRecorded
 			}
 		}
-		return nil
+		return nil // without a snapshot (out == nil, logged above) the events still stand
 	}); err != nil {
 		log.Printf("security posture snapshot: the change event(s) or this start's snapshot could not be recorded, so neither was (NOT persisted -- the next start reports the change again): %v", err)
 	}

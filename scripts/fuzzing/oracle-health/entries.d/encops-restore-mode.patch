@@ -1,0 +1,13 @@
+diff --git a/internal/encryptionops/migrate_provider.go b/internal/encryptionops/migrate_provider.go
+index e6b79be68c..d80d1d26b8 100644
+--- a/internal/encryptionops/migrate_provider.go
++++ b/internal/encryptionops/migrate_provider.go
+@@ -434,7 +434,7 @@ func RestoreBackup(baseDir, backupRel, dekPath string, ks *keyfiles.SetWriter) {
+ 		restoreFailed(fmt.Errorf("the backup is not in the directory of the DEK, so it cannot be renamed into place atomically"))
+ 		return
+ 	}
+-	if err := securefiles.SecureWriteFileSync(baseDir, pendingRel, data, 0600); err != nil {
++	if err := securefiles.SecureWriteFileSync(baseDir, pendingRel, data, 0644); err != nil {
+ 		restoreFailed(fmt.Errorf("write %s: %w", pendingRel, err))
+ 		return
+ 	}
