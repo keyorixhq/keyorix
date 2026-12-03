@@ -1,0 +1,13 @@
+diff --git a/server/http/handlers/httpx/helpers.go b/server/http/handlers/httpx/helpers.go
+index 87d49b9df1..d82bb7d646 100644
+--- a/server/http/handlers/httpx/helpers.go
++++ b/server/http/handlers/httpx/helpers.go
+@@ -198,7 +198,7 @@ func MustGetHumanUser(w http.ResponseWriter, r *http.Request) (*middleware.UserC
+ // Eliminates the repeated 4-line json.NewDecoder+SendError block across handler files.
+ func MustDecodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+ 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+-		SendError(w, "InvalidJSON", ErrInvalidRequestBody, http.StatusBadRequest, nil)
++		SendError(w, "InvalidJSON", ErrInvalidRequestBody, http.StatusInternalServerError, nil)
+ 		return false
+ 	}
+ 	return true
