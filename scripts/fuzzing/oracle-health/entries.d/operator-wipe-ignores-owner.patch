@@ -1,0 +1,14 @@
+diff --git a/operator/internal/controller/keyorixsecret_controller.go b/operator/internal/controller/keyorixsecret_controller.go
+index 481bab531e..95c541b048 100644
+--- a/operator/internal/controller/keyorixsecret_controller.go
++++ b/operator/internal/controller/keyorixsecret_controller.go
+@@ -1065,9 +1065,6 @@ func (r *KeyorixSecretReconciler) wipeTargetSecret(ctx context.Context, ks *secr
+ 	if secret.Labels[ManagedByLabel] != ManagedByValue {
+ 		return nil
+ 	}
+-	if !metav1.IsControlledBy(&secret, ks) {
+-		return nil
+-	}
+ 	return client.IgnoreNotFound(r.Delete(ctx, &secret))
+ }
+ 
