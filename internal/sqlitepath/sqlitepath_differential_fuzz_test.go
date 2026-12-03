@@ -150,7 +150,11 @@ func FuzzDatabaseFileMatchesSQLite(f *testing.F) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		f.Fatal(err)
 	}
-	realBase, err := filepath.EvalSymlinks(base)
+	// The path mapping uses the temp root, not the 24-deep base: a path that climbs out
+	// with "..", once cleaned, no longer starts with base, and where the temp dir sits
+	// behind a symlink (macOS /tmp -> /private/tmp) it was then compared unmapped
+	// against SQLite's resolved path.
+	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -185,7 +189,7 @@ func FuzzDatabaseFileMatchesSQLite(f *testing.F) {
 		if !ok {
 			return
 		}
-		if msg := checkDatabaseFileAgrees(dsn, base, realBase, opened); msg != "" {
+		if msg := checkDatabaseFileAgrees(dsn, root, realRoot, opened); msg != "" {
 			t.Fatalf("%s\n  dsn: %q", msg, dsn)
 		}
 	})
