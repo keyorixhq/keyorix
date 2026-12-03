@@ -590,10 +590,18 @@ const SectionCard: React.FC<SectionCardProps> = ({ title, children }) => (
 // A framework selector tab bar filters the view to a single framework and shows
 // a per-framework compliance score — the "compliance mapping reports" Q3 feature.
 const NA_META = { label: 'N/A', color: 'var(--text-muted)', bg: 'var(--bg-muted)' };
-const STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
+const STATUS_META: Record<string, { label: string; color: string; bg: string; title?: string }> = {
     pass: { label: 'Pass', color: 'var(--success)', bg: 'var(--success-subtle)' },
     gap: { label: 'Gap', color: 'var(--error)', bg: 'var(--error-subtle)' },
     not_configured: NA_META,
+    // The server's ControlStatusUnknown: the control's evidence collection failed. Shown as
+    // a warning, never as a neutral "N/A", so a failed collection cannot read as nothing to see.
+    unknown: {
+        label: 'Unknown',
+        color: 'var(--warning)',
+        bg: 'var(--warning-subtle)',
+        title: 'Evidence could not be collected; check the server log',
+    },
     // Added 2026-09-07 alongside the backend's ControlStatusPartiallyEvaluated:
     // a mix of evaluated/not-yet-evaluated members, distinct from a clean Pass.
     partially_evaluated: { label: 'Partial', color: 'var(--warning)', bg: 'var(--warning-subtle)' },
@@ -795,7 +803,7 @@ const ControlMatrixPanel: React.FC = () => {
             ) : (
                 <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
                     {visibleControls.map((c) => {
-                        const s = STATUS_META[c.status] ?? NA_META;
+                        const s: (typeof STATUS_META)[string] = STATUS_META[c.status] ?? NA_META;
                         return (
                             <li
                                 key={c.id}
@@ -805,6 +813,7 @@ const ControlMatrixPanel: React.FC = () => {
                                 <span
                                     className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium shrink-0 mt-0.5"
                                     style={{ color: s.color, backgroundColor: s.bg }}
+                                    title={s.title}
                                 >
                                     {s.label}
                                 </span>

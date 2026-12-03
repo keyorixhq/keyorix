@@ -585,6 +585,33 @@ describe('CompliancePage posture panel', () => {
         expect(score.style.color).toBe('var(--warning)');
     });
 
+    const matrixControl = (id: string, status: string) => ({
+        id,
+        name: `Control ${id}`,
+        area: 'a',
+        status: status as any,
+        detail: '',
+        frameworks: { iso27001: [`A.${id}`], soc2: [], nis2: [], dora: [], ens: [] },
+    });
+
+    // WEB-COMPLIANCE-UNKNOWN-1: the server sends status "unknown" when a control's evidence
+    // could not be collected (ControlStatusUnknown). It must not read as a neutral "N/A".
+    it('renders a control whose evidence could not be collected as Unknown in the warning tone, not N/A', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 1, pass: 0, gap: 0, notConfigured: 0 },
+            controls: [matrixControl('1', 'unknown')],
+        });
+        render(<CompliancePage />);
+
+        const badge = await screen.findByText('Unknown');
+        expect(badge.style.color).toBe('var(--warning)');
+        expect(badge.style.backgroundColor).toBe('var(--warning-subtle)');
+        expect(badge).toHaveAttribute('title', 'Evidence could not be collected; check the server log');
+        expect(screen.queryByText('N/A')).not.toBeInTheDocument();
+    });
+
     it('pluralizes the remediation note and renders a fallback N/A badge for an unrecognized control status', async () => {
         (complianceApi.getPosture as any).mockResolvedValue(posture);
         (complianceApi.getControls as any).mockResolvedValue({
@@ -624,12 +651,13 @@ describe('CompliancePage posture panel', () => {
                     frameworks: { iso27001: ['A.4'], soc2: [], nis2: [], dora: [], ens: [] },
                 },
                 {
-                    // The API contract only documents pass/gap/not_configured, but the matrix
-                    // falls back to an "N/A" badge for anything else rather than crashing.
+                    // A status string this build does not know (a future server value) falls
+                    // back to an "N/A" badge rather than crashing. "unknown" is NOT such a
+                    // value: it has its own entry, see the Unknown test above.
                     id: '5',
                     name: 'C5',
                     area: 'a',
-                    status: 'unknown' as any,
+                    status: 'some_future_status' as any,
                     detail: '',
                     frameworks: { iso27001: ['A.5'], soc2: [], nis2: [], dora: [], ens: [] },
                 },
