@@ -383,12 +383,14 @@ func TestEndImpersonation_LogsDurationAndActionCount(t *testing.T) {
 		ID: 99, UserID: 2, ImpersonatedBy: &admin, ImpersonationStartedAt: &started,
 	}, nil)
 	store.On("CountImpersonatedActions", uint(2), uint(1), started).Return(int64(3), nil)
-	store.On("LogAuditEvent", ctx, mock.MatchedBy(func(e *models.AuditEvent) bool {
+	// The owed row's append runs on its own bounded context (audit_owed.go).
+	store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool {
 		return e.EventType == EventImpersonationEnd && e.Impersonation &&
 			strings.Contains(e.Diff, `"action_count":3`) &&
 			strings.Contains(e.Diff, `"duration_seconds":120`)
 	})).Return(nil)
 	store.On("DeleteSession", ctx, uint(99)).Return(nil)
+	store.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil).Maybe() // #4718: ending an impersonation owes its row
 
 	gotAdminID, err := c.EndImpersonation(ctx, "tok")
 	if err != nil {

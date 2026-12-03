@@ -6,12 +6,15 @@
 package handlers
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/keyorixhq/keyorix/internal/core"
 )
 
 // SAMLMetadata handles GET /auth/saml/{provider}/metadata — the SP metadata XML the IdP
@@ -80,7 +83,13 @@ func (h *AuthHandler) CompleteSAML(w http.ResponseWriter, r *http.Request) {
 		r.Context(), provider, r, relayState, r.Header.Get("User-Agent"), clientIP(r))
 	if err != nil {
 		msg := err.Error()
-		if scopeMsg, ok := ssoRoleScopeErrorMessage(err); ok {
+		if errors.Is(err, core.ErrMutationAuditUnavailable) {
+			// #4718: the login's audit row was refused, so core rolled the session
+			// (and a JIT account) back. A redirect has no status, so the fragment
+			// carries the refusal's fixed sentence, never the wrapped cause.
+			log.Printf("SAML login via provider %q refused, audit log unavailable: %v", provider, err)
+			msg = core.MutationAuditUnavailableMessage
+		} else if scopeMsg, ok := ssoRoleScopeErrorMessage(err); ok {
 			log.Printf("SAML login via provider %q refused by the role-scope check: %v", provider, err)
 			msg = scopeMsg
 		} else if !isSafeSSOError(msg) {
