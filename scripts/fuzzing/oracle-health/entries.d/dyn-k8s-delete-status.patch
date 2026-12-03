@@ -1,0 +1,13 @@
+diff --git a/internal/dynamic/kubernetes.go b/internal/dynamic/kubernetes.go
+index 20b8593871..bf1ca1b644 100644
+--- a/internal/dynamic/kubernetes.go
++++ b/internal/dynamic/kubernetes.go
+@@ -560,7 +560,7 @@ func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name s
+ 		return fmt.Errorf("not authorized (HTTP %d) — the caller needs delete on secrets in %s (required when revocable is true)", resp.StatusCode, namespace)
+ 	}
+ 	if !isK8sSuccess(resp.StatusCode) {
+-		return fmt.Errorf("delete Secret returned HTTP %d", resp.StatusCode)
++		return nil
+ 	}
+ 	return nil
+ }
