@@ -70,6 +70,36 @@ func TestSecurityTxtIsValidRFC9116(t *testing.T) {
 	}
 }
 
+// Every Contact in security.txt must be a channel SECURITY.md itself offers, so
+// the published file cannot drift into advertising an address the policy does
+// not own. SECURITY.md says security@keyorix.com is the only security address
+// and also mentions another one as "not ours", so a plain substring match would
+// accept it: the address must appear in bold (as the policy declares it) and a
+// URL as a link target.
+func TestSecurityTxtContactsMatchSecurityPolicy(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "docs", "security", "security.txt"))
+	if err != nil {
+		t.Fatalf("read security.txt: %v", err)
+	}
+	policy, err := os.ReadFile(filepath.Join("..", "SECURITY.md"))
+	if err != nil {
+		t.Fatalf("read SECURITY.md: %v", err)
+	}
+	contacts := parseSecurityTxt(string(raw))["Contact"]
+	if len(contacts) == 0 {
+		t.Fatal("security.txt has no Contact field")
+	}
+	for _, c := range contacts {
+		want := "(" + c + ")"
+		if addr, ok := strings.CutPrefix(c, "mailto:"); ok {
+			want = "**" + addr + "**"
+		}
+		if !strings.Contains(string(policy), want) {
+			t.Errorf("security.txt: Contact %q is not offered by SECURITY.md (looked for %s)", c, want)
+		}
+	}
+}
+
 // parseSecurityTxt returns field name -> values, skipping comments and blanks.
 func parseSecurityTxt(s string) map[string][]string {
 	out := map[string][]string{}
