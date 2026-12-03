@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/dialer.go b/internal/netutil/dialer.go
+index b26c055fdc..36b7f1528a 100644
+--- a/internal/netutil/dialer.go
++++ b/internal/netutil/dialer.go
+@@ -180,7 +180,7 @@ var privateNetworkCIDRs = func() []*net.IPNet {
+ 		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", // NOSONAR -- RFC-1918
+ 		"127.0.0.0/8",    // loopback
+ 		"0.0.0.0/8",      // NOSONAR -- RFC 1122 "this network"; many kernels (Linux included) treat a connect() to 0.0.0.0 as a connect to loopback, making it a live SSRF bypass, not merely a non-routable curiosity
+-		"169.254.0.0/16", // NOSONAR -- link-local / cloud IMDS
++		"169.254.0.0/17", // NOSONAR -- link-local / cloud IMDS
+ 		"100.64.0.0/10",  // NOSONAR -- shared address space (RFC 6598)
+ 		"::1/128",        // IPv6 loopback
+ 		"fc00::/7",       // IPv6 unique local

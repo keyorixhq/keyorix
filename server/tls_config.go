@@ -7,28 +7,35 @@ import (
 	"os"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/tlsmetrics"
-	"github.com/keyorixhq/keyorix/internal/tlsreload"
 	"golang.org/x/crypto/acme/autocert"
 )
 
 func createTLSConfig(cfg *config.Config) (*tls.Config, error) {
-	if cfg.Server.HTTP.TLS.AutoCert {
+	return createHTTPTLSConfig(cfg, servercert.Events{})
+}
+
+// createHTTPTLSConfig is createTLSConfig with the byo reload events (audit).
+func createHTTPTLSConfig(cfg *config.Config, ev servercert.Events) (*tls.Config, error) {
+	if cfg.Server.HTTP.TLS.AutoCert && cfg.Server.Certificates.Source != config.CertSourceBYO {
 		// AutoCert mode builds its tls.Config separately, from the autocert.Manager
 		// (see buildAutoCertTLSConfig) — it still gets the same hardening applied.
+		// Under source byo, servercert refuses auto_cert below.
 		return nil, nil
 	}
 
 	// The certificate is served through tlsreload so a pair rotated on disk is
-	// picked up without a restart; a pair that does not load still fails here.
-	reloader, err := tlsreload.New(cfg.Server.HTTP.TLS.CertFile, cfg.Server.HTTP.TLS.KeyFile)
+	// picked up without a restart; a pair that does not load (or, under source
+	// byo, does not pass ADR-126 2.5) still fails here.
+	getCert, err := servercert.ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", ev)
 	if err != nil {
 		return nil, err
 	}
 
 	// MinVersion here is the floor before hardening; applyTLSHardening sets the
 	// final MinVersion (TLS 1.2, or 1.3 in strict mode) on every path.
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: tlsmetrics.Wrap(tlsmetrics.HTTP, reloader.GetCertificate), VerifyConnection: tlsmetrics.ObserveHandshake(tlsmetrics.HTTP)}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: tlsmetrics.Wrap(tlsmetrics.HTTP, getCert), VerifyConnection: tlsmetrics.ObserveHandshake(tlsmetrics.HTTP)}
 	if err := applyTLSHardening(tlsConfig, cfg.Server.HTTP.TLS, cfg.Server.HTTP.TLSMode); err != nil {
 		return nil, err
 	}

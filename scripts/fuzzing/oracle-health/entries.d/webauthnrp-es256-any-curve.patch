@@ -1,0 +1,14 @@
+diff --git a/internal/webauthnrp/attestation_alg.go b/internal/webauthnrp/attestation_alg.go
+index d1cb0f3031..721d1b14ec 100644
+--- a/internal/webauthnrp/attestation_alg.go
++++ b/internal/webauthnrp/attestation_alg.go
+@@ -91,7 +91,8 @@ func checkStatementKeyAlg(format string, stmt map[string]any) error {
+ func attestationKeyMatchesAlg(alg webauthncose.COSEAlgorithmIdentifier, pub any) bool {
+ 	switch alg {
+ 	case webauthncose.AlgES256, webauthncose.AlgESP256:
+-		return ecdsaOn(pub, elliptic.P256())
++		_, ok := pub.(*ecdsa.PublicKey)
++		return ok
+ 	case webauthncose.AlgES384, webauthncose.AlgESP384:
+ 		return ecdsaOn(pub, elliptic.P384())
+ 	case webauthncose.AlgES512, webauthncose.AlgESP512:

@@ -6,8 +6,9 @@ package core
 // it), the lockout costs what a wrong credential costs, and no usable session
 // exists. A write may have committed before it panicked, so each case runs
 // twice: the panic in place of the call (what FaultyStorage injects) and the
-// panic after the real call committed. A committed mark stays burned; a
-// committed session row is deleted and its token never returned.
+// panic after the real call ran. A committed mark stays burned. The session
+// insert runs inside the login's audited transaction (#4718), so a panic after
+// it rolls the row back: no row, nothing to revoke, no token returned.
 //
 // The HTTP-level proof for /auth/login and /auth/mfa/verify is
 // server/http/handlers' login_lockout_no_oracle_test.go, through
@@ -69,6 +70,9 @@ func (s *panicLoginWriteStorage) CreateSession(next corestorage.Storage, ctx con
 // wrap returns inner decorated with panicLoginWriteStorage's overrides.
 func (s *panicLoginWriteStorage) wrap(inner corestorage.Storage) corestorage.Storage {
 	return hooked(inner, &storeHooks{
+		// WrapTx: the session insert runs inside the login's audited transaction
+		// (mintAuditedLoginSession), so the panic must reach the tx handle too.
+		WrapTx:           true,
 		MarkTOTPStepUsed: s.MarkTOTPStepUsed,
 		CreateSession:    s.CreateSession,
 	})
@@ -163,8 +167,10 @@ func testVerifyMFALoginWritePanic(t *testing.T, method string, afterCommit bool)
 	sessions, grants, tokens := countLoginArtifacts(t, pdb)
 	assert.Zero(t, sessions+grants+tokens, "a denied login leaves no session, grant or step-up token")
 	if method == "CreateSession" && afterCommit {
-		assert.EqualValues(t, 1, auditCount(t, pdb, EventUndeliveredSessionRevoked),
-			"the row that committed before the panic must be deleted and audited")
+		// The insert runs inside the login's audited transaction (#4718), so the
+		// panic rolls the row back with it: there is no committed row to revoke.
+		assert.Zero(t, auditCount(t, pdb, EventUndeliveredSessionRevoked),
+			"the session insert never committed, so nothing was revoked")
 	}
 
 	// Replay, on a core with room under the lockout: the same code on a fresh
@@ -239,7 +245,8 @@ func testFinishWebAuthnLoginWritePanic(t *testing.T, afterCommit bool) {
 	sessions, grants, tokens := countLoginArtifacts(t, pdb)
 	assert.Zero(t, sessions+grants+tokens, "a denied login leaves no session, grant or step-up token")
 	if afterCommit {
-		assert.EqualValues(t, 1, auditCount(t, pdb, EventUndeliveredSessionRevoked))
+		// Rolled back with the login's audited transaction (#4718): nothing to revoke.
+		assert.Zero(t, auditCount(t, pdb, EventUndeliveredSessionRevoked))
 	}
 }
 
@@ -275,6 +282,7 @@ func testFinishWebAuthnPasswordlessLoginWritePanic(t *testing.T, afterCommit boo
 	sessions, grants, tokens := countLoginArtifacts(t, pdb)
 	assert.Zero(t, sessions+grants+tokens, "a denied login leaves no session, grant or step-up token")
 	if afterCommit {
-		assert.EqualValues(t, 1, auditCount(t, pdb, EventUndeliveredSessionRevoked))
+		// Rolled back with the login's audited transaction (#4718): nothing to revoke.
+		assert.Zero(t, auditCount(t, pdb, EventUndeliveredSessionRevoked))
 	}
 }

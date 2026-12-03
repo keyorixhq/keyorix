@@ -361,6 +361,66 @@ func (c *KeyorixCore) enforceSessionLimitBestEffort(ctx context.Context, userID 
 	})
 }
 
+// mintAuditedLoginSession is mintLoginSession for a login whose success row must
+// commit with its session (#4718, AUDIT-FAILCLOSED-LOGIN-1): the insert and the rows
+// that audit writes through tgt run in ONE withAuditedMutation, the rows last
+// (insertAuditedSession). A row the audit log refuses rolls the session back, and the
+// error wraps ErrMutationAuditUnavailable: no session exists and none is delivered.
+// A panic rolls the transaction back and is denied like mintLoginSession's
+// (ErrLoginWritePanicked), with nothing to revoke.
+func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (session *models.Session, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("SECURITY: login session write for user %d panicked after the credential matched; "+
+				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
+			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, r)
+		}
+	}()
+	row, err := c.newSessionRow(userID, userAgent, ip, false)
+	if err != nil {
+		return nil, err
+	}
+	session, err = c.insertAuditedSession(ctx, row, ip, "login", audit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create session: %w", err)
+	}
+	c.enforceSessionLimitBestEffort(ctx, userID)
+	return session, nil
+}
+
+// insertAuditedSession inserts row and the audit rows that audit writes through tgt
+// in ONE withAuditedMutation. The rule of session_undelivered.go still holds: an
+// insert error inside the transaction rolls it back, so nothing landed, and only a
+// lost commit acknowledgement (errAuditCommitUnacknowledged) can hide a committed
+// row. That row is read back by its token, delivered if present (its audit rows are
+// forwarded off-box only then), and the error stands otherwise.
+func (c *KeyorixCore) insertAuditedSession(ctx context.Context, row *models.Session, ip, origin string, audit func(tgt auditTarget)) (*models.Session, error) {
+	token, userID := row.SessionToken, row.UserID
+	var created *models.Session
+	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		s, err := tx.CreateSession(ctx, row)
+		if err != nil {
+			return err
+		}
+		created = s
+		audit(tgt)
+		return nil
+	})
+	if err == nil {
+		return created, nil
+	}
+	if _, ok := errors.AsType[*errAuditCommitUnacknowledged](err); !ok {
+		return nil, err
+	}
+	landed := c.sessionWriteLanded(ctx, token, userID, ip, origin, err)
+	if landed == nil {
+		return nil, err
+	}
+	c.flushDeliveredAudit(err)
+	row.ID, row.SessionToken = landed.ID, token
+	return row, nil
+}
+
 // newSessionRow builds (does not write) a session row for userID: fresh token
 // and family, the configured access window and absolute ceiling, the device
 // fields, and the setup-only cap. mintSessionWith inserts it through

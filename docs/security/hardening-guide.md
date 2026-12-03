@@ -472,10 +472,31 @@ option there, but it does not bundle the key-material files.
   pull` against the specific OCI reference (not the GitHub packages API, which
   does not reliably enumerate OCI-chart artifacts) and check the digest
   against what you expect.
+- **Verify the release files themselves** (checksums, cosign signature, SBOMs,
+  provenance) with the steps in
+  [verifying-releases.md](../operator/verifying-releases.md). The release
+  v0.97.0 binaries carry **no** update-signing public key
+  (issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889): the release
+  signing keys do not exist yet), so that guide, not a signed bundle, is how you
+  establish what you downloaded.
 - **For air-gapped installs, verify update bundles**
-  (`keyorix bundle verify`) against the embedded, pinned `ed25519` public
-  key before `import` — this is the offline equivalent of image-digest
-  verification, and skipping it defeats the entire point of a signed bundle.
+  (`keyorix bundle verify`) before `import` — this is the offline equivalent
+  of image-digest verification, and skipping it defeats the entire point of a
+  signed bundle. The check is against an `ed25519` public key compiled into the
+  `keyorix` binary at build time; there is no flag or environment variable that
+  supplies a key at run time. The published v0.97.0 binaries embed none, so
+  `keyorix bundle verify` refuses every bundle there (`no trusted keys configured
+  for purpose (update)`). To use it you build the CLI yourself with the key you
+  trust (the `<key-id>=<base64 public key>` value `keyorix trust keygen` prints),
+  and keep that binary for as long as you verify bundles with that key. From the
+  v0.97.0 source, `make build-cli TRUST_UPDATE_KEYS=...` does **not** embed the
+  key (the v0.97.0 Makefile never passes it to the CLI build, so you would get a
+  binary that still trusts no key). Build it directly instead:
+  `cd cli && GOWORK=off go build -ldflags "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=<key-id>=<base64 public key>" -o keyorix .`.
+  `make build-cli TRUST_UPDATE_KEYS=...` works only from a checkout that contains
+  the fix (#4890: `main` after 2026-12-01 and the first release after v0.97.0).
+  Caveat (2026-12-02): see [embedded-keys-caveat.md](embedded-keys-caveat.md).
+  <!-- EMBEDDED-KEY-CAVEAT -->
 - **Pin a release tag, not `latest`**, in production
   (`docker-compose.yml` image tags) — `latest` makes an upgrade
   non-reproducible and complicates rollback.

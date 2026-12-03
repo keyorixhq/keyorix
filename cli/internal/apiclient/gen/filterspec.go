@@ -260,6 +260,10 @@ var keptPaths = []string{
 	"/api/v1/admin/usage",
 	"/api/v1/admin/billing/report",
 	"/api/v1/projects/{id}/machine-identities/migrate-from-user",
+	// MFA-RESET-CLI-1 -- `keyorix mfa-reset` (two-admin MFA reset).
+	"/api/v1/mfa-reset-requests",
+	"/api/v1/mfa-reset-requests/{id}/approve",
+	"/api/v1/mfa-reset-requests/{id}/cancel",
 }
 
 func main() {

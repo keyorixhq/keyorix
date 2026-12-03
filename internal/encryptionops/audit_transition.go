@@ -55,7 +55,8 @@ func (a *auditKeyChange) close() {
 	}
 }
 
-// prepare is the encryption.AuditKeyChangePrepare callback.
+// prepare is the audit half of the encryption.AuditKeyChangePrepare callback
+// (kekEpochChange.prepareWith).
 func (a *auditKeyChange) prepare(newKey []byte, newKeyVersion string) error {
 	if a.core == nil {
 		return nil

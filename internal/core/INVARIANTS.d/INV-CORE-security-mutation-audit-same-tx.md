@@ -21,9 +21,14 @@
   config create (with its insecure-transport row) / classify / enable and lease renew,
   membership invite and every transition except to revoked, Connect ref-grant create and the
   delete of a connector's LAST grant (it unscopes the connector), break-glass review,
-  access-review attest, anomaly acknowledge, audit-chain re-encoding, the security-posture
+  access-review attest, anomaly acknowledge, an anomaly marked alerted with its
+  security.anomaly_detected row (AUDIT-FAILCLOSED-TAILS-1), audit-chain re-encoding, the security-posture
   snapshot with its change events, and the soft-delete, compliance-record and login-attempt
-  purges) writes its audit row(s)
+  purges; since AUDIT-FAILCLOSED-MFA-1 (#4718, #4963), MFA enrolment start, activation, disable
+  and recovery-code regeneration, passkey registration and removal, the WebAuthn re-auth grant,
+  the restricted-read step-up grant, and the out-of-band display record of an MFA-reset or
+  reissued one-time password; a refused row on a re-auth or step-up grant is a post-verdict
+  denial answered like a wrong code, never 503) writes its audit row(s)
   through the transaction-scoped store as the LAST statements of its own
   transaction, via `withAuditedMutation` (`mutation_audit_tx.go`). A write that
   does not persist (error or panic) returns `ErrMutationAuditUnavailable` and the
@@ -71,8 +76,17 @@
   PostgreSQL pg-gated), and the static guard `internal/core/guards`
   `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt` (a committed change that discards
   its post-commit audit writer's result; exemptions in `docs/audit-discard-exempt.d/`).
+  Since AUDIT-FAILCLOSED-LOGIN-1 (#4718): a login completed by TOTP / recovery code /
+  WebAuthn / passkey / SAML / OIDC commits its session with its login row
+  (`mintAuditedLoginSession`), as do SSO JIT provisioning, impersonation start, the
+  setup-link spend, and the invitation accept's account and accept steps (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
+  `TestCompleteSAML_LoginRowRefused_NoSession`,
+  `TestProvisionSSOUser_JITRowRefused_NoAccountAndNoSession`,
+  `TestStartImpersonation_RefusedWhenItsRowIsRefused`,
+  `TestCompleteInvitationAccept_AcceptRowRefused_Undone`).
   **Not covered**: the rows the inventory's "Remaining" section lists with a
   reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
-  whole, the login/setup family); a new grant path that does not use
+  whole, MFA/WebAuthn credential lifecycle and step-up, the password-setup consume
+  pending its split decision); a new grant path that does not use
   `withAuditedMutation` is detected only in the shape the post-commit discard guard
   recognises (its doc comment lists what it does not see).

@@ -92,8 +92,18 @@ RUN set -- \
 # round should attempt — tracked as a follow-up. In the meantime we keep Alpine but
 # strip the `apk` package manager (binary + package db) once the packages we need
 # are installed, so RCE inside this container can no longer `apk add` extra tooling.
+#
+# libcrypto3/libssl3 (busybox wget, used by the HEALTHCHECK and entrypoint.sh,
+# links them) are floored to the fixed OpenSSL, the same floor as web/Dockerfile.
+# The apk database is deleted below, so the nightly trivy gate cannot see OS
+# packages in this image: this floor is the only protection, and
+# deploy/web_dockerfile_floors_test.go keeps it in place (the floors must stay
+# single-quoted, `pkg>=ver-rN`, sorted, on this one line):
+#   libcrypto3 >= 3.5.10-r0  CVE-2026-107494/124709 (HIGH)
+#   libssl3    >= 3.5.10-r0  CVE-2026-107494/124709 (HIGH)
+# Drop a floor once a refreshed base digest ships the fixed version.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache ca-certificates tzdata && \
+RUN apk add --no-cache --upgrade 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' ca-certificates tzdata && \
     rm -rf /sbin/apk /etc/apk /lib/apk /usr/share/apk /var/cache/apk && \
     addgroup -g 1001 keyorix && \
     adduser -D -s /bin/sh -u 1001 -G keyorix keyorix

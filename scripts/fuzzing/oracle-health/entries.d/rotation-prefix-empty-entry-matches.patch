@@ -1,0 +1,14 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..de0bbf9570 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -75,9 +75,6 @@ func PrefixAllowed(allowed []string, ref string) bool {
+ 		return true
+ 	}
+ 	for _, p := range allowed {
+-		if p == "" {
+-			continue
+-		}
+ 		if ref == p {
+ 			return true
+ 		}

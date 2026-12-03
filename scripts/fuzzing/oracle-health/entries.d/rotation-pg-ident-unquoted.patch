@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/postgres.go b/internal/rotation/postgres.go
+index 8909e9c7fe..2ce069b897 100644
+--- a/internal/rotation/postgres.go
++++ b/internal/rotation/postgres.go
+@@ -94,7 +94,7 @@ func (e *PostgresExecutor) Rotate(ctx context.Context, ref, newValue string) err
+ 
+ 	// DDL can't bind parameters; quote the identifier and the password literal so neither
+ 	// can escape the statement.
+-	sql := fmt.Sprintf("ALTER ROLE %s WITH PASSWORD %s", quoteIdentifier(ref), quoteLiteral(newValue))
++	sql := fmt.Sprintf("ALTER ROLE %s WITH PASSWORD %s", ref, quoteLiteral(newValue))
+ 	if err := c.Exec(ctx, sql); err != nil {
+ 		// The new password is a quoted literal in sql; a driver error can echo the
+ 		// failing statement (e.g. a syntax error near the literal) verbatim. Redact

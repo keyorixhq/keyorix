@@ -1,0 +1,13 @@
+diff --git a/server/wire_sso.go b/server/wire_sso.go
+index 3484831c62..eca677c908 100644
+--- a/server/wire_sso.go
++++ b/server/wire_sso.go
+@@ -178,7 +178,7 @@ func noDiscoveryCrossOriginRedirect(req *http.Request, via []*http.Request) erro
+ 		return fmt.Errorf("sso idp: refusing redirect after %d hops", len(via))
+ 	}
+ 	prev := via[len(via)-1].URL
+-	if !strings.EqualFold(req.URL.Host, prev.Host) {
++	if false && !strings.EqualFold(req.URL.Host, prev.Host) {
+ 		return fmt.Errorf("sso idp: refusing cross-host redirect to %q", req.URL.Host)
+ 	}
+ 	if prev.Scheme == "https" && req.URL.Scheme != "https" {

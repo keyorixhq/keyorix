@@ -37,6 +37,10 @@ func FuzzVerifyIDToken(f *testing.F) {
 	// never holds that private key, so it is the sound set of tokens that may
 	// legitimately verify (see the rejection invariant below).
 	trustedKeySigned := map[string]bool{}
+	// mustReject records the exact tokens this harness signed with the trusted key
+	// but with one claim or header made invalid: signed correctly, so only the claim
+	// checks stand between them and a login.
+	mustReject := map[string]string{}
 	sign := func(signKey *rsa.PrivateKey, kid string, claims jwt.MapClaims) string {
 		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 		tok.Header["kid"] = kid
@@ -67,27 +71,63 @@ func FuzzVerifyIDToken(f *testing.F) {
 
 	wrongNonce := base()
 	wrongNonce["nonce"] = "N2"
+	mustReject[sign(key, "kid-1", wrongNonce)] = "wrong nonce"
 	f.Add(sign(key, "kid-1", wrongNonce))
 
 	wrongAud := base()
 	wrongAud["aud"] = "other-client"
+	mustReject[sign(key, "kid-1", wrongAud)] = "wrong audience"
 	f.Add(sign(key, "kid-1", wrongAud))
 
 	wrongIss := base()
 	wrongIss["iss"] = "https://evil.test"
+	mustReject[sign(key, "kid-1", wrongIss)] = "wrong issuer"
 	f.Add(sign(key, "kid-1", wrongIss))
 
 	expired := base()
 	expired["exp"] = time.Now().Add(-2 * time.Hour).Unix()
+	mustReject[sign(key, "kid-1", expired)] = "expired"
 	f.Add(sign(key, "kid-1", expired))
 
 	noSub := base()
 	delete(noSub, "sub")
+	mustReject[sign(key, "kid-1", noSub)] = "no subject"
 	f.Add(sign(key, "kid-1", noSub))
 
 	multiAudNoAzp := base()
 	multiAudNoAzp["aud"] = []string{"client-1", "other-trusted"}
+	mustReject[sign(key, "kid-1", multiAudNoAzp)] = "multiple audiences without azp"
 	f.Add(sign(key, "kid-1", multiAudNoAzp)) // multi-aud without azp — must be rejected
+
+	badAzp := base()
+	badAzp["aud"] = []string{"client-1", "other-trusted"}
+	badAzp["azp"] = "other-trusted"
+	mustReject[sign(key, "kid-1", badAzp)] = "azp names another party"
+	f.Add(sign(key, "kid-1", badAzp))
+
+	noExp := base()
+	delete(noExp, "exp")
+	mustReject[sign(key, "kid-1", noExp)] = "no exp claim"
+	f.Add(sign(key, "kid-1", noExp))
+
+	blankSub := base()
+	blankSub["sub"] = "  "
+	mustReject[sign(key, "kid-1", blankSub)] = "blank subject"
+	f.Add(sign(key, "kid-1", blankSub))
+
+	futureIat := base()
+	futureIat["iat"] = time.Now().Add(2 * time.Hour).Unix()
+	mustReject[sign(key, "kid-1", futureIat)] = "iat in the future"
+	f.Add(sign(key, "kid-1", futureIat))
+
+	critTok := jwt.NewWithClaims(jwt.SigningMethodRS256, base())
+	critTok.Header["kid"] = "kid-1"
+	critTok.Header["crit"] = []string{"exp"}
+	if cs, cerr := critTok.SignedString(key); cerr == nil {
+		trustedKeySigned[cs] = true
+		mustReject[cs] = "unknown crit header"
+		f.Add(cs)
+	}
 
 	f.Add(sign(other, "kid-1", base()))     // untrusted signing key
 	f.Add(sign(key, "kid-unknown", base())) // unknown kid
@@ -120,6 +160,12 @@ func FuzzVerifyIDToken(f *testing.F) {
 				t.Fatalf("verifyIDToken returned an error but a non-empty subject: sub=%q err=%v raw=%q", sub, verr, raw)
 			}
 			return
+		}
+		if why, bad := mustReject[raw]; bad {
+			t.Fatalf("verifyIDToken accepted a correctly signed token that must be rejected (%s): sub=%q", why, sub)
+		}
+		if raw == valid && sub != "okta|123" {
+			t.Fatalf("verifyIDToken returned subject %q for the valid token", sub)
 		}
 		if sub == "" {
 			t.Fatalf("verifyIDToken returned success (nil error) with an empty subject: raw=%q", raw)

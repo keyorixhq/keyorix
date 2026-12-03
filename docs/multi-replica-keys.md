@@ -293,6 +293,11 @@ keys, the new `KEYORIX_MASTER_PASSWORD`; `kubectl create secret generic --from-f
 `--from-literal`) and switch both names in one `helm upgrade`
 (`server.keysSecret.name`, `auth.existingSecret`). The old key Secret still opens with the old
 password: delete it, and its copies, once the new pair is verified, or the change bought nothing.
+The DEK epoch cannot tell the old pair from the new one, so the database also records a KEK epoch
+(`kek.epoch`, `internal/encryption/kek_epoch.go`, #4992): `rotate-kek` and `migrate-provider` move it
+once the new key files are committed, and a pod that starts with the old key Secret and old password
+is refused (`this server's KEK is not the KEK the database is under`) before it signs any audit
+checkpoint. Before this, such a pod started and left `audit verify` BROKEN on every replica.
 
 `admin encryption migrate-provider` re-wraps the DEK for another KEK provider (there is no
 separate `rewrap` command; `RewrapDEK` is its step). It works in a workspace the same way, but the
@@ -309,7 +314,8 @@ deployed through Helm yet.
 | 3, after the rename | `ws/data.key` is the new DEK | step 4 (`export` refuses while a `.pending` file is present) |
 | 4 | `ws` holds the new key set; the Secret may not exist yet | run `export` / `kubectl create` again (`--out` refuses an existing file: choose a new name) |
 | 5 | some pods on each Secret | pods on `keyorix-keys-1` are refused (epoch); finish the `helm upgrade`. A `helm rollback` to the old revision points at the old Secret and is refused the same way: never a stale write |
-| `rotate-kek`, any step | the database is untouched and the DEK unchanged; the old key Secret + old password still open it | if `ws` holds a `.pending` file or the new set was never exported, discard `ws` and start over from the current key Secret; otherwise finish steps 4–5 with the new pair |
+| `rotate-kek`, before its key files commit | the DEK is unchanged; the database holds the audit key transition and `kek.epoch.next` for the new KEK, but its KEK epoch is still the old one, so the old key Secret + old password still start | discard `ws` and start over from the current key Secret (the next `rotate-kek` replaces both records) |
+| `rotate-kek`, after its key files commit | `ws` holds the new pair; the KEK epoch may still be the old one if the command stopped before its last database step | finish steps 4–5 with the new pair: the first pod on it completes the KEK epoch, and from then on pods on the old pair are refused. A `helm rollback` to the old key and auth Secrets is refused the same way |
 
 ### Backups: keys apart from data
 

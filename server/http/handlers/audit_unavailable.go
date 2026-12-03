@@ -30,6 +30,12 @@ const auditUnavailableRetryAfterSeconds = 5
 // A core.PartialMutationError also unwraps to the sentinel but carries a body that
 // says which half was applied; it is left to sendPartialMutation (check that
 // first), so this reports false for it.
+//
+// A core.ErrLoginPostVerdict can unwrap to the sentinel too: a credential was
+// verified, then the grant it earns could not be recorded with its audit row
+// (#4718). That denial must read exactly like a wrong credential (#2740 option
+// C), never as a 503 that would confirm a correct guess, so this reports false
+// for it and the handler's post-verdict branch answers it.
 func sendAuditUnavailable(w http.ResponseWriter, err error) bool {
 	if !errors.Is(err, core.ErrMutationAuditUnavailable) {
 		return false
@@ -37,8 +43,17 @@ func sendAuditUnavailable(w http.ResponseWriter, err error) bool {
 	if _, partial := core.AsPartialMutationError(err); partial {
 		return false
 	}
+	if errors.Is(err, core.ErrLoginPostVerdict) {
+		return false
+	}
 	log.Printf("mutation refused, audit log unavailable (HTTP 503): %v", err)
 	w.Header().Set("Retry-After", strconv.Itoa(auditUnavailableRetryAfterSeconds))
-	sendError(w, auditUnavailableCode, core.MutationAuditUnavailableMessage, http.StatusServiceUnavailable, nil)
+	// A withheld credential (#4963) committed: "nothing was changed" would be
+	// wrong, so it gets its own sentence telling the admin to issue a new one.
+	msg := core.MutationAuditUnavailableMessage
+	if errors.Is(err, core.ErrCredentialDisplayUnrecorded) {
+		msg = core.CredentialDisplayUnrecordedMessage
+	}
+	sendError(w, auditUnavailableCode, msg, http.StatusServiceUnavailable, nil)
 	return true
 }

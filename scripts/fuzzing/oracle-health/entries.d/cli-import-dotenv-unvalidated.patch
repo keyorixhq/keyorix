@@ -1,0 +1,14 @@
+diff --git a/cli/cmd/secret_import_parsers.go b/cli/cmd/secret_import_parsers.go
+index 0f4002bd37..e35a53a070 100644
+--- a/cli/cmd/secret_import_parsers.go
++++ b/cli/cmd/secret_import_parsers.go
+@@ -157,9 +157,6 @@ func parseDotenv(path string) ([]secretEntry, error) {
+ 			continue
+ 		}
+ 		entry := secretEntry{Name: key, Value: val}
+-		if err := validateImportedEntry(entry); err != nil {
+-			return nil, err
+-		}
+ 		entries = append(entries, entry)
+ 	}
+ 	return entries, scanner.Err()

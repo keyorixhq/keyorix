@@ -135,10 +135,11 @@ func casDEKEpoch(db *gorm.DB, from, next string) (bool, error) {
 type dekEpochWatch struct {
 	db        *gorm.DB
 	own       string
+	ownKEK    string // this server's KEK epoch (kek_epoch.go), read with the DEK epoch
 	release   func()
 	base      time.Time
 	lastMatch atomic.Int64
-	observed  atomic.Pointer[string] // the epoch the last fencing poll read
+	observed  atomic.Pointer[string] // what the last fencing poll read, for the write error
 	fenced    atomic.Bool            // last poll outcome, for transition logging only
 	// readFailing is set while polls fail to read the epoch, for logging only.
 	readFailing atomic.Bool
@@ -153,11 +154,11 @@ func (w *dekEpochWatch) markMatch(start time.Duration) { w.lastMatch.Store(int64
 func (w *dekEpochWatch) allowWrite() error {
 	lm := w.lastMatch.Load()
 	if lm == 0 {
-		obs := ""
+		obs := fmt.Sprintf("database DEK epoch %q, this server %q", "", w.own)
 		if p := w.observed.Load(); p != nil {
 			obs = *p
 		}
-		return fmt.Errorf("%w (database DEK epoch %q, this server %q)", ErrDEKWriteFenced, obs, w.own)
+		return fmt.Errorf("%w (%s)", ErrDEKWriteFenced, obs)
 	}
 	if age := time.Since(w.base) - time.Duration(lm-1); age > dekEpochMaxStaleness {
 		return fmt.Errorf("%w (DEK epoch last confirmed %s ago)", ErrDEKWriteFenced, age.Round(time.Millisecond))
@@ -169,7 +170,15 @@ func (w *dekEpochWatch) poll() {
 	start := time.Since(w.base)
 	ctx, cancel := context.WithTimeout(context.Background(), dekEpochMaxStaleness)
 	defer cancel()
-	v, found, err := readDEKEpoch(w.db.WithContext(ctx))
+	db := w.db.WithContext(ctx)
+	v, found, err := readDEKEpoch(db)
+	// The KEK epoch is read only while the DEK epoch matches; a KEK change
+	// elsewhere fences writes the same way (kek_epoch.go).
+	var kek string
+	var kekFound bool
+	if err == nil && found && v == w.own && w.ownKEK != "" {
+		kek, kekFound, err = readMetadata(db, kekEpochKey)
+	}
 	if err != nil {
 		// Leave lastMatch alone: allowWrite fences once it is older than
 		// dekEpochMaxStaleness. Logged once per outage, not every poll.
@@ -181,14 +190,25 @@ func (w *dekEpochWatch) poll() {
 	if w.readFailing.Swap(false) {
 		log.Printf("DEK epoch check succeeded again")
 	}
-	if found && v == w.own {
+	if found && v == w.own && (!kekFound || kek == w.ownKEK) {
 		w.markMatch(start)
 		if w.fenced.Swap(false) {
 			log.Printf("DEK epoch matches this server's DEK again: encrypted writes resumed")
 		}
 		return
 	}
-	w.observed.Store(&v)
+	if found && v == w.own {
+		obs := fmt.Sprintf("database KEK epoch %q, this server %q", kek, w.ownKEK)
+		w.observed.Store(&obs)
+		w.lastMatch.Store(0)
+		if !w.fenced.Swap(true) {
+			log.Printf("[WARN] KEK epoch is now %q, this server's KEK is %q: refusing encrypted writes (reads continue). "+
+				"The KEK was changed on another host (rotate-kek or migrate-provider); restart this server with the current key set.", kek, w.ownKEK)
+		}
+		return
+	}
+	obs := fmt.Sprintf("database DEK epoch %q, this server %q", v, w.own)
+	w.observed.Store(&obs)
 	w.lastMatch.Store(0)
 	if !w.fenced.Swap(true) {
 		log.Printf("[WARN] DEK epoch is now %q, this server's DEK is %q: refusing encrypted writes (reads continue). "+
@@ -262,11 +282,18 @@ func (s *Service) StartDEKEpochGuard(db *gorm.DB, release func()) error {
 		if err := s.verifyOrSeedDEKEpoch(db, own); err != nil {
 			return err
 		}
+		if _, err := s.verifyOrSeedOwnKEKEpoch(db); err != nil {
+			return err
+		}
 		return recordDEKRotationProtocol(db)
 	}
 
 	base := time.Now()
 	if err := s.verifyOrSeedDEKEpoch(db, own); err != nil {
+		return err
+	}
+	ownKEK, err := s.verifyOrSeedOwnKEKEpoch(db)
+	if err != nil {
 		return err
 	}
 	// This DEK is the database's current one: a redo marker still present is a
@@ -279,7 +306,7 @@ func (s *Service) StartDEKEpochGuard(db *gorm.DB, release func()) error {
 	if err := recordDEKRotationProtocol(db); err != nil {
 		return err
 	}
-	w := &dekEpochWatch{db: db, own: own, release: release, base: base, stop: make(chan struct{}), done: make(chan struct{})}
+	w := &dekEpochWatch{db: db, own: own, ownKEK: ownKEK, release: release, base: base, stop: make(chan struct{}), done: make(chan struct{})}
 	w.markMatch(0) // verified just now, after base
 	s.mu.Lock()
 	if s.epoch != nil {
@@ -290,6 +317,16 @@ func (s *Service) StartDEKEpochGuard(db *gorm.DB, release func()) error {
 	s.mu.Unlock()
 	go w.run()
 	return nil
+}
+
+// verifyOrSeedOwnKEKEpoch runs the KEK epoch's start-up check (kek_epoch.go)
+// for this server's KEK and returns that epoch.
+func (s *Service) verifyOrSeedOwnKEKEpoch(db *gorm.DB) (string, error) {
+	own, err := s.KEKEpoch()
+	if err != nil {
+		return "", err
+	}
+	return own, verifyOrSeedKEKEpoch(db, own)
 }
 
 func (s *Service) verifyOrSeedDEKEpoch(db *gorm.DB, own string) error {

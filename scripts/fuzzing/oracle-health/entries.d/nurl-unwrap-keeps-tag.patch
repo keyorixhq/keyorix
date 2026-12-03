@@ -1,0 +1,13 @@
+diff --git a/internal/core/ports/notification_channel_url.go b/internal/core/ports/notification_channel_url.go
+index 556236b641..ac32c7f952 100644
+--- a/internal/core/ports/notification_channel_url.go
++++ b/internal/core/ports/notification_channel_url.go
+@@ -104,7 +104,7 @@ func UnwrapNotificationChannelURL(stored []byte) (tag byte, payload []byte, err
+ 	}
+ 	switch stored[0] {
+ 	case NotificationChannelURLTagPlaintext, NotificationChannelURLTagEncrypted:
+-		return stored[0], stored[1:], nil
++		return stored[0], stored[:], nil
+ 	default:
+ 		return 0, nil, fmt.Errorf("notification channel URL: unrecognised at-rest format tag 0x%02x", stored[0])
+ 	}

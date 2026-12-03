@@ -1,0 +1,1 @@
+AUDIT-FAILCLOSED-LOGIN-1-EXPIRE-SETUP-TOKEN-OWED	./internal/core	TestExpireSetupToken_ExpiresAndRowIsOwedWhenAuditRefuses	default-ci	pending-merge	#4718	expireSetupToken expired the setup token and then discarded its setup_token.expired audit result. Expiry is a revocation: it now commits with a pending_audit_events record of its row (owed).

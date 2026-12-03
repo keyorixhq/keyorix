@@ -79,16 +79,13 @@ func FuzzTLSHandshakeHostileClientHello(f *testing.F) {
 	}
 	defer ln.Close() //nolint:errcheck
 
-	srv := &http.Server{
-		Handler:           handler,
-		TLSConfig:         tlsConfig,
-		ReadHeaderTimeout: 2 * time.Second,
-		ReadTimeout:       2 * time.Second,
-		WriteTimeout:      2 * time.Second,
-		IdleTimeout:       2 * time.Second,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          nil,
-	}
+	// The production constructor, with each timeout capped so a run does not wait the
+	// production 10-60s. A cap never raises a value, so a timeout newHTTPServer drops
+	// (zero) stays dropped here and the bad-handshake deadline below fails. This used to
+	// be a hand-written http.Server, which could not see newHTTPServer change.
+	srv := newHTTPServer(ln.Addr().String(), handler)
+	srv.TLSConfig = tlsConfig
+	capServerTimeouts(srv, 2*time.Second)
 	go srv.ServeTLS(ln, "", "") //nolint:errcheck
 	f.Cleanup(func() { _ = srv.Close() })
 
@@ -165,4 +162,14 @@ func FuzzTLSHandshakeHostileClientHello(f *testing.F) {
 // isClosed reports whether err indicates the peer closed the connection.
 func isClosed(err error) bool {
 	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// capServerTimeouts lowers each connection timeout of srv to at most max. Zero (no
+// timeout) is kept as zero: raising it would hide a dropped production limit.
+func capServerTimeouts(srv *http.Server, limit time.Duration) {
+	for _, d := range []*time.Duration{&srv.ReadHeaderTimeout, &srv.ReadTimeout, &srv.WriteTimeout, &srv.IdleTimeout} {
+		if *d > limit {
+			*d = limit
+		}
+	}
 }

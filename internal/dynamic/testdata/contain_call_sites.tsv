@@ -1,0 +1,13 @@
+# Files under internal/dynamic and internal/rotation that call a third-party database
+# client entry point (see contain_call_sites_guard_test.go). Columns, tab separated:
+#   file (relative to internal/) <TAB> wrapper that covers it <TAB> reason
+# A new client call in a file that is not listed fails TestEveryDBClientCallSiteIsBehindContainment;
+# so does an entry whose file no longer has one.
+dynamic/mysql.go	dynamic.Contain	MySQLEngine is only reachable through dynamic.New, which wraps it; Issue, Revoke and Renew recover a client-library panic and the deferred db.Close releases the connection
+dynamic/postgres.go	dynamic.Contain	PostgresEngine is only reachable through dynamic.New; connectPostgres is the single pgx connect site (postgres_connect_sites_test.go)
+dynamic/mongodb.go	dynamic.Contain	MongoEngine is only reachable through dynamic.New; the client is disconnected by the deferred close in Issue, Revoke and Renew
+dynamic/redis.go	dynamic.Contain	RedisEngine is only reachable through dynamic.New; the client is closed by the deferred close in Issue, Revoke and Renew
+rotation/mysql.go	rotation.containExecutor	MySQLExecutor is registered through rotation.NewManager, which wraps it; Rotate recovers a client-library panic and closes the connection
+rotation/postgres.go	rotation.containExecutor	PostgresExecutor is registered through rotation.NewManager; the connection is closed by the deferred close in Rotate
+rotation/mongodb.go	rotation.containExecutor	MongoExecutor is registered through rotation.NewManager; the client is disconnected by the deferred close in Rotate
+rotation/redis.go	rotation.containExecutor	RedisExecutor is registered through rotation.NewManager; the client is closed by the deferred close in Rotate

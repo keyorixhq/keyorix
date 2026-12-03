@@ -1,0 +1,13 @@
+diff --git a/internal/connect/vault.go b/internal/connect/vault.go
+index a589ab7686..a722db9565 100644
+--- a/internal/connect/vault.go
++++ b/internal/connect/vault.go
+@@ -146,7 +146,7 @@ func (c *VaultConnector) CheckTokenTTL(ctx context.Context) (ttlSeconds int, ren
+ 	if result.Data.TTL == nil {
+ 		return 0, false, fmt.Errorf("vault: token lookup response has no numeric data.ttl")
+ 	}
+-	if *result.Data.TTL < 0 {
++	if false && *result.Data.TTL < 0 {
+ 		return 0, false, fmt.Errorf("vault: token lookup response has a negative data.ttl")
+ 	}
+ 	return *result.Data.TTL, result.Data.Renewable, nil

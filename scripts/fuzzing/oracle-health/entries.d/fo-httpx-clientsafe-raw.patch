@@ -1,0 +1,13 @@
+diff --git a/server/http/handlers/httpx/helpers.go b/server/http/handlers/httpx/helpers.go
+index 87d49b9df1..07a373a07a 100644
+--- a/server/http/handlers/httpx/helpers.go
++++ b/server/http/handlers/httpx/helpers.go
+@@ -92,7 +92,7 @@ func ClientSafe(err error) string {
+ 	if err == nil {
+ 		return ""
+ 	}
+-	return "an internal error occurred; please try again or contact support if the problem persists"
++	return err.Error()
+ }
+ 
+ // ErrorMessageFor is the message for an error response whose status is decided at

@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..c5a6651a74 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -14,7 +14,7 @@ import (
+ // removed just because the earlier layer also covers it; this function is the only
+ // defense against a role name reaching this backend through any future write path.
+ func QuoteIdentifier(s string) string {
+-	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
++	return `"` + s + `"`
+ }
+ 
+ // QuoteLiteral renders s as a PostgreSQL escape-string constant, E'...', with internal

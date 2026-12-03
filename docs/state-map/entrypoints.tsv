@@ -174,6 +174,11 @@ cli	keyorix mfa	cli/cmd/mfa.go		none	no RunE/Run set on this cobra.Command (a pa
 cli	keyorix mfa activate	cli/cmd/mfa.go	runMFAActivate	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix mfa enroll	cli/cmd/mfa.go	runMFAEnroll	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix mfa stepup	cli/cmd/mfa.go	runMFAStepUp	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix mfa-reset	cli/cmd/mfa_reset.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
+cli	keyorix mfa-reset approve	cli/cmd/mfa_reset.go	runMFAResetApprove	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix mfa-reset cancel	cli/cmd/mfa_reset.go	runMFAResetCancel	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix mfa-reset list	cli/cmd/mfa_reset.go	runMFAResetList	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix mfa-reset request	cli/cmd/mfa_reset.go	runMFAResetRequest	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix migrate	server/admin/migrate.go	runAdminMigrate	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix notification	cli/cmd/notification.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
 cli	keyorix notification channel	cli/cmd/notification.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)

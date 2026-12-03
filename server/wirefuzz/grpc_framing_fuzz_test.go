@@ -32,15 +32,26 @@ package wirefuzz
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/net/http2"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	"github.com/keyorixhq/keyorix/internal/config"
+	pb "github.com/keyorixhq/keyorix/server/proto/pb"
 )
 
 func FuzzWireGRPCFraming(f *testing.F) {
 	w := buildGRPCWorld(f)
+	assertGRPCSizeCaps(f, w.addr)
 
 	f.Add([]byte{0, 0, 0, 0})    // one empty message, no cred
 	f.Add([]byte{1, 0, 0, 0})    // compressed flag set, no encoding header
@@ -146,5 +157,38 @@ func grpcFramingDrive(w *grpcWorld, data []byte, watchdog time.Duration) (res *h
 		return r, false
 	case <-time.After(watchdog + 2*time.Second):
 		return newH2Result(), true
+	}
+}
+
+// assertGRPCSizeCaps checks the two size caps of the production gRPC server with an
+// unauthenticated caller, so a request that gets past a cap is answered Unauthenticated
+// and one stopped at the cap is not. The framing programs only check that the server
+// survives and does not allocate wildly; they never saw a cap lifted.
+//
+//   - a message above the configured receive cap (10 MiB by default) must be
+//     ResourceExhausted, decided before any interceptor runs;
+//   - a 128 KiB metadata value is above the 64 KiB header-list cap and must not be
+//     processed.
+func assertGRPCSizeCaps(tb testing.TB, addr string) {
+	tb.Helper()
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		tb.Fatalf("grpc client: %v", err)
+	}
+	tb.Cleanup(func() { _ = conn.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	capBytes := int((&config.Config{}).Server.GRPC.EffectiveMaxRequestBodyBytes())
+	big := &pb.CreateSecretRequest{Name: "cap-probe", Value: strings.Repeat("a", capBytes+1<<10)}
+	err = conn.Invoke(ctx, pb.SecretService_CreateSecret_FullMethodName, big, &pb.Secret{})
+	if got := status.Code(err); got != codes.ResourceExhausted {
+		tb.Fatalf("a gRPC message %d bytes over the cap got %v (%v), want ResourceExhausted: the receive size cap is not enforced", 1<<10, got, err)
+	}
+
+	padded := metadata.AppendToOutgoingContext(ctx, "x-pad", strings.Repeat("a", 128<<10))
+	err = conn.Invoke(padded, pb.SecretService_GetSecret_FullMethodName, &pb.GetSecretRequest{Id: 1}, &pb.Secret{})
+	if got := status.Code(err); got == codes.Unauthenticated || got == codes.OK {
+		tb.Fatalf("a 128 KiB metadata value was processed (%v): the header list cap is not enforced", err)
 	}
 }

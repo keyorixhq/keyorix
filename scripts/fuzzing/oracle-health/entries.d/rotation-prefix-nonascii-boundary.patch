@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..5de0aca6ee 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -55,7 +55,7 @@ func QuoteMySQLString(s string) string {
+ // and "myapp" must not admit "myappé" any more than "myapp2"
+ // (TestPrefixAllowed_NonASCIIIsNotABoundary).
+ func isAlnumByte(b byte) bool {
+-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 0x80
++	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+ }
+ 
+ // PrefixAllowed reports whether ref is permitted by an allowed-refs prefix allowlist: an

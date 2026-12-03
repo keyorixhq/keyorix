@@ -71,6 +71,8 @@ func FuzzAWSSMHostileEndpoint(f *testing.F) {
 		{Status: 16, Ops: []hostile.Op{{Code: 5, A: 4, B: 3}}},
 		{Status: 2},
 		{Status: 3},
+		{Route: 1}, {Route: 1, Ops: []hostile.Op{{Code: 0, A: 4}}}, {Route: 1, Ops: []hostile.Op{{Code: 1, A: 4}}}, {Route: 1, Ops: []hostile.Op{{Code: 11, A: 4}}},
+		{Route: 1, Ops: []hostile.Op{{Code: 2, A: 4, B: 1}}}, {Route: 1, Ops: []hostile.Op{{Code: 6, A: 4, B: 8}}}, {Route: 1, Status: 10}, {Route: 1, Frame: 1}, {Route: 1, Trunc: 20},
 		{Status: 2, Ops: []hostile.Op{{Code: 5, A: 4, B: 3}}},
 	} {
 		f.Add(hostile.Encode(p))
@@ -94,8 +96,20 @@ var awssmKnown []hostile.Known
 // runAWSSMHostile runs one program against the real SDK client and applies
 // the target's oracles; the caller calls Finish (fuzz) or Evaluate (reproducer).
 func runAWSSMHostile(p hostile.Program, known []hostile.Known) *hostile.Harness {
+	// The route index is otherwise unused (one route): an odd value serves the same
+	// secret as SecretBinary, so the binary branch of GetSecret meets the same
+	// hostile mutations and oracles as the string one.
+	binaryBody := p.Route&1 == 1
+	wantPristine := "s3cr3t"
+	if binaryBody {
+		wantPristine = "czNjcjN0" // base64 of the binary secret, as the connector returns it
+	}
 	h := hostile.New(hostile.Config{
 		Routes: []hostile.Route{{Name: "sm", Method: "POST", Prefix: "/", Valid: func(int, *http.Request) hostile.Resp {
+			if binaryBody {
+				return hostile.Resp{Status: 200, CT: "application/x-amz-json-1.1", Body: []byte(
+					`{"ARN":"arn:aws:secretsmanager:us-east-1:123456789012:secret:fuzz/secret-AbCdEf","Name":"fuzz/secret","VersionId":"v1","SecretBinary":"czNjcjN0","VersionStages":["AWSCURRENT"],"CreatedDate":1.7E9}`)}
+			}
 			return hostile.Resp{Status: 200, CT: "application/x-amz-json-1.1", Body: []byte(
 				`{"ARN":"arn:aws:secretsmanager:us-east-1:123456789012:secret:fuzz/secret-AbCdEf","Name":"fuzz/secret","VersionId":"v1","SecretString":"s3cr3t","VersionStages":["AWSCURRENT"],"CreatedDate":1.7E9}`)}
 		}}},
@@ -124,7 +138,7 @@ func runAWSSMHostile(p hostile.Program, known []hostile.Known) *hostile.Harness 
 		val, e = c.GetSecret(ctx, "fuzz/secret")
 		return e
 	})
-	if p.Pristine() && (err != nil || val != "s3cr3t") {
+	if p.Pristine() && (err != nil || val != wantPristine) {
 		h.Violate("O6 LIVENESS: pristine GetSecret returned %q, %v (unmatched: %v)", val, err, h.Unmatched())
 	}
 	if err == nil {

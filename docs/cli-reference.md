@@ -45,6 +45,7 @@ Exit codes:
 - [`keyorix logout`](#keyorix-logout) — Revoke the stored session and forget it locally (keeps server URL and ca_file)
 - [`keyorix machine`](#keyorix-machine) — Manage machine identities
 - [`keyorix mfa`](#keyorix-mfa) — Manage MFA (multi-factor authentication)
+- [`keyorix mfa-reset`](#keyorix-mfa-reset) — Two-administrator reset of a user's lost second factor
 - [`keyorix notification`](#keyorix-notification) — Manage notifications and notification channels
 - [`keyorix pat`](#keyorix-pat) — Create and manage personal access tokens
 - [`keyorix project`](#keyorix-project) — Manage projects
@@ -2639,6 +2640,112 @@ On success, a 15-minute window is opened server-side that allows reading
 # Prompts for a fresh authenticator or recovery code
 keyorix mfa stepup
 ```
+
+## `keyorix mfa-reset`
+
+Two-administrator reset of a user's lost second factor
+
+Reset the second factor of a local, non-admin user who lost the authenticator and
+has no recovery code. One global administrator requests the reset; a DIFFERENT
+global administrator approves it within 24 hours. Approval is a full credential
+reset, not "MFA off": the user's TOTP secret, recovery codes and passkeys are
+removed, every session is revoked, and the user gets a one-time password (shown
+once to the approver, to hand over out of band) and must enrol a new authenticator
+at the next sign-in.
+
+Both administrators need MFA of their own and confirm each step with a fresh code:
+set KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE), or leave it out to be prompted.
+For an administrator's own lost device, or an install with no second administrator,
+use the operator commands "keyorix-server admin recover-admin" / "admin reset-mfa".
+
+**Usage:** `keyorix mfa-reset [command]`
+
+**Subcommands:**
+
+- [`keyorix mfa-reset approve`](#keyorix-mfa-reset-approve) — Approve a pending reset (not your own request) and print the user's one-time password once
+- [`keyorix mfa-reset cancel`](#keyorix-mfa-reset-cancel) — Cancel a pending reset request (any global administrator; no code needed)
+- [`keyorix mfa-reset list`](#keyorix-mfa-reset-list) — List MFA reset requests, newest first
+- [`keyorix mfa-reset request`](#keyorix-mfa-reset-request) — Request a reset for a user who lost their authenticator (a second administrator must approve)
+
+## `keyorix mfa-reset approve`
+
+Approve a pending reset (not your own request) and print the user's one-time password once
+
+Approve a pending MFA reset request made by another administrator. The user's
+credentials are reset in one step and the one-time password is printed ONCE, to
+stdout: give it to the user out of band (in person, by phone), never in a ticket
+or chat. It is not stored and cannot be shown again; if it is lost, request a new
+reset.
+
+**Usage:** `keyorix mfa-reset approve <request-id> [flags]`
+
+**Examples:**
+
+```sh
+# Run by a DIFFERENT administrator; prints the user's one-time password once
+keyorix mfa-reset approve 7
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
+
+## `keyorix mfa-reset cancel`
+
+Cancel a pending reset request (any global administrator; no code needed)
+
+**Usage:** `keyorix mfa-reset cancel <request-id>`
+
+**Examples:**
+
+```sh
+keyorix mfa-reset cancel 7
+```
+
+## `keyorix mfa-reset list`
+
+List MFA reset requests, newest first
+
+**Usage:** `keyorix mfa-reset list [flags]`
+
+**Examples:**
+
+```sh
+keyorix mfa-reset list --status pending
+keyorix mfa-reset list -o json
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
+| `--status` | `string` | — | Only requests that can still be approved: pending (default: all) |
+
+## `keyorix mfa-reset request`
+
+Request a reset for a user who lost their authenticator (a second administrator must approve)
+
+**Usage:** `keyorix mfa-reset request [flags]`
+
+**Examples:**
+
+```sh
+# Prompts for your own authenticator code; a second administrator then approves
+keyorix mfa-reset request --user alice --reason "lost phone, no recovery code" --verified-by video --evidence INC-1234
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--evidence` | `string` | — | Free text: a ticket id, who was on the call |
+| `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
+| `--reason` | `string` | — | Why the reset is needed (required) |
+| `--user` | `string` | — | Username, email address or numeric id of the user who lost the authenticator (required) |
+| `--verified-by` | `string` | — | How you confirmed the user's identity: in_person, video, ticket, other (required) |
 
 ## `keyorix notification`
 
@@ -5974,8 +6081,10 @@ keyorix system token-expiry-check
 Air-gap signing-key tooling (ed25519 keypairs for update bundles / licenses)
 
 Generate and inspect the asymmetric keys Keyorix uses to sign air-gapped update
-bundles and offline licenses. The private key never ships; its public key is
-embedded into release builds so an air-gapped deployment can verify offline.
+bundles and offline licenses. The private key never ships. A binary trusts only the
+public keys compiled into it at build time (keygen prints the build flag); a build
+without any, which includes the published release binaries until release signing
+keys exist, refuses every bundle and license.
 
 **Usage:** `keyorix trust [command]`
 

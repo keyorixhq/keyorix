@@ -33,8 +33,6 @@ var auditWriterRecoverExempt = map[string]string{
 		"not send the listing unless this returns nil, and a recover would return nil",
 	"impersonation.go:writeImpersonationDeniedEvent": "OPEN: impersonation.go is owned by FIX-3277; review " +
 		"(recover or reason) after it lands",
-	"impersonation.go:writeImpersonationEvent": "OPEN: impersonation.go is owned by FIX-3277; review " +
-		"(recover or reason) after it lands",
 }
 
 // TestAuditEventWritersRecoverTheirOwnPanic: every core family function whose own

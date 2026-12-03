@@ -161,5 +161,40 @@ grep -qE "local sql='SET client_min_messages = warning; DROP SCHEMA" "$HERE/lib.
     || { echo "lib.sh pg_empty_schema does not set client_min_messages"; rc=1; }
 check "pg_empty_schema silences the DROP SCHEMA CASCADE notices" "$rc"
 
+# --- 8. srv_refused and key-rotation.sh leg E (RUNBOOK-PG-DRILLS-DEC-1) ---------------------------
+# Leg E drills the PostgreSQL-only rows of key-rotation-runbook.md (epoch fence, stale host, older
+# admin binary); its building block is srv_refused: a startup refusal is an EXIT before /health, and a
+# server that becomes healthy where a refusal was expected fails the drill. Stub server binaries and a
+# stub curl, no server: green (exits at once, its log is left for grep) and red (healthy: fails).
+# shellcheck disable=SC2034  # read by srv_refused (drill_begin sets it in a real drill)
+DRILL_BOOTSTRAP_TOKEN=selftest-token
+mkdir -p "$DRILL_DIR/ref/certs"
+: >"$DRILL_DIR/ref/certs/server.crt"
+printf '#!/bin/sh\necho "refusing to start: stub"\nexit 78\n' >"$WORK/stub-refuse.sh"
+printf '#!/bin/sh\nexec sleep 30\n' >"$WORK/stub-healthy.sh"
+chmod +x "$WORK/stub-refuse.sh" "$WORK/stub-healthy.sh"
+# shellcheck disable=SC2329  # called by srv_refused
+curl() { return 1; }
+rc=0
+(srv_refused ref 1 "$WORK/stub-refuse.sh") >/dev/null 2>&1 || rc=1
+grep -qF 'refusing to start: stub' "$DRILL_DIR/ref/server.log" || rc=1
+[ ! -f "$DRILL_DIR/ref/server.pid" ] || rc=1
+check "srv_refused returns 0 for a server that exits before it is healthy and leaves its log" "$rc"
+# shellcheck disable=SC2329  # called by srv_refused
+curl() { return 0; }
+rc=0
+(srv_refused ref 1 "$WORK/stub-healthy.sh") >"$WORK/healthy.out" 2>&1 && rc=1
+# it must fail for THE reason (a server that became healthy), not for any other error
+grep -qF 'became healthy where a startup refusal was expected' "$WORK/healthy.out" || { cat "$WORK/healthy.out"; rc=1; }
+[ ! -f "$DRILL_DIR/ref/server.pid" ] || rc=1
+check "srv_refused fails (and stops the server) when it becomes healthy where a refusal was expected" "$rc"
+unset -f curl
+
+rc=0
+for pat in 'E\. PostgreSQL-only rows' 'DRILL_PG_DSN_FILE3' 'DRILL_OLD_SERVER_BIN' 'srv_refused' 'rotating:\*' 'drill_skip sqlite "E:'; do
+    grep -qE "$pat" "$HERE/key-rotation.sh" || { echo "key-rotation.sh lacks: $pat"; rc=1; }
+done
+check "key-rotation.sh keeps leg E (fence, stale host, older admin binary) behind the PostgreSQL switch, with SKIP lines" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"

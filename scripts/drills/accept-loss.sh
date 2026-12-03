@@ -184,7 +184,15 @@ offline 4
 
 step "6. witness above the database (finding 2)"
 if [ "$DRILL_BACKEND" = "postgres" ]; then
-    drill_skip postgres "step 6 (witness above the database): PostgreSQL installs have no host witness file"
+    # The leg's precondition is a host witness file next to the database (server/wire_audit.go wires it
+    # for SQLite only; audit-chain-break-runbook.md section 6 table: "PostgreSQL ... Not detected").
+    # Check that claim instead of trusting it: after steps 1-5 (server runs, checkpoints, a seal,
+    # rotate-kek) no witness file exists anywhere in the instance directory. If one ever appears on
+    # PostgreSQL, this leg has something to check and must be written (the SQLite leg below is the model).
+    WITNESS_FILES="$(find "$d" -name '.audit-highwater-witness' | wc -l | tr -d ' ')"
+    [ "$WITNESS_FILES" = 0 ] || fail "a PostgreSQL install wrote a host witness file ($WITNESS_FILES found): step 6 can now run on PostgreSQL and needs its leg"
+    ok "no .audit-highwater-witness exists in the instance directory after steps 1-5"
+    drill_skip postgres "step 6 (witness above the database): PostgreSQL installs have no host witness file (checked above); the property is SQLite only and a rollback of the PostgreSQL metadata is not detected by design (audit-chain-break-runbook.md)"
 else
     W="$d/.audit-highwater-witness"
     HW0="$(sqlite_meta_hex audit_checkpoint_highwater)"

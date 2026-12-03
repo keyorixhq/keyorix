@@ -1,0 +1,13 @@
+diff --git a/server/middleware/recovery.go b/server/middleware/recovery.go
+index bb19e36b17..ef4c56c559 100644
+--- a/server/middleware/recovery.go
++++ b/server/middleware/recovery.go
+@@ -113,7 +113,7 @@ func Recovery() func(next http.Handler) http.Handler { // NOSONAR -- cognitive c
+ 
+ 					response := map[string]any{
+ 						"error":   "InternalServerError",
+-						"message": "An internal server error occurred",
++						"message": fmt.Sprint(err),
+ 						"code":    http.StatusInternalServerError,
+ 					}
+ 

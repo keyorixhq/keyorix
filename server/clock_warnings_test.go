@@ -171,3 +171,77 @@ func TestWatchClockSteps_ReportsAJumpOnce(t *testing.T) {
 		t.Fatalf("want exactly one backward (3h0m15s: the 3 h step plus the 15 s that really elapsed) then one forward (1h) report, got %d: %q", len(got), got)
 	}
 }
+
+func byoCfg(legacyCert, byoCert string) *config.Config {
+	cfg := tlsCfg(legacyCert)
+	cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourceBYO, Names: []string{"localhost"},
+		BYO: config.BYOCertConfig{CertFile: byoCert, KeyFile: byoCert + ".key"}}
+	return cfg
+}
+
+// TestClockWarnings_BYO: under source byo the start-up line is about the byo
+// certificate (the one served), not the listener's unused cert_file, and says
+// Keyorix cannot renew it (ADR-126 2.5, 2.11).
+func TestClockWarnings_BYO(t *testing.T) {
+	const build = "2027-03-04T05:06:07Z"
+	good := time.Date(2027, 6, 1, 12, 0, 0, 0, time.UTC)
+	legacy := writeCertValidBetween(t, good.Add(-time.Hour), good.Add(20*24*time.Hour)) // would warn if looked at
+	byo := writeCertValidBetween(t, good.Add(-time.Hour), good.Add(300*24*time.Hour))
+
+	if got := collectWarnings(byoCfg(legacy, byo), good, build); got != "" {
+		t.Fatalf("byo certificate has 300 days left, the unused legacy file must not be reported; got:\n%s", got)
+	}
+	got := collectWarnings(byoCfg(legacy, byo), good.Add(288*24*time.Hour), build)
+	for _, w := range []string{byo, "expires in 12 days", "source is byo: Keyorix cannot renew it"} {
+		if !strings.Contains(got, w) {
+			t.Fatalf("warnings do not contain %q:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, legacy) {
+		t.Fatalf("the unused legacy cert_file was reported:\n%s", got)
+	}
+}
+
+// TestWatchBYOExpiry_LogsDailyInsideTheWindow: while fewer than 30 days are
+// left, every tick logs the byo expiry line; outside the window, and for a
+// config without source byo, it is silent.
+func TestWatchBYOExpiry_LogsDailyInsideTheWindow(t *testing.T) {
+	good := time.Date(2027, 6, 1, 12, 0, 0, 0, time.UTC)
+	byo := writeCertValidBetween(t, good.Add(-time.Hour), good.Add(300*24*time.Hour))
+	run := func(cfg *config.Config, now time.Time) []string {
+		ctx, cancel := context.WithCancel(context.Background())
+		var mu sync.Mutex
+		var out []string
+		done := make(chan struct{})
+		go func() {
+			watchBYOExpiry(ctx, cfg, time.Millisecond, func() time.Time { return now }, func(f string, a ...any) {
+				mu.Lock()
+				out = append(out, fmt.Sprintf(f, a...))
+				n := len(out)
+				mu.Unlock()
+				if n == 3 {
+					cancel()
+				}
+			})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(200 * time.Millisecond):
+			cancel()
+			<-done
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return out
+	}
+	if got := run(byoCfg("", byo), good.Add(290*24*time.Hour)); len(got) < 3 || !strings.Contains(got[0], "expires in 10 days") {
+		t.Fatalf("inside the window: got %q, want a line per tick saying 10 days", got)
+	}
+	if got := run(byoCfg("", byo), good); len(got) != 0 {
+		t.Fatalf("outside the window: got %q, want silence", got)
+	}
+	if got := run(tlsCfg(byo), good.Add(290*24*time.Hour)); len(got) != 0 {
+		t.Fatalf("legacy config: got %q, want silence (only byo has the daily line)", got)
+	}
+}

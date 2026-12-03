@@ -1,0 +1,13 @@
+diff --git a/internal/recoverykey/recoverykey.go b/internal/recoverykey/recoverykey.go
+index cd63f2ec99..731883131c 100644
+--- a/internal/recoverykey/recoverykey.go
++++ b/internal/recoverykey/recoverykey.go
+@@ -95,7 +95,7 @@ func group(s string) string {
+ // missed, and a single strings.Map pass has no ordering to get wrong.
+ func Normalize(raw string) string {
+ 	return strings.ToUpper(strings.Map(func(r rune) rune {
+-		if r == '-' || unicode.IsSpace(r) {
++		if r == '-' || (unicode.IsSpace(r) && r == 'x') {
+ 			return -1
+ 		}
+ 		return r

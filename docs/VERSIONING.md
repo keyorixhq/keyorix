@@ -183,7 +183,7 @@ session report; not fixed in this PR).
 
 | Deprecated | Replace with | Announced | Earliest removal | Current promise |
 |---|---|---|---|---|
-| Backup archive **v1** (physical, SQLite-only, pre-2026-09-28 `admin backup`) | v2 archive (`format_version` 2); take a fresh backup | v0.95.0 (v2 became the only written format; `UPGRADING.md` §4) | Not before 1.0 | "v1 reading kept until 1.0" (`UPGRADING.md` §4, `design-b3-backup-v2.md` §3.6). `admin restore` prints a deprecation NOTE when it reads a v1 archive (`server/admin/restore.go`). v1 never restores into PostgreSQL. **[DECISION]** at 1.0: drop v1 reading (major-version event) or keep it for the first LTS |
+| Backup archive **v1** (physical, SQLite-only, pre-2026-09-28 `admin backup`) | v2 archive (`format_version` 2); take a fresh backup | v0.95.0 (v2 became the only written format; `UPGRADING.md` §4) | Not before 1.0 | "v1 reading kept until 1.0" (`UPGRADING.md` §4, `design-b3-backup-v2.md` §3.6). `admin restore` refuses a v1 archive unless `--accept-unsigned-v1` is given, then prints a WARNING (`server/admin/restore.go`). v1 never restores into PostgreSQL. **[DECISION]** at 1.0: drop v1 reading (major-version event) or keep it for the first LTS |
 
 ### API
 

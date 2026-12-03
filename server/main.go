@@ -228,6 +228,7 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// certificate window does not contain it (never refuses to start).
 	warnClockAndCertificate(cfg)
 	go watchClockSteps(ctx, 15*time.Second, realClockSample(), log.Printf)
+	go watchBYOExpiry(ctx, cfg, 24*time.Hour, time.Now, log.Printf)
 
 	// Key-file, secret-file and SCIM-token refusals, in order (bootRefusals below).
 	for _, r := range bootRefusals {

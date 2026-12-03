@@ -1,0 +1,25 @@
+# Caveat: published releases embed no update or license key
+
+> **As of 2026-12-02:** published v0.97.0 binaries embed no key; verification needs a build with keys, see [#4889](https://github.com/keyorixhq/keyorix/issues/4889).
+
+This is the one place the caveat is worded. Documents that describe update-bundle
+verification (ADR-064) or offline license validation (ADR-065) as working link here
+instead of repeating it. What it means in practice:
+
+- `keyorix bundle verify` on a published binary fails closed with
+  `no trusted keys configured for purpose`; `keyorix license install` refuses every token.
+- The mechanisms themselves are implemented and were proven offline with a build that
+  embeds a test key: [`docs/operations/airgap-proof.md`](../operations/airgap-proof.md).
+- Only a build that embeds keys verifies. The airgap proof used a test key for this. What a
+  release will embed (key generation, custody, rotation), and how the keys reach the CLI
+  binary, is an open release decision tracked in #4889; the open product defects are listed
+  in the airgap proof.
+
+## Removing it (the release that embeds keys)
+
+1. Delete this file.
+2. Delete every pointer to it: `rg -n "EMBEDDED-KEY-CAVEAT" docs` lists each one (each is a
+   single line carrying that marker in an HTML comment).
+3. Update the "Open product defects" section of `docs/operations/airgap-proof.md` and
+   `docs/operations/incident-response.md` section 6, which state the same fact in their own
+   words.
