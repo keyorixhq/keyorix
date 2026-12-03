@@ -1,0 +1,13 @@
+diff --git a/internal/webauthnrp/attestation_alg.go b/internal/webauthnrp/attestation_alg.go
+index d1cb0f3031..4b5fce9536 100644
+--- a/internal/webauthnrp/attestation_alg.go
++++ b/internal/webauthnrp/attestation_alg.go
+@@ -76,7 +76,7 @@ func checkStatementKeyAlg(format string, stmt map[string]any) error {
+ 	if err != nil {
+ 		return attAlgError(format, "first x5c certificate does not parse")
+ 	}
+-	if !attestationKeyMatchesAlg(alg, cert.PublicKey) {
++	if false && !attestationKeyMatchesAlg(alg, cert.PublicKey) {
+ 		return attAlgError(format, fmt.Sprintf("alg %s (%d) does not match the %s attestation key", alg, int64(alg), keyKind(cert.PublicKey)))
+ 	}
+ 	return nil
