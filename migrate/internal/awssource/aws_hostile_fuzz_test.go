@@ -94,6 +94,11 @@ func awsHostileClient(h *hostile.Harness) smAPI {
 
 func FuzzAWSSourceHostileEndpoint(f *testing.F) {
 	f.Add([]byte{})
+	// An empty SecretString (odd-string op 6, string 0) on the GetSecretValue response, swept
+	// over the first nodes: the importer must not report it as a value.
+	for node := range 8 {
+		f.Add(hostile.Encode(hostile.Program{Occ: 2, Ops: []hostile.Op{{Code: 6, A: byte(node), B: 0}}}))
+	}
 	for _, p := range []hostile.Program{
 		{Occ: 1, Ops: []hostile.Op{{Code: 1, A: 1}}},       // delete a field
 		{Occ: 1, Ops: []hostile.Op{{Code: 4, A: 2, B: 2}}}, // huge string value
@@ -152,6 +157,11 @@ func FuzzAWSSourceHostileEndpoint(f *testing.F) {
 				h.Violate("O6 LIVENESS: pristine List errored: %v (unmatched: %v)", errList, h.Unmatched())
 			} else if len(entries) != 1 || entries[0].name != "team/db" || entries[0].value != awsValueCanary {
 				h.Violate("O6 LIVENESS: pristine List returned %#v (want one team/db=value-canary)", entries)
+			}
+		}
+		for _, e := range entries {
+			if e.value == "" {
+				h.Violate("ACCEPT: an empty SecretString was imported as %q", e.name)
 			}
 		}
 		if h.AttackerHits() > 0 {

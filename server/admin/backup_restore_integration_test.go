@@ -33,8 +33,11 @@ func resetBackupRestoreFlags(t *testing.T) {
 	origCfgPath := configPathFlag
 	origForce := forceFlag
 	origReplace := restoreReplaceExistingData
+	origAcceptV1 := restoreAcceptUnsignedV1
+	restoreAcceptUnsignedV1 = false
 	t.Cleanup(func() {
 		restoreReplaceExistingData = origReplace
+		restoreAcceptUnsignedV1 = origAcceptV1
 		backupOutput = origBackupOutput
 		restoreInput, restoreOverwriteExisting, restoreAllowRollback, restoreMaxEntryBytes, restoreMaxTotalBytes =
 			origInput, origOverwrite, origAllowRollback, origMaxEntry, origMaxTotal

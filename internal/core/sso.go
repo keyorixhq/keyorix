@@ -339,7 +339,16 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
 	if err := c.completeIdPFirstLogin(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
-	session, err := c.mintSession(ctx, user.ID, userAgent, ip)
+	// The session and its sso.login row commit together (#4718,
+	// AUDIT-FAILCLOSED-LOGIN-1): a row the audit log refuses leaves no session and
+	// the call returns ErrMutationAuditUnavailable.
+	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+		// The login event names the same client address the session records (ip
+		// is the handler's clientIP(r), trusted-proxy aware), as auth.login does
+		// (#2934).
+		c.writeAuditEventFullOn(ctx, tgt, EventSSOLogin, actorPtr(user.ID), nil, nil, ip,
+			fmt.Sprintf("SSO login via %s (subject=%s)", providerName, sub))
+	})
 	if err != nil {
 		c.auditSSOLoginSessionFailed(ctx, "SSO", providerName, user.ID, ip, err)
 		return nil, nil, "", err
@@ -354,10 +363,6 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
 	// with an orphan session. Every other login path already runs it
 	// panic-safe (goSafe in the handlers).
 	besteffort.Run(ctx, "sso.CompleteSSO.RecordLogin", func() error { return c.RecordLogin(ctx, user.ID) })
-	// The login event names the same client address the session records (ip is
-	// the handler's clientIP(r), trusted-proxy aware), as auth.login does (#2934).
-	c.writeAuditEventFull(ctx, EventSSOLogin, actorPtr(user.ID), nil, nil, ip,
-		fmt.Sprintf("SSO login via %s (subject=%s)", providerName, sub))
 	return session, user, st.ReturnTo, nil
 }
 
@@ -538,7 +543,11 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 	if err := c.completeIdPFirstLogin(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
-	session, err := c.mintSession(ctx, user.ID, userAgent, ip)
+	// The session and its sso.login row commit together (#4718), as in CompleteSSO.
+	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, EventSSOLogin, actorPtr(user.ID), nil, nil, ip,
+			fmt.Sprintf("SAML login via %s (subject=%s)", name, info.Subject))
+	})
 	if err != nil {
 		c.auditSSOLoginSessionFailed(ctx, "SAML", name, user.ID, ip, err)
 		return nil, nil, "", err
@@ -547,8 +556,6 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 	// -- see the identical steps in CompleteSSO.
 	besteffort.Run(ctx, "sso.CompleteSAML.clearLoginFailures", func() error { c.clearLoginFailures(ctx, user); return nil })
 	besteffort.Run(ctx, "sso.CompleteSAML.RecordLogin", func() error { return c.RecordLogin(ctx, user.ID) })
-	c.writeAuditEventFull(ctx, EventSSOLogin, actorPtr(user.ID), nil, nil, ip,
-		fmt.Sprintf("SAML login via %s (subject=%s)", name, info.Subject))
 	return session, user, st.ReturnTo, nil
 }
 
@@ -809,8 +816,15 @@ func (c *KeyorixCore) provisionSSOUser(ctx context.Context, p *SSOProvider, sub,
 	// bootstrap shape to ProvisionSCIMUser (scim.go) and #2295's first-boot fix: a
 	// role-assign failure after a best-effort create used to leave a JIT-provisioned
 	// SSO user with zero roles, unable to do anything until an admin noticed.
+	//
+	// The auth.sso_jit_provisioned row commits in the same transaction, last (#4718,
+	// AUDIT-FAILCLOSED-LOGIN-1): an account created with a global role grant is
+	// security state, so a row the audit log refuses rolls the account back and the
+	// login is refused with ErrMutationAuditUnavailable.
+	role := roleName
+	detail, _ := json.Marshal(ssoJITProvisionDetail{Role: role, NonDefaultRole: role != ssoDefaultRole})
 	var created *models.User
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// #3546: the default role is granted at the global scope, so a
 		// default_role that may not be held install-wide (a project role, a new
 		// custom role) would make every JIT user a member of every project.
@@ -835,7 +849,13 @@ func (c *KeyorixCore) provisionSSOUser(ctx context.Context, p *SSOProvider, sub,
 		if cerr != nil {
 			return cerr
 		}
-		return tx.AssignRole(ctx, created.ID, r.ID, Scope{})
+		if aerr := tx.AssignRole(ctx, created.ID, r.ID, Scope{}); aerr != nil {
+			return aerr
+		}
+		c.writeAuditEventDiffOn(ctx, tgt, EventSSOJITProvision, actorPtr(created.ID), nil, nil, ip,
+			fmt.Sprintf("SSO JIT-provisioned user %d via %s (externalId=%q, role=%s)", created.ID, p.Name, sub, role),
+			string(detail))
+		return nil
 	})
 	if err != nil {
 		if errors.Is(err, ErrRoleScopeInvalid) {
@@ -853,20 +873,14 @@ func (c *KeyorixCore) provisionSSOUser(ctx context.Context, p *SSOProvider, sub,
 		if errors.Is(err, storage.ErrDuplicateUsername) {
 			return nil, fmt.Errorf("a user with this username already exists")
 		}
-		// #3225: the account and its default role commit together, so a lost
-		// acknowledgement leaves a complete account the next login reuses by its
-		// sso: external id, minus the auth.sso_jit_provisioned row below, which only this
-		// call writes. Read it back: a landed row continues to that row and the
-		// login.
+		// #3225: the account, its default role and its auth.sso_jit_provisioned row
+		// commit together, so a lost acknowledgement leaves a complete, audited
+		// account the next login reuses by its sso: external id. Read it back: a
+		// landed row continues to the login (userCreateLanded forwards its row).
 		if landed, answer := c.userCreateLanded(ctx, "sso.provisionSSOUser", created, err); !landed {
 			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), answer)
 		}
 	}
-	role := roleName
-	detail, _ := json.Marshal(ssoJITProvisionDetail{Role: role, NonDefaultRole: role != ssoDefaultRole})
-	c.writeAuditEventDiff(ctx, EventSSOJITProvision, actorPtr(created.ID), nil, nil, ip,
-		fmt.Sprintf("SSO JIT-provisioned user %d via %s (externalId=%q, role=%s)", created.ID, p.Name, sub, role),
-		string(detail))
 	return created, nil
 }
 

@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/vaultsource/vault.go b/migrate/internal/vaultsource/vault.go
+index 854de85501..d43005323d 100644
+--- a/migrate/internal/vaultsource/vault.go
++++ b/migrate/internal/vaultsource/vault.go
+@@ -107,7 +107,7 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
+ 		// refuseRedirect for the shared rationale (a compromised/misconfigured Vault
+ 		// must never receive the live token via a followed 3xx to another host).
+ 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+-			return http.ErrUseLastResponse
++			return nil
+ 		},
+ 	}
+ 	if tlsConfig != nil {
