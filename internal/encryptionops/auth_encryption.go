@@ -463,8 +463,8 @@ func ValidatePasswordResetTokens(db *gorm.DB, authEnc *encryption.AuthEncryption
 
 // openAuthKeyWriter is openKeyWriter for the auth-encryption commands that
 // rotate the DEK or write under it (rotate, migrate): the exclusive key lock,
-// DEK-rotation crash recovery, existing keys only, then Initialize. The caller
-// must Shutdown the returned handler.
+// DEK-rotation crash recovery, existing keys only, Initialize, then the KEK
+// epoch check. The caller must Shutdown the returned handler.
 func openAuthKeyWriter(cfg *config.Config, db *gorm.DB, passphrase, what string) (*encryption.AuthEncryption, error) {
 	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", db)
 	if err := authEnc.AcquireExclusiveKeyLock(); err != nil {
@@ -481,6 +481,15 @@ func openAuthKeyWriter(cfg *config.Config, db *gorm.DB, passphrase, what string)
 	if err := authEnc.Initialize(passphrase); err != nil {
 		authEnc.Shutdown()
 		return nil, fmt.Errorf("failed to initialize auth encryption: %w", err)
+	}
+	// The KEK epoch (#4992), as in openKeyWriter: refuse a host whose key files
+	// are from before a rotate-kek / migrate-provider run elsewhere, before
+	// anything is written.
+	if cfg.Storage.Encryption.Enabled {
+		if err := checkKEKEpoch(db, authEnc); err != nil {
+			authEnc.Shutdown()
+			return nil, fmt.Errorf("refusing to %s: %w", what, err)
+		}
 	}
 	return authEnc, nil
 }

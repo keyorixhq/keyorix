@@ -107,7 +107,12 @@ func (km *KeyManager) RewrapDEKWithPrepare(newProvider crypto.KeyProvider, prepa
 		if err != nil {
 			return fmt.Errorf("re-wrap DEK: derive the new audit-checkpoint key: %w", err)
 		}
-		err = prepare(ack, ackID)
+		epoch, err := deriveKEKEpoch(newKEK)
+		if err != nil {
+			wipeBytes(ack)
+			return fmt.Errorf("re-wrap DEK: %w", err)
+		}
+		err = prepare(ack, ackID, epoch)
 		wipeBytes(ack)
 		if err != nil {
 			return fmt.Errorf("re-wrap DEK: aborted before any key file was written: %w", err)

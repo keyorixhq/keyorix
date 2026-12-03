@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
@@ -82,4 +83,27 @@ func refuseBackupDEKBehindDatabase(db *gorm.DB, ownFingerprint string) error {
 		"it would decrypt, so no archive was written and no key file was changed. Copy the current key set (dek.key, kek.salt) "+
 		"from the key directory that rotated, then back up again",
 		encryption.ErrDEKEpochMismatch, shown, ownFingerprint)
+}
+
+// refuseBackupKEKBehindDatabase fails a backup whose key directory is from
+// before a KEK change (`admin encryption rotate-kek` or `migrate-provider`) run
+// with another key directory or before a rollback of this one (#4992): the
+// DEK is the same, so refuseBackupDEKBehindDatabase passes, but the archive
+// would pair the old key files with rows whose kek.epoch names the new KEK, and
+// sign it with the old backup-manifest key. It restores, and the restored
+// server's start is refused (encryption.ErrKEKEpochMismatch). The acceptance
+// rule is encryption.CheckKEKEpoch's. Both dialects: SQLite records the KEK
+// epoch too. db must be the backup's own read handle, so the epoch checked is
+// the one the archive holds; a failed read refuses the backup (fail closed).
+func refuseBackupKEKBehindDatabase(db *gorm.DB, ownKEKEpoch string) error {
+	if err := encryption.CheckKEKEpoch(db, ownKEKEpoch); err != nil {
+		if errors.Is(err, encryption.ErrKEKEpochMismatch) {
+			return fmt.Errorf("backup refused: an archive taken with this key directory would restore, but no server could start "+
+				"on it; no archive was written and no key file was changed: %w", err)
+		}
+		return fmt.Errorf("backup refused: could not read the database's KEK epoch (system_metadata %q), so it could not be "+
+			"checked that this key directory's KEK is the KEK the database is under; no archive was written and no key file "+
+			"was changed: %w", encryption.KEKEpochMetadataKey, err)
+	}
+	return nil
 }
