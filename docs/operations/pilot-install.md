@@ -83,8 +83,10 @@ Then hand the files to root, keeping your group, with the command the script pri
 server does not trust a secret file its own uid could rewrite,
 [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)). If your uid is
 `1001` (the second user on many Linux installs, and the uid the server container runs
-as) the script exits 1 after writing only four of the six files (no PostgreSQL TLS
-pair): run the `chown`, then run the script again, or use another user.
+as) the script exits 1 before writing anything ("Nothing was written") because every file
+it would create would be owned by the server's uid, which the server refuses: run it as a
+different regular user. Running `sudo chown root:<your gid> secrets/*` and then the
+script again only helps when those files already exist (a re-run after the `chown`).
 
 **Copy `secrets/master_password` into your password manager now.** It derives the key that
 encrypts every secret: changing it after first boot, or losing it together with the
