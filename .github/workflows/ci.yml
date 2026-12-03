@@ -1623,11 +1623,15 @@ jobs:
           # (2026-11-22, CI-ROUND-CUT-NOV-1): 1332 s of root-4's 1793 s go test step
           # on run 44956219344, and FAIL server/authzdiff 1806 s (30 min timeout) on
           # run 44952169246. See authzdiff_pkg in scripts/ci-test-legs.sh.
+          # 2026-12-03: authzdiff-2 sits at the 1800 s limit (successful merge_group
+          # runs 22-28 min, FAIL at exactly 32 min on 5 of 8 recent runs, mid
+          # TestV5r1StrictSweep), so one slow runner ejects every stacked entry behind
+          # it. 2400 s, the same clock as the http legs, until the sweep is sharded.
           - leg: authzdiff-1
-            timeout: 1800
+            timeout: 2400
             coverage-file: coverage_authzdiff1.out
           - leg: authzdiff-2
-            timeout: 1800
+            timeout: 2400
             coverage-file: coverage_authzdiff2.out
           # server/grpc out of root-1 into three test-name shards (2026-11-11,
           # CI-GRPC-SHARD-1): 1315 s of root-1's 23.1 min on run 42817600261, root-1
