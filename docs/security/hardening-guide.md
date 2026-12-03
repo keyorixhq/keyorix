@@ -487,9 +487,14 @@ option there, but it does not bundle the key-material files.
   supplies a key at run time. The published v0.97.0 binaries embed none, so
   `keyorix bundle verify` refuses every bundle there (`no trusted keys configured
   for purpose (update)`). To use it you build the CLI yourself with the key you
-  trust, for example `make build-cli TRUST_UPDATE_KEYS=<key-id>=<base64 public key>`
-  (the value `keyorix trust keygen` prints; the Makefile variable is the supported
-  route), and keep that binary for as long as you verify bundles with that key.
+  trust (the `<key-id>=<base64 public key>` value `keyorix trust keygen` prints),
+  and keep that binary for as long as you verify bundles with that key. From the
+  v0.97.0 source, `make build-cli TRUST_UPDATE_KEYS=...` does **not** embed the
+  key (the v0.97.0 Makefile never passes it to the CLI build, so you would get a
+  binary that still trusts no key). Build it directly instead:
+  `cd cli && GOWORK=off go build -ldflags "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=<key-id>=<base64 public key>" -o keyorix .`.
+  `make build-cli TRUST_UPDATE_KEYS=...` works only from a checkout that contains
+  the fix (#4890: `main` after 2026-12-01 and the first release after v0.97.0).
 - **Pin a release tag, not `latest`**, in production
   (`docker-compose.yml` image tags) — `latest` makes an upgrade
   non-reproducible and complicates rollback.
