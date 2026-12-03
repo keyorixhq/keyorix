@@ -86,14 +86,14 @@ func ppCheck(res []byte, err error, describe string, sources uint8, content []by
 		if len(res) != 0 {
 			return errors.New("ResolvePassphrase returned bytes together with an error")
 		}
-		if want, wantErr := ppExpect(sources, content, filePerm); !wantErr && sources&0x18 == 0 {
+		if want, wantErr := ppExpect(sources, content, filePerm); !wantErr && sources&0x10 == 0 {
 			return fmt.Errorf("refused a readable source (%v); expected %q", err, want)
 		}
 		return nil
 	}
 	want, wantErr := ppExpect(sources, content, filePerm)
 	switch {
-	case sources&0x18 != 0 && sources&7 == 0:
+	case sources&0x10 != 0 && sources&7 == 0:
 		return nil // the *_FILE variant is secretenv's own contract; only the leak checks apply
 	case wantErr:
 		return fmt.Errorf("accepted a source that must be refused (sources %03b, perm %o, %d bytes)", sources, filePerm, len(content))
@@ -161,6 +161,22 @@ func FuzzPassphraseSources(f *testing.F) {
 		}
 
 		// --- resolve side: a fresh source over the planted content ---
+		// Precedence is fd, file, stdin, then the environment: the winning source holds
+		// the planted content and every other configured source holds a decoy, so a
+		// resolver that reads the wrong one returns different bytes, not the same ones.
+		winner := uint8(0)
+		for _, b := range []uint8{1, 2, 4, 8} {
+			if sources&b != 0 {
+				winner = b
+				break
+			}
+		}
+		contentFor := func(bit uint8) []byte {
+			if winner == 0 || bit == winner {
+				return content
+			}
+			return append(append([]byte{}, content...), "-decoy"...)
+		}
 		dir := t.TempDir()
 		var s PassphraseSource
 		if sources&1 != 0 {
@@ -168,7 +184,7 @@ func FuzzPassphraseSources(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _ = w.Write(content)
+			_, _ = w.Write(contentFor(1))
 			_ = w.Close()
 			// ResolvePassphrase closes the descriptor it is given, so it gets a
 			// duplicate and r closes its own: no descriptor number is closed twice,
@@ -182,7 +198,7 @@ func FuzzPassphraseSources(f *testing.F) {
 		}
 		if sources&2 != 0 {
 			p := filepath.Join(dir, "pass")
-			if err := os.WriteFile(p, content, 0o600); err != nil {
+			if err := os.WriteFile(p, contentFor(2), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Chmod(p, filePerm); err != nil {
@@ -192,7 +208,7 @@ func FuzzPassphraseSources(f *testing.F) {
 		}
 		if sources&4 != 0 {
 			p := filepath.Join(dir, "stdin")
-			if err := os.WriteFile(p, content, 0o600); err != nil {
+			if err := os.WriteFile(p, contentFor(4), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			in, err := os.Open(p)
@@ -204,7 +220,7 @@ func FuzzPassphraseSources(f *testing.F) {
 			defer func() { os.Stdin = old; _ = in.Close() }()
 		}
 		if sources&8 != 0 {
-			t.Setenv(ppEnv, string(content))
+			t.Setenv(ppEnv, string(contentFor(8)))
 		}
 		if sources&0x10 != 0 {
 			p := filepath.Join(dir, "envfile")

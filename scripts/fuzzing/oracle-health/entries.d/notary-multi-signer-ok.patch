@@ -1,0 +1,13 @@
+diff --git a/internal/notary/notary.go b/internal/notary/notary.go
+index 7f773bbae3..b265dbe76b 100644
+--- a/internal/notary/notary.go
++++ b/internal/notary/notary.go
+@@ -126,7 +126,7 @@ func VerifyReceipt(roots *x509.CertPool, message, token []byte) (_ time.Time, er
+ 	// paying that cost: pkcs7.Parse's own work is already bounded independently
+ 	// (internal/libconformance.FuzzDigitorusPKCS7BoundedWork), so this keeps a
+ 	// many-signer token's rejection cost at O(1) regardless of N.
+-	if len(p7.Signers) != 1 {
++	if len(p7.Signers) == 0 {
+ 		return time.Time{}, fmt.Errorf("notary: token has %d signers, want exactly 1", len(p7.Signers))
+ 	}
+ 	// Every signer that carries authenticated attributes MUST carry a content-type

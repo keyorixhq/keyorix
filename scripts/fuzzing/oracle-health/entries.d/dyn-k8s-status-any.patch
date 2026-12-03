@@ -1,0 +1,13 @@
+diff --git a/internal/dynamic/kubernetes.go b/internal/dynamic/kubernetes.go
+index 20b8593871..2079bc3e8b 100644
+--- a/internal/dynamic/kubernetes.go
++++ b/internal/dynamic/kubernetes.go
+@@ -392,7 +392,7 @@ func refuseRedirect(req *http.Request, _ []*http.Request) error {
+ // isK8sSuccess reports whether an API server status code is a 2xx. A 3xx that
+ // reaches the caller (the client refuses to follow redirects, so this is a
+ // redirect without a usable Location) is not a success.
+-func isK8sSuccess(code int) bool { return code >= 200 && code < 300 }
++func isK8sSuccess(code int) bool { return code >= 200 }
+ 
+ // drainAndClose discards any unread response body before closing it, so the
+ // underlying connection can be returned to net/http's keep-alive pool instead

@@ -6,6 +6,7 @@
 package handlers
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -138,7 +139,13 @@ func (h *AuthHandler) CompleteSSO(w http.ResponseWriter, r *http.Request) {
 	session, _, returnTo, err := h.coreService.CompleteSSO(r.Context(), provider, code, state, r.Header.Get("User-Agent"), clientIP(r))
 	if err != nil {
 		msg := err.Error()
-		if scopeMsg, ok := ssoRoleScopeErrorMessage(err); ok {
+		if errors.Is(err, core.ErrMutationAuditUnavailable) {
+			// #4718: the login's audit row was refused, so core rolled the session
+			// (and a JIT account) back. A redirect has no status, so the fragment
+			// carries the refusal's fixed sentence, never the wrapped cause.
+			log.Printf("SSO login via provider %q refused, audit log unavailable: %v", provider, err)
+			msg = core.MutationAuditUnavailableMessage
+		} else if scopeMsg, ok := ssoRoleScopeErrorMessage(err); ok {
 			log.Printf("SSO login via provider %q refused by the role-scope check: %v", provider, err)
 			msg = scopeMsg
 		} else if !isSafeSSOError(msg) {

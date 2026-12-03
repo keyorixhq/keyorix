@@ -17,6 +17,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -107,23 +108,20 @@ func (c *KeyorixCore) checkPolicyExists(ctx context.Context, projectID, environm
 	const name = "policy_exists"
 
 	// Query 1: project-scoped policies for this project.
+	// A failed query returns a fixed message: the check message reaches the caller
+	// in the simulate response, and a driver error can quote row data. The cause
+	// goes to the operator log only.
 	projectPolicies, err := c.storage.ListRotationPolicies(ctx, &projectID, nil)
 	if err != nil {
-		return DryRunCheck{
-			Name:    name,
-			Passed:  false,
-			Message: fmt.Sprintf("could not list rotation policies: %v", err),
-		}
+		log.Printf("rotation simulate: listing project %d rotation policies: %v", projectID, err)
+		return DryRunCheck{Name: name, Passed: false, Message: "could not list rotation policies"}
 	}
 
 	// Query 2: environment-scoped policies for this environment.
 	envPolicies, err := c.storage.ListRotationPolicies(ctx, nil, &environmentID)
 	if err != nil {
-		return DryRunCheck{
-			Name:    name,
-			Passed:  false,
-			Message: fmt.Sprintf("could not list rotation policies: %v", err),
-		}
+		log.Printf("rotation simulate: listing environment %d rotation policies: %v", environmentID, err)
+		return DryRunCheck{Name: name, Passed: false, Message: "could not list rotation policies"}
 	}
 
 	// Evaluate: first check project-scoped, then environment-scoped.

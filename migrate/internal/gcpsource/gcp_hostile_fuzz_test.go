@@ -206,6 +206,13 @@ func FuzzGCPSourceHostileList(f *testing.F) {
 
 		entries, skipped, errList := c.List(ctx)
 
+		// ACCEPT-DIRECTION: a secret whose latest version is disabled or destroyed, or that has
+		// no version at all, is skipped, never imported with a value. Only the leak checks below
+		// were asserted, so importing a disabled version passed.
+		if (sc.noVer || sc.state == secretmanagerpb.SecretVersion_DISABLED || sc.state == secretmanagerpb.SecretVersion_DESTROYED) && len(entries) != 0 {
+			t.Fatalf("ACCEPT: version state %v (noVersion=%v) was imported: %d entries", sc.state, sc.noVer, len(entries))
+		}
+
 		// VALUE-LEAK: the payload bytes must never appear in Skipped.Reason, Locator, or Field.
 		// Entry.Value may equal the payload — that is the intended import, not a leak.
 		if len(sc.payload) == 0 {

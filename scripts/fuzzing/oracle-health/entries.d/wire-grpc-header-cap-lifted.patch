@@ -1,0 +1,13 @@
+diff --git a/server/grpc/server.go b/server/grpc/server.go
+index 98df992870..cde2e8f159 100644
+--- a/server/grpc/server.go
++++ b/server/grpc/server.go
+@@ -230,7 +230,7 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
+ 		grpc.MaxConcurrentStreams(grpcMaxConcurrentStreams),
+ 		// grpc-go's default header-list cap is 16 MiB; metadata here is an
+ 		// authorization token and a few short keys.
+-		grpc.MaxHeaderListSize(grpcMaxHeaderListSize),
++		grpc.MaxHeaderListSize(1<<30),
+ 	)
+ 
+ 	// Add TLS if enabled

@@ -79,9 +79,11 @@ func (s *credentialVanishingStore) store() corestorage.Storage { return s.wrap(s
 // verdict was already reached before this call (CloneWarning was true), so
 // unlike an MFA storage failure this does NOT leave the security question
 // unanswered — the incident is real and must be recorded; only the mitigation
-// failed.
+// failed. WrapTx: the disable runs on the transaction handle of its owed
+// mutation (#4718).
 func credentialDisableFailingStore(inner corestorage.Storage) corestorage.Storage {
 	return hooked(inner, &storeHooks{
+		WrapTx: true,
 		DisableWebAuthnCredential: func(corestorage.Storage, context.Context, uint) (bool, error) {
 			return false, errors.New("pq: connection reset by peer")
 		},

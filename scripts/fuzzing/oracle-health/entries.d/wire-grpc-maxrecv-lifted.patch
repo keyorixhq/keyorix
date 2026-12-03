@@ -1,0 +1,13 @@
+diff --git a/server/grpc/server.go b/server/grpc/server.go
+index 98df992870..58d23d4a94 100644
+--- a/server/grpc/server.go
++++ b/server/grpc/server.go
+@@ -183,7 +183,7 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
+ 	// services/secret_size_cap_test.go).
+ 	maxMsg := min(cfg.Server.GRPC.EffectiveMaxRequestBodyBytes(), math.MaxInt32)
+ 	opts = append(opts,
+-		grpc.MaxRecvMsgSize(int(maxMsg)),
++		grpc.MaxRecvMsgSize(math.MaxInt32),
+ 		grpc.MaxSendMsgSize(int(maxMsg)),
+ 	)
+ 

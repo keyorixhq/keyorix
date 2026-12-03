@@ -1,0 +1,15 @@
+diff --git a/internal/core/audit_owed.go b/internal/core/audit_owed.go
+index f6d6ca24ca..3673523469 100644
+--- a/internal/core/audit_owed.go
++++ b/internal/core/audit_owed.go
+@@ -91,8 +91,8 @@ func (c *KeyorixCore) commitOwingAudit(ctx context.Context, effect func(st stora
+ 		log.Printf("SECURITY: owed audit event %q (%s) could not be recorded before its effect: %v; applying the effect without that record. %s",
+ 			event.EventType, event.Description, err, owedAtRiskNote)
+ 		pendingID = 0
+-		if err := effect(c.storage); err != nil {
+-			return err
++		if err := effect(c.storage); err != nil || pendingID == 0 {
++			return fmt.Errorf("owed audit not recorded: %w", err)
+ 		}
+ 		// Queue the record now, before the bounded append wait: a crash at the append
+ 		// then leaves a durable owed record instead of a row held only in memory.

@@ -40,6 +40,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,15 +73,12 @@ func FuzzHTTP2AbusiveFrames(f *testing.F) {
 	}
 	defer ln.Close() //nolint:errcheck
 
-	srv := &http.Server{
-		Handler:           handler,
-		TLSConfig:         tlsConfig,
-		ReadHeaderTimeout: 3 * time.Second,
-		ReadTimeout:       5 * time.Second,
-		WriteTimeout:      5 * time.Second,
-		IdleTimeout:       5 * time.Second,
-		MaxHeaderBytes:    64 << 10,
-	}
+	// The production constructor (newHTTPServer) with its timeouts capped, as in
+	// FuzzTLSHandshakeHostileClientHello, so the abusive-frame run exercises the real
+	// MaxHeaderBytes and timeout wiring instead of a copy of it.
+	srv := newHTTPServer(ln.Addr().String(), handler)
+	srv.TLSConfig = tlsConfig
+	capServerTimeouts(srv, 5*time.Second)
 	go srv.ServeTLS(ln, "", "") //nolint:errcheck
 	f.Cleanup(func() { _ = srv.Close() })
 	addr := ln.Addr().String()
@@ -100,6 +98,22 @@ func FuzzHTTP2AbusiveFrames(f *testing.F) {
 	// abuse broke it, not that it never worked.
 	if err := pingHealthy(healthyClient, addr); err != nil {
 		f.Fatalf("baseline healthy request failed before any abuse: %v", err)
+	}
+
+	// The header cap is newHTTPServer's (64 KiB): a 256 KiB header block must be refused,
+	// by a 4xx or by the connection (the h2 client also stops at the server's advertised
+	// SETTINGS_MAX_HEADER_LIST_SIZE). Success means the cap is gone. The abuse programs
+	// below only check that the server stays responsive, so they never saw the cap lifted.
+	padReq, err := http.NewRequest(http.MethodGet, "https://"+addr+"/", nil)
+	if err != nil {
+		f.Fatalf("building the oversized-header request: %v", err)
+	}
+	padReq.Header.Set("X-Pad", strings.Repeat("a", 256<<10))
+	if resp, err := healthyClient.Do(padReq); err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode < http.StatusBadRequest {
+			f.Fatalf("a 256 KiB header block was accepted (HTTP %d): the header size cap is not enforced", resp.StatusCode)
+		}
 	}
 
 	baseGoroutines := runtime.NumGoroutine()

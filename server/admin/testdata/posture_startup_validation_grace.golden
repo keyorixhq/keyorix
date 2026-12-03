@@ -8,6 +8,7 @@ ADR-112 Secure Baseline Posture
   [grace-period/shipped-default] security.enable_file_permission_check is in its ADR-112 upgrade grace period: this upgraded deployment never set it, so a failed startup check only WARNS and the server starts anyway. Fix anything the startup checks report; the first clean boot then ends the grace period for good (adr112.file_permission_check.enforced), or set security.enable_file_permission_check: true explicitly
 
 Informational (not counted toward the exit code):
+  - TLS certificate: certificate source not declared (server.certificates is absent): the listeners serve their server.http.tls / server.grpc.tls files as before
   - storage.database.audit_durability: strict (committed and synced to disk before every disclosure; no audit entry is lost to any crash or power loss)
   - integrity/secure-boot: not applicable — efivars is a Linux mechanism; this host is not Linux [advisory (self-reported); see docs/security/integrity-posture.md]
   - integrity/kernel-lockdown: not applicable — kernel lockdown is a Linux mechanism; this host is not Linux [advisory (self-reported); see docs/security/integrity-posture.md]

@@ -370,6 +370,14 @@ func (km *KeyManager) Initialize(passphrase string) error {
 		wipeBytes(ack)
 		return fmt.Errorf("failed to derive backup-manifest key: %w", err)
 	}
+	kekEpoch, err := deriveKEKEpoch(kek)
+	if err != nil {
+		wipeBytes(dek)
+		wipeBytes(esk)
+		wipeBytes(ack)
+		wipeBytes(bmk)
+		return err
+	}
 
 	next := km.nextState()
 	next.dek = dek
@@ -380,6 +388,7 @@ func (km *KeyManager) Initialize(passphrase string) error {
 	next.auditCheckpointKeyID = ackID
 	next.backupManifestKey = bmk
 	next.backupManifestKeyID = bmkID
+	next.kekEpoch = kekEpoch
 	km.state.Store(next)
 	return nil
 }

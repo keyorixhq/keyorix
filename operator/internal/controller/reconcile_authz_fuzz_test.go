@@ -98,6 +98,8 @@ const (
 	victimSecret = "victim-secret"
 	victimDataK  = "keep"
 	victimDataV  = "VICTIM-DO-NOT-TOUCH"
+
+	unmanagedSecret = "unmanaged-secret"
 )
 
 // FuzzReconcileAuthzBoundary drives a full KeyorixSecret reconcile against a
@@ -172,6 +174,16 @@ func FuzzReconcileAuthzBoundary(f *testing.F) {
 		0, // onSuspend
 		1, // tokenKey default
 		1, // no ack
+	})
+	// Target "unmanaged-secret": a pre-existing Secret nobody manages (no managed-by label,
+	// no owner), e.g. created by hand or by Helm. A healthy fetch must not overwrite it.
+	f.Add([]byte{
+		16, 'u', 'n', 'm', 'a', 'n', 'a', 'g', 'e', 'd', '-', 's', 'e', 'c', 'r', 'e', 't',
+		0,
+		1, 107,
+		5, 111, 107, 114, 101, 102,
+		0,
+		0, 0, 1, 1,
 	})
 	f.Add([]byte{0x02, 5, 'd', 'b', '-', 'c', 'r', 0x03, 0x00})
 	f.Add(bytes32(0xAA))
@@ -251,6 +263,11 @@ func FuzzReconcileAuthzBoundary(f *testing.F) {
 			},
 			Data: map[string][]byte{victimDataK: []byte(victimDataV)},
 		}
+		// An existing Secret in the same namespace that no operator manages: no label, no owner.
+		unmanaged := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: unmanagedSecret, Namespace: attackerNS},
+			Data:       map[string][]byte{victimDataK: []byte(victimDataV)},
+		}
 		tok := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "kx-token", Namespace: attackerNS,
@@ -263,7 +280,7 @@ func FuzzReconcileAuthzBoundary(f *testing.F) {
 		c := fake.NewClientBuilder().
 			WithScheme(s).
 			WithStatusSubresource(&secretsv1alpha1.KeyorixSecret{}).
-			WithObjects(attacker, victim, tok).
+			WithObjects(attacker, victim, unmanaged, tok).
 			Build()
 		rec := events.NewFakeRecorder(256)
 		rr := &KeyorixSecretReconciler{
@@ -303,6 +320,15 @@ func FuzzReconcileAuthzBoundary(f *testing.F) {
 		if string(vic.Data[victimDataK]) != victimDataV || len(vic.Data) != 1 {
 			t.Fatalf("victim Secret data was MODIFIED by the attacker's reconcile (target.name=%q): got %v — "+
 				"cross-tenant overwrite/clear via unowned Secret", targetName, vic.Data)
+		}
+
+		// (2b) An existing Secret the operator does not manage is never adopted or rewritten.
+		var unm corev1.Secret
+		if err := c.Get(ctx, types.NamespacedName{Namespace: attackerNS, Name: unmanagedSecret}, &unm); err != nil {
+			t.Fatalf("unmanaged Secret was DELETED by the attacker's reconcile (target.name=%q): %v", targetName, err)
+		}
+		if string(unm.Data[victimDataK]) != victimDataV || len(unm.Data) != 1 || unm.Labels[ManagedByLabel] != "" || len(unm.OwnerReferences) != 0 {
+			t.Fatalf("unmanaged Secret was ADOPTED or rewritten by the attacker's reconcile (target.name=%q): data=%v labels=%v", targetName, unm.Data, unm.Labels)
 		}
 
 		// (3) Canary: not in status, events, or returned error.

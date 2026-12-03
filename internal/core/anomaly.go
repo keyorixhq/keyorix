@@ -498,9 +498,17 @@ func (d *AnomalyDetector) detectOneSecretAnomalies(ctx context.Context, secret m
 	logs24h := readLogs(logsSince(baselineLogs, window24h))
 	// Also include any reads in the current detection window (recentLogs) that fall
 	// within the last 24h — the baseline query may exclude the live window on some
-	// storage implementations.
+	// storage implementations. On a store whose baseline query already returned them
+	// (LocalStorage, SQLite and Postgres alike) they must not count twice (#4941).
+	inBaseline := make(map[accessLogIdentity]struct{}, len(logs24h))
+	for _, lg := range logs24h {
+		inBaseline[identityOf(lg)] = struct{}{}
+	}
 	for _, lg := range readLogs(lookbackLogs) {
-		if !lg.AccessTime.Before(window24h) {
+		if lg.AccessTime.Before(window24h) {
+			continue
+		}
+		if _, dup := inBaseline[identityOf(lg)]; !dup {
 			logs24h = append(logs24h, lg)
 		}
 	}
@@ -655,6 +663,24 @@ func readLogs(logs []models.SecretAccessLog) []models.SecretAccessLog {
 		}
 	}
 	return out
+}
+
+// accessLogIdentity names one access-log row across two ListSecretAccessLogs results.
+// A stored row is its primary key; a row without one (a store or double that does
+// not populate ID) falls back to its timestamp and remaining fields.
+type accessLogIdentity struct {
+	id                 uint
+	atNanos            int64
+	version            uint
+	by, ip, action, ua string
+}
+
+func identityOf(lg models.SecretAccessLog) accessLogIdentity {
+	if lg.ID != 0 {
+		return accessLogIdentity{id: lg.ID}
+	}
+	return accessLogIdentity{atNanos: lg.AccessTime.UnixNano(), version: lg.SecretVersionID,
+		by: lg.AccessedBy, ip: lg.IPAddress, action: lg.Action, ua: lg.UserAgent}
 }
 
 // logsSince returns the access logs whose AccessTime is at or after t, preserving

@@ -124,13 +124,23 @@ func FuzzCredentialLookupRaw_MatchesGORM(f *testing.F) {
 	if err := db.Create(mi).Error; err != nil {
 		f.Fatal(err)
 	}
-	seededHashes := []string{"seed-1", "seed-2", "seed-with-unicode-ü", ""}
+	// A second identity in a non-active state: the joined identity state must be the
+	// row's own, not a constant.
+	miOff := &models.MachineIdentity{Name: "fuzz-off", IdentityType: "service", State: "suspended", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := db.Create(miOff).Error; err != nil {
+		f.Fatal(err)
+	}
+	seededHashes := []string{"seed-1", "seed-2", "seed-with-unicode-ü", "", "seed-off", "Seed-Case"}
 	for i, h := range seededHashes {
 		if h == "" {
 			continue
 		}
+		owner := mi.ID
+		if h == "seed-off" {
+			owner = miOff.ID
+		}
 		cred := &models.MachineIdentityCredential{
-			MachineIdentityID: mi.ID, Name: "cred", TokenHash: h, TokenPrefix: "kx_",
+			MachineIdentityID: owner, Name: "cred-" + h, TokenHash: h, TokenPrefix: "kx_" + h,
 			Revoked: i%2 == 0, CreatedAt: time.Now(),
 		}
 		if err := db.Create(cred).Error; err != nil {
@@ -141,6 +151,12 @@ func FuzzCredentialLookupRaw_MatchesGORM(f *testing.F) {
 		f.Add(h)
 	}
 	f.Add("not-seeded-at-all")
+	f.Add("seed-%")     // LIKE wildcard against a seeded prefix
+	f.Add("seed-_")     // single-char wildcard
+	f.Add("SEED-1")     // case-folded lookup
+	f.Add("seed-1 ")    // trailing space
+	f.Add("seed-1\x00") // NUL suffix
+	f.Add("Seed-case")  // case differs from the seeded mixed-case hash
 	f.Add("'; DROP TABLE machine_identity_credentials; --")
 
 	ls := NewLocalStorage(db)
@@ -156,6 +172,10 @@ func FuzzCredentialLookupRaw_MatchesGORM(f *testing.F) {
 		}
 		if gormErr != nil {
 			return
+		}
+		if gormCred.Revoked != rawCred.Revoked || gormCred.Name != rawCred.Name || gormCred.TokenPrefix != rawCred.TokenPrefix ||
+			gormCred.MachineIdentityID != rawCred.MachineIdentityID || gormCred.Classification != rawCred.Classification {
+			t.Fatalf("hash=%q: field mismatch: gorm=%+v raw=%+v", hash, gormCred, rawCred)
 		}
 		if gormState != rawState || gormCred.ID != rawCred.ID || gormCred.TokenHash != rawCred.TokenHash {
 			t.Fatalf("hash=%q: result mismatch: gorm=%+v/%q raw=%+v/%q", hash, gormCred, gormState, rawCred, rawState)

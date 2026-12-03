@@ -235,6 +235,8 @@ func FuzzClockJumpNeverAuthorizesExpired(f *testing.F) {
 	f.Add([]byte{0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // session, exactly expiry+1ns
 	f.Add([]byte{1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}) // PAT, expiry+1ns, tz shift
 	f.Add([]byte{2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2}) // lease, expiry+1ns, then step back
+	f.Add([]byte{0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // session, expiry+1ns, then step back before expiry
+	f.Add([]byte{1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // PAT, expiry+1ns, then step back before expiry
 	f.Add([]byte{0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // session, exactly at expiry-1ns (must still authorize)
 	f.Add([]byte{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // PAT, exactly at expiry (must be expired: ExpiresAt is inclusive-denied)
 
@@ -317,7 +319,10 @@ func FuzzClockJumpNeverAuthorizesExpired(f *testing.F) {
 			// to t0 instead, guaranteeing a regression of at least the 60s
 			// credential TTL -- comfortably past the 30s tolerance regardless of
 			// how far past expiry checkTime itself landed.
-			stepBackTo = w.t0
+			// t0+10s, not t0: at t0 a renewal would extend nothing (newExpiry equals the
+			// current expiry) and be refused by that unrelated check, so a failed
+			// watermark could never be seen.
+			stepBackTo = w.t0.Add(10 * time.Second)
 		}
 		w.clock.t = stepBackTo
 		reAccepted := checkAt(ctx, w, credSel)

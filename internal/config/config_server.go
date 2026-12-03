@@ -16,6 +16,9 @@ type ServerConfig struct {
 	GRPC      ServerInstanceConfig `yaml:"grpc"`
 	AccessLog AccessLogConfig      `yaml:"access_log,omitempty"`
 	Log       LogConfig            `yaml:"log,omitempty"`
+	// Certificates is the one-identity-per-server certificate block (ADR-126).
+	// Absent = the legacy http.tls / grpc.tls behaviour.
+	Certificates CertificatesConfig `yaml:"certificates,omitempty"`
 }
 
 // Values of server.log.format.

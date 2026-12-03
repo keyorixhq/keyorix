@@ -294,12 +294,22 @@ func (c *KeyorixCore) lookupSetupToken(ctx context.Context, raw string) (tok *mo
 // MachineIdentityID come from ctx (set by the auth middleware for every
 // authenticated request, human or machine) via writeAuditEventFull — callers
 // do not need to thread actor identity through explicitly.
+//
+// Expiring a token is a revocation, so the audit log never blocks it (#4718,
+// AUDIT-FAILCLOSED-LOGIN-1): the state change commits with a pending_audit_events
+// record of its row, appended after the commit or left owed for the backfill
+// (withOwedAuditMutation).
 func (c *KeyorixCore) expireSetupToken(ctx context.Context, tok *models.SetupToken) error {
-	if err := c.storage.MarkSetupTokenExpired(ctx, tok.ID); err != nil {
+	if err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.MarkSetupTokenExpired(ctx, tok.ID); err != nil {
+			return err
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "setup_token.expired", tok.SubjectUserID, nil, nil, "",
+			fmt.Sprintf("setup token expired (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
+		return nil
+	}); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
-	c.writeAuditEventFull(ctx, "setup_token.expired", tok.SubjectUserID, nil, nil, "",
-		fmt.Sprintf("setup token expired (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
 	return nil
 }
 
@@ -358,21 +368,35 @@ func (c *KeyorixCore) ConsumeSetupToken(ctx context.Context, raw, expectedPurpos
 // resolved, so the consume flow performs ONE hash+lookup instead of two — closing the
 // lazy-expire race between a re-validate and the mark. Consumption is burned up front
 // (fail-closed): a setup token is a credential.
+//
+// The consume and its setup_token.consumed row commit together (#4718,
+// AUDIT-FAILCLOSED-LOGIN-1): spending the link is the first step of what it grants,
+// so a row the audit log refuses leaves the token live and the call fails with
+// ErrMutationAuditUnavailable in the chain.
 func (c *KeyorixCore) consumeInspectedToken(ctx context.Context, tok *models.SetupToken, expectedPurpose string) error {
 	if tok.Purpose != expectedPurpose {
 		return fmt.Errorf("%s: setup token purpose mismatch", i18n.T("ErrorValidation", nil))
 	}
-	ok, err := c.storage.MarkSetupTokenConsumed(ctx, tok.ID, c.now())
+	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		ok, err := tx.MarkSetupTokenConsumed(ctx, tok.ID, c.now())
+		if err != nil {
+			return err
+		}
+		if !ok {
+			// Lost a race to a concurrent consumer (or already spent between inspect
+			// and mark). Single-use holds: reject, nothing written.
+			return errSetupTokenAlreadyUsed
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
+			fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
+		return nil
+	})
+	if errors.Is(err, errSetupTokenAlreadyUsed) {
+		return fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil))
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
-	if !ok {
-		// Lost a race to a concurrent consumer (or already spent between inspect and
-		// mark). Single-use holds: reject.
-		return fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil))
-	}
-	c.writeAuditEventFull(ctx, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
-		fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
 	return nil
 }
 

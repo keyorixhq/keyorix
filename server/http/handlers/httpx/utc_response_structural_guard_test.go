@@ -55,6 +55,7 @@ var reviewedResponseMarshalers = map[string]struct{ policy, why string }{
 	"github.com/go-webauthn/webauthn/protocol.AuthenticationExtensions": {"no-time", "WebAuthn client extension map (credProps etc.) in a registration/login challenge; no time values"},
 	"github.com/go-webauthn/webauthn/protocol.URLEncodedBase64":         {"no-time", "bytes rendered as base64url (challenge, credential ids)"},
 	"math/big.Int": {"no-time", "an integer rendered as a JSON number"},
+	"github.com/keyorixhq/keyorix/internal/localca.Secret": {"no-time", "a passphrase wrapper whose MarshalJSON always emits a fixed redaction marker; not a time value"},
 }
 
 func loadTyped(t *testing.T, patterns ...string) []*packages.Package {

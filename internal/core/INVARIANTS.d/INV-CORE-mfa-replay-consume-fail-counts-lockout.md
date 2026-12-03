@@ -11,7 +11,9 @@
   response-time profile does not distinguish "code correct, storage failed"
   from "code wrong". The step-up re-auth path `requireReauth` (`mfa.go`) has
   the same pair of branches (credential matched but a consumption write
-  failed; credential wrong) and the same rule. What this invariant does NOT
+  failed; credential wrong) and the same rule, plus a third post-verdict one
+  since #4718: the credential matched but its `mfa.reauth_verified` audit row
+  was refused. What this invariant does NOT
   cover: the position of the calls (the guard counts calls, not which branch
   holds them); and whether `recordFailedLogin` itself prevents lockout bypass
   under Postgres replica races (covered separately by the cross-replica
@@ -20,5 +22,5 @@
   `TestTimingEqualization_MFACodeMatchedStorageError_CountsTowardLockout`
   (exactly 2 `recordFailedLogin` calls in `VerifyMFACredentials`) and
   `TestTimingEqualization_RequireReauthPostVerdictFailureCountsTowardLockout`
-  (exactly 2 in `requireReauth`). Confirmed red when the matched-but-failed
+  (exactly 3 in `requireReauth`). Confirmed red when the matched-but-failed
   branch's `recordFailedLogin` call was removed and green when restored.

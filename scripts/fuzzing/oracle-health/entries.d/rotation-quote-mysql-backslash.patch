@@ -1,0 +1,12 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..a4f8121e01 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -43,7 +43,6 @@ func QuoteLiteral(s string) string {
+ // function is the only defense against a ref/host reaching this backend through any
+ // future write path.
+ func QuoteMySQLString(s string) string {
+-	s = strings.ReplaceAll(s, `\`, `\\`)
+ 	s = strings.ReplaceAll(s, `'`, `''`)
+ 	return "'" + s + "'"
+ }

@@ -1,0 +1,12 @@
+diff --git a/internal/storage/store/entry.go b/internal/storage/store/entry.go
+index 9665d3aeb7..07b8e38b8a 100644
+--- a/internal/storage/store/entry.go
++++ b/internal/storage/store/entry.go
+@@ -94,7 +94,6 @@ func clampPage(page int) int {
+ // into a wildcard injection vector.
+ func escapeLIKE(s string) string {
+ 	// Replace \ first to avoid double-escaping already-present backslashes.
+-	s = strings.ReplaceAll(s, `\`, `\\`)
+ 	s = strings.ReplaceAll(s, `%`, `\%`)
+ 	s = strings.ReplaceAll(s, `_`, `\_`)
+ 	return s

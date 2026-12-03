@@ -1,0 +1,13 @@
+diff --git a/internal/core/dynamic_secrets.go b/internal/core/dynamic_secrets.go
+index d11c4834d..7eb43ca33 100644
+--- a/internal/core/dynamic_secrets.go
++++ b/internal/core/dynamic_secrets.go
+@@ -948,7 +948,7 @@ func (c *KeyorixCore) checkLeaseRenewClockNotRegressed(now time.Time) error {
+ 	now = now.UTC()
+ 	c.dynamicSecretsClockWatermarkMu.Lock()
+ 	defer c.dynamicSecretsClockWatermarkMu.Unlock()
+-	if !c.dynamicSecretsClockWatermark.IsZero() && now.Before(c.dynamicSecretsClockWatermark.Add(-leaseClockRegressionTolerance)) {
++	if !c.dynamicSecretsClockWatermark.IsZero() && now.Before(c.dynamicSecretsClockWatermark.Add(-leaseClockRegressionTolerance)) && false {
+ 		return dynamicPreconditionf("lease has expired; issue a new lease instead")
+ 	}
+ 	if now.After(c.dynamicSecretsClockWatermark) {

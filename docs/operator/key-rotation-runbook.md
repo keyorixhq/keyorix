@@ -195,6 +195,10 @@ keyorix-server admin encryption rotate --dry-run --config ./keyorix.yaml
 # wrong: Error: dry-run rotation preview failed: ... failed to decrypt secret_version id=1: ...
 ```
 
+The dry run does not read the PostgreSQL DEK epoch or the recorded rotation protocol: on PostgreSQL it
+completed where `--confirm` was then refused for either (section 6.1, rows 4 and 5; drilled 2026-12-02,
+section 8). A completed dry run says the key files open the data, not that the rotation will be accepted.
+
 Then take a second backup (`admin backup`, as in the preflight) with the post-rotation keys, and
 keep the **old** passphrase for as long as you keep any archive taken before a `rotate-kek`: that
 archive restores only with the passphrase that was current when it was taken.
@@ -293,7 +297,7 @@ carried over, not cleared.
 
   | `verify-audit` run against the rotated database | Result |
   |---|---|
-  | `--anchor <pre-rotation export> --checkpoint-key-file <old key>` | `Verdict: BROKEN`, exit 1: `audit high-water mark fails its signature under the supplied checkpoint key (claims key version "ack-<new>") — the high-water row was tampered with, or the wrong key was supplied`. The database now carries state signed under the new key; the old key no longer authenticates it. This is the key mismatch, not tampering. |
+  | `--anchor <pre-rotation export> --checkpoint-key-file <old key>` | `Verdict: BROKEN`, exit 1: `audit high-water mark fails its signature under the supplied checkpoint key: supplied checkpoint key is version "ack-<old>", the instance signed with "ack-<new>": re-export the key after every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file` (#4922). The database now carries state signed under the new key; the old key no longer authenticates it. This is the key mismatch, not tampering. |
   | `--anchor <pre-rotation export> --checkpoint-key-file <new key>` | `Verdict: VALID`, but the anchor is `present but UNAUTHENTICATED`: it was signed under the old key, so its claims are advisory and not cross-checked. |
   | the same, plus `--previous-checkpoint-key-file <old key>` | `Verdict: VALID`; the anchor is `authenticated and cross-checked against the live chain`, and `old-key signatures checked: 1`. |
 
@@ -345,8 +349,9 @@ made since the archive was taken. Whichever you choose, do not rotate with an N-
 ### 6.1 A DEK rotation that failed midway
 
 Every one of these leaves exactly one DEK under which every row decrypts. Rehearsed on SQLite
-with the commands below (DEK-ROTATE-SAFETY-1); the PostgreSQL fence and epoch steps are covered
-by the pg-gated tests named in `internal/encryption/INVARIANTS.d/`, not by a drill. The first row
+with the commands below (DEK-ROTATE-SAFETY-1); the PostgreSQL fence, epoch and older-binary rows
+were also run natively on 2026-12-02 (section 8) and are pinned by the pg-gated tests named in
+`internal/encryption/INVARIANTS.d/`. The first row
 is pinned in `internal/encryption` for both of its causes: a row damaged before the rotation
 (`TestRotateDEKWithSweep_RowCorruptedAtRest_CommitsNothing`: the canary refuses a damaged secret
 version, the sweep a damaged row of another table after it has rewritten the secret versions) and
@@ -359,8 +364,8 @@ on disk still decrypts every undamaged row.
 | `pre-commit verification of the DEK rotation failed: nothing was committed and the old DEK stays active: <table> id=<n> ...`, or `re-encryption sweep failed — old DEK remains active: ... failed to decrypt <table> id=<n>` | Rolled back. `dek.key` is unchanged and `dek.key.pending` was removed; on PostgreSQL the epoch fence was lifted, so servers write again once started. | The named row does not decrypt under the **current** DEK either (a `canary ... does not decrypt under the current DEK` message says so): the damage predates the rotation. Find the row's last good copy: restore the latest archive that has it (the whole archive, below), or, if the row is an old version nobody needs, have it removed through the normal delete path. Then re-run `rotate --dry-run` (it must complete) and the rotation. If the row decrypts under the current DEK but not the new one (`... does not decrypt under the new DEK`), stop and report it: the rewrite itself was wrong. | Nothing the rotation did. The damaged row was already unreadable. |
 | The command was killed, the host lost power, or the database connection dropped during the sweep (no `✅ DEK rotated` line) | The sweep transaction was rolled back. `dek.key` is the old DEK; a `dek.key.pending` may be left. | Run `encryption status`, then `rotate --dry-run` (must complete under the old DEK), then re-run the rotation: it discards the stale `dek.key.pending` first. Do not delete or copy `dek.key.pending` by hand. | Nothing. |
 | `re-encryption sweep failed and may have committed — <dek_path>.pending was kept` or `failed to promote pending DEK to active after the re-encryption sweep committed` | The rows may already be under the new DEK, and `dek.key.pending` is its only copy. | Fix the cause the message names (disk full, read-only remount), then **on this host** run `encryption upgrade-aad` (it does not change the DEK; like every key-writing command it finishes an interrupted rotation first; `rotate --dry-run` does not) or start the server: either promotes `dek.key.pending` when the database's redo marker committed and discards it otherwise. Then `rotate --dry-run` must complete. Back up the key directory first; never delete `dek.key.pending`. | Nothing, if `dek.key.pending` survives. If it is lost after the commit, every swept row is lost with it: restore the archive. |
-| PostgreSQL: `refusing to rotate: the database's DEK epoch is "..." but this host's DEK fingerprint is "..."` | Refused before anything was written. | This host's key files are not the database's current key set (another host rotated). Copy the current key files here, or run the rotation on the host that has them. | Nothing. |
-| `this binary's DEK rotation is older than the one this database's servers use` | Refused before anything was written. | Run the rotation with the servers' version (preflight step 7). | Nothing. |
+| PostgreSQL: `refusing to rotate: the database's DEK epoch is "..." but this host's DEK fingerprint is "..."` | Refused before anything was written (exit 1). The line is wrapped in `DEK rotation failed: ... re-encryption sweep failed — old DEK remains active: this server's DEK is not the DEK the database is encrypted under:` (the first row's wrapper, with the epoch as the cause). | This host's key files are not the database's current key set (another host rotated). Copy the current key files here, or run the rotation on the host that has them. | Nothing. |
+| `this binary's DEK rotation is older than the one this database's servers use` | Refused before anything was written (exit 1, ends `(nothing was changed)`). Only a binary that reads the recorded protocol can say it: a v0.96.x admin binary never sees it (section 6.2, older admin binary). | Run the rotation with the servers' version (preflight step 7). | Nothing. |
 
 ### 6.2 A DEK rotation that succeeded but was wrong
 
@@ -368,7 +373,7 @@ on disk still decrypts every undamaged row.
 |---|---|---|---|
 | The new key set did not reach every replica | That replica refuses to start (`the database's DEK epoch is ... this server's DEK fingerprint is ...` on PostgreSQL; a key-set manifest refusal without the new manifest). | Copy the current key files, `keyset.manifest.json` included, from the host that rotated and start it ([j6](j6-key-rotation.md)). | Nothing: no row was written under the old DEK. |
 | The new `dek.key` was overwritten with the old one (config management, a stale volume snapshot) and no copy of the new one is left | `rotate --dry-run` fails with `failed to decrypt secret_version id=...` on every row; `encryption validate` still says valid. | Look for the new key set first: the rotating host's key directory, a post-rotation backup, `*.pre-restore-*` files. If it exists, put it back (roll forward). If not, restore the pre-rotation archive with `--allow-rollback` (below). | With a restore: every write since the archive (rehearsal: the one version written after the rotation was gone), and every revocation since comes back. |
-| Rotated with an older admin binary (v0.96.x against a v0.97 database) | Replicas with the new key set refuse to start (`DEK epoch ... is not this server's DEK`); replicas with the old key set start but cannot read the swept rows. | Stop every server at once: an old-key replica writes rows nobody can read later. Distribute the new key set to every host. Then, with every server stopped, remove the stale epoch with the emergency SQL `DELETE FROM system_metadata WHERE key = 'dek.epoch';` and start **one** server with the new key set: it records the epoch again only after its DEK decrypts the newest secret version. If it refuses (`cannot decrypt its newest secret version`), an old-key replica wrote after the rotation: restore the pre-rotation archive. | Without a restore, nothing, provided no old-key replica wrote. With one, every write since the archive. |
+| Rotated with an older admin binary (v0.96.x against a v0.97 database) | The rotation is not refused: v0.96.3 against a v0.97 database exits 0 with `✅ DEK rotated successfully`, plus `note: could not record this action to the audit chain (database not usable: ... database schema epoch 10 ... this binary's schema epoch 2 ...)`, so no audit event names it. `dek.epoch` still names the old DEK and `dek.rotation_protocol` stays 2. The current server on the rotating host is then refused **first on the key-set manifest**, which the older binary does not maintain (`key file consistency: key material does not match the key-set manifest keys/keyset.manifest.json: keys/dek.key ...`, exit 78). Once the manifest is dealt with, a server with the new key set is refused on the epoch (`refusing to start: this server's DEK is not the DEK the database is encrypted under: the database's DEK epoch is "<old>", this server's DEK fingerprint is "<new>"`), and the current `rotate --confirm` on that host is refused with the section 6.1 epoch line (its `--dry-run` still completes). Replicas with the old key set start but cannot read the swept rows. | Stop every server at once: an old-key replica writes rows nobody can read later. Distribute the new key set to every host. On the host that rotated, remove `keys/keyset.manifest.json` ([UPGRADING.md section 6za](../UPGRADING.md#6za-the-key-set-manifest-first-start-adopts-your-key-files-2900): the next start adopts the files with a WARN and an audit event). Then, with every server stopped, remove the stale epoch with the emergency SQL `DELETE FROM system_metadata WHERE key = 'dek.epoch';` and start **one** server with the new key set: it records the epoch again only after its DEK decrypts the newest secret version (drilled: the epoch row read the new DEK's fingerprint after that start and every seeded secret, login and token still worked). If it refuses (`cannot decrypt its newest secret version`), an old-key replica wrote after the rotation: restore the pre-rotation archive. | Without a restore, nothing, provided no old-key replica wrote. With one, every write since the archive. The rotation itself is missing from the audit trail. |
 | The rotation was fine but you want the old DEK back | Nothing is wrong. | Do not. Rotate again (roll forward) if the new DEK is suspect. Restoring the archive is the only way back to the old DEK. | With a restore: every write since the archive. |
 
 ### 6.3 Other rotations
@@ -494,8 +499,52 @@ container variants, cloud KMS, TPM and Shamir providers are not covered by them:
 The recovery paths in section 6 were run with the real `keyorix-server admin` commands on a
 scratch SQLite instance (DEK-ROTATE-SAFETY-1: a rotation refused over a damaged row, a rotation
 killed with SIGKILL during the sweep, a lost new `dek.key` recovered by restoring the archive);
-the PostgreSQL-only rows (epoch, `--force` refusal, older admin binary) are covered by pg-gated
-tests, not by a drill.
+the PostgreSQL-only rows (epoch fence, `--force` refusal, older admin binary) were run natively on
+PostgreSQL on 2026-12-02 (below; `scripts/drills/key-rotation.sh`, leg E) and are also pinned by
+pg-gated tests.
+
+PostgreSQL-only rows (RUNBOOK-PG-DRILLS-DEC-1, 2026-12-02, `18d825ea4`, native binaries, PostgreSQL, a seeded
+install of 5 secret versions). Epoch fence: `keyorix-server admin encryption rotate --confirm` in the
+background, `SELECT value FROM system_metadata WHERE key='dek.epoch'` polled until it read `rotating:<old
+fingerprint>`; the rotation printed `DEK rotation: encrypted writes are now refused on every replica; waiting
+10s for replicas to observe it`, the sweep committed 10 s later and the epoch then read the new fingerprint.
+A second server started from a copy of the pre-rotation key directory during that window exited within about
+a second and did not wait:
+
+```text
+an admin operation is running against this database (postgres advisory lock 872342); retry when it finishes
+```
+
+The epoch still read `rotating:<old fingerprint>` after that attempt. The same server started after the
+rotation completed was refused on the epoch, and `rotate --confirm` from that host (exit 1) was refused with
+nothing written (the original host still served every seeded secret, login and token):
+
+```text
+failed to initialize encryption: refusing to start: this server's DEK is not the DEK the database is encrypted under: the database's DEK epoch is "03f85f47...", this server's DEK fingerprint is "8de31139...". The DEK was rotated on another host (or this host has another installation's key files): copy the current key files (dek.key, kek.salt) from the host that rotated before starting this server. Starting with this DEK would write rows nobody can decrypt once the old DEK is gone
+Error: DEK rotation failed: DEK rotation with sweep failed: re-encryption sweep failed — old DEK remains active: this server's DEK is not the DEK the database is encrypted under: refusing to rotate: the database's DEK epoch is "03f85f47..." but this host's DEK fingerprint is "8de31139...", so this host's key files are not the database's current key set
+```
+
+Older admin binary: the `keyorix-server_darwin_arm64` of the v0.96.3 release (version `v0.96.3`, commit
+`b9ef496`, SHA-256 checked against that release's `checksums.txt`; the cosign signature was not verified) ran
+`admin encryption rotate --dry-run` and `--confirm` against a database the current server had used
+(`dek.epoch` and `dek.rotation_protocol` = 2 beforehand). Both exited 0 and printed `✅ DEK rotated successfully`;
+the epoch and the protocol read the same afterwards, and the run ended with the audit-chain note quoted in
+section 6.2. The current server was then refused first on the manifest, and after `rm keys/keyset.manifest.json`
+on the epoch (texts in section 6.2 and above); the current `rotate --dry-run` completed (exit 0) and `rotate
+--confirm` was refused with the "this host's DEK fingerprint" line (exit 1). The recovery of section 6.2
+(`DELETE FROM system_metadata WHERE key = 'dek.epoch';`, one server started) re-recorded the epoch and
+`verify_seed` found every secret, the MFA login, the share and the machine token intact. The text `this binary's
+DEK rotation is older than the one this database's servers use` needs a recorded protocol above the binary's;
+the current binary implements 2 and nothing newer exists to write one, so the drill set
+`dek.rotation_protocol` to 3 by SQL as a stand-in for a newer release. The current `rotate --confirm` then
+exited 1 and wrote nothing, the dry run completed:
+
+```text
+Error: this binary's DEK rotation is older than the one this database's servers use: this database records DEK rotation protocol 3 (written by a newer Keyorix server or admin command), this binary implements 2. Refusing to rotate: this binary could leave the database in a state the newer servers refuse or misread. Run `admin encryption rotate` with the same version as the servers, never an older admin image (nothing was changed)
+```
+
+Not run: a replica holding the old key set started after an older-binary rotation (the 6.2 row's "start
+but cannot read the swept rows" comes from the code and the pg-gated tests, not from this drill).
 
 Capture check (PILOT-RUNBOOK-CAPTURES-NOV-1, 2026-11-22, `deb388fb3`, native binaries, SQLite and PostgreSQL):
 `admin backup` (success, and the refusal with a leftover `keys/kek.salt.pending`: exit 4), `admin encryption

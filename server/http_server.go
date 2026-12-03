@@ -10,6 +10,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/servercert"
 	httpServer "github.com/keyorixhq/keyorix/server/http"
 )
 
@@ -75,7 +76,7 @@ func startHTTPServer(ctx context.Context, cfg *config.Config, coreService *core.
 
 	// Configure TLS if enabled
 	if cfg.Server.HTTP.TLS.Enabled {
-		tlsConfig, err := createTLSConfig(cfg)
+		tlsConfig, err := createHTTPTLSConfig(cfg, servercert.AuditEvents(coreService))
 		if err != nil {
 			return fmt.Errorf("%w: failed to create TLS config: %v", errHTTPServerFailedToStart, err)
 		}

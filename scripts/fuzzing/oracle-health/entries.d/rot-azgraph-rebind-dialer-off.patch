@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/azure.go b/internal/rotation/azure.go
+index 14407b8771..4f97b884ac 100644
+--- a/internal/rotation/azure.go
++++ b/internal/rotation/azure.go
+@@ -120,7 +120,7 @@ func (e *AzureAppSecretExecutor) client(ctx context.Context) (azureGraphAPI, err
+ // guarded dial is the dial to the proxy, so a proxy on an RFC-1918 address
+ // keeps working and a proxy on a link-local address is refused.
+ func azureGraphHTTPClient() *http.Client {
+-	guard := netutil.Dialer{Disallow: netutil.IsLinkLocal}
++	guard := netutil.Dialer{Disallow: nil}
+ 	transport := http.DefaultTransport.(*http.Transport).Clone()
+ 	transport.DialContext = guard.DialContext
+ 	return &http.Client{

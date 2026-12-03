@@ -367,6 +367,7 @@ func TestCheckPolicyExists_StorageErrorFirstQuery(t *testing.T) {
 	assert.False(t, ch.Passed)
 	assert.Equal(t, "policy_exists", ch.Name)
 	assert.Contains(t, ch.Message, "could not list rotation policies")
+	assert.NotContains(t, ch.Message, "db error", "the storage error must not reach the simulate response")
 	mockSt.AssertExpectations(t)
 }
 
@@ -394,6 +395,7 @@ func TestCheckPolicyExists_StorageErrorSecondQuery(t *testing.T) {
 	assert.False(t, ch.Passed)
 	assert.Equal(t, "policy_exists", ch.Name)
 	assert.Contains(t, ch.Message, "could not list rotation policies")
+	assert.NotContains(t, ch.Message, "env db error", "the storage error must not reach the simulate response")
 	mockSt.AssertExpectations(t)
 }
 

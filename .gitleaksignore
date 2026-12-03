@@ -13,3 +13,8 @@
 # row ("rbac_reconcile_pending_grants_v1"), flagged by generic-api-key because the
 # identifier contains "Key". It is a key NAME, not a secret.
 9c66b8dc78ae515af771a60686db1c9155e9650a:internal/core/rbac_reconcile.go:generic-api-key:34
+# False positive (#5040): a sentence in the KEK-EPOCH-STALE-WRITER-4992 closure fragment matches
+# the generic-api-key shape. It names a package and a test, not a secret.
+1cbc998820bfb80a126467dd9737ee5b88351ec4:docs/security-closures.d/KEK-EPOCH-STALE-WRITER-4992.tsv:generic-api-key:1
+# Same prose, quoted in the comment of the earlier version of this entry (commit da6893280).
+da6893280fd8ba512700adf715da9a2c7cbcbfb4:.gitleaksignore:generic-api-key:16

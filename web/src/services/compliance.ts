@@ -172,7 +172,7 @@ export interface ControlState {
     id: string;
     name: string;
     area: string;
-    status: 'pass' | 'gap' | 'not_configured';
+    status: 'pass' | 'gap' | 'not_configured' | 'unknown' | 'partially_evaluated';
     detail: string;
     frameworks: { iso27001: string[]; soc2: string[]; nis2: string[]; dora: string[]; ens: string[] };
 }

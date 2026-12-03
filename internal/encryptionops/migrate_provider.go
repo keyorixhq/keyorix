@@ -151,7 +151,7 @@ func TargetPassphrase(providerType string, src crypto.PassphraseSource) (string,
 	if providerType != "" && providerType != "password" {
 		return "", nil
 	}
-	passphraseBytes, err := crypto.ResolvePassphrase(src, NewMasterPassphraseEnvVar)
+	passphraseBytes, err := crypto.ResolvePassphrase(src.AsNew(), NewMasterPassphraseEnvVar)
 	if err != nil {
 		return "", err
 	}
@@ -176,7 +176,7 @@ func TargetPassphrase(providerType string, src crypto.PassphraseSource) (string,
 // either way, so no data is ever at risk of becoming undecryptable — at worst
 // an operator must manually restore backupRel over the DEK path using the
 // printed filename.
-func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm bool, oldSrc, newSrc crypto.PassphraseSource) error {
+func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm bool, oldSrc, newSrc crypto.PassphraseSource, callOpts ...Option) error {
 	enc := &cfg.Storage.Encryption
 	if !enc.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
@@ -197,7 +197,7 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 
 	baseDir, _ := os.Getwd()
 
-	oldPass, err := MasterPassphrase(cfg, oldSrc)
+	oldPass, err := MasterPassphrase(cfg, oldSrc.AsCurrent())
 	if err != nil {
 		return err
 	}
@@ -215,12 +215,19 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 		return err
 	}
 	defer oldSvc.Shutdown()
-	closeGormDB(db)
+	defer closeGormDB(db)
+	epoch, err := newKEKEpochChange(db, oldSvc)
+	if err != nil {
+		return err
+	}
 	audit, err := openAuditKeyChange(cfg, oldSvc)
 	if err != nil {
 		return err
 	}
 	defer audit.close()
+	if err := collectOptions(callOpts).beforeFirstWrite(); err != nil {
+		return err
+	}
 
 	// 2. Encrypt a probe value under the current DEK — used after re-wrapping to
 	//    verify the target provider yields the *same* DEK (data still decryptable).
@@ -243,7 +250,7 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 		return fmt.Errorf("failed to build target provider: %w", err)
 	}
 	fmt.Printf("🔄 Re-wrapping DEK: %s → %s provider...\n", ProviderLabel(enc.KeyProvider.Type), opts.ToType)
-	if err := oldSvc.RewrapDEKWithProviderPrepare(newProvider, audit.prepare); err != nil {
+	if err := oldSvc.RewrapDEKWithProviderPrepare(newProvider, epoch.prepareWith(audit)); err != nil {
 		// RewrapDEK leaves the active DEK untouched on failure — drop the backup.
 		_ = os.Remove(filepath.Join(baseDir, backupRel))
 		return fmt.Errorf("re-wrap failed — no changes made to the active DEK: %w", err)
@@ -262,8 +269,10 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 		RestoreBackup(baseDir, backupRel, enc.DEKPath, keySetWriter(enc, baseDir))
 		return fmt.Errorf("verification failed (probe did not round-trip under the target provider) — restored previous DEK (its copy %s is kept; `migrate-provider cleanup` removes it)", backupRel)
 	}
-	// The audit checkpoint key is KEK-derived: carry the audit verification
-	// state over to the target provider's key (prepared before the re-wrap).
+	// The target set is verified: move the KEK epoch to it. The audit checkpoint
+	// key is KEK-derived: carry the audit verification state over to the target
+	// provider's key (prepared before the re-wrap).
+	epoch.commit()
 	audit.complete(verifySvc)
 
 	// The target set just opened and round-tripped the probe: record it in the
@@ -537,7 +546,7 @@ func PrintMigrateSummary(tgt config.EncryptionConfig, backupRel string) {
 // every other key writer. Exclusive rather than shared: cleanup deletes files
 // in the key directory, and the shared lock is only offered to an initialized
 // Service, which would make cleanup need the passphrase it never needed.
-func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun, confirm bool) error {
+func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun, confirm bool, opts ...Option) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
@@ -550,7 +559,13 @@ func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun
 	if err != nil {
 		return fmt.Errorf("failed to scan for migrate-backup files: %w", err)
 	}
+	o := collectOptions(opts)
 	if len(matches) == 0 {
+		if !dryRun && confirm {
+			if err := o.beforeFirstWrite(); err != nil {
+				return err
+			}
+		}
 		fmt.Println("✅ No migrate-backup files found — nothing to clean up.")
 		return nil
 	}
@@ -564,6 +579,9 @@ func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun
 	}
 	if !confirm {
 		return fmt.Errorf("this permanently and irreversibly shreds the listed backup file(s). Re-run with --confirm (or --dry-run to only list them)")
+	}
+	if err := o.beforeFirstWrite(); err != nil {
+		return err
 	}
 	for _, m := range matches {
 		if err := securefiles.SecureDeleteFile(filepath.Join(baseDir, m)); err != nil {

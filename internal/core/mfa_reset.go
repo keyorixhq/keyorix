@@ -535,6 +535,9 @@ func (c *KeyorixCore) ApproveMFAReset(ctx context.Context, actorID uint, actorIs
 			c.writeAuditEventFullOn(ctx, tgt, EventMFAReset, actorPtr(actorID), nil, nil, "",
 				fmt.Sprintf("MFA of user %d (%s) reset by request %d (requested by %d, approved by %d): %s; one-time password expires %s",
 					locked.ID, locked.Username, requestID, req.RequestedBy, actorID, e.Summary(), expiresAt.Format(time.RFC3339)))
+			// The approver is shown the one-time password: that record commits with the
+			// reset (#4963), so a refused row resets nothing and the request stays pending.
+			c.auditCredentialDisplayedOutOfBandOn(ctx, tgt, actorPtr(actorID), locked.Email, "one_time_password")
 			return nil
 		})
 	}()
@@ -546,7 +549,6 @@ func (c *KeyorixCore) ApproveMFAReset(ctx context.Context, actorID uint, actorIs
 	}
 	// After commit, never before: a rolled-back reset must not evict live entries.
 	c.invalidateTokenCache(eff.EvictHashes...)
-	c.auditCredentialDisplayedOutOfBand(ctx, actorPtr(actorID), target.Email, "one_time_password")
 	c.notifyMFAResetAdmins(ctx, "MFA reset approved",
 		fmt.Sprintf("The second factor of %q (user %d) was reset: requested by administrator %d, approved by administrator %d (request %d). Every session and token of the account was revoked.",
 			target.Username, target.ID, req.RequestedBy, actorID, requestID))

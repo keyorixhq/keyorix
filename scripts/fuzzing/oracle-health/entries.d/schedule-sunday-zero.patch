@@ -1,0 +1,13 @@
+diff --git a/internal/core/secret_schedule.go b/internal/core/secret_schedule.go
+index f5efc09e3..dea33870d 100644
+--- a/internal/core/secret_schedule.go
++++ b/internal/core/secret_schedule.go
+@@ -62,7 +62,7 @@ func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
+ 		// Convert to ISO 8601: Mon=1 … Sun=7
+ 		isoDay := weekday
+ 		if isoDay == 0 {
+-			isoDay = 7
++			isoDay = 0
+ 		}
+ 		allowed := false
+ 		for part := range strings.SplitSeq(sched.AllowedDays, ",") {

@@ -141,6 +141,8 @@ How the server treats a break (`docs/specs/audit-incremental-verification.md` §
 
    The master passphrase comes from `KEYORIX_MASTER_PASSWORD` / `--passphrase-file` /
    `--passphrase-fd` / `--passphrase-stdin`. The command needs `storage.encryption` enabled.
+   Export the checkpoint key again after every `rotate-kek` (and `migrate-provider`): a key
+   exported before the change reads BROKEN against the instance's newer state (section 4c).
 5. If you hold an external anchor (an `export-checkpoint` file, ideally from write-once media),
    add `--anchor /path/checkpoint-<date>.json`; with `--tsa-roots <pem>` an RFC 3161 token is
    re-verified with no shared secret at all. The report's `Anchor source:` line says whether
@@ -167,7 +169,8 @@ INDETERMINATE beats VALID). Strings are from `internal/auditverify/verify.go`.
 | `audit event #N certified by checkpoint #M is missing (tail-truncation or genesis re-seed)` | truncation | Same; "genesis re-seed" means a whole replacement chain. |
 | `audit event #N hash differs from signed checkpoint #M (certified head was rewritten)` | content | Tampering of the certified head row. |
 | `audit checkpoint #N does not verify under the supplied checkpoint key (tampered, or the wrong key was supplied)` | key | Check the key version first (section 4c); tampering only if the key is right. |
-| `audit high-water mark fails its signature` / `is missing or malformed although a signed checkpoint exists` | key / tamper | Wrong key, key changed by a KEK rotation or provider migration, or the row was deleted/forged. |
+| `audit high-water mark fails its signature under the supplied checkpoint key: supplied checkpoint key is version X, the instance signed with Y: re-export the key after every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file` | key | Still BROKEN, exit 1, but a stale key: a key transition record signed by the supplied key proves a later `rotate-kek`/`migrate-provider` replaced it (#4922). Export the key again and re-run; pass the old one with `--previous-checkpoint-key-file`. A break that remains with the current key is real. |
+| `audit high-water mark fails its signature ... — the high-water row was tampered with, or the wrong key was supplied` / `is missing or malformed although a signed checkpoint exists` | key / tamper | No key transition record names the supplied key as replaced (or the row claims that key's own version): the wrong key (never this instance's, or from an older binary's key change with no record, section 4c), or the row was deleted/forged. |
 | `earliest surviving audit event #N does not match the authenticated retention re-anchor` | gap | Rows removed outside a sanctioned purge, a stale anchor, or an older binary reading a newer anchor (section 4d). |
 | `INDETERMINATE: retention gap present before event #N, unauthenticated` | gap | Usually a sanctioned retention purge verified without the key. Re-run with `--checkpoint-key-file`. |
 | `Owed break-glass audit records: N UNSETTLED` | owed | Not a chain defect: [break-glass-runbook.md](break-glass-runbook.md) §2. |
@@ -362,6 +365,14 @@ Next: start the server. The status reads not_proven until a full verification co
 'keyorix-server admin verify-audit --checkpoint-key-file <key>' now exits 4 (SEALED). Export a fresh
 anchor with 'keyorix-server admin audit export-checkpoint' and keep it with the evidence.
 ```
+
+The two `not_proven` sentences above are the command's own text. Read them as "may read `not_proven`
+briefly, then `sealed`". Walked 2026-12-02 on PostgreSQL and SQLite (an acceptance on a 35-event chain,
+then a server start): the first `keyorix audit verify` after the start, before any `--full`, already read
+`SEALED` (exit 4), and so did the next three calls. The acceptance writes the verification state, so a
+start has a trusted one to answer from. `not_proven` is what a request reads while the server has none
+(until its first verification cycle completes), so a script waiting on the seal should accept
+`not_proven` for a short while and treat `sealed` (exit 4) as the settled reading. `valid` does not come back.
 
 Afterwards, offline with the key and the anchor (exit 4, `Error: audit chain verification: SEALED` on stderr):
 
@@ -637,7 +648,7 @@ after the break is not notarised: decide soon.
 
    | View | Reads |
    |---|---|
-   | `keyorix audit verify`, `GET /api/v1/audit/verify`, posture | `not_proven` until a full verification completes, then `sealed` (`state_reason` names each seal); `valid` is false |
+   | `keyorix audit verify`, `GET /api/v1/audit/verify`, posture | may read `not_proven` briefly (while the server has no trusted verification state), then `sealed` (`state_reason` names each seal); the first read after a start was already `sealed` on PostgreSQL and SQLite (2026-12-02); `valid` is false |
    | `keyorix-server admin verify-audit --checkpoint-key-file ...` | `Verdict: SEALED`, exit code 4, the seals listed; without the key, BROKEN (a seal is only trusted with the key) |
    | Deleted, altered, moved or replayed seal record, removed seal event, rows removed or put back around the gap | BROKEN, on both verifiers (except a rollback that reads as an unfinished acceptance, section 8) |
 
@@ -666,10 +677,31 @@ after the break is not notarised: decide soon.
    | `check` | Printed | Meaning |
    |---|---|---|
    | `not_supplied` | `not checked: pass that file with --anchor` | no `--anchor` given |
-   | `differs` | `DIFFERS from the supplied --anchor (sha256 ...)` | another file: find the one the seal names |
+   | `differs` | `DIFFERS from the supplied --anchor (sha256 ...): that is another file` | another file: find the one the seal names. A **fresh** anchor exported after the seal always reads this (below) |
    | `unauthenticated` | `matches the supplied --anchor, but the file did not authenticate ...` | add `--checkpoint-key-file` (or `--tsa-roots`) |
    | `not_covering` | `matches ..., but it certifies the chain through #N only ...` | the file predates the lost rows and is no evidence for this loss |
    | `matches` | `matches the supplied --anchor, which authenticates and covers the lost range` | the recorded anchor is confirmed |
+
+   The seal's anchor line compares the file you pass with the anchor named **at acceptance**,
+   not with the newest one. `--anchor` takes one file per run, so a verification after the seal
+   needs two runs: one with the acceptance anchor (`matches`, the seal's anchor is confirmed) and
+   one with the fresh anchor exported after it (it authenticates and is cross-checked against the
+   live chain). On its own the fresh one prints, under the seal (PostgreSQL and SQLite, 2026-12-02,
+   an acceptance made with `--anchor`; the digests are the two files'):
+
+   ```text
+   Verdict: SEALED
+   ...
+       anchor sha256 5372b7de7748... (verified at acceptance): DIFFERS from the supplied --anchor (sha256 a7e656ea00be...): that is another file
+   ...
+   External anchor bundle (--anchor):
+     sha256 a7e656ea00be...
+     authenticated and cross-checked against the live chain
+   ```
+
+   The verdict stays SEALED and the exit code 4, and the bundle block under it is the one that
+   says the fresh file is sound. `DIFFERS` there is not an alarm: keep the acceptance anchor
+   with the evidence and pass it too, or the seal's anchor line never reads `matches`.
 
    None of these changes the verdict or the exit code (4). A digest-only anchor that is not
    `matches`, and every `unpinned` span, are listed under "What this run does NOT prove". The
@@ -719,7 +751,8 @@ after the break is not notarised: decide soon.
   rows were written after the truncation on SQLite and reused the lost ids, the certified head
   reads rewritten and the command refuses; seal before restarting the server when you can.
 - After a `rotate-kek` or `migrate-provider`, a checkpoint exported before it reads BROKEN offline
-  when verified with the **old** key alone (a key mismatch, not tampering). With the new key it reads
+  when verified with the **old** key alone (a key mismatch, not tampering; the reason names both key
+  versions and says to re-export the key, section 3). With the new key it reads
   VALID and the pre-rotation export stays unauthenticated; add the old key with
   `--previous-checkpoint-key-file` to authenticate it (key-rotation-runbook.md section 5,
   `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` in `internal/encryptionops`). There is no
@@ -732,5 +765,23 @@ after the break is not notarised: decide soon.
   `verify-audit` names and `--confirm`, `accept-loss` refuses, writes no seal, and the verdict
   stays BROKEN (exit 1) at the same first broken id. No restart command exists (#4824).
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
-  own tooling: this runbook uses file copies and `pg_dump`. Whether `admin backup` accepts a
-  broken chain has not been checked, so it is not recommended here.
+  own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the
+  chain. On a chain broken by a modified row (`UPDATE audit_events SET description=... WHERE id=18`,
+  walked 2026-12-02 on PostgreSQL and SQLite, same result) it exits 0 and writes an archive that
+  carries nothing about the break (`Backup written to ./broken.tar.gz (80 table(s), 188 row(s) total,
+  2 key file(s))`). `admin restore` of that archive into an empty database loads all of it
+  (`Restored 80 table(s), 188 row(s), 2 key file(s)`), then runs its own `verify-audit` and exits 1:
+
+  ```text
+  verify-audit on the restored database: BROKEN (event #18's recorded entry_hash does not match the row's contents — the row was changed after it was written)
+  Error: the restored database failed automatic audit-chain verification (BROKEN) -- do not trust this restore; run 'keyorix-server admin verify-audit' directly for the full report
+  ```
+
+  The rows stay loaded and `verify-audit` on the restored database reads BROKEN at the same first
+  broken id (18), so the archive reproduces the break. Do not use such an archive as a
+  known-good restore point (option 2 of section 7 needs an archive taken before the break), and
+  do not count the exit 0 of `admin backup` as evidence that the chain was sound: run
+  `verify-audit` first and record its result with the archive. An archive of a broken chain is
+  usable as a second evidence copy to examine in a scratch environment. It holds the key files
+  too, so store it like the key material, off the host. It does not replace the file copy or
+  `pg_dump` of section 2: those are what this runbook's evidence digest is taken over.

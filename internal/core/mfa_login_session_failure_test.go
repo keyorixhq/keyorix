@@ -41,6 +41,9 @@ func (s *createSessionErrStub) CreateSession(next corestorage.Storage, ctx conte
 // wrap returns inner decorated with createSessionErrStub's overrides.
 func (s *createSessionErrStub) wrap(inner corestorage.Storage) corestorage.Storage {
 	return hooked(inner, &storeHooks{
+		// WrapTx: the session insert runs inside the login's audited transaction
+		// (mintAuditedLoginSession), so the fault must reach the tx handle too.
+		WrapTx:        true,
 		CreateSession: s.CreateSession,
 	})
 }
