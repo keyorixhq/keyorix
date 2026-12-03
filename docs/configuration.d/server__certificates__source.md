@@ -16,6 +16,11 @@ changes, so setting it does not yet change what the listeners serve.
 | `acme` | A certificate from an ACME CA (Let's Encrypt, or an internal one) | a domain in `server.certificates.names` |
 | `proxy` | TLS ends at a proxy or load balancer; Keyorix answers only the proxies in cleartext | `server.http.trusted_proxies` |
 
+With `proxy`, every `server.http.trusted_proxies` entry must be an IP address or CIDR network
+without an IPv6 zone, and the list must not match every client: a `/0` network, its IPv4-mapped
+spellings (`::ffff:0.0.0.0/96`), or networks that together cover all IPv4 or all IPv6 addresses
+(`0.0.0.0/1` plus `128.0.0.0/1`) are refused.
+
 Setting any other `server.certificates` key while `source` is empty, or a sub-block for another
 mode (for example `private_ca` under `source: byo`), is refused, because it would be ignored.
 
