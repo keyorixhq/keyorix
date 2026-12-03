@@ -1,0 +1,12 @@
+diff --git a/server/http/handlers/secrets_crud.go b/server/http/handlers/secrets_crud.go
+--- a/server/http/handlers/secrets_crud.go
++++ b/server/http/handlers/secrets_crud.go
+@@ -583,7 +583,7 @@ func (h *SecretHandler) GetSecretValueByRef(w http.ResponseWriter, r *http.Reque
+ 		return
+ 	}
+ 
+-	h.sendSuccess(w, map[string]any{"secret": newSecretNodeWire(secret), "value": string(value)}, "")
++	h.sendSuccess(w, map[string]any{"secret": newSecretNodeWire(secret), "value": string(value), "raw": fmt.Sprintf("%x", value)}, "")
+ }
+ 
+ // RestoreSecret handles POST /api/v1/secrets/{id}/restore — clears a
