@@ -1,0 +1,13 @@
+diff --git a/internal/auditverify/anchorbundle/anchorbundle.go b/internal/auditverify/anchorbundle/anchorbundle.go
+index b33f3090e4..f11589069f 100644
+--- a/internal/auditverify/anchorbundle/anchorbundle.go
++++ b/internal/auditverify/anchorbundle/anchorbundle.go
+@@ -34,7 +34,7 @@ func ParseExternalAnchorBundle(data []byte) (*ExternalAnchorBundle, error) {
+ 	if err := json.Unmarshal(data, &b); err != nil {
+ 		return nil, fmt.Errorf("parse anchor bundle: %w", err)
+ 	}
+-	if b.HeadHash == "" || b.Signature == "" {
++	if b.Signature == "" {
+ 		return nil, fmt.Errorf("anchor bundle is missing required fields (head_hash, signature)")
+ 	}
+ 	return &b, nil
