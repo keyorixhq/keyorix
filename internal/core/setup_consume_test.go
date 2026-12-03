@@ -82,6 +82,7 @@ func TestCompleteSetup(t *testing.T) {
 		anyAudit(ms)
 		user := &models.User{ID: uid, Username: "dana", AccountState: AccountPendingFirstLogin}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
+		ms.On("GetSetupTokenByID", ctx, uint(2)).Return(activeAccountSetup(c), nil) // commit 1 re-reads the link (#4718 split)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
 		ms.On("RecentPasswordHashes", ctx, uid, 5).Return([]string{}, nil)
 		ms.On("MarkSetupTokenConsumed", ctx, uint(2), mock.AnythingOfType("time.Time")).Return(true, nil)
@@ -119,6 +120,7 @@ func TestCompleteSetup(t *testing.T) {
 		anyAudit(ms)
 		user := &models.User{ID: uid, Username: "dana", AccountState: AccountPendingFirstLogin, MFAEnabled: true}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
+		ms.On("GetSetupTokenByID", ctx, uint(2)).Return(activeAccountSetup(c), nil) // commit 1 re-reads the link (#4718 split)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
 		ms.On("RecentPasswordHashes", ctx, uid, 5).Return([]string{}, nil)
 		ms.On("MarkSetupTokenConsumed", ctx, uint(2), mock.AnythingOfType("time.Time")).Return(true, nil)
@@ -151,6 +153,7 @@ func TestCompleteSetup(t *testing.T) {
 		anyAudit(ms)
 		user := &models.User{ID: uid, Username: "dana", AccountState: AccountPendingFirstLogin, WebAuthnEnabled: true}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
+		ms.On("GetSetupTokenByID", ctx, uint(2)).Return(activeAccountSetup(c), nil) // commit 1 re-reads the link (#4718 split)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
 		ms.On("RecentPasswordHashes", ctx, uid, 5).Return([]string{}, nil)
 		ms.On("MarkSetupTokenConsumed", ctx, uint(2), mock.AnythingOfType("time.Time")).Return(true, nil)

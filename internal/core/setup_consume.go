@@ -143,29 +143,43 @@ func (c *KeyorixCore) completeValidSetupToken(ctx context.Context, tok *models.S
 // subject's password and auto-log them in (or, with a second factor enrolled,
 // start the MFA challenge).
 //
-// All or nothing (AUTH-2 item 1, #3298). Every write that makes up the consume
-// commits in ONE transaction: the token is marked consumed, the password hash and
-// account state are set, the account's PATs are revoked and its sessions deleted,
-// and the new session (or the MFA challenge) is inserted. Everything fallible that is not a write runs before
-// it: the account read, the policy/history check, the response identity. So a
-// failure or panic at any step leaves the token live, the old password in place,
-// every PAT and old session live and no new session: the caller is told the link failed and it can be
-// used again. The account's existing sessions are deleted in the same transaction
-// (R1.16): a reset never completes with a stolen session still live. What runs after
-// the commit cannot report a failure: the cache eviction, password history, the
-// session cap and the audit events are best-effort and recover their own panics.
+// The consume narrows access (every PAT and session of the account ends, R1.16) and
+// widens it (the link is spent, a new password is set, a session or MFA challenge is
+// created), so it is a mixed request applied as two commits, narrowing first
+// (INV-CORE-mixed-request-split; #4718, ask 4718-setup-consume-split (a)):
 //
-// This replaces consume-first: the token used to be spent before the password was
-// set and the session minted, so a later fault answered "link could not be
-// completed" over a spent token and a changed password (#3298's sweep).
-// Single use still holds: the consume is a conditional update inside the
-// transaction, so of two concurrent consumes exactly one commits.
+//  1. Every PAT revoked and every session deleted, through runOwedAuditMutation with an
+//     owed user.credentials_revoked row: an audit outage never keeps a stolen session
+//     or PAT alive (INV-CORE-revocation-audit-owed). After the delete it re-reads the
+//     token in its transaction and rolls back for a link that is no longer active, so a
+//     losing concurrent consume does not end the session the winner just created.
+//  2. The token consumed, the password hash and account state set, and the new session
+//     (or the MFA challenge) inserted, with setup_token.consumed and
+//     account.setup_completed as the transaction's last statements (withAuditedMutation,
+//     INV-CORE-security-mutation-audit-same-tx): a refused row rolls all of it back. It
+//     revokes the PATs and deletes the sessions again, in the same transaction as the new
+//     password: a login with the old password between the two commits must not leave a
+//     session the reset did not end.
+//
+// Everything fallible that is not a write runs before commit 1: the account read, the
+// policy/history check, the response identity. A failure of commit 1 changes nothing. A
+// failure (or panic) in commit 2 leaves only commit 1: the account's credentials are
+// ended, the old password and the link still work, and no new session exists. The caller
+// is told the link failed (ErrSetupPostVerdict wrapping a *PartialMutationError, answered
+// like a dead link) and it can be used again. This gives up #3298's single
+// all-or-nothing transaction for the revocation half only: that half is idempotent and
+// never grants anything. What runs after commit 2 cannot report a failure: the cache
+// eviction, password history and the session cap are best-effort and recover their own
+// panics.
+//
+// Single use still holds: the consume is a conditional update inside commit 2, so of two
+// concurrent consumes exactly one commits.
 func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.SetupToken, newPassword, userAgent, ip string, slotID *uint) (result *SetupConsumeResult, err error) {
-	// A panic here (a storage read, or inside the transaction, which rolls back)
-	// would reach Recovery's 500, which a dead token never gets: the status
-	// would say the token was valid. Nothing committed before a recovered panic
-	// (everything after the commit recovers its own), so it is this path's
-	// post-verdict error, answered like a dead token.
+	// A panic here (a storage read, or inside either transaction, which rolls back)
+	// would reach Recovery's 500, which a dead token never gets: the status would say
+	// the token was valid. At most commit 1 (the revocation) committed before a
+	// recovered panic (everything after commit 2 recovers its own), so it is this
+	// path's post-verdict error, answered like a dead token.
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: setup token %d consume panicked after the token was validated; refusing it like a dead token: %v\n%s", tok.ID, r, debug.Stack())
@@ -211,7 +225,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 	// ceremony) with the password just accepted.
 	secondFactor := user.MFAEnabled || user.WebAuthnEnabled
 
-	// Everything fallible that is not a write, before the transaction.
+	// Everything fallible that is not a write, before the transactions.
 	var identity UserIdentity
 	if !secondFactor {
 		if identity, err = c.resolveLoginIdentityBeforeMint(ctx, user.ID); err != nil {
@@ -240,58 +254,110 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 
+	// Commit 1: the narrowing, owed. revokeCredentials is shared with commit 2's
+	// re-sweep; it collects what the auth cache must evict.
+	revokeCredentials := func(tx storage.Storage) (pats []string, ev sessionEvictions, err error) {
+		// A credential reset must invalidate every bearer class, PATs included.
+		if pats, err = tx.RevokeAllPersonalAccessTokensForUser(ctx, user.ID); err != nil {
+			return nil, ev, err
+		}
+		// Listed first (in a savepoint; a failed listing only widens the eviction), and
+		// before a new session exists, so it is not in the list.
+		ev = listSessionHashesInTx(ctx, tx, user.ID)
+		if err := tx.DeleteSessionsForUserExcept(ctx, user.ID, 0); err != nil {
+			return nil, ev, err
+		}
+		return pats, ev, nil
+	}
 	var revokedPATs []string
 	var ev sessionEvictions
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		revokedPATs, ev = nil, sessionEvictions{} // fn may run again (the owed fallback)
+		pats, sessions, err := revokeCredentials(tx)
+		if err != nil {
+			return err
+		}
+		// The link is re-read AFTER the delete: a statement that still reads it active
+		// ran before any concurrent consume of it committed, so the delete (an earlier
+		// statement) could not have seen the winner's new session, even under
+		// PostgreSQL READ COMMITTED. A link whose state is no longer active (spent,
+		// expired, superseded) rolls all of this back: a dead link revokes nothing.
+		cur, err := tx.GetSetupTokenByID(ctx, tok.ID)
+		if err != nil {
+			if isPositiveNotFound(err) {
+				return errSetupTokenAlreadyUsed
+			}
+			return err
+		}
+		if cur.State != SetupTokenActive {
+			return errSetupTokenAlreadyUsed
+		}
+		revokedPATs, ev = pats, sessions
+		c.writeAuditEventFullOn(ctx, tgt, EventUserCredentialsRevoked, tok.SubjectUserID, nil, nil, ip,
+			fmt.Sprintf("setup link consume (purpose=%s) for user %d: every personal access token and session of the account ended before the new password is set",
+				tok.Purpose, user.ID))
+		return nil
+	})
+	if errors.Is(err, errSetupTokenAlreadyUsed) {
+		return nil, fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil))
+	}
+	if err != nil {
+		// The revocation may have committed and lost its acknowledgement: drop every
+		// auth-cache entry of the user (over-evicting only costs a re-validation), so a
+		// revoked credential is not served from the cache until its TTL.
+		c.evictUserTokenCache(user.ID)
+		return nil, fmt.Errorf("%w: %s: %w", ErrSetupPostVerdict, i18n.T("ErrorStorageFailed", nil), err)
+	}
+	// After the commit, so a rolled-back revocation never evicts a still-valid cache
+	// entry; before the owed row and before commit 2, so it binds at once.
+	c.invalidateTokenCache(revokedPATs...)
+	c.evictSessionsAndAudit(ctx, user.ID, ev, evictTombstone, "setup consume")
+	settle()
+
+	// Commit 2: the grant, fail closed.
+	revokedPATs, ev = nil, sessionEvictions{}
+	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		ok, err := tx.MarkSetupTokenConsumed(ctx, tok.ID, now)
 		if err != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			return err
 		}
 		if !ok {
-			// Lost a race to a concurrent consumer (or spent between inspect and
+			// Lost a race to a concurrent consumer (or spent between commit 1 and
 			// here). Single use holds: refuse, and roll nothing forward. A dead
-			// token, not a fault: returned as is (see the wrap below).
+			// token, not a fault: returned as is (see below).
 			return errSetupTokenAlreadyUsed
 		}
 		if err := tx.SetPasswordHash(ctx, user.ID, string(hash), now); err != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			return err
 		}
 		if stateChanged {
 			if err := tx.SetAccountState(ctx, user.ID, newState, now); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+				return err
 			}
 		}
-		// A credential reset must invalidate every bearer class, PATs included.
-		// Inside the transaction: unlike ChangePassword (applyNewPassword), where
-		// the old password stays with its owner, a reset whose PAT revocation
-		// failed is refused whole and the link stays live for a retry, rather
-		// than completing with a thief's PAT still alive.
-		hashes, err := tx.RevokeAllPersonalAccessTokensForUser(ctx, user.ID)
+		// The re-sweep: whatever was created with the old password since commit 1
+		// ends with the password it was created under.
+		pats, sessions, err := revokeCredentials(tx)
 		if err != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			return err
 		}
-		revokedPATs = hashes
-		// Every existing session ends with the reset, in this transaction (R1.16):
-		// a reset whose purge failed is refused whole, like the PAT revocation
-		// above, instead of completing with a stolen session still live. Listed
-		// first (in a savepoint; a failed listing only widens the post-commit
-		// cache eviction), and before the new session exists, so it is not in
-		// the list.
-		ev = listSessionHashesInTx(ctx, tx, user.ID)
-		if err := tx.DeleteSessionsForUserExcept(ctx, user.ID, 0); err != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
-		}
+		revokedPATs, ev = pats, sessions
+		completed := fmt.Sprintf("account setup completed via %s", tok.Purpose)
 		if secondFactor {
 			if err := tx.CreateMFAChallenge(ctx, challengeRow); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+				return err
 			}
-			return nil
+			completed = fmt.Sprintf("account setup completed via %s (MFA required before session)", tok.Purpose)
+		} else {
+			created, err := tx.CreateSession(ctx, session)
+			if err != nil {
+				return err
+			}
+			session = created
 		}
-		created, err := tx.CreateSession(ctx, session)
-		if err != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
-		}
-		session = created
+		c.writeAuditEventFullOn(ctx, tgt, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
+			fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
+		c.writeAuditEventFullOn(ctx, tgt, "account.setup_completed", &user.ID, nil, nil, ip, completed)
 		return nil
 	})
 	if errors.Is(err, errSetupTokenAlreadyUsed) {
@@ -299,14 +365,17 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 	}
 	if err != nil {
 		// A transaction that reports an error may still have committed (a lost
-		// acknowledgement, #2844's rule for the session insert, here for the
-		// whole consume). It is all-or-nothing, so the row this call built is
-		// present exactly when everything else committed with it: then the
-		// consume succeeded and is delivered, never reported as failed over a
-		// spent link and a live, undelivered session.
+		// acknowledgement, #2844's rule for the session insert, here for the whole
+		// grant). It is all-or-nothing, so the row this call built is present
+		// exactly when everything else committed with it, its audit rows included:
+		// then the consume succeeded and is delivered, never reported as failed over
+		// a spent link and a live, undelivered session.
 		if !c.setupConsumeLanded(ctx, user.ID, ip, session, challengeRow, err) {
-			return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, err)
+			return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, &PartialMutationError{
+				Applied: "credential revocation", NotApplied: "new password and sign-in", Err: err,
+			})
 		}
+		c.flushDeliveredAudit(err)
 	}
 	user.PasswordHash = string(hash)
 	user.PasswordChangedAt = &now
@@ -315,8 +384,6 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 
 	// Committed. Nothing below can report a failure.
 	c.invalidateTokenCache(revokedPATs...)
-	// The other sessions were deleted with the reset; evict them from the auth cache
-	// so a stolen one is refused on its next request, not after the cache TTL.
 	c.evictSessionsAndAudit(ctx, user.ID, ev, evictTombstone, "setup consume")
 	if c.passwordPolicy.HistoryCount > 0 {
 		besteffort.Run(ctx, "setup_consume.AddPasswordHistory", func() error {
@@ -326,19 +393,10 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 			return c.storage.PrunePasswordHistory(ctx, user.ID, c.passwordPolicy.HistoryCount)
 		})
 	}
-	c.writeAuditEventFull(ctx, "setup_token.consumed", tok.SubjectUserID, nil, nil, "",
-		fmt.Sprintf("setup token consumed (purpose=%s, subject=%s)", tok.Purpose, tok.SubjectEmail))
-
 	if secondFactor {
-		c.writeAuditEventFull(ctx, "account.setup_completed", &user.ID, nil, nil, ip,
-			fmt.Sprintf("account setup completed via %s (MFA required before session)", tok.Purpose))
 		return &SetupConsumeResult{User: user, MFAChallenge: challenge}, ErrMFARequired
 	}
-
 	c.enforceSessionLimitBestEffort(ctx, user.ID)
-	c.writeAuditEventFull(ctx, "account.setup_completed", &user.ID, nil, nil, ip,
-		fmt.Sprintf("account setup completed via %s", tok.Purpose))
-
 	return &SetupConsumeResult{Session: session, User: user, Identity: identity}, nil
 }
 

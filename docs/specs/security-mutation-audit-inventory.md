@@ -234,12 +234,6 @@ its `user.updated` row to the owed record and adds
 - **Setup-token issuance (`setup_token.issued`)**: its row stays after the commit
   (not in #4718's login rows; invitation accept moved with AUDIT-FAILCLOSED-LOGIN-1,
   below).
-- **Password setup consume (`completePasswordSetup`)**: its one transaction spends the
-  link, sets the password and mints the session (grants) AND revokes every PAT and
-  session (R1.16), all or nothing (#3298). Fail-closed rows would let the audit log
-  block the revocation; owed rows would not fail the grant closed. Needs the split
-  decision (NEEDS ADMIN, ask `4718-setup-consume-split`); its rows stay after the
-  commit (`docs/audit-discard-exempt.d/`).
 - **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
   the transport writes `auth.login` after delivery, as for the password login.
 - **`ChangePassword`, MFA and WebAuthn credential enrolment and removal, step-up
@@ -303,3 +297,4 @@ setup-link endpoint answers like a dead link and the link stays usable).
 | Impersonation start / end | `StartImpersonation`, `EndImpersonation` | `impersonation.start` / `.end` | fail closed with the session / owed |
 | Setup-link expiry / spend | `expireSetupToken`, `consumeInspectedToken` | `setup_token.expired` / `.consumed` | owed / fail closed |
 | Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted` | fail closed per step; a refused step is undone like a failed one |
+| Setup-link password consume (AUDIT-FAILCLOSED-ACCOUNTS-1, ask `4718-setup-consume-split` (a)) | `completePasswordSetup` | `user.credentials_revoked`, then `setup_token.consumed` + `account.setup_completed` | split (INV-CORE-mixed-request-split): every PAT and session ended, owed; then the link spend, password, PAT/session re-sweep and session or MFA challenge, fail closed. A failed second commit leaves only the revocation and is answered like a dead link |

@@ -5,9 +5,8 @@ package core
 //
 //   - expireSetupToken is a revocation: the token expires when its setup_token.expired
 //     row is refused, and the row is owed.
-//   - completePasswordSetup is NOT changed: its transaction also revokes every PAT and
-//     session (a revocation the audit log must not block), so making it fail closed
-//     needs the split decision recorded in its exemption row (NEEDS ADMIN).
+//   - completePasswordSetup is split into an owed revocation and a fail-closed grant
+//     (AUDIT-FAILCLOSED-ACCOUNTS-1, setup_consume_split_audit_test.go).
 //   - completeInvitationAccept creates the account with its user.created row
 //     (createUser's audited path), spends the link with its setup_token.consumed row
 //     (consumeInspectedToken) and marks the invitation accepted with its

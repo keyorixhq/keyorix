@@ -84,9 +84,13 @@
   `TestProvisionSSOUser_JITRowRefused_NoAccountAndNoSession`,
   `TestStartImpersonation_RefusedWhenItsRowIsRefused`,
   `TestCompleteInvitationAccept_AcceptRowRefused_Undone`).
+  Since AUDIT-FAILCLOSED-ACCOUNTS-1 (#4718, ask 4718-setup-consume-split (a)): the
+  password-setup consume's grant (link spend, password, session or MFA challenge) commits
+  with setup_token.consumed and account.setup_completed, after its owed credential
+  revocation (INV-CORE-mixed-request-split;
+  `TestCompletePasswordSetup_GrantRowRefused_LinkLiveAndNothingGranted`).
   **Not covered**: the rows the inventory's "Remaining" section lists with a
   reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
-  whole, MFA/WebAuthn credential lifecycle and step-up, the password-setup consume
-  pending its split decision); a new grant path that does not use
+  whole, MFA/WebAuthn credential lifecycle and step-up); a new grant path that does not use
   `withAuditedMutation` is detected only in the shape the post-commit discard guard
   recognises (its doc comment lists what it does not see).
