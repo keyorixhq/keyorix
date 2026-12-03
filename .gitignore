@@ -254,6 +254,8 @@ certs/
 /.demo-native/
 /.demo-native-pg/
 /.demo-install-60s/
+# a custom KEYORIX_DEMO_DIR of the form .demo-<name> in the repository root
+/.demo-*
 
 # scripts/mutation-testing/survivor-fuzz/survivor-fuzz.sh writes these two files into the
 # package under test and removes them on exit; a killed run must not get them committed.

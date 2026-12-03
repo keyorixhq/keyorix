@@ -387,7 +387,7 @@ func (c *KeyorixCore) CreateSecret(ctx context.Context, req *CreateSecretRequest
 	// secret in place, untagged, and surface the failure loudly instead.
 	if len(normalizedTags) > 0 {
 		if err := c.storage.SetSecretTags(ctx, createdSecret.ID, normalizedTags); err != nil {
-			log.Printf("warning: secret %d (%s) created successfully but tags could not be set: %v", createdSecret.ID, createdSecret.Name, err)
+			log.Print(tagWriteFailureLogLine(createdSecret.ID, err))
 		}
 	}
 

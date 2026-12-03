@@ -492,6 +492,7 @@ func newFailingConnectService(t *testing.T) *ConnectGRPCService {
 	h := testhelper.NewRBACTestHelper(t)
 	t.Cleanup(h.Cleanup)
 	h.AssignUserRole(t, 1, 1, nil)
+	h.EnsureActiveUser(t, 1) // ReadFederatedSecret refuses an absent or inactive account
 	h.CoreService.SetConnectManager(connect.NewManager([]connect.Connector{errConnector{}}))
 	h.CoreService.SetConnectOwnership(map[string]core.ConnectOwnership{"failing": {Scope: "platform"}})
 	return NewConnectService(h.CoreService)

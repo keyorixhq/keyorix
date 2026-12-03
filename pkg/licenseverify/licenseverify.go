@@ -102,6 +102,23 @@ func (s Status) HasFeature(f string) bool {
 	return slices.Contains(s.Features, f)
 }
 
+// FeatureRefusal explains why feature f is not granted, or returns "" when it is. A license
+// that is in date but does not carry f is not "invalid": the text names the missing feature
+// and lists what the license does grant, so the operator asks for the right one.
+func (s Status) FeatureRefusal(f string) string {
+	if s.HasFeature(f) {
+		return ""
+	}
+	if !s.Grants() {
+		return fmt.Sprintf("requires a valid license (current state: %s)", s.State)
+	}
+	granted := "no features"
+	if len(s.Features) > 0 {
+		granted = "only " + strings.Join(s.Features, ", ")
+	}
+	return fmt.Sprintf("the license in use (state: %s) does not grant the %q feature; it grants %s", s.State, f, granted)
+}
+
 // Issue marshals and signs a license into a compact token. Maintainer-only (`keyorix
 // license issue` -- the private key is the offline license-signing secret; it never ships).
 func Issue(lic License, priv ed25519.PrivateKey) (string, error) {

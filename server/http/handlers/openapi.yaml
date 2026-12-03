@@ -1025,6 +1025,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/projects/{id}/drift:
     get:
@@ -2310,6 +2311,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/rejection-reason-templates/{id}:
     delete:
@@ -4319,6 +4321,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/folders/{id}:
     delete:
@@ -4387,6 +4390,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /api/v1/secret-templates/{id}:
     delete:
       tags: [Secrets]
@@ -6275,6 +6279,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Groups]
       summary: Delete group
@@ -7282,6 +7287,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/alert-escalation-policies/{id}:
     delete:
@@ -7436,6 +7442,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Notifications]
       summary: Delete a notification channel (ADR-108 PR 7 addition)
@@ -8779,11 +8786,21 @@ components:
         failed: {type: array, items: {$ref: '#/components/schemas/BulkOpError'}}
         total: {type: integer}
         retryable: {type: integer, description: 'How many of `failed` are retryable outages.'}
+    BulkRotateError:
+      type: object
+      properties:
+        secret_id: {type: integer}
+        name: {type: string}
+        error: {type: string}
+        code:
+          type: string
+          enum: [secret_not_found, not_a_secret, no_rotation_config, value_generation_failed, permission_denied, rotation_failed, audit_unavailable, storage_unavailable]
+          description: 'Stable class of the failure; branch on it, never on `error`. audit_unavailable and storage_unavailable are retryable outages: nothing was rotated for that item and the call can be repeated.'
     BulkRotateResult:
       type: object
       properties:
         triggered: {type: array, items: {type: integer}}
-        failed: {type: array, items: {$ref: '#/components/schemas/BulkOpError'}}
+        failed: {type: array, items: {$ref: '#/components/schemas/BulkRotateError'}}
         total: {type: integer}
     SecretRenameOutcome:
       type: object

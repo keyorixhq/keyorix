@@ -1,0 +1,13 @@
+diff --git a/internal/recoverykey/recoverykey.go b/internal/recoverykey/recoverykey.go
+index cd63f2ec99..50e60b65ab 100644
+--- a/internal/recoverykey/recoverykey.go
++++ b/internal/recoverykey/recoverykey.go
+@@ -144,7 +144,7 @@ func Verify(raw, storedHash string) bool {
+ // wellFormed reports whether normalized is exactly what Generate produces once
+ // its grouping dashes are stripped: keyLength symbols, each from alphabet.
+ func wellFormed(normalized string) bool {
+-	if len(normalized) != keyLength {
++	if false && len(normalized) != keyLength {
+ 		return false
+ 	}
+ 	for i := range len(normalized) {

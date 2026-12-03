@@ -16,7 +16,15 @@
   policy changes, anomaly config, rotation policies, alert escalation policies,
   risk exception create/approve, legal hold place/lift, machine and token
   classification, access review campaign open/close; since UNLOCK-AUDIT-1, an admin
-  login-lockout unlock and a secret resume) writes its audit row(s)
+  login-lockout unlock and a secret resume; since AUDIT-FAILCLOSED-GOVERN-2 (#4718), OIDC
+  binding create, machine-token classify by id, user-to-machine migration, dynamic-secret
+  config create (with its insecure-transport row) / classify / enable and lease renew,
+  membership invite and every transition except to revoked, Connect ref-grant create and the
+  delete of a connector's LAST grant (it unscopes the connector), break-glass review,
+  access-review attest, anomaly acknowledge, an anomaly marked alerted with its
+  security.anomaly_detected row (AUDIT-FAILCLOSED-TAILS-1), audit-chain re-encoding, the security-posture
+  snapshot with its change events, and the soft-delete, compliance-record and login-attempt
+  purges) writes its audit row(s)
   through the transaction-scoped store as the LAST statements of its own
   transaction, via `withAuditedMutation` (`mutation_audit_tx.go`). A write that
   does not persist (error or panic) returns `ErrMutationAuditUnavailable` and the
@@ -56,8 +64,16 @@
   `TestUpdateSharePermission_ClassifiesFromALockedRead` and (pg-gated, two
   replicas) `TestCTAReview_UpdateSharePermission_NeutralVsConcurrentNarrowing_CrossReplicaPostgres`,
   `_PreservedExpiryVsConcurrentShortening_CrossReplicaPostgres`, `internal/solewriter`
-  `TestTracker_GrantWithItsAuditRowIsOneFencedWrite` (pg-gated).
+  `TestTracker_GrantWithItsAuditRowIsOneFencedWrite` (pg-gated), the #4718 families
+  `TestMachineTrustAuditRows_ChangeCommitsWithItsRowOrIsOwed`,
+  `TestDynamicSecretAuditRows_ChangeCommitsWithItsRowOrIsOwed`,
+  `TestMembershipConnectAuditRows_ChangeCommitsWithItsRowOrIsOwed`,
+  `TestGovernanceRetentionAuditRows_ChangeCommitsWithItsRowOrNothing` (SQLite always,
+  PostgreSQL pg-gated), and the static guard `internal/core/guards`
+  `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt` (a committed change that discards
+  its post-commit audit writer's result; exemptions in `docs/audit-discard-exempt.d/`).
   **Not covered**: the rows the inventory's "Remaining" section lists with a
   reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
   whole, the login/setup family); a new grant path that does not use
-  `withAuditedMutation` is not detected by a static guard.
+  `withAuditedMutation` is detected only in the shape the post-commit discard guard
+  recognises (its doc comment lists what it does not see).

@@ -5,7 +5,31 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"unicode"
 )
+
+// checkParsedEntries is the accept-direction oracle shared by the parse-only targets:
+// whatever a parser returns without error must be importable -- non-empty name and value,
+// no control rune (Cc) in a name, and no control rune other than \t \n \r in a value.
+// Written against unicode.Cc directly so it does not share the production gate.
+func checkParsedEntries(t *testing.T, who string, data []byte, entries []secretEntry) {
+	t.Helper()
+	for _, e := range entries {
+		if e.Name == "" || e.Value == "" {
+			t.Fatalf("%s(%q) returned an empty name or value: %+v", who, data, e)
+		}
+		for _, r := range e.Name {
+			if unicode.Is(unicode.Cc, r) {
+				t.Fatalf("%s(%q) accepted control rune %U in name %q", who, data, r, e.Name)
+			}
+		}
+		for _, r := range e.Value {
+			if r != '\t' && r != '\n' && r != '\r' && unicode.Is(unicode.Cc, r) {
+				t.Fatalf("%s(%q) accepted control rune %U in the value of %q", who, data, r, e.Name)
+			}
+		}
+	}
+}
 
 // -- No-panic fuzzing over arbitrary file/byte content (CLI-FUZZ target 3a) --
 
@@ -18,6 +42,12 @@ func FuzzParseDotenvContent(f *testing.F) {
 		[]byte("KEY=\n"),
 		[]byte("\x00\x01binary\n"),
 		[]byte("KEY=A=B\n"),
+		[]byte("KEY=va\x1b[31mlue\n"), // ESC in a value
+		[]byte("K\x1bEY=value\n"),     // ESC in a name
+		[]byte("KEY=a\x7fb\n"),        // DEL in a value
+		[]byte("KEY=a\u0085b\n"),      // C1 NEL in a value
+		[]byte("KEY='a\x00b'\n"),      // NUL inside single quotes
+		[]byte("KEY=\"a\x1bb\"\n"),    // ESC inside double quotes
 		{},
 	}
 	for _, s := range seeds {
@@ -34,7 +64,10 @@ func FuzzParseDotenvContent(f *testing.F) {
 				t.Fatalf("parseDotenv panicked on %q: %v", data, r)
 			}
 		}()
-		_, _ = parseDotenv(path) // an error is a valid outcome; a panic is not
+		entries, err := parseDotenv(path) // an error is a valid outcome; a panic is not
+		if err == nil {
+			checkParsedEntries(t, "parseDotenv", data, entries)
+		}
 	})
 }
 
@@ -48,6 +81,11 @@ func FuzzParseJSONBytesContent(f *testing.F) {
 		[]byte(`{"KEY":{"nested":"object"}}`),
 		[]byte(`[]`),
 		[]byte(`"just a string"`),
+		[]byte("{\"KEY\":\"a\\u001bb\"}"),    // ESC in a value
+		[]byte("{\"K\\u001bEY\":\"value\"}"), // ESC in a name
+		[]byte("{\"KEY\":\"a\\u007fb\"}"),    // DEL
+		[]byte("{\"KEY\":\"a\\u0085b\"}"),    // C1
+		[]byte("{\"\":\"x\",\"K\":\"\"}"),    // empty name / empty value are skipped
 		{},
 	}
 	for _, s := range seeds {
@@ -59,7 +97,10 @@ func FuzzParseJSONBytesContent(f *testing.F) {
 				t.Fatalf("parseJSONBytes panicked on %q: %v", data, r)
 			}
 		}()
-		_, _ = parseJSONBytes(data)
+		entries, err := parseJSONBytes(data)
+		if err == nil {
+			checkParsedEntries(t, "parseJSONBytes", data, entries)
+		}
 	})
 }
 
@@ -71,7 +112,11 @@ func FuzzParseVaultContent(f *testing.F) {
 		[]byte(""),
 		[]byte("just a scalar"),
 		[]byte("secret/env-1/db: not-a-map\n"),
-		[]byte("a: &anchor\n  b: *anchor\n"), // yaml anchor/alias, cheap billion-laughs shape
+		[]byte("a: &anchor\n  b: *anchor\n"),                           // yaml anchor/alias, cheap billion-laughs shape
+		[]byte("secret/x/db:\n  value: \"a\\u001bb\"\n"),               // ESC in a Format 1 value
+		[]byte("secret/x/db:\n  password: \"a\\u001bb\"\n  user: u\n"), // ESC in a Format 2 value
+		[]byte("secret/x/db:\n  \"p\\u001bw\": v\n  user: u\n"),        // ESC in a Format 2 key
+		[]byte("secret/x/d\\u001bb:\n  value: v\n"),                    // ESC in the path segment
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -87,7 +132,10 @@ func FuzzParseVaultContent(f *testing.F) {
 				t.Fatalf("parseVault panicked on %q: %v", data, r)
 			}
 		}()
-		_, _ = parseVault(path)
+		entries, err := parseVault(path)
+		if err == nil {
+			checkParsedEntries(t, "parseVault", data, entries)
+		}
 	})
 }
 

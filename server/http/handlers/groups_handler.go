@@ -179,6 +179,12 @@ func (h *GroupHandler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("Error updating group: %v", err)
+		// A rename onto a live group's name: storage types the unique-index violation
+		// (ErrDuplicateGroupName) and the classifier answers 409 (ERRMAP-DUP-NAME-DEC-1);
+		// it was a 500 here.
+		if answerConflict(w, r, err, "updating group", "A group with that name already exists") {
+			return
+		}
 		if strings.Contains(err.Error(), errNotFound) || strings.Contains(err.Error(), i18n.T("ErrorGroupNotFound", nil)) {
 			sendError(w, "NotFound", errGroupNotFound, http.StatusNotFound, nil)
 			return
@@ -237,6 +243,10 @@ func (h *GroupHandler) RestoreGroup(w http.ResponseWriter, r *http.Request) {
 		}
 		// The authority to reinstate the group's admin-tier role grants: a refusal, not a fault.
 		if sendGrantCeilingRefusal(w, err) {
+			return
+		}
+		// A live group took the name while this one was in the bin: 409, as a create would.
+		if answerConflict(w, r, err, "restoring group", "A group with that name already exists") {
 			return
 		}
 		log.Printf("Error restoring group: %v", err)

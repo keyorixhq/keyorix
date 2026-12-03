@@ -214,6 +214,7 @@ func (c *KeyorixCore) inviteMemberWithMode(ctx context.Context, projectID, userI
 	// remove, reported success, and the grant then landed on a `revoked`
 	// membership.
 	var out *models.ProjectMembership
+	settleRevert := func() {}
 	err = c.storage.WithNamedLock(ctx, membershipLockKey(projectID, userID), func(ctx context.Context) error {
 		if err := c.requireGranterHoldsRolePermissions(ctx, invitedBy, inviteMemberRole.ID, Scope{ProjectID: projectID}, invitedByMachineID != 0); err != nil {
 			return err
@@ -244,18 +245,31 @@ func (c *KeyorixCore) inviteMemberWithMode(ctx context.Context, projectID, userI
 			t := now
 			m.ActivatedAt = &t
 		}
-		created, err := c.storage.CreateProjectMembership(ctx, m)
-		if err != nil {
-			// #309: the "no active membership" read above races with a concurrent invite for
-			// the same (project, user) — both can pass it before either commits. The DB-level
-			// partial unique index (uniq_project_memberships_active) catches the loser's Create
-			// and CreateProjectMembership wraps it in ErrDuplicateActiveMembership; surface the
-			// same clean "already has a membership" error the winner's sequential check would
-			// have produced, instead of a raw constraint-violation message or an orphaned row.
-			return wrapCreateMembershipError(err)
+		// #4718: the membership and its membership.invited row (and, when the mode
+		// starts it active, its membership.activated row) commit in ONE transaction
+		// (withAuditedMutation, fail closed): an audit log that refuses a row leaves
+		// no membership. The role grant below commits with its own role.assigned row.
+		var created *models.ProjectMembership
+		if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			var cerr error
+			created, cerr = tx.CreateProjectMembership(ctx, m)
+			if cerr != nil {
+				// #309: the "no active membership" read above races with a concurrent invite for
+				// the same (project, user) — both can pass it before either commits. The DB-level
+				// partial unique index (uniq_project_memberships_active) catches the loser's Create
+				// and CreateProjectMembership wraps it in ErrDuplicateActiveMembership; surface the
+				// same clean "already has a membership" error the winner's sequential check would
+				// have produced, instead of a raw constraint-violation message or an orphaned row.
+				return wrapCreateMembershipError(cerr)
+			}
+			c.logMembershipEventOn(ctx, tgt, "membership.invited", created, invitedBy)
+			if created.State == MembershipActive {
+				c.logMembershipEventOn(ctx, tgt, "membership.activated", created, invitedBy)
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
-
-		c.logMembershipEvent(ctx, "membership.invited", created, invitedBy)
 		// If the mode put us straight into active, grant the role now.
 		if created.State == MembershipActive {
 			if err := c.addProjectMember(ctx, membershipActiveFence(created), invitedBy, projectID, userID, role, invitedByMachineID != 0); err != nil {
@@ -280,15 +294,15 @@ func (c *KeyorixCore) inviteMemberWithMode(ctx context.Context, projectID, userI
 				// revoked now) instead of leaving revertFailedActivation to
 				// infer timestamps from the target state.
 				revokedAt := c.now()
-				c.revertFailedActivation(ctx, created, MembershipRevoked,
+				settleRevert = c.revertFailedActivation(ctx, created, MembershipRevoked,
 					membershipStamps{ActivatedAt: nil, RevokedAt: &revokedAt})
 				return fmt.Errorf("failed to grant role on activation: %w", err)
 			}
-			c.logMembershipEvent(ctx, "membership.activated", created, invitedBy)
 		}
 		out = created
 		return nil
 	})
+	settleRevert()
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +356,9 @@ func (c *KeyorixCore) TransitionMembership(ctx context.Context, projectID, membe
 	// inviteMemberWithMode also takes. Without it, a revoke on another replica
 	// landing between activation's CAS and its grant found no grant to remove,
 	// reported success, and the grant then landed on a `revoked` membership.
+	// settle appends the owed row of a revocation, after the named lock (F6).
+	var settle func()
+	settleRevert := func() {}
 	err = c.storage.WithNamedLock(ctx, membershipLockKey(m.ProjectID, m.UserID), func(ctx context.Context) error {
 		var err error
 		m, err = c.storage.GetProjectMembership(ctx, membershipID)
@@ -416,20 +433,30 @@ func (c *KeyorixCore) TransitionMembership(ctx context.Context, projectID, membe
 		// it re-reads the state (membershipActiveFence). A revoke on another
 		// replica (this lock lost) therefore cannot land between that re-read and
 		// the grant's commit: it waits, and its removal then sees the grant.
-		var matched bool
-		err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		//
+		// #4718: the new state and its membership.<verb> row commit together. A
+		// transition to revoked is a revocation: never blocked by the audit log, its
+		// row owed and appended after the named lock. Every other transition moves
+		// the member toward access and fails closed (auditedByDirection).
+		settle, err = c.auditedByDirection(ctx, to != MembershipRevoked, func(tx storage.Storage, tgt auditTarget) error {
 			if err := lockNamedKeysInTxOn(ctx, tx, membershipLockKey(m.ProjectID, m.UserID)); err != nil {
 				return err
 			}
-			var terr error
-			matched, terr = tx.TransitionProjectMembershipState(ctx, m, prevState)
-			return terr
+			matched, terr := tx.TransitionProjectMembershipState(ctx, m, prevState)
+			if terr != nil {
+				return terr
+			}
+			if !matched {
+				return errMembershipCASLost
+			}
+			c.logMembershipEventOn(ctx, tgt, "membership."+transitionVerb(to), m, actorID)
+			return nil
 		})
+		if errors.Is(err, errMembershipCASLost) {
+			return fmt.Errorf("membership %d: %w", membershipID, ErrMembershipStateConflict)
+		}
 		if err != nil {
 			return fmt.Errorf("failed to update membership: %w", err)
-		}
-		if !matched {
-			return fmt.Errorf("membership %d: %w", membershipID, ErrMembershipStateConflict)
 		}
 
 		// Side effects on the role grant.
@@ -447,7 +474,7 @@ func (c *KeyorixCore) TransitionMembership(ctx context.Context, projectID, membe
 				// existed in a legitimate pending state, so a failed activation attempt
 				// should leave it retriable rather than terminally revoked. See
 				// revertFailedActivation.
-				c.revertFailedActivation(ctx, m, prevState, prevStamps)
+				settleRevert = c.revertFailedActivation(ctx, m, prevState, prevStamps)
 				return fmt.Errorf("failed to grant role on activation: %w", err)
 			}
 		case MembershipRevoked:
@@ -462,21 +489,28 @@ func (c *KeyorixCore) TransitionMembership(ctx context.Context, projectID, membe
 				// same as the activation-failure handling above. ErrNotProjectMember
 				// (no grant existed to remove — already gone via some other path) is
 				// the one genuinely benign case and is still ignored.
-				c.revertFailedActivation(ctx, m, prevState, prevStamps)
+				settleRevert = c.revertFailedActivation(ctx, m, prevState, prevStamps)
 				return fmt.Errorf("failed to remove role grant on revocation: %w", err)
 			}
 		}
 		return nil
 	})
+	if settle != nil {
+		settle()
+	}
+	settleRevert()
 	if err != nil {
 		return nil, err
 	}
-	c.logMembershipEvent(ctx, "membership."+transitionVerb(to), m, actorID)
 	if to == MembershipActive {
 		c.notifyMembershipActivated(ctx, m)
 	}
 	return m, nil
 }
+
+// errMembershipCASLost: TransitionMembership's conditional state write matched no
+// row (another writer moved the membership on); its transaction wrote nothing.
+var errMembershipCASLost = errors.New("membership state changed concurrently")
 
 // membershipActiveFence is the fence of the role grant that backs m's
 // activation (NAMEDLOCK-OVERLAP-2, txFence): it takes membershipLockKey with
@@ -551,10 +585,11 @@ func (c *KeyorixCore) StaleInvites(ctx context.Context, olderThan time.Duration)
 // guards/project_membership_definition_guard_test.go fails the build if a second definition
 // reappears.
 
-// logMembershipEvent writes an audit event for a membership transition.
-func (c *KeyorixCore) logMembershipEvent(ctx context.Context, eventType string, m *models.ProjectMembership, actorID uint) {
+// logMembershipEventOn writes an audit event for a membership transition through
+// tgt, the audit target of the transaction that made it (#4718).
+func (c *KeyorixCore) logMembershipEventOn(ctx context.Context, tgt auditTarget, eventType string, m *models.ProjectMembership, actorID uint) {
 	aid, pid := actorID, m.ProjectID
-	c.writeAuditEventFull(ctx, eventType, &aid, nil, &pid, "",
+	c.writeAuditEventFullOn(ctx, tgt, eventType, &aid, nil, &pid, "",
 		fmt.Sprintf("membership %d for user %d in project %d → %s", m.ID, m.UserID, m.ProjectID, m.State))
 }
 
@@ -594,7 +629,9 @@ func (c *KeyorixCore) logMembershipEvent(ctx context.Context, eventType string, 
 // path that's about to return an error to its caller, so a failure to revert is
 // audited (flagged for manual cleanup) rather than returned or retried — a partial
 // revert is strictly better than silently leaving the active row standing.
-func (c *KeyorixCore) revertFailedActivation(ctx context.Context, m *models.ProjectMembership, toState string, stamps membershipStamps) {
+// It returns settle, which appends the owed row: callers holding membershipLockKey
+// call it after releasing the lock (F6), so the audit log never runs under it.
+func (c *KeyorixCore) revertFailedActivation(ctx context.Context, m *models.ProjectMembership, toState string, stamps membershipStamps) (settle func()) {
 	// #G42: m.State is still MembershipActive here (TransitionMembership's own
 	// write above just committed it) — capture that as fromState so this
 	// revert's write only matches if nothing else has touched the row since,
@@ -604,15 +641,26 @@ func (c *KeyorixCore) revertFailedActivation(ctx context.Context, m *models.Proj
 	m.UpdatedAt = c.now()
 	m.ActivatedAt = stamps.ActivatedAt
 	m.RevokedAt = stamps.RevokedAt
-	matched, err := c.storage.TransitionProjectMembershipState(ctx, m, fromState)
-	if err == nil && !matched {
-		err = fmt.Errorf("%w", ErrMembershipStateConflict)
-	}
+	//
+	// #4718: the revert and its membership.activation_reverted row commit together,
+	// the row owed: the revert puts the membership back in line with the role grant
+	// that actually exists, so the audit log must never block it.
+	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		matched, terr := tx.TransitionProjectMembershipState(ctx, m, fromState)
+		if terr != nil {
+			return terr
+		}
+		if !matched {
+			return fmt.Errorf("%w", ErrMembershipStateConflict)
+		}
+		c.logMembershipEventOn(ctx, tgt, "membership.activation_reverted", m, 0)
+		return nil
+	})
 	if err != nil {
 		c.auditProjectScopedFailed(ctx, "membership.activation_race_revert_failed", m.UserID, m.ProjectID,
 			fmt.Sprintf("failed to revert orphaned active membership %d for user %d in project %d (state %s) after a role-grant failure: %v — MANUAL CLEANUP REQUIRED",
 				m.ID, m.UserID, m.ProjectID, toState, err))
-		return
+		return func() {}
 	}
-	c.logMembershipEvent(ctx, "membership.activation_reverted", m, 0)
+	return settle
 }

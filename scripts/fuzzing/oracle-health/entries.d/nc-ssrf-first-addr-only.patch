@@ -1,0 +1,13 @@
+diff --git a/internal/notifychan/secure_transport.go b/internal/notifychan/secure_transport.go
+index b5a79112e5..d94166888a 100644
+--- a/internal/notifychan/secure_transport.go
++++ b/internal/notifychan/secure_transport.go
+@@ -85,7 +85,7 @@ func refuseDisallowedHost(host string) error {
+ 	if err != nil {
+ 		return fmt.Errorf("could not resolve hostname to verify it is not private/internal: %w", netutil.RedactErrorURLs(err))
+ 	}
+-	for _, a := range addrs {
++	for _, a := range addrs[:min(1, len(addrs))] {
+ 		if isDisallowedIP(a.IP) {
+ 			return fmt.Errorf("resolves to a private/link-local address (%s); refusing to send to an internal host", a.IP)
+ 		}

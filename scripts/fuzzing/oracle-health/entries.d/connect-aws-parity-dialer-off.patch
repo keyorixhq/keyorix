@@ -1,0 +1,13 @@
+diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
+index e3d436c05..4442f78b5 100644
+--- a/internal/connect/hardened_client.go
++++ b/internal/connect/hardened_client.go
+@@ -78,7 +78,7 @@ const (
+ // literal-IP-target-via-proxy case.
+ func connectGuardedDialer() netutil.Dialer {
+ 	return netutil.Dialer{
+-		Disallow: netutil.IsLinkLocal,
++		Disallow: nil,
+ 		Dial:     (&net.Dialer{Timeout: connectDialTimeout, KeepAlive: connectDialKeepAlive}).DialContext,
+ 	}
+ }

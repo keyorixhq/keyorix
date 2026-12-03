@@ -21,8 +21,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/server/errclass"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
+
+// errSecretTemplateNameTaken is the 409 text of a create or rename onto a taken name.
+const errSecretTemplateNameTaken = "A secret template with that name already exists"
 
 // SecretTemplateHandler handles secret template HTTP requests.
 type SecretTemplateHandler struct {
@@ -68,7 +72,9 @@ func (h *SecretTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Core types every template validation refusal (ErrSecretInvalidInput); the
 		// classifier answers it 400 with core's text (#4132 OPENAPI-STATEFUL-3).
-		answerCoreError(w, r, err, coreErrorAnswer{op: "creating secret template"})
+		answerCoreError(w, r, err, coreErrorAnswer{op: "creating secret template", texts: coreErrorTexts{
+			errclass.Conflict: errSecretTemplateNameTaken,
+		}})
 		return
 	}
 	sendCreated(w, tmpl, "Secret template created")
@@ -142,18 +148,13 @@ func (h *SecretTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	tmpl, err := h.coreService.UpdateSecretTemplate(r.Context(), uint(id), req)
 	if err != nil {
-		msg := err.Error()
-		status := http.StatusInternalServerError
-		switch {
-		case strings.Contains(msg, errNotFound):
-			status = http.StatusNotFound
-		case strings.Contains(msg, "name is required"), strings.Contains(msg, "invalid classification"):
-			status = http.StatusBadRequest
-		default:
-			log.Printf("Error updating secret template: %v", err)
-			msg = clientSafe(err)
-		}
-		sendError(w, "Error", msg, status, nil)
+		// Typed by core (ErrSecretTemplateNotFound, ErrSecretInvalidInput) and by storage
+		// (ErrDuplicateSecretTemplateName on a rename onto a taken name): the classifier
+		// answers 404 / 400 / 409, never a text match (ERRMAP-DUP-NAME-DEC-1).
+		answerCoreError(w, r, err, coreErrorAnswer{op: "updating secret template", texts: coreErrorTexts{
+			errclass.NotFound: errSecretTemplateNotFound,
+			errclass.Conflict: errSecretTemplateNameTaken,
+		}})
 		return
 	}
 	h.coreService.LogSecretTemplateUpdated(r.Context(), actor.UserID, tmpl.ID, tmpl.Name)

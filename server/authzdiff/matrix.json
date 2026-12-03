@@ -7599,7 +7599,7 @@
         "requireAdminAuthorityAt",
         "requireAccessRequestAuthorityAt"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "AssignGroupRoleWithExpiry",
@@ -10091,7 +10091,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "ReassignOwnedSecrets",
@@ -10261,7 +10261,7 @@
         "requireAdminAuthorityAt",
         "requireAccessRequestAuthorityAt"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "ReleaseLoginAttempt",

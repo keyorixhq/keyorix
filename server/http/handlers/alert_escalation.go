@@ -61,6 +61,9 @@ func sendEscalationReadError(w http.ResponseWriter, err error) bool {
 	return false
 }
 
+// errEscalationNameTaken is the 409 text of a create or rename onto a taken policy name.
+const errEscalationNameTaken = "An alert escalation policy with that name already exists"
+
 // Create handles POST /api/v1/alert-escalation-policies.
 func (h *AlertEscalationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	u := middleware.GetUserFromContext(r.Context())
@@ -99,6 +102,9 @@ func (h *AlertEscalationHandler) Create(w http.ResponseWriter, r *http.Request) 
 		}
 		if isEscalationValidationError(err) {
 			sendError(w, "BadRequest", err.Error(), http.StatusBadRequest, nil)
+			return
+		}
+		if answerConflict(w, r, err, "creating alert escalation policy", errEscalationNameTaken) {
 			return
 		}
 		log.Printf("Error creating alert escalation policy: %v", err)
@@ -169,6 +175,9 @@ func (h *AlertEscalationHandler) Update(w http.ResponseWriter, r *http.Request) 
 		}
 		if isEscalationValidationError(err) {
 			sendError(w, "BadRequest", err.Error(), http.StatusBadRequest, nil)
+			return
+		}
+		if answerConflict(w, r, err, "updating alert escalation policy", errEscalationNameTaken) {
 			return
 		}
 		log.Printf("Error updating alert escalation policy %d: %v", id, err)

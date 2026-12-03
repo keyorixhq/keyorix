@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/flag_aliases.go b/cli/cmd/flag_aliases.go
+index 7d41c83330..ed07b7e956 100644
+--- a/cli/cmd/flag_aliases.go
++++ b/cli/cmd/flag_aliases.go
+@@ -62,7 +62,7 @@ func addScopeFlagAliases(c *cobra.Command) {
+ 		return
+ 	}
+ 	c.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+-		if to, ok := alias[name]; ok {
++		if to, ok := alias[name]; ok && false {
+ 			return pflag.NormalizedName(to)
+ 		}
+ 		return pflag.NormalizedName(name)

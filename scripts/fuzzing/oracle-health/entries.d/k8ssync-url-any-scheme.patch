@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..914f6139b4 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -179,7 +179,7 @@ func validateKeyorixURL(raw string) error {
+ 		// hostname of their choosing, so accepting raw IPs widens the bypass surface.
+ 		return fmt.Errorf("keyorix_url %q must use https (http is allowed only for localhost); sending the bearer token over plaintext would expose it", netutil.RedactURLHost(raw))
+ 	default:
+-		return fmt.Errorf("keyorix_url %q must use https", netutil.RedactURLHost(raw))
++		return nil
+ 	}
+ }
+ 

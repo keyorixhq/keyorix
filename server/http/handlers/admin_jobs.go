@@ -43,6 +43,11 @@ func (h *AdminJobsHandler) RunAnomalyAlerts(w http.ResponseWriter, r *http.Reque
 	}
 	n, err := h.coreService.AlertNewAnomalies(core.WithAuditActor(r.Context(), u.UserID))
 	if err != nil {
+		// An anomaly whose row the audit log refused stays unalerted; a retry
+		// announces it.
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		log.Printf("Error running anomaly alerts job: %v", err)
 		sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
 		return

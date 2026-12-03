@@ -1,6 +1,7 @@
 package notifychan
 
 import (
+	"errors"
 	"net"
 	"net/url"
 	"testing"
@@ -45,6 +46,10 @@ func FuzzWebhookSSRFGuard(f *testing.F) {
 	f.Add([]byte{0, 0, 0, 0}, "")
 	f.Add([]byte{127, 0, 0, 1}, "") // loopback — permitted, must NOT be flagged
 	f.Add([]byte{8, 8, 8, 8}, "")   // public — not asserted either way
+	f.Add([]byte{169, 254, 169, 254}, "attacker.example")
+	f.Add([]byte{10, 0, 0, 1}, "rebind.example")
+	f.Add([]byte{100, 100, 100, 200}, "imds.example") // CGNAT IMDS
+	f.Add([]byte{8, 8, 8, 8}, "public.example")
 
 	f.Fuzz(func(t *testing.T, ipBytes []byte, host string) {
 		ip := ipFromBytes(ipBytes)
@@ -73,9 +78,26 @@ func FuzzWebhookSSRFGuard(f *testing.F) {
 					restore := lookupIPAddr
 					lookupIPAddr = func(string) ([]net.IPAddr, error) { return []net.IPAddr{{IP: ip}}, nil }
 					verr := validateEndpoint(raw, false, false)
-					lookupIPAddr = restore
 					if ssrf && verr == nil {
+						lookupIPAddr = restore
 						t.Fatalf("SSRF via hostname %q resolving to %s accepted by validateEndpoint; resolve-time guard bypassed", eff, ip)
+					}
+					// Every resolved address counts: a public answer ahead of the
+					// internal one must not let the endpoint through.
+					lookupIPAddr = func(string) ([]net.IPAddr, error) {
+						return []net.IPAddr{{IP: net.IPv4(8, 8, 8, 8)}, {IP: ip}}, nil
+					}
+					verr = validateEndpoint(raw, false, false)
+					if ssrf && verr == nil {
+						lookupIPAddr = restore
+						t.Fatalf("SSRF via hostname %q resolving to 8.8.8.8 then %s accepted: only the first address was checked", eff, ip)
+					}
+					// Fail closed: a name that cannot be resolved cannot be vetted.
+					lookupIPAddr = func(string) ([]net.IPAddr, error) { return nil, errors.New("no such host") }
+					verr = validateEndpoint(raw, false, false)
+					lookupIPAddr = restore
+					if verr == nil {
+						t.Fatalf("hostname %q accepted although it could not be resolved to vet it", eff)
 					}
 				}
 			}

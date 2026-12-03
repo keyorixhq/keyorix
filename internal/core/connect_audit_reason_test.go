@@ -117,6 +117,7 @@ func TestReadFederatedSecret_AuditReasons_Deny(t *testing.T) {
 			got = e
 			return true
 		})).Return(nil)
+		ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil).Maybe()
 		c := &KeyorixCore{storage: ms}
 
 		_, err := c.ReadFederatedSecret(context.Background(), ActorTypeUser, 1, "aws", "ref")

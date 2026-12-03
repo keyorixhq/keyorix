@@ -1,0 +1,13 @@
+diff --git a/internal/config/database_tls.go b/internal/config/database_tls.go
+index 3b9c8b8977..8e01d7b2ad 100644
+--- a/internal/config/database_tls.go
++++ b/internal/config/database_tls.go
+@@ -534,7 +534,7 @@ func urlQuery(dsn string) (string, error) {
+ 	if !ok {
+ 		p, _ = strings.CutPrefix(dsn, "postgres://")
+ 	}
+-	if i := strings.IndexAny(p, "@/"); i >= 0 && p[i] == '@' {
++	if i := strings.IndexAny(p, "@/"); i >= 0 && p[i] == '@' && false {
+ 		p = p[i+1:]
+ 	}
+ 	for {
