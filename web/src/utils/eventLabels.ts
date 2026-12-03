@@ -329,6 +329,9 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'connect.ref_grant_create': 'Connect grant created',
     'connect.ref_grant_delete': 'Connect grant removed',
     'connect.secret_read': 'Secret read through Connect',
+    // Server TLS certificate (ADR-126)
+    'tls.cert_reloaded': 'Server TLS certificate reloaded',
+    'tls.reload_rejected': 'Server TLS certificate change refused',
 };
 
 // Words that must stay upper-case when a fallback label is built from a raw name.

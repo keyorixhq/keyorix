@@ -198,6 +198,7 @@ func enforceKeyFilePermissions(cfg *config.Config) error { // NOSONAR -- cogniti
 	if cfg.Server.GRPC.TLS.Enabled {
 		tlsPaths = append(tlsPaths, cfg.Server.GRPC.TLS.KeyFile)
 	}
+	tlsPaths = appendBYOServedKey(cfg, tlsPaths)
 
 	insecureKeys := untrustedKeyFiles(keyPaths)
 	insecureTLS := untrustedKeyFiles(tlsPaths)
@@ -234,6 +235,19 @@ func enforceKeyFilePermissions(cfg *config.Config) error { // NOSONAR -- cogniti
 		return nil
 	}
 	return fmt.Errorf("%s — refusing to start (chmod 600 and chown the files to the server's user, or set security.insecure_allow_unsafe_file_permissions to override)", msg)
+}
+
+// appendBYOServedKey adds byo.key_file to the TLS key paths when it is the key the
+// listeners serve (server.certificates.source: byo with a TLS listener enabled,
+// ADR-126 2.5, servercert.ListenerCertificate). The listener's own tls.key_file is
+// then not served; it stays checked, and a byo key that is one of those paths is
+// not named twice.
+func appendBYOServedKey(cfg *config.Config, tlsPaths []string) []string {
+	byoKey := cfg.Server.Certificates.BYO.KeyFile
+	if cfg.Server.Certificates.Source != config.CertSourceBYO || len(tlsPaths) == 0 || byoKey == "" || slices.Contains(tlsPaths, byoKey) {
+		return tlsPaths
+	}
+	return append(tlsPaths, byoKey)
 }
 
 // keyFileProblems is what untrustedKeyFiles found: files readable beyond their owner

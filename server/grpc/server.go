@@ -9,8 +9,8 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/tlsmetrics"
-	"github.com/keyorixhq/keyorix/internal/tlsreload"
 	"github.com/keyorixhq/keyorix/server/grpc/interceptors"
 	"github.com/keyorixhq/keyorix/server/grpc/services"
 	pb "github.com/keyorixhq/keyorix/server/proto/pb"
@@ -235,7 +235,7 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 
 	// Add TLS if enabled
 	if cfg.Server.GRPC.TLS.Enabled {
-		tlsConfig, err := createGRPCTLSConfig(cfg)
+		tlsConfig, err := createGRPCTLSConfigWithEvents(cfg, servercert.AuditEvents(coreService))
 		if err != nil {
 			return nil, fmt.Errorf("failed to create gRPC TLS config: %w", err)
 		}
@@ -310,6 +310,12 @@ func applyTLSHardening(tlsConfig *tls.Config, tlsCfg config.TLSConfig, mode stri
 
 // createGRPCTLSConfig creates TLS configuration for gRPC server
 func createGRPCTLSConfig(cfg *config.Config) (*tls.Config, error) {
+	return createGRPCTLSConfigWithEvents(cfg, servercert.Events{})
+}
+
+// createGRPCTLSConfigWithEvents is createGRPCTLSConfig with the byo reload
+// events (audit).
+func createGRPCTLSConfigWithEvents(cfg *config.Config, ev servercert.Events) (*tls.Config, error) {
 	if cfg.Server.GRPC.TLS.AutoCert {
 		// No ACME on gRPC: this branch used to return a hardened config with no
 		// certificate, so NewServer succeeded and every handshake failed (AUTH-2
@@ -320,12 +326,13 @@ func createGRPCTLSConfig(cfg *config.Config) (*tls.Config, error) {
 
 	// Served through tlsreload so a pair rotated on disk is picked up without a
 	// restart (new connections; MaxConnectionAge recycles the existing ones).
-	reloader, err := tlsreload.New(cfg.Server.GRPC.TLS.CertFile, cfg.Server.GRPC.TLS.KeyFile)
+	// Under source byo every pair also passes ADR-126 2.5 (servercert).
+	getCert, err := servercert.ListenerCertificate(cfg, cfg.Server.GRPC, "gRPC", ev)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load gRPC TLS certificate: %w", err)
 	}
 
-	tlsConfig := &tls.Config{GetCertificate: tlsmetrics.Wrap(tlsmetrics.GRPC, reloader.GetCertificate), VerifyConnection: tlsmetrics.ObserveHandshake(tlsmetrics.GRPC), MinVersion: tls.VersionTLS12} // raised to TLS 1.3 by applyTLSHardening in strict mode
+	tlsConfig := &tls.Config{GetCertificate: tlsmetrics.Wrap(tlsmetrics.GRPC, getCert), VerifyConnection: tlsmetrics.ObserveHandshake(tlsmetrics.GRPC), MinVersion: tls.VersionTLS12} // raised to TLS 1.3 by applyTLSHardening in strict mode
 	if err := applyTLSHardening(tlsConfig, cfg.Server.GRPC.TLS, cfg.Server.GRPC.TLSMode); err != nil {
 		return nil, err
 	}
