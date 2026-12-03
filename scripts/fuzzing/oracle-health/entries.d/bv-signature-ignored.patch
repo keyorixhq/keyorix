@@ -1,0 +1,13 @@
+diff --git a/pkg/bundleverify/bundleverify.go b/pkg/bundleverify/bundleverify.go
+index 548c8d31c1..10cdae5a86 100644
+--- a/pkg/bundleverify/bundleverify.go
++++ b/pkg/bundleverify/bundleverify.go
+@@ -380,7 +380,7 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
+ 	// Verify the signature over the EXACT manifest.json bytes carried in the archive,
+ 	// against the embedded trusted key named by the manifest's key-id. A forged key-id is
+ 	// not in the embedded registry, so this fails closed.
+-	if err := reg.Verify(trust.PurposeUpdate, m.KeyID, manifestBytes, sig); err != nil {
++	if err := reg.Verify(trust.PurposeUpdate, m.KeyID, manifestBytes, sig); false && err != nil {
+ 		return nil, fmt.Errorf("bundle: manifest signature: %w", err)
+ 	}
+ 

@@ -495,6 +495,8 @@ option there, but it does not bundle the key-material files.
   `cd cli && GOWORK=off go build -ldflags "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=<key-id>=<base64 public key>" -o keyorix .`.
   `make build-cli TRUST_UPDATE_KEYS=...` works only from a checkout that contains
   the fix (#4890: `main` after 2026-12-01 and the first release after v0.97.0).
+  Caveat (2026-12-02): see [embedded-keys-caveat.md](embedded-keys-caveat.md).
+  <!-- EMBEDDED-KEY-CAVEAT -->
 - **Pin a release tag, not `latest`**, in production
   (`docker-compose.yml` image tags) — `latest` makes an upgrade
   non-reproducible and complicates rollback.

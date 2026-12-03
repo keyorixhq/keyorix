@@ -4,6 +4,10 @@
 > answer for an air-gapped/regulated prospect. It is intentionally produced ahead of
 > implementation (roadmap P2 #15); build phases land on the first real air-gap pull. The
 > architectural decision is recorded in [ADR-062](adr-062-air-gap-updates.md).
+>
+> **Caveat (2026-12-02):** `bundle verify` and `license install` below do not yet work on a
+> published release, which embeds no key: [the caveat](security/embedded-keys-caveat.md).
+> <!-- EMBEDDED-KEY-CAVEAT -->
 
 ## 1. Problem & motivation
 

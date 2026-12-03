@@ -318,6 +318,10 @@ There is no network pull. Updates travel as signed update bundles
    ([airgap-proof.md](operations/airgap-proof.md) has the measurement).
    `bundle import` re-verifies and is a licensed capability; see the design
    document for the exact gating.
+   Caveat (2026-12-02): published releases embed no verification key, so `bundle verify`
+   and `license install` do not yet work on a release binary; see
+   [the caveat](security/embedded-keys-caveat.md).
+   <!-- EMBEDDED-KEY-CAVEAT -->
 4. **Take a backup and an audit anchor first** (§6), read
    [UPGRADING.md](UPGRADING.md) for the version you are moving to, then replace
    the binary. Pending migrations are applied by the server.

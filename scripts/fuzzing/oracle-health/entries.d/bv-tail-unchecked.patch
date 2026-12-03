@@ -1,0 +1,13 @@
+diff --git a/pkg/bundleverify/bundleverify.go b/pkg/bundleverify/bundleverify.go
+index 548c8d31c1..cccbafd57c 100644
+--- a/pkg/bundleverify/bundleverify.go
++++ b/pkg/bundleverify/bundleverify.go
+@@ -409,7 +409,7 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
+ 	// signature valid. Reading the gzip stream to EOF makes compress/gzip check its CRC-32 and
+ 	// length over everything it inflated, and the next-member probe refuses trailing garbage.
+ 	// This runs before the installed-version marker below is advanced.
+-	if err := drainBundleTail(gz); err != nil {
++	if err := drainBundleTail(gz); false && err != nil {
+ 		return nil, err
+ 	}
+ 
