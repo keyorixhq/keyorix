@@ -1,0 +1,13 @@
+diff --git a/internal/config/config_server.go b/internal/config/config_server.go
+index b2893323f9..87a767e578 100644
+--- a/internal/config/config_server.go
++++ b/internal/config/config_server.go
+@@ -366,7 +366,7 @@ func validateBindHost(field, host string) error {
+ // path, query, fragment, userinfo, or trailing slash) — the exact shape
+ // Access-Control-Allow-Origin expects an Origin header to have.
+ func validateAllowedOrigins(origins []string) error {
+-	for _, o := range origins {
++	for _, o := range origins[:0] {
+ 		if o == "*" {
+ 			return fmt.Errorf("server.http.allowed_origins must not contain \"*\" — list explicit origins (e.g. https://app.example.com); a wildcard origin defeats the CORS allowlist")
+ 		}

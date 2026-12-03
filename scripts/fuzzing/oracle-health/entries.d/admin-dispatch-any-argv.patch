@@ -1,0 +1,13 @@
+diff --git a/server/main.go b/server/main.go
+index e03c8c08e7..1efb6e8016 100644
+--- a/server/main.go
++++ b/server/main.go
+@@ -52,7 +52,7 @@ import (
+ // including one whose first argument happens to start with "-admin" or is
+ // simply absent, falls through to the unchanged flag-based server startup.
+ func isAdminDispatch(args []string) bool {
+-	return len(args) > 1 && args[1] == "admin"
++	return len(args) > 0 && (len(args) == 1 || args[1] == "admin")
+ }
+ 
+ // isVersionRequest reports whether argv is exactly `keyorix-server --version`

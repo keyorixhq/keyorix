@@ -1,0 +1,13 @@
+diff --git a/internal/saml/provider.go b/internal/saml/provider.go
+index a918fee1bf..7a99d59868 100644
+--- a/internal/saml/provider.go
++++ b/internal/saml/provider.go
+@@ -119,7 +119,7 @@ func NewProvider(cfg Config) (*Provider, error) {
+ func requireAudienceRestriction(entityID string) func(assertion *csaml.Assertion) error {
+ 	return func(assertion *csaml.Assertion) error {
+ 		if assertion == nil || assertion.Conditions == nil || len(assertion.Conditions.AudienceRestrictions) == 0 {
+-			return errors.New("assertion has no AudienceRestriction")
++			return nil
+ 		}
+ 		for _, ar := range assertion.Conditions.AudienceRestrictions {
+ 			if ar.Audience.Value == entityID {
