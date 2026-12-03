@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/local_audit_list.go b/internal/storage/store/local_audit_list.go
+index ebcf048b93..f49b28eaba 100644
+--- a/internal/storage/store/local_audit_list.go
++++ b/internal/storage/store/local_audit_list.go
+@@ -183,7 +183,7 @@ func applyAuditFilter(q *gorm.DB, f *storage.AuditFilter) *gorm.DB {
+ 		q = q.Where("event_type = ?", *f.Action)
+ 	}
+ 	if len(f.Actions) > 0 {
+-		q = q.Where("event_type IN ?", f.Actions)
++		q = q.Where("event_type IN (" + strings.Join(f.Actions, ",") + ")")
+ 	}
+ 	if f.StartTime != nil {
+ 		// G81 (third recurrence, read side): normalize here rather than trusting
