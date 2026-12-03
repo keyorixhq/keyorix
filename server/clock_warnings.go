@@ -11,6 +11,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/clockcheck"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/version"
 )
 
@@ -33,27 +34,92 @@ func logClockWarnings(cfg *config.Config, now time.Time, buildDate string, warn 
 	if ok, floor := clockcheck.Plausible(now, buildDate); !ok {
 		warn("WARNING: %s", clockcheck.ImplausibleMessage(now, floor))
 	}
-	seen := map[string]bool{}
-	for _, inst := range []config.ServerInstanceConfig{cfg.Server.HTTP, cfg.Server.GRPC} {
-		path := inst.TLS.CertFile
-		if !inst.Enabled || !inst.TLS.Enabled || inst.TLS.AutoCert || path == "" || seen[path] {
-			continue
-		}
-		seen[path] = true
-		raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured certificate path, the same file the listener loads
-		if err != nil {
+	byo := cfg.Server.Certificates.Source == config.CertSourceBYO
+	for _, path := range servedCertificateFiles(cfg) {
+		cert := readLeaf(path)
+		if cert == nil {
 			continue // the listener's own load reports an unreadable certificate
 		}
-		block, _ := pem.Decode(raw)
-		if block == nil || block.Type != "CERTIFICATE" {
-			continue
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
+		if byo {
+			if line := byoExpiryLine(cert, now, path); line != "" {
+				warn("WARNING: %s: %s", path, line)
+			}
 			continue
 		}
 		if issue := clockcheck.CertWindowIssue(cert, now, certWarnWindow); issue != "" {
 			warn("WARNING: %s: %s", path, issue)
+		}
+	}
+}
+
+// servedCertificateFiles lists, once each, the certificate files the enabled
+// TLS listeners serve from disk (servercert.ServedFiles: the byo cert_file
+// under source byo, otherwise each listener's tls.cert_file).
+func servedCertificateFiles(cfg *config.Config) []string {
+	var out []string
+	for _, f := range servercert.ServedFiles(cfg) {
+		out = append(out, f.CertFile)
+	}
+	return out
+}
+
+// readLeaf returns the first certificate in path, or nil.
+func readLeaf(path string) *x509.Certificate {
+	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured certificate path, the same file the listener loads
+	if err != nil {
+		return nil
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil
+	}
+	return cert
+}
+
+// byoExpiryLine is the byo certificate's window line: outside its window, or
+// fewer than servercert.RenewWarnWithin left (the server cannot renew a byo
+// certificate). "" when neither.
+func byoExpiryLine(cert *x509.Certificate, now time.Time, path string) string {
+	if issue := clockcheck.CertWindowIssue(cert, now, 0); issue != "" {
+		return issue
+	}
+	if cert.NotAfter.Sub(now) < servercert.RenewWarnWithin {
+		return servercert.ExpiryWarning(cert.NotAfter, now, path)
+	}
+	return ""
+}
+
+// watchBYOExpiry logs the byo certificate's expiry line every interval (a day
+// in production) while it is inside servercert.RenewWarnWithin or past its
+// window, until ctx ends: ADR-126 2.5 asks for a line every day, because a
+// server that runs for months without a restart never repeats the start-up
+// line. Only under source byo. It reads the byo cert_file, so while a refused
+// rotation sits on disk it reports that file, not the older pair still served
+// (the refusal itself was logged and audited when it happened).
+func watchBYOExpiry(ctx context.Context, cfg *config.Config, interval time.Duration, now func() time.Time, warn func(format string, args ...any)) {
+	if cfg.Server.Certificates.Source != config.CertSourceBYO {
+		return
+	}
+	paths := servedCertificateFiles(cfg)
+	if len(paths) == 0 {
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if cert := readLeaf(paths[0]); cert != nil {
+				if line := byoExpiryLine(cert, now(), paths[0]); line != "" {
+					warn("WARNING: %s: %s", paths[0], line)
+				}
+			}
 		}
 	}
 }
