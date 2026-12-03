@@ -1,9 +1,10 @@
 package encryptionops
 
 // kek_epoch_writers_test.go: every command that opens the key directory for
-// writing (openKeyWriter) is refused on a host whose KEK is not the database's
-// (#4992, REVIEW-5040-DEEP-1 F1), before it writes a key file or a row. A DEK
-// rotation there used to run and leave a database no key set can start on.
+// writing (openKeyWriter, openAuthKeyWriter) is refused on a host whose KEK is
+// not the database's (#4992, REVIEW-5040-DEEP-1 F1, REVIEW-5040-DEEP-2 N1),
+// before it writes a key file or a row. A DEK rotation there used to run and
+// leave a database no key set can start on.
 
 import (
 	"bytes"
@@ -20,8 +21,8 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// kekEpochWriters is every openKeyWriter command, run with the baseline
-// passphrase as the current one.
+// kekEpochWriters is every openKeyWriter and openAuthKeyWriter command, run
+// with the baseline passphrase as the current one.
 func kekEpochWriters() map[string]func(t *testing.T, cfg *config.Config) error {
 	return map[string]func(t *testing.T, cfg *config.Config) error{
 		"rotate": func(_ *testing.T, cfg *config.Config) error {
@@ -44,6 +45,12 @@ func kekEpochWriters() map[string]func(t *testing.T, cfg *config.Config) error {
 				t.Fatal(err)
 			}
 			return MigrateProviderWithConfig(cfg, MigrateOpts{ToType: "file", ToFilePath: keyFile}, true, zeroPassSrc(), zeroPassSrc())
+		},
+		"auth-rotate": func(_ *testing.T, cfg *config.Config) error {
+			return RotateAuthEncryptionWithConfig(cfg, true, zeroPassSrc())
+		},
+		"auth-migrate": func(_ *testing.T, cfg *config.Config) error {
+			return MigrateAuthDataWithConfig(cfg, false, zeroPassSrc())
 		},
 	}
 }

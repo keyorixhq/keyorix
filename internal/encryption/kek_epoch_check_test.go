@@ -1,10 +1,13 @@
 package encryption
 
 // kek_epoch_check_test.go: CheckKEKEpoch (kek_epoch.go, #4992), the read-only
-// fence of the key writers and `admin backup`, on its own.
+// fence of the key writers and `admin backup`, on its own and inside
+// RotateDEKWithSweep.
 
 import (
+	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,5 +76,62 @@ func TestKEKEpoch_CheckWithoutMetadataTable(t *testing.T) {
 	}
 	if err := CheckKEKEpoch(nil, "kep-own"); err != nil {
 		t.Fatalf("nil db: %v", err)
+	}
+}
+
+// RotateDEKWithSweep runs the check itself, so a DEK rotation entry point that
+// does not go through the encryptionops openers (auth-encryption rotate before
+// REVIEW-5040-DEEP-2 N1) is still refused on a stale-KEK host, before the new
+// DEK is written; on the database's current KEK it rotates.
+func TestKEKEpoch_RotateDEKWithSweepFenced(t *testing.T) {
+	for _, stale := range []bool{true, false} {
+		name := "current KEK"
+		if stale {
+			name = "KEK changed elsewhere"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			db := kekEpochTestDB(t)
+			svc := newEpochTestService(t, dir)
+			defer svc.Shutdown()
+			epoch := ownKEKEpoch(t, svc)
+			if stale {
+				epoch = "kep-rotated-elsewhere"
+			}
+			if err := upsertMetadata(db, kekEpochKey, epoch); err != nil {
+				t.Fatal(err)
+			}
+			dekPath := filepath.Join(dir, "keys", "dek.key")
+			before, err := os.ReadFile(dekPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = svc.RotateDEKWithSweep("epoch-test-passphrase", db)
+			after, rerr := os.ReadFile(dekPath)
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			if !stale {
+				if err != nil {
+					t.Fatalf("rotate on the database's current KEK: %v", err)
+				}
+				if bytes.Equal(before, after) {
+					t.Fatal("rotate on the database's current KEK did not rewrite dek.key")
+				}
+				return
+			}
+			if !errors.Is(err, ErrKEKEpochMismatch) {
+				t.Fatalf("rotate on a stale-KEK host: %v, want ErrKEKEpochMismatch (#4992)", err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("a refused rotate rewrote dek.key")
+			}
+			if v, _ := kekEpochRow(t, db, kekEpochKey); v != epoch {
+				t.Fatalf("a refused rotate changed the KEK epoch to %q", v)
+			}
+			if _, found := kekEpochRow(t, db, dekEpochKey); found {
+				t.Fatal("a refused rotate recorded a DEK epoch")
+			}
+		})
 	}
 }

@@ -16,7 +16,8 @@ is under: the database's KEK epoch is "kep-...", this server's KEK epoch is "kep
 What to do: copy the current `dek.key`, `kek.salt` and `keyset.manifest.json` from the host that ran
 the key change to that replica, set the current master passphrase (or key provider), and restart it.
 
-The key commands (`admin encryption rotate`, `upgrade-aad`, `rotate-kek`, `migrate-provider`) and
+The key commands (`admin encryption rotate`, `upgrade-aad`, `rotate-kek`, `migrate-provider`,
+`auth-encryption rotate`, `auth-encryption migrate`) and
 `admin backup` refuse such a host the same way, before they write a key file, a row or an archive:
 a DEK rotation there would leave a database no key set can start on, and its backup would restore
 into a server that is refused at start.

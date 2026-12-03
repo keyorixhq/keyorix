@@ -18,9 +18,15 @@ type kekEpochChange struct {
 	next string
 }
 
+// kekEpochSource is a key holder whose KEK epoch can be read: an
+// *encryption.Service or an *encryption.AuthEncryption.
+type kekEpochSource interface {
+	KEKEpoch() (string, error)
+}
+
 // checkKEKEpoch refuses svc when its KEK is not the database's current one
 // (encryption.CheckKEKEpoch).
-func checkKEKEpoch(db *gorm.DB, svc *encryption.Service) error {
+func checkKEKEpoch(db *gorm.DB, svc kekEpochSource) error {
 	own, err := svc.KEKEpoch()
 	if err != nil {
 		return fmt.Errorf("read this host's KEK epoch (nothing was changed): %w", err)
