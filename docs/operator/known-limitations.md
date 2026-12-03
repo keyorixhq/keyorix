@@ -5,7 +5,8 @@ entry says what you see, whether data or access decisions are affected, the work
 is tracked and when the fix is due. Every entry was re-checked against `origin/main`
 (`95085b82b`, 2026-12-01) in the code or the test named in it; the anomaly-detection,
 password-KEK salt and CAPTCHA entries were checked against `7d6f84d9d` (2026-12-02). Update
-this page when a decision lands.
+this page when a decision lands. Items that were limitations and are now fixed are in the last
+section, with the release that contains the fix.
 
 The status of every runbook gap, with the command or test that proves it, is in
 [pilot-runbook-gaps.md](pilot-runbook-gaps.md).
@@ -155,3 +156,24 @@ The status of every runbook gap, with the command or test that proves it, is in
   ([SUPPORT.md](../../SUPPORT.md), [SECURITY.md](../../SECURITY.md#supported-versions-pre-10)).
   - Workaround: for Medium and Low fixes, upgrade to the current minor.
   - Tracked: ADR-067. Fix trigger: v1.0, the first LTS.
+
+## Fixed: no longer limitations
+
+Five cross-replica races (R1.13) were open limitations in earlier lists. On 2026-12-02 all five
+issues are closed and their two-replica PostgreSQL tests run on `origin/main`, with no skip. Each
+race left a live child row (a share, an ACL grant, a lease, an environment) under a parent that a
+concurrent delete had just removed. Each is fixed from the first release that contains
+[#2785](https://github.com/keyorixhq/keyorix/pull/2785), **v0.96.0**: the write and a re-read of
+the parent `FOR SHARE` now happen in one transaction, and the write rolls back if the parent is
+gone (`INV-STORE-21`). If you run v0.95.x or older, upgrade to v0.96.0 or later.
+
+| Issue | Race | Fixed in |
+|---|---|---|
+| [#2646](https://github.com/keyorixhq/keyorix/issues/2646) | `ShareSecret` vs `DeleteSecret`: a live share on a deleted secret | v0.96.0 |
+| [#2647](https://github.com/keyorixhq/keyorix/issues/2647) | `ShareSecretWithGroup` vs `DeleteSecret`: a live group share on a deleted secret | v0.96.0 |
+| [#2649](https://github.com/keyorixhq/keyorix/issues/2649) | `GrantSecretACL` vs `DeleteSecret`: an ACL grant on a deleted secret | v0.96.0 for the `DeleteSecret` race; the second variant the issue names, a grant racing `RemoveProjectMember` (#4533), is fixed in v0.97.0 |
+| [#2652](https://github.com/keyorixhq/keyorix/issues/2652) | `IssueLease` vs `DeleteProject`: an active, never-revoked credential under a deleted project | v0.96.0 |
+| [#2656](https://github.com/keyorixhq/keyorix/issues/2656) | `RestoreEnvironment` vs `DeleteProject`: a live environment under a deleted project | v0.96.0 |
+
+The release is the first tag that contains the fix commit (`git tag --contains`), not the date
+the issue was closed (#2646 was closed on 2026-11-20, after v0.96.0 shipped).

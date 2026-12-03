@@ -1,8 +1,12 @@
 package bundleverify
 
 import (
+	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"testing"
@@ -31,7 +35,28 @@ func FuzzParsePrivateKeyPEM(f *testing.F) {
 	}
 	validPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
 
+	// Valid PKCS#8 keys of other algorithms: a signing key that is not ed25519 must be
+	// refused, not returned as a zero or truncated key.
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		f.Fatal(err)
+	}
+	ecDER, err := x509.MarshalPKCS8PrivateKey(ecKey)
+	if err != nil {
+		f.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		f.Fatal(err)
+	}
+	rsaDER, err := x509.MarshalPKCS8PrivateKey(rsaKey)
+	if err != nil {
+		f.Fatal(err)
+	}
+
 	seeds := [][]byte{
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ecDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: rsaDER}),
 		nil,
 		[]byte(""),
 		[]byte("not pem at all"),
@@ -51,6 +76,9 @@ func FuzzParsePrivateKeyPEM(f *testing.F) {
 		fuzzutil.Guard(t.Fatalf, "ParsePrivateKeyPEM", func() {
 			key, perr = ParsePrivateKeyPEM(b)
 		})
+		if bytes.Equal(b, validPEM) && (perr != nil || !key.Equal(priv)) {
+			t.Fatalf("the genuine ed25519 key did not parse back to itself: %v", perr)
+		}
 		if perr != nil {
 			if key != nil {
 				t.Fatalf("ParsePrivateKeyPEM returned an error but a non-nil key (len=%d) for %q: %v", len(key), b, perr)
