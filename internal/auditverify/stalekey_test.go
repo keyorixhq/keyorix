@@ -68,7 +68,9 @@ func (r *staleKeyRig) rotate(key []byte, version string) {
 
 func (r *staleKeyRig) verify(key []byte) *auditverify.Result {
 	r.t.Helper()
-	res, err := auditverify.Verify(r.ctx, r.open(), auditverify.Options{CheckpointKey: key})
+	db := r.open()
+	res, err := auditverify.Verify(r.ctx, db, auditverify.Options{CheckpointKey: key})
+	_ = db.Close() // release the pool now, not at subtest end (Postgres max_connections)
 	require.NoError(r.t, err)
 	return res
 }
