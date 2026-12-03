@@ -135,7 +135,7 @@ func runMFAActivate(cmd *cobra.Command, args []string) error {
 		}
 		code = strings.TrimSpace(c)
 		if !found {
-			code, err = promptLine("Enter TOTP code from your authenticator app: ")
+			code, err = promptMFAActivateCode()
 			if err != nil || code == "" {
 				return fmt.Errorf("code is required")
 			}
@@ -187,6 +187,16 @@ func runMFAActivate(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// The two interactive code prompts. A TOTP code is one-time but a recovery code is a
+// long-lived credential until used, so neither is echoed on a terminal.
+func promptMFAActivateCode() (string, error) {
+	return promptSecretLine("Enter TOTP code from your authenticator app: ")
+}
+
+func promptMFAStepUpCode() (string, error) {
+	return promptSecretLine("Enter TOTP or recovery code: ")
+}
+
 func runMFAStepUp(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("code") {
 		fmt.Fprintln(os.Stderr, "Warning: --code is visible in your shell history and to other processes on this machine (ps/proc) -- prefer the interactive prompt.")
@@ -212,7 +222,7 @@ func runMFAStepUp(cmd *cobra.Command, args []string) error {
 		}
 		code = strings.TrimSpace(c)
 		if !found {
-			code, err = promptLine("Enter TOTP or recovery code: ")
+			code, err = promptMFAStepUpCode()
 			if err != nil || code == "" {
 				return fmt.Errorf("code is required")
 			}
