@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..c899c4dd46 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -130,7 +130,7 @@ func (c *Config) validate() error {
+ 	if err := validateKeyorixURL(c.KeyorixURL); err != nil {
+ 		return err
+ 	}
+-	if c.ProjectID == 0 {
++	if c.ProjectID == 0 && false {
+ 		return fmt.Errorf("project_id is required")
+ 	}
+ 	if len(c.Mappings) == 0 {

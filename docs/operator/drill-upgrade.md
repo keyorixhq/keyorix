@@ -199,3 +199,66 @@ event. The old binary again refused the migrated database with the schema-epoch 
 in-place restore needed the emptied `public` schema, as in `upgrade-rollback.md` 4B.
 
 Not covered by this run: the container image and kind variants (pending e2e VM).
+
+## v0.96.3 -> v0.97.0 with the published release binaries (2026-12-02), SQLite and PostgreSQL
+
+The two runs above used binaries built from the tags. This run uses the files a customer
+downloads: the `darwin/arm64` assets of the GitHub releases, so `--version` prints the real
+version and commit. The drill script is the one on main; nothing else differs.
+
+| asset | release | SHA-256 |
+|---|---|---|
+| `keyorix-server_darwin_arm64` | v0.96.3 (`b9ef496`) | `a878e1378dfc12b9dfc5513c59445fad8f36ce687349c63d75232f35077f9bfa` |
+| `keyorix-server_darwin_arm64` | v0.97.0 (`2695b6f`) | `d0bccc621dbc8a42343c0dc6b854238932c3c2cec3adbe9e793dab0b38e3737c` |
+| `keyorix_darwin_arm64` (CLI) | v0.97.0 | `c734865fadcc31876ba83dd8dd05bfb881a8c091cdf3b1a09b9e3162d7bc61ae` |
+
+Each hash matches the line in that release's `checksums.txt` and the digest GitHub shows for
+the asset. For both tags, the certificate in `checksums.txt.pem` names
+`.github/workflows/release.yml@refs/tags/<tag>` and `checksums.txt.sig` verifies over
+`checksums.txt` against that certificate's key (`openssl dgst -sha256 -verify`). **The full
+cosign check (certificate chain to Fulcio, Rekor entry) was not run:** the host that serves the
+Sigstore trust root was not reachable from the machine used. Run it from a connected host as in
+[verifying-releases.md](verifying-releases.md) step 1; until then treat these assets as
+checked for integrity and for what the certificate claims, not for who signed.
+
+To repeat it (the drill needs the scripts of a checkout of main, which no tag contains):
+
+```sh
+TAG=v0.97.0; OLD=v0.96.3; P=darwin_arm64; B=https://github.com/keyorixhq/keyorix/releases/download
+for t in $OLD $TAG; do
+  mkdir -p dl/$t
+  for f in checksums.txt checksums.txt.sig checksums.txt.pem keyorix-server_$P; do curl -fsSLo dl/$t/$f $B/$t/$f; done
+done
+curl -fsSLo dl/$TAG/keyorix_$P $B/$TAG/keyorix_$P
+# step 1 of verifying-releases.md for each tag (cosign verify-blob), then:
+(cd dl/$OLD && grep " keyorix-server_$P\$" checksums.txt | shasum -a 256 -c)
+(cd dl/$TAG && grep -E " keyorix(-server)?_$P\$" checksums.txt | shasum -a 256 -c)
+chmod +x dl/*/keyorix*
+
+DRILL_OLD_SERVER_BIN=$PWD/dl/$OLD/keyorix-server_$P DRILL_SERVER_BIN=$PWD/dl/$TAG/keyorix-server_$P \
+DRILL_CLI_BIN=$PWD/dl/$TAG/keyorix_$P scripts/drills/upgrade.sh
+# PostgreSQL: the same with DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=./pg-dsn.txt (an EMPTY database)
+```
+
+Result, both backends: every check passed and the last line was `UPGRADE DRILL PASSED`. In the
+order the drill runs them (the `/health` wait is inside the server start of each step):
+
+| step | SQLite | PostgreSQL 16 |
+|---|---|---|
+| seed on v0.96.3: admin with MFA, 2 projects, 3 secrets (one with 3 versions), 2 users, a share, a machine token | ok | ok |
+| v0.96.3 reads everything back; `admin verify-audit` VALID | ok, 70 chained events | ok, 69 |
+| `admin backup` with v0.96.3 before the upgrade | ok, archive taken | ok |
+| v0.97.0 `admin validate` on the old data, then start in place, no error line in the log | ok | ok, plus the `audit durability: standard` line (UPGRADING.md §6c) |
+| login, all 3 secrets decrypt, versions, share, machine token on v0.97.0 | ok | ok |
+| write and read back a new secret on v0.97.0 | ok | ok |
+| `admin verify-audit` with v0.97.0; trail grew | VALID, 70 -> 87 | VALID, 69 -> 86 |
+| v0.96.3 started on the migrated data | refused with the `schema epoch` message | refused, same message |
+| rollback: restore the pre-upgrade backup with v0.96.3 (on PostgreSQL after emptying `public`, as in [upgrade-rollback.md](upgrade-rollback.md) 4B) | ok, restore's own verify-audit VALID | ok, same |
+| v0.96.3 on the restored data: login, secrets, versions, share, machine token | ok | ok |
+| the post-upgrade secret is gone (the recovery point is the backup) | ok | ok |
+| `admin verify-audit` with v0.96.3 after the rollback | VALID, 80 chained events | VALID, 78 |
+
+The event counts equal those of the tag-built runs above (SQLite 70 -> 87 -> 80, PostgreSQL
+69 -> 86 -> 78), so the published binaries behave as the ones built from the tags. Not covered: container
+images and the Helm/kind variants (pending e2e VM), and Linux binaries (this ran on
+macOS/arm64).

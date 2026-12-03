@@ -1,0 +1,14 @@
+diff --git a/cli/internal/cliout/table.go b/cli/internal/cliout/table.go
+index fcd3119ba3..be6d60c2ed 100644
+--- a/cli/internal/cliout/table.go
++++ b/cli/internal/cliout/table.go
+@@ -70,9 +70,6 @@ func CSVSafe(s string) string {
+ // Mirrors the old CLI's internal/cli/common.SanitizeForTerminal exactly.
+ func SanitizeForTerminal(s string) string {
+ 	return strings.Map(func(r rune) rune {
+-		if r == '\t' {
+-			return ' '
+-		}
+ 		if unicode.IsControl(r) {
+ 			return -1
+ 		}

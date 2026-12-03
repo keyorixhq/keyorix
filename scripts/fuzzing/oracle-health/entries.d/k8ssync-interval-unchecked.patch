@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..4f44e4db69 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -142,7 +142,7 @@ func (c *Config) validate() error {
+ 		}
+ 	}
+ 	if c.Interval != "" {
+-		if _, err := time.ParseDuration(c.Interval); err != nil {
++		if _, err := time.ParseDuration(c.Interval); err != nil && false {
+ 			return fmt.Errorf("invalid interval %q: %w", c.Interval, err)
+ 		}
+ 	}

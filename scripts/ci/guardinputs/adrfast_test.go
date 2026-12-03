@@ -317,9 +317,19 @@ func TestADRTextOnlyTurnsOffForAnyOtherPath(t *testing.T) {
 	if len(allow) < 50 {
 		t.Fatalf("only %d tracked files match the allowlist: the ADR naming changed", len(allow))
 	}
+	// The filter treats a list of 300 or more files as unknown (the compare API
+	// cap) and never ADR-only, so at most 299 go in at once. Once the tracked
+	// set reaches the cap, check the 299 that sort last: the newest ADRs and
+	// fragments.
+	const filterFileCap = 300
+	batch := allow
+	if len(batch) >= filterFileCap {
+		slices.Sort(batch)
+		batch = batch[len(batch)-(filterFileCap-1):]
+	}
 	for _, ev := range events {
-		if out := runFilter(t, g.filter, ev, allow); out["adr_text_only"] != "true" {
-			t.Errorf("%s: all %d tracked ADRs and changelog fragments together give adr_text_only=%q, want true", ev, len(allow), out["adr_text_only"])
+		if out := runFilter(t, g.filter, ev, batch); out["adr_text_only"] != "true" {
+			t.Errorf("%s: %d of %d tracked ADRs and changelog fragments together give adr_text_only=%q, want true", ev, len(batch), len(allow), out["adr_text_only"])
 		}
 	}
 	// The allowlist is a per-file test, so one path on its own is enough here

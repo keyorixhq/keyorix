@@ -91,10 +91,18 @@ func decodeAnswer(encKind, a, b, c, d byte) dialAnswer {
 		ip := make(net.IP, net.IPv6len)
 		ip[12], ip[13], ip[14], ip[15] = a, b, c, d
 		return dialAnswer{ip, v4Private}
-	case 4: // IPv6 unique-local (private, unconditionally)
-		return dialAnswer{net.ParseIP(fmt.Sprintf("fc00::%02x%02x:%02x%02x", a, b, c, d)), true}
-	case 5: // IPv6 link-local (private, unconditionally)
-		return dialAnswer{net.ParseIP(fmt.Sprintf("fe80::%02x%02x:%02x%02x", a, b, c, d)), true}
+	case 4: // IPv6 unique-local (private, unconditionally); fc00::/8 and fd00::/8 are both in fc00::/7
+		pre := "fc00"
+		if a&1 == 1 {
+			pre = "fd00"
+		}
+		return dialAnswer{net.ParseIP(fmt.Sprintf("%s::%02x%02x:%02x%02x", pre, a, b, c, d)), true}
+	case 5: // IPv6 link-local (private, unconditionally); fe80:: and febf:: are the two ends of fe80::/10
+		pre := "fe80"
+		if b&1 == 1 {
+			pre = "febf"
+		}
+		return dialAnswer{net.ParseIP(fmt.Sprintf("%s::%02x%02x:%02x%02x", pre, a, b, c, d)), true}
 	case 6: // IPv6 "public" documentation range (never private)
 		return dialAnswer{net.ParseIP(fmt.Sprintf("2001:db8::%02x%02x:%02x%02x", a, b, c, d)), false}
 	}
@@ -173,6 +181,30 @@ func FuzzEgressDialEnforcement(f *testing.F) {
 	f.Add("example.internal", uint16(443), []byte{0, 0, 8, 8, 8, 8}, true, false)                            // resolver error -> fail closed
 	f.Add("no-port-host", uint16(0), []byte{0, 0, 8, 8, 8, 8}, false, true)                                  // malformed addr -> fail closed
 	f.Add("10.0.0.5", uint16(443), []byte{}, false, false)                                                   // literal private IP host -> refuse, no resolve
+
+	// Both ends of every blocked range, in each IPv4-bearing encoding, and the
+	// public addresses just outside each: a range that is narrower or wider than
+	// the independent table above is only visible at its edges.
+	edges := [][4]byte{
+		{10, 0, 0, 0}, {10, 255, 255, 255}, {172, 16, 0, 0}, {172, 31, 255, 255}, {172, 15, 255, 255}, {172, 32, 0, 0},
+		{192, 168, 0, 0}, {192, 168, 255, 255}, {127, 0, 0, 1}, {127, 255, 255, 255}, {0, 0, 0, 0}, {0, 255, 255, 255}, {1, 0, 0, 0},
+		{169, 254, 0, 0}, {169, 254, 255, 255}, {169, 253, 255, 255}, {169, 255, 0, 0},
+		{100, 64, 0, 0}, {100, 127, 255, 255}, {100, 63, 255, 255}, {100, 128, 0, 0},
+	}
+	for _, e := range edges {
+		for enc := range byte(4) {
+			f.Add("example.internal", uint16(443), []byte{0, enc, e[0], e[1], e[2], e[3]}, false, false)
+		}
+	}
+	for enc := byte(4); enc < 7; enc++ { // ULA (fc00 / fd00), link-local (fe80 / febf), public documentation range
+		for _, par := range []byte{0, 1} {
+			f.Add("example.internal", uint16(443), []byte{0, enc, par, par, 1, 2}, false, false)
+		}
+	}
+	f.Add("example.internal", uint16(443), []byte{0, 0, 8, 8, 8, 8, 1, 0, 10, 0, 0, 1}, false, false) // public first, private second, one round
+	f.Add("example.internal", uint16(443), []byte{0, 0, 10, 0, 0, 1, 1, 0, 8, 8, 8, 8}, false, false) // private first, public second
+	f.Add("", uint16(443), []byte{0, 0, 8, 8, 8, 8}, false, false)                                    // empty host must be refused before any lookup
+	f.Add(" ", uint16(443), []byte{0, 0, 8, 8, 8, 8}, false, false)                                   // whitespace-only host likewise
 
 	f.Fuzz(func(t *testing.T, host string, port uint16, program []byte, resolveErr, malformed bool) {
 		rounds := decodeRounds(program)
@@ -304,6 +336,16 @@ func FuzzEgressDialEnforcement(f *testing.F) {
 		dialedIP := net.ParseIP(dialedHost)
 		if dialedIP == nil {
 			t.Fatalf("captured dialed address %q has a non-IP-literal host %q", dialedAddr, dialedHost)
+		}
+
+		// (a') independent under-block check: a successful dial from a resolved name
+		// means no answer in the first round was private by the raw-octet table (not
+		// by IsPrivateOrLinkLocal, which is the thing a narrowed range would corrupt).
+		if !hostIsLiteral && !roundAllAllowed(rounds[0]) {
+			t.Fatalf("UNDER-BLOCK: DialContext connected although the first resolved round holds an address that is private by the independent table: %v", rounds[0])
+		}
+		if strings.TrimSpace(splitHost) == "" {
+			t.Fatalf("an empty or whitespace-only host %q was dialed instead of refused", splitHost)
 		}
 
 		// (a) no dial to a blocklisted address, whatever the resolver did.

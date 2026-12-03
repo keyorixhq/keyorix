@@ -335,6 +335,10 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 	f.Add([]byte{6, 2, 0})          // delete as admin -> both allow
 	f.Add([]byte{7, 2, 0})          // role-assign as admin -> both allow
 	f.Add([]byte{7, 3, 0})          // role-assign as principal (no roles.assign) -> both deny
+	f.Add([]byte{0, 0, 0, 5, 3, 0}) // read-only grant p0@projA, then update as p0 -> both deny
+	f.Add([]byte{0, 0, 0, 6, 3, 0}) // read-only grant p0@projA, then delete as p0 -> both deny
+	f.Add([]byte{0, 0, 0, 4, 3, 0}) // read-only grant p0@projA, then create as p0 -> both deny
+	f.Add([]byte{0, 0, 0, 7, 3, 0}) // read-only grant p0@projA, then role-assign as p0 -> both deny
 	f.Add([]byte{2})                // triggers the account-state gate probe (program[0]%4==2)
 	f.Add([]byte{})
 

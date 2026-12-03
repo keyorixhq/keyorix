@@ -329,7 +329,45 @@ except Exception:
         echo "    (least-privilege user create returned no id)" >&2
     fi
 
+    # Seeding is best-effort (above), so a half-seeded server would otherwise surface only as an
+    # empty page inside a spec. Read the seeded state back and say so here, before Playwright
+    # starts: a warning, not a failure, because the spec's own assertion is the clearer verdict.
+    local secret_count
+    secret_count="$(api GET /api/v1/secrets |
+        python3 -c 'import sys,json
+try:
+    print(len(json.load(sys.stdin)["data"]["secrets"]))
+except Exception:
+    print(-1)')"
+    if [ "$secret_count" -ge 5 ]; then
+        echo "    seed verified: $secret_count secrets readable by the admin"
+    else
+        echo "WARNING: [group $group_label] seed incomplete: expected >= 5 secrets, admin reads $secret_count (-1 = unreadable); see $smoke_dir/server.log" >&2
+    fi
+
     unset -f api
+}
+
+# dump_group_diagnostics runs when a group's Playwright run failed. fail() exits without the RETURN
+# trap, so $smoke_dir (server.log) is still on disk: print where everything is, show the server's
+# last lines, and copy server.log into web/playwright-report/ -- the directory the CI job uploads --
+# so the artifact carries the backend's side of the failure next to the trace and screenshot.
+dump_group_diagnostics() {
+    local report_dir="$WEB_DIR/playwright-report"
+    echo "" >&2
+    echo "==> [group $group_label] FAILED after $((SECONDS - group_started))s (specs: ${specs[*]}); server $server_url (pid ${server_pid:-?}, alive: $(kill -0 "${server_pid:-0}" 2>/dev/null && echo yes || echo no))" >&2
+    echo "    server log:        $smoke_dir/server.log" >&2
+    echo "    playwright report: $report_dir (HTML report with traces and screenshots)" >&2
+    echo "    raw test output:   $WEB_DIR/test-results" >&2
+    mkdir -p "$report_dir"
+    if cp "$smoke_dir/server.log" "$report_dir/server-group-$group_label.log" 2>/dev/null; then
+        echo "    copied server log: $report_dir/server-group-$group_label.log" >&2
+    else
+        echo "    (could not copy server.log into $report_dir)" >&2
+    fi
+    echo "--- last 40 lines of server.log ---" >&2
+    tail -n 40 "$smoke_dir/server.log" >&2 || true
+    echo "--- end of server.log ---" >&2
 }
 
 # start_group_server starts keyorix-server for the current group and waits for
@@ -347,6 +385,7 @@ start_group_server() {
     server_pid=$!
     CURRENT_SERVER_PID="$server_pid"
 
+    local health_started=$SECONDS
     for _ in $(seq 1 30); do
         if curl -fs "$server_url/health" >/dev/null 2>&1; then break; fi
         # Our server died (e.g. EADDRINUSE: another session took the port between
@@ -355,6 +394,7 @@ start_group_server() {
         kill -0 "$server_pid" 2>/dev/null || break
         sleep 0.5
     done
+    echo "    server pid $server_pid on $server_url, /health wait $((SECONDS - health_started))s (budget 15s)"
     if ! kill -0 "$server_pid" 2>/dev/null; then
         echo "keyorix-server exited before becoming healthy (port $server_port taken?) -- see $smoke_dir/server.log" >&2
         cat "$smoke_dir/server.log" >&2
@@ -374,6 +414,7 @@ run_group() {
     local group_label="$1"
     shift
     local specs=("$@")
+    local group_started=$SECONDS
     # Disjoint ranges (server BASE+n, web BASE+1000+n), each probed on both loopback
     # families -- see lib/free-port.sh.
     local server_port
@@ -613,8 +654,14 @@ except Exception:
     *) export KEYORIX_E2E_TEST_DIR="./e2e/real" ;;
     esac
 
-    (cd "$WEB_DIR" && pnpm exec playwright test --config=playwright.config.real.ts "${specs[@]}") ||
+    local pw_started=$SECONDS
+    if ! (cd "$WEB_DIR" && pnpm exec playwright test --config=playwright.config.real.ts "${specs[@]}"); then
+        dump_group_diagnostics
         fail "[group $group_label] Playwright real-backend specs failed"
+    fi
+    # Durations next to the CI job's 15-minute budget (a timeout is a hang detector, so the
+    # number to watch is how close a PASSING shard runs to it).
+    echo "==> [group $group_label] passed: Playwright ${specs[*]} $((SECONDS - pw_started))s, group $((SECONDS - group_started))s, shard so far ${SECONDS}s"
 }
 
 group_num=0
@@ -627,4 +674,4 @@ for group_specs in "${SPEC_GROUPS[@]}"; do
 done
 
 echo ""
-echo "WEB E2E SMOKE PASSED"
+echo "WEB E2E SMOKE PASSED (${#SPEC_GROUPS[@]} groups, ${SECONDS}s)"

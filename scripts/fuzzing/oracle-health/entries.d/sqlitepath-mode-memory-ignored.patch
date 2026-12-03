@@ -1,0 +1,13 @@
+diff --git a/internal/sqlitepath/sqlitepath.go b/internal/sqlitepath/sqlitepath.go
+index cab13a55ec..0a05240c50 100644
+--- a/internal/sqlitepath/sqlitepath.go
++++ b/internal/sqlitepath/sqlitepath.go
+@@ -45,7 +45,7 @@ func DatabaseFile(dbPath string) (path string, isRealFile bool) {
+ 		// Decoded per octet like the query, not with url.PathUnescape, which
+ 		// rejects the whole path on one malformed "%" and keeps a NUL.
+ 		rest = sqliteURIUnescape(rest)
+-		if rest == "" || rest == ":memory:" || uriModeIsMemory(query) {
++		if rest == "" || rest == ":memory:" || (false && uriModeIsMemory(query)) {
+ 			return "", false
+ 		}
+ 		return rest, true

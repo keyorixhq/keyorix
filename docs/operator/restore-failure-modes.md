@@ -46,6 +46,13 @@ journal"). Older releases (v0.96.x and earlier) installed the archive's key file
    journal, then the automatic `verify-audit`. The audit events are
    written before the journal is removed, so a crash between the two makes `--recover`
    write them a second time: the trail can show the same restore twice, never zero times.
+   A failed audit write (the audit database is full or unreachable) also keeps the
+   journal: the restored data stays committed, the command exits 1 with `the restored data
+   is committed, but the restore is not recorded in the audit chain yet`, and the server
+   refuses to start. Fix the database, then run `admin restore --recover`: it writes the
+   missing events and removes the journal. The same holds for `--recover` itself: its own
+   `admin.restore_recovered` event is written before the journal goes, so a failed write
+   leaves the journal for the next `--recover`.
 
 **Progress.** While the data loads (step 2 on SQLite, step 4 on PostgreSQL) restore prints
 a line on stderr at every table boundary and every 10 seconds inside a large table, so a
@@ -70,7 +77,7 @@ anywhere with `--verbose`; the summary on stdout is unchanged.
 | 2. Stage, or a load error (constraint violation, dangling reference, corrupt row) | on an error: nothing; the message ends "nothing was changed". On a `kill -9`/power loss: `*.restoring-*` files beside the live ones (copies of the archive's key material, mode 0600), no journal. | re-run. The next `admin restore` or `admin restore --recover` removes them and prints each one (`Removed a leftover staged file ...`); not under `--force`. |
 | 3.-4. Journal written, PostgreSQL transaction not committed | the journal and the staged files; the live key files and rows unchanged | `admin restore --recover` (rolls back) |
 | 4.-5. Committed, key files not (all) installed | the journal; the archive's data with some or none of its key files | `admin restore --recover` (rolls forward) |
-| 6. Finish | the journal (marked installed), if it was not removed yet | `admin restore --recover` (finishes; repeats the restore's audit events) |
+| 6. Finish, or its audit write fails | the journal (marked installed), if it was not removed yet | fix the audit database if that was the cause, then `admin restore --recover` (finishes; writes the restore's audit events, possibly a second time) |
 
 Failures in step 1 print one `Error:` line, exit 1, and leave nothing but the lock file
 (checked on SQLite with a real archive):

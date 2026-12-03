@@ -176,7 +176,7 @@ func TargetPassphrase(providerType string, src crypto.PassphraseSource) (string,
 // either way, so no data is ever at risk of becoming undecryptable — at worst
 // an operator must manually restore backupRel over the DEK path using the
 // printed filename.
-func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm bool, oldSrc, newSrc crypto.PassphraseSource) error {
+func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm bool, oldSrc, newSrc crypto.PassphraseSource, callOpts ...Option) error {
 	enc := &cfg.Storage.Encryption
 	if !enc.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
@@ -225,6 +225,9 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 		return err
 	}
 	defer audit.close()
+	if err := collectOptions(callOpts).beforeFirstWrite(); err != nil {
+		return err
+	}
 
 	// 2. Encrypt a probe value under the current DEK — used after re-wrapping to
 	//    verify the target provider yields the *same* DEK (data still decryptable).
@@ -543,7 +546,7 @@ func PrintMigrateSummary(tgt config.EncryptionConfig, backupRel string) {
 // every other key writer. Exclusive rather than shared: cleanup deletes files
 // in the key directory, and the shared lock is only offered to an initialized
 // Service, which would make cleanup need the passphrase it never needed.
-func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun, confirm bool) error {
+func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun, confirm bool, opts ...Option) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
@@ -556,7 +559,13 @@ func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun
 	if err != nil {
 		return fmt.Errorf("failed to scan for migrate-backup files: %w", err)
 	}
+	o := collectOptions(opts)
 	if len(matches) == 0 {
+		if !dryRun && confirm {
+			if err := o.beforeFirstWrite(); err != nil {
+				return err
+			}
+		}
 		fmt.Println("✅ No migrate-backup files found — nothing to clean up.")
 		return nil
 	}
@@ -570,6 +579,9 @@ func MigrateProviderCleanupWithConfig(cfg *config.Config, baseDir string, dryRun
 	}
 	if !confirm {
 		return fmt.Errorf("this permanently and irreversibly shreds the listed backup file(s). Re-run with --confirm (or --dry-run to only list them)")
+	}
+	if err := o.beforeFirstWrite(); err != nil {
+		return err
 	}
 	for _, m := range matches {
 		if err := securefiles.SecureDeleteFile(filepath.Join(baseDir, m)); err != nil {
