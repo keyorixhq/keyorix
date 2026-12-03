@@ -1,6 +1,7 @@
 package servercert
 
 import (
+	"crypto/tls"
 	"crypto/x509"
 	"strings"
 	"testing"
@@ -85,4 +86,36 @@ func TestListenerCertificate_SourceSelection(t *testing.T) {
 			t.Fatalf("got %v, want a %s refusal", err, ReasonNoSAN)
 		}
 	})
+}
+
+// TestListenerCertificate_PrivateCA: under source private-ca the listener
+// serves the registered private-CA source and never its own files; with none
+// registered, or with auto_cert, it refuses.
+func TestListenerCertificate_PrivateCA(t *testing.T) {
+	root := newTestCA(t, "Org Root", nil)
+	der, key := issue(t, root, leafSpec{dns: []string{"legacy.example"}})
+	certFile, keyFile := writePair(t, t.TempDir(), key, der)
+	cfg := listenerConfig(certFile, keyFile)
+	cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourcePrivateCA, Names: []string{"keyorix.lab.example"}}
+	t.Cleanup(func() { UsePrivateCA(nil) })
+
+	UsePrivateCA(nil)
+	if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{}); err == nil || !strings.Contains(err.Error(), "private CA is not open") {
+		t.Fatalf("no source registered: err = %v, want a refusal (never the listener files)", err)
+	}
+
+	want := &tls.Certificate{Certificate: [][]byte{[]byte("from-the-private-ca")}}
+	UsePrivateCA(func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return want, nil })
+	get, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := get(nil); got != want {
+		t.Fatal("the listener does not serve the registered private-CA source")
+	}
+
+	cfg.Server.HTTP.TLS.AutoCert = true
+	if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{}); err == nil || !strings.Contains(err.Error(), "auto_cert") {
+		t.Fatalf("auto_cert with private-ca: err = %v", err)
+	}
 }

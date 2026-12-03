@@ -429,7 +429,7 @@ func sweptModels() []any {
 	return []any{
 		&models.SecretVersion{}, &models.APIToken{}, &models.APIClient{}, &models.PasswordReset{},
 		&models.MFASecret{}, &models.DynamicSecretConfig{}, &models.DynamicSecretLease{},
-		&models.NotificationChannel{},
+		&models.NotificationChannel{}, &models.TLSCA{},
 	}
 }
 

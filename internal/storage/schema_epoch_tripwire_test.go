@@ -44,14 +44,16 @@
 // not safe, but no released binary has an epoch between 3 and 9 (all unreleased v0.97.0
 // builds) and v0.96.x is already refused, so the floor stays 3 (see
 // minCompatibleSchemaEpoch's doc for the alternative).
+// 10 -> 11 for the tls_ca table (ADR-126 PR-4): additive, never read or written by an
+// epoch-10 binary. The floor stays 3.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is10_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 10 {
+func TestCurrentSchemaEpoch_Is11_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 11 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 10) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 11) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+

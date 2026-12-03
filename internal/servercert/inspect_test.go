@@ -104,9 +104,9 @@ func TestInspect_Legacy(t *testing.T) {
 }
 
 // TestInspect_SourcesNotServedFromTheBlock: proxy terminates TLS elsewhere;
-// private-ca and acme are not served by this build yet, so the report says the
-// listener files are served and checks those, instead of claiming a
-// certificate the server does not present.
+// acme is not served by this build yet, so the report says the listener files
+// are served and checks those, instead of claiming a certificate the server
+// does not present; private-ca is served from memory and lists no file.
 func TestInspect_SourcesNotServedFromTheBlock(t *testing.T) {
 	cfg := listenerConfig("", "")
 	cfg.Server.HTTP.TLS.Enabled = false
@@ -120,12 +120,20 @@ func TestInspect_SourcesNotServedFromTheBlock(t *testing.T) {
 	root := newTestCA(t, "Org Root", nil)
 	der, key := issue(t, root, leafSpec{dns: []string{"localhost"}})
 	certFile, keyFile := writePair(t, t.TempDir(), key, der)
-	for _, src := range []string{config.CertSourcePrivateCA, config.CertSourceACME} {
+	for _, src := range []string{config.CertSourceACME} {
 		cfg := listenerConfig(certFile, keyFile)
 		cfg.Server.Certificates = config.CertificatesConfig{Source: src, Names: []string{"keyorix.lab.example"}}
 		r := Inspect(cfg, testBuildDate, testNow)
 		mustContainOne(t, findingsOf(r, KindAdvisory), "source is "+src+", which this build does not serve yet")
 		mustContainOne(t, findingsOf(r, KindInfo), "HTTP certificate "+certFile)
+	}
+
+	cfg = listenerConfig(certFile, keyFile)
+	cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourcePrivateCA, Names: []string{"keyorix.lab.example"}}
+	r = Inspect(cfg, testBuildDate, testNow)
+	mustContainOne(t, findingsOf(r, KindInfo), "certificate source private-ca")
+	if len(r.Findings) != 1 || len(ServedFiles(cfg)) != 0 {
+		t.Fatalf("private-ca: the listener files are not served and not judged: %+v, served %+v", r.Findings, ServedFiles(cfg))
 	}
 }
 

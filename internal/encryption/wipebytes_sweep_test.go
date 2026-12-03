@@ -103,6 +103,7 @@ var notKeyMaterialCallees = map[string]string{
 	"KEKEpoch":                 "KEK epoch: a public HKDF fingerprint string (kek_epoch.go), not key bytes",
 	"verifyOrSeedOwnKEKEpoch":  "KEK epoch start-up check: returns the public epoch string, not key bytes",
 	"lockRelPath":              "lock file path",
+	"TLSCAIssuerKeyAAD":        "AAD of tls_ca.issuer_key_enc: row id and certificate hashes, public",
 	"openKeyLockFile":          "lock file handle",
 	"keyFileSpecs":             "file permission specs",
 	"normalizeKeyPaths":        "file paths",

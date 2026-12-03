@@ -232,6 +232,9 @@ func validateCertificatesSection(c *Config) error {
 
 	switch cert.Source {
 	case CertSourcePrivateCA:
+		if err := validatePrivateCAListeners(c); err != nil {
+			return err
+		}
 		return validatePrivateCA(p+".private_ca", cert.PrivateCA)
 	case CertSourceBYO:
 		if cert.BYO.CertFile == "" || cert.BYO.KeyFile == "" {
@@ -244,6 +247,28 @@ func validateCertificatesSection(c *Config) error {
 		return validateACME(p+".acme", cert.ACME, names)
 	case CertSourceProxy:
 		return validateProxyPeers(c.Server.HTTP.TrustedProxies)
+	}
+	return nil
+}
+
+// validatePrivateCAListeners: with source private-ca every enabled listener
+// serves the CA's certificate, so it must have TLS on and auto_cert off. The
+// listener's own cert_file/key_file are not needed (ADR-126 2.1: one identity
+// per server, applied to both listeners).
+func validatePrivateCAListeners(c *Config) error {
+	for _, l := range []struct {
+		name string
+		inst ServerInstanceConfig
+	}{{"http", c.Server.HTTP}, {"grpc", c.Server.GRPC}} {
+		if !l.inst.Enabled {
+			continue
+		}
+		if !l.inst.TLS.Enabled {
+			return fmt.Errorf("server.certificates.source is private-ca but server.%s.tls.enabled is false: set it to true so the listener serves the private CA's certificate", l.name)
+		}
+		if l.inst.TLS.AutoCert {
+			return fmt.Errorf("server.certificates.source is private-ca but server.%s.tls.auto_cert is on: turn auto_cert off, or use source acme", l.name)
+		}
 	}
 	return nil
 }
