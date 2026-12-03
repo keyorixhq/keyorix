@@ -1,0 +1,13 @@
+diff --git a/cli/internal/skew/skew.go b/cli/internal/skew/skew.go
+index 052e7f4830..d5d716517b 100644
+--- a/cli/internal/skew/skew.go
++++ b/cli/internal/skew/skew.go
+@@ -62,7 +62,7 @@ func Check(cliVersion string, cliTargetAPI int, serverAPI int, serverMinCLI stri
+ 	}
+ 
+ 	switch {
+-	case serverAPI == cliTargetAPI:
++	case serverAPI <= cliTargetAPI:
+ 		return Result{}
+ 	case serverAPI > cliTargetAPI:
+ 		return Result{

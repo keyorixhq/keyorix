@@ -1,0 +1,13 @@
+diff --git a/cli/internal/credstore/file.go b/cli/internal/credstore/file.go
+index 4c40db2720..21b58f9752 100644
+--- a/cli/internal/credstore/file.go
++++ b/cli/internal/credstore/file.go
+@@ -87,7 +87,7 @@ func (s *FileStore) Load() (Credentials, error) {
+ 	if info.Mode()&os.ModeSymlink != 0 {
+ 		return Credentials{}, fmt.Errorf("credentials file %s is a symlink, refusing to read", s.path)
+ 	}
+-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
++	if perm := info.Mode().Perm(); perm&0o007 != 0 {
+ 		return Credentials{}, fmt.Errorf("credentials file %s has permissions %#o, wider than the required 0600 -- refusing to read; fix with chmod 600 %s", s.path, perm, s.path)
+ 	}
+ 

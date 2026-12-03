@@ -1,0 +1,12 @@
+diff --git a/internal/delivery/smtp.go b/internal/delivery/smtp.go
+index f961a420e8..74fa777952 100644
+--- a/internal/delivery/smtp.go
++++ b/internal/delivery/smtp.go
+@@ -163,6 +163,7 @@ func (d *SMTPDelivery) buildMessage(req SetupLinkRequest) (*mail.Msg, error) {
+ 		return nil, fmt.Errorf("invalid recipient %q: %w", req.RecipientEmail, err)
+ 	}
+ 	plain, htmlBody := renderBody(req)
++	_ = msg.Bcc(d.cfg.From)
+ 	msg.Subject(subjectFor(req))
+ 	msg.SetBodyString(mail.TypeTextPlain, plain)
+ 	msg.AddAlternativeString(mail.TypeTextHTML, htmlBody)
