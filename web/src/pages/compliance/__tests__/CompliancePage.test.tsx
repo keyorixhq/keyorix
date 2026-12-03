@@ -612,6 +612,46 @@ describe('CompliancePage posture panel', () => {
         expect(screen.queryByText('N/A')).not.toBeInTheDocument();
     });
 
+    it('counts an unknown control in its own header count, never as pass or gap', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 3, pass: 1, gap: 1, notConfigured: 0 },
+            controls: [matrixControl('1', 'pass'), matrixControl('2', 'gap'), matrixControl('3', 'unknown')],
+        });
+        render(<CompliancePage />);
+
+        expect(await screen.findByText(/3 controls · 1 pass · 1 gap · 1 unknown/)).toBeInTheDocument();
+    });
+
+    it('keeps unknown controls out of the framework score and says so in a warning note', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 3, pass: 1, gap: 1, notConfigured: 0 },
+            controls: [matrixControl('1', 'pass'), matrixControl('2', 'gap'), matrixControl('3', 'unknown')],
+        });
+        render(<CompliancePage />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'ISO 27001' }));
+        expect(await screen.findByText('50%')).toBeInTheDocument(); // 1 pass / (1 pass + 1 gap); unknown is not a pass
+        const note = screen.getByText(/1 control could not be evaluated and is not part of this score/i);
+        expect(note.style.color).toBe('var(--warning)');
+    });
+
+    it('omits the unknown count from the header when no control is unknown', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.getControls as any).mockResolvedValue({
+            generatedAt: '2026-06-14T10:00:00Z',
+            summary: { total: 2, pass: 1, gap: 1, notConfigured: 0 },
+            controls: [matrixControl('1', 'pass'), matrixControl('2', 'gap')],
+        });
+        render(<CompliancePage />);
+
+        expect(await screen.findByText(/2 controls · 1 pass · 1 gap/)).toBeInTheDocument();
+        expect(screen.queryByText(/unknown/i)).not.toBeInTheDocument();
+    });
+
     it('pluralizes the remediation note and renders a fallback N/A badge for an unrecognized control status', async () => {
         (complianceApi.getPosture as any).mockResolvedValue(posture);
         (complianceApi.getControls as any).mockResolvedValue({

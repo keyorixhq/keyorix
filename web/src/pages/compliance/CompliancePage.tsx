@@ -692,6 +692,9 @@ const ControlMatrixPanel: React.FC = () => {
     // Per-framework score
     const passCount = visibleControls.filter((c) => c.status === 'pass').length;
     const gapCount = visibleControls.filter((c) => c.status === 'gap').length;
+    // An unknown control (evidence collection failed) is neither pass nor gap, so it stays out
+    // of the score, but it is counted on its own so the failure stays visible.
+    const unknownCount = visibleControls.filter((c) => c.status === 'unknown').length;
     const scoreDenom = passCount + gapCount;
     const scorePercent = scoreDenom > 0 ? Math.round((passCount / scoreDenom) * 100) : 100;
     const activeFw = FRAMEWORKS.find((f) => f.key === activeFramework)!;
@@ -716,6 +719,7 @@ const ControlMatrixPanel: React.FC = () => {
                     <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                         {visibleControls.length} control{visibleControls.length !== 1 ? 's' : ''} · {passCount} pass ·{' '}
                         {gapCount} gap
+                        {unknownCount > 0 && ` · ${unknownCount} unknown`}
                     </span>
                     <button
                         type="button"
@@ -790,6 +794,12 @@ const ControlMatrixPanel: React.FC = () => {
                         <p className="text-xs mt-2" style={{ color: 'var(--error)' }}>
                             {gapCount} control{gapCount !== 1 ? 's' : ''} with gaps require remediation to achieve full{' '}
                             {activeFw.label} coverage.
+                        </p>
+                    )}
+                    {unknownCount > 0 && (
+                        <p className="text-xs mt-2" style={{ color: 'var(--warning)' }}>
+                            {unknownCount} control{unknownCount !== 1 ? 's' : ''} could not be evaluated and{' '}
+                            {unknownCount !== 1 ? 'are' : 'is'} not part of this score; check the server log.
                         </p>
                     )}
                 </div>
