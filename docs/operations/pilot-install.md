@@ -256,10 +256,17 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   green `doctor` does not prove the chain (its audit check fails only on a broken chain). The offline check is stronger, because it can use the checkpoint key and an anchor
   you hold, but it needs the maintenance window of step 8: stop the backend, run
   `docker compose run --rm backend ./keyorix-server admin verify-audit`, start the backend.
-  Its exit code 0 is `VALID`; 1 is `BROKEN` and 2 is `INDETERMINATE`, and both need
-  investigating ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
+  Its exit codes (from `admin verify-audit --help`): 0 `VALID`; 1 `BROKEN` (tamper
+  detected); 2 `INDETERMINATE` (could not fully verify, for example an unauthenticated
+  retention gap or no key to check a truncation); 3 usage or input error (bad DSN,
+  unreadable file, malformed key or anchor, or an unloadable config file); 4 `SEALED` (the
+  rows that remain verify, but an audit loss was accepted with `admin audit accept-loss`, so
+  the chain is never `VALID` again). Anything but 0 needs investigating
+  ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
 - **SIEM:** for a regulated pilot, forward audit events (`audit.siem`) and alert on
-  `rate(keyorix_siem_forwards_total{outcome=~"failed|dropped"}[5m]) > 0`
+  `rate(keyorix_siem_forwards_total{outcome=~"failed|dropped|spool_corrupt"}[5m]) > 0`
+  (`spool_corrupt` is a spooled line that was oversized or unparseable on replay;
+  `spooled`, an event kept on disk for later replay, is not a loss)
   ([CONFIGURATION.md](../CONFIGURATION.md#auditsiem)).
 - **Disk:** the audit trail dominates growth; watch the `postgres_data` volume and the
   host disk.
