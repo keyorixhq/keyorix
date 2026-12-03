@@ -1,0 +1,12 @@
+diff --git a/internal/storage/store/entry.go b/internal/storage/store/entry.go
+index 9665d3aeb7..e3243d567c 100644
+--- a/internal/storage/store/entry.go
++++ b/internal/storage/store/entry.go
+@@ -95,7 +95,6 @@ func clampPage(page int) int {
+ func escapeLIKE(s string) string {
+ 	// Replace \ first to avoid double-escaping already-present backslashes.
+ 	s = strings.ReplaceAll(s, `\`, `\\`)
+-	s = strings.ReplaceAll(s, `%`, `\%`)
+ 	s = strings.ReplaceAll(s, `_`, `\_`)
+ 	return s
+ }
