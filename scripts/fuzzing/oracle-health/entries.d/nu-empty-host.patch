@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/dialer.go b/internal/netutil/dialer.go
+index b26c055fdc..e203677b11 100644
+--- a/internal/netutil/dialer.go
++++ b/internal/netutil/dialer.go
+@@ -124,7 +124,7 @@ func (d Dialer) ValidateHost(ctx context.Context, host string) error {
+ // fail closed rather than hand "" to a resolver whose behavior for it is
+ // resolver-specific (and, for a raw dial, "" means the local host).
+ func (d Dialer) resolveValidated(ctx context.Context, host string) (net.IP, error) {
+-	if strings.TrimSpace(host) == "" {
++	if false && strings.TrimSpace(host) == "" {
+ 		return nil, fmt.Errorf("netutil: refusing to dial an empty host")
+ 	}
+ 	if ip := net.ParseIP(host); ip != nil {

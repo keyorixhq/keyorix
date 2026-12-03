@@ -23,12 +23,13 @@ The same table, with run times and what each drill proves, is in `scripts/drills
 
 | Drill | Backends covered |
 | --- | --- |
-| `accept-loss.sh` | sqlite, postgres (step 6, the host witness file, is SQLite only: `SKIP postgres`) |
+| `accept-loss.sh` | sqlite, postgres (step 6, the host witness file, is SQLite only: on PostgreSQL the drill asserts that no witness file exists, then prints `SKIP postgres`) |
 | `upgrade.sh` | sqlite, postgres |
 | `backup-restore.sh` | sqlite, postgres (needs `DRILL_PG_DSN_FILE2`; the tamper leg also `DRILL_PG_DSN_FILE3`, else `SKIP postgres`) |
 | `key-rotation.sh` | sqlite, postgres (needs `DRILL_PG_DSN_FILE2`) |
 | `kek-archive.sh` | sqlite, postgres |
 | `recover-admin.sh` | sqlite, postgres |
+| `recover-admin-sso.sh` | sqlite, postgres |
 | `break-glass.sh` | sqlite, postgres |
 | `disaster.sh` `kill9` | sqlite, postgres |
 | `disaster.sh` `pgdown` | postgres only (`SKIP sqlite`; needs `DRILL_PG_DSN_FILE2` or `DRILL_PG_DSN_FILE`) |

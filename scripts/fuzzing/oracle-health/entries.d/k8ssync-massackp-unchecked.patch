@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..c07ab34918 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -151,7 +151,7 @@ func (c *Config) validate() error {
+ 	}
+ 	if c.MassPruneAck != "" {
+ 		t, err := time.Parse(time.RFC3339, c.MassPruneAck)
+-		if err != nil {
++		if err != nil && false {
+ 			return fmt.Errorf("invalid mass_prune_ack %q: must be an RFC3339 timestamp: %w", c.MassPruneAck, err)
+ 		}
+ 		c.massPruneAckTime = t

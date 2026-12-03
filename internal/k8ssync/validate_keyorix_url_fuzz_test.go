@@ -44,6 +44,15 @@ func FuzzValidateKeyorixURL(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, raw string) {
 		err := validateKeyorixURL(raw)
+		// Both directions, from net/url alone: accepted exactly when it parses, has a
+		// host, and is https or http to the literal host "localhost".
+		wantOK := false
+		if pu, perr := url.Parse(raw); perr == nil && pu.Host != "" {
+			wantOK = pu.Scheme == "https" || (pu.Scheme == "http" && pu.Hostname() == "localhost")
+		}
+		if (err == nil) != wantOK {
+			t.Fatalf("validateKeyorixURL(%q) err = %v, independent verdict accept = %v", raw, err, wantOK)
+		}
 		if err != nil {
 			return
 		}

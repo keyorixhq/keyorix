@@ -1,0 +1,13 @@
+diff --git a/internal/recoverykey/recoverykey.go b/internal/recoverykey/recoverykey.go
+index cd63f2ec99..bf0d1adf06 100644
+--- a/internal/recoverykey/recoverykey.go
++++ b/internal/recoverykey/recoverykey.go
+@@ -148,7 +148,7 @@ func wellFormed(normalized string) bool {
+ 		return false
+ 	}
+ 	for i := range len(normalized) {
+-		if strings.IndexByte(alphabet, normalized[i]) < 0 {
++		if false && strings.IndexByte(alphabet, normalized[i]) < 0 {
+ 			return false
+ 		}
+ 	}

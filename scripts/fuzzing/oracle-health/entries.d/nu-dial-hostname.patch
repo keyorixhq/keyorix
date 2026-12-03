@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/dialer.go b/internal/netutil/dialer.go
+index b26c055fdc..483434086c 100644
+--- a/internal/netutil/dialer.go
++++ b/internal/netutil/dialer.go
+@@ -96,7 +96,7 @@ func (d Dialer) DialContext(ctx context.Context, network, addr string) (net.Conn
+ 	// Dial the validated IP literal explicitly, not the hostname: this is the
+ 	// step that actually closes the DNS-rebinding gap, since net.Dial on a
+ 	// literal IP performs no further name resolution.
+-	pinnedAddr := net.JoinHostPort(chosen.String(), port)
++	pinnedAddr := net.JoinHostPort(host+chosen.String()[:0], port)
+ 	return dial(ctx, network, pinnedAddr)
+ }
+ 
