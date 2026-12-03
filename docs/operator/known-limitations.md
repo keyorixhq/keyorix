@@ -32,7 +32,7 @@ The status of every runbook gap, with the command or test that proves it, is in
     covered. Keep the anchors on a different volume from the database, or a snapshot rolls them
     back too.
   - Tracked: #5016, design in [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md)
-    (Proposed). Fix trigger: ADR-127 accepted.
+    (Accepted 2026-12-03, not implemented). Fix trigger: ADR-127 implementation steps 1-5 shipped.
 - **No marked chain-segment restart after a verified break.** `admin audit accept-loss` seals rows
   that are gone; a break caused by a modified row stays broken in every report and every
   checkpoint stays refused.

@@ -1,7 +1,7 @@
 # ADR-127: Published audit anchors: detecting a whole-trail rollback on PostgreSQL (and SQLite)
 
-**Status:** Proposed (2026-12-02, PG-AUDIT-WITNESS-DESIGN-1). **Acceptance is Andrei's decision.**
-Nothing in this ADR is implemented. Until it is, the section "What `audit verify` proves on
+**Status:** Accepted (2026-12-03; proposed 2026-12-02, PG-AUDIT-WITNESS-DESIGN-1). Decisions D1-D4
+are recorded in "Decisions" below. Nothing in this ADR is implemented. Until it is, the section "What `audit verify` proves on
 PostgreSQL today" is the statement for pilot customers.
 **Date:** 2026-12-02
 **Origin:** #5016 (the audit high-water witness is SQLite only; a whole-trail rollback on PostgreSQL
@@ -238,7 +238,7 @@ then holds anchors newer than the chain.
 | # | PR | Touches | Test targets (red first where it is a behaviour change) |
 |---|---|---|---|
 | 0 | This ADR, the characterisation tests, the pilot limits and threat-model notes | `docs/`, `internal/auditverify/rollback_proof_test.go` | the four `TestRollbackProof_*` tests, SQLite and PostgreSQL |
-| 1 | `admin verify-audit --anchor-dir` | `server/admin/audit_verify.go`, `internal/auditverify` (directory reader, newest-authenticated selection, report fields) | a directory with a before and an after anchor catches the snapshot rollback (red with `--anchor <before>`, green with the directory); unauthenticated-only directory is INDETERMINATE; mixed key epochs with `--previous-checkpoint-key-file`; anchors before and after a seal; empty and unreadable directories exit 3 / 2; PostgreSQL leg via kpg |
+| 1 | `admin verify-audit --anchor-dir` | `server/admin/audit_verify.go`, `internal/auditverify` (directory reader, newest-authenticated selection, report fields) | a directory with a before and an after anchor catches the snapshot rollback (red with `--anchor <before>`, green with the directory); unauthenticated-only directory is INDETERMINATE; mixed key epochs with `--previous-checkpoint-key-file`; anchors before and after a seal; an empty directory (or one with no authenticated anchor) exits 2, an unreadable one exits 3; PostgreSQL leg via kpg |
 | 2 | Publication | `internal/core/ports` (new port), `internal/core/audit_checkpoint.go` (call after the high-water advance), a file publisher package wired in `server/`, the config key and its `configuration.d` fragment | one file per checkpoint, `O_EXCL`, identical-bytes retry is success, a failing publisher never fails `WriteAuditCheckpoint`; two cores on one PostgreSQL database publishing into one directory produce distinct files and never overwrite; the marker event is written once; the file verifies with `verify-audit --anchor` |
 | 3 | Online read and fail-closed rules | `internal/core` (`SeedAuditWatermark`, full verification), the startup refusal | flip the restarted-server assertions of `TestRollbackProof_WholeSnapshotRestored_UndetectedOnBox_AnchorCatches` into a new test with a directory configured: `audit verify` BROKEN and the checkpoint refused (red on main); every row of §5.4, each on PostgreSQL |
 | 4 | `admin restore` and `accept-loss` read the directory | `server/admin/restore*.go`, `server/admin/audit_accept_loss.go`, `scripts/drills/accept-loss.sh` | a PostgreSQL restore of an archive older than the newest anchor is refused without `--allow-rollback`; accept-loss step 6 runs on PostgreSQL (the drill's `SKIP postgres` becomes a leg); the stale comment in `wireAuditHighWaterWitness` is corrected |
@@ -270,9 +270,12 @@ before starting.
 > older archive and lets `accept-loss` measure a cut. Automatic publication and checking of these
 > anchors is designed in ADR-127 and not built yet.
 
-## Decisions needed (Andrei)
+## Decisions
 
-| # | Question | Recommendation |
+Andrei's answer of 2026-12-03 (auto-policy): take the recommendation on all four items. The text
+above already matches them; none reverses the Proposed text.
+
+| # | Question | Decision (accepted) |
 |---|---|---|
 | D1 | Accept option (b) as the design for #5016 | Yes. It reuses the format, verifier, key-epoch and seal handling already proven on PostgreSQL, works with replicas without coordination, and fits air-gap |
 | D2 | Start refusal when the configured directory is unreadable (§5.4 row 1) rather than `not_proven` | Refuse. The operator turned it on; a silently unmounted volume must not turn rollback detection off |
