@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -62,6 +63,37 @@ type PassphraseSource struct {
 	// ("" for --passphrase-file, "new-" for --new-passphrase-file), so a refusal names the
 	// flag the operator actually typed (#4217).
 	FlagPrefix string
+	// Prompt is the label printed before a terminal read ("" means
+	// DefaultPassphrasePrompt). It only matters on an interactive stdin.
+	Prompt string
+	// ConfirmPrompt, if non-empty, makes an interactive stdin read ask a second
+	// time with this label and refuse when the two entries differ: a new passphrase
+	// typed once can lock the installation out with one typo. Piped stdin, files,
+	// fds and the environment are unaffected, so scripts keep working.
+	ConfirmPrompt string
+}
+
+// Terminal prompt labels. The server boot prompt keeps DefaultPassphrasePrompt.
+const (
+	DefaultPassphrasePrompt = "Master passphrase: "
+	CurrentPassphrasePrompt = "Current master passphrase: "
+	NewPassphrasePrompt     = "New master passphrase: "
+	ConfirmNewPrompt        = "Confirm new master passphrase: "
+)
+
+// AsCurrent returns src labelled as the CURRENT master passphrase, for commands
+// that also read a new one.
+func (src PassphraseSource) AsCurrent() PassphraseSource {
+	src.Prompt = CurrentPassphrasePrompt
+	return src
+}
+
+// AsNew returns src labelled as the NEW master passphrase and confirmed when read
+// from a terminal.
+func (src PassphraseSource) AsNew() PassphraseSource {
+	src.Prompt = NewPassphrasePrompt
+	src.ConfirmPrompt = ConfirmNewPrompt
+	return src
 }
 
 // flagName is the command-line name of this source's flag (kind: "fd", "file" or
@@ -86,7 +118,7 @@ func ResolvePassphrase(src PassphraseSource, envVarName string) ([]byte, error) 
 	case src.FilePath != "":
 		return readPassphraseFileNamed(src.flagName("file"), src.FilePath)
 	case src.Stdin:
-		return readPassphraseStdin()
+		return readPassphraseStdin(src)
 	}
 	// The environment fallback also accepts <envVarName>_FILE (a mounted secret
 	// file); setting both, or an unreadable file, is an error, not a precedence.
@@ -187,22 +219,56 @@ func readPassphraseFileNamed(flag, path string) ([]byte, error) {
 	return trimTrailingNewline(data), nil
 }
 
-func readPassphraseStdin() ([]byte, error) {
+// Seams for the terminal branch: tests replace them instead of opening a pty.
+var (
+	stdinIsTerminal      = term.IsTerminal
+	readTerminalPassword = term.ReadPassword
+)
+
+// promptTerminal prints label, reads one hidden entry from fd and refuses an
+// empty one.
+func promptTerminal(fd int, label string) ([]byte, error) {
+	fmt.Fprint(os.Stderr, label)
+	b, err := readTerminalPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		WipeBytes(b)
+		return nil, fmt.Errorf("reading passphrase from terminal: %w", err)
+	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("no passphrase entered")
+	}
+	return b, nil
+}
+
+func readPassphraseStdin(src PassphraseSource) ([]byte, error) {
 	// os.Stdin.Fd(), not the hardcoded syscall.Stdin constant, so a caller
 	// (or a test) that reassigns the os.Stdin package var gets consistent
 	// behavior between the terminal check and the actual read below.
 	fd := int(os.Stdin.Fd())
-	if term.IsTerminal(fd) {
-		fmt.Fprint(os.Stderr, "Master passphrase: ")
-		b, err := term.ReadPassword(fd)
-		fmt.Fprintln(os.Stderr)
+	if stdinIsTerminal(fd) {
+		label := src.Prompt
+		if label == "" {
+			label = DefaultPassphrasePrompt
+		}
+		first, err := promptTerminal(fd, label)
 		if err != nil {
-			return nil, fmt.Errorf("reading passphrase from terminal: %w", err)
+			return nil, err
 		}
-		if len(b) == 0 {
-			return nil, fmt.Errorf("no passphrase entered")
+		if src.ConfirmPrompt == "" {
+			return first, nil
 		}
-		return b, nil
+		second, err := promptTerminal(fd, src.ConfirmPrompt)
+		defer WipeBytes(second)
+		if err != nil {
+			WipeBytes(first)
+			return nil, err
+		}
+		if subtle.ConstantTimeCompare(first, second) != 1 {
+			WipeBytes(first)
+			return nil, fmt.Errorf("the two passphrases do not match; nothing was changed, run the command again")
+		}
+		return first, nil
 	}
 	data, err := io.ReadAll(os.Stdin)
 	if err != nil {

@@ -121,6 +121,13 @@ func withLockContentionHint(err error, hint string) error {
 // files, and it takes the lock exclusively before it does. Callers must
 // `defer service.Shutdown()` on success to release the lock.
 func InitLocalKeyOpService(cfg *config.Config, baseDir, passphrase string, createKeys bool) (*encryption.Service, error) {
+	return initLocalKeyOpService(cfg, baseDir, passphrase, createKeys, nil)
+}
+
+// initLocalKeyOpService is InitLocalKeyOpService with beforeCreate, which runs
+// (createKeys only) under the exclusive lock, after the refusals, right before
+// Initialize may generate key files; its error refuses with nothing created.
+func initLocalKeyOpService(cfg *config.Config, baseDir, passphrase string, createKeys bool, beforeCreate func() error) (*encryption.Service, error) {
 	service := encryption.NewService(&cfg.Storage.Encryption, baseDir)
 	if createKeys {
 		// Generating missing key files beside an unresolved restore would
@@ -130,6 +137,12 @@ func InitLocalKeyOpService(cfg *config.Config, baseDir, passphrase string, creat
 		}
 		if err := service.AcquireExclusiveKeyLock(); err != nil {
 			return nil, withLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry")
+		}
+		if beforeCreate != nil {
+			if err := beforeCreate(); err != nil {
+				service.Shutdown()
+				return nil, err
+			}
 		}
 	} else if err := requireExistingKeys(cfg, service, baseDir); err != nil {
 		return nil, err
@@ -217,6 +230,14 @@ func openKeyWriter(cfg *config.Config, baseDir, passphrase, what string) (*encry
 		service.Shutdown()
 		return nil, nil, fmt.Errorf("failed to initialize encryption: %w", err)
 	}
+	// The KEK epoch (#4992): refuse a host whose key files are from before a
+	// rotate-kek / migrate-provider run elsewhere, before anything is written.
+	// A DEK rotation there would leave a database no key set can start on.
+	if err := checkKEKEpoch(db, service); err != nil {
+		closeGormDB(db)
+		service.Shutdown()
+		return nil, nil, fmt.Errorf("refusing to %s: %w", what, err)
+	}
 	return service, db, nil
 }
 
@@ -240,7 +261,7 @@ func openKeyWriter(cfg *config.Config, baseDir, passphrase, what string) (*encry
 // FuzzDEKSweepCrashConsistency (internal/encryption, exhaustive, every
 // checkpoint) and TestRotateDEKWithSweep_KillAfterSweepCommitBeforePromote_RecoversCleanly
 // (internal/encryption, deterministic, the single most dangerous checkpoint).
-func RotateWithConfig(cfg *config.Config, confirm bool, dryRun bool, passSrc crypto.PassphraseSource) error {
+func RotateWithConfig(cfg *config.Config, confirm bool, dryRun bool, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
@@ -274,6 +295,9 @@ func RotateWithConfig(cfg *config.Config, confirm bool, dryRun bool, passSrc cry
 	}
 	defer service.Shutdown()
 	defer closeGormDB(db)
+	if err := collectOptions(opts).beforeFirstWrite(); err != nil {
+		return err
+	}
 
 	fmt.Println("🔄 Rotating DEK with full re-encryption sweep...")
 	result, err := service.RotateDEKWithSweep(passphrase, db)
@@ -344,7 +368,7 @@ func printSweepResult(result *encryption.SweepResult) {
 // and the rest still in their legacy (pre-AAD) form, both of which remain
 // decryptable under the current DEK. Safe, and expected, to re-run: it only
 // ever touches rows still in the legacy no-AAD form.
-func UpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
+func UpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
@@ -366,6 +390,9 @@ func UpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) e
 	}
 	defer service.Shutdown()
 	defer closeGormDB(db)
+	if err := collectOptions(opts).beforeFirstWrite(); err != nil {
+		return err
+	}
 
 	fmt.Println("🔄 Upgrading legacy auth-secret rows to per-row AAD...")
 	result, err := service.UpgradeAuthAAD(db)
@@ -423,7 +450,7 @@ func ValidateWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) err
 }
 
 // InitWithConfig is the testable core of `encryption init`.
-func InitWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
+func InitWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if !cfg.Storage.Encryption.Enabled {
 		fmt.Println("❌ Encryption is disabled in configuration")
 		// Fix (#4270 sweep): init creates no keys here, so it cannot do its job; exit non-zero like fix-perms.
@@ -436,8 +463,14 @@ func InitWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
 		return err
 	}
 
-	fmt.Println("🔐 Initializing encryption...")
-	service, err := InitLocalKeyOpService(cfg, baseDir, passphrase, true)
+	o := collectOptions(opts)
+	service, err := initLocalKeyOpService(cfg, baseDir, passphrase, true, func() error {
+		if err := o.beforeFirstWrite(); err != nil {
+			return err
+		}
+		fmt.Println("🔐 Initializing encryption...")
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -534,7 +567,7 @@ func PrintProviderStatus(kp config.KeyProviderConfig) {
 }
 
 // FixPermsWithConfig is the testable core of `encryption fix-perms`.
-func FixPermsWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
+func FixPermsWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
@@ -550,6 +583,9 @@ func FixPermsWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) err
 		return err
 	}
 	defer service.Shutdown()
+	if err := collectOptions(opts).beforeFirstWrite(); err != nil {
+		return err
+	}
 
 	fmt.Println("🔧 Fixing key file permissions...")
 	if err := service.FixKeyFilePermissions(); err != nil {

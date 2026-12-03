@@ -1,0 +1,13 @@
+diff --git a/internal/core/secret_value_crypto.go b/internal/core/secret_value_crypto.go
+index cf6709226..0f4f8b2d2 100644
+--- a/internal/core/secret_value_crypto.go
++++ b/internal/core/secret_value_crypto.go
+@@ -130,7 +130,7 @@ func versionMetadataStatus(meta models.JSON) metadataStatus {
+ 		Algorithm string `json:"algorithm"`
+ 	}
+ 	if err := json.Unmarshal(meta, &m); err != nil {
+-		return metadataAmbiguous
++		return metadataPlaintext
+ 	}
+ 	if m.Algorithm != "" {
+ 		return metadataEncrypted

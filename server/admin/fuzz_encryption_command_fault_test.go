@@ -23,11 +23,13 @@
 //	(a) the exclusive database lock (serverguard) is released on every path —
 //	    a leaked lock would refuse every subsequent admin command forever.
 //	(b) the audit chain never claims an action that did not happen, and
-//	    never misses one that did. Every runXxx here writes its event BEFORE
-//	    its encryptionops call (runAuditedAdminAction, #4720) and appends a
-//	    <event>_failed row when that call fails, so: a success leaves new rows
-//	    and none of them a failure row; a failure leaves either no new row (the
-//	    audit write itself failed, nothing ran) or ends in a Success=false
+//	    never misses one that did. Every runXxx here has its encryptionops
+//	    call write the event after the call's refusal checks and before its
+//	    first write (runEncryptionopsAuditedAction, #4720) and appends a
+//	    <event>_failed row when the call fails after that write, so: a
+//	    success leaves new rows and none of them a failure row; a failure
+//	    leaves either no new row (a refusal, or the audit write itself
+//	    failed: nothing ran) or ends in a Success=false
 //	    <event>_failed row. Verified empirically by reading the real rows, not
 //	    by re-reading the source.
 //	(c) the command returns a non-nil error if and only if the operation

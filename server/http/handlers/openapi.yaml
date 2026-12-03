@@ -1025,6 +1025,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/projects/{id}/drift:
     get:
@@ -1923,6 +1924,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuditUnavailable'}
 
   /api/v1/projects/{projectId}/environments/{id}/restore:
     post:
@@ -2309,6 +2311,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/rejection-reason-templates/{id}:
     delete:
@@ -3871,6 +3874,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuditUnavailable'}
   /api/v1/secrets/{id}/dependencies/{depId}:
     delete:
       tags: [Secrets]
@@ -3886,6 +3890,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuditUnavailable'}
   /api/v1/secrets/{id}/impact:
     get:
       tags: [Secrets]
@@ -4264,6 +4269,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuditUnavailable'}
   /api/v1/folders:
     get:
       tags: [Secrets]
@@ -4315,6 +4321,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/folders/{id}:
     delete:
@@ -4383,6 +4390,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /api/v1/secret-templates/{id}:
     delete:
       tags: [Secrets]
@@ -4493,7 +4501,69 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
-        '503': {$ref: '#/components/responses/Error'}
+        '503':
+          description: >-
+            Retryable refusal with a `Retry-After` header (seconds); the body's `error`
+            says which. `audit_unavailable`: the audit row of an enable, a change of the
+            spec or a backend bind could not be recorded, so nothing was changed (see the
+            AuditUnavailable response). Clearing an existing backend binding is never
+            refused for this reason: it is applied and its audit row is owed.
+            `storage_unavailable`: a read the request needed failed. Branch on `error`,
+            not on `message`.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  code: {type: integer, description: 'Always 503.'}
+                  error: {type: string, enum: [audit_unavailable, storage_unavailable]}
+                  message: {type: string}
+  /api/v1/secrets/{id}/retention:
+    patch:
+      tags: [Secrets]
+      summary: Set or clear a secret's soft-delete retention override
+      description: >-
+        Overrides, for this secret only, how many days it stays restorable after a
+        soft delete (the server-wide soft_delete.retention_days applies otherwise).
+        `retention_override_days` of 0 clears the override. Requires secrets.manage at
+        the secret's scope. The change commits together with its audit row; if the
+        audit log cannot take the row, nothing is changed and the answer is 503.
+      operationId: setSecretRetentionOverride
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [retention_override_days]
+              properties:
+                retention_override_days: {type: integer, minimum: 0, description: "Days; 0 clears the override."}
+      responses:
+        '200':
+          description: Envelope `{data, message}`. `data` is `{secret_id, retention_override_days}`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      secret_id: {type: integer}
+                      retention_override_days: {type: integer}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuditUnavailable'}
   /api/v1/secrets/{id}/audit:
     get:
       tags: [Secrets]
@@ -4847,6 +4917,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/ExportAuditUnavailable'}
 
   /api/v1/dynamic-secrets/configs:
     get:
@@ -6208,6 +6279,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Groups]
       summary: Delete group
@@ -6834,6 +6906,7 @@ paths:
               schema: {type: string, format: binary}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/ExportAuditUnavailable'}
 
   /api/v1/audit/search:
     get:
@@ -7214,6 +7287,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/alert-escalation-policies/{id}:
     delete:
@@ -7368,6 +7442,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Notifications]
       summary: Delete a notification channel (ADR-108 PR 7 addition)
@@ -7768,6 +7843,7 @@ paths:
             break_glass[], rotation_overdue[], sod_violations[]}.
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/ExportAuditUnavailable'}
   /api/v1/compliance/evidence/verify:
     post:
       tags: [Dashboard]
@@ -8251,6 +8327,26 @@ components:
               code: {type: integer, description: 'Always 503.'}
               error: {type: string, description: 'Always `audit_unavailable`.'}
               message: {type: string}
+    ExportAuditUnavailable:
+      description: >-
+        The export was refused because its audit row could not be recorded (#4721): an
+        export is delivered only after the row recording it is committed, so on this
+        answer NOTHING was sent. Same shape as AuditUnavailable: 503, a `Retry-After`
+        header (seconds), the stable `error` code `audit_unavailable` and a fixed
+        `message`. Retry unchanged once the audit log is back.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: {type: integer}
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: {type: boolean}
+              code: {type: integer, description: 'Always 503.'}
+              error: {type: string, description: 'Always `audit_unavailable`.'}
+              message: {type: string}
     AuthorizeUnavailable:
       description: >-
         The service could not answer right now; retry after `Retry-After` seconds. The
@@ -8690,11 +8786,21 @@ components:
         failed: {type: array, items: {$ref: '#/components/schemas/BulkOpError'}}
         total: {type: integer}
         retryable: {type: integer, description: 'How many of `failed` are retryable outages.'}
+    BulkRotateError:
+      type: object
+      properties:
+        secret_id: {type: integer}
+        name: {type: string}
+        error: {type: string}
+        code:
+          type: string
+          enum: [secret_not_found, not_a_secret, no_rotation_config, value_generation_failed, permission_denied, rotation_failed, audit_unavailable, storage_unavailable]
+          description: 'Stable class of the failure; branch on it, never on `error`. audit_unavailable and storage_unavailable are retryable outages: nothing was rotated for that item and the call can be repeated.'
     BulkRotateResult:
       type: object
       properties:
         triggered: {type: array, items: {type: integer}}
-        failed: {type: array, items: {$ref: '#/components/schemas/BulkOpError'}}
+        failed: {type: array, items: {$ref: '#/components/schemas/BulkRotateError'}}
         total: {type: integer}
     SecretRenameOutcome:
       type: object

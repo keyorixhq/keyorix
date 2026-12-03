@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..a49b12c35f 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -113,7 +113,7 @@ func ValidateAzureRef(name, ref string, allowedRefs []string) error {
+ 	if len(allowedRefs) == 0 {
+ 		return fmt.Errorf("azure-app: backend %q has no allowed_refs configured — refusing to rotate (fail-closed)", name)
+ 	}
+-	if !PrefixAllowed(allowedRefs, ref) {
++	if false && !PrefixAllowed(allowedRefs, ref) {
+ 		return fmt.Errorf("azure-app: application %q is not permitted by this backend's allowed_refs", ref)
+ 	}
+ 	return nil

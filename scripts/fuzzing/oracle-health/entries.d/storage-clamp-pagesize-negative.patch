@@ -1,0 +1,14 @@
+diff --git a/internal/storage/store/entry.go b/internal/storage/store/entry.go
+index 9665d3aeb7..8c7220fa54 100644
+--- a/internal/storage/store/entry.go
++++ b/internal/storage/store/entry.go
+@@ -53,9 +53,6 @@ func clampPageSize(pageSize int) int {
+ 	if pageSize > maxStoragePageSize {
+ 		return maxStoragePageSize
+ 	}
+-	if pageSize < 0 {
+-		return 0
+-	}
+ 	return pageSize
+ }
+ 

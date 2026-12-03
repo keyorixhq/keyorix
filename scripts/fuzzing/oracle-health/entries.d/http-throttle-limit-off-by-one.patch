@@ -1,0 +1,13 @@
+diff --git a/internal/core/auth_budget.go b/internal/core/auth_budget.go
+index 96401a985..686e671a4 100644
+--- a/internal/core/auth_budget.go
++++ b/internal/core/auth_budget.go
+@@ -111,7 +111,7 @@ type authBudget struct {
+ }
+ 
+ var (
+-	loginBudget         = authBudget{name: "login", limit: LoginMaxAttempts, window: LoginWindow}
++	loginBudget         = authBudget{name: "login", limit: LoginMaxAttempts + 1, window: LoginWindow}
+ 	passwordResetBudget = authBudget{name: "password_reset", prefix: passwordResetRateLimitPrefix, limit: PasswordResetMaxAttempts, window: PasswordResetWindow, fallbackDivisor: 2}
+ 	// passwordResetAccountBudget caps resets per account while
+ 	// passwordResetBudget is on its fallback (memory only; see

@@ -37,6 +37,11 @@ type grantFaultStorage struct {
 	inner corestorage.Storage
 	mode  grantFaultMode
 	fired bool
+	// landed: an after-commit mode wrote the grant in the open transaction; the
+	// transaction then commits and the call reports the fault (#4718: the grant
+	// is written inside its audited transaction, so "after commit" is the
+	// transaction's commit, not the INSERT's).
+	landed bool
 }
 
 func (s *grantFaultStorage) CreateMFAStepUpGrant(next corestorage.Storage, ctx context.Context, g *models.MFAStepUpGrant) error {
@@ -47,22 +52,39 @@ func (s *grantFaultStorage) CreateMFAStepUpGrant(next corestorage.Storage, ctx c
 	switch s.mode {
 	case grantPanicBeforeWrite:
 		panic("injected panic: CreateMFAStepUpGrant")
-	case grantPanicAfterCommit:
-		_ = next.CreateMFAStepUpGrant(ctx, g)
-		panic("injected panic after commit: CreateMFAStepUpGrant")
-	case grantErrorAfterCommit:
-		_ = next.CreateMFAStepUpGrant(ctx, g)
+	case grantPanicAfterCommit, grantErrorAfterCommit:
+		s.landed = true
+		return next.CreateMFAStepUpGrant(ctx, g)
 	case grantErrorAfterCommitCopy:
+		s.landed = true
 		cp := *g
-		_ = next.CreateMFAStepUpGrant(ctx, &cp)
+		return next.CreateMFAStepUpGrant(ctx, &cp)
 	}
 	return errors.New("injected: CreateMFAStepUpGrant")
 }
 
+// withTransaction commits the transaction, then reports an after-commit mode's
+// fault once: the grant landed and the caller hears an error or a panic.
+func (s *grantFaultStorage) withTransaction(next corestorage.Storage, ctx context.Context, fn func(corestorage.Storage) error, txHooks *storeHooks) error {
+	err := next.WithTransaction(ctx, func(tx corestorage.Storage) error { return fn(hooked(tx, txHooks)) })
+	if err != nil || !s.landed {
+		return err
+	}
+	s.landed = false
+	if s.mode == grantPanicAfterCommit {
+		panic("injected panic after commit: CreateMFAStepUpGrant")
+	}
+	return errors.New("injected: CreateMFAStepUpGrant (after commit)")
+}
+
 // wrap returns inner decorated with grantFaultStorage's overrides.
 func (s *grantFaultStorage) wrap(inner corestorage.Storage) corestorage.Storage {
+	txHooks := &storeHooks{CreateMFAStepUpGrant: s.CreateMFAStepUpGrant}
 	return hooked(inner, &storeHooks{
 		CreateMFAStepUpGrant: s.CreateMFAStepUpGrant,
+		WithTransaction: func(next corestorage.Storage, ctx context.Context, fn func(corestorage.Storage) error) error {
+			return s.withTransaction(next, ctx, fn, txHooks)
+		},
 	})
 }
 
@@ -175,8 +197,8 @@ func TestVerifyMFAStepUp_MarkPanicIsDeniedLikeItsError(t *testing.T) {
 }
 
 // TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError: no panic
-// escapes, no impersonation session survives (a row that committed is
-// deleted and audited), no token is returned.
+// escapes, no impersonation session survives (the insert rolls back with the
+// start's audited transaction), no token is returned.
 func TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError(t *testing.T) {
 	for _, afterCommit := range []bool{false, true} {
 		t.Run(commitLabel(afterCommit), func(t *testing.T) {
@@ -200,7 +222,9 @@ func TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError(t *testing.T)
 			require.NoError(t, lerr)
 			assert.Empty(t, rows, "no impersonation session may survive a refused start")
 			if afterCommit {
-				assert.EqualValues(t, 1, auditEventCount(t, st, EventUndeliveredSessionRevoked))
+				// The insert runs inside the start's audited transaction (#4718), so
+				// the panic rolls it back: no committed row, nothing to revoke.
+				assert.Zero(t, auditEventCount(t, st, EventUndeliveredSessionRevoked))
 			}
 		})
 	}

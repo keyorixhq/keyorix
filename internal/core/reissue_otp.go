@@ -195,6 +195,9 @@ func (c *KeyorixCore) ReissueOneTimePassword(ctx context.Context, adminID, userI
 			c.writeAuditEventFullOn(ctx, tgt, EventUserOneTimePasswordReissued, &aid, nil, nil, "",
 				fmt.Sprintf("administrator %d reissued the one-time password of user %d (%s): account restricted to a password change, all existing sessions ended, expires %s",
 					adminID, target.ID, target.Username, expiresAt.Format(time.RFC3339)))
+			// The compliance record that a human is shown the credential (artifact only,
+			// no value) commits with it (#4963): refused, no password is issued.
+			c.auditCredentialDisplayedOutOfBandOn(ctx, tgt, &aid, target.Email, "one_time_password")
 			return nil
 		})
 	})
@@ -206,9 +209,6 @@ func (c *KeyorixCore) ReissueOneTimePassword(ctx context.Context, adminID, userI
 	besteffort.Run(ctx, "users.ReissueOneTimePassword.AddPasswordHistory", func() error {
 		return c.storage.AddPasswordHistory(ctx, userID, string(hash), now)
 	})
-
-	// The compliance record that a human was shown a credential (artifact only, no value).
-	c.auditCredentialDisplayedOutOfBand(ctx, &aid, target.Email, "one_time_password")
 
 	return &OneTimePasswordResult{Email: target.Email, OTPValue: otp, ExpiresAt: expiresAt}, nil
 }

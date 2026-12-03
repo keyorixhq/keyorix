@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/client.go b/cli/cmd/client.go
+index ed5606b6de..d7067a64ce 100644
+--- a/cli/cmd/client.go
++++ b/cli/cmd/client.go
+@@ -262,7 +262,7 @@ func apiError(action string, statusCode int, body []byte) error {
+ 	var eb apiErrorBody
+ 	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
+ 		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s failed: %s (HTTP %d)%s",
+-			action, cliout.SanitizeForTerminal(eb.Message), statusCode, hintFor(action, statusCode, eb)))
++			action, eb.Message, statusCode, hintFor(action, statusCode, eb)))
+ 	}
+ 	return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s failed: HTTP %d%s",
+ 		action, statusCode, statusHint(action, statusCode)))

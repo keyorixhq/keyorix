@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/localfile.go b/internal/core/dsn/localfile.go
+index a5df06bb56..d0ee1688db 100644
+--- a/internal/core/dsn/localfile.go
++++ b/internal/core/dsn/localfile.go
+@@ -110,7 +110,7 @@ func checkedForms(adminDSN string) []string {
+ }
+ 
+ // space is every byte pgx trims around a key or '=' (RE2's \s lacks \v).
+-const space = `[\t\n\v\f\r ]*`
++const space = `[\t\n\f\r ]*`
+ 
+ // CheckLocalFileOptions returns a *ForbiddenOptionError when adminDSN names an
+ // option that makes the driver for backendType touch the local filesystem. Other

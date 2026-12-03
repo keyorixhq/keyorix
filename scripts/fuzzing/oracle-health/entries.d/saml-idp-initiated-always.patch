@@ -1,0 +1,13 @@
+diff --git a/internal/saml/provider.go b/internal/saml/provider.go
+index a918fee1bf..c6c360944e 100644
+--- a/internal/saml/provider.go
++++ b/internal/saml/provider.go
+@@ -92,7 +92,7 @@ func NewProvider(cfg Config) (*Provider, error) {
+ 		MetadataURL:       *meta,
+ 		AcsURL:            *acs,
+ 		IDPMetadata:       idp,
+-		AllowIDPInitiated: cfg.AllowIDPInitiated,
++		AllowIDPInitiated: true,
+ 	}
+ 	// The library's default AudienceRestriction check treats an assertion with NO
+ 	// AudienceRestriction element as valid (see crewjam/saml's

@@ -604,7 +604,9 @@ func sealedGapAt(gaps []sealedGap, id uint64) *sealedGap {
 // not excused as a possible rotation. That is a deliberate simplification
 // for a read-only, single-shot tool, not an oversight; see this function's
 // call sites in verify_test.go for the exact behavior this produces on a
-// forged checkpoint.
+// forged checkpoint. The verdict for a high-water mark that fails under a key
+// a key transition record proves superseded is still BROKEN; only its reason
+// names the two key versions instead of suggesting tampering (#4922).
 func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result) error {
 	cp, err := db.LatestCheckpoint(ctx)
 	if err != nil {
@@ -646,9 +648,20 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 				markAuthenticated = true
 				floor = hwCP.ChainedEvents
 			} else {
-				result.escalate(VerdictBroken, fmt.Sprintf(
-					"audit high-water mark fails its signature under the supplied checkpoint key (claims key "+
-						"version %q) — the high-water row was tampered with, or the wrong key was supplied", hwCP.KeyVersion))
+				reason := fmt.Sprintf("audit high-water mark fails its signature under the supplied checkpoint key (claims key "+
+					"version %q) — the high-water row was tampered with, or the wrong key was supplied", hwCP.KeyVersion)
+				stale, err := supersededKeyVersion(ctx, db, opts.CheckpointKey)
+				if err != nil {
+					return err
+				}
+				if stale != "" && stale != hwCP.KeyVersion {
+					// Still BROKEN: only the reason changes, for a key a later key
+					// transition is proven to have replaced (#4922).
+					reason = fmt.Sprintf("audit high-water mark fails its signature under the supplied checkpoint key: "+
+						"supplied checkpoint key is version %q, the instance signed with %q: re-export the key after "+
+						"every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file", stale, hwCP.KeyVersion)
+				}
+				result.escalate(VerdictBroken, reason)
 			}
 		}
 		// A malformed mark is treated as absent, matching internal/core.

@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/exitcodes.go b/cli/cmd/exitcodes.go
+index da30484179..baf29082ca 100644
+--- a/cli/cmd/exitcodes.go
++++ b/cli/cmd/exitcodes.go
+@@ -64,7 +64,7 @@ func statusExitCode(status int) int {
+ 	case http.StatusUnauthorized:
+ 		return exitAuth
+ 	case http.StatusForbidden:
+-		return exitPermission
++		return exitFailure
+ 	case http.StatusNotFound:
+ 		return exitNotFound
+ 	}

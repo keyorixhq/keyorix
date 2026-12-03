@@ -41,11 +41,12 @@ func (km *KeyManager) RotateKEKPassphrase(oldPassphrase, newPassphrase string) e
 
 // AuditKeyChangePrepare is called by a KEK change once the new KEK is known and
 // before any key file is written, with the audit-checkpoint key and key version
-// the new KEK derives (the caller must not keep the key). An error aborts the
+// the new KEK derives (the caller must not keep the key). newKEKEpoch is the new KEK's
+// epoch (kek_epoch.go, not secret), for PrepareKEKEpochChange. An error aborts the
 // change with every file untouched. rotate-kek and migrate-provider use it to
 // prepare the audit key transition record under both keys
 // (docs/design-audit-key-transition.md).
-type AuditKeyChangePrepare func(newAuditCheckpointKey []byte, newKeyVersion string) error
+type AuditKeyChangePrepare func(newAuditCheckpointKey []byte, newKeyVersion, newKEKEpoch string) error
 
 // RotateKEKPassphraseWithPrepare is RotateKEKPassphrase calling prepare (when
 // non-nil) after the old passphrase is verified and before the key files are
@@ -167,8 +168,15 @@ func (km *KeyManager) rotateKEKPassphrase(oldPassphrase, newPassphrase string, p
 		wipeBytes(newACK)
 		return nil, fmt.Errorf("rotate KEK: re-derive backup-manifest key: %w", err)
 	}
+	newEpoch, err := deriveKEKEpoch(newKEK)
+	if err != nil {
+		wipeBytes(newESK)
+		wipeBytes(newACK)
+		wipeBytes(newBMK)
+		return nil, fmt.Errorf("rotate KEK: %w", err)
+	}
 	if prepare != nil {
-		if err := prepare(newACK, newACKID); err != nil {
+		if err := prepare(newACK, newACKID, newEpoch); err != nil {
 			wipeBytes(newESK)
 			wipeBytes(newACK)
 			wipeBytes(newBMK)
@@ -194,6 +202,7 @@ func (km *KeyManager) rotateKEKPassphrase(oldPassphrase, newPassphrase string, p
 	next.auditCheckpointKeyID = newACKID
 	next.backupManifestKey = newBMK
 	next.backupManifestKeyID = newBMKID
+	next.kekEpoch = newEpoch
 	next.dekSnapshot = append([]byte(nil), newWrappedDEK...)
 	km.state.Store(next)
 

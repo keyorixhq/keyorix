@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -371,6 +372,11 @@ func validateFilePermissions(cfg *config.Config, configPath string, forceAutoFix
 			mountedInput{"gRPC TLS key", securefiles.FilePermSpec{Path: keyPath, Mode: 0600}},
 		)
 	}
+	byo, err := byoServedPairInputs(cfg, mounted)
+	if err != nil {
+		return err
+	}
+	mounted = append(mounted, byo...)
 
 	if missingKeys != nil && dbAbsent {
 		return explicitFirstBootRefusal(missingKeys, !cfg.Security.EnableFilePermissionCheckImplicitDefault)
@@ -426,6 +432,35 @@ func explicitFirstBootRefusal(specs []securefiles.FilePermSpec, explicit bool) e
 type mountedInput struct {
 	label string
 	spec  securefiles.FilePermSpec
+}
+
+// byoServedPairInputs is the byo certificate pair as mounted inputs when it is the
+// pair the TLS listeners serve (server.certificates.source: byo with a TLS listener
+// enabled, ADR-126 2.5): the listener's own tls.cert_file/key_file are then not
+// served, so checking only them would leave the served key unaudited. The listener
+// pair stays checked; a byo path that is already one of them is not added twice.
+func byoServedPairInputs(cfg *config.Config, have []mountedInput) ([]mountedInput, error) {
+	if cfg.Server.Certificates.Source != config.CertSourceBYO || (!cfg.Server.HTTP.TLS.Enabled && !cfg.Server.GRPC.TLS.Enabled) {
+		return nil, nil
+	}
+	var out []mountedInput
+	for _, f := range []struct{ label, path string }{
+		{"byo TLS cert", cfg.Server.Certificates.BYO.CertFile},
+		{"byo TLS key", cfg.Server.Certificates.BYO.KeyFile},
+	} {
+		if f.path == "" {
+			continue // config validation requires both; never audit "." for an empty path
+		}
+		p, err := SafeFilePermPath(f.label, f.path)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(have, func(m mountedInput) bool { return m.spec.Path == p }) {
+			continue
+		}
+		out = append(out, mountedInput{f.label, securefiles.FilePermSpec{Path: p, Mode: 0600}})
+	}
+	return out, nil
 }
 
 // describeMountedInputMismatch is the warning for a mounted input that failed the

@@ -131,19 +131,29 @@ func (c *KeyorixCore) BeginMFAEnrollment(ctx context.Context, userID uint) (otpa
 	if err != nil {
 		return "", "", fmt.Errorf("failed to encrypt TOTP secret: %w", err)
 	}
-	if err := c.storage.UpsertMFASecret(ctx, &models.MFASecret{
-		UserID: userID, SecretEnc: ct, SecretMeta: meta, Activated: false, CreatedAt: c.now(),
-	}); err != nil {
-		// #2692: a concurrent ActivateMFA committed after the MFAEnabled read
-		// above; the conditional upsert left its activated secret alone, and the
-		// seed generated here must not reach the caller.
-		if errors.Is(err, storage.ErrMFASecretActivated) {
-			return "", "", ErrMFAAlreadyEnabled
-		}
-		return "", "", fmt.Errorf("failed to store TOTP secret: %w", err)
-	}
 	uid := userID
-	c.writeAuditEventFull(ctx, "mfa.enrolled", &uid, nil, nil, "", fmt.Sprintf("user %s began MFA enrolment", user.Username))
+	// The pending secret and its mfa.enrolled row commit together (#4718): a
+	// refused row stores no secret and the seed never reaches the caller.
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.UpsertMFASecret(ctx, &models.MFASecret{
+			UserID: userID, SecretEnc: ct, SecretMeta: meta, Activated: false, CreatedAt: c.now(),
+		}); err != nil {
+			// #2692: a concurrent ActivateMFA committed after the MFAEnabled read
+			// above; the conditional upsert left its activated secret alone, and the
+			// seed generated here must not reach the caller.
+			if errors.Is(err, storage.ErrMFASecretActivated) {
+				return ErrMFAAlreadyEnabled
+			}
+			return fmt.Errorf("failed to store TOTP secret: %w", err)
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.enrolled", &uid, nil, nil, "", fmt.Sprintf("user %s began MFA enrolment", user.Username))
+		return nil
+	}); err != nil {
+		if errors.Is(err, ErrMFAAlreadyEnabled) {
+			return "", "", ErrMFAAlreadyEnabled // unwrapped: the handler matches its text
+		}
+		return "", "", err
+	}
 	return key.URL(), key.Secret(), nil
 }
 
@@ -241,11 +251,14 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 	// pre-enrolment session live behind a reported success.
 	keepID, keepHash := c.resolveKeepSession(ctx, userID, keepSessionToken, "activate_mfa")
 	var ev sessionEvictions
+	uid := userID
 	// #G08: activating the secret, flipping MFAEnabled, and creating recovery codes must
 	// move together — a storage failure between any two of these previously left the
 	// account in an inconsistent state (e.g. MFAEnabled=true with no recovery codes ever
 	// issued, locking the user out with no fallback the moment their device is lost).
-	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	// The mfa.activated row commits with them (#4718): refused, MFA stays off and no
+	// recovery code is returned.
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// #2655: a conditional write pinned to the secret the code was just
 		// validated against. A BeginMFAEnrollment on another replica that
 		// replaced it in between (e.g. from a stolen session) matches zero rows;
@@ -272,7 +285,11 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 		}
 		var perr error
 		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
-		return retryablePurgeFault(perr)
+		if perr != nil {
+			return retryablePurgeFault(perr)
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.activated", &uid, nil, nil, "", fmt.Sprintf("user %s activated MFA", user.Username))
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -283,8 +300,6 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 	// it (delete-only, never a tombstone) so the next request re-reads the user
 	// instead of 403ing MFAEnrollmentRequired until the cache TTL lapses.
 	c.clearCachedTokens(keepHash)
-	uid := userID
-	c.writeAuditEventFull(ctx, "mfa.activated", &uid, nil, nil, "", fmt.Sprintf("user %s activated MFA", user.Username))
 	c.recheckMFAUpgradeGrace() // ADR-112 #2923: an admin's first factor ends the grace period now
 	return codes, nil
 }
@@ -330,40 +345,46 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 	// disable's own transaction (PURGE-TX-NOV-1): a failed purge refuses the disable.
 	keepID, keepHash := c.resolveKeepSession(ctx, userID, keepSessionToken, "disable_mfa")
 	var ev sessionEvictions
+	uid := userID
 	// #G08: flipping MFAEnabled and clearing the secret/recovery codes must move
 	// together — a storage failure between the two previously could leave MFAEnabled
 	// false while stale credential material survived (or vice versa), an inconsistent
-	// state the API nonetheless reported as a clean failure.
-	disable := func(tx storage.Storage) error {
-		if err := tx.SetUserMFAEnabled(ctx, userID, false); err != nil {
-			return err
+	// state the API nonetheless reported as a clean failure. The mfa.disabled row
+	// commits with them (#4718): a disable is a downgrade of the account's
+	// protection, not a revocation, so a refused row leaves MFA on.
+	disable := func(method string) func(tx storage.Storage, tgt auditTarget) error {
+		return func(tx storage.Storage, tgt auditTarget) error {
+			if err := tx.SetUserMFAEnabled(ctx, userID, false); err != nil {
+				return err
+			}
+			if err := tx.DeleteMFAForUser(ctx, userID); err != nil {
+				return err
+			}
+			var perr error
+			ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
+			if perr != nil {
+				return retryablePurgeFault(perr)
+			}
+			c.writeAuditEventFullOn(ctx, tgt, "mfa.disabled", &uid, nil, nil, "",
+				withReauthMethod(fmt.Sprintf("user %s disabled MFA", user.Username), method))
+			return nil
 		}
-		if err := tx.DeleteMFAForUser(ctx, userID); err != nil {
-			return err
-		}
-		var perr error
-		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, keepID)
-		return retryablePurgeFault(perr)
 	}
-	method := ""
-	if handled, err := c.reauthWithRecoveryCode(ctx, user, code, "disable", disable); handled {
+	if handled, err := c.reauthWithRecoveryCode(ctx, user, code, "disable", disable(reauthMethodRecoveryCode)); handled {
 		if err != nil {
 			return err
 		}
-		method = reauthMethodRecoveryCode
 	} else {
 		if err := c.requireReauth(ctx, user, reauthProof(code, password), "disable"); err != nil {
 			return err
 		}
-		if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return disable(tx) }); err != nil {
+		if err := c.withAuditedMutation(ctx, disable("")); err != nil {
 			return err
 		}
 	}
 	// Committed: evict the purged sessions from the auth cache.
 	c.finishSessionPurge(ctx, userID, ev, keepHash, "disable_mfa")
 	c.clearCachedTokens(keepHash) // #2978: same stale-MFAEnabled cache entry as ActivateMFA
-	uid := userID
-	c.writeAuditEventFull(ctx, "mfa.disabled", &uid, nil, nil, "", withReauthMethod(fmt.Sprintf("user %s disabled MFA", user.Username), method))
 	return nil
 }
 
@@ -399,33 +420,37 @@ func (c *KeyorixCore) RegenerateMFARecoveryCodes(ctx context.Context, userID uin
 	if err != nil {
 		return nil, err
 	}
+	uid := userID
 	// #G08: deleting the old codes and inserting the new set must move together — a
 	// storage failure between the two previously could leave the account with ZERO
 	// recovery codes (old set gone, new set never landed), an unsafe state the API
-	// nonetheless reported as a clean failure.
-	replace := func(tx storage.Storage) error {
-		if err := tx.DeleteMFARecoveryCodes(ctx, userID); err != nil {
-			return fmt.Errorf("failed to clear old recovery codes: %w", err)
+	// nonetheless reported as a clean failure. The row commits with them (#4718):
+	// refused, the old set stays and no new code is returned.
+	replace := func(method string) func(tx storage.Storage, tgt auditTarget) error {
+		return func(tx storage.Storage, tgt auditTarget) error {
+			if err := tx.DeleteMFARecoveryCodes(ctx, userID); err != nil {
+				return fmt.Errorf("failed to clear old recovery codes: %w", err)
+			}
+			if err := tx.CreateMFARecoveryCodes(ctx, userID, hashes); err != nil {
+				return err
+			}
+			c.writeAuditEventFullOn(ctx, tgt, "mfa.recovery_codes_regenerated", &uid, nil, nil, "",
+				withReauthMethod(fmt.Sprintf("user %s regenerated MFA recovery codes", user.Username), method))
+			return nil
 		}
-		return tx.CreateMFARecoveryCodes(ctx, userID, hashes)
 	}
-	method := ""
-	if handled, err := c.reauthWithRecoveryCode(ctx, user, code, "regenerate_recovery_codes", replace); handled {
+	if handled, err := c.reauthWithRecoveryCode(ctx, user, code, "regenerate_recovery_codes", replace(reauthMethodRecoveryCode)); handled {
 		if err != nil {
 			return nil, err
 		}
-		method = reauthMethodRecoveryCode
 	} else {
 		if err := c.requireReauth(ctx, user, reauthProof(code, password), "regenerate_recovery_codes"); err != nil {
 			return nil, err
 		}
-		if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return replace(tx) }); err != nil {
+		if err := c.withAuditedMutation(ctx, replace("")); err != nil {
 			return nil, fmt.Errorf("failed to store recovery codes: %w", err)
 		}
 	}
-	uid := userID
-	c.writeAuditEventFull(ctx, "mfa.recovery_codes_regenerated", &uid, nil, nil, "",
-		withReauthMethod(fmt.Sprintf("user %s regenerated MFA recovery codes", user.Username), method))
 	return codes, nil
 }
 
@@ -790,8 +815,24 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 	}
 	lc := c.newLoginCompletion(user)
 	lc.holdLoginSlots(heldSlot)
-	// A panic in the insert is denied like its error (#3277, mintLoginSession).
-	session, err := c.mintLoginSession(ctx, user.ID, userAgent, ip, false)
+	// The session and its login rows commit together (#4718): a row the audit log
+	// refuses leaves no session. A panic in the insert is denied like its error
+	// (#3277, mintAuditedLoginSession).
+	uid := user.ID
+	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+		if usedRecovery {
+			c.writeAuditEventFullOn(ctx, tgt, "mfa.recovery_used", &uid, nil, nil, ip, fmt.Sprintf("user %s used a recovery code", user.Username))
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.login_verified", &uid, nil, nil, ip, fmt.Sprintf("user %s passed MFA", user.Username))
+	})
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		// Not a credential verdict: the code matched and nothing was delivered. The
+		// TOTP step goes back (the same code works on retry within its window), the
+		// lockout counter stays as the credential check left it, and the held slots
+		// stay counted (the strict side). A recovery code stays spent.
+		c.releaseTOTPStepAfterRefusedLogin(ctx, user.ID, consumedTOTPStep)
+		return nil, user, UserIdentity{}, nil, err
+	}
 	if err != nil {
 		// #2567: VerifyMFACredentials already consumed the TOTP step (anti-replay)
 		// before this, independent mintSession/CreateSession call. A failure here
@@ -803,13 +844,11 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 		// retroactively weaken anti-replay for a step a LATER request already
 		// legitimately consumed.
 		//
-		// Not after a PANIC in the insert (#3277): the row's absence then rests
-		// on createSession's best-effort delete, which can fail, so the code
-		// that was accepted stays used and the user retries with the next one.
-		if consumedTOTPStep != nil && !errors.Is(err, ErrLoginWritePanicked) {
-			if _, rerr := c.storage.ReleaseTOTPStepIfUnchanged(ctx, user.ID, *consumedTOTPStep); rerr != nil {
-				log.Printf("VerifyMFALogin: failed to release TOTP step after mintSession failure for user %d: %v", user.ID, rerr)
-			}
+		// Not after a PANIC in the insert (#3277): a panic is a bug, not an
+		// ambiguous acknowledgement, so the code that was accepted stays used and
+		// the user retries with the next one.
+		if !errors.Is(err, ErrLoginWritePanicked) {
+			c.releaseTOTPStepAfterRefusedLogin(ctx, user.ID, consumedTOTPStep)
 		}
 		// #2894: the code matched, so count this exactly as a wrong code would be
 		// counted, and mark it post-verdict so VerifyMFA audits auth.login_error.
@@ -829,12 +868,21 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 			return c.storage.UpsertMFAStepupToken(ctx, user.ID, c.now().Add(c.mfaStepUpWindow()))
 		})
 	}
-	uid := user.ID
-	if usedRecovery {
-		c.writeAuditEventFull(ctx, "mfa.recovery_used", &uid, nil, nil, ip, fmt.Sprintf("user %s used a recovery code", user.Username))
-	}
-	c.writeAuditEventFull(ctx, "mfa.login_verified", &uid, nil, nil, ip, fmt.Sprintf("user %s passed MFA", user.Username))
 	return session, user, identity, lc, nil
+}
+
+// releaseTOTPStepAfterRefusedLogin gives back the TOTP step VerifyMFACredentials
+// consumed (step is nil for a recovery code) when the login was refused for a reason
+// that has nothing to do with the code (#2567). Best-effort and CAS-guarded: it
+// releases only if nothing has advanced the step since, and a failure is logged,
+// never returned in place of the refusal.
+func (c *KeyorixCore) releaseTOTPStepAfterRefusedLogin(ctx context.Context, userID uint, step *int64) {
+	if step == nil {
+		return
+	}
+	if _, err := c.storage.ReleaseTOTPStepIfUnchanged(ctx, userID, *step); err != nil {
+		log.Printf("VerifyMFALogin: failed to release TOTP step after the refused login of user %d: %v", userID, err)
+	}
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -1167,12 +1215,25 @@ func (c *KeyorixCore) requireReauth(ctx context.Context, user *models.User, code
 		}
 		return &reauthRejectedError{msg: "invalid code or password"}
 	}
-	c.clearLoginFailures(ctx, user)
+	// The re-auth is the caller's licence to change a factor: one that cannot be
+	// audited is not granted (#4718). The TOTP step or grant stays consumed
+	// (consume-first), and the refusal is a post-verdict fault like a failed
+	// consume above: audited mfa.error, counted, answered like a wrong code.
 	uid := user.ID
-	c.writeAuditEventFull(ctx, "mfa.reauth_verified", &uid, nil, nil, "",
-		fmt.Sprintf("user %s completed MFA re-authentication (phase: %s)", user.Username, phase))
+	if !c.writeAuditEventFull(ctx, "mfa.reauth_verified", &uid, nil, nil, "",
+		fmt.Sprintf("user %s completed MFA re-authentication (phase: %s)", user.Username, phase)) {
+		log.Printf("SECURITY: MFA re-authentication for user %d (phase %s): proof verified but its audit row was not recorded (reported to the caller as an invalid code)", user.ID, phase)
+		c.auditMFAError(ctx, user.ID, phase, errReauthAuditUnrecorded)
+		c.recordFailedLogin(ctx, user)
+		return &reauthRejectedError{msg: "invalid code or password"}
+	}
+	c.clearLoginFailures(ctx, user)
 	return nil
 }
+
+// errReauthAuditUnrecorded is requireReauth's mfa.error cause when its
+// mfa.reauth_verified row was refused.
+var errReauthAuditUnrecorded = errors.New("the mfa.reauth_verified audit row was not recorded")
 
 // generateRecoveryCodes returns n human-friendly codes and their SHA-256 hashes.
 func generateRecoveryCodes(n int) (codes, hashes []string, err error) {

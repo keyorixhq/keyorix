@@ -75,7 +75,10 @@ const (
 // the code with the login path's own check (consumeRecoveryCodeRecovering: the
 // conditional UPDATE ... WHERE used_at IS NULL), then runs effect. If the
 // consume or effect fails, the transaction rolls back: the code stays unused
-// and the factor stays as it was. A rolled-back code may be used again because
+// and the factor stays as it was. effect writes the change's audit row through
+// tgt (withAuditedMutation, #4718): a refused row is one more post-match failure,
+// so the change rolls back and the answer is the wrong-code one, counted, with
+// the code still unused. A rolled-back code may be used again because
 // nothing was done with it; that is why every refusal after the match answers
 // exactly like a wrong code (#2740 option C), counted toward the lockout
 // (#2888): a different answer would tell a guesser that an unused code was
@@ -90,7 +93,7 @@ const (
 // FIPS 140-only mode does not change this path: recovery codes are SHA-256,
 // as at login and step-up (mfa_fips.go). A TOTP-shaped input is never
 // recovery-shaped, so requireReauth's own FIPS refusal still answers it.
-func (c *KeyorixCore) reauthWithRecoveryCode(ctx context.Context, user *models.User, code, phase string, effect func(tx storage.Storage) error) (handled bool, err error) {
+func (c *KeyorixCore) reauthWithRecoveryCode(ctx context.Context, user *models.User, code, phase string, effect func(tx storage.Storage, tgt auditTarget) error) (handled bool, err error) {
 	if !user.MFAEnabled || !isRecoveryCodeShaped(code) {
 		return false, nil
 	}
@@ -131,11 +134,11 @@ func (c *KeyorixCore) reauthWithRecoveryCode(ctx context.Context, user *models.U
 // in effect comes back as an error after the match (#3277 class): the
 // transaction rolls back and the caller answers it like a wrong code, not with
 // the Recovery 500 a wrong code never gets.
-func (c *KeyorixCore) consumeRecoveryCodeAndApply(ctx context.Context, userID uint, code string, effect func(tx storage.Storage) error) (stage recoveryReauthStage, err error) {
+func (c *KeyorixCore) consumeRecoveryCodeAndApply(ctx context.Context, userID uint, code string, effect func(tx storage.Storage, tgt auditTarget) error) (stage recoveryReauthStage, err error) {
 	mu := c.loginFailureLock(userID)
 	mu.Lock()
 	defer mu.Unlock()
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) (ferr error) {
+	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) (ferr error) {
 		stage = recoveryStageStart
 		u, lerr := tx.LockUserForUpdate(ctx, userID)
 		if lerr != nil {
@@ -160,7 +163,7 @@ func (c *KeyorixCore) consumeRecoveryCodeAndApply(ctx context.Context, userID ui
 				ferr = fmt.Errorf("%w: factor change for user %d: %v", ErrLoginWritePanicked, userID, r)
 			}
 		}()
-		if eerr := effect(tx); eerr != nil {
+		if eerr := effect(tx, tgt); eerr != nil {
 			return eerr
 		}
 		stage = recoveryStageCommitted

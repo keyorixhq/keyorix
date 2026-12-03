@@ -315,7 +315,10 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 	// accumulate more orphaned rows).
 	firstEnrol := !wu.user.WebAuthnEnabled
 	var ev sessionEvictions
-	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	uid := userID
+	// The webauthn.registered row commits with the passkey (#4718): refused, no
+	// passkey is added.
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.CreateWebAuthnCredential(ctx, row); err != nil {
 			return fmt.Errorf("failed to store credential: %w", err)
 		}
@@ -330,16 +333,19 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 				return fmt.Errorf("failed to clear the owed MFA enrolment: %w", err)
 			}
 		}
-		if !firstEnrol {
-			return nil
+		if firstEnrol {
+			// The first passkey is a security upgrade: every pre-enrolment session and
+			// step-up grant ends with it, in this transaction (PURGE-TX-NOV-1), so a
+			// failed purge refuses the registration instead of leaving them live behind
+			// a reported success.
+			var perr error
+			if ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0); perr != nil {
+				return retryablePurgeFault(perr)
+			}
 		}
-		// The first passkey is a security upgrade: every pre-enrolment session and
-		// step-up grant ends with it, in this transaction (PURGE-TX-NOV-1), so a
-		// failed purge refuses the registration instead of leaving them live behind
-		// a reported success.
-		var perr error
-		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
-		return retryablePurgeFault(perr)
+		c.writeAuditEventFullOn(ctx, tgt, "webauthn.registered", &uid, nil, nil, "",
+			fmt.Sprintf("user %s registered passkey %q", wu.user.Username, name))
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -348,9 +354,6 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 		// authenticating on the next request rather than after the cache TTL.
 		c.finishSessionPurge(ctx, userID, ev, "", "webauthn_register")
 	}
-	uid := userID
-	c.writeAuditEventFull(ctx, "webauthn.registered", &uid, nil, nil, "",
-		fmt.Sprintf("user %s registered passkey %q", wu.user.Username, name))
 	c.recheckMFAUpgradeGrace() // ADR-112 #2923: an admin's first factor ends the grace period now
 	return row, nil
 }
@@ -382,9 +385,16 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 	// (fails closed, not a bypass, but still a real availability bug). The count
 	// read runs on the SAME tx handle so it sees the delete that just happened,
 	// not a stale pre-delete count.
+	//
+	// The webauthn.credential_removed row commits with the removal (#4718), fail
+	// closed like DisableMFA: removing a factor is the user's own re-authenticated
+	// change of the account's protection, not a revocation of someone else's
+	// access. (A passkey suspected cloned is disabled by the owed path,
+	// markWebAuthnCredentialClonedDisabled, never blocked by the audit log.)
 	var n int64
 	var ev sessionEvictions
-	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	uid := userID
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.DeleteWebAuthnCredential(ctx, userID, id); err != nil {
 			return err
 		}
@@ -393,19 +403,22 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 		if cerr != nil {
 			return cerr
 		}
-		if n != 0 {
-			return nil
+		if n == 0 {
+			if err := tx.SetUserWebAuthnEnabled(ctx, userID, false); err != nil {
+				return err
+			}
+			// Last passkey removed — security downgrade. Every session and step-up grant
+			// minted under WebAuthn enforcement ends with it, in this transaction
+			// (PURGE-TX-NOV-1, symmetric with FinishWebAuthnRegistration's purge on first
+			// enrolment): a failed purge refuses the removal.
+			var perr error
+			if ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0); perr != nil {
+				return retryablePurgeFault(perr)
+			}
 		}
-		if err := tx.SetUserWebAuthnEnabled(ctx, userID, false); err != nil {
-			return err
-		}
-		// Last passkey removed — security downgrade. Every session and step-up grant
-		// minted under WebAuthn enforcement ends with it, in this transaction
-		// (PURGE-TX-NOV-1, symmetric with FinishWebAuthnRegistration's purge on first
-		// enrolment): a failed purge refuses the removal.
-		var perr error
-		ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0)
-		return retryablePurgeFault(perr)
+		c.writeAuditEventFullOn(ctx, tgt, "webauthn.credential_removed", &uid, nil, nil, "",
+			fmt.Sprintf("user %d removed a passkey (%d remaining)", userID, n))
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -413,9 +426,6 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 		// Committed: evict the purged sessions from the auth cache.
 		c.finishSessionPurge(ctx, userID, ev, "", "webauthn_credential_removed")
 	}
-	uid := userID
-	c.writeAuditEventFull(ctx, "webauthn.credential_removed", &uid, nil, nil, "",
-		fmt.Sprintf("user %d removed a passkey (%d remaining)", userID, n))
 	return nil
 }
 
@@ -529,17 +539,24 @@ func (c *KeyorixCore) FinishWebAuthnReauth(ctx context.Context, userID uint, ses
 		Purpose:   models.MFAStepUpPurposeReauth,
 		ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 	}
-	if err := c.storage.CreateMFAStepUpGrant(ctx, grant); err != nil {
+	uid := userID
+	// The grant and its mfa.reauth_verified row commit together (#4718): a grant
+	// that cannot be audited is not issued.
+	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.CreateMFAStepUpGrant(ctx, grant); err != nil {
+			return err
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.reauth_verified", &uid, nil, nil, "",
+			fmt.Sprintf("user %s completed WebAuthn re-authentication", user.Username))
+		return nil
+	}); err != nil {
 		// #2894: the assertion already verified, so this is a post-verdict storage
-		// fault. Count it exactly as a failed assertion would be counted (the
-		// recordFailedLogin two branches up), or a correct assertion plus an
-		// injected fault here is the cheaper probe.
+		// fault (a refused audit row included). Count it exactly as a failed
+		// assertion would be counted (the recordFailedLogin two branches up), or a
+		// correct assertion plus an injected fault here is the cheaper probe.
 		return c.denyAfterCredentialMatched(ctx, user, fmt.Errorf("failed to record MFA reauth step-up: %w", err))
 	}
 	c.clearLoginFailures(ctx, user)
-	uid := userID
-	c.writeAuditEventFull(ctx, "mfa.reauth_verified", &uid, nil, nil, "",
-		fmt.Sprintf("user %s completed WebAuthn re-authentication", user.Username))
 	return nil
 }
 
@@ -731,8 +748,18 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	// #2936 item 4: the password step's slot (on the challenge) and Begin's (on
 	// the ceremony row) go back only if this login is delivered.
 	lc.holdLoginSlots(ch.LoginAttemptID, sess.LoginAttemptID)
-	// A panic in the insert is denied like its error (#3277, mintLoginSession).
-	session, err := c.mintLoginSession(ctx, ch.UserID, userAgent, ip, false)
+	// The session and its login row commit together (#4718): a row the audit log
+	// refuses leaves no session, and the refusal is not a credential verdict, so it
+	// is neither counted nor reported as one (the held slots stay counted). A panic
+	// in the insert is denied like its error (#3277, mintAuditedLoginSession).
+	uid := ch.UserID
+	session, err := c.mintAuditedLoginSession(ctx, ch.UserID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, "webauthn.login_verified", &uid, nil, nil, ip,
+			fmt.Sprintf("user %s passed WebAuthn", wu.user.Username))
+	})
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		return nil, wu.user, UserIdentity{}, nil, err
+	}
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, wu.user, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
@@ -767,9 +794,6 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 			ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 		})
 	})
-	uid := ch.UserID
-	c.writeAuditEventFull(ctx, "webauthn.login_verified", &uid, nil, nil, ip,
-		fmt.Sprintf("user %s passed WebAuthn", wu.user.Username))
 	return session, wu.user, identity, lc, nil
 }
 
@@ -931,8 +955,17 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 		lc.Failed(ctx)
 		return nil, resolved, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
 	}
-	// A panic in the insert is denied like its error (#3277, mintLoginSession).
-	session, err := c.mintLoginSession(ctx, resolved.ID, userAgent, ip, false)
+	// The session and its login row commit together (#4718), as in
+	// FinishWebAuthnLoginPending. A panic in the insert is denied like its error
+	// (#3277, mintAuditedLoginSession).
+	uid := resolved.ID
+	session, err := c.mintAuditedLoginSession(ctx, resolved.ID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, "webauthn.passwordless_login", &uid, nil, nil, ip,
+			fmt.Sprintf("user %s logged in passwordlessly via WebAuthn", resolved.Username))
+	})
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		return nil, resolved, UserIdentity{}, nil, err
+	}
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, resolved, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
@@ -960,9 +993,6 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 			ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 		})
 	})
-	uid := resolved.ID
-	c.writeAuditEventFull(ctx, "webauthn.passwordless_login", &uid, nil, nil, ip,
-		fmt.Sprintf("user %s logged in passwordlessly via WebAuthn", resolved.Username))
 	return session, resolved, identity, lc, nil
 }
 
@@ -1044,11 +1074,33 @@ func (c *KeyorixCore) rejectIfCloned(ctx context.Context, userID uint, cred port
 // caller's own fetched, owned row (rejectIfCloned's GetWebAuthnCredentialByCredID
 // call scopes ownership by construction; MarkWebAuthnCredentialClonedByLookup
 // below does the same for a caller that only has (credentialID, userID)).
+//
+// The disable is a protective revocation, so its row is owed (#4718,
+// withOwedAuditMutation): the disable commits with a pending_audit_events record
+// of the row even when the audit log refuses it, and is never blocked or rolled
+// back by the audit log.
 func (c *KeyorixCore) markWebAuthnCredentialClonedDisabled(ctx context.Context, row *models.WebAuthnCredential, ip string) error {
+	uid := row.UserID
+	cloneRow := func(tgt auditTarget, outcome string) {
+		c.writeAuditEventFullOn(ctx, tgt, EventWebAuthnCloneDetected, &uid, nil, nil, ip,
+			fmt.Sprintf("authentication refused for user %d: signature-counter regression (possible cloned authenticator) — %s", row.UserID, outcome))
+	}
+	var matched bool
 	// #2700: write `disabled` alone. The previous full-row Save re-INSERTED a
 	// passkey the user had concurrently deleted (WebAuthnCredential is hard-
 	// deleted, so Save's 0-rows fallback upserts it back).
-	matched, err := c.storage.DisableWebAuthnCredential(ctx, row.ID)
+	err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		var derr error
+		if matched, derr = tx.DisableWebAuthnCredential(ctx, row.ID); derr != nil {
+			return derr
+		}
+		outcome := "credential disabled pending re-registration"
+		if !matched {
+			outcome = "credential was already deleted — nothing left to disable"
+		}
+		cloneRow(tgt, outcome)
+		return nil
+	})
 
 	// #2836: the clone-detected audit is written UNCONDITIONALLY, before any
 	// branch can return. The signature-counter regression is a fact about this
@@ -1073,18 +1125,11 @@ func (c *KeyorixCore) markWebAuthnCredentialClonedDisabled(ctx context.Context, 
 	// there is exactly one incident to record — emitting two events would let an
 	// incident count double. The mfa.error/mfa.failed split exists for the
 	// opposite case, where no verdict was reached at all.
-	outcome := "credential disabled pending re-registration"
-	switch {
-	case err != nil:
-		outcome = fmt.Sprintf("credential could NOT be disabled (storage error: %v) — it may still be usable, treat as unmitigated", err)
-	case !matched:
-		outcome = "credential was already deleted — nothing left to disable"
-	}
-	uid := row.UserID
-	c.writeAuditEventFull(ctx, EventWebAuthnCloneDetected, &uid, nil, nil, ip,
-		fmt.Sprintf("authentication refused for user %d: signature-counter regression (possible cloned authenticator) — %s", row.UserID, outcome))
-
+	//
+	// The disable itself failed, so nothing committed and nothing is owed: the
+	// incident is still recorded, on its own.
 	if err != nil {
+		cloneRow(c.auditNow(), fmt.Sprintf("credential could NOT be disabled (storage error: %v) — it may still be usable, treat as unmitigated", err))
 		return err
 	}
 	if !matched {

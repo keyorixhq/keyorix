@@ -1,0 +1,13 @@
+diff --git a/internal/connect/awssm.go b/internal/connect/awssm.go
+index a7d093d76..ac7f37d44 100644
+--- a/internal/connect/awssm.go
++++ b/internal/connect/awssm.go
+@@ -130,7 +130,7 @@ func (c *AWSSecretsManagerConnector) client(ctx context.Context) (smSecretGetter
+ // exact client this backend uses, not a re-built copy of its transport.
+ func awsSMHTTPClient() *http.Client {
+ 	return &http.Client{
+-		Transport:     newConnectHardenedTransport(awsBaseTransport()),
++		Transport:     awsBaseTransport(),
+ 		CheckRedirect: refuseRedirect,
+ 	}
+ }

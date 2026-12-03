@@ -40,14 +40,17 @@ config directory (~/.config on Linux, ~/Library/Application Support on macOS).
 
 The password is read from KEYORIX_PASSWORD or the file named by KEYORIX_PASSWORD_FILE,
 then from a no-echo prompt. It is never taken from the command line (visible in ps and
-shell history). With no terminal and neither variable set, login stops with an error.
+shell history). With no terminal and neither variable set, login reads the password from
+the first line of stdin (keyorix login ... < password-file); it stops with an error only
+when stdin holds no password.
 
 When the account has TOTP multi-factor authentication enabled, /auth/login answers with a
 second-factor challenge instead of a token; login then asks for an authenticator code (or
 an unused recovery code) and completes the challenge via POST /auth/mfa/verify. To
 supply it non-interactively set KEYORIX_MFA_CODE, or KEYORIX_MFA_CODE_FILE to a file that
 holds it; a code on the command line would show in ps and in shell history, so it is
-never accepted there. The code is used for that one request only: it is never echoed, never
+never accepted there. Unlike the password, the code has no stdin form: with no terminal
+and neither variable set, login stops with an error naming KEYORIX_MFA_CODE. The code is used for that one request only: it is never echoed, never
 logged, and never written to the credential file.`,
 	RunE: runLogin,
 }
@@ -325,10 +328,10 @@ func resolveMFACode(cmd *cobra.Command) (string, error) {
 	} else if found {
 		return strings.TrimSpace(c), nil
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		return "", fmt.Errorf("this account requires a second factor and there is no terminal to prompt on: set KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE) to an authenticator or recovery code")
 	}
-	code, err := promptPassword("Authenticator code (or an unused recovery code): ")
+	code, err := promptSecretLine("Authenticator code (or an unused recovery code): ")
 	if err != nil {
 		return "", fmt.Errorf("read second-factor code: %w", err)
 	}
@@ -482,15 +485,28 @@ func promptLine(prompt string) (string, error) {
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
+// Seams for the no-echo path: tests replace them to stand in for a terminal on stdin.
+var (
+	stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	readHiddenLine  = func() ([]byte, error) { return term.ReadPassword(int(os.Stdin.Fd())) }
+)
+
 func promptPassword(prompt string) (string, error) {
 	fmt.Fprint(os.Stderr, prompt)
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		return promptLine("")
 	}
-	b, err := term.ReadPassword(int(os.Stdin.Fd()))
+	b, err := readHiddenLine()
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// promptSecretLine reads a second-factor or recovery code: hidden on a terminal, a plain
+// line from a pipe or file. It is promptPassword under a name that fits a code; use it for
+// every prompt whose answer is a credential but not a password.
+func promptSecretLine(prompt string) (string, error) {
+	return promptPassword(prompt)
 }

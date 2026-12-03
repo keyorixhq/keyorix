@@ -696,6 +696,7 @@ func (c *KeyorixCore) revokeInvitationMembershipRow(ctx context.Context, inv *mo
 		return false
 	}
 	complete = true
+	settleRevert := func() {}
 	err := c.storage.WithNamedLock(ctx, membershipLockKey(projectID, userID), func(ctx context.Context) error {
 		m, err := c.storage.GetActiveProjectMembership(ctx, projectID, userID)
 		if err != nil {
@@ -707,7 +708,7 @@ func (c *KeyorixCore) revokeInvitationMembershipRow(ctx context.Context, inv *mo
 		revokedAt := c.now()
 		// revertFailedActivation audits its own failure (MANUAL CLEANUP REQUIRED)
 		// and reports nothing, so the outcome is read back under the same lock.
-		c.revertFailedActivation(ctx, m, MembershipRevoked,
+		settleRevert = c.revertFailedActivation(ctx, m, MembershipRevoked,
 			membershipStamps{ActivatedAt: m.ActivatedAt, RevokedAt: &revokedAt})
 		if _, err := c.storage.GetActiveProjectMembership(ctx, projectID, userID); err == nil {
 			complete = false // still live
@@ -716,6 +717,7 @@ func (c *KeyorixCore) revokeInvitationMembershipRow(ctx context.Context, inv *mo
 		}
 		return nil
 	})
+	settleRevert() // the owed row, after the membership lock (F6)
 	if err != nil {
 		return fail(err)
 	}

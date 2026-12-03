@@ -1,0 +1,30 @@
+http:
+    enabled: true
+    host: ""
+    port: "8080"
+    protocol_versions: []
+    tls:
+        enabled: false
+        cert_file: ""
+        key_file: ""
+        allowed_ciphers: []
+    ratelimit:
+        enabled: false
+        requests_per_second: 0
+        burst: 0
+grpc:
+    enabled: false
+    host: ""
+    port: ""
+    protocol_versions: []
+    tls:
+        enabled: false
+        cert_file: ""
+        key_file: ""
+        allowed_ciphers: []
+    ratelimit:
+        enabled: false
+        requests_per_second: 0
+        burst: 0
+---
+validate: ok

@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/awssource/aws.go b/migrate/internal/awssource/aws.go
+index c90ae6767a..a9e48cb3a7 100644
+--- a/migrate/internal/awssource/aws.go
++++ b/migrate/internal/awssource/aws.go
+@@ -143,7 +143,7 @@ func sdkSafeError(ctx context.Context, err error, what string) error {
+ 	if ctxErr := ctx.Err(); ctxErr != nil {
+ 		return fmt.Errorf("%s: %w", what, ctxErr)
+ 	}
+-	if re, ok := errors.AsType[*awshttp.ResponseError](err); ok && re.HTTPStatusCode() != 0 {
++	if re, ok := errors.AsType[*awshttp.ResponseError](err); false && ok && re.HTTPStatusCode() != 0 {
+ 		return fmt.Errorf("%s: unexpected response, status %d", what, re.HTTPStatusCode())
+ 	}
+ 	return fmt.Errorf("%s: %w", what, err)

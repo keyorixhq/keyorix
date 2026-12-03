@@ -84,8 +84,11 @@ func TestExpireSetupToken_Invariant_ExactlyOneAuditEventWithCorrectActor(t *test
 			ms.On("GetSetupTokenByID", actorCtx, tok.ID).Return(tok, nil)
 			ms.On("MarkSetupTokenExpired", actorCtx, tok.ID).Return(nil)
 
+			// #4718: the expiry is a revocation whose row is owed: recorded in its
+			// transaction, then appended on the owed write's own bounded context.
+			ms.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil).Maybe()
 			var captured *models.AuditEvent
-			ms.On("LogAuditEvent", actorCtx, mock.AnythingOfType("*models.AuditEvent")).
+			ms.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).
 				Run(func(args mock.Arguments) { captured = args.Get(1).(*models.AuditEvent) }).
 				Return(nil)
 

@@ -5,7 +5,8 @@ entry says what you see, whether data or access decisions are affected, the work
 is tracked and when the fix is due. Every entry was re-checked against `origin/main`
 (`95085b82b`, 2026-12-01) in the code or the test named in it; the anomaly-detection,
 password-KEK salt and CAPTCHA entries were checked against `7d6f84d9d` (2026-12-02). Update
-this page when a decision lands.
+this page when a decision lands. Items that were limitations and are now fixed are in the last
+section, with the release that contains the fix.
 
 The status of every runbook gap, with the command or test that proves it, is in
 [pilot-runbook-gaps.md](pilot-runbook-gaps.md).
@@ -22,6 +23,20 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Workaround: keep running on the broken chain, or restore a known-good archive
     ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 7 and 8).
   - Tracked: #4824. Fix trigger: none set.
+- **`admin init` on PostgreSQL is not in the audit chain when the schema does not exist yet.**
+  Every other run of `admin init`, and every `admin migrate`, is recorded strictly: if the audit
+  event cannot be written the command exits non-zero, and running it again records it (both are
+  safe to re-run). Neither can write its event before it acts: init runs before the chain exists,
+  and the audit write of migrate opens the database the same way the migration does.
+  - You see: `note: not recorded to the audit chain: the database has no schema yet` from
+    `keyorix-server admin init`.
+  - Data or access: none. Init leaves a PostgreSQL database alone until `admin migrate`, and
+    writing the event would create the schema. The next `keyorix-server admin migrate` creates
+    the schema and records its own event.
+  - Workaround: none needed; the init run is visible only in your shell history or deployment
+    logs.
+  - Tracked: by design, pinned by `TestAdminInit_PostgresWithoutSchema_UnrecordedByDesign`
+    (`server/admin`, needs `KEYORIX_TEST_PG_DSN`). Fix trigger: none set.
 - **No command reverses a DEK rotation.**
   - You see: `keyorix-server admin encryption --help` lists no such command.
   - Data or access: none until you need to go back; going back loses the writes made since.
@@ -45,6 +60,48 @@ The status of every runbook gap, with the command or test that proves it, is in
     directory before its first start ([multi-replica-keys.md](../multi-replica-keys.md)), or
     use the `file` or `env` key provider, which needs no salt (ADR-039).
   - Tracked: ADR-039, "Deferred". Fix trigger: none set.
+- **PostgreSQL has no audit high-water witness: a whole-trail rollback of the database is not
+  detected.** The host witness file (`.audit-highwater-witness`) exists only for SQLite installs
+  (`wireAuditHighWaterWitness` sets it for `storage.type` `local` or `sqlite`, next to the database
+  file). On PostgreSQL, restoring an older snapshot of the whole database puts back every audit row,
+  checkpoint and verification state together, so everything agrees with itself, and nothing outside
+  the database says the trail went back. `accept-loss` step 6 cannot run on PostgreSQL either.
+  - You see: nothing. `audit verify` reports `VALID` on a rolled-back database.
+  - Data or access: no data changes by itself; the guarantee that the audit trail cannot be rolled
+    back without notice does not hold on PostgreSQL.
+  - Workaround: restrict who can restore or overwrite the PostgreSQL database; the table in
+    [audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 8 ("Whole-trail
+    rollback") lists what is and is not detected.
+  - Tracked: [#5016](https://github.com/keyorixhq/keyorix/issues/5016). Fix trigger (Andrei,
+    2026-12-02): SQLite-only for now; the PostgreSQL witness needs an ADR on where it lives first.
+- **A replica that missed `rotate-kek` is not refused and leaves `audit verify` BROKEN.** With
+  several replicas, one that still has the key files and passphrase from before `admin encryption
+  rotate-kek` starts and serves, because the DEK and its epoch did not change. It writes a
+  checkpoint and verification state signed under the old key.
+  - You see: on that replica `SECURITY: audit verification state discontinuity (other key epoch)`;
+    on every replica of the new key set, `Audit chain: BROKEN` with the same reason, a sticky alarm.
+  - Data or access: no row is lost or changed; secrets and sign-in keep working. The audit status
+    stays BROKEN.
+  - Workaround: after `rotate-kek`, copy the new key files and the new passphrase to **every**
+    replica before any of them starts, and delete the old ones
+    ([key-rotation-runbook.md](key-rotation-runbook.md)).
+  - Tracked: [#4992](https://github.com/keyorixhq/keyorix/issues/4992). Fix trigger: a replica whose
+    audit key does not match the database's refuses to start; remove this entry when #4992 closes.
+- **An older binary's `encryption rotate --confirm` still succeeds against a newer database.** The
+  database's schema-epoch check stops an older server and `admin migrate`, but not the rotation
+  command: a v0.96.x `keyorix-server admin encryption rotate --confirm` against a v0.97 database
+  exits 0 with `DEK rotated successfully`, writes no audit event, and leaves the key-set manifest
+  and the DEK epoch out of step, so the current servers then refuse to start.
+  - You see: on the older binary, `note: could not record this action to the audit chain` after the
+    success line; later `key file consistency: key material does not match the key-set manifest`
+    or `refusing to start: this server's DEK is not the DEK the database is encrypted under`.
+  - Data or access: replicas with the old key set cannot read the swept rows; if one of them writes
+    after the rotation, only restoring the pre-rotation archive recovers.
+  - Workaround: rotate only with the same version as the running servers (check `keyorix-server
+    admin version`). If it happened, follow the "Rotated with an older admin binary" row of the
+    failure table in [key-rotation-runbook.md](key-rotation-runbook.md).
+  - Tracked: [key-rotation-runbook.md](key-rotation-runbook.md) section 2, step 7, and
+    [pg-pilot-proof.md](../operations/pg-pilot-proof.md) section 5.2. Fix trigger: none set.
 
 ## Emergency access
 
@@ -141,3 +198,24 @@ The status of every runbook gap, with the command or test that proves it, is in
   ([SUPPORT.md](../../SUPPORT.md), [SECURITY.md](../../SECURITY.md#supported-versions-pre-10)).
   - Workaround: for Medium and Low fixes, upgrade to the current minor.
   - Tracked: ADR-067. Fix trigger: v1.0, the first LTS.
+
+## Fixed: no longer limitations
+
+Five cross-replica races (R1.13) were open limitations in earlier lists. On 2026-12-02 all five
+issues are closed and their two-replica PostgreSQL tests run on `origin/main`, with no skip. Each
+race left a live child row (a share, an ACL grant, a lease, an environment) under a parent that a
+concurrent delete had just removed. Each is fixed from the first release that contains
+[#2785](https://github.com/keyorixhq/keyorix/pull/2785), **v0.96.0**: the write and a re-read of
+the parent `FOR SHARE` now happen in one transaction, and the write rolls back if the parent is
+gone (`INV-STORE-21`). If you run v0.95.x or older, upgrade to v0.96.0 or later.
+
+| Issue | Race | Fixed in |
+|---|---|---|
+| [#2646](https://github.com/keyorixhq/keyorix/issues/2646) | `ShareSecret` vs `DeleteSecret`: a live share on a deleted secret | v0.96.0 |
+| [#2647](https://github.com/keyorixhq/keyorix/issues/2647) | `ShareSecretWithGroup` vs `DeleteSecret`: a live group share on a deleted secret | v0.96.0 |
+| [#2649](https://github.com/keyorixhq/keyorix/issues/2649) | `GrantSecretACL` vs `DeleteSecret`: an ACL grant on a deleted secret | v0.96.0 for the `DeleteSecret` race; the second variant the issue names, a grant racing `RemoveProjectMember` (#4533), is fixed in v0.97.0 |
+| [#2652](https://github.com/keyorixhq/keyorix/issues/2652) | `IssueLease` vs `DeleteProject`: an active, never-revoked credential under a deleted project | v0.96.0 |
+| [#2656](https://github.com/keyorixhq/keyorix/issues/2656) | `RestoreEnvironment` vs `DeleteProject`: a live environment under a deleted project | v0.96.0 |
+
+The release is the first tag that contains the fix commit (`git tag --contains`), not the date
+the issue was closed (#2646 was closed on 2026-11-20, after v0.96.0 shipped).

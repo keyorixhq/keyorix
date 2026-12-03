@@ -321,11 +321,12 @@ func TestTimingEqualization_EveryPreCompareEarlyReturnSpendsDummy(t *testing.T) 
 // wrong one (#2888).
 func TestTimingEqualization_RequireReauthPostVerdictFailureCountsTowardLockout(t *testing.T) {
 	t.Parallel()
-	const want = 2
+	const want = 3
 	got := countFuncBodySelectorCalls(t, "mfa.go", "requireReauth", "recordFailedLogin")
 	if got != want {
 		t.Errorf("requireReauth has %d recordFailedLogin call(s), want %d: once in the\n"+
-			"postVerdictErr branch (credential correct, consumption write failed) and once\n"+
+			"postVerdictErr branch (credential correct, consumption write failed), once\n"+
+			"when its mfa.reauth_verified row is refused (credential correct, #4718) and once\n"+
 			"in the wrong-credential path (#2888, INV-CORE-mfa-replay-consume-fail-counts-lockout)",
 			got, want)
 	}

@@ -2789,6 +2789,26 @@ export interface paths {
         patch: operations["setSecretAutoRotate"];
         trace?: never;
     };
+    "/api/v1/secrets/{id}/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set or clear a secret's soft-delete retention override
+         * @description Overrides, for this secret only, how many days it stays restorable after a soft delete (the server-wide soft_delete.retention_days applies otherwise). `retention_override_days` of 0 clears the override. Requires secrets.manage at the secret's scope. The change commits together with its audit row; if the audit log cannot take the row, nothing is changed and the answer is 503.
+         */
+        patch: operations["setSecretRetentionOverride"];
+        trace?: never;
+    };
     "/api/v1/secrets/{id}/audit": {
         parameters: {
             query?: never;
@@ -5656,9 +5676,19 @@ export interface components {
             /** @description How many of `failed` are retryable outages. */
             retryable?: number;
         };
+        BulkRotateError: {
+            secret_id?: number;
+            name?: string;
+            error?: string;
+            /**
+             * @description Stable class of the failure; branch on it, never on `error`. audit_unavailable and storage_unavailable are retryable outages: nothing was rotated for that item and the call can be repeated.
+             * @enum {string}
+             */
+            code?: "secret_not_found" | "not_a_secret" | "no_rotation_config" | "value_generation_failed" | "permission_denied" | "rotation_failed" | "audit_unavailable" | "storage_unavailable";
+        };
         BulkRotateResult: {
             triggered?: number[];
-            failed?: components["schemas"]["BulkOpError"][];
+            failed?: components["schemas"]["BulkRotateError"][];
             total?: number;
         };
         SecretRenameOutcome: {
@@ -6576,6 +6606,24 @@ export interface components {
         };
         /** @description The change was refused because its audit row could not be recorded (AUDIT-503-MAP-1). Security-relevant mutations (role and permission grants, group and project membership, shares, machine identities, user lifecycle, policies, ...) commit together with their audit row; when the audit log cannot take the row the transaction rolls back and NOTHING was changed. The answer is 503 with a `Retry-After` header (seconds) and the stable `error` code `audit_unavailable`; `message` is a fixed sentence. The request is safe to retry unchanged once the audit log is back. A revocation is never refused for this reason (its audit row is owed, not required). The suspend endpoints that clear synced copies keep their own code, `SuspendAuditUnavailable`. The gRPC twin is `Unavailable` with the same message. */
         AuditUnavailable: {
+            headers: {
+                /** @description Seconds to wait before retrying. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    success?: boolean;
+                    /** @description Always 503. */
+                    code?: number;
+                    /** @description Always `audit_unavailable`. */
+                    error?: string;
+                    message?: string;
+                };
+            };
+        };
+        /** @description The export was refused because its audit row could not be recorded (#4721): an export is delivered only after the row recording it is committed, so on this answer NOTHING was sent. Same shape as AuditUnavailable: 503, a `Retry-After` header (seconds), the stable `error` code `audit_unavailable` and a fixed `message`. Retry unchanged once the audit log is back. */
+        ExportAuditUnavailable: {
             headers: {
                 /** @description Seconds to wait before retrying. */
                 "Retry-After"?: number;
@@ -7822,6 +7870,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     getProjectDrift: {
@@ -8741,6 +8790,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuditUnavailable"];
         };
     };
     restoreEnvironment: {
@@ -9177,6 +9227,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     deleteRejectionReasonTemplate: {
@@ -10901,6 +10952,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuditUnavailable"];
         };
     };
     removeSecretDependency: {
@@ -10925,6 +10977,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuditUnavailable"];
         };
     };
     getSecretImpact: {
@@ -11311,6 +11364,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuditUnavailable"];
         };
     };
     listFolders: {
@@ -11374,6 +11428,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             503: components["responses"]["AuthorizeUnavailable"];
         };
     };
@@ -11461,6 +11516,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     deleteSecretTemplate: {
@@ -11588,7 +11644,63 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            503: components["responses"]["Error"];
+            /** @description Retryable refusal with a `Retry-After` header (seconds); the body's `error` says which. `audit_unavailable`: the audit row of an enable, a change of the spec or a backend bind could not be recorded, so nothing was changed (see the AuditUnavailable response). Clearing an existing backend binding is never refused for this reason: it is applied and its audit row is owed. `storage_unavailable`: a read the request needed failed. Branch on `error`, not on `message`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        /** @description Always 503. */
+                        code?: number;
+                        /** @enum {string} */
+                        error?: "audit_unavailable" | "storage_unavailable";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    setSecretRetentionOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Days; 0 clears the override. */
+                    retention_override_days: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Envelope `{data, message}`. `data` is `{secret_id, retention_override_days}`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: {
+                            secret_id?: number;
+                            retention_override_days?: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["AuditUnavailable"];
         };
     };
     getSecretAuditTrail: {
@@ -11990,6 +12102,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["ExportAuditUnavailable"];
         };
     };
     listDynamicSecretConfigs: {
@@ -13522,6 +13635,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     deleteGroup: {
@@ -14317,6 +14431,7 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            503: components["responses"]["ExportAuditUnavailable"];
         };
     };
     searchAuditLogs: {
@@ -14741,6 +14856,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     deleteAlertEscalationPolicy: {
@@ -14895,6 +15011,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     deleteNotificationChannel: {
@@ -15330,6 +15447,7 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            503: components["responses"]["ExportAuditUnavailable"];
         };
     };
     verifyComplianceEvidence: {

@@ -25,14 +25,21 @@ import (
 func FuzzCredstoreLoad(f *testing.F) {
 	valid := []byte("server_url: https://example.test\ntoken: tok-abc\n")
 
-	f.Add(valid, uint32(0o600))                             // valid file, narrow (correct) permissions
-	f.Add(valid, uint32(0o644))                             // world-readable
-	f.Add(valid, uint32(0o640))                             // group-readable
-	f.Add(valid, uint32(0o666))                             // world-writable
-	f.Add(valid, uint32(0o777))                             // fully open
-	f.Add([]byte{}, uint32(0o600))                          // empty file, narrow permissions
-	f.Add([]byte("not: [valid yaml"), uint32(0o600))        // garbage/malformed YAML, narrow permissions
-	f.Add([]byte("\x00\x01\xff\xfe binary"), uint32(0o600)) // binary garbage, narrow permissions
+	f.Add(valid, uint32(0o600))                                                    // valid file, narrow (correct) permissions
+	f.Add(valid, uint32(0o644))                                                    // world-readable
+	f.Add(valid, uint32(0o640))                                                    // group-readable
+	f.Add(valid, uint32(0o666))                                                    // world-writable
+	f.Add(valid, uint32(0o777))                                                    // fully open
+	f.Add(valid, uint32(0o400))                                                    // owner read-only: narrow, must load
+	f.Add(valid, uint32(0o700))                                                    // owner rwx: narrow, must load
+	f.Add(valid, uint32(0o604))                                                    // other-readable only
+	f.Add(valid, uint32(0o610))                                                    // group-executable only
+	f.Add(valid, uint32(0o602))                                                    // other-writable only
+	f.Add(valid, uint32(0o620))                                                    // group-writable only
+	f.Add([]byte("server_url: https://example.test\ntoken: [1]\n"), uint32(0o600)) // type error after a field was already decoded
+	f.Add([]byte{}, uint32(0o600))                                                 // empty file, narrow permissions
+	f.Add([]byte("not: [valid yaml"), uint32(0o600))                               // garbage/malformed YAML, narrow permissions
+	f.Add([]byte("\x00\x01\xff\xfe binary"), uint32(0o600))                        // binary garbage, narrow permissions
 
 	f.Fuzz(func(t *testing.T, data []byte, modeBits uint32) {
 		dir := t.TempDir()
@@ -54,6 +61,18 @@ func FuzzCredstoreLoad(f *testing.F) {
 		}
 		if perm&0o077 != 0 && err == nil {
 			t.Fatalf("Load succeeded on a file with permissions %#o (wider than 0600), want a refusal", perm)
+		}
+
+		// Accept direction: a valid file whose group and other bits are clear and which the
+		// owner can read must load, with the stored values (a Load that refuses everything,
+		// or drops the fields, would otherwise pass every refusal check above).
+		if string(data) == string(valid) && perm&0o077 == 0 && perm&0o400 != 0 {
+			if err != nil {
+				t.Fatalf("Load refused a valid file at permissions %#o: %v", perm, err)
+			}
+			if creds.ServerURL != "https://example.test" || creds.Token != "tok-abc" {
+				t.Fatalf("Load returned %+v for a valid file, want server https://example.test token tok-abc", creds)
+			}
 		}
 
 		// Symlink case: a link at the final path component pointing at the same

@@ -1,0 +1,13 @@
+diff --git a/internal/connect/awssm.go b/internal/connect/awssm.go
+index a7d093d76..0817245cd 100644
+--- a/internal/connect/awssm.go
++++ b/internal/connect/awssm.go
+@@ -176,7 +176,7 @@ func requireHTTP200(o *secretsmanager.Options) {
+ 	if inner == nil {
+ 		inner = http.DefaultClient
+ 	}
+-	o.HTTPClient = status200Client{inner: inner}
++	o.HTTPClient = inner
+ }
+ 
+ // sdkSafeError wraps the SDK's GetSecretValue error for the caller. When the SDK received an

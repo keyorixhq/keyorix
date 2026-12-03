@@ -14,6 +14,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 
 	"github.com/keyorixhq/keyorix/internal/core/dsn"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
@@ -70,14 +71,17 @@ const mongoConnectTimeout = 10 * time.Second
 
 // connectMongoAdmin opens Issue's admin connection. A variable so tests can hand Issue
 // a client whose library panics (see openMySQLAdmin).
-var connectMongoAdmin = connectMongo
+var connectMongoAdmin = connectMongoTracked
 
 func (e *MongoEngine) Issue(ctx context.Context, adminDSN, creationTemplate string, _ time.Duration) (Credential, string, error) {
 	roles, err := parseMongoRoles(creationTemplate)
 	if err != nil {
 		return Credential{}, "", err
 	}
-	client, err := connectMongoAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport)
+	// Registered first so it runs last, after Disconnect (see ConnTracker).
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	client, err := connectMongoAdmin(ctx, adminDSN, e.allowPrivateNetwork, e.allowInsecureTransport, tracker)
 	if err != nil {
 		return Credential{}, "", err
 	}
@@ -127,7 +131,9 @@ func (e *MongoEngine) Revoke(ctx context.Context, adminDSN, roleName string) err
 		revokeURI, insecureDropped = mongoURIWithoutInsecureTLS(adminDSN)
 	}
 	revokeURI, removed := stripMongoRevokeOptions(revokeURI)
-	client, err := connectMongo(ctx, revokeURI, e.allowPrivateNetwork, e.allowInsecureTransport)
+	tracker := &ConnTracker{}
+	defer tracker.ReleaseOnPanic()()
+	client, err := connectMongoTracked(ctx, revokeURI, e.allowPrivateNetwork, e.allowInsecureTransport, tracker)
 	if err != nil {
 		if _, refused := errors.AsType[*dsn.ForbiddenOptionError](err); refused {
 			return err
@@ -233,6 +239,12 @@ func parseMongoRoles(template string) ([]any, error) {
 // driver — defense-in-depth on top of options.SetDialer below, which still
 // re-validates the actual per-server dial regardless of discovery mode.
 func connectMongo(ctx context.Context, adminDSN string, allowPrivateNetwork, allowInsecureTransport bool) (*mongo.Client, error) {
+	return connectMongoTracked(ctx, adminDSN, allowPrivateNetwork, allowInsecureTransport, nil)
+}
+
+// connectMongoTracked is connectMongo with the dialed connections recorded in tracker
+// (nil: not recorded), so the caller can close them if the driver panics.
+func connectMongoTracked(ctx context.Context, adminDSN string, allowPrivateNetwork, allowInsecureTransport bool, tracker *ConnTracker) (*mongo.Client, error) {
 	connectCtx, cancel := context.WithTimeout(ctx, mongoConnectTimeout)
 	defer cancel()
 
@@ -289,8 +301,13 @@ func connectMongo(ctx context.Context, adminDSN string, allowPrivateNetwork, all
 		}
 		log.Printf("WARNING: mongodb admin_dsn host %q has tlsInsecure=true: the server certificate is not verified; dynamic_secrets.insecure_allow_plaintext_dynamic_secret_transport is explicitly enabled", u.Hostname())
 	}
-	if !allowPrivateNetwork {
-		opts = opts.SetDialer(guard.Dial)
+	switch {
+	case !allowPrivateNetwork:
+		opts = opts.SetDialer(DialerFunc(tracker.Wrap(guard.Dial.DialContext)))
+	case tracker != nil:
+		// The driver's own default dialer, unchanged (no SSRF guard: the operator allowed
+		// private networks); installed only so the tracker sees the connections.
+		opts = opts.SetDialer(DialerFunc(tracker.Wrap(topology.DefaultDialer.DialContext)))
 	}
 	client, err := mongo.Connect(opts)
 	if err != nil {

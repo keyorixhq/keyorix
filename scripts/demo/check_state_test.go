@@ -93,6 +93,7 @@ func (f *fakeAPI) handler() http.Handler {
 		controls := []map[string]any{
 			{"id": "secret-rotation", "status": "pass", "detail": "x; 12 of 13 secrets covered"},
 			{"id": "anomaly-detection", "status": "pass", "detail": ""},
+			{"id": "emergency-access", "status": "pass", "detail": "0 active, 3 total activations (all audited), 2 unreviewed past the window"},
 		}
 		for _, g := range f.gaps {
 			for _, c := range controls {
@@ -163,9 +164,15 @@ func (e *checkEnv) writeNativeState(t *testing.T, path, url string) {
 
 func (e *checkEnv) run(t *testing.T, only string, args ...string) (string, int) {
 	t.Helper()
+	return e.runEnv(t, only, nil, args...)
+}
+
+func (e *checkEnv) runEnv(t *testing.T, only string, extraEnv []string, args ...string) (string, int) {
+	t.Helper()
 	cmd := exec.Command("bash", append([]string{filepath.Join(e.root, "scripts", "demo", "check.sh"), "--no-ui"}, args...)...)
 	cmd.Dir = e.root
 	cmd.Env = append(os.Environ(), "KEYORIX_CHECK_ONLY="+only, "DEMO_STEP_DIR="+filepath.Join(e.root, "step"))
+	cmd.Env = append(cmd.Env, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -286,5 +293,42 @@ func TestCheck_ComplianceGapFreshStrictUsedWarns(t *testing.T) {
 	e.api.setAlerts(alert(1, "new_ip", "high", "ci-app"), alert(2, "volume_spike", "high", "ci-app"))
 	if out, code = e.run(t, "admin login|compliance", "--url", e.url, "--used"); code != 1 {
 		t.Fatalf("--used must FAIL when another alert type is open, got %d:\n%s", code, out)
+	}
+}
+
+// DEMO-CHECK-DEC-1 item 3: on a rehearsed demo box the compliance step failed on emergency-access
+// (break-glass activations nobody reviewed yet) and anomaly-detection. Under --used both are WARNs
+// that name the action clearing them; a fresh demo stays strict, and an unexplained alert still fails.
+func TestCheck_UsedDemoWarnsOnUnreviewedBreakGlassAndNamesTheFix(t *testing.T) {
+	e := newCheckEnv(t)
+	e.writeNativeState(t, filepath.Join(e.root, ".demo-native", "state.env"), e.url)
+	e.api.setGaps("secret-rotation", "emergency-access", "anomaly-detection")
+	e.api.setAlerts(alert(1, "new_ip", "medium", "ci-app"))
+
+	out, code := e.run(t, "admin login|compliance", "--url", e.url)
+	if code != 1 || !strings.Contains(out, "exactly one gap") {
+		t.Fatalf("a fresh demo must FAIL on emergency-access, got %d:\n%s", code, out)
+	}
+	out, code = e.run(t, "admin login|compliance", "--url", e.url, "--used")
+	if code != 0 || !strings.Contains(out, "WARN") || !strings.Contains(out, "1 warning(s)") {
+		t.Fatalf("--used must WARN (exit 0) on unreviewed break-glass and new_ip alerts, got %d:\n%s", code, out)
+	}
+	for _, want := range []string{"emergency-access is red", "2 unreviewed past the window", "Break-glass tab", "/break-glass/<activation-id>/review", "keyorix anomalies acknowledge <id>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the WARN must name the fix, missing %q:\n%s", want, out)
+		}
+	}
+
+	// emergency-access alone is excused too.
+	e.api.setGaps("secret-rotation", "emergency-access")
+	e.api.setAlerts()
+	if out, code = e.run(t, "admin login|compliance", "--url", e.url, "--used"); code != 0 || !strings.Contains(out, "emergency-access is red") {
+		t.Fatalf("--used must WARN on emergency-access alone, got %d:\n%s", code, out)
+	}
+	// An alert class rehearsals do not explain keeps the anomaly-detection gap, next to a WARNed emergency-access.
+	e.api.setGaps("secret-rotation", "emergency-access", "anomaly-detection")
+	e.api.setAlerts(alert(1, "new_ip", "medium", "ci-app"), alert(2, "volume_spike", "high", "ci-app"))
+	if out, code = e.run(t, "admin login|compliance", "--url", e.url, "--used"); code != 1 {
+		t.Fatalf("--used must still FAIL on an unexplained alert class next to emergency-access, got %d:\n%s", code, out)
 	}
 }

@@ -31,17 +31,31 @@ import (
 )
 
 // raceRevoke returns w's store armed so the invitation is revoked right after the
-// project grant commits.
+// project membership commits. The membership is created inside its own audited
+// transaction (#4718), so the revoke lands when that transaction has committed,
+// outside it, as a concurrent admin's would.
 func (w *inviteAcceptStepWorld) raceRevoke(t *testing.T) storage.Storage {
 	t.Helper()
+	revoke := func() {
+		require.NoError(t, w.st.DB().Model(&models.ProjectInvitation{}).Where("id = ?", w.inv.ID).
+			Update("state", InvitationRevoked).Error)
+	}
 	return hooked(w.st, &storeHooks{
-		CreateProjectMembership: func(next storage.Storage, ctx context.Context, m *models.ProjectMembership) (*models.ProjectMembership, error) {
-			got, err := next.CreateProjectMembership(ctx, m)
-			if err == nil {
-				require.NoError(t, w.st.DB().Model(&models.ProjectInvitation{}).Where("id = ?", w.inv.ID).
-					Update("state", InvitationRevoked).Error)
+		WithTransaction: func(next storage.Storage, ctx context.Context, fn func(storage.Storage) error) error {
+			created := false
+			err := next.WithTransaction(ctx, func(tx storage.Storage) error {
+				return fn(hooked(tx, &storeHooks{
+					CreateProjectMembership: func(n storage.Storage, ctx context.Context, m *models.ProjectMembership) (*models.ProjectMembership, error) {
+						got, err := n.CreateProjectMembership(ctx, m)
+						created = created || err == nil
+						return got, err
+					},
+				}))
+			})
+			if err == nil && created {
+				revoke()
 			}
-			return got, err
+			return err
 		},
 	})
 }

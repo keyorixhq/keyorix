@@ -231,24 +231,75 @@ its `user.updated` row to the owed record and adds
 
 ## Remaining, with the reason each is not in a fail-closed or owed transaction
 
-- **Setup-token issuance (`setup_token.issued`) and invitation accept
-  (`invitation.accepted`)**: `setup_token.go` / `setup_consume.go` belong to the
-  login/setup flow another session owns (FIX-3277). Their rows stay after the commit.
-- **`ChangePassword`, login, MFA, WebAuthn, step-up, impersonation, session create**:
-  authentication, not administrative mutation; the same session owns them.
+- **Setup-token issuance (`setup_token.issued`)**: its row stays after the commit
+  (not in #4718's login rows; invitation accept moved with AUDIT-FAILCLOSED-LOGIN-1,
+  below).
+- **Password setup consume (`completePasswordSetup`)**: its one transaction spends the
+  link, sets the password and mints the session (grants) AND revokes every PAT and
+  session (R1.16), all or nothing (#3298). Fail-closed rows would let the audit log
+  block the revocation; owed rows would not fail the grant closed. Needs the split
+  decision (NEEDS ADMIN, ask `4718-setup-consume-split`); its rows stay after the
+  commit (`docs/audit-discard-exempt.d/`).
+- **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
+  the transport writes `auth.login` after delivery, as for the password login.
+- **`ChangePassword`, MFA and WebAuthn credential enrolment and removal, step-up
+  grants, re-auth, the password login's `auth.login`**: MFA/WebAuthn credential
+  lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's; the password login has no core
+  row (the transport writes `auth.login` after delivery). The login completions,
+  sessions, impersonation and SSO moved with AUDIT-FAILCLOSED-LOGIN-1 (below).
 - **Bulk access request approve/reject summaries**
   (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): a summary
   record of per-request operations that are each audited in their own transaction
   above; the summary itself changes nothing.
 - **Access-review revoke proxy (`AuditCampaignCreated`)**: the `/system` proxy path
   scheduled for deletion under ADR-108; the human path above is covered.
-- **Operator-configured startup settings** (`SetPasswordPolicy`, `SetSessionTTLs`, …)
-  and **the security-posture snapshot diff**: process configuration read at start,
-  not runtime mutations; `security.posture_setting_changed` already records a change
-  between starts.
-- **Dynamic-secret config enable/disable, lease revoke**: audited by the dynamic
-  secrets engine in its own transaction family (`dynamic_secrets.go`), outside this
-  inventory's scope.
+- **Operator-configured startup settings** (`SetPasswordPolicy`, `SetSessionTTLs`, …):
+  process configuration read at start, not runtime mutations;
+  `security.posture_setting_changed` records a change between starts, and since #4718
+  the snapshot it diffs against is saved in the same transaction as those events, so a
+  refused event is reported again at the next start.
+- **Lease revoke**: audited by the dynamic secrets engine in its own transaction
+  family (`dynamic_secrets.go`, #2406), outside this inventory's scope. Config
+  create / classify / enable / disable and lease renew moved into fail-closed or owed
+  transactions with #4718 (below).
 - **`user.deactivation_cleanup_failed`**: a diagnostic failure record written after
   the deactivation commits; losing it loses no security-relevant fact (the
   deactivation row itself is owed).
+
+## #4718 governance rows (AUDIT-FAILCLOSED-GOVERN-2)
+
+| Change | Function | Row(s) | Shape |
+|---|---|---|---|
+| OIDC binding create / delete | `CreateOIDCBinding`, `DeleteOIDCBinding` | `machine_identity.oidc_bound` / `.oidc_unbound` | fail closed / owed |
+| Machine token classify by id | `ClassifyMachineTokenByID` | `machine_identity.token_classified` | fail closed |
+| User to machine migration | `MigrateUserToMachine` | `machine_identity.created`, `account.suspended`, `machine_identity.migrated_from_user` | fail closed, one transaction |
+| Dynamic-secret config create / classify / enable / disable | `CreateDynamicSecretConfig`, `ClassifyDynamicSecretConfig`, `SetDynamicSecretConfigEnabled` | `dynamic_secret.config_created` (+ `config_insecure_transport`), `.config_classified`, `.config_enabled` / `.config_disabled` | fail closed; disable owed |
+| Lease renew | `RenewLease` | `dynamic_lease.renewed` | fail closed; the target is renewed back on refusal |
+| Membership invite / transition / failed-activation revert | `inviteMemberWithMode`, `TransitionMembership`, `revertFailedActivation` | `membership.*` | fail closed; to revoked and the revert owed |
+| Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; delete owed unless it removes the connector's last grant |
+| Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
+| Audit chain re-encoding | `MigrateAuditChainEncoding` | `audit.chain_migrated` | fail closed (migration nested in the transaction) |
+| Retention purges | `PurgeExpiredSoftDeletes`, `PurgeExpiredComplianceRecords`, `PruneLoginAttempts` | `data.purged`, `data.retention_purged`, `data.login_attempts_pruned` | fail closed |
+| Security posture snapshot | `ReconcileSecurityPostureSnapshot` | `security.posture_*` | events and snapshot in one transaction |
+
+Not changed: `PurgeAuditLogs` (its signed re-anchor, committed with the delete, records
+the purge; `TestPurgeAuditLogs_RefusedPurgeRowStillLeavesSignedReAnchor`). The remaining
+post-commit discards are listed one per file, with their reason, in
+`docs/audit-discard-exempt.d/`.
+
+## #4718 login, session, SSO and setup rows (AUDIT-FAILCLOSED-LOGIN-1)
+
+A login refused because its row could not be written answers `503 audit_unavailable`
+(the SSO/SAML callbacks put the same sentence in the redirect fragment; the public
+setup-link endpoint answers like a dead link and the link stays usable).
+
+| Change | Function | Row(s) | Shape |
+|---|---|---|---|
+| Failed-login auto lock | `recordFailedLogin` | `account.locked` | owed (the lock always takes effect; same login response either way) |
+| Second-factor / passkey login | `VerifyMFALoginPending`, `FinishWebAuthnLoginPending`, `FinishWebAuthnPasswordlessLoginPending` | `mfa.login_verified` (+ `mfa.recovery_used`), `webauthn.login_verified`, `webauthn.passwordless_login` | fail closed with the session (`mintAuditedLoginSession`) |
+| SSO login | `CompleteSAML`, `CompleteSSO` | `auth.sso_login` | fail closed with the session |
+| SSO JIT provisioning | `provisionSSOUser` | `auth.sso_jit_provisioned` | fail closed with the account and its default role |
+| Undelivered session delete | `revokeUndeliveredSession` | `auth.undelivered_session_revoked` | owed |
+| Impersonation start / end | `StartImpersonation`, `EndImpersonation` | `impersonation.start` / `.end` | fail closed with the session / owed |
+| Setup-link expiry / spend | `expireSetupToken`, `consumeInspectedToken` | `setup_token.expired` / `.consumed` | owed / fail closed |
+| Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted` | fail closed per step; a refused step is undone like a failed one |

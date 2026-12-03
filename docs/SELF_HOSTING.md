@@ -507,8 +507,9 @@ config that points at an empty PostgreSQL database: same commands and code path 
 other restore, no separate migration tool (`docs/design-b3-backup-v2.md` §8). It works
 for any archive a v2-writing binary produced. An archive from an *older* release that
 only wrote the v1 (physical, SQLite-only) format can only restore into SQLite: restore
-it there first with the current binary, take a fresh backup of that, and restore *that*
-into Postgres.
+it there first with the current binary (a v1 archive carries no signature, so restore
+refuses it unless you pass `--accept-unsigned-v1`; see `docs/UPGRADING.md` section 4), take a
+fresh backup of that, and restore *that* into Postgres.
 
 **Verified procedure** (`scripts/migrate/sqlite-to-pg-check.sh`, see
 [operator/drill-sqlite-to-postgres.md](operator/drill-sqlite-to-postgres.md), exercises
@@ -520,6 +521,8 @@ every step below on a seeded instance):
 3. Recommended: export an off-host audit anchor first (`admin audit export-checkpoint`,
    `admin audit export-checkpoint-key`; the server must have run for one checkpoint
    interval). You can then prove after the move that the chain continues from it.
+   Export the checkpoint key again after every `rotate-kek`: a key exported before the
+   rotation makes `verify-audit` report BROKEN (its reason names the two key versions).
 4. `keyorix-server admin backup --output migrate.tar.gz`. This is the only write the
    procedure makes to the SQLite source: one `admin.backup_created` audit event.
 5. On the new host (or the same one): copy `keyorix.yaml`, `certs/` and the secrets
@@ -550,7 +553,10 @@ from the SQLite instance, so there is **no new genesis**: the restore appends on
 retention anchor is byte-identical; the schema epoch matches the binary's.
 
 **Not carried over, by design:** `secret_nodes.cache_epoch` (a trigger-maintained
-read-cache stamp; a fresh database starts it at 0), and the `system_metadata` rows
+read-cache stamp; a fresh database starts it at 0), `secret_versions.cache_epoch` (the
+same kind of stamp; the DEK-rotation sweep raises it on every version it re-encrypts, so
+after `admin encryption rotate` the source holds values above 0 and the restore starts at
+0; the ciphertext is carried over unchanged), and the `system_metadata` rows
 `schema_epoch`, `schema_min_compatible_epoch` and `role_permissions_generation`, which
 the target's own migration writes before the load and the archive must not overwrite.
 TOTP anti-replay state *is* carried over: a user who logged in on SQLite is refused the

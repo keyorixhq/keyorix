@@ -1,0 +1,15 @@
+diff --git a/internal/crypto/passphrase.go b/internal/crypto/passphrase.go
+index e514dabc7e..e2af350ae7 100644
+--- a/internal/crypto/passphrase.go
++++ b/internal/crypto/passphrase.go
+@@ -208,9 +208,7 @@ func readPassphraseStdin() ([]byte, error) {
+ 	if err != nil {
+ 		return nil, fmt.Errorf("reading passphrase from stdin: %w", err)
+ 	}
+-	if len(data) == 0 {
+-		return nil, fmt.Errorf("stdin produced no data")
+-	}
++
+ 	return trimTrailingNewline(data), nil
+ }
+ 

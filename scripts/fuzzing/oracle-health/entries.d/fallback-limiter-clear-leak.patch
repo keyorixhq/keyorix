@@ -1,0 +1,13 @@
+diff --git a/internal/core/auth_budget.go b/internal/core/auth_budget.go
+index 96401a985..b43946559 100644
+--- a/internal/core/auth_budget.go
++++ b/internal/core/auth_budget.go
+@@ -588,7 +588,7 @@ func (f *authFallbackLimiter) clear(key string) {
+ 		return
+ 	}
+ 	for _, a := range el.Value.(*authFallbackEntry).attempts {
+-		f.forget(a)
++		_ = a
+ 	}
+ 	delete(f.byKey, key)
+ 	f.lru.Remove(el)

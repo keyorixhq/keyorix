@@ -248,6 +248,9 @@ func (h *CatalogHandler) ReviewBreakGlass(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := h.coreService.ReviewBreakGlass(r.Context(), actor.UserID, uint(id), uint(activationID), body.Note); err != nil {
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		status := http.StatusInternalServerError
 		msg := err.Error()
 		switch {

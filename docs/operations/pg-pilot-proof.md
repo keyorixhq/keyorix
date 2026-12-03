@@ -1,0 +1,556 @@
+# PostgreSQL pilot proof
+
+Session PG-PILOT-PROOF-DEC-1 (backlog R1.11), run 2026-12-02 on a Mac with native binaries built from
+`main` at `e1248df7f`. PostgreSQL 16.16 on loopback, plain connection (`sslmode=disable`, so
+`admin validate --posture` reports the one expected deviation). No containers. This page is the
+PostgreSQL side only; the SQLite side is the runbook walks and drills in [docs/operator](../operator/),
+the upgrade is [UPGRADING.md](../UPGRADING.md), the SQLite to PostgreSQL move is
+[sqlite-to-postgres-proof.md](sqlite-to-postgres-proof.md).
+
+Every step below was run with the real `keyorix-server` and `keyorix` binaries against a throw-away
+database. Install paths, the database role and the database host are replaced by placeholders;
+passwords, recovery keys, one-time passwords and TOTP secrets were generated for the run and are never
+printed. The walk used `scripts/drills/lib.sh` for seeding and the documented commands for everything
+under test. Exit codes are the commands' own.
+
+## Verdict
+
+**PG PILOT PROOF: PASS (items 1-4)** on PostgreSQL 16.16, native binaries, loopback, `sslmode=disable`.
+What this does not cover is listed under "Pending e2e VM". Details: items 1 to 4 below; the drills
+that back them are under "Existing drills".
+
+**Second pass (section 5, PG-MULTIREPLICA-PROOF-DEC-1, 2026-12-02).** Two replicas on one database:
+**PASS**, with one finding ([#4992](https://github.com/keyorixhq/keyorix/issues/4992): a replica that
+missed `rotate-kek` is not refused and leaves `audit verify` BROKEN). An older binary against the migrated
+database: **PASS** (the v0.96.3 server and `migrate` refuse and write nothing; the older `encryption rotate
+--confirm` is the documented exception). Lost admin with an SSO-created account: **PASS** (the account is
+seeded in the SSO shape, there is no IdP). Accept-loss step 6 on PostgreSQL: **cannot run** (PostgreSQL
+installs have no host witness file; the skip is now asserted, not assumed). Interactive prompts under a
+terminal: **NOT RUN** (the sandbox cannot open a pty).
+
+## 1. Fresh install on PostgreSQL
+
+The steps are those of [postgres-single-binary.md](postgres-single-binary.md), run in an empty
+directory with the database password in a `0600` file (`KEYORIX_DB_PASSWORD_FILE`) and the master
+passphrase from `generate-secrets` (`KEYORIX_MASTER_PASSWORD_FILE`).
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| 1.1 | `keyorix-server admin generate-secrets` | three `0600` files, values never printed | `created .../secrets/master_password (0600)`, `bootstrap_token`, `admin_password`; exit 0 | PASS |
+| 1.2 | `keyorix-server admin init --storage-type postgres --config ./keyorix.yaml` | config + TLS cert + metrics token, no SQLite file | `Config written with storage.type: postgres and no SQLite file.`, no `keyorix.db`; exit 0 | PASS |
+| 1.3 | set `storage.database.dsn` (`host=<db host> port=<port> user=<role> dbname=<db> sslmode=disable`), write `secrets/db_password`, then `admin init --config ./keyorix.yaml` | connects, creates nothing in the database | `Database: storage.type is "postgres", no local database file to create`; `database TLS: the dsn's sslmode=disable -- connection is NOT encrypted`; exit 0 | PASS |
+| 1.4 | `keyorix-server admin encryption init --config ./keyorix.yaml` | DEK generated and wrapped | `Generated and wrapped new DEK`, `Key version: v1`; exit 0 | PASS |
+| 1.5 | `keyorix-server admin migrate --config ./keyorix.yaml` | schema created | `database migrated successfully`; exit 0 | PASS |
+| 1.6 | `keyorix-server admin validate --posture --config ./keyorix.yaml` | page says "No deviations found" | `1 deviation(s) ... storage.database.insecure_disable_database_tls`, exit 1. This is the `sslmode=disable` of the test database, which the page's own error table names; with `sslmode=require` or `verify-full` it is the clean result (pending e2e VM) | PASS (expected deviation) |
+| 1.7 | `keyorix-server admin recovery-key rotate --config ./keyorix.yaml` | key shown once | `Recovery key generated (generation 1).` plus the banner; exit 0 | PASS |
+| 1.8 | start `keyorix-server`, `curl --cacert certs/server.crt https://127.0.0.1:<port>/health` | healthy | `{"auth_rate_limit":"ok","status":"healthy",...}` | PASS |
+
+Journeys on the running server (the CLI as an operator would use it):
+
+| # | Command | Result |
+|---|---|---|
+| 1.9 | `keyorix system init` (first admin, bootstrap token), `keyorix login` | PASS |
+| 1.10 | `keyorix mfa enroll`, `keyorix mfa activate` (TOTP), then login with password and code | PASS |
+| 1.11 | `keyorix project create` x2, `keyorix secret create` x3, `keyorix secret update` x2 (three versions of secret 1) | PASS |
+| 1.12 | `keyorix user create --one-time-password` (second user), `keyorix rbac assign-role` x2, `keyorix share create --secret-id 1 --recipient-id 2 --permission read` | PASS |
+| 1.13 | `keyorix machine create`, `machine token issue`, `machine grant-role`; the token reads secret 1 over the API | PASS |
+| 1.14 | `keyorix project list`, `secret list`, `user list`, `share list --secret-id 1` list what was created (3 projects incl. `default`, 3 secrets, 2 users, 1 share); every secret decrypts to the value that was written | PASS |
+
+Audit chain, online and offline:
+
+```
+$ keyorix audit verify
+Audit chain: VALID
+  chained events:   34
+  head id:          34
+  checkpoint:       checked against a signed in-DB checkpoint (on-box truncation detection)
+[exit 0]
+$ keyorix audit verify --full
+Audit chain: VALID                      [exit 0]
+$ keyorix-server admin verify-audit --config ./keyorix.yaml        # server stopped
+Verdict: VALID
+  range:            id 1..41
+  chained events:   41
+[exit 0]
+$ keyorix-server admin verify-audit --anchor ./checkpoint-export.json --checkpoint-key-file ./checkpoint.key
+Verdict: VALID   (anchor authenticated)                            [exit 0]
+```
+
+(Event counts are from one run; they differ on every install.)
+
+Item 1: **PASS**. 1.6 is a PASS only because the test database has no TLS; the verify-full variant is
+listed under "Pending e2e VM".
+
+## 2. Backup and restore drill
+
+Same instance as item 1 (server stopped for the anchor, key and verdicts). The database is wiped by
+`DROP SCHEMA public CASCADE; CREATE SCHEMA public;` behind the server's back, the step
+[upgrade-rollback.md](../operator/upgrade-rollback.md) 4B names.
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| 2.1 | `keyorix-server admin audit export-checkpoint` and `export-checkpoint-key` (off-host anchor) | files written | exit 0 each | PASS |
+| 2.2 | `keyorix-server admin backup --output ./backup.tar.gz --config ./keyorix.yaml` | archive | `Backup written to ./backup.tar.gz (80 table(s), 224 row(s) total, 2 key file(s))`; exit 0 | PASS |
+| 2.3 | the same command again, same path | refuses to overwrite | exit 1 | PASS |
+| 2.4 | `verify-audit` at backup time | VALID | `chained events: 44` (includes the backup's own `admin.backup_created`) | PASS |
+| 2.5 | wipe the database | empty | `verify-audit` now says `relation "audit_events" does not exist`, exit 3 | PASS |
+| 2.6 | `admin restore --input ./backup.tar.gz` on the same host (key files still there) | refused | `Error: key file "keys/kek.salt" already exists and is not empty -- restore refuses to overwrite it (pass --overwrite-existing ...)`; exit 1 | PASS |
+| 2.7 | `admin restore --input ./backup.tar.gz --overwrite-existing` (the database was wiped in 2.5) | restores into the empty database, verifies | `Restored 80 table(s), 224 row(s), 2 key file(s)`, `verify-audit on the restored database: VALID`; exit 0 | PASS |
+| 2.8 | `admin restore --input ./backup.tar.gz` again (database now has data) | refused | `Error: target Postgres database already has 80 table(s) -- restore refuses to overwrite it (pass --overwrite-existing ...)`; exit 1 | PASS |
+| 2.9 | `admin restore ... --overwrite-existing` again | refused, nothing changed | `Error: the restore target database holds data (tables with rows: ...) ... pass --replace-existing-data as well`; exit 1 | PASS |
+| 2.10 | `verify-audit` on the restored database | VALID, 44 events | `chained events: 44` | PASS |
+| 2.11 | `verify-audit --anchor ./checkpoint-export.json --checkpoint-key-file ./checkpoint.key` | VALID, anchor authenticated | exit 0 | PASS |
+| 2.12 | start the server on the restored database; admin login with password and TOTP; all three secrets decrypt to the written values (secret 1 at its latest version, three versions); share intact; machine token reads secret 1 | all work | all work | PASS |
+| 2.13 | `keyorix secret create` after the restore, then `keyorix audit verify --full` and `admin verify-audit` | new events chain onto the restored head | `chained events: 44 -> 54`, VALID online and offline | PASS |
+
+A restore onto a replacement host (no key files, a second empty database), a one-byte-flipped archive
+and a stale backup over a newer database are the legs of `scripts/drills/backup-restore.sh`, which
+passed on PostgreSQL in the same session (see "Existing drills" below).
+
+Item 2: **PASS**. Note for operators: after a database loss on the **same** host the plain command of
+[SELF_HOSTING.md](../SELF_HOSTING.md#5-backup-and-restore) is refused because the key files exist
+(step 2.6); `--overwrite-existing` moves them aside (`*.pre-restore-<timestamp>`) and is the documented
+flag for that case. On a replacement host no flag is needed.
+
+## 3. Key rotation on PostgreSQL
+
+Walked as [key-rotation-runbook.md](../operator/key-rotation-runbook.md) sections 2 to 6 say, on a
+seeded instance (3 secrets, one with 3 versions, a share, a machine token, a TOTP admin). "Read all
+secrets" is `keyorix secret get --id N --show-value` for each of the three, compared as text.
+
+| # | Command (runbook step) | Expected | Actual | Result |
+|---|---|---|---|---|
+| 3.1 | read the 3 secrets | values A | read | PASS |
+| 3.2 | `admin backup --output ./pre-rotation.tar.gz` beside the **live** server (2.1) | PostgreSQL: works | `Backup written ... (80 table(s)...)`; exit 0 | PASS |
+| 3.3 | `admin encryption rotate --confirm` beside the live server (2.4) | refused | `Error: a Keyorix server (or another admin command) appears to be using this database ...`; exit 1 | PASS |
+| 3.4 | the same with `--force` (2.4) | refused on PostgreSQL | `... --force cannot override it for a DEK rotation on PostgreSQL ...`; exit 1 | PASS |
+| 3.5 | `keyorix audit checkpoint`, stop, `admin encryption status`, `validate`, `verify-audit`, `audit export-checkpoint`, `audit export-checkpoint-key` (2.2, 2.3, 5) | healthy, anchor and old key written | exit 0 each | PASS |
+| 3.6 | `admin encryption rotate --dry-run`, then `--confirm` (3) | rotated | `Dry run complete`; rotation exit 0 | PASS |
+| 3.7 | `encryption validate`, `rotate --dry-run` again (4) | every row opens | exit 0 | PASS |
+| 3.8 | start, login, read the 3 secrets, `audit verify --full` (4) | values A, VALID | identical to 3.1; VALID | PASS |
+| 3.9 | `admin backup --output ./post-dek.tar.gz` | archive | exit 0 | PASS |
+| 3.10 | `admin encryption rotate-kek --confirm --passphrase-file ./old_master_password --new-passphrase-file ./new_master_password` (3) | re-wrapped, audit state carried | `Rotating KEK -- re-wrapping DEK under new passphrase...`, key transition completed; exit 0 | PASS |
+| 3.11 | new passphrase in place; `validate`, `verify-audit`, start, read the 3 secrets, `audit verify --full` | values A, VALID | identical to 3.1; VALID | PASS |
+| 3.12 | `verify-audit --checkpoint-key-file <new> --previous-checkpoint-key-file <old> --anchor <pre-rotation anchor>` (5) | VALID, old anchor authenticated | `Key transitions: 1 recorded ... old-key signatures checked: 1`; exit 0 | PASS |
+| 3.13 | `admin backup --output ./post-kek.tar.gz` | archive | exit 0 | PASS |
+| 3.14 | restore the **pre-rotation** archive, old passphrase back in place, `--overwrite-existing --replace-existing-data` (6) | refused as behind | `Error: refusing to restore: this backup's audit trail (36 event(s)) is 30 event(s) BEHIND this host's own last known state (69 event(s)) ...`; exit 1 | PASS |
+| 3.15 | the same with `--allow-rollback` | restored | `verify-audit on the restored database: VALID`; exit 0 | PASS |
+| 3.16 | `rotate --dry-run`, start, read the 3 secrets, `audit logs --event-type admin.restore_rollback_override`, `audit verify --full`, offline `verify-audit` | values A, override audited, VALID | identical to 3.1; `admin.restore_rollback_override ... 30 audit event(s) behind`; VALID | PASS |
+
+### The #4923 case (`secret_versions.cache_epoch`)
+
+A PostgreSQL to PostgreSQL restore of the archive taken after the DEK rotation (3.9), into a second
+empty database on a replacement host, compared with `migratecheck table-sums` (source sums taken before
+the backup, restored side limited to the same audit id):
+
+```
+$ migratecheck table-sums   (source vs restore, 80 tables)
+secret_versions: source 5 rows, restored 5 rows        <- checksum differs, row count equal
+secret_versions.cache_epoch  source: 5 rows = 1        restored: 5 rows = 0
+every other column of every secret_versions row, ciphertext included, is identical (cmp of the rows without cache_epoch)
+```
+
+So #4923 reproduces on main: the restore leaves `cache_epoch` at 0 where the DEK rotation sweep had
+raised it to 1. **#4940 is still open and unmerged** (checked 2026-12-02), so main's `migratecheck`
+reports this table. A `migratecheck` built with the one-line change of #4940
+(`secret_versions.cache_epoch` added to `deliberateColumns`) on the same two databases says
+`all 80 tables equal`: with #4940 the comparison is clean, without it a PG to PG restore after a DEK
+rotation reads as a difference in exactly that column. No data differs. `cache_epoch` was not
+compared for the pre-rotation archive restored in place (3.14 to 3.16); the check there is that every
+value reads back and the chain verifies.
+
+### Compared with SQLite (key-rotation-runbook.md) and what is PostgreSQL only
+
+- Same: the pre-rotation archive is refused as BEHIND and restores with `--allow-rollback`, the override
+  is audited, every value reads back, the chain is VALID (the runbook's rehearsal is SQLite).
+- PostgreSQL only: `admin backup` works beside a live server (SQLite refuses, 3.2); `--force` cannot
+  override a live server for a DEK rotation (3.4, the runbook shows this too); `--replace-existing-data`
+  deletes the rows inside the load transaction (nothing is moved aside but the key files);
+  `secret_versions.cache_epoch` differs after a restore of a rotated instance (#4923, above).
+- From the existing `kek-archive.sh` drill (passed, below): on PostgreSQL a second restore in place of
+  the post-rotation archive also needs `--allow-rollback`, because ids rather than rows are compared.
+- The runbook's section 8 says the PostgreSQL-only rows are covered by tests, not a drill. refusal is now run on PostgreSQL (3.4); the epoch fence and the older admin binary are run in section 5
+  (MR-3.4, MR-3.6, OB-5.1 to OB-5.3).
+
+Item 3: **PASS**.
+
+## 4. Lost admin and audit-chain break on PostgreSQL
+
+Two runbooks, each command as the page writes it, on a seeded instance with a recovery key generated
+beforehand (j5 section 0) and an off-host anchor taken before the incident.
+
+### 4a. Lost admin: [j5-lost-admin.md](../operator/j5-lost-admin.md)
+
+| # | Step and command | Expected (the page) | Actual | Result |
+|---|---|---|---|---|
+| 4.1 | s0 `admin recovery-key rotate` | `Recovery key generated (generation 1).` + banner | same | PASS |
+| 4.2 | s1/s2 `printf '%s' '<key>' \| admin recover-admin --user <email> --recovery-key -` with the server **running** | refused, nothing changed | `... appears to be using this database ... stop it first`; exit 1 | PASS |
+| 4.3 | s2 same, server stopped | `Recovered admin account: admin (user id 1).`, `Reset: account state, password, MFA enrollment,`, `0 WebAuthn credential(s), login-lockout state, N active session(s).`, one-time password, `Expires: ... (UTC). After that, login with it is refused ...` | all lines as written; exit 0 | PASS |
+| 4.4 | `admin verify-audit` | VALID | VALID, chain one event longer | PASS |
+| 4.5 | s3 restart; `keyorix login --server https://127.0.0.1:<port> --ca-file certs/server.crt --username admin` with the one-time password | `Logged in to <url> as admin.` | same | PASS |
+| 4.6 | s3 `keyorix secret list` in the setup session | `Finish account setup before continuing: change your password and enrol a second factor (MFA), in either order. (HTTP 403) Next step: ...`, exit 4 | same text, exit 4 | PASS |
+| 4.7 | the pre-recovery CLI session | refused | refused | PASS |
+| 4.8 | s4 `keyorix mfa enroll`, `keyorix mfa activate` (code + one-time password) | new secret; `MFA enabled. This session stays signed in; other sessions were signed out, ...`; recovery codes shown once | same | PASS |
+| 4.9 | s4 `keyorix change-password` | `Password changed. Account setup is complete and this session has ended: run "keyorix login" with the new password and a code from your authenticator app.` | same | PASS |
+| 4.10 | s5 `keyorix secret list` before login | `Invalid or expired token (HTTP 401) Next step: run `keyorix login` ...`, exit 3 | same | PASS |
+| 4.11 | s5 `keyorix login ...` with the new password and a code | `Logged in ...` | same | PASS |
+| 4.12 | s5 the one-time password again | refused | `login failed: Invalid credentials (HTTP 401)`, exit 3 | PASS |
+| 4.13 | s5 `keyorix secret list`; `keyorix audit logs --event-type admin.recover_admin` | listing; one event naming the host user | 3 secrets; `admin.recover_admin ... run by host user "<user>" (uid ...), restored account "admin" (user id 1): reactivated, password reset required, MFA cleared, ... session(s) revoked` | PASS |
+| 4.14 | seeded secrets, versions, share and machine token afterwards | untouched | all read back | PASS |
+
+The page's own caveat stands: the hidden `Password:` / `Authenticator code` prompts need a terminal, so
+the walk fed the password, code and new password through `KEYORIX_PASSWORD`, `KEYORIX_MFA_CODE`,
+`KEYORIX_CURRENT_PASSWORD` and `KEYORIX_NEW_PASSWORD` (the page documents these). Item 4a: **PASS**.
+
+### 4b. Audit-chain break, a MODIFIED row: [audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md)
+
+The server is stopped, `pg_dump` takes the evidence copy (section 2 step 2), then
+`UPDATE audit_events SET description = 'edited by hand' WHERE id = 18` is run directly in the database.
+
+| # | Step and command | Expected (the page) | Actual | Result |
+|---|---|---|---|---|
+| 4.15 | s2.3 `PGPASSWORD=... admin verify-audit --json --pg-dsn "host=... user=... dbname=... sslmode=..." > verify-no-key.json` | exit 1, BROKEN, `first_broken_id` 18, `event #18's recorded entry_hash does not match the row's contents — the row was changed after it was written` | exactly that; `chained_events: 17` | PASS |
+| 4.16 | s2.4 `admin audit export-checkpoint-key`, then the same with `--checkpoint-key-file` | still BROKEN, same id | BROKEN, 18 | PASS |
+| 4.17 | start the server; `keyorix audit verify` | `Audit chain: BROKEN`, first broken id, "event modified", exit 1 | same | PASS |
+| 4.18 | `keyorix audit verify --full` | same, exit 1 | same | PASS |
+| 4.19 | `keyorix audit logs --event-type system.audit_chain_verification_failed` | one event appended at first detection | one event | PASS |
+| 4.20 | `keyorix audit checkpoint` | refused with 409 | `refusing to checkpoint: a verification failure was recorded at ... (HTTP 409)`; exit 1 | PASS |
+| 4.21 | s7 option 3 `admin audit accept-loss --first-broken-id 18 --operator ops --reason INC-12 --evidence-sha256 <digest> --anchor ./anchor.json` | refused, `that is a modified row, not a lost one`, nothing written | `Error: audit loss not accepted: audit event #18 does not verify (...): that is a modified row, not a lost one`; exit 1 | PASS |
+| 4.22 | the same with `--confirm` | refused too | same error; exit 1 | PASS |
+| 4.23 | `admin verify-audit --checkpoint-key-file ...` afterwards | still BROKEN at #18, no seal | BROKEN, 18; no `SEALED` | PASS |
+| 4.24 | s8 "whether `admin backup` accepts a broken chain has not been checked" | (open) | `admin backup` **succeeds** (exit 0); `admin restore` of that archive into an empty database loads it, then its own check prints `verify-audit on the restored database: BROKEN (event #18's ...)` and `Error: the restored database failed automatic audit-chain verification (BROKEN) -- do not trust this restore`, exit 1 | recorded |
+
+**The modified row cannot reach SEALED.** The brief for this proof expected "detect, `accept-loss`
+plan/result, sealed" for a modified row; the runbook says (and 4.21 to 4.23 show on PostgreSQL) that
+`accept-loss` refuses a modified row and the chain stays BROKEN (#4824, product decision pending). So
+the sealed path was walked on a **deleted** row, below. The runbook is right and the brief's
+expectation was wrong; there is no runbook defect in 4.15 to 4.23.
+
+### 4c. Audit-chain break, a DELETED row: seal it
+
+Fresh instance, anchor and checkpoint key exported, then `DELETE FROM audit_events WHERE id = 17`.
+
+| # | Step and command | Expected (the page) | Actual | Result |
+|---|---|---|---|---|
+| 4.25 | s2.3 `admin verify-audit --json --pg-dsn ...` | BROKEN at the row **after** the hole: `event #18's prev_hash does not link to the preceding event (row inserted, deleted, or reordered)` | exactly that; `chained_events: 16` | PASS |
+| 4.26 | s7 `accept-loss --first-broken-id 19 ...` (wrong id) | refused | `the walk breaks at audit event #18, not at #19` ; exit 1 | PASS |
+| 4.27 | s7 `accept-loss --first-broken-id 18 --operator "ops" --reason "INC-12" --evidence-sha256 <digest> --anchor anchor.json` (plan) | `Seal #1 accepts 1 event(s) between audit event #16 and #18.`, anchor authenticated, `Error: nothing was written: re-run with --confirm to accept this loss`, exit 1 | same lines; exit 1; the chain still reads BROKEN afterwards | PASS |
+| 4.28 | same with `--confirm` | `Writing the seal record, the audit event, a fresh checkpoint and the verification state...`, `Accepted: seal #1 (record ...). New checkpoint #N certifies ...`, `Next: start the server. ...` | same three lines; exit 0 | PASS |
+| 4.29 | `admin verify-audit --checkpoint-key-file ... --anchor ...` | `Verdict: SEALED`, exit 4, seal listed, authenticated | same; `Accepted audit losses (seals): 1 recorded, authenticated: true` | PASS |
+| 4.30 | the same without the key | BROKEN, `the audit seal record cannot be trusted: no --checkpoint-key-file was supplied` | exactly that; exit 1 | PASS |
+| 4.31 | start; `keyorix audit verify`, `--full` | `not_proven` until a full verification completes, then `sealed`, exit 4 | `Audit chain: SEALED`, exit 4, from the first call after the start (`not_proven` not seen: the start's own full walk had finished) | PASS (wording nit, see report) |
+| 4.32 | `keyorix audit logs --event-type system.audit_loss_accepted` | one event | one event naming `ops` | PASS |
+| 4.33 | `keyorix audit checkpoint`, then `admin audit export-checkpoint` | checkpoints resume; fresh anchor | both exit 0 | PASS |
+| 4.34 | `verify-audit --checkpoint-key-file ... --anchor <fresh anchor>` | SEALED, anchor authenticated | SEALED, exit 4; the seal's own anchor line reads `DIFFERS from the supplied --anchor ... that is another file` (it compares with the anchor named at acceptance, not the fresh one) | PASS (wording nit, see report) |
+
+Item 4: **PASS** (4a, 4b, 4c). The runbooks match the product on PostgreSQL; the three wording points
+(4.24, 4.31, 4.34) are corrections for `audit-chain-break-runbook.md`, listed in the session report
+because that page belongs to AUDIT-OPS-TAILS-DEC-1.
+
+## 5. Second pass: several replicas, an older binary, interactive prompts, an SSO administrator
+
+Session PG-MULTIREPLICA-PROOF-DEC-1 (backlog R1.11, the items section 1 to 4 left under "Pending e2e VM"
+that need no container), run 2026-12-02 on the same Mac with `keyorix-server` and `keyorix` built from
+`main` at `0ab0b7b51`, PostgreSQL 16.16 on loopback (`sslmode=disable`). One database served the whole
+pass; it was emptied with `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` between the walks (the
+step [upgrade-rollback.md](../operator/upgrade-rollback.md) 4B names), with nothing running on it. The
+database URL came only from `KEYORIX_TEST_PG_DSN`. Every walk is a script that starts and stops its own
+servers, so it is one time-limited job; the rows below are its `RESULT` lines. No timings are recorded.
+
+### 5.1 Two replicas on one database
+
+`scripts/pg-migration-proof/multireplica.sh`: two `keyorix-server` processes on two loopback ports, both
+with `storage.encryption.key_dir_lock: database` ([multi-replica-keys.md](../multi-replica-keys.md)), one
+database. B's directory is a copy of A's (config, certificate, key files), as a second host would have it.
+
+```
+KEYORIX_TEST_PG_DSN=<url of an empty database> DRILL_SERVER_BIN=<keyorix-server> DRILL_CLI_BIN=<keyorix> \
+  scripts/pg-migration-proof/multireplica.sh        # last line: PG MULTIREPLICA WALK PASSED
+```
+
+Writes, reads and the audit chain through both replicas:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-1.1 | start A and B; through A: `keyorix system init`, MFA enrolment, 2 projects, 3 secrets (one with 3 versions), a user, a share, a machine identity and token | both healthy | both `/health` healthy, data seeded | PASS |
+| MR-1.2 | through B: `keyorix login` (password and TOTP), `secret get --id 1..3 --show-value`, `secret versions --id 1`, `share list --secret-id 1`, the machine token reading secret 1 over the API | what A wrote | every value equal, 3 versions, share and token intact | PASS |
+| MR-1.3 | `keyorix secret create` through B, `secret get --show-value` through A | the value B wrote | equal | PASS |
+| MR-1.4 | `keyorix audit verify --full` through A, then through B | VALID | `Audit chain: VALID` on both | PASS |
+
+Key operations beside running replicas (each command is `keyorix-server admin ... --config ./keyorix.yaml` in A's directory):
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-2.1 | `encryption rotate --confirm`, A and B running | refused | `Error: a Keyorix server (or another admin command) appears to be using this database (another process holds this database (a live server, or another admin command) via postgres advisory lock 872342) ...`, exit 1 | PASS |
+| MR-2.2 | the same with `--force` | refused | `Error: could not acquire this database's exclusive lock (...), and --force cannot override it with storage.encryption.key_dir_lock: database: running replicas hold no key-directory lock, so this lock is what keeps admin commands away from them. Stop every replica first (scale to 0); ...`, exit 1 | PASS |
+| MR-2.3 | `encryption rotate-kek --confirm` (new passphrase in `KEYORIX_NEW_MASTER_PASSWORD`), A and B running | refused | the 2.1 text, exit 1 | PASS |
+| MR-2.4 | A stopped, B still running: `encryption rotate --confirm` on A | refused (B holds the presence lock too) | the 2.1 text, exit 1 | PASS |
+| MR-2.5 | `keyorix secret get --id 1` through B meanwhile | B keeps serving | reads | PASS |
+
+DEK rotation on A, with both replicas stopped, and what B does until its key set is refreshed:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-3.1 | `encryption rotate --dry-run` on A | dry run | exit 0 | PASS |
+| MR-3.2 | `encryption rotate --confirm` on A | rotated | `DEK rotation: encrypted writes are now refused on every replica; waiting 10s for replicas to observe it`, `Sweep committed: 6 secret_versions, ... 1 mfa_secrets ...`, `DEK rotated successfully`, exit 0 | PASS |
+| MR-3.3 | compare the key directories | A's `dek.key` is new, B's directory is untouched | `dek.key dek.lock kek.salt keyset.manifest.json` on B, old | PASS |
+| MR-3.4 | start `keyorix-server` on B's old key set | refused at start | `refusing to start: this server's DEK is not the DEK the database is encrypted under: the database's DEK epoch is "<fingerprint>", this server's DEK fingerprint is "<fingerprint>". The DEK was rotated on another host (or this host has another installation's key files): copy ...`; the process exits | PASS |
+| MR-3.5 | `admin verify-audit` from B's old key directory | VALID (the chain does not depend on the DEK) | `Verdict: VALID` | PASS |
+| MR-3.6 | copy only A's `dek.key` to B (the runbook says never to), start B | refused | `key file consistency: key material does not match the key-set manifest keys/keyset.manifest.json: keys/dek.key (recorded by first-boot at generation 1) -- these files come from a different generation than the rest of the set ...` | PASS |
+| MR-3.7 | copy A's whole `keys/` to B, start A and B | both start | both healthy | PASS |
+| MR-3.8 | through both: every seeded secret, the versions, the share, the machine token, and the secret written through B before the rotation | all read | all equal | PASS |
+| MR-3.9 | `secret create` through A under the new DEK, `secret get` through B | the value | equal | PASS |
+| MR-3.10 | `keyorix audit verify --full` through A and B | VALID | `Audit chain: VALID` on both | PASS |
+
+**What B does between the rotation and its refresh.** A replica cannot be running when the rotation starts
+(MR-2.1 to MR-2.4: a rotation takes the presence lock exclusively and `--force` cannot override it with
+`key_dir_lock: database`), so the "fence" line of MR-3.2 is the rotation's own protocol, not something a
+live B has to react to. Until B's key directory is refreshed, B is simply a replica that cannot start:
+MR-3.4 (old key set: the DEK epoch) and MR-3.6 (new `dek.key` without the new `keyset.manifest.json`: the
+manifest). Its offline `verify-audit` still works (MR-3.5). With the whole key set copied (MR-3.7 to
+MR-3.10) it serves the rotated data.
+
+Master passphrase change on A, with both replicas stopped:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-4.1 | `encryption rotate-kek --confirm` on A | re-wrapped | `KEK rotation complete`, exit 0 | PASS |
+| MR-4.3 | copy A's whole `keys/` to B, start both with the new passphrase | both start | both healthy | PASS |
+| MR-4.4 | through both: every seeded secret | all read | all equal | PASS |
+| MR-4.5 | `keyorix audit verify --full` through A and B | VALID | `Audit chain: VALID` on both | PASS |
+| MR-4.6 | both stopped: `admin verify-audit` from A's and from B's directory | VALID | `Verdict: VALID` twice | PASS |
+
+(There is no MR-4.2: the experiment that was 4.2 in the first runs moved to MR-5 because it can leave the
+audit chain BROKEN, so it runs last.)
+
+**A replica that missed `rotate-kek` is not refused, and breaks the audit status
+([#4992](https://github.com/keyorixhq/keyorix/issues/4992)).** B on its pre-rotation key files with the
+old passphrase, started after A's `rotate-kek`:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| MR-5.1 | start `keyorix-server` on B's pre-`rotate-kek` key files with the old passphrase | refused, as for the DEK (MR-3.4) | **not refused**: it starts and serves (the DEK and its epoch did not change, so the DEK-epoch check passes). Its log: `SECURITY: audit verification state discontinuity (other key epoch): the persisted verification state fails its signature under the current key version "ack-..." and claims key version "ack-..." (a key change that did not carry the state over, or a relabelled row)`, then `Audit checkpoint written: #3 ...` | **FINDING** |
+| MR-5.2 | stop B, start A on the new key set, `keyorix audit verify --full` | VALID | `Audit chain: BROKEN`, `first broken id: 0`, `reason: audit verification state discontinuity (other key epoch) ... This alarm is sticky; no verification clears it` | **FINDING** |
+
+No row was lost or changed: the alarm is about the verification state B re-signed under the old key.
+The walk prints MR-5.1 and MR-5.2 as `FINDING` and does not fail on them; when the refusal exists they become
+`PASS` rows. Until then, after `rotate-kek` copy the new key files and the new passphrase to **every**
+replica before any starts, and delete the old ones.
+
+Item 1: **PASS** for the walk (26 steps, 0 failed); one **FINDING** (MR-5.1, MR-5.2, #4992). A replica on
+another host, containers and Kubernetes (the Secret-mode walk `scripts/k8s-e2e/multi-replica-secret.sh`) stay
+under "Pending e2e VM".
+
+### 5.2 An older binary against the migrated database
+
+`scripts/pg-migration-proof/older-binary.sh`: the current binary provisions an install on PostgreSQL
+(config, keys, schema, the seed data of the drills) and stops. Then `keyorix-server` **v0.96.3** is run
+against that database: the GitHub release binary `keyorix-server_darwin_arm64`, its SHA-256 equal to the
+line in the release's `checksums.txt` (the signature of that file was not verified). The database holds `schema_epoch` 10 and
+`schema_min_compatible_epoch` 3; v0.96.3's own schema epoch is 2. A first attempt with the current
+config was refused by the older config reader (`field key_dir_lock not found in type
+config.EncryptionConfig`), which says nothing about the schema; the walk therefore starts the older
+binary on a copy of the instance with that one key removed, so that what stops it is the schema check.
+
+```
+KEYORIX_TEST_PG_DSN=<url of an empty database> DRILL_SERVER_BIN=<keyorix-server> DRILL_CLI_BIN=<keyorix> \
+  MR_OLD_SERVER_BIN=<v0.96.3 keyorix-server> scripts/pg-migration-proof/older-binary.sh   # PG OLDER BINARY WALK PASSED
+```
+
+"Fingerprint" is, taken with a query before and after: the `system_metadata` rows (except the scheduler's),
+the number of `audit_events` and the hash of every `entry_hash` in id order, the number of secrets and a
+hash of every secret version's ciphertext, the number of users.
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| OB-1.1 | current binary: `admin init`, `encryption init`, `migrate`, start, seed, stop; `admin verify-audit` | install on PostgreSQL | `schema_epoch=10 schema_min_compatible_epoch=3`, `Verdict: VALID` | PASS |
+| OB-2.1 | start `keyorix-server` v0.96.3 against the database | refuses | `failed to initialize core service: failed to initialize storage: failed to migrate database: database declares a minimum compatible schema epoch of 3 (database schema epoch 10), above this binary's schema epoch 2 (floor recorded at <time>, <age> ago) -- a migration this database has already applied was declared unsafe for binaries this old, so this binary must not run against it. If this is a rolling upgrade, this pod is expected to be replaced by the new image; if this binary was rolled back, roll forward to a version with schema epoch 3 or later, or restore a backup taken before the newer version ran. Refusing to start (ADR-101)`; the process exits | PASS |
+| OB-2.2 | the fingerprint before and after OB-2.1 | identical | identical | PASS |
+| OB-3.1 | v0.96.3 `admin migrate --config ./keyorix.yaml` | refuses | `Error: migration failed: failed to migrate database: database declares a minimum compatible schema epoch of 3 ...` (the OB-2.1 text), exit 1; fingerprint unchanged | PASS |
+| OB-3.2 | v0.96.3 `admin verify-audit` | read only | exit 0, `Generated at ... by auditverify/v1`; fingerprint unchanged | PASS (read only; not refused) |
+| OB-3.3 | v0.96.3 `admin encryption rotate --dry-run` | read only | `Dry run complete -- no changes were made`, exit 0; fingerprint unchanged | PASS (read only; not refused) |
+| OB-4.1 | the current binary starts again: every seeded secret, the versions, the share and the machine token read; `keyorix audit verify --full` | unchanged | all read; `Audit chain: VALID` | PASS |
+
+The schema floor stops the older **server** and the older `admin migrate` and nothing was written
+(OB-2.1 to OB-3.1). It does not stop an older `admin` command that never migrates: `verify-audit` and
+`encryption rotate --dry-run` ran (OB-3.2, OB-3.3), and both are read-only.
+
+The last step changes the database, so it runs last:
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| OB-5.1 | v0.96.3 `admin encryption rotate --confirm` | refused (the brief's expectation) | **not refused**: exit 0, the whole database re-encrypted under a new DEK; `note: could not record this action to the audit chain (database not usable: failed to migrate database: database declares a minimum compatible schema epoch of 3 ...)` | KNOWN |
+| OB-5.2 | current binary started on the key set v0.96.3 wrote | refused | refused at start, exit 78: `key file consistency: key material does not match the key-set manifest keys/keyset.manifest.json: keys/dek.key (recorded by first-boot at generation 1) -- these files come from a different generation than the rest of the set ...` (the manifest still names the DEK from before the rotation) | PASS |
+| OB-5.3 | current binary started on its own, pre-rotation key set (the epoch row still names that DEK), `keyorix secret get --id 1 --show-value` | | it starts; the read fails: `Error: get secret: Failed to get secret value (HTTP 500)` (every row is under the new DEK) | KNOWN |
+
+OB-5.1 to OB-5.3 are exactly the "Rotated with an older admin binary" row of
+[key-rotation-runbook.md](../operator/key-rotation-runbook.md) section 6 and its section 2 step 7
+(v0.96.x does not read `dek.rotation_protocol`, so "never rotate with an N-1 admin binary" is the only
+protection for it): `KNOWN`, not a new defect, and no issue is filed for it. Nothing in the current schema can change what
+a released v0.96.3 binary does; a database-side guard (a trigger on `secret_versions`) would be a new
+design, and the recovery stays the runbook's (restore the pre-rotation archive with `--allow-rollback`).
+What the walk adds: the older rotation leaves **no audit event** (the line above), so on the chain
+side it does not show; and the key set it writes is refused by the current binary at the manifest check,
+while the old key set starts and cannot read.
+
+Item 2: **PASS**: the older server refuses and writes nothing (OB-2.1, OB-2.2); the older `migrate` refuses
+(OB-3.1); the older admin `encryption rotate --confirm` is the documented, unfixable-in-v0.96.x exception
+(OB-5.1 to OB-5.3).
+
+### 5.3 Interactive prompts under a real terminal: NOT RUN
+
+**Blocked by the sandbox, not done.** The session had no terminal and could not make one:
+
+```
+$ python3 -I -c 'import pty; pty.fork()'
+OSError: out of pty devices
+$ script -q /dev/null tty
+script: openpty: Operation not permitted
+```
+
+The sandbox denies `/dev/ptmx`, so neither the standard-library `pty` module nor `script(1)` can open
+a pseudo-terminal, and nothing was tried around that. No prompt below was seen on a terminal; the
+`Password:`, `Authenticator code` and passphrase prompts are still proven only through the documented
+environment variables (sections 1 and 4). Every row of this table is pending (a session that can open a
+pty, or the e2e VM).
+
+What reading the code says each prompt does, so the run knows what to look for (`cli/cmd/login.go`,
+`cli/cmd/mfa.go`, `internal/crypto/passphrase.go`). "Hidden" means the prompt calls
+`term.ReadPassword` when stdin is a terminal; "line" means it reads a line with the terminal in its
+default mode, which echoes what is typed.
+
+| # | Command to run on a terminal | Prompt | Expected from the code | Result |
+|---|---|---|---|---|
+| 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | pending |
+| 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | pending |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
+| 5.3.4 | the same | `Account password: ` | hidden | pending |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
+| 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | pending |
+| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): ` | hidden | pending |
+| 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | pending |
+| 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | `Master passphrase: ` twice, with the same wording for the old and the new passphrase and no second entry to confirm the new one | hidden; **the two prompts cannot be told apart and a typo in the new passphrase is not caught** | pending |
+| 5.3.10 | any of the above, the prompt left unanswered | the prompt text | no command may hang silently: the prompt is on screen before it waits | pending |
+
+Rows 5.3.3 and 5.3.5 (`mfa activate`, `mfa stepup`) read with `promptLine` and echoed the code until
+CLI-PROMPT-ECHO-1: a TOTP code is one-time, a recovery code is a long-lived credential until used. They
+now read through `promptSecretLine`, the same no-echo path as the password prompts; a unit test
+(`TestCodePrompts_HiddenOnTerminal`) drives each code prompt with stdin simulated as a terminal and
+asserts the code is not written to the output stream, but only a real terminal can confirm the screen,
+so both rows stay pending e2e VM. CLI-PROMPT-ECHO-1 could not open a pty either (`os.openpty()`:
+`PermissionError: [Errno 1] Operation not permitted`) and recorded no terminal result. If 5.3.9 confirms the
+missing confirmation, `internal/encryptionops` is the place (KEK-PASSPHRASE-PROMPT-DEC-1 owns it).
+
+How to run it: type the commands above in a terminal against a running server (sections 1 and 4 show
+the set-up), and note for each prompt whether the characters appear and whether the command returns.
+A pty driver for this (answers the prompts from environment variable names so no secret is on a
+command line, reads the terminal's own echo flag at each prompt, reports a hang) is saved with the
+session report as `PG-MULTIREPLICA-PROOF-DEC-1-ptyrun.py`; it was written here and could not be run, so
+it is not committed.
+
+Item 3: **NOT RUN** (sandbox: no pty); every row of 5.3 is pending.
+
+### 5.4 Lost admin with an SSO-created account
+
+[j5-lost-admin.md](../operator/j5-lost-admin.md) for an install whose only administrator was created by
+the identity provider. `scripts/drills/recover-admin-sso.sh` (new, with a row in
+`scripts/drills/README.md`) walks it on SQLite and on PostgreSQL:
+
+```
+DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=<file holding the url of an empty database> \
+  DRILL_SERVER_BIN=<keyorix-server> DRILL_CLI_BIN=<keyorix> scripts/drills/recover-admin-sso.sh   # RECOVER ADMIN SSO DRILL PASSED
+```
+
+**What is real and what is seeded.** There is no identity provider in the session, so the account is
+written into the database in the shape a JIT-provisioned SSO account has (the shape of
+`server/admin/recover_admin_sso_only_test.go`, which runs on in-memory SQLite only): a provider-scoped
+external id, no password hash, admin held through an IdP-synced group and no direct role. That is SQL
+(`INSERT INTO users / groups / group_roles / user_groups`, then `UPDATE users SET is_active = false` for the
+bootstrap admin so that the SSO account is the only active administrator). Every step after that is the
+product's own commands. The IdP login itself (Keycloak) is `scripts/e2e/journeys/journey5_sso_login_test.go`
+and needs the e2e VM.
+
+| # | Command | Expected | Actual | Result |
+|---|---|---|---|---|
+| SSO-1 | seed through the CLI (local admin, MFA, 3 secrets, share, machine token), stop; insert the SSO account `ada` (external id `sso:corp:corp\|123`, empty password hash, active), group `idp-admins` with the built-in `admin` role, `ada` in the group; disable the bootstrap admin | the SSO account is the only active administrator, with no direct role | user id 3, 0 direct `user_roles` rows | PASS |
+| SSO-2 | start; `keyorix login --username ada` with a password | refused: the account has none | refused | PASS |
+| SSO-3 | stop; `admin verify-audit`; `admin recovery-key rotate` | VALID; a key | VALID; key (not printed) | PASS |
+| SSO-4 | `printf '%s' '<key>' \| admin recover-admin --user ada@corp.example --recovery-key -` | one-time password, expiry | `Recovered admin account: ada (user id 3).`, a one-time password, `Expires: ... (UTC)`; exit 0 | PASS |
+| SSO-5 | `admin verify-audit`; the account's external id | VALID, two events longer; id unchanged | VALID, the chain grew by 2; `sso:corp:corp\|123` unchanged | PASS |
+| SSO-6 | restart; `keyorix login --username ada` with the one-time password; `keyorix project list` | a setup session that can do nothing else | `Finish account setup before continuing: change your password and enrol a second factor (MFA), in either order. (HTTP 403)`, exit 4 | PASS |
+| SSO-7 | `keyorix mfa enroll`, `keyorix mfa activate`, `keyorix change-password` (the documented environment variables) | MFA on, setup ended | `MFA enabled`, then `session has ended` | PASS |
+| SSO-8 | the one-time password; the new password alone; the new password and a code; then `keyorix user list` and `keyorix secret get --id 1 --show-value` | refused; refused; full access | refused; refused; both work; external id still `sso:corp:corp\|123` | PASS |
+| SSO-9 | `keyorix audit logs`; stop; `admin verify-audit` | `admin.recover_admin` (host user named) and `auth.account_setup_completed`; VALID | present; `Verdict: VALID` | PASS |
+
+The same script passed on SQLite in a separate run (a temporary SQLite file, not this database).
+
+Item 4a: **PASS** on PostgreSQL. Not shown, and still pending: the IdP login and the group sync that
+precede and follow it (does the next SSO login keep the recovered password and the admin group), and the
+SCIM-provisioned variant (`pending_first_login`).
+
+### 5.5 Accept-loss drill step 6 on PostgreSQL
+
+`DRILL_BACKEND=postgres scripts/drills/accept-loss.sh` on this database: **ACCEPT-LOSS DRILL PASSED**
+(steps 1 to 5, 7, 8 and 9 run; step 6 ends in `SKIP postgres`, see below).
+
+Step 6 is the host witness file (`.audit-highwater-witness`, AUDIT-SEAL-TAILS-1 finding 2): its leg
+rolls the database's metadata back below the witness and deletes rows, so that only the witness still
+certifies the tail. **It cannot run natively on PostgreSQL, and what is missing is the witness itself.**
+`wireAuditHighWaterWitness` (`server/wire_audit.go`) sets the witness path only for `storage.type`
+`local` or `sqlite`, from the database file's path (`auditverify.WitnessPath(dbPath)`, a file "sibling to
+the database"); a PostgreSQL install has no database file to put one next to, and nothing writes one.
+[audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md) section 8 ("Whole-trail rollback") already says what that
+means ("PostgreSQL ... Not detected"). The comment in that function gives as its reason that PostgreSQL
+installs "have no `admin restore` path"; section 2 above shows they do, so the reason is stale even though
+the behaviour is documented.
+
+What changed in the drill: the skip is no longer taken on trust. After steps 1 to 5 (server running,
+checkpoints, a seal, `rotate-kek`) the drill runs `find <instance directory> -name
+.audit-highwater-witness` and fails if it finds one, because then step 6 has something to check and needs
+its leg (the SQLite leg is the model). On this run:
+
+```
+==> 6. witness above the database (finding 2)
+    ok: no .audit-highwater-witness exists in the instance directory after steps 1-5
+SKIP postgres: step 6 (witness above the database): PostgreSQL installs have no host witness file (checked above); the property is SQLite only ...
+```
+
+To run step 6 on PostgreSQL the product needs a witness location for PostgreSQL installs (a data
+directory or a config key) and the wiring and `admin restore` / `accept-loss` reads that follow from it.
+That is a change in `server/` and `internal/auditverify`, outside this pass; it is a product decision, not
+a test gap.
+
+Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
+
+## Existing drills, run on PostgreSQL in the same session
+
+Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
+(none was broken):
+
+| Drill | Result |
+|---|---|
+| `backup-restore.sh` (live backup, tampered archive, stale backup refused, restore into a fresh host, anchor, boot) | `BACKUP/RESTORE DRILL PASSED` |
+| `key-rotation.sh` (DEK dry run, live refusal, SIGKILL during rotation x6, `rotate-kek`, provider migration, pre-rotation archive) | `KEY ROTATION DRILL PASSED` |
+| `kek-archive.sh` (archive before and after `rotate-kek`, `--allow-rollback`) | `KEK ARCHIVE DRILL PASSED` |
+| `recover-admin.sh` (j5, with refusals and the confined setup session) | `RECOVER ADMIN DRILL PASSED` |
+| `accept-loss.sh` (deleted row, plan, seal, `rotate-kek` carry-over, resume; step 6 is `SKIP postgres`, no host witness file) | `ACCEPT-LOSS DRILL PASSED` |
+
+## Pending e2e VM (not proven here)
+
+- TLS `verify-full` (or `verify-ca`) to PostgreSQL, and `admin validate --posture` reporting
+  "No deviations found" on a TLS-verified database (1.6 shows the `sslmode=disable` deviation instead).
+- Container (compose) and Helm/Kubernetes variants of the install, backup, restore and rotation, and the
+  Kubernetes Secret-mode multi-replica walk (`scripts/k8s-e2e/multi-replica-secret.sh`).
+- Several replicas: walked natively in 5.1 (two processes, loopback, the key set copied with `cp`); what is
+  pending is a replica on another host and the container/Kubernetes shape (previous item).
+- SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
+  journey) and PostgreSQL 17.
+- Interactive prompts (`Password:`, `Authenticator code`, `Master passphrase:`): **not run**, the sandbox
+  cannot open a pty (5.3 lists each prompt, the command and what to look for). Needs a session that has a
+  terminal; the walks of sections 1 to 4 and 5.1 to 5.4 use the documented environment variables.
+
+## Not run, by choice
+
+- A cloud or managed PostgreSQL, PITR and replica lag (section 5 of the audit-chain-break runbook
+  names them as evidence sources): no such service in the sandbox.
+- No timings or sizes are recorded on this page.

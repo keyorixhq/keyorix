@@ -1,0 +1,12 @@
+diff --git a/server/grpc/services/secret_service.go b/server/grpc/services/secret_service.go
+--- a/server/grpc/services/secret_service.go
++++ b/server/grpc/services/secret_service.go
+@@ -258,7 +258,7 @@ func (s *SecretGRPCService) GetSecretValue(ctx context.Context, req *pb.GetSecre
+ 	}
+ 	return &pb.SecretValue{
+ 		Id:    req.GetId(),
+-		Name:  secret.Name,
++		Name:  string(value),
+ 		Value: string(value),
+ 	}, nil
+ }

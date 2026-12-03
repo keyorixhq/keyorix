@@ -95,7 +95,7 @@ go test ./internal/storage/store -run '^$' -fuzz '^FuzzStorageBackendDifferentia
 
 | Class | Crashers | Divergence | Minimal repro | Replayed | Classification | Needs |
 |---|---|---|---|---|---|---|
-| A | 86 | empty secret value: nil on SQLite, `[]byte{}` on PostgreSQL | 2 ops | 3x | backend-inherent (driver NULL / empty-blob mapping); ciphertext is never empty | harness normalisation 7 (added after this campaign, see below) |
+| A | 86 | empty secret value: nil on SQLite, `[]byte{}` on PostgreSQL | 2 ops | 3x | backend-inherent (driver NULL / empty-blob mapping); ciphertext is never empty | harness normalisation 7 (added after this campaign, removed 2026-12-02 once A stopped differing, see below) |
 | B | 58 | projects whose names differ only by non-ASCII case (`ÄÖ`/`äö`, `İstanbul`/`istanbul`): SQLite accepts both, PostgreSQL rejects the second; same for rename and by-name lookup | 2 ops | 3x | storage-layer divergence, not reachable through a live writer (trace below); defence in depth | fixed by #4027 (`projects.name_folded`); gate and pin removed in that PR |
 | C | 14 | security-relevant under the pre-registration's last rule; recorded in the private findings file only | - | - | - | fixed by #4022, which merges before this harness |
 | D | 3 | `ListUsers{Search}` with a non-ASCII case variant: LIKE on SQLite, ILIKE on PostgreSQL | 2 ops | 3x | Keyorix bug, reachable, low (trace below); named as a follow-up in #4019 | fixed by #4023, which removed its gate and pinned test |
@@ -120,8 +120,10 @@ the private notes.
 The pre-registered list (1-6 above) stays as committed. One normalisation was added after
 campaign 1, so it is declared here and not read as part of that list:
 
-7. `SecretVersion.EncryptedValue` nil versus empty is not compared; its length and bytes are
-   (class A). Every class-A crasher of campaign 1 was counted before this existed.
+7. (Removed 2026-12-02.) `SecretVersion.EncryptedValue` nil versus empty was not compared (class A).
+   Class A no longer differs (both backends read an empty value back as non-nil), so the pinned test
+   failed with "FINDING CLOSED" on main; the normalisation and the test are gone and `diffVersionFP`
+   compares nil-ness again. Every class-A crasher of campaign 1 was counted before this existed.
 
 ### Reachability of B and D (traced against origin/main 91d145183)
 

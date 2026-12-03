@@ -75,6 +75,7 @@ type fbStats struct {
 	storedEntries     int
 	maxAttemptsPerKey int
 	totalAttempts     int
+	staleStored       int // byStored entries whose attempt is gone or whose storedID differs
 }
 
 // realFallbackStats reads the real limiter's structure under its own lock.
@@ -87,6 +88,22 @@ func realFallbackStats(f *authFallbackLimiter) fbStats {
 		s.totalAttempts += n
 		if n > s.maxAttemptsPerKey {
 			s.maxAttemptsPerKey = n
+		}
+	}
+	for sid, id := range f.byStored {
+		key, ok := f.byID[id]
+		live := false
+		if ok {
+			if el, kok := f.byKey[key]; kok {
+				for _, a := range el.Value.(*authFallbackEntry).attempts {
+					if a.id == id && a.storedID == sid {
+						live = true
+					}
+				}
+			}
+		}
+		if !live {
+			s.staleStored++
 		}
 	}
 	return s
@@ -109,6 +126,9 @@ func checkFallbackBounded(s fbStats, maxKeys, maxPerKey int) error {
 	}
 	if s.idEntries > maxKeys*maxPerKey {
 		return fmt.Errorf("BOUND byID: %d id entries > maxKeys*maxPerKey %d", s.idEntries, maxKeys*maxPerKey)
+	}
+	if s.staleStored > 0 {
+		return fmt.Errorf("INDEX LEAK byStored: %d stored-mirror entries point at an attempt that is no longer live (or carries another stored id)", s.staleStored)
 	}
 	if s.storedEntries > s.totalAttempts {
 		return fmt.Errorf("INDEX LEAK byStored: %d stored-mirror entries > %d live attempts", s.storedEntries, s.totalAttempts)
@@ -169,6 +189,18 @@ func FuzzAuthFallbackLimiterBounded(f *testing.F) {
 		flood = append(flood, 0, byte(k>>8), byte(k)) // reserve distinct key k
 	}
 	f.Add(flood)
+	// Index cleanup on every way an attempt can leave: per-key overflow with
+	// mirrored attempts, clear of a mirrored key, release of a mirror, clear of a
+	// plain reservation, and LRU eviction of mirrored keys.
+	f.Add([]byte{1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 2, 1, 0, 0, 3, 1, 0, 0, 4})
+	f.Add([]byte{1, 0, 1, 7, 5, 0, 1})
+	f.Add([]byte{1, 0, 1, 7, 4, 0, 1, 0})
+	f.Add([]byte{0, 0, 2, 5, 0, 2})
+	mirrored := make([]byte, 0, 4*40)
+	for k := range 40 {
+		mirrored = append(mirrored, 1, 0, byte(k), byte(k))
+	}
+	f.Add(mirrored)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// Probe measures this input's per-input cost (resguard helper exercised);

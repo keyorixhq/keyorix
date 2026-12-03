@@ -1,0 +1,13 @@
+diff --git a/server/grpc/interceptors/recovery.go b/server/grpc/interceptors/recovery.go
+index 426c4368c7..9b9c756629 100644
+--- a/server/grpc/interceptors/recovery.go
++++ b/server/grpc/interceptors/recovery.go
+@@ -19,7 +19,7 @@ func RecoveryInterceptor() grpc.UnaryServerInterceptor {
+ 				log.Printf("gRPC PANIC in %s: %v\n%s", info.FullMethod, r, debug.Stack())
+ 
+ 				// Return internal server error
+-				err = status.Errorf(codes.Internal, "Internal server error")
++				err = status.Errorf(codes.Internal, "Internal server error: %v", r)
+ 			}
+ 		}()
+ 

@@ -1,0 +1,13 @@
+diff --git a/cli/internal/credstore/file.go b/cli/internal/credstore/file.go
+index 4c40db2720..3914e28764 100644
+--- a/cli/internal/credstore/file.go
++++ b/cli/internal/credstore/file.go
+@@ -100,7 +100,7 @@ func (s *FileStore) Load() (Credentials, error) {
+ 	var c Credentials
+ 	dec := yaml.NewDecoder(f)
+ 	if err := dec.Decode(&c); err != nil {
+-		return Credentials{}, fmt.Errorf("parse credentials file: %w", err)
++		return c, nil
+ 	}
+ 	return c, nil
+ }

@@ -10,6 +10,14 @@ import (
 // DialFunc is the dial hook shape of database drivers (mysql.Config.DialFunc).
 type DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
 
+// DialerFunc adapts a DialFunc to the DialContext method form (mongo options.ContextDialer).
+type DialerFunc DialFunc
+
+// DialContext calls f.
+func (f DialerFunc) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return f(ctx, network, addr)
+}
+
 // ConnTracker records the connections a database driver dials so the caller can close
 // them when the driver panics. A driver that panics inside a ping or statement never
 // hands its connection back to database/sql, and sql.DB.Close closes only idle

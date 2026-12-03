@@ -748,7 +748,7 @@ func truncateAuditField(s string, maxLen int) string {
 // emitAudit persists an audit event and forwards it to the configured sink.
 // All core audit writers funnel through here so SIEM forwarding is uniform —
 // which also makes it the single choke point to cap Description/Diff length
-// (#381), independent of which helper (writeAuditEvent*, writeImpersonationEvent,
+// (#381), independent of which helper (writeAuditEvent*, writeImpersonationEventOn,
 // AuditLicenseState, ...) produced the event. G80 #1530: the same choke point
 // closes the machine-actor-attribution gap for every one of those callers at
 // once, not just the two that happened to be checked first -- a machine
@@ -1210,10 +1210,10 @@ func (c *KeyorixCore) SetPasswordPolicy(p PasswordPolicy) {
 // (audit_checkpoint.go) mirrors the audit high-water mark it persists —
 // design-b3-backup-v2.md §6.3's rollback-protection witness file. The server
 // calls this at startup with auditverify.WitnessPath(dbPath) for a
-// local/sqlite deployment (the only backend `admin backup`/`admin restore`
-// support); leaving it unset (empty string) disables witness maintenance
-// entirely, e.g. for Postgres deployments or a test core with no real
-// database file.
+// local/sqlite deployment only; leaving it unset (empty string) disables
+// witness maintenance entirely, e.g. for PostgreSQL deployments (a known gap,
+// #5016; see wireAuditHighWaterWitness) or a test core with no real database
+// file.
 func (c *KeyorixCore) SetAuditHighWaterWitnessPath(path string) {
 	c.auditHighWaterWitnessPath = path
 }

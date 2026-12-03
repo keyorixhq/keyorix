@@ -308,6 +308,10 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 	return created, nil
 }
 
+// ErrAccessRequestNotFound is the uniform refusal of a secret access request the caller may not
+// resolve and one that does not exist (AUTHZ-ORACLE-1). The text is unchanged: handlers match it.
+var ErrAccessRequestNotFound = errors.New("access request not found")
+
 // loadSecretAccessRequestForResolver loads requestID for approve/reject and checks
 // the caller's admin authority at the request's own project BEFORE anything about
 // the request is reported (AUTHZ-ORACLE-1). These routes carry no permission gate,
@@ -324,12 +328,17 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 // A failure to RESOLVE the caller's authority is returned as is: it fails closed
 // and is not read as a refusal.
 func (c *KeyorixCore) loadSecretAccessRequestForResolver(ctx context.Context, requestID, approverID uint) (*models.AccessRequest, error) {
-	notFound := fmt.Errorf("access request not found")
+	// A suspended or deprovisioned account may not resolve a request, even one that still
+	// holds an admin role (the transports refuse it at authentication first; core did not).
+	if err := c.requireActorActive(ctx, approverID); err != nil {
+		return nil, err
+	}
+	notFound := ErrAccessRequestNotFound
 	req, err := c.storage.GetAccessRequest(ctx, requestID)
 	if err != nil {
 		// A read FAULT is a retry answer; it is storage-wide, so it says nothing
 		// about this request's existence (no oracle, AUTHZ-ORACLE-1).
-		return nil, classifyReadError(err, notFound.Error())
+		return nil, classifyReadErrorAs(err, ErrAccessRequestNotFound, notFound.Error())
 	}
 	if err := c.requireAccessRequestAuthorityAt(ctx, approverID, req.ProjectID); err != nil {
 		if errors.Is(err, errAdminAuthorityRequired) {
@@ -427,11 +436,11 @@ func (c *KeyorixCore) ApproveSecretAccessRequest(ctx context.Context, requestID,
 // request the caller may not see all yield the SAME "access request not
 // found" error, so the response shape never confirms which case occurred.
 func (c *KeyorixCore) GetSecretAccessRequest(ctx context.Context, requestID, actorID uint) (*models.AccessRequest, error) {
-	notFound := fmt.Errorf("access request not found")
+	notFound := ErrAccessRequestNotFound
 	req, err := c.storage.GetAccessRequest(ctx, requestID)
 	if err != nil {
 		// A read FAULT is a retry answer, not "no such request" (ERR-FOLD-HANDLERS-1).
-		return nil, classifyReadError(err, notFound.Error())
+		return nil, classifyReadErrorAs(err, ErrAccessRequestNotFound, notFound.Error())
 	}
 	if req.SecretID == nil {
 		return nil, notFound

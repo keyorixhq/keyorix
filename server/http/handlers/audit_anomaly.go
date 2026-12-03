@@ -64,7 +64,7 @@ func AcknowledgeAnomalyAlert(w http.ResponseWriter, r *http.Request) {
 	// Routed through the core (not the bare detector) so the dismissal is audited with
 	// the acting operator and a missing alert id is reported as not-found, not a silent ok.
 	if err := coreService.AcknowledgeAnomalyAlert(r.Context(), actorID, uint(id)); err != nil {
-		if sendStorageUnavailable(w, err) {
+		if sendAuditUnavailable(w, err) || sendStorageUnavailable(w, err) {
 			return
 		}
 		if errors.Is(err, core.ErrAnomalyAlertNotFound) {

@@ -215,7 +215,12 @@ func runPanicDump(t *testing.T, fx *panicDumpFixture, in panicDumpInput, allow *
 	controlValue := canary.New("control", canary.Secret, in.seed, false)
 	metaName := canary.New("name", canary.Metadata, in.seed, false)
 	probe := canary.New("probe", canary.Metadata, in.seed, false)
-	scanner := canary.NewScanner(secretCanary, controlValue, metaName, probe)
+	// The panic value itself carries a canary of its own. A panic value can hold stored
+	// data, so only the operator's log may show it: the HTTP and gRPC replies, the audit
+	// rows, the metrics and the other output channels must stay opaque. With a fixed
+	// panic message there was nothing to echo and a handler returning the value passed.
+	panicVal := canary.New("panicval", canary.Secret, in.seed, false)
+	scanner := canary.NewScanner(secretCanary, controlValue, metaName, probe, panicVal)
 
 	w := fx.newWorld(t)
 	id, err := createCanarySecret(ctx, w, "control-"+metaName.Core, controlValue.Raw)
@@ -230,7 +235,7 @@ func runPanicDump(t *testing.T, fx *panicDumpFixture, in panicDumpInput, allow *
 	fx.capture.Drain()
 	beforeAudit := maxAuditEventID(w)
 
-	panicErr := errFuzzInjected
+	panicErr := fmt.Errorf("%w: %s", errFuzzInjected, panicVal.Raw)
 	if plant != nil && plant.panicErr != nil {
 		panicErr = plant.panicErr(secretCanary.Raw)
 	}
@@ -240,7 +245,12 @@ func runPanicDump(t *testing.T, fx *panicDumpFixture, in panicDumpInput, allow *
 	fired := w.faulty.Fired()
 	w.faulty.Arm(nil)
 
-	allowed := func(h canary.Hit, origin string) bool { return h.Label == probe.Label || allow.Permit(h, origin) != "" }
+	allowed := func(h canary.Hit, origin string) bool {
+		if h.Label == panicVal.Label && h.Channel == canary.ChannelLog {
+			return true
+		}
+		return h.Label == probe.Label || allow.Permit(h, origin) != ""
+	}
 	var findings []string
 	judge := func(channel string, data []byte) {
 		for _, h := range scanner.Scan(channel, data) {

@@ -84,6 +84,9 @@ type keyState struct {
 	// disk -- held only in memory, like every other key here.
 	backupManifestKey   []byte
 	backupManifestKeyID string
+	// kekEpoch is the KEK epoch (kek_epoch.go): a public HKDF fingerprint of the
+	// KEK, derived with the other KEK-derived values. Not key material.
+	kekEpoch string
 }
 
 // published returns the published state. It is never nil after NewKeyManager.
