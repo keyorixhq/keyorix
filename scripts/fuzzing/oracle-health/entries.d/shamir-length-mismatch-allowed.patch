@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/shamir.go b/internal/crypto/shamir.go
+index 8c352cef1b..82b7bb3dc2 100644
+--- a/internal/crypto/shamir.go
++++ b/internal/crypto/shamir.go
+@@ -118,7 +118,7 @@ func Combine(shares [][]byte) ([]byte, error) {
+ 	xs := make([]byte, len(shares))
+ 	seen := make(map[byte]bool, len(shares))
+ 	for i, s := range shares {
+-		if len(s) != shareLen {
++		if len(s) > shareLen {
+ 			return nil, fmt.Errorf("shamir: shares have mismatched lengths")
+ 		}
+ 		x := s[secretLen]

@@ -111,6 +111,7 @@ func migratedSQLiteBytes(t *testing.T, outageEventType string) []byte {
 // before writing either event, and the outage was a printed note.
 func TestAdminRestoreV1_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *testing.T) {
 	resetBackupRestoreFlags(t)
+	restoreAcceptUnsignedV1 = true // an unsigned v1 fixture
 	require.NoError(t, i18n.InitializeForTesting())
 	cfgPath, dbPath := setUpRollbackRestoreTarget(t)
 	configPathFlag = cfgPath

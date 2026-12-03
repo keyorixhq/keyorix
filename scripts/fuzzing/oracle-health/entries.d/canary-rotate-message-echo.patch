@@ -1,0 +1,13 @@
+diff --git a/server/http/handlers/secrets_versions.go b/server/http/handlers/secrets_versions.go
+index 0e4a24fa24..23850c40a5 100644
+--- a/server/http/handlers/secrets_versions.go
++++ b/server/http/handlers/secrets_versions.go
+@@ -169,7 +169,7 @@ func (h *SecretHandler) RotateSecret(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
+-	h.sendSuccess(w, newSecretNodeWire(secret), "Secret rotated successfully")
++	h.sendSuccess(w, newSecretNodeWire(secret), "Secret rotated successfully: "+reqBody.NewValue)
+ }
+ 
+ // RollbackSecret handles POST /api/v1/secrets/{id}/rollback — restores the secret to a

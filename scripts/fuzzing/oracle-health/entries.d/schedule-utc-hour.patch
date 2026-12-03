@@ -1,0 +1,14 @@
+diff --git a/internal/core/secret_schedule.go b/internal/core/secret_schedule.go
+index f5efc09e3..4182eb5f2 100644
+--- a/internal/core/secret_schedule.go
++++ b/internal/core/secret_schedule.go
+@@ -54,7 +54,8 @@ func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
+ 		// Misconfigured timezone — fail open rather than locking out all access.
+ 		return nil
+ 	}
+-	local := now.In(loc)
++	local := now.UTC()
++	_ = loc
+ 
+ 	// Check day of week.
+ 	if sched.AllowedDays != "*" {

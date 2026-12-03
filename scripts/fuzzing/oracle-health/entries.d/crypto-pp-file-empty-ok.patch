@@ -1,0 +1,15 @@
+diff --git a/internal/crypto/passphrase.go b/internal/crypto/passphrase.go
+index e514dabc7e..93ca6cf03e 100644
+--- a/internal/crypto/passphrase.go
++++ b/internal/crypto/passphrase.go
+@@ -181,9 +181,7 @@ func readPassphraseFileNamed(flag, path string) ([]byte, error) {
+ 	if err != nil {
+ 		return nil, fmt.Errorf("reading %s %q: %w", flag, path, err)
+ 	}
+-	if len(data) == 0 {
+-		return nil, fmt.Errorf("%s %q is empty", flag, path)
+-	}
++
+ 	return trimTrailingNewline(data), nil
+ }
+ 

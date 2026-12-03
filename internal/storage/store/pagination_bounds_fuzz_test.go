@@ -14,6 +14,10 @@ import (
 	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 )
 
+// refMaxPageSize restates the documented page-size ceiling as a literal, so the checks
+// below do not follow the production constant when it is changed.
+const refMaxPageSize = 10000
+
 // FuzzPaginationBounds is the value-as-bound / bounded-work invariant for the
 // LocalStorage pagination guard (#G44, #r124-M). Page and PageSize are attacker-
 // controlled request fields (a hostile or buggy caller that skips the ≤100 clamp
@@ -88,7 +92,7 @@ func FuzzPaginationBounds(f *testing.F) {
 	f.Fuzz(func(t *testing.T, page, pageSize int) {
 		// --- clamp invariants ---
 		cps := clampPageSize(pageSize)
-		if cps < 0 || cps > maxStoragePageSize {
+		if cps < 0 || cps > refMaxPageSize {
 			t.Fatalf("clampPageSize(%d)=%d escaped [0,%d] — a negative reaches Limit() as unbounded (#G44)", pageSize, cps, maxStoragePageSize)
 		}
 		cp := clampPage(page)
@@ -115,7 +119,7 @@ func FuzzPaginationBounds(f *testing.F) {
 		if err != nil {
 			t.Fatalf("ListSecrets(page=%d,pageSize=%d) errored on a bound it must clamp, not reject: %v", page, pageSize, err)
 		}
-		if len(secrets) > maxStoragePageSize {
+		if len(secrets) > refMaxPageSize {
 			t.Fatalf("UNBOUNDED RESULT: ListSecrets(page=%d,pageSize=%d) returned %d rows > ceiling %d — the LIMIT clause was dropped (#G44)", page, pageSize, len(secrets), maxStoragePageSize)
 		}
 		if int64(len(secrets)) > total {

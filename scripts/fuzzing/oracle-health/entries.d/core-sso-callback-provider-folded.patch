@@ -1,0 +1,12 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+index 1e70228d3..b41a1ae20 100644
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -243,6 +243,7 @@ func (c *KeyorixCore) validateSSOLoginState(ctx context.Context, providerName, s
+ // to a user, and mints a session. Returns the session, the user, and the in-app path
+ // to land on (ReturnTo, may be empty).
+ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state, userAgent, ip string) (*models.Session, *models.User, string, error) {
++	providerName = strings.ToLower(strings.TrimSpace(providerName))
+ 	p, err := c.oidcProvider(providerName)
+ 	if err != nil {
+ 		return nil, nil, "", fmt.Errorf("unknown SSO provider")

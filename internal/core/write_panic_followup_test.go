@@ -175,8 +175,8 @@ func TestVerifyMFAStepUp_MarkPanicIsDeniedLikeItsError(t *testing.T) {
 }
 
 // TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError: no panic
-// escapes, no impersonation session survives (a row that committed is
-// deleted and audited), no token is returned.
+// escapes, no impersonation session survives (the insert rolls back with the
+// start's audited transaction), no token is returned.
 func TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError(t *testing.T) {
 	for _, afterCommit := range []bool{false, true} {
 		t.Run(commitLabel(afterCommit), func(t *testing.T) {
@@ -200,7 +200,9 @@ func TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError(t *testing.T)
 			require.NoError(t, lerr)
 			assert.Empty(t, rows, "no impersonation session may survive a refused start")
 			if afterCommit {
-				assert.EqualValues(t, 1, auditEventCount(t, st, EventUndeliveredSessionRevoked))
+				// The insert runs inside the start's audited transaction (#4718), so
+				// the panic rolls it back: no committed row, nothing to revoke.
+				assert.Zero(t, auditEventCount(t, st, EventUndeliveredSessionRevoked))
 			}
 		})
 	}

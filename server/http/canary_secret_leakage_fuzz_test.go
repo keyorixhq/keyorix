@@ -173,6 +173,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/encoding/prototext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -923,6 +924,23 @@ func checkValueEndpoint(t *testing.T, w *canaryWorld, opIdx int, channel, princi
 		t.Fatalf("op #%d [%s]: INTEGRITY -- authorized read by %s returned a value that does not match the requested secret's canary (got len=%d want len=%d) -- possible cross-secret leak",
 			opIdx, channel, principal, len(gotValue), len(wantVal))
 	}
+	// The authorized value may appear exactly once in the response: in the value field.
+	// A second copy (another field, a message, a header-like echo) is a leak even though
+	// it is the very value this principal is allowed to read. A hex copy counts too:
+	// scanCanaryLeaks exempts the allowed value in its hex pass as well, so it would
+	// not flag one (base64 needs no count here, the prefix patterns already catch it).
+	// What this does not catch: a truncated or partial second copy, which
+	// scanCanaryLeaks accepts via matchesAcceptedPartial(allowed). On a response to a
+	// principal who may read the full value anyway that is hygiene, not a leak.
+	hv := hex.EncodeToString([]byte(wantVal))
+	n := bytes.Count(body, []byte(wantVal)) + bytes.Count(body, []byte(hv))
+	if uv := strings.ToUpper(hv); uv != hv {
+		n += bytes.Count(body, []byte(uv))
+	}
+	if n > 1 {
+		t.Fatalf("CANARY LEAK [%s:duplicate] op #%d principal=%s: the authorized value appears %d times (raw or hex) in the response body, want exactly 1 (the value field)",
+			channel, opIdx, principal, n)
+	}
 	scanCanaryLeaks(t, channel+":allow-body-cross-check", opIdx, principal, body, w.knownCanaries, wantVal, w.fixedCreds, nil)
 }
 
@@ -1000,7 +1018,7 @@ func scanDBGeneric(t *testing.T, sqlDB *sql.DB, known map[string]struct{}, fixed
 	_ = rows.Close()
 
 	for _, tbl := range tables {
-		colRows, err := sqlDB.Query("PRAGMA table_info(" + tbl + ")")
+		colRows, err := sqlDB.Query("PRAGMA table_info(" + tbl + ")") // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- tbl is a sqlite_master name filtered by canaryTableNameRe ([A-Za-z0-9_]+); PRAGMA takes no bind parameter
 		if err != nil {
 			t.Fatalf("db scan: table_info %s: %v", tbl, err)
 		}
@@ -1600,6 +1618,13 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 	f.Add([]byte{2, 0, 0})
 	f.Add([]byte{9, 1, 0})
 	f.Add([]byte{11, 0, 0, 10, 1, 0})
+	// Authorized disclosure calls: an admin read by ref, by id and over gRPC, and a
+	// granted principal reading by ref and by id, so the value-disclosure response
+	// bodies are scanned for a second copy of the value (not only denied calls).
+	f.Add([]byte{2, 2, 0})
+	f.Add([]byte{3, 2, 0})
+	f.Add([]byte{4, 2, 0})
+	f.Add([]byte{0, 0, 0, 2, 3, 0, 3, 3, 0})
 	f.Add([]byte{})
 
 	var probeSeq atomic.Int64
@@ -1759,6 +1784,9 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 			var body []byte
 			if statusOK {
 				gotVal = resp.GetValue()
+				// The whole message is the response body: without it the duplicate-value
+				// check and the cross-secret scan in checkValueEndpoint see nothing on gRPC.
+				body = []byte(prototext.Format(resp))
 			} else {
 				body = []byte(err.Error())
 			}

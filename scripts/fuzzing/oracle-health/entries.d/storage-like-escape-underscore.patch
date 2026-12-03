@@ -1,0 +1,12 @@
+diff --git a/internal/storage/store/entry.go b/internal/storage/store/entry.go
+index 9665d3aeb7..d33da945d9 100644
+--- a/internal/storage/store/entry.go
++++ b/internal/storage/store/entry.go
+@@ -96,7 +96,6 @@ func escapeLIKE(s string) string {
+ 	// Replace \ first to avoid double-escaping already-present backslashes.
+ 	s = strings.ReplaceAll(s, `\`, `\\`)
+ 	s = strings.ReplaceAll(s, `%`, `\%`)
+-	s = strings.ReplaceAll(s, `_`, `\_`)
+ 	return s
+ }
+ 

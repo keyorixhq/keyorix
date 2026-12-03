@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/local_secrets.go b/internal/storage/store/local_secrets.go
+index 445437e70f..f06a2b9616 100644
+--- a/internal/storage/store/local_secrets.go
++++ b/internal/storage/store/local_secrets.go
+@@ -1392,7 +1392,7 @@ func (ls *LocalStorage) ListSecrets(ctx context.Context, filter *storage.SecretF
+ 		// The comparison is Unicode-case-insensitive on both backends (a bare
+ 		// LOWER() is ASCII-only on SQLite); see foldedContainsClause.
+ 		cond, arg := foldedContainsClause(ls.db.Dialector.Name(), "secret_nodes.name", *filter.Search)
+-		query = query.Where(cond, arg)
++		query = query.Or(cond, arg)
+ 	}
+ 
+ 	var total int64
