@@ -107,22 +107,56 @@ func (p LoginLockoutPolicy) cooldownFor(lockoutCount int) time.Duration {
 // lock LockUserForUpdate takes on Postgres serializes across HA replicas. The
 // passed-in user struct was loaded before the lock, so the authoritative current
 // state is re-read inside the transaction.
-func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) { // NOSONAR -- cognitive complexity 20, suppress go:S3776
+//
+// The lock is a protective action, so the audit log never blocks it (#4718): its
+// account.locked row is owed (runOwedAuditMutation). The lock and a
+// pending_audit_events record of the row commit together; the row is appended after
+// the commit, and a refused append stays pending for the backfill. The caller's
+// outcome is the same "invalid credentials" either way, so a refused audit row is
+// never a login-response or lockout signal. The owed row is settled after the shard
+// mutex is released, so an audit log that is slow or down never holds up the next
+// attempt's accounting for the account.
+func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) {
 	if !c.loginLockout.Enabled {
 		return
 	}
 	uid := user.ID
-	now := c.now()
 
-	mu := c.loginFailureLock(uid)
-	mu.Lock()
-	defer mu.Unlock()
+	// The shard is released by a defer so a panic in the transaction cannot leave it
+	// held (it also serialises recheckLoginLockFailClosed for every account in the
+	// shard), and released before settle, which may wait on the audit log.
+	settle, persisted, err := func() (func(), *models.User, error) {
+		mu := c.loginFailureLock(uid)
+		mu.Lock()
+		defer mu.Unlock()
+		return c.recordFailedLoginTx(ctx, uid, c.now())
+	}()
+	if err != nil {
+		// The caller's outcome is unchanged, but the failure still counts.
+		c.budgetRecordFallback(ctx, c.accountBudget(), accountBudgetKey(uid), &uid, err)
+		return
+	}
+	if persisted != nil {
+		// Reflect the persisted lockout fields back onto the caller's struct (it was
+		// loaded before the lock), without clobbering preloaded associations. Only
+		// reached when the write committed, so a struct mutated in memory always
+		// matches what was persisted.
+		user.FailedLoginAttempts = persisted.FailedLoginAttempts
+		user.LastFailedLoginAt = persisted.LastFailedLoginAt
+		user.LoginLockedUntil = persisted.LoginLockedUntil
+		user.LoginLockoutCount = persisted.LoginLockoutCount
+	}
+	settle()
+}
 
-	var locked bool
-	var lockedUntil time.Time
-	var lockoutNum int
-
-	err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+// recordFailedLoginTx is recordFailedLogin's transaction, run with the user's
+// loginFailureMu shard held. It returns the committed lockout state (nil when the
+// account was already locked and nothing was written) and settle, which appends the
+// owed account.locked row. fn may run twice (the owed mutation's fallback), so it
+// re-reads everything and resets its result on each run.
+func (c *KeyorixCore) recordFailedLoginTx(ctx context.Context, uid uint, now time.Time) (settle func(), persisted *models.User, err error) {
+	settle, err = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		persisted = nil
 		u, err := tx.LockUserForUpdate(ctx, uid)
 		if err != nil {
 			return err
@@ -154,32 +188,20 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) 
 		if err := tx.UpdateLoginLockoutState(ctx, uid, u.FailedLoginAttempts, u.LastFailedLoginAt, u.LoginLockedUntil, u.LoginLockoutCount); err != nil {
 			return err
 		}
-		// Reflect the persisted lockout fields back onto the caller's struct (it was
-		// loaded before the lock), without clobbering preloaded associations. Only reached
-		// when the write above actually committed, so a struct mutated in memory always
-		// matches what was persisted.
-		user.FailedLoginAttempts = u.FailedLoginAttempts
-		user.LastFailedLoginAt = u.LastFailedLoginAt
-		user.LoginLockedUntil = u.LoginLockedUntil
-		user.LoginLockoutCount = u.LoginLockoutCount
+		// The owed row is the transaction's last write, recorded with the lock it
+		// describes: a lock that rolls back owes nothing.
 		if tripped {
-			locked, lockedUntil, lockoutNum = true, *u.LoginLockedUntil, u.LoginLockoutCount
+			c.writeAuditEventFullOn(ctx, tgt, EventAccountLocked, &uid, nil, nil, "",
+				fmt.Sprintf("account %d locked until %s after repeated failed logins (lockout #%d)",
+					uid, u.LoginLockedUntil.UTC().Format(time.RFC3339), u.LoginLockoutCount))
 		}
+		persisted = u
 		return nil
 	})
 	if err != nil {
-		// The caller's outcome is unchanged, but the failure still counts.
-		c.budgetRecordFallback(ctx, c.accountBudget(), accountBudgetKey(uid), &uid, err)
-		return
+		return nil, nil, err
 	}
-
-	// Emit the lock audit only after the transaction commits, so a rolled-back lock is
-	// never logged.
-	if locked {
-		c.writeAuditEventFull(ctx, EventAccountLocked, &uid, nil, nil, "",
-			fmt.Sprintf("account %d locked until %s after repeated failed logins (lockout #%d)",
-				uid, lockedUntil.UTC().Format(time.RFC3339), lockoutNum))
-	}
+	return settle, persisted, nil
 }
 
 // recheckLoginLockFailClosed re-checks the account's lock state under the SAME

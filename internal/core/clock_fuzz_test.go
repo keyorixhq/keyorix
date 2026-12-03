@@ -319,7 +319,10 @@ func FuzzClockJumpNeverAuthorizesExpired(f *testing.F) {
 			// to t0 instead, guaranteeing a regression of at least the 60s
 			// credential TTL -- comfortably past the 30s tolerance regardless of
 			// how far past expiry checkTime itself landed.
-			stepBackTo = w.t0
+			// t0+10s, not t0: at t0 a renewal would extend nothing (newExpiry equals the
+			// current expiry) and be refused by that unrelated check, so a failed
+			// watermark could never be seen.
+			stepBackTo = w.t0.Add(10 * time.Second)
 		}
 		w.clock.t = stepBackTo
 		reAccepted := checkAt(ctx, w, credSel)

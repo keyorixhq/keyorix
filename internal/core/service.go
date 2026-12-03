@@ -748,7 +748,7 @@ func truncateAuditField(s string, maxLen int) string {
 // emitAudit persists an audit event and forwards it to the configured sink.
 // All core audit writers funnel through here so SIEM forwarding is uniform —
 // which also makes it the single choke point to cap Description/Diff length
-// (#381), independent of which helper (writeAuditEvent*, writeImpersonationEvent,
+// (#381), independent of which helper (writeAuditEvent*, writeImpersonationEventOn,
 // AuditLicenseState, ...) produced the event. G80 #1530: the same choke point
 // closes the machine-actor-attribution gap for every one of those callers at
 // once, not just the two that happened to be checked first -- a machine

@@ -89,6 +89,11 @@ func (h *ImpersonationHandler) Start(w http.ResponseWriter, r *http.Request) {
 		if sendStorageUnavailable(w, err) {
 			return
 		}
+		// The impersonation.start row was refused, so the session rolled back
+		// (#4718): 503 + Retry-After, code audit_unavailable.
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		switch {
 		case strings.Contains(err.Error(), "yourself"):
 			sendError(w, "BadRequest", "Cannot impersonate yourself", http.StatusBadRequest, nil)
