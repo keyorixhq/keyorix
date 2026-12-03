@@ -238,12 +238,14 @@ func renderGoMail(t *testing.T, build goMailBuilder, rcpt, subject, body string)
 var headerNamePrefix = regexp.MustCompile(`^[!-9;-~]+: `)
 
 // unbreakableHeaderLine models finding LF1-GOMAIL-long-header-word: go-mail folds
-// header values only at spaces, so one word longer than the line limit (a long ASCII
-// subject token, a long addr-spec) is written as one over-long line. A line is that
-// known case when, after the leading fold whitespace or the "Name: " prefix, it holds
-// no space or tab: no legal fold point existed. A long line that still contains a fold
-// point, or any long body line, is a new defect. TestGoMailFindingLongHeaderWord goes
-// red when go-mail starts breaking such words.
+// header values only at spaces (never at a tab), so one word longer than the line limit
+// (a long ASCII subject token, a long addr-spec, or tab-joined pieces with no space) is
+// written as one over-long line. A line is that known case when, after the leading fold
+// whitespace or the "Name: " prefix, it holds no space: go-mail had no fold point to use.
+// A tab inside the line does not make it a new defect (fuzz-corpus#232). A long line that
+// still contains a space, or any long body line, is a new defect.
+// TestGoMailFindingLongHeaderWord and TestGoMailFindingLongHeaderWordWithTabs go red when
+// go-mail starts breaking such words.
 func unbreakableHeaderLine(line []byte) bool {
 	rest := bytes.TrimLeft(line, " \t")
 	if len(rest) == len(line) {
@@ -253,7 +255,7 @@ func unbreakableHeaderLine(line []byte) bool {
 		}
 		rest = line[loc[1]:]
 	}
-	return !bytes.ContainsAny(rest, " \t")
+	return !bytes.Contains(rest, []byte(" "))
 }
 
 // headerShape counts each header field name.

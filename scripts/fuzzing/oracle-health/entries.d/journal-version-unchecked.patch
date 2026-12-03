@@ -1,0 +1,13 @@
+diff --git a/internal/restorejournal/journal.go b/internal/restorejournal/journal.go
+index 12864aadc3..9459a0da9e 100644
+--- a/internal/restorejournal/journal.go
++++ b/internal/restorejournal/journal.go
+@@ -136,7 +136,7 @@ func Read(path string) (j Journal, found bool, err error) {
+ 	if err := json.Unmarshal(data, &j); err != nil {
+ 		return Journal{}, true, fmt.Errorf("restore journal %q does not parse: %w", path, err)
+ 	}
+-	if j.Version != Version {
++	if false && j.Version != Version {
+ 		return Journal{}, true, fmt.Errorf("restore journal %q has version %d, this binary reads version %d", path, j.Version, Version)
+ 	}
+ 	return j, true, nil

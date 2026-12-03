@@ -1,0 +1,13 @@
+diff --git a/pkg/bundleverify/bundleverify.go b/pkg/bundleverify/bundleverify.go
+index 548c8d31c1..ee047ae450 100644
+--- a/pkg/bundleverify/bundleverify.go
++++ b/pkg/bundleverify/bundleverify.go
+@@ -831,7 +831,7 @@ func readNamedEntry(tr *tar.Reader, want string) ([]byte, error) {
+ 	if hdr.Name != want || hdr.Typeflag != tar.TypeReg {
+ 		return nil, fmt.Errorf("%w: got %q, want %q", ErrNoManifest, hdr.Name, want)
+ 	}
+-	if hdr.Size > maxManifestBytes {
++	if hdr.Size >= maxManifestBytes {
+ 		return nil, fmt.Errorf("%w: %s declares %d bytes (max %d)", ErrEntryTooLarge, want, hdr.Size, maxManifestBytes)
+ 	}
+ 	b, err := io.ReadAll(io.LimitReader(tr, maxManifestBytes))

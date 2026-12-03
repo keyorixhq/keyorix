@@ -1,0 +1,13 @@
+diff --git a/internal/encryptionops/migrate_provider.go b/internal/encryptionops/migrate_provider.go
+index e6b79be68c..1aea7178ce 100644
+--- a/internal/encryptionops/migrate_provider.go
++++ b/internal/encryptionops/migrate_provider.go
+@@ -379,7 +379,7 @@ func CreateMigrateBackup(baseDir, dekPath string) (string, error) {
+ 		if err != nil {
+ 			return "", fmt.Errorf("name the backup: %w", err)
+ 		}
+-		backupRel := fmt.Sprintf("%s.migrate-backup.%d-%s", dekPath, migrateBackupNow().UnixNano(), suffix)
++		backupRel := fmt.Sprintf("%s.backup.%d-%s", dekPath, migrateBackupNow().UnixNano(), suffix)
+ 		err = securefiles.SecureCreateFileSync(baseDir, backupRel, data, 0600)
+ 		if errors.Is(err, fs.ErrExist) {
+ 			lastErr = err

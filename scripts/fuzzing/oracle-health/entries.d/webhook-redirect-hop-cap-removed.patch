@@ -1,0 +1,13 @@
+diff --git a/internal/evidencesink/webhook.go b/internal/evidencesink/webhook.go
+index 93bf4b88e3..ac028d91c8 100644
+--- a/internal/evidencesink/webhook.go
++++ b/internal/evidencesink/webhook.go
+@@ -205,7 +205,7 @@ func refuseRedirect(req *http.Request, via []*http.Request) error {
+ 	if len(via) == 0 {
+ 		return nil
+ 	}
+-	if len(via) >= maxRedirectHops {
++	if false && len(via) >= maxRedirectHops {
+ 		return fmt.Errorf("evidencesink: refusing redirect after %d hops", len(via))
+ 	}
+ 	prev := via[len(via)-1]

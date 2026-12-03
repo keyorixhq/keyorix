@@ -1,0 +1,13 @@
+diff --git a/internal/sqlitepath/sqlitepath.go b/internal/sqlitepath/sqlitepath.go
+index cab13a55ec..14ff0b1fb0 100644
+--- a/internal/sqlitepath/sqlitepath.go
++++ b/internal/sqlitepath/sqlitepath.go
+@@ -38,7 +38,7 @@ func DatabaseFile(dbPath string) (path string, isRealFile bool) {
+ 		rest, _, _ = strings.Cut(rest, "#")
+ 		rest, query, _ := strings.Cut(rest, "?")
+ 		if hier, ok := strings.CutPrefix(rest, "//"); ok {
+-			if authority, p, _ := strings.Cut(hier, "/"); authority == "" || authority == "localhost" {
++			if authority, p, _ := strings.Cut(hier, "/"); authority == "" {
+ 				rest = "/" + p
+ 			}
+ 		}

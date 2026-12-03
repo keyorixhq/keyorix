@@ -1,0 +1,13 @@
+diff --git a/internal/core/ports/notification_channel_url.go b/internal/core/ports/notification_channel_url.go
+index 556236b641..059e8dce3f 100644
+--- a/internal/core/ports/notification_channel_url.go
++++ b/internal/core/ports/notification_channel_url.go
+@@ -91,7 +91,7 @@ func NotificationChannelURLEnvelopeIsAADBound(payload []byte) (bool, error) {
+ 	if err := json.Unmarshal(payload, &envelope); err != nil {
+ 		return false, fmt.Errorf("notification channel URL: stored envelope is not decodable: %w", err)
+ 	}
+-	return envelope.Metadata.AADVersion != "", nil
++	return false, nil
+ }
+ 
+ // UnwrapNotificationChannelURL splits a stored url_enc value into its format

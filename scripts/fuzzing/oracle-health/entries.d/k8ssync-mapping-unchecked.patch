@@ -1,0 +1,13 @@
+diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
+index fd9c2dd9f8..0b660e8458 100644
+--- a/internal/k8ssync/config.go
++++ b/internal/k8ssync/config.go
+@@ -137,7 +137,7 @@ func (c *Config) validate() error {
+ 		return fmt.Errorf("at least one mapping is required")
+ 	}
+ 	for i, m := range c.Mappings {
+-		if err := validateMapping(m); err != nil {
++		if err := validateMapping(m); err != nil && false {
+ 			return fmt.Errorf("mapping %d: %w", i, err)
+ 		}
+ 	}

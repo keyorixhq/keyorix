@@ -1,0 +1,13 @@
+diff --git a/cli/internal/securefiles/securefiles.go b/cli/internal/securefiles/securefiles.go
+index 1207b71c2b..5f184075a1 100644
+--- a/cli/internal/securefiles/securefiles.go
++++ b/cli/internal/securefiles/securefiles.go
+@@ -83,7 +83,7 @@ func safeRelComponents(relPath string) ([]string, error) {
+ 		return nil, fmt.Errorf("access denied: path %q must be relative", relPath)
+ 	}
+ 	clean := filepath.Clean(relPath)
+-	if clean == "." || clean == "" {
++	if clean == "" {
+ 		return nil, fmt.Errorf("access denied: empty path")
+ 	}
+ 	parts := strings.Split(clean, string(os.PathSeparator))

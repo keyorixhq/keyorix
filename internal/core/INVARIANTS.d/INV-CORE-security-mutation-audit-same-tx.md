@@ -21,7 +21,8 @@
   config create (with its insecure-transport row) / classify / enable and lease renew,
   membership invite and every transition except to revoked, Connect ref-grant create and the
   delete of a connector's LAST grant (it unscopes the connector), break-glass review,
-  access-review attest, anomaly acknowledge, audit-chain re-encoding, the security-posture
+  access-review attest, anomaly acknowledge, an anomaly marked alerted with its
+  security.anomaly_detected row (AUDIT-FAILCLOSED-TAILS-1), audit-chain re-encoding, the security-posture
   snapshot with its change events, and the soft-delete, compliance-record and login-attempt
   purges) writes its audit row(s)
   through the transaction-scoped store as the LAST statements of its own

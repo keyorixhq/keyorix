@@ -36,6 +36,54 @@ func TestGoMailFindingLongHeaderWord(t *testing.T) {
 	}
 }
 
+// TestGoMailFindingLongHeaderWordWithTabs pins the tab variant of the same finding: go-mail
+// folds header values at spaces only, so a subject of tab-joined pieces with no space is
+// still written as one over-long line, although a tab is a legal fold point (RFC 5322
+// 2.2.3). unbreakableHeaderLine must keep waiving it (fuzz-corpus#232). Red when go-mail
+// starts folding at tabs.
+func TestGoMailFindingLongHeaderWordWithTabs(t *testing.T) {
+	subject := strings.Repeat("x", 600) + "\t" + strings.Repeat("x", 600)
+	m, err := newGoMailMsg("a@example.com", subject, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := m.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	longest := 0
+	for line := range bytes.SplitSeq(buf.Bytes(), []byte("\r\n")) {
+		longest = max(longest, len(line))
+		if len(line) > 998 && !unbreakableHeaderLine(line) {
+			t.Fatalf("a %d-octet header line with no space is not waived", len(line))
+		}
+	}
+	if longest <= 998 {
+		t.Fatalf("longest line is now %d octets: go-mail folds at tabs, remove the tab note", longest)
+	}
+}
+
+// TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint: a long line holding a space is a new
+// defect, one holding only tabs is the known go-mail limit.
+func TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint(t *testing.T) {
+	long := strings.Repeat("x", 600)
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"single word", "Subject: " + long + long, true},
+		{"continuation word", " " + long + long, true},
+		{"tabs only", " " + long + "\t" + long, true},
+		{"a space inside", " " + long + " " + long, false},
+		{"space and tab", " " + long + "\t" + long + " " + long, false},
+	} {
+		if got := unbreakableHeaderLine([]byte(tc.line)); got != tc.want {
+			t.Errorf("%s: unbreakableHeaderLine = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // TestQPFindingStaleCR pins finding LF1-QP-stale-cr in the Go standard library's
 // mime/quotedprintable.Writer (go1.27.3): after a '\r', a byte the writer escapes as =XX
 // does not clear its pending-CR flag, so the next '\n' is swallowed and two lines become

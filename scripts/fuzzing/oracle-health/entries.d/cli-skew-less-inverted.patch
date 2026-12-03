@@ -1,0 +1,13 @@
+diff --git a/cli/internal/skew/skew.go b/cli/internal/skew/skew.go
+index 052e7f4830..eb1d5f0896 100644
+--- a/cli/internal/skew/skew.go
++++ b/cli/internal/skew/skew.go
+@@ -86,7 +86,7 @@ func (a semver) less(b semver) bool {
+ 	if a.minor != b.minor {
+ 		return a.minor < b.minor
+ 	}
+-	return a.patch < b.patch
++	return a.patch > b.patch
+ }
+ 
+ // parseSemver accepts "MAJOR.MINOR.PATCH", an optional leading "v", and ignores any
