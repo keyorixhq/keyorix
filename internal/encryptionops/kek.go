@@ -44,12 +44,12 @@ func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto
 		return fmt.Errorf("rotate-kek changes the master passphrase of the password key provider; this install uses key_provider.type %q. Use `migrate-provider` to move the DEK to a new KEK", t)
 	}
 
-	oldPassphrase, err := MasterPassphrase(cfg, oldSrc)
+	oldPassphrase, err := MasterPassphrase(cfg, oldSrc.AsCurrent())
 	if err != nil {
 		return err
 	}
 
-	newPassphraseBytes, err := crypto.ResolvePassphrase(newSrc, NewMasterPassphraseEnvVar)
+	newPassphraseBytes, err := crypto.ResolvePassphrase(newSrc.AsNew(), NewMasterPassphraseEnvVar)
 	if err != nil {
 		return err
 	}

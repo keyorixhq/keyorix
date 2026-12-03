@@ -151,7 +151,7 @@ func TargetPassphrase(providerType string, src crypto.PassphraseSource) (string,
 	if providerType != "" && providerType != "password" {
 		return "", nil
 	}
-	passphraseBytes, err := crypto.ResolvePassphrase(src, NewMasterPassphraseEnvVar)
+	passphraseBytes, err := crypto.ResolvePassphrase(src.AsNew(), NewMasterPassphraseEnvVar)
 	if err != nil {
 		return "", err
 	}
@@ -197,7 +197,7 @@ func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm boo
 
 	baseDir, _ := os.Getwd()
 
-	oldPass, err := MasterPassphrase(cfg, oldSrc)
+	oldPass, err := MasterPassphrase(cfg, oldSrc.AsCurrent())
 	if err != nil {
 		return err
 	}
