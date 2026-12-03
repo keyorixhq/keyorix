@@ -1,0 +1,13 @@
+diff --git a/operator/internal/keyorix/client.go b/operator/internal/keyorix/client.go
+index 087a227c87..89199d0b3e 100644
+--- a/operator/internal/keyorix/client.go
++++ b/operator/internal/keyorix/client.go
+@@ -186,7 +186,7 @@ func validateClientBaseURL(raw string) error {
+ 	if u.Scheme == "https" {
+ 		return nil
+ 	}
+-	if u.Scheme != "http" || !isLoopbackHost(u.Hostname()) {
++	if u.Scheme != "http" {
+ 		return fmt.Errorf("keyorix: base URL %q must use https", raw)
+ 	}
+ 	return nil
