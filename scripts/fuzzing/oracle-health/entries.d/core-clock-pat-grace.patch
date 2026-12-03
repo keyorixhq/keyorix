@@ -1,0 +1,13 @@
+diff --git a/internal/core/pat_expiry_enforce.go b/internal/core/pat_expiry_enforce.go
+index fad377227e..e0a8a09895 100644
+--- a/internal/core/pat_expiry_enforce.go
++++ b/internal/core/pat_expiry_enforce.go
+@@ -37,7 +37,7 @@ var ErrPATOwnerNotActive = errors.New("token owner is not active")
+ // IsPATExpired reports whether pat has a non-nil ExpiresAt that is in the past
+ // relative to now.  It is a pure function — injectable for testing.
+ func IsPATExpired(pat *models.PersonalAccessToken, now time.Time) bool {
+-	return pat.ExpiresAt != nil && now.After(*pat.ExpiresAt)
++	return pat.ExpiresAt != nil && now.After(pat.ExpiresAt.Add(time.Second))
+ }
+ 
+ // emitPATExpiredNotification creates a best-effort in-app notification for the

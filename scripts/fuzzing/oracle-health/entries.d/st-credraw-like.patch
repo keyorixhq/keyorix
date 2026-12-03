@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/credential_lookup_raw.go b/internal/storage/store/credential_lookup_raw.go
+index ec620574f0..4059570638 100644
+--- a/internal/storage/store/credential_lookup_raw.go
++++ b/internal/storage/store/credential_lookup_raw.go
+@@ -66,7 +66,7 @@ SELECT c.id, c.machine_identity_id, c.name, c.token_hash, c.token_prefix,
+        c.classification, m.state AS identity_state
+ FROM machine_identity_credentials c
+ JOIN machine_identities m ON m.id = c.machine_identity_id
+-WHERE c.token_hash = $1`
++WHERE c.token_hash LIKE $1`
+ 
+ // rawStatements holds prepared statements for the root LocalStorage only
+ // (see this file's own header for why a transaction-scoped copy never gets

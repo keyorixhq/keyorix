@@ -1,0 +1,13 @@
+diff --git a/internal/storage/normalize_backfill.go b/internal/storage/normalize_backfill.go
+index 1832ce450f..49f919aed9 100644
+--- a/internal/storage/normalize_backfill.go
++++ b/internal/storage/normalize_backfill.go
+@@ -58,7 +58,7 @@ func backfillFoldedColumn(db *gorm.DB, table, idColumn, sourceColumn, foldColumn
+ 	}
+ 	var rows []row
+ 	q := db.Table(table).Select(idColumn + " AS id, " + sourceColumn + " AS source")
+-	q = q.Where(foldColumn + " = '' OR " + foldColumn + " IS NULL")
++	q = q.Where("1 = 0")
+ 	if whereClause != "" {
+ 		q = q.Where(whereClause)
+ 	}
