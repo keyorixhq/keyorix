@@ -128,9 +128,11 @@ event to the restored database recording exactly how far back the restore
 went, once the chain is writable again.
 
 An archive taken under the old (v1, pre-2026-09-28) physical/SQLite-only
-format still restores, with a deprecation notice -- take a fresh backup
-under the current format when convenient (a v1 archive can only be restored
-into SQLite). The target may be SQLite or PostgreSQL, whichever backend the
+format is refused unless --accept-unsigned-v1 is given: a v1 archive carries
+no manifest signature, so nothing proves its database file is the one that
+was backed up. With the flag it restores with a warning; restore it only into
+SQLite (the only target a v1 archive supports) and take a fresh backup under
+the current format straight away. The target may be SQLite or PostgreSQL, whichever backend the
 config points at, regardless of the backend the v2 archive came from; for
 PostgreSQL the target database must already exist, and be empty unless
 --overwrite-existing (and, if it holds data, --replace-existing-data) is
