@@ -31,7 +31,7 @@ func TestReauthWithRecoveryCode_LockedUnderTheRowLock(t *testing.T) {
 	require.NoError(t, db.Model(&models.User{}).Where("id = ?", 1).Update("login_locked_until", until).Error)
 
 	applied := false
-	handled, err := c.reauthWithRecoveryCode(ctx, &snapshot, codes[0], "disable", func(storage.Storage) error {
+	handled, err := c.reauthWithRecoveryCode(ctx, &snapshot, codes[0], "disable", func(storage.Storage, auditTarget) error {
 		applied = true
 		return nil
 	})

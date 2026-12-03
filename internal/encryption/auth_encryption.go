@@ -31,6 +31,12 @@ func NewAuthEncryption(cfg *config.EncryptionConfig, baseDir string, db *gorm.DB
 	}
 }
 
+// KEKEpoch returns the initialized underlying service's KEK epoch
+// (Service.KEKEpoch), for the key writers' KEK-epoch fence.
+func (ae *AuthEncryption) KEKEpoch() (string, error) {
+	return ae.service.KEKEpoch()
+}
+
 // Initialize initialises the underlying encryption service.
 // passphrase is forwarded to the key manager for KEK derivation — never stored.
 func (ae *AuthEncryption) Initialize(passphrase string) error {

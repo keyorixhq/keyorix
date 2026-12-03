@@ -72,6 +72,17 @@ func (s *Service) RotateDEKWithSweep(passphrase string, db *gorm.DB) (*SweepResu
 	if err := refuseNewerRotationProtocol(db); err != nil {
 		return nil, err
 	}
+	// The KEK epoch (#4992): a host whose key files are from before a
+	// rotate-kek / migrate-provider run elsewhere must not rotate the DEK, or
+	// the database is left on a DEK no key set can start with. Here, not only
+	// in the callers' openers, so every DEK rotation entry point is fenced.
+	ownKEK, err := s.KEKEpoch()
+	if err != nil {
+		return nil, fmt.Errorf("refusing to rotate: read this host's KEK epoch (nothing was changed): %w", err)
+	}
+	if err := CheckKEKEpoch(db, ownKEK); err != nil {
+		return nil, fmt.Errorf("refusing to rotate: %w", err)
+	}
 
 	// A redo marker left by an earlier, completed rotation (its rename happened,
 	// the marker delete did not) must be gone before this rotation stages its

@@ -4,7 +4,7 @@
 // docs/operator/key-rotation-runbook.md ("Older checkpoints and the key you
 // verify with"), which were reproduced by hand with the native binary:
 //
-//	old key alone                     -> BROKEN (key mismatch, not tampering)
+//	old key alone                     -> BROKEN, exit 1, reason names both key versions (#4922)
 //	new key                           -> VALID, pre-rotation anchor unauthenticated
 //	new key + previous key            -> VALID, anchor authenticated, old-key signature checked
 //
@@ -15,6 +15,7 @@ package encryptionops
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -88,11 +89,15 @@ func TestRotateKEK_PreRotationCheckpoint_OfflineVerify(t *testing.T) {
 
 	t.Run("old key alone reads BROKEN (key mismatch)", func(t *testing.T) {
 		r := offlineVerify(t, cfg, anchor, oldKey)
-		if r.Verdict != auditverify.VerdictBroken {
-			t.Fatalf("verdict %s, want BROKEN: %s", r.Verdict, r.Reason)
+		if r.Verdict != auditverify.VerdictBroken || r.ExitCode() != 1 {
+			t.Fatalf("verdict %s exit %d, want BROKEN exit 1: %s", r.Verdict, r.ExitCode(), r.Reason)
 		}
-		if !strings.Contains(r.Reason, "wrong key was supplied") {
-			t.Errorf("the reason must name the key mismatch the runbook quotes: %q", r.Reason)
+		// #4922: the reason names the stale key's version (the pre-rotation
+		// anchor's) and says what to do, not tampering.
+		want := fmt.Sprintf("supplied checkpoint key is version %q, the instance signed with ", anchor.KeyVersion)
+		hint := "re-export the key after every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file"
+		if !strings.Contains(r.Reason, want) || !strings.Contains(r.Reason, hint) || strings.Contains(r.Reason, "tampered") {
+			t.Errorf("the reason must name the key mismatch the runbook quotes (%q ... %q): %q", want, hint, r.Reason)
 		}
 	})
 

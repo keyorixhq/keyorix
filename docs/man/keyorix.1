@@ -2240,6 +2240,89 @@ Examples:
 # Prompts for a fresh authenticator or recovery code
 keyorix mfa stepup
 .fi
+.SS keyorix mfa\-reset
+Two\-administrator reset of a user's lost second factor
+.PP
+Reset the second factor of a local, non\-admin user who lost the authenticator and has no recovery code. One global administrator requests the reset; a DIFFERENT global administrator approves it within 24 hours. Approval is a full credential reset, not "MFA off": the user's TOTP secret, recovery codes and passkeys are removed, every session is revoked, and the user gets a one\-time password (shown once to the approver, to hand over out of band) and must enrol a new authenticator at the next sign\-in.
+.PP
+Both administrators need MFA of their own and confirm each step with a fresh code: set KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE), or leave it out to be prompted. For an administrator's own lost device, or an install with no second administrator, use the operator commands "keyorix\-server admin recover\-admin" / "admin reset\-mfa".
+.PP
+Usage: \fBkeyorix mfa\-reset [command]\fR
+.SS keyorix mfa\-reset approve
+Approve a pending reset (not your own request) and print the user's one\-time password once
+.PP
+Approve a pending MFA reset request made by another administrator. The user's credentials are reset in one step and the one\-time password is printed ONCE, to stdout: give it to the user out of band (in person, by phone), never in a ticket or chat. It is not stored and cannot be shown again; if it is lost, request a new reset.
+.PP
+Usage: \fBkeyorix mfa\-reset approve <request\-id> [flags]\fR
+.PP
+Examples:
+.PP
+.nf
+# Run by a DIFFERENT administrator; prints the user's one\-time password once
+keyorix mfa\-reset approve 7
+.fi
+.PP
+Flags:
+.TP
+\fB\-o\fR, \fB\-\-output\fR \fIstring\fR
+Output format: table, json or yaml (default table)
+.SS keyorix mfa\-reset cancel
+Cancel a pending reset request (any global administrator; no code needed)
+.PP
+Usage: \fBkeyorix mfa\-reset cancel <request\-id>\fR
+.PP
+Examples:
+.PP
+.nf
+keyorix mfa\-reset cancel 7
+.fi
+.SS keyorix mfa\-reset list
+List MFA reset requests, newest first
+.PP
+Usage: \fBkeyorix mfa\-reset list [flags]\fR
+.PP
+Examples:
+.PP
+.nf
+keyorix mfa\-reset list \-\-status pending
+keyorix mfa\-reset list \-o json
+.fi
+.PP
+Flags:
+.TP
+\fB\-o\fR, \fB\-\-output\fR \fIstring\fR
+Output format: table, json or yaml (default table)
+.TP
+\fB\-\-status\fR \fIstring\fR
+Only requests that can still be approved: pending (default: all)
+.SS keyorix mfa\-reset request
+Request a reset for a user who lost their authenticator (a second administrator must approve)
+.PP
+Usage: \fBkeyorix mfa\-reset request [flags]\fR
+.PP
+Examples:
+.PP
+.nf
+# Prompts for your own authenticator code; a second administrator then approves
+keyorix mfa\-reset request \-\-user alice \-\-reason "lost phone, no recovery code" \-\-verified\-by video \-\-evidence INC\-1234
+.fi
+.PP
+Flags:
+.TP
+\fB\-\-evidence\fR \fIstring\fR
+Free text: a ticket id, who was on the call
+.TP
+\fB\-o\fR, \fB\-\-output\fR \fIstring\fR
+Output format: table, json or yaml (default table)
+.TP
+\fB\-\-reason\fR \fIstring\fR
+Why the reset is needed (required)
+.TP
+\fB\-\-user\fR \fIstring\fR
+Username, email address or numeric id of the user who lost the authenticator (required)
+.TP
+\fB\-\-verified\-by\fR \fIstring\fR
+How you confirmed the user's identity: in_person, video, ticket, other (required)
 .SS keyorix notification
 Manage notifications and notification channels
 .PP

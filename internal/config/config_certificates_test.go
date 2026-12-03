@@ -1,12 +1,15 @@
 package config
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/core/rules"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	yaml "go.yaml.in/yaml/v4"
@@ -70,9 +73,12 @@ func TestValidateCertificates(t *testing.T) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceBYO, Names: []string{"*.example.com"},
 				BYO: BYOCertConfig{CertFile: "a.crt", KeyFile: "a.key"}}
 		}, "wildcard or suffix"},
+		{"wildcard name under acme", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceACME, Names: []string{"*.example.com"}}
+		}, "wildcard or suffix"},
 		{"unspecified address as a name", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"0.0.0.0"}}
-		}, "names"},
+		}, "not an address a client can connect to"},
 		{"loopback mixed with a real name", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost", "keyorix.lab.example"}}
 		}, "loopback names"},
@@ -95,11 +101,63 @@ func TestValidateCertificates(t *testing.T) {
 		{"renew_before not shorter than leaf", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
 				PrivateCA: PrivateCAConfig{LeafLifetime: "20d"}} // default renew_before is 30d
-		}, "renew_before"},
+		}, "renew_before (720h0m0s) must be shorter than"},
+		{"renew_before equal to leaf", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{LeafLifetime: "30d", RenewBefore: "30d"}}
+		}, "renew_before (720h0m0s) must be shorter than"},
 		{"leaf outlives the CA", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
 				PrivateCA: PrivateCAConfig{CALifetime: "60d"}}
 		}, "cannot outlive the CA"},
+		{"leaf equal to the CA", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{LeafLifetime: "60d", CALifetime: "60d"}}
+		}, "cannot outlive the CA"},
+		{"leaf at the 398-day cap", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{LeafLifetime: "398d"}}
+		}, ""},
+		{"leaf over the 398-day cap", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{LeafLifetime: "399d"}}
+		}, "leaf_lifetime (399d) is longer than the maximum of 398 days"},
+		{"leaf over the cap in Go syntax", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{LeafLifetime: "9553h"}} // 398d is 9552h
+		}, "is longer than the maximum of 398 days"},
+		{"leaf over the cap in years", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{LeafLifetime: "2y"}}
+		}, "is longer than the maximum of 398 days"},
+		{"ca at the 36500-day bound", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{CALifetime: "36500d"}}
+		}, ""},
+		{"ca over the 36500-day bound", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{CALifetime: "36501d"}}
+		}, "ca_lifetime is not a valid duration"},
+		{"ca at the 100-year bound", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{CALifetime: "100y"}}
+		}, ""},
+		{"ca over the 100-year bound", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{CALifetime: "101y"}}
+		}, "ca_lifetime is not a valid duration"},
+		{"ca over the 100-year bound in Go syntax", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{CALifetime: "1000000h"}} // about 114 years
+		}, "ca_lifetime is not a valid duration"},
+		{"discard with an export path", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{RootKey: "discard", RootKeyExportPath: "/media/usb/root.enc"}}
+		}, "root_key_export_path is set but"},
+		{"discard with a passphrase file", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"},
+				PrivateCA: PrivateCAConfig{RootKey: "discard", RootKeyPassphraseFile: "/etc/keyorix/ca-pass"}}
+		}, "root_key_passphrase_file is set but"},
 		{"private_ca settings under byo", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceBYO, BYO: BYOCertConfig{CertFile: "a", KeyFile: "b"},
 				PrivateCA: PrivateCAConfig{RootKey: "discard"}}
@@ -118,6 +176,9 @@ func TestValidateCertificates(t *testing.T) {
 		{"byo without any paths", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceBYO}
 		}, "both required"},
+		{"byo with paths but no names", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceBYO, BYO: BYOCertConfig{CertFile: "a", KeyFile: "b"}}
+		}, "server.certificates.names"},
 
 		{"acme with a domain", func(c *Config) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceACME, Names: []string{"keyorix.example.com"}}
@@ -147,6 +208,10 @@ func TestValidateCertificates(t *testing.T) {
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceACME, Names: []string{"keyorix.example.com"},
 				ACME: ACMECertConfig{EABKeyIDFile: "kid"}}
 		}, "go together"},
+		{"acme EAB hmac without key id", func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceACME, Names: []string{"keyorix.example.com"},
+				ACME: ACMECertConfig{EABHMACKeyFile: "hmac"}}
+		}, "go together"},
 
 		{"proxy with an allowlist", func(c *Config) {
 			c.Server.HTTP.TrustedProxies = []string{"10.0.0.5", "10.1.0.0/16", "fd00::/8"}
@@ -167,6 +232,49 @@ func TestValidateCertificates(t *testing.T) {
 			c.Server.HTTP.TrustedProxies = []string{"10.0.0.5", "::/0"}
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
 		}, "matches every address"},
+		// The runtime matcher (server/middleware parseCIDRs) keeps a mapped prefix of
+		// 96 bits or more as is, and net.IPNet.Contains then applies only its last
+		// 32 bits to an IPv4 client: ::ffff:0.0.0.0/96 is 0.0.0.0/0.
+		{"proxy allowing every IPv4 peer in mapped form", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"::ffff:0.0.0.0/96"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "matches every address"},
+		{"proxy allowing every IPv4 peer in short mapped form", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"10.0.0.5", "::ffff:0:0/96"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "matches every address"},
+		{"proxy allowing every IPv4 peer in mapped /0 form", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"::ffff:0.0.0.0/0"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "matches every address"},
+		{"proxy allowing every IPv4 peer with two halves", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"0.0.0.0/1", "128.0.0.0/1"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "together match every IPv4 address"},
+		{"proxy allowing every IPv4 peer with mixed spellings", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"::ffff:0.0.0.0/97", "128.0.0.0/2", "192.0.0.0/2"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "together match every IPv4 address"},
+		{"proxy allowing every IPv6 peer with two halves", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"::/1", "8000::/1"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "together match every IPv6 address"},
+		{"proxy with two IPv4 halves and a gap", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"0.0.0.0/1", "128.0.0.0/2", "224.0.0.0/3"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, ""},
+		{"proxy with mapped single address and mapped network", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"::ffff:10.0.0.5", "::ffff:10.1.0.0/112", "::ffff:10.2.0.0/16"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, ""},
+		{"proxy with a mapped prefix that has no IPv4 meaning", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"::ffff:10.0.0.0/80"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "no IPv4 meaning"},
+		{"proxy with a zoned address", func(c *Config) {
+			c.Server.HTTP.TrustedProxies = []string{"fe80::1%eth0"}
+			c.Server.Certificates = CertificatesConfig{Source: CertSourceProxy}
+		}, "IPv6 zone"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -178,6 +286,73 @@ func TestValidateCertificates(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
 		})
+	}
+}
+
+// validateProxyPeers must judge an entry by the network the runtime matcher
+// builds, not by its text. The oracle is the runtime's own pipeline for a CIDR
+// entry (server/middleware parseCIDRs: rules.NormalizeIPv4MappedCIDR, then
+// net.ParseCIDR and net.IPNet.Contains): a single entry whose runtime network
+// holds both the lowest and the highest address of a family matches every peer
+// of it and must be refused; one the runtime drops must be refused too.
+// An operator with many trusted_proxies entries must be told which one is wrong.
+func TestValidateProxyPeers_NamesTheOffendingEntry(t *testing.T) {
+	for _, bad := range []string{"10.0.0.0/33", "fe80::1%eth0", "::ffff:10.0.0.0/80", "0.0.0.0/0"} {
+		err := validateProxyPeers([]string{"192.0.2.10", bad})
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), fmt.Sprintf("%q", bad))
+	}
+}
+
+func TestValidateProxyPeers_AgreesWithRuntimeMatcher(t *testing.T) {
+	entries := []string{
+		"0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/8",
+		"::ffff:0.0.0.0/96", "::ffff:0:0/96", "::ffff:0.0.0.0/97", "::ffff:0.0.0.0/0",
+		"::ffff:10.0.0.0/104", "::ffff:10.0.0.0/8", "::ffff:10.0.0.0/32", "::ffff:10.0.0.0/80",
+		"::ffff:0.0.0.0/128", "::/96", "::/1", "fd00::/8", "64:ff9b::/96",
+	}
+	probes := [][2]net.IP{
+		{net.ParseIP("0.0.0.0"), net.ParseIP("255.255.255.255")},
+		{net.ParseIP("::"), net.ParseIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")},
+	}
+	for _, e := range entries {
+		t.Run(e, func(t *testing.T) {
+			err := validateProxyPeers([]string{e})
+			canon, nerr := rules.NormalizeIPv4MappedCIDR(e)
+			if nerr != nil {
+				require.Error(t, err, "the runtime drops %q, so the validator must refuse it", e)
+				return
+			}
+			_, n, perr := net.ParseCIDR(canon)
+			require.NoError(t, perr)
+			matchesAll := false
+			for _, pr := range probes {
+				matchesAll = matchesAll || (n.Contains(pr[0]) && n.Contains(pr[1]))
+			}
+			if matchesAll {
+				require.Error(t, err, "the runtime network of %q matches every peer of a family", e)
+				assert.Contains(t, err.Error(), "matches every address")
+			} else {
+				require.NoError(t, err, "the runtime network of %q is a real allowlist", e)
+			}
+		})
+	}
+}
+
+// Outside private-ca the wildcard refusal must not talk about the private CA.
+func TestValidateCertificates_WildcardMessageNamesNoCAOutsidePrivateCA(t *testing.T) {
+	for _, src := range []string{CertSourceBYO, CertSourceACME} {
+		c := certConfig(func(c *Config) {
+			c.Server.Certificates = CertificatesConfig{Source: src, Names: []string{"*.example.com"},
+				BYO: BYOCertConfig{CertFile: "a.crt", KeyFile: "a.key"}}
+			if src != CertSourceBYO {
+				c.Server.Certificates.BYO = BYOCertConfig{}
+			}
+		})
+		err := validateCertificatesSection(c)
+		require.Error(t, err, src)
+		assert.Contains(t, err.Error(), `"*.example.com"`, src)
+		assert.NotContains(t, err.Error(), "private CA", src)
 	}
 }
 

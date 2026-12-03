@@ -1,9 +1,10 @@
 ### `server.certificates.names`
 
 List of DNS names and IP addresses, default empty. The names clients type to reach the server,
-and the single source of truth for the server's names. Required for `source: private-ca` and
-`source: acme` (which needs at least one real DNS name, not only `localhost` or addresses);
-optional for `byo` and `proxy`, and validated whenever it is present.
+and the single source of truth for the server's names. Required for `source: private-ca`,
+`source: acme` (which needs at least one real DNS name, not only `localhost` or addresses) and
+`source: byo` (the certificate is checked against every listed name); optional for `proxy`, and
+validated whenever it is present.
 
 Only exact names are accepted. A wildcard (`*.example.com`), a suffix (`.example.com`), a bare
 `*`, an address with a zone or prefix length, the unspecified address, a name with non-ASCII

@@ -176,6 +176,29 @@ func checkKeyTransitions(ctx context.Context, db *DB, opts Options, result *Resu
 	return checkKeyTransitionsOldKeys(ctx, db, opts, result, recs)
 }
 
+// supersededKeyVersion returns the key version of key when a key transition
+// record proves a later epoch replaced it: the record's old-key MAC verifies
+// under key, so a holder of key signed "this key is OldKID, the instance moves
+// to NewKID". It returns "" when no record proves that (no records, a malformed
+// row, or a key no record names, such as the current one), and the caller then
+// keeps its tamper wording. It only words a reason; it never changes a verdict.
+func supersededKeyVersion(ctx context.Context, db *DB, key []byte) (string, error) {
+	val, found, err := db.GetSystemMetadata(ctx, auditKeyTransitionsKey)
+	if err != nil || !found {
+		return "", err
+	}
+	recs, err := ParseKeyTransitions(val)
+	if err != nil {
+		return "", nil
+	}
+	for _, r := range recs {
+		if r.OldMACValid(key) {
+			return r.OldKID, nil
+		}
+	}
+	return "", nil
+}
+
 func keyTransitionNamed(recs []*KeyTransition, description string) bool {
 	for _, r := range recs {
 		if strings.Contains(description, r.Digest()) {

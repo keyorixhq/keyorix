@@ -39,14 +39,47 @@ const ResendThrottleUnverifiableMessage = "could not verify resend limits, pleas
 
 var ErrResendThrottleUnverifiable = errors.New(ResendThrottleUnverifiableMessage)
 
+// EventCredentialDisplayedOutOfBand records that a human was shown a credential
+// out of band (ADR-028). The row never carries the credential itself.
+const EventCredentialDisplayedOutOfBand = "credential.displayed_out_of_band" // #nosec G101 -- audit event type, not a credential
+
+// CredentialDisplayUnrecordedMessage is the fixed client-facing text of
+// ErrCredentialDisplayUnrecorded (transports send the constant, never err.Error()).
+const CredentialDisplayUnrecordedMessage = "the credential was not shown because the audit log could not record its display; " +
+	"nobody has seen it, so it cannot be used: issue a new one (reissue the one-time password or resend the setup link)"
+
+// ErrCredentialDisplayUnrecorded: a credential committed, but the record that a
+// human was shown it could not be written, so it was withheld (#4963, Andrei
+// 2026-12-02: the display record fails closed). It is returned together with
+// ErrMutationAuditUnavailable, so a transport answers it as an audit outage, with
+// this text instead of "nothing was changed".
+var ErrCredentialDisplayUnrecorded = errors.New(CredentialDisplayUnrecordedMessage)
+
 // auditCredentialDisplayedOutOfBand records that a human saw a credential
 // out-of-band (ADR-028's one audited "a human saw this" checkpoint). Deliberately
 // takes ONLY the non-sensitive fields the description needs (subject email, actor,
 // artifact type label) — never the credential/password value itself — so the
 // actual secret is never even in scope in the function that builds the audit
 // description, not merely unreferenced by convention.
-func (c *KeyorixCore) auditCredentialDisplayedOutOfBand(ctx context.Context, actor *uint, subjectEmail, artifact string) {
-	c.writeAuditEventFull(ctx, "credential.displayed_out_of_band", actor, nil, nil, "",
+//
+// It fails closed (#4963): when the row is not written, the caller must not hand
+// the credential out and returns the error. The credential has then committed but
+// nobody has seen it, so it is unusable; issuing a new one supersedes it. Callers
+// whose credential commits in an audited transaction write the row inside it
+// instead (auditCredentialDisplayedOutOfBandOn), so nothing commits without it.
+func (c *KeyorixCore) auditCredentialDisplayedOutOfBand(ctx context.Context, actor *uint, subjectEmail, artifact string) error {
+	if !c.auditCredentialDisplayedOutOfBandOn(ctx, c.auditNow(), actor, subjectEmail, artifact) {
+		return fmt.Errorf("%w: %w: audit event %q was not recorded",
+			ErrCredentialDisplayUnrecorded, ErrMutationAuditUnavailable, EventCredentialDisplayedOutOfBand)
+	}
+	return nil
+}
+
+// auditCredentialDisplayedOutOfBandOn is auditCredentialDisplayedOutOfBand against
+// an explicit audit target: inside withAuditedMutation, a refused row rolls the
+// credential back with it.
+func (c *KeyorixCore) auditCredentialDisplayedOutOfBandOn(ctx context.Context, tgt auditTarget, actor *uint, subjectEmail, artifact string) bool {
+	return c.writeAuditEventFullOn(ctx, tgt, EventCredentialDisplayedOutOfBand, actor, nil, nil, "",
 		fmt.Sprintf("credential shown out-of-band to admin (subject=%s, artifact=%s)", subjectEmail, artifact))
 }
 
@@ -146,9 +179,13 @@ func (c *KeyorixCore) deliverSetupLink(ctx context.Context, issued *IssueSetupTo
 		fmt.Sprintf("setup link delivered (purpose=%s, subject=%s, channel=%s, delivered=%t)",
 			req.Purpose, req.SubjectEmail, result.Channel, result.Delivered))
 	// When the link is shown to the admin out of band, record that a human saw a
-	// credential — the one path the ADR singles out for compliance.
+	// credential — the one path the ADR singles out for compliance. Unrecorded, the
+	// link is withheld: its token stays unusable (nobody holds it) until a resend
+	// supersedes it or it expires.
 	if result.LinkForAdmin != "" {
-		c.auditCredentialDisplayedOutOfBand(ctx, actor, req.SubjectEmail, "link")
+		if err := c.auditCredentialDisplayedOutOfBand(ctx, actor, req.SubjectEmail, "link"); err != nil {
+			return nil, err
+		}
 	}
 
 	return &ProvisionSetupResult{
@@ -244,9 +281,13 @@ func (c *KeyorixCore) CreateUserWithOneTimePassword(ctx context.Context, req *Cr
 	// req.Email (the original request parameter, never touched by the
 	// otp-carrying reqCopy/CreateUser call above) rather than user.Email, so the
 	// audit description's only input never shares a struct/call with the actual
-	// generated password.
+	// generated password. Unrecorded, the password is withheld and the account is
+	// returned with the error, as CreateUserWithSetupLink does: nobody knows its
+	// password, and ReissueOneTimePassword replaces it.
 	actor := actorOrSubject(createdBy, &user.ID)
-	c.auditCredentialDisplayedOutOfBand(ctx, actor, req.Email, "one_time_password")
+	if err := c.auditCredentialDisplayedOutOfBand(ctx, actor, req.Email, "one_time_password"); err != nil {
+		return user, nil, err
+	}
 
 	return user, &OneTimePasswordResult{Email: user.Email, OTPValue: otp, ExpiresAt: expiresAt}, nil
 }

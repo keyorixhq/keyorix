@@ -230,6 +230,14 @@ func openKeyWriter(cfg *config.Config, baseDir, passphrase, what string) (*encry
 		service.Shutdown()
 		return nil, nil, fmt.Errorf("failed to initialize encryption: %w", err)
 	}
+	// The KEK epoch (#4992): refuse a host whose key files are from before a
+	// rotate-kek / migrate-provider run elsewhere, before anything is written.
+	// A DEK rotation there would leave a database no key set can start on.
+	if err := checkKEKEpoch(db, service); err != nil {
+		closeGormDB(db)
+		service.Shutdown()
+		return nil, nil, fmt.Errorf("refusing to %s: %w", what, err)
+	}
 	return service, db, nil
 }
 

@@ -63,12 +63,15 @@ func wireSIEMForwarder(cw *coreWiring) error {
 func wireAuditHighWaterWitness(cw *coreWiring) error {
 	cfg, coreService := cw.cfg, cw.core
 	// Wire the audit high-water rollback-protection witness file
-	// (design-b3-backup-v2.md §6.3) for local/sqlite deployments -- the only
-	// backend `admin backup`/`admin restore` support, and therefore the only
-	// one a stale-backup restore is even possible against. Postgres
-	// deployments back up manually (pg_dump, docs/SELF_HOSTING.md §5) and
-	// have no `admin restore` path this witness would ever be compared
-	// against, so leaving it unset there is correct, not an oversight.
+	// (design-b3-backup-v2.md §6.3) for local/sqlite deployments only: a file
+	// next to the one database file, on the one host that serves it.
+	// PostgreSQL has `admin backup`/`admin restore` too (restore_postgres.go
+	// compares against a witness anchored at the key directory), but the
+	// server does not write one there, so on PostgreSQL a whole-trail rollback
+	// (restoring an older snapshot) is not detected by this witness. That is a
+	// known gap, decided to stay SQLite-only for now: with several replicas a
+	// file on one host is not enough, and the witness must not live in the
+	// database that is rolled back. Its design is #5016.
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
 		dbPath := cfg.Storage.Database.Path
 		if dbPath == "" {
