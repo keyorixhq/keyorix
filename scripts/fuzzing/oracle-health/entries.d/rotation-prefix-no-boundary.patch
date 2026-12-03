@@ -1,0 +1,13 @@
+diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
+index c952391a2c..a045f4dcb9 100644
+--- a/internal/rotation/quote/quote.go
++++ b/internal/rotation/quote/quote.go
+@@ -84,7 +84,7 @@ func PrefixAllowed(allowed []string, ref string) bool {
+ 		if !strings.HasPrefix(ref, p) {
+ 			continue
+ 		}
+-		if !isAlnumByte(p[len(p)-1]) || !isAlnumByte(ref[len(p)]) {
++		if true {
+ 			return true
+ 		}
+ 	}

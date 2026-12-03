@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/credential_lookup_raw.go b/internal/storage/store/credential_lookup_raw.go
+index ec620574f0..43dcab0cfb 100644
+--- a/internal/storage/store/credential_lookup_raw.go
++++ b/internal/storage/store/credential_lookup_raw.go
+@@ -61,7 +61,7 @@ import (
+ // "token_hash" is not a hardcoded credential; the actual token is a `$1`
+ // bind parameter, never embedded in this string.
+ const credentialLookupRawQuery = `
+-SELECT c.id, c.machine_identity_id, c.name, c.token_hash, c.token_prefix,
++SELECT c.id, c.machine_identity_id, c.token_prefix, c.token_hash, c.token_prefix,
+        c.allowed_c_id_rs, c.last_used_at, c.expires_at, c.revoked, c.created_at,
+        c.classification, m.state AS identity_state
+ FROM machine_identity_credentials c

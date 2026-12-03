@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/localfile.go b/internal/core/dsn/localfile.go
+index a5df06bb56..adc18a622d 100644
+--- a/internal/core/dsn/localfile.go
++++ b/internal/core/dsn/localfile.go
+@@ -54,7 +54,7 @@ var ambientCredentialMechanisms = map[string]struct {
+ 	key    string
+ 	values []string
+ }{
+-	"mongodb": {key: "authmechanism", values: []string{"mongodb-oidc", "mongodb-aws", "gssapi"}},
++	"mongodb": {key: "authmechanism", values: []string{"mongodb-oidc", "mongodb-aws"}},
+ }
+ 
+ // ForbiddenOptionError is returned when an admin_dsn names an option from

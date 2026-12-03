@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
@@ -45,7 +46,31 @@ func authzResguardProbe(f *testing.F) (*resguard.Probe, resguard.Budget, bool) {
 // calibrateAuthz drives benign (valid) authz comparisons across the ops × principal
 // matrix with the default route/scope/arg, under a SampleEvery=1 probe, and takes
 // the absolute p99·factor ceiling on alloc/mallocs.
+//
+// The sweep is ~80 s and both TestResguardAuthzCalibrate and
+// TestResguardAuthzRedGreen need its result, so it runs once per test binary and
+// the budget is shared (CI-AUTHZDIFF-SPEED-1). The measurement is identical for
+// both callers; a failure inside the sweep is recorded and re-reported to the
+// second caller so it cannot pass on a half-run calibration.
 func calibrateAuthz(t *testing.T) resguard.Budget {
+	t.Helper()
+	authzCalib.once.Do(func() {
+		authzCalib.budget = calibrateAuthzOnce(t)
+		authzCalib.failed = t.Failed()
+	})
+	if authzCalib.failed {
+		t.Fatalf("shared authz calibration failed in an earlier test; see its log")
+	}
+	return authzCalib.budget
+}
+
+var authzCalib struct {
+	once   sync.Once
+	budget resguard.Budget
+	failed bool
+}
+
+func calibrateAuthzOnce(t *testing.T) resguard.Budget {
 	t.Helper()
 	probe := resguard.New(t, resguard.Options{SampleEvery: 1})
 	specs := withDerived(t, ops())

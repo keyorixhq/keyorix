@@ -1,0 +1,12 @@
+diff --git a/internal/audit/siem/spool.go b/internal/audit/siem/spool.go
+index 249cfcdbc3..c964559cca 100644
+--- a/internal/audit/siem/spool.go
++++ b/internal/audit/siem/spool.go
+@@ -91,6 +91,7 @@ func newSpool(dir string, interval time.Duration, deliverOnce func(context.Conte
+ // size cap (in which case the event is dropped + counted, bounding disk use).
+ func (s *spool) add(event *models.AuditEvent) {
+ 	line, err := json.Marshal(event)
++	line = bytes.ReplaceAll(line, []byte(`\n`), []byte("\n"))
+ 	if err != nil {
+ 		log.Printf("siem: spool marshal of audit event %d failed: %v", event.ID, err)
+ 		return

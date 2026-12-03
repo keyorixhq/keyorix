@@ -1,0 +1,13 @@
+diff --git a/internal/notary/notary.go b/internal/notary/notary.go
+index 7f773bbae3..21532d6809 100644
+--- a/internal/notary/notary.go
++++ b/internal/notary/notary.go
+@@ -177,7 +177,7 @@ func VerifyReceipt(roots *x509.CertPool, message, token []byte) (_ time.Time, er
+ 	// claimed time — see below). If this needs closing later, prefer OCSP stapling
+ 	// or a periodically-refreshed CRL cache over a synchronous fetch per verify call.
+ 	if err := p7.VerifyWithOpts(x509.VerifyOptions{
+-		Roots:         roots,
++		Roots:         nil,
+ 		Intermediates: intermediates,
+ 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
+ 		// Verify the chain AS OF the timestamp's asserted time, not time.Now(): an

@@ -8,6 +8,8 @@
 #    nothing printed on stdout.
 #  - redact-transcript.sh: the TOTP secret, the otpauth secret= value and every recovery code are
 #    gone from a sample transcript, the other lines are unchanged, and a second pass changes nothing.
+#    Red side: the raw sample does hold those secrets, and a redactor with its recovery-code rule
+#    removed leaves them behind, so the leak check demonstrably fires.
 # Exit 0 only when every check passed. Needs bash, sed, grep, diff, mktemp.
 set -euo pipefail
 
@@ -60,9 +62,26 @@ refuse "short hash" "abc  file
 refuse "empty file" ""
 
 # --- redact-transcript.sh ---
+LEAK='JBSWY3DPEHPK3PXP|ab12-cd34-ef56|gh78-ij90-kl12|mn34-op56-qr78'
+# red, input side: the raw sample really holds the secrets, so "none left" below is not vacuous
+if grep -Eq 'JBSWY3DPEHPK3PXP' "$T/transcript-sample.txt" && grep -Eq 'ab12-cd34-ef56' "$T/transcript-sample.txt"; then
+	ok "raw sample holds the TOTP secret and a recovery code (the leak check below can fire)"
+else
+	bad "raw sample no longer holds the secrets: the redaction checks would pass on anything"
+fi
+# red, tool side: a redactor without the recovery-code rule leaves the codes behind and the leak check sees it
+sed -e '/Save these recovery codes now/d' "$HERE/redact-transcript.sh" >"$WORK/redact-broken.sh"
+chmod +x "$WORK/redact-broken.sh"
+cp "$T/transcript-sample.txt" "$WORK/broken.txt"
+"$WORK/redact-broken.sh" "$WORK/broken.txt" 2>/dev/null || true
+if grep -Eq 'ab12-cd34-ef56|gh78-ij90-kl12|mn34-op56-qr78' "$WORK/broken.txt"; then
+	ok "a redactor without the recovery-code rule is caught (codes left in the transcript)"
+else
+	bad "a redactor without the recovery-code rule was NOT caught: the leak check cannot fail"
+fi
 cp "$T/transcript-sample.txt" "$WORK/t.txt"
 "$HERE/redact-transcript.sh" "$WORK/t.txt" 2>/dev/null
-if grep -Eq 'JBSWY3DPEHPK3PXP|ab12-cd34-ef56|gh78-ij90-kl12|mn34-op56-qr78' "$WORK/t.txt"; then
+if grep -Eq "$LEAK" "$WORK/t.txt"; then
 	bad "redaction left a secret in the transcript"
 else
 	ok "no TOTP secret, otpauth secret or recovery code left"

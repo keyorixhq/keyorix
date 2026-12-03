@@ -51,10 +51,12 @@ func vaultHostileRoutes() []hostile.Route {
 func strictVaultMountVersion(body []byte) (int, bool) {
 	var d struct {
 		Data *struct {
+			Path    string                      `json:"path"`
 			Options *map[string]json.RawMessage `json:"options"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(body, &d) != nil || d.Data == nil {
+	// data.path names the mount; a reply without one is not a mount-info reply.
+	if json.Unmarshal(body, &d) != nil || d.Data == nil || d.Data.Path == "" {
 		return 0, false
 	}
 	if d.Data.Options == nil || *d.Data.Options == nil {
@@ -68,10 +70,13 @@ func strictVaultMountVersion(body []byte) (int, bool) {
 	if json.Unmarshal(raw, &v) != nil {
 		return 0, false
 	}
-	if v != nil && *v == "2" {
+	switch {
+	case v != nil && *v == "2":
 		return 2, true
+	case v == nil, *v == "", *v == "1":
+		return 1, true
 	}
-	return 1, true
+	return 0, false // any other version string is not a KV version
 }
 
 // strictVaultSecret returns the raw secret payload: a NON-EMPTY JSON object
@@ -103,6 +108,28 @@ func strictVaultSecret(body []byte, version int) (string, bool) {
 
 func FuzzVaultHostileBackend(f *testing.F) {
 	f.Add([]byte{})
+	// Sweep the mount (0), secret (1) and token-lookup (2) routes with the field ops
+	// (null, delete, type swap, number extreme, rename, empty container, negate) over
+	// the first nodes of each reply, and every alternate status code: the lookup and
+	// mount-info decoders are only reached when a program targets their route.
+	for route := 0; route <= 2; route++ {
+		for _, code := range []byte{0, 1, 2, 6, 8, 9, 11, 13} {
+			for a := byte(1); a <= 8; a++ {
+				for b := byte(0); b <= 2; b++ {
+					if b > 0 && code != 2 && code != 8 && code != 9 && code != 13 {
+						continue
+					}
+					f.Add(hostile.Encode(hostile.Program{Route: route, Ops: []hostile.Op{{Code: code, A: a, B: b}}}))
+				}
+			}
+		}
+		for a := byte(1); a <= 8; a++ {
+			f.Add(hostile.Encode(hostile.Program{Route: route, Ops: []hostile.Op{{Code: 8, A: a, B: 9}}})) // number -1
+		}
+		for st := 1; st <= 6; st++ {
+			f.Add(hostile.Encode(hostile.Program{Route: route, Status: st}))
+		}
+	}
 	for _, p := range []hostile.Program{
 		{Route: 1, Ops: []hostile.Op{{Code: 0, A: 2}}},          // data -> null
 		{Route: 0, Ops: []hostile.Op{{Code: 2, A: 4, B: 1}}},    // mount version -> number
@@ -182,7 +209,9 @@ func FuzzVaultHostileBackend(f *testing.F) {
 				// A lookup with no explicit ttl is read as ttl=0, i.e. a
 				// non-expiring root token (vault.go documents 0 as root).
 				h.Violate("O5/ttl: CheckTokenTTL succeeded (ttl=%d) without a delivered, explicit data.ttl", ttl)
-			} else if n, err := d.Data.TTL.Int64(); err != nil || int(n) != ttl {
+			} else if n, err := d.Data.TTL.Int64(); err == nil && n < 0 {
+				h.Violate("O5/ttl-negative: CheckTokenTTL succeeded (ttl=%d) on a negative data.ttl %d", ttl, n)
+			} else if err != nil || int(n) != ttl {
 				h.Violate("O5/ttl-value: CheckTokenTTL returned %d, strict decoder %v (%v)", ttl, d.Data.TTL, err)
 			}
 		}

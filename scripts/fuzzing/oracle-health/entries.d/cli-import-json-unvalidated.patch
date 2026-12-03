@@ -1,0 +1,14 @@
+diff --git a/cli/cmd/secret_import_parsers.go b/cli/cmd/secret_import_parsers.go
+index 0f4002bd37..f29915720b 100644
+--- a/cli/cmd/secret_import_parsers.go
++++ b/cli/cmd/secret_import_parsers.go
+@@ -105,9 +105,6 @@ func parseJSONBytes(data []byte) ([]secretEntry, error) {
+ 			continue
+ 		}
+ 		entry := secretEntry{Name: k, Value: val}
+-		if err := validateImportedEntry(entry); err != nil {
+-			return nil, err
+-		}
+ 		entries = append(entries, entry)
+ 	}
+ 	return entries, nil

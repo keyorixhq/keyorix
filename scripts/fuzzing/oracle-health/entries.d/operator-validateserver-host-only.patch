@@ -1,0 +1,13 @@
+diff --git a/operator/internal/controller/keyorixsecret_controller.go b/operator/internal/controller/keyorixsecret_controller.go
+index 481bab531e..9913224ed6 100644
+--- a/operator/internal/controller/keyorixsecret_controller.go
++++ b/operator/internal/controller/keyorixsecret_controller.go
+@@ -299,7 +299,7 @@ func (r *KeyorixSecretReconciler) validateServer(server string) error {
+ 	}
+ 	target := u.Scheme + "://" + u.Host
+ 	for _, a := range r.AllowedServers {
+-		if au, perr := url.Parse(strings.TrimRight(strings.TrimSpace(a), "/")); perr == nil && au.Scheme+"://"+au.Host == target {
++		if au, perr := url.Parse(strings.TrimRight(strings.TrimSpace(a), "/")); perr == nil && (au.Scheme+"://"+au.Host == target || au.Hostname() == u.Hostname()) {
+ 			return nil
+ 		}
+ 	}

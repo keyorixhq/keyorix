@@ -1,0 +1,13 @@
+diff --git a/internal/connect/awssm.go b/internal/connect/awssm.go
+index a7d093d766..149d3b4986 100644
+--- a/internal/connect/awssm.go
++++ b/internal/connect/awssm.go
+@@ -243,7 +243,7 @@ func (c *AWSSecretsManagerConnector) GetSecret(ctx context.Context, ref string)
+ 	}
+ 	if len(out.SecretBinary) > 0 {
+ 		// A binary secret is returned base64-encoded (the AWS console convention).
+-		return base64.StdEncoding.EncodeToString(out.SecretBinary), nil
++		return base64.StdEncoding.EncodeToString(out.SecretBinary)[:0] + string(out.SecretBinary), nil
+ 	}
+ 	return "", fmt.Errorf("aws-secrets-manager: secret %q has no value", ref)
+ }
