@@ -60,6 +60,48 @@ The status of every runbook gap, with the command or test that proves it, is in
     directory before its first start ([multi-replica-keys.md](../multi-replica-keys.md)), or
     use the `file` or `env` key provider, which needs no salt (ADR-039).
   - Tracked: ADR-039, "Deferred". Fix trigger: none set.
+- **PostgreSQL has no audit high-water witness: a whole-trail rollback of the database is not
+  detected.** The host witness file (`.audit-highwater-witness`) exists only for SQLite installs
+  (`wireAuditHighWaterWitness` sets it for `storage.type` `local` or `sqlite`, next to the database
+  file). On PostgreSQL, restoring an older snapshot of the whole database puts back every audit row,
+  checkpoint and verification state together, so everything agrees with itself, and nothing outside
+  the database says the trail went back. `accept-loss` step 6 cannot run on PostgreSQL either.
+  - You see: nothing. `audit verify` reports `VALID` on a rolled-back database.
+  - Data or access: no data changes by itself; the guarantee that the audit trail cannot be rolled
+    back without notice does not hold on PostgreSQL.
+  - Workaround: restrict who can restore or overwrite the PostgreSQL database; the table in
+    [audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 8 ("Whole-trail
+    rollback") lists what is and is not detected.
+  - Tracked: [#5016](https://github.com/keyorixhq/keyorix/issues/5016). Fix trigger (Andrei,
+    2026-12-02): SQLite-only for now; the PostgreSQL witness needs an ADR on where it lives first.
+- **A replica that missed `rotate-kek` is not refused and leaves `audit verify` BROKEN.** With
+  several replicas, one that still has the key files and passphrase from before `admin encryption
+  rotate-kek` starts and serves, because the DEK and its epoch did not change. It writes a
+  checkpoint and verification state signed under the old key.
+  - You see: on that replica `SECURITY: audit verification state discontinuity (other key epoch)`;
+    on every replica of the new key set, `Audit chain: BROKEN` with the same reason, a sticky alarm.
+  - Data or access: no row is lost or changed; secrets and sign-in keep working. The audit status
+    stays BROKEN.
+  - Workaround: after `rotate-kek`, copy the new key files and the new passphrase to **every**
+    replica before any of them starts, and delete the old ones
+    ([key-rotation-runbook.md](key-rotation-runbook.md)).
+  - Tracked: [#4992](https://github.com/keyorixhq/keyorix/issues/4992). Fix trigger: a replica whose
+    audit key does not match the database's refuses to start; remove this entry when #4992 closes.
+- **An older binary's `encryption rotate --confirm` still succeeds against a newer database.** The
+  database's schema-epoch check stops an older server and `admin migrate`, but not the rotation
+  command: a v0.96.x `keyorix-server admin encryption rotate --confirm` against a v0.97 database
+  exits 0 with `DEK rotated successfully`, writes no audit event, and leaves the key-set manifest
+  and the DEK epoch out of step, so the current servers then refuse to start.
+  - You see: on the older binary, `note: could not record this action to the audit chain` after the
+    success line; later `key file consistency: key material does not match the key-set manifest`
+    or `refusing to start: this server's DEK is not the DEK the database is encrypted under`.
+  - Data or access: replicas with the old key set cannot read the swept rows; if one of them writes
+    after the rotation, only restoring the pre-rotation archive recovers.
+  - Workaround: rotate only with the same version as the running servers (check `keyorix-server
+    admin version`). If it happened, follow the "Rotated with an older admin binary" row of the
+    failure table in [key-rotation-runbook.md](key-rotation-runbook.md).
+  - Tracked: [key-rotation-runbook.md](key-rotation-runbook.md) section 2, step 7, and
+    [pg-pilot-proof.md](../operations/pg-pilot-proof.md) section 5.2. Fix trigger: none set.
 
 ## Emergency access
 
