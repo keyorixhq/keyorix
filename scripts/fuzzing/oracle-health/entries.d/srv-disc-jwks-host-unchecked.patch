@@ -1,0 +1,13 @@
+diff --git a/server/wire_sso.go b/server/wire_sso.go
+index 3484831c62..e706dd092b 100644
+--- a/server/wire_sso.go
++++ b/server/wire_sso.go
+@@ -104,7 +104,7 @@ func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery,
+ 	if err != nil || jwksURL.Host == "" {
+ 		return nil, fmt.Errorf("discovery jwks_uri %q is invalid", d.JWKSURI)
+ 	}
+-	if !strings.EqualFold(jwksURL.Hostname(), iss.Hostname()) {
++	if false && !strings.EqualFold(jwksURL.Hostname(), iss.Hostname()) {
+ 		return nil, fmt.Errorf("discovery jwks_uri host %q does not match issuer host %q", jwksURL.Hostname(), iss.Hostname())
+ 	}
+ 	if err := validateTokenEndpoint(d.TokenEndpoint, iss, tokenEndpointHosts); err != nil {
