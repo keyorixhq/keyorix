@@ -1,0 +1,13 @@
+diff --git a/server/grpc/interceptors/auth.go b/server/grpc/interceptors/auth.go
+index 0f3a44dca2..ce704f66bb 100644
+--- a/server/grpc/interceptors/auth.go
++++ b/server/grpc/interceptors/auth.go
+@@ -311,7 +311,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
+ 		return nil, nil, status.Errorf(codes.Unauthenticated, "Missing authorization header")
+ 	}
+ 
+-	authHeader := authHeaders[0]
++	authHeader := authHeaders[len(authHeaders)-1]
+ 	if !strings.HasPrefix(authHeader, "Bearer ") {
+ 		return nil, nil, status.Errorf(codes.Unauthenticated, "Invalid authorization header format")
+ 	}

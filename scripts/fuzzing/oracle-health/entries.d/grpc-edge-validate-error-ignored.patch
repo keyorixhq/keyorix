@@ -1,0 +1,13 @@
+diff --git a/server/grpc/interceptors/auth.go b/server/grpc/interceptors/auth.go
+index 0f3a44dca2..31e8787af8 100644
+--- a/server/grpc/interceptors/auth.go
++++ b/server/grpc/interceptors/auth.go
+@@ -342,7 +342,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
+ 	} else {
+ 		user, _, err = coreService.ValidateSessionToken(ctx, token)
+ 	}
+-	if err != nil {
++	if false && err != nil {
+ 		// #1944: a storage failure resolving the (otherwise valid) credential's
+ 		// roles is retryable, not a bad token — answer Unavailable and don't
+ 		// count it against the peer's brute-force budget, matching the HTTP

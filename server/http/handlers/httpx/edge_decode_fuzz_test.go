@@ -29,6 +29,7 @@ package httpx_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,13 @@ type decodeObservation struct {
 	respBody string
 	bodyLen  int
 	cost     resguard.Cost
+
+	// Independent reference, from encoding/json on the same bytes (no httpx, no cap
+	// middleware): refKnown is false when the body is over the cap, where the
+	// verdict depends on where the reader is cut.
+	refKnown, refOK bool
+	sel             byte
+	body            []byte
 }
 
 var decodeEdgeStatuses = map[int]bool{
@@ -84,6 +92,25 @@ func decodeEdgeViolation(o decodeObservation, budget resguard.Budget) string {
 	// Fail-closed: the business handler ran IFF the decode succeeded.
 	if o.reached != o.okDecode {
 		return fmt.Sprintf("GE1X[fail-closed]: handler-reached=%v but decode-ok=%v (partial/garbage reach)", o.reached, o.okDecode)
+	}
+	// The decode verdict must be the one encoding/json gives on the same bytes: the
+	// handler's own flag comes from the function under test, so on its own it cannot
+	// see a decoder that reports success for a body it rejected.
+	if o.refKnown && o.refOK != o.okDecode {
+		return fmt.Sprintf("GE1X[verdict]: MustDecodeBody ok=%v, independent json decode ok=%v", o.okDecode, o.refOK)
+	}
+	// Over the cap: a declared length is refused outright with 413; a chunked body
+	// may only succeed if its first cap bytes already hold a complete value.
+	if o.bodyLen > edgeDecodeCap {
+		if o.sel%3 != 2 && o.status != http.StatusRequestEntityTooLarge {
+			return fmt.Sprintf("GE1X[cap]: declared %d bytes over the %d cap answered %d, want 413", o.bodyLen, edgeDecodeCap, o.status)
+		}
+		if o.status == http.StatusOK {
+			var v decodeTarget
+			if json.NewDecoder(bytes.NewReader(o.body[:edgeDecodeCap])).Decode(&v) != nil {
+				return "GE1X[cap]: oversized chunked body accepted although its first cap bytes are not a complete value"
+			}
+		}
 	}
 	// A rejected decode must be a 400/413, never a 200.
 	if !o.okDecode && o.status == http.StatusOK {
@@ -138,10 +165,15 @@ func runDecodeInput(sel byte, ctype string, body []byte) decodeObservation {
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	return decodeObservation{
+	obs := decodeObservation{
 		status: rec.Code, reached: reached, okDecode: okDecode,
-		respBody: rec.Body.String(), bodyLen: len(body),
+		respBody: rec.Body.String(), bodyLen: len(body), sel: sel, body: body,
 	}
+	if len(body) <= edgeDecodeCap {
+		var v decodeTarget
+		obs.refKnown, obs.refOK = true, json.NewDecoder(bytes.NewReader(body)).Decode(&v) == nil
+	}
+	return obs
 }
 
 func FuzzHTTPXDecodeEdge(f *testing.F) {
@@ -182,6 +214,12 @@ func decodeSeeds() []decodeSeed {
 		{0, "application/json", []byte(`{"unknown":` + `"` + edgeBodyCanary + `"}`)},
 		{2, "", bytes.Repeat([]byte("["), 20000)},            // deep nesting
 		{0, "application/json", []byte("\xff\xfe not json")}, // invalid utf8
+		{0, "application/json", []byte(`{"name":`)},          // truncated
+		{1, "application/json", []byte(`{"count":"x"}`)},     // type mismatch
+		{0, "application/json", []byte(`[1,2,3]`)},           // wrong top-level type
+		{1, "application/json", nil},                         // empty body
+		{1, "application/json", append([]byte(`{"name":"`), append(bytes.Repeat([]byte("a"), edgeDecodeCap), []byte(`"}`)...)...)}, // declared, over the cap
+		{2, "application/json", append([]byte(`{"name":"`), append(bytes.Repeat([]byte("a"), edgeDecodeCap), []byte(`"}`)...)...)}, // chunked, over the cap
 	}
 }
 

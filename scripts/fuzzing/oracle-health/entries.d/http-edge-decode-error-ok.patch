@@ -1,0 +1,13 @@
+diff --git a/server/http/handlers/httpx/helpers.go b/server/http/handlers/httpx/helpers.go
+index 87d49b9df1..cd9061f8ff 100644
+--- a/server/http/handlers/httpx/helpers.go
++++ b/server/http/handlers/httpx/helpers.go
+@@ -199,7 +199,7 @@ func MustGetHumanUser(w http.ResponseWriter, r *http.Request) (*middleware.UserC
+ func MustDecodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+ 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+ 		SendError(w, "InvalidJSON", ErrInvalidRequestBody, http.StatusBadRequest, nil)
+-		return false
++		return true
+ 	}
+ 	return true
+ }

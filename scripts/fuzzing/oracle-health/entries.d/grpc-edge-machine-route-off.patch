@@ -1,0 +1,13 @@
+diff --git a/server/grpc/interceptors/auth.go b/server/grpc/interceptors/auth.go
+index 0f3a44dca2..6e0be69b9e 100644
+--- a/server/grpc/interceptors/auth.go
++++ b/server/grpc/interceptors/auth.go
+@@ -324,7 +324,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
+ 	// A machine-identity token (ADR-030) authenticates as a machine principal — no
+ 	// owning user, no admin bypass downstream (AuthorizePrincipal resolves machine
+ 	// roles). Routed by prefix, fails closed.
+-	if strings.HasPrefix(token, machineTokenPrefix) {
++	if false && strings.HasPrefix(token, machineTokenPrefix) {
+ 		return validateGRPCMachineToken(ctx, coreService, token)
+ 	}
+ 
