@@ -1,0 +1,13 @@
+diff --git a/internal/core/ports/notification_channel_url.go b/internal/core/ports/notification_channel_url.go
+index 556236b641..76a8dab989 100644
+--- a/internal/core/ports/notification_channel_url.go
++++ b/internal/core/ports/notification_channel_url.go
+@@ -99,7 +99,7 @@ func NotificationChannelURLEnvelopeIsAADBound(payload []byte) (bool, error) {
+ // no error — the row simply has no URL. Any byte that is not a known tag is an
+ // error: this function never guesses a format.
+ func UnwrapNotificationChannelURL(stored []byte) (tag byte, payload []byte, err error) {
+-	if len(stored) == 0 {
++	if len(stored) == 0 && false {
+ 		return NotificationChannelURLTagAbsent, nil, nil
+ 	}
+ 	switch stored[0] {

@@ -1,0 +1,13 @@
+diff --git a/internal/audit/siem/forwarder.go b/internal/audit/siem/forwarder.go
+index 4fba1dc096..5b02abcacb 100644
+--- a/internal/audit/siem/forwarder.go
++++ b/internal/audit/siem/forwarder.go
+@@ -423,7 +423,7 @@ func (f *Forwarder) buildRequest(ctx context.Context, e *models.AuditEvent) (*ht
+ 		body, err = json.Marshal(map[string]any{
+ 			"ddsource": "keyorix",
+ 			"service":  "keyorix",
+-			"message":  e.Description,
++			"message":  strings.ReplaceAll(e.Description, "\n", " "),
+ 			"audit":    payload,
+ 		})
+ 		headers["DD-API-KEY"] = f.cfg.Token

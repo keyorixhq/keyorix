@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/secret_import_parsers.go b/cli/cmd/secret_import_parsers.go
+index 0f4002bd37..c21462d5fb 100644
+--- a/cli/cmd/secret_import_parsers.go
++++ b/cli/cmd/secret_import_parsers.go
+@@ -26,7 +26,7 @@ func checkImportFileSize(path string) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	if info.Size() > maxImportFileBytes {
++	if info.Size() >= maxImportFileBytes {
+ 		return fmt.Errorf("import file %q is %d bytes, which exceeds the %d byte limit", path, info.Size(), maxImportFileBytes)
+ 	}
+ 	return nil

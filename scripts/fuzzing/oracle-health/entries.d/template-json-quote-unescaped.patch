@@ -1,0 +1,13 @@
+diff --git a/internal/secrettemplate/render.go b/internal/secrettemplate/render.go
+index bf2f5e30fb..a756121a0e 100644
+--- a/internal/secrettemplate/render.go
++++ b/internal/secrettemplate/render.go
+@@ -157,7 +157,7 @@ func EscapeJSONString(val string) string {
+ 		// least guaranteed not to contain a raw '"' or '\', rather than panicking.
+ 		return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(val)
+ 	}
+-	return string(b[1 : len(b)-1])
++	return strings.ReplaceAll(string(b[1:len(b)-1]), `\"`, `"`)
+ }
+ 
+ // RenderJSON is Render with Escape set to EscapeJSONString: use it when tmpl is a

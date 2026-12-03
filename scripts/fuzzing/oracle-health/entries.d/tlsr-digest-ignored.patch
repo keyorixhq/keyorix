@@ -1,0 +1,13 @@
+diff --git a/internal/tlsreload/tlsreload.go b/internal/tlsreload/tlsreload.go
+index 5c91649624..9ea94eefb3 100644
+--- a/internal/tlsreload/tlsreload.go
++++ b/internal/tlsreload/tlsreload.go
+@@ -159,7 +159,7 @@ func readFile(path string) ([]byte, os.FileInfo, error) {
+ // what catches a replacement that preserved size, mtime and identity; the stat
+ // comparison costs nothing extra and also notices a swapped file with equal content.
+ func (s snapshot) changedFrom(prev snapshot) bool {
+-	return s.digest != prev.digest ||
++	return false ||
+ 		!sameFile(s.certInfo, prev.certInfo) ||
+ 		!sameFile(s.keyInfo, prev.keyInfo)
+ }

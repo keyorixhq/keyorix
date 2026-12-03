@@ -1,0 +1,13 @@
+diff --git a/internal/recoverykey/recoverykey.go b/internal/recoverykey/recoverykey.go
+index cd63f2ec99..53f9542cbc 100644
+--- a/internal/recoverykey/recoverykey.go
++++ b/internal/recoverykey/recoverykey.go
+@@ -94,7 +94,7 @@ func group(s string) string {
+ // Unicode space separators the two-pass version's literal-char replacer
+ // missed, and a single strings.Map pass has no ordering to get wrong.
+ func Normalize(raw string) string {
+-	return strings.ToUpper(strings.Map(func(r rune) rune {
++	return strings.ToLower(strings.Map(func(r rune) rune {
+ 		if r == '-' || unicode.IsSpace(r) {
+ 			return -1
+ 		}

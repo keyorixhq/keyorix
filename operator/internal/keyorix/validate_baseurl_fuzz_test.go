@@ -36,7 +36,9 @@ func FuzzValidateClientBaseURL(f *testing.F) {
 		"http://127.0.0.1.evil.com",
 		"//keyorix.internal",
 		"http://0177.0.0.1",
-		"http://2130706433", // 127.0.0.1 as a single integer
+		"http://2130706433",                                                                    // 127.0.0.1 as a single integer
+		"http://10.0.0.1", "http://192.168.1.10:8080", "http://172.16.0.5", "http://[fd00::1]", // private, not loopback
+		"http://169.254.169.254", "http://0.0.0.0", "http://[::]", // link-local metadata, unspecified
 		"",
 		"https://keyorix.internal:8443/path?x=1",
 	}

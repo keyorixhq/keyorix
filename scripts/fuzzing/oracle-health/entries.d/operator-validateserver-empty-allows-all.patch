@@ -1,0 +1,14 @@
+diff --git a/operator/internal/controller/keyorixsecret_controller.go b/operator/internal/controller/keyorixsecret_controller.go
+index 481bab531e..895d72b5bf 100644
+--- a/operator/internal/controller/keyorixsecret_controller.go
++++ b/operator/internal/controller/keyorixsecret_controller.go
+@@ -295,6 +295,9 @@ func (r *KeyorixSecretReconciler) validateServer(server string) error {
+ 		return fmt.Errorf("refusing server %q: only https is allowed (the bearer token must not travel in cleartext)", server)
+ 	}
+ 	if len(r.AllowedServers) == 0 {
++		return nil
++	}
++	if false {
+ 		return fmt.Errorf("refusing CR-specified server %q: the operator has no allowed-servers configured and will not send a token to an arbitrary destination — set --allowed-servers to the trusted Keyorix URL(s)", server)
+ 	}
+ 	target := u.Scheme + "://" + u.Host
