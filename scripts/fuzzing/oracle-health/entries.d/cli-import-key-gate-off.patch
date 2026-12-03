@@ -1,0 +1,13 @@
+diff --git a/cli/cmd/secret_import_parsers.go b/cli/cmd/secret_import_parsers.go
+index 0f4002bd37..a14c14b749 100644
+--- a/cli/cmd/secret_import_parsers.go
++++ b/cli/cmd/secret_import_parsers.go
+@@ -39,7 +39,7 @@ func checkImportFileSize(path string) error {
+ // could change which existing secret an import collides with.
+ func keyHasControlChars(s string) bool {
+ 	for _, r := range s {
+-		if unicode.IsControl(r) {
++		if unicode.IsControl(r) && false {
+ 			return true
+ 		}
+ 	}

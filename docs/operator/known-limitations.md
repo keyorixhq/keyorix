@@ -23,6 +23,20 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Workaround: keep running on the broken chain, or restore a known-good archive
     ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 7 and 8).
   - Tracked: #4824. Fix trigger: none set.
+- **`admin init` on PostgreSQL is not in the audit chain when the schema does not exist yet.**
+  Every other run of `admin init`, and every `admin migrate`, is recorded strictly: if the audit
+  event cannot be written the command exits non-zero, and running it again records it (both are
+  safe to re-run). Neither can write its event before it acts: init runs before the chain exists,
+  and the audit write of migrate opens the database the same way the migration does.
+  - You see: `note: not recorded to the audit chain: the database has no schema yet` from
+    `keyorix-server admin init`.
+  - Data or access: none. Init leaves a PostgreSQL database alone until `admin migrate`, and
+    writing the event would create the schema. The next `keyorix-server admin migrate` creates
+    the schema and records its own event.
+  - Workaround: none needed; the init run is visible only in your shell history or deployment
+    logs.
+  - Tracked: by design, pinned by `TestAdminInit_PostgresWithoutSchema_UnrecordedByDesign`
+    (`server/admin`, needs `KEYORIX_TEST_PG_DSN`). Fix trigger: none set.
 - **No command reverses a DEK rotation.**
   - You see: `keyorix-server admin encryption --help` lists no such command.
   - Data or access: none until you need to go back; going back loses the writes made since.

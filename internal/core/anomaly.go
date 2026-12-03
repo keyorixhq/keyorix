@@ -498,11 +498,20 @@ func (d *AnomalyDetector) detectOneSecretAnomalies(ctx context.Context, secret m
 	logs24h := readLogs(logsSince(baselineLogs, window24h))
 	// Also include any reads in the current detection window (recentLogs) that fall
 	// within the last 24h — the baseline query may exclude the live window on some
-	// storage implementations.
+	// storage implementations. Others (SQLite) already return it in baselineLogs, so a
+	// row seen in both is counted once (#4941).
+	inBaseline := make(map[uint]struct{}, len(logs24h))
+	for _, lg := range logs24h {
+		inBaseline[lg.ID] = struct{}{}
+	}
 	for _, lg := range readLogs(lookbackLogs) {
-		if !lg.AccessTime.Before(window24h) {
-			logs24h = append(logs24h, lg)
+		if lg.AccessTime.Before(window24h) {
+			continue
 		}
+		if _, dup := inBaseline[lg.ID]; dup && lg.ID != 0 {
+			continue
+		}
+		logs24h = append(logs24h, lg)
 	}
 	if alert := cumulativeRateAlert(secret, len(logs24h), baseline, d.effectiveCumulativeRateFloor(), d.effectiveCumulativeRateMax(), now); alert != nil {
 		if err := d.storage.CreateAnomalyAlert(ctx, alert); err != nil {

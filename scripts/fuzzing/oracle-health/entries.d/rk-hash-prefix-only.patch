@@ -1,0 +1,13 @@
+diff --git a/internal/recoverykey/recoverykey.go b/internal/recoverykey/recoverykey.go
+index cd63f2ec99..44eff76e77 100644
+--- a/internal/recoverykey/recoverykey.go
++++ b/internal/recoverykey/recoverykey.go
+@@ -138,7 +138,7 @@ func Verify(raw, storedHash string) bool {
+ 		return false
+ 	}
+ 	computed := Hash(raw)
+-	return subtle.ConstantTimeCompare([]byte(computed), []byte(storedHash)) == 1
++	return len(storedHash) >= 32 && subtle.ConstantTimeCompare([]byte(computed[:32]), []byte(storedHash[:32])) == 1
+ }
+ 
+ // wellFormed reports whether normalized is exactly what Generate produces once

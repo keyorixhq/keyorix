@@ -22,7 +22,7 @@ What it does and checks:
    row, per table, for every table (the script prints the count: `all 80 tables equal`
    at the time of writing). The checksum reads columns through `database/sql`
    and normalises the SQLite/PostgreSQL type differences, so it is independent of the
-   backup format. Not compared, by design: `secret_nodes.cache_epoch` and four
+   backup format. Not compared, by design: `secret_nodes.cache_epoch`, `secret_versions.cache_epoch` and four
    `system_metadata` keys the target writes itself (listed in `scripts/migrate/migratecheck/main.go`).
 4. **The migrated instance works**: restore's own `verify-audit` says VALID; the chain
    also verifies against the checkpoint exported from SQLite before the move (no new

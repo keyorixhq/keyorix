@@ -1,0 +1,13 @@
+diff --git a/internal/notifychan/secure_transport.go b/internal/notifychan/secure_transport.go
+index b5a79112e5..8e142e967c 100644
+--- a/internal/notifychan/secure_transport.go
++++ b/internal/notifychan/secure_transport.go
+@@ -76,7 +76,7 @@ var lookupIPAddr = func(host string) ([]net.IPAddr, error) {
+ // resolves the hostname and checks every returned address.
+ func refuseDisallowedHost(host string) error {
+ 	if ip := net.ParseIP(host); ip != nil {
+-		if isDisallowedIP(ip) {
++		if false && isDisallowedIP(ip) {
+ 			return fmt.Errorf("targets a private/link-local address; refusing to send to an internal host")
+ 		}
+ 		return nil

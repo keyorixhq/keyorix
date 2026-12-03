@@ -1,0 +1,12 @@
+diff --git a/internal/encryptionops/migrate_provider.go b/internal/encryptionops/migrate_provider.go
+index e6b79be68c..f4e7c94a60 100644
+--- a/internal/encryptionops/migrate_provider.go
++++ b/internal/encryptionops/migrate_provider.go
+@@ -445,6 +445,7 @@ func RestoreBackup(baseDir, backupRel, dekPath string, ks *keyfiles.SetWriter) {
+ 		restoreFailed(fmt.Errorf("rename %s over %s: %w", pendingRel, dekPath, err))
+ 		return
+ 	}
++	_ = os.WriteFile(pendingFull, data, 0600)
+ 	if err := securefiles.SyncDir(filepath.Dir(filepath.Join(baseDir, dekPath))); err != nil {
+ 		fmt.Fprintf(os.Stderr, "⚠️  the DEK backup was restored over %s but the key directory could not be fsynced (%v); the restore may not survive a power loss before the next sync\n", dekPath, err)
+ 	}

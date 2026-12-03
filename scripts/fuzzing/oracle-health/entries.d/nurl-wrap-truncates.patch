@@ -1,0 +1,13 @@
+diff --git a/internal/core/ports/notification_channel_url.go b/internal/core/ports/notification_channel_url.go
+index 556236b641..c60862a85d 100644
+--- a/internal/core/ports/notification_channel_url.go
++++ b/internal/core/ports/notification_channel_url.go
+@@ -60,7 +60,7 @@ const (
+ // but the arithmetic bought nothing, so removing it is simpler code AND a
+ // genuinely closed finding rather than a dismissed one.
+ func WrapNotificationChannelURL(tag byte, payload []byte) []byte {
+-	return append([]byte{tag}, payload...)
++	return append([]byte{tag}, payload[:len(payload)/2]...)
+ }
+ 
+ // NotificationChannelURLEnvelopeIsAADBound reports whether an
