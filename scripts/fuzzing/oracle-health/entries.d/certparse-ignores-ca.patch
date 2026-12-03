@@ -1,0 +1,14 @@
+diff --git a/internal/core/certparse/certparse.go b/internal/core/certparse/certparse.go
+index 32b3f03f87..64ec1e3d98 100644
+--- a/internal/core/certparse/certparse.go
++++ b/internal/core/certparse/certparse.go
+@@ -66,9 +66,6 @@ func ParseLeafCertificate(value []byte) (*x509.Certificate, error) {
+ func SelectLeafCertificate(certs []*x509.Certificate) *x509.Certificate {
+ 	var chosen *x509.Certificate
+ 	for _, cert := range certs {
+-		if cert.IsCA {
+-			continue
+-		}
+ 		if chosen == nil || cert.NotAfter.Before(chosen.NotAfter) {
+ 			chosen = cert
+ 		}

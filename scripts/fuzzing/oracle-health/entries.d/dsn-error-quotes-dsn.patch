@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/localfile.go b/internal/core/dsn/localfile.go
+index a5df06bb56..e36803c630 100644
+--- a/internal/core/dsn/localfile.go
++++ b/internal/core/dsn/localfile.go
+@@ -123,7 +123,7 @@ func CheckLocalFileOptions(backendType, adminDSN string) error {
+ 	}
+ 	for _, f := range checkedForms(adminDSN) {
+ 		if m := re.FindStringSubmatch(f); m != nil {
+-			return &ForbiddenOptionError{Backend: backendType, Option: m[1]}
++			return &ForbiddenOptionError{Backend: backendType, Option: m[1], Reason: f}
+ 		}
+ 		if are, ok := ambientRE[backendType]; ok {
+ 			if m := are.FindStringSubmatch(f); m != nil {

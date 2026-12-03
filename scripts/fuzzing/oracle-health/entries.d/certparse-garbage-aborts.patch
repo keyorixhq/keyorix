@@ -1,0 +1,18 @@
+diff --git a/internal/core/certparse/certparse.go b/internal/core/certparse/certparse.go
+index 32b3f03f87..65fada2cd7 100644
+--- a/internal/core/certparse/certparse.go
++++ b/internal/core/certparse/certparse.go
+@@ -44,9 +44,11 @@ func ParseLeafCertificate(value []byte) (*x509.Certificate, error) {
+ 		}
+ 		// Skip an unparseable CERTIFICATE block rather than aborting — a corrupt block
+ 		// must not hide a valid (possibly soon-expiring) leaf elsewhere in the value.
+-		if cert, err := x509.ParseCertificate(block.Bytes); err == nil {
+-			certs = append(certs, cert)
++		cert, err := x509.ParseCertificate(block.Bytes)
++		if err != nil {
++			break
+ 		}
++		certs = append(certs, cert)
+ 	}
+ 	if !sawPEMBlock {
+ 		// Not PEM — try raw DER (a single certificate).
