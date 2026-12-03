@@ -33,6 +33,14 @@ func FuzzAzureRefValidation(f *testing.F) {
 	f.Add("app-", "app-")
 	f.Add(strings.Repeat("app-1/", 50)+"victim", "app-")
 	f.Add("app-123", "")
+	f.Add("myapp2", "myapp")      // shares the prefix but not a boundary: refused
+	f.Add("myapp-2", "myapp")     // '-' is a boundary: accepted
+	f.Add("myapp", "myapp")       // exact entry: accepted
+	f.Add("myapp\u00e9", "myapp") // a non-ASCII byte is not a boundary: refused
+	f.Add("app_2", "app_")        // the entry's own last byte delimits: accepted
+	f.Add("other", "myapp,other") // second entry matches
+	f.Add("anything", ",")        // only empty entries: refused
+	f.Add("a.b", "a,b")           // '.' boundary after the first entry
 
 	f.Fuzz(func(t *testing.T, ref, allowedRefsCSV string) {
 		var allowedRefs []string
@@ -45,6 +53,30 @@ func FuzzAzureRefValidation(f *testing.F) {
 
 		if strings.ContainsAny(ref, "/?#%") && err == nil {
 			t.Fatalf("ValidateAzureRef accepted a ref containing a path/query metacharacter: %q", ref)
+		}
+
+		// Independent verdict, in both directions. A ref is accepted exactly when it is
+		// non-empty, free of metacharacters, the allowlist is not empty, and some
+		// non-empty entry equals it or is a prefix of it that ends at a boundary: the
+		// entry's own last byte, or the ref's next byte, is an ASCII non-alphanumeric.
+		alnum := func(b byte) bool {
+			return b >= 0x80 || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+		}
+		want := ref != "" && !strings.ContainsAny(ref, "/?#%") && len(allowedRefs) > 0
+		if want {
+			ok := false
+			for _, p := range allowedRefs {
+				if p == "" {
+					continue
+				}
+				if ref == p || (strings.HasPrefix(ref, p) && (!alnum(p[len(p)-1]) || !alnum(ref[len(p)]))) {
+					ok = true
+				}
+			}
+			want = ok
+		}
+		if (err == nil) != want {
+			t.Fatalf("ValidateAzureRef(%q, %q) err = %v, independent verdict accept = %v", ref, allowedRefs, err, want)
 		}
 	})
 }
