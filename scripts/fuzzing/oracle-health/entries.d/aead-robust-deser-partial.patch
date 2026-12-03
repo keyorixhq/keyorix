@@ -1,0 +1,13 @@
+diff --git a/internal/encryption/aead/aead.go b/internal/encryption/aead/aead.go
+index 1185c19e7d..5e6ebb0e03 100644
+--- a/internal/encryption/aead/aead.go
++++ b/internal/encryption/aead/aead.go
+@@ -413,7 +413,7 @@ func SerializeEncryptedData(data *EncryptedData) ([]byte, error) {
+ func DeserializeEncryptedData(data []byte) (*EncryptedData, error) {
+ 	var encrypted EncryptedData
+ 	if err := json.Unmarshal(data, &encrypted); err != nil {
+-		return nil, fmt.Errorf("failed to deserialize encrypted data: %w", err)
++		return &encrypted, fmt.Errorf("failed to deserialize encrypted data: %w", err)
+ 	}
+ 	return &encrypted, nil
+ }
