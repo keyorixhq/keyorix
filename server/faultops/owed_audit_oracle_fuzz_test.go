@@ -26,8 +26,15 @@ func FuzzOwedAuditRevocations(f *testing.F) {
 	ops := owedAuditScopedOps()
 	methods := []string{"LogAuditEvent", "ClaimPendingAuditEvent", "CreatePendingAuditEvent", "WithTransaction"}
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
+	// Every scoped op under every audit-path method, first call, error and panic. The
+	// seeds used to arm LogAuditEvent only, so a replay never reached the owing path
+	// (CreatePendingAuditEvent, the owing transaction) at all.
 	for i := range ops {
-		f.Add([]byte{byte(i), 0, 0, 0})
+		for m := range methods {
+			for _, k := range []byte{0, 1} {
+				f.Add([]byte{byte(i), byte(m), 0, k})
+			}
+		}
 	}
 	// Per-worker world reuse (M5), as in FuzzStorageFaultOperations: the reference
 	// and faulted worlds are built once per worker process and reset in place
