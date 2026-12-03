@@ -74,6 +74,7 @@ func setUpRollbackRestoreTarget(t *testing.T) (cfgPath, dbPath string) {
 	t.Helper()
 	dstDir := t.TempDir()
 	chdirTest(t, dstDir)
+	restoreAcceptUnsignedV1 = true // the rollback archives are unsigned v1 fixtures (reset by resetBackupRestoreFlags)
 	dbPath = filepath.Join(dstDir, "secrets.db")
 	cfgPath = filepath.Join(dstDir, "keyorix.yaml")
 	content := fmt.Sprintf("storage:\n  type: local\n  database:\n    path: %s\n", dbPath)

@@ -507,8 +507,9 @@ config that points at an empty PostgreSQL database: same commands and code path 
 other restore, no separate migration tool (`docs/design-b3-backup-v2.md` §8). It works
 for any archive a v2-writing binary produced. An archive from an *older* release that
 only wrote the v1 (physical, SQLite-only) format can only restore into SQLite: restore
-it there first with the current binary, take a fresh backup of that, and restore *that*
-into Postgres.
+it there first with the current binary (a v1 archive carries no signature, so restore
+refuses it unless you pass `--accept-unsigned-v1`; see `docs/UPGRADING.md` section 4), take a
+fresh backup of that, and restore *that* into Postgres.
 
 **Verified procedure** (`scripts/migrate/sqlite-to-pg-check.sh`, see
 [operator/drill-sqlite-to-postgres.md](operator/drill-sqlite-to-postgres.md), exercises

@@ -292,6 +292,7 @@ func TestBackupRestore_PropertyRoundTrip(t *testing.T) {
 // audit/authz).
 func TestBackupRestore_PropertyRoundTrip_V1ArchiveOnHEAD(t *testing.T) {
 	resetBackupRestoreFlags(t)
+	restoreAcceptUnsignedV1 = true // the real v0.95.0 archive is an unsigned v1 fixture
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Setenv("KEYORIX_MASTER_PASSWORD", "v095-fixture-passphrase-1234")
 
