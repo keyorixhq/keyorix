@@ -4,9 +4,55 @@
 // from the main module (ADR-108 Decision A, enforced by internal/depguard).
 package cliversion
 
+import "runtime/debug"
+
 // Version is this CLI build's own release semver (e.g. "1.4.2"), or "dev" for an
 // un-injected build.
 var Version = "dev"
+
+// commit is the short git commit, injectable with -ldflags -X like Version. When it is
+// empty, Commit falls back to the revision the Go toolchain stamps into every build made
+// inside a git checkout, so release and developer builds both report one.
+var commit = ""
+
+// shortCommitLen matches the abbreviation the server prints (git rev-parse --short).
+const shortCommitLen = 9
+
+// Commit returns the git commit this binary was built from (shortened, with "-dirty"
+// appended when the tree had local modifications), or "none" when the build carries no
+// VCS information (go build -buildvcs=false, or a build outside a checkout).
+func Commit() string {
+	if commit != "" {
+		return commit
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "none"
+	}
+	return commitFromSettings(info.Settings)
+}
+
+func commitFromSettings(settings []debug.BuildSetting) string {
+	rev, modified := "", false
+	for _, s := range settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return "none"
+	}
+	if len(rev) > shortCommitLen {
+		rev = rev[:shortCommitLen]
+	}
+	if modified {
+		rev += "-dirty"
+	}
+	return rev
+}
 
 // TargetAPIVersion is the server REST API version (the server's internal/version.APIVersion)
 // this CLI build was written against. Bumped by hand whenever the CLI is updated to handle a
