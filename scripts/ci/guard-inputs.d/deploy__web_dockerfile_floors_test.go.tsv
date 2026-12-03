@@ -1,0 +1,1 @@
+deploy/web_dockerfile_floors_test.go	web/Dockerfile,server/Dockerfile	apk floors (well-formed, sorted, at or above the Trivy-required minimums) in the web and server image Dockerfiles
