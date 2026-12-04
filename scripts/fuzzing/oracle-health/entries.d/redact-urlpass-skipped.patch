@@ -1,0 +1,13 @@
+diff --git a/internal/logging/redact.go b/internal/logging/redact.go
+index 0b926dea..6f65335f 100644
+--- a/internal/logging/redact.go
++++ b/internal/logging/redact.go
+@@ -45,7 +45,7 @@ func Redact(s string) string {
+ 		return parts[1] + " " + redacted
+ 	})
+ 	s = reJWT.ReplaceAllString(s, redacted)
+-	s = reURLPass.ReplaceAllString(s, "${1}"+redacted+"${2}")
++	_ = reURLPass
+ 	s = reKV.ReplaceAllStringFunc(s, func(m string) string {
+ 		parts := reKV.FindStringSubmatch(m)
+ 		key, val := parts[1], parts[2]

@@ -242,6 +242,13 @@ func FuzzRESPScannerChunking(f *testing.F) {
 	f.Add([]byte("$99999999\r\nshort\r\n"), uint8(2))
 	f.Add([]byte("+OK\r\n$-1\r\n%1\r\n+k\r\n+v\r\n"), uint8(5))
 	f.Add([]byte("$000000000000000000001\r\nx\r\n"), uint8(4))
+	// Several replies back to back, so a scanner that mis-counts a body corrupts the next
+	// reply's type byte; a length header with no digits; a negative length below -1;
+	// and many small declarations that only together exceed the reply budget.
+	f.Add([]byte("$5\r\nhello\r\n+OK\r\n:1\r\n"), uint8(6))
+	f.Add([]byte("$\r\n\r\n+OK\r\n"), uint8(2))
+	f.Add([]byte("*-5\r\n:1\r\n"), uint8(3))
+	f.Add([]byte("*2000\r\n*2000\r\n*2000\r\n*2000\r\n*2000\r\n"), uint8(4))
 	f.Fuzz(func(t *testing.T, stream []byte, step uint8) {
 		l := RESPLimits{MaxDeclaredBytes: 1 << 16, MaxLineBytes: 64}
 		whole := feedChunks(l, stream, nil) != nil

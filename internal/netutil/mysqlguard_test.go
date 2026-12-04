@@ -365,6 +365,9 @@ func TestMySQLScannerContinuationPackets(t *testing.T) {
 func FuzzMySQLScannerChunking(f *testing.F) {
 	f.Add([]byte{0x0a, 0, 0, 0, 0x0a}, []byte{1, 0, 0, 0, 3}, uint8(3))
 	f.Add(myPkt(0, []byte{3, 'x'}), myPkt(1, myLenEnc(9_000_000)), uint8(1))
+	// A full handshake response plus a command, then a result header whose column count
+	// is read from a head that arrives split across reads.
+	f.Add(append(myResponse(0x820d, 40).data, myCmd().data...), myPkt(1, myLenEnc(5_000_000)), uint8(2))
 	f.Fuzz(func(t *testing.T, client, server []byte, split uint8) {
 		evs := []myEv{{false, client}, {true, server}, {false, client}, {true, server}}
 		whole := runMySQL(evs, 0, MySQLLimits{}) != nil

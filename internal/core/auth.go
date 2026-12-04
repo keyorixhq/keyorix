@@ -1188,6 +1188,9 @@ func (c *KeyorixCore) ResolveSessionAuthFacts(ctx context.Context, userID uint, 
 		// (#5088): a recovered panic value or a storage error can carry stored data.
 		log.Printf("SECURITY: %s request by user %d refused: its session could not be re-read after validation (%v)", transport, userID, err)
 		c.writeAuditEventFull(ctx, EventSessionFactsUnavailable, &userID, nil, nil, "",
+			// the failure text stays in the operator log above: a recovered panic value or a storage
+			// error can quote row data, and an audit row is read by auditors and exported (KFZ-2026-206);
+			// only the fixed class of the failure goes into the row
 			fmt.Sprintf("a %s request by user %d was refused: its session could not be re-read after the token validated (%s), so its restrictions could not be applied", transport, userID, sessionFactsCause(err)))
 		return nil, ErrSessionFactsUnavailable
 	}
