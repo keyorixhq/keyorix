@@ -50,19 +50,47 @@ func TestDeleteConnectRefGrant_LastTwoConcurrent_ExactlyOneIsTheWideningDelete_P
 	holder := pgOpen(t, dsn).Begin()
 	require.NoError(t, holder.Error)
 	require.NoError(t, holder.Exec("SELECT id FROM connect_ref_grants WHERE id = ? FOR UPDATE", g1.ID).Error)
+	var holderPID int64
+	require.NoError(t, holder.Raw("SELECT pg_backend_pid()").Scan(&holderPID).Error)
+	watch := pgOpen(t, dsn)
+	// blockedBy returns the backends waiting on a lock pid holds (scoped to this
+	// test's own backends, unlike a database-wide count of lock waiters).
+	blockedBy := func(pid int64) []int64 {
+		var pids []int64
+		require.NoError(t, watch.Raw("SELECT pid FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))", pid).Scan(&pids).Error)
+		return pids
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
 	var errA, errB error
+	bDone := make(chan struct{})
 	wg.Go(func() {
 		errA = replicaA.DeleteConnectRefGrant(ctx, 1, g1.ID)
 	})
-	time.Sleep(750 * time.Millisecond) // A is now blocked on g1's row lock
+	// Barrier 1: A is blocked on g1's row lock.
+	var aPID int64
+	require.Eventually(t, func() bool {
+		if pids := blockedBy(holderPID); len(pids) > 0 {
+			aPID = pids[0]
+			return true
+		}
+		return false
+	}, 30*time.Second, 5*time.Millisecond, "replica A never blocked on g1's row lock")
 	wg.Go(func() {
+		defer close(bDone)
 		errB = replicaB.DeleteConnectRefGrant(ctx, 1, g2.ID)
 	})
-	time.Sleep(750 * time.Millisecond) // B has run (main) or waits for A's connector lock (fixed)
+	// Barrier 2: B has run (main) or waits for A's connector lock (fixed).
+	require.Eventually(t, func() bool {
+		select {
+		case <-bDone:
+			return true
+		default:
+			return len(blockedBy(aPID)) > 0
+		}
+	}, 30*time.Second, 5*time.Millisecond, "replica B neither finished nor blocked on replica A")
 	require.NoError(t, holder.Rollback().Error)
 	wg.Wait()
 
