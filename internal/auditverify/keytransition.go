@@ -199,6 +199,36 @@ func supersededKeyVersion(ctx context.Context, db *DB, key []byte) (string, erro
 	return "", nil
 }
 
+// supersededKeyVersionBefore is supersededKeyVersion for an artifact that
+// claims key version claimed: it returns the supplied key's version only when
+// a key transition record proves a later epoch replaced key AND claimed is the
+// version that record, or a later one, moved the instance to. A claim of the
+// supplied key's own version, of an earlier one, or of one no record
+// introduced returns "", and the caller keeps its tamper wording. Like
+// supersededKeyVersion it only words a reason; it never changes a verdict.
+func supersededKeyVersionBefore(ctx context.Context, db *DB, key []byte, claimed string) (string, error) {
+	val, found, err := db.GetSystemMetadata(ctx, auditKeyTransitionsKey)
+	if err != nil || !found {
+		return "", err
+	}
+	recs, err := ParseKeyTransitions(val)
+	if err != nil {
+		return "", nil
+	}
+	for i, r := range recs {
+		if !r.OldMACValid(key) {
+			continue
+		}
+		for _, later := range recs[i:] {
+			if later.NewKID == claimed && claimed != r.OldKID {
+				return r.OldKID, nil
+			}
+		}
+		return "", nil
+	}
+	return "", nil
+}
+
 func keyTransitionNamed(recs []*KeyTransition, description string) bool {
 	for _, r := range recs {
 		if strings.Contains(description, r.Digest()) {

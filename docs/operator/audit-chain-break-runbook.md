@@ -143,6 +143,8 @@ How the server treats a break (`docs/specs/audit-incremental-verification.md` §
    `--passphrase-fd` / `--passphrase-stdin`. The command needs `storage.encryption` enabled.
    Export the checkpoint key again after every `rotate-kek` (and `migrate-provider`): a key
    exported before the change reads BROKEN against the instance's newer state (section 4c).
+   The same applies on an install with accepted-loss seals: `rotate-kek` re-signs the seal
+   record, and a key exported before it fails the seal check with the stale-key reason.
 5. If you hold an external anchor (an `export-checkpoint` file, ideally from write-once media),
    add `--anchor /path/checkpoint-<date>.json`; with `--tsa-roots <pem>` an RFC 3161 token is
    re-verified with no shared secret at all. The report's `Anchor source:` line says whether
@@ -170,6 +172,7 @@ INDETERMINATE beats VALID). Strings are from `internal/auditverify/verify.go`.
 | `audit event #N hash differs from signed checkpoint #M (certified head was rewritten)` | content | Tampering of the certified head row. |
 | `audit checkpoint #N does not verify under the supplied checkpoint key (tampered, or the wrong key was supplied)` | key | Check the key version first (section 4c); tampering only if the key is right. |
 | `audit high-water mark fails its signature under the supplied checkpoint key: supplied checkpoint key is version X, the instance signed with Y: re-export the key after every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file` | key | Still BROKEN, exit 1, but a stale key: a key transition record signed by the supplied key proves a later `rotate-kek`/`migrate-provider` replaced it (#4922). Export the key again and re-run; pass the old one with `--previous-checkpoint-key-file`. A break that remains with the current key is real. |
+| `the audit seal record cannot be trusted: seal #N fails its signature under the supplied checkpoint key: supplied checkpoint key is version X, the instance signed with Y: re-export the key after every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file` | key | Same as the row above, for an install with accepted-loss seals: `rotate-kek` re-signs the seal record, so a stale key fails it before the high-water mark is checked. Still BROKEN, exit 1. Re-run with the current key; a seal that still fails then (`... (forged or altered, or the wrong key)`) is real. |
 | `audit high-water mark fails its signature ... — the high-water row was tampered with, or the wrong key was supplied` / `is missing or malformed although a signed checkpoint exists` | key / tamper | No key transition record names the supplied key as replaced (or the row claims that key's own version): the wrong key (never this instance's, or from an older binary's key change with no record, section 4c), or the row was deleted/forged. |
 | `earliest surviving audit event #N does not match the authenticated retention re-anchor` | gap | Rows removed outside a sanctioned purge, a stale anchor, or an older binary reading a newer anchor (section 4d). |
 | `INDETERMINATE: retention gap present before event #N, unauthenticated` | gap | Usually a sanctioned retention purge verified without the key. Re-run with `--checkpoint-key-file`. |
