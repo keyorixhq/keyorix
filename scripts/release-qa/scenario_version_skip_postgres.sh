@@ -6,17 +6,10 @@
 # verifies, and authz answers (allowed AND denied) match what the old binary
 # computed for the identical stored grants.
 #
-# The OLD binary writes the v1 (physical, sqlite-only) archive format --
-# v1 archives can ONLY restore into sqlite, by design (design §3.6 decision
-# 3, server/admin/restore.go's own explicit isPostgresStorage refusal for
-# v1 -- there is no "raw sqlite file bytes" equivalent on Postgres, so this
-# is a real, permanent constraint, not a gap to route around). The
-# documented real-world path this script proves end-to-end: HEAD restores
-# the v1 archive into an intermediate sqlite database (still proving a real
-# old-binary archive restores on HEAD, same as H5's dedicated test but as
-# part of the full operator procedure here), HEAD takes a fresh v2 backup OF
-# that now-current-schema sqlite database, and THAT v2 archive is what
-# restores into the Postgres target -- the actual sqlite->postgres leg.
+# The OLD binary must write the v2 (logical) archive format (v0.95.3 or later):
+# HEAD no longer reads the retired v1 (physical, sqlite-only) format at all
+# (KFZ-2026-186), and the script stops with a message if it meets one. The v2
+# archive restores into the Postgres target directly -- the sqlite->postgres leg.
 #
 # Usage: scenario_version_skip_postgres.sh <old-server-bin> <old-cli-bin> \
 #          <new-server-bin> <new-cli-bin> <postgres-dsn> [work-dir]
@@ -176,49 +169,11 @@ OLD_ARCHIVE="$OLD_DIR/version-skip-backup.tar.gz"
 [ -f "$OLD_ARCHIVE" ] || fail "old admin backup did not create $OLD_ARCHIVE"
 pass "old: backup archive written: $OLD_ARCHIVE"
 
-echo ""
-echo "============================================================"
-echo " PHASE 2a: HEAD binary ($NEW_SERVER_BIN) -- restore v1 archive into an"
-echo "           intermediate sqlite database (v1 archives are sqlite-only"
-echo "           by design; this IS the real upgrade path's first hop)"
-echo "============================================================"
-
-MID_DIR="$WORK_DIR/mid"
-mkdir -p "$MID_DIR"
-cd "$MID_DIR"
-MID_CONFIG="./keyorix.yaml"
-MID_DB="$MID_DIR/keyorix.db"
-cat > "$MID_CONFIG" <<EOF
-storage:
-  type: sqlite
-  database:
-    path: "$MID_DB"
-  encryption:
-    enabled: true
-    dek_path: "keys/dek.key"
-    salt_path: "keys/kek.salt"
-server:
-  http:
-    enabled: true
-    port: "$SERVER_PORT"
-    protocol_versions: ["1.1"]
-    tls:
-      enabled: false
-EOF
-
-pass "mid: admin restore (old-binary v1 archive -> HEAD/sqlite intermediate)"
-"$NEW_SERVER_BIN" admin restore --config "$MID_CONFIG" --input "$OLD_ARCHIVE" --accept-unsigned-v1 \
-    || fail "mid admin restore (v1->sqlite) exited non-zero"
-
-pass "mid: admin verify-audit (explicit, standalone re-check)"
-"$NEW_SERVER_BIN" admin verify-audit --config "$MID_CONFIG" \
-    || fail "mid admin verify-audit exited non-zero -- audit chain not VALID after the v1->sqlite hop"
-
-pass "mid: fresh v2 backup of the intermediate sqlite database"
-MID_ARCHIVE="$MID_DIR/version-skip-v2-backup.tar.gz"
-"$NEW_SERVER_BIN" admin backup --config "$MID_CONFIG" --output "$MID_ARCHIVE" \
-    || fail "mid admin backup (v2) exited non-zero"
-[ -f "$MID_ARCHIVE" ] || fail "mid admin backup did not create $MID_ARCHIVE"
+pass "old: archive format must be v2 (this HEAD no longer reads v1 at all, KFZ-2026-186)"
+OLD_FORMAT="$(tar -xzOf "$OLD_ARCHIVE" MANIFEST.json | grep -Eo '"format_version"[[:space:]]*:[[:space:]]*[0-9]+' | head -1 | grep -Eo '[0-9]+$' || true)"
+[ "$OLD_FORMAT" = "2" ] || fail "the OLD binary wrote archive format_version '$OLD_FORMAT', not 2: HEAD refuses the retired v1 format, so use an OLD binary that writes v2 (v0.95.3 or later)"
+# A v2 archive restores into PostgreSQL directly; no intermediate sqlite hop is needed.
+MID_ARCHIVE="$OLD_ARCHIVE"
 
 echo ""
 echo "============================================================"

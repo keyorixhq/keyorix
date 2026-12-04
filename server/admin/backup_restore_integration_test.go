@@ -33,11 +33,8 @@ func resetBackupRestoreFlags(t *testing.T) {
 	origCfgPath := configPathFlag
 	origForce := forceFlag
 	origReplace := restoreReplaceExistingData
-	origAcceptV1 := restoreAcceptUnsignedV1
-	restoreAcceptUnsignedV1 = false
 	t.Cleanup(func() {
 		restoreReplaceExistingData = origReplace
-		restoreAcceptUnsignedV1 = origAcceptV1
 		backupOutput = origBackupOutput
 		restoreInput, restoreOverwriteExisting, restoreAllowRollback, restoreMaxEntryBytes, restoreMaxTotalBytes =
 			origInput, origOverwrite, origAllowRollback, origMaxEntry, origMaxTotal
@@ -150,24 +147,14 @@ func TestAdminBackupRestore_RoundTrip(t *testing.T) {
 	require.Equal(t, origDEK, gotDEK)
 }
 
-// TestAdminRestore_FailsOnFormatVersionMismatch is a light sanity check that
-// restore's format-version guard still runs after the readBackupArchive
-// rewrite -- a regression here would mean an old backup silently
-// misinterpreted under a newer/older binary instead of refused outright.
+// TestAdminRestore_FailsOnFormatVersionMismatch checks restore's format-version guard: an archive
+// declaring a version this binary does not read is refused outright, never misinterpreted.
 func TestAdminRestore_FailsOnFormatVersionMismatch(t *testing.T) {
 	resetBackupRestoreFlags(t)
 
-	dbData := []byte("db")
-	manifest := buildTestManifest(dbData, nil)
-	// A version neither backupFormatVersion (1, v1) nor backupfmt.FormatVersion
-	// (2, v2) -- genuinely unrecognized by either dispatch branch, not just
-	// "the other" of the two real ones runAdminRestore's peek-based dispatch
-	// now recognizes.
-	manifest.FormatVersion = 999
-
 	dir := t.TempDir()
 	archivePath := filepath.Join(dir, "backup.tar.gz")
-	require.NoError(t, writeBackupArchive(archivePath, manifest, dbData, nil))
+	writeFormatVersionArchive(t, archivePath, 999) // neither the retired v1 nor v2
 
 	dstDir := t.TempDir()
 	chdirTest(t, dstDir)

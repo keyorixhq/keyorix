@@ -1231,10 +1231,6 @@ fs-path	server/admin/backup.go	787	server/admin.liveKeyMaterial	yes	no	no	os.Mkd
 fs-path	server/admin/backup.go	790	server/admin.liveKeyMaterial	yes	no	no	os.WriteFile (filesystem path)
 fs-path	server/admin/backup.go	806	server/admin.stagedKeyPath	yes	no	no	filepath.Join with variable component
 fs-path	server/admin/backup.go	808	server/admin.stagedKeyPath	yes	no	no	filepath.Join with variable component
-deserialize	server/admin/backup_v1_legacy.go	145	server/admin.readBackupArchive	yes	no	yes	json.Unmarshal (target type unresolved)
-fs-path	server/admin/backup_v1_legacy.go	216	server/admin.auditEventCountFromDBBytes	yes	no	no	os.RemoveAll (filesystem path)
-fs-path	server/admin/backup_v1_legacy.go	217	server/admin.auditEventCountFromDBBytes	yes	no	no	filepath.Join with variable component
-fs-path	server/admin/backup_v1_legacy.go	218	server/admin.auditEventCountFromDBBytes	yes	no	no	os.WriteFile (filesystem path)
 crypto-compare	server/admin/generate_secrets.go	82	server/admin.runGenerateSecrets	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 fs-path	server/admin/generate_secrets.go	92	server/admin.runGenerateSecrets	yes	no	no	filepath.Join with variable component
 fs-path	server/admin/generate_secrets.go	93	server/admin.runGenerateSecrets	yes	no	no	filepath.Join with variable component

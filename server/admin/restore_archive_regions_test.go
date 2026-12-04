@@ -36,20 +36,6 @@ type regionFormat struct {
 	newTarget func(t *testing.T) (dstDir string)
 }
 
-// v1RegionFormat is the real v0.95.0 release archive.
-func v1RegionFormat(t *testing.T) regionFormat {
-	t.Helper()
-	_, fixture := v1RestoreTarget(t) // sets the passphrase env for this test too
-	return regionFormat{
-		name:    "v1",
-		archive: fixture,
-		newTarget: func(t *testing.T) string {
-			dst, _ := v1RestoreTarget(t)
-			return dst
-		},
-	}
-}
-
 // v2RegionFormat is a real archive written by `admin backup` of an encrypted
 // local/sqlite deployment.
 func v2RegionFormat(t *testing.T) regionFormat {
@@ -96,7 +82,6 @@ func TestAdminRestore_RefusesTamperInEveryArchiveRegion(t *testing.T) {
 		name string
 		mk   func(*testing.T) regionFormat
 	}{
-		{"v1", v1RegionFormat},
 		{"v2", v2RegionFormat},
 	}
 	for _, format := range formats {
