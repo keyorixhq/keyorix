@@ -1,0 +1,13 @@
+diff --git a/internal/i18n/i18n.go b/internal/i18n/i18n.go
+index bea0c8b4..38973738 100644
+--- a/internal/i18n/i18n.go
++++ b/internal/i18n/i18n.go
+@@ -161,7 +161,7 @@ func (l *Localizer) Localize(messageID string, templateData map[string]any) stri
+ 		return messageID
+ 	}
+ 
+-	return msg
++	return strings.ReplaceAll(msg, "\n", " ")
+ }
+ 
+ // MustLocalize is like Localize but panics if the message is not found
