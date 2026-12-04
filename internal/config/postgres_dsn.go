@@ -45,9 +45,9 @@ import (
 // DSN reader and pgx, the class REVIEW-3162B found.
 //
 // Error text names settings only and never contains the resolved password. A
-// DSN pgx cannot parse is reported with pgx's own error, which redacts any
-// password in the DSN on a best-effort basis (the same message the driver gave
-// at connect time before).
+// DSN pgx cannot parse is reported by postgresDSNParseError with a reason from
+// a fixed list, never with pgx's own error: that one quotes the whole DSN and
+// redacts a password only when it can parse it.
 func ResolvePostgresConnConfig(d *DatabaseConfig) (*pgx.ConnConfig, error) {
 	if err := ValidateDatabaseTLS(d); err != nil {
 		return nil, err
@@ -58,11 +58,10 @@ func ResolvePostgresConnConfig(d *DatabaseConfig) (*pgx.ConnConfig, error) {
 		dsn = buildPostgresDSNFromFields(d)
 	}
 	// Parsed before the conflict check below, so that check only ever reads
-	// a DSN pgx accepts. The resolved password is not in dsn, so a parse
-	// error cannot quote it.
+	// a DSN pgx accepts. The error never quotes dsn (postgresDSNParseError).
 	cc, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("storage.database: invalid PostgreSQL connection settings: %w", err)
+		return nil, postgresDSNParseError(d, err)
 	}
 	if d.DSN != "" && pw != "" && dsnHasPassword(d.DSN) {
 		src := d.passwordSourceName()
@@ -219,7 +218,7 @@ func checkFinalPostgresTLS(d *DatabaseConfig, cc *pgx.ConnConfig) error {
 	}
 	ref, err := pgconn.ParseConfig(validated)
 	if err != nil {
-		return fmt.Errorf("storage.database: invalid PostgreSQL connection settings: %w", err)
+		return postgresDSNParseError(d, err)
 	}
 	if cc.Host != ref.Host || cc.Port != ref.Port || cc.Database != ref.Database || cc.User != ref.User ||
 		len(cc.Fallbacks) != len(ref.Fallbacks) {
