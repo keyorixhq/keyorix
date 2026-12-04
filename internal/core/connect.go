@@ -453,6 +453,15 @@ func (c *KeyorixCore) ListConnectRefGrants(ctx context.Context) ([]*models.Conne
 // grant time-bound (nil = permanent), mirroring UserRole.ExpiresAt / ShareRecord.
 // ExpiresAt — a Connect grant is otherwise permanent with no way to make it JIT.
 // Audited.
+//
+// #5067: the direction mirrors DeleteConnectRefGrant. A connector with no
+// ref-grants is open to every principal (connectRefAllowed), so its FIRST grant
+// only narrows access: a revocation, never blocked by the audit log, its row
+// owed. Any later grant lets one more role read: that fails closed
+// (withAuditedMutation). Expired grants still scope a connector, so they count.
+// The transaction takes connectRefGrantLockKey(connector) and recounts, so a
+// concurrent create or delete on the same connector is decided against what it
+// committed (retried once with the direction found).
 func (c *KeyorixCore) CreateConnectRefGrant(ctx context.Context, actorID, roleID uint, connectorName, refPrefix string, expiresAt *time.Time) (*models.ConnectRefGrant, error) {
 	if c.connectManager == nil {
 		return nil, ErrConnectDisabled
@@ -474,32 +483,59 @@ func (c *KeyorixCore) CreateConnectRefGrant(ctx context.Context, actorID, roleID
 		u := expiresAt.UTC()
 		expiresAt = &u
 	}
-	// #4718: the grant and its row commit in ONE transaction (withAuditedMutation,
-	// fail closed).
-	uid := actorID
-	var g *models.ConnectRefGrant
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		var cerr error
-		g, cerr = tx.CreateConnectRefGrant(ctx, &models.ConnectRefGrant{
-			RoleID:    roleID,
-			Connector: connectorName,
-			RefPrefix: refPrefix,
-			ExpiresAt: expiresAt,
-		})
-		if cerr != nil {
-			return cerr
-		}
-		c.writeAuditEventFullOn(ctx, tgt, EventConnectRefGrantCreate, &uid, nil, connectAuditProjectID(c.connectOwnership[connectorName]), "",
-			fmt.Sprintf("connect ref-grant: role %d may read ref-prefix %q on connector %q", roleID, refPrefix, connectorName))
-		return nil
-	}); err != nil {
-		return nil, err
+	// #4718: the grant and its row commit in ONE transaction. When the
+	// connector's grants cannot be read, the create is treated as the widening one.
+	widens := true
+	if others, err := otherConnectRefGrants(ctx, c.storage, connectorName, 0); err == nil {
+		widens = others > 0
 	}
-	return g, nil
+	uid := actorID
+	for attempt := 0; ; attempt++ {
+		var g *models.ConnectRefGrant
+		err := c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
+			if err := lockNamedKeysInTxOn(ctx, tx, connectRefGrantLockKey(connectorName)); err != nil {
+				return err
+			}
+			others, err := otherConnectRefGrants(ctx, tx, connectorName, 0)
+			if err != nil {
+				return err
+			}
+			if (others > 0) != widens {
+				return errConnectRefGrantDirectionChanged
+			}
+			g, err = tx.CreateConnectRefGrant(ctx, &models.ConnectRefGrant{
+				RoleID:    roleID,
+				Connector: connectorName,
+				RefPrefix: refPrefix,
+				ExpiresAt: expiresAt,
+			})
+			if err != nil {
+				return err
+			}
+			desc := fmt.Sprintf("connect ref-grant: role %d may read ref-prefix %q on connector %q", roleID, refPrefix, connectorName)
+			if !widens {
+				desc += "; it is the connector's first ref-grant, so every other principal may no longer read it"
+			}
+			c.writeAuditEventFullOn(ctx, tgt, EventConnectRefGrantCreate, &uid, nil, connectAuditProjectID(c.connectOwnership[connectorName]), "", desc)
+			return nil
+		})
+		if errors.Is(err, errConnectRefGrantDirectionChanged) {
+			if attempt == 0 {
+				widens = !widens
+				continue
+			}
+			return nil, fmt.Errorf("connect ref-grants of connector %q are changing concurrently; nothing was created, retry: %w", connectorName, err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return g, nil
+	}
 }
 
-// errConnectRefGrantDirectionChanged: DeleteConnectRefGrant classified the delete
-// from a read outside its transaction and the transaction found the other answer
+// errConnectRefGrantDirectionChanged: CreateConnectRefGrant or DeleteConnectRefGrant
+// classified the change from a read outside its transaction and the transaction
+// found the other answer
 // (a concurrent create or delete on the same connector). The transaction rolled
 // back; the call is retried once with the direction it found.
 var errConnectRefGrantDirectionChanged = errors.New("connect ref-grant set changed concurrently")
@@ -580,8 +616,9 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 }
 
 // connectRefGrantLockKey is the in-transaction named lock serializing the
-// deletes of one connector's ref-grants (#4968), so "is this the connector's
-// last grant" is decided against the state the previous delete committed.
+// creates and deletes of one connector's ref-grants (#4968, #5067), so "is this
+// the connector's last (or first) grant" is decided against the state the
+// previous change committed.
 // Connectors are named, not numbered: the key carries the FNV-1a hash of the
 // name (a collision only serializes two connectors' deletes).
 func connectRefGrantLockKey(connector string) string {
@@ -594,7 +631,8 @@ func connectorLockID(connector string) uint64 {
 	return h.Sum64()
 }
 
-// otherConnectRefGrants counts connector's ref-grants other than id, through st.
+// otherConnectRefGrants counts connector's ref-grants other than id (0 = all of
+// them), through st.
 func otherConnectRefGrants(ctx context.Context, st storage.Storage, connector string, id uint) (int, error) {
 	grants, err := st.ListConnectRefGrantsByConnector(ctx, connector)
 	if err != nil {

@@ -425,15 +425,34 @@ func membershipConnectRowKinds() []govRowKind {
 		{name: "transition-activate", eventType: "membership.activated", setup: transition(MembershipProvisioned, MembershipActive)},
 		{name: "transition-revoke", eventType: "membership.revoked", owed: true, setup: transition(MembershipActive, MembershipRevoked)},
 		{
+			// The connector is already scoped, so another grant lets one more role
+			// read it: a widening, so it fails closed.
 			name: "connect-grant-create", eventType: EventConnectRefGrantCreate,
 			setup: func(w *govWorld, tag string) govTarget {
 				w.connectWorld()
+				require.NoError(w.t, w.f.dbA.Create(&models.ConnectRefGrant{RoleID: w.viewerRoleID(), Connector: "gov", RefPrefix: "scoped-" + tag}).Error)
 				return govTarget{
 					mutate: func() error {
 						_, err := w.c.CreateConnectRefGrant(w.ctx, w.f.adminID, w.viewerRoleID(), "gov", "new-"+tag, nil)
 						return err
 					},
 					committed: func() bool { return grants(w, "new-"+tag) == 1 },
+				}
+			},
+		},
+		{
+			// #5067: a connector with no grants is open to every principal, so its
+			// first grant only narrows access: a revocation, its row owed.
+			name: "connect-grant-create-first", eventType: EventConnectRefGrantCreate, owed: true,
+			setup: func(w *govWorld, tag string) govTarget {
+				w.connectWorld()
+				require.NoError(w.t, w.f.dbA.Where("connector = ?", "gov").Delete(&models.ConnectRefGrant{}).Error)
+				return govTarget{
+					mutate: func() error {
+						_, err := w.c.CreateConnectRefGrant(w.ctx, w.f.adminID, w.viewerRoleID(), "gov", "first-"+tag, nil)
+						return err
+					},
+					committed: func() bool { return grants(w, "first-"+tag) == 1 },
 				}
 			},
 		},
