@@ -12,6 +12,7 @@ import { Alert } from '../../components/ui/Alert';
  */
 export const MaintenanceSection: React.FC = () => {
     const [note, setNote] = useState('');
+    const [warning, setWarning] = useState('');
     const [error, setError] = useState('');
 
     const anomaly = useRunAnomalyAlerts();
@@ -21,18 +22,34 @@ export const MaintenanceSection: React.FC = () => {
 
     const run = (
         mutation: { mutate: (v: undefined, opts: object) => void; isPending: boolean },
-        result: (r: any) => string
+        result: (r: any) => string,
+        partial?: (r: any) => string
     ) => {
         setNote('');
+        setWarning('');
         setError('');
         mutation.mutate(undefined, {
-            onSuccess: (r: any) => setNote(result(r)),
+            // A partial run (some work left undone for a retry) is a warning, never a plain success.
+            onSuccess: (r: any) => {
+                const warn = partial?.(r);
+                if (warn) setWarning(warn);
+                else setNote(result(r));
+            },
             onError: (err: any) => setError(err?.response?.data?.error ?? err?.message ?? 'Job failed.'),
         });
     };
 
     const jobs = [
-        { label: 'Anomaly alerts', m: anomaly, msg: (r: any) => `Broadcast ${r?.alerted ?? 0} anomaly alert(s).` },
+        {
+            label: 'Anomaly alerts',
+            m: anomaly,
+            msg: (r: any) => `Broadcast ${r?.alerted ?? 0} anomaly alert(s).`,
+            // #5069: the server answers 200 with `failed` > 0 when some anomalies could not be announced.
+            partial: (r: any) =>
+                r?.failed > 0
+                    ? `Broadcast ${r?.alerted ?? 0} anomaly alert(s); ${r.failed} could not be announced yet and will be retried (run again or wait for the next scheduled pass).`
+                    : '',
+        },
         { label: 'Rotation reminders', m: rotation, msg: (r: any) => `Sent ${r?.sent ?? 0} rotation reminder(s).` },
         { label: 'Expiry reminders', m: expiry, msg: (r: any) => `Sent ${r?.sent ?? 0} expiry reminder(s).` },
         {
@@ -59,19 +76,22 @@ export const MaintenanceSection: React.FC = () => {
             </p>
 
             {note && <Alert type="success" message={note} dismissible onDismiss={() => setNote('')} className="mb-3" />}
+            {warning && (
+                <Alert type="warning" message={warning} dismissible onDismiss={() => setWarning('')} className="mb-3" />
+            )}
             {error && (
                 <Alert type="error" message={error} dismissible onDismiss={() => setError('')} className="mb-3" />
             )}
 
             <div className="flex flex-wrap gap-2">
-                {jobs.map(({ label, m, msg }) => (
+                {jobs.map(({ label, m, msg, partial }) => (
                     <Button
                         key={label}
                         size="sm"
                         variant="outline"
                         loading={m.isPending}
                         disabled={m.isPending}
-                        onClick={() => run(m, msg)}
+                        onClick={() => run(m, msg, partial)}
                     >
                         {label}
                     </Button>
