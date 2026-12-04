@@ -84,6 +84,7 @@ func TestChoiceFromFlags_Refusals(t *testing.T) {
 		{"private-ca unknown root key", certFlags{mode: "private-ca", names: []string{"localhost"}, rootKey: "keep"}, "export"},
 		{"discard with an export path", certFlags{mode: "private-ca", names: []string{"localhost"}, rootKey: "discard", exportPath: "/media/usb/root.key"}, "discard"},
 		{"export path inside the data dir is relative", certFlags{mode: "private-ca", names: []string{"localhost"}, exportPath: "root.key"}, "absolute"},
+		{"passphrase file is relative", certFlags{mode: "private-ca", names: []string{"localhost"}, passFile: "rel/pass"}, "absolute"},
 		{"proxy without proxies", certFlags{mode: "proxy"}, "trusted_proxies"},
 		{"proxy with a match-everything network", certFlags{mode: "proxy", proxies: []string{"0.0.0.0/0"}}, "every address"},
 		{"proxy with a name", certFlags{mode: "proxy", proxies: []string{"10.0.0.5"}, names: []string{"keyorix.lab.example"}}, "--name"},

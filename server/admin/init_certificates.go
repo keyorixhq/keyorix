@@ -4,11 +4,13 @@ package admin
 // server's certificate source and names, writes the server.certificates block,
 // and seeds the passkey identity and the CORS origins from the names.
 //
-// The choice comes from, in order: flags (--certificates ...), the question on a
-// terminal, or the no-flag default (private-ca, localhost, loopback bind, decision
-// "default-mode a"). Nothing is guessed: names are asked for, the machine's own
-// names are only offered, an empty or unparsable answer is an error, and input
-// that ends before an answer writes nothing.
+// The choice comes from, in order: flags (--certificates ...) or the question on a
+// terminal. With neither (and with --tls-dns-name alone) init keeps the legacy
+// secure baseline with its self-signed certificate: ADR-126 section 3 keeps
+// private-ca from becoming the default until the verifier matrix passes. Nothing is
+// guessed: names are asked for, the machine's own names are only offered, an empty
+// or unparsable answer is an error, and input that ends before an answer writes
+// nothing.
 
 import (
 	"bufio"
@@ -87,11 +89,6 @@ type certChoice struct {
 	PassphraseFile string
 	TrustedProxies []string
 	BYO            config.BYOCertConfig
-}
-
-// defaultCertChoice is what init does with no flags and no terminal.
-func defaultCertChoice() *certChoice {
-	return &certChoice{Mode: config.CertSourcePrivateCA, Names: []string{"localhost"}, RootKey: config.CertRootKeyExport}
 }
 
 var errACMENotAvailable = fmt.Errorf("acme is not available in `admin init` yet: the server does not obtain ACME certificates in this release (ADR-126 PR-11). " +
@@ -178,6 +175,9 @@ func privateCAChoice(f certFlags) (*certChoice, error) {
 	if c.ExportPath != "" && !filepath.IsAbs(c.ExportPath) {
 		return nil, fmt.Errorf("--root-key-export-path must be an absolute path on the removable media, got %q", c.ExportPath)
 	}
+	if c.PassphraseFile != "" && !filepath.IsAbs(c.PassphraseFile) {
+		return nil, fmt.Errorf("--root-key-passphrase-file must be an absolute path (the server reads it at its first start, from wherever it runs), got %q", c.PassphraseFile)
+	}
 	if network {
 		c.Bind = networkBind
 	}
@@ -234,7 +234,8 @@ func (c *certChoice) check() error {
 
 // resolveCertChoice decides the certificate choice of one `admin init` run, before
 // anything is written. It returns nil when init writes no certificates block (--dev,
-// or an existing config that init never changes). interactive is true on a terminal.
+// an existing config that init never changes, or the legacy self-signed default);
+// defaulted is true only for that default. interactive is true on a terminal.
 func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, interactive bool, in io.Reader, out io.Writer) (choice *certChoice, defaulted bool, err error) {
 	flagged := f.firstSet() != ""
 	switch {
@@ -249,8 +250,8 @@ func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, in
 		}
 		return nil, false, nil
 	}
-	if len(tlsDNSNames) > 0 {
-		return nil, false, fmt.Errorf("--tls-dns-name names the self-signed certificate that init no longer writes for a new config: use --certificates private-ca --name <name> (--tls-dns-name still works with --secure-files for an existing config)")
+	if len(tlsDNSNames) > 0 && flagged {
+		return nil, false, fmt.Errorf("--tls-dns-name names the legacy self-signed certificate, which init does not write with --certificates: use --name <name> instead")
 	}
 	if choice, err = choiceFromFlags(f); err != nil {
 		return nil, false, err
@@ -258,12 +259,18 @@ func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, in
 	switch {
 	case choice != nil:
 		return choice, false, choice.check()
-	case interactive:
+	case interactive && len(tlsDNSNames) == 0:
 		choice, err = askCertChoice(bufio.NewReader(in), out, machineNames())
 		return choice, false, err
 	}
-	return defaultCertChoice(), true, nil
+	// The legacy self-signed default (ADR-126 section 3: private-ca is opt-in until
+	// the verifier matrix passes). --tls-dns-name alone chooses it too.
+	return nil, true, nil
 }
+
+// legacyDefaultNote is what init prints after it wrote the legacy default config:
+// how to choose the ADR-126 certificate sources instead. No behaviour of its own.
+const legacyDefaultNote = "Certificates: self-signed certs/server.crt (the default in this release). For a private CA, your organisation's certificate or a TLS proxy, run init in a fresh directory with --certificates private-ca|byo|proxy (see `keyorix-server admin init --help`)."
 
 // ---- the question ----
 
@@ -618,14 +625,11 @@ func renderCertConfig(tpl []byte, c *certChoice) ([]byte, error) {
 
 // notes are the lines init prints after it wrote the config for c, so the user is
 // never left guessing what was chosen and what is still to do.
-func (c *certChoice) notes(configPath string, defaulted bool) []string {
+func (c *certChoice) notes() []string {
 	var out []string
 	switch c.Mode {
 	case config.CertSourcePrivateCA:
 		out = append(out, fmt.Sprintf("Certificates: private-ca for %s (a CA for these names is created when the server first starts; clients trust it once, by fingerprint)", strings.Join(c.Names, ", ")))
-		if defaulted {
-			out = append(out, fmt.Sprintf("  Only this machine can reach the server. To add the name or address clients will use, edit server.certificates.names (and set server.http.host to %q) in %s before the first start, or run init again in a fresh directory with --certificates private-ca --name <name>.", networkBind, configPath))
-		}
 		if c.RootKey == config.CertRootKeyExport {
 			out = append(out, "  Before the first start give the server a passphrase for the root-key export (KEYORIX_CA_ROOT_KEY_PASSPHRASE, its _FILE form, or private_ca.root_key_passphrase_file) and an export path on removable media (private_ca.root_key_export_path); on a terminal it asks. Or choose root_key: discard. Until one is done the server refuses to start.")
 		}
@@ -638,7 +642,7 @@ func (c *certChoice) notes(configPath string, defaulted bool) []string {
 		if rpID == "" {
 			out = append(out, "  No passkey identity was seeded: a passkey is bound to a DNS name, not an IP address. Set webauthn.rp_id when the server has a name.")
 		} else {
-			out = append(out, fmt.Sprintf("  Seeded server.http.allowed_origins and webauthn.rp_id (%s) from the names; passkeys stay off until webauthn.enabled is true.", rpID))
+			out = append(out, fmt.Sprintf("  Seeded server.http.allowed_origins and webauthn.rp_id (%s) from the names; passkeys stay off until webauthn.enabled is true. The seeded origins carry port %s: change them too if you change server.http.port.", rpID, initHTTPPort))
 		}
 	}
 	return out

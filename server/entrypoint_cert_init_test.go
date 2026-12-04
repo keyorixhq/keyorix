@@ -91,6 +91,17 @@ func TestEntrypointCertInit_ProxyAndBYOVariables(t *testing.T) {
 	assert.Contains(t, strings.Join(args, " "), "--byo-cert-file /certs/s.crt --byo-key-file /certs/s.key --byo-ca-bundle-file /certs/ca.pem")
 }
 
+// A glob character in a list variable reaches init as itself (init then refuses
+// it in plain words), never as the files it would match in the working directory.
+func TestEntrypointCertInit_ListValuesAreNotGlobbed(t *testing.T) {
+	rc, out, args, _ := runCertInit(t, false,
+		"KEYORIX_CERT_SOURCE=private-ca", "KEYORIX_TLS_DNS_NAMES=*.go", "KEYORIX_TRUSTED_PROXIES=*")
+	require.Equal(t, 0, rc, out)
+	joined := strings.Join(args, " ")
+	assert.Contains(t, joined, "--name *.go --trusted-proxy *")
+	assert.NotContains(t, joined, "entrypoint_cert_init_test.go", "a name was expanded against the working directory")
+}
+
 func TestEntrypointCertInit_PassphraseIsNeverAnArgument(t *testing.T) {
 	const secret = "correct-horse-battery-staple-9"
 	rc, out, args, env := runCertInit(t, false,

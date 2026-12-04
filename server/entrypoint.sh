@@ -87,12 +87,15 @@ cert_init() {
         return 0
     fi
     set -- --config "$KEYORIX_CONFIG_PATH" --certificates "$KEYORIX_CERT_SOURCE"
+    # The lists split on whitespace only: no glob expansion against the working directory.
+    set -f
     for name in $KEYORIX_TLS_DNS_NAMES; do
         set -- "$@" --name "$name"
     done
     for proxy in $KEYORIX_TRUSTED_PROXIES; do
         set -- "$@" --trusted-proxy "$proxy"
     done
+    set +f
     [ -z "$KEYORIX_CA_ROOT_KEY" ] || set -- "$@" --root-key "$KEYORIX_CA_ROOT_KEY"
     [ -z "$KEYORIX_CA_ROOT_KEY_EXPORT_PATH" ] || set -- "$@" --root-key-export-path "$KEYORIX_CA_ROOT_KEY_EXPORT_PATH"
     [ -z "$KEYORIX_BYO_CERT_FILE" ] || set -- "$@" --byo-cert-file "$KEYORIX_BYO_CERT_FILE"

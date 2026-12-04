@@ -43,14 +43,18 @@ listener; run 'keyorix-server' (no subcommand) or 'keyorix-server admin
 migrate' afterward.
 
 The config is the secure baseline: 'admin validate --posture' reports zero
-deviations on it. When init writes it, init also generates the files it
-references, without printing their contents: a random /metrics token
-(secrets/metrics_token), 0600. Files that already exist are kept. An existing
-config is never changed and nothing is generated for it.
+deviations on it (with --certificates proxy it reports the cleartext listener).
+When init writes it, init also generates the files it references, without
+printing their contents: a random /metrics token (secrets/metrics_token) and,
+without --certificates, a self-signed TLS certificate and key
+(certs/server.crt, certs/server.key), all 0600. Files that already exist are
+kept. An existing config is never changed and nothing is generated for it.
 
 How clients reach the server decides its certificate (ADR-126). On a terminal
-init asks; otherwise choose with --certificates:
-  private-ca  (default) a CA for your own names, created at the server's first
+init asks; otherwise choose with --certificates. With neither, init writes the
+self-signed certificate above (the default in this release; --tls-dns-name adds
+names to it):
+  private-ca  a CA for your own names, created at the server's first
               start. --name <dns-or-ip> (repeatable) lists what clients type;
               with none, localhost only and the loopback bind. A LAN name also
               sets server.http.host to 0.0.0.0. The root key is written once,
@@ -166,9 +170,12 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 		}
 	}
 	if wroteConfig && choice != nil {
-		for _, line := range choice.notes(configPath, defaulted) {
+		for _, line := range choice.notes() {
 			fmt.Println(line)
 		}
+	}
+	if wroteConfig && defaulted {
+		fmt.Println(legacyDefaultNote)
 	}
 	if cfg.Storage.Type == "" {
 		cfg.Storage.Type = "local"
