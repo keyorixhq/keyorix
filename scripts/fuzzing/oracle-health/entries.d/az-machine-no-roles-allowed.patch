@@ -1,0 +1,13 @@
+diff --git a/internal/core/authz.go b/internal/core/authz.go
+index f2b1bb8e..43ed4e59 100644
+--- a/internal/core/authz.go
++++ b/internal/core/authz.go
+@@ -149,7 +149,7 @@ func (c *KeyorixCore) AuthorizePrincipal(ctx context.Context, actorType string,
+ 			return false, errNoPrincipalPermission
+ 		}
+ 		if len(r.RoleIDs) == 0 {
+-			return false, nil
++			return true, nil
+ 		}
+ 		return r.HasPermission, nil
+ 	}

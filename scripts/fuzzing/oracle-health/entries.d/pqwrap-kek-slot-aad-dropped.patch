@@ -1,0 +1,13 @@
+diff --git a/internal/pqwrap/keyset.go b/internal/pqwrap/keyset.go
+index 72278e24..35362122 100644
+--- a/internal/pqwrap/keyset.go
++++ b/internal/pqwrap/keyset.go
+@@ -270,7 +270,7 @@ func (p *parsedKeyset) openKEKSlot(kek []byte) ([]byte, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	dek, err := a.Open(nil, nil, p.kekSeal, kekSlotAAD(p.header))
++	dek, err := a.Open(nil, nil, p.kekSeal, nil)
+ 	if err != nil {
+ 		return nil, ErrKEKSlot
+ 	}
