@@ -51,6 +51,7 @@ func anomalyConcurrentRuns(t *testing.T, w *govWorld) {
 	const alerts = 30
 	ids := seedAnomalyAlerts(t, w, alerts)
 	before := w.rows(EventAnomalyDetected)
+	jobRanBefore := w.rows("admin_job.anomaly_alerts_run")
 
 	// Two cores over the same database, like the scheduler and the admin trigger.
 	runs := []*KeyorixCore{w.c, NewKeyorixCore(localstore.NewLocalStorage(w.f.dbA))}
@@ -75,4 +76,12 @@ func anomalyConcurrentRuns(t *testing.T, w *govWorld) {
 	for _, id := range ids {
 		require.True(t, alertedFlag(t, w, id))
 	}
+	// A run that lost every anomaly to the other still records that it ran (F4).
+	idle := int64(0)
+	for _, n := range counts {
+		if n == 0 {
+			idle++
+		}
+	}
+	require.Equal(t, idle, w.rows("admin_job.anomaly_alerts_run")-jobRanBefore, "one job-ran row per run that announced nothing (counts %v)", counts)
 }

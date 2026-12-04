@@ -70,7 +70,7 @@ func (c *KeyorixCore) AcknowledgeAnomalyAlert(ctx context.Context, actorID, aler
 // an audit outage).
 type AnomalyAlertRunError struct {
 	Failed int   // anomalies left unalerted for the next pass
-	Total  int   // anomalies the run tried
+	Total  int   // anomalies the run tried (excluding those a concurrent run claimed)
 	Err    error // the joined per-anomaly causes
 }
 
@@ -92,7 +92,7 @@ func (c *KeyorixCore) AlertNewAnomalies(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("failed to list unalerted anomalies: %w", err)
 	}
-	announced := 0
+	announced, skipped := 0, 0
 	var failed []error
 	for i := range alerts {
 		a := &alerts[i]
@@ -138,8 +138,10 @@ func (c *KeyorixCore) AlertNewAnomalies(ctx context.Context) (int, error) {
 		}); err != nil {
 			if errors.Is(err, storage.ErrAnomalyAlertAlreadyAlerted) {
 				// Another run (the scheduler or an admin trigger) claimed it between our
-				// list and our mark and announced it: nothing was written here (#5039).
-				log.Printf("anomaly alert %d already announced by a concurrent run; skipped", a.ID)
+				// list and our mark and announced it, or it was purged meanwhile: nothing
+				// was written here (#5039).
+				log.Printf("anomaly alert %d already announced by a concurrent run (or no longer present); skipped", a.ID)
+				skipped++
 				continue
 			}
 			log.Printf("SECURITY: anomaly alert %d (project %d) could not be announced (left unalerted, retried on the next pass): %v", a.ID, projectID, err)
@@ -158,16 +160,21 @@ func (c *KeyorixCore) AlertNewAnomalies(ctx context.Context) (int, error) {
 		announced++
 	}
 	if len(failed) > 0 {
-		return announced, &AnomalyAlertRunError{Failed: len(failed), Total: len(alerts), Err: errors.Join(failed...)}
+		return announced, &AnomalyAlertRunError{Failed: len(failed), Total: len(alerts) - skipped, Err: errors.Join(failed...)}
 	}
-	if len(alerts) == 0 {
+	if announced == 0 {
 		// No unalerted anomalies is the common case (this job runs on a schedule),
 		// but a run producing zero per-anomaly EventAnomalyDetected events above
 		// must still leave SOME audit trail that the job ran (F4, audit-
 		// completeness campaign) — otherwise an on-demand trigger of an empty
-		// queue is indistinguishable from the job never running at all.
+		// queue is indistinguishable from the job never running at all. That
+		// includes a run whose every listed anomaly a concurrent run claimed first.
 		auditCtx, userID := adminJobAuditContext(ctx)
-		c.writeAuditEvent(auditCtx, "admin_job.anomaly_alerts_run", userID, nil, "anomaly-alerts job ran: 0 unalerted anomalies")
+		desc := "anomaly-alerts job ran: 0 unalerted anomalies"
+		if skipped > 0 {
+			desc = fmt.Sprintf("anomaly-alerts job ran: 0 announced, %d already announced by a concurrent run", skipped)
+		}
+		c.writeAuditEvent(auditCtx, "admin_job.anomaly_alerts_run", userID, nil, desc)
 	}
 	return announced, nil
 }
