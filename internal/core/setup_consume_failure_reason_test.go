@@ -31,8 +31,11 @@ func TestLogSetupConsumeFailure_NamesTheReasonWithoutErrorText(t *testing.T) {
 	}{
 		{name: "unknown link", raw: setupPrefix + "no-such-link", want: "refused: unknown link"},
 		{name: "expired link", want: "refused: expired link", mutate: func(t *testing.T, db *gorm.DB) {
-			require.NoError(t, db.Model(&models.SetupToken{}).Where("token_hash = ?", sha256Hex(setupAtomicRawToken)).
-				Update("expires_at", time.Now().Add(-time.Hour)).Error)
+			// Through Save so the SetupToken BeforeSave hook (UTC) runs.
+			var tok models.SetupToken
+			require.NoError(t, db.Where("token_hash = ?", sha256Hex(setupAtomicRawToken)).First(&tok).Error)
+			tok.ExpiresAt = time.Now().Add(-time.Hour)
+			require.NoError(t, db.Save(&tok).Error)
 		}},
 		{name: "used link", want: "refused: link no longer active", mutate: func(t *testing.T, db *gorm.DB) {
 			require.NoError(t, db.Model(&models.SetupToken{}).Where("token_hash = ?", sha256Hex(setupAtomicRawToken)).
