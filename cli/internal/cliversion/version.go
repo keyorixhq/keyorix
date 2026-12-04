@@ -15,7 +15,8 @@ var Version = "dev"
 // inside a git checkout, so release and developer builds both report one.
 var commit = ""
 
-// shortCommitLen matches the abbreviation the server prints (git rev-parse --short).
+// shortCommitLen is the abbreviation length of the vcs.* fallback. Release builds do not use
+// it: the Makefile injects `git rev-parse --short HEAD`, the same value the server prints.
 const shortCommitLen = 9
 
 // Commit returns the git commit this binary was built from (shortened, with "-dirty"
