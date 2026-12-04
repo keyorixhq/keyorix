@@ -87,6 +87,11 @@ func chainTexts(err error) []string {
 //     slice elements such as sso.providers[].client_secret, or when the document does not
 //     decode (secretCanaryInDoc fails closed).
 //
+// storage.database.dsn counts as secret only where the canary sits in a password span of
+// the DSN (dsnCanaryInPasswordSpan, KFZ-2026-207): a loaded config whose Validate error
+// echoes a canary placed only in the DSN's host, port, user, database name or another
+// non-password keyword is not flagged.
+//
 // It does not see a secret that reaches a non-secret field through ${VAR} expansion of
 // server.http.domain/allowed_origins: such an echo carries envCanary and is flagged.
 func i4Leak(verdict string, data []byte, loaded bool) bool {
@@ -144,9 +149,51 @@ func secretCanaryIn(path string, v any) bool {
 		}
 	case nil:
 	default:
-		return IsSecretPath(path) && strings.Contains(fmt.Sprint(n), fuzzCanary)
+		v := fmt.Sprint(n)
+		if !IsSecretPath(path) || !strings.Contains(v, fuzzCanary) {
+			return false
+		}
+		if path == postgresDSNPath {
+			return dsnCanaryInPasswordSpan(v)
+		}
+		return true
 	}
 	return false
+}
+
+// postgresDSNPath is the one DSN the I4 oracle reads position by position: it is parsed by
+// pgx, whose parse errors repeat the DSN with the password redacted (KFZ-2026-207;
+// internal/config/postgres_dsn.go documents the redaction as best-effort). Any other
+// secret path, including another field named dsn, still counts as secret as a whole.
+const postgresDSNPath = "storage.database.dsn"
+
+// dsnCanaryInPasswordSpan reports whether fuzzCanary sits where pgx could read a password
+// from dsn. The spans are a superset of pgx's password positions, so a canary pgx would
+// take as a password is always reported, even in a DSN pgx cannot parse:
+//   - URL userinfo: after the first ':' that follows the first "://" (or the start of the
+//     string when there is none) and before the LAST '@' of the whole string. net/url
+//     splits userinfo at the last '@' of the authority and the password at the first ':',
+//     and the authority ends no later than the string does.
+//   - a password key: anywhere after the first case-insensitive "password" (covers the
+//     password= keyword, ?password= and ?sslpassword= query keys, quoted or not).
+//
+// A canary that sits in the DSN only outside these spans (host, port, user name, database
+// name, other keywords and query keys) is not a secret: an error that echoes it is not
+// flagged. The canary itself holds no ':' or '@', so it cannot straddle a span boundary.
+func dsnCanaryInPasswordSpan(dsn string) bool {
+	if i := strings.Index(strings.ToLower(dsn), "password"); i >= 0 && strings.Contains(dsn[i:], fuzzCanary) {
+		return true
+	}
+	at := strings.LastIndex(dsn, "@")
+	if at < 0 {
+		return false
+	}
+	head := dsn[:at]
+	if _, after, ok := strings.Cut(head, "://"); ok {
+		head = after
+	}
+	_, pw, ok := strings.Cut(head, ":")
+	return ok && strings.Contains(pw, fuzzCanary)
 }
 
 func joinPath(path, key string) string {
@@ -169,6 +216,10 @@ var fuzzSeeds = []string{
 	"environment: development\nserver: {http: {enabled: true, port: \"0\", domain: \"${KEYORIX_CS_UNSET:-x.example.com}\", allowed_origins: [\"${KEYORIX_CS_UNSET}\"]}}\n",
 	// KFZ-2026-167: Validate echoes a canary that sits only in a non-secret enum
 	"storage:\n  type: " + fuzzCanary + "\n",
+	// KFZ-2026-207: pgx repeats an unparsable DSN whose canary is in the host, not a password
+	"storage:\n  type: postgres\n  database:\n    dsn: postgres://" + fuzzCanary + " 0\n",
+	// the same unparsable shape with the canary as the password: pgx must redact it
+	"storage:\n  type: postgres\n  database:\n    dsn: \"postgres://k:" + fuzzCanary + "@db.example.com 0\"\n",
 }
 
 // FuzzConfigLoadValidate drives config.Load and Config.Validate with arbitrary YAML and a
