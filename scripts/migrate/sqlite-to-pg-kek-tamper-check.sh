@@ -91,10 +91,10 @@ compare_sums() { # <sums-file> <audit-max-id> <inst>
 # holds project_viewer.
 create_status() {
     local d="$DRILL_DIR/$1"
-    curl -s -o /dev/null -w '%{http_code}' --cacert "$d/certs/server.crt" -H @"$3" \
-        -H 'Content-Type: application/json' -X POST \
-        -d '{"name":"viewer-must-not-write","value":"x","type":"generic","project_id":1,"environment_id":1}' \
-        "https://127.0.0.1:$2/api/v1/secrets"
+    printf '%s' '{"name":"viewer-must-not-write","value":"x","type":"generic","project_id":1,"environment_id":1}' |
+        curl -s -o /dev/null -w '%{http_code}' --cacert "$d/certs/server.crt" -H @"$3" \
+            -H 'Content-Type: application/json' -X POST -d @- \
+            "https://127.0.0.1:$2/api/v1/secrets"
 }
 
 # ============================================================================
