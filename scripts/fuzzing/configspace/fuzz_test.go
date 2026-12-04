@@ -168,25 +168,36 @@ func secretCanaryIn(path string, v any) bool {
 const postgresDSNPath = "storage.database.dsn"
 
 // dsnCanaryInPasswordSpan reports whether fuzzCanary sits where pgx could read a password
-// from dsn. The spans are a superset of pgx's password positions, so a canary pgx would
-// take as a password is always reported, even in a DSN pgx cannot parse:
+// from dsn, or where an operator plausibly meant one. The spans are a superset of pgx's
+// password positions, so a canary pgx would take as a password is always reported, even
+// in a DSN pgx cannot parse:
 //   - URL userinfo: after the first ':' that follows the first "://" (or the start of the
 //     string when there is none) and before the LAST '@' of the whole string. net/url
 //     splits userinfo at the last '@' of the authority and the password at the first ':',
 //     and the authority ends no later than the string does.
-//   - a password key: anywhere after the first case-insensitive "password" (covers the
-//     password= keyword, ?password= and ?sslpassword= query keys, quoted or not).
+//   - URL with no '@' at all: anything after the first ':' that follows "://". pgx reads
+//     that as a port and does not redact it, but "postgres://user:<password>/db" with the
+//     '@' left out is a realistic operator mistake, so it fails closed.
+//   - a password key: anywhere after the first case-insensitive "password", searched in
+//     the raw text and in a leniently percent-decoded copy (pgx decodes URL query keys
+//     before matching password/sslpassword, so ?pass%77ord= is a password key too). This
+//     covers the password= keyword, ?password= and ?sslpassword=, quoted or not.
 //
-// A canary that sits in the DSN only outside these spans (host, port, user name, database
+// A canary that sits in the DSN only outside these spans (host, user name, database
 // name, other keywords and query keys) is not a secret: an error that echoes it is not
-// flagged. The canary itself holds no ':' or '@', so it cannot straddle a span boundary.
+// flagged. The canary itself holds no ':', '@' or '%', so it cannot straddle a span
+// boundary and decoding cannot create or hide it.
 func dsnCanaryInPasswordSpan(dsn string) bool {
-	if i := strings.Index(strings.ToLower(dsn), "password"); i >= 0 && strings.Contains(dsn[i:], fuzzCanary) {
-		return true
+	for _, v := range []string{dsn, lenientPercentDecode(dsn)} {
+		if i := strings.Index(strings.ToLower(v), "password"); i >= 0 && strings.Contains(v[i:], fuzzCanary) {
+			return true
+		}
 	}
 	at := strings.LastIndex(dsn, "@")
 	if at < 0 {
-		return false
+		_, rest, isURL := strings.Cut(dsn, "://")
+		_, afterColon, hasColon := strings.Cut(rest, ":")
+		return isURL && hasColon && strings.Contains(afterColon, fuzzCanary)
 	}
 	head := dsn[:at]
 	if _, after, ok := strings.Cut(head, "://"); ok {
@@ -194,6 +205,36 @@ func dsnCanaryInPasswordSpan(dsn string) bool {
 	}
 	_, pw, ok := strings.Cut(head, ":")
 	return ok && strings.Contains(pw, fuzzCanary)
+}
+
+// lenientPercentDecode replaces every valid %XX escape in s with its byte and keeps an
+// invalid one as it is, so a DSN net/url refuses still decodes.
+func lenientPercentDecode(s string) string {
+	unhex := func(c byte) (byte, bool) {
+		switch {
+		case '0' <= c && c <= '9':
+			return c - '0', true
+		case 'a' <= c && c <= 'f':
+			return c - 'a' + 10, true
+		case 'A' <= c && c <= 'F':
+			return c - 'A' + 10, true
+		}
+		return 0, false
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := unhex(s[i+1])
+			lo, ok2 := unhex(s[i+2])
+			if ok1 && ok2 {
+				b = append(b, hi<<4|lo)
+				i += 2
+				continue
+			}
+		}
+		b = append(b, s[i])
+	}
+	return string(b)
 }
 
 func joinPath(path, key string) string {

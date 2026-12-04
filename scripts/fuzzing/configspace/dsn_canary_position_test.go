@@ -35,7 +35,9 @@ func TestConfigspaceI4_DSNHostCanaryIsNotALeak(t *testing.T) {
 // dsnPasswordShapes put the canary in the password position of valid and malformed DSNs:
 // the nine malformed shapes checked for KFZ-2026-207 (space in user, password, host and
 // query, bad percent-encoding, bad port, unterminated IPv6 host, keyword/value with an
-// extra token, unterminated quote) plus the valid forms the harness seeds use.
+// extra token, unterminated quote), the valid forms the harness seeds use, and further
+// malformed ones: password query keys (plain and percent-encoded), an upper-case
+// keyword and an '@' inside the password.
 var dsnPasswordShapes = []string{
 	"postgres://k:" + fuzzCanary + "@db.example.com:5432/k?sslmode=verify-full",
 	"host=localhost user=keyorix password=" + fuzzCanary + " dbname=keyorix",
@@ -51,7 +53,31 @@ var dsnPasswordShapes = []string{
 	"postgres://db.example.com/k?password=" + fuzzCanary + " x",
 	"postgres://db.example.com/k?sslpassword=" + fuzzCanary + "&sslmode=x",
 	"host=db.example.com PASSWORD = '" + fuzzCanary + "' x",
-	"postgres://k:a@b:" + fuzzCanary + "@db.example.com/k", // '@' inside the password: split at the last '@'
+	"postgres://k:a@b:" + fuzzCanary + "@db.example.com/k",        // '@' inside the password: split at the last '@'
+	"postgres://db.example.com/k?pass%77ord=" + fuzzCanary + " x", // pgx decodes query keys
+	"postgres://db.example.com/k?sslp%61ssword=" + fuzzCanary + "&sslmode=x",
+}
+
+// dsnMissingAtShape is a userinfo with the '@' left out: pgx reads the intended password
+// as a port and repeats it in its error unredacted.
+var dsnMissingAtShape = "postgres://k:" + fuzzCanary + "/k"
+
+// TestConfigspaceI4_DSNMissingAtIsStillFlagged: the oracle keeps treating that shape as a
+// secret (fail closed), so the real loader's echo of it is still reported as an I4 leak,
+// exactly as before KFZ-2026-207. Whether internal/config should redact it is a product
+// question this oracle change does not settle.
+func TestConfigspaceI4_DSNMissingAtIsStillFlagged(t *testing.T) {
+	if !dsnCanaryInPasswordSpan(dsnMissingAtShape) {
+		t.Fatal("userinfo with the '@' left out not treated as a password span")
+	}
+	doc := dsnDoc(dsnMissingAtShape)
+	verdict, cfg := loadAndValidate(t, doc)
+	if cfg == nil || !leaksCanary(verdict) {
+		t.Fatalf("premise: want a Validate error that repeats the canary, got %q (loaded %v)", verdict, cfg != nil)
+	}
+	if !i4Leak(verdict, []byte(doc), true) {
+		t.Fatalf("the real echo of a password typed without its '@' is no longer flagged: %s", verdict)
+	}
 }
 
 // TestConfigspaceI4_DSNPasswordCanaryStaysSecret pins what KFZ-2026-207 must not weaken. For
