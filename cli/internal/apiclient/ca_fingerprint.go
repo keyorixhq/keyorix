@@ -282,12 +282,76 @@ func NewHardenedHTTPClientForPin(ca *PinnedCA) (*http.Client, error) {
 	return newHardenedHTTPClientWithPool(ca.Pool(), func(err error) error {
 		var verr *tls.CertificateVerificationError
 		var unknown x509.UnknownAuthorityError
-		if !errors.As(err, &verr) || !errors.As(verr.Err, &unknown) {
-			return err // a name, validity or connection problem is not a CA change
+		if !errors.As(err, &verr) {
+			return err // a connection problem is not a CA change
+		}
+		if !errors.As(verr.Err, &unknown) {
+			// Go checks the name and validity before it builds a chain, so a name or validity
+			// error says nothing about who signed the certificate. Only a chain that does lead
+			// to the pinned CA is a plain name or validity problem; any other is a CA change.
+			if !nameOrValidityError(verr.Err) || chainTrusted(verr.UnverifiedCertificates, ca.Pool()) {
+				return err
+			}
 		}
 		kind, fp, _ := presentedTop(verr.UnverifiedCertificates)
 		return &PinnedCAChangedError{Pinned: ca.Fingerprint, Presented: fp, Kind: kind, Err: err}
 	})
+}
+
+// nameOrValidityError reports whether err is the kind Go raises before it looks at the chain:
+// a certificate for other names, or one outside its validity (or otherwise unusable).
+func nameOrValidityError(err error) bool {
+	var hostErr x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	return errors.As(err, &hostErr) || errors.As(err, &invalid)
+}
+
+// chainTrusted reports whether the presented certificates lead to roots (nil: the system
+// pool), ignoring the host name and the clock. It exists because a name or validity error
+// carries a certificate of any origin: nothing read from it (its names, a URL to use) may
+// reach the user as advice unless the chain verifies. The clock is set inside the chain's
+// validity window so an expired but genuine certificate is not mistaken for a foreign one.
+func chainTrusted(certs []*x509.Certificate, roots *x509.CertPool) bool {
+	if len(certs) == 0 {
+		return false
+	}
+	inter := x509.NewCertPool()
+	at := certs[0].NotBefore
+	for _, c := range certs[1:] {
+		inter.AddCert(c)
+		if c.NotBefore.After(at) {
+			at = c.NotBefore
+		}
+	}
+	_, err := certs[0].Verify(x509.VerifyOptions{
+		Roots:         roots,
+		Intermediates: inter,
+		CurrentTime:   at,
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	return err == nil
+}
+
+// untrustedNameError is a name or validity failure whose presented chain does not lead to
+// the roots the client trusts. DescribeTransportError reports it as an untrusted CA and
+// never repeats the certificate's names as advice.
+type untrustedNameError struct {
+	Err   error
+	Chain []*x509.Certificate
+}
+
+func (e *untrustedNameError) Error() string { return e.Err.Error() }
+func (e *untrustedNameError) Unwrap() error { return e.Err }
+
+// wrapUntrustedName marks a name or validity failure whose chain does not lead to roots.
+func wrapUntrustedName(roots *x509.CertPool) func(error) error {
+	return func(err error) error {
+		var verr *tls.CertificateVerificationError
+		if !errors.As(err, &verr) || !nameOrValidityError(verr.Err) || chainTrusted(verr.UnverifiedCertificates, roots) {
+			return err
+		}
+		return &untrustedNameError{Err: err, Chain: verr.UnverifiedCertificates}
+	}
 }
 
 // LoadPinnedCA reads a pin file and checks it still holds exactly the CA with fingerprint.

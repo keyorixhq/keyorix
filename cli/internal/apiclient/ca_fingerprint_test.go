@@ -297,3 +297,94 @@ func assertNoAcceptOffer(t *testing.T, msg string) {
 		}
 	}
 }
+
+// A certificate for another name that no trusted CA signed says nothing the CLI may repeat as
+// advice: Go checks the name before it builds the chain, so a wrong-name error carries a leaf
+// of any origin. With a pin, that case is a CA change, not a name problem.
+func TestPinnedClient_ChangedCAWithWrongNameIsHardError(t *testing.T) {
+	p := testpki.New(t, "a", "127.0.0.1")
+	attacker := testpki.New(t, "evil", "evil.example")
+	srv := testpki.NewServer(t, p, okHandler())
+	c, err := NewHardenedHTTPClientWithPinnedCA(writePin(t, p.RootPEM()), testpki.Fingerprint(p.Root.Raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Use(attacker)
+	srv.CloseClientConnections()
+
+	resp, err := c.Get(srv.URL) //nolint:noctx
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	var changed *PinnedCAChangedError
+	if !errors.As(err, &changed) {
+		t.Fatalf("want *PinnedCAChangedError, got %T %v", err, err)
+	}
+	msg, ok := DescribeTransportError(err)
+	if !ok {
+		t.Fatalf("DescribeTransportError did not recognise %v", err)
+	}
+	if !strings.Contains(msg, "CA changed") {
+		t.Errorf("message lacks \"CA changed\":\n%s", msg)
+	}
+	if strings.Contains(msg, "evil.example") {
+		t.Errorf("message repeats a name from an untrusted certificate:\n%s", msg)
+	}
+}
+
+// Same trust, wrong name: the URL suggestion is right. A wrong name under a CA this machine
+// does not trust must not suggest a URL (the default client has the system roots).
+func TestDescribeTransportError_WrongNameUntrustedCASuggestsNoURL(t *testing.T) {
+	attacker := testpki.New(t, "evil", "evil.example")
+	srv := testpki.NewServer(t, attacker, okHandler())
+	resp, err := NewHardenedHTTPClient().Get(srv.URL) //nolint:noctx
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	msg, ok := DescribeTransportError(err)
+	if !ok {
+		t.Fatalf("not described: %v", err)
+	}
+	if strings.Contains(msg, "use https://evil.example") || strings.Contains(msg, "evil.example") {
+		t.Errorf("advice built from an untrusted certificate:\n%s", msg)
+	}
+	if !strings.Contains(msg, "not trusted on this machine") {
+		t.Errorf("message lacks \"not trusted on this machine\":\n%s", msg)
+	}
+	assertNoAcceptOffer(t, msg)
+}
+
+// The CA-file client is covered too: a wrong-name leaf from another CA is "not trusted", not
+// a name hint.
+func TestDescribeTransportError_WrongNameOtherCAWithCAFile(t *testing.T) {
+	p := testpki.New(t, "a", "127.0.0.1")
+	attacker := testpki.New(t, "evil", "evil.example")
+	srv := testpki.NewServer(t, attacker, okHandler())
+	c, err := NewHardenedHTTPClientWithCAFile(writePin(t, p.RootPEM()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Get(srv.URL) //nolint:noctx
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	msg, _ := DescribeTransportError(err)
+	if strings.Contains(msg, "evil.example") || !strings.Contains(msg, "not trusted on this machine") {
+		t.Fatalf("message:\n%s", msg)
+	}
+}
+
+func TestInspectTLS_WrongNameUntrustedCAIsUnknownAuthority(t *testing.T) {
+	// A CA file (a pool) rather than the system roots: the macOS system verifier reports an
+	// unknown authority before it looks at names, so only a pool exercises Go's own order.
+	p := testpki.New(t, "a", "127.0.0.1")
+	attacker := testpki.New(t, "evil", "evil.example")
+	srv := testpki.NewServer(t, attacker, okHandler())
+	rep, err := InspectTLS(context.Background(), srv.URL, writePin(t, p.RootPEM()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.UnknownAuthority || rep.NameMismatch != "" {
+		t.Fatalf("UnknownAuthority=%v NameMismatch=%q, want an untrusted CA and no name hint", rep.UnknownAuthority, rep.NameMismatch)
+	}
+}

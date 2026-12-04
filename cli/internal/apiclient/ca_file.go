@@ -114,15 +114,15 @@ func newHardenedHTTPClientWithPool(pool *x509.CertPool, wrapErr func(error) erro
 	if !ok {
 		return nil, errors.New("keyorix: http.DefaultTransport is not an *http.Transport")
 	}
+	if wrapErr == nil {
+		wrapErr = wrapUntrustedName(pool)
+	}
 	transport := base.Clone()
 	transport.TLSClientConfig = &tls.Config{
 		RootCAs:    pool,
 		MinVersion: tls.VersionTLS12,
 	}
-	var rt http.RoundTripper = transport
-	if wrapErr != nil {
-		rt = &errWrapTransport{base: transport, wrap: wrapErr}
-	}
+	var rt http.RoundTripper = &errWrapTransport{base: transport, wrap: wrapErr}
 	c := NewHardenedHTTPClient()
 	c.Transport = &cappingTransport{base: rt}
 	return c, nil

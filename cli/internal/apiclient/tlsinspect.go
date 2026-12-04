@@ -82,11 +82,13 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 	rep := TLSReport{Host: net.JoinHostPort(host, port), TrustSource: "system roots"}
 
 	cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	var roots *x509.CertPool // nil: the system roots
 	if caFile != "" {
 		pool, err := LoadCAPool(caFile)
 		if err != nil {
 			return rep, fmt.Errorf("CA file %s: %w", caFile, err)
 		}
+		roots = pool
 		cfg.RootCAs = pool
 		rep.TrustSource = caFile
 	}
@@ -138,7 +140,12 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 	rep.Chain = certInfos(presented)
 	rep.PresentedCAKind, rep.PresentedCAFingerprint, _ = presentedTop(presented)
 	rep.UnknownAuthority = errors.As(err, &unknownAuth)
-	if errors.As(err, &hostErr) {
+	if !rep.UnknownAuthority && (errors.As(err, &hostErr) || errors.As(err, &invalid)) && !chainTrusted(presented, roots) {
+		// Go checks the name and validity before the chain, so this verdict does not say the
+		// CA is trusted: it is an untrusted CA, and the names it carries are not reported.
+		rep.UnknownAuthority = true
+	}
+	if !rep.UnknownAuthority && errors.As(err, &hostErr) {
 		rep.NameMismatch = describeHostname(hostErr)
 	}
 	return rep, nil

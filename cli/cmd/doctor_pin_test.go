@@ -107,3 +107,25 @@ func assertNoAcceptWording(t *testing.T, msg string) {
 		}
 	}
 }
+
+// A pinned login, then the server chains to another CA whose leaf names someone else: that is
+// a CA change, and doctor must not repeat the unverified name as a URL to use.
+func TestDoctor_TLS_PinnedCAChangedWithWrongName(t *testing.T) {
+	isolatePinCLI(t)
+	p := testpki.New(t, "kx", "127.0.0.1")
+	attacker := testpki.New(t, "evil", "evil.example")
+	srv, _ := privateCAServer(t, p)
+	if _, err := runLoginCLI(t, "login", "--server", srv.URL, "--ca-fingerprint", testpki.Fingerprint(p.Root.Raw), "--username", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	srv.Use(attacker)
+	srv.CloseClientConnections()
+
+	c := runDoctorReport(t).check(t, "tls")
+	if c.Status != doctorFail || !strings.Contains(c.Detail, "CA changed") {
+		t.Fatalf("tls: %+v", c)
+	}
+	if strings.Contains(c.Detail+" "+c.NextStep, "evil.example") {
+		t.Errorf("doctor repeats a name from an untrusted certificate: %+v", c)
+	}
+}

@@ -38,10 +38,15 @@ func DescribeTransportError(err error) (string, bool) {
 		dnsErr      *net.DNSError
 	)
 	var pinChanged *PinnedCAChangedError
+	var untrustedName *untrustedNameError
 	switch {
 	case errors.As(inner, &pinChanged):
 		// Before the generic certificate case: it unwraps to the same verification error.
 		return fmt.Sprintf("refusing %s: %s.", where, pinChanged.Error()), true
+	case errors.As(inner, &untrustedName):
+		// A wrong-name or expired certificate that no trusted CA signed: its names are not
+		// advice (an on-path attacker chooses them), so this is an untrusted-CA refusal.
+		return untrustedMessage(where, "its certificate chain does not lead to a CA this machine trusts", untrustedName.Chain), true
 	case errors.As(inner, &unknownAuth):
 		var chain []*x509.Certificate
 		reason := unknownAuth.Error()
