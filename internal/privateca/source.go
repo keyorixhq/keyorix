@@ -148,9 +148,17 @@ func (e *stepError) Unwrap() error { return e.err }
 
 // renew issues (sign + verify, inside localca), audits, then swaps. The order is
 // the point: nothing is served that the audit trail does not already hold.
-func (s *Source) renew(ctx context.Context) error {
+func (s *Source) renew(ctx context.Context) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A panic in a step (the audit write gates serving and does not recover its
+	// own) is a failed renewal: the current leaf stays and the server keeps
+	// running. Nothing was swapped, the swap is the last statement.
+	defer func() {
+		if r := recover(); r != nil {
+			err = &stepError{step: "panic", err: fmt.Errorf("%v", r)}
+		}
+	}()
 	leaf, err := s.issuer.IssueLeaf(localca.LeafParams{Lifetime: s.leafLife, Clock: s.now, BuildDate: s.buildDate})
 	if err != nil {
 		return s.failed("issue", err)

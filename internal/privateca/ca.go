@@ -246,8 +246,8 @@ func undoExport(r *Record, err error) error {
 
 func exportRefusal(err error) error {
 	return fmt.Errorf("server.certificates.source is private-ca with root_key: export, so the first start writes the CA's root key, encrypted, to removable media, and it cannot: %v. "+
-		"Set server.certificates.private_ca.root_key_export_path to a file on removable media, and the passphrase in %s (or its _FILE form) or in a 0600 file named by root_key_passphrase_file; "+
-		"or set root_key: discard to keep no root key at all. The CA is not created and the server does not start until then", err, PassphraseEnv)
+		"Set server.certificates.private_ca.root_key_export_path to a file on removable media, and the passphrase in %s (or a file named by %s) or in a 0600 file named by root_key_passphrase_file; "+
+		"or set root_key: discard to keep no root key at all. The CA is not created and the server does not start until then", err, PassphraseEnv, PassphraseFileEnv)
 }
 
 func caCreated(r *Record, caLife, leafLife time.Duration) CACreated {

@@ -254,3 +254,23 @@ func TestNoKeyMaterialInStoreLogsOrAudit(t *testing.T) {
 		t.Fatal("the export is not the encrypted root-key format")
 	}
 }
+
+// TestSource_PanicInRenewalKeepsLeaf: a panic in a renewal step (the audit
+// write does not recover its own) is a failed renewal on the ticker goroutine,
+// not a crash: the current leaf stays served.
+func TestSource_PanicInRenewalKeepsLeaf(t *testing.T) {
+	e := newEnv(t)
+	s := mustOpen(t, e).Source
+	old := serial(t, s)
+	e.audit.mu.Lock()
+	e.audit.during = func(LeafIssued) { panic("audit writer blew up") }
+	e.audit.mu.Unlock()
+	e.clock.Set(s.NotAfter().Add(-time.Hour))
+	err := s.RenewIfDue(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("err = %v, want the panic as a failed renewal", err)
+	}
+	if serial(t, s) != old {
+		t.Fatal("a leaf was swapped in despite the panic")
+	}
+}

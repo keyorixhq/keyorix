@@ -66,7 +66,15 @@ var propertySeedOverrides = []propertySeedOverride{
 	{Model: "Role", Field: "Name", Value: seedName("seed-role")},
 	{Model: "Role", Field: "NameFolded", Value: seedName("seed-role")},
 	{Model: "SecretNode", Field: "Name", Value: seedName("seed-secret")},
+	// tls_ca's certificate and sealed-key columns are NOT NULL and a nil
+	// []byte is NULL, not an empty value (ADR-126 PR-4).
+	{Model: "TLSCA", Field: "RootCertDER", Value: seedBytes("seed-root-der")},
+	{Model: "TLSCA", Field: "IssuerCertDER", Value: seedBytes("seed-issuer-der")},
+	{Model: "TLSCA", Field: "IssuerKeyEnc", Value: seedBytes("seed-sealed-key")},
 }
+
+// seedBytes is a fixed non-empty byte value for a NOT NULL []byte column.
+func seedBytes(v string) func(int64) any { return func(int64) any { return []byte(v) } }
 
 // seedName is a fixed, already case-folded and normalized name (one row per
 // model, so no counter is needed), equal to the folded column the migration

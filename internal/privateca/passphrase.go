@@ -17,6 +17,9 @@ import (
 // A passphrase is never a command-line argument and never a config value.
 const PassphraseEnv = "KEYORIX_CA_ROOT_KEY_PASSPHRASE"
 
+// PassphraseFileEnv names a file holding the passphrase (secretenv's _FILE form).
+const PassphraseFileEnv = "KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE"
+
 // errNoPassphrase is the fail-closed refusal when no source is set.
 var errNoPassphrase = errors.New("no root-key passphrase is available")
 
