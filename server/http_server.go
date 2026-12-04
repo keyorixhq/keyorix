@@ -84,7 +84,7 @@ func startHTTPServer(ctx context.Context, cfg *config.Config, coreService *core.
 	}
 
 	// Bind the listener early so we can confirm the address before serving.
-	ln, err := bindListener(cfg.Server.HTTP)
+	ln, err := servingListener(cfg, "HTTP", cfg.Server.HTTP)
 	if err != nil {
 		return fmt.Errorf("%w: failed to bind HTTP listener: %v", errHTTPServerFailedToStart, err)
 	}

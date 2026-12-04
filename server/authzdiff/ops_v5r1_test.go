@@ -229,13 +229,3 @@ func renderTemplateFor(s fixtureSecret) string {
 	parts := strings.SplitN(s.ref, "/", 2)
 	return "${secret:" + parts[len(parts)-1] + "}"
 }
-
-// isV5r1Op reports whether name is one of the V5R1 bindings.
-func isV5r1Op(name string) bool {
-	for _, s := range v5r1Ops() {
-		if s.name == name {
-			return true
-		}
-	}
-	return false
-}
