@@ -139,9 +139,7 @@ func TestSource_RunRenewsWithoutRestart(t *testing.T) {
 	s := mustOpen(t, e).Source
 	old := serial(t, s)
 	e.clock.Set(s.NotAfter().Add(-time.Hour))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.Run(ctx, 5*time.Millisecond)
+	go s.Run(t.Context(), 5*time.Millisecond)
 	deadline := time.Now().Add(10 * time.Second)
 	for serial(t, s) == old {
 		if time.Now().After(deadline) {

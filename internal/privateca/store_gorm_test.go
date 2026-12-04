@@ -186,7 +186,7 @@ func scanRow(t *testing.T, db *gorm.DB, e *env, o *Opened) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	cols, _ := rows.Columns()
 	var hay bytes.Buffer
 	for rows.Next() {

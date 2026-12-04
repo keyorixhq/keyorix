@@ -83,7 +83,7 @@ func printTLSStatus(cmd *cobra.Command, cfg *config.Config, caPEM bool) error {
 	}
 	privateca.WriteBanner(w, st, false)
 	if cfg.Server.Certificates.Source != config.CertSourcePrivateCA {
-		fmt.Fprintf(cmd.ErrOrStderr(), "note: server.certificates.source is %q in this config, so the server does not serve this CA's certificates\n", cfg.Server.Certificates.Source)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: server.certificates.source is %q in this config, so the server does not serve this CA's certificates\n", cfg.Server.Certificates.Source)
 	}
 	return nil
 }

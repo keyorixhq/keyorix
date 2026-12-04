@@ -124,8 +124,7 @@ func runServerToExit(t *testing.T, bin, dir string, env []string) (string, int) 
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return buf.String(), ee.ExitCode()
 		}
 		return buf.String(), 0
