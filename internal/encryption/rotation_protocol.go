@@ -23,6 +23,15 @@
 //
 //	1 (implicit, no marker): rotation without the DEK epoch (v0.96.x and older).
 //	2: DEK epoch fence and compare-and-set (#3337), pre-commit decrypt check.
+//	3: tls_ca swept (#5091, #5097): the private CA's issuer key is re-encrypted
+//	   with the other rows. A protocol-2 binary skips it, wipes the old DEK and
+//	   leaves the issuer key sealed under a DEK that no longer exists.
+//
+// Changing the set of swept tables (sweptModels) always needs a bump: an older
+// binary would leave the new table's rows under the retired DEK. The table
+// list each protocol sweeps is pinned in dekRotationSweptTables, and
+// TestDEKRotationProtocol_SweptTablesPinned fails when sweptModels() no longer
+// matches the entry for dekRotationProtocol.
 //
 // Not covered: binaries that predate this file never read the marker, so this
 // cannot stop a v0.96.x (protocol 1) admin binary; for those the rule "never
@@ -47,7 +56,17 @@ const dekRotationProtocolKey = "dek.rotation_protocol"
 
 // dekRotationProtocol is the rotation protocol this binary implements. See the
 // file comment before changing it.
-const dekRotationProtocol = 2
+const dekRotationProtocol = 3
+
+// dekRotationSweptTables is, per rotation protocol, the set of tables its
+// sweep re-encrypts (sorted). Add an entry when you bump dekRotationProtocol;
+// never edit a released one.
+var dekRotationSweptTables = map[int][]string{
+	2: {"api_clients", "api_tokens", "dynamic_secret_configs", "dynamic_secret_leases", "mfa_secrets",
+		"notification_channels", "password_resets", "secret_versions"},
+	3: {"api_clients", "api_tokens", "dynamic_secret_configs", "dynamic_secret_leases", "mfa_secrets",
+		"notification_channels", "password_resets", "secret_versions", "tls_ca"},
+}
 
 // ErrRotationProtocolTooOld refuses a rotation by a binary whose rotation
 // protocol is older than the one the database records.
