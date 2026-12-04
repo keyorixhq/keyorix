@@ -222,5 +222,6 @@ func TestUpdateUser_Deactivation_SucceedsDespiteSessionRevocationFailure(t *test
 	require.NotNil(t, audited, "the revocation failure must be audited for discoverability")
 	require.NotNil(t, audited.Success)
 	assert.False(t, *audited.Success)
-	assert.Contains(t, audited.Description, "session deletion transport failure")
+	assert.Contains(t, audited.Description, "session_error=true")
+	assert.NotContains(t, audited.Description, "session deletion transport failure", "the failure text stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 }

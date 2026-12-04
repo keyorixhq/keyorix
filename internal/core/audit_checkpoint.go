@@ -463,8 +463,9 @@ func (c *KeyorixCore) enforceAuditCheckpoint(ctx context.Context, v *storage.Aud
 	// fails to verify against a configured root is a tamper signal.
 	if c.checkpointAnchorRoots != nil && len(cp.AnchorToken) > 0 {
 		if _, _, aerr := c.VerifyCheckpointAnchor(cp); aerr != nil {
+			log.Printf("SECURITY: audit checkpoint #%d external anchor failed verification against the configured trust root: %v", cp.ID, aerr)
 			c.failCheckpoint(v, nil,
-				fmt.Sprintf("audit checkpoint #%d external anchor failed verification against the configured trust root: %v", cp.ID, aerr))
+				fmt.Sprintf("audit checkpoint #%d external anchor failed verification against the configured trust root", cp.ID))
 		}
 	}
 	return nil

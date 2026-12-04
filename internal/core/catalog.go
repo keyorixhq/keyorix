@@ -505,14 +505,15 @@ func (c *KeyorixCore) revokeProjectDynamicSecretLeases(ctx context.Context, proj
 	defer func() {
 		if r := recover(); r != nil {
 			c.writeAuditEventFailedFull(ctx, "dynamic_secret.project_cascade_failed", nil, nil, &projectID, "",
-				fmt.Sprintf("panic revoking dynamic-secret leases after project %d deletion: %v — revoke them manually", projectID, r))
+				fmt.Sprintf("panic revoking dynamic-secret leases after project %d deletion — revoke them manually", projectID))
 			log.Printf("project %d dynamic-secret lease revocation cascade panicked: %v\n%s", projectID, r, debug.Stack())
 		}
 	}()
 	configs, err := c.storage.ListDynamicSecretConfigs(ctx, projectID, 0)
 	if err != nil {
+		log.Printf("project %d dynamic-secret lease revocation cascade: listing configs failed: %v", projectID, err)
 		c.writeAuditEventFailedFull(ctx, "dynamic_secret.project_cascade_failed", nil, nil, &projectID, "",
-			fmt.Sprintf("failed to list dynamic-secret configs to revoke after project %d deletion: %v — revoke them manually", projectID, err))
+			fmt.Sprintf("failed to list dynamic-secret configs to revoke after project %d deletion — revoke them manually", projectID))
 		return
 	}
 	if len(configs) == 0 {
@@ -1034,9 +1035,9 @@ type projectEnvSeedFailure struct {
 func seedProjectEnvironment(ctx context.Context, tx storage.Storage, project *models.Project, envName string) (failure *projectEnvSeedFailure) {
 	defer func() {
 		if r := recover(); r != nil {
-			reason := fmt.Sprintf("seeding panicked: %v", r)
-			log.Printf("Warning: project %d (%s) created without its environment %q: %s", project.ID, project.Name, envName, reason)
-			failure = &projectEnvSeedFailure{envName: envName, reason: reason}
+			// the panic value stays in the log: the reason is written to an audit row
+			log.Printf("Warning: project %d (%s) created without its environment %q: seeding panicked: %v", project.ID, project.Name, envName, r)
+			failure = &projectEnvSeedFailure{envName: envName, reason: "seeding panicked"}
 		}
 	}()
 	if err := tx.WithTransaction(ctx, func(savepoint storage.Storage) error {
@@ -1044,7 +1045,7 @@ func seedProjectEnvironment(ctx context.Context, tx storage.Storage, project *mo
 		return err
 	}); err != nil {
 		log.Printf("Warning: project %d (%s) created without its environment %q: %v", project.ID, project.Name, envName, err)
-		return &projectEnvSeedFailure{envName: envName, reason: err.Error()}
+		return &projectEnvSeedFailure{envName: envName, reason: "the environment could not be created"}
 	}
 	return nil
 }

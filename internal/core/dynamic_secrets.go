@@ -808,8 +808,9 @@ func (c *KeyorixCore) revokeOrRecordOrphan(ctx context.Context, cfg *models.Dyna
 			pid := cfg.ProjectID
 			pidPtr = &pid
 		}
+		log.Printf("SECURITY: failed to clean up orphaned dynamic role %s after an aborted issue (config=%q): %s", roleName, cfg.Name, ports.SanitizeErrorMessage(err))
 		c.writeAuditEventFailedFull(ctx, "dynamic_lease.revoke_failed", uidPtr, nil, pidPtr, "",
-			fmt.Sprintf("FAILED to clean up orphaned dynamic role %s after an aborted issue (config=%q): %v — drop it manually", roleName, cfg.Name, err))
+			fmt.Sprintf("FAILED to clean up orphaned dynamic role %s after an aborted issue (config=%q) — drop it manually", roleName, cfg.Name))
 		return false
 	}
 }
@@ -857,8 +858,10 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 		lease.RevokeError = "backend revoke failed — see server audit log for details"
 		// #3980: an admin_dsn option revoke cannot strip is the whole reason, and
 		// ForbiddenOptionError names only the option, so it is safe to store.
+		refusedOption := "" // named in the audit row; the driver error is not
 		if fe, ok := errors.AsType[*dsn.ForbiddenOptionError](rerr); ok {
 			lease.RevokeError = "backend revoke refused: " + fe.Error()
+			refusedOption = fmt.Sprintf(": admin_dsn option %q refused", fe.Option)
 		}
 		// Deliberately NOT stamping RevokedAt here: the target drop failed, so the
 		// credential is still live. Stamping it would make the audit trail / API
@@ -881,7 +884,7 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 				lease.LeaseID, matched, ports.SanitizeErrorMessage(rrerr))
 		}
 		c.writeAuditEventFailedFull(ctx, "dynamic_lease.revoke_failed", uidPtr, nil, &pid, "",
-			fmt.Sprintf("FAILED to revoke dynamic lease %s (role %s): %v", lease.LeaseID, lease.RoleName, rerr))
+			fmt.Sprintf("FAILED to revoke dynamic lease %s (role %s) on its target%s", lease.LeaseID, lease.RoleName, refusedOption))
 		return fmt.Errorf("failed to revoke on target: %w", rerr)
 	}
 	lease.Status = "revoked"

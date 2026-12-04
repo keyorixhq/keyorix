@@ -805,8 +805,9 @@ func (c *KeyorixCore) handleSessionReuse(ctx context.Context, old *models.Sessio
 	if old.FamilyID == "" {
 		// Legacy row predating FamilyID — fall back to revoking just this one row.
 		if err := refreshStorageCall("DeleteSession", func() error { return c.storage.DeleteSession(ctx, old.ID) }); err != nil {
+			log.Printf("SECURITY: failed to revoke the reused session (legacy row, no family) for user %d: %v", old.UserID, err)
 			c.writeAuditEventFailed(ctx, EventSessionReuseFamilyRevokeFailed, &uid, nil, old.IPAddress,
-				fmt.Sprintf("FAILED to revoke the reused session (legacy row, no family) for user %d: %v — the session may still be live, investigate immediately", old.UserID, err))
+				fmt.Sprintf("FAILED to revoke the reused session (legacy row, no family) for user %d — the session may still be live, investigate immediately", old.UserID))
 		}
 		return
 	}
@@ -821,15 +822,17 @@ func (c *KeyorixCore) handleSessionReuse(ctx context.Context, old *models.Sessio
 		return c.storage.DeleteSessionsByFamily(ctx, old.FamilyID)
 	})
 	if derr != nil {
+		log.Printf("SECURITY: failed to revoke session family %q for user %d after reuse was detected: %v", old.FamilyID, old.UserID, derr)
 		c.writeAuditEventFailed(ctx, EventSessionReuseFamilyRevokeFailed, &uid, nil, old.IPAddress,
-			fmt.Sprintf("FAILED to revoke session family %q for user %d after reuse was detected: %v — the family may still be live, investigate immediately", old.FamilyID, old.UserID, derr))
+			fmt.Sprintf("FAILED to revoke session family %q for user %d after reuse was detected — the family may still be live, investigate immediately", old.FamilyID, old.UserID))
 	}
 	if herr != nil {
 		// The revocation above still ran (DeleteSessionsByFamily doesn't depend on
 		// this list) — only the cache-eviction step below is degraded, leaving
 		// revoked-but-still-cached tokens valid for up to the auth-cache TTL.
+		log.Printf("SECURITY: failed to read session hashes for family %q (user %d) after reuse was detected: %v", old.FamilyID, old.UserID, herr)
 		c.writeAuditEventFailed(ctx, EventSessionReuseFamilyRevokeFailed, &uid, nil, old.IPAddress,
-			fmt.Sprintf("failed to read session hashes for family %q (user %d) after reuse was detected: %v — DB rows were still revoked, but the auth cache could not be evicted and stale tokens may authenticate for up to the cache TTL", old.FamilyID, old.UserID, herr))
+			fmt.Sprintf("failed to read session hashes for family %q (user %d) after reuse was detected — DB rows were still revoked, but the auth cache could not be evicted and stale tokens may authenticate for up to the cache TTL", old.FamilyID, old.UserID))
 		return
 	}
 	for _, h := range hashes {

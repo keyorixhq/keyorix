@@ -189,15 +189,17 @@ func (c *KeyorixCore) evictUserTokenCache(userID uint) (ok bool) {
 // caller). A widening change (evictClearWidening) is not audited: nothing was revoked.
 func (c *KeyorixCore) auditSessionListFailure(ctx context.Context, userID uint, ev sessionEvictions, mode sessionEvictMode, reason string) {
 	if ev.RevokeErr != nil {
+		log.Printf("SECURITY: %s: could not revoke the sessions/personal access tokens of user %d: %v", reason, userID, ev.RevokeErr)
 		c.writeAuditEventFailedFull(ctx, EventSessionRevocationFailed, &userID, nil, nil, "",
-			fmt.Sprintf("%s: could not revoke the sessions/personal access tokens of user %d (%v) -- they remain valid in storage and would authenticate again if the account were reactivated; revoke them manually", reason, userID, ev.RevokeErr))
+			fmt.Sprintf("%s: could not revoke the sessions/personal access tokens of user %d -- they remain valid in storage and would authenticate again if the account were reactivated; revoke them manually", reason, userID))
 	}
 	if !ev.listFailed() || mode == evictClearWidening {
 		return
 	}
 	for _, f := range ev.listFailures() {
+		log.Printf("SECURITY: %s: could not list the %s of user %d to evict them from the auth cache: %v", reason, f.what, userID, f.err)
 		c.writeAuditEventFailedFull(ctx, EventSessionRevocationFailed, &userID, nil, nil, "",
-			fmt.Sprintf("%s: could not list the %s of user %d to evict them from the auth cache (%v) -- the user's cache entries were evicted wholesale where possible; a credential may otherwise keep authenticating for up to the auth-cache TTL, review manually", reason, f.what, userID, f.err))
+			fmt.Sprintf("%s: could not list the %s of user %d to evict them from the auth cache -- the user's cache entries were evicted wholesale where possible; a credential may otherwise keep authenticating for up to the auth-cache TTL, review manually", reason, f.what, userID))
 	}
 }
 

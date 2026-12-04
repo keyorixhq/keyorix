@@ -1129,7 +1129,8 @@ func (c *KeyorixCore) markWebAuthnCredentialClonedDisabled(ctx context.Context, 
 	// The disable itself failed, so nothing committed and nothing is owed: the
 	// incident is still recorded, on its own.
 	if err != nil {
-		cloneRow(c.auditNow(), fmt.Sprintf("credential could NOT be disabled (storage error: %v) — it may still be usable, treat as unmitigated", err))
+		log.Printf("SECURITY: user %d: cloned WebAuthn credential %d could not be disabled: %v", row.UserID, row.ID, err)
+		cloneRow(c.auditNow(), "credential could NOT be disabled (storage error) — it may still be usable, treat as unmitigated")
 		return err
 	}
 	if !matched {

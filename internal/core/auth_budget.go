@@ -84,6 +84,7 @@ import (
 	"container/list"
 	"context"
 	"fmt"
+	"log"
 	"math/bits"
 	"strconv"
 	"sync"
@@ -392,8 +393,9 @@ func (c *KeyorixCore) noteAuthBudgetFallback(ctx context.Context, b authBudget, 
 	if userID != nil {
 		ip = ""
 	}
+	log.Printf("SECURITY: %s rate limit %s for %s fell back to the in-memory limiter: storage error: %v", b.name, op, key, err)
 	c.writeAuditEventFailed(ctx, EventAuthRateLimitError, userID, nil, ip,
-		fmt.Sprintf("%s rate limit %s for %s fell back to the in-memory limiter: storage error: %v", b.name, op, key, err))
+		fmt.Sprintf("%s rate limit %s for %s fell back to the in-memory limiter: storage error", b.name, op, key))
 }
 
 // authBudgetFallback returns c's fallback limiter for b, created on first use

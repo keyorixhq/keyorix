@@ -176,6 +176,7 @@ func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (stri
 			Value: string(out),
 			Err: fmt.Errorf("aws-iam: rotated %q but failed to delete prior access key(s) %v (the old credential is still live and must be removed manually): %w",
 				ref, undeleted, lastErr),
+			Leftover: undeleted,
 		}
 	}
 	return string(out), nil

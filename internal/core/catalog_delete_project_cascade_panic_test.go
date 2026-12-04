@@ -110,8 +110,9 @@ func TestDeleteProject_CascadePanicInListConfigs_StillReturnsNil(t *testing.T) {
 
 	require.Len(t, spy.auditEvents, 1)
 	assert.Equal(t, "dynamic_secret.project_cascade_failed", spy.auditEvents[0].EventType)
-	assert.Contains(t, spy.auditEvents[0].Description, "simulated ListDynamicSecretConfigs panic",
-		"the audit event must include the panic value, not just a generic message")
+	assert.Contains(t, spy.auditEvents[0].Description, "panic revoking dynamic-secret leases after project 7 deletion")
+	assert.NotContains(t, spy.auditEvents[0].Description, "simulated ListDynamicSecretConfigs panic",
+		"the panic value stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 }
 
 func TestDeleteProject_CascadePanicInRevokeLeases_StillReturnsNil(t *testing.T) {
@@ -127,7 +128,7 @@ func TestDeleteProject_CascadePanicInRevokeLeases_StillReturnsNil(t *testing.T) 
 
 	require.Len(t, spy.auditEvents, 1)
 	assert.Equal(t, "dynamic_secret.project_cascade_failed", spy.auditEvents[0].EventType)
-	assert.Contains(t, spy.auditEvents[0].Description, "simulated ListDynamicSecretLeases panic")
+	assert.NotContains(t, spy.auditEvents[0].Description, "simulated ListDynamicSecretLeases panic", "the failure text stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 }
 
 // TestDeleteProject_PreCommitPanic_StillPropagates proves the recover added for X1

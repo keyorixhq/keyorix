@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,7 +125,8 @@ func (c *KeyorixCore) ExportComplianceEvidence(ctx context.Context, outputDir st
 	// confirmations should not read "exported" as "complete and clean".
 	degradedNote := ""
 	if res.Degraded {
-		degradedNote = fmt.Sprintf("; DEGRADED (%d collection failure(s)): %s", len(res.DegradedReasons), strings.Join(res.DegradedReasons, "; "))
+		// the areas only: each reason's error text stays in the pack and the log, not in the audit row
+		degradedNote = fmt.Sprintf("; DEGRADED (%d collection failure(s)): %s", len(res.DegradedReasons), strings.Join(ev.Posture.degradedAreas, "; "))
 	}
 	// #4721: the exported row is written BEFORE anything is delivered, fail-closed:
 	// a pack the audit log cannot record goes nowhere, and the next tick retries. It
@@ -149,8 +151,9 @@ func (c *KeyorixCore) ExportComplianceEvidence(ctx context.Context, outputDir st
 		// failure row, like the off-box delivery below, so the trail does not read as
 		// delivered. Nothing has been delivered yet, so the export stops here.
 		fileFailed := func(err error) {
+			log.Printf("compliance evidence pack %q: file delivery to %s failed: %v", name, filepath.Join(outputDir, name), err)
 			c.writeAuditEventFailed(sysCtx, EventComplianceEvidenceDeliveryFailed, nil, nil, "",
-				fmt.Sprintf("compliance evidence pack %q: file delivery to %s FAILED: %v", name, filepath.Join(outputDir, name), err))
+				fmt.Sprintf("compliance evidence pack %q: file delivery to %s FAILED", name, filepath.Join(outputDir, name)))
 		}
 		if err := os.MkdirAll(outputDir, 0o700); err != nil {
 			fileFailed(err)
@@ -174,8 +177,9 @@ func (c *KeyorixCore) ExportComplianceEvidence(ctx context.Context, outputDir st
 			// Best-effort secondary target: record the failure but don't drop the
 			// export when a durable file was also written. The failure row describes
 			// a delivery that did not happen, so it never gates anything.
+			log.Printf("compliance evidence pack %q: off-box delivery to %s failed: %v", name, c.evidenceForwarder.Target(), err)
 			c.writeAuditEventFailed(sysCtx, EventComplianceEvidenceDeliveryFailed, nil, nil, "",
-				fmt.Sprintf("compliance evidence pack %q: off-box delivery to %s FAILED: %v", name, c.evidenceForwarder.Target(), err))
+				fmt.Sprintf("compliance evidence pack %q: off-box delivery to %s FAILED", name, c.evidenceForwarder.Target()))
 			if res.Path == "" {
 				return nil, fmt.Errorf("evidence export: off-box delivery failed: %w", err)
 			}

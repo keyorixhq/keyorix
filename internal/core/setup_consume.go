@@ -432,8 +432,9 @@ func (c *KeyorixCore) setupConsumeLanded(ctx context.Context, userID uint, ip st
 			return nil
 		}
 		if err != nil && !credentialRowGone(err) {
+			log.Printf("SECURITY: setup consume for user %d failed (%v), and whether its MFA challenge was written could not be checked: %v", userID, txErr, err)
 			c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
-				fmt.Sprintf("setup consume for user %d failed (%v), and whether its MFA challenge was written could not be checked: %v", userID, txErr, err))
+				fmt.Sprintf("setup consume for user %d failed, and whether its MFA challenge was written could not be checked", userID))
 			return err
 		}
 		return nil
@@ -739,7 +740,7 @@ func (c *KeyorixCore) revertInvitationAcceptGrants(ctx context.Context, inv *mod
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: invitation %d: reverting the grants of user %d panicked: %v\n%s", inv.ID, userID, r, debug.Stack())
 			c.auditProjectScopedFailed(ctx, eventInvitationRaceRevokeFailed, userID, inv.ProjectID,
-				fmt.Sprintf("reverting the grants made to user %d by invitation %d panicked: %v — MANUAL CLEANUP REQUIRED", userID, inv.ID, r))
+				fmt.Sprintf("reverting the grants made to user %d by invitation %d panicked — MANUAL CLEANUP REQUIRED", userID, inv.ID))
 			complete = false
 		}
 	}()
@@ -771,10 +772,11 @@ func (c *KeyorixCore) abandonInvitationAccept(ctx context.Context, inv *models.P
 	if step != invitationAcceptStepConsume { // nothing is granted before the token is spent
 		reverted = c.revertInvitationAcceptGrants(ctx, inv, user.ID)
 	}
+	log.Printf("SECURITY: invitation %d: %s failed for user %d: %v", inv.ID, step, user.ID, cause)
 	removed := c.removeInvitationAcceptAccount(ctx, inv, user,
-		fmt.Sprintf("%s failed for %s (user %d): %s", step, inv.Email, user.ID, invitationAcceptCause(cause)))
+		fmt.Sprintf("%s failed for %s (user %d): %s", step, inv.Email, user.ID, invitationAcceptAuditCause(cause)))
 	var b strings.Builder
-	fmt.Fprintf(&b, "invitation %d for %s could not be accepted: %s failed (%s). ", inv.ID, inv.Email, step, invitationAcceptCause(cause))
+	fmt.Fprintf(&b, "invitation %d for %s could not be accepted: %s failed (%s). ", inv.ID, inv.Email, step, invitationAcceptAuditCause(cause))
 	if step != invitationAcceptStepConsume {
 		if reverted {
 			b.WriteString("Every role it had granted was reverted. ")
@@ -794,7 +796,8 @@ func (c *KeyorixCore) abandonInvitationAccept(ctx context.Context, inv *models.P
 	}
 	msg := b.String()
 	c.auditProjectScopedFailed(ctx, "invitation.accept_failed", user.ID, inv.ProjectID, msg)
-	return fmt.Errorf("%w: %s", ErrInvitationAcceptAbandoned, msg)
+	// The returned error also names the cause; the audit row names it only by a fixed text.
+	return fmt.Errorf("%w: %s Cause: %s", ErrInvitationAcceptAbandoned, msg, invitationAcceptCause(cause))
 }
 
 // removeInvitationAcceptAccount soft-deletes the account an invitation accept created
@@ -841,20 +844,32 @@ func (c *KeyorixCore) removeInvitationAcceptAccount(ctx context.Context, inv *mo
 	if derr == nil {
 		return true
 	}
+	log.Printf("SECURITY: invitation %d: cleaning up the account of user %d failed: %v", inv.ID, user.ID, derr)
 	c.auditProjectScopedFailed(ctx, "invitation.accept_orphaned_account_cleanup_failed", user.ID, inv.ProjectID,
-		fmt.Sprintf("invitation %d: %s -- AND cleaning up the resulting account also failed: %v -- MANUAL CLEANUP REQUIRED (delete or complete this account by hand, or the invitee is stuck)",
-			inv.ID, what, derr))
+		fmt.Sprintf("invitation %d: %s -- AND cleaning up the resulting account also failed -- MANUAL CLEANUP REQUIRED (delete or complete this account by hand, or the invitee is stuck)",
+			inv.ID, what))
 	return false
 }
 
-// invitationAcceptCause names a failing step's error for abandonInvitationAccept's
-// message. A grant refused by the audit log says so in its own words: its error
-// text ("nothing was changed, retry") is true of that one grant, not of the accept.
+// invitationAcceptCause names a failing step's error for the error abandonInvitationAccept
+// returns. A grant refused by the audit log says so in its own words: its error text
+// ("nothing was changed, retry") is true of that one grant, not of the accept. Any other
+// error is named by its text (logged and returned, never audited).
 func invitationAcceptCause(err error) string {
 	if errors.Is(err, ErrMutationAuditUnavailable) {
 		return "the audit log could not record the grant"
 	}
 	return err.Error()
+}
+
+// invitationAcceptAuditCause is invitationAcceptCause for the invitation.accept_failed and
+// account-cleanup audit rows: any other error's text stays in the server log, since it can
+// come from storage and quote row data (INV-CORE-audit-description-no-external-error-text).
+func invitationAcceptAuditCause(err error) string {
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		return "the audit log could not record the grant"
+	}
+	return "an internal error, see the server log"
 }
 
 // expireInvitationIfOverdue lazily marks an invitation expired when it is still

@@ -332,6 +332,9 @@ type CompliancePosture struct {
 	Degraded bool `json:"degraded"`
 	// DegradedReasons names each failed sub-rollup with its underlying error.
 	DegradedReasons []string `json:"degraded_reasons,omitempty"`
+	// degradedAreas is DegradedReasons without the error text, for the audit row
+	// (INV-CORE-audit-description-no-external-error-text).
+	degradedAreas []string
 	// Trend holds the week-over-week posture direction. Nil on the very first call
 	// (no previous snapshot exists). Best-effort: a snapshot I/O failure leaves
 	// Trend as nil rather than aborting the posture response.
@@ -344,6 +347,7 @@ type CompliancePosture struct {
 func (p *CompliancePosture) degrade(area string, err error) {
 	p.Degraded = true
 	p.DegradedReasons = append(p.DegradedReasons, fmt.Sprintf("%s: %v", area, err))
+	p.degradedAreas = append(p.degradedAreas, area)
 }
 
 // DegradedArea reports whether any recorded DegradedReasons entry names an area

@@ -965,8 +965,9 @@ func (c *KeyorixCore) auditMFAFailed(ctx context.Context, userID uint, phase str
 // (docs/findings/2026-10-02-FINDING-mfa-login-getmfasecret-storage-error-counted-as-wrong-code.md).
 func (c *KeyorixCore) auditMFAError(ctx context.Context, userID uint, phase string, err error) {
 	uid := userID
+	log.Printf("SECURITY: mfa.error: MFA %s for user %d could not be evaluated (storage error): %v", phase, userID, err)
 	c.writeAuditEventFailedFull(ctx, "mfa.error", &uid, nil, nil, "",
-		fmt.Sprintf("MFA %s for user %d could not be evaluated (storage error): %v", phase, userID, err))
+		fmt.Sprintf("MFA %s for user %d could not be evaluated (storage error)", phase, userID))
 }
 
 // mfaActiveGuardRefusal converts a requireActorActive refusal for ActivateMFA /

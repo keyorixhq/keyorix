@@ -712,8 +712,9 @@ func TestRunAutoRotation_GenerateUpstreamPartialDelete_StoresButFlagsIncomplete(
 	}).Error)
 	newCred := `{"access_key_id":"AKIANEW","secret_access_key":"s3cr3t"}`
 	fake := &fakeGenExecutor{name: "cloud", err: &rotation.PartialRotationError{
-		Value: newCred,
-		Err:   errors.New("aws-iam: rotated \"svc-app\" but failed to delete prior access key(s) [AKIAOLD] (the old credential is still live and must be removed manually): AccessDenied"),
+		Value:    newCred,
+		Err:      errors.New("aws-iam: rotated \"svc-app\" but failed to delete prior access key(s) [AKIAOLD] (the old credential is still live and must be removed manually): AccessDenied"),
+		Leftover: []string{"AKIAOLD"},
 	}}
 	c.SetRotationManager(rotation.NewManager([]rotation.Executor{fake}))
 	seedBackendSecret(t, db, 1, "cloud", "svc-app", fixed.Add(-60*24*time.Hour))
@@ -733,6 +734,7 @@ func TestRunAutoRotation_GenerateUpstreamPartialDelete_StoresButFlagsIncomplete(
 	require.Len(t, events, 1)
 	assert.Contains(t, events[0].Description, "INCOMPLETE", "a surviving old credential must be a distinct signal, not a silent success")
 	assert.Contains(t, events[0].Description, "AKIAOLD", "the audit trail must name the leftover credential for operator cleanup")
+	assert.NotContains(t, events[0].Description, "AccessDenied", "the upstream API error stays in the server log (INV-CORE-audit-description-no-external-error-text)")
 	assert.NotContains(t, events[0].Description, "auto-rotated secret", "must not read as the normal clean-success line")
 }
 

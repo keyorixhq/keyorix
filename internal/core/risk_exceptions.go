@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -407,8 +408,9 @@ func (c *KeyorixCore) ApproveRiskException(ctx context.Context, actorID uint, ac
 	// different approver reviews it — a stale or bogus reference must not be
 	// rubber-stamped either.
 	if err := c.validateSoDReferenceIsLiveViolation(ctx, e.Category, e.Reference); err != nil {
+		log.Printf("risk exception %d approval denied: SoD reference no longer validates: %v", id, err)
 		c.writeAuditEventFailed(ctx, EventRiskExceptionApproved, actorPtr(actorID), nil, "",
-			fmt.Sprintf("risk exception %d approval DENIED: %v", id, err))
+			fmt.Sprintf("risk exception %d approval DENIED: its SoD violation reference is no longer a live violation or could not be validated", id))
 		return err
 	}
 	now := c.now()

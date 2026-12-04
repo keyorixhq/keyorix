@@ -416,6 +416,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	// backend that is unconfigured/unknown or whose upstream apply fails is skipped.
 	storeVal := val
 	incompleteMsg := ""
+	var leftover []string // the prior credentials a partial rotation left live, for the audit row
 	if secret.RotationBackend != "" {
 		// ROTATION-001: emit before calling upstream so a crash between upstream success
 		// and Keyorix store is visible in the audit trail as an orphaned "started" event.
@@ -443,12 +444,13 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			// rotation incomplete below so the run records a failure and alerts an operator
 			// to remove the leftover.
 			storeVal = partial.Value
+			leftover = partial.Leftover
 			incompleteMsg = fmt.Sprintf("via backend %q ref %q: %v", secret.RotationBackend, secret.RotationRef, err)
 		case err != nil:
 			sid := secret.ID
 			pid := secret.ProjectID
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
-				fmt.Sprintf("auto-rotation FAILED for secret %q via backend %q ref %q: %v", secret.Name, secret.RotationBackend, secret.RotationRef, err))
+				fmt.Sprintf("auto-rotation FAILED for secret %q via backend %q ref %q", secret.Name, secret.RotationBackend, secret.RotationRef))
 			log.Printf("auto-rotation: backend rotate secret %d: %v", secret.ID, err)
 			failed[secret.ID] = rotationFailureDetail{
 				SecretName: secret.Name,
@@ -482,11 +484,11 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			// (the backend-apply-failure path above is audited too) so an operator can
 			// reconcile — the live secret may no longer match Keyorix.
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
-				fmt.Sprintf("auto-rotation DRIFT for secret %q: backend %q ref %q rotated upstream but storing the new value failed: %v — the live credential may no longer match Keyorix",
-					secret.Name, secret.RotationBackend, secret.RotationRef, rerr))
+				fmt.Sprintf("auto-rotation DRIFT for secret %q: backend %q ref %q rotated upstream but storing the new value failed — the live credential may no longer match Keyorix",
+					secret.Name, secret.RotationBackend, secret.RotationRef))
 		default:
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
-				fmt.Sprintf("auto-rotation FAILED to store new version for secret %q: %v", secret.Name, rerr))
+				fmt.Sprintf("auto-rotation FAILED to store new version for secret %q", secret.Name))
 		}
 		c.stampRotationState(ctx, policy.ID, RotationStateFailed, failed[secret.ID].Detail)
 		return false
@@ -500,7 +502,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 		sid := secret.ID
 		pid := secret.ProjectID
 		c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
-			fmt.Sprintf("auto-rotation INCOMPLETE for secret %q: new credential stored but a prior credential is still live and must be removed manually — %s", secret.Name, incompleteMsg))
+			fmt.Sprintf("auto-rotation INCOMPLETE for secret %q: new credential stored but a prior credential is still live and must be removed manually — via backend %q ref %q, leftover %v", secret.Name, secret.RotationBackend, secret.RotationRef, leftover))
 		log.Printf("auto-rotation: incomplete cleanup for secret %d: %s", secret.ID, incompleteMsg)
 		c.stampRotationState(ctx, policy.ID, RotationStateFailed, incompleteMsg)
 		return true
@@ -658,15 +660,17 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 			return nil, serr
 		}
 		sid := id
+		log.Printf("on-demand rotation incomplete for secret %d via backend %q ref %q: %v", id, secret.RotationBackend, secret.RotationRef, berr)
 		c.writeAuditEventFull(ctx, EventSecretRotateIncomplete, nil, &sid, &pid, "",
-			fmt.Sprintf("on-demand rotation INCOMPLETE for secret %q via backend %q ref %q: new credential stored but a prior credential is still live and must be removed manually: %v",
-				secret.Name, secret.RotationBackend, secret.RotationRef, berr))
+			fmt.Sprintf("on-demand rotation INCOMPLETE for secret %q via backend %q ref %q: new credential stored but a prior credential is still live and must be removed manually: leftover %v",
+				secret.Name, secret.RotationBackend, secret.RotationRef, partial.Leftover))
 		return updated, fmt.Errorf("backend %q rotation for secret %q partially completed: new credential stored but a prior credential is still live upstream and must be removed manually: %w",
 			secret.RotationBackend, secret.Name, berr)
 	case berr != nil:
 		sid := id
+		log.Printf("on-demand rotation failed for secret %d via backend %q ref %q: %v", id, secret.RotationBackend, secret.RotationRef, berr)
 		c.writeAuditEventFailedFull(ctx, EventSecretRotateFailed, nil, &sid, &pid, "",
-			fmt.Sprintf("on-demand rotation FAILED for secret %q via backend %q ref %q: %v", secret.Name, secret.RotationBackend, secret.RotationRef, berr))
+			fmt.Sprintf("on-demand rotation FAILED for secret %q via backend %q ref %q", secret.Name, secret.RotationBackend, secret.RotationRef))
 		return nil, fmt.Errorf("backend %q rotation failed for secret %q (upstream credential NOT rotated): %w", secret.RotationBackend, secret.Name, berr)
 	default:
 		return c.RotateSecret(ctx, id, []byte(upstreamVal), actorID, rotatedBy)
