@@ -1186,7 +1186,9 @@ func (c *KeyorixCore) ResolveSessionAuthFacts(ctx context.Context, userID uint, 
 	if err != nil {
 		log.Printf("SECURITY: %s request by user %d refused: its session could not be re-read after validation (%v)", transport, userID, err)
 		c.writeAuditEventFull(ctx, EventSessionFactsUnavailable, &userID, nil, nil, "",
-			fmt.Sprintf("a %s request by user %d was refused: its session could not be re-read after the token validated (%v), so its restrictions could not be applied", transport, userID, err))
+			// the failure text stays in the operator log above: a recovered panic value or a storage
+			// error can quote row data, and an audit row is read by auditors and exported (KFZ-2026-206)
+			fmt.Sprintf("a %s request by user %d was refused: its session could not be re-read after the token validated, so its restrictions could not be applied", transport, userID))
 		return nil, ErrSessionFactsUnavailable
 	}
 	facts := &SessionAuthFacts{SessionID: session.ID, SetupOnly: session.SetupOnly, ImpersonatedBy: session.ImpersonatedBy}
