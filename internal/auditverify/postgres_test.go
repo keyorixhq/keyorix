@@ -56,17 +56,23 @@ func newPGFixture(t *testing.T) *pgFixture {
 	schema := fmt.Sprintf("auditverify_%d_%d", os.Getpid(), auditverifyPGSchemaSeq.Add(1))
 	admin, err := gorm.Open(postgres.Open(baseDSN), &gorm.Config{Logger: logger.Discard})
 	require.NoError(t, err)
+	defer closeGorm(admin)
 	require.NoError(t, admin.Exec("DROP SCHEMA IF EXISTS "+schema+" CASCADE").Error)
 	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
 	t.Cleanup(func() {
 		if c, e := gorm.Open(postgres.Open(baseDSN), &gorm.Config{Logger: logger.Discard}); e == nil {
 			_ = c.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE").Error
+			closeGorm(c)
 		}
 	})
 
 	scoped := pgdsn.PGSearchPathDSN(baseDSN, schema)
 	db, err := gorm.Open(postgres.Open(scoped), &gorm.Config{Logger: logger.Discard})
 	require.NoError(t, err)
+	// Registered after the DROP SCHEMA cleanup, so it runs first. Every
+	// pool this fixture opens is closed: parallel callers otherwise exhaust
+	// max_connections (SQLSTATE 53300); TestPGFixture_ClosesConnections.
+	t.Cleanup(func() { closeGorm(db) })
 	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.AuditCheckpoint{}, &models.SystemMetadata{}, &models.LegalHold{}))
 
 	local := store.NewLocalStorage(db)
@@ -74,6 +80,12 @@ func newPGFixture(t *testing.T) *pgFixture {
 	c.SetAuditCheckpointKey(fixedCheckpointKey, "v1")
 
 	return &pgFixture{t: t, dsn: scoped, db: db, local: local, core: c, ctx: context.Background()}
+}
+
+func closeGorm(db *gorm.DB) {
+	if sqlDB, err := db.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
 }
 
 func (f *pgFixture) logEvents(n int, age time.Duration) {
