@@ -49,3 +49,47 @@ func TestPilotInstallComposeCpScanner_Calibration(t *testing.T) {
 		t.Errorf("a streamed backup or a cp from a volume was flagged: %v", got)
 	}
 }
+
+// stackWideCompose matches a Compose subcommand that acts on every service of the
+// project. caddy and caddy-init carry `profiles: ["tls"]` in docker-compose.yml, so
+// these only reach Caddy with `--profile tls` (or COMPOSE_PROFILES). Commands that
+// name one service (stop/start/run/exec/logs backend) are unaffected.
+var stackWideCompose = regexp.MustCompile(`docker compose\s+((?:-\S+\s+(?:[^-\s]\S*\s+)?)*)(up|ps|pull)\b`)
+
+func pilotInstallProfileFindings(rel, doc string) []string {
+	var out []string
+	for i, line := range strings.Split(doc, "\n") {
+		for _, seg := range strings.Split(line, "&&") {
+			m := stackWideCompose.FindStringSubmatch(seg)
+			if m == nil || strings.Contains(m[1], "--profile") {
+				continue
+			}
+			out = append(out, rel+":"+strconv.Itoa(i+1)+": "+strings.TrimSpace(seg))
+		}
+	}
+	return out
+}
+
+func TestPilotInstallStackWideComposeUsesTLSProfile(t *testing.T) {
+	doc := readDoc(t, pilotInstallDoc)
+	for _, f := range pilotInstallProfileFindings(pilotInstallDoc, doc) {
+		t.Errorf("%s\n\tcaddy is in the tls profile: add `--profile tls` (docker-compose.yml)", f)
+	}
+	compose := readDoc(t, "docker-compose.yml")
+	if strings.Count(compose, `profiles: ["tls"]`) < 2 {
+		t.Errorf("docker-compose.yml no longer puts caddy and caddy-init in the tls profile: re-derive the profile rule in %s", pilotInstallDoc)
+	}
+}
+
+func TestPilotInstallProfileScanner_Calibration(t *testing.T) {
+	bad := "docker compose ps\n`docker compose pull && docker compose up -d`\ndocker compose -f x.yml up -d\n"
+	if got := pilotInstallProfileFindings("x.md", bad); len(got) != 4 {
+		t.Errorf("want 4 findings (ps, pull, up, up -f), got %v", got)
+	}
+	good := "docker compose --profile tls up -d\ndocker compose stop backend\n" +
+		"docker compose run --rm backend ./keyorix-server admin validate --posture\n" +
+		"`docker compose --profile tls pull && docker compose --profile tls up -d`\n"
+	if got := pilotInstallProfileFindings("x.md", good); len(got) != 0 {
+		t.Errorf("profiled or single-service commands were flagged: %v", got)
+	}
+}

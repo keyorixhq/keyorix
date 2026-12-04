@@ -123,9 +123,16 @@ Write down which you chose. Background and the full comparison:
 
 ```bash
 docker compose --profile tls up -d
-docker compose ps
+docker compose --profile tls ps
 docker compose logs backend
 ```
+
+`caddy` and `caddy-init` sit in the `tls` profile (`docker-compose.yml`), so every
+Compose command that acts on the whole stack (`up`, `ps`, `pull`) needs `--profile tls`, as
+here and in step 10; without it `ps` does not list Caddy and `pull && up -d` skips it. To
+type it once, run `export COMPOSE_PROFILES=tls` in the shell (or put `COMPOSE_PROFILES=tls`
+in `.env`). Commands that name one service (`stop backend`, `run --rm backend ...`) do not
+need it.
 
 First boot takes a while (migrations and key derivation). The backend log ends with
 `Admin bootstrap complete.`; if it shows `ERROR:` lines instead, see
@@ -239,7 +246,7 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
 ## 9. Monitoring
 
 - **Liveness:** `GET /health` through Caddy (`https://<your domain>/health`); `docker compose
-  ps` shows health for each service.
+  --profile tls ps` shows health for each service.
 - **Metrics:** the backend serves Prometheus metrics at `GET /metrics` and requires the
   token the entrypoint generated (`/app/tls/metrics_token` in the `keyorix_tls` volume).
   The backend's port is not published, so the scraper has to run on the Compose network
@@ -274,7 +281,7 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
 ## 10. Upgrade and rollback
 
 Back up first (step 8), edit the image tags in `docker-compose.yml` to the new release,
-then `docker compose pull && docker compose up -d`. Read the notes for your version jump
+then `docker compose --profile tls pull && docker compose --profile tls up -d`. Read the notes for your version jump
 in [UPGRADING.md](../UPGRADING.md); rollback is a restore of the pre-upgrade backup.
 
 ## Binary-only variant (no published images)
