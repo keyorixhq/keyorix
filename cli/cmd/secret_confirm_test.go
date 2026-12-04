@@ -49,7 +49,7 @@ func TestSecretRotate_EmptyPromptKeepsHint(t *testing.T) {
 	cmd.Flags().StringVar(&rotateValue, "value", "", "")
 	var err error
 	captureStderr(t, func() { err = runSecretRotate(cmd, nil) })
-	if err == nil || !strings.Contains(err.Error(), "use --value or enter it at the prompt") {
+	if err == nil || !strings.Contains(err.Error(), "enter it at the prompt, or pipe it on stdin") {
 		t.Fatalf("err = %v, want the value-required refusal with its hint", err)
 	}
 	if n := hits.Load(); n != 0 {

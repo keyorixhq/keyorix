@@ -87,6 +87,28 @@ func TestHelpNamesNoRefusedFlag(t *testing.T) {
 	t.Logf("scanned the help of %d commands for %d refused flag names", checked, len(names))
 }
 
+// TestRequiredMessagesNameNoRefusedFlag: the "X is required" errors of user create, secret
+// rotate and system init are what someone reads right after being refused, so they name the
+// way in that works (KEYORIX_*[_FILE], stdin, the prompt), never the flag that is refused.
+func TestRequiredMessagesNameNoRefusedFlag(t *testing.T) {
+	msgs := map[string]string{
+		"user create":   userPasswordRequiredMsg,
+		"secret rotate": rotateValueRequiredMsg,
+		"system init":   errAdminPasswordRequired.Error(),
+	}
+	for cmd, msg := range msgs {
+		for _, name := range refusedFlagNames() {
+			re := regexp.MustCompile(`--` + regexp.QuoteMeta(name) + `(?:[^-\w]|$)`)
+			if re.MatchString(msg) {
+				t.Errorf("%s: %q names the refused flag --%s", cmd, msg, name)
+			}
+		}
+		if !strings.Contains(msg, "KEYORIX_") && !strings.Contains(msg, "stdin") {
+			t.Errorf("%s: %q names neither KEYORIX_*[_FILE] nor stdin", cmd, msg)
+		}
+	}
+}
+
 // TestRefusedFlagScanFires is the scan's own red case: help that names a refused flag
 // is reported, a flag boundary is respected, and a flag the command really offers is
 // not reported.
