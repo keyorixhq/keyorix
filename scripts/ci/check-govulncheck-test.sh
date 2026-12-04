@@ -40,6 +40,12 @@ expect() {
 	printf '%s' "$out"
 }
 
+# Fixture exceptions dir: the self-test must not depend on a real row, which is
+# deleted when its expiry condition is met. Same TSV shape as the real rows.
+mkdir -p "$work/exceptions.d"
+printf 'GO-2026-6909\tgithub.com/crewjam/saml\t2099-01-01\tfixture\tfixture row for check-govulncheck-test.sh\n' >"$work/exceptions.d/GO-2026-6909.tsv"
+export GOVULNCHECK_EXCEPTIONS_DIR="$work/exceptions.d"
+
 # A finding with trace length 1 is module/package-level only -- present,
 # never called. Real shape: GO-2026-5932 (x/crypto) on this repo's main.
 cat >"$work/non_reachable_only.json" <<'EOF'
@@ -63,8 +69,8 @@ cat >"$work/non_reachable_only.json" <<'EOF'
 }
 EOF
 
-# A reachable finding (trace length 3) for GO-2026-6909, the ID this repo
-# actually has a row for (docs/govulncheck-exceptions.d/GO-2026-6909.tsv) --
+# A reachable finding (trace length 3) for GO-2026-6909, the ID the fixture row
+# below allowlists (the real row was deleted once the record got a fixed event) --
 # plus the length-1 summary finding govulncheck also emits for the same ID,
 # exactly like the real output captured against main.
 cat >"$work/reachable_allowed.json" <<'EOF'
@@ -132,7 +138,7 @@ echo "=== non-reachable-only finding passes with no row needed ==="
 out=$(expect 0 "non-reachable-only" bash "$script" --json-file "$work/non_reachable_only.json")
 echo "$out" | grep -q "GO-2026-5932" && bad "non-reachable-only: GO-2026-5932 should never be mentioned (it's not reachable, no row needed, no ID should even be considered)" || ok
 
-echo "=== reachable + allowlisted (real row GO-2026-6909) passes and says so ==="
+echo "=== reachable + allowlisted (fixture row GO-2026-6909) passes and says so ==="
 out=$(expect 0 "reachable allowed" bash "$script" --json-file "$work/reachable_allowed.json")
 echo "$out" | grep -q "ALLOWED GO-2026-6909" && ok || bad "reachable allowed: expected an ALLOWED GO-2026-6909 line, got: $out"
 

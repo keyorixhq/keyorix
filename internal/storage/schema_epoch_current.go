@@ -19,7 +19,11 @@ import (
 // upgrades the binary and takes a backup first must not have the database
 // migrated by a backup that was refused.
 func SchemaEpochIsCurrent(db *gorm.DB) (bool, error) {
-	if !tableExists(db, "system_metadata") {
+	exists, err := tableExistsErr(db, "system_metadata")
+	if err != nil {
+		return false, fmt.Errorf("look for the schema epoch table: %w", err)
+	}
+	if !exists {
 		return false, nil
 	}
 	m, found, err := readSchemaMetadata(db, schemaEpochMetadataKey)

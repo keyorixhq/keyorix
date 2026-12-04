@@ -39,6 +39,21 @@ func exercise(t *testing.T, db *gorm.DB) {
 	if _, err := tableprobe.Exists(db.Session(&gorm.Session{DryRun: true}), &models.SystemMetadata{}); err == nil {
 		t.Fatal("dry-run session: want an error, got none")
 	}
+	// HasColumn (#5111): present, absent column, absent table, dry run.
+	for _, table := range []any{&models.SystemMetadata{}, "system_metadata"} {
+		if ok, err := tableprobe.HasColumn(db, table, "value"); err != nil || !ok {
+			t.Fatalf("present column %v: got (%v, %v), want (true, nil)", table, ok, err)
+		}
+		if ok, err := tableprobe.HasColumn(db, table, "no_such_column"); err != nil || ok {
+			t.Fatalf("absent column %v: got (%v, %v), want (false, nil)", table, ok, err)
+		}
+	}
+	if ok, err := tableprobe.HasColumn(db, "no_such_table_here", "value"); err != nil || ok {
+		t.Fatalf("column of an absent table: got (%v, %v), want (false, nil)", ok, err)
+	}
+	if _, err := tableprobe.HasColumn(db.Session(&gorm.Session{DryRun: true}), "system_metadata", "value"); err == nil {
+		t.Fatal("HasColumn on a dry-run session: want an error, got none")
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +66,9 @@ func exercise(t *testing.T, db *gorm.DB) {
 	}
 	if ok, err := tableprobe.Exists(db, &models.SystemMetadata{}); err == nil || ok {
 		t.Fatalf("closed database: got (%v, %v), want (false, error)", ok, err)
+	}
+	if ok, err := tableprobe.HasColumn(db, "system_metadata", "value"); err == nil || ok {
+		t.Fatalf("HasColumn on a closed database: got (%v, %v), want (false, error)", ok, err)
 	}
 }
 
