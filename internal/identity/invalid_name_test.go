@@ -27,3 +27,22 @@ func TestInvalidNameErrorDoesNotEchoInput(t *testing.T) {
 		}
 	}
 }
+
+// The position scan covers the first maxPositionScan runes and no more: a bad rune at
+// the last scanned offset is located, one just past it is reported without a position,
+// so an enormous rejected input costs a bounded scan.
+func TestInvalidNamePositionScanIsBounded(t *testing.T) {
+	for name, fn := range map[string]func(string) error{
+		"folded":  func(s string) error { _, err := NewFoldedName(s); return err },
+		"address": func(s string) error { _, err := NewAddressName(s); return err },
+	} {
+		last := strings.Repeat("a", maxPositionScan-1) + "\x00"
+		if msg := fn(last).Error(); !strings.Contains(msg, "position 255") {
+			t.Errorf("%s: bad rune at the last scanned offset not located: %q", name, msg)
+		}
+		past := strings.Repeat("a", maxPositionScan) + "\x00"
+		if msg := fn(past).Error(); strings.Contains(msg, "position") {
+			t.Errorf("%s: bad rune past the scan bound was located: %q", name, msg)
+		}
+	}
+}
