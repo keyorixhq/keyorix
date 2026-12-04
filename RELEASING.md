@@ -101,6 +101,21 @@ That's it. Watch the runs under the repo's **Actions** tab.
 
 Every image is pushed by digest first, then Trivy-scanned (HIGH/CRITICAL gate), carries a BuildKit SPDX SBOM and provenance in the index, a GitHub SLSA attestation and a keyless cosign signature (`docker-publish.yml@refs/tags/<tag>`), and only then gets its tags.
 
+**Trivy flagged a base-image package: raise the apk floor.** The base images are pinned by
+digest (`nginx:alpine@sha256:...` in `web/Dockerfile`, `alpine:3.24@sha256:...` in
+`server/Dockerfile`, which also builds the server-airgap image), so a fix Alpine shipped
+after that digest is not in the image. Add or raise a floor, `'pkg>=ver-rN'`, in the one
+`apk add --upgrade` `RUN` line of each affected Dockerfile (single-quoted, sorted by
+package, all on that one line), add the CVE ids to the comment above it, and raise the
+matching minimum in `requiredApkFloors` in `deploy/web_dockerfile_floors_test.go` in the
+same commit. That test fails PR CI if a required floor is removed or lowered, or if a
+floor is unquoted, unsorted or split over lines; it does not check that the version exists
+in the Alpine index or fixes the CVE (the nightly Trivy scan does). The server image
+deletes its apk database, so Trivy cannot see its OS packages: there the floor
+(`libcrypto3`, `libssl3`) is the only protection. Drop the floor, in the Dockerfile and in
+`requiredApkFloors`, when the base digest is refreshed to one that ships the fixed version.
+(IMAGE-TRIVY-DEC-2, #5064.)
+
 **Supported build targets: Linux and macOS only (amd64/arm64).** Windows is not a
 release target and the Go packages are not kept cross-compilable for it: on `main`,
 `GOOS=windows go build` already fails for the server (`internal/secretenv`,

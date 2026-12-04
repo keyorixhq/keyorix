@@ -21,6 +21,7 @@ func fastKDFTagAllowed(rel string) bool {
 	switch {
 	case rel == "internal/crypto/kdf_fuzz_fast.go",
 		rel == "internal/crypto/kdf_fuzz_off.go",
+		rel == "CHANGELOG.md", // changelog.d fragments land here at release
 		rel == "internal/crypto/kdf_fuzz_fast_guard_test.go":
 		return true
 	case strings.HasPrefix(rel, "scripts/fuzzing/"),
@@ -29,6 +30,24 @@ func fastKDFTagAllowed(rel string) bool {
 		return true
 	}
 	return false
+}
+
+// TestFastKDFTagAllowed_ProseAtRelease pins the one allow-list entry the release PR
+// needs: scripts/changelog-assemble.sh moves every changelog.d fragment into
+// CHANGELOG.md, so a fragment that names the tag (fuzz-fast-kdf-tag.md does) puts it
+// in CHANGELOG.md, and the guard above must still pass on that tree. It also pins
+// that code and packaging stay refused.
+func TestFastKDFTagAllowed_ProseAtRelease(t *testing.T) {
+	for _, rel := range []string{"CHANGELOG.md", "changelog.d/x.md", "docs/x.md", "scripts/fuzzing/run.sh"} {
+		if !fastKDFTagAllowed(rel) {
+			t.Errorf("%s must be allowed to name the tag (prose or fuzz tooling)", rel)
+		}
+	}
+	for _, rel := range []string{"Makefile", "Dockerfile", "internal/crypto/kdf.go", "CHANGELOG.md.bak", "docs.go"} {
+		if fastKDFTagAllowed(rel) {
+			t.Errorf("%s must not be allowed to name the tag", rel)
+		}
+	}
 }
 
 func firstLine(t *testing.T, path string) string {
@@ -88,7 +107,7 @@ func TestFastKDFTagIsConfinedToFuzzTooling(t *testing.T) {
 		}
 	}
 	if len(bad) != 0 {
-		t.Fatalf("build tag %s lowers the KEK work factor and may only appear in scripts/fuzzing, docs and changelog.d (and its own files); found in: %v", fastKDFTag, bad)
+		t.Fatalf("build tag %s lowers the KEK work factor and may only appear in scripts/fuzzing, docs, changelog.d and CHANGELOG.md (and its own files); found in: %v", fastKDFTag, bad)
 	}
 }
 
