@@ -23,11 +23,11 @@ const testPassphrase = "correct horse battery staple 42"
 type memStore struct {
 	lock    sync.Mutex
 	mu      sync.Mutex
-	rows    map[string]*Record
+	rows    map[string]*CARow
 	failGet error
 }
 
-func newMemStore() *memStore { return &memStore{rows: map[string]*Record{}} }
+func newMemStore() *memStore { return &memStore{rows: map[string]*CARow{}} }
 
 func (m *memStore) WithCreationLock(ctx context.Context, fn func(context.Context) error) error {
 	m.lock.Lock()
@@ -35,7 +35,7 @@ func (m *memStore) WithCreationLock(ctx context.Context, fn func(context.Context
 	return fn(ctx)
 }
 
-func (m *memStore) Load(_ context.Context, id string) (*Record, error) {
+func (m *memStore) Load(_ context.Context, id string) (*CARow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.failGet != nil {
@@ -49,7 +49,7 @@ func (m *memStore) Load(_ context.Context, id string) (*Record, error) {
 	return &c, nil
 }
 
-func (m *memStore) InsertIfAbsent(_ context.Context, r *Record) error {
+func (m *memStore) InsertIfAbsent(_ context.Context, r *CARow) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.rows[r.ID]; !ok {

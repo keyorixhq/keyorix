@@ -42,7 +42,7 @@ func (s *GormStore) WithCreationLock(ctx context.Context, fn func(ctx context.Co
 }
 
 // Load returns the row with id, or (nil, nil) when there is none.
-func (s *GormStore) Load(ctx context.Context, id string) (*Record, error) {
+func (s *GormStore) Load(ctx context.Context, id string) (*CARow, error) {
 	var rows []models.TLSCA
 	if err := s.DB.WithContext(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
 		return nil, err
@@ -55,7 +55,7 @@ func (s *GormStore) Load(ctx context.Context, id string) (*Record, error) {
 	if err := json.Unmarshal([]byte(m.Names), &names); err != nil {
 		return nil, fmt.Errorf("tls_ca id=%s: names column is damaged: %w", m.ID, err)
 	}
-	return &Record{
+	return &CARow{
 		ID: m.ID, RootCertDER: m.RootCertDER, IssuerCertDER: m.IssuerCertDER, IssuerKeySealed: m.IssuerKeyEnc,
 		Names: names, RootKeyMode: m.RootKeyMode, RootKeyExportPath: m.RootKeyExportPath,
 		CreatedAudited: m.CreatedAudited, CreatedAt: m.CreatedAt,
@@ -63,7 +63,7 @@ func (s *GormStore) Load(ctx context.Context, id string) (*Record, error) {
 }
 
 // InsertIfAbsent writes r unless a row with its id exists (never overwrites).
-func (s *GormStore) InsertIfAbsent(ctx context.Context, r *Record) error {
+func (s *GormStore) InsertIfAbsent(ctx context.Context, r *CARow) error {
 	names, err := json.Marshal(r.Names)
 	if err != nil {
 		return err

@@ -15,10 +15,10 @@ import (
 // PassphraseEnv holds the root-key export passphrase for a start without a TTY
 // (ADR-126 2.3). Its _FILE form works like every other Keyorix secret variable.
 // A passphrase is never a command-line argument and never a config value.
-const PassphraseEnv = "KEYORIX_CA_ROOT_KEY_PASSPHRASE"
+const PassphraseEnv = "KEYORIX_CA_ROOT_KEY_PASSPHRASE" // #nosec G101 -- environment variable name, not a credential
 
 // PassphraseFileEnv names a file holding the passphrase (secretenv's _FILE form).
-const PassphraseFileEnv = "KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE"
+const PassphraseFileEnv = "KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE" // #nosec G101 -- environment variable name, not a credential
 
 // errNoPassphrase is the fail-closed refusal when no source is set.
 var errNoPassphrase = errors.New("no root-key passphrase is available")

@@ -203,11 +203,11 @@ func TestOpen_NoSealerRefused(t *testing.T) {
 // open (another DEK, a changed ciphertext, certificates swapped beside it, an
 // unreadable row) refuses the start; nothing is served and no new CA replaces it.
 func TestOpen_UndecryptableRowFailsClosed(t *testing.T) {
-	tamper := map[string]func(e *env, r *Record){
-		"another DEK":                func(e *env, _ *Record) { e.sealer = newSealer(t) },
-		"ciphertext changed":         func(_ *env, r *Record) { r.IssuerKeySealed[len(r.IssuerKeySealed)-1] ^= 1 },
-		"issuer cert swapped":        func(_ *env, r *Record) { r.IssuerCertDER = append([]byte(nil), r.RootCertDER...) },
-		"key sealed for another row": func(e *env, r *Record) { r.IssuerKeySealed = sealedFor(t, e, "other", r) },
+	tamper := map[string]func(e *env, r *CARow){
+		"another DEK":                func(e *env, _ *CARow) { e.sealer = newSealer(t) },
+		"ciphertext changed":         func(_ *env, r *CARow) { r.IssuerKeySealed[len(r.IssuerKeySealed)-1] ^= 1 },
+		"issuer cert swapped":        func(_ *env, r *CARow) { r.IssuerCertDER = append([]byte(nil), r.RootCertDER...) },
+		"key sealed for another row": func(e *env, r *CARow) { r.IssuerKeySealed = sealedFor(t, e, "other", r) },
 	}
 	for name, f := range tamper {
 		t.Run(name, func(t *testing.T) {
@@ -248,11 +248,11 @@ func TestOpen_UndecryptableRowFailsClosed(t *testing.T) {
 
 // sealedFor re-seals the record's issuer key bound to another id, to model a
 // sealed key copied between rows.
-func sealedFor(t *testing.T, e *env, id string, r *Record) []byte {
+func sealedFor(t *testing.T, e *env, id string, r *CARow) []byte {
 	t.Helper()
 	other := *r
 	other.ID = id
-	pt, err := e.sealer.Open(r.IssuerKeySealed, aad(&Record{ID: ActiveID, RootCertDER: r.RootCertDER, IssuerCertDER: r.IssuerCertDER}))
+	pt, err := e.sealer.Open(r.IssuerKeySealed, aad(&CARow{ID: ActiveID, RootCertDER: r.RootCertDER, IssuerCertDER: r.IssuerCertDER}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestOpen_ConcurrentStartsCreateOneCA(t *testing.T) {
 // acknowledgement on PostgreSQL.
 type lostAckStore struct{ *memStore }
 
-func (s lostAckStore) InsertIfAbsent(ctx context.Context, r *Record) error {
+func (s lostAckStore) InsertIfAbsent(ctx context.Context, r *CARow) error {
 	_ = s.memStore.InsertIfAbsent(ctx, r)
 	return os.ErrDeadlineExceeded
 }

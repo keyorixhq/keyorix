@@ -23,9 +23,9 @@ import (
 	"github.com/keyorixhq/keyorix/internal/localca"
 )
 
-// Record is the one tls_ca row: public certificates and the issuer key sealed
+// CARow is the one tls_ca row: public certificates and the issuer key sealed
 // under the DEK. It never holds the root key or a leaf key.
-type Record struct {
+type CARow struct {
 	ID                string
 	RootCertDER       []byte
 	IssuerCertDER     []byte
@@ -49,8 +49,8 @@ const ActiveID = "active"
 // existing row (INSERT ... ON CONFLICT DO NOTHING); the caller reads back.
 type Store interface {
 	WithCreationLock(ctx context.Context, fn func(ctx context.Context) error) error
-	Load(ctx context.Context, id string) (*Record, error) // (nil, nil) when absent
-	InsertIfAbsent(ctx context.Context, r *Record) error
+	Load(ctx context.Context, id string) (*CARow, error) // (nil, nil) when absent
+	InsertIfAbsent(ctx context.Context, r *CARow) error
 	MarkCreatedAudited(ctx context.Context, id string) error
 }
 
@@ -73,7 +73,7 @@ type Auditor interface {
 
 // aad binds a sealed issuer key to its row and its certificates: a sealed key
 // copied into another row, or next to other certificates, does not open.
-func aad(r *Record) []byte {
+func aad(r *CARow) []byte {
 	return encryption.TLSCAIssuerKeyAAD(r.ID, r.RootCertDER, r.IssuerCertDER)
 }
 
@@ -112,7 +112,7 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rec *Record
+	var rec *CARow
 	var iss *localca.Issuer
 	created := false
 	err = d.Store.WithCreationLock(ctx, func(ctx context.Context) error {
@@ -179,7 +179,7 @@ func openError(err error) error {
 
 // create makes a new CA, exports or discards its root key, seals the issuer key
 // and inserts the row. Called only under the creation lock with no row present.
-func create(ctx context.Context, cfg *config.Config, d Deps, caLife time.Duration) (*Record, error) {
+func create(ctx context.Context, cfg *config.Config, d Deps, caLife time.Duration) (*CARow, error) {
 	pc := cfg.Server.Certificates.PrivateCA
 	mode, err := localca.ParseRootKeyMode(pc.RootKey)
 	if err != nil {
@@ -213,7 +213,7 @@ func create(ctx context.Context, cfg *config.Config, d Deps, caLife time.Duratio
 	if d.Now != nil {
 		now = d.Now
 	}
-	r := &Record{
+	r := &CARow{
 		ID: ActiveID, RootCertDER: ca.RootCertDER, IssuerCertDER: ca.IssuerCertDER,
 		Names: append([]string(nil), cfg.Server.Certificates.Names...), RootKeyMode: mode.String(),
 		CreatedAt: now().UTC(),
@@ -250,7 +250,7 @@ func removeQuiet(path string) { _ = os.Remove(path) }
 
 // keptExport words a failure after the insert was attempted: the export file is
 // kept, because the row may exist and the file is then its only root-key copy.
-func keptExport(r *Record, err error) error {
+func keptExport(r *CARow, err error) error {
 	if r.RootKeyExportPath == "" {
 		return err
 	}
@@ -259,7 +259,7 @@ func keptExport(r *Record, err error) error {
 
 // undoExport removes this attempt's export file (a root key for a CA that was
 // never committed) and returns err.
-func undoExport(r *Record, err error) error {
+func undoExport(r *CARow, err error) error {
 	if r.RootKeyExportPath != "" {
 		removeQuiet(r.RootKeyExportPath)
 	}
@@ -272,7 +272,7 @@ func exportRefusal(err error) error {
 		"or set root_key: discard to keep no root key at all. The CA is not created and the server does not start until then", err, PassphraseEnv, PassphraseFileEnv)
 }
 
-func caCreated(r *Record, caLife, leafLife time.Duration) CACreated {
+func caCreated(r *CARow, caLife, leafLife time.Duration) CACreated {
 	return CACreated{
 		RootFingerprint: localca.Fingerprint(r.RootCertDER), IssuerFingerprint: localca.Fingerprint(r.IssuerCertDER),
 		Names: r.Names, CALifetime: caLife, LeafLifetime: leafLife, RootKeyMode: r.RootKeyMode,
@@ -281,7 +281,7 @@ func caCreated(r *Record, caLife, leafLife time.Duration) CACreated {
 
 // StatusOf reads the public part of a row; it decrypts nothing, so `admin tls
 // status` works offline without the keys.
-func StatusOf(r *Record) (Status, error) {
+func StatusOf(r *CARow) (Status, error) {
 	root, err := x509.ParseCertificate(r.RootCertDER)
 	if err != nil {
 		return Status{}, fmt.Errorf("the private CA's root certificate in the database is damaged: %w", err)
