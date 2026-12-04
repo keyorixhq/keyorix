@@ -220,10 +220,8 @@ func seedAudit(cfg *config.Config, n, ageDays int, tag string, restamp int) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			for i := range jobs {
 				ok := true
 				ev := &models.AuditEvent{
@@ -246,9 +244,9 @@ func seedAudit(cfg *config.Config, n, ageDays int, tag string, restamp int) {
 					mu.Unlock()
 				}
 			}
-		}()
+		})
 	}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		jobs <- i
 	}
 	close(jobs)
@@ -396,7 +394,7 @@ func tableSums(cfg *config.Config, auditMax uint) {
 		walkRows(gdb, t, auditMax, func(l string) {
 			d := sha256.Sum256([]byte(l))
 			var carry uint64
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				w := binary.BigEndian.Uint64(d[i*8:])
 				sum, c1 := bits.Add64(acc[i], w, carry)
 				acc[i], carry = sum, c1
@@ -404,7 +402,7 @@ func tableSums(cfg *config.Config, auditMax uint) {
 			count++
 		})
 		var out [32]byte
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			binary.BigEndian.PutUint64(out[i*8:], acc[i])
 		}
 		_ = enc.Encode(tableSum{Table: t, Count: count, SHA256: hex.EncodeToString(out[:])})

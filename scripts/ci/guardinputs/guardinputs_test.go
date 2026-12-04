@@ -394,7 +394,7 @@ func defaultBuild(src []byte) bool {
 // "go run only" convention. A `//go:build` line inside a string later in the
 // file is not a constraint and is not read.
 func buildIgnoredHeader(src []byte) bool {
-	for _, l := range strings.Split(string(src), "\n") {
+	for l := range strings.SplitSeq(string(src), "\n") {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(l, "package ") {
 			return false
