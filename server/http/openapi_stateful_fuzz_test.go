@@ -1290,6 +1290,19 @@ var osVolatileReadOps = map[string]bool{
 	"exportAuditLogsCSV": true,
 }
 
+// osVolatileReadKeysByOp strips response keys that are a function of live state the
+// harness does not control, for ONE operation only, so the rest of its body is still
+// compared. Keyed by operationId, never by key name alone.
+var osVolatileReadKeysByOp = map[string]map[string]bool{
+	// GET /audit/verify reports the audit chain tip (head id, head hash, chained event
+	// count). Any audit row written between the two reads moves it, and the fuzz world
+	// writes rows from more than the request under test, so the nightly strict run
+	// failed on chained_events 667 vs 668 with every verdict field equal (#5063). The
+	// verdict (valid, status, mode, checkpointed, unchained_events, reasons) stays
+	// compared: a verify that flips its answer between two reads is still a finding.
+	"verifyAuditChain": {"chained_events": true, "head_id": true, "head_hash": true},
+}
+
 // osIdempotentReadSkipped reports whether osOracleIdempotentRead skips op o.
 func osIdempotentReadSkipped(o *osOp) bool {
 	return osVolatileReadColls[o.collection] || osVolatileReadOps[o.opID]
@@ -1317,8 +1330,8 @@ func osOracleIdempotentRead(t *testing.T, w *osWorld, o *osOp, princ int, req *h
 	if !osIs2xx(rec2.Code) {
 		return // a state change we did not cause raced us; not a determinism finding
 	}
-	a := osCanonJSON(rec.Body.Bytes())
-	b := osCanonJSON(rec2.Body.Bytes())
+	a := osCanonJSONWithout(rec.Body.Bytes(), osVolatileReadKeysByOp[o.opID])
+	b := osCanonJSONWithout(rec2.Body.Bytes(), osVolatileReadKeysByOp[o.opID])
 	if a != "" && b != "" && a != b {
 		osReport(t, "idem|"+o.opID, "NON-IDEMPOTENT READ: %s %s (op=%s princ=%d) returned different bodies on two back-to-back reads\nA=%s\nB=%s",
 			req.Method, req.URL.Path, o.opID, princ, osTrunc(a), osTrunc(b))
@@ -1351,13 +1364,15 @@ var osVolatileKeys = map[string]bool{
 	"read_count": true,
 }
 
-// osCanonJSON parses JSON and re-emits it with volatile keys removed, for stable comparison.
-func osCanonJSON(b []byte) string {
+// osCanonJSONWithout parses JSON and re-emits it with the volatile keys, and the
+// extra keys one operation declares in osVolatileReadKeysByOp, removed, for stable
+// comparison.
+func osCanonJSONWithout(b []byte, extra map[string]bool) string {
 	var v any
 	if err := json.Unmarshal(b, &v); err != nil {
 		return string(b)
 	}
-	v = osStripVolatile(v)
+	v = osStripVolatile(v, extra)
 	out, err := json.Marshal(v)
 	if err != nil {
 		return string(b)
@@ -1365,20 +1380,20 @@ func osCanonJSON(b []byte) string {
 	return string(out)
 }
 
-func osStripVolatile(v any) any {
+func osStripVolatile(v any, extra map[string]bool) any {
 	switch t := v.(type) {
 	case map[string]any:
 		for k := range t {
-			if osVolatileKeys[strings.ToLower(k)] {
+			if lk := strings.ToLower(k); osVolatileKeys[lk] || extra[lk] {
 				delete(t, k)
 				continue
 			}
-			t[k] = osStripVolatile(t[k])
+			t[k] = osStripVolatile(t[k], extra)
 		}
 		return t
 	case []any:
 		for i := range t {
-			t[i] = osStripVolatile(t[i])
+			t[i] = osStripVolatile(t[i], extra)
 		}
 		return t
 	}
