@@ -1,8 +1,9 @@
-//go:build ignore
-
-// migratecheck is the Go half of scripts/migrate/sqlite-to-pg-check.sh. Like
-// scripts/totpgen it is deliberately not part of any shipped binary or
-// `go build ./...` target (the //go:build ignore tag).
+// migratecheck is the Go half of scripts/migrate/sqlite-to-pg-check.sh. It is
+// not part of any shipped binary: the drill scripts build it with
+// `go build -o <bin> scripts/migrate/migratecheck/main.go`. It carries no build
+// tag, so `go build ./...` compiles it and `go test ./scripts/migrate/migratecheck`
+// runs its tests (a //go:build ignore tag on main.go and main_test.go kept the
+// tests from ever running, #5068).
 //
 //	migratecheck seed-audit  --config keyorix.yaml --count N --age-days D [--tag T] [--restamp-head K]
 //	migratecheck table-sums  --config keyorix.yaml [--audit-max-id N] [--strict]
