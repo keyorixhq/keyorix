@@ -44,6 +44,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core"
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -142,7 +143,9 @@ func recordADR112MFAGraceWindow(db *gorm.DB, now time.Time) (core.MFAUpgradeGrac
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	db = db.WithContext(ctx)
-	if !db.Migrator().HasTable(&models.SystemMetadata{}) {
+	if present, err := tableprobe.Exists(db, &models.SystemMetadata{}); err != nil {
+		return core.MFAUpgradeGraceWindow{}, 0, err
+	} else if !present {
 		return core.MFAUpgradeGraceWindow{}, 0, errors.New("no system_metadata table")
 	}
 	if err := recordADR112Enforced(db, config.ADR112RequireMFAGraceStartedKey, now); err != nil {
@@ -275,8 +278,10 @@ func adr112StateFromDB(db *gorm.DB) adr112State {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	db = db.WithContext(ctx)
-	m := db.Migrator()
-	if !m.HasTable(&models.User{}) {
+	switch hasUsers, err := tableprobe.Exists(db, &models.User{}); {
+	case err != nil:
+		return adr112State{failClosed: true, why: "could not tell whether the database has a schema (" + err.Error() + "), failing closed"}
+	case !hasUsers:
 		return adr112State{fresh: true, why: "this is a fresh install (no schema yet)"}
 	}
 	var users int64
@@ -287,7 +292,12 @@ func adr112StateFromDB(db *gorm.DB) adr112State {
 		return adr112State{fresh: true, why: "this is a fresh install (no users yet)"}
 	}
 	st := adr112State{}
-	if !m.HasTable(&models.SystemMetadata{}) {
+	switch hasMetadata, err := tableprobe.Exists(db, &models.SystemMetadata{}); {
+	case err != nil:
+		// Not "no markers": that would grant the grace period to a deployment
+		// already enforced.
+		return adr112State{failClosed: true, why: "could not read the ADR-112 enforcement markers (" + err.Error() + "), failing closed"}
+	case !hasMetadata:
 		return st
 	}
 	for key, dst := range map[string]*string{adr112FilePermEnforcedKey: &st.fileMarker, adr112RequireMFAEnforcedKey: &st.mfaMarker, adr112SCIMTokenEnforcedKey: &st.scimMarker, config.ADR126CleartextEnforcedMarker: &st.cleartextMarker} {

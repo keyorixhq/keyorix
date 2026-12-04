@@ -1,0 +1,1 @@
+internal/storage/tableprobe	none	-	ENCRYPTION-FENCE-DEC-1 (#5095): new leaf package, one function (Exists: a catalog query that returns its error, unlike gorm Migrator().HasTable); no package-specific review pass yet	pending

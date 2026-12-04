@@ -65,8 +65,9 @@ export const adminApi = {
     },
 
     // On-demand triggers for the scheduled notification/alert jobs (system.write).
-    async runAnomalyAlerts(): Promise<{ alerted: number }> {
-        const response = await apiClient.post<ApiResponse<{ alerted: number }>>(
+    // `failed` is set on a partial run (#5069): that many anomalies stay unalerted for a retry.
+    async runAnomalyAlerts(): Promise<{ alerted: number; failed?: number }> {
+        const response = await apiClient.post<ApiResponse<{ alerted: number; failed?: number }>>(
             '/api/v1/admin/jobs/anomaly-alerts',
             {}
         );
