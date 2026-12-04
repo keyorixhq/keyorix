@@ -8,8 +8,12 @@ package core
 // stay committed (pending / active), nobody holds the token's plaintext, and the next
 // link for the address supersedes it. These are the proving tests the faultops
 // oracle (a) by-design rows for POST /projects/{id}/invitations and POST /invitations
-// cite. Written against the sentinel ErrMutationAuditUnavailable and spelled-out
-// strings only, so the file compiles at 9dc227371^ for the red proof.
+// cite. The red proof is the withheld half (error returned, no link): it fails at
+// 9dc227371^, where deliverSetupLink dropped the record's result and handed the link
+// out. The superseding half backs the rows' reasoning and passes there too. Written
+// against the sentinel ErrMutationAuditUnavailable and spelled-out strings only, so the
+// file compiles at 9dc227371^ together with credential_display_fail_closed_test.go
+// (which defines withDisplayOutage and displayEvent).
 
 import (
 	"context"
