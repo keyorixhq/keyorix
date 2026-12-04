@@ -19,7 +19,7 @@ func startGRPCServer(ctx context.Context, cfg *config.Config, coreService *core.
 	}
 
 	// Create listener
-	lis, err := bindListener(cfg.Server.GRPC)
+	lis, err := servingListener(cfg, "gRPC", cfg.Server.GRPC)
 	if err != nil {
 		return fmt.Errorf("failed to listen on gRPC port: %w", err)
 	}

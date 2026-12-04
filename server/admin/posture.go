@@ -13,6 +13,7 @@ import (
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
+	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/solewriter"
 	"github.com/keyorixhq/keyorix/internal/startup"
 )
@@ -562,7 +563,26 @@ func collectKeyFileSetPosture(cfg *config.Config, report *postureReport) {
 // deviation. TLS mode itself (default vs strict) is informational only:
 // ADR-112's recorded decision keeps TLS 1.2 compliant, so neither mode is,
 // by itself, a deviation.
+//
+// ADR-126 2.7/2.12 narrows "informational": cleartext on an address other
+// than loopback outside source proxy is a deviation (the server refuses it, or
+// warns during the upgrade grace period, server/cleartext_rule.go), and so is
+// a non-loopback bind with loopback-only server.certificates.names. Both use
+// the same servercert functions as the start-up check. In proxy mode each
+// cleartext listener is informational and names the trusted proxy ranges.
 func collectTLSPosture(cfg *config.Config, report *postureReport) {
+	if err := servercert.LoopbackNamesOnNetwork(cfg); err != nil {
+		report.deviate("tls", err.Error())
+	}
+	if err := servercert.CleartextRuleError(servercert.CleartextOnNetwork(cfg)); err != nil {
+		report.deviate("tls", fmt.Sprintf("%v (refused at start; an upgraded deployment is only warned until it starts without cleartext on the network once, or until release %s)", err, servercert.CleartextGraceEndsRelease))
+	}
+	proxy := cfg.Server.Certificates.Source == config.CertSourceProxy
+	if proxy {
+		if _, err := config.ProxyPeerPrefixes(cfg.Server.HTTP.TrustedProxies); err != nil {
+			report.deviate("tls", err.Error())
+		}
+	}
 	check := func(name string, inst config.ServerInstanceConfig) {
 		if !inst.Enabled {
 			return
@@ -578,10 +598,28 @@ func collectTLSPosture(cfg *config.Config, report *postureReport) {
 			report.deviate("tls", fmt.Sprintf("%s listener has no TLS but security.require_transport_tls is set", name))
 			return
 		}
+		if proxy {
+			report.info(fmt.Sprintf("%s listener: TLS terminated at proxy, certificate not observable by Keyorix; cleartext is answered only to loopback and server.http.trusted_proxies (%s)", name, proxyRanges(cfg)))
+			return
+		}
 		report.info(fmt.Sprintf("%s listener is serving cleartext (no TLS) — counted above as security.insecure_allow_cleartext_transport; safe only if a TLS-terminating reverse proxy fronts it", name))
 	}
 	check("HTTP", cfg.Server.HTTP)
 	check("gRPC", cfg.Server.GRPC)
+}
+
+// proxyRanges lists the networks the proxy-mode peer filter answers, as it
+// matches them (ADR-126 section 6: a too-wide range reopens cleartext to it).
+func proxyRanges(cfg *config.Config) string {
+	prefixes, err := config.ProxyPeerPrefixes(cfg.Server.HTTP.TrustedProxies)
+	if err != nil {
+		return "none usable: the server refuses to start"
+	}
+	out := make([]string, len(prefixes))
+	for i, p := range prefixes {
+		out[i] = p.String()
+	}
+	return strings.Join(out, ", ")
 }
 
 // tlsModeLine words the informational tls_mode line for one TLS-terminating
