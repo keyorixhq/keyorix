@@ -9,3 +9,9 @@
   tamper. Guard: `stale_checkpoint_key_test.go` (`TestStaleCheckpointKey_*`, verdict and
   `ExitCode()` asserted in every case), `internal/encryptionops`
   `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` (real `rotate-kek`, real key versions).
+  The same holds for an accepted-loss seal record (`rotate-kek` re-signs it): it stays
+  unauthenticated and the run BROKEN, and the stale-key reason is used only when a record
+  proves the supplied key replaced AND the seal claims the version that record or a later
+  one introduced (a seal claiming the supplied key's own version, or one no record names, is
+  a tamper). Guard: `stale_checkpoint_key_seals_test.go` (`TestStaleCheckpointKey_Seals_*`,
+  SQLite and PostgreSQL).
