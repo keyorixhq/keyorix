@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/respguard.go b/internal/netutil/respguard.go
+index 47762caa..81fcc6a0 100644
+--- a/internal/netutil/respguard.go
++++ b/internal/netutil/respguard.go
+@@ -156,7 +156,7 @@ func (s *respScanner) feed(p []byte) error {
+ 				}
+ 			case (b == '-' || b == '+') && !s.sign && s.nd == 0:
+ 				s.sign, s.neg = true, b == '-'
+-			case b == '\r' && s.nd > 0:
++			case b == '\r':
+ 				s.st = rsNumLF
+ 			default:
+ 				return &respLimitError{"malformed length header"}

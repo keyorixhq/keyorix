@@ -856,6 +856,13 @@ func TestGuardInputsMapIsLive(t *testing.T) {
 		for _, g := range append(append([]string{}, r.Inputs...), r.NotRead...) {
 			hit := false
 			for _, f := range tracked {
+				// Release assembly (scripts/changelog-assemble.sh) deletes every
+				// changelog.d fragment but README.md, and the release PR runs this
+				// test on that tree: a glob that only a fragment satisfies goes red
+				// there (v0.98.0 rehearsal: changelog.d/*demo-lan*).
+				if strings.HasPrefix(f, "changelog.d/") && f != "changelog.d/README.md" {
+					continue
+				}
 				if MatchGlob(g, f) {
 					hit = true
 					break

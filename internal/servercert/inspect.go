@@ -66,6 +66,9 @@ type ServedFile struct {
 // otherwise each listener's tls.cert_file; an auto_cert listener has none.
 func ServedFiles(cfg *config.Config) []ServedFile {
 	src := cfg.Server.Certificates.Source
+	if src == config.CertSourcePrivateCA {
+		return nil // served from memory, issued by the CA in the database
+	}
 	var out []ServedFile
 	idx := map[string]int{}
 	for _, l := range []struct {
@@ -112,9 +115,11 @@ func Inspect(cfg *config.Config, buildDate string, now time.Time) Report {
 		r.add(KindInfo, "certificate source not declared (server.certificates is absent): the listeners serve their server.http.tls / server.grpc.tls files as before")
 	case config.CertSourceProxy:
 		r.add(KindNotChecked, "TLS terminated at proxy: certificate not observable by Keyorix")
+	case config.CertSourcePrivateCA:
+		r.add(KindInfo, "certificate source private-ca: the server issues and renews its own certificate from the private CA in the database; `keyorix-server admin tls status` shows the CA")
+		return r
 	default:
-		// Declared but not served by this build yet (ADR-126 PR-4 private-ca,
-		// PR-11 acme): ListenerCertificate keeps the legacy files, so say so and
+		// Declared but not served by this build yet (ADR-126 PR-11 acme): ListenerCertificate keeps the legacy files, so say so and
 		// check those rather than claim a certificate that is not served.
 		r.add(KindAdvisory, "server.certificates.source is %s, which this build does not serve yet: the listeners serve their server.http.tls / server.grpc.tls files (checked below)", c.Source)
 	}

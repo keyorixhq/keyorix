@@ -417,7 +417,7 @@ func TestDoctor_BadCAFileIsAConfigFailure(t *testing.T) {
 
 func TestDoctor_PlainHTTPToARemoteHostWarns(t *testing.T) {
 	rep := &doctorReport{}
-	doctorTLS(t.Context(), rep, "http://kx.example.com", "", true)
+	doctorTLS(t.Context(), rep, "http://kx.example.com", "", "", true)
 	if c := rep.Checks[0]; c.Status != doctorWarn || !strings.Contains(c.Detail, "plain http") {
 		t.Errorf("tls: %+v", c)
 	}

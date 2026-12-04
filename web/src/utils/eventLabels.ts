@@ -332,6 +332,9 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     // Server TLS certificate (ADR-126)
     'tls.cert_reloaded': 'Server TLS certificate reloaded',
     'tls.reload_rejected': 'Server TLS certificate change refused',
+    'tls.ca_created': 'Private CA created',
+    'tls.leaf_issued': 'Server TLS certificate issued by the private CA',
+    'tls.leaf_renewal_failed': 'Server TLS certificate renewal failed',
 };
 
 // Words that must stay upper-case when a fallback label is built from a raw name.

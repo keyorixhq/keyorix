@@ -13,15 +13,16 @@ example `v0.96.1`) throughout.
       are re-checked against `git log PREV..origin/main --first-parent` (a PR merged
       after the draft was written is not in it).
 - [ ] `main` is green: `gh run list --branch main --limit 5`.
-- [ ] Mutation check on the security packages (about 4 minutes on a laptop; the
-      weekly mutation run is stopped as of 2026-10-23 and would only cover
+- [ ] Mutation check on the security packages (slow: `./internal/crypto` alone takes
+      about 20 minutes on a laptop and `./internal/auditverify` about 10, so run the
+      packages one at a time and plan for about an hour in total; the weekly mutation run is stopped as of 2026-10-23 and would only cover
       `internal/core` and `internal/storage/store`):
       `GOMAXPROCS=2 gremlins unleash --workers 2 ./internal/crypto` and the same for
       `./internal/keyfiles`, `./internal/securefiles`, `./internal/recoverykey` and
       `./internal/evidencesink`, `./internal/netutil` and `./internal/serverguard`, `./internal/solewriter`, `./internal/core/rules`, `./internal/identity`, `./internal/auditverify` (the latter also covers `anchorbundle`; use `--workers 1` for securefiles: its RLIMIT tests
       are process-wide). Test efficacy must not be lower than the last recorded
       value (2026-10-23: crypto 98.8% after #3612, keyfiles 100%, securefiles 98.3%,
-      recoverykey 82.4%, evidencesink 100%, netutil 100%, auditverify 99.55%, serverguard 100%, solewriter 99.26% (both without a Postgres DSN), core/rules 98.06%, identity 100%; the three remaining crypto survivors are
+      recoverykey 82.4%, evidencesink 100%, netutil 100%, auditverify 99.55%, serverguard 100%, solewriter 99.26% (both without a Postgres DSN), core/rules 98.19%, identity 100%; the three remaining crypto survivors are
       equivalent mutants listed in `internal/crypto/mutation_equivalents_test.go`, the
       rest are listed as equivalent in the MUTANT-SEC-1 commits and `run-mutation.sh`
       holds the floors).
@@ -62,19 +63,27 @@ scripts/preflight.sh
    publish time). Check that the guard goes green:
 
    ```sh
-   go test ./deploy/ -count=1        # TestComposeImagePinsMatchLatestRelease is red until the pins match
+   go test ./deploy/ -count=1        # TestComposeImagePinsMatchLatestRelease: red once step 2 has put
+                                     # "## vX.Y.Z" at the top of CHANGELOG.md, until the pins match
    ```
-   Also move `V=` in `QUICK_START.md` to this release, and check that **README and
-   `QUICK_START.md` at the release tag match `main` for install commands** (v0.96.3 shipped
-   docs pointing at v0.96.0 and a README block that cannot work: INSTALL-CLEANROOM-1 F2, F3):
+   Also move the `vPREV` pins in the install docs to this release, and check that **README
+   and `QUICK_START.md` at the release tag match `main` for install commands** (v0.96.3
+   shipped docs pointing at v0.96.0 and a README block that cannot work: INSTALL-CLEANROOM-1
+   F2, F3). On main after v0.97.0 the pins are 8 lines in 6 files: `README.md` (the `git clone
+   --branch` line), `QUICK_START.md` and `INSTALL-WITH-AI.md` (`V=`; the latter also a clone
+   line), `docs/SELF_HOSTING.md` (clone line), `docs/operations/quickstart-60s.md` (`V=`) and
+   the two image lines of `docker-compose.yml`. Let the script find them:
 
    ```sh
-   scripts/release/check-docs-version.sh vX.Y.Z   # every install-doc pin must equal the tag
+   scripts/release/check-docs-version.sh vX.Y.Z   # every install-doc pin must equal the tag; lists each file:line that does not
    ```
-   It covers README, QUICK_START, INSTALL-WITH-AI, `docs/SELF_HOSTING.md` and the compose
-   files; intentional exceptions go in `scripts/release/docs-version-exceptions.txt` with a
-   reason. It checks versions only: also read the install commands in README and
-   `QUICK_START.md` once as a new user would.
+   It covers README, QUICK_START, INSTALL-WITH-AI, `docs/SELF_HOSTING.md`,
+   `docs/operations/quickstart-60s.md` and the compose files; intentional exceptions go in
+   `scripts/release/docs-version-exceptions.txt` with a reason. Rehearsed on a scratch branch
+   (v0.97.0 to v0.98.0): it reports all 8 pins before the bump, 0 after bumping those 6
+   files; on macOS use `sed -i '' -E`, there is no bump script. It
+   checks versions only: also read the install commands in README and `QUICK_START.md` once
+   as a new user would.
 4. **Refresh `server/default.pgo`** (`docs/pgo.md`, `scripts/pgo/refresh.sh`). Needs a
    load run: not done in the dry run (pending the bench host).
 5. Move the finished draft to `docs/releases/vX.Y.Z.md` (or whatever the notes become)

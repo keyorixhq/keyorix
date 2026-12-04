@@ -24,6 +24,11 @@ type Credentials struct {
 	// `keyorix config set ca_file` or by a successful `keyorix login` that used one. Not a
 	// secret: it is a path to a public certificate.
 	CAFile string `yaml:"ca_file,omitempty"`
+	// CAFingerprint is set when CAFile is a CA pinned by `keyorix login --ca-fingerprint`
+	// (ADR-126 2.4): the SHA-256 fingerprint of the one certificate that file must hold. It
+	// marks the CA as pinned, so a server whose chain no longer leads to it is a hard
+	// "the server's CA changed" error. Empty for a CA file the operator named. Not a secret.
+	CAFingerprint string `yaml:"ca_fingerprint,omitempty"`
 }
 
 // Store loads and saves Credentials. FileStore is the only implementation today; a future

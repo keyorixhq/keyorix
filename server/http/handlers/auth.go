@@ -442,11 +442,13 @@ func (h *AuthHandler) ConsumeSetup(w http.ResponseWriter, r *http.Request) {
 	// unauthenticated endpoint. Reserved after the trivial field-presence check,
 	// matching every other call site's "not a structurally-malformed request" bar.
 	slot := h.reserveLoginAttempt(r.Context(), ip)
-	// AUTH-2 item 1: core consumes the token, sets the password, revokes the PATs
-	// and inserts the session (or, with a second factor, the MFA challenge
-	// holding this slot) in ONE transaction, after resolving the response
-	// identity. Any failure leaves the link live and nothing written; nothing
-	// fallible runs here after it succeeds.
+	// AUTH-2 item 1, split by #4718: core first revokes the account's PATs and
+	// sessions (commit 1, its row owed), then spends the token, sets the password
+	// and inserts the session (or, with a second factor, the MFA challenge holding
+	// this slot) with their audit rows (commit 2, fail closed), after resolving
+	// the response identity. Any failure leaves the link live and the password
+	// unchanged; at most commit 1's revocation stands. Nothing fallible runs here
+	// after it succeeds.
 	result, err := h.coreService.CompleteSetupHoldingLoginSlot(r.Context(), body.Token, body.Password, r.Header.Get(hdrUserAgent), ip, slot.heldID())
 	// The new password was accepted, but the account has MFA (TOTP) or a passkey
 	// enrolled — mirror Login's ErrMFARequired handling exactly (see Login above)
@@ -492,9 +494,11 @@ func (h *AuthHandler) ConsumeSetup(w http.ResponseWriter, r *http.Request) {
 			writeStorageUnavailable(w)
 			return
 		case errors.Is(err, core.ErrSetupPostVerdict):
-			// The token was valid; a storage fault refused the consume and
-			// nothing was written (AUTH-2 item 1). Charged and answered like a
-			// dead link, so the response never confirms the token.
+			// The token was valid; a storage fault (or a refused audit row)
+			// refused the consume: the link is live and the password unchanged,
+			// though commit 1's credential revocation may stand (#4718). Charged
+			// and answered like a dead link, so the response never confirms the
+			// token.
 			goSafe(func() { h.coreService.LogSetupConsumeError(context.Background(), ip, err) }) // #nosec G118
 		case errors.Is(err, core.ErrInvitationAcceptedSignInFailed):
 			// #4409 shape 2: the invitation accept committed (account, grants,

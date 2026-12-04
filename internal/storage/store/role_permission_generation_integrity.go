@@ -1316,13 +1316,30 @@ func (ls *LocalStorage) WaitTriggerIntegrityFirstPass(ctx context.Context) error
 }
 
 // triggerIntegrityCheckers is a fresh checker for every target whose tables
-// exist.
+// exist. A catalog read that fails (#5111) never drops a target: the table is
+// then assumed present, so the checker runs, its own queries report the
+// failure on every tick, and an unreadable catalog does not switch the
+// integrity check off.
 func (ls *LocalStorage) triggerIntegrityCheckers(logf func(string, ...any)) []*triggerIntegrityChecker {
 	var checkers []*triggerIntegrityChecker
-	if storeTableExists(ls.db, "role_permissions") && storeTableExists(ls.db, "permissions") && storeTableExists(ls.db, "system_metadata") {
+	// present answers "does the table exist?", true when that cannot be told.
+	present := func(table string) bool {
+		ok, err := storeTableExists(ls.db, table)
+		if err != nil {
+			logf("trigger integrity check: cannot tell whether %s exists, checking it anyway: %v", table, err)
+			return true
+		}
+		return ok
+	}
+	if present("role_permissions") && present("permissions") && present("system_metadata") {
 		checkers = append(checkers, &triggerIntegrityChecker{ls: ls, logf: logf, target: ls.rolePermGenerationTarget()})
 	}
-	if secretNodesTableExists(ls.db) {
+	secretNodes, err := secretNodesTableExists(ls.db)
+	if err != nil {
+		logf("trigger integrity check: cannot tell whether secret_nodes exists, checking it anyway: %v", err)
+		secretNodes = true
+	}
+	if secretNodes {
 		checkers = append(checkers, &triggerIntegrityChecker{ls: ls, logf: logf, target: secretNodeCacheEpochIntegrityTarget})
 	}
 	return checkers

@@ -61,6 +61,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -386,7 +387,9 @@ func (s *Service) verifyOrSeedDEKEpoch(db *gorm.DB, own string) error {
 // newest encrypted secret version, if there is one. Rows whose metadata names
 // no algorithm (written while encryption was disabled) are skipped.
 func (s *Service) probeDecryptsNewestSecretVersion(db *gorm.DB) error {
-	if !db.Migrator().HasTable(&models.SecretVersion{}) {
+	if present, err := tableprobe.Exists(db, &models.SecretVersion{}); err != nil {
+		return fmt.Errorf("read newest secret versions: %w", err)
+	} else if !present {
 		return nil
 	}
 	var rows []models.SecretVersion
@@ -429,7 +432,7 @@ func sweptModels() []any {
 	return []any{
 		&models.SecretVersion{}, &models.APIToken{}, &models.APIClient{}, &models.PasswordReset{},
 		&models.MFASecret{}, &models.DynamicSecretConfig{}, &models.DynamicSecretLease{},
-		&models.NotificationChannel{},
+		&models.NotificationChannel{}, &models.TLSCA{},
 	}
 }
 
@@ -493,7 +496,11 @@ func (f *rotationEpochFence) lockSweptTables(tx *gorm.DB) error {
 		if err := stmt.Parse(m); err != nil {
 			return fmt.Errorf("resolve swept table: %w", err)
 		}
-		if !tx.Migrator().HasTable(stmt.Schema.Table) {
+		present, err := tableprobe.Exists(tx, stmt.Schema.Table)
+		if err != nil {
+			return fmt.Errorf("lock swept table: %w", err)
+		}
+		if !present {
 			continue
 		}
 		quoted = append(quoted, tx.Statement.Quote(stmt.Schema.Table))

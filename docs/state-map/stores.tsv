@@ -85,6 +85,7 @@ ShareRecord	db_table	internal/storage/models	1
 SoDPolicy	db_table	internal/storage/models	1
 StatsSnapshot	db_table	internal/storage/models	1
 SystemMetadata	db_table	internal/storage/models	1
+TLSCA	db_table	internal/storage/models	1
 Tag	db_table	internal/storage/models	1
 User	db_table	internal/storage/models	1
 UserGroup	db_table	internal/storage/models	1
@@ -127,6 +128,7 @@ internal/fuzzutil/stall.go (os.OpenFile)	file_write	internal/fuzzutil	1
 internal/guardrules/expiry.go (os.OpenFile)	file_write	internal/guardrules	1
 internal/guardrules/rollout.go (os.OpenFile)	file_write	internal/guardrules	1
 internal/keyfiles/manifest.go (securefiles.SecureWriteFileSync)	file_write	internal/keyfiles	1
+internal/privateca/passphrase.go (os.OpenFile)	file_write	internal/privateca	1
 internal/secretenv/secretenv.go (os.OpenFile)	file_write	internal/secretenv	1
 internal/securefiles/securefiles.go (os.OpenFile)	file_write	internal/securefiles	2
 internal/serverguard/serverguard.go (os.OpenFile)	file_write	internal/serverguard	1
@@ -182,6 +184,7 @@ server/admin/init.go (securefiles.SecureWriteFileSync)	file_write	server/admin	1
 server/admin/init_secure.go (securefiles.SecureCreateFileSync)	file_write	server/admin	2
 server/admin/recovery_key_encrypt.go (os.OpenFile)	file_write	server/admin	1
 server/admin/restore.go (os.WriteFile)	file_write	server/admin	1
+server/boot_private_ca.go (securefiles.SecureWriteFileSync)	file_write	server	1
 tools/oraclehealth/copy.go (os.OpenFile)	file_write	tools/oraclehealth	1
 tools/oraclehealth/main.go (os.WriteFile)	file_write	tools/oraclehealth	3
 #

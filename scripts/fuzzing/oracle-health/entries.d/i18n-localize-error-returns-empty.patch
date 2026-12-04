@@ -1,0 +1,13 @@
+diff --git a/internal/i18n/i18n.go b/internal/i18n/i18n.go
+index bea0c8b4..959a5ea0 100644
+--- a/internal/i18n/i18n.go
++++ b/internal/i18n/i18n.go
+@@ -158,7 +158,7 @@ func (l *Localizer) Localize(messageID string, templateData map[string]any) stri
+ 
+ 	if err != nil {
+ 		// If translation fails, return the message ID as fallback
+-		return messageID
++		return ""
+ 	}
+ 
+ 	return msg

@@ -64,6 +64,7 @@ var expectedSweptFields = map[modelField]bool{
 	{"DynamicSecretConfig", "AdminDSNEnc"}:  true,
 	{"DynamicSecretLease", "CredentialEnc"}: true,
 	{"NotificationChannel", "URLEnc"}:       true,
+	{"TLSCA", "IssuerKeyEnc"}:               true,
 }
 
 // discoverEncryptedModelFields parses every non-test .go file in dir and

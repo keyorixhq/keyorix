@@ -2114,6 +2114,25 @@ never accepted there. Unlike the password, the code has no stdin form: with no t
 and neither variable set, login stops with an error naming KEYORIX_MFA_CODE. The code is used for that one request only: it is never echoed, never
 logged, and never written to the credential file.
 
+Trust in the server's TLS certificate is settled before anything is asked or sent, and
+never by a prompt. A server whose certificate this machine does not trust is refused unless
+you name its CA in one of two ways:
+
+```text
+  --ca-fingerprint SHA256:...   (or KEYORIX_CA_FINGERPRINT) the CA fingerprint the server's
+                                administrator gives you; the server prints it when it creates
+                                its CA. login checks that the server presents that CA and that
+                                it verifies the server's name, then pins it: the CA is saved
+                                next to the credential file and set as ca_file, so later
+                                commands need no flag. If the server later presents another
+                                CA, every command stops with "the server's CA changed" until
+                                you log in again with the new fingerprint.
+  --ca-file <ca.pem>            (or KEYORIX_CA_FILE, or keyorix config set ca_file) a CA file
+                                your organisation gives you.
+
+```
+Give one of the two, not both.
+
 **Usage:** `keyorix login [flags]`
 
 **Examples:**
@@ -2127,6 +2146,7 @@ keyorix login --server https://keyorix.example.com --username alice
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--ca-fingerprint` | `string` | — | Fingerprint (SHA256:...) of the server's CA, from its administrator: verify the server against it and pin it (or set KEYORIX_CA_FINGERPRINT) |
 | `--server` | `string` | — | Server base URL (or set KEYORIX_SERVER) |
 | `--username` | `string` | — | Username |
 
@@ -6010,8 +6030,9 @@ This is the network-bootstrap half only. Local host setup (config file, encrypti
 keys, database) is "keyorix-server admin init", a separate host-filesystem tool this
 network-only CLI does not run.
 
-The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden)
-when that is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do
+The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden,
+and asked twice on a terminal: a mismatch stops before anything is sent) when that
+is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do
 not pass either on the command line: arguments are visible via ps/proc and saved
 in shell history.
 
@@ -6175,7 +6196,7 @@ Create, read, update, delete, list, and manage the account lifecycle of users.
 Create a new user
 
 Create a new user. By default you set the initial password: it is read from a
-hidden prompt, or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by
+hidden prompt (asked twice on a terminal), or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by
 KEYORIX_INITIAL_PASSWORD_FILE (never from the command line, where ps and shell
 history would show it).
 

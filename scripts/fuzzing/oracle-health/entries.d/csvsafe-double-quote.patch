@@ -1,0 +1,13 @@
+diff --git a/internal/csvsafe/csvsafe.go b/internal/csvsafe/csvsafe.go
+index 49eede35..8066756e 100644
+--- a/internal/csvsafe/csvsafe.go
++++ b/internal/csvsafe/csvsafe.go
+@@ -23,7 +23,7 @@ func Neutralize(s string) string {
+ 	}
+ 	switch s[0] {
+ 	case '=', '+', '-', '@', '\t', '\r', '\n':
+-		return "'" + s
++		return "''" + s
+ 	}
+ 	for _, p := range fullWidthTriggers {
+ 		if strings.HasPrefix(s, p) {

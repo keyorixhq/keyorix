@@ -69,7 +69,9 @@ func (c *KeyorixCore) SetSecretTags(ctx context.Context, secretID, actorID uint,
 
 // normalizeTags trims, lowercases, de-duplicates (preserving first-seen order), and
 // bounds a tag list. Returns a validation error if a tag is too long, contains a
-// control character (NUL included) or invalid UTF-8, or there are too many. A rejected
+// control character (NUL included) inside the trimmed value or invalid UTF-8, or
+// there are too many. Leading and trailing whitespace (tab, CR, LF) is trimmed, not
+// refused. A rejected
 // tag is never quoted back: the error names its position in the input, so a value
 // pasted into a tag field is not echoed into the response or the log (fuzz-corpus#227,
 // the same rule as fuzz-corpus#186 for names).
@@ -77,12 +79,18 @@ func normalizeTags(in []string) ([]string, error) {
 	seen := make(map[string]bool, len(in))
 	out := make([]string, 0, len(in))
 	for i, raw := range in {
-		// Checked on the raw text: ToLower would turn invalid bytes into U+FFFD and
-		// hide them, and PostgreSQL rejects both NUL and invalid UTF-8 in text.
-		if !utf8.ValidString(raw) || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		// UTF-8 is checked on the raw text: ToLower would turn invalid bytes into
+		// U+FFFD and hide them, and PostgreSQL rejects both NUL and invalid UTF-8 in text.
+		if !utf8.ValidString(raw) {
 			return nil, errSecretInvalidf("%s: tag %d contains a control character or invalid UTF-8", i18n.T("ErrorValidation", nil), i+1)
 		}
-		t := strings.ToLower(strings.TrimSpace(raw))
+		// Trim first (#5066): a trailing tab, CRLF or NEL is padding, as it was before
+		// #4965, so only a control character left inside the trimmed value is refused.
+		t := strings.TrimSpace(raw)
+		if strings.IndexFunc(t, unicode.IsControl) >= 0 {
+			return nil, errSecretInvalidf("%s: tag %d contains a control character or invalid UTF-8", i18n.T("ErrorValidation", nil), i+1)
+		}
+		t = strings.ToLower(t)
 		if t == "" {
 			continue
 		}

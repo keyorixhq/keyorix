@@ -44,6 +44,8 @@ import (
 	"sync"
 
 	"gorm.io/gorm"
+
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // Trigger and function names, exported so tests can drop or disable them to
@@ -99,10 +101,15 @@ func sqliteRolePermGenerationTriggerSQL(table, base, op string) string {
 // backends. Idempotent, one transaction, and it never drops a trigger that is
 // already correct (the lifecycle rule in secret_node_cache_epoch.go: a
 // drop-then-create on boot leaves a trigger-less window other replicas serve
-// through). A no-op until all three tables exist.
+// through). A no-op until all three tables exist; a catalog read that fails is
+// an error, not "not yet" (#5111).
 func EnsureRolePermissionsGenerationTriggers(db *gorm.DB) error {
 	for _, tbl := range []string{"role_permissions", "permissions", "system_metadata"} {
-		if !storeTableExists(db, tbl) {
+		exists, err := storeTableExists(db, tbl)
+		if err != nil {
+			return fmt.Errorf("role-permission generation triggers: %w", err)
+		}
+		if !exists {
 			return nil
 		}
 	}
@@ -334,15 +341,9 @@ func RolePermissionsGenerationTriggersPresent(db *gorm.DB) bool {
 }
 
 // storeTableExists is a raw catalog lookup (the Migrator path panics on an
-// unusable handle; see secretNodesTableExists).
-func storeTableExists(db *gorm.DB, table string) bool {
-	var count int64
-	q := "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
-	if db.Dialector.Name() == "postgres" {
-		q = "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ? AND table_schema = CURRENT_SCHEMA()"
-	}
-	if err := db.Raw(q, table).Scan(&count).Error; err != nil {
-		return false
-	}
-	return count > 0
+// unusable handle; see secretNodesTableExists). A failed lookup is an error,
+// never "absent" (#5111): callers skip a trigger install or an integrity check
+// when a table is missing, and an unreadable catalog must not look like that.
+func storeTableExists(db *gorm.DB, table string) (bool, error) {
+	return tableprobe.Exists(db, table)
 }

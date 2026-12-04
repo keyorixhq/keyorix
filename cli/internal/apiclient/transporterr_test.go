@@ -36,7 +36,11 @@ func TestDescribeTransportError(t *testing.T) {
 			[]string{"cannot trust the TLS certificate", "--ca-file", "kx.internal"}},
 		{"wrong host in certificate",
 			uerr("https://10.0.0.5/health", x509.HostnameError{Host: "10.0.0.5", Certificate: &x509.Certificate{}}),
-			[]string{"cannot trust the TLS certificate", "--ca-file"}},
+			// ADR-126 2.11: a CA file cannot fix a name mismatch; say which names and what to change.
+			[]string{"cannot trust the TLS certificate", "you connected to 10.0.0.5", "server.certificates.names"}},
+		{"wrong host, certificate names another",
+			uerr("https://10.0.0.5:8443/health", x509.HostnameError{Host: "10.0.0.5", Certificate: &x509.Certificate{DNSNames: []string{"keyorix.lab.example"}}}),
+			[]string{"the certificate is for keyorix.lab.example; you connected to 10.0.0.5", "https://keyorix.lab.example:8443"}},
 		{"https to a plain http server",
 			uerr("https://127.0.0.1:8080/health", errors.New("http: server gave HTTP response to HTTPS client")),
 			[]string{"plain HTTP", "http:// URL"}},

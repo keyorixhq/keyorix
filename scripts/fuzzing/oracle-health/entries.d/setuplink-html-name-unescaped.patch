@@ -1,0 +1,13 @@
+diff --git a/internal/delivery/smtp.go b/internal/delivery/smtp.go
+index f961a420..6bbf5ad1 100644
+--- a/internal/delivery/smtp.go
++++ b/internal/delivery/smtp.go
+@@ -205,7 +205,7 @@ func renderBody(req SetupLinkRequest) (plain, htmlBody string) {
+ 
+ 	var h strings.Builder
+ 	h.WriteString("<div style=\"font-family:sans-serif;font-size:14px;line-height:1.5;color:#1a1a1a\">")
+-	fmt.Fprintf(&h, "<p>Hi %s,</p>", html.EscapeString(greetName))
++	fmt.Fprintf(&h, "<p>Hi %s,</p>", greetName)
+ 	fmt.Fprintf(&h, "<p>You've been given access to <strong>%s</strong>.</p>", html.EscapeString(install))
+ 	if req.AssignmentSummary != "" {
+ 		fmt.Fprintf(&h, "<p><strong>Your access:</strong> %s</p>", html.EscapeString(req.AssignmentSummary))

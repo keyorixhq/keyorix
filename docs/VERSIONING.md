@@ -127,10 +127,11 @@ correction. They are not silently kept or silently changed.
 
 Derived from the code and docs on `main` at the time of writing, not from memory. The
 sources are named so the table can be re-derived: `internal/config/insecure_settings_aliases.go`
-(`deprecatedSettingAliases`), `internal/config/config_storage.go`, `cli/cmd/run.go`,
-`cli/cmd/output.go`, `server/admin/restore.go`, and the changelog (`### Deprecated`). A
-test (`internal/docsdrift/versioning_deprecations_test.go`) fails if a config alias in the
-code is missing from this table.
+(`deprecatedSettingAliases`, `ignoredSettingPaths`), `internal/config/config_storage.go`,
+`cli/cmd/run.go`, `cli/cmd/output.go`, `server/admin/restore.go`, and the changelog
+(`### Deprecated`). Tests (`internal/docsdrift/versioning_deprecations_test.go`) fail if a
+config alias or ignored key in the code, or a deprecated key named in `docs/upgrading.d/`,
+is missing from this table.
 
 "Announced" is the first release whose notes mention the deprecation. "Earliest removal"
 applies rule 3. "Current promise" is what the existing docs say today.
@@ -171,6 +172,29 @@ session report; not fixed in this PR).
 | Deprecated key | Replace with | Announced | Earliest removal | Current promise |
 |---|---|---|---|---|
 | `storage.database.insecure_audit_skip_durable_sync` | `storage.database.audit_durability` (`true` = `standard`, explicit `false` = `strict`) | v0.97.0 (`CHANGELOG.md`, `UPGRADING.md` §6c) | **v0.99.0** under rule 3 | "one minor release" (changelog, `UPGRADING.md` §6c, `CONFIGURATION.md`, ADR-112 Amendment 3), i.e. removal in v0.98.0. **[DECISION]** extend to v0.99.0 to match rule 3 (recommended: lengthening is safe; the docs and ADR-112 wording then change from "one minor release" to "two"; proposed text in the session report) |
+
+### Configuration keys that are ignored (no replacement)
+
+Keys no code reads. Setting one only adds a start-up `WARNING: deprecated config key`; the
+config still loads (`ignoredSettingPaths` in `internal/config/insecure_settings_aliases.go`).
+Nothing replaces them: delete the line.
+
+| Deprecated key | Replace with | Announced | Earliest removal | Current promise |
+|---|---|---|---|---|
+| `secrets.chunking` (the whole block) | none (never read) | v0.97.0 (`CHANGELOG.md`, `UPGRADING.md` §6zg) | **v0.99.0** under rule 3 | "rejected after the next minor release" (the warning and `UPGRADING.md` §6zg), i.e. v0.98.0 |
+| `secrets.limits.max_secrets_per_user` | none (never read) | v0.97.0 (`CHANGELOG.md`, `UPGRADING.md` §6zg) | **v0.99.0** under rule 3 | same as the row above |
+| `server.http.keepalive` (the whole block) | none (only `server.grpc.keepalive` is read) | v0.97.0 (`CHANGELOG.md`, `UPGRADING.md` §6zg) | **v0.99.0** under rule 3 | same as the row above |
+| `client.endpoint` | none (the CLI keeps its server URL in its own config) | the first tag after v0.97.0 (changelog fragment `subtract-202612-unused-options`, `upgrading.d/deprecated-client-and-notary-type-keys.md`) | two minor releases after that tag (rule 3): **v0.100.0** if it is v0.98.0 | "the next minor release rejects them" (the upgrade note) |
+| `client.timeout` | none | same as `client.endpoint` | same | same |
+| `client.auth.type` | none (`client.auth.api_key` is still read and stays) | same | same | same |
+| `audit.checkpoint_notary.type` | none (RFC 3161 is the only notary kind) | same | same | same |
+
+**[DECISION]** The seven "current promise" wordings are shorter than rule 3 (the three
+v0.97.0 keys would be rejected one minor early, the four later keys two minors early), and rule
+7 forbids bringing a published removal forward. Recommended: keep ignoring all seven until the
+rule 3 version above, and change the warning text and `UPGRADING.md` §6zg (and the unreleased
+upgrade note) from "after the next minor release" to the named version before the next tag.
+Lengthening is safe; nobody has been promised the earlier date for the four unreleased keys.
 
 ### CLI
 

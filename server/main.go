@@ -373,6 +373,9 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 
 	// Start every background scheduler exactly once, regardless of which of
 	// HTTP/gRPC is enabled (#G12) — see startSchedulers' doc comment.
+	// ADR-126 private-ca: open (first start: create) the CA before anything is served.
+	startPrivateCA(ctx, cfg, coreService, encSvc)
+
 	waitSchedulers = startSchedulers(ctx, cfg, coreService)
 
 	var wg sync.WaitGroup

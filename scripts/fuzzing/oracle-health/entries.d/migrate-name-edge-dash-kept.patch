@@ -1,0 +1,13 @@
+diff --git a/migrate/cmd/names.go b/migrate/cmd/names.go
+index cf8325f2..10963de8 100644
+--- a/migrate/cmd/names.go
++++ b/migrate/cmd/names.go
+@@ -39,7 +39,7 @@ func sanitizeSecretName(s string) string {
+ 	// Trim '-' AND Unicode whitespace together: the TrimSpace above runs before the strip, so a
+ 	// non-ASCII space next to a dropped control byte or a trimmed '-' would otherwise reach the
+ 	// edge only now and be removed by a second call (not a fixed point).
+-	return strings.TrimFunc(s, func(r rune) bool { return r == '-' || unicode.IsSpace(r) })
++	return s
+ }
+ 
+ // emptyDerivedNameSkipReason is the Skip reason for a source item whose name/key normalises to an

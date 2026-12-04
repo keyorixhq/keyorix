@@ -37,8 +37,32 @@ func DescribeTransportError(err error) (string, bool) {
 		verifyErr   *tls.CertificateVerificationError
 		dnsErr      *net.DNSError
 	)
+	var pinChanged *PinnedCAChangedError
+	var untrustedName *untrustedNameError
+	var sysName *systemRootsNameError
 	switch {
-	case errors.As(inner, &unknownAuth), errors.As(inner, &hostErr), errors.As(inner, &certInvalid), errors.As(inner, &verifyErr):
+	case errors.As(inner, &pinChanged):
+		// Before the generic certificate case: it unwraps to the same verification error.
+		return fmt.Sprintf("refusing %s: %s.", where, pinChanged.Error()), true
+	case errors.As(inner, &untrustedName):
+		// A wrong-name or expired certificate that no trusted CA signed: its names are not
+		// advice (an on-path attacker chooses them), so this is an untrusted-CA refusal.
+		return untrustedMessage(where, "its certificate chain does not lead to a CA this machine trusts", untrustedName.Chain), true
+	case errors.As(inner, &sysName) && errors.As(inner, &hostErr):
+		// Trusted only through the system roots: any domain owner can hold such a certificate.
+		return systemRootsWrongNameMessage(where, hostErr), true
+	case errors.As(inner, &unknownAuth):
+		var chain []*x509.Certificate
+		reason := unknownAuth.Error()
+		if errors.As(inner, &verifyErr) {
+			chain = verifyErr.UnverifiedCertificates
+		} else if unknownAuth.Cert != nil {
+			chain = []*x509.Certificate{unknownAuth.Cert}
+		}
+		return untrustedMessage(where, reason, chain), true
+	case errors.As(inner, &hostErr):
+		return wrongNameMessage(where, uerr.URL, hostErr), true
+	case errors.As(inner, &certInvalid), errors.As(inner, &verifyErr):
 		reason := inner.Error()
 		if verifyErr != nil {
 			reason = verifyErr.Err.Error()

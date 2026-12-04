@@ -332,6 +332,175 @@ The two new keys cannot be set to 0 to switch the bound off. The server also cap
 connection at 128 concurrent RPCs and 64 KiB of metadata, and REST request headers at
 64 KiB (not configurable).
 
+### `server.certificates.acme.directory_url`
+
+URL, default empty (Let's Encrypt). The ACME directory to request certificates from; set it to
+use an internal ACME CA such as step-ca or an enterprise endpoint. It must be an `https` URL
+without a user name or password. Only valid with `source: acme`.
+
+### `server.certificates.acme.eab_hmac_key_file`
+
+File path, default empty. A file holding the external account binding HMAC key, for an ACME CA
+that requires binding. The key is a secret: keep the file readable by its owner only. Set it
+together with `server.certificates.acme.eab_key_id_file`. Only valid with `source: acme`.
+
+### `server.certificates.acme.eab_key_id_file`
+
+File path, default empty. A file holding the external account binding key id, for an ACME CA that
+requires binding. Set it together with `server.certificates.acme.eab_hmac_key_file`; one without
+the other is refused at start-up. Only valid with `source: acme`.
+
+### `server.certificates.acme.email`
+
+E-mail address, default empty. The contact address registered with the ACME CA, which uses it for
+expiry and problem notices. Only valid with `source: acme`.
+
+### `server.certificates.byo.ca_bundle_file`
+
+File path, default empty. The CA chain (PEM) the server certificate is checked against. Empty
+means the system root certificates. Only valid with `source: byo`.
+
+### `server.certificates.byo.cert_file`
+
+File path, default empty. The server certificate chain (PEM) from your organisation's PKI.
+Required, together with `server.certificates.byo.key_file`, for `source: byo`; start-up is
+refused if either is missing. Only valid with `source: byo`.
+
+### `server.certificates.byo.key_file`
+
+File path, default empty. The private key (PEM) for `server.certificates.byo.cert_file`. Required
+with it for `source: byo`. Only valid with `source: byo`.
+
+### `server.certificates.names`
+
+List of DNS names and IP addresses, default empty. The names clients type to reach the server,
+and the single source of truth for the server's names. Required for `source: private-ca`,
+`source: acme` (which needs at least one real DNS name, not only `localhost` or addresses) and
+`source: byo` (the certificate is checked against every listed name); optional for `proxy`, and
+validated whenever it is present.
+
+Only exact names are accepted. A wildcard (`*.example.com`), a suffix (`.example.com`), a bare
+`*`, an address with a zone or prefix length, the unspecified address, a name with non-ASCII
+characters, and more than 32 entries are refused at start-up, because a private CA that could
+sign for a whole domain could sign for names you never meant. `localhost`, `127.0.0.1` and `::1`
+are always allowed in addition, so list them only when the server is reachable from this machine
+alone; mixing them with real names is refused as ambiguous.
+
+```yaml
+server:
+  certificates:
+    names:
+      - keyorix.lab.example
+      - 10.20.0.5
+```
+
+### `server.certificates.private_ca.ca_lifetime`
+
+Duration, default `5y`. How long the private CA's root and issuer certificates are valid. Same
+syntax as `server.certificates.private_ca.leaf_lifetime`, at most 100 years in every spelling. Must be longer than the leaf lifetime:
+a certificate cannot outlive the CA that signed it. Changing it later does not extend a CA that
+already exists. Only valid with `source: private-ca`.
+
+### `server.certificates.private_ca.export_ca_file`
+
+File path, default empty. When set, the private CA's public root certificate is also written
+here (mode 0644), for example so nginx or Caddy and client machines can trust it. It contains no
+secret. Only valid with `source: private-ca`.
+
+### `server.certificates.private_ca.leaf_lifetime`
+
+Duration, default `90d`. How long each server certificate issued by the private CA is valid.
+Accepts Go durations (`720h`, `2m`) and the forms `90d` (days) and `5y` (365-day years), in
+every spelling at most 398 days (the CA/Browser Forum ceiling for a TLS server certificate).
+Must be longer than zero, longer than `renew_before` and shorter than `ca_lifetime`, or the
+server refuses to start. Short values such as `2m` exist for testing renewal; set
+`renew_before` below it as well (for example `1m`), because the 30-day default would be refused.
+Only valid with `source: private-ca`.
+
+### `server.certificates.private_ca.renew_before`
+
+Duration, default `30d`. How long before a server certificate expires the private CA issues its
+replacement. Same syntax as `server.certificates.private_ca.leaf_lifetime` (at most 100 years). Must be shorter than
+the leaf lifetime, or the certificate would be renewed the moment it is issued.
+Only valid with `source: private-ca`.
+
+### `server.certificates.private_ca.root_key`
+
+`export` or `discard`, default `export` (an absent value is `export`, never `discard`). What
+happens to the private CA's root key once the issuer certificate is signed.
+
+- `export`: the root key is written only as a passphrase-encrypted file at
+  `server.certificates.private_ca.root_key_export_path` (put it on removable media), and exists
+  nowhere else. Keep that file: it is what lets you replace the issuer or re-issue the CA later.
+  The passphrase comes from `server.certificates.private_ca.root_key_passphrase_file` or the
+  `KEYORIX_CA_ROOT_KEY_PASSPHRASE` environment variable.
+- `discard`: the root key is destroyed and cannot be recovered; replacing the CA then means
+  creating a new one and re-trusting it on every client. Choose it only deliberately.
+
+Any other value is refused at start-up. Only valid with `source: private-ca`.
+
+### `server.certificates.private_ca.root_key_export_path`
+
+File path, default empty. Where `server.certificates.private_ca.root_key: export` writes the
+encrypted root key, normally on removable media. Used once, at the first start, when the CA is created:
+it must then be an absolute path to a file that does not exist yet, outside the server's data
+directories (the config file's, the SQLite database's and the key files' directories, and the
+working directory). The file is written 0600, read back and decrypted before the CA is committed.
+The passphrase comes from `KEYORIX_CA_ROOT_KEY_PASSPHRASE` (or `KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE`)
+or from `root_key_passphrase_file`, never from a command-line argument or the config. Without a
+path or a passphrase the CA is not created and the server refuses to start in `private-ca` mode.
+Remove the passphrase source from the box after the first start. Refused together with
+`root_key: discard`, which writes no export. Only valid with `source: private-ca`.
+
+### `server.certificates.private_ca.root_key_passphrase_file`
+
+File path, default empty. A file holding the passphrase that encrypts the exported root key, for a
+start with no terminal. It must be readable by its owner only (mode 0600). The environment
+variable `KEYORIX_CA_ROOT_KEY_PASSPHRASE` is the alternative source. The passphrase is never a
+command-line argument and never a value in the config file. Refused together with
+`root_key: discard`, which writes no export. Only valid with `source: private-ca`.
+
+### `server.certificates.source`
+
+One of `private-ca`, `byo`, `acme` or `proxy`. Absent (the whole `server.certificates` block
+missing) is the legacy behaviour: `server.http.tls` / `server.grpc.tls` certificate files with hot
+reload, or `server.http.tls.auto_cert`. Nothing changes for a config without the block.
+
+The block declares one TLS identity for the server, chosen once (ADR-126). It is separate from
+the per-listener `tls_mode` (the TLS version policy). The block is read and validated at start-up
+and a mistake is refused in plain words. `private-ca` and `byo` are served; `acme` is not wired
+yet (the listeners keep their `server.http.tls` / `server.grpc.tls` files).
+
+With `private-ca`, every enabled listener must have `tls.enabled: true` and `auto_cert` off; its
+`cert_file`/`key_file` are not used (a log line says so) and need not be set. Storage encryption
+must be on: the CA's issuer key is kept in the database encrypted under the data encryption key.
+The first start creates the CA and prints its fingerprint; `keyorix-server admin tls status`
+prints the same block later.
+
+| Source | Meaning | Required |
+|---|---|---|
+| `private-ca` | Keyorix runs a small private CA limited to your names and issues and renews its own server certificate | `server.certificates.names` |
+| `byo` | A certificate and key from your organisation's PKI | `server.certificates.names`, `server.certificates.byo.cert_file`, `server.certificates.byo.key_file` |
+| `acme` | A certificate from an ACME CA (Let's Encrypt, or an internal one) | a domain in `server.certificates.names` |
+| `proxy` | TLS ends at a proxy or load balancer; Keyorix answers only the proxies in cleartext | `server.http.trusted_proxies` |
+
+With `proxy`, every `server.http.trusted_proxies` entry must be an IP address or CIDR network
+without an IPv6 zone, and the list must not match every client: a `/0` network, its IPv4-mapped
+spellings (`::ffff:0.0.0.0/96`), or networks that together cover all IPv4 or all IPv6 addresses
+(`0.0.0.0/1` plus `128.0.0.0/1`) are refused.
+
+Setting any other `server.certificates` key while `source` is empty, or a sub-block for another
+mode (for example `private_ca` under `source: byo`), is refused, because it would be ignored.
+
+```yaml
+server:
+  certificates:
+    source: private-ca
+    names:
+      - keyorix.lab.example
+      - 10.20.0.5
+```
+
 ## storage
 
 ```yaml
@@ -2902,6 +3071,40 @@ role assertion could not be applied.
 > is removed. A groups attribute that is **absent** from the assertion is a no-op
 > (memberships and roles are left as they are), as for a missing OIDC claim — make sure
 > your IdP releases the attribute on every assertion.
+
+### `sso.providers[].token_endpoint_hosts`
+
+List of host names, default empty. Extra hosts an OIDC provider's discovered
+`token_endpoint` may be on, besides the issuer's own host. The token endpoint receives
+the provider's `client_id`, `client_secret` and each login's authorization code, so at
+start-up Keyorix refuses a discovery document whose `token_endpoint` is on any other
+host and skips that provider with a log line naming both hosts. The endpoint must use
+https; plain http is accepted only when the issuer itself is http on loopback (a dev
+setup). Host names are compared case-insensitively and without the port; list host
+names, not URLs.
+
+Set it only for an identity provider that serves its token endpoint from a separate
+domain, for example Amazon Cognito (issuer on `cognito-idp.<region>.amazonaws.com`,
+token endpoint on your `<domain>.auth.<region>.amazoncognito.com` domain):
+
+```yaml
+sso:
+  enabled: true
+  providers:
+    - name: cognito
+      issuer: https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_EXAMPLE
+      client_id: <client id>
+      redirect_url: https://keyorix.example.com/auth/sso/cognito/callback
+      token_endpoint_hosts:
+        - example.auth.eu-west-1.amazoncognito.com
+```
+
+The code exchange itself runs on the same guarded client as discovery: it never dials
+169.254.0.0/16 or fe80::/10 directly (including the shared cloud metadata address
+169.254.169.254) and follows a redirect only to the same host and port, never from https
+to http. That tier does not cover every metadata address (for example AWS's IPv6
+`fd00:ec2::254`), and with an egress proxy the guard applies to the proxy; see
+`docs/security/egress-inventory.md`.
 
 ## membership
 

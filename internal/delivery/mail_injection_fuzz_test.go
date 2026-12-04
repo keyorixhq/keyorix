@@ -198,6 +198,11 @@ func FuzzMailSetupLinkInjection(f *testing.F) {
 	seed("r@x.example", "A\x00B", "I\x00", "m\x00", "s", "https://x.example/s")
 	// Link field (href + visible text in HTML part).
 	seed("r@x.example", "A", "I", "m", "s", "https://x.example/s\r\nLocation: http://evil.example")
+	// HTML-level injection: markup and attribute breakouts must reach the HTML part escaped.
+	seed("r@x.example", "A", "I", "<b>x</b><script>1</script>", "s", "https://x.example/s")
+	seed("r@x.example", "A", "I", "m", "s", "https://x.example/s\" onmouseover=\"1")
+	seed("r@x.example", "<img src=x onerror=1>", "I", "m", "s", "https://x.example/s")
+	seed("r@x.example", "A", "<i>I</i>", "m", "<u>s</u>", "https://x.example/s")
 
 	f.Fuzz(func(t *testing.T, recipient, display, install, message, summary, link string) {
 		req := ports.SetupLinkRequest{
@@ -226,6 +231,15 @@ func FuzzMailSetupLinkInjection(f *testing.F) {
 		benign, err := parseStructure(benignRaw)
 		if err != nil {
 			t.Fatalf("benign baseline unparseable: %v", err)
+		}
+
+		// HTML part: hostile text may only add escaped characters, never tags or attribute
+		// quotes. The benign request has the same optional-field shape, so its tag and quote
+		// counts are the baseline.
+		_, hh := renderBody(req)
+		_, bh := renderBody(benignFor(req))
+		if strings.Count(hh, "<") != strings.Count(bh, "<") || strings.Count(hh, "\"") != strings.Count(bh, "\"") {
+			t.Fatalf("HTML injection: markup or quote reached the HTML part unescaped\nhostile: %s\nbenign:  %s", hh, bh)
 		}
 
 		if why := hostile.injectionVs(benign); why != "" {

@@ -154,8 +154,8 @@ func collectDoctorReport(ctx context.Context) *doctorReport {
 		return rep
 	}
 	rep.Server = serverURL
-	caFile, caSource := resolveCAFile()
-	rep.add(doctorConfigCheck(serverURL, tokenSource, caFile, caSource))
+	caFile, caSource, caPin := resolveCATrust()
+	rep.add(doctorConfigCheck(serverURL, tokenSource, caFile, caSource, caPin))
 
 	client, err := newAPIClient(serverURL, token)
 	if err != nil {
@@ -167,7 +167,7 @@ func collectDoctorReport(ctx context.Context) *doctorReport {
 	}
 
 	reachable := doctorReachable(ctx, rep, client, serverURL)
-	doctorTLS(ctx, rep, serverURL, caFile, reachable)
+	doctorTLS(ctx, rep, serverURL, caFile, caPin, reachable)
 	versionOK := doctorVersionAndClock(ctx, rep, client, token, reachable)
 	authOK := doctorAuth(ctx, rep, client, token, reachable && versionOK)
 	doctorAudit(ctx, rep, client, authOK)
@@ -195,7 +195,7 @@ func skipRest(rep *doctorReport, after string) {
 
 // doctorConfigCheck describes the settings the CLI would use. tokenSource is the source the
 // shared resolver reported (resolveServerAndTokenSource), never the token itself.
-func doctorConfigCheck(serverURL, tokenSource, caFile, caSource string) (string, string, string, string) {
+func doctorConfigCheck(serverURL, tokenSource, caFile, caSource, caPin string) (string, string, string, string) {
 	var parts []string
 	srcServer := "the credentials file"
 	if os.Getenv("KEYORIX_SERVER") != "" {
@@ -207,7 +207,13 @@ func doctorConfigCheck(serverURL, tokenSource, caFile, caSource string) (string,
 	} else {
 		parts = append(parts, "token from "+tokenSource)
 	}
-	if caFile != "" {
+	if caFile != "" && caPin != "" {
+		parts = append(parts, fmt.Sprintf("CA pinned at login, fingerprint %s, in %s (from %s)", cliout.SanitizeForTerminal(caPin), cliout.SanitizeForTerminal(caFile), caSource))
+		if _, err := apiclient.LoadPinnedCA(caFile, caPin); err != nil {
+			return "config", doctorFail, strings.Join(parts, "; ") + ": " + err.Error(),
+				"log in again with `keyorix login --ca-fingerprint <fingerprint>`, using the CA fingerprint from the server's administrator"
+		}
+	} else if caFile != "" {
 		parts = append(parts, fmt.Sprintf("CA file %s (from %s)", cliout.SanitizeForTerminal(caFile), caSource))
 		if _, err := apiclient.LoadCAPool(caFile); err != nil {
 			return "config", doctorFail, strings.Join(parts, "; ") + ": " + err.Error(),
@@ -251,7 +257,7 @@ func doctorReachable(ctx context.Context, rep *doctorReport, client *apiclient.C
 	}
 }
 
-func doctorTLS(ctx context.Context, rep *doctorReport, serverURL, caFile string, reachable bool) {
+func doctorTLS(ctx context.Context, rep *doctorReport, serverURL, caFile, caPin string, reachable bool) {
 	u, err := url.Parse(serverURL)
 	if err != nil {
 		rep.add("tls", doctorSkip, "invalid server URL", "")
@@ -280,9 +286,11 @@ func doctorTLS(ctx context.Context, rep *doctorReport, serverURL, caFile string,
 		return
 	}
 	chain := describeChain(tr.Chain)
+	if caPin != "" {
+		tr.TrustSource = "the CA pinned at login (" + caPin + ")"
+	}
 	if !tr.Verified {
-		rep.add("tls", doctorFail, fmt.Sprintf("the certificate does not verify against %s: %s%s", tr.TrustSource, tr.VerifyError, chain),
-			"if the server uses a private CA, trust it with `keyorix config set ca_file <ca.pem>` (or --ca-file); otherwise fix the certificate on the server (name, expiry, intermediate certificates)")
+		doctorTLSUnverified(rep, tr, serverURL, caPin, chain)
 		return
 	}
 	version := tr.TLSVersion
@@ -307,6 +315,71 @@ func doctorTLS(ctx context.Context, rep *doctorReport, serverURL, caFile string,
 		}
 	}
 	rep.add("tls", doctorPass, detail, "")
+}
+
+// doctorTLSUnverified explains a chain that does not verify, in the words of ADR-126 2.11.
+// A fingerprint is printed only so the operator can compare it; nothing offers to trust it.
+func doctorTLSUnverified(rep *doctorReport, tr apiclient.TLSReport, serverURL, caPin, chain string) {
+	verdict := fmt.Sprintf("the certificate does not verify against %s", tr.TrustSource)
+	fp := cliout.SanitizeForTerminal(tr.PresentedCAFingerprint)
+	switch {
+	case caPin != "" && tr.UnknownAuthority:
+		now := "a chain this CLI could not read"
+		if fp != "" {
+			now = "a CA with fingerprint " + fp
+		}
+		rep.add("tls", doctorFail, fmt.Sprintf("the server's CA changed: this is either a CA rotation or an attack. "+
+			"Pinned at login: %s; the server now presents %s%s", caPin, now, chain),
+			"ask the server's administrator for the current CA fingerprint and compare; only for a planned CA rotation, "+
+				"run `keyorix login --ca-fingerprint <new fingerprint>`; otherwise do not continue: someone may be between you and the server")
+	case tr.UnknownAuthority && tr.PresentedCAKind == apiclient.PresentedRootCA:
+		rep.add("tls", doctorFail, fmt.Sprintf("%s: this CA is not trusted on this machine. Its fingerprint is %s; "+
+			"compare it with the fingerprint the server's administrator gives you (the server prints it when it creates its CA)%s", verdict, fp, chain),
+			"then run `keyorix login --ca-fingerprint <fingerprint>` with the administrator's fingerprint, or trust a CA file your organisation gives you with `keyorix config set ca_file <ca.pem>` (or --ca-file)")
+	case tr.UnknownAuthority && tr.PresentedCAKind == apiclient.PresentedSelfSignedCert:
+		rep.add("tls", doctorFail, fmt.Sprintf("%s: the server uses a self-signed certificate (fingerprint %s, shown to compare)%s", verdict, fp, chain),
+			"get the server's certificate file from its administrator and trust it with `keyorix config set ca_file <server.crt>` (or --ca-file)")
+	case tr.NameMismatch != "" && tr.NameFromSystemRoots:
+		// Trust is the system roots, so the certificate's names prove nothing about the server
+		// the user meant: no URL to "use" comes from it.
+		rep.add("tls", doctorFail, fmt.Sprintf("%s: %s%s", verdict, tr.NameMismatch, chain),
+			fmt.Sprintf("ask the server's administrator for the correct server URL and to check the server's certificate names (server.certificates.names); the host you connected to is %s",
+				cliout.SanitizeForTerminal(hostOf(serverURL))))
+	case tr.NameMismatch != "":
+		rep.add("tls", doctorFail, fmt.Sprintf("%s: %s%s", verdict, tr.NameMismatch, chain),
+			fmt.Sprintf("%s, or ask the server's administrator to add %s to the server's certificate names (server.certificates.names)",
+				suggestServerURL(serverURL, tr.Chain), cliout.SanitizeForTerminal(hostOf(serverURL))))
+	default:
+		rep.add("tls", doctorFail, fmt.Sprintf("%s: %s%s", verdict, tr.VerifyError, chain),
+			"if the server uses a private CA, trust it with `keyorix config set ca_file <ca.pem>` (or --ca-file); otherwise fix the certificate on the server (name, expiry, intermediate certificates)")
+	}
+}
+
+// suggestServerURL is "use <serverURL with the leaf's first name>" for a name mismatch.
+func suggestServerURL(serverURL string, chain []apiclient.CertInfo) string {
+	if len(chain) == 0 {
+		return "use a server URL with one of the certificate's names"
+	}
+	names := append(append([]string{}, chain[0].DNSNames...), chain[0].IPs...)
+	u, err := url.Parse(serverURL)
+	if len(names) == 0 || err != nil {
+		return "use a server URL with one of the certificate's names"
+	}
+	host := cliout.SanitizeForTerminal(names[0])
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if p := u.Port(); p != "" {
+		host += ":" + p
+	}
+	return fmt.Sprintf("use %s://%s", u.Scheme, host)
+}
+
+func hostOf(serverURL string) string {
+	if u, err := url.Parse(serverURL); err == nil {
+		return u.Hostname()
+	}
+	return serverURL
 }
 
 func describeChain(chain []apiclient.CertInfo) string {

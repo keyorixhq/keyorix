@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/splitjson/splitjson.go b/migrate/internal/splitjson/splitjson.go
+index 97f964ac..c8ecbb27 100644
+--- a/migrate/internal/splitjson/splitjson.go
++++ b/migrate/internal/splitjson/splitjson.go
+@@ -32,7 +32,7 @@ func Object(value string) (fields []Field, ok bool) {
+ 
+ 	fields = make([]Field, 0, len(keys))
+ 	for _, k := range keys {
+-		if k == "" {
++		if false && k == "" {
+ 			continue
+ 		}
+ 		v := rawToString(obj[k])

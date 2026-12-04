@@ -32,6 +32,19 @@ const maxCAFileBytes = 1 << 20
 // that should not sit in a trust path), or is writable by group or others (anyone who can
 // write it can make this CLI trust their server).
 func LoadCAPool(path string) (*x509.CertPool, error) {
+	certs, err := loadCACerts(path)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	for _, c := range certs {
+		pool.AddCert(c)
+	}
+	return pool, nil
+}
+
+// loadCACerts is LoadCAPool's reader: the same checks, returning the certificates.
+func loadCACerts(path string) ([]*x509.Certificate, error) {
 	// regularfile.Open opens with O_NONBLOCK (a plain open(2) of a FIFO blocks until a
 	// writer appears) and refuses a non-regular file on the opened descriptor.
 	f, info, err := regularfile.Open("read CA file", path)
@@ -55,8 +68,7 @@ func LoadCAPool(path string) (*x509.CertPool, error) {
 		return nil, fmt.Errorf("CA file %s is larger than %d bytes", path, maxCAFileBytes)
 	}
 
-	pool := x509.NewCertPool()
-	certs := 0
+	var certs []*x509.Certificate
 	for rest := data; ; {
 		var block *pem.Block
 		block, rest = pem.Decode(rest)
@@ -73,13 +85,12 @@ func LoadCAPool(path string) (*x509.CertPool, error) {
 		if err != nil {
 			return nil, fmt.Errorf("CA file %s: parse certificate: %w", path, err)
 		}
-		pool.AddCert(cert)
-		certs++
+		certs = append(certs, cert)
 	}
-	if certs == 0 {
+	if len(certs) == 0 {
 		return nil, fmt.Errorf("CA file %s: no PEM certificate found", path)
 	}
-	return pool, nil
+	return certs, nil
 }
 
 // NewHardenedHTTPClientWithCAFile is NewHardenedHTTPClient with its TLS root pool built
@@ -92,16 +103,41 @@ func NewHardenedHTTPClientWithCAFile(caFile string) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newHardenedHTTPClientWithPool(pool, nil)
+}
+
+// newHardenedHTTPClientWithPool is NewHardenedHTTPClient trusting exactly pool. wrapErr,
+// when set, rewrites a transport error (the pinned client turns an unknown-authority
+// verdict into PinnedCAChangedError); it never turns an error into a success.
+func newHardenedHTTPClientWithPool(pool *x509.CertPool, wrapErr func(error) error) (*http.Client, error) {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("keyorix: http.DefaultTransport is not an *http.Transport")
+	}
+	if wrapErr == nil {
+		wrapErr = wrapUntrustedName(pool)
 	}
 	transport := base.Clone()
 	transport.TLSClientConfig = &tls.Config{
 		RootCAs:    pool,
 		MinVersion: tls.VersionTLS12,
 	}
+	var rt http.RoundTripper = &errWrapTransport{base: transport, wrap: wrapErr}
 	c := NewHardenedHTTPClient()
-	c.Transport = &cappingTransport{base: transport}
+	c.Transport = &cappingTransport{base: rt}
 	return c, nil
+}
+
+// errWrapTransport passes every request through and rewrites only a non-nil error.
+type errWrapTransport struct {
+	base http.RoundTripper
+	wrap func(error) error
+}
+
+func (t *errWrapTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return resp, t.wrap(err)
+	}
+	return resp, nil
 }

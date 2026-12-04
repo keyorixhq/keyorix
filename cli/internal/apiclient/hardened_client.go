@@ -50,7 +50,7 @@ var ErrResponseTooLarge = errors.New("keyorix: response body exceeds the maximum
 func NewHardenedHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout:       requestTimeout,
-		Transport:     &cappingTransport{base: http.DefaultTransport},
+		Transport:     &cappingTransport{base: &errWrapTransport{base: http.DefaultTransport, wrap: wrapUntrustedName(nil)}},
 		CheckRedirect: refuseRedirect,
 	}
 }

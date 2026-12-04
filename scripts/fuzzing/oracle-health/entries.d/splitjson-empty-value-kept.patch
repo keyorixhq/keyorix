@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/splitjson/splitjson.go b/migrate/internal/splitjson/splitjson.go
+index 97f964ac..a145c2ad 100644
+--- a/migrate/internal/splitjson/splitjson.go
++++ b/migrate/internal/splitjson/splitjson.go
+@@ -36,7 +36,7 @@ func Object(value string) (fields []Field, ok bool) {
+ 			continue
+ 		}
+ 		v := rawToString(obj[k])
+-		if v == "" {
++		if false && v == "" {
+ 			continue
+ 		}
+ 		fields = append(fields, Field{Key: k, Value: v})

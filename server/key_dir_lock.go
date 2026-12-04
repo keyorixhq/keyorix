@@ -13,6 +13,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/serverguard"
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // keyInitLockWait bounds how long a replica waits for a sibling holding the
@@ -154,11 +155,21 @@ func refuseKeyGenerationOverEncryptedData(cfg *config.Config) error {
 	if sqlDB, e := db.DB(); e == nil {
 		defer func() { _ = sqlDB.Close() }()
 	}
+	return refuseKeyGenerationOverEncryptedDataIn(db, cfg.Storage.Encryption.DEKPath)
+}
+
+// refuseKeyGenerationOverEncryptedDataIn is refuseKeyGenerationOverEncryptedData
+// on an open database. A database it cannot read refuses too (#5095).
+func refuseKeyGenerationOverEncryptedDataIn(db *gorm.DB, dekPath string) error {
 	// A recorded DEK epoch means a replica already generated this deployment's
 	// DEK (before any secret exists too). A replica with its own empty key
 	// directory must stop here, before Initialize writes a second set of key
 	// files that the epoch guard would only reject afterwards.
-	if db.Migrator().HasTable(&models.SystemMetadata{}) {
+	hasMetadata, err := tableprobe.Exists(db, &models.SystemMetadata{})
+	if err != nil {
+		return fmt.Errorf("failed to check for an existing DEK epoch: %w", err)
+	}
+	if hasMetadata {
 		var epoch bool
 		if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM system_metadata WHERE "key" = ?)`, encryption.DEKEpochMetadataKey).Scan(&epoch).Error; err != nil {
 			return fmt.Errorf("failed to check for an existing DEK epoch: %w", err)
@@ -166,10 +177,14 @@ func refuseKeyGenerationOverEncryptedData(cfg *config.Config) error {
 		if epoch {
 			return fmt.Errorf("no wrapped DEK at %q, but the database already records a DEK epoch (another replica generated the deployment's DEK): refusing to generate a new DEK. "+
 				"With storage.encryption.key_dir_lock: database every replica must read the same key files (one shared volume, or the same mounted Secret); "+
-				"copy the key set from a running replica or restore it from backup (docs/multi-replica-keys.md)", cfg.Storage.Encryption.DEKPath)
+				"copy the key set from a running replica or restore it from backup (docs/multi-replica-keys.md)", dekPath)
 		}
 	}
-	if !db.Migrator().HasTable(&models.SecretVersion{}) {
+	hasVersions, err := tableprobe.Exists(db, &models.SecretVersion{})
+	if err != nil {
+		return fmt.Errorf("failed to check for existing encrypted data: %w", err)
+	}
+	if !hasVersions {
 		return nil
 	}
 	// Raw, not db.Model: GORM's soft-delete scope would skip deleted rows, which
@@ -181,7 +196,7 @@ func refuseKeyGenerationOverEncryptedData(cfg *config.Config) error {
 	if exists {
 		return fmt.Errorf("no wrapped DEK at %q, but the database already holds encrypted secret versions: refusing to generate a new DEK. "+
 			"With storage.encryption.key_dir_lock: database every replica must read the same key files (one shared volume, or the same mounted Secret); "+
-			"copy the key set from a running replica or restore it from backup (docs/multi-replica-keys.md)", cfg.Storage.Encryption.DEKPath)
+			"copy the key set from a running replica or restore it from backup (docs/multi-replica-keys.md)", dekPath)
 	}
 	return nil
 }

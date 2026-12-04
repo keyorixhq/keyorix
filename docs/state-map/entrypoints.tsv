@@ -343,6 +343,8 @@ cli	keyorix system info	cli/cmd/system.go	<expr>	D	system.go:57 systemInfoCmd.Ru
 cli	keyorix system init	cli/cmd/systeminit.go	runSystemInit	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix system role-expiry-check	cli/cmd/system.go	<expr>	D	system.go:116 systemRoleExpiryCheckCmd.RunE makes exactly one call, client.RunRoleExpiryCheckWithResponse, a single POST that triggers a server-side job; no sequential client-side writes.
 cli	keyorix system token-expiry-check	cli/cmd/system.go	<expr>	D	system.go:154 systemTokenExpiryCheckCmd.RunE makes exactly one call, client.RunTokenExpiryCheckWithResponse, a single POST that triggers a server-side job; no sequential client-side writes.
+cli	keyorix tls	server/admin/tls_status.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
+cli	keyorix tls status	server/admin/tls_status.go	runAdminTLSStatus	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix trust	cli/cmd/trust.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
 cli	keyorix trust keygen	cli/cmd/trust.go	<expr>	C	cli/cmd/trust.go:124-129 writes private.pem then public.pem via two independent securefiles writes; a crash between leaves an orphaned private key with no public key -- a local air-gapped signing-key artifact, not corrupted server state; operator reruns with --force to complete, or discards and starts over.
 cli	keyorix usage	cli/cmd/usage.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)

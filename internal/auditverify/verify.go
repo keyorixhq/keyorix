@@ -336,7 +336,12 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 		// Not stepped over: the walk broke at the gap (and the checkpoints
 		// written since are bound to the seal), so this explains it.
 		why := "the audit seal record cannot be trusted: " + seals.problem
-		if result.Verdict == VerdictBroken {
+		switch {
+		case result.Verdict == VerdictBroken && seals.staleKey:
+			// The stale key explains the break at the sealed gap, so it
+			// leads; the verdict is unchanged (#4922).
+			result.Reason = why + " (" + result.Reason + ")"
+		case result.Verdict == VerdictBroken:
 			result.Reason += " (" + why + ")"
 		}
 		result.escalate(VerdictBroken, why)

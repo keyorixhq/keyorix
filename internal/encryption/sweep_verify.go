@@ -105,6 +105,7 @@ func sweptTableReaders(nodeProject map[uint]uint) []sweptTableReader {
 		readSweptDynamicSecretConfigs,
 		readSweptDynamicSecretLeases,
 		readSweptNotificationChannels,
+		readSweptTLSCA,
 	}
 }
 
@@ -304,7 +305,7 @@ func readSweptNotificationChannels(tx *gorm.DB, after uint, limit int) ([]sweptC
 // verifySweptRows must open.
 func (r *SweepResult) sweptRowCount() int {
 	return r.SecretVersionsSwept + r.APITokensSwept + r.APIClientsSwept + r.AccountResetsSwept +
-		r.MFASecretsSwept + r.DynamicSecretConfigsSwept + r.DynamicSecretLeasesSwept + r.NotificationChannelsSwept
+		r.MFASecretsSwept + r.DynamicSecretConfigsSwept + r.DynamicSecretLeasesSwept + r.NotificationChannelsSwept + r.TLSCAsSwept
 }
 
 // verifySweepBeforeCommit runs verifySweptRows and checks its count against
