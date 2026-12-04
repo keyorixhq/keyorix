@@ -318,6 +318,18 @@ func TestAsk_Option1IsLocalhostOnly(t *testing.T) {
 	}
 }
 
+// Option 0 is the explicit way to the legacy self-signed certificate on a terminal:
+// no choice, no error, and the question names it as the default of this release.
+func TestAsk_Option0KeepsTheSelfSignedCertificate(t *testing.T) {
+	c, out, err := askWith(t, "0\n", nil)
+	if err != nil || c != nil {
+		t.Fatalf("answer 0: choice %+v err %v", c, err)
+	}
+	if !strings.Contains(out, "0) Keep the self-signed certificate") || !strings.Contains(out, "the default in this release") {
+		t.Fatalf("the question does not offer the legacy answer:\n%s", out)
+	}
+}
+
 func TestAsk_Option2AsksAndOffersNamesButGuessesNone(t *testing.T) {
 	c, out, err := askWith(t, "2\nkeyorix.lab.example, 10.20.0.5\n", []string{"host1.lab", "10.20.0.5"})
 	if err != nil {
@@ -338,7 +350,7 @@ func TestAsk_Option2AsksAndOffersNamesButGuessesNone(t *testing.T) {
 func TestAsk_RefusalsAndFailClosedOnEOF(t *testing.T) {
 	cases := []struct{ name, answers, want string }{
 		{"EOF before an answer", "", "no answer"},
-		{"garbage three times", "x\nfoo\n9\n", "1 to 5"},
+		{"garbage three times", "x\nfoo\n9\n", "0 to 5"},
 		{"acme is not available", "3\n", "acme is not available"},
 		{"wildcard name", "2\n*.lab.example\n*.lab.example\n*.lab.example\n", "wildcard"},
 		{"proxy without addresses", "4\n\n\n\n", "trusted_proxies"},
@@ -411,6 +423,12 @@ func TestResolveCertChoice(t *testing.T) {
 	c, defaulted, out, err = resolve(certFlags{}, nil, false, false, true, "4\n10.0.0.5\n")
 	if err != nil || defaulted || c.Mode != config.CertSourceProxy || !strings.Contains(out, "How will clients reach this server?") {
 		t.Fatalf("TTY: %+v defaulted=%v err=%v\n%s", c, defaulted, err, out)
+	}
+	// Answer 0 on a terminal keeps the legacy self-signed default: the same result as
+	// no flags and no terminal, so README, QUICK_START and quickstart-60s stay right.
+	c, defaulted, out, err = resolve(certFlags{}, nil, false, false, true, "0\n")
+	if err != nil || !defaulted || c != nil || !strings.Contains(out, "How will clients reach this server?") {
+		t.Fatalf("TTY answer 0: %+v defaulted=%v err=%v\n%s", c, defaulted, err, out)
 	}
 	// Flags win over a terminal: nothing is asked.
 	c, _, out, err = resolve(certFlags{mode: "private-ca", names: []string{"localhost"}}, nil, false, false, true, "")

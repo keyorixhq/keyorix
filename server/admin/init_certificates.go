@@ -260,8 +260,9 @@ func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, in
 	case choice != nil:
 		return choice, false, choice.check()
 	case interactive && len(tlsDNSNames) == 0:
+		// A nil choice without an error is answer 0: the legacy default, chosen on purpose.
 		choice, err = askCertChoice(bufio.NewReader(in), out, machineNames())
-		return choice, false, err
+		return choice, err == nil && choice == nil, err
 	}
 	// The legacy self-signed default (ADR-126 section 3: private-ca is opt-in until
 	// the verifier matrix passes). --tls-dns-name alone chooses it too.
@@ -275,6 +276,7 @@ const legacyDefaultNote = "Certificates: self-signed certs/server.crt (the defau
 // ---- the question ----
 
 const certQuestion = `How will clients reach this server?
+  0) Keep the self-signed certificate (the default in this release) -> certs/server.crt
   1) Only from this machine                         -> private-ca, names: localhost
   2) On a LAN or air-gapped network (name or IP)    -> private-ca, you give the names
   3) From the internet at a public domain           -> acme (not available yet)
@@ -319,13 +321,15 @@ func askValid(in *bufio.Reader, out io.Writer, prompt string, accept func(string
 }
 
 // askCertChoice runs the ADR-126 2.2 question. suggested are the machine's own
-// names and addresses: shown for option 2, never applied.
+// names and addresses: shown for option 2, never applied. Answer 0 returns a nil
+// choice and no error: the legacy self-signed default. The PR that flips the
+// default removes that answer.
 func askCertChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certChoice, error) {
 	_, _ = fmt.Fprint(out, certQuestion)
 	var pick string
-	_, err := askValid(in, out, "Choose 1 to 5: ", func(a string) error {
-		if len(a) != 1 || a[0] < '1' || a[0] > '5' {
-			return fmt.Errorf("answer with a number from 1 to 5")
+	_, err := askValid(in, out, "Choose 0 to 5: ", func(a string) error {
+		if len(a) != 1 || a[0] < '0' || a[0] > '5' {
+			return fmt.Errorf("answer with a number from 0 to 5")
 		}
 		pick = a
 		return nil
@@ -335,6 +339,8 @@ func askCertChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certCh
 	}
 	var c *certChoice
 	switch pick {
+	case "0":
+		return nil, nil
 	case "1":
 		c, err = choiceFromFlags(certFlags{mode: config.CertSourcePrivateCA, names: []string{"localhost"}})
 	case "2":

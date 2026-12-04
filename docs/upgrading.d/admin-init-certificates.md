@@ -7,7 +7,9 @@ same secure baseline as before, with a self-signed `certs/server.crt` and `certs
 prints a short note on how to choose another source. `private-ca` stays opt-in until the verifier
 matrix of ADR-126 §3 (e2e VM and browsers) has passed.
 
-- **On a terminal** init asks one question: only this machine, a LAN or air-gapped network (it
+- **On a terminal** init asks one question. Answer `0` keeps the self-signed certificate, the
+  default in this release (the README, QUICK_START and quickstart-60s steps need that answer).
+  The other answers are: only this machine, a LAN or air-gapped network (it
   asks the names and offers this machine's name and addresses, but never picks one for you), a
   proxy that does TLS (it asks the proxy addresses), or your organisation's certificate (it asks
   the files and checks them now). The public-internet (ACME) answer is refused until the server
@@ -30,7 +32,9 @@ matrix of ADR-126 §3 (e2e VM and browsers) has passed.
   `--secure-files` or an existing config, and `--tls-dns-name` together with `--certificates`.
 
 **Unchanged.** Existing scripts that run `admin init` without flags, or with `--tls-dns-name`,
-get the same config and certificate files as before; no action is needed. An existing config is
+get the same config and certificate files as before; no action is needed. A person who runs a
+bare `admin init` at a terminal now sees the question above and answers `0` for the same result.
+An existing config is
 never changed by init. `admin init --secure-files` keeps generating the self-signed pair, except
 for a config that declares `server.certificates.source`, where it generates none (the server
 supplies or validates the certificate). The container entrypoint gains an opt-in
