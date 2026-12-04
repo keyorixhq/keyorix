@@ -2,7 +2,9 @@
 
 **Status:** Accepted (2026-12-03; proposed 2026-12-02, PG-AUDIT-WITNESS-DESIGN-1). Decisions D1-D4
 are recorded in "Decisions" below. Nothing in this ADR is implemented. Until it is, the section "What `audit verify` proves on
-PostgreSQL today" is the statement for pilot customers.
+PostgreSQL today" is the statement for pilot customers. Amendment 1 (2026-12-04, PROPOSED, needs
+Andrei's OK) adds the threat model per option, write timing, deployments without shared storage
+and the migration of existing PostgreSQL installs; it changes none of D1-D4.
 **Date:** 2026-12-02
 **Origin:** #5016 (the audit high-water witness is SQLite only; a whole-trail rollback on PostgreSQL
 is undetectable). Andrei's decision of 2026-12-02 on #5005 keeps the witness SQLite only for now and
@@ -281,3 +283,128 @@ above already matches them; none reverses the Proposed text.
 | D2 | Start refusal when the configured directory is unreadable (§5.4 row 1) rather than `not_proven` | Refuse. The operator turned it on; a silently unmounted volume must not turn rollback detection off |
 | D3 | Flag name `--anchor-dir` (the brief's working name was `--witness`) | `--anchor-dir`: it reads the same files `--anchor` reads |
 | D4 | Step 6 (Object Lock publication) in scope for the pilot | No; directory first, then evidence-store reuse when a pilot asks |
+
+## Amendment 1 (2026-12-04, PROPOSED — needs Andrei's OK): threat model, write timing, no shared storage, migration
+
+**Status:** Proposed by AUDIT-PG-WITNESS-ADR-1. It refines option (b); it does not reopen D1-D4. It
+answers the questions of the #5016 design brief that the text above leaves implicit. Facts checked
+on main at `ccd8cf36c` (2026-12-04).
+
+### A1.1 Threat model
+
+The attacker this ADR is about: **an attacker with DB restore rights**, i.e. someone who can put
+an older copy of the Keyorix database back (a DBA, a backup operator, a cloud console user who can
+restore a volume snapshot or run point-in-time recovery), and who holds no Keyorix key material and
+has no shell on a replica. Two stronger attackers bound the claim:
+
+- **T1, DB restore rights only** (the case above).
+- **T2, T1 plus write access to wherever the reference lives** (the same storage admin, or the
+  reference sits in the same snapshot domain as the database).
+- **T3, root on a Keyorix replica**: holds the KEK, so can sign checkpoints, marks and anchors
+  (ADR-116's key-on-host limit). No option below stops T3 for events that have not yet left the
+  host; only copies already off the host, and RFC 3161 tokens, bind T3.
+
+Residual risk per option (what a whole-trail rollback still gets past):
+
+| Option | Where the reference lives | Residual against T1 | Residual against T2 | Residual against T3 |
+|---|---|---|---|---|
+| (a) Witness file on a shared volume (NFS, RWX), one file overwritten in place | Outside the database, on a mount every replica sees | Events after the last mark advance (one checkpoint interval). Plus: a replica that loses a rename race or reads a stale NFS cache can leave a lower mark in place (the read-modify-write problem of §4) | **Total**: one `rm`, or a restore of that volume, and absence reads as "no witness yet" | Total |
+| (b) Published anchors in an operator directory (this ADR) | One immutable file per checkpoint, on a volume outside the database's snapshot domain | Events after the newest published anchor (one checkpoint interval, `audit_checkpoints.schedule`) | Rolling back the database and the directory to the same point is not detected online. Deleting only the newest files falls back to older ones (a wider window, not a miss). Deleting all of them is BROKEN (marker event, §5.4) unless the database is also rolled back to before the marker | Total for anchors still only on the host; anchors already copied off the host and RFC 3161 tokens still bind |
+| (b+) As (b), plus a copy to a write-once sink the operator already runs (an S3 Object Lock bucket through `internal/evidencesink`, `lock_mode: compliance`; optical or tape) | The directory and a WORM copy | As (b) | Only the window between the newest anchor and its WORM upload: a WORM copy cannot be removed or rolled back within its retention | Anchors already uploaded bind; newer ones T3 can forge |
+| (c) Second PostgreSQL database or schema with separate credentials | Another database | **Another schema or database on the same cluster: total** (a cluster snapshot or PITR restores both together). Another cluster: as (b) | Total if the second cluster is restored too. Its credentials are in the Keyorix config on every replica, so whoever holds a replica's config holds both | Total |
+| (e) External signed checkpoint the operator exports on a schedule (`admin audit export-checkpoint` from cron, files taken off the host): today's documented workaround | Wherever the operator's job puts the files | Events after the newest export (the cron interval, independent of the checkpoint interval). A missed or failing job widens it silently: nothing in Keyorix notices | As (b) while the files stay on the host; as (b+) once they are on WORM | As (b) |
+| (d) Nothing (today, the default) | — | Total for a rollback made with every server stopped | Total | Total |
+
+**Why (b) stays the choice (D1):** it is the only option whose residual against T1 is bounded by a
+setting Keyorix controls (the checkpoint interval) and whose failures are visible in Keyorix
+(§5.4); its T2 residual shrinks to an upload window by adding (b+) without changing the format.
+(e) has (b)'s format and verifier but neither publication nor an online read: it is (b) without the
+server's half, and stays the documented interim. (c) is either useless (same cluster) or (b) with a
+database where a directory would do.
+
+### A1.2 Who writes, when, and what if the write fails
+
+- **Writer:** the server process that holds `WithAuditCheckpointLock` for the checkpoint
+  (`internal/storage/store/local_audit_checkpoint_lock.go`: a process mutex, plus
+  `pg_advisory_lock` on PostgreSQL). That lock already makes one writer per checkpoint across
+  replicas; publication adds no lock and no sole-writer role of its own.
+- **When:** after the checkpoint row is committed **and** after `advanceAuditHighWater`'s
+  compare-and-set has stored the mark (`internal/core/audit_checkpoint.go`), still inside the lock,
+  at the point where the SQLite witness file is written today. **Not in the same transaction**: a
+  file system write cannot join a database transaction, and publishing before the commit would
+  leave an anchor for a checkpoint that rolled back, which every later verification reads as a
+  truncation (a false BROKEN nobody can clear). Publishing after the commit has the opposite
+  failure, a checkpoint without its anchor, which only widens the window.
+- **Catch-up at start (added by this amendment):** after `SeedAuditWatermark`, a server with the
+  directory configured publishes the newest stored checkpoint when no file of that name exists (the
+  `O_EXCL` identical-bytes rule of §5.1 makes this idempotent across replicas). It closes the crash
+  gap between commit and publication, and coverage starts when publication is turned on rather than
+  at the next scheduled checkpoint (up to 24 h later by default).
+- **The write fails** (full disk, a volume unmounted after the start, permissions): the checkpoint
+  stands, and **audit writes and secret operations are not refused**. Refusing audit writes would
+  make a full or unmounted volume an outage of every audited read (audit before disclosure), and
+  would let anyone who can fill that volume deny service. The named behaviour: online `audit
+  verify` reports `not_proven` ("the newest checkpoint was not published since <time>"); offline
+  `verify-audit --anchor-dir` reports INDETERMINATE (exit 2) when no anchor authenticates;
+  `admin validate` warns; a counter metric counts failures. Fail closed applies to **reading**
+  (D2: a configured directory that is missing or unreadable at start refuses the start), not to
+  writing.
+
+### A1.3 Several replicas, and operators without shared storage
+
+With one shared directory (an NFS/RWX mount, or a sync job into one place) every anchor lands in
+one set and any replica reads the newest. Without one, each replica publishes into its own local
+directory only the checkpoints it wrote under the lock:
+
+| Deployment | What is detected | Residual |
+|---|---|---|
+| One host, the directory on another volume than the database | As (b) | A snapshot of the whole host (both volumes together) rolls both back: T2. Put the directory on a volume the database's snapshot policy does not include, and copy it off the host |
+| Several replicas, a local directory each, no shared mount | Online: each replica catches a rollback to before the newest anchor **in its own directory**. Offline: an auditor who collects every replica's directory into `--anchor-dir` gets the full set | A rollback to a point between one replica's newest anchor and another's is caught only by the replica holding the newer one, at its next start or full verification. A replica whose directory holds no anchor yet (it never won the lock) reads `not_proven` until it does. No false BROKEN: anchors are never compared across replicas at write time |
+| Kubernetes with `emptyDir` or a pod-local path | Nothing durable: the directory goes with the pod, and D2's start refusal does not fire, because an empty readable directory is valid until the marker exists | Total after a pod restart. The Helm chart must take a PVC for this path (or refuse `emptyDir`); until then the operator guide says so |
+| No directory configured | Today's behaviour (§2.2, bold row) | Total for a rollback made with every server stopped; (e) is the only defence |
+
+The last row is the documented residual risk for an operator without any storage outside the
+database: **a whole-trail rollback made while no Keyorix server runs is not detected**, and the
+mitigations are to restrict who can restore the database and to run (e).
+
+### A1.4 Migration of existing PostgreSQL installs
+
+- **Upgrade without the key set:** nothing changes: no marker event, no file. `admin validate
+  --posture` gains one informational line on PostgreSQL ("audit anchor publication is off: a
+  whole-trail rollback is not detected", linking the known-limitations entry). It is not a
+  deviation and not a start refusal: turning publication on needs a location only the operator
+  can choose.
+- **Turning it on:** set `audit.anchor_publication.dir` on every replica in one rolling restart.
+  The first server that starts with it writes the marker event and the catch-up anchor (A1.2). A
+  replica not yet restarted publishes nothing when it wins the lock: a gap in the directory, not a
+  false alarm. Coverage starts at enablement: a rollback made **before** it is not detectable by any
+  later anchor.
+- **The existing restore-time witness** at `<key dir>/.audit-highwater-witness`
+  (`postgresWitnessAnchorDir`, `server/admin/restore_postgres.go`) stays where it is and is read
+  alongside the directory (the maximum, §5.3); no file is moved or deleted.
+- **Turning it off later:** the key joins `config.TrackedSettings`
+  (`internal/config/insecure_settings_registry.go`), so the start-to-start settings diff records
+  the change in the chain. With the key removed and the marker in the chain, a start does not read
+  BROKEN (the server no longer reads anchors); the audited settings change is the trace, and the
+  files stay valid for `verify-audit --anchor-dir`.
+- **Downgrade** to a binary without publication: it neither publishes nor reads; files and marker
+  stay, and `--anchor-dir` from a newer binary still verifies the trail offline.
+
+### A1.5 Implementation plan: the tests each step adds
+
+The PR split of §6 stands. Each behaviour change is red first on main, and every test runs on
+SQLite and on PostgreSQL (`KEYORIX_TEST_PG_DSN`: kpg locally, the `closures-pg` CI job), using the
+`onEachBackend` fixture of `internal/auditverify/rollback_proof_test.go` where it fits.
+
+| §6 step | Tests this amendment adds (on top of §6's list) |
+|---|---|
+| 1 `--anchor-dir` | `TestAnchorDir_SnapshotRollback_Broken` (red with `--anchor <before>`, green with a directory holding the after-anchor); `TestAnchorDir_PerReplicaDirsMerged` (two directories, the newest wins); `TestAnchorDir_OnlyForeignEpoch_Indeterminate` (exit 2) |
+| 2 publication | `TestAnchorPublish_AfterCommitOnly` (a fault-injected commit failure leaves no file); `TestAnchorPublish_FailureNeverFailsCheckpoint` (asserts the stored checkpoint and an audit write after it, not a return value); `TestAnchorPublish_TwoCoresOnePGDatabase_DistinctFiles` (PostgreSQL: two independent `*gorm.DB`, not one shared storage); `TestAnchorPublish_StartCatchUp_Idempotent`; `TestAnchorPublication_SettingTracked` |
+| 3 online read | `TestRollbackProof_WholeSnapshotRestored_DetectedWithAnchorDir` (the restarted-server cells of §2.2's bold row flip to BROKEN; red on main); `TestAnchorRead_UnreadableDirRefusesStart`; `TestAnchorRead_MarkerWithoutAnchors_Broken`; `TestAnchorRead_PublishStale_NotProven` |
+| 4 restore, accept-loss | `TestAdminRestore_Postgres_OlderThanNewestAnchor_Refused`; `TestAcceptLoss_Postgres_AnchorDirIsTheWitness`; `scripts/drills/accept-loss.sh` step 6 gets a PostgreSQL leg (its `SKIP postgres` line and the "no witness file exists" assertion go in the same PR) |
+| 5 key changes | `TestRotateKEK_RepublishesUnderNewKey_RollbackCaughtOnline`; `TestAnchorRead_StaleReplicaEpoch_ReportedNotBroken` (the #4992 shape) |
+| Helm (with step 2 or after it) | the chart refuses `emptyDir` for the anchor directory, or its docs state A1.3 row 3 plainly |
+
+Each step's PR also updates `docs/operator/known-limitations.md` ("PostgreSQL has no audit
+high-water witness"), threat-model row AUDIT-11 and `docs/operations/pg-pilot-proof.md` 5.5, so the
+pilot wording never claims more than `main` does. #5016 stays open until step 4 has merged.
