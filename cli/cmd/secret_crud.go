@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
@@ -98,30 +98,36 @@ func readSecretValueFromStdin(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
+// errSecretValueRequired is the refusal of an empty value typed at a secret prompt.
+var errSecretValueRequired = usageErrorf("secret value is required")
+
 // readHiddenValue prompts on stderr and reads a value from stdin with echo
 // disabled (golang.org/x/term), so the value never appears in the terminal
-// scrollback or a screen-recording. Matches the old CLI's --interactive mode.
-func readHiddenValue(prompt string) ([]byte, error) {
-	fmt.Fprint(os.Stderr, prompt)
-	valueBytes, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Fprintln(os.Stderr)
+// scrollback or a screen-recording. Matches the old CLI's --interactive mode. A
+// value that is being stored is asked for twice on a terminal (promptConfirmed): a typo
+// would otherwise be saved as the secret and only found when something fails with it.
+// An empty answer is errSecretValueRequired.
+//
+// Piped stdin is read whole, like --from-file -: a value is stored as given, and a
+// multi-line one (PEM key, JSON, certificate) must not be cut to its first line.
+func readHiddenValue(prompt, confirmPrompt string) ([]byte, error) {
+	if !stdinIsTerminal() {
+		return readSecretValueFromStdin(secretValueStdin)
+	}
+	v, err := promptConfirmed(prompt, confirmPrompt, errSecretValueRequired)
 	if err != nil {
+		if errors.Is(err, errSecretValueRequired) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("failed to read value: %w", err)
 	}
-	return valueBytes, nil
+	return []byte(v), nil
 }
 
 func resolveSecretCreateValue() ([]byte, error) {
 	switch {
 	case secretCreateInteractive:
-		v, err := readHiddenValue("Secret value (hidden): ")
-		if err != nil {
-			return nil, err
-		}
-		if len(v) == 0 {
-			return nil, usageErrorf("secret value is required")
-		}
-		return v, nil
+		return readHiddenValue("Secret value (hidden): ", "Confirm secret value (hidden): ")
 	case secretCreateFromFile != "":
 		return readSecretValueFromFile(secretCreateFromFile)
 	case secretCreateValue != "":
@@ -525,7 +531,7 @@ func runSecretUpdate(cmd *cobra.Command, args []string) error {
 	var err error
 	switch {
 	case secretUpdateInteractive:
-		value, err = readHiddenValue("New secret value (hidden): ")
+		value, err = readHiddenValue("New secret value (hidden): ", "Confirm new secret value (hidden): ")
 	case secretUpdateFromFile != "":
 		value, err = readSecretValueFromFile(secretUpdateFromFile)
 	case secretUpdateValue != "":

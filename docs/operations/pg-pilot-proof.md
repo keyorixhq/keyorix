@@ -427,7 +427,7 @@ default mode, which echoes what is typed.
 | 5.3.4 | the same | `Account password: ` | hidden | pending |
 | 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
 | 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | pending |
-| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): ` | hidden | pending |
+| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | pending |
 | 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | pending |
 | 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | `Master passphrase: ` twice, with the same wording for the old and the new passphrase and no second entry to confirm the new one | hidden; **the two prompts cannot be told apart and a typo in the new passphrase is not caught** | pending |
 | 5.3.10 | any of the above, the prompt left unanswered | the prompt text | no command may hang silently: the prompt is on screen before it waits | pending |
