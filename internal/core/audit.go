@@ -845,11 +845,13 @@ func (c *KeyorixCore) LogSetupConsumeFailure(ctx context.Context, ip string, err
 
 // LogSetupConsumeError writes setup_token.consume_error (Success=false): the
 // token was valid and a storage fault refused the consume (ErrSetupPostVerdict).
-// Nothing was written and the link still works; the client got exactly the
-// dead-link answer, so only this event tells the two apart.
+// The link still works and nothing was granted; a password-setup consume may have
+// ended the account's PATs and sessions first (its owed user.credentials_revoked
+// row says so, #4718). The client got exactly the dead-link answer, so only this
+// event tells the two apart.
 func (c *KeyorixCore) LogSetupConsumeError(ctx context.Context, ip string, err error) {
 	c.writeAuditEventFailed(ctx, "setup_token.consume_error", nil, nil, ip,
-		fmt.Sprintf("setup link consume failed AFTER the token was validated (nothing written, the link still works): %v", err))
+		fmt.Sprintf("setup link consume failed AFTER the token was validated (nothing granted, the link still works; the account's PATs and sessions may have been ended, see user.credentials_revoked): %v", err))
 }
 
 // LogAuthLogout writes an auth.logout audit event.

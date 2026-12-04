@@ -17,13 +17,15 @@ import (
 const setupConsumeDeadLinkResponse = "HTTP 400: {\"code\":400,\"error\":\"BadRequest\",\"message\":\"This setup link could not be completed. It may be invalid or expired — ask your administrator for a new one.\",\"success\":false}\n"
 
 const (
-	setupConsumeDesign = "internal/core/setup_consume.go completePasswordSetup: one WithTransaction for the token, " +
-		"the password/state, the PAT revocation and the session or MFA challenge; reads before it; a failure after " +
+	setupConsumeDesign = "internal/core/setup_consume.go completePasswordSetup: the PAT and session revocation (owed), " +
+		"then one WithTransaction for the token, the password/state, a PAT and session re-sweep and the session or MFA " +
+		"challenge with their rows (fail closed, #4718); reads before both; a failure after " +
 		"the token was validated is ErrSetupPostVerdict (panics recovered into it). server/http/handlers/auth.go " +
 		"ConsumeSetup answers it with the dead-link 400, keeps the per-IP slot (only a delivered consume returns " +
 		"it, #2936) and audits setup_token.consume_error"
-	setupConsumeWhy = "The token was valid, a storage fault refused the consume, and the transaction left nothing " +
-		"behind: the token is still active, the password and PATs unchanged, no session or challenge. What remains " +
+	setupConsumeWhy = "The token was valid, a storage fault refused the consume, and it left at most the owed " +
+		"revocation (PATs and sessions ended, narrowing only): the token is still active, the password unchanged, no " +
+		"new session or challenge. What remains " +
 		"is exactly what a dead link costs: the same 400, the LoginAttempt slot kept, a failure audit. Answering " +
 		"or charging it differently would tell the caller the token was valid. setup_token.consume_error lets an " +
 		"operator tell the fault apart from a dead link."
