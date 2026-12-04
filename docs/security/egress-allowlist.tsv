@@ -6,6 +6,7 @@
 # To add a row for a new site: use an existing class if the destination is the same kind, else
 # add a class to the inventory table in the same PR.
 cli/internal/apiclient/ca_file.go	E16	Clones http.DefaultTransport to add the operator's CA file for the CLI's own server connection
+cli/internal/apiclient/ca_fingerprint.go	E16	login --ca-fingerprint: two TLS handshakes with the Keyorix server URL the user gives the CLI, to read and verify its CA chain (no request is sent)
 cli/internal/apiclient/client.gen.go	E16	Generated API client; talks only to the Keyorix server URL the user gives the CLI
 cli/internal/apiclient/hardened_client.go	E16	The CLI's HTTP client (size cap, timeouts) for the Keyorix server URL
 cli/internal/apiclient/tlsinspect.go	E16	InspectTLS: one TLS handshake with the Keyorix server URL, for CLI TLS diagnostics
