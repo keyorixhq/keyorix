@@ -34,15 +34,21 @@ func captureLog(t *testing.T, fn func()) string {
 	return buf.String()
 }
 
-// runKEKEpochSteps runs the four steps against db and returns their results
+// kekEpochStepResults are the four steps' results against one database
 // (AbortKEKEpochChange reports through its WARN line only).
-func runKEKEpochSteps(t *testing.T, db *gorm.DB) (check, prepare, commit error, abortLog string) {
+type kekEpochStepResults struct {
+	check, prepare, commit error
+	abortLog               string
+}
+
+func runKEKEpochSteps(t *testing.T, db *gorm.DB) kekEpochStepResults {
 	t.Helper()
-	check = CheckKEKEpoch(db, unreadableOldEpoch)
-	prepare = PrepareKEKEpochChange(db, unreadableOldEpoch, unreadableNewEpoch)
-	commit = CommitKEKEpochChange(db, unreadableNewEpoch)
-	abortLog = captureLog(t, func() { AbortKEKEpochChange(db, unreadableNewEpoch) })
-	return check, prepare, commit, abortLog
+	return kekEpochStepResults{
+		check:    CheckKEKEpoch(db, unreadableOldEpoch),
+		prepare:  PrepareKEKEpochChange(db, unreadableOldEpoch, unreadableNewEpoch),
+		commit:   CommitKEKEpochChange(db, unreadableNewEpoch),
+		abortLog: captureLog(t, func() { AbortKEKEpochChange(db, unreadableNewEpoch) }),
+	}
 }
 
 const abortWarn = "could not remove the record of an aborted KEK change"
@@ -58,18 +64,18 @@ func TestKEKEpoch_UnreadableDatabaseFailsClosed(t *testing.T) {
 	if err := sqlDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	check, prepare, commit, abortLog := runKEKEpochSteps(t, db)
-	if check == nil {
+	r := runKEKEpochSteps(t, db)
+	if r.check == nil {
 		t.Error("CheckKEKEpoch on a closed database returned nil: a key writer would pass the KEK fence with nothing read")
 	}
-	if prepare == nil {
+	if r.prepare == nil {
 		t.Error("PrepareKEKEpochChange on a closed database returned nil: the key change would go on with no next epoch recorded")
 	}
-	if commit == nil {
+	if r.commit == nil {
 		t.Error("CommitKEKEpochChange on a closed database returned nil: the command reports the epoch recorded with nothing written")
 	}
-	if !strings.Contains(abortLog, abortWarn) {
-		t.Errorf("AbortKEKEpochChange on a closed database logged %q, want a WARN containing %q", abortLog, abortWarn)
+	if !strings.Contains(r.abortLog, abortWarn) {
+		t.Errorf("AbortKEKEpochChange on a closed database logged %q, want a WARN containing %q", r.abortLog, abortWarn)
 	}
 }
 
@@ -77,12 +83,12 @@ func TestKEKEpoch_UnreadableDatabaseFailsClosed(t *testing.T) {
 // every step: the first server start seeds the epoch.
 func TestKEKEpoch_AbsentTableStillPasses(t *testing.T) {
 	db := fuzzworld.OpenSQLite(t, "file:"+filepath.Join(t.TempDir(), "empty.db"), 1)
-	check, prepare, commit, abortLog := runKEKEpochSteps(t, db)
-	if check != nil || prepare != nil || commit != nil {
-		t.Fatalf("no system_metadata table: check=%v prepare=%v commit=%v, want nil for all", check, prepare, commit)
+	r := runKEKEpochSteps(t, db)
+	if r.check != nil || r.prepare != nil || r.commit != nil {
+		t.Fatalf("no system_metadata table: check=%v prepare=%v commit=%v, want nil for all", r.check, r.prepare, r.commit)
 	}
-	if strings.Contains(abortLog, abortWarn) {
-		t.Fatalf("no system_metadata table: AbortKEKEpochChange warned: %q", abortLog)
+	if strings.Contains(r.abortLog, abortWarn) {
+		t.Fatalf("no system_metadata table: AbortKEKEpochChange warned: %q", r.abortLog)
 	}
 	if ok, err := systemMetadataTablePresent(db); err != nil || ok {
 		t.Fatalf("the steps created system_metadata on an unserved database (exists=%v, err=%v)", ok, err)
