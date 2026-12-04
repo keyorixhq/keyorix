@@ -6,6 +6,6 @@ Read this before changing anything in `internal/privateca`. This package wires t
 certificate source and its audit events. Its core property is fail closed: no certificate is
 served that the CA, the configured names and the audit trail do not all vouch for.
 
-Format: `INV-PRIVATECA-<slug> <rule>. Guard: <test> | UNGUARDED (#issue)`.
+Format: `INV-PRIVATECA-NN <rule>. Guard: <test> | UNGUARDED (#issue)`.
 
 New invariants go in `INVARIANTS.d/INV-PRIVATECA-<slug>.md`, one per file.
