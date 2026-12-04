@@ -12,7 +12,11 @@
   (removals of current members, read under the guard locks, + adds or a rename),
   `UpdateProject` (MFA requirement on + rename/description, `updateProjectSplit`, decided on the
   row read in commit 1), `ReissueOneTimePassword` (account restricted + sessions ended, then the
-  credential), `IssueMachineToken` with `ReplaceCredentialID` (`rotateMachineToken`: the old
+  credential), `completePasswordSetup` (every PAT and session ended, then the link spend,
+  password and session or MFA challenge, which re-sweeps PATs and sessions; a failed second
+  commit is answered like a dead link, ErrSetupPostVerdict wrapping the PartialMutationError,
+  never the 503 body: the public endpoint must not say the token was valid; #4718, ask
+  4718-setup-consume-split (a)), `IssueMachineToken` with `ReplaceCredentialID` (`rotateMachineToken`: the old
   credential revoked and evicted, then the new one issued; ask
   perf-cred-lookup-1-rotation-audit-gated (b)), `UpdateRole` (permissions removed + added: the
   removals alone, then the description and the additions, decided on the permission set read in
@@ -47,7 +51,11 @@
   gap: a violation, never accepted as complete (Andrei 2026-10-20).
   Why: a mixed request used to fail closed as a whole, so an audit outage rolled its revocation
   back (REVIEW-3482 F1); owing the whole call instead could commit a widening with no row.
-  Guard: `internal/core` `TestSetUserRoles_AuditOutage_NeverLosesARole`,
+  Guard: `internal/core` `TestCompletePasswordSetup_RevocationRowRefused_RevokesAndRowIsOwed`,
+  `TestCompletePasswordSetup_GrantRowRefused_LinkLiveAndNothingGranted`,
+  `TestCompletePasswordSetup_SessionCreatedBetweenTheCommits_Ends`,
+  `TestCompleteSetup_FaultAtAnyWriteLeavesNothingAndTheLinkStillWorks` (SQLite and PostgreSQL
+  except the last), `TestSetUserRoles_AuditOutage_NeverLosesARole`,
   `TestSetProjectMemberRole_AuditOutage_NeverStrandsOrLies`, `TestSetUserRoles_RefusedAdditionChangesNothing`
   (role.assigned refused or total outage, SQLite and PostgreSQL, read the role set),
   `TestMixedRequestSplit_NarrowingNeverBlockedRemainderFailsClosed` (11 mixed requests
