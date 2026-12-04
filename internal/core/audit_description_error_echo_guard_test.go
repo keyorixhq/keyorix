@@ -472,8 +472,8 @@ func auditEchoCarriesText(t types.Type) bool {
 		if u.NumMethods() == 0 {
 			return true
 		}
-		for i := range u.NumMethods() {
-			if u.Method(i).Name() == "String" {
+		for m := range u.Methods() {
+			if m.Name() == "String" {
 				return true
 			}
 		}
@@ -601,9 +601,7 @@ func (s *auditEchoScanner) visit(site auditEchoSite, queue *[]auditEchoSite) {
 					s.report(site.fn, e)
 					return false
 				}
-				for _, a := range s.assigned[v] {
-					*queue = append(*queue, a)
-				}
+				*queue = append(*queue, s.assigned[v]...)
 				// a text field of an error value that core fills is followed through what
 				// is assigned to the field, not reported for its receiver
 				return false
@@ -656,9 +654,7 @@ func (s *auditEchoScanner) expandObject(obj types.Object, queue *[]auditEchoSite
 		}
 		return
 	}
-	for _, a := range s.assigned[v] {
-		*queue = append(*queue, a)
-	}
+	*queue = append(*queue, s.assigned[v]...)
 }
 
 func (s *auditEchoScanner) report(fn string, e ast.Expr) {
