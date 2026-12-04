@@ -19,10 +19,9 @@
   login-lockout unlock and a secret resume; since AUDIT-FAILCLOSED-GOVERN-2 (#4718), OIDC
   binding create, machine-token classify by id, user-to-machine migration, dynamic-secret
   config create (with its insecure-transport row) / classify / enable and lease renew,
-  membership invite and every transition except to revoked, Connect ref-grant create on a
-  connector that already has grants (its FIRST grant narrows an open connector and is owed,
-  #5067) and the delete of a connector's LAST grant (it unscopes the connector), both decided
-  under the per-connector lock, break-glass review,
+  membership invite and every transition except to revoked, Connect ref-grant create (the
+  connector's first one too: it opens ADR-082 delegation to non-owners, #5067) and the
+  delete of a connector's LAST grant (it unscopes the connector), break-glass review,
   access-review attest, anomaly acknowledge, an anomaly marked alerted with its
   security.anomaly_detected row (AUDIT-FAILCLOSED-TAILS-1), audit-chain re-encoding, the security-posture
   snapshot with its change events, and the soft-delete, compliance-record and login-attempt

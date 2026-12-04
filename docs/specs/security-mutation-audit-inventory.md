@@ -270,7 +270,7 @@ its `user.updated` row to the owed record and adds
 | Dynamic-secret config create / classify / enable / disable | `CreateDynamicSecretConfig`, `ClassifyDynamicSecretConfig`, `SetDynamicSecretConfigEnabled` | `dynamic_secret.config_created` (+ `config_insecure_transport`), `.config_classified`, `.config_enabled` / `.config_disabled` | fail closed; disable owed |
 | Lease renew | `RenewLease` | `dynamic_lease.renewed` | fail closed; the target is renewed back on refusal |
 | Membership invite / transition / failed-activation revert | `inviteMemberWithMode`, `TransitionMembership`, `revertFailedActivation` | `membership.*` | fail closed; to revoked and the revert owed |
-| Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; owed when it narrows: a create that is the connector's first grant (#5067), a delete that is not its last |
+| Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; delete owed unless it removes the connector's last grant |
 | Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
 | Audit chain re-encoding | `MigrateAuditChainEncoding` | `audit.chain_migrated` | fail closed (migration nested in the transaction) |
 | Retention purges | `PurgeExpiredSoftDeletes`, `PurgeExpiredComplianceRecords`, `PruneLoginAttempts` | `data.purged`, `data.retention_purged`, `data.login_attempts_pruned` | fail closed |

@@ -441,9 +441,10 @@ func membershipConnectRowKinds() []govRowKind {
 			},
 		},
 		{
-			// #5067: a connector with no grants is open to every principal, so its
-			// first grant only narrows access: a revocation, its row owed.
-			name: "connect-grant-create-first", eventType: EventConnectRefGrantCreate, owed: true,
+			// #5067: a connector's first grant narrows it for its owners but opens
+			// ADR-082 delegation to non-owning holders of the role: a widening, so
+			// it fails closed (TestCreateConnectRefGrant_FirstGrantOpensDelegation_FailsClosed).
+			name: "connect-grant-create-first", eventType: EventConnectRefGrantCreate,
 			setup: func(w *govWorld, tag string) govTarget {
 				w.connectWorld()
 				require.NoError(w.t, w.f.dbA.Where("connector = ?", "gov").Delete(&models.ConnectRefGrant{}).Error)
