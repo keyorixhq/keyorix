@@ -18,7 +18,7 @@ func TestMakefileCLIInjectsCommit(t *testing.T) {
 		t.Fatalf("read root Makefile: %v", err)
 	}
 	var line string
-	for _, l := range strings.Split(string(data), "\n") {
+	for l := range strings.SplitSeq(string(data), "\n") {
 		if strings.HasPrefix(l, "CLI_VERSION_LDFLAGS") {
 			line = l
 			break
