@@ -1,0 +1,13 @@
+diff --git a/internal/core/versions.go b/internal/core/versions.go
+index b530768a..93962b3b 100644
+--- a/internal/core/versions.go
++++ b/internal/core/versions.go
+@@ -465,7 +465,7 @@ func (c *KeyorixCore) RollbackSecret(ctx context.Context, secretID uint, targetV
+ 		return nil, err
+ 	}
+ 	latest, err := c.storage.GetLatestSecretVersion(ctx, secretID)
+-	if err == nil && latest != nil && latest.VersionNumber == targetVersion {
++	if err == nil && latest != nil && latest.VersionNumber == targetVersion && false {
+ 		return nil, storage.Typed(ErrAlreadyCurrentVersion, fmt.Sprintf("version %d is already the current version", targetVersion), nil)
+ 	}
+ 	// Decrypt the historical version's value to re-instate it.
