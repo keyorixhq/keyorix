@@ -1,0 +1,10 @@
+diff --git a/internal/csvsafe/csvsafe.go b/internal/csvsafe/csvsafe.go
+index 49eede35..0da0a301 100644
+--- a/internal/csvsafe/csvsafe.go
++++ b/internal/csvsafe/csvsafe.go
+@@ -35,4 +35,4 @@ func Neutralize(s string) string {
+ 
+ // fullWidthTriggers are the full-width equals, plus, minus and at signs, which some
+ // spreadsheet locales accept as the start of a formula.
+-var fullWidthTriggers = [...]string{"\uff1d", "\uff0b", "\uff0d", "\uff20"}
++var fullWidthTriggers = [...]string{"\uff1d", "\uff0b", "\uff0d"}

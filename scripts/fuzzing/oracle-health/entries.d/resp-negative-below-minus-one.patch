@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/respguard.go b/internal/netutil/respguard.go
+index 47762caa..b93feb3a 100644
+--- a/internal/netutil/respguard.go
++++ b/internal/netutil/respguard.go
+@@ -195,7 +195,7 @@ func (s *respScanner) finishHeader() (int64, error) {
+ 	if s.neg {
+ 		n = -n
+ 	}
+-	if n < -1 {
++	if n < -1000000 {
+ 		return 0, &respLimitError{"negative length below -1"}
+ 	}
+ 	if n < 0 { // -1: RESP2 null; no body, no elements

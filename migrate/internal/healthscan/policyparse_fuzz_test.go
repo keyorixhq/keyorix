@@ -53,6 +53,9 @@ func FuzzParsePolicyHCL(f *testing.F) {
 		strings.Repeat(`path "p" { `, 1000),
 		`path "` + "\x00\r\n" + `" { capabilities = ["sudo"] }`,
 		"path\t\"q\"\n{\ncapabilities\n=\n[\n\"read\"\n]\n}",
+		// The deprecated policy shorthand, and a stanza that nests another path word.
+		`path "legacy/*" { policy = "sudo" }`,
+		`path "outer" { allowed_parameters = { "k" = [] } path "inner" { capabilities = ["read"] } }`,
 	} {
 		f.Add([]byte(s))
 	}

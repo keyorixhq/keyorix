@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/accessreport/accessreport.go b/migrate/internal/accessreport/accessreport.go
+index d7474ef4..9f7bcbc8 100644
+--- a/migrate/internal/accessreport/accessreport.go
++++ b/migrate/internal/accessreport/accessreport.go
+@@ -145,7 +145,7 @@ func summarize(items []accessplan.Item) Summary {
+ // still sees a valid prefix.
+ func WriteJSON(w io.Writer, p accessplan.Plan) error {
+ 	enc := json.NewEncoder(w)
+-	for _, it := range p.Items {
++	for _, it := range p.Items[:max(len(p.Items)-1, 0)] {
+ 		if err := enc.Encode(toLine(it)); err != nil {
+ 			return err
+ 		}

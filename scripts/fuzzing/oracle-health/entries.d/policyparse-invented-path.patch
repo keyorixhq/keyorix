@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/healthscan/policyparse.go b/migrate/internal/healthscan/policyparse.go
+index ae1e063b..de0f0f6a 100644
+--- a/migrate/internal/healthscan/policyparse.go
++++ b/migrate/internal/healthscan/policyparse.go
+@@ -42,7 +42,7 @@ func ParsePolicyHCL(raw string) []PolicyPathBlock {
+ 		if loc == nil {
+ 			break
+ 		}
+-		path := text[pos+loc[2] : pos+loc[3]]
++		path := text[pos+loc[2]:pos+loc[3]] + "/"
+ 		bodyStart := pos + loc[1]
+ 		bodyEnd := matchingBrace(text, bodyStart)
+ 		if bodyEnd < 0 {

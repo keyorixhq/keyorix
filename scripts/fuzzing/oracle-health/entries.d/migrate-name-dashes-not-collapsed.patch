@@ -1,0 +1,13 @@
+diff --git a/migrate/cmd/names.go b/migrate/cmd/names.go
+index cf8325f2..90397a1b 100644
+--- a/migrate/cmd/names.go
++++ b/migrate/cmd/names.go
+@@ -33,7 +33,7 @@ func sanitizeSecretName(s string) string {
+ 		}
+ 		return r
+ 	}, s)
+-	for strings.Contains(s, "--") {
++	if strings.Contains(s, "--") {
+ 		s = strings.ReplaceAll(s, "--", "-")
+ 	}
+ 	// Trim '-' AND Unicode whitespace together: the TrimSpace above runs before the strip, so a
