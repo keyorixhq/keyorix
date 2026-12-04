@@ -316,8 +316,7 @@ func TestPinnedClient_ChangedCAWithWrongNameIsHardError(t *testing.T) {
 	if resp != nil {
 		_ = resp.Body.Close()
 	}
-	var changed *PinnedCAChangedError
-	if !errors.As(err, &changed) {
+	if _, changed := errors.AsType[*PinnedCAChangedError](err); !changed {
 		t.Fatalf("want *PinnedCAChangedError, got %T %v", err, err)
 	}
 	msg, ok := DescribeTransportError(err)

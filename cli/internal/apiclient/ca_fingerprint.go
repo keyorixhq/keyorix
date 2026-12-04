@@ -281,11 +281,10 @@ func NewHardenedHTTPClientWithPinnedCA(caFile, fingerprint string) (*http.Client
 func NewHardenedHTTPClientForPin(ca *PinnedCA) (*http.Client, error) {
 	return newHardenedHTTPClientWithPool(ca.Pool(), func(err error) error {
 		var verr *tls.CertificateVerificationError
-		var unknown x509.UnknownAuthorityError
 		if !errors.As(err, &verr) {
 			return err // a connection problem is not a CA change
 		}
-		if !errors.As(verr.Err, &unknown) {
+		if _, unknown := errors.AsType[x509.UnknownAuthorityError](verr.Err); !unknown {
 			// Go checks the name and validity before it builds a chain, so a name or validity
 			// error says nothing about who signed the certificate. Only a chain that does lead
 			// to the pinned CA is a plain name or validity problem; any other is a CA change.
