@@ -92,7 +92,8 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 	if _, err := apiclient.LoadCAPool(abs); err != nil {
 		return err
 	}
-	if err := updateStoredCredentials(func(c *credstore.Credentials) { c.CAFile = abs }); err != nil {
+	// A file the operator names replaces any CA pinned at login: it is no longer a pin.
+	if err := updateStoredCredentials(func(c *credstore.Credentials) { c.CAFile, c.CAFingerprint = abs, "" }); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "ca_file set to %s\n", abs)
@@ -103,9 +104,13 @@ func runConfigGet(cmd *cobra.Command, args []string) error {
 	if err := requireConfigKey(args[0]); err != nil {
 		return err
 	}
-	path, source := resolveCAFile()
+	path, source, pin := resolveCATrust()
 	if path == "" {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "ca_file is not set (the system roots are trusted)")
+		return nil
+	}
+	if pin != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s (from %s; the CA pinned at login, fingerprint %s)\n", path, source, pin)
 		return nil
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s (from %s)\n", path, source)
@@ -116,7 +121,7 @@ func runConfigUnset(cmd *cobra.Command, args []string) error {
 	if err := requireConfigKey(args[0]); err != nil {
 		return err
 	}
-	if err := updateStoredCredentials(func(c *credstore.Credentials) { c.CAFile = "" }); err != nil {
+	if err := updateStoredCredentials(func(c *credstore.Credentials) { c.CAFile, c.CAFingerprint = "", "" }); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), "ca_file unset")

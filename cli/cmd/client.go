@@ -107,26 +107,38 @@ var caFileFlag string
 // caFileEnv names the environment variable form of --ca-file.
 const caFileEnv = "KEYORIX_CA_FILE"
 
-// resolveCAFile applies the precedence --ca-file > KEYORIX_CA_FILE > ca_file in the
+// caFingerprintEnv names the environment variable form of `login --ca-fingerprint`.
+const caFingerprintEnv = "KEYORIX_CA_FINGERPRINT"
+
+// loginPin is set only while `keyorix login --ca-fingerprint` runs: the CA accepted by its
+// fingerprint, used for that login's requests before it is saved as the pin (so a login that
+// fails never replaces the stored trust).
+var loginPin *apiclient.PinnedCA
+
+// resolveCATrust applies the precedence --ca-file > KEYORIX_CA_FILE > ca_file in the
 // credentials file, and names where the value came from (for error messages and for
 // `config get`). An unreadable credentials file yields no stored value here: every command
 // that needs credentials reports that refusal itself, and without a CA file a self-signed
 // server simply fails TLS verification (fails closed).
-func resolveCAFile() (path, source string) {
+//
+// pin is the fingerprint saved by `keyorix login --ca-fingerprint` (ADR-126 2.4), set only
+// when the CA file in use is the stored one. A flag or environment CA file is the
+// operator's explicit choice for this command and carries no pin.
+func resolveCATrust() (path, source, pin string) {
 	if caFileFlag != "" {
-		return caFileFlag, "--ca-file"
+		return caFileFlag, "--ca-file", ""
 	}
 	if v := os.Getenv(caFileEnv); v != "" {
-		return v, caFileEnv
+		return v, caFileEnv, ""
 	}
 	store, err := resolveCredStore()
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	if creds, err := store.Load(); err == nil && creds.CAFile != "" {
-		return creds.CAFile, "ca_file in " + store.Path()
+		return creds.CAFile, "ca_file in " + store.Path(), creds.CAFingerprint
 	}
-	return "", ""
+	return "", "", ""
 }
 
 // newAPIClient builds a generated client against serverURL, attaching an Authorization
@@ -134,11 +146,27 @@ func resolveCAFile() (path, source string) {
 // timeout, response-size cap, redirect refusal) instead of the generated client's bare
 // &http.Client{} default -- see hardened_client.go's doc comment for why.
 //
-// When a CA file is configured (resolveCAFile), the client trusts exactly that file's
-// certificates for TLS instead of the system roots.
+// When a CA file is configured (resolveCATrust), the client trusts exactly that file's
+// certificates for TLS instead of the system roots. When that file is a CA pinned at login
+// (resolveCATrust), the file must still hold the pinned CA, and a server that no longer
+// chains to it fails with "the server's CA changed" (ADR-126 2.4).
 func newAPIClient(serverURL, token string) (*apiclient.ClientWithResponses, error) {
 	httpClient := apiclient.NewHardenedHTTPClient()
-	if caFile, source := resolveCAFile(); caFile != "" {
+	caFile, source, pin := resolveCATrust()
+	switch {
+	case loginPin != nil:
+		c, err := apiclient.NewHardenedHTTPClientForPin(loginPin)
+		if err != nil {
+			return nil, fmt.Errorf("CA from --ca-fingerprint: %w", err)
+		}
+		httpClient = c
+	case pin != "":
+		c, err := apiclient.NewHardenedHTTPClientWithPinnedCA(caFile, pin)
+		if err != nil {
+			return nil, fmt.Errorf("CA pinned at login (%s): %w", source, err)
+		}
+		httpClient = c
+	case caFile != "":
 		c, err := apiclient.NewHardenedHTTPClientWithCAFile(caFile)
 		if err != nil {
 			return nil, fmt.Errorf("CA file from %s: %w", source, err)

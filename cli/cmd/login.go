@@ -21,13 +21,15 @@ import (
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/credstore"
 	"github.com/keyorixhq/keyorix/cli/internal/migrate"
+	"github.com/keyorixhq/keyorix/cli/internal/securefiles"
 )
 
 var (
-	loginServerURL string
-	loginUsername  string
-	loginPassword  string
-	loginMFACode   string
+	loginServerURL     string
+	loginUsername      string
+	loginPassword      string
+	loginMFACode       string
+	loginCAFingerprint string
 )
 
 var loginCmd = &cobra.Command{
@@ -51,7 +53,24 @@ supply it non-interactively set KEYORIX_MFA_CODE, or KEYORIX_MFA_CODE_FILE to a 
 holds it; a code on the command line would show in ps and in shell history, so it is
 never accepted there. Unlike the password, the code has no stdin form: with no terminal
 and neither variable set, login stops with an error naming KEYORIX_MFA_CODE. The code is used for that one request only: it is never echoed, never
-logged, and never written to the credential file.`,
+logged, and never written to the credential file.
+
+Trust in the server's TLS certificate is settled before anything is asked or sent, and
+never by a prompt. A server whose certificate this machine does not trust is refused unless
+you name its CA in one of two ways:
+
+  --ca-fingerprint SHA256:...   (or KEYORIX_CA_FINGERPRINT) the CA fingerprint the server's
+                                administrator gives you; the server prints it when it creates
+                                its CA. login checks that the server presents that CA and that
+                                it verifies the server's name, then pins it: the CA is saved
+                                next to the credential file and set as ca_file, so later
+                                commands need no flag. If the server later presents another
+                                CA, every command stops with "the server's CA changed" until
+                                you log in again with the new fingerprint.
+  --ca-file <ca.pem>            (or KEYORIX_CA_FILE, or keyorix config set ca_file) a CA file
+                                your organisation gives you.
+
+Give one of the two, not both.`,
 	RunE: runLogin,
 }
 
@@ -60,6 +79,8 @@ func init() {
 	loginCmd.Flags().StringVar(&loginUsername, "username", "", "Username")
 	loginCmd.Flags().StringVar(&loginPassword, "password", "", "Password (INSECURE on the command line -- prefer KEYORIX_PASSWORD[_FILE], or omit to be prompted)")
 	loginCmd.Flags().StringVar(&loginMFACode, "mfa-code", "", "Authenticator (TOTP) code or an unused recovery code, for an MFA-enabled account (omit to be prompted)")
+	loginCmd.Flags().StringVar(&loginCAFingerprint, "ca-fingerprint", "",
+		"Fingerprint (SHA256:...) of the server's CA, from its administrator: verify the server against it and pin it (or set KEYORIX_CA_FINGERPRINT)")
 }
 
 func runLogin(cmd *cobra.Command, args []string) error {
@@ -75,9 +96,19 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Resolve and check TLS trust (CA file, certificate) before asking for anything: a
-	// trust problem is the operator's to fix, and it should not cost them a typed password.
+	// Resolve and check TLS trust (CA fingerprint, CA file, certificate) before asking for
+	// anything: a trust problem is the operator's to fix, and it should not cost them a typed
+	// password. There is no trust-on-first-use prompt (ADR-126 2.4): an untrusted CA fails
+	// here, with the ways to name it.
 	ctx := context.Background()
+	pin, err := resolveLoginCAPin(ctx, serverURL)
+	if err != nil {
+		return err
+	}
+	if pin != nil {
+		loginPin = pin
+		defer func() { loginPin = nil }()
+	}
 	client, err := newAPIClient(serverURL, "")
 	if err != nil {
 		return fmt.Errorf("build client for %s: %w", serverURL, err)
@@ -133,15 +164,24 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resolve credential store: %w", err)
 	}
 	// Keep the CA file this login was verified with (flag, env or stored), so the next
-	// command trusts the same server certificate without repeating --ca-file.
-	caFile, _ := resolveCAFile()
-	if caFile != "" {
+	// command trusts the same server certificate without repeating --ca-file. A CA accepted
+	// by its fingerprint is saved now, only after the login succeeded, and becomes the pin.
+	caFile, _, caPin := resolveCATrust()
+	if pin != nil {
+		if caFile, err = writeCAPin(store, pin); err != nil {
+			return err
+		}
+		caPin = pin.Fingerprint
+	} else if caFile != "" {
 		if abs, aerr := filepath.Abs(caFile); aerr == nil {
 			caFile = abs
 		}
 	}
-	if err := store.Save(credstore.Credentials{ServerURL: serverURL, Token: token, CAFile: caFile}); err != nil {
+	if err := store.Save(credstore.Credentials{ServerURL: serverURL, Token: token, CAFile: caFile, CAFingerprint: caPin}); err != nil {
 		return fmt.Errorf("save credentials: %w", err)
+	}
+	if pin != nil {
+		fmt.Printf("Pinned the server's CA %s (saved to %s); later commands verify the server against it.\n", pin.Fingerprint, caFile)
 	}
 
 	if skewResult, err := checkVersionSkew(ctx, verifyClient); err == nil && skewResult.Warning != "" {
@@ -407,9 +447,55 @@ func resolveLoginServerURL() (string, error) {
 	return serverURL, nil
 }
 
+// resolveLoginCAPin handles `--ca-fingerprint` / KEYORIX_CA_FINGERPRINT (ADR-126 2.4, path
+// 1): it returns the server's root CA when it has the fingerprint given and verifies the
+// server, nil when no fingerprint was given, and an error otherwise. A fingerprint together
+// with an explicit CA file is refused: each alone decides which CA this login trusts. A
+// stored ca_file is not "explicit": a fingerprint replaces it (re-pinning after a rotation).
+func resolveLoginCAPin(ctx context.Context, serverURL string) (*apiclient.PinnedCA, error) {
+	fp, src := loginCAFingerprint, "--ca-fingerprint"
+	if fp == "" {
+		fp, src = os.Getenv(caFingerprintEnv), caFingerprintEnv
+	}
+	if fp == "" {
+		return nil, nil
+	}
+	if caFileFlag != "" || os.Getenv(caFileEnv) != "" {
+		return nil, usageErrorf("give a CA fingerprint (%s) or a CA file (--ca-file or %s), not both: each one alone decides which CA this login trusts", src, caFileEnv)
+	}
+	want, err := apiclient.ParseCAFingerprint(fp)
+	if err != nil {
+		return nil, usageErrorf("%s: %v", src, err)
+	}
+	fmt.Fprintf(os.Stderr, "Checking that %s presents the CA %s...\n", serverURL, fp)
+	pin, err := apiclient.FetchCAByFingerprint(ctx, serverURL, want)
+	if err != nil {
+		return nil, withExitCode(exitUnreach, err)
+	}
+	return pin, nil
+}
+
+// writeCAPin saves the pinned root next to the credential file, 0600, named by its
+// fingerprint (so a re-pin never rewrites the file an older pin points at), and returns its
+// path. securefiles refuses a symlink at any level of the path.
+func writeCAPin(store *credstore.FileStore, pin *apiclient.PinnedCA) (string, error) {
+	dir := filepath.Dir(store.Path())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("save the pinned CA: %w", err)
+	}
+	name := "pinned-ca-" + strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(pin.Fingerprint, "SHA256:"), ":", "")) + ".pem"
+	if err := securefiles.WriteFile(dir, name, pin.PEM, 0o600); err != nil {
+		return "", fmt.Errorf("save the pinned CA: %w", err)
+	}
+	return filepath.Join(dir, name), nil
+}
+
 // tlsTrustHint says how to fix a certificate-verification failure; it is empty for any other
-// connection error.
+// connection error, and for a changed pinned CA, whose own message says what to do.
 func tlsTrustHint(err error) string {
+	if _, ok := errors.AsType[*apiclient.PinnedCAChangedError](err); ok {
+		return ""
+	}
 	var unknownAuthority x509.UnknownAuthorityError
 	var invalid x509.CertificateInvalidError
 	var hostname x509.HostnameError
@@ -417,7 +503,8 @@ func tlsTrustHint(err error) string {
 		!strings.Contains(err.Error(), "certificate") {
 		return ""
 	}
-	return "\nThe server's TLS certificate is not trusted. If it is signed by a private or self-signed CA, " +
+	return "\nThe server's TLS certificate is not trusted. If it is signed by a private CA, get the CA fingerprint " +
+		"from the server's administrator and run `keyorix login --ca-fingerprint <fingerprint>`; for a CA file, " +
 		"run `keyorix config set ca_file <path-to-ca.pem>` (or pass --ca-file) and retry."
 }
 

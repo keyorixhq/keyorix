@@ -2114,6 +2114,25 @@ never accepted there. Unlike the password, the code has no stdin form: with no t
 and neither variable set, login stops with an error naming KEYORIX_MFA_CODE. The code is used for that one request only: it is never echoed, never
 logged, and never written to the credential file.
 
+Trust in the server's TLS certificate is settled before anything is asked or sent, and
+never by a prompt. A server whose certificate this machine does not trust is refused unless
+you name its CA in one of two ways:
+
+```text
+  --ca-fingerprint SHA256:...   (or KEYORIX_CA_FINGERPRINT) the CA fingerprint the server's
+                                administrator gives you; the server prints it when it creates
+                                its CA. login checks that the server presents that CA and that
+                                it verifies the server's name, then pins it: the CA is saved
+                                next to the credential file and set as ca_file, so later
+                                commands need no flag. If the server later presents another
+                                CA, every command stops with "the server's CA changed" until
+                                you log in again with the new fingerprint.
+  --ca-file <ca.pem>            (or KEYORIX_CA_FILE, or keyorix config set ca_file) a CA file
+                                your organisation gives you.
+
+```
+Give one of the two, not both.
+
 **Usage:** `keyorix login [flags]`
 
 **Examples:**
@@ -2127,6 +2146,7 @@ keyorix login --server https://keyorix.example.com --username alice
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--ca-fingerprint` | `string` | — | Fingerprint (SHA256:...) of the server's CA, from its administrator: verify the server against it and pin it (or set KEYORIX_CA_FINGERPRINT) |
 | `--server` | `string` | — | Server base URL (or set KEYORIX_SERVER) |
 | `--username` | `string` | — | Username |
 

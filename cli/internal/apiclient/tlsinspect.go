@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/url"
 	"time"
+
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ErrNotHTTPS is returned by InspectTLS for a server URL that does not use TLS.
@@ -21,6 +23,7 @@ type CertInfo struct {
 	NotBefore time.Time `json:"not_before"`
 	NotAfter  time.Time `json:"not_after"`
 	DNSNames  []string  `json:"dns_names,omitempty"`
+	IPs       []string  `json:"ip_addresses,omitempty"`
 	IsCA      bool      `json:"is_ca"`
 }
 
@@ -45,6 +48,22 @@ type TLSReport struct {
 	// Chain is the server's chain, leaf first. After a verification failure it is the
 	// unverified chain the server presented, when the error carries it.
 	Chain []CertInfo `json:"chain,omitempty"`
+	// UnknownAuthority is true when verification failed because the chain does not lead to
+	// a trusted CA (as opposed to a name, validity or usage problem).
+	UnknownAuthority bool `json:"unknown_authority,omitempty"`
+	// PresentedCAFingerprint is the SHA-256 fingerprint (FormatCAFingerprint form) of the top
+	// of the chain: the root of the verified chain, or the top certificate the server
+	// presented when verification failed. A diagnostic to compare, never a trust decision.
+	PresentedCAFingerprint string `json:"presented_ca_fingerprint,omitempty"`
+	// PresentedCAKind says what that top certificate is (root CA, self-signed certificate,
+	// or a chain without its root).
+	PresentedCAKind PresentedCAKind `json:"presented_ca_kind,omitempty"`
+	// NameMismatch, when the certificate is not for Host, says which names it is for.
+	NameMismatch string `json:"name_mismatch,omitempty"`
+	// NameFromSystemRoots is true when NameMismatch comes from a chain that verifies against the
+	// system roots (no CA file or pin). Any domain owner can hold such a certificate, so its
+	// names are not repeated and no URL is suggested from it.
+	NameFromSystemRoots bool `json:"name_from_system_roots,omitempty"`
 }
 
 // InspectTLS performs a TLS handshake with the server named by serverURL and reports
@@ -69,11 +88,13 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 	rep := TLSReport{Host: net.JoinHostPort(host, port), TrustSource: "system roots"}
 
 	cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	var roots *x509.CertPool // nil: the system roots
 	if caFile != "" {
 		pool, err := LoadCAPool(caFile)
 		if err != nil {
 			return rep, fmt.Errorf("CA file %s: %w", caFile, err)
 		}
+		roots = pool
 		cfg.RootCAs = pool
 		rep.TrustSource = caFile
 	}
@@ -88,15 +109,26 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 		rep.Verified = true
 		rep.TLSVersion = tls.VersionName(st.Version)
 		rep.KeyExchange, rep.PostQuantumKeyExchange = keyExchangeName(st.CurveID)
+		top := st.PeerCertificates
 		if len(st.VerifiedChains) > 0 {
-			rep.Chain = certInfos(st.VerifiedChains[0])
-		} else {
-			rep.Chain = certInfos(st.PeerCertificates)
+			top = st.VerifiedChains[0]
 		}
+		rep.Chain = certInfos(top)
+		rep.PresentedCAKind, rep.PresentedCAFingerprint, _ = presentedTop(top)
 		return rep, nil
 	}
 
-	// A certificate verdict: report it, with whatever chain the error carries.
+	if err := rep.applyVerifyError(err, roots); err != nil {
+		return rep, err
+	}
+	return rep, nil
+}
+
+// applyVerifyError records a certificate verdict from a failed handshake in rep, with whatever
+// chain the error carries. It returns err unchanged when it is not a certificate verdict.
+// roots is what the handshake trusted (nil: the system roots).
+func (rep *TLSReport) applyVerifyError(err error, roots *x509.CertPool) error {
+	var presented []*x509.Certificate
 	var (
 		verifyErr   *tls.CertificateVerificationError
 		unknownAuth x509.UnknownAuthorityError
@@ -106,20 +138,38 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 	switch {
 	case errors.As(err, &verifyErr):
 		rep.VerifyError = verifyErr.Err.Error()
-		rep.Chain = certInfos(verifyErr.UnverifiedCertificates)
+		presented = verifyErr.UnverifiedCertificates
 	case errors.As(err, &unknownAuth):
 		rep.VerifyError = unknownAuth.Error()
-		rep.Chain = certInfos([]*x509.Certificate{unknownAuth.Cert})
+		presented = []*x509.Certificate{unknownAuth.Cert}
 	case errors.As(err, &hostErr):
 		rep.VerifyError = hostErr.Error()
-		rep.Chain = certInfos([]*x509.Certificate{hostErr.Certificate})
+		presented = []*x509.Certificate{hostErr.Certificate}
 	case errors.As(err, &invalid):
 		rep.VerifyError = invalid.Error()
-		rep.Chain = certInfos([]*x509.Certificate{invalid.Cert})
+		presented = []*x509.Certificate{invalid.Cert}
 	default:
-		return rep, err
+		return err
 	}
-	return rep, nil
+	rep.Chain = certInfos(presented)
+	rep.PresentedCAKind, rep.PresentedCAFingerprint, _ = presentedTop(presented)
+	rep.UnknownAuthority = errors.As(err, &unknownAuth)
+	if !rep.UnknownAuthority && (errors.As(err, &hostErr) || errors.As(err, &invalid)) && !chainTrustedFunc(presented, roots) {
+		// Go checks the name and validity before the chain, so this verdict does not say the
+		// CA is trusted: it is an untrusted CA, and the names it carries are not reported.
+		rep.UnknownAuthority = true
+	}
+	if !rep.UnknownAuthority && errors.As(err, &hostErr) {
+		if roots == nil {
+			// The chain verifies against the system roots, which any domain owner can use: say the
+			// name is wrong, repeat none of the certificate's names, and let doctor offer no URL.
+			rep.NameFromSystemRoots = true
+			rep.NameMismatch = fmt.Sprintf("the certificate is not for the host you connected to (%s)", cliout.SanitizeForTerminal(hostErr.Host))
+		} else {
+			rep.NameMismatch = describeHostname(hostErr)
+		}
+	}
+	return nil
 }
 
 // keyExchangeName names a negotiated group and says whether it is an ML-KEM hybrid. An
@@ -159,8 +209,20 @@ func certInfos(certs []*x509.Certificate) []CertInfo {
 			NotBefore: c.NotBefore,
 			NotAfter:  c.NotAfter,
 			DNSNames:  c.DNSNames,
+			IPs:       ipStrings(c.IPAddresses),
 			IsCA:      c.IsCA,
 		})
+	}
+	return out
+}
+
+func ipStrings(ips []net.IP) []string {
+	if len(ips) == 0 {
+		return nil
+	}
+	out := make([]string, len(ips))
+	for i, ip := range ips {
+		out[i] = ip.String()
 	}
 	return out
 }

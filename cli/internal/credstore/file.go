@@ -128,7 +128,7 @@ func (s *FileStore) ForgetSession() error {
 	if err != nil || (c.ServerURL == "" && c.CAFile == "") {
 		return s.Clear()
 	}
-	if err := s.writeKept(Credentials{ServerURL: c.ServerURL, CAFile: c.CAFile}); err != nil {
+	if err := s.writeKept(Credentials{ServerURL: c.ServerURL, CAFile: c.CAFile, CAFingerprint: c.CAFingerprint}); err != nil {
 		// The original file still holds the token. Remove it, as Clear does, rather than
 		// leave a credential on disk because the settings could not be kept (ENOSPC, EIO).
 		if cerr := s.Clear(); cerr != nil {
