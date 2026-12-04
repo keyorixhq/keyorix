@@ -6,9 +6,12 @@ package main
 // behind; the configs it writes boot.
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,48 +26,105 @@ func readFileT(t *testing.T, path string) string {
 	return string(b)
 }
 
-func TestAdminInitCertificates_NoFlagsNoTTYIsPrivateCALocalhost(t *testing.T) {
+// Until ADR-126 section 3's verifier matrix passes, the no-flag, no-terminal init
+// keeps the legacy secure baseline: the self-signed pair, no server.certificates
+// block, nothing that needs a root-key export. It only says how to choose.
+func TestAdminInitCertificates_NoFlagsNoTTYKeepsTheSelfSignedDefault(t *testing.T) {
+	bin := buildServerBinary(t)
+	dir := t.TempDir()
+	env := baseEnv(dir)
+
+	initOut, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml")
+	if err != nil {
+		t.Fatalf("admin init: %v\n%s", err, initOut)
+	}
+	for _, rel := range []string{"certs/server.crt", "certs/server.key", "secrets/metrics_token"} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			t.Errorf("the default init did not generate %s: %v", rel, err)
+		}
+	}
+	cfg := readFileT(t, filepath.Join(dir, "keyorix.yaml"))
+	for _, stale := range []string{"certificates:", "source: private-ca", "root_key", "private_ca", "webauthn:"} {
+		if strings.Contains(cfg, stale) {
+			t.Errorf("the default config carries %q although private-ca is opt-in:\n%s", stale, cfg)
+		}
+	}
+	if !strings.Contains(cfg, `cert_file: "certs/server.crt"`) {
+		t.Errorf("the default config does not serve the generated certificate:\n%s", cfg)
+	}
+	// A short note on how to choose; no private-ca first-start instructions.
+	for _, want := range []string{"--certificates private-ca", "byo", "proxy"} {
+		if !strings.Contains(initOut, want) {
+			t.Errorf("init output does not say how to choose (%q):\n%s", want, initOut)
+		}
+	}
+	if strings.Contains(initOut, "KEYORIX_CA_ROOT_KEY_PASSPHRASE") || strings.Contains(initOut, "Certificates: private-ca") {
+		t.Errorf("the default init talks as if it chose private-ca:\n%s", initOut)
+	}
+}
+
+// --tls-dns-name names the self-signed certificate of the legacy default, as on
+// main; it is refused only together with --certificates.
+func TestAdminInitCertificates_TLSDNSNameStillWorksForANewConfig(t *testing.T) {
+	bin := buildServerBinary(t)
+	dir := t.TempDir()
+	env := baseEnv(dir)
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--tls-dns-name", "backend"); err != nil {
+		t.Fatalf("init --tls-dns-name for a new config: %v\n%s", err, out)
+	}
+	block, _ := pem.Decode([]byte(readFileT(t, filepath.Join(dir, "certs/server.crt"))))
+	if block == nil {
+		t.Fatal("certs/server.crt is not PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cert.DNSNames, "backend") {
+		t.Fatalf("the generated certificate does not carry --tls-dns-name: %v", cert.DNSNames)
+	}
+	if strings.Contains(readFileT(t, filepath.Join(dir, "keyorix.yaml")), "certificates:") {
+		t.Fatal("--tls-dns-name wrote a server.certificates block")
+	}
+}
+
+// --certificates private-ca without --root-key is root_key export: the server
+// refuses to start until it has a passphrase source and says what to set.
+func TestAdminInitCertificates_PrivateCALocalhostExportFailsClosedWithoutPassphrase(t *testing.T) {
 	bin := buildServerBinary(t)
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD="+secureBaselinePassphrase)
 
-	initOut := initToMigrated(t, bin, dir, env)
+	initOut := initToMigrated(t, bin, dir, env, "--certificates", "private-ca")
 
 	cfg := readFileT(t, filepath.Join(dir, "keyorix.yaml"))
 	for _, want := range []string{"source: private-ca", `- "localhost"`, "root_key: export"} {
 		if !strings.Contains(cfg, want) {
-			t.Errorf("default config lacks %q:\n%s", want, cfg)
+			t.Errorf("private-ca config lacks %q:\n%s", want, cfg)
 		}
 	}
 	if strings.Contains(cfg, "root_key: discard") || strings.Contains(cfg, `host: "0.0.0.0"`) {
-		t.Errorf("default config must keep root_key export and the loopback bind:\n%s", cfg)
+		t.Errorf("private-ca for localhost must keep root_key export and the loopback bind:\n%s", cfg)
 	}
-	// One plain line each: what was chosen, how to add names, what the root key needs.
-	for _, want := range []string{"Certificates: private-ca for localhost", "To add the name or address clients will use", "KEYORIX_CA_ROOT_KEY_PASSPHRASE", "root_key: discard"} {
+	for _, want := range []string{"Certificates: private-ca for localhost", "KEYORIX_CA_ROOT_KEY_PASSPHRASE", "root_key: discard"} {
 		if !strings.Contains(initOut, want) {
 			t.Errorf("init output lacks %q:\n%s", want, initOut)
 		}
 	}
-	// No legacy self-signed leaf for a config whose certificate the server issues.
 	for _, rel := range []string{"certs/server.crt", "certs/server.key"} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err == nil {
 			t.Errorf("init generated %s although the server issues its own certificate", rel)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "secrets/metrics_token")); err != nil {
-		t.Errorf("the metrics token is still generated: %v", err)
-	}
 	out, err := runAdmin(t, bin, dir, env, "validate", "--posture", "--config", "./keyorix.yaml")
 	if err != nil || !strings.Contains(out, "No deviations found.") {
-		t.Fatalf("posture on the default config (err=%v):\n%s", err, out)
+		t.Fatalf("posture on the private-ca config (err=%v):\n%s", err, out)
 	}
 
-	// Fail closed: with the default root_key export and no passphrase source the
-	// server refuses to start and says what to set (ADR-126 2.2).
 	pinFreeHTTPPort(t, dir)
 	srvOut, code := runServerToExit(t, bin, dir, append(env, "KEYORIX_CONFIG_PATH=./keyorix.yaml"))
 	if code != 78 || !strings.Contains(srvOut, "KEYORIX_CA_ROOT_KEY_PASSPHRASE") || !strings.Contains(srvOut, "root_key: discard") {
-		t.Fatalf("start with the default config and no passphrase: exit %d, want 78 naming what to set:\n%s", code, pcaTail(srvOut))
+		t.Fatalf("start with root_key export and no passphrase: exit %d, want 78 naming what to set:\n%s", code, pcaTail(srvOut))
 	}
 }
 
@@ -123,7 +183,7 @@ func TestAdminInitCertificates_RefusalsWriteNothing(t *testing.T) {
 		{"proxy without proxies", []string{"--certificates", "proxy"}, "trusted_proxies"},
 		{"byo without files", []string{"--certificates", "byo", "--name", "keyorix.lab.example"}, "--byo-cert-file"},
 		{"dev with a mode", []string{"--dev", "--certificates", "private-ca"}, "--dev"},
-		{"legacy dns name flag", []string{"--tls-dns-name", "backend"}, "--tls-dns-name"},
+		{"legacy dns name flag with a mode", []string{"--tls-dns-name", "backend", "--certificates", "private-ca"}, "--tls-dns-name"},
 		{"discard with an export path", []string{"--certificates", "private-ca", "--root-key", "discard", "--root-key-export-path", "/media/usb/r.key"}, "discard"},
 		{"root key passphrase as a flag does not exist", []string{"--certificates", "private-ca", "--root-key-passphrase", "hunter2"}, "unknown flag"},
 	}
@@ -166,7 +226,7 @@ func TestAdminInitCertificates_SecureFilesSkipsTheLeafForADeclaredSource(t *test
 	bin := buildServerBinary(t)
 	dir := t.TempDir()
 	env := baseEnv(dir)
-	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml"); err != nil {
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
 	if err := os.Remove(filepath.Join(dir, "secrets/metrics_token")); err != nil {

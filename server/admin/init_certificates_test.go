@@ -118,14 +118,14 @@ func TestChoiceFromFlags_NoFlagsIsNoChoice(t *testing.T) {
 	}
 }
 
-func TestDefaultCertChoice_IsPrivateCALocalhostLoopbackExport(t *testing.T) {
-	c := defaultCertChoice()
+func TestPrivateCAWithoutNames_IsLocalhostLoopbackExport(t *testing.T) {
+	c := mustChoice(t, certFlags{mode: "private-ca"})
 	if c.Mode != config.CertSourcePrivateCA || strings.Join(c.Names, ",") != "localhost" || c.Bind != "" || c.RootKey != config.CertRootKeyExport {
-		t.Fatalf("default choice = %+v, want private-ca, names localhost, default (loopback) bind, root_key export", c)
+		t.Fatalf("--certificates private-ca alone = %+v, want names localhost, default (loopback) bind, root_key export", c)
 	}
 	cfg, _ := renderAndLoad(t, c)
 	if cfg.Server.HTTP.BindHost() != config.DefaultBindHost {
-		t.Fatalf("default init binds %q, want the loopback default", cfg.Server.HTTP.BindHost())
+		t.Fatalf("private-ca for localhost binds %q, want the loopback default", cfg.Server.HTTP.BindHost())
 	}
 }
 
@@ -198,10 +198,10 @@ func TestRenderPrivateCA_DiscardWritesTheExplicitOptIn(t *testing.T) {
 	}
 }
 
-func TestRenderPrivateCA_DefaultWritesExportNotDiscard(t *testing.T) {
-	_, text := renderAndLoad(t, defaultCertChoice())
+func TestRenderPrivateCA_RootKeyDefaultsToExportNotDiscard(t *testing.T) {
+	_, text := renderAndLoad(t, mustChoice(t, certFlags{mode: "private-ca"}))
 	if !strings.Contains(text, "root_key: export") || strings.Contains(text, "root_key: discard") {
-		t.Fatalf("the default must write root_key: export (never discard):\n%s", text)
+		t.Fatalf("without --root-key private-ca must write root_key: export (never discard):\n%s", text)
 	}
 }
 
@@ -388,7 +388,7 @@ func TestTemplateAnchorsForCertificateRendering(t *testing.T) {
 			t.Fatalf("config template has no %q: renderCertConfig must be updated with it", a)
 		}
 	}
-	if _, err := renderCertConfig([]byte("server:\n"), defaultCertChoice()); err == nil {
+	if _, err := renderCertConfig([]byte("server:\n"), mustChoice(t, certFlags{mode: "private-ca"})); err == nil {
 		t.Fatal("rendering into a template without its anchors must be refused, not produce a half-edited config")
 	}
 }
@@ -400,9 +400,10 @@ func TestResolveCertChoice(t *testing.T) {
 		return c, defaulted, out.String(), err
 	}
 
-	// No flags, no terminal: the default, and it is reported as the default.
+	// No flags, no terminal: the legacy self-signed default (no certificates block)
+	// until ADR-126 section 3's verifier matrix passes, reported as the default.
 	c, defaulted, out, err := resolve(certFlags{}, nil, false, false, false, "")
-	if err != nil || !defaulted || c.Mode != config.CertSourcePrivateCA || out != "" {
+	if err != nil || !defaulted || c != nil || out != "" {
 		t.Fatalf("no flags, no TTY: %+v defaulted=%v out=%q err=%v", c, defaulted, out, err)
 	}
 	// No flags on a terminal: the question decides, the default is not used.
@@ -433,9 +434,15 @@ func TestResolveCertChoice(t *testing.T) {
 	if _, _, _, err = resolve(certFlags{mode: "proxy", proxies: []string{"10.0.0.5"}}, nil, false, true, false, ""); err == nil || !strings.Contains(err.Error(), "never changes an existing config") {
 		t.Fatalf("flags with an existing config must be refused, got %v", err)
 	}
-	// The legacy leaf flag has no meaning for a new config.
-	if _, _, _, err = resolve(certFlags{}, []string{"backend"}, false, false, false, ""); err == nil || !strings.Contains(err.Error(), "--tls-dns-name") {
-		t.Fatalf("--tls-dns-name for a new config must be refused, got %v", err)
+	// --tls-dns-name names the legacy self-signed certificate: alone it takes the
+	// legacy path (no question, even on a terminal); with --certificates it is refused.
+	for _, interactive := range []bool{false, true} {
+		if c, _, out, err = resolve(certFlags{}, []string{"backend"}, false, false, interactive, ""); err != nil || c != nil || out != "" {
+			t.Fatalf("--tls-dns-name for a new config (terminal=%v): %+v out=%q err=%v", interactive, c, out, err)
+		}
+	}
+	if _, _, _, err = resolve(certFlags{mode: "private-ca"}, []string{"backend"}, false, false, false, ""); err == nil || !strings.Contains(err.Error(), "--tls-dns-name") {
+		t.Fatalf("--tls-dns-name with --certificates must be refused, got %v", err)
 	}
 }
 
