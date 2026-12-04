@@ -41,9 +41,17 @@ const postgresRetentionAnchorLockKey = 0x4B455941_52414E43
 
 // EnsureAuditRetentionAnchorTrigger installs the trigger on PostgreSQL.
 // Idempotent; never drops an existing trigger. A no-op on SQLite and until
-// system_metadata exists.
+// system_metadata exists; a catalog read that fails is an error, not "absent"
+// (#5111).
 func EnsureAuditRetentionAnchorTrigger(db *gorm.DB) error {
-	if db.Dialector.Name() != "postgres" || !storeTableExists(db, "system_metadata") {
+	if db.Dialector.Name() != "postgres" {
+		return nil
+	}
+	exists, err := storeTableExists(db, "system_metadata")
+	if err != nil {
+		return fmt.Errorf("audit retention anchor trigger: %w", err)
+	}
+	if !exists {
 		return nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
