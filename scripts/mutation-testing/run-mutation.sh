@@ -82,7 +82,8 @@ PACKAGES=$(cat <<'EOF'
 # internal/core: timeout coefficient 6, from the 2026-11 mutation-run speed study (2-worker configuration)
 internal/core|core|6
 internal/storage/store|storage-store
-internal/keyfiles|keyfiles||93.55
+# internal/keyfiles: efficacy 100% (185 killed, no survivors) after RELEASE-MUTATION-CHECKS-DEC-1 (was 93.55)
+internal/keyfiles|keyfiles||100
 internal/securefiles|securefiles||98.31
 internal/recoverykey|recoverykey||82.35
 internal/evidencesink|evidencesink||100
