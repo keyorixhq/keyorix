@@ -27,7 +27,8 @@ func TestPrivateCA_RealServer(t *testing.T) {
 	dir := t.TempDir()
 	usb := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-tls-bootstrap-4")
-	initToMigrated(t, bin, dir, env)
+	export := filepath.Join(usb, "keyorix-root.key")
+	initToMigrated(t, bin, dir, env, "--certificates", "private-ca", "--name", "localhost", "--root-key-export-path", export)
 	port := pinFreeHTTPPort(t, dir)
 
 	cfgPath := filepath.Join(dir, "keyorix.yaml")
@@ -35,13 +36,11 @@ func TestPrivateCA_RealServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	export := filepath.Join(usb, "keyorix-root.key")
-	block := "server:\n  certificates:\n    source: private-ca\n    names: [\"localhost\"]\n    private_ca:\n" +
-		"      root_key_export_path: \"" + export + "\"\n      export_ca_file: \"ca.pem\"\n"
-	if !bytes.Contains(raw, []byte("\nserver:\n")) {
-		t.Fatal("init config has no server: section")
+	anchor := []byte("      root_key_export_path: \"" + export + "\"\n")
+	if !bytes.Contains(raw, anchor) {
+		t.Fatal("init config does not carry the export path")
 	}
-	if err := os.WriteFile(cfgPath, bytes.Replace(raw, []byte("\nserver:\n"), []byte("\n"+block), 1), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, bytes.Replace(raw, anchor, append(anchor, []byte("      export_ca_file: \"ca.pem\"\n")...), 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	env = append(env, "KEYORIX_CONFIG_PATH=./keyorix.yaml")

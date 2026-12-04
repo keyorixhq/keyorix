@@ -12,6 +12,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/securefiles"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // Ported near-verbatim from internal/cli/system/init.go's LOCAL-mode path
@@ -30,6 +31,7 @@ var (
 	initSecureFiles    bool
 	initTLSDNSNames    []string
 	initStorageType    string
+	initCerts          certFlags
 )
 
 var initCmd = &cobra.Command{
@@ -42,10 +44,26 @@ migrate' afterward.
 
 The config is the secure baseline: 'admin validate --posture' reports zero
 deviations on it. When init writes it, init also generates the files it
-references, without printing their contents: a self-signed TLS certificate
-and key (certs/server.crt, certs/server.key) and a random /metrics token
-(secrets/metrics_token), all 0600. Files that already exist are kept. An
-existing config is never changed and nothing is generated for it.
+references, without printing their contents: a random /metrics token
+(secrets/metrics_token), 0600. Files that already exist are kept. An existing
+config is never changed and nothing is generated for it.
+
+How clients reach the server decides its certificate (ADR-126). On a terminal
+init asks; otherwise choose with --certificates:
+  private-ca  (default) a CA for your own names, created at the server's first
+              start. --name <dns-or-ip> (repeatable) lists what clients type;
+              with none, localhost only and the loopback bind. A LAN name also
+              sets server.http.host to 0.0.0.0. The root key is written once,
+              encrypted, to --root-key-export-path (keep it offline), unless
+              --root-key discard. The passphrase is never a flag: the server
+              reads KEYORIX_CA_ROOT_KEY_PASSPHRASE (or its _FILE form, or
+              --root-key-passphrase-file's file) at its first start.
+  byo         your organisation's certificate: --byo-cert-file, --byo-key-file,
+              --byo-ca-bundle-file and every --name; checked now.
+  proxy       a TLS-terminating proxy in front: --trusted-proxy (repeatable);
+              the server answers only those peers in cleartext.
+The names also seed server.http.allowed_origins and webauthn.rp_id/rp_origins
+(a passkey is bound to the RP ID, so settle the name now).
 
 --dev writes a relaxed config instead, labelled DEV-ONLY: no TLS, no rate
 limit, unauthenticated /metrics. For a throwaway local demo only; the
@@ -81,6 +99,18 @@ func init() {
 	initCmd.Flags().StringSliceVar(&initTLSDNSNames, "tls-dns-name", nil, "Extra DNS name for a generated TLS certificate (repeatable)")
 	initCmd.Flags().StringVar(&initStorageType, "storage-type", "", "Storage backend for a newly written config: sqlite (default) or postgres (no SQLite file is created)")
 	initCmd.Flags().BoolVar(&initDev, "dev", false, "Write the relaxed DEV-ONLY config (no TLS, no rate limit, unauthenticated /metrics) for a local demo; never for production")
+
+	// How clients reach the server (ADR-126 section 2.2). A passphrase is never a flag.
+	f := initCmd.Flags()
+	f.StringVar(&initCerts.mode, "certificates", "", "How clients reach this server: private-ca (a CA for your names, trusted once by fingerprint), byo (your organisation's certificate), or proxy (a TLS-terminating proxy in front). On a terminal init asks when this is not given")
+	f.StringSliceVar(&initCerts.names, "name", nil, "A DNS name or IP address clients type (repeatable); with private-ca and byo")
+	f.StringVar(&initCerts.rootKey, "root-key", "", "private-ca: export (default; the root key is written once, encrypted, to --root-key-export-path) or discard (destroyed)")
+	f.StringVar(&initCerts.exportPath, "root-key-export-path", "", "private-ca: absolute path on removable media for the encrypted root key")
+	f.StringVar(&initCerts.passFile, "root-key-passphrase-file", "", "private-ca: file (0600) holding the export passphrase, for a start without a terminal; or set KEYORIX_CA_ROOT_KEY_PASSPHRASE")
+	f.StringSliceVar(&initCerts.proxies, "trusted-proxy", nil, "proxy: address or network of a proxy or load balancer allowed to connect (repeatable)")
+	f.StringVar(&initCerts.byoCert, "byo-cert-file", "", "byo: certificate (chain) file")
+	f.StringVar(&initCerts.byoKey, "byo-key-file", "", "byo: private key file")
+	f.StringVar(&initCerts.byoCA, "byo-ca-bundle-file", "", "byo: CA bundle the certificate must chain to (empty = this machine's system CAs)")
 }
 
 func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cognitive complexity 17, suppress go:S3776
@@ -108,7 +138,16 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 		return err
 	}
 
-	wroteConfig, err := generateAdminConfigFile(configPath)
+	// Decided before anything is written: a refused choice leaves no file behind.
+	_, statErr := os.Stat(configPath)
+	keepingConfig := statErr == nil && !initOverwrite
+	interactive := stdinIsTerminal() && term.IsTerminal(int(os.Stdout.Fd())) // #nosec G115 -- a file descriptor fits an int
+	choice, defaulted, err := resolveCertChoice(initCerts, initTLSDNSNames, initDev, keepingConfig, interactive, os.Stdin, os.Stdout)
+	if err != nil {
+		return err
+	}
+
+	wroteConfig, err := generateAdminConfigFile(configPath, choice)
 	if err != nil {
 		return fmt.Errorf("failed to generate config file: %w", err)
 	}
@@ -124,6 +163,11 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 	if wroteConfig && !initDev {
 		if err := generateSecureBaselineFiles(cfg, initTLSDNSNames); err != nil {
 			return fmt.Errorf("failed to generate TLS certificate / metrics token: %w", err)
+		}
+	}
+	if wroteConfig && choice != nil {
+		for _, line := range choice.notes(configPath, defaulted) {
+			fmt.Println(line)
 		}
 	}
 	if cfg.Storage.Type == "" {
@@ -247,6 +291,9 @@ func runAdminInitSecureFiles(configPath string) error {
 	if initDev {
 		return fmt.Errorf("--secure-files and --dev cannot be combined")
 	}
+	if first := initCerts.firstSet(); first != "" {
+		return fmt.Errorf("%s applies to a config init writes, and --secure-files never writes one: edit server.certificates in the existing config", first)
+	}
 	if _, err := os.Stat(configPath); err != nil {
 		return fmt.Errorf("--secure-files needs an existing config: %w", err)
 	}
@@ -262,7 +309,7 @@ func runAdminInitSecureFiles(configPath string) error {
 
 // generateAdminConfigFile writes the config template (the DEV-ONLY variant
 // with --dev) unless a config already exists, and reports whether it wrote one.
-func generateAdminConfigFile(configPath string) (bool, error) {
+func generateAdminConfigFile(configPath string, choice *certChoice) (bool, error) {
 	fmt.Printf("Generating config file: %s\n", configPath)
 
 	if _, err := os.Stat(configPath); err == nil && !initOverwrite {
@@ -285,6 +332,13 @@ func generateAdminConfigFile(configPath string) (bool, error) {
 			return false, err
 		}
 		tpl = pg
+	}
+	if choice != nil {
+		rendered, err := renderCertConfig(tpl, choice)
+		if err != nil {
+			return false, err
+		}
+		tpl = rendered
 	}
 
 	if err := os.MkdirAll(filepath.Dir(configPath), 0750); err != nil {
