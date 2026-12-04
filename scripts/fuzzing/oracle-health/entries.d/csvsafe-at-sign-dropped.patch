@@ -1,0 +1,13 @@
+diff --git a/internal/csvsafe/csvsafe.go b/internal/csvsafe/csvsafe.go
+index 49eede35..b028846f 100644
+--- a/internal/csvsafe/csvsafe.go
++++ b/internal/csvsafe/csvsafe.go
+@@ -22,7 +22,7 @@ func Neutralize(s string) string {
+ 		return s
+ 	}
+ 	switch s[0] {
+-	case '=', '+', '-', '@', '\t', '\r', '\n':
++	case '=', '+', '-', '\t', '\r', '\n':
+ 		return "'" + s
+ 	}
+ 	for _, p := range fullWidthTriggers {

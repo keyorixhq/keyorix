@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/splitjson/splitjson.go b/migrate/internal/splitjson/splitjson.go
+index 97f964ac..22373776 100644
+--- a/migrate/internal/splitjson/splitjson.go
++++ b/migrate/internal/splitjson/splitjson.go
+@@ -28,7 +28,7 @@ func Object(value string) (fields []Field, ok bool) {
+ 	for k := range obj {
+ 		keys = append(keys, k)
+ 	}
+-	sort.Strings(keys)
++	_ = sort.Strings
+ 
+ 	fields = make([]Field, 0, len(keys))
+ 	for _, k := range keys {
