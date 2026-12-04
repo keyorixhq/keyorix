@@ -1,0 +1,36 @@
+package auditverify
+
+// Mutants that gremlins still reports on internal/auditverify after MUTANT-FLOORS-DEC-1
+// (`GOMAXPROCS=2 gremlins unleash --workers 1 ./internal/auditverify`, no Postgres DSN:
+// 448 killed, 9 lived before the last test below was added), and why no test can kill
+// them. A mutant that shows up and is NOT listed here is a new survivor.
+//
+// EQUIVALENT (the mutated program behaves identically for every input):
+//
+//   - db.go:104:9  `err != nil` after sql.Open("pgx", ...) in OpenPostgres. sql.Open
+//     never fails for a registered driver (it only validates the name), so the branch
+//     is unreachable; connection errors come from the Ping that follows.
+//   - verify.go:385:44  `len(seals.recs) > 0` -> `>= 0` in `seals.authenticated &&
+//     len(seals.recs) > 0`. authenticated is set only after ParseSeals returned at
+//     least one record (ParseSeals rejects an empty value).
+//   - seal.go:199:80  `i > 0` -> `>= 0` in sealShapeValid. At i == 0 prev is 0, so
+//     `g.LastGoodID < prev` is false.
+//   - sqlite_wal_copy.go:109:51  `avail < need` -> `<=`: the two differ only when the free
+//     space equals the bytes needed to the byte, which a test cannot arrange on a real
+//     filesystem.
+//   - sqlite_wal_copy.go:139:7  `a > math.MaxInt64-b` -> `>=`: at equality a+b is exactly
+//     math.MaxInt64, the value the saturated branch returns.
+//   - sqlite_wal_copy.go:154:11  `bsize <= 0` -> `< 0`: a zero block size is not reported
+//     by any filesystem the tests can create.
+//   - sqlite_wal_copy.go:157:15  `st.Bavail > MaxInt64/bsize` -> `>=`: differs only at
+//     exactly 2^63/bsize free blocks.
+//   - sqlite_wal_copy.go:157:37  `MaxInt64/bsize` -> `MaxInt64*bsize`: the product wraps to a
+//     huge unsigned value, so the branch is still taken only for a free-block count no
+//     filesystem reports (about 2^51 blocks or more).
+//
+// COVERED LATER (added after the last full run; argued, not re-measured by gremlins):
+//
+//   - verify.go:492:22  `chainedEvents == 0` negated, before the sanctioned-purge override of
+//     a sealed gap's last-good neighbour: pinned by
+//     TestVerify_SealedGapResumeRowIsTheFirstRowAfterASanctionedPurge, which expects SEALED
+//     where the mutant reads BROKEN ("the rows around sealed gap").
