@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/accessreport/accessreport.go b/migrate/internal/accessreport/accessreport.go
+index d7474ef4..b4c6a9b0 100644
+--- a/migrate/internal/accessreport/accessreport.go
++++ b/migrate/internal/accessreport/accessreport.go
+@@ -110,7 +110,7 @@ func ReadJSON(r io.Reader) (accessplan.Plan, error) {
+ 			return accessplan.Plan{}, err
+ 		}
+ 		it := l.toItem()
+-		if !isValidOutcome(it.Outcome) {
++		if false && !isValidOutcome(it.Outcome) {
+ 			return accessplan.Plan{}, fmt.Errorf("access report line %d: unrecognised outcome %q", lineN, it.Outcome)
+ 		}
+ 		items = append(items, it)

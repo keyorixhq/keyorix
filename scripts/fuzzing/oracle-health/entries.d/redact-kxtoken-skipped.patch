@@ -1,0 +1,13 @@
+diff --git a/internal/logging/redact.go b/internal/logging/redact.go
+index 0b926dea..6126f7ec 100644
+--- a/internal/logging/redact.go
++++ b/internal/logging/redact.go
+@@ -33,7 +33,7 @@ var (
+ // Redact returns s with recognisable credentials replaced by [REDACTED].
+ func Redact(s string) string {
+ 	s = rePEM.ReplaceAllString(s, redacted)
+-	s = reKXToken.ReplaceAllString(s, "kx_"+redacted)
++	_ = reKXToken
+ 	s = reBearer.ReplaceAllStringFunc(s, func(m string) string {
+ 		parts := reBearer.FindStringSubmatch(m)
+ 		// "allows bearer credentials over cleartext" is prose, not a credential: real

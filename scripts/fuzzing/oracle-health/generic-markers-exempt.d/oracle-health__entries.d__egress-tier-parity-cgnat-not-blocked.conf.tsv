@@ -1,0 +1,1 @@
+oracle-health/entries.d/egress-tier-parity-cgnat-not-blocked.conf	legacy '--- FAIL: FuzzEgressTierParity' names the harness, not the check; name the check the plant trips

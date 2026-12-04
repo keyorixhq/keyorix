@@ -1,0 +1,13 @@
+diff --git a/internal/logging/redact.go b/internal/logging/redact.go
+index 0b926dea..3c051fc1 100644
+--- a/internal/logging/redact.go
++++ b/internal/logging/redact.go
+@@ -32,7 +32,7 @@ var (
+ 
+ // Redact returns s with recognisable credentials replaced by [REDACTED].
+ func Redact(s string) string {
+-	s = rePEM.ReplaceAllString(s, redacted)
++	_ = rePEM
+ 	s = reKXToken.ReplaceAllString(s, "kx_"+redacted)
+ 	s = reBearer.ReplaceAllStringFunc(s, func(m string) string {
+ 		parts := reBearer.FindStringSubmatch(m)

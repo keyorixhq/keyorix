@@ -121,6 +121,9 @@ func init() {
 	_ = userCreateCmd.Flags().MarkDeprecated("by", "it has no effect (the acting admin is always your session) and will be removed in the next minor release")
 }
 
+// --password is refused (applySecretFlagPolicy), so the message names the ways in that work.
+const userPasswordRequiredMsg = "password is required: set KEYORIX_INITIAL_PASSWORD (or KEYORIX_INITIAL_PASSWORD_FILE), enter it at the prompt, or use --setup-link or --one-time-password"
+
 func runUserCreate(cmd *cobra.Command, _ []string) error {
 	if userCreateUsername == "" {
 		return usageErrorf("username is required (use --username)")
@@ -143,7 +146,7 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 		if pw == "" {
-			return usageErrorf("password is required (use --password, KEYORIX_INITIAL_PASSWORD, or the interactive prompt), or use --setup-link or --one-time-password")
+			return usageErrorf("%s", userPasswordRequiredMsg)
 		}
 		password = pw
 	}

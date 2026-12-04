@@ -86,7 +86,11 @@ func ppCheck(res []byte, err error, describe string, sources uint8, content []by
 		if len(res) != 0 {
 			return errors.New("ResolvePassphrase returned bytes together with an error")
 		}
-		if want, wantErr := ppExpect(sources, content, filePerm); !wantErr && sources&0x10 == 0 {
+		// No forgiveness when <env>_FILE is also set: with fd, file or stdin
+		// configured ResolvePassphrase returns before it looks at the environment,
+		// so a refusal of that valid source means the _FILE source was read first.
+		// (With only _FILE set ppExpect already says "must be refused".)
+		if want, wantErr := ppExpect(sources, content, filePerm); !wantErr {
 			return fmt.Errorf("refused a readable source (%v); expected %q", err, want)
 		}
 		return nil
@@ -224,7 +228,10 @@ func FuzzPassphraseSources(f *testing.F) {
 		}
 		if sources&0x10 != 0 {
 			p := filepath.Join(dir, "envfile")
-			if err := os.WriteFile(p, content, 0o600); err != nil {
+			// The _FILE source is the lowest precedence: when any other source wins it
+			// holds the decoy too, so a resolver that reads _FILE ahead of the fd, file
+			// or stdin flags returns different bytes (or trips the permission refusal).
+			if err := os.WriteFile(p, contentFor(0x10), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Chmod(p, filePerm); err != nil {

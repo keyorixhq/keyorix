@@ -1,0 +1,13 @@
+diff --git a/internal/crypto/shamir.go b/internal/crypto/shamir.go
+index 8c352cef1b..82b7bb3dc2 100644
+--- a/internal/crypto/shamir.go
++++ b/internal/crypto/shamir.go
+@@ -125,7 +125,7 @@ func Combine(shares [][]byte) ([]byte, error) {
+ 		if x == 0 {
+ 			return nil, fmt.Errorf("shamir: share has invalid zero x-coordinate")
+ 		}
+-		if seen[x] {
++		if false && seen[x] {
+ 			return nil, fmt.Errorf("shamir: duplicate share x-coordinate %d", x)
+ 		}
+ 		seen[x] = true

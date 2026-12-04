@@ -1,0 +1,12 @@
+diff --git a/internal/i18n/i18n.go b/internal/i18n/i18n.go
+index bea0c8b4..2f0e2a4c 100644
+--- a/internal/i18n/i18n.go
++++ b/internal/i18n/i18n.go
+@@ -153,7 +153,6 @@ func (l *Localizer) Localize(messageID string, templateData map[string]any) stri
+ 
+ 	msg, err := l.localizer.Localize(&i18n.LocalizeConfig{
+ 		MessageID:    messageID,
+-		TemplateData: templateData,
+ 	})
+ 
+ 	if err != nil {
