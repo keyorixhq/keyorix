@@ -13,8 +13,9 @@ example `v0.96.1`) throughout.
       are re-checked against `git log PREV..origin/main --first-parent` (a PR merged
       after the draft was written is not in it).
 - [ ] `main` is green: `gh run list --branch main --limit 5`.
-- [ ] Mutation check on the security packages (about 4 minutes on a laptop; the
-      weekly mutation run is stopped as of 2026-10-23 and would only cover
+- [ ] Mutation check on the security packages (slow: `./internal/crypto` alone takes
+      about 20 minutes on a laptop and `./internal/auditverify` about 10, so run the
+      packages one at a time and plan for about an hour in total; the weekly mutation run is stopped as of 2026-10-23 and would only cover
       `internal/core` and `internal/storage/store`):
       `GOMAXPROCS=2 gremlins unleash --workers 2 ./internal/crypto` and the same for
       `./internal/keyfiles`, `./internal/securefiles`, `./internal/recoverykey` and

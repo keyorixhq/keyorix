@@ -14,27 +14,6 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Keys and audit chain
 
-- **What `audit verify` proves on PostgreSQL: a whole-database rollback is not detected.**
-  `keyorix audit verify` and `keyorix-server admin verify-audit` detect a changed, inserted,
-  deleted or reordered audit event still in the database, and a cut of the newest events while a
-  signed checkpoint, high-water mark or verification-state trace of them survives. They do not
-  detect the restore of the whole database to an earlier consistent point (a snapshot, an older
-  dump, point-in-time recovery) made while no server runs: the events written after that point
-  are gone without trace, and the next checkpoint certifies the shorter trail. A server that keeps
-  running through such a restore detects it at its next verification or checkpoint and records
-  the failure. SQLite is in the same position for `audit verify`: its witness file is read only by
-  `admin restore` and `accept-loss`.
-  - You see: `Audit chain: VALID` after such a restore.
-  - Data or access: revocations, role changes and secret changes made after that point are undone
-    with the trail, and nothing in the database shows it.
-  - Workaround: run `keyorix-server admin audit export-checkpoint --output <new file>` on a
-    schedule, keep the files off the host on write-once media, and check with
-    `admin verify-audit --anchor <newest file> --checkpoint-key-file <key>`: a rollback to any
-    point before that export reads BROKEN. Events written after the newest export are not
-    covered. Keep the anchors on a different volume from the database, or a snapshot rolls them
-    back too.
-  - Tracked: #5016, design in [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md)
-    (Accepted 2026-12-03, not implemented). Fix trigger: ADR-127 implementation steps 1-5 shipped.
 - **No marked chain-segment restart after a verified break.** `admin audit accept-loss` seals rows
   that are gone; a break caused by a modified row stays broken in every report and every
   checkpoint stays refused.
@@ -45,6 +24,24 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Workaround: keep running on the broken chain, or restore a known-good archive
     ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 7 and 8).
   - Tracked: #4824. Fix trigger: none set.
+- **`admin backup` accepts a chain broken by a modified row (exits 0, the archive restores into a
+  BROKEN database).** Accepted limitation, pending the product decision on whether `admin backup`
+  should refuse a broken chain. `admin backup` does not run the audit verification. On a chain
+  broken by a modified row it exits 0 and writes an archive that carries nothing about the break.
+  `admin restore` of that archive loads every row, then runs its own `verify-audit`.
+  - You see: `Backup written to ... .tar.gz (...)` and exit 0 on the backup; on the restore,
+    `verify-audit on the restored database: BROKEN (event #N's recorded entry_hash does not match
+    the row's contents ...)`, then `Error: the restored database failed automatic audit-chain
+    verification (BROKEN) -- do not trust this restore` and exit 1, with the rows left loaded.
+  - Data or access: nothing is lost, but the archive is not a known-good restore point, and the
+    exit 0 of the backup says nothing about the chain.
+  - Workaround: run `keyorix-server admin verify-audit` before `admin backup` and keep its result
+    with the archive; restore only an archive taken before the break
+    ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 7 and 8).
+  - Proof: step 4.24 of [pg-pilot-proof.md](../operations/pg-pilot-proof.md) (PostgreSQL, a row
+    changed with `UPDATE audit_events SET description=...`); the same result on SQLite is recorded
+    in the runbook.
+  - Tracked: no issue; the decision is open (NEEDS ADMIN). Fix trigger: that decision.
 - **`admin init` on PostgreSQL is not in the audit chain when the schema does not exist yet.**
   Every other run of `admin init`, and every `admin migrate`, is recorded strictly: if the audit
   event cannot be written the command exits non-zero, and running it again records it (both are
@@ -96,7 +93,13 @@ The status of every runbook gap, with the command or test that proves it, is in
     use the `file` or `env` key provider, which needs no salt (ADR-039).
   - Tracked: ADR-039, "Deferred". Fix trigger: none set.
 - **PostgreSQL has no audit high-water witness: a whole-trail rollback of the database is not
-  detected.** The host witness file (`.audit-highwater-witness`) that the server keeps up to date
+  detected, and `audit verify` reads `VALID` after it.** `keyorix audit verify` and
+  `keyorix-server admin verify-audit` detect a changed, inserted, deleted or reordered event
+  still in the database; they do not detect the restore of the whole database to an earlier
+  consistent point (a snapshot, an older dump, point-in-time recovery) made while no server runs:
+  the events written after that point are gone without trace, and the next checkpoint certifies
+  the shorter trail. On SQLite the witness file is read only by `admin restore` and `accept-loss`,
+  so `audit verify` has the same blind spot there. The host witness file (`.audit-highwater-witness`) that the server keeps up to date
   exists only for SQLite installs (`wireAuditHighWaterWitness` sets it for `storage.type` `local`
   or `sqlite`, next to the database file). On PostgreSQL, `admin restore` anchors a witness at the
   directory of the first key file, but only a restore writes it: the running server never advances
@@ -115,17 +118,19 @@ The status of every runbook gap, with the command or test that proves it, is in
     server runs (stop, restore, start), by `audit verify`, `audit verify --full` or `admin
     verify-audit`, with or without the checkpoint key; the next checkpoint then certifies the
     shorter trail. Events written after the newest exported anchor are not covered by it.
-  - Data or access: no data changes by itself; the guarantee that the audit trail cannot be rolled
-    back without notice does not hold on PostgreSQL.
+  - Data or access: revocations, role changes and secret changes made after the restore point are
+    undone with the trail, and nothing in the database shows it; the guarantee that the audit
+    trail cannot be rolled back without notice does not hold on PostgreSQL.
   - Workaround: restrict who can restore or overwrite the PostgreSQL database; run `admin audit
     export-checkpoint` on a schedule and keep the files on another volume or write-once media (a
     snapshot of the database volume must not also roll the anchors back); the table in
     [audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 8 ("Whole-trail
     rollback") lists what is and is not detected.
-  - Tracked: [#5016](https://github.com/keyorixhq/keyorix/issues/5016). Fix trigger (Andrei,
-    2026-12-02): SQLite-only for now; the PostgreSQL witness needs an ADR on where it lives first.
-    The design is ADR-127 in [#5028](https://github.com/keyorixhq/keyorix/pull/5028) (accepted
-    there 2026-12-03): the server publishes every checkpoint as an `export-checkpoint` file into a
+  - Tracked: [#5016](https://github.com/keyorixhq/keyorix/issues/5016). Fix trigger: ADR-127
+    implementation steps 1-5 shipped (Andrei, 2026-12-02: SQLite-only until the PostgreSQL witness
+    had an ADR on where it lives). The design is
+    [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) (Accepted 2026-12-03,
+    merged by [#5028](https://github.com/keyorixhq/keyorix/pull/5028)): the server publishes every checkpoint as an `export-checkpoint` file into a
     configured directory and reads the newest back (its option (b); a witness file overwritten in
     place, option (a), was rejected). **Nothing of it is built**: no configuration key, no
     `--anchor-dir`, no publication exists on `main`.
@@ -133,8 +138,8 @@ The status of every runbook gap, with the command or test that proves it, is in
     restarted-server verdicts `VALID`, the anchor taken after the snapshot point `BROKEN`),
     `TestRollbackProof_WholeSnapshotRestored_UnderRunningServer_Detected` and
     `TestTruncationProof_Case6_CutBelowMarkerAndAllSignedStateErased_LimitAndAnchor`, all in
-    `internal/auditverify`, on SQLite and PostgreSQL. The first two are added by #5028; run
-    against `main` at `dc3955cea` with that PR's file they pass on both backends. The drill
+    `internal/auditverify`, on SQLite and PostgreSQL. The first two were added by #5028 (now on
+    `main`); run at `dc3955cea` with that PR's file they pass on both backends. The drill
     `scripts/drills/accept-loss.sh` with `DRILL_BACKEND=postgres` ends step 6 in `SKIP postgres`
     after checking that no witness file exists.
 - **An older binary's `encryption rotate --confirm` still succeeds against a newer database.** The

@@ -1,0 +1,2 @@
+### Documentation
+- **Fold of the configuration and upgrade fragments, release checklist and known limitations.** The `docs/configuration.d/` and `docs/upgrading.d/` fragments are folded into `docs/CONFIGURATION.md` and `docs/UPGRADING.md`. The release checklist no longer claims the mutation check takes about 4 minutes. `docs/operator/known-limitations.md` merges the two PostgreSQL audit-witness entries into one and records that `admin backup` accepts an audit chain broken by a modified row.
