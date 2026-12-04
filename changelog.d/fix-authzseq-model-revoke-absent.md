@@ -1,0 +1,2 @@
+### Testing
+- **authzdiff sequence model: a revoke of an absent grant is not-found.** `FuzzAuthzSeq` reported a second revoke of a grant an earlier step had removed (REST 404, gRPC NotFound, model "allowed") as a sequence-dependent candidate. The model now expects the not-found denial when the revoke's row is already gone in its own state; a refused revoke of a held grant is still detected (new default plant `revoke-denied-held-grant`). Reproducer added as a seed (KFZ-2026-208).

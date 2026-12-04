@@ -75,6 +75,16 @@ func seqPlants() []seqPlant {
 			class: "O-E:revoked-row-still-present",
 		},
 		{
+			// a revoke of a grant the subject holds (granted by the step before) that
+			// every leg refuses as not-found without touching the row: the model must
+			// still allow it, so the revoke-of-absent rule (revokeOfAbsentGrant) cannot
+			// absorb a wrongly refused revoke of a held grant
+			fault: seqFault{name: "revoke-denied-held-grant", skipDo: func(l layer, st seqStep) bool { return st.Kind == skRevoke },
+				skipAs: &legOutcome{Outcome: Denied, Detail: "planted-not-found"}},
+			steps: []seqStep{{skGrant, pkGlobalAdmin, pkNone, tA, 0, 0}, {skRevoke, pkGlobalAdmin, pkNone, tA, 0, 0}},
+			class: "O-S:step-vs-model",
+		},
+		{
 			fault: seqFault{name: "stale-allow", probe: func(l layer, p *principal, t tgt, lg *leg, o *legOutcome) *legOutcome {
 				if l == layerGRPC && p.kind == pkViewer && t == tA && o.Outcome == Denied {
 					return &legOutcome{Outcome: Allowed, Detail: "planted-stale"}
@@ -196,18 +206,26 @@ func TestSeqClientErrorSplit(t *testing.T) {
 // does not hold (REST 404, gRPC NotFound) are client answers on every transport.
 // Neither is a server error any more, so neither is an always-failing O-S:other
 // and neither fails a fuzz run or a sweep. The repeated grant is no finding at
-// all (the expected conflict, state unchanged); the revoke of an absent grant is
-// the single-step step-vs-model denial of SEQUENCE.md.
+// all (the expected conflict, state unchanged). The revoke of an absent grant is
+// no finding either since the model expects the not-found denial
+// (revokeOfAbsentGrant, KFZ-2026-208), whether the grant was never held or an
+// earlier step removed it; before that it was the step-vs-model denial of
+// SEQUENCE.md behaviour (2).
 func TestSeqRoleGrantAnswersAreClientErrors(t *testing.T) {
 	grant := seqStep{skGrant, pkGlobalAdmin, pkNone, tA, 0, 0}
 	revoke := seqStep{skRevoke, pkGlobalAdmin, pkNone, tA, 0, 0}
+	// KFZ-2026-208's minimal sequence: a project admin revokes the viewer's grant at A,
+	// then the global admin revokes the same (now absent) grant
+	revokeTwice := []seqStep{{skRevoke, pkProjAdmin, pkViewer, tA, 0, 0}, {skRevoke, pkGlobalAdmin, pkViewer, tA, 0, 0}}
 	for name, steps := range map[string][]seqStep{
-		"repeated grant":   {grant, grant},
-		"revoke of absent": {revoke},
+		"repeated grant":          {grant, grant},
+		"revoke of absent":        {revoke},
+		"revoke of removed grant": revokeTwice,
+		"grant, revoke, revoke":   {grant, revoke, revoke},
 	} {
 		fs := runSeq(t, steps, nil, nil)
-		if name == "revoke of absent" && len(fs) == 0 {
-			t.Fatalf("%s: expected the step-vs-model denial, got no finding", name)
+		if name != "repeated grant" && len(fs) != 0 {
+			t.Errorf("%s: the not-found denial of an absent grant is the model's answer, got %v", name, fs)
 		}
 		for _, f := range fs {
 			if classKind(f.Class) == "O-S:other" {
@@ -222,7 +240,7 @@ func TestSeqRoleGrantAnswersAreClientErrors(t *testing.T) {
 
 // seqDefaultPlants run in the default `go test`, so the oracles and the triage
 // are watched failing in CI; AUTHZSEQ_SELFTEST=1 runs all of them (about 10 s).
-var seqDefaultPlants = map[string]bool{"revoke-noop": true, "revoke-noop-held-grant": true}
+var seqDefaultPlants = map[string]bool{"revoke-noop": true, "revoke-noop-held-grant": true, "revoke-denied-held-grant": true}
 
 // TestSeqPlantsAreDetected: each plant is seen by its oracle class, and the
 // triage FuzzAuthzSeq and the sweep use (seqVerdict) fails the run on it.

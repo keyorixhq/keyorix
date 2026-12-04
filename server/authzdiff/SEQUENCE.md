@@ -157,6 +157,21 @@ admin: core allows, the REST gate (which also requires `users.read`) denies;
 every transport answers not-found, the model says the actor is authorised. Neither
 is sequence-dependent.
 
+Update (2026-12-04, KFZ-2026-208): behaviour (2) is now modelled and no longer a
+finding. It was also reached through a sequence (a project admin revokes the
+viewer's grant at A, then the global admin revokes the same grant): step 2 failed
+with the same class, but the single-step replay from a fresh world found the
+grant still held and came back clean, so it was reported as a sequence-dependent
+candidate. The model now reads the revoke's own effect query on its state before
+the step (`revokeOfAbsentGrant`): when the (user, role, project) row is already
+gone it expects the not-found denial, whichever step removed it. A revoke of a
+held grant is unchanged: the model allows it, a refusal of it is still
+`O-S:step-vs-model(got=denied;model=allowed)` (plant
+`revoke-denied-held-grant`, in the default `go test`), and a revoke that leaves
+the row is still `O-E:revoked-row-still-present`. New direction: a transport
+that answers success to a revoke of an absent grant is now
+`O-S:step-vs-model(got=allowed;model=denied)`, an over-allow that always fails.
+
 Correction (review): in (2) REST answered 404 but gRPC answered `Internal`
 (`mapRoleError` had no case for `storage.ErrRoleNotAssigned`, #4020), so the
 step also carried an `O-S:other`; the report above picked the first finding,
@@ -198,7 +213,8 @@ the intent checks stay in step through 2,345 state changes.
 * A step whose layers disagree ends its sequence (the worlds diverge), and a third
   of the sequences hit one of the two known single-step behaviours, so their later
   steps were not explored. A follow-up should model those two behaviours instead of
-  stopping.
+  stopping. (Behaviour (2) is modelled since KFZ-2026-208; a step-vs-model
+  finding does not end a sequence, so this changes the counts, not the reach.)
 * Probes are secret-value reads only (by ref and by id). Existence leaks through
   lists and 403-versus-404 differences are not probed.
 * Run time is the real clock; expiry is moved by editing `expires_at`, not by an

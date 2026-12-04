@@ -1,0 +1,3 @@
+go test fuzz v1
+uint64(18446744073709551523)
+[]byte("\x00\x01jjjjjj\x00\x00\x03\x00\x01\x00\x00")

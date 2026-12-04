@@ -25,7 +25,8 @@ type seqFault struct {
 	name   string
 	step   func(l layer, st seqStep, lg *leg, o *legOutcome) *legOutcome
 	probe  func(l layer, p *principal, t tgt, lg *leg, o *legOutcome) *legOutcome
-	skipDo func(l layer, st seqStep) bool // true: do not run the call on this layer, report Allowed
+	skipDo func(l layer, st seqStep) bool // true: do not run the call on this layer, report skipAs
+	skipAs *legOutcome                    // the answer a skipped call reports; nil: Allowed
 }
 
 func execMutator(tb testing.TB, lg *leg, l layer, call *seqCall, p *principal) *legOutcome {
@@ -273,7 +274,7 @@ func runSeq(tb testing.TB, steps []seqStep, f *seqFault, stats *seqStats) []seqF
 		if call.req != nil {
 			lg := w.legs[layerCore]
 			modelWant = Denied
-			if (model{lg.db}).allowed(dynPrincipal(lg.db, p), *call.req) {
+			if (model{lg.db}).allowed(dynPrincipal(lg.db, p), *call.req) && !revokeOfAbsentGrant(st, call, lg.db) {
 				modelWant = Allowed
 			}
 		}
@@ -282,6 +283,10 @@ func runSeq(tb testing.TB, steps []seqStep, f *seqFault, stats *seqStats) []seqF
 			lg := w.legs[l]
 			if f != nil && f.skipDo != nil && f.skipDo(l, st) {
 				outs[l] = &legOutcome{Outcome: Allowed, Detail: "planted-noop"}
+				if f.skipAs != nil {
+					o := *f.skipAs
+					outs[l] = &o
+				}
 				continue
 			}
 			o := execMutator(tb, lg, l, call, w.p(l, st.Actor))
@@ -381,6 +386,25 @@ func runSeq(tb testing.TB, steps []seqStep, f *seqFault, stats *seqStats) []seqF
 		findings = append(findings, w.probeAll(tb, specs, i, f, stats, st.Kind == skSuspend || st.Kind == skReactivate)...)
 	}
 	return findings
+}
+
+// revokeOfAbsentGrant reports whether st is a role.revoke whose (user, role, project,
+// environment 0) row is absent from db, the model's own state before the step. The store
+// deletes exactly that row and answers storage.ErrRoleNotAssigned when it deletes nothing
+// (LocalStorage.RemoveRole), which every transport maps to not-found (REST 404, gRPC
+// NotFound). The model therefore expects a denial, whether the grant was never held or an
+// earlier step removed it (KFZ-2026-208). The check is the revoke's own effect query read
+// before the step: the row it requires to be gone already is. A revoke of a HELD grant is
+// unaffected: the model allows it when the actor is authorised, so a held grant's revoke
+// that a transport refuses is still O-S:step-vs-model(got=denied;model=allowed)
+// (plant revoke-denied-held-grant), and one that leaves the row is still
+// O-E:revoked-row-still-present.
+func revokeOfAbsentGrant(st seqStep, call *seqCall, db *gorm.DB) bool {
+	if st.Kind != skRevoke || call.effect == nil {
+		return false
+	}
+	gone, _ := call.effect(db)
+	return gone
 }
 
 // isClientError reports whether a transport's Other answer is the caller's to
