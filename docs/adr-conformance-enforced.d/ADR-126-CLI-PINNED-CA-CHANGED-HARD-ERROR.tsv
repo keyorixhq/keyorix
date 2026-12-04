@@ -1,0 +1,1 @@
+ADR-126-CLI-PINNED-CA-CHANGED-HARD-ERROR	./cli/cmd	TestPinnedCA_ChangedIsHardErrorThenRepin	default-ci	pending	-	ADR-126 2.4: a server whose chain no longer leads to the CA pinned at login is a hard "the server's CA changed" error on every command including re-login, the pin is not touched, and only a new out-of-band --ca-fingerprint re-pins (INV-CLI-ca-trust-no-tofu)

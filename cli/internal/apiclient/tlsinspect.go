@@ -21,6 +21,7 @@ type CertInfo struct {
 	NotBefore time.Time `json:"not_before"`
 	NotAfter  time.Time `json:"not_after"`
 	DNSNames  []string  `json:"dns_names,omitempty"`
+	IPs       []string  `json:"ip_addresses,omitempty"`
 	IsCA      bool      `json:"is_ca"`
 }
 
@@ -45,6 +46,18 @@ type TLSReport struct {
 	// Chain is the server's chain, leaf first. After a verification failure it is the
 	// unverified chain the server presented, when the error carries it.
 	Chain []CertInfo `json:"chain,omitempty"`
+	// UnknownAuthority is true when verification failed because the chain does not lead to
+	// a trusted CA (as opposed to a name, validity or usage problem).
+	UnknownAuthority bool `json:"unknown_authority,omitempty"`
+	// PresentedCAFingerprint is the SHA-256 fingerprint (FormatCAFingerprint form) of the top
+	// of the chain: the root of the verified chain, or the top certificate the server
+	// presented when verification failed. A diagnostic to compare, never a trust decision.
+	PresentedCAFingerprint string `json:"presented_ca_fingerprint,omitempty"`
+	// PresentedCAKind says what that top certificate is (root CA, self-signed certificate,
+	// or a chain without its root).
+	PresentedCAKind PresentedCAKind `json:"presented_ca_kind,omitempty"`
+	// NameMismatch, when the certificate is not for Host, says which names it is for.
+	NameMismatch string `json:"name_mismatch,omitempty"`
 }
 
 // InspectTLS performs a TLS handshake with the server named by serverURL and reports
@@ -88,13 +101,16 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 		rep.Verified = true
 		rep.TLSVersion = tls.VersionName(st.Version)
 		rep.KeyExchange, rep.PostQuantumKeyExchange = keyExchangeName(st.CurveID)
+		top := st.PeerCertificates
 		if len(st.VerifiedChains) > 0 {
-			rep.Chain = certInfos(st.VerifiedChains[0])
-		} else {
-			rep.Chain = certInfos(st.PeerCertificates)
+			top = st.VerifiedChains[0]
 		}
+		rep.Chain = certInfos(top)
+		rep.PresentedCAKind, rep.PresentedCAFingerprint, _ = presentedTop(top)
 		return rep, nil
 	}
+
+	var presented []*x509.Certificate
 
 	// A certificate verdict: report it, with whatever chain the error carries.
 	var (
@@ -106,18 +122,24 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 	switch {
 	case errors.As(err, &verifyErr):
 		rep.VerifyError = verifyErr.Err.Error()
-		rep.Chain = certInfos(verifyErr.UnverifiedCertificates)
+		presented = verifyErr.UnverifiedCertificates
 	case errors.As(err, &unknownAuth):
 		rep.VerifyError = unknownAuth.Error()
-		rep.Chain = certInfos([]*x509.Certificate{unknownAuth.Cert})
+		presented = []*x509.Certificate{unknownAuth.Cert}
 	case errors.As(err, &hostErr):
 		rep.VerifyError = hostErr.Error()
-		rep.Chain = certInfos([]*x509.Certificate{hostErr.Certificate})
+		presented = []*x509.Certificate{hostErr.Certificate}
 	case errors.As(err, &invalid):
 		rep.VerifyError = invalid.Error()
-		rep.Chain = certInfos([]*x509.Certificate{invalid.Cert})
+		presented = []*x509.Certificate{invalid.Cert}
 	default:
 		return rep, err
+	}
+	rep.Chain = certInfos(presented)
+	rep.PresentedCAKind, rep.PresentedCAFingerprint, _ = presentedTop(presented)
+	rep.UnknownAuthority = errors.As(err, &unknownAuth)
+	if errors.As(err, &hostErr) {
+		rep.NameMismatch = describeHostname(hostErr)
 	}
 	return rep, nil
 }
@@ -159,8 +181,20 @@ func certInfos(certs []*x509.Certificate) []CertInfo {
 			NotBefore: c.NotBefore,
 			NotAfter:  c.NotAfter,
 			DNSNames:  c.DNSNames,
+			IPs:       ipStrings(c.IPAddresses),
 			IsCA:      c.IsCA,
 		})
+	}
+	return out
+}
+
+func ipStrings(ips []net.IP) []string {
+	if len(ips) == 0 {
+		return nil
+	}
+	out := make([]string, len(ips))
+	for i, ip := range ips {
+		out[i] = ip.String()
 	}
 	return out
 }
