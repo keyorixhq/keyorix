@@ -60,7 +60,9 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-exceptions_dir="$repo/docs/govulncheck-exceptions.d"
+# GOVULNCHECK_EXCEPTIONS_DIR overrides the rows directory; check-govulncheck-test.sh
+# uses it so the self-test runs against a fixture row, not a real (expiring) one.
+exceptions_dir="${GOVULNCHECK_EXCEPTIONS_DIR:-$repo/docs/govulncheck-exceptions.d}"
 
 if [ "${1:-}" = "--self-test" ]; then
 	exec bash "$here/check-govulncheck-test.sh"

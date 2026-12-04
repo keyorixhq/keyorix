@@ -14,6 +14,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/crypto"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -493,7 +494,11 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 		return nil
 	}
 	// On a brand-new install the schema may not be migrated yet; no table ⇒ no marker.
-	if !db.Migrator().HasTable(&models.SystemMetadata{}) {
+	// A failed check is not "no table": discarding the pending DEK then could
+	// delete the only copy of the key a committed sweep re-encrypted under.
+	if present, err := tableprobe.Exists(db, &models.SystemMetadata{}); err != nil {
+		return fmt.Errorf("read DEK-rotation redo marker: %w", err)
+	} else if !present {
 		s.CleanPendingDEK()
 		return nil
 	}

@@ -137,7 +137,7 @@ func mfaResetCode(what string) (string, error) {
 	}
 	code := strings.TrimSpace(c)
 	if !found {
-		code, err = promptLine("Enter your current authenticator (TOTP) code to confirm this " + what + ": ")
+		code, err = promptSecretLine("Enter your current authenticator (TOTP) code to confirm this " + what + ": ")
 		if err != nil {
 			return "", usageErrorf("code is required: set KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE), or run on a terminal to be prompted")
 		}

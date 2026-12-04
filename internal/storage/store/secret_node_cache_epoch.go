@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // Trigger and function names, exported so a test can drop them to prove the
@@ -163,12 +165,20 @@ const pgCacheEpochTriggerDefOK = "t.tgtype = 19 AND t.tgnargs = 0 AND t.tgqual I
 // path re-proves the trigger's existence in the same query as the stamp; see
 // readLiveNodeStamp.
 func EnsureSecretNodeCacheEpoch(db *gorm.DB) error {
-	if !secretNodesTableExists(db) {
+	exists, err := secretNodesTableExists(db)
+	if err != nil {
+		return fmt.Errorf("secret node cache epoch: %w", err)
+	}
+	if !exists {
 		return nil
 	}
 	isPostgres := db.Dialector.Name() == "postgres"
 	return db.Transaction(func(tx *gorm.DB) error {
-		if !secretNodeCacheEpochColumnExists(tx) {
+		hasColumn, err := secretNodeCacheEpochColumnExists(tx)
+		if err != nil {
+			return fmt.Errorf("secret node cache epoch: %w", err)
+		}
+		if !hasColumn {
 			// NOT NULL DEFAULT 0 so existing rows get a usable stamp immediately
 			// and no backfill pass is needed: a row reads as epoch 0 until its
 			// first update, which is a perfectly valid stamp — it only ever has to
@@ -396,38 +406,15 @@ func SecretNodeCacheEpochTriggerPresent(db *gorm.DB) bool {
 
 // secretNodesTableExists / secretNodeCacheEpochColumnExists are raw catalog
 // lookups for the same reason SecretNodeCacheEpochTriggerPresent is one: the
-// Migrator path panics rather than erroring on an unusable handle. Any error is
-// read as "not there", so the caller's next step is to create it — which is
-// idempotent, and fails loudly if the real reason was something else.
-func secretNodesTableExists(db *gorm.DB) bool {
-	var count int64
-	q := "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'secret_nodes'"
-	if db.Dialector.Name() == "postgres" {
-		q = "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'secret_nodes' AND table_schema = CURRENT_SCHEMA()"
-	}
-	if err := db.Raw(q).Scan(&count).Error; err != nil {
-		return false
-	}
-	return count > 0
+// Migrator path panics rather than erroring on an unusable handle. A failed
+// lookup is returned as an error, never read as "not there" (#5111): the
+// callers skip installing or checking a trigger when the table is missing.
+func secretNodesTableExists(db *gorm.DB) (bool, error) {
+	return tableprobe.Exists(db, "secret_nodes")
 }
 
-func secretNodeCacheEpochColumnExists(db *gorm.DB) bool {
-	var count int64
-	if db.Dialector.Name() == "postgres" {
-		if err := db.Raw(
-			"SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'secret_nodes' AND column_name = ? AND table_schema = CURRENT_SCHEMA()",
-			SecretNodeCacheEpochColumn).Scan(&count).Error; err != nil {
-			return false
-		}
-		return count > 0
-	}
-	// SQLite: pragma_table_info is the portable way to ask without parsing DDL.
-	if err := db.Raw(
-		"SELECT COUNT(*) FROM pragma_table_info('secret_nodes') WHERE name = ?",
-		SecretNodeCacheEpochColumn).Scan(&count).Error; err != nil {
-		return false
-	}
-	return count > 0
+func secretNodeCacheEpochColumnExists(db *gorm.DB) (bool, error) {
+	return tableprobe.HasColumn(db, "secret_nodes", SecretNodeCacheEpochColumn)
 }
 
 // nodeStampProbe caches the one-shot answer to "does this database maintain

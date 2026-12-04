@@ -82,7 +82,8 @@ PACKAGES=$(cat <<'EOF'
 # internal/core: timeout coefficient 6, from the 2026-11 mutation-run speed study (2-worker configuration)
 internal/core|core|6
 internal/storage/store|storage-store
-internal/keyfiles|keyfiles||93.55
+# internal/keyfiles: efficacy 100% (185 killed, no survivors) after RELEASE-MUTATION-CHECKS-DEC-1 (was 93.55)
+internal/keyfiles|keyfiles||100
 internal/securefiles|securefiles||98.31
 internal/recoverykey|recoverykey||82.35
 internal/evidencesink|evidencesink||100
@@ -104,9 +105,9 @@ internal/serverguard|serverguard||100|88.89
 # internal/solewriter: efficacy 99.26% (134 killed, 1 equivalent survivor: tracker.go:269 `len(t.UpdateIgnores) > 0`, because onlySets
 # with no columns is always false), 250 not covered: the PostgreSQL-backed paths (fence install, poller, lock), whose tests need a real Postgres
 internal/solewriter|solewriter||99.26
-# internal/core/rules: efficacy 98.06% (101 killed, 2 equivalent survivors: secret_value_policy.go:44 `MinLength > 0` and
+# internal/core/rules: efficacy 98.19% (109 killed, 2 equivalent survivors: secret_value_policy.go:44 `MinLength > 0` and
 # password_policy.go:172 `at > 0`, each shadowed by a later length check), 4 not covered (the `iota + 1` constant and two switch case expressions)
-internal/core/rules|rules||98.06
+internal/core/rules|rules||98.19
 # internal/identity: efficacy 100% (3 killed), no survivors, nothing not covered
 internal/identity|identity||100
 EOF

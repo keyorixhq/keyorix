@@ -6030,8 +6030,9 @@ This is the network-bootstrap half only. Local host setup (config file, encrypti
 keys, database) is "keyorix-server admin init", a separate host-filesystem tool this
 network-only CLI does not run.
 
-The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden)
-when that is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do
+The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden,
+and asked twice on a terminal: a mismatch stops before anything is sent) when that
+is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do
 not pass either on the command line: arguments are visible via ps/proc and saved
 in shell history.
 
@@ -6195,7 +6196,7 @@ Create, read, update, delete, list, and manage the account lifecycle of users.
 Create a new user
 
 Create a new user. By default you set the initial password: it is read from a
-hidden prompt, or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by
+hidden prompt (asked twice on a terminal), or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by
 KEYORIX_INITIAL_PASSWORD_FILE (never from the command line, where ps and shell
 history would show it).
 

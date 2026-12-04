@@ -83,9 +83,13 @@ func FuzzHealthscanHostileVault(f *testing.F) {
 			CallTimeout:    2000000000, // 2s: the whole suite, not one request
 			RequestCeiling: 2000,
 			// healthscan reads up to httpsafe.MaxResponseBytes per response across many
-			// requests; O4's flat limit does not allow for that (#184). Three copies per
-			// response covers read + decode, and the allowance stays linear in requests.
-			AllocPerRequest: 3 * httpsafe.MaxResponseBytes,
+			// requests; O4's flat limit does not allow for that (#184). O4 counts the whole
+			// process, so the allowance covers both sides of one response: three copies in
+			// the client (read + decode) and three in the in-process hostile server (it
+			// builds the gzip-bomb body, KFZ-2026-205). It stays linear in requests, so an
+			// unbounded read still exceeds it. Not shown: that 6x covers the worst program
+			// the fuzzer can generate; that needs a fuzz run.
+			AllocPerRequest: 6 * httpsafe.MaxResponseBytes,
 		})
 		defer h.Close()
 
