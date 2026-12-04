@@ -1,0 +1,1 @@
+TestNoFailOpenHasTable	internal/storage/tableprobe	#5095	new guard: a call of gorm's HasTable in non-test code under internal/ and server/ outside a two-file exempt list; green on main once this PR replaces every security-deciding call with tableprobe.Exists
