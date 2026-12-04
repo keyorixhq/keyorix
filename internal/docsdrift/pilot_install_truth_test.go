@@ -59,7 +59,7 @@ var stackWideCompose = regexp.MustCompile(`docker compose\s+((?:-\S+\s+(?:[^-\s]
 func pilotInstallProfileFindings(rel, doc string) []string {
 	var out []string
 	for i, line := range strings.Split(doc, "\n") {
-		for _, seg := range strings.Split(line, "&&") {
+		for seg := range strings.SplitSeq(line, "&&") {
 			m := stackWideCompose.FindStringSubmatch(seg)
 			if m == nil || strings.Contains(m[1], "--profile") {
 				continue
