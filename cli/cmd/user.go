@@ -236,6 +236,9 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// errInitialPasswordEmpty stops promptConfirmed before it asks to confirm an empty answer.
+var errInitialPasswordEmpty = errors.New("initial password is empty")
+
 // resolveInitialPassword returns the new user's initial password without ever requiring it
 // on argv: the (insecure, warned) --password flag if set, else KEYORIX_INITIAL_PASSWORD
 // or KEYORIX_INITIAL_PASSWORD_FILE, else an interactive no-echo prompt. Mirrors the old CLI's identical helper
@@ -255,9 +258,15 @@ func resolveInitialPassword(_ *cobra.Command) (string, error) {
 		return pw, nil
 	}
 	// A typo here would set a password nobody knows for the new account: ask twice on a
-	// terminal. An empty answer is left to runUserCreate, which names every way out.
-	pw, err = promptConfirmed("Initial password: ", "Confirm initial password: ", nil)
-	if err != nil {
+	// terminal. An empty answer is not confirmed: it is left to runUserCreate, which names
+	// every way out.
+	pw, err = promptConfirmed("Initial password: ", "Confirm initial password: ", errInitialPasswordEmpty)
+	switch {
+	case errors.Is(err, errInitialPasswordEmpty):
+		return "", nil
+	case errors.Is(err, errPromptMismatch):
+		return "", fmt.Errorf("initial password: %w", err)
+	case err != nil:
 		return "", fmt.Errorf("failed to read password: %w", err)
 	}
 	return pw, nil

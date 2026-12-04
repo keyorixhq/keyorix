@@ -22,6 +22,9 @@ func TestUserCreate_InitialPasswordPromptMismatchSendsNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "do not match") {
 		t.Fatalf("err = %v, want a mismatch error", err)
 	}
+	if strings.Contains(err.Error(), "failed to read") {
+		t.Errorf("err = %q: a mismatch is not a read failure", err)
+	}
 	if n := hits.Load(); n != 0 {
 		t.Fatalf("API called %d times after a mismatched initial password, want 0", n)
 	}
@@ -60,5 +63,27 @@ func TestUserCreate_InitialPasswordPipedStdinIsReadOnce(t *testing.T) {
 	}
 	if strings.Contains(out, "Confirm") {
 		t.Fatalf("a piped stdin was asked to confirm: %q", out)
+	}
+}
+
+func TestUserCreate_EmptyInitialPasswordAskedOnce(t *testing.T) {
+	srv, hits := hitCounter(t)
+	setUserCreds(t, srv)
+	clearEnv(t, "KEYORIX_INITIAL_PASSWORD", "KEYORIX_INITIAL_PASSWORD_FILE")
+	userCreateUsername, userCreateEmail, userCreatePassword = "newuser", "newuser@example.com", ""
+	userCreateSetupLink, userCreateOneTimePassword = false, false
+	defer func() { userCreateUsername, userCreateEmail = "", "" }()
+	reads := scriptedTerminal(t, "", "")
+
+	var err error
+	captureStderr(t, func() { err = runUserCreate(userCreateCmd, nil) })
+	if err == nil || !strings.Contains(err.Error(), "password is required") {
+		t.Fatalf("err = %v, want the password-required refusal", err)
+	}
+	if *reads != 1 {
+		t.Errorf("no-echo reads = %d, want 1 (no confirmation of an empty password)", *reads)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("API called %d times for an empty password, want 0", n)
 	}
 }

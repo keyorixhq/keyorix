@@ -3,6 +3,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -35,6 +36,9 @@ func runSecretRotate(cmd *cobra.Command, _ []string) error {
 		// The old value is replaced for every consumer: a typo here rotates the secret to
 		// a value nobody meant, so a terminal is asked twice (promptConfirmed).
 		v, err := readHiddenValue("New secret value (hidden): ", "Confirm new secret value (hidden): ")
+		if errors.Is(err, errSecretValueRequired) {
+			return usageErrorf("secret value is required (use --value or enter it at the prompt)")
+		}
 		if err != nil {
 			return err
 		}

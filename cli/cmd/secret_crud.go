@@ -107,7 +107,13 @@ var errSecretValueRequired = usageErrorf("secret value is required")
 // value that is being stored is asked for twice on a terminal (promptConfirmed): a typo
 // would otherwise be saved as the secret and only found when something fails with it.
 // An empty answer is errSecretValueRequired.
+//
+// Piped stdin is read whole, like --from-file -: a value is stored as given, and a
+// multi-line one (PEM key, JSON, certificate) must not be cut to its first line.
 func readHiddenValue(prompt, confirmPrompt string) ([]byte, error) {
+	if !stdinIsTerminal() {
+		return readSecretValueFromStdin(secretValueStdin)
+	}
 	v, err := promptConfirmed(prompt, confirmPrompt, errSecretValueRequired)
 	if err != nil {
 		if errors.Is(err, errSecretValueRequired) {

@@ -22,7 +22,8 @@ var errPromptMismatch = errors.New("the two entries do not match: nothing was sa
 // The confirmation applies only when stdin is a terminal. A piped or redirected stdin has
 // one line per answer by construction and no typo to catch, so it is read once: the value
 // is never prompted twice for a flag, an environment variable, a _FILE or piped input
-// (those never reach this function at all).
+// (those never reach this function at all). A secret value never reaches it from a pipe
+// either: it may be multi-line, so readHiddenValue reads piped stdin whole instead.
 //
 // Rule for which prompts use it (CLI-CONFIRM-PROMPTS-1): a value that is SET by the prompt
 // is confirmed (first-admin password, a new user's initial password, a secret value on
