@@ -389,7 +389,9 @@ func runSeq(tb testing.TB, steps []seqStep, f *seqFault, stats *seqStats) []seqF
 }
 
 // revokeOfAbsentGrant reports whether st is a role.revoke whose (user, role, project,
-// environment 0) row is absent from db, the model's own state before the step. The store
+// environment 0) row is absent from db, the core leg's state before the step (the state
+// the model already reads; a row only core lost still shows as a layer disagreement or
+// an O-E class). The store
 // deletes exactly that row and answers storage.ErrRoleNotAssigned when it deletes nothing
 // (LocalStorage.RemoveRole), which every transport maps to not-found (REST 404, gRPC
 // NotFound). The model therefore expects a denial, whether the grant was never held or an

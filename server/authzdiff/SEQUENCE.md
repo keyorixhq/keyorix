@@ -162,9 +162,9 @@ finding. It was also reached through a sequence (a project admin revokes the
 viewer's grant at A, then the global admin revokes the same grant): step 2 failed
 with the same class, but the single-step replay from a fresh world found the
 grant still held and came back clean, so it was reported as a sequence-dependent
-candidate. The model now reads the revoke's own effect query on its state before
-the step (`revokeOfAbsentGrant`): when the (user, role, project) row is already
-gone it expects the not-found denial, whichever step removed it. A revoke of a
+candidate. The model now reads the revoke's own effect query on the core leg's
+state before the step (`revokeOfAbsentGrant`): when the (user, role, project, environment 0) row
+is already gone it expects the not-found denial, whichever step removed it. A revoke of a
 held grant is unchanged: the model allows it, a refusal of it is still
 `O-S:step-vs-model(got=denied;model=allowed)` (plant
 `revoke-denied-held-grant`, in the default `go test`), and a revoke that leaves

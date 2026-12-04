@@ -217,14 +217,26 @@ func TestSeqRoleGrantAnswersAreClientErrors(t *testing.T) {
 	// KFZ-2026-208's minimal sequence: a project admin revokes the viewer's grant at A,
 	// then the global admin revokes the same (now absent) grant
 	revokeTwice := []seqStep{{skRevoke, pkProjAdmin, pkViewer, tA, 0, 0}, {skRevoke, pkGlobalAdmin, pkViewer, tA, 0, 0}}
-	for name, steps := range map[string][]seqStep{
-		"repeated grant":          {grant, grant},
-		"revoke of absent":        {revoke},
-		"revoke of removed grant": revokeTwice,
-		"grant, revoke, revoke":   {grant, revoke, revoke},
+	for _, c := range []struct {
+		name  string
+		steps []seqStep
+		// premise: how many revokes the legs must have carried out (consensus
+		// allowed) and refused, so each case really creates the absent grant it names
+		revokesAllowed, revokesDenied int
+		wantClean                     bool // no finding at all
+	}{
+		{"repeated grant", []seqStep{grant, grant}, 0, 0, false},
+		{"revoke of absent", []seqStep{revoke}, 0, 1, true},
+		{"revoke of removed grant", revokeTwice, 1, 1, true},
+		{"grant, revoke, revoke", []seqStep{grant, revoke, revoke}, 1, 1, true},
 	} {
-		fs := runSeq(t, steps, nil, nil)
-		if name != "repeated grant" && len(fs) != 0 {
+		name, steps := c.name, c.steps
+		stats := newSeqStats()
+		fs := runSeq(t, steps, nil, stats)
+		if got := [2]int{stats.kindAllowed[skRevoke], stats.kindDenied[skRevoke]}; got != [2]int{c.revokesAllowed, c.revokesDenied} {
+			t.Errorf("%s: premise: revokes allowed/denied = %v, want [%d %d]", name, got, c.revokesAllowed, c.revokesDenied)
+		}
+		if c.wantClean && len(fs) != 0 {
 			t.Errorf("%s: the not-found denial of an absent grant is the model's answer, got %v", name, fs)
 		}
 		for _, f := range fs {
