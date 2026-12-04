@@ -13,18 +13,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
+	"github.com/keyorixhq/keyorix/internal/testutil/sqlitetest"
 )
 
 func TestCreateSetupToken_NamedNonUTCZoneReadsBack(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
+	db := sqlitetest.OpenWithDialector(t, "g81token_", sqlite.Open, &gorm.Config{})
 	require.NoError(t, db.AutoMigrate(&models.SetupToken{}))
 	ls := NewLocalStorage(db)
 	ctx := context.Background()
@@ -32,7 +29,7 @@ func TestCreateSetupToken_NamedNonUTCZoneReadsBack(t *testing.T) {
 	expires := time.Date(2030, 1, 1, 3, 0, 0, 1000, zone)
 	consumed := expires.Add(-time.Hour)
 
-	_, err = ls.CreateSetupToken(ctx, &models.SetupToken{
+	_, err := ls.CreateSetupToken(ctx, &models.SetupToken{
 		TokenHash: "kfz204-hash", Purpose: "account_setup", State: "active",
 		ExpiresAt: expires, CreatedAt: expires.Add(-24 * time.Hour), ConsumedAt: &consumed,
 	})
