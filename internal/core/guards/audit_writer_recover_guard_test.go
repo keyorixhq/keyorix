@@ -31,6 +31,10 @@ var auditWriterRecoverExempt = map[string]string{
 		"return nil and disclose with no audit row",
 	"audit.go:logSecretMetadataAccess": "audit-before-disclosure, as LogSecretReadWithProject: the caller must " +
 		"not send the listing unless this returns nil, and a recover would return nil",
+	"audit_private_ca.go:AuditTLSCACreated": "audit-before-use (ADR-126 2.3): the private CA is used only when this " +
+		"returns nil; a recover would return nil and use an unaudited CA. A panic at boot refuses the start",
+	"audit_private_ca.go:AuditTLSLeafIssued": "audit-before-leaf (answer audit-before-leaf a): the leaf is served only " +
+		"when this returns nil; privateca.Source.renew recovers a panic into a failed renewal that keeps the current leaf",
 	"impersonation.go:writeImpersonationDeniedEvent": "OPEN: impersonation.go is owned by FIX-3277; review " +
 		"(recover or reason) after it lands",
 }

@@ -463,7 +463,10 @@ func validateServerSection(c *Config) error {
 		return err
 	}
 
-	if c.Server.HTTP.TLS.Enabled {
+	// Under source private-ca the listeners' certificate comes from the CA, not
+	// from cert_file/key_file (validatePrivateCAListeners).
+	privateCA := c.Server.Certificates.Source == CertSourcePrivateCA
+	if c.Server.HTTP.TLS.Enabled && !privateCA {
 		if c.Server.HTTP.TLS.AutoCert {
 			if len(c.Server.HTTP.TLS.Domains) == 0 {
 				return fmt.Errorf("autocert is enabled but no domains are specified")
@@ -483,7 +486,7 @@ func validateServerSection(c *Config) error {
 	if c.Server.GRPC.TLS.AutoCert {
 		return ErrGRPCAutoCertUnsupported
 	}
-	if c.Server.GRPC.TLS.Enabled {
+	if c.Server.GRPC.TLS.Enabled && !privateCA {
 		if c.Server.GRPC.TLS.CertFile == "" || c.Server.GRPC.TLS.KeyFile == "" {
 			return fmt.Errorf("gRPC TLS is enabled but cert_file or key_file is missing")
 		}

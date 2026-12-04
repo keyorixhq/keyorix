@@ -96,6 +96,7 @@ func AllModels() []any {
 		&models.StatsSnapshot{},
 		&models.SystemMetadata{},
 		&models.Tag{},
+		&models.TLSCA{},
 		&models.User{},
 		&models.UserGroup{},
 		&models.UserRole{},

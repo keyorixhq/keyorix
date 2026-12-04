@@ -344,7 +344,11 @@ func validateFilePermissions(cfg *config.Config, configPath string, forceAutoFix
 		}
 	}
 
-	if cfg.Server.HTTP.TLS.Enabled {
+	// Under source private-ca the listeners serve a certificate from memory
+	// (internal/privateca); their cert_file/key_file are not read, so they are
+	// not judged here either (servercert.ServedFiles agrees).
+	privateCA := cfg.Server.Certificates.Source == config.CertSourcePrivateCA
+	if cfg.Server.HTTP.TLS.Enabled && !privateCA {
 		certPath, err := SafeFilePermPath("HTTP TLS cert", cfg.Server.HTTP.TLS.CertFile)
 		if err != nil {
 			return err
@@ -358,7 +362,7 @@ func validateFilePermissions(cfg *config.Config, configPath string, forceAutoFix
 			mountedInput{"HTTP TLS key", securefiles.FilePermSpec{Path: keyPath, Mode: 0600}},
 		)
 	}
-	if cfg.Server.GRPC.TLS.Enabled {
+	if cfg.Server.GRPC.TLS.Enabled && !privateCA {
 		certPath, err := SafeFilePermPath("gRPC TLS cert", cfg.Server.GRPC.TLS.CertFile)
 		if err != nil {
 			return err

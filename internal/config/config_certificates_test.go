@@ -382,8 +382,39 @@ func TestValidateCertificates_RunsInValidate(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "server.certificates.source")
 
+	// private-ca serves both listeners (ADR-126 PR-4): the dev config has TLS
+	// off, so the step refuses it, and accepts it with TLS on and no cert files.
 	c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"}}
+	err = c.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "server.http.tls.enabled is false")
+	c.Server.HTTP.TLS = TLSConfig{Enabled: true}
+	c.Server.GRPC.TLS = TLSConfig{Enabled: true}
 	require.NoError(t, c.Validate())
+}
+
+// TestValidatePrivateCAListeners: with source private-ca every enabled listener
+// must have TLS on and auto_cert off; a disabled listener is not judged, and the
+// listener cert_file/key_file are not required.
+func TestValidatePrivateCAListeners(t *testing.T) {
+	base := func() *Config {
+		c := &Config{}
+		c.Server.Certificates = CertificatesConfig{Source: CertSourcePrivateCA, Names: []string{"localhost"}}
+		c.Server.HTTP = ServerInstanceConfig{Enabled: true, TLS: TLSConfig{Enabled: true}}
+		c.Server.GRPC = ServerInstanceConfig{Enabled: true, TLS: TLSConfig{Enabled: true}}
+		return c
+	}
+	require.NoError(t, validatePrivateCAListeners(base()))
+
+	c := base()
+	c.Server.GRPC.TLS.Enabled = false
+	require.ErrorContains(t, validatePrivateCAListeners(c), "server.grpc.tls.enabled is false")
+	c.Server.GRPC.Enabled = false
+	require.NoError(t, validatePrivateCAListeners(c), "a disabled listener serves nothing")
+
+	c = base()
+	c.Server.HTTP.TLS.AutoCert = true
+	require.ErrorContains(t, validatePrivateCAListeners(c), "server.http.tls.auto_cert is on")
 }
 
 func TestPrivateCAConfig_Defaults(t *testing.T) {

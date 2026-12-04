@@ -18,6 +18,8 @@ AssignRoleToUser
 AssignUserRole
 AssignUserRoleScoped
 AssignUserRoleWithExpiry
+AuditTLSCACreated
+AuditTLSLeafIssued
 BeginMFAEnrollment
 BulkApproveAccessRequests
 BulkDeleteSecrets

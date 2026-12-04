@@ -36,6 +36,7 @@ type SweepResult struct {
 	DynamicSecretConfigsSwept int
 	DynamicSecretLeasesSwept  int
 	NotificationChannelsSwept int
+	TLSCAsSwept               int
 	LegacyAADUpgraded         int
 }
 
@@ -114,6 +115,15 @@ func SweepAllTables(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionSe
 	}
 	result.NotificationChannelsSwept = sweptNotifChannels
 	result.LegacyAADUpgraded += legacyNotifChannels
+
+	// ADR-126 PR-4: the private CA's issuer key is DEK-encrypted and AAD-bound.
+	// Without this a rotation would leave it under the retired DEK and the
+	// server would refuse to start in private-ca mode.
+	sweptTLSCA, err := sweepTLSCA(tx, oldSvc, newSvc, newKeyVersion, dryRun)
+	if err != nil {
+		return nil, fmt.Errorf("tls_ca sweep failed: %w", err)
+	}
+	result.TLSCAsSwept = sweptTLSCA
 
 	return result, nil
 }

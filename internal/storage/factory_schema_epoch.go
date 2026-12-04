@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 10
+const currentSchemaEpoch = 11
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -124,6 +124,11 @@ const schemaEpochMetadataKey = "schema_epoch"
 // already refused by this floor. If a pre-release build in the range has to keep working
 // against a migrated database, raise the floor to 10 instead (and update the floor-3
 // statements in docs/UPGRADING.md and the v0.97 upgrade checklist).
+//
+// Epoch 11 (the tls_ca table, ADR-126 PR-4) leaves it at 3: additive, a new table no
+// epoch-10 binary reads or writes. Such a binary ignores server.certificates (it predates
+// private-ca wiring) and serves its listeners' own tls.cert_file/key_file, so a downgrade
+// changes which certificate is served, never what the database holds.
 const minCompatibleSchemaEpoch = 3
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's
