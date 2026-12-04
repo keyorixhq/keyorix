@@ -18,6 +18,8 @@ import (
 	"testing"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/keyorixhq/keyorix/internal/guardrules"
 )
 
 // auditEchoAllowed lists the sites where a description formats an error that is one of core's
@@ -710,8 +712,10 @@ var auditEchoUnbound = map[string]string{
 
 // TestAuditDescriptions_DoNotFormatErrorText fails on any audit description in internal/core
 // built from an error or a recovered panic value, unless the site is in auditEchoAllowed.
-// KX_AUDIT_ECHO_REPORT=1 lists every finding, allowed or not.
+// KX_AUDIT_ECHO_REPORT=1 lists every finding, allowed or not. It walks every file of the package,
+// so it reports through guardrules.Rollout (docs/guard-rollout-contract.md rule 2).
 func TestAuditDescriptions_DoNotFormatErrorText(t *testing.T) {
+	g := guardrules.Rollout(t)
 	fset := token.NewFileSet()
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax,
@@ -720,14 +724,14 @@ func TestAuditDescriptions_DoNotFormatErrorText(t *testing.T) {
 	}
 	pkgs, err := packages.Load(cfg, ".")
 	if err != nil {
-		t.Fatalf("packages.Load: %v", err)
+		g.Fatalf("packages.Load: %v", err)
 	}
 	if packages.PrintErrors(pkgs) > 0 || len(pkgs) != 1 {
-		t.Fatalf("audit echo scan: internal/core failed to load or type-check (%d packages)", len(pkgs))
+		g.Fatalf("audit echo scan: internal/core failed to load or type-check (%d packages)", len(pkgs))
 	}
 	pkg := pkgs[0]
 	if len(pkg.Syntax) < 100 {
-		t.Fatalf("audit echo scan: only %d files loaded; the scan would be vacuous", len(pkg.Syntax))
+		g.Fatalf("audit echo scan: only %d files loaded; the scan would be vacuous", len(pkg.Syntax))
 	}
 	s := newAuditEchoScanner(fset, pkg.TypesInfo)
 	findings := s.scan(pkg.Syntax)
@@ -736,10 +740,10 @@ func TestAuditDescriptions_DoNotFormatErrorText(t *testing.T) {
 		obj := pkg.Types.Scope().Lookup("KeyorixCore")
 		m, _, _ := types.LookupFieldOrMethod(obj.Type(), true, pkg.Types, writer)
 		if m == nil || len(s.calls[m]) == 0 {
-			t.Fatalf("audit echo scan: %s not found or never called; the derivation is broken", writer)
+			g.Fatalf("audit echo scan: %s not found or never called; the derivation is broken", writer)
 		}
 		if p := s.descParamIsSink(m.(*types.Func)); !p {
-			t.Fatalf("audit echo scan: %s's description parameter was not derived as a sink", writer)
+			g.Fatalf("audit echo scan: %s's description parameter was not derived as a sink", writer)
 		}
 	}
 
@@ -749,34 +753,34 @@ func TestAuditDescriptions_DoNotFormatErrorText(t *testing.T) {
 		if a, ok := auditEchoAllowed[f.key]; ok {
 			used[f.key]++
 			if report {
-				t.Logf("allowed  %s  %s  (%s)", f.pos, f.key, a.why)
+				g.Logf("allowed  %s  %s  (%s)", f.pos, f.key, a.why)
 			}
 			continue
 		}
-		t.Errorf("%s: audit description formats error or panic text: %s\n\treaches the description via %s\n"+
+		g.Errorf("%s: audit description formats error or panic text: %s\n\treaches the description via %s\n"+
 			"\tKeep the detail in log.Printf and give the audit row fixed wording plus the ids it already names. "+
 			"Only an error whose message is a constant written in internal/core may be allowlisted in auditEchoAllowed.", f.pos, f.key, f.path)
 	}
 	for k, a := range auditEchoAllowed {
 		if used[k] != a.n {
-			t.Errorf("auditEchoAllowed entry %q expects %d finding(s), the scan found %d; a new use of the same expression needs its own review, a removed one its entry updated", k, a.n, used[k])
+			g.Errorf("auditEchoAllowed entry %q expects %d finding(s), the scan found %d; a new use of the same expression needs its own review, a removed one its entry updated", k, a.n, used[k])
 		}
 	}
 	for _, u := range s.unbound {
 		if _, ok := auditEchoUnbound[u]; !ok {
-			t.Errorf("unreviewed sink the scan cannot follow: %s; review what the callee passes and add it to auditEchoUnbound", u)
+			g.Errorf("unreviewed sink the scan cannot follow: %s; review what the callee passes and add it to auditEchoUnbound", u)
 		}
 	}
 	for k := range auditEchoUnbound {
 		if !slices.Contains(s.unbound, k) {
-			t.Errorf("auditEchoUnbound entry %q matches nothing; remove it", k)
+			g.Errorf("auditEchoUnbound entry %q matches nothing; remove it", k)
 		}
 	}
 	if report {
 		for _, u := range s.unbound {
-			t.Logf("unbound  %s", u)
+			g.Logf("unbound  %s", u)
 		}
-		t.Logf("%d findings, %d allowlist keys used, %d unbound func-literal sink parameters", len(findings), len(used), len(s.unbound))
+		g.Logf("%d findings, %d allowlist keys used, %d unbound func-literal sink parameters", len(findings), len(used), len(s.unbound))
 	}
 }
 

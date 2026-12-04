@@ -855,7 +855,7 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 	if rerr := engine.Revoke(ctx, adminDSN, lease.RoleName); rerr != nil {
 		lease.Status = "revoke_failed"
 		log.Printf("failed to revoke dynamic secret lease %s: %s", lease.LeaseID, ports.SanitizeErrorMessage(rerr))
-		lease.RevokeError = "backend revoke failed — see server audit log for details"
+		lease.RevokeError = "backend revoke failed — see the server log for details"
 		// #3980: an admin_dsn option revoke cannot strip is the whole reason, and
 		// ForbiddenOptionError names only the option, so it is safe to store.
 		refusedOption := "" // named in the audit row; the driver error is not

@@ -502,7 +502,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 		sid := secret.ID
 		pid := secret.ProjectID
 		c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
-			fmt.Sprintf("auto-rotation INCOMPLETE for secret %q: new credential stored but a prior credential is still live and must be removed manually — via backend %q ref %q, leftover %v", secret.Name, secret.RotationBackend, secret.RotationRef, leftover))
+			fmt.Sprintf("auto-rotation INCOMPLETE for secret %q: new credential stored but a prior credential is still live and must be removed manually — via backend %q ref %q, leftover %s", secret.Name, secret.RotationBackend, secret.RotationRef, rotationLeftoverText(leftover)))
 		log.Printf("auto-rotation: incomplete cleanup for secret %d: %s", secret.ID, incompleteMsg)
 		c.stampRotationState(ctx, policy.ID, RotationStateFailed, incompleteMsg)
 		return true
@@ -662,8 +662,8 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 		sid := id
 		log.Printf("on-demand rotation incomplete for secret %d via backend %q ref %q: %v", id, secret.RotationBackend, secret.RotationRef, berr)
 		c.writeAuditEventFull(ctx, EventSecretRotateIncomplete, nil, &sid, &pid, "",
-			fmt.Sprintf("on-demand rotation INCOMPLETE for secret %q via backend %q ref %q: new credential stored but a prior credential is still live and must be removed manually: leftover %v",
-				secret.Name, secret.RotationBackend, secret.RotationRef, partial.Leftover))
+			fmt.Sprintf("on-demand rotation INCOMPLETE for secret %q via backend %q ref %q: new credential stored but a prior credential is still live and must be removed manually: leftover %s",
+				secret.Name, secret.RotationBackend, secret.RotationRef, rotationLeftoverText(partial.Leftover)))
 		return updated, fmt.Errorf("backend %q rotation for secret %q partially completed: new credential stored but a prior credential is still live upstream and must be removed manually: %w",
 			secret.RotationBackend, secret.Name, berr)
 	case berr != nil:
@@ -675,6 +675,16 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 	default:
 		return c.RotateSecret(ctx, id, []byte(upstreamVal), actorID, rotatedBy)
 	}
+}
+
+// rotationLeftoverText names, for an INCOMPLETE audit row, the prior credentials a partial
+// rotation left live. Every internal/rotation executor that builds a RotationPartialError fills
+// Leftover; one that did not would print "[]" and the id would vanish from the row unnoticed.
+func rotationLeftoverText(leftover []string) string {
+	if len(leftover) == 0 {
+		return "not reported by the backend"
+	}
+	return fmt.Sprintf("%v", leftover)
 }
 
 // rotationRefDisallowedChars are the URL/path and SQL metacharacters rejected in a

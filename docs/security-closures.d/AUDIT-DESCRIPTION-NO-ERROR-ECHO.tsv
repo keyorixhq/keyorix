@@ -1,0 +1,1 @@
+AUDIT-DESCRIPTION-NO-ERROR-ECHO	./internal/core	TestAuditDescriptions_DoNotFormatErrorText	default-ci	pending	-	no audit-event description in internal/core is built from an error or a recovered panic value (storage/driver/SDK/SMTP text can quote row data or input; KFZ-2026-206 class, PR #5125); the detail goes to the server log, only allowlisted core-constant errors may appear
