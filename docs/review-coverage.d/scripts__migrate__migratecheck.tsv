@@ -1,0 +1,1 @@
+scripts/migrate/migratecheck	none	-	test-only tooling: SQLite-to-PostgreSQL migration drill checker (row sums, audit seeding); built by the drill scripts, not linked into any shipped binary	test-helper
