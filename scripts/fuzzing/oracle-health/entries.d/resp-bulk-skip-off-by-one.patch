@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/respguard.go b/internal/netutil/respguard.go
+index 47762caa..39022078 100644
+--- a/internal/netutil/respguard.go
++++ b/internal/netutil/respguard.go
+@@ -177,7 +177,7 @@ func (s *respScanner) feed(p []byte) error {
+ 		case rsBody:
+ 			rem := int64(len(p) - i)
+ 			if rem >= s.skip {
+-				i += int(s.skip) - 1
++				i += int(s.skip)
+ 				s.skip, s.st = 0, rsType
+ 			} else {
+ 				s.skip -= rem

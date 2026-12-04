@@ -1,0 +1,13 @@
+diff --git a/internal/logging/event.go b/internal/logging/event.go
+index bd7f9712..8f8f247c 100644
+--- a/internal/logging/event.go
++++ b/internal/logging/event.go
+@@ -62,7 +62,7 @@ func writeKV(b *strings.Builder, k, v string) {
+ 	b.WriteByte(' ')
+ 	b.WriteString(k)
+ 	b.WriteByte('=')
+-	b.WriteString(Redact(strings.NewReplacer("\n", " ", "\r", " ").Replace(v)))
++	b.WriteString(Redact(strings.NewReplacer("\n", " ").Replace(v)))
+ }
+ 
+ // eventJSON builds the object by hand so field order is stable (ts, level, msg, request

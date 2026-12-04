@@ -1,0 +1,13 @@
+diff --git a/internal/logging/fields.go b/internal/logging/fields.go
+index 04eb7554..59dae1e2 100644
+--- a/internal/logging/fields.go
++++ b/internal/logging/fields.go
+@@ -195,7 +195,7 @@ func SanitizeID(s string) string {
+ 		if n >= maxRequestIDLen {
+ 			break
+ 		}
+-		if r >= 0x21 && r <= 0x7e {
++		if r >= 0x20 && r <= 0x7e {
+ 			b.WriteRune(r)
+ 		} else {
+ 			b.WriteByte('_')

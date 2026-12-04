@@ -1,0 +1,13 @@
+diff --git a/internal/logging/redact.go b/internal/logging/redact.go
+index 0b926dea..74d4fd75 100644
+--- a/internal/logging/redact.go
++++ b/internal/logging/redact.go
+@@ -25,7 +25,7 @@ var (
+ 	reJWT = regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*`)
+ 	// key=value / key: value / "key":"value" for credential-like names. Group 1 is the
+ 	// key and separator, group 2 the value (up to whitespace, quote, comma or brace).
+-	reKV = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|authorization|credential)s?["']?\s*[:=]\s*["']?)([^\s"',}]+)`)
++	reKV = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:password|passwd|passphrase|secret|api[_-]?key|private[_-]?key|authorization|credential)s?["']?\s*[:=]\s*["']?)([^\s"',}]+)`)
+ 	// Passwords embedded in URLs: scheme://user:password@host.
+ 	reURLPass = regexp.MustCompile(`([a-z][a-z0-9+.\-]*://[^/\s:@]+:)[^@\s/]+(@)`)
+ )

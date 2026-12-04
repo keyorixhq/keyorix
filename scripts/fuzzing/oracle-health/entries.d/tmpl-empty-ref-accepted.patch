@@ -1,0 +1,13 @@
+diff --git a/internal/secrettemplate/render.go b/internal/secrettemplate/render.go
+index bf2f5e30..8df42094 100644
+--- a/internal/secrettemplate/render.go
++++ b/internal/secrettemplate/render.go
+@@ -86,7 +86,7 @@ func parse(tmpl string) (segments []segment, distinct []string, err error) { //
+ 				return nil, nil, fmt.Errorf("unterminated ${secret:…} placeholder at offset %d", i)
+ 			}
+ 			ref := strings.TrimSpace(rest[:end])
+-			if ref == "" {
++			if false && ref == "" {
+ 				return nil, nil, fmt.Errorf("empty secret reference at offset %d", i)
+ 			}
+ 			if !seen[ref] {
