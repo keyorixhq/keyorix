@@ -95,6 +95,8 @@ type Opened struct {
 	Source  *Source
 	Status  Status
 	Created bool
+	// RootDER is the root certificate of the row Open verified (not a re-read).
+	RootDER []byte
 }
 
 // Open loads the CA, creating it on the first start, and issues the first leaf.
@@ -111,6 +113,7 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 		return nil, err
 	}
 	var rec *Record
+	var iss *localca.Issuer
 	created := false
 	err = d.Store.WithCreationLock(ctx, func(ctx context.Context) error {
 		r, err := d.Store.Load(ctx, ActiveID)
@@ -123,6 +126,14 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 			}
 			created = true
 		}
+		// Verify the row (key opens under the DEK with its AAD, names inside the
+		// constraints) before anything is audited about it: a tampered row is
+		// refused without a tls.ca_created record.
+		i, err := localca.OpenIssuer(d.Sealer, r.IssuerKeySealed, aad(r), r.IssuerCertDER, r.RootCertDER,
+			localca.VerifyOptions{Names: cc.Names, Now: d.Now, BuildDate: d.BuildDate})
+		if err != nil {
+			return openError(err)
+		}
 		if !r.CreatedAudited {
 			// At least once: the record is written before the CA is used, and a
 			// start that crashed between commit and audit writes it now.
@@ -133,16 +144,11 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 				return fmt.Errorf("the private CA row could not be updated after its audit record: %w", err)
 			}
 		}
-		rec = r
+		rec, iss = r, i
 		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	iss, err := localca.OpenIssuer(d.Sealer, rec.IssuerKeySealed, aad(rec), rec.IssuerCertDER, rec.RootCertDER,
-		localca.VerifyOptions{Names: cc.Names, Now: d.Now, BuildDate: d.BuildDate})
-	if err != nil {
-		return nil, openError(err)
 	}
 	src, err := NewSource(ctx, SourceParams{
 		Issuer: iss, Audit: d.Audit, LeafLife: leafLife, RenewBefore: renewBefore,
@@ -156,7 +162,7 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 		return nil, err
 	}
 	st.ExportCAFile = cc.PrivateCA.ExportCAFile
-	return &Opened{Source: src, Status: st, Created: created}, nil
+	return &Opened{Source: src, Status: st, Created: created, RootDER: append([]byte(nil), rec.RootCertDER...)}, nil
 }
 
 // openError words a stored CA that cannot be used.
@@ -166,7 +172,7 @@ func openError(err error) error {
 		return fmt.Errorf("the private CA's issuer key could not be decrypted (wrong data encryption key, or the tls_ca row was changed): the server does not start in private-ca mode. Restore the matching keys or database: %w", err)
 	case localca.IsProblem(err, localca.ProblemNameOutsideCA), localca.IsProblem(err, localca.ProblemNameNotConfigured),
 		localca.IsProblem(err, localca.ProblemIssuerInvalid):
-		return fmt.Errorf("server.certificates.names no longer match the private CA's names: a CA covers only the names it was created for, so a new name needs a new CA (`admin tls rotate-ca`, not available yet), or restore the previous names: %w", err)
+		return fmt.Errorf("server.certificates.names no longer match the private CA's names: a CA covers only the names it was created for, so a new name needs a new CA (CA rotation, ADR-126 PR-12, is not in this release yet), or restore the previous names: %w", err)
 	}
 	return fmt.Errorf("the stored private CA cannot be used: %w", err)
 }
@@ -218,12 +224,19 @@ func create(ctx context.Context, cfg *config.Config, d Deps, caLife time.Duratio
 	if r.IssuerKeySealed, err = ca.Issuer.Seal(d.Sealer, aad(r)); err != nil {
 		return nil, undoExport(r, fmt.Errorf("the private CA's issuer key could not be encrypted: %w", err))
 	}
+	// From here on the row may be committed even when a call reports an error
+	// (a lost commit acknowledgement, a failed read-back): the export is then
+	// the only copy of this CA's root key and is kept. The next start either
+	// finds the row and uses it, or refuses on the existing export file.
 	if err := d.Store.InsertIfAbsent(ctx, r); err != nil {
-		return nil, undoExport(r, fmt.Errorf("the private CA row could not be written: %w", err))
+		return nil, keptExport(r, fmt.Errorf("the private CA row could not be written: %w", err))
 	}
 	back, err := d.Store.Load(ctx, ActiveID)
-	if err != nil || back == nil {
-		return nil, undoExport(r, fmt.Errorf("the private CA row could not be read back after writing it: %w", err))
+	if err == nil && back == nil {
+		err = errors.New("no row")
+	}
+	if err != nil {
+		return nil, keptExport(r, fmt.Errorf("the private CA row could not be read back after writing it: %w", err))
 	}
 	if localca.Fingerprint(back.RootCertDER) != localca.Fingerprint(r.RootCertDER) {
 		// Another process won despite the lock: use its CA, and our export is
@@ -234,6 +247,15 @@ func create(ctx context.Context, cfg *config.Config, d Deps, caLife time.Duratio
 }
 
 func removeQuiet(path string) { _ = os.Remove(path) }
+
+// keptExport words a failure after the insert was attempted: the export file is
+// kept, because the row may exist and the file is then its only root-key copy.
+func keptExport(r *Record, err error) error {
+	if r.RootKeyExportPath == "" {
+		return err
+	}
+	return fmt.Errorf("%w; the root-key export %s is kept: if the next start says the CA exists, keep the file offline; if it refuses because the file exists, no CA was stored and the file can be deleted", err, r.RootKeyExportPath)
+}
 
 // undoExport removes this attempt's export file (a root key for a CA that was
 // never committed) and returns err.

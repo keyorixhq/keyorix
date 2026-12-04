@@ -3,6 +3,7 @@ package privateca
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
@@ -14,8 +15,16 @@ import (
 )
 
 // RenewCheckInterval is how often the source checks whether its leaf is due
-// (ADR-126 2.3: an hourly ticker).
+// (ADR-126 2.3: an hourly ticker). A renew_before shorter than four intervals
+// (a test setting such as 2m) gets a quarter of it instead: CheckInterval.
 const RenewCheckInterval = time.Hour
+
+// minCheckInterval bounds CheckInterval from below.
+const minCheckInterval = time.Second
+
+// caExpiryWarnEvery rate-limits the "rotate the CA" line once leaves can no
+// longer be extended (the issuer is inside the renewal margin).
+const caExpiryWarnEvery = 24 * time.Hour
 
 // LeafIssued is the content of a tls.leaf_issued audit record (ADR-126 2.13).
 // It carries no key material.
@@ -48,6 +57,9 @@ type Source struct {
 	replica     string
 	now         func() time.Time
 	logf        func(string, ...any)
+
+	issuerNotAfter time.Time
+	lastCAWarn     time.Time
 
 	mu      sync.Mutex // serialises renewals; GetCertificate never takes it
 	current atomic.Pointer[tls.Certificate]
@@ -83,6 +95,11 @@ func NewSource(ctx context.Context, p SourceParams) (*Source, error) {
 	if s.logf == nil {
 		s.logf = log.Printf
 	}
+	ic, err := x509.ParseCertificate(p.Issuer.CertDER())
+	if err != nil {
+		return nil, fmt.Errorf("private CA source: issuer certificate: %w", err)
+	}
+	s.issuerNotAfter = ic.NotAfter
 	if err := s.renew(ctx); err != nil {
 		return nil, err
 	}
@@ -101,6 +118,16 @@ func (s *Source) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 
 // NotAfter is the current leaf's expiry.
 func (s *Source) NotAfter() time.Time { return time.Unix(s.expires.Load(), 0).UTC() }
+
+// CheckInterval is how often Run checks: RenewCheckInterval, or a quarter of
+// renew_before when that is shorter, so a leaf is never missed between ticks.
+func (s *Source) CheckInterval() time.Duration {
+	d := RenewCheckInterval
+	if q := s.renewBefore / 4; q < d {
+		d = q
+	}
+	return max(d, minCheckInterval)
+}
 
 // Due reports whether the current leaf is inside its renewal margin.
 func (s *Source) Due() bool {
@@ -129,10 +156,20 @@ func (s *Source) RenewIfDue(ctx context.Context) error {
 	if !s.Due() {
 		return nil
 	}
+	if !s.NotAfter().Before(s.issuerNotAfter.Truncate(time.Second)) {
+		// The leaf already ends with the issuer: a new one would not last longer,
+		// so none is issued (and audited) every tick. The CA must be rotated.
+		if now := s.now(); now.Sub(s.lastCAWarn) >= caExpiryWarnEvery {
+			s.lastCAWarn = now
+			s.logf("WARNING: private CA: the CA expires %s and the server certificate cannot outlive it: a new CA is needed before then (CA rotation, ADR-126 PR-12, is not in this release yet); after it expires clients refuse the server",
+				s.issuerNotAfter.UTC().Format(time.RFC3339))
+		}
+		return nil
+	}
 	err := s.renew(ctx)
 	if err != nil {
 		s.logf("private CA: server certificate renewal failed, still serving the current one (expires %s), retrying in %s: %v",
-			s.NotAfter().Format(time.RFC3339), RenewCheckInterval, err)
+			s.NotAfter().Format(time.RFC3339), s.CheckInterval(), err)
 	}
 	return err
 }

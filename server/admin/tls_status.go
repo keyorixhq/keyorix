@@ -31,6 +31,11 @@ encryption key, takes no lock and works while the server runs.
 --ca-pem prints the CA certificate (PEM) instead, for example:
   keyorix-server admin tls status --ca-pem > ca.pem
 
+It reads the database without the keys, so it cannot tell a certificate
+someone with database write access replaced: before clients trust it, compare
+the fingerprint with the one the server printed at its first start (or
+export_ca_file, which the server writes from the CA it verified).
+
 Exit codes: 0 on success, 1 when there is no private CA or the database
 cannot be read (see the printed error message).`,
 	RunE: runAdminTLSStatus,

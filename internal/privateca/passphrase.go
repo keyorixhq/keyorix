@@ -54,7 +54,9 @@ func readPassphrase(pc config.PrivateCAConfig) (localca.Secret, error) {
 	if err != nil {
 		return nil, fmt.Errorf("server.certificates.private_ca.root_key_passphrase_file: %w", err)
 	}
-	s := strings.TrimRight(string(data), "\r\n")
+	// One trailing line terminator, as secretenv strips for the _FILE form, so
+	// both sources give the same passphrase for the same file.
+	s := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
 	clear(data)
 	if s == "" {
 		return nil, errors.New("server.certificates.private_ca.root_key_passphrase_file is empty")
@@ -74,6 +76,15 @@ func checkExportPath(path string, dataDirs []string) error {
 		return fmt.Errorf("%s must be an absolute path (removable media, for example /media/usb/keyorix-root.key), got a relative one", key)
 	}
 	clean := filepath.Clean(path)
+	// Compared with symlinks resolved on both sides (the export's directory
+	// must exist), so a link from the media path into a data directory, or a
+	// data directory reached through a link, is still caught. The filesystem
+	// root is never a data directory (a working directory of / would refuse
+	// every path).
+	target := clean
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(clean)); err == nil {
+		target = filepath.Join(dir, filepath.Base(clean))
+	}
 	for _, d := range dataDirs {
 		if d == "" {
 			continue
@@ -82,8 +93,16 @@ func checkExportPath(path string, dataDirs []string) error {
 		if err != nil {
 			continue
 		}
-		if rel, err := filepath.Rel(abs, clean); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("%s (%s) is inside the server's data directory %s: the root key must leave this box; write it to removable media", key, clean, abs)
+		if r, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = r
+		}
+		if abs == string(filepath.Separator) {
+			continue
+		}
+		for _, cand := range []string{clean, target} {
+			if rel, err := filepath.Rel(abs, cand); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("%s (%s) is inside the server's data directory %s: the root key must leave this box; write it to removable media", key, clean, abs)
+			}
 		}
 	}
 	if _, err := os.Lstat(clean); err == nil {
@@ -127,5 +146,19 @@ func writeExport(path string, blob []byte, passphrase localca.Secret, rootDER []
 	if err = localca.VerifyRootKeyExport(back, passphrase, rootDER); err != nil {
 		return fmt.Errorf("the root-key export read back from %s does not decrypt to this CA's root: %w", path, err)
 	}
+	// The directory entry must be durable before the row is committed, or a
+	// power cut on removable media could leave a CA whose export is gone.
+	if err = syncDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("the directory of the root-key export %s could not be synced: %w", path, err)
+	}
 	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir) // #nosec G304 -- the export's own directory
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
 }

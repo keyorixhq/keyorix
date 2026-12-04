@@ -330,3 +330,74 @@ func TestOpen_ConcurrentStartsCreateOneCA(t *testing.T) {
 		t.Fatalf("ca_created=%d rows=%d, want 1 and 1", len(e.audit.created), len(e.store.rows))
 	}
 }
+
+// lostAckStore commits the insert but reports an error, like a lost commit
+// acknowledgement on PostgreSQL.
+type lostAckStore struct{ *memStore }
+
+func (s lostAckStore) InsertIfAbsent(ctx context.Context, r *Record) error {
+	_ = s.memStore.InsertIfAbsent(ctx, r)
+	return os.ErrDeadlineExceeded
+}
+
+// TestOpen_InsertErrorKeepsTheExport (review finding 1): once the insert was
+// attempted the row may exist, and the export is then the only copy of its
+// root key: an insert error keeps the file, and the next start uses the row.
+func TestOpen_InsertErrorKeepsTheExport(t *testing.T) {
+	e := newEnv(t)
+	cfg, export := testCfg(t)
+	d := e.deps()
+	d.Store = lostAckStore{e.store}
+	_, err := Open(context.Background(), cfg, d)
+	if err == nil || !strings.Contains(err.Error(), "is kept") {
+		t.Fatalf("err = %v, want the insert error saying the export is kept", err)
+	}
+	if _, err := os.Stat(export); err != nil {
+		t.Fatalf("the export of a possibly committed CA was deleted: %v", err)
+	}
+	t.Setenv(PassphraseEnv, "")
+	o, err := Open(context.Background(), cfg, e.deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, _ := os.ReadFile(export)
+	if err := localca.VerifyRootKeyExport(blob, []byte(testPassphrase), o.RootDER); err != nil {
+		t.Fatalf("the kept export is not the stored CA's root key: %v", err)
+	}
+}
+
+// TestOpen_TamperedUnauditedRowIsNotAudited (review finding 5): a row is
+// verified before tls.ca_created is written for it.
+func TestOpen_TamperedUnauditedRowIsNotAudited(t *testing.T) {
+	e := newEnv(t)
+	cfg, _ := testCfg(t)
+	e.audit.failCA = true
+	if _, err := Open(context.Background(), cfg, e.deps()); err == nil {
+		t.Fatal("want the ca_created failure")
+	}
+	e.audit.failCA = false
+	r := e.store.rows[ActiveID]
+	r.IssuerKeySealed[len(r.IssuerKeySealed)-1] ^= 1
+	if _, err := Open(context.Background(), cfg, e.deps()); err == nil {
+		t.Fatal("tampered row accepted")
+	}
+	if len(e.audit.created) != 0 || e.store.rows[ActiveID].CreatedAudited {
+		t.Fatal("tls.ca_created was recorded for a row that does not verify")
+	}
+}
+
+// TestCheckExportPath_SymlinkIntoDataDir (review finding 7): a media path that
+// is a symlink into a data directory is refused; / is not a data directory.
+func TestCheckExportPath_SymlinkIntoDataDir(t *testing.T) {
+	data := t.TempDir()
+	link := filepath.Join(t.TempDir(), "media")
+	if err := os.Symlink(data, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkExportPath(filepath.Join(link, "root.key"), []string{data}); err == nil || !strings.Contains(err.Error(), "data directory") {
+		t.Fatalf("err = %v, want the data-directory refusal", err)
+	}
+	if err := checkExportPath(filepath.Join(t.TempDir(), "root.key"), []string{"/"}); err != nil {
+		t.Fatalf("/ as a data directory must not refuse every path: %v", err)
+	}
+}

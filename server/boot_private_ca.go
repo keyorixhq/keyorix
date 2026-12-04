@@ -48,15 +48,10 @@ func startPrivateCA(ctx context.Context, cfg *config.Config, coreService *core.K
 	privateca.WriteBanner(&b, st, opened.Created)
 	fmt.Print(b.String())
 	log.Printf("private CA in use: fingerprint %s, names %s, root key %s", st.RootFingerprint, strings.Join(st.Names, ", "), st.RootKeyMode)
-	go opened.Source.Run(ctx, privateca.RenewCheckInterval)
+	go opened.Source.Run(ctx, opened.Source.CheckInterval())
 }
 
-type openedPrivateCA struct {
-	*privateca.Opened
-	RootDER []byte
-}
-
-func openPrivateCA(ctx context.Context, cfg *config.Config, coreService *core.KeyorixCore, encSvc *encryption.Service) (*openedPrivateCA, error) {
+func openPrivateCA(ctx context.Context, cfg *config.Config, coreService *core.KeyorixCore, encSvc *encryption.Service) (*privateca.Opened, error) {
 	db, err := appstorage.OpenGormDB(cfg)
 	if err != nil {
 		return nil, err
@@ -68,18 +63,10 @@ func openPrivateCA(ctx context.Context, cfg *config.Config, coreService *core.Ke
 		sealer = privateca.ServiceSealer{Svc: encSvc}
 	}
 	replica, _ := os.Hostname()
-	opened, err := privateca.Open(ctx, cfg, privateca.Deps{
+	return privateca.Open(ctx, cfg, privateca.Deps{
 		Store: store, Sealer: sealer, Audit: privateCAAuditor{coreService},
 		BuildDate: version.BuildDate, Replica: replica, DataDirs: serverDataDirs(cfg),
 	})
-	if err != nil {
-		return nil, err
-	}
-	rec, err := store.Load(ctx, privateca.ActiveID)
-	if err != nil || rec == nil {
-		return nil, fmt.Errorf("the private CA row could not be read back: %w", err)
-	}
-	return &openedPrivateCA{Opened: opened, RootDER: rec.RootCertDER}, nil
 }
 
 // serverDataDirs are the directories the root-key export may not be written

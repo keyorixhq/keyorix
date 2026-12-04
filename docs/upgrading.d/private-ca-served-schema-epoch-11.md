@@ -19,6 +19,8 @@ under the key-initialisation lock and the others use it.
 **Schema epoch 11.** The `tls_ca` table is additive; the compatibility floor stays at 3, so an
 older replica keeps booting during a rolling upgrade. An older binary ignores the table and serves
 its listeners' own `tls.cert_file`/`key_file`: after a downgrade, `private-ca` is not served.
+`admin restore` keeps its strict rule: an epoch-10 binary cannot restore a backup taken by this
+release, although the change is only an added table.
 
 **DEK rotation** (`admin encryption rotate`) re-encrypts the CA's issuer key with every other
 encrypted column. `keyorix-server admin tls status` prints the CA's fingerprint and the export

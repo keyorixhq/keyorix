@@ -272,3 +272,47 @@ func TestSource_PanicInRenewalKeepsLeaf(t *testing.T) {
 		t.Fatal("a leaf was swapped in despite the panic")
 	}
 }
+
+// TestSource_CheckInterval (review finding 3): the ticker never lets a leaf
+// expire between two checks, whatever renew_before is.
+func TestSource_CheckInterval(t *testing.T) {
+	for _, c := range []struct{ renew, want time.Duration }{
+		{30 * 24 * time.Hour, RenewCheckInterval},
+		{4 * time.Hour, RenewCheckInterval},
+		{time.Minute, 15 * time.Second},
+		{time.Millisecond, minCheckInterval},
+	} {
+		s := &Source{renewBefore: c.renew}
+		if got := s.CheckInterval(); got != c.want {
+			t.Errorf("renew_before %s: CheckInterval %s, want %s", c.renew, got, c.want)
+		}
+	}
+}
+
+// TestSource_NoReissueAtIssuerExpiry (review finding 6): once the leaf ends
+// with the issuer, a due tick issues nothing (no audit record every hour) and
+// warns to rotate the CA.
+func TestSource_NoReissueAtIssuerExpiry(t *testing.T) {
+	e := newEnv(t)
+	s := mustOpen(t, e).Source
+	e.clock.Set(s.issuerNotAfter.Add(-10 * 24 * time.Hour))
+	if err := s.RenewIfDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !s.NotAfter().Equal(s.issuerNotAfter.Truncate(time.Second)) {
+		t.Fatalf("leaf %s, want capped at the issuer's %s", s.NotAfter(), s.issuerNotAfter)
+	}
+	issued := len(e.audit.issued)
+	for range 5 {
+		e.clock.Advance(time.Hour)
+		if err := s.RenewIfDue(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(e.audit.issued) != issued {
+		t.Fatalf("%d leaves issued at the issuer's expiry, want none", len(e.audit.issued)-issued)
+	}
+	if n := strings.Count(e.logs.String(), "a new CA is needed"); n != 1 {
+		t.Fatalf("new-CA warning logged %d times, want once", n)
+	}
+}
