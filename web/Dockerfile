@@ -45,7 +45,7 @@ RUN pnpm build
 # than left to float. Closes CVE-2026-53612/53613/53614/76642/78408/78409/
 # 78410 (util-linux, all in the libuuid sub-package this minimal image
 # actually installs -- nothing else from util-linux is present here).
-FROM nginx:alpine@sha256:72ba65eb42c10344912a84ff42408db7d34f2feb642204570ab8fc5ffd29f1d3 AS production
+FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS production
 # v0.96.1: same pattern for pcre2 (CVE-2026-103111) and tiff (CVE-2026-4775),
 # both HIGH. Checked 2026-10-13: the newest nginx:alpine digest still ships
 # pcre2 10.48-r0 / tiff 4.7.1-r0, so no base-image bump carries the fix yet.
