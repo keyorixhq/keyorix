@@ -82,6 +82,13 @@ func TestShamir_CombineValidation(t *testing.T) {
 		_, err := Combine([][]byte{shares[0], shares[0]})
 		require.Error(t, err)
 	})
+	t.Run("zero x-coordinate", func(t *testing.T) {
+		// x = 0 is the secret's own point: a share there is the secret itself.
+		zero := append([]byte{}, shares[0]...)
+		zero[len(zero)-1] = 0
+		_, err := Combine([][]byte{zero, shares[1]})
+		require.Error(t, err)
+	})
 }
 
 // TestGF_FieldAxioms spot-checks the GF(2^8) arithmetic the split/combine relies on.
