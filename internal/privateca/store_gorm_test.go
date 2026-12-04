@@ -14,16 +14,17 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-// openSQLite opens an independent connection to the SQLite file at path.
+// openSQLite opens an independent connection to the SQLite file at path, with
+// the dialect and DSN options production uses.
 func openSQLite(t *testing.T, path string) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=10000&_txlock=immediate"), &gorm.Config{Logger: logger.Discard})
+	db, err := gorm.Open(sqlite.Open(path+"?_foreign_keys=1&_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
