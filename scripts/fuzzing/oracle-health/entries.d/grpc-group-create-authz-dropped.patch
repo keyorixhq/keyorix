@@ -1,0 +1,13 @@
+diff --git a/server/grpc/services/group_service.go b/server/grpc/services/group_service.go
+index 90990290..128d1c20 100644
+--- a/server/grpc/services/group_service.go
++++ b/server/grpc/services/group_service.go
+@@ -71,7 +71,7 @@ func (s *GroupGRPCService) CreateGroup(ctx context.Context, req *pb.CreateGroupR
+ 	// users.read + users.write: mirrors the HTTP /groups route group's outer
+ 	// RequirePermission(users.read) plus its per-route users.write gate
+ 	// (authzdiff known-01; router.go:1019).
+-	if err := authorizeGlobalMutation(ctx, s.core, actor, permUsersRead, permUsersWrite); err != nil {
++	if err := authorizeGlobalMutation(ctx, s.core, actor, permUsersRead, permUsersWrite); err != nil && false {
+ 		return nil, err
+ 	}
+ 	g, err := s.core.CreateGroup(ctx, actor.UserID, &core.CreateGroupRequest{
