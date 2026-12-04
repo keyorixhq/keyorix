@@ -22,6 +22,8 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // SecretSuspendMarkerTrigger is the trigger's name, exported for tests.
@@ -36,11 +38,18 @@ const postgresSuspendMarkerLockKey = 0x4B455941_53555350
 // EnsureSecretSuspendMarkerTrigger installs the trigger on PostgreSQL.
 // Idempotent; it never drops a trigger that exists (a drop-then-create on boot
 // would leave a window other replicas write through). A no-op on SQLite and
-// until secret_nodes has the column. Also clears markers already left set on
-// secrets that are not suspended.
+// until secret_nodes has the column (a catalog read that fails is an error, not
+// "absent": #5111). Also clears markers already left set on secrets that are not
+// suspended.
 func EnsureSecretSuspendMarkerTrigger(db *gorm.DB) error {
-	if db.Dialector.Name() != "postgres" || !storeTableExists(db, "secret_nodes") ||
-		!db.Migrator().HasColumn("secret_nodes", "suspend_clear_synced_copies") {
+	if db.Dialector.Name() != "postgres" {
+		return nil
+	}
+	hasColumn, err := tableprobe.HasColumn(db, "secret_nodes", "suspend_clear_synced_copies")
+	if err != nil {
+		return fmt.Errorf("secret suspend-marker trigger: %w", err)
+	}
+	if !hasColumn {
 		return nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {

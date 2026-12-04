@@ -27,8 +27,16 @@ func InspectMigrationState(db *gorm.DB) (upToDate bool, detail string, err error
 	if err := checkSchemaEpoch(db); err != nil {
 		return false, "", err
 	}
-	if !tableExists(db, "system_metadata") {
-		if !tableExists(db, "users") {
+	metaExists, merr := tableExistsErr(db, "system_metadata")
+	if merr != nil {
+		return false, "", fmt.Errorf("failed to look for the schema epoch table: %w", merr)
+	}
+	if !metaExists {
+		usersExist, uerr := tableExistsErr(db, "users")
+		if uerr != nil {
+			return false, "", fmt.Errorf("failed to look for the users table: %w", uerr)
+		}
+		if !usersExist {
 			return false, "database has no tables yet -- run `keyorix-server admin migrate` to create the schema", nil
 		}
 		return false, "database predates schema-epoch tracking -- migrations are pending; run `keyorix-server admin migrate`", nil
