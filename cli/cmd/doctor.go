@@ -339,6 +339,12 @@ func doctorTLSUnverified(rep *doctorReport, tr apiclient.TLSReport, serverURL, c
 	case tr.UnknownAuthority && tr.PresentedCAKind == apiclient.PresentedSelfSignedCert:
 		rep.add("tls", doctorFail, fmt.Sprintf("%s: the server uses a self-signed certificate (fingerprint %s, shown to compare)%s", verdict, fp, chain),
 			"get the server's certificate file from its administrator and trust it with `keyorix config set ca_file <server.crt>` (or --ca-file)")
+	case tr.NameMismatch != "" && tr.NameFromSystemRoots:
+		// Trust is the system roots, so the certificate's names prove nothing about the server
+		// the user meant: no URL to "use" comes from it.
+		rep.add("tls", doctorFail, fmt.Sprintf("%s: %s%s", verdict, tr.NameMismatch, chain),
+			fmt.Sprintf("ask the server's administrator for the correct server URL and to check the server's certificate names (server.certificates.names); the host you connected to is %s",
+				cliout.SanitizeForTerminal(hostOf(serverURL))))
 	case tr.NameMismatch != "":
 		rep.add("tls", doctorFail, fmt.Sprintf("%s: %s%s", verdict, tr.NameMismatch, chain),
 			fmt.Sprintf("%s, or ask the server's administrator to add %s to the server's certificate names (server.certificates.names)",

@@ -342,14 +342,36 @@ type untrustedNameError struct {
 func (e *untrustedNameError) Error() string { return e.Err.Error() }
 func (e *untrustedNameError) Unwrap() error { return e.Err }
 
-// wrapUntrustedName marks a name or validity failure whose chain does not lead to roots.
+// systemRootsNameError is a wrong-name failure whose chain does verify against the system
+// roots. That only proves some public CA certified those names: anyone can get such a
+// certificate for a domain they own, so (unlike a pin or an explicit CA file, which only the
+// server's administrator issues from) it is no ground for a "use <certificate name>" URL.
+type systemRootsNameError struct {
+	Err error
+}
+
+func (e *systemRootsNameError) Error() string { return e.Err.Error() }
+func (e *systemRootsNameError) Unwrap() error { return e.Err }
+
+// chainTrustedFunc is chainTrusted; tests replace it because the system roots cannot be given
+// a test CA on every platform.
+var chainTrustedFunc = chainTrusted
+
+// wrapUntrustedName marks a name or validity failure whose chain does not lead to roots, and
+// (roots nil, the system pool) a wrong-name failure whose chain does, which carries no URL advice.
 func wrapUntrustedName(roots *x509.CertPool) func(error) error {
 	return func(err error) error {
 		var verr *tls.CertificateVerificationError
-		if !errors.As(err, &verr) || !nameOrValidityError(verr.Err) || chainTrusted(verr.UnverifiedCertificates, roots) {
+		if !errors.As(err, &verr) || !nameOrValidityError(verr.Err) {
 			return err
 		}
-		return &untrustedNameError{Err: err, Chain: verr.UnverifiedCertificates}
+		if !chainTrustedFunc(verr.UnverifiedCertificates, roots) {
+			return &untrustedNameError{Err: err, Chain: verr.UnverifiedCertificates}
+		}
+		if _, isName := errors.AsType[x509.HostnameError](verr.Err); isName && roots == nil {
+			return &systemRootsNameError{Err: err}
+		}
+		return err
 	}
 }
 
@@ -421,6 +443,15 @@ func wrongNameMessage(where, rawURL string, hostErr x509.HostnameError) string {
 	return fmt.Sprintf("cannot trust the TLS certificate of %s: %s. Nothing was sent. "+
 		"Next step: %s, or ask the server's administrator to add %s "+
 		"to the server's certificate names (server.certificates.names).", where, describeHostname(hostErr), use, cliout.SanitizeForTerminal(hostErr.Host))
+}
+
+// systemRootsWrongNameMessage is the wrong-name refusal when trust is the system roots: it
+// repeats none of the certificate's names and offers no URL to switch to.
+func systemRootsWrongNameMessage(where string, hostErr x509.HostnameError) string {
+	return fmt.Sprintf("cannot trust the TLS certificate of %s: it is not for the host you connected to (%s). Nothing was sent. "+
+		"Next step: ask the server's administrator for the correct server URL and to check the server's certificate names "+
+		"(server.certificates.names). Do not switch to a URL only because a certificate names it.",
+		where, cliout.SanitizeForTerminal(hostErr.Host))
 }
 
 func describeHostname(hostErr x509.HostnameError) string {

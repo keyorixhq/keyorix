@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/url"
 	"time"
+
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ErrNotHTTPS is returned by InspectTLS for a server URL that does not use TLS.
@@ -58,6 +60,10 @@ type TLSReport struct {
 	PresentedCAKind PresentedCAKind `json:"presented_ca_kind,omitempty"`
 	// NameMismatch, when the certificate is not for Host, says which names it is for.
 	NameMismatch string `json:"name_mismatch,omitempty"`
+	// NameFromSystemRoots is true when NameMismatch comes from a chain that verifies against the
+	// system roots (no CA file or pin). Any domain owner can hold such a certificate, so its
+	// names are not repeated and no URL is suggested from it.
+	NameFromSystemRoots bool `json:"name_from_system_roots,omitempty"`
 }
 
 // InspectTLS performs a TLS handshake with the server named by serverURL and reports
@@ -112,9 +118,17 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 		return rep, nil
 	}
 
-	var presented []*x509.Certificate
+	if err := rep.applyVerifyError(err, roots); err != nil {
+		return rep, err
+	}
+	return rep, nil
+}
 
-	// A certificate verdict: report it, with whatever chain the error carries.
+// applyVerifyError records a certificate verdict from a failed handshake in rep, with whatever
+// chain the error carries. It returns err unchanged when it is not a certificate verdict.
+// roots is what the handshake trusted (nil: the system roots).
+func (rep *TLSReport) applyVerifyError(err error, roots *x509.CertPool) error {
+	var presented []*x509.Certificate
 	var (
 		verifyErr   *tls.CertificateVerificationError
 		unknownAuth x509.UnknownAuthorityError
@@ -135,20 +149,27 @@ func InspectTLS(ctx context.Context, serverURL, caFile string) (TLSReport, error
 		rep.VerifyError = invalid.Error()
 		presented = []*x509.Certificate{invalid.Cert}
 	default:
-		return rep, err
+		return err
 	}
 	rep.Chain = certInfos(presented)
 	rep.PresentedCAKind, rep.PresentedCAFingerprint, _ = presentedTop(presented)
 	rep.UnknownAuthority = errors.As(err, &unknownAuth)
-	if !rep.UnknownAuthority && (errors.As(err, &hostErr) || errors.As(err, &invalid)) && !chainTrusted(presented, roots) {
+	if !rep.UnknownAuthority && (errors.As(err, &hostErr) || errors.As(err, &invalid)) && !chainTrustedFunc(presented, roots) {
 		// Go checks the name and validity before the chain, so this verdict does not say the
 		// CA is trusted: it is an untrusted CA, and the names it carries are not reported.
 		rep.UnknownAuthority = true
 	}
 	if !rep.UnknownAuthority && errors.As(err, &hostErr) {
-		rep.NameMismatch = describeHostname(hostErr)
+		if roots == nil {
+			// The chain verifies against the system roots, which any domain owner can use: say the
+			// name is wrong, repeat none of the certificate's names, and let doctor offer no URL.
+			rep.NameFromSystemRoots = true
+			rep.NameMismatch = fmt.Sprintf("the certificate is not for the host you connected to (%s)", cliout.SanitizeForTerminal(hostErr.Host))
+		} else {
+			rep.NameMismatch = describeHostname(hostErr)
+		}
 	}
-	return rep, nil
+	return nil
 }
 
 // keyExchangeName names a negotiated group and says whether it is an ML-KEM hybrid. An
