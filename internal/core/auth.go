@@ -1178,17 +1178,20 @@ var ErrSessionFactsUnavailable = errors.New("session facts unavailable")
 func (c *KeyorixCore) ResolveSessionAuthFacts(ctx context.Context, userID uint, token, transport string) (*SessionAuthFacts, error) {
 	session, err := c.getSessionRecovering(ctx, token)
 	if err == nil && session == nil {
-		err = errors.New("no session row")
+		err = errSessionFactsNoRow
 	}
 	if err == nil && session.UserID != userID {
-		err = fmt.Errorf("session belongs to user %d", session.UserID)
+		err = fmt.Errorf("%w: user %d", errSessionFactsOtherUser, session.UserID)
 	}
 	if err != nil {
+		// The operator log keeps the cause; the audit row names only its class
+		// (#5088): a recovered panic value or a storage error can carry stored data.
 		log.Printf("SECURITY: %s request by user %d refused: its session could not be re-read after validation (%v)", transport, userID, err)
 		c.writeAuditEventFull(ctx, EventSessionFactsUnavailable, &userID, nil, nil, "",
 			// the failure text stays in the operator log above: a recovered panic value or a storage
-			// error can quote row data, and an audit row is read by auditors and exported (KFZ-2026-206)
-			fmt.Sprintf("a %s request by user %d was refused: its session could not be re-read after the token validated, so its restrictions could not be applied", transport, userID))
+			// error can quote row data, and an audit row is read by auditors and exported (KFZ-2026-206);
+			// only the fixed class of the failure goes into the row
+			fmt.Sprintf("a %s request by user %d was refused: its session could not be re-read after the token validated (%s), so its restrictions could not be applied", transport, userID, sessionFactsCause(err)))
 		return nil, ErrSessionFactsUnavailable
 	}
 	facts := &SessionAuthFacts{SessionID: session.ID, SetupOnly: session.SetupOnly, ImpersonatedBy: session.ImpersonatedBy}
@@ -1200,12 +1203,34 @@ func (c *KeyorixCore) ResolveSessionAuthFacts(ctx context.Context, userID uint, 
 	return facts, nil
 }
 
+// The causes ResolveSessionAuthFacts tells apart in its audit row.
+var (
+	errSessionFactsPanicked  = errors.New("session lookup panicked")
+	errSessionFactsNoRow     = errors.New("no session row")
+	errSessionFactsOtherUser = errors.New("session belongs to another user")
+)
+
+// sessionFactsCause is the fixed audit text for a ResolveSessionAuthFacts
+// refusal: the class of err, never its text.
+func sessionFactsCause(err error) string {
+	switch {
+	case errors.Is(err, errSessionFactsPanicked):
+		return "the session lookup panicked"
+	case errors.Is(err, errSessionFactsNoRow):
+		return "no session row"
+	case errors.Is(err, errSessionFactsOtherUser):
+		return "the session belongs to another user"
+	default:
+		return "the session read failed"
+	}
+}
+
 // getSessionRecovering is storage.GetSession with a panic turned into an error,
 // so ResolveSessionAuthFacts refuses rather than crashing the request.
 func (c *KeyorixCore) getSessionRecovering(ctx context.Context, token string) (s *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s, err = nil, fmt.Errorf("session lookup panicked: %v", r)
+			s, err = nil, fmt.Errorf("%w: %v", errSessionFactsPanicked, r)
 		}
 	}()
 	return c.storage.GetSession(ctx, token)
