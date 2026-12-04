@@ -23,7 +23,7 @@ package ci_test
 // because the runner requires all parts.
 //
 // The entries that were generic when this lint was added are listed, one row each
-// with a reason, in scripts/fuzzing/oracle-health/generic-markers-exempt.tsv. It is
+// with a reason, as one file each under scripts/fuzzing/oracle-health/generic-markers-exempt.d/. It is
 // a ratchet: a new or edited entry with a generic marker fails here unless someone
 // adds a row (a visible review decision), a row whose entry is gone or no longer
 // generic fails (delete it), and the list may not grow past exemptCeiling. Narrow an
@@ -123,36 +123,50 @@ func markerLintScope(t *testing.T, root string) []string {
 	return rels
 }
 
-// readExempt parses the exempt file: `<path relative to scripts/fuzzing><TAB><reason>`.
+// exemptDir holds the exempt rows, one file per entry (a flat shared list is refused
+// by internal/core/guards TestNoNewSingleFileAllowlist).
+const exemptDir = "oracle-health/generic-markers-exempt.d"
+
+// readExempt parses the exempt fragments: one `<path relative to scripts/fuzzing><TAB><reason>`
+// row per file, named after the path with "/" replaced by "__" plus ".tsv".
 func readExempt(t *testing.T, root string) (rows map[string]string, problems []string) {
 	t.Helper()
 	rows = map[string]string{}
-	const rel = "oracle-health/generic-markers-exempt.tsv"
-	fh, err := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
+	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(exemptDir), "*.tsv"))
 	if err != nil {
-		t.Fatalf("open %s: %v", rel, err)
+		t.Fatalf("glob %s: %v", exemptDir, err)
 	}
-	defer func() { _ = fh.Close() }()
-	sc := bufio.NewScanner(fh)
-	n := 0
-	for sc.Scan() {
-		n++
-		line := sc.Text()
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+	sort.Strings(files)
+	for _, file := range files {
+		rel := exemptDir + "/" + filepath.Base(file)
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		var data []string
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			data = append(data, line)
+		}
+		if len(data) != 1 {
+			problems = append(problems, rel+": want exactly one `<path><TAB><reason>` row, got "+strconv.Itoa(len(data)))
 			continue
 		}
-		path, reason, found := strings.Cut(line, "\t")
+		path, reason, found := strings.Cut(data[0], "\t")
 		if !found || strings.TrimSpace(path) == "" || strings.TrimSpace(reason) == "" {
-			problems = append(problems, rel+": line "+strconv.Itoa(n)+" needs `<path><TAB><reason>`")
+			problems = append(problems, rel+": needs `<path><TAB><reason>`")
+			continue
+		}
+		if want := strings.ReplaceAll(path, "/", "__") + ".tsv"; filepath.Base(file) != want {
+			problems = append(problems, rel+": file name does not match its row's path, want "+want)
 			continue
 		}
 		if _, dup := rows[path]; dup {
 			problems = append(problems, rel+": duplicate row for "+path)
 		}
 		rows[path] = reason
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("read %s: %v", rel, err)
 	}
 	return rows, problems
 }
@@ -175,8 +189,8 @@ func lintMarkers(t *testing.T, root string, exempt map[string]string) []string {
 	}
 	for rel := range exempt {
 		if !generic[rel] {
-			problems = append(problems, "oracle-health/generic-markers-exempt.tsv: row "+rel+
-				" is stale (the file is gone or its MARKERS is no longer generic): delete the row")
+			problems = append(problems, exemptDir+": row "+rel+
+				" is stale (the file is gone or its MARKERS is no longer generic): delete its fragment file")
 		}
 	}
 	sort.Strings(problems)
@@ -187,7 +201,7 @@ func TestFuzzMarkers_NoGenericMarkers(t *testing.T) {
 	exempt, problems := readExempt(t, fuzzingDir)
 	problems = append(problems, lintMarkers(t, fuzzingDir, exempt)...)
 	if len(exempt) > exemptCeiling {
-		problems = append(problems, "oracle-health/generic-markers-exempt.tsv has "+strconv.Itoa(len(exempt))+
+		problems = append(problems, exemptDir+" has "+strconv.Itoa(len(exempt))+
 			" rows, above exemptCeiling "+strconv.Itoa(exemptCeiling)+": the exempt list may only shrink")
 	}
 	for _, p := range problems {

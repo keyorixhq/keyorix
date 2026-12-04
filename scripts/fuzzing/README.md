@@ -140,7 +140,7 @@ change that violates the invariant). The conf is `KEY=VALUE` lines, never evalua
 by a shell: `PKG`, `RUN` (the `go test -run` pattern: the seed or replay input),
 `MARKERS` (` || `-separated fixed strings, all must appear in the failing output; name the
 check the plant trips, never a bare `--- FAIL` or `panic:`: `scripts/ci/fuzz_markers_lint_test.go`
-fails on a new generic marker, and `oracle-health/generic-markers-exempt.tsv` lists the legacy ones, a
+fails on a new generic marker, and `oracle-health/generic-markers-exempt.d/` (one file per entry) lists the legacy ones, a
 list that only shrinks),
 `MODULE_DIR` (`migrate` for that module), `NEEDS` (`none`, `pg`, `pg-superuser`),
 `TARGET` + `REPLAY_GEN` (a script that writes extra corpus files into
