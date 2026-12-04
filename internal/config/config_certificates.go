@@ -22,6 +22,12 @@ const (
 	CertSourceProxy     = "proxy"
 )
 
+// ADR126CleartextEnforcedMarker is the system_metadata key recording that this
+// deployment is past (or was never in) the ADR-126 2.8 upgrade grace period of
+// the cleartext rule (server/cleartext_rule.go). Written by the first start
+// that served no cleartext on the network; the grace period never comes back.
+const ADR126CleartextEnforcedMarker = "adr126.cleartext_rule.enforced"
+
 // Values of server.certificates.private_ca.root_key (ADR-126 section 2.3,
 // decision "root-key-mode c"): an empty value means export, never discard.
 const (
@@ -338,19 +344,30 @@ func validateACME(p string, a ACMECertConfig, names localca.Names) error {
 // its last 32 bits to an IPv4 client, so ::ffff:0.0.0.0/96 matches every IPv4
 // peer exactly like 0.0.0.0/0.
 func validateProxyPeers(proxies []string) error {
+	_, err := ProxyPeerPrefixes(proxies)
+	return err
+}
+
+// ProxyPeerPrefixes returns the networks of server.http.trusted_proxies that the
+// proxy-mode peer filter answers (server/proxy_peer_filter.go), IPv4-mapped
+// entries reduced to their IPv4 network, after the checks validateProxyPeers
+// documents. The filter and Validate share it, so the server never filters with
+// a list Validate would refuse.
+func ProxyPeerPrefixes(proxies []string) ([]netip.Prefix, error) {
 	const key = "server.http.trusted_proxies"
 	if len(proxies) == 0 {
-		return fmt.Errorf("server.certificates.source is proxy but %s is empty: list the address or network of every proxy or load balancer that is allowed to connect, because in proxy mode the server accepts cleartext connections only from them", key)
+		return nil, fmt.Errorf("server.certificates.source is proxy but %s is empty: list the address or network of every proxy or load balancer that is allowed to connect, because in proxy mode the server accepts cleartext connections only from them", key)
 	}
-	var v4, v6 []netip.Prefix
+	var all, v4, v6 []netip.Prefix
 	for _, e := range proxies {
 		prefix, err := effectiveProxyPrefix(strings.TrimSpace(e))
 		if err != nil {
-			return fmt.Errorf("%s %w (entry %q)", key, err, e)
+			return nil, fmt.Errorf("%s %w (entry %q)", key, err, e)
 		}
 		if prefix.Bits() == 0 {
-			return fmt.Errorf("%s has an entry that matches every address (a /0 network): in proxy mode that would let any client connect in cleartext; list only your proxies (entry %q)", key, e)
+			return nil, fmt.Errorf("%s has an entry that matches every address (a /0 network): in proxy mode that would let any client connect in cleartext; list only your proxies (entry %q)", key, e)
 		}
+		all = append(all, prefix)
 		if prefix.Addr().Is4() {
 			v4 = append(v4, prefix)
 		} else {
@@ -363,10 +380,10 @@ func validateProxyPeers(proxies []string) error {
 		first    netip.Addr
 	}{{"IPv4", v4, netip.IPv4Unspecified()}, {"IPv6", v6, netip.IPv6Unspecified()}} {
 		if prefixesCoverFamily(fam.prefixes, fam.first) {
-			return fmt.Errorf("%s has entries that together match every %s address: in proxy mode that would let any client connect in cleartext; list only your proxies", key, fam.name)
+			return nil, fmt.Errorf("%s has entries that together match every %s address: in proxy mode that would let any client connect in cleartext; list only your proxies", key, fam.name)
 		}
 	}
-	return nil
+	return all, nil
 }
 
 // effectiveProxyPrefix returns the network the runtime matcher trusts for one

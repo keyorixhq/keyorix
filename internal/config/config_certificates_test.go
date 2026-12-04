@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -478,4 +479,35 @@ func TestSave_AbsentCertificatesBlockStaysAbsent(t *testing.T) {
 	out, err := yaml.Marshal(&Config{})
 	require.NoError(t, err)
 	assert.NotContains(t, string(out), "certificates")
+}
+
+// TestProxyPeerPrefixes: the proxy-mode peer filter (ADR-126 2.7) matches a
+// peer against the networks ProxyPeerPrefixes returns, judged exactly as
+// validateProxyPeers judges them: an IPv4-mapped entry is its IPv4 network, and
+// everything validateProxyPeers refuses is refused here too, so the filter can
+// never start with a list Validate would reject.
+func TestProxyPeerPrefixes(t *testing.T) {
+	prefixes, err := ProxyPeerPrefixes([]string{" 10.0.0.5 ", "::ffff:172.20.0.0/112", "fd00::/8"})
+	require.NoError(t, err)
+	contains := func(addr string) bool {
+		a := netip.MustParseAddr(addr).Unmap()
+		for _, p := range prefixes {
+			if p.Contains(a) {
+				return true
+			}
+		}
+		return false
+	}
+	for addr, want := range map[string]bool{
+		"10.0.0.5": true, "::ffff:10.0.0.5": true, "10.0.0.6": false,
+		"172.20.1.2": true, "172.21.0.1": false,
+		"fd00::1": true, "fe80::1": false, "203.0.113.7": false,
+	} {
+		assert.Equal(t, want, contains(addr), addr)
+	}
+	for _, bad := range [][]string{nil, {}, {"0.0.0.0/0"}, {"0.0.0.0/1", "128.0.0.0/1"}, {"not-an-ip"}, {"fe80::1%eth0"}} {
+		_, err := ProxyPeerPrefixes(bad)
+		require.Error(t, err, "%q", bad)
+		assert.Equal(t, validateProxyPeers(bad).Error(), err.Error(), "ProxyPeerPrefixes and validateProxyPeers must refuse with the same words")
+	}
 }

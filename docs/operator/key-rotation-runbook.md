@@ -172,7 +172,13 @@ or your provider's equivalent) **before** the next start, and update your offlin
 With several replicas on one PostgreSQL database, follow [j6](j6-key-rotation.md) "Several
 server replicas": stop all, rotate on one host, copy `dek.key` (and `kek.salt` for the password
 provider) with `keyset.manifest.json` to the others, start. A replica holding an old `dek.key`,
-or the new one without the new manifest, refuses to start.
+or the new one without the new manifest, refuses to start. After `rotate-kek` a replica that still
+has the key files and the master passphrase from before it refuses to start too (the database
+records a KEK epoch, #4992; text and step in section 6.3). That check is in the binary of the
+replica that starts: it exists on `main` and in no release yet (the newest, v0.97.0, does not have
+it), and a replica on an older binary is not refused. Until your servers run a release that has
+it, copy the new key files and passphrase to **every** replica before any of them starts and
+delete the old ones.
 
 ## 4. Verify
 
@@ -382,6 +388,8 @@ on disk still decrypts every undamaged row.
 |---|---|
 | A KEK re-wrap (`rotate-kek`, `migrate-provider`) was killed or the host lost power | Nothing special: it leaves either the old or the new wrapped-DEK file, never a torn one. Run `encryption validate`, then re-run it if you still want it. |
 | `rotate-kek` done, the server will not start (`wrong passphrase or corrupted key file`) | The configured passphrase is still the old one. Set the new one; nothing is lost. |
+| `rotate-kek` (or `migrate-provider`) done, and a replica that did not get the new key files starts with its old key files and the old passphrase: the process exits at start with `refusing to start: this server's KEK is not the KEK the database is under: the database's KEK epoch is "kep-...", this server's KEK epoch is "kep-...". The KEK was changed on another host (`admin encryption rotate-kek` or `migrate-provider`) and this server still has the key files and passphrase from before the change: copy the current key files (dek.key, kek.salt, keyset.manifest.json) from the host that changed the KEK, set the current master passphrase or key provider, and restart this server. Starting with this KEK would sign audit checkpoints under the old audit key, which every server on the new key set reports as a broken audit chain` | Nothing was written: the refusal comes before the server signs anything, and the same host is refused by every key-writing command (`encryption rotate`, `upgrade-aad`, `rotate-kek`, `migrate-provider`, `auth-encryption rotate`, `auth-encryption migrate`) and by `admin backup`, before a key file, a row or an archive is written. On that host: copy `dek.key`, `kek.salt` and `keyset.manifest.json` from the host that ran the key change, set the current master passphrase (or key provider), start. Do not start it on the old files to "see if it works": before this check it started, signed an audit checkpoint under the old key and left `audit verify` `BROKEN` on every replica with a sticky alarm. The check is on `main` and in no release yet (v0.97.0 does not have it), so on a released binary this row does not apply and the copy-to-every-replica-first rule of section 3 is the only protection. |
+| `rotate-kek` stopped after its key files were committed but before its last database step | The KEK epoch in the database may still name the old KEK, so until then a host on the old pair still starts. Start one server on the new pair: it completes the KEK epoch, and from then on a host on the old pair is refused (`TestKEKEpoch_InterruptedChangeCompletedByNewKEK`, `internal/encryption`). |
 | An archive taken **before** `rotate-kek` has to be restored on the rotated host | The archive is bound to the **old** passphrase (its manifest key and its wrapped DEK are the old KEK's). The new passphrase is refused at the unwrap; the old one is refused as a rollback without `--allow-rollback`, and with it the restore succeeds and puts the host back on the old key set (the old passphrase starts, the new one is refused, the rotation is undone, every later write is gone). To recover data without undoing the rotation, restore onto a separate host. Rehearsed by `scripts/drills/kek-archive.sh` (SQLite and PostgreSQL); see [the incident-response plan](../security/incident-response-plan.md) 8.1. |
 | `rotate-kek` done, and you want the old passphrase back | Rotate again with the sources swapped: `--passphrase-file ./new_master_password --new-passphrase-file ./old_master_password`. This re-wraps the same DEK under a fresh salt and again changes the checkpoint key (section 5). |
 | `migrate-provider` was interrupted after the re-wrap | The previous wrapped DEK is on disk as `<dek_path>.migrate-backup.<nanoseconds>-<random>` (each run creates its own and never overwrites an earlier one); the DEK's plaintext value did not change. Keep it until you have verified. The server then names it in its start error; follow [Interrupted `rotate-kek` or `migrate-provider`](#interrupted-rotate-kek-or-migrate-provider). |
@@ -543,8 +551,26 @@ exited 1 and wrote nothing, the dry run completed:
 Error: this binary's DEK rotation is older than the one this database's servers use: this database records DEK rotation protocol 3 (written by a newer Keyorix server or admin command), this binary implements 2. Refusing to rotate: this binary could leave the database in a state the newer servers refuse or misread. Run `admin encryption rotate` with the same version as the servers, never an older admin image (nothing was changed)
 ```
 
-Not run: a replica holding the old key set started after an older-binary rotation (the 6.2 row's "start
-but cannot read the swept rows" comes from the code and the pg-gated tests, not from this drill).
+The 6.2 row's "start but cannot read the swept rows" was run on 2026-12-04 (`scripts/pg-migration-proof/older-binary.sh`
+at `dc3955cea`, PostgreSQL, the older binary built from the `v0.96.3` tag): after the older rotation the
+current binary on its own pre-rotation key set started and `keyorix secret get --id 1 --show-value` failed
+with `Failed to get secret value (HTTP 500)` (step 5.3, `KNOWN`); on the key set the older binary wrote the
+current server was refused on the manifest (step 5.2, `PASS`); `10 step(s), 0 failed`.
+
+KEK epoch (#4992, section 3 and 6.3), run on `main` at `dc3955cea` on 2026-12-04, native binaries, SQLite and
+PostgreSQL. `scripts/pg-migration-proof/multireplica.sh` (two replicas on one PostgreSQL database), step 4
+then 5: `rotate-kek` on A with both replicas stopped, both replicas started on the new key set and new
+passphrase (every secret read, `audit verify --full` `VALID` on both), then B started on its pre-rotation
+key files with the **old** passphrase was refused (`5.1 PASS`, the section 6.3 text) and `audit verify
+--full` on A afterwards read `VALID` (`5.2 PASS`); `26 step(s), 0 failed`. The same refusal is pinned by
+`TestKEKEpoch_SQLiteRolledBackKeyDirRefusedAfterRotateKEK` and
+`TestKEKEpoch_StaleReplicaRefusedAfterRotateKEK_Postgres` (`server`; the second ran against PostgreSQL and
+was not skipped), every key command by `TestKEKEpoch_KeyWritersRefusedOnStaleKEKHost`
+(`internal/encryptionops`: `rotate`, `upgrade-aad`, `rotate-kek`, `migrate-provider`, `auth-encryption
+rotate` and `migrate`), `admin backup` by `TestBackup_RefusesStaleKEKKeyDir` (`server/admin`), and the
+interrupted `rotate-kek` by `TestKEKEpoch_InterruptedChangeCompletedByNewKEK` (`internal/encryption`). Not
+covered by any of these: a replica on a binary without the check (v0.97.0 and older) is not refused, and
+a Kubernetes or container replica (pending e2e VM).
 
 Capture check (PILOT-RUNBOOK-CAPTURES-NOV-1, 2026-11-22, `deb388fb3`, native binaries, SQLite and PostgreSQL):
 `admin backup` (success, and the refusal with a leftover `keys/kek.salt.pending`: exit 4), `admin encryption
@@ -572,6 +598,13 @@ Gaps in the product today:
   re-verified (section 5).
 - Known limitation: a DEK rotation cannot be reversed with a command (see the second bullet above);
   the product decision between roll-forward-or-restore and a reverse command is pending.
+- The audit chain after a rotation is checked against the database only: on PostgreSQL there is no
+  witness outside it that the running server keeps, so a restore of the whole database to an earlier
+  consistent point under the same keys, made while no server runs, reads `VALID` afterwards (a snapshot
+  from before a `rotate-kek` is a different case and is not covered here). A checkpoint export
+  (`admin audit export-checkpoint`) kept off the host does catch it; automatic publication of such
+  exports is designed (ADR-127, #5028) and not built. What is and is not detected today:
+  [known-limitations.md](known-limitations.md), "PostgreSQL has no audit high-water witness".
 - (Corrected by RUNBOOK-CAPTURE-2: an earlier version of this list said no command accepts an audit loss.
   `keyorix-server admin audit accept-loss` exists; see
   [audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7.)
