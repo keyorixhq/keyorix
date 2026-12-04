@@ -1,0 +1,13 @@
+diff --git a/internal/delivery/smtp.go b/internal/delivery/smtp.go
+index f961a420..322bedde 100644
+--- a/internal/delivery/smtp.go
++++ b/internal/delivery/smtp.go
+@@ -211,7 +211,7 @@ func renderBody(req SetupLinkRequest) (plain, htmlBody string) {
+ 		fmt.Fprintf(&h, "<p><strong>Your access:</strong> %s</p>", html.EscapeString(req.AssignmentSummary))
+ 	}
+ 	if req.Message != "" {
+-		fmt.Fprintf(&h, "<p><strong>Note from the sender:</strong><br>%s</p>", html.EscapeString(req.Message))
++		fmt.Fprintf(&h, "<p><strong>Note from the sender:</strong><br>%s</p>", req.Message)
+ 	}
+ 	h.WriteString("<p>To set your password and finish setup, use this single-use link:</p>")
+ 	// The href and visible text are the same trusted setup URL; no redirect, no tracking.

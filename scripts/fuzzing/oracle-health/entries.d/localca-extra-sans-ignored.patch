@@ -1,0 +1,13 @@
+diff --git a/internal/localca/verify.go b/internal/localca/verify.go
+index f5a33f1a..63d37f23 100644
+--- a/internal/localca/verify.go
++++ b/internal/localca/verify.go
+@@ -254,7 +254,7 @@ func checkExactSANs(leaf *x509.Certificate, n Names) error {
+ 		return newError(ProblemNameNotCovered, nil, missing,
+ 			"the server certificate does not cover %s; clients using those names will get a name error", strings.Join(missing, ", "))
+ 	}
+-	if len(extra) > 0 {
++	if false && len(extra) > 0 {
+ 		return newError(ProblemNameNotConfigured, nil, extra,
+ 			"the server certificate also names %s, which are not in the configured names", strings.Join(extra, ", "))
+ 	}

@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/respguard.go b/internal/netutil/respguard.go
+index 47762caa..397f2f7e 100644
+--- a/internal/netutil/respguard.go
++++ b/internal/netutil/respguard.go
+@@ -211,7 +211,7 @@ func (s *respScanner) finishHeader() (int64, error) {
+ 		w = respWeightPair
+ 	}
+ 	max := s.lim.MaxDeclaredBytes
+-	if s.saturated || n > max/w || s.declared > max-n*w {
++	if s.saturated || n > max/w {
+ 		return 0, &respLimitError{fmt.Sprintf("announced length %d (type %q) exceeds the %d-byte reply budget", n, s.typ, max)}
+ 	}
+ 	s.declared += n * w

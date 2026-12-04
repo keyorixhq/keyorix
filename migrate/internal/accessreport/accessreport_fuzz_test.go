@@ -48,6 +48,8 @@ func FuzzAccessReportReadJSON(f *testing.F) {
 	f.Add("\n\n\n")
 	f.Add("not json at all\n")
 	f.Add(`{}` + "\n")
+	// An unrecognised outcome must be rejected, not silently dropped by apply.
+	f.Add(`{"kind":"secret","outcome":"bogus","source_ref":"x"}` + "\n")
 	f.Add(`{}{}`)      // two items on one line, no newline (stream decoder)
 	f.Add("null null") // null decodes into a Line as an empty item
 	f.Add(`{"kind":"","outcome":""}` + "\n")

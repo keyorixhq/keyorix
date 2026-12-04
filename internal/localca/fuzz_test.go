@@ -2,6 +2,7 @@ package localca
 
 import (
 	"crypto/x509"
+	"net"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,44 @@ func FuzzVerifyParsing(f *testing.F) {
 			DNSName: n.All()[0], KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		}); err != nil {
 			t.Fatalf("VerifyLeaf accepted a chain crypto/x509 refuses: %v", err)
+		}
+		// The SAN list must be exactly the configured names plus loopback (ADR-126 2.3):
+		// an independent restatement of the rule, not a call into checkExactSANs.
+		wantDNS := map[string]bool{"localhost": true}
+		for _, d := range n.DNS() {
+			wantDNS[d] = true
+		}
+		gotDNS := map[string]bool{}
+		for _, d := range leaf.DNSNames {
+			gotDNS[strings.ToLower(d)] = true
+			if !wantDNS[strings.ToLower(d)] {
+				t.Fatalf("VerifyLeaf accepted a leaf that names %q, which is not a configured name", d)
+			}
+		}
+		for d := range wantDNS {
+			if !gotDNS[d] {
+				t.Fatalf("VerifyLeaf accepted a leaf that does not cover %q", d)
+			}
+		}
+		wantIP := []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}
+		wantIP = append(wantIP, n.IPs()...)
+		for _, ip := range leaf.IPAddresses {
+			ok := false
+			for _, w := range wantIP {
+				ok = ok || w.Equal(ip)
+			}
+			if !ok {
+				t.Fatalf("VerifyLeaf accepted a leaf that names IP %s, which is not configured", ip)
+			}
+		}
+		for _, w := range wantIP {
+			ok := false
+			for _, ip := range leaf.IPAddresses {
+				ok = ok || w.Equal(ip)
+			}
+			if !ok {
+				t.Fatalf("VerifyLeaf accepted a leaf that does not cover IP %s", w)
+			}
 		}
 		if err := checkSANsInsideConstraints(leaf, []*x509.Certificate{issuer, root}); err != nil {
 			t.Fatalf("VerifyLeaf accepted a leaf outside the CA constraints: %v", err)

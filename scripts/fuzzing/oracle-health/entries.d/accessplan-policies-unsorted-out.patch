@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/accessplan/policies.go b/migrate/internal/accessplan/policies.go
+index 9df54b5c..9e74f05b 100644
+--- a/migrate/internal/accessplan/policies.go
++++ b/migrate/internal/accessplan/policies.go
+@@ -49,7 +49,7 @@ func mappedPermissions(capabilities []string) []string {
+ 	for p := range set {
+ 		out = append(out, p)
+ 	}
+-	sort.Strings(out)
++	_ = out
+ 	return out
+ }
+ 

@@ -78,6 +78,11 @@ var lg1Families = []secretFamily{
 	{"api_key", "lg1api1q5e9r3w7t", func(c string) string { return "api_key=" + c }},
 	{"connector_cred", "lg1conn6z2x8c4v0", func(c string) string { return "credential=" + c }},
 	{"totp_seed", "lg1totp3n7m1b5v9", func(c string) string { return "totp_secret=" + c }},
+	// HTTP Basic credentials have only the Basic scheme word in front of them; the
+	// authorization key-value pattern would redact just that word, not the token.
+	{"basic", "lg1bas8y2k6m4q0z", func(c string) string { return "Authorization: Basic " + c }},
+	// A credential whose only recognisable part is a "...token=" name.
+	{"token_kv", "lg1tkn2h8j4l6p0r", func(c string) string { return "access_token=" + c }},
 }
 
 // lg1CanaryField yields deterministic per-iteration variety in the surrounding
@@ -350,6 +355,10 @@ func TestLG1_TextRawPositions_Characterization(t *testing.T) {
 func FuzzLogRedaction(f *testing.F) {
 	f.Add([]byte("alice bob carol"))
 	f.Add([]byte(""))
+	// Injection seeds: a carriage return in a kv value (selector 10 picks "\r" for it),
+	// and a request id with an interior space (selector 0 keeps the id otherwise benign).
+	f.Add(append([]byte("0123456789abcdef"), 10, 0, 0, 0))
+	f.Add(append([]byte("0123456789abcdef"), 0, 0, 'a', ' ', 'b', 'c', ' ', 'd'))
 	f.Add([]byte("password=hunter2hunter2 token=kx_pat_AAAAAAAAAAAA"))
 	f.Add([]byte("\n\x1b[31m{\"msg\":\"x\"}"))
 	f.Add(bytes.Repeat([]byte("a"), 256))
@@ -502,6 +511,15 @@ func lg1assertNoInjection(t *testing.T, format string, meter *resguard.LogMeter,
 		if !strings.HasPrefix(got, "INFO login attempt ") {
 			t.Fatalf("O3 text: line prefix corrupted: %q", got)
 		}
+		if strings.Contains(got, "\r") {
+			t.Fatalf("O3 text: a carriage return survived in one Event line (kv value not folded)\n %q", got)
+		}
+		// Independent expectation of the sanitised request id: printable ASCII only,
+		// everything else (spaces included) becomes an underscore. A space left in the
+		// id would let it forge a following key=value field.
+		if want := Redact(lg1WantID(fields.requestID)); want != "" && !strings.Contains(got, " request_id="+want+" ") {
+			t.Fatalf("O3 text: request id was not sanitised to %q in %q", want, got)
+		}
 	}
 }
 
@@ -561,4 +579,24 @@ func (c *cursor) str(n int) string {
 	s := string(c.b0[c.i:end])
 	c.i = end
 	return s
+}
+
+// lg1WantID is an independent statement of what SanitizeID must produce, so the
+// oracle does not read the expectation from the code under test.
+func lg1WantID(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if n >= 128 {
+			break
+		}
+		if r >= 0x21 && r <= 0x7e {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+		n++
+	}
+	return b.String()
 }
