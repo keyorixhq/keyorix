@@ -248,6 +248,24 @@ func TestSetupToken_BeforeSave_NormalizesCreatedAt(t *testing.T) {
 	assert.True(t, src.Equal(tok.CreatedAt))
 }
 
+func TestSetupToken_BeforeSave_NormalizesExpiresAtAndConsumedAt(t *testing.T) {
+	src := nonUTCTime()
+	consumed := src.Add(time.Minute)
+	tok := &SetupToken{ExpiresAt: src, ConsumedAt: &consumed}
+	require.NoError(t, tok.BeforeSave(nil))
+	assert.Equal(t, time.UTC, tok.ExpiresAt.Location())
+	assert.True(t, src.Equal(tok.ExpiresAt))
+	require.NotNil(t, tok.ConsumedAt)
+	assert.Equal(t, time.UTC, tok.ConsumedAt.Location())
+	assert.True(t, src.Add(time.Minute).Equal(*tok.ConsumedAt))
+	// the caller's own value is not mutated through the pointer
+	assert.NotEqual(t, time.UTC, consumed.Location())
+
+	none := &SetupToken{ExpiresAt: src}
+	require.NoError(t, none.BeforeSave(nil))
+	assert.Nil(t, none.ConsumedAt)
+}
+
 // --- AuditEvent.BeforeSave (EventTime time.Time, unconditional) ---
 
 func TestAuditEvent_BeforeSave_NormalizesEventTime(t *testing.T) {

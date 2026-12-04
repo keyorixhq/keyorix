@@ -64,6 +64,21 @@ var wrongCredentialRequests = map[string]func(ctx context.Context, w *faultWorld
 		}
 		return httpResult(st, body), nil
 	},
+	// #5087: the activation's re-auth is the password (no second factor yet); the
+	// enrolment code is valid, so only the password is wrong.
+	"REST POST /api/v1/auth/mfa/activate": func(ctx context.Context, w *faultWorld, state any) (opResult, error) {
+		code, err := totp.GenerateCode(state.(string), time.Now())
+		if err != nil {
+			return opResult{}, err
+		}
+		st, body, err := httpJSON(ctx, w, http.MethodPost, "/api/v1/auth/mfa/activate", map[string]any{
+			"code": code, "password": faultAdminPassword + "-wrong",
+		})
+		if err != nil {
+			return opResult{}, err
+		}
+		return httpResult(st, body), nil
+	},
 }
 
 // totpCodeOutsideWindow returns a six-digit code that is not valid for secret
