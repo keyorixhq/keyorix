@@ -44,6 +44,9 @@ func TestFuzzAuthzDiffSharesTheCalibrationShard(t *testing.T) {
 				"they must share one test process (see scripts/ci-test-legs.sh shard_colocations)", follower, got, anchor)
 		}
 	}
+	if t.Failed() {
+		return
+	}
 	t.Logf("authzdiff-%s runs TestResguardAuthzCalibrate, TestResguardAuthzRedGreen and FuzzAuthzDiff (%d tests packed)", anchor, len(shard))
 }
 
