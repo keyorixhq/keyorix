@@ -181,15 +181,19 @@ const postgresDSNPath = "storage.database.dsn"
 //   - a password key: anywhere after the first case-insensitive "password", searched in
 //     the raw text and in a leniently percent-decoded copy (pgx decodes URL query keys
 //     before matching password/sslpassword, so ?pass%77ord= is a password key too). This
-//     covers the password= keyword, ?password= and ?sslpassword=, quoted or not.
+//     covers the password= keyword, ?password= and ?sslpassword=, quoted or not. The key
+//     is folded with asciiLower, not strings.ToLower: pgx matches keys literally, and
+//     ToLower changes the byte length of some runes and of invalid UTF-8, which would
+//     make the offset found in the folded copy wrong for the original.
 //
 // A canary that sits in the DSN only outside these spans (host, user name, database
 // name, other keywords and query keys) is not a secret: an error that echoes it is not
 // flagged. The canary itself holds no ':', '@' or '%', so it cannot straddle a span
-// boundary and decoding cannot create or hide it.
+// boundary, and decoding cannot hide it (it can produce invalid UTF-8, which is why the
+// key search must keep byte offsets).
 func dsnCanaryInPasswordSpan(dsn string) bool {
 	for _, v := range []string{dsn, lenientPercentDecode(dsn)} {
-		if i := strings.Index(strings.ToLower(v), "password"); i >= 0 && strings.Contains(v[i:], fuzzCanary) {
+		if i := strings.Index(asciiLower(v), "password"); i >= 0 && strings.Contains(v[i:], fuzzCanary) {
 			return true
 		}
 	}
@@ -204,6 +208,18 @@ func dsnCanaryInPasswordSpan(dsn string) bool {
 	}
 	_, pw, ok := strings.Cut(head, ":")
 	return ok && strings.Contains(pw, fuzzCanary)
+}
+
+// asciiLower folds A-Z to a-z byte by byte and leaves every other byte alone, so the
+// result has the length of s and an offset into it is an offset into s.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // lenientPercentDecode replaces every valid %XX escape in s with its byte and keeps an

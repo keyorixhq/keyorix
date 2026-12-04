@@ -37,7 +37,7 @@ func TestConfigspaceI4_DSNHostCanaryIsNotALeak(t *testing.T) {
 // query, bad percent-encoding, bad port, unterminated IPv6 host, keyword/value with an
 // extra token, unterminated quote), the valid forms the harness seeds use, and further
 // malformed ones: password query keys (plain and percent-encoded), an upper-case
-// keyword and an '@' inside the password.
+// keyword, an '@' inside the password and a length-changing rune before the key.
 var dsnPasswordShapes = []string{
 	"postgres://k:" + fuzzCanary + "@db.example.com:5432/k?sslmode=verify-full",
 	"host=localhost user=keyorix password=" + fuzzCanary + " dbname=keyorix",
@@ -56,7 +56,18 @@ var dsnPasswordShapes = []string{
 	"postgres://k:a@b:" + fuzzCanary + "@db.example.com/k",        // '@' inside the password: split at the last '@'
 	"postgres://db.example.com/k?pass%77ord=" + fuzzCanary + " x", // pgx decodes query keys
 	"postgres://db.example.com/k?sslp%61ssword=" + fuzzCanary + "&sslmode=x",
+	// a rune before the password key whose lower-case form has another byte length (U+023A
+	// grows by one byte) or invalid UTF-8 that the lenient decode turns into U+FFFD: the
+	// key offset must stay valid for the raw text
+	"user=" + dsnLengthChangingPad + " password=" + fuzzCanary + " host=x",
+	"host=x user=" + dsnLengthChangingPad + " password='" + fuzzCanary + " x",
+	"postgres://db.example.com/" + dsnLengthChangingPad + "?password=" + fuzzCanary + " x",
+	"postgres://db.example.com/" + strings.Repeat("%FF", 12) + "?pass%77ord=" + fuzzCanary + " x",
 }
+
+// dsnLengthChangingPad is 12 runes of U+023A, which strings.ToLower rewrites to the
+// 3-byte U+2C65: a ToLower offset taken into the original text lands past the key.
+var dsnLengthChangingPad = strings.Repeat("Ⱥ", 12)
 
 // dsnMissingAtShape is a userinfo with the '@' left out: pgx reads the intended password
 // as a port and repeats it in its error unredacted.
