@@ -125,8 +125,8 @@ func (c *KeyorixCore) ExportComplianceEvidence(ctx context.Context, outputDir st
 	// confirmations should not read "exported" as "complete and clean".
 	degradedNote := ""
 	if res.Degraded {
-		// the areas only: each reason's error text stays in the pack and the log, not in the audit row
-		degradedNote = fmt.Sprintf("; DEGRADED (%d collection failure(s)): %s", len(res.DegradedReasons), strings.Join(ev.Posture.degradedAreas, "; "))
+		// the areas only, each once: each reason's error text stays in the pack and the log, not in the audit row
+		degradedNote = fmt.Sprintf("; DEGRADED (%d collection failure(s)): %s", len(res.DegradedReasons), strings.Join(degradedAreas(ev.Posture), "; "))
 	}
 	// #4721: the exported row is written BEFORE anything is delivered, fail-closed:
 	// a pack the audit log cannot record goes nowhere, and the next tick retries. It

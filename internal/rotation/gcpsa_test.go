@@ -19,6 +19,7 @@ type fakeGCP struct {
 	createErr error
 	createdAt string // saName passed to CreateKey
 	deleted   []string
+	deleteErr error // returned by every DeleteKey call when set
 }
 
 func (f *fakeGCP) ListKeys(_ context.Context, _ string) ([]gcpServiceAccountKeyInfo, error) {
@@ -39,6 +40,9 @@ func (f *fakeGCP) CreateKey(_ context.Context, saName string) (string, string, e
 	return f.newName, f.newJSON, nil
 }
 func (f *fakeGCP) DeleteKey(_ context.Context, keyName string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	f.deleted = append(f.deleted, keyName)
 	return nil
 }
@@ -75,6 +79,25 @@ func TestGCPSA_GenerateUpstream_DeletesPriorKeys(t *testing.T) {
 	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"k/OLD1", "k/OLD2"}, fake.deleted, "all prior user-managed keys removed")
+}
+
+// TestGCPSA_GenerateUpstream_PriorDeleteFailureIsSurfaced: a prior key that cannot be
+// deleted surfaces as a PartialRotationError carrying the new key and naming the leftover
+// key in Leftover, which the INCOMPLETE audit row reads instead of the error text.
+func TestGCPSA_GenerateUpstream_PriorDeleteFailureIsSurfaced(t *testing.T) {
+	fake := &fakeGCP{existing: []string{"k/OLD1"}, newName: "k/NEW", newJSON: `{"k":"v"}`, deleteErr: errors.New("PermissionDenied: upstream detail")}
+	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+
+	require.Error(t, err)
+	var partial *PartialRotationError
+	require.ErrorAs(t, err, &partial, "a cleanup failure must surface as PartialRotationError, not a clean success")
+	assert.Contains(t, err.Error(), "k/OLD1")
+	assert.Equal(t, []string{"k/OLD1"}, partial.Leftover, "the audit row names the leftover from Leftover, not from the error text")
+	for _, l := range partial.Leftover {
+		assert.NotContains(t, l, "PermissionDenied", "Leftover carries key names only, never the upstream error")
+	}
+	assert.Equal(t, `{"k":"v"}`, partial.Value, "the new key is carried on the error so it can still be stored")
+	assert.Empty(t, v)
 }
 
 func TestGCPSA_GenerateUpstream_FreesSlotAtLimit(t *testing.T) {

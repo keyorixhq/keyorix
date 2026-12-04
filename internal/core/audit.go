@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -842,10 +843,38 @@ func (c *KeyorixCore) LogCurrentPasswordError(ctx context.Context, userID uint, 
 // used, or an account that cannot take a local password (AUTH-2 item 1). The
 // counterpart of auth.login_failed for this unauthenticated endpoint, so a
 // burst of dead-link attempts is visible to an operator.
+//
+// The row names the reason in fixed words chosen by errors.Is over the refusal
+// sentinels (setupRefusal, ErrInvitationAcceptAbandoned), never err's text, which
+// can carry a storage error (INV-CORE-audit-description-no-external-error-text);
+// the text goes to the server log.
 func (c *KeyorixCore) LogSetupConsumeFailure(ctx context.Context, ip string, err error) {
 	log.Printf("setup_token.consume_failed from %s: %v", ip, err)
+	reason := "an unclassified refusal (detail in the server log)"
+	switch {
+	case errors.Is(err, errSetupRefusedUnknownLink):
+		reason = "unknown link"
+	case errors.Is(err, errSetupRefusedExpiredLink):
+		reason = "expired link"
+	case errors.Is(err, errSetupRefusedInactiveLink):
+		reason = "link no longer active (used, revoked or expired)"
+	case errors.Is(err, errSetupRefusedUsedLink):
+		reason = "link already used (a concurrent consume won)"
+	case errors.Is(err, errSetupRefusedWrongFlow):
+		reason = "link not valid for this flow"
+	case errors.Is(err, errSetupRefusedAccount):
+		reason = "account missing or blocked"
+	case errors.Is(err, errSetupRefusedExternal):
+		reason = "account managed by an external identity provider cannot take a local password"
+	case errors.Is(err, errSetupRefusedInvitation):
+		reason = "invitation cannot be accepted (missing, no longer pending, revoked, an account already exists for its email, or its grants or inviter are not valid)"
+	case errors.Is(err, ErrInvitationAcceptAbandoned):
+		reason = "invitation accept failed after the account was created and was undone (see invitation.accept_failed)"
+	case errors.Is(err, errSetupRefusedInternal):
+		reason = "an internal error (detail in the server log)"
+	}
 	c.writeAuditEventFailed(ctx, "setup_token.consume_failed", nil, nil, ip,
-		"setup link consume refused (unknown, expired or used link, or an account that cannot take a local password)")
+		"setup link consume refused: "+reason)
 }
 
 // LogSetupConsumeError writes setup_token.consume_error (Success=false): the

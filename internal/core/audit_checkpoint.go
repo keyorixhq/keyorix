@@ -327,7 +327,9 @@ func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.A
 			// flags this as Valid=false, but a silent re-baseline would write a fresh,
 			// authentic checkpoint over the shortened chain and erase that signal. Fail
 			// closed and leave the tamper signal standing for an operator to investigate.
-			return nil, fmt.Errorf("%w: latest checkpoint #%d fails its signature under the current key version %q — the checkpoint row was tampered with, not rotated", ErrAuditCheckpointRefused, cp.ID, cp.KeyVersion)
+			// The row's key_version is not quoted: it equals the configured version here,
+			// and the row is the tampered one (INV-CORE-audit-description-no-external-error-text).
+			return nil, fmt.Errorf("%w: latest checkpoint #%d fails its signature under the current key version — the checkpoint row was tampered with, not rotated", ErrAuditCheckpointRefused, cp.ID)
 		}
 		// else: signature fails AND key_version is superseded → consistent with a
 		// signing-key rotation (a KEK-provider migration, since #502 — a routine DEK
@@ -737,16 +739,21 @@ func (c *KeyorixCore) auditHighWaterStoredFloor(ctx context.Context, val string,
 		}
 		return floor, true, false, "", nil
 	}
+	// The reasons below do not quote the mark's key_version: it is a value of the row
+	// being refused, attacker-writable in exactly this tamper case, and the reason
+	// reaches audit rows (INV-CORE-audit-description-no-external-error-text). In the
+	// first case it equals the configured version anyway; the claimed version of the
+	// second stays readable in the row itself.
 	if cp.KeyVersion == c.auditCkptKeyVersion {
 		return floor, true, true,
-			fmt.Sprintf("audit high-water mark fails its signature under the current key version %q — the high-water row was tampered with", cp.KeyVersion), nil
+			"audit high-water mark fails its signature under the current key version — the high-water row was tampered with", nil
 	}
 	if strict {
 		if exists, cerr := c.checkpointExists(ctx); cerr != nil {
 			return 0, false, false, "", cerr
 		} else if exists {
 			return floor, true, true,
-				fmt.Sprintf("audit high-water mark fails its signature (claiming key version %q) while signed checkpoints exist — an unverifiable key_version claim is not trusted as proof of a key rotation", cp.KeyVersion), nil
+				"audit high-water mark fails its signature, claiming a key version other than the current one, while signed checkpoints exist — an unverifiable key_version claim is not trusted as proof of a key rotation", nil
 		}
 	}
 	// Lenient path, or no checkpoint exists yet to protect: signature fails and

@@ -56,7 +56,21 @@ var auditEchoAllowed = map[string]struct {
 	"audit_verify_incremental.go:(*KeyorixCore).writeIncrementalCheckpointLocked:rerr": {1,
 		"refuseAuditStateTruncation(reason): constants plus the auditVerifyStateTruncation reason (constants and counts/ids)"},
 	"audit_verify_incremental.go:(*KeyorixCore).writeIncrementalCheckpointLocked:err": {1,
-		"guarded by errors.Is(err, ErrAuditCheckpointRefused): every such error in core wraps constants, ids, counts, a stored key_version label, a chain-walk verdict (constants from internal/storage) or ErrAuditSealsUntrusted (signCheckpointUnder); none wraps a storage or driver error"},
+		"guarded by errors.Is(err, ErrAuditCheckpointRefused): every such error in core wraps constants, ids, counts, a chain-walk verdict (constants from internal/storage) or ErrAuditSealsUntrusted (signCheckpointUnder); none wraps a storage or driver error, and none quotes a stored key_version (a row value, attacker-writable in exactly the tamper case)"},
+	// Found when the scan learned to follow one result of a multi-value call (reason, err := f()):
+	"audit_key_transition.go:(*KeyorixCore).auditKeyTransitionProblem:perr": {1,
+		"parseAuditKeyTransitions returns only errAuditKeyTransitionMalformed, bare or wrapped with a record sequence number (an int)"},
+	"audit_key_transition.go:(*KeyorixCore).writeCarriedCheckpoint:err": {1,
+		"guarded by errors.Is(err, ErrAuditCheckpointRefused), from writeAuditCheckpointLocked: same sources as the writeIncrementalCheckpointLocked:err entry (constants, ids, counts, a chain-walk verdict, ErrAuditSealsUntrusted; no storage or driver error, no stored key_version)"},
+	"compliance_posture.go:(*CompliancePosture).degrade:err": {1,
+		"DegradedReasons entries are \"<area>: <err>\"; the one description path to them is degradedAreas (the evidence export's DEGRADED note), which keeps only the text before the first \": \", the area: constants and ids written by every degrade caller, none containing \": \". Caveat: the key is the source, so a second description path to DegradedReasons would be hidden by this entry"},
+	// Text fields of an error value that core never assigns (filled outside the package):
+	"dynamic_secrets.go:(*KeyorixCore).RevokeLease:fe.Option": {1,
+		"dsn.ForbiddenOptionError.Option is an option NAME: a fixed name (tlsInsecure, skip_verify, allowallfiles), a key matched against a fixed list, or the key a regex extracts from the admin DSN (internal/core/dsn, internal/dynamic); never the option's value (a password, host) or any other part of the DSN"},
+	"rotation_executor.go:(*KeyorixCore).rotateOneSecret:partial.Leftover": {1,
+		"ports.RotationPartialError.Leftover: the internal/rotation backends fill it with the ids of the prior keys (AWS access key id, Azure key id, GCP key resource name) they failed to remove, never key material or upstream error text"},
+	"rotation_executor.go:(*KeyorixCore).RotateSecretOnDemand:partial.Leftover": {1,
+		"ports.RotationPartialError.Leftover: the internal/rotation backends fill it with the ids of the prior keys (AWS access key id, Azure key id, GCP key resource name) they failed to remove, never key material or upstream error text"},
 }
 
 // auditEchoFinding is one place where error or panic text reaches an audit description.
@@ -69,6 +83,16 @@ type auditEchoFinding struct {
 type auditEchoSite struct {
 	expr ast.Expr
 	fn   string // enclosing top-level function, "(*T).M" or "f"
+	// result selects one value of a multi-value expr: n > 0 is its n-th result (a, b := f()
+	// records f() with result 1 for a and 2 for b). In returns, n > 0 is the result
+	// position the returned expression fills (return x, err); 0 is the whole value.
+	result int
+}
+
+// auditEchoSeenKey is one visited sink value: an expression, or one result of it.
+type auditEchoSeenKey struct {
+	expr   ast.Expr
+	result int
 }
 
 // auditEchoScanner is a flow-insensitive, package-local taint scan over the non-test files of
@@ -85,23 +109,40 @@ type auditEchoSite struct {
 //     var specs, keyed and positional composite literals, range statements, m[k] = v and
 //     xs[i] = v); a variable of a type named Builder or Buffer makes every argument written
 //     into it a sink (b.WriteString(x), b.Write*(x), fmt.Fprint*(&b, ...));
-//   - a call to a function declared in the package makes its return values a sink.
+//   - a call to a function declared in the package makes its return values a sink; for a
+//     multi-value call (d, err := f(), area, _, _ := strings.Cut(r, ": ")) only the result the
+//     sink holds: f's returned values in that position, and the call's arguments.
 //
 // Only sub-expressions whose type can carry text are expanded: string, interfaces, and
 // slices/arrays/maps/pointers of those. A bool or integer sub-expression (errors.Is(err, X),
 // len(errs)) is not entered, and neither is a func literal's body.
 //
 // A sink value is a finding when it contains a sub-expression whose type implements error
-// (err, wrapped errors, err.Error() via its receiver, a struct field of type error) or a call
-// to the builtin recover (reached through the variable it was stored in).
+// (err, wrapped errors, err.Error() via its receiver, a struct field of type error), a slice,
+// array, map or pointer whose element is an error ([]error, map[K]error formatted with %v), a
+// call to the builtin recover (reached through the variable it was stored in), or a text field
+// read from an error value that no code in the package assigns (url.Error.Op, pgconn's
+// PgError.Detail, ports.RotationPartialError.Leftover): its text comes from outside core.
+// A text field of an error value that core does assign is followed through those assignments.
 //
 // What it silently skips — each is a hole, not a judgement that the shape is safe:
+//   - text that passes through a []byte or []rune: string([]byte(err.Error())),
+//     []byte(err.Error()) written with b.Write, buf.Bytes(); byte and rune slices are not
+//     followed (carriesText is false for them);
+//   - a text field of an error value that core assigns somewhere is followed only through
+//     core's own assignments: a value the same field gets outside the package is not seen;
+//   - a text field of a value that is not an error (a model row read back from storage) is
+//     followed only through core's assignments to it: a column core once filled with error
+//     text in another code path and re-reads later (models' LastRotationError, RevokeError)
+//     is covered only if that assignment is itself in core and reached;
 //   - calls it cannot resolve to a declaration in this package: calls through an interface
 //     method, a func-typed struct field or parameter, or a method value; and a parameter of a
 //     func literal that is passed directly as an argument (its caller is outside the scan).
 //     The last kind is listed (s.unbound) and each one must be reviewed in auditEchoUnbound;
 //   - flow through a call to a function outside the package other than by its arguments and
 //     receiver (a value stashed in a library object and read back later);
+//   - a multi-value call passed straight as the arguments of another call, f(g()): g's
+//     returned values are not followed (its arguments are);
 //   - error text that reaches a description only inside a value whose static type carries no
 //     text: a struct holding an error formatted with %v, an error stored in a package-level
 //     variable read elsewhere;
@@ -124,7 +165,7 @@ type auditEchoScanner struct {
 	returns  map[types.Object][]auditEchoSite // function object -> returned values
 	unbound  []string                         // sink parameters of unbound func literals
 
-	seen     map[ast.Expr]bool
+	seen     map[auditEchoSeenKey]bool
 	parent   map[ast.Expr]ast.Expr // sink value -> the sink value it was queued from
 	current  ast.Expr              // the sink value being visited
 	findings []auditEchoFinding
@@ -151,7 +192,7 @@ func newAuditEchoScanner(fset *token.FileSet, info *types.Info) *auditEchoScanne
 		calls:     map[types.Object][]auditEchoCall{},
 		assigned:  map[types.Object][]auditEchoSite{},
 		returns:   map[types.Object][]auditEchoSite{},
-		seen:      map[ast.Expr]bool{},
+		seen:      map[auditEchoSeenKey]bool{},
 		parent:    map[ast.Expr]ast.Expr{},
 	}
 }
@@ -331,36 +372,40 @@ func (s *auditEchoScanner) index(f *ast.File) []auditEchoSite {
 				}
 				if b, args := s.builderWrite(x); b != nil {
 					for _, a := range args {
-						s.assigned[b] = append(s.assigned[b], auditEchoSite{a, fn})
+						s.assigned[b] = append(s.assigned[b], auditEchoSite{expr: a, fn: fn})
 					}
 				}
 			case *ast.ReturnStmt:
 				if o := owners[len(owners)-1]; o != nil {
-					for _, r := range x.Results {
-						s.returns[o] = append(s.returns[o], auditEchoSite{r, fn})
+					for i, r := range x.Results {
+						pos := 0 // return g(): the whole (possibly multi-value) result
+						if len(x.Results) > 1 {
+							pos = i + 1
+						}
+						s.returns[o] = append(s.returns[o], auditEchoSite{expr: r, fn: fn, result: pos})
 					}
 				}
 			case *ast.AssignStmt:
 				for i, l := range x.Lhs {
-					r := x.Rhs[0] // a, b := f(): both take the call
+					site := auditEchoSite{expr: x.Rhs[0], fn: fn, result: i + 1} // a, b := f(): a takes result 1
 					if len(x.Lhs) == len(x.Rhs) {
-						r = x.Rhs[i]
+						site = auditEchoSite{expr: x.Rhs[i], fn: fn}
 					}
 					if obj := s.lhsObject(l); obj != nil {
-						s.assigned[obj] = append(s.assigned[obj], auditEchoSite{r, fn})
+						s.assigned[obj] = append(s.assigned[obj], site)
 					}
 					if sel, ok := ast.Unparen(l).(*ast.SelectorExpr); ok && sel.Sel.Name == "Description" && auditEchoIsAuditEvent(s.info.TypeOf(sel.X)) {
-						base = append(base, auditEchoSite{r, fn})
+						base = append(base, site)
 					}
 				}
 			case *ast.ValueSpec:
 				for i, nm := range x.Names {
 					if obj := s.info.Defs[nm]; obj != nil && len(x.Values) > 0 {
-						r := x.Values[0]
+						site := auditEchoSite{expr: x.Values[0], fn: fn, result: i + 1}
 						if len(x.Values) == len(x.Names) {
-							r = x.Values[i]
+							site = auditEchoSite{expr: x.Values[i], fn: fn}
 						}
-						s.assigned[obj] = append(s.assigned[obj], auditEchoSite{r, fn})
+						s.assigned[obj] = append(s.assigned[obj], site)
 					}
 				}
 			case *ast.RangeStmt:
@@ -369,7 +414,7 @@ func (s *auditEchoScanner) index(f *ast.File) []auditEchoSite {
 						continue
 					}
 					if obj := s.lhsObject(l); obj != nil {
-						s.assigned[obj] = append(s.assigned[obj], auditEchoSite{x.X, fn})
+						s.assigned[obj] = append(s.assigned[obj], auditEchoSite{expr: x.X, fn: fn})
 					}
 				}
 			case *ast.CompositeLit:
@@ -406,9 +451,9 @@ func (s *auditEchoScanner) indexCompositeLit(x *ast.CompositeLit, fn string) []a
 		if field == nil {
 			continue
 		}
-		s.assigned[field] = append(s.assigned[field], auditEchoSite{val, fn})
+		s.assigned[field] = append(s.assigned[field], auditEchoSite{expr: val, fn: fn})
 		if isAudit && field.Name() == "Description" {
-			base = append(base, auditEchoSite{val, fn})
+			base = append(base, auditEchoSite{expr: val, fn: fn})
 		}
 	}
 	return base
@@ -441,6 +486,13 @@ func auditEchoCarriesText(t types.Type) bool {
 		return auditEchoCarriesText(u.Elem())
 	case *types.Pointer:
 		return auditEchoCarriesText(u.Elem())
+	case *types.Tuple: // a multi-value call: area, _, _ := strings.Cut(r, ": ")
+		for v := range u.Variables() {
+			if auditEchoCarriesText(v.Type()) {
+				return true
+			}
+		}
+		return false
 	}
 	return false
 }
@@ -455,6 +507,41 @@ func (s *auditEchoScanner) isError(t types.Type) bool {
 	return types.Implements(t, s.errorType)
 }
 
+// isErrorValue reports whether t, or a pointer to it, implements error: the receiver of a
+// field read like fe.Option (*ForbiddenOptionError) or pgErr.Detail.
+func (s *auditEchoScanner) isErrorValue(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	return s.isError(t) || (!types.IsInterface(t) && s.isError(types.NewPointer(t)))
+}
+
+// holdsErrors reports whether t is a slice, array, map (by its values) or pointer whose
+// element is, at any depth, an error: []error and map[string]error print each error's text
+// under %v. Nesting deeper than 8 levels (only a self-referential type gets there) is not
+// followed.
+func (s *auditEchoScanner) holdsErrors(t types.Type) bool { return s.holdsErrorsAt(t, 0) }
+
+func (s *auditEchoScanner) holdsErrorsAt(t types.Type, depth int) bool {
+	if t == nil || depth > 8 {
+		return false
+	}
+	var elem types.Type
+	switch u := t.Underlying().(type) {
+	case *types.Slice:
+		elem = u.Elem()
+	case *types.Array:
+		elem = u.Elem()
+	case *types.Map:
+		elem = u.Elem()
+	case *types.Pointer:
+		elem = u.Elem()
+	default:
+		return false
+	}
+	return s.isError(elem) || s.holdsErrorsAt(elem, depth+1)
+}
+
 func (s *auditEchoScanner) relPos(p token.Pos) (string, int) {
 	pos := s.fset.Position(p)
 	name := pos.Filename
@@ -463,10 +550,10 @@ func (s *auditEchoScanner) relPos(p token.Pos) (string, int) {
 
 // visit checks one sink value and queues everything it is built from.
 func (s *auditEchoScanner) visit(site auditEchoSite, queue *[]auditEchoSite) {
-	if s.seen[site.expr] {
+	if s.seen[auditEchoSeenKey{site.expr, site.result}] {
 		return
 	}
-	s.seen[site.expr] = true
+	s.seen[auditEchoSeenKey{site.expr, site.result}] = true
 	var walk func(n ast.Node) bool
 	walk = func(n ast.Node) bool {
 		e, ok := n.(ast.Expr)
@@ -480,7 +567,12 @@ func (s *auditEchoScanner) visit(site auditEchoSite, queue *[]auditEchoSite) {
 			return false // a conversion's type operand, a composite literal's type
 		}
 		t := s.info.TypeOf(e)
-		if s.isError(t) {
+		want := 0 // which result of a multi-value root expression the sink holds
+		if tup, ok := t.(*types.Tuple); ok && e == site.expr && site.result > 0 && site.result <= tup.Len() {
+			want = site.result
+			t = tup.At(want - 1).Type()
+		}
+		if s.isError(t) || s.holdsErrors(t) {
 			s.report(site.fn, e)
 			return false
 		}
@@ -502,17 +594,33 @@ func (s *auditEchoScanner) visit(site auditEchoSite, queue *[]auditEchoSite) {
 			s.expandObject(s.info.Uses[x], queue)
 		case *ast.SelectorExpr:
 			if v, ok := s.info.Uses[x.Sel].(*types.Var); ok && v.IsField() {
+				if len(s.assigned[v]) == 0 && s.isErrorValue(s.info.TypeOf(x.X)) {
+					// a text field of an error value that nothing in the package fills
+					// (pgErr.Detail, urlErr.URL, partial.Leftover): its text comes from
+					// outside core, so it is reported, not silently followed into nothing
+					s.report(site.fn, e)
+					return false
+				}
 				for _, a := range s.assigned[v] {
 					*queue = append(*queue, a)
 				}
-				// a text field of an error value (partial.Leftover, fe.Option) is followed
-				// through what is assigned to the field, not reported for its receiver
+				// a text field of an error value that core fills is followed through what
+				// is assigned to the field, not reported for its receiver
 				return false
 			}
 		case *ast.CallExpr:
 			if obj := s.calleeObject(x); obj != nil {
+				_, multi := t.(*types.Tuple) // still a tuple: no result was selected
 				for _, r := range s.returns[obj] {
-					*queue = append(*queue, r)
+					switch {
+					case multi:
+						// f(g()) with g multi-valued: which result goes where is not
+						// tracked; g's returns are not followed (a stated hole)
+					case want == 0 || r.result == want:
+						*queue = append(*queue, auditEchoSite{expr: r.expr, fn: r.fn})
+					case r.result == 0: // return h(): the same result of h
+						*queue = append(*queue, auditEchoSite{expr: r.expr, fn: r.fn, result: want})
+					}
 				}
 			}
 			if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok {
@@ -542,7 +650,7 @@ func (s *auditEchoScanner) expandObject(obj types.Object, queue *[]auditEchoSite
 		for _, c := range s.calls[p.owner] {
 			for i, a := range c.call.Args {
 				if i == p.index || (p.variadic && i > p.index) {
-					*queue = append(*queue, auditEchoSite{a, c.fn})
+					*queue = append(*queue, auditEchoSite{expr: a, fn: c.fn})
 				}
 			}
 		}
@@ -685,7 +793,7 @@ func (s *auditEchoScanner) descParamIsSink(fn *types.Func) bool {
 			continue
 		}
 		for _, c := range s.calls[fn] {
-			if i < len(c.call.Args) && s.seen[c.call.Args[i]] {
+			if i < len(c.call.Args) && s.seen[auditEchoSeenKey{c.call.Args[i], 0}] {
 				return true
 			}
 		}
@@ -704,6 +812,9 @@ type wrapped struct{ msg string; leftover []string }
 func (w *wrapped) Error() string { return w.msg }
 type pending struct{ desc string }
 type holder struct{ err error }
+type extErr struct{ Detail string } // Detail is filled outside the package (pgconn.PgError.Detail)
+func (e *extErr) Error() string { return "ext" }
+func newWrapped() *wrapped { return &wrapped{msg: "rotate failed", leftover: []string{"key-1"}} }
 
 func Sprintf(format string, args ...any) string { return format }
 func Is(err, target error) bool { return err == target }
@@ -737,9 +848,21 @@ func classifier(c *Core, err error) { c.write(classify(err)) }
 func throughBuilder(c *Core, err error) { var b Builder; b.WriteString(err.Error()); c.write(b.String()) }
 func throughFprintf(c *Core, err error) { var b Builder; Fprintf(&b, "x: %v", err); c.write(b.String()) }
 func throughMapIndex(c *Core, err error) { m := map[string]string{}; m["k"] = err.Error(); c.write(m["k"]) }
+func errorSlice(c *Core, errs []error) { c.write(Sprintf("failures: %v", errs)) }
+func errorMap(c *Core, m map[string]error) { c.write(Sprintf("failures: %v", m)) }
+func externalFieldOfError(c *Core, e *extErr) { c.write(Sprintf("refused: %s", e.Detail)) } // allowlisted by key when its source is reviewed
+func describe(err error) (string, bool) { return "x: " + err.Error(), true }
+func Cut(s, sep string) (string, string, bool) { return s, "", false } // stands in for strings.Cut
+func throughMultiValue(c *Core, err error) { d, _ := describe(err); c.write(d) }
+func throughMultiValueArg(c *Core, err error) { area, _, _ := Cut(err.Error(), ": "); c.write(area) }
+func pair(id uint) (string, error) { var err error = &wrapped{msg: "m"}; return "fixed", err }
+func forward(id uint) (string, error) { return pair(id) }
 
 // green
-func textFieldOfError(c *Core, w *wrapped) { c.write(Sprintf("leftover %v", w.leftover)) }
+func textFieldOfError(c *Core, w *wrapped) { c.write(Sprintf("leftover %v", w.leftover)) } // filled in newWrapped
+func countOfErrors(c *Core, errs []error, m map[string]error) { c.write(Sprintf("%d+%d failures", len(errs), len(m))) }
+func otherResultIsError(c *Core, id uint) { d, _ := pair(id); c.write(d) } // only result 1 is followed
+func otherResultThroughReturn(c *Core, id uint) { d, _ := forward(id); c.write(d) }
 func idsOnly(c *Core, id uint, name string) { c.write(Sprintf("item %d (%s) removed", id, name)) }
 func boolOfError(c *Core, err, target error) { c.write(Sprintf("matched=%t", Is(err, target))) }
 func notADescription(c *Core, err error) { c.events = append(c.events, &AuditEvent{Description: "fixed", Diff: err.Error()}) }
@@ -749,9 +872,13 @@ func builderNotInAudit(c *Core, err error) string { var b Builder; b.WriteString
 	want := []string{
 		"src.go:classifier:err",
 		"src.go:concreteError:w",
+		"src.go:describe:err",
 		"src.go:directVerb:err",
 		"src.go:errorField:h.err",
+		"src.go:errorMap:m",
 		"src.go:errorMethod:err",
+		"src.go:errorSlice:errs",
+		"src.go:externalFieldOfError:e.Detail",
 		"src.go:panicValue:recover()",
 		"src.go:reason:err",
 		"src.go:throughBuilder:err",
@@ -760,6 +887,8 @@ func builderNotInAudit(c *Core, err error) string { var b Builder; b.WriteString
 		"src.go:throughFprintf:err",
 		"src.go:throughLocal:err",
 		"src.go:throughMapIndex:err",
+		"src.go:throughMultiValue:err",
+		"src.go:throughMultiValueArg:err",
 		"src.go:throughPlusAssign:err",
 		"src.go:throughPositional:err",
 		"src.go:throughReturn:err",

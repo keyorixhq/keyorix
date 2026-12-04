@@ -974,8 +974,8 @@ type ssoReconcileReport struct {
 	// scopeBlocked counts mapped grants refused because the role is project-tier
 	// and the mapping grants at the global scope (#3546).
 	scopeBlocked int
-	// failures names every step that did not apply, e.g.
-	// `remove group 42 "idp-admins": <cause>`.
+	// failures names every step that did not apply, e.g. `remove group 42
+	// "idp-admins"`: the step only, its cause goes to the server log (fail).
 	failures []string
 	// lastAdmin: one of the failed steps was a removal the install's last-admin
 	// guard refused (storage.ErrWouldStrandLastAdmin).
