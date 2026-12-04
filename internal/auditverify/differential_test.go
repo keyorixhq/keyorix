@@ -50,7 +50,11 @@ func newDiffFixture(t *testing.T) *diffFixture {
 	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	path := filepath.Join(t.TempDir(), "audit.db")
-	db, err := gorm.Open(sqlitedialect.Open(path), &gorm.Config{})
+	// busy_timeout: without it a second pooled connection (a status poll reading
+	// while the full-verification job saves its result) fails at once with
+	// SQLITE_BUSY, which strands the job "running" and reads as "interrupted".
+	// The production DSN sets the same pragma.
+	db, err := gorm.Open(sqlitedialect.Open(path+"?_pragma=busy_timeout(10000)"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.AuditCheckpoint{}, &models.SystemMetadata{}, &models.LegalHold{}))
 
