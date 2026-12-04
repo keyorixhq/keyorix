@@ -193,13 +193,12 @@ func dsnCanaryInPasswordSpan(dsn string) bool {
 			return true
 		}
 	}
-	at := strings.LastIndex(dsn, "@")
-	if at < 0 {
+	head, _, hasAt := strings.CutLast(dsn, "@")
+	if !hasAt {
 		_, rest, isURL := strings.Cut(dsn, "://")
 		_, afterColon, hasColon := strings.Cut(rest, ":")
 		return isURL && hasColon && strings.Contains(afterColon, fuzzCanary)
 	}
-	head := dsn[:at]
 	if _, after, ok := strings.Cut(head, "://"); ok {
 		head = after
 	}
