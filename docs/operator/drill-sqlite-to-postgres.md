@@ -103,6 +103,60 @@ local PostgreSQL (native, no containers); result `SQLITE -> POSTGRESQL MIGRATION
 | `--overwrite-existing --replace-existing-data` on a target with data | documented, not run | deletes the target's rows by design |
 | Container and Helm variants | pending e2e VM | not run |
 
+## Rotated KEK and tampered source
+
+`scripts/migrate/sqlite-to-pg-kek-tamper-check.sh` adds two legs the script above does not
+have (two more empty PostgreSQL databases; run on main at `1f360921b`, native, no containers;
+last line `SQLITE -> POSTGRESQL KEK/TAMPER CHECK PASSED`):
+
+| Check | Result | Evidence |
+|---|---|---|
+| Source whose KEK was rotated (`admin encryption rotate-kek`) before the move | pass | the key files arrive byte-identical; 80 tables equal (718 rows incl. 548 audit events, about 500 of them seeded); secrets 1-3 and a secret written after the rotation decrypt on PostgreSQL; password + TOTP login, share and machine token work; a `project_viewer` machine token's secret create is HTTP 403 on both sides; a soft-deleted secret stays in the trash and unreadable |
+| Archive of the rotated source restored with the **old** passphrase | refused | `failed to unwrap DEK — wrong passphrase`; no key file installed. Use the passphrase that is current when the archive is taken |
+| Audit chain after the move | VALID | restore's `verify-audit` VALID; the head row keeps its entry hash; the first new event chains onto it; still VALID after the server ran on PostgreSQL |
+| Does the migration write an audit record? | yes, one on each side | `admin.backup_created` on the SQLite source (after the snapshot, so not in the archive) and `admin.restore_completed` on the target (the only event the restore appends) |
+| One audit row of the SQLite source edited before the move | reported, not hidden | `verify-audit` on the source: `Verdict: BROKEN`, `first broken id: 274`. `admin backup` still succeeds (it does not verify the chain). `admin restore` loads the data, prints `verify-audit on the restored database: BROKEN (event #274's recorded entry_hash does not match the row's contents ...)`, ends `do not trust this restore` and exits 1; `verify-audit` on the migrated database also reports BROKEN at id 274 |
+
+A restore that exits 1 on a BROKEN chain leaves the loaded database and the installed key files in
+place: they are not a usable instance. Drop the PostgreSQL database, delete the `keys/` directory
+the restore created on the new host, and investigate the source with
+[audit-chain-break-runbook.md](audit-chain-break-runbook.md) before moving again.
+
+## Prerequisites, downtime, rollback
+
+- **Prerequisites.** An empty PostgreSQL database and a role that owns it; the same
+  `KEYORIX_MASTER_PASSWORD` (the passphrase current at backup time); the SQLite server stopped;
+  config, `certs/` and secrets files copied to the new host, `keys/` not copied. Steps:
+  [SELF_HOSTING.md](../SELF_HOSTING.md#moving-from-sqlite-to-postgres).
+- **Downtime.** The service is down from the moment the SQLite server is stopped until the server
+  has started on PostgreSQL: there is no live or incremental migration, and writes made on SQLite
+  after the backup are not in the archive. The time grows with the number of rows (backup,
+  one-transaction load, chain verification), so plan a maintenance window and rehearse the move on
+  a copy first. No timings are given here.
+- **Rollback, before the cut-over (restore failed, was killed or ended BROKEN).** The SQLite file
+  is not modified by the restore (its SHA-256 is unchanged; the only write the procedure made to it
+  is the `admin.backup_created` event). Rolling back is: (1) leave `storage.type: sqlite` in the
+  config you use on the old host and start the server there; (2) on the new host, if `admin restore`
+  was killed, run `keyorix-server admin restore --recover` (rolls the uncommitted restore back; a plain
+  re-run is refused until you do, and the refusal names this command), then re-run the restore, adding
+  `--overwrite-existing` only when the refusal says the killed restore's empty schema is still there;
+  (3) if you give up, drop the PostgreSQL database and remove the `keys/` directory the restore
+  installed.
+- **Rollback, after the cut-over.** Events written on PostgreSQL are not in the SQLite file. To go
+  back without losing them, move the data the same way in the other direction (`admin backup` of the
+  PostgreSQL instance, `admin restore` into an empty SQLite config); the first script above checks that
+  direction. Pointing the config back at the old SQLite file discards everything written since.
+
+## What is not migrated
+
+- `secret_nodes.cache_epoch`, `secret_versions.cache_epoch` and four `system_metadata` keys the target
+  writes itself (listed in `scripts/migrate/migratecheck/main.go`).
+- Anything outside the database and key files: `keyorix.yaml`, `certs/` and the secrets files
+  (provider credentials, TLS) are copied by the operator, and clients must trust the certificate of
+  the new host.
+- Container and Helm deployments, and migrations of very large databases, are not covered
+  (pending e2e VM; see above).
+
 ## What to check after a move
 
 1. `keyorix-server admin verify-audit` exits 0 and prints `Verdict: VALID` (give it the

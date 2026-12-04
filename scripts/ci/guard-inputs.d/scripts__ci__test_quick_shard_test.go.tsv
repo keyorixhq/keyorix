@@ -1,0 +1,1 @@
+scripts/ci/test_quick_shard_test.go	scripts/ci-test-quick.py,scripts/ci/test_quick_shard_unittest.py,scripts/ci/testdata/test-quick-shard/**,!**	CI-QUICK-SPLIT-1: the --shard selector of the quick tier; it reads the real `go list` graph, but asserts only the partition property, which holds for any graph, so other paths are reviewed as not read

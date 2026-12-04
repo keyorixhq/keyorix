@@ -223,6 +223,10 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	if err := checkTransportTLSPosture(cfg); err != nil {
 		bootFatal(operatorFix(fmt.Errorf("transport security: %w", err)))
 	}
+	// ADR-126 2.7: no cleartext on the network outside proxy mode (upgrade grace in cleartext_rule.go).
+	if err := enforceCleartextRule(cfg); err != nil {
+		bootFatal(operatorFix(fmt.Errorf("transport security: %w", err)))
+	}
 
 	// No-NTP edge devices: warn when the clock is implausible or the TLS
 	// certificate window does not contain it (never refuses to start).
