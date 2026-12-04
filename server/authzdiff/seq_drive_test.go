@@ -220,21 +220,27 @@ func TestSeqRoleGrantAnswersAreClientErrors(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		steps []seqStep
-		// premise: how many revokes the legs must have carried out (consensus
-		// allowed) and refused, so each case really creates the absent grant it names
-		revokesAllowed, revokesDenied int
-		wantClean                     bool // no finding at all
+		// premise, for a revoke case: the steps before the last carried out exactly
+		// this many revokes (consensus allowed, none refused), and the last revoke was
+		// refused, so the case really ends on the absent grant it names
+		prefixRevokes int
+		wantClean     bool // a revoke case: no finding at all
 	}{
-		{"repeated grant", []seqStep{grant, grant}, 0, 0, false},
-		{"revoke of absent", []seqStep{revoke}, 0, 1, true},
-		{"revoke of removed grant", revokeTwice, 1, 1, true},
-		{"grant, revoke, revoke", []seqStep{grant, revoke, revoke}, 1, 1, true},
+		{"repeated grant", []seqStep{grant, grant}, 0, false},
+		{"revoke of absent", []seqStep{revoke}, 0, true},
+		{"revoke of removed grant", revokeTwice, 1, true},
+		{"grant, revoke, revoke", []seqStep{grant, revoke, revoke}, 1, true},
 	} {
 		name, steps := c.name, c.steps
 		stats := newSeqStats()
 		fs := runSeq(t, steps, nil, stats)
-		if got := [2]int{stats.kindAllowed[skRevoke], stats.kindDenied[skRevoke]}; got != [2]int{c.revokesAllowed, c.revokesDenied} {
-			t.Errorf("%s: premise: revokes allowed/denied = %v, want [%d %d]", name, got, c.revokesAllowed, c.revokesDenied)
+		if c.wantClean {
+			pre := newSeqStats()
+			runSeq(t, steps[:len(steps)-1], nil, pre)
+			if pre.kindAllowed[skRevoke] != c.prefixRevokes || pre.kindDenied[skRevoke] != 0 || stats.kindDenied[skRevoke] != 1 {
+				t.Errorf("%s: premise: earlier revokes allowed/denied %d/%d (want %d/0), refused revokes in the whole run %d (want 1)",
+					name, pre.kindAllowed[skRevoke], pre.kindDenied[skRevoke], c.prefixRevokes, stats.kindDenied[skRevoke])
+			}
 		}
 		if c.wantClean && len(fs) != 0 {
 			t.Errorf("%s: the not-found denial of an absent grant is the model's answer, got %v", name, fs)
