@@ -217,10 +217,22 @@ func FuzzSAMLResponseAcceptAgreement(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
+	otherAud, err := base64.StdEncoding.DecodeString(fx.otherAudB64)
+	if err != nil {
+		f.Fatal(err)
+	}
 	addDiffSeeds(f)
+	// High bit set: start from the genuinely signed response for ANOTHER service
+	// provider. Keyorix must reject it; the reference SP does.
+	f.Add(uint8(0x80|13), uint16(0), []byte{})
+	f.Add(uint8(0x80|4), uint16(0), []byte("c"))
 
 	f.Fuzz(func(t *testing.T, op uint8, off uint16, blob []byte) {
-		mutated := diffMutate(signed, op, off, blob)
+		base := signed
+		if op&0x80 != 0 {
+			base, op = otherAud, op&0x7f
+		}
+		mutated := diffMutate(base, op, off, blob)
 
 		var kInfo *AssertionInfo
 		var kErr error

@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/dsn.go b/internal/core/dsn/dsn.go
+index 3bbeef3a..3263cf76 100644
+--- a/internal/core/dsn/dsn.go
++++ b/internal/core/dsn/dsn.go
+@@ -33,7 +33,7 @@ func ParseDSNHosts(dsn string) []string {
+ 	seen := map[string]bool{}
+ 	add := func(hosts ...string) {
+ 		for _, h := range hosts {
+-			if h != "" && !seen[h] {
++			if h != "" {
+ 				seen[h] = true
+ 				out = append(out, h)
+ 			}
