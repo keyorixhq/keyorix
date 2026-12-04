@@ -17,3 +17,8 @@ What you see: `backup archive "<path>" is in the retired v1 format, which this b
 What to do: restore the v1 archive with a release that still reads it (v0.97.x, or any release before
 this note's) into an intermediate SQLite database, take a v2 backup there, and restore that with this
 release. The first hop of the SQLite-era upgrade therefore needs that older binary, not this one.
+
+When this note is folded: delete section 6zzf (its `--accept-unsigned-v1` flag never shipped; the
+latest tag is v0.97.0), rewrite the first hop of section 3 to use a v0.97.x binary for the v1
+restore, change the section 4 bullet "v1 archives still restore" to say they are refused, and change
+"v0.95.0-v0.95.3 restores directly" to v0.95.2-v0.95.3 (v0.95.0 wrote v1, v2 starts at v0.95.2).

@@ -216,11 +216,9 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 }
 
 // peekFormatVersion reads just enough of the archive (its first tar entry,
-// which must be MANIFEST.json in either format) to learn which format
-// reader to dispatch to -- both backupManifest (v1) and backupfmt.Manifest
-// (v2) declare format_version as their first JSON field, at the same
-// top-level position, so this generic probe works against either without
-// needing to know which one it's looking at yet.
+// which must be MANIFEST.json) to learn whether it is the supported v2 format or the
+// retired v1 one that is refused. Whatever it returns, a v2 archive is still read and
+// its manifest signature verified by runAdminRestoreV2.
 func peekFormatVersion(path string) (int, error) {
 	f, err := secretenv.OpenRegularNamed("backup archive", path) // operator-supplied input path; a FIFO is refused, not waited on
 	if err != nil {
@@ -243,7 +241,7 @@ func peekFormatVersion(path string) (int, error) {
 		return 0, fmt.Errorf("archive's first entry is %q, expected MANIFEST.json -- not a keyorix-server admin backup", hdr.Name)
 	}
 	// A generous but bounded cap for the peek alone -- the real per-format
-	// reader (readBackupArchive or ExtractArchive) re-applies the
+	// reader (backupfmt.ExtractArchive) re-applies the
 	// operator-configured --max-entry-bytes immediately after this returns.
 	data, err := io.ReadAll(io.LimitReader(tr, 64<<20))
 	if err != nil {
@@ -655,8 +653,8 @@ func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest back
 	return f.Sync()
 }
 
-// validateKeyFileSetV2 is validateKeyFileSetV1 (backup_v1_legacy.go) for
-// backupfmt.KeyFileEntry.
+// validateKeyFileSetV2 checks the archive's key-file entries against the target's
+// expected key-file paths.
 func validateKeyFileSetV2(archived []backupfmt.KeyFileEntry, target []string) error {
 	if len(archived) != len(target) {
 		return fmt.Errorf("backup archive has %d key file(s) but this config's encryption settings expect %d -- "+
@@ -820,7 +818,7 @@ func archiveHeadFromStagedAuditEvents(stagingDir string, manifest backupfmt.Mani
 
 // rollbackCheckOutcome is checkRollbackProtection's result: whether the
 // restore was allowed to proceed past a detected rollback, the size of that
-// gap (for the audit event runAdminRestoreV1/V2 write once the restored
+// gap (for the audit event runAdminRestoreV2 writes once the restored
 // chain is writable again), and the archive's own raw encoded high-water
 // value (so the caller can advance the witness file to it after a
 // successful restore, without re-parsing the manifest).
@@ -1215,7 +1213,7 @@ func prepareRestoredFile(path string, data []byte) (string, error) {
 	// #nosec G304 -- path is either this config's own database path or one
 	// returned by keyfiles.Registry (already SafePath-sanitized) and, for key
 	// files, already matched 1:1 against the archive manifest by
-	// validateKeyFileSetV1/V2 -- never an attacker-controlled path from the archive.
+	// validateKeyFileSetV2 -- never an attacker-controlled path from the archive.
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".restoring-*")
 	if err != nil {
 		return "", fmt.Errorf("create temp file: %w", err)

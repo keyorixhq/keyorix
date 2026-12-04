@@ -185,7 +185,7 @@ mkdir -p "$NEW_DIR"
 cd "$NEW_DIR"
 NEW_CONFIG="./keyorix.yaml"
 
-pass "new: writing Postgres target config (key paths must match the intermediate's own template)"
+pass "new: writing Postgres target config (key paths must match the old install's)"
 cat > "$NEW_CONFIG" <<EOF
 storage:
   type: postgres
