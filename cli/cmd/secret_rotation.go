@@ -18,6 +18,9 @@ var (
 	rotateValue string
 )
 
+// --value is refused (applySecretFlagPolicy), so the message names the ways in that work.
+const rotateValueRequiredMsg = "secret value is required (enter it at the prompt, or pipe it on stdin)"
+
 var secretRotateCmd = &cobra.Command{
 	Use:          "rotate",
 	Short:        "Rotate a secret by providing a new value",
@@ -37,7 +40,7 @@ func runSecretRotate(cmd *cobra.Command, _ []string) error {
 		// a value nobody meant, so a terminal is asked twice (promptConfirmed).
 		v, err := readHiddenValue("New secret value (hidden): ", "Confirm new secret value (hidden): ")
 		if errors.Is(err, errSecretValueRequired) {
-			return usageErrorf("secret value is required (use --value or enter it at the prompt)")
+			return usageErrorf(rotateValueRequiredMsg)
 		}
 		if err != nil {
 			return err
@@ -45,7 +48,7 @@ func runSecretRotate(cmd *cobra.Command, _ []string) error {
 		value = string(v)
 	}
 	if value == "" {
-		return usageErrorf("secret value is required (use --value or enter it at the prompt)")
+		return usageErrorf(rotateValueRequiredMsg)
 	}
 
 	client, err := secretAPIClient()

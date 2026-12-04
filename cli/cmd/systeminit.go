@@ -179,7 +179,7 @@ func runSystemInit(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-var errAdminPasswordRequired = errors.New("admin password is required to bootstrap a server (--admin-password, KEYORIX_ADMIN_PASSWORD, or enter one at the prompt)")
+var errAdminPasswordRequired = errors.New("admin password is required to bootstrap a server (set KEYORIX_ADMIN_PASSWORD or KEYORIX_ADMIN_PASSWORD_FILE, or enter one at the prompt)")
 
 // resolveSystemInitAdminPassword resolves the admin password in order of
 // preference: the (insecure, warned) --admin-password flag, then
