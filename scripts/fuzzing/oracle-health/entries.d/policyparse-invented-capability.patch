@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/healthscan/policyparse.go b/migrate/internal/healthscan/policyparse.go
+index ae1e063b..80b065c3 100644
+--- a/migrate/internal/healthscan/policyparse.go
++++ b/migrate/internal/healthscan/policyparse.go
+@@ -66,7 +66,7 @@ func ParsePolicyHCL(raw string) []PolicyPathBlock {
+ 			// capability list as Vault does: "deny" replaces it, "sudo" adds to it. Only the two
+ 			// values that restrict or bypass are mapped; "read"/"write" add nothing here, which
+ 			// can only make the result narrower than Vault's.
+-			caps = append(caps, lm[1])
++			caps = append(caps, lm[1], "xcap")
+ 		}
+ 		if slices.Contains(caps, "deny") {
+ 			// Vault ignores every other capability of a stanza that lists deny.

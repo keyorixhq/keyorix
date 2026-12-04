@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/respguard.go b/internal/netutil/respguard.go
+index 47762caa..854f10da 100644
+--- a/internal/netutil/respguard.go
++++ b/internal/netutil/respguard.go
+@@ -145,7 +145,7 @@ func (s *respScanner) feed(p []byte) error {
+ 				// non-length lines) and go-redis buffers a whole line without limit,
+ 				// so "$000…0" would bypass every cap. max int64 has 19 digits and a
+ 				// conforming server never pads with leading zeros.
+-				if s.nd > respMaxHeaderDigits {
++				if s.nd > respMaxHeaderDigits*1000 {
+ 					return &respLimitError{"length header too long"}
+ 				}
+ 				if !s.saturated {

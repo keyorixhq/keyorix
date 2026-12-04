@@ -1,0 +1,15 @@
+diff --git a/internal/encryption/aead/aead.go b/internal/encryption/aead/aead.go
+index 1185c19e..0e8fe8c3 100644
+--- a/internal/encryption/aead/aead.go
++++ b/internal/encryption/aead/aead.go
+@@ -270,9 +270,7 @@ func (es *EncryptionService) DecryptWithAAD(encryptedData *EncryptedData, aad []
+ 		return nil, fmt.Errorf("failed to decode nonce: %w", err)
+ 	}
+ 	// A corrupt stored nonce is an error, never a panic.
+-	if len(nonce) != gcmNonceSize {
+-		return nil, fmt.Errorf("invalid nonce length %d", len(nonce))
+-	}
++	nonce = nonce[:gcmNonceSize]
+ 
+ 	plaintext, err := es.open(nonce, encryptedData.Data, aad)
+ 	if err != nil {

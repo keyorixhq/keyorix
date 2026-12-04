@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/accessreport/accessreport.go b/migrate/internal/accessreport/accessreport.go
+index d7474ef4..c5bf5794 100644
+--- a/migrate/internal/accessreport/accessreport.go
++++ b/migrate/internal/accessreport/accessreport.go
+@@ -47,7 +47,7 @@ type Line struct {
+ 
+ func toLine(it accessplan.Item) Line {
+ 	return Line{
+-		Kind: string(it.Kind), Outcome: string(it.Outcome), SourceRef: it.SourceRef,
++		Kind: string(it.Kind), Outcome: string(it.Outcome),
+ 		Category: string(it.Category), Reason: it.Reason, ConflictReason: it.ConflictReason,
+ 		ProposedName: it.ProposedName, ProposedProjectID: it.ProposedProjectID,
+ 		ProposedEnvironmentID: it.ProposedEnvironmentID, ProposedPermissions: it.ProposedPermissions,

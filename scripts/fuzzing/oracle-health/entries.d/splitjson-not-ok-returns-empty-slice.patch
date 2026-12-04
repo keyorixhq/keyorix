@@ -1,0 +1,13 @@
+diff --git a/migrate/internal/splitjson/splitjson.go b/migrate/internal/splitjson/splitjson.go
+index 97f964ac..88a941e4 100644
+--- a/migrate/internal/splitjson/splitjson.go
++++ b/migrate/internal/splitjson/splitjson.go
+@@ -22,7 +22,7 @@ type Field struct {
+ func Object(value string) (fields []Field, ok bool) {
+ 	var obj map[string]json.RawMessage
+ 	if err := json.Unmarshal([]byte(value), &obj); err != nil || len(obj) == 0 {
+-		return nil, false
++		return []Field{}, false
+ 	}
+ 	keys := make([]string, 0, len(obj))
+ 	for k := range obj {

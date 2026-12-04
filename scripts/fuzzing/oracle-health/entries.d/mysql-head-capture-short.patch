@@ -1,0 +1,13 @@
+diff --git a/internal/netutil/mysqlguard.go b/internal/netutil/mysqlguard.go
+index 9be87e40..609b192b 100644
+--- a/internal/netutil/mysqlguard.go
++++ b/internal/netutil/mysqlguard.go
+@@ -181,7 +181,7 @@ func (m *mysqlScanner) feed(server bool, p []byte) error {
+ 		// Inside a payload: take what we still need for the head, then skip the rest.
+ 		take := min(len(p), f.plen-f.pos)
+ 		if f.pos < f.want {
+-			c := min(take, f.want-f.pos)
++			c := min(take, 1)
+ 			copy(f.head[f.pos:], p[:c])
+ 		}
+ 		before := f.pos
