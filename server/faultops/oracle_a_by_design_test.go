@@ -150,6 +150,15 @@ type oracleAByDesignError struct {
 	// exactly the state its error leaves. Checked per run and per row, see
 	// oracle_d_pure_read_by_design_test.go. Optional.
 	pureReadEffectThenError bool
+	// judgedUnderIOFaults keeps FuzzIOFaultOperations judging this row's op with every
+	// state oracle. Without it, any row for an op makes isCredentialFlowOp true and the
+	// IO fuzzer applies NO state oracle to that op at all (the #2880 credential-flow
+	// carve-out). Set it only when the row's decision is the same for a driver-level
+	// fault of the same call as for a storage-method fault: then the row exempts its own
+	// (method, nth, KindError) tuple under IO faults too, and every other IO fault of the
+	// op is still judged. Never on a wrongCredentialResponse row
+	// (TestOracleAByDesign_RowsAreFullyAttributed). Optional.
+	judgedUnderIOFaults bool
 	// designComment names where in PRODUCTION code the intent is stated, so a
 	// reader can check the claim at its source rather than trusting this row.
 	// Required.
@@ -283,6 +292,10 @@ func TestOracleAByDesign_RowsAreFullyAttributed(t *testing.T) {
 			t.Errorf("oracleAByDesignError %q: consumedBy and consumedColumns come together -- a class-B "+
 				"citation without the columns it may change, or columns with no class-B function behind them, "+
 				"is an unexplained divergence", label)
+		}
+		if e.judgedUnderIOFaults && e.wrongCredentialResponse != "" {
+			t.Errorf("oracleAByDesignError %q: judgedUnderIOFaults on a #2880 post-verdict row -- what a "+
+				"driver-level fault of a credential flow must answer is not decided (fuzz_io_fault_operations_test.go)", label)
 		}
 		if e.consumedBy != "" && e.wrongCredentialResponse == "" {
 			t.Errorf("oracleAByDesignError %q: consumedBy is only meaningful on a wrongCredentialResponse row", label)
