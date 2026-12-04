@@ -83,8 +83,10 @@ Then hand the files to root, keeping your group, with the command the script pri
 server does not trust a secret file its own uid could rewrite,
 [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)). If your uid is
 `1001` (the second user on many Linux installs, and the uid the server container runs
-as) the script exits 1 after writing only four of the six files (no PostgreSQL TLS
-pair): run the `chown`, then run the script again, or use another user.
+as) the script exits 1 before writing anything ("Nothing was written") because every file
+it would create would be owned by the server's uid, which the server refuses: run it as a
+different regular user. Running `sudo chown root:<your gid> secrets/*` and then the
+script again only helps when those files already exist (a re-run after the `chown`).
 
 **Copy `secrets/master_password` into your password manager now.** It derives the key that
 encrypts every secret: changing it after first boot, or losing it together with the
@@ -121,9 +123,16 @@ Write down which you chose. Background and the full comparison:
 
 ```bash
 docker compose --profile tls up -d
-docker compose ps
+docker compose --profile tls ps
 docker compose logs backend
 ```
+
+`caddy` and `caddy-init` sit in the `tls` profile (`docker-compose.yml`), so every
+Compose command that acts on the whole stack (`up`, `ps`, `pull`) needs `--profile tls`, as
+here and in step 10; without it `ps` does not list Caddy and `pull && up -d` skips it. To
+type it once, run `export COMPOSE_PROFILES=tls` in the shell (or put `COMPOSE_PROFILES=tls`
+in `.env`). Commands that name one service (`stop backend`, `run --rm backend ...`) do not
+need it.
 
 First boot takes a while (migrations and key derivation). The backend log ends with
 `Admin bootstrap complete.`; if it shows `ERROR:` lines instead, see
@@ -196,13 +205,20 @@ A complete backup is the database **and** the encryption keys in one archive. On
 PostgreSQL it runs beside the live backend:
 
 ```bash
-docker compose exec backend ./keyorix-server admin backup --output /tmp/keyorix-backup-$(date +%F).tar.gz
-docker compose cp backend:/tmp/keyorix-backup-$(date +%F).tar.gz ./
+docker compose exec -T backend ./keyorix-server admin backup --output /tmp/backup.tar.gz
+(umask 077 && docker compose exec -T backend cat /tmp/backup.tar.gz > ./keyorix-backup-$(date +%F).tar.gz)
+docker compose exec -T backend rm /tmp/backup.tar.gz
 ```
 
+Do not copy the archive out with `docker compose cp`: the backend's `/tmp` is a tmpfs, which
+`docker cp` cannot read (`Could not find the file ... in container`), so the archive is
+streamed out with `exec -T ... cat` as above (same form as
+[SELF_HOSTING.md §5](../SELF_HOSTING.md#5-backup-and-restore)). That `/tmp` is capped at
+64 MiB: raise `size=` in `docker-compose.yml` if your archive is larger.
+
 Schedule it (cron or a systemd timer), copy the archive **off the host** each time, and
-delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
-`docker-compose.yml` if your archive is larger). Also:
+remove the copy in the container's `/tmp` (the last line above). Use `exec -T` in the
+scheduled job: cron and systemd have no terminal, and `exec` allocates one unless you pass `-T`. Also:
 
 - Keep `master_password` backed up separately from the archives; an archive without it
   cannot be restored.
@@ -230,7 +246,7 @@ delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
 ## 9. Monitoring
 
 - **Liveness:** `GET /health` through Caddy (`https://<your domain>/health`); `docker compose
-  ps` shows health for each service.
+  --profile tls ps` shows health for each service.
 - **Metrics:** the backend serves Prometheus metrics at `GET /metrics` and requires the
   token the entrypoint generated (`/app/tls/metrics_token` in the `keyorix_tls` volume).
   The backend's port is not published, so the scraper has to run on the Compose network
@@ -238,15 +254,26 @@ delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
   alert expressions (scheduler health, notification delivery, SIEM forwarding):
   [SELF_HOSTING.md §8](../SELF_HOSTING.md#8-metrics-prometheus).
 - **Audit chain:** a restore drill (step 8) runs `admin verify-audit` for you. On the live
-  stack, `keyorix audit verify` (add `--full` to re-walk every row) and `keyorix doctor` check
-  the chain over the API without stopping the backend, and exit non-zero unless it is
-  `VALID`. The offline check is stronger, because it can use the checkpoint key and an anchor
+  stack, `keyorix audit verify` (add `--full` to re-walk every row) checks the chain over the
+  API without stopping the backend. It exits 0 only for `VALID`: 1 for `BROKEN` or
+  `NOT PROVEN` (no recent full verification covers the older rows yet), 4 for `SEALED`
+  (an accepted audit loss). **Monitor `audit verify`, not `keyorix doctor`, for the chain
+  state.** `doctor` reports `NOT PROVEN` as a warning and still exits 0, and shows
+  the audit check as `SKIP` (also exit 0) when the account lacks `audit.read` (HTTP 403), so a
+  green `doctor` does not prove the chain (its audit check fails only on a broken chain). The offline check is stronger, because it can use the checkpoint key and an anchor
   you hold, but it needs the maintenance window of step 8: stop the backend, run
   `docker compose run --rm backend ./keyorix-server admin verify-audit`, start the backend.
-  Its exit code 0 is `VALID`; 1 is `BROKEN` and 2 is `INDETERMINATE`, and both need
-  investigating ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
+  Its exit codes (from `admin verify-audit --help`): 0 `VALID`; 1 `BROKEN` (tamper
+  detected); 2 `INDETERMINATE` (could not fully verify, for example an unauthenticated
+  retention gap or no key to check a truncation); 3 usage or input error (bad DSN,
+  unreadable file, malformed key or anchor, or an unloadable config file); 4 `SEALED` (the
+  rows that remain verify, but an audit loss was accepted with `admin audit accept-loss`, so
+  the chain is never `VALID` again). Anything but 0 needs investigating
+  ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
 - **SIEM:** for a regulated pilot, forward audit events (`audit.siem`) and alert on
-  `rate(keyorix_siem_forwards_total{outcome=~"failed|dropped"}[5m]) > 0`
+  `rate(keyorix_siem_forwards_total{outcome=~"failed|dropped|spool_corrupt"}[5m]) > 0`
+  (`spool_corrupt` is a spooled line that was oversized or unparseable on replay;
+  `spooled`, an event kept on disk for later replay, is not a loss)
   ([CONFIGURATION.md](../CONFIGURATION.md#auditsiem)).
 - **Disk:** the audit trail dominates growth; watch the `postgres_data` volume and the
   host disk.
@@ -254,7 +281,7 @@ delete the copy in the container's `/tmp` (a 64 MiB tmpfs: raise `size=` in
 ## 10. Upgrade and rollback
 
 Back up first (step 8), edit the image tags in `docker-compose.yml` to the new release,
-then `docker compose pull && docker compose up -d`. Read the notes for your version jump
+then `docker compose --profile tls pull && docker compose --profile tls up -d`. Read the notes for your version jump
 in [UPGRADING.md](../UPGRADING.md); rollback is a restore of the pre-upgrade backup.
 
 ## Binary-only variant (no published images)

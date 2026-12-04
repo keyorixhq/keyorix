@@ -49,10 +49,13 @@ RELEASE_LDFLAGS=-ldflags "-s -w $(VERSION_LDFLAGS)"
 # The new CLI (cli/) is a separate Go module (ADR-108 Decision A) with its own build
 # identity package, cli/internal/cliversion -- it cannot see internal/cli.version or
 # internal/version, and must not: importing either would violate the no-server-deps
-# guarantee cli/internal/depguard enforces. No commit, but it DOES carry the pkg/trust keys:
+# guarantee cli/internal/depguard enforces. It carries the commit (-X ...cliversion.commit):
+# `make release` modifies the tracked server/webui/dist/index.html before the CLI builds, so the
+# toolchain's vcs.modified stamp would mark every release binary "-dirty"; the vcs.* fallback
+# in cliversion serves only plain `go build` developer builds. It also carries the pkg/trust keys:
 # `bundle verify|import` and `license install|status` verify offline through
 # trust.DefaultRegistry(), which is empty (everything refused) unless these -X flags embed keys.
-CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION) $(TRUST_LDFLAGS)
+CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION) -X github.com/keyorixhq/keyorix/cli/internal/cliversion.commit=$(GIT_COMMIT) $(TRUST_LDFLAGS)
 CLI_LDFLAGS=-ldflags "$(CLI_VERSION_LDFLAGS)"
 CLI_RELEASE_LDFLAGS=-ldflags "-s -w $(CLI_VERSION_LDFLAGS)"
 # migrate/ (keyorix-migrate) is likewise its own Go module (ADR-108) with its own build

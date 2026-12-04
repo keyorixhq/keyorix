@@ -135,9 +135,9 @@ current one (`Restored 78 table(s) ...`, then `verify-audit on the restored data
 Docker Compose on PostgreSQL. The backup runs beside the live backend:
 
 ```sh
-docker compose exec backend ./keyorix-server admin backup --output /tmp/backup.tar.gz
+docker compose exec -T backend ./keyorix-server admin backup --output /tmp/backup.tar.gz
 (umask 077 && docker compose exec -T backend cat /tmp/backup.tar.gz > ./keyorix-backup-pre-upgrade.tar.gz)
-docker compose exec backend rm /tmp/backup.tar.gz
+docker compose exec -T backend rm /tmp/backup.tar.gz
 ```
 
 Do not copy the archive out with `docker compose cp backend:/tmp/backup.tar.gz ...`.
