@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/dsn.go b/internal/core/dsn/dsn.go
+index 3bbeef3a..d8efc329 100644
+--- a/internal/core/dsn/dsn.go
++++ b/internal/core/dsn/dsn.go
+@@ -51,7 +51,7 @@ func ParseDSNHosts(dsn string) []string {
+ 	// way (first '@' ends userinfo, percent-decoded host list, ?host= override).
+ 	if strings.Contains(dsn, "://") {
+ 		if hosts, ok := ParseDSNHostsFromURL(dsn); ok {
+-			add(hosts...)
++			_ = hosts
+ 		}
+ 		add(uriStyleHosts(dsn)...)
+ 	}

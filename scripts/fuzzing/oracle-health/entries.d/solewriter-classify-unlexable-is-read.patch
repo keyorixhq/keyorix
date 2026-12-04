@@ -1,0 +1,13 @@
+diff --git a/internal/solewriter/tracker.go b/internal/solewriter/tracker.go
+index 3d0ccb15..6acc422b 100644
+--- a/internal/solewriter/tracker.go
++++ b/internal/solewriter/tracker.go
+@@ -231,7 +231,7 @@ func classifyStatement(sql string, args []any) stmtKind {
+ 	// the statement with its comments blanked out.
+ 	clean, ok := lexStatement(sql)
+ 	if !ok {
+-		return stmtFencedWrite
++		return stmtRead
+ 	}
+ 	s := strings.TrimSpace(clean)
+ 	verb := strings.ToLower(firstWord(s))

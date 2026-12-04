@@ -59,6 +59,9 @@ type diffFixture struct {
 	refSP     *csaml.ServiceProvider
 	vctx      *dsig.ValidationContext
 	signedB64 string
+	// otherAudB64 is a response the IdP signed genuinely but for another service
+	// provider (its Audience is not ours): the only way to reach the audience check.
+	otherAudB64 string
 }
 
 func newDiffFixture(tb testing.TB) *diffFixture {
@@ -111,6 +114,13 @@ func newDiffFixture(tb testing.TB) *diffFixture {
 	// identical across the two, without affecting any other test in the package. Time
 	// checks are delegated identically to crewjam on both sides, so pinning them cannot
 	// hide a Keyorix-specific divergence.
+	otherMeta := *spMeta
+	otherMeta.EntityID = "https://other-sp.example/saml/metadata"
+	otherAudB64, err := samltest.SignedResponse(fx, diffIDPEntityID, &otherMeta, diffSubject, diffSubject, "User Corp", []string{"admins"}, "return-here")
+	if err != nil {
+		tb.Fatalf("SignedResponse (other audience): %v", err)
+	}
+
 	clk := dsig.NewFakeClockAt(buildTime)
 	p.sp.Clock = clk
 	refSP.Clock = clk
@@ -118,7 +128,7 @@ func newDiffFixture(tb testing.TB) *diffFixture {
 	store := &dsig.MemoryX509CertificateStore{Roots: []*x509.Certificate{fx.Cert}}
 	vctx := dsig.NewDefaultValidationContext(store)
 
-	return &diffFixture{p: p, refSP: refSP, vctx: vctx, signedB64: signedB64}
+	return &diffFixture{p: p, refSP: refSP, vctx: vctx, signedB64: signedB64, otherAudB64: otherAudB64}
 }
 
 // diffReq builds a parsed HTTP POST form request at the ACS carrying raw as the
