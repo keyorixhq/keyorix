@@ -701,8 +701,18 @@ func (ls *LocalStorage) ListUnalertedAnomalyAlerts(ctx context.Context) ([]model
 	return rows, nil
 }
 
+// MarkAnomalyAlertAlerted claims the alert: a single conditional UPDATE, so of two
+// concurrent runs one affects the row and the other (which waits on the row lock on
+// PostgreSQL, then re-reads alerted) gets ErrAnomalyAlertAlreadyAlerted (#5039).
 func (ls *LocalStorage) MarkAnomalyAlertAlerted(ctx context.Context, id uint) error {
-	return ls.db.WithContext(ctx).Model(&models.AnomalyAlert{}).Where("id = ?", id).Update("alerted", true).Error
+	res := ls.db.WithContext(ctx).Model(&models.AnomalyAlert{}).Where("id = ? AND alerted = ?", id, false).Update("alerted", true)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return storage.ErrAnomalyAlertAlreadyAlerted
+	}
+	return nil
 }
 
 // GetDistinctActiveUserIDs returns the IDs of users who have logged in since the given time.

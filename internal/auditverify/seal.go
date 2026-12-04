@@ -249,6 +249,9 @@ type loadedSeals struct {
 	recs          []*Seal
 	authenticated bool
 	problem       string
+	// staleKey: problem is a seal signed under a later key than the supplied
+	// one, proven by a key transition record. The seals stay unauthenticated.
+	staleKey bool
 }
 
 // loadSeals reads and authenticates the seal row. Without a key the records
@@ -268,6 +271,18 @@ func loadSeals(ctx context.Context, db *DB, opts Options) (*loadedSeals, error) 
 	}
 	for _, r := range recs {
 		if !r.MACValid(opts.CheckpointKey) {
+			stale, err := supersededKeyVersionBefore(ctx, db, opts.CheckpointKey, r.kid)
+			if err != nil {
+				return nil, err
+			}
+			if stale != "" {
+				// Still unauthenticated, so still BROKEN: only the reason
+				// changes, for a key a later key transition is proven to
+				// have replaced (rotate-kek re-signs the seals, #4922).
+				return &loadedSeals{recs: recs, staleKey: true, problem: fmt.Sprintf("seal #%d fails its signature under the supplied "+
+					"checkpoint key: supplied checkpoint key is version %q, the instance signed with %q: re-export the key after "+
+					"every rotate-kek, or pass the earlier one with --previous-checkpoint-key-file", r.Seq, stale, r.kid)}, nil
+			}
 			return &loadedSeals{recs: recs, problem: fmt.Sprintf("seal #%d (claiming key version %q) fails its signature under the supplied checkpoint key (forged or altered, or the wrong key)", r.Seq, r.kid)}, nil
 		}
 	}

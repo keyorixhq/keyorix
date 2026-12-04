@@ -269,7 +269,7 @@ func databaseHasAuditSchema(cfg *config.Config) (bool, error) {
 		return false, err
 	}
 	defer closeGormDB(db)
-	return db.Migrator().HasTable("audit_events"), nil
+	return hasAuditSchema(db)
 }
 
 // printInitNextSteps lists what to run after `admin init`, in the order that works:

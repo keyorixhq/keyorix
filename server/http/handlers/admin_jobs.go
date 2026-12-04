@@ -15,6 +15,8 @@
 package handlers
 
 import (
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -43,8 +45,17 @@ func (h *AdminJobsHandler) RunAnomalyAlerts(w http.ResponseWriter, r *http.Reque
 	}
 	n, err := h.coreService.AlertNewAnomalies(core.WithAuditActor(r.Context(), u.UserID))
 	if err != nil {
-		// An anomaly whose row the audit log refused stays unalerted; a retry
-		// announces it.
+		// Some anomalies were announced and committed before a later one failed
+		// (#5069): the run did change things, so answer 200 with what was announced
+		// and how many stay unalerted for a retry, never "nothing was changed".
+		if runErr, ok := errors.AsType[*core.AnomalyAlertRunError](err); ok && n > 0 {
+			log.Printf("Anomaly alerts job partially done: announced %d, %d left unalerted: %v", n, runErr.Failed, err)
+			sendSuccess(w, map[string]any{"alerted": n, "failed": runErr.Failed},
+				fmt.Sprintf("%d anomaly alert(s) announced; %d could not be announced yet and will be retried (run again or wait for the next scheduled pass)", n, runErr.Failed))
+			return
+		}
+		// Nothing was committed. An anomaly whose row the audit log refused stays
+		// unalerted; a retry announces it.
 		if sendAuditUnavailable(w, err) {
 			return
 		}

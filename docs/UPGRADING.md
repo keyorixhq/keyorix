@@ -2171,6 +2171,355 @@ If you hit the refusal after an operator mistake (restored an old database but k
 copied the wrong key directory), start the server with the key set that matches the database — this
 is the check doing its job, catching a mismatched key/database pair before it corrupts data.
 
+## 6zv. REST and CLI answers that changed status or exit code
+
+None of these changes what a caller may do; they change what a client sees. Check any script or
+integration that matches on the old status.
+
+| Request | Before | Now |
+|---|---|---|
+| Create a rejection-reason template, secret template, folder or alert escalation policy whose name exists; rename a secret template, group, notification channel or escalation policy onto a taken name; restore a deleted group, secret or project whose name a live one now has | `500` | `409`, body `{"success":false,"error":"ConflictError",...}` |
+| `GET /api/v1/secrets/by-name` for an expired secret | `500` | `409 SecretExpired` (as `GET /secrets/{id}`) |
+| `POST /api/v1/secrets/{id}/share` and `GET /api/v1/secrets/{id}/shares` for an expired secret (gRPC `ShareSecret`, `ListSecretShares`) | `500` (gRPC `Internal`) | `404` (`NotFound`), the same as an absent secret |
+| A permission check hits a PostgreSQL disk error (SQLSTATE class 58) | `403 Insufficient permissions`, audited as a denial | `503`, retry |
+| `POST /api/v1/secrets/{id}/transfer-ownership` by a machine identity; when the acting account cannot be read | `400`; (new check) | `403`; `503`, retry |
+| `PUT /api/v1/secret-access-requests/{id}` by a refused actor | `500` | `403` |
+| `POST /api/v1/connect/{name}/secret:read` and gRPC `ReadSecret` for a suspended account, or a failed account read | `502` (`Internal`) | `403` (`PermissionDenied`), `503` (`Unavailable`) |
+| Create a secret with a tag holding a control character, NUL or invalid UTF-8 | `201`, secret left untagged (PostgreSQL) | validation error; fix the tag and resend |
+| `POST /api/v1/projects/{id}/secrets/bulk-rotate` | failed items carry only `error` | each failed item also carries `code` (for example `audit_unavailable`, `permission_denied`); branch on `code`, not on the message |
+| `keyorix user create`, `user update`, `invite send`, `system init` with an email the client would rewrite (`"a b"@example.com`, `Name <addr>`) | request sent with a changed address | usage error naming the flag, exit 2, nothing sent |
+| `keyorix secret delete --id` when the lookup is refused or the secret is absent | `secret not found: %!w(<nil>)`, exit 1 | the server's message, exit 4 (permission denied) or 5 (not found) |
+| `GET /.well-known/security.txt` and `/security.txt` on the server and the web image | the dashboard page, or `403` | `404` |
+
+## 6zw. `admin restore` and `bundle import` refuse an archive with a damaged gzip tail
+
+The archive readers now read the gzip stream to its end after the last entry, so the gzip checksum
+is verified. An archive with a flipped byte in tar padding or in the gzip trailer, a truncated
+trailer, or bytes after the stream used to restore or verify, because every entry's own SHA-256
+still matched. It is now refused, before anything is written:
+
+- `keyorix-server admin restore` (archive format v1 and v2): `archive gzip checksum mismatch -- the
+  archive is corrupted or has been tampered with`. The target is left untouched.
+- `keyorix bundle verify` and `bundle import`: `bundle: archive is corrupted or has been tampered
+  with after its last entry`. A refused `bundle import` leaves `--dest` untouched.
+
+What to do: copy the archive again from its source and compare its checksum with the one recorded
+when it was made. Do not "repair" the file. An old backup that now fails this way was already
+damaged; use the next older backup that restores. Take a fresh backup with the new binary after the
+upgrade (`docs/operator/restore-failure-modes.md` lists the integrity checks `admin restore` makes).
+
+## 6zx. The audit list hides scheduler heartbeats, and two anomaly rules count only reads
+
+**Audit list.** `GET /api/v1/audit/logs` no longer returns the scheduler's `admin_job.*` "job ran"
+events of actor `system` (one every 15 seconds on a demo config), and `total` matches the filtered
+list. Pass `include_system_jobs=true` to list them; the Audit page has a "Show system job events"
+checkbox for the same. An `action` filter on an `admin_job.*` event or a `request_id` filter lists
+the matching row without the parameter. Export, `audit verify` and the chain head still cover every
+row, so a script that counted rows from the list endpoint will now see fewer, and a script that
+needs the heartbeats must add the parameter.
+
+**Anomaly detection.** `frequency_spike` and `cumulative_rate` count only `read` actions of a
+secret, with the same thresholds (more than 10 reads in 1 hour, more than 20 in 24 hours), and their
+learned baseline (`baseline ~X` in the alert) counts only reads too. Before, they counted the
+whole access log (create, update, rotate, delete, versions list, metadata read) while the alert
+said "reads". Expect fewer alerts on secrets that are edited often, and some that fired on
+mutations to stop. On SQLite, `cumulative_rate` no longer counts the last hour twice. Open alerts
+and the stored history are not changed.
+
+## 6zy. A change that cannot be recorded in the audit log is now refused
+
+Since v0.97.0 more operations write their audit row in the same transaction as the change. If the
+audit log cannot take the row, the change is refused and nothing is changed. Before, many of them
+went ahead and only logged the failure (or printed a note and exited 0). This only shows during an
+audit-database outage; nothing changes while the database is healthy.
+
+**API clients and scripts.** These answer `503` with a `Retry-After` header and the error code
+`audit_unavailable`, message `could not record the change in the audit log; nothing was changed,
+retry` (gRPC: `Unavailable`): secret rotate (on demand, bulk and scheduled), copy, move, classify,
+extend-expiring and ownership transfer, folder create, auto-rotate and retention overrides,
+secret dependencies, environment clone and copy-secrets, OIDC binding and machine-token changes,
+dynamic-secret config, lease issue and renew, membership and Connect ref-grant changes, break-glass
+review, access-review attest, setup-link and invitation links, and the audit CSV,
+compliance-evidence and access-log exports (nothing is exported). Retry after the audit database is
+healthy. A bulk operation reports each refused item as failed with the same fixed message and does
+not return the storage error. Revocations (deleting an OIDC binding,
+disabling a dynamic-secret config, revoking a membership) are never blocked by the audit log.
+
+**`keyorix-server admin` commands now exit non-zero** where they used to print `note: could not
+record this action to the audit chain` and exit 0: `admin init`, `admin migrate`, `admin restore`
+and the `admin encryption` commands (`init`, `rotate`, `rotate-kek`, `upgrade-aad`, `fix-perms`,
+`clear-stale-salt-pending`, `migrate-provider`, `auth-encryption`). Look for these messages:
+
+- `nothing was changed: the audit event could not be written before the action`: the command did
+  nothing. Fix the database and run it again.
+- `init completed, but it is not recorded in the audit chain; re-run `keyorix-server admin init` to
+  record it` and the same for `admin migrate`: the work is done and the re-run only records it.
+- `the restored data is committed, but the restore is not recorded in the audit chain yet`: the
+  restore journal is kept and the server refuses to start until you run `keyorix-server admin
+  restore --recover`, which writes the missing events (`docs/operator/restore-failure-modes.md`,
+  step 6).
+
+If a cron job or a deployment script ran these commands and treated exit 0 as success, it now fails
+during an audit outage: that is the intended signal.
+
+One run stays unrecorded: `admin init` on PostgreSQL before `admin migrate` has created the schema
+(`docs/operator/known-limitations.md`).
+
+## 6zz. Cleartext listeners on the network: refused outside proxy mode (ADR-126)
+
+**What changes.** An enabled HTTP or gRPC listener without TLS on an address other than loopback
+(`host: "0.0.0.0"`, `"::"` or a LAN IP; an unset host is 127.0.0.1 and is not affected) used to
+start with one `WARNING` line unless `security.require_transport_tls` was set. It now refuses to
+start, unless `server.certificates.source: proxy` says a TLS-terminating proxy is in front. This
+holds for `--dev` configs too. A listener bound to an address other than loopback whose
+`server.certificates.names` lists only loopback names is refused as well.
+
+**Upgraded deployments get a grace period.** A deployment whose database already has users is
+only warned, on every start, and `admin validate --posture` reports a `tls` deviation, until:
+
+- it starts once without cleartext on the network (from then on the rule is enforced for good), or
+- it runs release v0.100.0 or later, which refuses whatever the database says.
+
+A fresh install is enforced from its first start. A build without a release version (a plain
+`go build`) is enforced too.
+
+**What to do**, one of:
+
+- turn TLS on for the listener (`server.certificates`, or the listener's `tls` block);
+- bind the listener to `127.0.0.1` (its `host` setting) if nothing else needs to reach it;
+- behind a reverse proxy or load balancer that terminates TLS (the `server/config/production.yaml`
+  shape with a non-loopback `host`), declare it:
+
+  ```yaml
+  server:
+    certificates:
+      source: proxy
+    http:
+      trusted_proxies: ["10.0.0.5"]   # every proxy / balancer address or network
+  ```
+
+**Proxy mode filters peers.** With `source: proxy`, a cleartext listener (HTTP and gRPC) answers only
+loopback and the addresses in `server.http.trusted_proxies`. Any other peer is disconnected, logged
+(at most one line every 10 s) and counted in `keyorix_proxy_peer_refused_total{listener}`. Start-up
+refuses an empty list, or one that matches every address. Posture shows the ranges: a range that is
+too wide reopens cleartext to it.
+
+## 6zza. Four more config keys no code reads are deprecated
+
+On every start the server now also prints `WARNING: deprecated config key: "<key>" is
+deprecated and ignored ...` for each of these keys present in `keyorix.yaml`. No Keyorix
+feature reads them, so nothing changes while they stay. Remove them before the next minor
+release, which rejects them. None has a replacement: the setting never took effect.
+
+| Key | Why it does nothing | What to do |
+|---|---|---|
+| `client.endpoint` | the server-side copy of the old thick CLI's setting; today's `keyorix` CLI keeps its server URL in its own config | delete the line |
+| `client.timeout` | same | delete the line |
+| `client.auth.type` | same | delete the line; keep `client.auth.api_key` if you set it (still read) |
+| `audit.checkpoint_notary.type` | RFC 3161 is the only notary kind, so nothing reads the selector | delete the `type:` line under `checkpoint_notary:`; keep `enabled`, `url` and the rest |
+
+No template or sample config written by `admin init` sets any of them. To check a file:
+`grep -n -E '^client:|endpoint:|timeout:|type:' keyorix.yaml`, then look at the matches under
+`client:` and `audit.checkpoint_notary`. Take a copy first (`cp keyorix.yaml keyorix.yaml.bak`),
+edit with the server stopped, and confirm the warnings are gone from the next start's log.
+
+## 6zzb. Three start-up refusals now exit 78 instead of 1
+
+`keyorix-server` exits with status 78 (`EX_CONFIG`, an operator must fix it) for a
+`KEYORIX_BOOTSTRAP_TOKEN` shorter than 32 characters, a PostgreSQL `session_replication_role` other
+than `origin`, and two live projects whose names fold to the same value (`cannot backfill
+projects.name_folded`). The messages are unchanged. `keyorix-server admin migrate` and the other
+admin commands that open the database also exit 78 for the `session_replication_role` refusal; every
+other admin failure still exits 1.
+
+What to do:
+
+- The shipped systemd unit has `RestartPreventExitStatus=78`, so it now stops instead of restarting
+  every 30 seconds. If you wrote your own unit, add that line, and make sure your monitoring
+  alerts on a stopped unit rather than on restarts.
+- A wrapper script or init job that tests for exit status 1 from `keyorix-server` or `admin
+  migrate` must also accept 78.
+- Kubernetes and Compose restart policies are unchanged: the container still exits and is
+  restarted by its policy, with status 78 in the container status.
+
+The full status table and each refusal's fix are in `docs/operator/startup-refusals.md`.
+
+## 6zzc. A server on the pre-rotation KEK is refused at start
+
+From this release the database records which KEK it is under (`system_metadata["kek.epoch"]`, a
+fingerprint, not key material). `admin encryption rotate-kek` and `admin encryption migrate-provider`
+move it once the new key files are committed. A server that starts with the key files and master
+passphrase (or key provider) from before such a change now refuses to start instead of signing the
+audit state under the old audit key, which left `audit verify` reading BROKEN on every replica (#4992).
+
+Upgrading needs nothing: the first server start on the new binary records the KEK it holds. If you
+run several replicas with their own key directories, start a replica that holds the current key set
+first, or rotate the KEK only after every replica runs the new binary.
+
+What you see on a missed replica: `refusing to start: this server's KEK is not the KEK the database
+is under: the database's KEK epoch is "kep-...", this server's KEK epoch is "kep-..."`.
+
+What to do: copy the current `dek.key`, `kek.salt` and `keyset.manifest.json` from the host that ran
+the key change to that replica, set the current master passphrase (or key provider), and restart it.
+
+The key commands (`admin encryption rotate`, `upgrade-aad`, `rotate-kek`, `migrate-provider`,
+`auth-encryption rotate`, `auth-encryption migrate`) and
+`admin backup` refuse such a host the same way, before they write a key file, a row or an archive:
+a DEK rotation there would leave a database no key set can start on, and its backup would restore
+into a server that is refused at start.
+
+If the current key set is lost and only the pre-rotation key files and passphrase are left, no
+command re-anchors the epoch: every server and key command refuses that set. Manual recovery: stop
+every server and key command on the database, delete the two rows
+(`DELETE FROM system_metadata WHERE key IN ('kek.epoch', 'kek.epoch.next');`), then start one
+server on the key set you keep; its first start records that KEK. Do this only when the current key
+set is really gone: a replica still on it is refused from then on, and audit checkpoints signed
+under the lost KEK's audit key read as another key epoch.
+
+## 6zzd. Kubernetes dynamic secrets refuse a private `api_server` unless you allow it
+
+A Kubernetes dynamic-secret config with an explicit `api_server` now goes through the same
+dial-time address guard as the PostgreSQL, MySQL, MongoDB and Redis engines. If the host is, or
+resolves to, a private or link-local address, issuing a credential fails with
+`netutil: refusing to dial disallowed address <ip>` or `netutil: host "<name>" resolves to
+disallowed address <ip>; refusing to dial`. Before, the engine ignored the setting and reached it.
+
+What to do, if your cluster's API server is on a private address (the usual on-premises case):
+set `dynamic_secrets.insecure_allow_private_network_dynamic_secret_targets: true` in `keyorix.yaml`
+(its older name `dynamic_secrets.allow_private_network_targets` is a deprecated alias) and restart.
+That restores the old behaviour for every dynamic-secret engine, so set it only if you already
+accept private targets for the database engines. The in-cluster API address (no `api_server` set) is not
+affected. A cluster on a public address needs nothing.
+
+Check after the upgrade: issue one lease from each Kubernetes dynamic secret you use.
+
+## 6zze. Private CA certificates are served (schema epoch 11)
+
+**What changes.** `server.certificates.source: private-ca` now does what it says (ADR-126 §2.3):
+the server creates a small private CA limited to `server.certificates.names` at its first start,
+keeps the CA's issuer key in the new `tls_ca` table encrypted under the data encryption key,
+serves both listeners a certificate from it (90 days, renewed 30 days before expiry without a
+restart) and prints the CA fingerprint. Configs without `server.certificates`, or with another
+source, behave exactly as before.
+
+**First start in `private-ca` mode needs a passphrase source and an export path** (the default
+`root_key: export` writes the root key, encrypted, to removable media and keeps no copy):
+set `server.certificates.private_ca.root_key_export_path` to an absolute path on removable media,
+and the passphrase in `KEYORIX_CA_ROOT_KEY_PASSPHRASE` (or `_FILE`) or a 0600 file named by
+`root_key_passphrase_file`; or set `root_key: discard`. Without them the server refuses to start
+(exit 78) and creates nothing. Later starts need neither; remove the passphrase source afterwards.
+With several replicas on one PostgreSQL database, the first replica to start creates the CA
+under the key-initialisation lock and the others use it.
+
+**Schema epoch 11.** The `tls_ca` table is additive; the compatibility floor stays at 3, so an
+older replica keeps booting during a rolling upgrade. An older binary ignores the table and serves
+its listeners' own `tls.cert_file`/`key_file`: after a downgrade, `private-ca` is not served.
+`admin restore` keeps its strict rule: an epoch-10 binary cannot restore a backup taken by this
+release, although the change is only an added table.
+
+**DEK rotation** (`admin encryption rotate`) re-encrypts the CA's issuer key with every other
+encrypted column. `keyorix-server admin tls status` prints the CA's fingerprint and the export
+location at any time, from the database, without the keys (`--ca-pem` prints the CA certificate).
+
+## 6zzf. admin restore refuses a v1 backup archive unless --accept-unsigned-v1 is given
+
+From v0.98.0, `admin restore` refuses an archive in the retired v1 format (physical,
+SQLite-only, written by `admin backup` before 2026-09-28) and changes nothing. Up to v0.97.x
+it read a v1 archive directly.
+
+Why: restore chose its reader from the archive's own `format_version`, and a v1 archive
+carries no manifest signature. A signed v2 archive whose database file was edited and then
+relabelled `format_version: 1` skipped the signature check altogether and restored the
+edited rows. Anyone who could change the archive file could do this; no passphrase or KEK
+was needed (KFZ-2026-186).
+
+Who is affected: only an operator who still restores a v1 archive, which in practice means
+the first hop of the SQLite-era upgrade in section 3 ("Upgrading from v0.94.x or v0.93.x").
+Restoring a v2 archive is unchanged.
+
+What you see without the flag: `backup archive "<path>" is in the retired v1 format, which
+carries no manifest signature ... Refusing to restore it.`
+
+What to do: pass `--accept-unsigned-v1` only for a v1 archive whose whole path from the old
+install to this host you trust, restore it into an intermediate SQLite database, and take a
+v2 backup straight away. Restore prints a WARNING that the database file is not
+authenticated. The first hop of section 3 becomes:
+
+```sh
+keyorix-server admin restore --config intermediate.yaml --input old-v1-backup.tar.gz --accept-unsigned-v1
+keyorix-server admin backup  --config intermediate.yaml --output intermediate-v2.tar.gz
+keyorix-server admin restore --config target.yaml --input intermediate-v2.tar.gz
+```
+
+When this note is folded, the section 3 command block and the section 4 bullet "v1 archives
+still restore" change to match it.
+
+## 6zzg. SQLite now checks the DEK at start, and the schema epoch is unchanged
+
+**New refusal on SQLite.** A populated SQLite database now records which DEK encrypts it (the
+`dek.epoch` row in `system_metadata`, the same fingerprint PostgreSQL has had since v0.97.0), and the
+server compares it at every start. Starting with a `dek.key` that is not the database's DEK is refused:
+
+```
+this server's DEK is not the DEK the database is encrypted under: the database's DEK epoch is "<fingerprint>", this server's DEK fingerprint is "<fingerprint>". The DEK was rotated on another host (or this host has another installation's key files): copy the current key files (dek.key, kek.salt) from the host that rotated before starting this server. ...
+```
+
+Before, such a server started and wrote rows under a second DEK. What to do: put the key files that
+belong to this database back (the ones from the backup taken with it), then start. Do not delete
+the `dek.epoch` row to get past it.
+
+**First start after the upgrade.** An existing SQLite database has no epoch row. The first start
+writes it, and only after the DEK has decrypted the newest secret version, so an install with the
+right key files needs no action. `dek.key` and the other key files keep their format. A SQLite
+`admin encryption rotate` keeps the epoch in step in the same transaction as the re-encryption.
+
+**Schema epoch.** The schema epoch is still 10 and the compatibility floor still 3, as in v0.97.0,
+so the start-up schema check (`database declares a minimum compatible schema epoch of ...`) will
+not refuse a v0.97.0 binary on a database the newer one migrated. Roll back by restoring the
+pre-upgrade backup with the v0.97.0 binary (`docs/UPGRADING.md` §1a step 6), as for any upgrade.
+
+## 6zzh. OIDC providers whose token endpoint is on another host are skipped at start-up
+
+Since #4738, OIDC discovery checks the `token_endpoint` the way it already checked
+`jwks_uri`: it must be on the issuer's host and use https (http only for an http
+loopback issuer). The code exchange also runs on the guarded discovery client now, so it
+no longer follows a redirect to another origin.
+
+Who is affected: an identity provider that serves its token endpoint from a different
+domain than its issuer (Amazon Cognito is the common case). Okta, Microsoft Entra ID,
+Keycloak, Auth0 and other providers with the token endpoint on the issuer host are not
+affected.
+
+What you see: at start-up the log has `SSO provider "<name>" discovery failed: discovery
+token_endpoint host "<host>" is neither the issuer host "<issuer host>" nor listed in
+token_endpoint_hosts; skipping`, and that provider is missing from the login page.
+
+What to do: add the token endpoint's host to the provider's
+`sso.providers[].token_endpoint_hosts` (see `docs/CONFIGURATION.md`)
+and restart. No change is needed for any other provider.
+
+## 6zzi. `keyorix-migrate vault plan-access` reports more policies as unmappable: re-run it
+
+If you made a plan with `keyorix-migrate vault plan-access` from v0.97.0 or earlier and have not
+applied it yet, make a new one. The planner now refuses to turn an allow into a Keyorix grant when
+the Vault policy cuts it back or restricts it in a way Keyorix cannot express: a `deny` written with
+the `+` segment wildcard, a `deny` in the built-in `default` policy or on an identity-templated
+path, a deny in a policy the token cannot read (403) or in a JSON-format policy, the legacy
+`policy = "deny"` shorthand, a `deny` listed next to `sudo`, and stanzas restricted by
+`allowed_parameters`, `denied_parameters`, `required_parameters` or a wrapping TTL. Each is listed as
+unmappable, category `deny-overlap` or `sentinel-or-templated`, instead of a create. Stanzas that
+exist only inside `#`, `//` or `/* */` comments are no longer read. A Kubernetes auth role bound
+only by a namespace selector is reported as `wildcard-identity` instead of being dropped.
+
+What to do:
+
+1. Re-run `plan-access`; `apply-access` re-derives the plan with the new rules and does not apply a
+   grant from an older plan file that is now unmappable (it warns to re-run `plan-access`).
+2. Decide each unmappable line by hand: grant what you intend in Keyorix, or leave it out.
+3. If you already applied a plan made with v0.96.x or v0.97.0, run `keyorix-migrate vault
+   audit-access`: it now lists the grants that release created because it did not see a deny, or
+   read a commented-out stanza, as widened. Review and narrow them.
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker

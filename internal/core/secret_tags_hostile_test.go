@@ -35,7 +35,7 @@ func TestNormalizeTags_RejectsControlAndInvalidUTF8(t *testing.T) {
 		"leading NUL":          "\x00" + marker,
 		"C0 control":           marker + "\x01",
 		"DEL":                  marker + "\x7f",
-		"C1 control":           marker + "\u0085",
+		"C1 control":           marker + "\u0085" + marker, // inside the value; a trailing NEL is trimmed (#5066)
 		"newline in the tag":   marker + "\n" + marker,
 		"invalid UTF-8":        marker + "\xff",
 		"truncated UTF-8 rune": marker + "\xe2\x82",
