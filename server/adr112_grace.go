@@ -230,12 +230,7 @@ func inspectADR112State(cfg *config.Config) adr112State { return upgradegrace.In
 // adr112UpgradeGraceEligible reports whether this boot is an upgraded deployment
 // inside the enable_file_permission_check grace period, with a reason either way.
 func adr112UpgradeGraceEligible(cfg *config.Config) (bool, string) {
-	sec := cfg.Security
-	if !sec.EnableFilePermissionCheck || !sec.EnableFilePermissionCheckImplicitDefault {
-		return false, "the key is set explicitly"
-	}
-	st := inspectADR112State(cfg)
-	return st.Grace(st.FileMarker)
+	return upgradegrace.FilePermissionGrace(cfg)
 }
 
 // recordADR112Markers writes the enforcement markers for the keys this boot

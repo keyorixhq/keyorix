@@ -111,3 +111,16 @@ func closeGormDB(db *gorm.DB) {
 		_ = sqlDB.Close()
 	}
 }
+
+// FilePermissionGrace reports whether this boot is an upgraded deployment
+// inside the enable_file_permission_check grace period, with a reason either
+// way. Only a key left at its implicit ADR-112 default gets it; a key the
+// config set explicitly never does.
+func FilePermissionGrace(cfg *config.Config) (bool, string) {
+	sec := cfg.Security
+	if !sec.EnableFilePermissionCheck || !sec.EnableFilePermissionCheckImplicitDefault {
+		return false, "the key is set explicitly"
+	}
+	st := Inspect(cfg)
+	return st.Grace(st.FileMarker)
+}
