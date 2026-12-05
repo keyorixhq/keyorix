@@ -533,7 +533,11 @@ and `admin restore` / `accept-loss` reads that follow from it. Andrei decided on
 the witness SQLite only until that location had a design; the design is
 [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) (Accepted 2026-12-03, published audit
 anchors in an operator-chosen directory; Amendment 1 Proposed). **None of it is built yet**: step 4 of its
-implementation plan gives this drill a PostgreSQL leg for step 6. Tracked in #5016.
+implementation plan gives this drill a PostgreSQL leg for step 6.
+[ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) (Proposed 2026-12-05, waiting for the
+owner's decision) details how `admin restore` and `accept-loss` read that directory and proposes building
+them right after the directory reader, before publication, so step 6 can run on PostgreSQL earlier. Today
+the step does not run on PostgreSQL. Tracked in #5016.
 
 Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
 

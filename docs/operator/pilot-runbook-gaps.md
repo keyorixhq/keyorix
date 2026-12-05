@@ -24,5 +24,16 @@ open is [known-limitations.md](known-limitations.md).
 
 ## Filed for the rows marked missing
 
-- 4b, no command reverses a DEK rotation: #4823.
-- 5c, no restart after a modified-row break: #4824.
+ADR-129 and the two drafts below are Proposed and wait for the owner's decision; ADR-127 is Accepted. None of them is built.
+
+- 4b, no command reverses a DEK rotation: #4823. Today the ways back are rotating forward again or
+  restoring the archive taken before the rotation. Design: [decision paper, reversing a DEK
+  rotation](../adr-draft-dek-rotation-reverse.md) (recommends no reverse command).
+- 5c, no restart after a modified-row break: #4824. Today `accept-loss` refuses a modified row and
+  the chain stays `BROKEN` with checkpoints refused. Design: [ADR draft, continuing the audit chain
+  after a proven modified row](../adr-draft-audit-modified-row-repair.md).
+- 5a and 5b, no audit high-water witness on PostgreSQL: #5016. Today a restore of the whole
+  PostgreSQL database to an earlier point while no server runs reads `VALID`, and accept-loss drill
+  step 6 is `SKIP postgres`. Design: [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md)
+  (Accepted) and, for `admin restore` and `accept-loss`,
+  [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md).
