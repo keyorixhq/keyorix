@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -258,13 +259,13 @@ func TestSQLiteWALPath_IsTheFileSQLiteWrites(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, os.SameFile(a, b), "%s is not %s-wal", got, dbPath)
 
-	mem, err := openSQLiteGorm("file:walpath?mode=memory&cache=shared")
+	rollback, err := openSQLiteGorm(filepath.Join(t.TempDir(), "rollback.db") + "?_journal_mode=DELETE")
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		if sqlDB, err := mem.DB(); err == nil {
+		if sqlDB, err := rollback.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
 	})
-	_, err = sqliteWALPath(mem)
-	require.Error(t, err)
+	_, err = sqliteWALPath(rollback)
+	require.ErrorContains(t, err, `journal_mode is "delete", want wal`)
 }
