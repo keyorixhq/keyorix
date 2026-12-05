@@ -31,7 +31,9 @@ const minEABKeyBytes = 16
 // its file must be regular, 0600/0400 and owned by the server user or root,
 // and no error text carries the key id or the key.
 func LoadEAB(a config.ACMECertConfig) (*acme.ExternalAccountBinding, error) {
-	kidEnv, kidFound, err := secretenv.Lookup(EABKeyIDEnv)
+	// The literal is EABKeyIDEnv: the live-lookup guard in internal/config
+	// judges secretenv.Lookup names only when they are string literals.
+	kidEnv, kidFound, err := secretenv.Lookup("KEYORIX_ACME_EAB_KEY_ID")
 	if err != nil {
 		return nil, err
 	}

@@ -130,3 +130,15 @@ func TestLoadEAB_StringRedactsKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, eab.String(), "HMACMARKER")
 }
+
+// TestEABKeyIDEnvMatchesLookup: LoadEAB spells the variable as a literal (the
+// live-lookup guard needs one); it must be the exported name.
+func TestEABKeyIDEnvMatchesLookup(t *testing.T) {
+	clearEABEnv(t)
+	t.Setenv(EABKeyIDEnv, testKID)
+	t.Setenv(EABHMACKeyEnv, testHMAC)
+	eab, err := LoadEAB(config.ACMECertConfig{})
+	require.NoError(t, err)
+	require.NotNil(t, eab)
+	assert.Equal(t, testKID, eab.KID)
+}
