@@ -49,8 +49,9 @@ func TestRefuseRedirect(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refusing to follow redirect")
 	// The redirect target is server-controlled and may carry a token in its
-	// path or query: the error names scheme+host only.
-	assert.Contains(t, err.Error(), "http://example.com")
+	// path or query, and even its host is attacker text (#4062, KFZ-2026-181):
+	// the error names no part of it.
+	assert.NotContains(t, err.Error(), "example.com")
 	assert.NotContains(t, err.Error(), "/next")
 }
 
