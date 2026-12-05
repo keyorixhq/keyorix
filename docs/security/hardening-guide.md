@@ -164,7 +164,7 @@ a failed audit write fails the request.
 | Before the secret is returned | audit row committed **and synced to disk** | audit row committed; the disk sync is not awaited | one `write()` to an append-only file, buffered by the OS, never `fsync`ed |
 | Audit write fails | request fails | request fails | request fails |
 | Server process crash (`kill -9`, OOM, panic) | loses nothing | loses nothing | loses nothing |
-| OS crash, power loss, PostgreSQL crash | loses nothing | up to ~600 ms (3 × `wal_writer_delay`) of audit entries, as a tail | up to ~30 s of audit entries on Linux defaults (dirty page writeback) |
+| OS crash, power loss, PostgreSQL crash | loses nothing | PostgreSQL: up to ~600 ms (3 × `wal_writer_delay`) of audit entries, as a tail. SQLite: up to about `audit_sync_interval` (default 500 ms) of read-audit rows, as a tail | up to ~30 s of audit entries on Linux defaults (dirty page writeback) |
 | Hash chain after a crash | intact | intact: a lost tail, never a gap or a fork | no hash chain |
 | Backends | PostgreSQL, SQLite (the SQLite default) | PostgreSQL (default); SQLite opt-in, read audits only (below) | — |
 
@@ -179,12 +179,44 @@ secret-value read audits commit on one dedicated connection opened with
 `synchronous=NORMAL`. Every secret mutation and every mutation's audit row stays
 on the shared `synchronous=FULL` pool. A server process crash loses nothing. An
 OS crash or power loss can lose a tail of read-audit rows committed since the
-last disk sync (the next mutation, non-read audit row or checkpoint), never a
-gap or fork in the chain and never a committed mutation. SQLite has no
-background WAL writer, so unlike PostgreSQL's ~600 ms **no timer bounds that
-window**: on a read-only workload it lasts until the next write or checkpoint.
-The power-loss behaviour rests on SQLite's WAL design and is pending a
-power-cut test.
+last disk sync, never a gap or fork in the chain and never a committed
+mutation.
+
+SQLite has no background WAL writer of its own, so Keyorix runs one (ADR-112
+Amendment 8, Decision 1): while read-audit rows are waiting for a sync, a
+background task fsyncs the database's `-wal` file at most every
+`storage.database.audit_sync_interval` (default `500ms`, allowed `10ms` to
+`5s`). That bounds the loss window to about one interval plus one fsync, in
+line with PostgreSQL's ~600 ms. An idle database does no sync work, and a
+mutation or any other audit row synced in the meantime clears the wait. A
+clean shutdown runs one last sync. The task holds no lock a request waits
+for.
+
+| Loss window at `standard` on an OS crash or power loss | |
+|---|---|
+| PostgreSQL | up to ~600 ms of audit entries (the WAL writer, 3 × `wal_writer_delay`) |
+| SQLite | up to about `audit_sync_interval` (default 500 ms) of successful read-audit rows; mutations and their audit rows lose nothing |
+
+If the sync fails, the server logs an `ERROR` line, counts it
+(`keyorix_audit_wal_sync_failures_total`, `security.audit_sync.failures_total`
+in `GET /api/v1/system/info`) and retries at the next interval; no audit row is
+dropped or reordered. After three failures in a row it **fails closed to
+`strict`** until restart: every audit commit then waits for its own disk sync,
+so a disk that cannot sync fails requests instead of widening the window, and
+`security.audit_sync.failed_closed_to_strict` reads `true`.
+
+```yaml
+storage:
+  type: sqlite
+  database:
+    audit_durability: standard
+    audit_sync_interval: 500ms   # only valid here: SQLite and standard
+```
+
+`audit_sync_interval` refuses to start on PostgreSQL and on SQLite `strict`,
+where nothing would read it. The power-loss behaviour rests on SQLite's WAL
+design and a simulated power cut (the `-wal` file cut at its last fsync); a
+real power-cut test is pending.
 
 **Choose `strict`** when your compliance position rests on "every disclosed
 secret has an audit record that survives power loss" (DORA, NIS2, ENS evidence
@@ -211,10 +243,12 @@ storage (EBS, GCP PD, Azure managed disks).
 - `keyorix-server admin validate` prints `Audit durability: <level> (...)`, and
   `admin validate --posture` lists it as an informational line. Neither level
   is a posture deviation;
-- `GET /api/v1/system/info` reports `security.audit_durability`;
+- `GET /api/v1/system/info` reports `security.audit_durability`, and on
+  SQLite `standard` also `security.audit_sync` (interval, pending, syncs,
+  failures, `failed_closed_to_strict`);
 - a level change between two starts is recorded in the hash chain by the
   start-to-start settings diff (`security.posture_setting_changed`, old and
-  new value).
+  new value), and so is a change of the effective `audit_sync_interval`.
 
 **Deprecated alias.** `storage.database.insecure_audit_skip_durable_sync` still
 works for one minor release: `true` means `standard`, `false` means `strict`.
