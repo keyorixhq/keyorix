@@ -342,6 +342,11 @@ type KeyorixCore struct {
 	// in days; 0 = the default cadence. Used by the posture to flag overdue projects.
 	// Set from config at startup via SetRecertificationCadence.
 	recertCadenceDays int
+	// transportCertificateObserver reads the certificate the server itself serves
+	// for the transport-certificate control (transport_certificate.go); nil = a
+	// process with no TLS listener to read. Set at startup via
+	// SetTransportCertificateObserver.
+	transportCertificateObserver TransportCertificateObserver
 	// oidcVerifier verifies federated machine-identity JWTs (ADR-031); nil = OIDC
 	// auth disabled. Set from config via SetOIDCVerifier.
 	oidcVerifier *OIDCVerifier
