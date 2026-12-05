@@ -384,8 +384,13 @@ project's environment ID fails with a bare `HTTP 422`, so list them first:
   --project 2 --environment 6 --description "primary read-write user"
 
 # Or address one by reference instead of ID
-./bin/keyorix secret get --ref my-project/production/db-password
+./bin/keyorix secret get --ref my-project/production/db-password             # always prints the value
+./bin/keyorix secret get --id <id> --show-value                               # by ID, the value needs the flag
 ```
+
+`secret get --ref` always reads the value, so it counts toward `--max-reads` and is
+audited as a `secret.read` event; `secret get --id` without `--show-value` is
+metadata only and reads nothing.
 
 Useful on create: `--max-reads N` (burn after N reads), `--expires` (RFC3339),
 `--type`, `--description`, `--interactive` (hidden-prompt value) and
