@@ -1025,6 +1025,8 @@ step_ui() {
       export KEYORIX_E2E_ADMIN_TOTP_LAST_STEP="$totp_last"
     fi
     export KEYORIX_E2E_WEB_PORT=18199
+    # https demo: Node (the Vite dev proxy, Playwright's request context) trusts the demo CA.
+    [ -z "$DEMO_CA_FILE" ] || export NODE_EXTRA_CA_CERTS="$DEMO_CA_FILE"
     # Turns on pages.spec.ts's two seed-posture tests (Compliance + anomaly views):
     # they only make sense against scripts/demo/up.sh's seed, so the sqlite backend.
     [ "$BACKEND" != "sqlite" ] || export KEYORIX_E2E_DEMO_SEED=1
