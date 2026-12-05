@@ -46,3 +46,15 @@ func TestAuditTLSACMECertificateObtained(t *testing.T) {
 		t.Fatalf("a failed audit write must be an error (the certificate is then not served): %v", err)
 	}
 }
+
+// TestAuditTLSACMECertificateObtained_PanicIsAnError: a panic while recording
+// is an error (the certificate is not served), never nil and never a crash.
+func TestAuditTLSACMECertificateObtained_PanicIsAnError(t *testing.T) {
+	ms := new(MockStorage)
+	ms.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).Run(func(mock.Arguments) { panic("storage exploded") })
+	c := NewKeyorixCore(ms)
+	err := c.AuditTLSACMECertificateObtained(context.Background(), []string{"demo.keyorix.com"}, "1", "SHA256:00", time.Now(), "x", "n")
+	if !errors.Is(err, ErrMutationAuditUnavailable) {
+		t.Fatalf("a panic while recording must be an error: %v", err)
+	}
+}
