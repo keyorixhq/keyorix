@@ -283,6 +283,25 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
 Back up first (step 8), edit the image tags in `docker-compose.yml` to the new release,
 then `docker compose --profile tls pull && docker compose --profile tls up -d`. Read the notes for your version jump
 in [UPGRADING.md](../UPGRADING.md); rollback is a restore of the pre-upgrade backup.
+Two things that surprised the v0.97.0 to `main` drill, with the evidence in
+[upgrade-drill-v0.97.0-to-main.md](upgrade-drill-v0.97.0-to-main.md) (sections 3.2, 4.2 and 4.3):
+
+- **Restoring with the older binary can be refused for a different reason than
+  `--allow-rollback`.** A v0.97.0 binary restoring over a database that a later build has
+  started against stops with `this binary's DEK rotation is older than the one this
+  database's servers use: this database records DEK rotation protocol 3 ..., this binary
+  implements 2` (ADR-126), even with `--overwrite-existing --replace-existing-data
+  --allow-rollback`, and it changes nothing. Do not retry with more flags. Restore the
+  pre-upgrade archive into a fresh, empty data directory (SQLite) or a new, empty database
+  (PostgreSQL) with the old binary, then run `admin verify-audit` with it. Data written after
+  the backup is gone.
+- **On SQLite, `--allow-rollback` is needed only if the restore refuses with the `BEHIND this
+  host's own last known state` message.** The host's audit high-water witness advances only
+  when a signed checkpoint is certified (the scheduler's first tick is 24 hours after a start;
+  `keyorix audit checkpoint` forces one). A restore right after an upgrade, with no checkpoint
+  since the backup, can therefore proceed without the flag, and after a checkpoint it is
+  refused. PostgreSQL has no witness, so the flag is not asked for there. Do not read a restore
+  that went through without it as proof that nothing was revoked since the backup.
 
 ## Binary-only variant (no published images)
 

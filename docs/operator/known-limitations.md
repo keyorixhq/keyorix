@@ -59,8 +59,11 @@ The status of every runbook gap, with the command or test that proves it, is in
 - **No command reverses a DEK rotation.**
   - You see: `keyorix-server admin encryption --help` lists no such command.
   - Data or access: none until you need to go back; going back loses the writes made since.
-  - Workaround: take a backup before rotating; to go back, restore that archive, otherwise roll
-    forward ([key-rotation-runbook.md](key-rotation-runbook.md), "Gaps in the product today").
+  - Workaround: take a backup before rotating; to go back, restore that archive with `admin
+    restore --overwrite-existing --replace-existing-data` (plus `--allow-rollback` if the restore
+    refuses an archive that is behind the host's audit trail), otherwise roll forward. The
+    procedure and what a restore loses are in
+    [key-rotation-runbook.md](key-rotation-runbook.md#6-rollback), section 6.
   - Tracked: #4823. Fix trigger: none set.
 - **A backup archive is bound to the master passphrase it was taken under.** `rotate-kek` does not
   invalidate an older archive, but restoring it needs the passphrase that was current when it was
