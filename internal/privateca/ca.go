@@ -171,6 +171,13 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 		return nil, fmt.Errorf("the staged private CA row could not be read: %w", err)
 	}
 	if pen != nil {
+		// A staged root goes into export_ca_file and the banner tells operators
+		// to trust it, so it is authenticated like the active row first: a row
+		// written without the DEK is refused, never published.
+		if _, err := localca.OpenIssuer(d.Sealer, pen.IssuerKeySealed, aad(pen), pen.IssuerCertDER, pen.RootCertDER,
+			localca.VerifyOptions{Names: pen.Names, Now: d.Now, BuildDate: d.BuildDate}); err != nil {
+			return nil, fmt.Errorf("the staged private CA row cannot be used (wrong data encryption key, or the tls_ca row was changed), so its root is not published and the server does not start: cancel it with `keyorix-server admin tls rotate-ca --cancel --confirm` or restore the database: %w", err)
+		}
 		pub = append(pub, append([]byte(nil), pen.RootCertDER...))
 		st.PendingFingerprint, st.PendingNames = localca.Fingerprint(pen.RootCertDER), pen.Names
 	}
