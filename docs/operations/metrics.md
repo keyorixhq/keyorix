@@ -20,6 +20,8 @@ Served at: server `GET /metrics` (unauthenticated; keep inside your perimeter)
 | `keyorix_audit_flusher_flushes_total` | counter | - | Audit-chain batch-commit flushes (one per transaction/fsync, covering 1-N queued entries each). |
 | `keyorix_audit_flusher_pipelined_batches_total` | counter | - | Audit-chain batches sent while the previous batch was still in flight (pipelined commits). |
 | `keyorix_audit_group_commit_wait_seconds` | histogram | - | Time an audit event waited in the group-commit queue (including the linger window) before its batch began committing. |
+| `keyorix_audit_wal_sync_failures_total` | counter | - | Failed fsyncs of the SQLite -wal file by the audit_sync_interval task; three in a row move audit to strict until restart. |
+| `keyorix_audit_wal_syncs_total` | counter | - | Successful fsyncs of the SQLite -wal file by the audit_sync_interval task (audit_durability standard on SQLite only). |
 | `keyorix_audit_write_duration_seconds` | histogram | - | End-to-end latency of an audit event append (LogAuditEvent*), including group-commit queueing, whether it succeeded or failed. |
 | `keyorix_auth_rate_limit_fallback_total` | counter | `budget` | Count of auth rate-limit operations that fell back to the in-memory limiter because the budget's storage failed. |
 | `keyorix_best_effort_failures_total` | counter | `step` | Panics or returned errors from a best-effort step that runs after a commit, by step name. Never counts the primary operation -- only the best-effort step that followed it. |

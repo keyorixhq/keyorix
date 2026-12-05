@@ -272,6 +272,17 @@ var fuzzSeeds = []string{
 	"environment: development\nserver: {http: {enabled: true, port: \"0\", domain: \"${KEYORIX_CS_UNSET:-x.example.com}\", allowed_origins: [\"${KEYORIX_CS_UNSET}\"]}}\n",
 	// KFZ-2026-167: Validate echoes a canary that sits only in a non-secret enum
 	"storage:\n  type: " + fuzzCanary + "\n",
+	// YAML syntax that carries a name: the decoder names a tag, alias or anchor in its error, and
+	// that name must not be echoed. The fuzzer rarely builds these forms on its own (a revert of the
+	// fixes for this class was not found in 30 minutes), so they are seeded in every value position.
+	"!" + fuzzCanary + " x\n",
+	"*" + fuzzCanary + "\n",
+	"&" + fuzzCanary + " {a: 1}\n",
+	"storage:\n  type: !" + fuzzCanary + " postgres\n",
+	"storage:\n  type: postgres\n  database:\n    dsn: *" + fuzzCanary + "\n",
+	"server:\n  http:\n    port: *" + fuzzCanary + "\n",
+	"audit:\n  siem:\n    token: !" + fuzzCanary + " v\n",
+	"a: &" + fuzzCanary + " 1\nstorage:\n  type: *" + fuzzCanary + "\n",
 	// KFZ-2026-207: pgx repeats an unparsable DSN whose canary is in the host, not a password
 	"storage:\n  type: postgres\n  database:\n    dsn: postgres://" + fuzzCanary + " 0\n",
 	// the same unparsable shape with the canary as the password: pgx must redact it

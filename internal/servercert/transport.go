@@ -45,6 +45,36 @@ func CleartextOnNetwork(cfg *config.Config) []CleartextExposure {
 	return out
 }
 
+// ProxyCleartextSatisfiesRequireTLS decides whether a listener without TLS
+// meets security.require_transport_tls because server.certificates.source is
+// proxy (ADR-126 2.7, issue #5114): TLS ends at the proxy, so the cleartext
+// listener is the intended shape, not a posture deviation. It is the one
+// condition the start-up check (server checkTransportTLSPosture) and the
+// posture report (server/admin collectTLSPosture) share.
+//
+// ok is true only for source proxy with a server.http.trusted_proxies list the
+// peer filter can enforce (config.ProxyPeerPrefixes: non-empty, parsable, not
+// wide enough to match every address). ok is false with a nil err when the
+// source is not proxy (the requirement then needs TLS on the listener), and
+// false with err, naming the setting to fix, when the proxy list is unusable.
+//
+// What this guarantees is only what the filter enforces (server/proxy_peer_filter.go):
+// the TLS-less listener, HTTP and gRPC alike and on any bind address, answers
+// loopback and the trusted proxy networks, and closes every other TCP peer
+// before reading a byte. It does not encrypt the proxy-to-server hop: that hop
+// stays cleartext and is as private as the network between the proxy and the
+// server. The requirement is met as far as "no client reaches the cleartext
+// listener except through the operator's own proxy", no further.
+func ProxyCleartextSatisfiesRequireTLS(cfg *config.Config) (ok bool, err error) {
+	if cfg.Server.Certificates.Source != config.CertSourceProxy {
+		return false, nil
+	}
+	if _, err := config.ProxyPeerPrefixes(cfg.Server.HTTP.TrustedProxies); err != nil {
+		return false, fmt.Errorf("proxy mode: %w", err)
+	}
+	return true, nil
+}
+
 // CleartextRuleError is the start-up refusal for the listeners
 // CleartextOnNetwork found, in plain words with what to do; nil for none.
 func CleartextRuleError(exposed []CleartextExposure) error {

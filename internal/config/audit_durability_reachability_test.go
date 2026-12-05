@@ -65,7 +65,7 @@ func repoRootForFastAuditScan() string {
 	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }
 
-var fastAuditSelectorRe = regexp.MustCompile(`\.(AuditDurability|InsecureAuditSkipDurableSync)\b`)
+var fastAuditSelectorRe = regexp.MustCompile(`\.(AuditDurability|InsecureAuditSkipDurableSync|AuditSyncInterval)\b`)
 
 // commentStripRe removes // line comments and /* */ block comments. Needed
 // because this scan matches raw file bytes: internal/storage/store/entry.go
@@ -167,7 +167,7 @@ func TestAuditDurability_ReferencesAreAllowlisted(t *testing.T) {
 // other Go code in the main module can change the level.
 func TestAuditDurability_NoWriteAssignment(t *testing.T) {
 	root := repoRootForFastAuditScan()
-	writeRe := regexp.MustCompile(`\.(AuditDurability|InsecureAuditSkipDurableSync)\s*=[^=]`)
+	writeRe := regexp.MustCompile(`\.(AuditDurability|InsecureAuditSkipDurableSync|AuditSyncInterval)\s*=[^=]`)
 
 	walkMainModuleGoFiles(t, root, func(rel string, data []byte) {
 		if rel == "internal/config/config.go" {
@@ -189,7 +189,7 @@ func TestAuditDurability_NoWriteAssignment(t *testing.T) {
 // backend default, nothing else.
 func TestAuditDurability_NotSettableFromTheEnvironment(t *testing.T) {
 	root := repoRootForFastAuditScan()
-	envRe := regexp.MustCompile(`(?i)KEYORIX_[A-Z0-9_]*(AUDIT_SKIP|SKIP_DURABLE|DURABLE_SYNC|AUDIT_DURABILITY)[A-Z0-9_]*`)
+	envRe := regexp.MustCompile(`(?i)KEYORIX_[A-Z0-9_]*(AUDIT_SKIP|SKIP_DURABLE|DURABLE_SYNC|AUDIT_DURABILITY|AUDIT_SYNC)[A-Z0-9_]*`)
 	walkMainModuleGoFiles(t, root, func(rel string, data []byte) {
 		if m := envRe.FindString(string(data)); m != "" {
 			t.Errorf("%s introduces an environment variable %q for audit durability. ADR-112 scopes this setting "+

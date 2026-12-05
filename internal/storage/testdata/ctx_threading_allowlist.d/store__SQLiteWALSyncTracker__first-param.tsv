@@ -1,0 +1,1 @@
+store:SQLiteWALSyncTracker:first-param	#2507	accessor: returns the SQLite -wal sync tracker the storage factory starts the audit_sync_interval task with (ADR-112 Amendment 8); no statement runs in it

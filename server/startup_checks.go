@@ -13,6 +13,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/startup"
 )
 
@@ -30,6 +31,15 @@ import (
 // protocol_versions remains a separate, still-unwired tuning field (out of scope for
 // #333 — the TLS 1.2 floor stays fixed in code) — it still only warns, not fails, so an
 // operator isn't misled into thinking it took effect.
+//
+// With server.certificates.source: proxy a cleartext listener satisfies
+// security.require_transport_tls (#5114, ADR-126 2.7): TLS ends at the proxy.
+// servercert.ProxyCleartextSatisfiesRequireTLS holds the condition (shared with
+// the posture report); it is met only as far as the peer filter enforces it,
+// which is "answer loopback and server.http.trusted_proxies, close every other
+// peer" on any bind address. The proxy-to-server hop is still cleartext. An
+// empty, unparsable or too-wide trusted_proxies, and every other source, stays
+// refused.
 //
 // For HTTP specifically, a cleartext listener commonly means "TLS is terminated by a
 // reverse proxy in front of this" (the topology production.yaml/web-enabled.yaml
@@ -68,6 +78,19 @@ func checkTransportTLSPosture(cfg *config.Config) error {
 			return nil
 		}
 		if require {
+			// Source proxy: TLS ends at the proxy and the peer filter answers only
+			// loopback and trusted_proxies, so the cleartext listener meets the
+			// requirement (#5114). Only as far as the filter enforces it: the
+			// proxy-to-server hop stays cleartext. A trusted_proxies list the filter
+			// cannot use stays refused.
+			ok, err := servercert.ProxyCleartextSatisfiesRequireTLS(cfg)
+			if err != nil {
+				return fmt.Errorf("%s listener has no TLS and security.require_transport_tls is set: %w", name, err)
+			}
+			if ok {
+				log.Printf("INFO: %s listener has no TLS: security.require_transport_tls is met by proxy mode (TLS ends at the proxy; only loopback and server.http.trusted_proxies are answered). The proxy-to-server hop is cleartext.", name)
+				return nil
+			}
 			return fmt.Errorf("%s listener has no TLS but security.require_transport_tls is set: refusing to serve credentials/secrets in cleartext (enable tls or front it with a TLS-terminating proxy and unset the requirement)", name)
 		}
 		log.Printf("WARNING: %s listener is serving CLEARTEXT (no TLS) — bearer tokens and secret values are unencrypted. Front it with a TLS-terminating proxy, enable tls, or set security.require_transport_tls to fail closed.", name)

@@ -93,6 +93,14 @@ setup() {
 	[ "$status" -ne 0 ]
 }
 
+@test "markers on a passing control log: one specific part keeps the marker specific (the lint's all-parts rule)" {
+	printf '=== RUN   FuzzX\n    x_test.go:7: injected FAIL path handled\n--- PASS: FuzzX (0.00s)\nPASS\n' >"$T/c"
+	run oh_markers_match "$T/c" "ORACLE FIRED || FAIL"
+	[ "$status" -ne 0 ]
+	run oh_markers_match "$T/c" "FuzzX || FAIL"
+	[ "$status" -eq 0 ]
+}
+
 # ---- oh_classify_run --------------------------------------------------------
 
 @test "classify: passing run, failing run" {
@@ -196,8 +204,9 @@ EOF
 	cat >"$T/bin/go" <<'EOF'
 #!/bin/sh
 if grep -q 'Guard = false' a.go && [ -z "$STUB_BLIND" ]; then
-	echo "--- FAIL: FuzzX (0.00s)"; echo "    x_test.go:1: ORACLE FIRED"; echo FAIL; exit 1
+	echo "--- FAIL: FuzzX (0.00s)"; echo "    x_test.go:1: ORACLE FIRED"; [ -z "$STUB_FAIL_LINE" ] || echo "$STUB_FAIL_LINE"; echo FAIL; exit 1
 fi
+[ -z "$STUB_PASS_LINE" ] || echo "$STUB_PASS_LINE"
 echo "=== RUN   FuzzX"; echo "--- PASS: FuzzX (0.00s)"; echo PASS; exit 0
 EOF
 	chmod +x "$T/bin/go"
@@ -336,3 +345,86 @@ selftest_entry() {
 	[[ "$output" == *"e1"*"PASS"*"DETECTED"* ]]
 	[ -f "$T/work/e1/testdata/fuzz/FuzzX/replay-1" ]
 }
+
+# set_marker <MARKERS value> [PKG] [extra conf line]: rewrite e1's marker (and
+# package) and commit it.
+set_marker() {
+	local conf="$R/scripts/fuzzing/oracle-health/entries.d/e1.conf"
+	printf 'PKG=%s\nRUN=^FuzzX$\nMARKERS=%s\n' "${2:-./.}" "$1" >"$conf"
+	[ -z "${3:-}" ] || printf '%s\n' "$3" >>"$conf"
+	git -C "$R" add -A
+	git -C "$R" -c user.email=t@t -c user.name=t commit -q -m marker
+}
+
+@test "runner: a marker the passing control already prints is WRONG-MARKER after the plant ran" {
+	make_repo
+	set_marker "FAIL"
+	run env STUB_PASS_LINE='    x_test.go:7: injected FAIL path handled' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"e1"*"WRONG-MARKER"*"every marker already in the passing control log: FAIL"* ]]
+	[[ "$output" != *"DETECTED"* ]]
+	[[ "$output" == *"planted defect applied"* ]]
+	[ -f "$T/work/e1.control.log" ]
+	grep -qF 'injected FAIL path handled' "$T/work/e1.control.log"
+	[ -f "$T/work/e1.planted.log" ]
+}
+
+@test "runner: the last element of the PKG path as marker is WRONG-MARKER" {
+	make_repo
+	set_marker "widget" "./pkg/widget"
+	run env STUB_PASS_LINE=$'ok  \texample.com/repo/pkg/widget\t0.00s' STUB_FAIL_LINE=$'FAIL\texample.com/repo/pkg/widget\t0.00s' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"WRONG-MARKER"*"every marker already in the passing control log: widget"* ]]
+}
+
+@test "runner: every part of a multi-part marker in the control log is WRONG-MARKER" {
+	make_repo
+	set_marker "FuzzX || FAIL"
+	run env STUB_PASS_LINE='note: FAIL injection is expected' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"WRONG-MARKER"*"control log: FuzzX || FAIL"* ]]
+}
+
+@test "runner: one specific part keeps a multi-part marker DETECTED even when the control prints the other part" {
+	make_repo
+	set_marker "ORACLE FIRED || FAIL"
+	run env STUB_PASS_LINE='note: FAIL injection is expected' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"e1"*"PASS"*"DETECTED"* ]]
+	[[ "$output" != *"WRONG-MARKER"* ]]
+}
+
+@test "runner: a blind harness with a marker the control prints is MISSED, not WRONG-MARKER" {
+	make_repo
+	set_marker "FAIL"
+	run env STUB_BLIND=1 STUB_PASS_LINE='    x_test.go:7: injected FAIL path handled' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"e1"*"MISSED"* ]]
+	[[ "$output" != *"WRONG-MARKER"* ]]
+}
+
+@test "runner: a KNOWN_BLIND entry with a marker the control prints stays KNOWN-BLIND while blind" {
+	make_repo
+	set_marker "FAIL" "./." "KNOWN_BLIND=#1"
+	run env STUB_BLIND=1 STUB_PASS_LINE='    x_test.go:7: injected FAIL path handled' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"e1"*"KNOWN-BLIND"* ]]
+	[[ "$output" != *"WRONG-MARKER"* ]]
+}
+
+@test "runner: a specific marker that only the planted run prints stays DETECTED even when the control logs other text" {
+	make_repo
+	run env STUB_PASS_LINE='    x_test.go:7: injected FAIL path handled' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"e1"*"PASS"*"DETECTED"* ]]
+	[[ "$output" != *"WRONG-MARKER"* ]]
+}
+
+@test "runner: a self-test entry is not subject to the control-log check (its passing run holds its markers)" {
+	make_repo
+	selftest_entry "printf -- '--- PASS: TestWanted (0.00s)\nPASS\n'" "--- PASS: TestWanted"
+	run bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"s1"*"DETECTED"* ]]
+}
+

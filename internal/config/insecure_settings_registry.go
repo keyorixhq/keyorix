@@ -538,4 +538,19 @@ var TrackedSettings = []TrackedSetting{
 			return string(c.Storage.Database.EffectiveAuditDurability(c.Storage.Type).Level)
 		},
 	},
+	{
+		// ADR-112 Amendment 8, Decision 1: the bound on SQLite standard's
+		// loss window. The EFFECTIVE interval, so a change of the interval, or of the
+		// level that makes it apply, is audited with old and new value. Where
+		// it does not apply the value is "false", the diff's "off" marker, so
+		// a first start does not record it as a change (#3155).
+		Name:        AuditSyncIntervalSettingName,
+		SourcePaths: []string{AuditSyncIntervalSettingName, AuditDurabilitySettingName, auditDurabilityDeprecatedAliasName},
+		Value: func(c *Config) string {
+			if iv := c.Storage.Database.EffectiveAuditDurability(c.Storage.Type).SyncInterval; iv > 0 {
+				return iv.String()
+			}
+			return "false"
+		},
+	},
 }
