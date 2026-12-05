@@ -251,6 +251,15 @@ One PR per session (COMMON-RULES). Size target about 400 lines per PR, so two PR
    `docs/CONFIGURATION.md` and `docs/edge-deployment.md` updates, threat-model rows moved from GAP
    to mitigated with their tests.
 
+**Amendment B and the first slice (2026-12-05).** [ADR-117](adr-117-tpm-sealed-kek-pcr-policy-recovery.md)
+Amendment B (D18 to D22, Proposed) adds the site-replica waiver and mode rules. Its D21 lists the
+provider defects that exist in mode `none` and need no PCR decision. When implementation starts,
+PR A may be cut in two, before the PCR policy: **PR 1** is the v1 defects (no mint over existing
+data, classified refusals, blob written through a pending file, rename and directory sync);
+**PR 2** is blob v2 with mode `none` only (reader and writer, `kek_id`, SRK-name pin, v1 accepted,
+unknown formats refused, `FuzzTPMBlobV2Parse`). Items 3 and 4 above (policy and recovery slot)
+stay together, because D3 forbids a policy without a slot. PR A and PR B above are not rewritten.
+
 **Later, separate sessions:** the swtpm CI job (`.github`), lab runs on the e2e VM and on
 hardware, PQWRAP escrow slot integration once #3662's option R ships.
 
