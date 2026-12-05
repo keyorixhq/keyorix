@@ -16,11 +16,16 @@ on:
     # not list, so no run starts; when the predecessor merges GitHub retargets
     # the PR to main (timeline event automatic_base_change_succeeded), and that
     # retarget fires `pull_request` with action `edited` and changes.base set --
-    # no other trigger type. `edited` also fires for every title or body edit, so
-    # an edit that does NOT change the base gets its own concurrency group (see
-    # the block below) and every root job is gated off for it: it starts no work
-    # and cancels nothing. A base change keeps the PR's normal group and
-    # supersedes the older run, which is right because the base moved.
+    # no other trigger type. `edited` also fires for every title or body edit,
+    # and such a run is a normal full FAST run (same as opened/synchronize), so
+    # a non-base edit costs one extra ~5min run; edits are rare (4 rename or
+    # base-change events across the last 40 PRs). It gets its own concurrency
+    # group (see the block below) so it never cancels the PR's in-flight run.
+    # A base change keeps the PR's normal group and supersedes the older run,
+    # which is right because the base moved. Do NOT skip jobs on a non-base
+    # edit: a SKIPPED check from the newer run replaces the still-running real
+    # one for the same head SHA, and mergeStateStatus went CLEAN with 6 checks
+    # still pending (#5158 first attempt).
     types: [opened, synchronize, reopened, labeled, edited]
     # main plus the stacked-PR branch conventions used for multi-PR review
     # chains (each PR in a stack targets its predecessor's branch, not main
@@ -89,15 +94,13 @@ permissions: {}
 # the in-flight run exactly as before.
 # An `edited` event that does not change the base (title or body edit) gets its
 # own group the same way (suffix -edited-<run_id>), so it cannot cancel the PR's
-# in-flight run; each root job carries
-# `if: github.event.action != 'edited' || github.event.changes.base != null`,
-# so such a run only reports skipped jobs (a skipped job satisfies a required
-# check) and the dependent jobs skip with it. docs-guards is the one root left
-# ungated: scripts/ci/guardinputs/guardinputs_test.go evaluates its `if:` and
-# does not model github.event.action, so it still runs (own group, no
-# cancellation) on a title or body edit. An `edited` event that DOES change
-# the base (github.event.changes.base is set) keeps the PR's normal group and
-# runs the full set of jobs, superseding any older run.
+# in-flight run. It then runs the full FAST CI like any other pull_request run
+# and reports real results for every required check (no job is skipped for it:
+# a SKIPPED check from the newer run overrides the still-running real one for
+# the same head SHA, which made a PR look mergeable with checks pending). The
+# price is one extra ~5min run per title/body edit. An `edited` event that DOES
+# change the base (github.event.changes.base is set) keeps the PR's normal group
+# and supersedes the older run, because the base moved.
 # Only pull_request runs are ever superseded. push to main, merge_group and
 # workflow_dispatch get a group of their own (run_id), so neither an in-flight
 # nor a queued run of those is cancelled by a newer one.
@@ -224,9 +227,6 @@ jobs:
   # safety net (its failure issue names the PRs merged since the last green
   # nightly, so a selection miss is traceable).
   changes:
-    # Root of the dependency graph: skipping it skips everything that needs it.
-    # An `edited` event that is not a base change does nothing (see `types:`).
-    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -847,7 +847,6 @@ jobs:
   # change docs_only wouldn't classify as code, and this check is a single
   # `ls`, cheap enough to always run regardless.
   pnpm-workspace-root-guard:
-    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -910,7 +909,7 @@ jobs:
   # for the full reasoning, including why IT must never be added to
   # required checks either.
   base-branch-check:
-    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -954,7 +953,7 @@ jobs:
   # so untrusted PR content is read as data, never executed (same pattern as
   # base-branch-check's BASE_REF/LABELS above).
   bug-origin-block-check:
-    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1140,7 +1139,6 @@ jobs:
   # ^docs/), and this is a single static-analysis pass, cheap enough to
   # always run regardless of what this specific PR touches.
   workflow-lint:
-    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -4239,7 +4237,6 @@ jobs:
             --ignore github.com/keyorixhq/keyorix/operator
 
   gitleaks:
-    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-24.04
     permissions:
       contents: read
