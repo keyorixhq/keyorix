@@ -190,6 +190,12 @@ var diagnoseBuildVersion = func() string { return version.Version }
 // (internal/upgradegrace) and prints as [WARN] with boot's warning text.
 // Read-only: it opens no listener and writes no marker.
 func diagnoseTransport(cfg *config.Config) error {
+	// Boot runs checkTransportTLSPosture first (cipher names, require_transport_tls),
+	// then the cleartext rule; both print under boot's "transport security" label.
+	postureErr := CheckTransportTLSPosture(cfg)
+	if postureErr != nil {
+		fmt.Printf("[FAIL] transport security: %v\n", postureErr)
+	}
 	v := servercert.JudgeCleartextRule(cfg, diagnoseBuildVersion(), func() (bool, string) {
 		st := upgradegrace.Inspect(cfg)
 		return st.Grace(st.CleartextMarker)
@@ -202,9 +208,12 @@ func diagnoseTransport(cfg *config.Config) error {
 		fmt.Printf("[WARN] transport security: %s\n", v.Warning)
 	case v.Refusal != nil:
 		fmt.Printf("[FAIL] transport security: %v\n", v.Refusal)
-		return fmt.Errorf("transport security: %w", v.Refusal)
-	default:
-		fmt.Println("[ OK ] transport security (cleartext rule, certificate names)")
+		return fmt.Errorf("transport security: %w", errors.Join(postureErr, v.Refusal))
+	case postureErr == nil:
+		fmt.Println("[ OK ] transport security (TLS settings, cleartext rule, certificate names)")
+	}
+	if postureErr != nil {
+		return fmt.Errorf("transport security: %w", postureErr)
 	}
 	return nil
 }
