@@ -133,13 +133,18 @@ func normaliseDirectoryURL(raw string) string {
 // of ordering their own, so a domain gets one certificate and one account,
 // not one per replica (the CA's rate limits, single-use binding keys).
 //
-// One exception keeps the handshakes going (ADR-126 2.14): autocert reads a
+// The handshake path never waits (ADR-126 2.14): autocert reads a
 // certificate on the handshake path only while it has none in memory
 // (Manager.cert, once per name and process, holding its global state lock
 // for every name), and every later read of that name is its renewal
 // goroutine (domainRenewal.do, no lock held). So the first read of a name
-// that is due but still valid returns it at once, lease or not; only the
-// renewal reads take the lease or wait for its holder.
+// that is due but still valid returns it at once, lease or not; a first read
+// of a name that is missing or expired takes the lease once and, when
+// another replica holds it, fails with errObtainingElsewhere at once (that
+// handshake fails, autocert keeps no state, the next one reads again)
+// instead of stalling every name's handshakes behind the lock. Only the
+// renewal reads, and the account key (not read under that lock), wait for
+// the holder.
 //
 // Before a certificate entry is written, OnObtained runs (the audit record);
 // when it fails, nothing is written and Put fails, which keeps autocert on the
@@ -212,6 +217,11 @@ func (c *Cache) isHeld(name string) bool {
 // carries the database's text (logged instead).
 var errTokenUnavailable = errors.New("acme: challenge token not available")
 
+// errObtainingElsewhere is what a handshake-path read of a missing or expired
+// certificate returns while another replica holds its lease: not
+// ErrCacheMiss, so autocert neither orders nor keeps state for the name.
+var errObtainingElsewhere = errors.New("acme: another replica is obtaining this certificate; retry shortly")
+
 func (c *Cache) aad(name string) []byte { return encryption.ACMECacheAAD(c.DirectoryID, name) }
 
 // load returns the decrypted entry and its row, or (nil, nil, nil).
@@ -258,9 +268,14 @@ func (c *Cache) get(ctx context.Context, name string) ([]byte, error) {
 			return nil, autocert.ErrCacheMiss
 		}
 		return data, nil
+	case data == nil && name == "acme_account.key":
+		// autocert's fallback read of its legacy account key name, right after
+		// a miss on "acme_account+key" whose lease covers the new key; a lease
+		// here would never be released (nothing is written under this name).
+		return nil, autocert.ErrCacheMiss
 	case data == nil:
 		// Account key or certificate missing: one replica orders it.
-		return c.awaitOrLease(ctx, name, nil)
+		return c.awaitOrLease(ctx, name, nil, kind != kindCertificate || c.isHeld(name))
 	case kind == kindCertificate:
 		leaf, err := leafOf(data)
 		if err != nil {
@@ -276,9 +291,10 @@ func (c *Cache) get(ctx context.Context, name string) ([]byte, error) {
 				// it now; the renewal read that follows takes the lease.
 				return data, nil
 			}
-			// Due for renewal: one replica renews, the others wait for its
-			// certificate (autocert's renewal reads the cache first).
-			return c.awaitOrLease(ctx, name, row.NotAfter)
+			// Due for renewal (or expired): one replica renews, the others
+			// wait for its certificate (autocert's renewal reads the cache
+			// first); an expired one read on the handshake path does not wait.
+			return c.awaitOrLease(ctx, name, row.NotAfter, c.isHeld(name))
 		}
 	}
 	return data, nil
@@ -288,8 +304,10 @@ func (c *Cache) get(ctx context.Context, name string) ([]byte, error) {
 // With the lease: ErrCacheMiss for a missing entry (the caller orders), or
 // the current data of a certificate due for renewal (the caller renews).
 // Without it: the entry the holder writes (newer than prev for a renewal),
-// or the lease once the holder lets it expire.
-func (c *Cache) awaitOrLease(ctx context.Context, name string, prev *time.Time) ([]byte, error) {
+// or the lease once the holder lets it expire; with wait false (a read on
+// autocert's handshake path, see Cache) errObtainingElsewhere at once instead,
+// and ErrCacheMiss rather than an expired certificate with the lease.
+func (c *Cache) awaitOrLease(ctx context.Context, name string, prev *time.Time, wait bool) ([]byte, error) {
 	for {
 		got, err := c.tryLease(ctx, name)
 		if err != nil {
@@ -306,7 +324,7 @@ func (c *Cache) awaitOrLease(ctx context.Context, name string, prev *time.Time) 
 				c.releaseLease(ctx, leaseName(name))
 				return c.get(ctx, name)
 			}
-			if data == nil {
+			if data == nil || !wait {
 				return nil, autocert.ErrCacheMiss
 			}
 			return data, nil
@@ -318,6 +336,9 @@ func (c *Cache) awaitOrLease(ctx context.Context, name string, prev *time.Time) 
 				}
 			}
 			return data, nil
+		}
+		if !wait {
+			return nil, errObtainingElsewhere
 		}
 		select {
 		case <-ctx.Done():
@@ -381,17 +402,14 @@ func (c *Cache) releaseLease(ctx context.Context, ln string) {
 		Delete(&models.ACMECacheEntry{}).Error
 }
 
-// ReleaseLeases drops every lease this cache holds: after a failed order, so
-// another replica can try at once instead of after the lease expires.
-func (c *Cache) ReleaseLeases(ctx context.Context) {
+// ReleaseLeasesOf drops the leases this cache holds for domain's two
+// certificates (ECDSA and "+rsa"): after a failed order, so another replica
+// can try at once instead of after the lease expires. A lease this replica
+// holds for another domain (a renewal in progress) stays.
+func (c *Cache) ReleaseLeasesOf(ctx context.Context, domain string) {
 	c.init()
-	var rows []models.ACMECacheEntry
-	if err := c.DB.WithContext(ctx).Where("directory_id = ? AND name LIKE ?", c.DirectoryID, leasePrefix+"%").Find(&rows).Error; err != nil {
-		return
-	}
-	for _, r := range rows {
-		c.releaseLease(ctx, r.Name)
-	}
+	c.releaseLease(ctx, leaseName(domain))
+	c.releaseLease(ctx, leaseName(domain+"+rsa"))
 }
 
 // Put implements autocert.Cache. A certificate entry is written only after

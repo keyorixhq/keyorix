@@ -37,6 +37,7 @@ import (
 
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -103,9 +104,10 @@ type Source struct {
 	logf      func(string, ...any)
 	now       func() time.Time
 
-	mu       sync.Mutex
-	audited  map[string]bool // sha256 of leaf DER
-	reported map[string]bool
+	mu          sync.Mutex
+	audited     map[string]bool // sha256 of leaf DER
+	reported    map[string]bool
+	auditFlight singleflight.Group
 }
 
 // New builds the source from server.certificates (source acme). It reads the
@@ -144,6 +146,7 @@ func New(cfg *config.Config, d Deps) (*Source, error) {
 		DB: d.DB, Sealer: d.Sealer, DirectoryID: DirectoryID(dirURL), DirectoryHost: s.dirHost,
 		OnObtained: s.auditObtained, OnLoaded: s.markLoaded, Logf: s.logf,
 	}
+	s.cache.init() // before the listeners and Run share it
 	s.m = &autocert.Manager{
 		Prompt:                 s.acceptTOS,
 		Cache:                  s.cache,
@@ -256,6 +259,12 @@ func (s *Source) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	}
 	cert, err := s.m.GetCertificate(hello)
 	if err != nil {
+		if d := strings.ToLower(strings.TrimSuffix(hello.ServerName, ".")); slices.Contains(s.domains, d) && !errors.Is(err, errObtainingElsewhere) {
+			// An order this handshake started failed: drop its lease so another
+			// replica, or the next handshake, can try at once. Not when another
+			// replica holds it, and never for a name outside names (no query).
+			s.cache.ReleaseLeasesOf(context.WithoutCancel(helloContext(hello)), d)
+		}
 		return nil, err
 	}
 	if cert.Leaf == nil {
@@ -263,14 +272,17 @@ func (s *Source) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 			return nil, err
 		}
 	}
-	ctx := hello.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := s.ensureAudited(ctx, cert.Leaf); err != nil {
+	if err := s.ensureAudited(helloContext(hello), cert.Leaf); err != nil {
 		return nil, err
 	}
 	return cert, nil
+}
+
+func helloContext(hello *tls.ClientHelloInfo) context.Context {
+	if ctx := hello.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
 }
 
 func leafID(leaf *x509.Certificate) string {
@@ -294,7 +306,15 @@ func (s *Source) markLoaded(leaf *x509.Certificate) {
 
 // auditObtained is the cache's OnObtained: the audit record of a certificate
 // autocert just obtained, committed before the certificate is stored.
+// Concurrent calls for one certificate share one write (single-flight), so
+// parallel first handshakes add one record, not one each, and while the audit
+// log is down at most one write per certificate is in flight.
 func (s *Source) auditObtained(ctx context.Context, leaf *x509.Certificate) error {
+	_, err, _ := s.auditFlight.Do(leafID(leaf), func() (any, error) { return nil, s.auditOnce(ctx, leaf) })
+	return err
+}
+
+func (s *Source) auditOnce(ctx context.Context, leaf *x509.Certificate) error {
 	if s.isAudited(leaf) {
 		return nil
 	}
@@ -342,10 +362,9 @@ func probeHello(name string) *tls.ClientHelloInfo {
 func (s *Source) Check(ctx context.Context) bool {
 	ok := true
 	for _, d := range s.domains {
-		cert, err := s.GetCertificate(probeHello(d))
+		cert, err := s.certificateFor(ctx, d)
 		if err != nil {
 			ok = false
-			s.cache.ReleaseLeases(context.WithoutCancel(ctx))
 			s.logf("ACME: NO CERTIFICATE for %s from %s: %v. Clients connecting to https://%s get a TLS handshake error until one is obtained; "+
 				"Keyorix never serves a self-signed certificate in its place", d, s.dirHost, err, d)
 			continue
@@ -370,6 +389,26 @@ func (s *Source) Check(ctx context.Context) bool {
 		}
 	}
 	return ok
+}
+
+// certificateFor is the certificate a handshake for d gets. While another
+// replica holds d's lease it waits for that replica's certificate, up to the
+// lease's lifetime, polling here rather than inside autocert's state lock
+// (every try takes it only briefly), so the handshakes go on meanwhile.
+func (s *Source) certificateFor(ctx context.Context, d string) (*tls.Certificate, error) {
+	s.cache.init()
+	deadline := time.Now().Add(s.cache.leaseTTL)
+	for {
+		cert, err := s.GetCertificate(probeHello(d))
+		if !errors.Is(err, errObtainingElsewhere) || time.Now().After(deadline) {
+			return cert, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(s.cache.leasePoll):
+		}
+	}
 }
 
 // Run calls Check once ready returns (the HTTPS listener answers, so the CA

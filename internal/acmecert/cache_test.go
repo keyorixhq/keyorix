@@ -114,18 +114,42 @@ func TestCache_PutAuditsBeforeWriting(t *testing.T) {
 }
 
 // TestCache_OneReplicaOrdersAMissingEntry is the replica coordination on two
-// independent connections (two replicas): both miss the certificate; exactly
+// independent connections (two replicas): both miss the account key; exactly
 // one gets the miss (it orders), the other waits and receives what the first
-// wrote instead of ordering its own.
+// wrote instead of ordering its own. For a certificate, read on autocert's
+// handshake path, the other does not wait (it would hold autocert's lock for
+// every name): it fails that read at once and gets the certificate on the next.
 func TestCache_OneReplicaOrdersAMissingEntry(t *testing.T) {
 	path := newDBPath(t)
 	runOneOrders(t, openSQLite(t, path), openSQLite(t, path))
+	runOneOrdersCertificate(t, openSQLite(t, path), openSQLite(t, path))
 }
 
 func TestCache_OneReplicaOrdersAMissingEntry_Postgres(t *testing.T) {
 	a, b := openPG(t), openPG(t)
 	require.NoError(t, a.Exec("DELETE FROM acme_cache").Error)
 	runOneOrders(t, a, b)
+	runOneOrdersCertificate(t, a, b)
+}
+
+func runOneOrdersCertificate(t *testing.T, dbA, dbB *gorm.DB) {
+	t.Helper()
+	ctx := context.Background()
+	s := newSealer(t)
+	a, b := newCache(dbA, s, "https://ca.example/cert-dir"), newCache(dbB, s, "https://ca.example/cert-dir")
+	_, err := a.Get(ctx, testDomain)
+	require.ErrorIs(t, err, autocert.ErrCacheMiss, "a takes the lease and orders")
+	start := time.Now()
+	_, err = b.Get(ctx, testDomain)
+	require.ErrorIs(t, err, errObtainingElsewhere, "b neither orders nor waits")
+	assert.NotErrorIs(t, err, autocert.ErrCacheMiss)
+	assert.Less(t, time.Since(start), time.Second)
+
+	issued := certPEM(t, testDomain, time.Now().Add(80*24*time.Hour))
+	require.NoError(t, a.Put(ctx, testDomain, issued))
+	got, err := b.Get(ctx, testDomain)
+	require.NoError(t, err, "the next read gets what a wrote")
+	assert.Equal(t, issued, got)
 }
 
 func runOneOrders(t *testing.T, dbA, dbB *gorm.DB) {
@@ -146,7 +170,7 @@ func runOneOrders(t *testing.T, dbA, dbB *gorm.DB) {
 	for i, c := range caches {
 		wg.Go(func() {
 			<-start
-			d, err := c.Get(ctx, testDomain)
+			d, err := c.Get(ctx, "acme_account+key")
 			results[i] = result{d, err}
 			if errors.Is(err, autocert.ErrCacheMiss) {
 				misses <- i
@@ -160,12 +184,12 @@ func runOneOrders(t *testing.T, dbA, dbB *gorm.DB) {
 	case <-ctx.Done():
 		t.Fatal("neither replica got the miss")
 	}
-	issued := certPEM(t, testDomain, time.Now().Add(80*24*time.Hour))
-	require.NoError(t, caches[orderer].Put(ctx, testDomain, issued))
+	issued := []byte("-----BEGIN EC PRIVATE KEY-----\naccount\n-----END EC PRIVATE KEY-----\n")
+	require.NoError(t, caches[orderer].Put(ctx, "acme_account+key", issued))
 	wg.Wait()
 
 	other := 1 - orderer
-	require.NoError(t, results[other].err, "the waiting replica must receive the certificate, not a miss")
+	require.NoError(t, results[other].err, "the waiting replica must receive the account key, not a miss")
 	assert.Equal(t, issued, results[other].data)
 	var leases int64
 	require.NoError(t, dbA.Model(&models.ACMECacheEntry{}).Where("name LIKE ?", leasePrefix+"%").Count(&leases).Error)
@@ -191,7 +215,7 @@ func TestCache_ExpiredLeaseIsTakenOver(t *testing.T) {
 	waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 	_, err = dead.Get(waitCtx, testDomain)
-	require.ErrorIs(t, err, context.DeadlineExceeded, "the old holder now waits for the new one")
+	require.ErrorIs(t, err, errObtainingElsewhere, "the old holder no longer orders: the new one holds the lease")
 }
 
 // TestCache_ReleaseLeases: after a failed order the lease is dropped at once,
@@ -203,7 +227,7 @@ func TestCache_ReleaseLeases(t *testing.T) {
 	a := newCache(openSQLite(t, path), s, "https://ca.example/dir")
 	_, err := a.Get(ctx, testDomain)
 	require.ErrorIs(t, err, autocert.ErrCacheMiss)
-	a.ReleaseLeases(ctx)
+	a.ReleaseLeasesOf(ctx, testDomain)
 	b := newCache(openSQLite(t, path), s, "https://ca.example/dir")
 	_, err = b.Get(ctx, testDomain)
 	require.ErrorIs(t, err, autocert.ErrCacheMiss)

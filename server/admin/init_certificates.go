@@ -759,7 +759,7 @@ func (c *certChoice) notes() []string {
 			from = "the ACME CA at " + c.ACME.ACMEDirectoryHost()
 		}
 		out = append(out,
-			fmt.Sprintf("Certificates: acme for %s from %s. The server obtains the certificate at its first start and renews it 30 days before expiry, through TLS-ALPN-01 on port 443.", strings.Join(c.Names, ", "), from),
+			fmt.Sprintf("Certificates: acme for %s from %s. The server obtains the certificate at its first start and renews it a third of its lifetime before expiry (at most 30 days: 30 for a 90-day certificate), through TLS-ALPN-01 on port 443.", strings.Join(c.Names, ", "), from),
 			"  Before the first start: point the DNS name(s) at this host, open port 443 to the CA, and let the server bind port 443 (root, or CAP_NET_BIND_SERVICE on Linux). Until a certificate is obtained, HTTPS requests fail; the log says why.",
 			"  A CA that needs external account binding: set KEYORIX_ACME_EAB_KEY_ID and KEYORIX_ACME_EAB_HMAC_KEY (or server.certificates.acme.eab_key_id_file and eab_hmac_key_file). `keyorix-server admin tls status` shows the certificate.")
 	}
