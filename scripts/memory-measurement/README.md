@@ -84,6 +84,18 @@ runtime that produced it, same as ADR-100 states for the original pass:
   (`storage.type: local`); they do not apply to a Postgres-backed
   deployment, which was out of scope for this harness's first pass.
 
+## Server config and network exposure
+
+The container runs `server-config.yaml` (copied to `/app/keyorix.yaml`). It serves
+cleartext on the container's `0.0.0.0`, so since ADR-126 2.7 it declares
+`server.certificates.source: proxy` and lists Docker's private networks
+(`172.16.0.0/12`) in `server.http.trusted_proxies`: without that the server refuses to
+start. `container_env.py` publishes the port on the host's `127.0.0.1` only; keep it
+that way. If your Docker daemon hands out addresses from another pool
+(`default-address-pools`), add that network to `trusted_proxies`.
+`internal/docsdrift` (`TestHarnessConfigsPassTheCleartextRule`) loads the file through
+the real config validator on every CI run.
+
 ## Not wired into CI
 
 This is a long-running manual harness (see "Running it" above), not a
