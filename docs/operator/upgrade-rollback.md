@@ -248,6 +248,19 @@ Everything written after the backup is lost. That includes revocations: an accou
 suspended or a token revoked after the backup is active again. Review the audit trail
 for what happened in between.
 
+**Rolling back to the v0.97.0 binary (not covered by the runs above).** The commands in
+this section were verified on v0.96.1 → v0.96.3. For a v0.97.0 binary and a database a
+later build (main) has started against, the in-place forms below do not work: the
+v0.97.0 binary refuses the target with `this binary's DEK rotation is older than the one
+this database's servers use: this database records DEK rotation protocol 3 ..., this
+binary implements 2`, even with `--overwrite-existing --replace-existing-data
+--allow-rollback`. Restore into a fresh, empty data directory (SQLite) or a new, empty
+database (PostgreSQL) with the v0.97.0 binary, then run `admin verify-audit`. That was
+run on the v0.97.0 release assets on both backends; PostgreSQL has no audit high-water
+witness, so `--allow-rollback` is not asked for there. The evidence is in
+[upgrade-drill-v0.97.0-to-main.md](../operations/upgrade-drill-v0.97.0-to-main.md)
+(sections 3.2, 4.2 and 4.4); [UPGRADING.md](../UPGRADING.md) §7 has the rule.
+
 **Into fresh volumes (a replacement host, or after `docker compose down -v`).** Use the
 old release's pins and follow SELF_HOSTING.md §5, "Restore" (`docker compose run ...
 admin restore --input ...`, then `up -d`).
@@ -276,9 +289,12 @@ docker compose up -d
   and changes nothing. A v0.96.x binary does not know that flag: do not pass it there.
 - **`--overwrite-existing`** is needed because the key files on the `keyorix_keys`
   volume already exist. The old ones are kept as `*.pre-restore-<timestamp>`.
-- **`--allow-rollback`** is needed because this host's audit trail is ahead of the
-  archive. Without it the restore refuses: `refusing to restore: this backup's audit
-  trail (N event(s)) is M event(s) BEHIND this host's own last known state`.
+- **`--allow-rollback`** was passed in this run because this host's audit trail is ahead
+  of the archive; without it a restore that sees the trail ahead refuses: `refusing to
+  restore: this backup's audit trail (N event(s)) is M event(s) BEHIND this host's own
+  last known state`. PostgreSQL has no audit high-water witness
+  ([known-limitations.md](known-limitations.md), #5016), so on the v0.97.0 binary, into
+  an emptied database, it is not asked for.
 - **Dropping the schema** works on the bundled `postgres` service, where `keyorix` owns
   the database. On a managed PostgreSQL where the role does not own `public`, drop and
   recreate the database instead.
@@ -295,7 +311,10 @@ keyorix-server admin restore --input keyorix-backup-pre-upgrade.tar.gz \
   --overwrite-existing --allow-rollback --config keyorix.yaml
 ```
 
-The existing database file and key files are moved aside as `*.pre-restore-<timestamp>`.
+`--allow-rollback` is needed only if the restore refuses with the `BEHIND` message above;
+the SQLite witness advances only when a signed checkpoint is certified, so right after an
+upgrade it may not be. The existing database file and key files are moved aside as
+`*.pre-restore-<timestamp>`.
 Delete them once the rolled-back install is confirmed.
 
 After any 4B restore, run `admin verify-audit` with the binary you rolled back to.
