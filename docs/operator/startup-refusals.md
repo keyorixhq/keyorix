@@ -340,7 +340,56 @@ transport security: HTTP listener has no TLS but security.require_transport_tls 
 `server.http.tls` with a certificate and key, or terminate TLS in a proxy in front and set
 `security.require_transport_tls: false` (the server then warns on every start that it is
 serving cleartext). **In place:** yes. Note the earlier "Startup validation passed" line:
-the TLS check runs after it. See [hardening guide](../security/hardening-guide.md).
+the TLS check runs after it. If the listener is bound to an address other than loopback,
+unsetting the requirement is not enough: see the next entry. See
+[hardening guide](../security/hardening-guide.md).
+
+### Cleartext listener on an address other machines can reach (ADR-126)
+
+Real output (a `--dev` config, no TLS, `server.http.host: "0.0.0.0"`, a build with no release
+version; unrelated start-up lines cut):
+
+```
+HTTP server will bind http://0.0.0.0:18081 (ALL interfaces: reachable from the network; set server.*.host to 127.0.0.1 to restrict)
+...
+INFO: the ADR-126 cleartext rule has no upgrade grace period here: this build has no release version (not of the form vMAJOR.MINOR.PATCH), so the upgrade grace period does not apply.
+transport security: the HTTP listener on 0.0.0.0 serves cleartext (no TLS) on an address other machines can reach, so passwords, tokens and secret values would cross the network unencrypted. Do one of: turn TLS on (server.certificates, or tls.enabled on the listener); bind the listener to 127.0.0.1 (its host setting); or, if a TLS-terminating proxy or load balancer is in front, set server.certificates.source: proxy and list its addresses in server.http.trusted_proxies (the server then answers only those peers and loopback)
+keyorix-server: exit 78 (operator action required): the configuration or key material was refused; read the error above, fix it, then start the service again. Restarting without a fix will fail the same way.
+```
+
+**Match:** `serves cleartext (no TLS) on an address other machines can reach`
+
+**Exit status:** 78. The gRPC listener gets the same refusal (`the gRPC listener on <host>`);
+with both enabled the message names both.
+
+**Cause.** An enabled listener has TLS off and a `host` that is not loopback (`0.0.0.0`, a LAN
+address, a host name other than `localhost`). The generated `--dev` config is refused too once
+you set `host` to `0.0.0.0`: it is for loopback only. The check runs before any listener binds
+and needs no `security.require_transport_tls`. **Fix.** One of: enable TLS (a certificate on
+the listener, or `server.certificates`); remove `host` so the listener binds `127.0.0.1`; or,
+behind a TLS-terminating proxy or load balancer, set `server.certificates.source: proxy` and
+list the proxy's addresses in `server.http.trusted_proxies`. **In place:** yes.
+
+`keyorix-server admin validate --posture` reports this configuration as a `[tls/...]` deviation
+before you start. `admin diagnose` does not run this check yet: it ends with "All startup
+checks that can fail this server's boot passed" on a config the server then refuses (#5161).
+
+The rule is new in v0.98.0. A deployment that already has users and was upgraded is only
+warned on every start (`WARNING: ... ADR-126 upgrade grace period ...`) until a start that
+served no cleartext on the network, and every deployment is refused from release v0.100.0; a
+fresh install, and a build with no release version, are refused from the first start.
+
+### Non-loopback listener, loopback-only certificate names — from code
+
+```
+the HTTP listener is bound to 0.0.0.0, which other machines can reach, but server.certificates.names lists only localhost, 127.0.0.1, ::1: clients on the network would get a name error. Add the name or address clients type to server.certificates.names, or bind the listener to 127.0.0.1
+```
+
+**Match:** `which other machines can reach, but server.certificates.names lists only`
+
+**Cause / fix.** `server.certificates.names` holds only loopback names while a listener is bound
+to a network address; no client could verify the certificate. Add the name or address clients
+use, or bind to `127.0.0.1`. No grace period, in every mode. **In place:** yes.
 
 ### TLS enabled without certificate
 
