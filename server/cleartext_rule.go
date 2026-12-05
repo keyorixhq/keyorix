@@ -40,24 +40,16 @@ var cleartextBuildVersion = func() string { return version.Version }
 // enforceCleartextRule applies the rules above. It runs before any listener
 // binds.
 func enforceCleartextRule(cfg *config.Config) error {
-	if err := servercert.LoopbackNamesOnNetwork(cfg); err != nil {
-		return err
+	v := servercert.JudgeCleartextRule(cfg, cleartextBuildVersion(), func() (bool, string) {
+		st := inspectADR112State(cfg)
+		return st.Grace(st.CleartextMarker)
+	})
+	if v.Info != "" {
+		log.Print("INFO: " + v.Info)
 	}
-	err := servercert.CleartextRuleError(servercert.CleartextOnNetwork(cfg))
-	if err == nil {
-		return nil
-	}
-	open, releaseWhy := servercert.CleartextGraceOpen(cleartextBuildVersion())
-	if !open {
-		log.Printf("INFO: the ADR-126 cleartext rule has no upgrade grace period here: %s.", releaseWhy)
-		return err
-	}
-	st := inspectADR112State(cfg)
-	if grace, why := st.grace(st.cleartextMarker); grace {
+	if v.Softened {
 		cleartextRuleSoftened.Store(true)
-		log.Printf("WARNING: %v. ADR-126 upgrade grace period: %s, so this only warns for now (%s). The first start without cleartext on the network ends the grace period for good; from then on, and for every deployment from release %s, this refuses to start.",
-			err, why, releaseWhy, servercert.CleartextGraceEndsRelease)
-		return nil
+		log.Print("WARNING: " + v.Warning)
 	}
-	return err
+	return v.Refusal
 }

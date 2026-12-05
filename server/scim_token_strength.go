@@ -49,7 +49,7 @@ func enforceSCIMTokenStrength(cfg *config.Config) error {
 		return nil
 	}
 	st := inspectADR112State(cfg)
-	if grace, why := st.grace(st.scimMarker); grace {
+	if grace, why := st.Grace(st.SCIMMarker); grace {
 		adr112SCIMTokenSoftened.Store(true)
 		log.Printf("WARNING: %v. ADR-112 grace period: %s, so this only warns for now. Replace the token; the first start with a token that passes ends the grace period for good, and from then on a weak SCIM token refuses to start.", err, why)
 		return nil

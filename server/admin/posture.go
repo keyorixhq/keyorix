@@ -574,11 +574,14 @@ func collectKeyFileSetPosture(cfg *config.Config, report *postureReport) {
 // is the condition the start-up check uses (#5114), and it holds only as far as the
 // peer filter enforces it (the proxy-to-server hop is still cleartext).
 func collectTLSPosture(cfg *config.Config, report *postureReport) {
-	if err := servercert.LoopbackNamesOnNetwork(cfg); err != nil {
-		report.deviate("tls", err.Error())
+	// No grace function: posture reports the rule's own verdict (the same
+	// servercert.JudgeCleartextRule start-up and diagnose call).
+	verdict := servercert.JudgeCleartextRule(cfg, "", nil)
+	if verdict.NamesErr != nil {
+		report.deviate("tls", verdict.NamesErr.Error())
 	}
-	if err := servercert.CleartextRuleError(servercert.CleartextOnNetwork(cfg)); err != nil {
-		report.deviate("tls", fmt.Sprintf("%v (refused at start; an upgraded deployment is only warned until it starts without cleartext on the network once, or until release %s)", err, servercert.CleartextGraceEndsRelease))
+	if verdict.RuleErr != nil {
+		report.deviate("tls", fmt.Sprintf("%v (refused at start; an upgraded deployment is only warned until it starts without cleartext on the network once, or until release %s)", verdict.RuleErr, servercert.CleartextGraceEndsRelease))
 	}
 	proxy := cfg.Server.Certificates.Source == config.CertSourceProxy
 	if proxy {
