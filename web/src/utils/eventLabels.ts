@@ -344,6 +344,8 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'tls.issuer_reissued_failed': 'Private CA issuer re-issue failed',
     'tls.names_changed': 'Server certificate names changed',
     'tls.names_changed_failed': 'Server certificate name change failed',
+    'tls.source_changed': 'Server certificate source changed',
+    'tls.source_changed_failed': 'Server certificate source change failed',
 };
 
 // Words that must stay upper-case when a fallback label is built from a raw name.
