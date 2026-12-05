@@ -121,8 +121,9 @@ func (c *KeyorixCore) StartImpersonation(ctx context.Context, adminID, targetID 
 	// is ever delegated to a lower-privileged (sub-admin) role, or if the target is
 	// merely a project-scoped project_admin the older global-only check never saw.
 	if err := c.requireEqualOrGreaterAdminAuthority(ctx, adminID, targetID, "impersonate"); err != nil {
+		log.Printf("SECURITY: impersonation of user %d by admin %d refused by the admin-rank ceiling: %v", targetID, adminID, err)
 		c.writeImpersonationDeniedEvent(ctx, adminID, &targetID, ip,
-			fmt.Sprintf("%s attempted to impersonate %s but was refused by the admin-rank ceiling: %v", admin.Username, target.Username, err))
+			fmt.Sprintf("%s attempted to impersonate %s but was refused by the admin-rank ceiling", admin.Username, target.Username))
 		return nil, nil, err
 	}
 	// The ceiling check above runs once here at start, but is NOT only a

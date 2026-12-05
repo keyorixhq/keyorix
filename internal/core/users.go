@@ -960,10 +960,12 @@ func (c *KeyorixCore) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 			// no actorID parameter at all -- a pre-existing gap in this
 			// function's own signature, not something this fix should
 			// silently paper over with a fabricated attribution.
+			log.Printf("SECURITY: user %d deactivated, but credential cleanup was incomplete (pat_error=%v, session_error=%v, stepup_grant_error=%v)",
+				req.ID, cleanupPatErr, cleanupSessionErr, cleanupGrantErr)
 			c.writeAuditEventFailed(ctx, EventUserDeactivationCleanupFailed, nil, nil, "",
-				fmt.Sprintf("user %d deactivated, but credential cleanup was incomplete (pat_error=%v, session_error=%v, stepup_grant_error=%v) -- "+
+				fmt.Sprintf("user %d deactivated, but credential cleanup was incomplete (pat_error=%t, session_error=%t, stepup_grant_error=%t) -- "+
 					"the account is already login-blocked regardless, but a stale row may remain until its own expiry",
-					req.ID, cleanupPatErr, cleanupSessionErr, cleanupGrantErr))
+					req.ID, cleanupPatErr != nil, cleanupSessionErr != nil, cleanupGrantErr != nil))
 		}
 	default:
 		// Not deactivating: re-activating, a redundant "set to the same value" call, or
@@ -1171,10 +1173,11 @@ func (c *KeyorixCore) RevokeUserCredentialsForDeactivation(ctx context.Context, 
 		c.invalidateTokenCache(patHashes...)
 	}
 	if patErr != nil || sessionErr != nil {
+		log.Printf("SECURITY: user %d deactivated, but credential cleanup was incomplete (pat_error=%v, session_error=%v)", userID, patErr, sessionErr)
 		c.writeAuditEventFailed(ctx, EventUserDeactivationCleanupFailed, nil, nil, "",
-			fmt.Sprintf("user %d deactivated, but credential cleanup was incomplete (pat_error=%v, session_error=%v) — "+
+			fmt.Sprintf("user %d deactivated, but credential cleanup was incomplete (pat_error=%t, session_error=%t) — "+
 				"the account is already login-blocked regardless, but a stale row may remain until its own expiry",
-				userID, patErr, sessionErr))
+				userID, patErr != nil, sessionErr != nil))
 	}
 }
 

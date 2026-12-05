@@ -127,6 +127,7 @@ func TestAWSIAM_GenerateUpstream_PriorDeleteFailureIsSurfaced(t *testing.T) {
 	require.ErrorAs(t, err, &partial, "a cleanup failure must surface as PartialRotationError, not a clean success")
 	assert.Contains(t, err.Error(), "AKIAOLD")
 	assert.Contains(t, err.Error(), "still live")
+	assert.Equal(t, []string{"AKIAOLD"}, partial.Leftover, "the audit row names the leftover from Leftover, not from the error text")
 	assert.Empty(t, v, "the value is carried on the error, not the return")
 
 	// The new credential is preserved on the error so the caller can still store it.

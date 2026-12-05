@@ -135,6 +135,10 @@ type RotationExecutorResolver interface {
 type RotationPartialError struct {
 	Value string
 	Err   error
+	// Leftover names the prior credentials that could not be removed (key ids or
+	// resource names, never key material). The audit row names these, not Err's
+	// text, which carries the upstream API error.
+	Leftover []string
 }
 
 func (e *RotationPartialError) Error() string { return e.Err.Error() }

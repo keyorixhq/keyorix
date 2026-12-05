@@ -41,6 +41,34 @@ var ErrInvalidSetupPassword = errors.New("invalid password")
 // the token was valid) and audits setup_token.consume_error for an operator.
 var ErrSetupPostVerdict = errors.New("setup consume failed after the token was validated")
 
+// setupRefusal marks a setup-link refusal with its reason for LogSetupConsumeFailure, which
+// names the reason in fixed words from the errSetupRefused* sentinel (errors.Is) and never
+// repeats the error text (INV-CORE-audit-description-no-external-error-text). The error's
+// text is unchanged: the transport answers every refusal with the same dead-link message.
+type setupRefusal struct {
+	reason error // an errSetupRefused* sentinel
+	err    error
+}
+
+func (e *setupRefusal) Error() string   { return e.err.Error() }
+func (e *setupRefusal) Unwrap() []error { return []error{e.reason, e.err} }
+
+func refuseSetup(reason, err error) error { return &setupRefusal{reason: reason, err: err} }
+
+// The refusal reasons LogSetupConsumeFailure tells apart. A refusal without one is audited
+// with a fixed generic reason.
+var (
+	errSetupRefusedUnknownLink  = errors.New("unknown setup link")
+	errSetupRefusedExpiredLink  = errors.New("expired setup link")
+	errSetupRefusedInactiveLink = errors.New("setup link no longer active")
+	errSetupRefusedUsedLink     = errors.New("setup link already used")
+	errSetupRefusedWrongFlow    = errors.New("setup link not valid for this flow")
+	errSetupRefusedAccount      = errors.New("account missing or blocked")
+	errSetupRefusedExternal     = errors.New("account managed by an external identity provider")
+	errSetupRefusedInvitation   = errors.New("invitation cannot be accepted")
+	errSetupRefusedInternal     = errors.New("internal error")
+)
+
 // SetupTokenInfo is the non-sensitive description of a setup token returned to the
 // landing page. It deliberately carries no token, no hash, and no secret material.
 type SetupTokenInfo struct {
@@ -126,7 +154,7 @@ func (c *KeyorixCore) completeValidSetupToken(ctx context.Context, tok *models.S
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: setup token %d completion panicked after the token was validated; "+
 				"refusing it like its error: %v\n%s", tok.ID, r, debug.Stack())
-			result, err = nil, fmt.Errorf("%s: setup completion panicked: %v", i18n.T("ErrorStorageFailed", nil), r)
+			result, err = nil, refuseSetup(errSetupRefusedInternal, fmt.Errorf("%s: setup completion panicked: %v", i18n.T("ErrorStorageFailed", nil), r))
 		}
 	}()
 	switch tok.Purpose {
@@ -135,7 +163,7 @@ func (c *KeyorixCore) completeValidSetupToken(ctx context.Context, tok *models.S
 	case SetupPurposeInvitationAccept:
 		return c.completeInvitationAccept(ctx, tok, newPassword, userAgent, ip)
 	default:
-		return nil, fmt.Errorf("%s: setup token purpose %q is not completed at this endpoint", i18n.T("ErrorValidation", nil), tok.Purpose)
+		return nil, refuseSetup(errSetupRefusedWrongFlow, fmt.Errorf("%s: setup token purpose %q is not completed at this endpoint", i18n.T("ErrorValidation", nil), tok.Purpose))
 	}
 }
 
@@ -187,28 +215,28 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		}
 	}()
 	if tok.SubjectUserID == nil {
-		return nil, fmt.Errorf("%s: setup token has no subject account", i18n.T("ErrorValidation", nil))
+		return nil, refuseSetup(errSetupRefusedWrongFlow, fmt.Errorf("%s: setup token has no subject account", i18n.T("ErrorValidation", nil)))
 	}
 	if tok.Purpose != SetupPurposeAccountSetup && tok.Purpose != SetupPurposePasswordResetLink {
-		return nil, fmt.Errorf("%s: setup token purpose mismatch", i18n.T("ErrorValidation", nil))
+		return nil, refuseSetup(errSetupRefusedWrongFlow, fmt.Errorf("%s: setup token purpose mismatch", i18n.T("ErrorValidation", nil)))
 	}
 	user, err := c.storage.GetUser(ctx, *tok.SubjectUserID)
 	if err != nil {
 		if storage.IsUserNotFound(err) {
-			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), err)
+			return nil, refuseSetup(errSetupRefusedAccount, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), err))
 		}
 		return nil, fmt.Errorf("%w: %s: %w", ErrSetupPostVerdict, i18n.T("ErrorUserNotFound", nil), err)
 	}
 	// A suspended account cannot be activated via a setup link.
 	if AccountLoginBlocked(user.ID, user.AccountState) {
-		return nil, fmt.Errorf("account suspended")
+		return nil, refuseSetup(errSetupRefusedAccount, fmt.Errorf("account suspended"))
 	}
 	// Externally-managed identities (SSO/SCIM) must not get a local password: it would
 	// be a backdoor that authenticates at /auth/login and bypasses the IdP entirely.
 	// This is the critical gate — even if a link was somehow issued, consuming it for a
 	// federated account is refused.
 	if user.ExternalID != "" {
-		return nil, fmt.Errorf("%s: this account is managed by an external identity provider; set a password through your IdP", i18n.T("ErrorValidation", nil))
+		return nil, refuseSetup(errSetupRefusedExternal, fmt.Errorf("%s: this account is managed by an external identity provider; set a password through your IdP", i18n.T("ErrorValidation", nil)))
 	}
 
 	// Validate the password BEFORE consuming the token, so a policy rejection lets
@@ -234,7 +262,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 	}
 	hash, err := kdfmeter.GenerateFromPassword([]byte(newPassword), int(bcryptCost.Load()))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+		return nil, refuseSetup(errSetupRefusedInternal, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err))
 	}
 	now := c.now()
 	newState := clearRestrictionOnPasswordChange(user.AccountState)
@@ -244,14 +272,14 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 	var challengeRow *models.MFAChallenge
 	if secondFactor {
 		if challenge, err = generateSecureToken(); err != nil {
-			return nil, err
+			return nil, refuseSetup(errSetupRefusedInternal, err)
 		}
 		challengeRow = &models.MFAChallenge{
 			UserID: user.ID, TokenHash: sha256Hex(challenge), ExpiresAt: now.Add(mfaChallengeTTL), CreatedAt: now,
 			LoginAttemptID: sharedLoginSlot(slotID),
 		}
 	} else if session, err = c.newSessionRow(user.ID, userAgent, ip, false); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+		return nil, refuseSetup(errSetupRefusedInternal, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err))
 	}
 
 	// Commit 1: the narrowing, owed. revokeCredentials is shared with commit 2's
@@ -299,7 +327,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		return nil
 	})
 	if errors.Is(err, errSetupTokenAlreadyUsed) {
-		return nil, fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil))
+		return nil, refuseSetup(errSetupRefusedUsedLink, fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil)))
 	}
 	if err != nil {
 		// The revocation may have committed and lost its acknowledgement: drop every
@@ -361,7 +389,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		return nil
 	})
 	if errors.Is(err, errSetupTokenAlreadyUsed) {
-		return nil, fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil))
+		return nil, refuseSetup(errSetupRefusedUsedLink, fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil)))
 	}
 	if err != nil {
 		// A transaction that reports an error may still have committed (a lost
@@ -432,8 +460,9 @@ func (c *KeyorixCore) setupConsumeLanded(ctx context.Context, userID uint, ip st
 			return nil
 		}
 		if err != nil && !credentialRowGone(err) {
+			log.Printf("SECURITY: setup consume for user %d failed (%v), and whether its MFA challenge was written could not be checked: %v", userID, txErr, err)
 			c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
-				fmt.Sprintf("setup consume for user %d failed (%v), and whether its MFA challenge was written could not be checked: %v", userID, txErr, err))
+				fmt.Sprintf("setup consume for user %d failed, and whether its MFA challenge was written could not be checked", userID))
 			return err
 		}
 		return nil
@@ -447,7 +476,7 @@ func (c *KeyorixCore) setupConsumeLanded(ctx context.Context, userID uint, ip st
 // when the mode lands it active), and auto-log the user in.
 func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.SetupToken, newPassword, userAgent, ip string) (*SetupConsumeResult, error) {
 	if tok.InvitationID == nil {
-		return nil, fmt.Errorf("%s: invitation token has no invitation", i18n.T("ErrorValidation", nil))
+		return nil, refuseSetup(errSetupRefusedWrongFlow, fmt.Errorf("%s: invitation token has no invitation", i18n.T("ErrorValidation", nil)))
 	}
 	inv, err := c.storage.GetProjectInvitation(ctx, *tok.InvitationID)
 	if err != nil {
@@ -456,7 +485,7 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		// handler audits it setup_token.consume_error, not as a dead link
 		// (AUTH-ENDPOINT-OUTAGE-1). The client answer is the same either way.
 		if isPositiveNotFound(err) {
-			return nil, fmt.Errorf("%s: invitation not found", i18n.T("ErrorNotFound", nil))
+			return nil, refuseSetup(errSetupRefusedInvitation, fmt.Errorf("%s: invitation not found", i18n.T("ErrorNotFound", nil)))
 		}
 		return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, classifyReadError(err, "invitation not found"))
 	}
@@ -466,7 +495,7 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	// still refuses to proceed either way.
 	c.expireInvitationIfOverdue(ctx, inv)
 	if inv.State != InvitationPending {
-		return nil, fmt.Errorf("%s: invitation is %s", i18n.T("ErrorValidation", nil), inv.State)
+		return nil, refuseSetup(errSetupRefusedInvitation, fmt.Errorf("%s: invitation is %s", i18n.T("ErrorValidation", nil), inv.State))
 	}
 
 	// SECURITY: if an account already exists for this email, the invite link must NOT
@@ -479,7 +508,7 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	// endpoint from being an account-existence oracle).
 	existing, eerr := c.storage.GetUserByEmail(ctx, inv.Email)
 	if eerr == nil && existing != nil {
-		return nil, fmt.Errorf("%s: an account already exists for this email; ask an admin to add you to the project directly", i18n.T("ErrorValidation", nil))
+		return nil, refuseSetup(errSetupRefusedInvitation, fmt.Errorf("%s: an account already exists for this email; ask an admin to add you to the project directly", i18n.T("ErrorValidation", nil)))
 	}
 	if eerr != nil && !isUserNotFound(eerr) {
 		return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, classifyReadError(eerr, "account lookup failed"))
@@ -501,7 +530,7 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	// an account for an invitation that can never be accepted. The client still
 	// gets the generic setup-link answer; the reason is in the audit row.
 	if err := c.requireInvitationGrantScopesValid(ctx, inv); err != nil {
-		return nil, err
+		return nil, refuseSetup(errSetupRefusedInvitation, err)
 	}
 	// #4507: a suspended (or otherwise inactive) inviter's invitation grants
 	// nothing. Refused before anything is written, so the same link works again
@@ -512,11 +541,11 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		if errors.Is(err, ErrStorageReadUnavailable) {
 			return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, err)
 		}
-		return nil, err
+		return nil, refuseSetup(errSetupRefusedInvitation, err)
 	}
 	username, err := c.deriveUsername(ctx, inv.Email)
 	if err != nil {
-		return nil, err
+		return nil, refuseSetup(errSetupRefusedInternal, err)
 	}
 	// Validate the password before creating the account or consuming the link (a weak
 	// password must not burn it). No account exists yet, so this is policy-only (no
@@ -543,7 +572,7 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+		return nil, refuseSetup(errSetupRefusedInternal, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err))
 	}
 
 	// From here on the account exists, so every step runs through
@@ -668,7 +697,7 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		}
 		c.auditProjectScoped(ctx, "invitation.accept_race_reverted", user.ID, inv.ProjectID,
 			fmt.Sprintf("invitation %d was concurrently revoked/resolved while %s (user %d) was accepting it; %s; %s", inv.ID, inv.Email, user.ID, reverted, account))
-		return nil, fmt.Errorf("%s: this invitation was revoked", i18n.T("ErrorValidation", nil))
+		return nil, refuseSetup(errSetupRefusedInvitation, fmt.Errorf("%s: this invitation was revoked", i18n.T("ErrorValidation", nil)))
 	}
 
 	// The token is spent: a panic in the insert is answered like its error
@@ -739,7 +768,7 @@ func (c *KeyorixCore) revertInvitationAcceptGrants(ctx context.Context, inv *mod
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: invitation %d: reverting the grants of user %d panicked: %v\n%s", inv.ID, userID, r, debug.Stack())
 			c.auditProjectScopedFailed(ctx, eventInvitationRaceRevokeFailed, userID, inv.ProjectID,
-				fmt.Sprintf("reverting the grants made to user %d by invitation %d panicked: %v — MANUAL CLEANUP REQUIRED", userID, inv.ID, r))
+				fmt.Sprintf("reverting the grants made to user %d by invitation %d panicked — MANUAL CLEANUP REQUIRED", userID, inv.ID))
 			complete = false
 		}
 	}()
@@ -771,10 +800,11 @@ func (c *KeyorixCore) abandonInvitationAccept(ctx context.Context, inv *models.P
 	if step != invitationAcceptStepConsume { // nothing is granted before the token is spent
 		reverted = c.revertInvitationAcceptGrants(ctx, inv, user.ID)
 	}
+	log.Printf("SECURITY: invitation %d: %s failed for user %d: %v", inv.ID, step, user.ID, cause)
 	removed := c.removeInvitationAcceptAccount(ctx, inv, user,
-		fmt.Sprintf("%s failed for %s (user %d): %s", step, inv.Email, user.ID, invitationAcceptCause(cause)))
+		fmt.Sprintf("%s failed for %s (user %d): %s", step, inv.Email, user.ID, invitationAcceptAuditCause(cause)))
 	var b strings.Builder
-	fmt.Fprintf(&b, "invitation %d for %s could not be accepted: %s failed (%s). ", inv.ID, inv.Email, step, invitationAcceptCause(cause))
+	fmt.Fprintf(&b, "invitation %d for %s could not be accepted: %s failed (%s). ", inv.ID, inv.Email, step, invitationAcceptAuditCause(cause))
 	if step != invitationAcceptStepConsume {
 		if reverted {
 			b.WriteString("Every role it had granted was reverted. ")
@@ -794,7 +824,8 @@ func (c *KeyorixCore) abandonInvitationAccept(ctx context.Context, inv *models.P
 	}
 	msg := b.String()
 	c.auditProjectScopedFailed(ctx, "invitation.accept_failed", user.ID, inv.ProjectID, msg)
-	return fmt.Errorf("%w: %s", ErrInvitationAcceptAbandoned, msg)
+	// The returned error also names the cause; the audit row names it only by a fixed text.
+	return fmt.Errorf("%w: %s Cause: %s", ErrInvitationAcceptAbandoned, msg, invitationAcceptCause(cause))
 }
 
 // removeInvitationAcceptAccount soft-deletes the account an invitation accept created
@@ -841,20 +872,32 @@ func (c *KeyorixCore) removeInvitationAcceptAccount(ctx context.Context, inv *mo
 	if derr == nil {
 		return true
 	}
+	log.Printf("SECURITY: invitation %d: cleaning up the account of user %d failed: %v", inv.ID, user.ID, derr)
 	c.auditProjectScopedFailed(ctx, "invitation.accept_orphaned_account_cleanup_failed", user.ID, inv.ProjectID,
-		fmt.Sprintf("invitation %d: %s -- AND cleaning up the resulting account also failed: %v -- MANUAL CLEANUP REQUIRED (delete or complete this account by hand, or the invitee is stuck)",
-			inv.ID, what, derr))
+		fmt.Sprintf("invitation %d: %s -- AND cleaning up the resulting account also failed -- MANUAL CLEANUP REQUIRED (delete or complete this account by hand, or the invitee is stuck)",
+			inv.ID, what))
 	return false
 }
 
-// invitationAcceptCause names a failing step's error for abandonInvitationAccept's
-// message. A grant refused by the audit log says so in its own words: its error
-// text ("nothing was changed, retry") is true of that one grant, not of the accept.
+// invitationAcceptCause names a failing step's error for the error abandonInvitationAccept
+// returns. A grant refused by the audit log says so in its own words: its error text
+// ("nothing was changed, retry") is true of that one grant, not of the accept. Any other
+// error is named by its text (logged and returned, never audited).
 func invitationAcceptCause(err error) string {
 	if errors.Is(err, ErrMutationAuditUnavailable) {
 		return "the audit log could not record the grant"
 	}
 	return err.Error()
+}
+
+// invitationAcceptAuditCause is invitationAcceptCause for the invitation.accept_failed and
+// account-cleanup audit rows: any other error's text stays in the server log, since it can
+// come from storage and quote row data (INV-CORE-audit-description-no-external-error-text).
+func invitationAcceptAuditCause(err error) string {
+	if errors.Is(err, ErrMutationAuditUnavailable) {
+		return "the audit log could not record the grant"
+	}
+	return "an internal error, see the server log"
 }
 
 // expireInvitationIfOverdue lazily marks an invitation expired when it is still

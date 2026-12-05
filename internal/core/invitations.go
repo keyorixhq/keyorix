@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"time"
 
@@ -670,8 +671,9 @@ func (c *KeyorixCore) revokeInvitationGrants(ctx context.Context, inv *models.Pr
 	}
 	// Project-scoped invite: revert the single project membership/role.
 	if err := c.RemoveProjectMember(ctx, 0, inv.ProjectID, userID); err != nil && !errors.Is(err, ErrNotProjectMember) {
+		log.Printf("SECURITY: invitation %d: failed to revert project role %q granted to user %d: %v", inv.ID, inv.Role, userID, err)
 		c.auditProjectScopedFailed(ctx, eventInvitationRaceRevokeFailed, userID, inv.ProjectID,
-			fmt.Sprintf("failed to revert project role %q granted to user %d by invitation %d: %v — MANUAL CLEANUP REQUIRED", inv.Role, userID, inv.ID, err))
+			fmt.Sprintf("failed to revert project role %q granted to user %d by invitation %d — MANUAL CLEANUP REQUIRED", inv.Role, userID, inv.ID))
 		return false
 	}
 	return c.revokeInvitationMembershipRow(ctx, inv, inv.ProjectID, userID)
@@ -691,8 +693,9 @@ func (c *KeyorixCore) revokeInvitationGrants(ctx context.Context, inv *models.Pr
 // live row could not be revoked.
 func (c *KeyorixCore) revokeInvitationMembershipRow(ctx context.Context, inv *models.ProjectInvitation, projectID, userID uint) (complete bool) {
 	fail := func(err error) bool {
+		log.Printf("SECURITY: invitation %d: failed to revoke the membership of user %d in project %d: %v", inv.ID, userID, projectID, err)
 		c.auditProjectScopedFailed(ctx, eventInvitationRaceRevokeFailed, userID, projectID,
-			fmt.Sprintf("failed to revoke the membership of user %d in project %d made by invitation %d: %v — MANUAL CLEANUP REQUIRED", userID, projectID, inv.ID, err))
+			fmt.Sprintf("failed to revoke the membership of user %d in project %d made by invitation %d — MANUAL CLEANUP REQUIRED", userID, projectID, inv.ID))
 		return false
 	}
 	complete = true
@@ -729,8 +732,9 @@ func (c *KeyorixCore) revokeSystemRoleGrant(ctx context.Context, inv *models.Pro
 		return true
 	}
 	fail := func(err error) bool {
+		log.Printf("SECURITY: invitation %d: failed to revert system role %q granted to user %d: %v", inv.ID, inv.SystemRole, userID, err)
 		c.auditProjectScopedFailed(ctx, eventInvitationRaceRevokeFailed, userID, 0,
-			fmt.Sprintf("failed to revert system role %q granted to user %d by invitation %d: %v — MANUAL CLEANUP REQUIRED", inv.SystemRole, userID, inv.ID, err))
+			fmt.Sprintf("failed to revert system role %q granted to user %d by invitation %d — MANUAL CLEANUP REQUIRED", inv.SystemRole, userID, inv.ID))
 		return false
 	}
 	role, err := c.storage.GetRoleByName(ctx, inv.SystemRole)
@@ -761,8 +765,9 @@ func (c *KeyorixCore) revokeAssignmentGrants(ctx context.Context, inv *models.Pr
 	complete := true
 	for _, a := range assignments {
 		if err := c.RemoveProjectMember(ctx, 0, a.ProjectID, userID); err != nil && !errors.Is(err, ErrNotProjectMember) {
+			log.Printf("SECURITY: invitation %d: failed to revert project assignment %q (project %d) granted to user %d: %v", inv.ID, a.Role, a.ProjectID, userID, err)
 			c.auditProjectScopedFailed(ctx, eventInvitationRaceRevokeFailed, userID, a.ProjectID,
-				fmt.Sprintf("failed to revert project assignment %q granted to user %d by invitation %d: %v — MANUAL CLEANUP REQUIRED", a.Role, userID, inv.ID, err))
+				fmt.Sprintf("failed to revert project assignment %q granted to user %d by invitation %d — MANUAL CLEANUP REQUIRED", a.Role, userID, inv.ID))
 			complete = false
 			continue
 		}

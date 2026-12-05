@@ -96,8 +96,8 @@ func TestNotifyBreakGlassAdmins_PanicListingMembers_StillReturnsNilAndAudits(t *
 
 	require.Len(t, spy.auditEvents, 1)
 	assert.Equal(t, EventBreakGlassNotifyPanicked, spy.auditEvents[0].EventType)
-	assert.Contains(t, spy.auditEvents[0].Description, "simulated ListProjectMembers panic",
-		"the audit event must include the panic value, not just a generic message")
+	assert.NotContains(t, spy.auditEvents[0].Description, "simulated ListProjectMembers panic",
+		"the panic value stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 	assert.Contains(t, spy.auditEvents[0].Description, "break-glass admin notification failed")
 }
 
@@ -114,7 +114,7 @@ func TestNotifyBreakGlassAdmins_PanicInNotifyFanOut_StillReturnsNilAndAudits(t *
 
 	require.Len(t, spy.auditEvents, 1)
 	assert.Equal(t, EventBreakGlassNotifyPanicked, spy.auditEvents[0].EventType)
-	assert.Contains(t, spy.auditEvents[0].Description, "simulated CreateNotification panic")
+	assert.NotContains(t, spy.auditEvents[0].Description, "simulated CreateNotification panic", "the failure text stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 }
 
 func TestNotifyBreakGlassAdmins_NoPanic_NormalPathUnchanged(t *testing.T) {
