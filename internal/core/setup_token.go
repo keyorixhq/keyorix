@@ -225,7 +225,7 @@ func (c *KeyorixCore) ValidateSetupToken(ctx context.Context, raw, expectedPurpo
 	}
 	// Purpose-scoping: the token may only drive the flow it was minted for.
 	if tok.Purpose != expectedPurpose {
-		return nil, fmt.Errorf("%s: setup token purpose mismatch", i18n.T("ErrorValidation", nil))
+		return nil, refuseSetup(errSetupRefusedWrongFlow, fmt.Errorf("%s: setup token purpose mismatch", i18n.T("ErrorValidation", nil)))
 	}
 	return tok, nil
 }
@@ -243,7 +243,7 @@ func (c *KeyorixCore) inspectActiveSetupToken(ctx context.Context, raw string) (
 			// depend on it), but the transport hands the login slot back.
 			return nil, &setupNotEvaluatedError{msg: fmt.Sprintf("%s: invalid setup token", i18n.T("ErrorNotFound", nil))}
 		}
-		return nil, fmt.Errorf("%s: invalid setup token", i18n.T("ErrorNotFound", nil))
+		return nil, refuseSetup(errSetupRefusedUnknownLink, fmt.Errorf("%s: invalid setup token", i18n.T("ErrorNotFound", nil)))
 	}
 
 	// Lazy expiry: an active token past its TTL is flipped to expired on read.
@@ -253,10 +253,10 @@ func (c *KeyorixCore) inspectActiveSetupToken(ctx context.Context, raw string) (
 	// independent steps that can silently drift apart (#1622).
 	if tok.State == SetupTokenActive && c.now().After(tok.ExpiresAt) {
 		_ = c.expireSetupToken(ctx, tok)
-		return nil, fmt.Errorf("%s: setup token expired", i18n.T("ErrorNotFound", nil))
+		return nil, refuseSetup(errSetupRefusedExpiredLink, fmt.Errorf("%s: setup token expired", i18n.T("ErrorNotFound", nil)))
 	}
 	if tok.State != SetupTokenActive {
-		return nil, fmt.Errorf("%s: setup token is %s", i18n.T("ErrorNotFound", nil), tok.State)
+		return nil, refuseSetup(errSetupRefusedInactiveLink, fmt.Errorf("%s: setup token is %s", i18n.T("ErrorNotFound", nil), tok.State))
 	}
 	return tok, nil
 }

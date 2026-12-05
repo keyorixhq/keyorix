@@ -1236,7 +1236,7 @@ func (c *KeyorixCore) notifyBreakGlassAdmins(ctx context.Context, actorID, proje
 	defer func() {
 		if r := recover(); r != nil {
 			c.auditProjectScopedFailed(ctx, EventBreakGlassNotifyPanicked, actorID, projectID,
-				fmt.Sprintf("break-glass admin notification failed: panic notifying project %d admins: %v — emergency access is active but admins may not have been alerted, review manually", projectID, r))
+				fmt.Sprintf("break-glass admin notification failed: panic notifying project %d admins — emergency access is active but admins may not have been alerted, review manually", projectID))
 			log.Printf("SECURITY: notifyBreakGlassAdmins panicked for project %d (break-glass grant already committed and audited): %v\n%s", projectID, r, debug.Stack())
 			err = nil
 		}

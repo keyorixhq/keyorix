@@ -192,8 +192,9 @@ func (c *KeyorixCore) revokeUndeliveredStepUpGrant(ctx context.Context, grant *m
 		// reach (and consume) a reauth grant.
 		live, err := c.storage.GetActiveMFAStepUpGrant(ctx, grant.UserID, models.MFAStepUpPurposeRestrictedSecretRead, c.authEffectiveNow())
 		if err != nil {
+			log.Printf("SECURITY: the MFA step-up grant write for user %d failed, and whether it landed could not be checked: %v", grant.UserID, err)
 			c.writeAuditEventFailed(ctx, EventUndeliveredStepUpGrantUnresolved, &uid, nil, "",
-				fmt.Sprintf("the MFA step-up grant write for user %d failed, and whether it landed could not be checked: %v; a live grant the step-up was denied may exist", grant.UserID, err))
+				fmt.Sprintf("the MFA step-up grant write for user %d failed, and whether it landed could not be checked; a live grant the step-up was denied may exist", grant.UserID))
 			return err
 		}
 		if live == nil || (grant.ID == 0 && live.CreatedAt.Before(started)) {
@@ -207,8 +208,9 @@ func (c *KeyorixCore) revokeUndeliveredStepUpGrant(ctx context.Context, grant *m
 				fmt.Sprintf("the MFA step-up grant write for user %d failed after its grant %d landed; the undelivered grant was consumed", grant.UserID, live.ID))
 			return nil
 		}); err != nil {
+			log.Printf("SECURITY: the MFA step-up grant write for user %d failed after its grant %d landed, and consuming it failed: %v", grant.UserID, live.ID, err)
 			c.writeAuditEventFailed(ctx, EventUndeliveredStepUpGrantUnresolved, &uid, nil, "",
-				fmt.Sprintf("the MFA step-up grant write for user %d failed after its grant %d landed, and consuming it failed: %v; the grant is live although the step-up was denied", grant.UserID, live.ID, err))
+				fmt.Sprintf("the MFA step-up grant write for user %d failed after its grant %d landed, and consuming it failed; the grant is live although the step-up was denied", grant.UserID, live.ID))
 			return err
 		}
 		return nil

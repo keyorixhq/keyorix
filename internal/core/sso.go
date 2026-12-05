@@ -974,8 +974,8 @@ type ssoReconcileReport struct {
 	// scopeBlocked counts mapped grants refused because the role is project-tier
 	// and the mapping grants at the global scope (#3546).
 	scopeBlocked int
-	// failures names every step that did not apply, e.g.
-	// `remove group 42 "idp-admins": <cause>`.
+	// failures names every step that did not apply, e.g. `remove group 42
+	// "idp-admins"`: the step only, its cause goes to the server log (fail).
 	failures []string
 	// lastAdmin: one of the failed steps was a removal the install's last-admin
 	// guard refused (storage.ErrWouldStrandLastAdmin).
@@ -987,7 +987,10 @@ type ssoReconcileReport struct {
 }
 
 func (r *ssoReconcileReport) fail(step string, removal bool, cause error) {
-	r.failures = append(r.failures, step+": "+cause.Error())
+	// the step only: its cause can be a storage error quoting row data, and the list is
+	// written to the refusal's audit row (INV-CORE-audit-description-no-external-error-text)
+	r.failures = append(r.failures, step)
+	log.Printf("SECURITY: SSO reconcile step %q failed: %v", step, cause)
 	err := fmt.Errorf("%w: %s: %w", ErrSSOReconcileIncomplete, step, cause)
 	switch {
 	case errors.Is(cause, storage.ErrWouldStrandLastAdmin):

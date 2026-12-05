@@ -147,6 +147,7 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 			Value: keyJSON,
 			Err: fmt.Errorf("gcp-service-account: rotated %q but failed to delete prior key(s) %v (the old key is still live and must be removed manually): %w",
 				ref, undeleted, lastErr),
+			Leftover: undeleted,
 		}
 	}
 	return keyJSON, nil

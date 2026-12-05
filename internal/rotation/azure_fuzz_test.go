@@ -89,7 +89,7 @@ func FuzzAzureGenerateUpstreamRef(f *testing.F) {
 				secret, rerr = azureWith2(failing, "app-").GenerateUpstream(context.Background(), ref)
 			})
 			var pe *PartialRotationError
-			if rerr == nil || !errors.As(rerr, &pe) || pe.Value != "n3w-secret" || secret != "" {
+			if rerr == nil || !errors.As(rerr, &pe) || pe.Value != "n3w-secret" || secret != "" || len(pe.Leftover) == 0 {
 				t.Fatalf("revoke failure not reported as PartialRotationError carrying the new secret: secret=%q err=%v", secret, rerr)
 			}
 			empty := &fakeAzure{newSecret: "", existing: []string{"k1"}}

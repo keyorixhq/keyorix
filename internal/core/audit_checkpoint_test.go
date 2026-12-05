@@ -491,6 +491,7 @@ func TestAuditCheckpoint_NoRebaselineOverCorruptedSignature(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, written)
 	assert.Contains(t, err.Error(), "tampered with, not rotated")
+	assert.NotContains(t, err.Error(), `"v1"`, "the tampered row's key_version is not quoted into the refusal")
 
 	var n int64
 	require.NoError(t, db.Model(&models.AuditCheckpoint{}).Count(&n).Error)
@@ -632,6 +633,11 @@ func TestAuditCheckpoint_ForgedKeyVersionHighWaterDetected(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, v.Valid, "a forged high-water mark claiming an arbitrary key_version must not bypass anti-rollback")
 	assert.Contains(t, v.CheckpointReason, "high-water mark")
+	assert.Contains(t, v.CheckpointReason, "unverifiable key_version claim")
+	// The claimed key_version is a value of the forged row: the reason, which reaches
+	// audit rows, names the claim without quoting it
+	// (INV-CORE-audit-description-no-external-error-text).
+	assert.NotContains(t, v.CheckpointReason, "fabricated-v99")
 }
 
 // When an external-notary trust root is configured, the latest checkpoint's stored

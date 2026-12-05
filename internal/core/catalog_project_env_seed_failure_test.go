@@ -73,7 +73,8 @@ func TestCreateProject_PartialEnvironmentSeedFailure_AuditedAndRecoverable(t *te
 	require.Len(t, seedFailedEvents, 1, "exactly one seed-failure audit event, for the one environment that failed")
 	assert.Equal(t, project.ID, *seedFailedEvents[0].ProjectID)
 	assert.Contains(t, seedFailedEvents[0].Description, "staging")
-	assert.Contains(t, seedFailedEvents[0].Description, "injected fault: CreateEnvironment staging")
+	assert.Contains(t, seedFailedEvents[0].Description, "the environment could not be created")
+	assert.NotContains(t, seedFailedEvents[0].Description, "injected fault: CreateEnvironment staging", "the failure text stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 	assert.Contains(t, seedFailedEvents[0].Description, "POST /projects",
 		"the audit description must point at the recovery path, not just name the gap")
 

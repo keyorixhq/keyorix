@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -144,15 +145,23 @@ func (c *KeyorixCore) validateSoDReferenceIsLiveViolation(ctx context.Context, c
 	}
 	report, err := c.DetectSoDViolations(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to validate SoD violation reference: %w", err)
+		return fmt.Errorf("%w: %w", errSoDReferenceUnvalidated, err)
 	}
 	for _, v := range report.Violations {
 		if v.Reference == reference {
 			return nil
 		}
 	}
-	return fmt.Errorf("reference %q does not match any currently-detected SoD violation (see GET /sod/violations for a valid reference)", reference)
+	return fmt.Errorf("reference %q %w", reference, errSoDReferenceNotLive)
 }
+
+// The two ways validateSoDReferenceIsLiveViolation refuses, told apart by errors.Is so the
+// approval's audit row can say which without repeating the error's text (the scan error can
+// be a storage error quoting row data; INV-CORE-audit-description-no-external-error-text).
+var (
+	errSoDReferenceNotLive     = errors.New("does not match any currently-detected SoD violation (see GET /sod/violations for a valid reference)")
+	errSoDReferenceUnvalidated = errors.New("failed to validate SoD violation reference")
+)
 
 // CreateRiskException records a governed, time-bound acceptance of a control gap.
 // actorID is the accepting owner; expiresAt must be in the future. The exception
@@ -407,8 +416,17 @@ func (c *KeyorixCore) ApproveRiskException(ctx context.Context, actorID uint, ac
 	// different approver reviews it — a stale or bogus reference must not be
 	// rubber-stamped either.
 	if err := c.validateSoDReferenceIsLiveViolation(ctx, e.Category, e.Reference); err != nil {
+		log.Printf("risk exception %d approval denied: SoD reference no longer validates: %v", id, err)
+		// Fixed wording per refusal; the scan error's text stays in the log above.
+		why := "its SoD violation reference was refused"
+		switch {
+		case errors.Is(err, errSoDReferenceNotLive):
+			why = "its SoD violation reference no longer matches a live violation"
+		case errors.Is(err, errSoDReferenceUnvalidated):
+			why = "its SoD violation reference could not be validated (the SoD violation scan failed)"
+		}
 		c.writeAuditEventFailed(ctx, EventRiskExceptionApproved, actorPtr(actorID), nil, "",
-			fmt.Sprintf("risk exception %d approval DENIED: %v", id, err))
+			fmt.Sprintf("risk exception %d approval DENIED: %s", id, why))
 		return err
 	}
 	now := c.now()

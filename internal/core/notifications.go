@@ -269,7 +269,7 @@ func (c *KeyorixCore) runPostCommitNotificationFor(ctx context.Context, step str
 		sid = &s
 	}
 	c.writeAuditEventFailedFull(ctx, auditNotificationFailed, &aid, sid, pid, "",
-		fmt.Sprintf("%s: notification for %s was not delivered: %v", step, subject.what, failure))
+		fmt.Sprintf("%s: notification for %s was not delivered", step, subject.what))
 }
 
 // upgradeReminder overwrites Title/Message/Severity on an existing unread
