@@ -1,0 +1,4 @@
+go test fuzz v1
+byte('ì')
+uint16(1119)
+[]byte("0")
