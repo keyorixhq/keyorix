@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -139,8 +138,10 @@ func (h *GroupHandler) RemoveGroupMember(w http.ResponseWriter, r *http.Request)
 	}
 	if err := h.coreService.RemoveUserFromGroup(r.Context(), userCtx.UserID, uint(userID), uint(groupID), projectID); err != nil {
 		log.Printf("Error removing group member: %v", err)
-		if strings.Contains(err.Error(), "refusing to remove the last member") {
-			sendError(w, "Conflict", err.Error(), http.StatusConflict, nil)
+		// The last-administrator guards' refusal is typed (as in scim_errors.go); the
+		// client gets the sentinel's fixed sentence, never the wrapped text.
+		if errors.Is(err, core.ErrLastAdminGroupGuard) || errors.Is(err, corestorage.ErrWouldStrandLastAdmin) {
+			sendError(w, "Conflict", core.ErrLastAdminGroupGuard.Error(), http.StatusConflict, nil)
 			return
 		}
 		sendError(w, "InternalError", "Failed to remove group member", http.StatusInternalServerError, nil)

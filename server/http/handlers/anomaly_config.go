@@ -8,9 +8,10 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
-	"strings"
 
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
@@ -55,7 +56,7 @@ func UpdateAnomalyConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := coreService.UpdateAnomalyConfig(r.Context(), &cfg, updatedBy, actorID); err != nil {
-		// core.UpdateAnomalyConfig returns a plain (unwrapped) validation error
+		// core.UpdateAnomalyConfig returns a typed (core.ErrValidation) error
 		// from validateAnomalyConfig when a knob exceeds its ceiling (#G44) --
 		// e.g. "lookback_days exceeds the maximum of 365" -- before ever
 		// reaching storage. That's caller input error, not a server failure;
@@ -64,7 +65,7 @@ func UpdateAnomalyConfig(w http.ResponseWriter, r *http.Request) {
 		// secrets_bulk_rotate.go's BulkRotateSecrets/catalog.go's
 		// CloneEnvironment string-matching their own core layer's validation
 		// errors.
-		if strings.Contains(err.Error(), "exceeds the maximum") {
+		if errors.Is(err, core.ErrValidation) {
 			sendError(w, "BadRequest", err.Error(), http.StatusBadRequest, nil)
 			return
 		}

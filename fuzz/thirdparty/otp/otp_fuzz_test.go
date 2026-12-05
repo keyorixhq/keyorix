@@ -28,6 +28,8 @@ func FuzzOTPURLRoundTrip(f *testing.F) {
 	f.Add("otpauth://hotp/ACME%20Co:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&counter=0&digits=8")
 	f.Add("otpauth://totp/foo?secret=JBSWY3DPEHPK3PXP&unknown=param&digits=7&algorithm=SHA512")
 	f.Add("otpauth://totp/:name?secret=JBSWY3DPEHPK3PXP") // empty issuer label
+	f.Add("/%2F 0")                                       // fuzz-corpus intake ec996f99a764: not an otpauth URL, net/url round-trip quirk, must be skipped
+	f.Add("otpauth://totp//%2F 0?secret=JBSWY3DPEHPK3PXP")
 	f.Fuzz(func(t *testing.T, url string) {
 		var k1 *otp.Key
 		var err error
@@ -36,6 +38,15 @@ func FuzzOTPURLRoundTrip(f *testing.F) {
 		})
 		if err != nil || k1 == nil {
 			return // not a valid otpauth URL; nothing to round-trip
+		}
+		// NewKeyFromURL is only url.Parse: it accepts any string, not just otpauth URLs. For
+		// input that is not an otpauth URL the property is net/url's, not the library's:
+		// url.Parse("/%2F 0") keeps an unescaped space in RawPath, URL.String falls back to
+		// the default escaping of Path and gives "//%200", which parses as an authority.
+		// Nothing in Keyorix feeds such a string to the library, so scope the oracle to the
+		// shape it is meant for.
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(url)), "otpauth://") {
+			return
 		}
 		ser := k1.URL()
 		var k2 *otp.Key

@@ -338,7 +338,10 @@ func (h *ShareHandler) ListGroupSharedSecrets(w http.ResponseWriter, r *http.Req
 
 	secrets, err := h.coreService.ListGroupSharedSecrets(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), uint(groupID))
 	if err != nil {
-		if strings.Contains(err.Error(), "permission") || strings.Contains(err.Error(), "not authorized") {
+		// core's refusal is typed; its text is core's fixed sentence. A storage error
+		// core wrapped can contain "permission" too (a driver's "permission denied for
+		// table ..."), so the text is never the test.
+		if errors.Is(err, core.ErrPermissionDenied) {
 			h.sendError(w, "Forbidden", err.Error(), http.StatusForbidden, nil)
 			return
 		}
@@ -376,7 +379,10 @@ func (h *ShareHandler) ListGroupShares(w http.ResponseWriter, r *http.Request) {
 
 	shares, err := h.coreService.ListGroupShares(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), uint(groupID))
 	if err != nil {
-		if strings.Contains(err.Error(), "permission") || strings.Contains(err.Error(), "not authorized") {
+		// core's refusal is typed; its text is core's fixed sentence. A storage error
+		// core wrapped can contain "permission" too (a driver's "permission denied for
+		// table ..."), so the text is never the test.
+		if errors.Is(err, core.ErrPermissionDenied) {
 			h.sendError(w, "Forbidden", err.Error(), http.StatusForbidden, nil)
 			return
 		}
