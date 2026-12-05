@@ -12,8 +12,8 @@ import (
 // The `environment:` setting is a deployment label shown in system info (and the
 // value "development" also switches CORS to the localhost dev origins). Every
 // shipped server config says "production": the same value `admin init` writes
-// (configs/dev_template_test.go pins that). The demo stack runs `admin init --dev`
-// (scripts/demo/up.sh), so it gets the --dev value pinned there.
+// (configs/dev_template_test.go pins that). The demo stack runs `admin init
+// --certificates private-ca` (scripts/demo/up.sh), so it gets that same value.
 func environmentOf(t *testing.T, body []byte) string {
 	t.Helper()
 	var doc struct {
@@ -48,14 +48,19 @@ func TestShippedHelmConfig_EnvironmentIsProduction(t *testing.T) {
 	}
 }
 
-func TestDemoUp_UsesAdminInitDev(t *testing.T) {
-	// The demo config comes from `admin init --dev`, so its environment label is
-	// whatever configs.DevConfigTemplate writes (pinned in configs/).
+func TestDemoUp_ConfigComesFromAdminInit(t *testing.T) {
+	// The demo config comes from `admin init --certificates private-ca` (DEMO-TLS-1: the
+	// secure template, served over TLS; before it `admin init --dev`), so its environment
+	// label is the template's "production" (pinned in configs/). up.sh never sets
+	// environment: itself.
 	body, err := os.ReadFile(filepath.Join("..", "scripts", "demo", "up.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "admin init --dev") {
-		t.Fatal("scripts/demo/up.sh no longer creates its config with `admin init --dev`; give the demo config an explicit non-\"development\" environment")
+	if !strings.Contains(string(body), "admin init --config keyorix.yaml --certificates private-ca") {
+		t.Fatal("scripts/demo/up.sh no longer creates its config with `admin init --certificates private-ca`; give the demo config an explicit non-\"development\" environment")
+	}
+	if strings.Contains(string(body), "environment:") {
+		t.Fatal("scripts/demo/up.sh writes an environment: line; the demo's environment must stay the init template's")
 	}
 }
