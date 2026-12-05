@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -71,7 +72,9 @@ func observeTransportCertificate(cfg *config.Config, buildVersion string, soften
 		case errors.Is(err, servercert.ErrNoServedCertificate):
 			l.Unobservable = "the listener registered no certificate source this server can read"
 		case err != nil:
-			l.Unobservable = err.Error()
+			// The source's own error stays in the server log, not in the posture detail.
+			log.Printf("transport-certificate: the %s listener's certificate source failed: %v", listener, err)
+			l.Unobservable = "the certificate source returned an error (cause in the server log)"
 		default:
 			l.Certificate = transportCertificate(leaf, certs.Names)
 		}

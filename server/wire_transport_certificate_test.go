@@ -132,12 +132,13 @@ func TestObserveTransportCertificate_EachSource(t *testing.T) {
 			t.Fatalf("observation %+v, want an auto_cert explanation", o)
 		}
 	})
-	t.Run("a source that fails is unobservable, with its error", func(t *testing.T) {
+	t.Run("a source that fails is unobservable, its own error kept out of the detail", func(t *testing.T) {
 		o := observeTransportCertificate(tlsConfig(config.CertSourcePrivateCA, "keyorix.lab.example"), "v0.99.0", false, func(string) (*x509.Certificate, error) {
-			return nil, errors.New("private CA: no server certificate is available")
+			return nil, errors.New("private CA: no server certificate is available at /var/lib/keyorix/ca")
 		})
-		if l := onlyListener(t, o); l.Certificate != nil || !strings.Contains(l.Unobservable, "no server certificate is available") {
-			t.Fatalf("observation %+v", o)
+		l := onlyListener(t, o)
+		if l.Certificate != nil || !strings.Contains(l.Unobservable, "certificate source returned an error") || strings.Contains(l.Unobservable, "/var/lib") {
+			t.Fatalf("observation %+v, want the fixed phrase without the source's error text", o)
 		}
 	})
 	t.Run("loopback-only server with TLS off", func(t *testing.T) {

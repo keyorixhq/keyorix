@@ -116,7 +116,7 @@ func transportInventoryInput(cfg *config.Config) []cryptoinventory.TransportInpu
 	for _, listener := range servercert.EnabledTLSListeners(cfg) {
 		t := cryptoinventory.TransportInput{Source: src, Listener: listener, Storage: storage}
 		if leaf, err := servercert.ServedLeafOf(listener); err != nil {
-			t.Err = err.Error()
+			t.Err = transportSourceErrText(listener, err)
 		} else {
 			ci := cryptoinventory.DescribeCertificate(leaf)
 			t.Leaf = &ci
@@ -181,7 +181,9 @@ func cryptoInventoryInputs(ctx context.Context, cfg *config.Config, coreService 
 		t := l.inst.TLS
 		in.TLS = append(in.TLS, cryptoinventory.TLSInput{Name: l.name, CertFile: t.CertFile, KeyFile: t.KeyFile, AutoCert: t.AutoCert})
 	}
-	if tlsOn {
+	// Under proxy the listeners usually serve cleartext behind the proxy; the
+	// inventory still notes that TLS ends there.
+	if tlsOn || cfg.Server.Certificates.Source == config.CertSourceProxy {
 		in.Transport = transportInventoryInput(cfg)
 		if cfg.Server.Certificates.Source == config.CertSourcePrivateCA || cfg.Server.Certificates.Source == config.CertSourceBYO {
 			// The listeners' own cert_file entries are not what is served under
