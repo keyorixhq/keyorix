@@ -131,19 +131,22 @@ func (c *KeyorixCore) LogSecretScheduleDeleted(ctx context.Context, actorID, sec
 		fmt.Sprintf("access schedule deleted for %s", c.auditRef(ctx, c.storage, auditKindSecret, secretID)))
 }
 
-// validateScheduleParams checks the schedule parameters before persistence.
+// validateScheduleParams checks the schedule parameters before persistence. Every
+// refusal matches ErrValidation: the handler reflects a refusal's text to the caller by
+// that sentinel, never by looking for these words in the text (a storage error's text
+// can contain them too).
 func validateScheduleParams(days string, startHour, endHour int, timezone string) error {
 	if startHour < 0 || startHour > 23 {
-		return fmt.Errorf("start_hour must be in [0, 23], got %d", startHour)
+		return validationErrorf("start_hour must be in [0, 23], got %d", startHour)
 	}
 	if endHour < 1 || endHour > 24 {
-		return fmt.Errorf("end_hour must be in [1, 24], got %d", endHour)
+		return validationErrorf("end_hour must be in [1, 24], got %d", endHour)
 	}
 	if endHour <= startHour {
-		return fmt.Errorf("end_hour (%d) must be greater than start_hour (%d)", endHour, startHour)
+		return validationErrorf("end_hour (%d) must be greater than start_hour (%d)", endHour, startHour)
 	}
 	if _, err := time.LoadLocation(timezone); err != nil {
-		return fmt.Errorf("invalid timezone %q: %w", timezone, err)
+		return validationErrorf("invalid timezone %q: %w", timezone, err)
 	}
 	if days != "*" {
 		// #G44: bound the string before splitting — 7 distinct days ("1,2,3,4,5,6,7")
@@ -151,12 +154,12 @@ func validateScheduleParams(days string, startHour, endHour int, timezone string
 		// drives an unbounded number of strconv.Atoi calls below.
 		const maxAllowedDaysLen = 64
 		if len(days) > maxAllowedDaysLen {
-			return fmt.Errorf("days exceeds the maximum length of %d characters", maxAllowedDaysLen)
+			return validationErrorf("days exceeds the maximum length of %d characters", maxAllowedDaysLen)
 		}
 		for part := range strings.SplitSeq(days, ",") {
 			d, err := strconv.Atoi(strings.TrimSpace(part))
 			if err != nil || d < 1 || d > 7 {
-				return fmt.Errorf("invalid day %q in days %q: must be integers 1–7 or \"*\"", strings.TrimSpace(part), days)
+				return validationErrorf("invalid day %q in days %q: must be integers 1–7 or \"*\"", strings.TrimSpace(part), days)
 			}
 		}
 	}

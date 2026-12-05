@@ -15,7 +15,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
-	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
@@ -160,7 +159,9 @@ func (h *SecretHandler) RotateSecret(w http.ResponseWriter, r *http.Request) {
 			// trail (secret.rotate_failed / secret.rotate_incomplete) for the outcome.
 			log.Printf("rotation backend error for secret %d: %v", uint(id), err)
 			h.sendError(w, "BackendRotationFailed", "Rotation backend call failed; see server logs for details", http.StatusBadGateway, nil)
-		case strings.Contains(err.Error(), i18n.T("ErrorValidation", nil)):
+		case errors.Is(err, core.ErrSecretInvalidInput), errors.Is(err, core.ErrValidation):
+			// core's typed refusals; the secret read's storage error core wraps can
+			// carry the same "Validation error" prefix, so the text is never the test.
 			h.sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)
 		default:
 			log.Printf("rotate secret %d: unexpected error: %v", uint(id), err)

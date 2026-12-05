@@ -13,12 +13,10 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
-	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
@@ -189,7 +187,7 @@ func (h *PATHandler) CreatePAT(w http.ResponseWriter, r *http.Request) {
 			sendError(w, "BadRequest", core.ErrPATExpiresInPast.Error(), http.StatusBadRequest, nil)
 			return
 		}
-		if strings.Contains(err.Error(), i18n.T("ErrorValidation", nil)) {
+		if errors.Is(err, core.ErrValidation) {
 			sendError(w, "BadRequest", err.Error(), http.StatusBadRequest, nil)
 		} else {
 			log.Printf("CreateOwnPAT storage error for user %d: %v", userCtx.UserID, err)

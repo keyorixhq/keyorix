@@ -1,12 +1,12 @@
 diff --git a/internal/tlsreload/tlsreload.go b/internal/tlsreload/tlsreload.go
-index 5c91649624..6320fc5f89 100644
+index 4c8e76f5..4bbc170d 100644
 --- a/internal/tlsreload/tlsreload.go
 +++ b/internal/tlsreload/tlsreload.go
-@@ -89,6 +89,7 @@ func (r *Reloader) reloadLocked() {
+@@ -150,6 +150,7 @@ func (r *Reloader) reloadLocked() func() {
  	snap, err := r.read()
  	if err != nil {
  		log.Printf("TLS certificate reload: %v (still serving the previous certificate)", err)
 +		r.cert = nil
- 		return
+ 		return nil
  	}
  	if !snap.changedFrom(r.loaded) {

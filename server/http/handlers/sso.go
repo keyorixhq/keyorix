@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -45,40 +44,42 @@ func sanitiseSSOError(code string) string {
 	return "SSO login failed"
 }
 
-// isSafeSSOError reports whether msg is one of the small set of deliberately-
-// crafted, safe messages core.CompleteSSO itself produces without wrapping a
-// lower-layer error. Everything else — an authorization-code exchange failure,
-// an id_token verification failure, or a storage-layer lookup error — wraps a
-// raw error via %w and can carry internal detail (a library's wording, an
-// upstream IdP response fragment, DB/ORM text). Reflecting that verbatim into
-// the redirect fragment the browser receives would leak it to the client
-// (backlog #116), so anything not on this allowlist is sanitized.
+// msgEmailDomainNotAllowed is core's WHOLE domain-allowlist refusal (internal/core
+// sso.go and scim.go); a handler reflects it only on an exact match.
+const msgEmailDomainNotAllowed = "email domain is not on the allowlist"
+
+// safeSSOErrors is the small set of deliberately-crafted, safe messages core's SSO
+// and SAML paths return WITHOUT wrapping a lower-layer error. Each entry is the whole
+// Error() text: an authorization-code exchange failure, an id_token verification
+// failure, a SAML library rejection or a storage-layer lookup error wraps or carries a
+// raw error and can hold internal detail (a library's wording, an upstream IdP
+// response fragment, DB/ORM text), and that text can CONTAIN one of these phrases (an
+// IdP error_description saying "login state expired"). Reflecting it into the redirect
+// fragment the browser receives would leak it to the client (backlog #116,
+// HANDLER-ERRTEXT-MATCH-1), so only an exact match is safe.
+var safeSSOErrors = map[string]bool{
+	errUnknownSSOProvider:                                         true,
+	"unknown SAML provider":                                       true,
+	"invalid or expired login state":                              true,
+	"login state does not match the callback provider":            true,
+	"login state expired":                                         true,
+	"the token response carried no id_token":                      true,
+	"the assertion carried no subject or email":                   true,
+	"no Keyorix account matches this SSO identity":                true,
+	"the IdP returned no email; cannot auto-provision an account": true,
+	msgEmailDomainNotAllowed:                                      true,
+	// #2903: a login refused because the IdP's group/role assertion could not be
+	// fully applied. core returns these as the WHOLE Error() of its refusal
+	// (ssoLoginRefusedError), with the storage cause kept only in the Unwrap chain.
+	core.SSOMsgGroupReconcileRefused:   true,
+	core.SSOMsgRoleReconcileRefused:    true,
+	core.SSOMsgLastAdminRemovalRefused: true,
+}
+
+// isSafeSSOError reports whether msg is exactly one of safeSSOErrors. A message that
+// merely contains one of them (a wrapped upstream error) is not safe.
 func isSafeSSOError(msg string) bool {
-	for _, safe := range []string{
-		errUnknownSSOProvider,
-		"unknown SAML provider",
-		"invalid or expired login state",
-		"login state does not match the callback provider",
-		"login state expired",
-		"the token response carried no id_token",
-		"the assertion carried no subject or email",
-		"no Keyorix account matches this SSO identity",
-		"the IdP returned no email; cannot auto-provision an account",
-		errDomainNotAllowed,
-		// #2903: a login refused because the IdP's group/role assertion could
-		// not be fully applied. Safe because core returns these as the WHOLE
-		// Error() of its refusal (ssoLoginRefusedError), with the storage cause
-		// kept only in the Unwrap chain -- a substring match on a message that
-		// had the cause appended would reflect that cause too.
-		core.SSOMsgGroupReconcileRefused,
-		core.SSOMsgRoleReconcileRefused,
-		core.SSOMsgLastAdminRemovalRefused,
-	} {
-		if strings.Contains(msg, safe) {
-			return true
-		}
-	}
-	return false
+	return safeSSOErrors[msg]
 }
 
 // ListSSOProviders handles GET /auth/sso/providers — the enabled provider names, so
@@ -101,7 +102,7 @@ func (h *AuthHandler) BeginSSO(w http.ResponseWriter, r *http.Request) {
 	authURL, err := h.coreService.BeginSSO(r.Context(), provider, r.URL.Query().Get("return_to"))
 	if err != nil {
 		msg := err.Error()
-		if !strings.Contains(msg, errUnknownSSOProvider) {
+		if msg != errUnknownSSOProvider {
 			log.Printf("Error beginning SSO login via provider %q: %v", provider, err)
 			msg = clientSafe(err)
 		}
