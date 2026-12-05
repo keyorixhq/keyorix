@@ -159,8 +159,13 @@ func TestTransportCertificate_HTTPAutoCertGRPCFileIsUnknown(t *testing.T) {
 	forgetServedListeners(t)
 	now := time.Now()
 	grpcCert, grpcKey := writeListenerPair(t, "grpc.example", now.Add(-time.Hour), now.Add(90*24*time.Hour))
-	cfg := legacyBothListeners("", "", grpcCert, grpcKey)
-	cfg.Server.HTTP.TLS.AutoCert = true
+	cfg := legacyBothListeners(grpcCert, grpcKey, grpcCert, grpcKey)
+	// HTTP first served the gRPC pair from a file; a rebuild on auto_cert must
+	// forget that hook rather than keep reporting the old certificate.
+	if _, err := createHTTPTLSConfig(cfg, servercert.Events{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.HTTP.TLS = config.TLSConfig{Enabled: true, AutoCert: true}
 
 	httpTLS, err := createHTTPTLSConfig(cfg, servercert.Events{})
 	if err != nil || httpTLS != nil {

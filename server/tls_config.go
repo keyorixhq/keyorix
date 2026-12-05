@@ -21,7 +21,10 @@ func createHTTPTLSConfig(cfg *config.Config, ev servercert.Events) (*tls.Config,
 	if cfg.Server.HTTP.TLS.AutoCert && cfg.Server.Certificates.Source != config.CertSourceBYO {
 		// AutoCert mode builds its tls.Config separately, from the autocert.Manager
 		// (see buildAutoCertTLSConfig) — it still gets the same hardening applied.
-		// Under source byo, servercert refuses auto_cert below.
+		// Under source byo, servercert refuses auto_cert below. Its certificate is
+		// issued on demand, so no hook is recorded for the compliance control and
+		// the CBOM to read (an earlier one is forgotten).
+		servercert.RegisterServed("HTTP", nil)
 		return nil, nil
 	}
 

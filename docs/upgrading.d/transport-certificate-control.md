@@ -6,6 +6,13 @@ area Cryptography). It judges the certificate the server itself presents, read f
 certificate source, and it is separate from "Certificate expiry hygiene", which covers
 certificate-typed secrets.
 
+Every enabled TLS listener (HTTP and gRPC) is read on its own, because each can serve a different
+certificate (under the legacy source, each listener's own `tls.cert_file`). The worst verdict wins
+and the detail names the listener: a healthy HTTP certificate beside an expired gRPC one is a Gap,
+and a listener whose certificate cannot be read ahead of a handshake (HTTP `auto_cert`) makes the
+control Unknown, never Pass. The certificate is read on every request; the Compliance page reuses
+its reading for up to a minute.
+
 What you will see, by `server.certificates.source`:
 
 | Source | Control |
@@ -29,6 +36,6 @@ set `server.certificates.source: proxy` with `server.http.trusted_proxies` when 
 proxy is in front.
 
 The crypto inventory (`GET /api/v1/compliance/crypto-inventory`, also as CBOM with `?format=cbom`)
-lists the same certificate as the asset `tls.transport` (algorithm, key size, not-after) for the
-`private-ca` and `byo` sources, in place of the per-listener entries read from `cert_file`, which
+lists the same certificates, one asset per enabled TLS listener (`tls.transport.http`,
+`tls.transport.grpc`: algorithm, key size, not-after), for the `private-ca` and `byo` sources, in place of the per-listener entries read from `cert_file`, which
 are not what those sources serve. It never contains a private key or a fingerprint.
