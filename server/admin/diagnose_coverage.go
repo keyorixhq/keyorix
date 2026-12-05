@@ -81,7 +81,7 @@ func init() {
 		"wireSetupTokenTTL", "wireSessionTTLs", "wireDynamicSecretsStep", "wireBreakGlass",
 		"wireDualControl", "wireClassification", "wireRetentionPolicy", "wireRecertificationCadence",
 		"wireCredentialDelivery", "wireOIDCFederation", "wireAuditHighWaterWitness", "wireWebAuthn",
-		"wireLicenseGate",
+		"wireLicenseGate", "wireTransportCertificate",
 	)
 }
 
