@@ -28,7 +28,7 @@ func FuzzOTPURLRoundTrip(f *testing.F) {
 	f.Add("otpauth://hotp/ACME%20Co:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&counter=0&digits=8")
 	f.Add("otpauth://totp/foo?secret=JBSWY3DPEHPK3PXP&unknown=param&digits=7&algorithm=SHA512")
 	f.Add("otpauth://totp/:name?secret=JBSWY3DPEHPK3PXP") // empty issuer label
-	f.Add("/%2F 0") // fuzz-corpus intake ec996f99a764: not an otpauth URL, net/url round-trip quirk, must be skipped
+	f.Add("/%2F 0")                                       // fuzz-corpus intake ec996f99a764: not an otpauth URL, net/url round-trip quirk, must be skipped
 	f.Add("otpauth://totp//%2F 0?secret=JBSWY3DPEHPK3PXP")
 	f.Fuzz(func(t *testing.T, url string) {
 		var k1 *otp.Key
