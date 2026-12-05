@@ -1,0 +1,1 @@
+TestBootRefusalsAreCoveredByDiagnose	server	#5161	new ratchet: every boot refusal before the first listener is run by admin diagnose or listed with a reason in admin.BootCoverage; green on main, report-only for its first day while open PRs that add a boot step are checked
