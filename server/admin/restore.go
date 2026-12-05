@@ -1,10 +1,10 @@
 // restore.go implements `keyorix-server admin restore` (ADR-108 §B3,
 // design-b3-backup-v2.md): the other half of admin backup. Dispatches on
 // the archive's own declared format_version: v2 (backupfmt, the only format
-// `admin backup` writes now) is the normal path; v1 (physical, SQLite-only,
-// #2099) is refused unless --accept-unsigned-v1 is given, because it has no
-// manifest signature (KFZ-2026-186), and is then read by backup_v1_legacy.go's
-// readBackupArchive plus this file's runAdminRestoreV1.
+// `admin backup` writes) is restored; v1 (physical, SQLite-only, #2099) is
+// refused outright. It carried no manifest signature (KFZ-2026-186), and the
+// reader, runAdminRestoreV1 and --accept-unsigned-v1 were removed rather than
+// kept behind an opt-in.
 //
 // Refuses, rather than silently overwriting, an existing non-empty database
 // or key file unless --overwrite-existing is given -- restoring into
@@ -64,7 +64,6 @@ var (
 	restoreInput             string
 	restoreOverwriteExisting bool
 	restoreAllowRollback     bool
-	restoreAcceptUnsignedV1  bool
 	restoreMaxEntryBytes     int64
 	restoreMaxTotalBytes     int64
 	restorePassphraseSource  crypto.PassphraseSource
@@ -128,11 +127,9 @@ event to the restored database recording exactly how far back the restore
 went, once the chain is writable again.
 
 An archive taken under the old (v1, pre-2026-09-28) physical/SQLite-only
-format is refused unless --accept-unsigned-v1 is given: a v1 archive carries
-no manifest signature, so nothing proves its database file is the one that
-was backed up. With the flag it restores with a warning; restore it only into
-SQLite (the only target a v1 archive supports) and take a fresh backup under
-the current format straight away. The target may be SQLite or PostgreSQL, whichever backend the
+format is refused: it carries no manifest signature, so nothing proves its
+database file is the one that was backed up, and this binary no longer reads
+it. The target may be SQLite or PostgreSQL, whichever backend the
 config points at, regardless of the backend the v2 archive came from; for
 PostgreSQL the target database must already exist, and be empty unless
 --overwrite-existing (and, if it holds data, --replace-existing-data) is
@@ -140,12 +137,14 @@ given.`,
 	RunE: runAdminRestore,
 }
 
+// retiredFormatVersion is the v1 format_version value: recognised only to be refused.
+const retiredFormatVersion = 1
+
 func init() {
 	restoreCmd.Flags().StringVar(&restoreInput, "input", "", "Path to the backup archive to restore from (required)")
 	restoreCmd.Flags().BoolVar(&restoreOverwriteExisting, "overwrite-existing", false, "Overwrite an existing, non-empty database or key file (dangerous)")
 	restoreCmd.Flags().BoolVar(&restoreReplaceExistingData, "replace-existing-data", false,
 		"With --overwrite-existing: also replace a target database that holds data (PostgreSQL: its rows are deleted; dangerous)")
-	restoreCmd.Flags().BoolVar(&restoreAcceptUnsignedV1, "accept-unsigned-v1", false, "Restore an archive in the retired v1 format. A v1 archive carries no manifest signature, so nothing proves its database file is the one that was backed up (refused by default)")
 	restoreCmd.Flags().BoolVar(&restoreAllowRollback, "allow-rollback", false, "Proceed even though this backup is behind this host's own audit trail (dangerous -- see the rollback-protection note above)")
 	restoreCmd.Flags().Int64Var(&restoreMaxEntryBytes, "max-entry-bytes", defaultMaxRestoreEntryBytes,
 		"Reject the archive if any single entry decompresses to more than this many bytes")
@@ -200,35 +199,26 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("read backup archive %q: %w", restoreInput, err)
 	}
 	switch version {
-	case backupFormatVersion: // 1
-		// A v1 archive has no manifest signature, and this dispatch trusts the archive's own
-		// format_version: a signed v2 archive whose database was edited and relabelled 1 would
-		// otherwise skip the signature check altogether (KFZ-2026-186). Refuse unless the operator
-		// opts in, knowing the database file is unauthenticated.
-		if !restoreAcceptUnsignedV1 {
-			return fmt.Errorf("backup archive %q is in the retired v1 format, which carries no manifest signature, "+
-				"so nothing proves its database file is the one that was backed up (a v2 archive relabelled as v1 would skip the "+
-				"signature check). Refusing to restore it. If you trust the whole path this file took, restore it into an "+
-				"intermediate SQLite database with --accept-unsigned-v1, then take a v2 backup (docs/UPGRADING.md, section 4)",
-				restoreInput)
-		}
-		fmt.Println("WARNING: restoring an unsigned v1 archive (--accept-unsigned-v1): its database file is NOT authenticated. " +
-			"Take a fresh backup under the current format as soon as the restore is verified.")
-		return runAdminRestoreV1(cfg)
+	case retiredFormatVersion: // 1
+		// v1 carried no manifest signature, and this dispatch trusts the archive's own format_version:
+		// a signed v2 archive whose database was edited and relabelled 1 would otherwise skip the
+		// signature check altogether (KFZ-2026-186). The v1 reader was removed; there is no opt-in.
+		return fmt.Errorf("backup archive %q is in the retired v1 format, which this binary no longer reads: it carries no "+
+			"manifest signature, so nothing proves its database file is the one that was backed up. Restore it with a "+
+			"release that still reads v1 into an intermediate SQLite database, then take a v2 backup (docs/UPGRADING.md, section 4)",
+			restoreInput)
 	case backupfmt.FormatVersion: // 2
 		return runAdminRestoreV2(cfg)
 	default:
-		return fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d or %d)",
-			version, backupFormatVersion, backupfmt.FormatVersion)
+		return fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
+			version, backupfmt.FormatVersion)
 	}
 }
 
 // peekFormatVersion reads just enough of the archive (its first tar entry,
-// which must be MANIFEST.json in either format) to learn which format
-// reader to dispatch to -- both backupManifest (v1) and backupfmt.Manifest
-// (v2) declare format_version as their first JSON field, at the same
-// top-level position, so this generic probe works against either without
-// needing to know which one it's looking at yet.
+// which must be MANIFEST.json) to learn whether it is the supported v2 format or the
+// retired v1 one that is refused. Whatever it returns, a v2 archive is still read and
+// its manifest signature verified by runAdminRestoreV2.
 func peekFormatVersion(path string) (int, error) {
 	f, err := secretenv.OpenRegularNamed("backup archive", path) // operator-supplied input path; a FIFO is refused, not waited on
 	if err != nil {
@@ -251,7 +241,7 @@ func peekFormatVersion(path string) (int, error) {
 		return 0, fmt.Errorf("archive's first entry is %q, expected MANIFEST.json -- not a keyorix-server admin backup", hdr.Name)
 	}
 	// A generous but bounded cap for the peek alone -- the real per-format
-	// reader (readBackupArchive or ExtractArchive) re-applies the
+	// reader (backupfmt.ExtractArchive) re-applies the
 	// operator-configured --max-entry-bytes immediately after this returns.
 	data, err := io.ReadAll(io.LimitReader(tr, 64<<20))
 	if err != nil {
@@ -663,8 +653,8 @@ func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest back
 	return f.Sync()
 }
 
-// validateKeyFileSetV2 is validateKeyFileSetV1 (backup_v1_legacy.go) for
-// backupfmt.KeyFileEntry.
+// validateKeyFileSetV2 checks the archive's key-file entries against the target's
+// expected key-file paths.
 func validateKeyFileSetV2(archived []backupfmt.KeyFileEntry, target []string) error {
 	if len(archived) != len(target) {
 		return fmt.Errorf("backup archive has %d key file(s) but this config's encryption settings expect %d -- "+
@@ -826,169 +816,9 @@ func archiveHeadFromStagedAuditEvents(stagingDir string, manifest backupfmt.Mani
 	return maxID, nil
 }
 
-// runAdminRestoreV1 restores an archive written by the pre-2026-09-28
-// physical (SQLite-only) format (#2099) -- unchanged from that format's
-// original restore logic, kept until Keyorix 1.0 (design §3.6 decision 3).
-func runAdminRestoreV1(cfg *config.Config) error {
-	// v1 archives are always physical SQLite-file copies (#2099 never
-	// supported any other backend) -- refuse a Postgres TARGET explicitly
-	// here, rather than relying on manifest.Backend != "sqlite" below, which
-	// only checks the ARCHIVE's own (always "sqlite") declared backend and
-	// would otherwise silently pass regardless of cfg.Storage.Type, now that
-	// runAdminRestore's outer gate admits Postgres configs too (H4).
-	if isPostgresStorage(cfg) {
-		return fmt.Errorf("this archive uses the deprecated v1 (physical, SQLite-only) backup format, which never " +
-			"supported a Postgres target -- restore it into a SQLite-backed config, or take a fresh v2 backup")
-	}
-	manifest, dbBytes, keyBlobs, err := readBackupArchive(restoreInput, restoreMaxEntryBytes, restoreMaxTotalBytes)
-	if err != nil {
-		return fmt.Errorf("read backup archive %q: %w", restoreInput, err)
-	}
-	if manifest.FormatVersion != backupFormatVersion {
-		return fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
-			manifest.FormatVersion, backupFormatVersion)
-	}
-	if manifest.Backend != "sqlite" {
-		return fmt.Errorf("backup archive is for backend %q, this config is sqlite -- restore refuses to mix backends", manifest.Backend)
-	}
-
-	dbPath := cfg.Storage.Database.Path
-	if dbPath == "" {
-		dbPath = "./secrets.db"
-	}
-	if err := refuseNonEmptyExisting("database", dbPath); err != nil {
-		return err
-	}
-	if err := refusePopulatedRestoreTarget(cfg, dbPath); err != nil {
-		return err
-	}
-	if err := refuseNewerRotationProtocolAtRestoreTarget(cfg, dbPath); err != nil {
-		return err
-	}
-
-	targetKeyPaths, err := expectedKeyFilePaths(cfg)
-	if err != nil {
-		return err
-	}
-	// v1 manifests are not signed; the archived salt a non-password config no
-	// longer reads is left out of the restored set like v2's (#4504 F2).
-	if i := unusedArchivedSaltIndex(cfg, len(manifest.KeyFiles), func(i int) string { return manifest.KeyFiles[i].OriginalPath }); i >= 0 {
-		manifest.KeyFiles = slices.Delete(slices.Clone(manifest.KeyFiles), i, i+1)
-		keyBlobs = slices.Delete(slices.Clone(keyBlobs), i, i+1)
-	}
-	if err := validateKeyFileSetV1(manifest.KeyFiles, targetKeyPaths); err != nil {
-		return err
-	}
-
-	if err := verifyChecksumV1(manifest.DBFile, dbBytes); err != nil {
-		return err
-	}
-	for i, entry := range manifest.KeyFiles {
-		if err := verifyChecksumV1(entry, keyBlobs[i]); err != nil {
-			return err
-		}
-		if err := refuseNonEmptyExisting("key file", entry.OriginalPath); err != nil {
-			return err
-		}
-	}
-	if err := refuseExistingKeySetManifest(cfg); err != nil {
-		return err
-	}
-
-	destinationFloor, err := readExistingDatabaseAuditEventCount(dbPath)
-	if err != nil {
-		return fmt.Errorf("read existing destination database's audit event count: %w", err)
-	}
-	archiveRaw, err := auditEventCountFromDBBytes(dbBytes)
-	if err != nil {
-		return fmt.Errorf("read the archived database's audit event count: %w", err)
-	}
-	newerSubstantive, err := destinationEventsNewerThan(dbPath, archiveRaw)
-	if err != nil {
-		return fmt.Errorf("read existing destination database's newer audit events: %w", err)
-	}
-	rollbackCheck, err := checkRollbackProtection(manifest.AuditHighWater, dbPath, destinationFloor, archiveRaw, newerSubstantive)
-	if err != nil {
-		return err
-	}
-
-	restoreTS := time.Now().UTC().Format("20060102T150405Z")
-
-	// Keys and database staged first, then installed together under a
-	// journal (restore_commit.go): a crash in between is rolled forward by
-	// --recover instead of leaving new keys beside the old database.
-	keyFilePaths := make([]string, len(manifest.KeyFiles))
-	for i, entry := range manifest.KeyFiles {
-		keyFilePaths[i] = entry.OriginalPath
-	}
-	journalPath, err := restorejournal.Path(cfg)
-	if err != nil {
-		return err
-	}
-	entries, err := prepareRestoredKeySet(cfg, keyFilePaths, keyBlobs)
-	if err != nil {
-		return fmt.Errorf("stage restored files: %w", err)
-	}
-	dbEntry, err := prepareRestoredFileSet([]string{dbPath}, [][]byte{dbBytes})
-	if err != nil {
-		discardStagedEntries(entries)
-		return fmt.Errorf("stage restored files: %w", err)
-	}
-	dbEntry[0].SQLiteDB = true
-	entries = append(entries, dbEntry[0])
-	journal := restorejournal.Journal{Backend: "sqlite", Timestamp: restoreTS, Overwrite: restoreOverwriteExisting, Entries: entries,
-		CompletedEvent: fmt.Sprintf("restored from backup archive %s (created %s, format v1)", restoreInput, manifest.CreatedAt.Format(time.RFC3339))}
-	// The journal carries the witness and the override event as v2's does, so
-	// a --recover after a failed audit write below writes the same events.
-	if rollbackCheck.archiveEncoded != "" {
-		witnessPath, werr := filepath.Abs(auditverify.WitnessPath(dbPath))
-		if werr != nil {
-			discardStagedEntries(entries)
-			return fmt.Errorf("resolve the rollback-protection witness path: %w", werr)
-		}
-		journal.WitnessPath, journal.WitnessValue = witnessPath, rollbackCheck.archiveEncoded
-	}
-	if rollbackCheck.overrodeRollback {
-		journal.RollbackOverrideEvent = fmt.Sprintf("restored a backup that is %d audit event(s) behind this host's last known state "+
-			"(--allow-rollback was used) -- any user/credential revocation recorded after that point is undone by this restore",
-			rollbackCheck.gapEvents)
-	}
-	if err := restorejournal.Write(journalPath, journal); err != nil {
-		discardStagedEntries(entries)
-		return err
-	}
-	if err := installJournalEntries(journalPath, &journal); err != nil {
-		return restoreInterruptedError(journalPath, err)
-	}
-
-	// The journal stays until the restore is recorded in the audit chain
-	// (#4720): a failure from here on keeps it, so the server refuses to start
-	// and --recover finishes the restore.
-	fmt.Println("Applying pending migrations to the restored database (idempotent)...")
-	migrated, err := storage.NewStorageFactory().CreateStorage(cfg)
-	if err != nil {
-		return fmt.Errorf("migrate restored database: %w -- the restored database and key files are installed; the journal %s "+
-			"is kept and the server refuses to start until `keyorix-server admin restore --recover` finishes the restore", err, journalPath)
-	}
-	closeStorage(migrated) // only needed to run the migrations
-
-	if err := recordRestoreEvents(cfg, journalPath, journal); err != nil {
-		return err
-	}
-	if err := restorejournal.Remove(journalPath); err != nil {
-		return err
-	}
-
-	fmt.Printf("Restored database (%d bytes) and %d key file(s) from %s (backup created %s)\n",
-		len(dbBytes), len(manifest.KeyFiles), restoreInput, manifest.CreatedAt.Format(time.RFC3339))
-	fmt.Println("Run 'keyorix-server admin diagnose' to further confirm the restore.")
-
-	return verifyRestoredAudit(cfg, dbPath)
-}
-
 // rollbackCheckOutcome is checkRollbackProtection's result: whether the
 // restore was allowed to proceed past a detected rollback, the size of that
-// gap (for the audit event runAdminRestoreV1/V2 write once the restored
+// gap (for the audit event runAdminRestoreV2 writes once the restored
 // chain is writable again), and the archive's own raw encoded high-water
 // value (so the caller can advance the witness file to it after a
 // successful restore, without re-parsing the manifest).
@@ -1383,7 +1213,7 @@ func prepareRestoredFile(path string, data []byte) (string, error) {
 	// #nosec G304 -- path is either this config's own database path or one
 	// returned by keyfiles.Registry (already SafePath-sanitized) and, for key
 	// files, already matched 1:1 against the archive manifest by
-	// validateKeyFileSetV1/V2 -- never an attacker-controlled path from the archive.
+	// validateKeyFileSetV2 -- never an attacker-controlled path from the archive.
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".restoring-*")
 	if err != nil {
 		return "", fmt.Errorf("create temp file: %w", err)

@@ -88,6 +88,7 @@ coverage_floor_exclusions() {
   cat <<'EOF'
 \.pb\.go:|PERMANENT|generated protobuf/gRPC code (protoc-gen-go/protoc-gen-go-grpc), ~16.7k lines, ~0% covered by design -- its one real test (server/proto/pb/generated_code_test.go's TestEveryFileIsGenerated) checks file headers, not the generated marshal/unmarshal/gRPC logic itself; same principle gosec's own -exclude-generated flag already applies to this same package|#1541|2026-08-25
 internal/faultstorage/faulty_storage_generated\.go:|PERMANENT|generated fault-injection wrapper (internal/faultstorage/gen, `// Code generated ... DO NOT EDIT.`), ~3.8k statements of one-line pass-through methods that exist only so tests can inject storage faults; ~1% covered by design -- correctness of the generator is proven by generated_fresh_test.go (output matches the generator) and gen's own tests, not by exercising every wrapper. Counted only since Go 1.27.2 fixed coverage statement weights (#2893), which exposed it as 3.8k of the floor's 34.7k statements|#2893|2026-10-09
+scripts/migrate/migratecheck/main\.go:|PERMANENT|test-only drill tool (review-coverage class test-helper), not linked into any shipped binary; its DB-walking paths are exercised by the sqlite-to-pg drill scripts, not unit tests (~220 statements, ~15% covered). Counted only since #5068 removed its `//go:build ignore` tag so its tests run|#5068|2026-12-04
 EOF
 }
 
@@ -459,18 +460,46 @@ all_leg_names() {
 # compared with other rows of the same package (and with a sharded_legs preload).
 CI_TEST_WEIGHTS_FILE="${CI_TEST_WEIGHTS_FILE:-${BASH_SOURCE[0]%/*}/ci-test-weights.tsv}"
 
+# shard_colocations: tests that must run in the same shard, i.e. the same test
+# process, as another test of their package. One row per follower:
+# <package relative to the module>|<follower>|<anchor>. The packer places the
+# anchor and its followers as one unit weighing their sum, so they share a leg
+# whatever the weights say. Only for a real in-process dependency; the reason
+# goes in the comment above the row.
+#
+# server/authzdiff (REVFIX-5093-2): FuzzAuthzDiff's seed#0 is metered against the
+# absolute alloc budget calibrated by TestResguardAuthzCalibrate, and under -race
+# the first authz comparisons of a fresh process allocate ~1.5x that budget
+# (seed#0 alone in a process: alloc_bytes=58809576 budget=38582624). It passes
+# only after the calibration sweep has run in the same process (Fuzz* targets run
+# after every Test*). Main had that pairing by chance of the weights; #5093's
+# re-weighting split them and failed authzdiff-1 in the merge queue twice.
+# TestResguardAuthzRedGreen shares the sweep's result (calibrateAuthz runs once
+# per binary), so apart from it it would pay the whole sweep a second time.
+# Guarded by TestFuzzAuthzDiffSharesTheCalibrationShard (server/authzdiff).
+shard_colocations() {
+  cat <<'EOF'
+server/authzdiff|FuzzAuthzDiff|TestResguardAuthzCalibrate
+server/authzdiff|TestResguardAuthzRedGreen|TestResguardAuthzCalibrate
+EOF
+}
+
 # weighted_shard_assignment <pkg> <shards> [preload]: reads the package's test
 # names (one per line) on stdin and prints `<shard>\t<name>` for every one.
 # Greedy longest-processing-time bin-packing: heaviest test first (ties by
 # name), each into the currently lightest shard (ties to the lowest shard).
+# A shard_colocations() follower whose anchor is also listed is packed with
+# its anchor as one unit (weights summed); a follower whose anchor is missing
+# is packed on its own.
 # Deterministic -- every leg of a run computes the same assignment from the
 # same tree -- and total: EVERY input name is printed exactly once, so
 # completeness does not depend on the weights, only balance does.
 weighted_shard_assignment() {
-  local pkg="$1" n="$2" preload="${3:--}" rel
+  local pkg="$1" n="$2" preload="${3:--}" rel coloc
   rel="${pkg#github.com/keyorixhq/keyorix/}"
   [ -r "$CI_TEST_WEIGHTS_FILE" ] || { echo "weighted_shard_assignment: cannot read $CI_TEST_WEIGHTS_FILE" >&2; return 1; }
-  awk -v rel="$rel" -v wf="$CI_TEST_WEIGHTS_FILE" '
+  coloc=$(shard_colocations | awk -F'|' -v rel="$rel" '$1 == rel { printf "%s%s:%s", sep, $2, $3; sep = "," }')
+  awk -v rel="$rel" -v wf="$CI_TEST_WEIGHTS_FILE" -v coloc="$coloc" '
     BEGIN {
       def = 1
       while ((getline line < wf) > 0) {
@@ -479,8 +508,20 @@ weighted_shard_assignment() {
         if (f[1] != rel) continue
         if (f[2] == "*") def = f[3] + 0; else w[f[2]] = f[3] + 0
       }
+      m = split(coloc, rows, ",")
+      for (i = 1; i <= m; i++) { split(rows[i], r, ":"); anchor[r[1]] = r[2] }
     }
-    { printf "%.6f\t%s\n", ($0 in w) ? w[$0] : def, $0 }
+    { listed[$0] = 1; names[++k] = $0 }
+    END {
+      # A unit is a name that is not a placed follower; it carries its own
+      # weight plus that of every follower placed with it.
+      for (i = 1; i <= k; i++) {
+        t = names[i]; u = (t in anchor && anchor[t] in listed) ? anchor[t] : t
+        uw[u] += (t in w) ? w[t] : def
+        um[u] = (u in um) ? um[u] " " t : t
+      }
+      for (u in uw) printf "%.6f\t%s\t%s\n", uw[u], u, um[u]
+    }
   ' | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 | awk -F'\t' -v n="$n" -v pre="$preload" '
     BEGIN {
       for (i = 1; i <= n; i++) load[i] = 0
@@ -490,7 +531,8 @@ weighted_shard_assignment() {
       best = 1
       for (i = 2; i <= n; i++) if (load[i] < load[best]) best = i
       load[best] += $1
-      print best "\t" $2
+      c = split($3, mem, " ")
+      for (j = 1; j <= c; j++) print best "\t" mem[j]
     }'
 }
 
@@ -770,6 +812,23 @@ assert_test_weights_valid() {
       failed=1
     fi
   done < <(sharded_legs)
+  # shard_colocations: three fields, an existing package directory, a follower
+  # listed once and never itself an anchor (a chain would leave its tail behind).
+  bad=$(shard_colocations | awk -F'|' '
+    NF != 3 || $2 == "" || $3 == "" || $2 == $3 { print "row " NR ": want <package>|<follower>|<anchor>, two different tests: " $0; next }
+    ($1 SUBSEP $2) in fol { print "row " NR ": " $1 " " $2 " is a follower twice"; next }
+    { fol[$1 SUBSEP $2] = 1; anc[$1 SUBSEP $3] = 1; rows[NR] = $1 SUBSEP $2 }
+    END { for (i in rows) if (rows[i] in anc) { split(rows[i], p, SUBSEP); print p[1] " " p[2] " is both a follower and an anchor" } }
+  ')
+  while IFS='|' read -r rel _ _; do
+    [ -d "$rel" ] || bad="${bad:+$bad
+}package directory $rel does not exist"
+  done < <(shard_colocations)
+  if [ -n "$bad" ]; then
+    echo "TEST WEIGHTS: malformed shard_colocations rows (scripts/ci-test-legs.sh):"
+    echo "$bad"
+    failed=1
+  fi
   [ "$failed" -eq 0 ] && echo "OK: $CI_TEST_WEIGHTS_FILE is well formed and covers every multi-leg package."
   return $failed
 }

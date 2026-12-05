@@ -7,10 +7,9 @@ import (
 )
 
 // FormatVersion is v2's manifest format version -- restore refuses any
-// FormatVersion it doesn't recognize (design-b3-backup-v2.md §3.6), the same
-// guard v1's backupFormatVersion const already provides for the old
-// physical-format archives (server/admin's own const, kept as-is there;
-// this is the logical format's independent guard).
+// FormatVersion it doesn't recognize (design-b3-backup-v2.md §3.6), the logical
+// format's own guard. The retired v1 format is recognised only to be refused
+// (server/admin's retiredFormatVersion).
 const FormatVersion = 2
 
 // Backend names the archive's format explicitly, replacing v1's single

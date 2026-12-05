@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 	"gorm.io/gorm"
 )
 
@@ -22,7 +23,12 @@ func TLSCAIssuerKeyAAD(id string, rootDER, issuerDER []byte) []byte {
 // without an AAD version is refused, not re-encrypted: the column was AAD-bound
 // from its first write, so such an envelope was not written by Keyorix.
 func sweepTLSCA(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionService, newKeyVersion string, dryRun bool) (int, error) {
-	if !tx.Migrator().HasTable(&models.TLSCA{}) {
+	// No tls_ca table (a database migrated before epoch 11): nothing to sweep.
+	// A failed check fails the sweep: skipping tls_ca would wipe the DEK its
+	// issuer key is sealed under (#5095, #5097).
+	if present, err := tableprobe.Exists(tx, &models.TLSCA{}); err != nil {
+		return 0, fmt.Errorf("tls_ca sweep: %w", err)
+	} else if !present {
 		return 0, nil
 	}
 	var rows []models.TLSCA
@@ -68,9 +74,13 @@ func sweepTLSCA(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionServic
 func readSweptTLSCA(tx *gorm.DB, after uint, _ int) ([]sweptCiphertext, uint, error) {
 	// A database migrated before epoch 11 has no tls_ca table (migrations
 	// create it on every start, so only test databases lack it). Not judged in
-	// a dry run, where HasTable would not run its query.
-	if !tx.DryRun && !tx.Migrator().HasTable(&models.TLSCA{}) {
-		return nil, 0, nil
+	// a dry run, where the table probe would not run its query.
+	if !tx.DryRun {
+		if present, err := tableprobe.Exists(tx, &models.TLSCA{}); err != nil {
+			return nil, 0, fmt.Errorf("read tls_ca: %w", err)
+		} else if !present {
+			return nil, 0, nil
+		}
 	}
 	var rows []models.TLSCA
 	q := tx.Model(&models.TLSCA{})

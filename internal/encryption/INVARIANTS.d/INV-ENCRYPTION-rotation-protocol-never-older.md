@@ -15,5 +15,10 @@
   (the admin commands refuse before their audit-first write, #4720). **Not covered**: binaries that predate the marker (v0.96.x, protocol 1) never read
   it; for them the runbook rule "never rotate with an admin binary older than the servers"
   (docs/operator/key-rotation-runbook.md) is the only protection. Bump `dekRotationProtocol`
-  with any rotation change an older binary would get wrong.
+  with any rotation change an older binary would get wrong; a change to the swept tables
+  (`sweptModels()`) always is one: `dekRotationSweptTables` pins each protocol's table list and
+  `rotation_protocol_swept_tables_test.go:TestDEKRotationProtocol_SweptTablesPinned` fails when the
+  current protocol's entry no longer matches (#5097: `tls_ca` was added to the sweep at protocol 2,
+  so an N-1 rotate skipped it and wiped the DEK the private CA's issuer key was sealed under;
+  `TestRotationProtocol_NewServerRecordRefusesN1Rotate`).
 <!-- section: First-boot / cross-process coordination -->

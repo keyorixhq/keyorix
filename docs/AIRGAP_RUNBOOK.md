@@ -288,7 +288,7 @@ inside the container — the container never needs it). Skips cleanly (exit 0)
 if neither Docker nor Podman is available; for you it is a manual drill, not a
 build dependency. CI runs it against the air-gapped image (`.github/workflows/ci.yml`),
 and covers the archive-parsing/atomic-write layer directly
-(`server/admin/backup_restore_*_test.go`, plus `FuzzReadBackupArchive`). The
+(`server/admin/backup_restore_*_test.go`). The
 script waits out a real audit-checkpoint interval, so it takes a while.
 
 To run the drill against the air-gapped image profile, build it yourself and

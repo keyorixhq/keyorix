@@ -223,12 +223,14 @@ func FuzzSAMLResponseAcceptAgreement(f *testing.F) {
 	}
 	addDiffSeeds(f)
 	// High bit set: start from the genuinely signed response for ANOTHER service
-	// provider. Keyorix must reject it; the reference SP does.
+	// provider. Keyorix must reject it; the reference SP does. This sends about half
+	// of random inputs to that base, which costs the signed-base XSW search some
+	// throughput; accepted so the audience check is always exercised.
 	f.Add(uint8(0x80|13), uint16(0), []byte{})
 	f.Add(uint8(0x80|4), uint16(0), []byte("c"))
 
-	f.Fuzz(func(t *testing.T, op uint8, off uint16, blob []byte) {
-		base := signed
+	f.Fuzz(func(t *testing.T, rawOp uint8, off uint16, blob []byte) {
+		base, op := signed, rawOp
 		if op&0x80 != 0 {
 			base, op = otherAud, op&0x7f
 		}
@@ -243,18 +245,18 @@ func FuzzSAMLResponseAcceptAgreement(f *testing.F) {
 			return // Keyorix rejected — the safe outcome; over-strict vs crewjam is fine.
 		}
 		if kInfo == nil {
-			t.Fatalf("S1: Keyorix returned nil error AND nil identity (op=%d)", op)
+			t.Fatalf("S1: Keyorix returned nil error AND nil identity (op=%d)", rawOp)
 		}
 
 		cErr, panicked := refParse(fx.refSP, mutated)
 		if !panicked && cErr != nil {
 			t.Fatalf("S1 DIVERGENCE: Keyorix ACCEPTED (subject=%q) a response the crewjam reference REJECTED: %v (op=%d off=%d)",
-				kInfo.Subject, cErr, op, off)
+				kInfo.Subject, cErr, rawOp, off)
 		}
 
 		if _, n := fx.signedIdentities(mutated); n == 0 {
 			t.Fatalf("S1 DIVERGENCE: Keyorix ACCEPTED (subject=%q) a response goxmldsig found NO valid signature in (op=%d off=%d)",
-				kInfo.Subject, op, off)
+				kInfo.Subject, rawOp, off)
 		}
 	})
 }

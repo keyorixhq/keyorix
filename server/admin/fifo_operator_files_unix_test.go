@@ -169,14 +169,6 @@ func TestOperatorFiles_FIFORefused_RegularAndSymlinkStillWork(t *testing.T) {
 			},
 		},
 		{
-			name:    "restore --input (v1 archive reader)",
-			content: testArchiveBytes(t),
-			read: func(t *testing.T, path string) error {
-				_, _, _, err := readBackupArchive(path, 0, 0)
-				return err
-			},
-		},
-		{
 			name:    "restore --input (v2 extract)",
 			content: testArchiveBytes(t),
 			read: func(t *testing.T, path string) error {

@@ -593,8 +593,14 @@ var otherMessageDigest = sha256.Sum256([]byte("a different anchored message"))
 var scenarioVerdicts = map[string]bool{
 	"legit-chain":                            true,
 	"legit-2tier-chain":                      true,
+	"legit-2tier-chain-with-redundant-root":  true,
 	"rsa-leaf-legit-chain":                   true,
 	"impostor-subject-leaf-alone":            false,
+	"impostor-subject-with-intermediate":     false,
+	"leaf-alone-no-certs-embedded":           false,
+	"cross-signed-rprime-by-rdoubleprime":    false,
+	"duplicate-attacker-intermediates":       false,
+	"100-cert-chain":                         false,
 	"self-signed-leaf":                       false,
 	"wrong-eku":                              false,
 	"expired-relative-to-claimed-time":       false,
@@ -646,10 +652,21 @@ func FuzzCertChainTrustInvariant(f *testing.F) {
 		f.Fatalf("positive control: reference crypto/x509 check rejected the legit chain — the fixture itself is broken")
 	}
 
+	// Every scenario needs a verdict (a scenario outside the table is never judged),
+	// and every verdict must name a scenario (a renamed one would silently go stale).
+	built := make(map[string]bool, len(scenarios))
+	for _, sc := range scenarios {
+		built[sc.name] = true
+	}
+	for name := range scenarioVerdicts {
+		if !built[name] {
+			f.Fatalf("scenarioVerdicts names %q, which is not a built scenario", name)
+		}
+	}
 	for _, sc := range scenarios {
 		want, ok := scenarioVerdicts[sc.name]
 		if !ok {
-			continue
+			f.Fatalf("scenario %s has no entry in scenarioVerdicts: add its expected verdict", sc.name)
 		}
 		_, err := VerifyReceipt(onlyR, certChainMessage, sc.token)
 		if want && err != nil {

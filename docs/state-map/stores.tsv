@@ -178,7 +178,6 @@ server/admin/audit_export_checkpoint.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_export_checkpoint_key.go (os.OpenFile)	file_write	server/admin	1
 server/admin/backup.go (os.OpenFile)	file_write	server/admin	1
 server/admin/backup.go (os.WriteFile)	file_write	server/admin	1
-server/admin/backup_v1_legacy.go (os.WriteFile)	file_write	server/admin	1
 server/admin/init.go (os.OpenFile)	file_write	server/admin	2
 server/admin/init.go (securefiles.SecureWriteFileSync)	file_write	server/admin	1
 server/admin/init_secure.go (securefiles.SecureCreateFileSync)	file_write	server/admin	2

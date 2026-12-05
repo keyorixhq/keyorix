@@ -710,8 +710,22 @@ func (w *soakWorld) verifyAuditChain(tb testing.TB, samples []soakSample, audite
 		v.Valid, v.ChainedEvents, v.UnchainedEvents, total, mutEvents, auditedMutations)
 }
 
-// checkLatencyDrift asserts oracle 6: late p95 within tolerance of early p95.
-func checkLatencyDrift(tb testing.TB, samples []soakSample) {
+// soakLatencyConfirm* bound the persistence check of a suspected latency drift: up
+// to Attempts re-probes, Wait apart. A drift in per-request cost (state growth)
+// persists once the load stops; a burst on a shared runner does not. #5061: the
+// http-5 queue leg failed on a table flat at 4-6 ms for 1050 ops, then 66, 24 and
+// 62 ms in the last three samples, with every growth check (heap, fds, goroutines,
+// db bytes) flat; the oracle had no way to tell that burst from a drift.
+var (
+	soakLatencyConfirmAttempts = 5
+	soakLatencyConfirmWait     = 2 * time.Second
+)
+
+// checkLatencyDrift asserts oracle 6: late p95 within tolerance of early p95. When
+// the late window is over tolerance it re-probes (confirm, the same fixed read) and
+// reports a drift only if the latency is still over tolerance on every re-probe; a
+// nil confirm reports without confirming.
+func checkLatencyDrift(tb testing.TB, samples []soakSample, confirm func() time.Duration) {
 	tb.Helper()
 	if len(samples) < 4 {
 		return
@@ -727,9 +741,22 @@ func checkLatencyDrift(tb testing.TB, samples []soakSample) {
 		tb.Logf("LATENCY: early p95 %v below floor %v -- drift ratio too noisy to assert", early, soakLatencyDriftFloor)
 		return
 	}
-	if float64(late) > float64(early)*soakLatencyDriftTolerance {
-		tb.Errorf("LATENCY DRIFT: probe p95 grew from %v to %v (> %.1fx)", early, late, soakLatencyDriftTolerance)
+	limit := time.Duration(float64(early) * soakLatencyDriftTolerance)
+	if late <= limit {
+		return
 	}
+	if confirm != nil {
+		for i := 1; i <= soakLatencyConfirmAttempts; i++ {
+			time.Sleep(soakLatencyConfirmWait)
+			again := confirm()
+			tb.Logf("LATENCY confirm %d/%d: probe p95 %v (limit %v)", i, soakLatencyConfirmAttempts, again, limit)
+			if again <= limit {
+				tb.Logf("LATENCY: late p95 %v was a burst, not a drift: back to %v after the run", late, again)
+				return
+			}
+		}
+	}
+	tb.Errorf("LATENCY DRIFT: probe p95 grew from %v to %v (> %.1fx)", early, late, soakLatencyDriftTolerance)
 }
 
 func medianP95(ss []soakSample) time.Duration {
@@ -813,7 +840,7 @@ func runAndAssert(tb testing.TB, w *soakWorld, cfg soakConfig) {
 			return float64(s.dbBytes) / float64(s.logicalRows)
 		})
 	w.verifyAuditChain(tb, samples, stats.auditedMutations)
-	checkLatencyDrift(tb, samples)
+	checkLatencyDrift(tb, samples, func() time.Duration { return w.probeLatencyP95(cfg.probeIters) })
 }
 
 func TestSoakBoundedGrowth(t *testing.T) {

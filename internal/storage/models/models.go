@@ -1552,14 +1552,22 @@ type SetupToken struct {
 	ConsumedAt                 *time.Time // nil until consumed
 }
 
-// BeforeSave normalises CreatedAt to UTC so SQLite string comparisons are
-// timezone-consistent regardless of the caller's local timezone (G81 —
-// currently latent: write and the one range-query bound (local_auth.go,
-// CountSetupTokensSince) both use c.now(), consistently, today). ExpiresAt is
-// never range-queried in SQL (only compared via Go's Location-independent
-// time.Time.Before/After), so it's out of scope for this bug class.
+// BeforeSave normalises CreatedAt, ExpiresAt and ConsumedAt to UTC. CreatedAt is
+// range-queried (CountSetupTokensSince), so SQLite string comparisons must be
+// timezone-consistent regardless of the caller's local timezone (G81). ExpiresAt
+// and ConsumedAt are never range-queried in SQL, but a value in a fixed zone with
+// a custom name is stored by SQLite as text such as "... +0300 plus3" which the
+// driver cannot scan back (KFZ-2026-204: GetSetupTokenByHash failed on SQLite
+// while PostgreSQL normalised the same value), so they are normalised on write
+// too. The only production writer already passes UTC (core/setup_token.go); this
+// makes the storage contract hold for any caller.
 func (t *SetupToken) BeforeSave(_ *gorm.DB) error {
 	t.CreatedAt = t.CreatedAt.UTC()
+	t.ExpiresAt = t.ExpiresAt.UTC()
+	if t.ConsumedAt != nil {
+		u := t.ConsumedAt.UTC()
+		t.ConsumedAt = &u
+	}
 	return nil
 }
 
