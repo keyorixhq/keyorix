@@ -29,7 +29,7 @@ func insecureCurlFlag(line string) string {
 	if strings.HasPrefix(code, "#") || !curlCall.MatchString(code) {
 		return ""
 	}
-	for _, tok := range strings.Fields(code) {
+	for tok := range strings.FieldsSeq(code) {
 		tok = strings.Trim(tok, `"'()`)
 		switch {
 		case tok == "--insecure":
