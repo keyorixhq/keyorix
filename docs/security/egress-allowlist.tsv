@@ -11,6 +11,7 @@ cli/internal/apiclient/client.gen.go	E16	Generated API client; talks only to the
 cli/internal/apiclient/hardened_client.go	E16	The CLI's HTTP client (size cap, timeouts) for the Keyorix server URL
 cli/internal/apiclient/tlsinspect.go	E16	InspectTLS: one TLS handshake with the Keyorix server URL, for CLI TLS diagnostics
 examples/	DEV	Example programs, never built into a release artifact
+internal/acmecert/acmefake/	DEV	In-process fake ACME CA for the acme source tests: dials only the test listener on 127.0.0.1 to validate TLS-ALPN-01 and HTTP-01, imported only by _test.go files in internal/acmecert and server
 internal/audit/siem/forwarder.go	E04	Splunk HEC / Datadog Logs / generic webhook forwarder, audit.siem.enabled
 internal/auditverify/db.go	E01	Opens the operator's database (SQLite file or PostgreSQL) to verify the audit chain
 internal/connect/awssm.go	E10	AWS Secrets Manager connector (build tag !noaws)
@@ -85,5 +86,6 @@ operator/internal/keyorix/client.go	E15	Kubernetes operator reads secrets from t
 scripts/	DEV	Build, CI, e2e, fuzzing, drill and demo tooling, never built into a release artifact
 server/admin/restore.go	E01	Opens a local SQLite file read-only during restore (no network)
 server/admin/restore_postgres.go	E01	`admin restore` into a PostgreSQL target database
+server/boot_acme.go	E20	source acme: the HTTP client to the ACME directory (Let's Encrypt or server.certificates.acme.directory_url) handed to internal/acmecert, and a TCP probe of this server's own HTTPS listener before an order
 server/boot_exit_azure.go	E11	Azure sign-in probe for azure-kms at boot (!noazure half of the exit classification): imports azcore/azidentity only to classify the key provider's boot error into exit 75/78, no connection of its own
 server/wire_sso.go	E08	OIDC discovery at boot and the SSO HTTP client (ssoIdPHTTPClient, also the code-exchange client), sso.providers[]

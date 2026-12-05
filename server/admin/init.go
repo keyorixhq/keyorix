@@ -62,6 +62,11 @@ names to it):
               --root-key discard. The passphrase is never a flag: the server
               reads KEYORIX_CA_ROOT_KEY_PASSPHRASE (or its _FILE form, or
               --root-key-passphrase-file's file) at its first start.
+  acme        a public domain (ADR-126 2.6): --name <domain> (repeatable) and
+              --acme-email; the server obtains the certificate from Let's
+              Encrypt, or from --acme-directory-url (an internal ACME CA such
+              as step-ca), and listens on 0.0.0.0:443 for TLS-ALPN-01. Not
+              towards a public CA in the air-gapped build.
   byo         your organisation's certificate: --byo-cert-file, --byo-key-file,
               --byo-ca-bundle-file and every --name; checked now.
   proxy       a TLS-terminating proxy in front: --trusted-proxy (repeatable);
@@ -106,8 +111,8 @@ func init() {
 
 	// How clients reach the server (ADR-126 section 2.2). A passphrase is never a flag.
 	f := initCmd.Flags()
-	f.StringVar(&initCerts.mode, "certificates", "", "How clients reach this server: private-ca (a CA for your names, trusted once by fingerprint), byo (your organisation's certificate), or proxy (a TLS-terminating proxy in front). On a terminal init asks when this is not given")
-	f.StringSliceVar(&initCerts.names, "name", nil, "A DNS name or IP address clients type (repeatable); with private-ca and byo")
+	f.StringVar(&initCerts.mode, "certificates", "", "How clients reach this server: private-ca (a CA for your names, trusted once by fingerprint), acme (a public domain, certificate from Let's Encrypt or your ACME CA), byo (your organisation's certificate), or proxy (a TLS-terminating proxy in front). On a terminal init asks when this is not given")
+	f.StringSliceVar(&initCerts.names, "name", nil, "A DNS name or IP address clients type (repeatable); with private-ca, byo and acme (DNS names only)")
 	f.StringVar(&initCerts.rootKey, "root-key", "", "private-ca: export (default; the root key is written once, encrypted, to --root-key-export-path) or discard (destroyed)")
 	f.StringVar(&initCerts.exportPath, "root-key-export-path", "", "private-ca: absolute path on removable media for the encrypted root key")
 	f.StringVar(&initCerts.passFile, "root-key-passphrase-file", "", "private-ca: file (0600) holding the export passphrase, for a start without a terminal; or set KEYORIX_CA_ROOT_KEY_PASSPHRASE")
@@ -115,6 +120,8 @@ func init() {
 	f.StringVar(&initCerts.byoCert, "byo-cert-file", "", "byo: certificate (chain) file")
 	f.StringVar(&initCerts.byoKey, "byo-key-file", "", "byo: private key file")
 	f.StringVar(&initCerts.byoCA, "byo-ca-bundle-file", "", "byo: CA bundle the certificate must chain to (empty = this machine's system CAs)")
+	f.StringVar(&initCerts.acmeEmail, "acme-email", "", "acme: contact e-mail registered with the ACME CA")
+	f.StringVar(&initCerts.acmeDirectory, "acme-directory-url", "", "acme: directory URL of an internal ACME CA (empty = Let's Encrypt)")
 }
 
 func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cognitive complexity 17, suppress go:S3776

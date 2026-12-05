@@ -20,5 +20,6 @@
   `rotation_protocol_swept_tables_test.go:TestDEKRotationProtocol_SweptTablesPinned` fails when the
   current protocol's entry no longer matches (#5097: `tls_ca` was added to the sweep at protocol 2,
   so an N-1 rotate skipped it and wiped the DEK the private CA's issuer key was sealed under;
-  `TestRotationProtocol_NewServerRecordRefusesN1Rotate`).
+  `TestRotationProtocol_NewServerRecordRefusesN1Rotate`; protocol 4 added `acme_cache`, ADR-126
+  PR-11, `TestRotationProtocol_NewServerRecordRefusesN1RotateWithoutACMECache`).
 <!-- section: First-boot / cross-process coordination -->

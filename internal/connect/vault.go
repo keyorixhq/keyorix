@@ -117,7 +117,7 @@ func (c *VaultConnector) CheckTokenTTL(ctx context.Context) (ttlSeconds int, ren
 	req.Header.Set("X-Vault-Token", c.token)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return 0, false, fmt.Errorf("vault: token TTL lookup failed: %w", netutil.RedactErrorURLs(err))
+		return 0, false, fmt.Errorf("vault: token TTL lookup failed: %w", netutil.SafeTransportError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, vaultMaxResponseBytes))
@@ -125,7 +125,7 @@ func (c *VaultConnector) CheckTokenTTL(ctx context.Context) (ttlSeconds int, ren
 		// A body that dies mid-read can still hold a complete "ttl": 0 prefix, which
 		// would pass for a never-expiring root token (#4063). The read error carries
 		// no body text; the status line is not repeated here.
-		return 0, false, fmt.Errorf("vault: token lookup read failed: %w", netutil.RedactErrorURLs(err))
+		return 0, false, fmt.Errorf("vault: token lookup read failed: %w", netutil.SafeTransportError(err))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return 0, false, fmt.Errorf("vault: token lookup returned %d", resp.StatusCode)
@@ -141,7 +141,7 @@ func (c *VaultConnector) CheckTokenTTL(ctx context.Context) (ttlSeconds int, ren
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
-		return 0, false, fmt.Errorf("vault: token lookup parse error: %w", err)
+		return 0, false, fmt.Errorf("vault: token lookup parse error: %s", netutil.TextMalformedJSON)
 	}
 	if result.Data.TTL == nil {
 		return 0, false, fmt.Errorf("vault: token lookup response has no numeric data.ttl")
@@ -209,7 +209,7 @@ func (c *VaultConnector) resolveKVMountVersion(ctx context.Context, safeRef stri
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("vault: mount-info lookup failed: %w", netutil.RedactErrorURLs(err))
+		return 0, fmt.Errorf("vault: mount-info lookup failed: %w", netutil.SafeTransportError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -218,7 +218,7 @@ func (c *VaultConnector) resolveKVMountVersion(ctx context.Context, safeRef stri
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, vaultMaxResponseBytes))
 	if err != nil {
-		return 0, fmt.Errorf("vault: read response: %w", err)
+		return 0, fmt.Errorf("vault: read response: %w", netutil.SafeTransportError(err))
 	}
 
 	// Vault reports a KV v2 mount as options {"version": "2"}; a KV v1 mount
@@ -234,7 +234,7 @@ func (c *VaultConnector) resolveKVMountVersion(ctx context.Context, safeRef stri
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &mountResp); err != nil {
-		return 0, fmt.Errorf("vault: parse mount-info response: %w", err)
+		return 0, fmt.Errorf("vault: parse mount-info response: %s", netutil.TextMalformedJSON)
 	}
 	if mountResp.Data == nil || mountResp.Data.Path == "" {
 		return 0, fmt.Errorf("vault: mount-info response for %q is missing data.path", safeRef)
@@ -365,7 +365,7 @@ func (c *VaultConnector) GetSecret(ctx context.Context, ref string) (string, err
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("vault: get %q: %w", ref, netutil.RedactErrorURLs(err))
+		return "", fmt.Errorf("vault: get %q: %w", ref, netutil.SafeTransportError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -374,7 +374,7 @@ func (c *VaultConnector) GetSecret(ctx context.Context, ref string) (string, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, vaultMaxResponseBytes))
 	if err != nil {
-		return "", fmt.Errorf("vault: read response: %w", err)
+		return "", fmt.Errorf("vault: read response: %w", netutil.SafeTransportError(err))
 	}
 
 	// Vault wraps the secret under "data". KV v2 nests it again under data.data
@@ -406,7 +406,7 @@ func (c *VaultConnector) GetSecret(ctx context.Context, ref string) (string, err
 		Data json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(env.Data, &kv2); err != nil {
-		return "", fmt.Errorf("vault: parse KV v2 envelope for %q: %w", ref, err)
+		return "", fmt.Errorf("vault: parse KV v2 envelope for %q: %s", ref, netutil.TextMalformedJSON)
 	}
 	if len(kv2.Data) == 0 || string(kv2.Data) == "null" {
 		return "", fmt.Errorf("vault: secret %q not found (KV v2 version has no data — likely deleted or destroyed)", ref)

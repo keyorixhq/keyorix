@@ -1,0 +1,3 @@
+### Security
+
+- The Vault connector, the Kubernetes dynamic engine and the Azure Graph rotation client no longer put server-controlled text into the errors they return: a redirect target, net/http's malformed-status and malformed-response texts, the offending literal of a JSON decode error, and the Graph response body (up to 2048 bytes) were echoed (KFZ-2026-191, rule #4062). Transport failures and unparsable bodies now carry a fixed message; errors.Is for context errors, connection refused and the egress guard still works. Provider SDK error texts (AWS, Azure Key Vault, GCP, rotation drivers) are not changed here.

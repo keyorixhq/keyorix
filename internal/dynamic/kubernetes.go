@@ -446,7 +446,7 @@ func (m *realK8sMinter) mintToken(ctx context.Context, namespace, serviceAccount
 
 	resp, err := m.hc.Do(req)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("request failed: %w", netutil.RedactErrorURLs(err))
+		return "", time.Time{}, fmt.Errorf("request failed: %w", netutil.SafeTransportError(err))
 	}
 	defer drainAndClose(resp)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
@@ -463,7 +463,7 @@ func (m *realK8sMinter) mintToken(ctx context.Context, namespace, serviceAccount
 		} `json:"status"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxK8sAPIResponseBytes)).Decode(&out); err != nil {
-		return "", time.Time{}, fmt.Errorf("decode TokenRequest response: %w", err)
+		return "", time.Time{}, fmt.Errorf("decode TokenRequest response: %s", netutil.TextMalformedJSON)
 	}
 	if out.Status.Token == "" {
 		return "", time.Time{}, fmt.Errorf("TokenRequest returned no token")
@@ -512,7 +512,7 @@ func (m *realK8sMinter) createBoundSecret(ctx context.Context, namespace, name s
 
 	resp, err := m.hc.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("request failed: %w", netutil.RedactErrorURLs(err))
+		return "", fmt.Errorf("request failed: %w", netutil.SafeTransportError(err))
 	}
 	defer drainAndClose(resp)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
@@ -528,7 +528,7 @@ func (m *realK8sMinter) createBoundSecret(ctx context.Context, namespace, name s
 		} `json:"metadata"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxK8sAPIResponseBytes)).Decode(&out); err != nil {
-		return "", fmt.Errorf("decode Secret response: %w", err)
+		return "", fmt.Errorf("decode Secret response: %s", netutil.TextMalformedJSON)
 	}
 	if out.Metadata.UID == "" {
 		return "", fmt.Errorf("create Secret returned no uid")
@@ -550,7 +550,7 @@ func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name s
 
 	resp, err := m.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", netutil.RedactErrorURLs(err))
+		return fmt.Errorf("request failed: %w", netutil.SafeTransportError(err))
 	}
 	defer drainAndClose(resp)
 	if resp.StatusCode == http.StatusNotFound {

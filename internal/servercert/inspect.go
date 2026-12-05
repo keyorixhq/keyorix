@@ -66,8 +66,8 @@ type ServedFile struct {
 // otherwise each listener's tls.cert_file; an auto_cert listener has none.
 func ServedFiles(cfg *config.Config) []ServedFile {
 	src := cfg.Server.Certificates.Source
-	if src == config.CertSourcePrivateCA {
-		return nil // served from memory, issued by the CA in the database
+	if src == config.CertSourcePrivateCA || src == config.CertSourceACME {
+		return nil // served from memory: issued by the CA in the database, or by the ACME CA
 	}
 	var out []ServedFile
 	idx := map[string]int{}
@@ -118,10 +118,12 @@ func Inspect(cfg *config.Config, buildDate string, now time.Time) Report {
 	case config.CertSourcePrivateCA:
 		r.add(KindInfo, "certificate source private-ca: the server issues and renews its own certificate from the private CA in the database; `keyorix-server admin tls status` shows the CA")
 		return r
+	case config.CertSourceACME:
+		r.add(KindInfo, "certificate source acme: certificates for %s from %s, obtained and renewed by the server; `keyorix-server admin tls status` shows them",
+			strings.Join(c.Names, ", "), c.ACME.ACMEDirectoryHost())
+		return r
 	default:
-		// Declared but not served by this build yet (ADR-126 PR-11 acme): ListenerCertificate keeps the legacy files, so say so and
-		// check those rather than claim a certificate that is not served.
-		r.add(KindAdvisory, "server.certificates.source is %s, which this build does not serve yet: the listeners serve their server.http.tls / server.grpc.tls files (checked below)", c.Source)
+		r.add(KindAdvisory, "server.certificates.source is %s, which this build does not serve: the listeners serve their server.http.tls / server.grpc.tls files (checked below)", c.Source)
 	}
 	for _, f := range ServedFiles(cfg) {
 		inspectLegacy(&r, f, buildDate, now)

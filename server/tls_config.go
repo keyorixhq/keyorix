@@ -9,6 +9,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/tlsmetrics"
+	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 )
 
@@ -39,6 +40,11 @@ func createHTTPTLSConfig(cfg *config.Config, ev servercert.Events) (*tls.Config,
 	// MinVersion here is the floor before hardening; applyTLSHardening sets the
 	// final MinVersion (TLS 1.2, or 1.3 in strict mode) on every path.
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: tlsmetrics.Wrap(tlsmetrics.HTTP, getCert), VerifyConnection: tlsmetrics.ObserveHandshake(tlsmetrics.HTTP)}
+	if cfg.Server.Certificates.Source == config.CertSourceACME {
+		// The HTTPS listener answers the CA's TLS-ALPN-01 challenge (RFC 8737);
+		// the ACME source returns the challenge certificate for that protocol.
+		tlsConfig.NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}
+	}
 	if err := applyTLSHardening(tlsConfig, cfg.Server.HTTP.TLS, cfg.Server.HTTP.TLSMode); err != nil {
 		return nil, err
 	}

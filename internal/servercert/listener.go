@@ -27,8 +27,12 @@ import (
 //     UsePrivateCA (internal/privateca, ADR-126 2.3); none registered is an
 //     error, never a fallback to the listener's files.
 //
-// The other sources are not wired yet (ADR-126 PR-6, PR-11) and keep the
-// legacy behaviour here. The caller handles legacy auto_cert before this.
+//   - source acme: the process-wide ACME source registered with UseACME
+//     (internal/acmecert, ADR-126 2.6), on both listeners; none registered is
+//     an error, never a fallback.
+//
+// Source proxy has no TLS listener. The caller handles legacy auto_cert
+// before this.
 //
 // The hook that is returned is also recorded for ServedLeafOf, which the compliance
 // control and the crypto inventory read the live certificate through.
@@ -44,8 +48,11 @@ func ListenerCertificate(cfg *config.Config, inst config.ServerInstanceConfig, l
 }
 
 func listenerCertificate(cfg *config.Config, inst config.ServerInstanceConfig, listener string, ev Events) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
-	if cfg.Server.Certificates.Source == config.CertSourcePrivateCA {
+	switch cfg.Server.Certificates.Source {
+	case config.CertSourcePrivateCA:
 		return privateCACertificate(inst, listener)
+	case config.CertSourceACME:
+		return acmeCertificate(inst, listener)
 	}
 	if cfg.Server.Certificates.Source != config.CertSourceBYO {
 		r, err := tlsreload.New(inst.TLS.CertFile, inst.TLS.KeyFile)
@@ -96,6 +103,35 @@ func privateCACertificate(inst config.ServerInstanceConfig, listener string) (fu
 	get := privateCAGetCert.Load()
 	if get == nil {
 		return nil, fmt.Errorf("server.certificates.source is private-ca but the private CA is not open: the %s listener has no certificate to serve", listener)
+	}
+	return *get, nil
+}
+
+// acmeGetCert is the ACME source's GetCertificate, set once at boot before
+// the listeners are built.
+var acmeGetCert atomic.Pointer[func(*tls.ClientHelloInfo) (*tls.Certificate, error)]
+
+// UseACME registers the ACME certificate source both listeners serve (nil
+// clears it). The server calls it after internal/acmecert built the source.
+func UseACME(get func(*tls.ClientHelloInfo) (*tls.Certificate, error)) {
+	if get == nil {
+		acmeGetCert.Store(nil)
+		return
+	}
+	acmeGetCert.Store(&get)
+}
+
+func acmeCertificate(inst config.ServerInstanceConfig, listener string) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
+	key := "server." + strings.ToLower(listener) + ".tls"
+	if inst.TLS.AutoCert {
+		return nil, fmt.Errorf("%s.auto_cert is on but server.certificates.source is acme: source acme replaces auto_cert; turn it off", key)
+	}
+	if inst.TLS.CertFile != "" || inst.TLS.KeyFile != "" {
+		log.Printf("%s.cert_file/key_file are not used: server.certificates.source is acme, so the %s listener serves the ACME certificate", key, listener)
+	}
+	get := acmeGetCert.Load()
+	if get == nil {
+		return nil, fmt.Errorf("server.certificates.source is acme but the ACME source is not running: the %s listener has no certificate to serve", listener)
 	}
 	return *get, nil
 }
