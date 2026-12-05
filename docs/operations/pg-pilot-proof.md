@@ -427,9 +427,9 @@ default mode, which echoes what is typed.
 | 5.3.4 | the same | `Account password: ` | hidden | pending |
 | 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
 | 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | pending |
-| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): ` | hidden | pending |
+| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | pending |
 | 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | pending |
-| 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | `Master passphrase: ` twice, with the same wording for the old and the new passphrase and no second entry to confirm the new one | hidden; **the two prompts cannot be told apart and a typo in the new passphrase is not caught** | pending |
+| 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | in this order: `Current master passphrase: ` (once), `New master passphrase: `, `Confirm new master passphrase: ` | all three hidden. Two different entries at the last two prompts: the command exits non-zero with `the two passphrases do not match; nothing was changed, run the command again` before any key file is touched; an empty entry gives `no passphrase entered`. The current passphrase is checked only after the new one is confirmed, so a wrong current passphrase is reported after all three entries. Unit tests (`internal/crypto/passphrase_confirm_test.go`, through the terminal seams, no pty) already cover the labels, their order, the confirmation, the mismatch and empty-entry refusals, that both entries are wiped, and that the typed text is not written to stderr; they also cover that piped stdin, a file, an fd and the environment are never asked twice. Only the terminal run covers: the characters are not shown on screen at any of the three prompts, and the mismatch is rejected on screen with a non-zero exit from the real command | pending e2e VM |
 | 5.3.10 | any of the above, the prompt left unanswered | the prompt text | no command may hang silently: the prompt is on screen before it waits | pending |
 
 Rows 5.3.3 and 5.3.5 (`mfa activate`, `mfa stepup`) read with `promptLine` and echoed the code until
@@ -438,8 +438,16 @@ now read through `promptSecretLine`, the same no-echo path as the password promp
 (`TestCodePrompts_HiddenOnTerminal`) drives each code prompt with stdin simulated as a terminal and
 asserts the code is not written to the output stream, but only a real terminal can confirm the screen,
 so both rows stay pending e2e VM. CLI-PROMPT-ECHO-1 could not open a pty either (`os.openpty()`:
-`PermissionError: [Errno 1] Operation not permitted`) and recorded no terminal result. If 5.3.9 confirms the
-missing confirmation, `internal/encryptionops` is the place (KEK-PASSPHRASE-PROMPT-DEC-1 owns it).
+`PermissionError: [Errno 1] Operation not permitted`) and recorded no terminal result.
+
+Row 5.3.9 was written before #5065, which gave `rotate-kek` distinct labels for the current and the new
+passphrase and a confirmation of the new one (`internal/crypto/passphrase.go`, `AsCurrent` / `AsNew`,
+called from `internal/encryptionops/kek.go`). `TestCodePrompts_HiddenOnTerminal` covers only the MFA code
+prompts (rows 5.3.3 and 5.3.5), not these; the passphrase prompts are covered by
+`TestResolvePassphrase_NewFromTerminal_IsConfirmed` and its siblings, which replace the terminal read with
+a stub. So the row stays pending e2e VM for the same reason: only a real terminal shows that the
+characters are hidden and that the mismatch is rejected on screen. Row 5.3.8 is unchanged: a command
+that reads one passphrase keeps `Master passphrase: `.
 
 How to run it: type the commands above in a terminal against a running server (sections 1 and 4 show
 the set-up), and note for each prompt whether the characters appear and whether the command returns.
@@ -498,11 +506,16 @@ rolls the database's metadata back below the witness and deletes rows, so that o
 certifies the tail. **It cannot run natively on PostgreSQL, and what is missing is the witness itself.**
 `wireAuditHighWaterWitness` (`server/wire_audit.go`) sets the witness path only for `storage.type`
 `local` or `sqlite`, from the database file's path (`auditverify.WitnessPath(dbPath)`, a file "sibling to
-the database"); a PostgreSQL install has no database file to put one next to, and nothing writes one.
-[audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md) section 8 ("Whole-trail rollback") already says what that
-means ("PostgreSQL ... Not detected"). The comment in that function gives as its reason that PostgreSQL
-installs "have no `admin restore` path"; section 2 above shows they do, so the reason is stale even though
-the behaviour is documented.
+the database"); a PostgreSQL install has no database file to put one next to, and the running server writes
+none. (`admin restore` on PostgreSQL does keep a witness beside the first key file, but only a restore
+writes it and `accept-loss` does not read it on PostgreSQL: a restore-time lower bound, not a witness of the
+running trail.) **On PostgreSQL a whole-trail rollback (the restore of an older consistent copy of the
+whole database while no server runs) is not detected: `audit verify` reads `VALID` afterwards, and
+accept-loss step 6 does not run.** [audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md)
+section 8 ("Whole-trail rollback") and [known-limitations.md](../operator/known-limitations.md) ("PostgreSQL
+has no audit high-water witness") say the same. The comment in that function used to give as its reason
+that PostgreSQL installs "have no `admin restore` path"; section 2 above shows they do, and the comment was
+corrected on main (`364ded180`, #5016).
 
 What changed in the drill: the skip is no longer taken on trust. After steps 1 to 5 (server running,
 checkpoints, a seal, `rotate-kek`) the drill runs `find <instance directory> -name
@@ -515,10 +528,12 @@ its leg (the SQLite leg is the model). On this run:
 SKIP postgres: step 6 (witness above the database): PostgreSQL installs have no host witness file (checked above); the property is SQLite only ...
 ```
 
-To run step 6 on PostgreSQL the product needs a witness location for PostgreSQL installs (a data
-directory or a config key) and the wiring and `admin restore` / `accept-loss` reads that follow from it.
-That is a change in `server/` and `internal/auditverify`, outside this pass; it is a product decision, not
-a test gap.
+To run step 6 on PostgreSQL the product needs a witness location for PostgreSQL installs and the wiring
+and `admin restore` / `accept-loss` reads that follow from it. Andrei decided on 2026-12-02 (#5005) to keep
+the witness SQLite only until that location had a design; the design is
+[ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) (Accepted 2026-12-03, published audit
+anchors in an operator-chosen directory; Amendment 1 Proposed). **None of it is built yet**: step 4 of its
+implementation plan gives this drill a PostgreSQL leg for step 6. Tracked in #5016.
 
 Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
 
@@ -545,7 +560,8 @@ Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing i
   pending is a replica on another host and the container/Kubernetes shape (previous item).
 - SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
   journey) and PostgreSQL 17.
-- Interactive prompts (`Password:`, `Authenticator code`, `Master passphrase:`): **not run**, the sandbox
+- Interactive prompts (`Password:`, `Authenticator code`, `Master passphrase:`, `Current master passphrase:`,
+  `New master passphrase:`, `Confirm new master passphrase:`): **not run**, the sandbox
   cannot open a pty (5.3 lists each prompt, the command and what to look for). Needs a session that has a
   terminal; the walks of sections 1 to 4 and 5.1 to 5.4 use the documented environment variables.
 

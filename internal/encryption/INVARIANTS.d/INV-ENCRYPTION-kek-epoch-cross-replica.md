@@ -22,7 +22,10 @@
   (`TestKEKEpoch_KeyWritersRefusedOnStaleKEKHost`), `server/admin/backup_kek_epoch_guard_test.go`
   (`TestBackup_RefusesStaleKEKKeyDir`, `_Postgres` pg-gated), end to end
   `server/kek_epoch_stale_writer_test.go`, `server/kek_epoch_stale_replica_test.go` and `server/kek_epoch_cross_replica_postgres_test.go`
-  (pg-gated). **Not covered**: a server on the old key files that starts between the key files
+  (pg-gated). A database that cannot be read is never "no system_metadata table": the four steps
+  check the table with `tableprobe.Exists`, which returns the catalog query's error (gorm's
+  `HasTable` discards it, #5095); guard `kek_epoch_unreadable_db_test.go`
+  (`TestKEKEpoch_UnreadableDatabaseFailsClosed`, `_AbsentTableStillPasses`). **Not covered**: a server on the old key files that starts between the key files
   committing and the epoch swap (only a crash of the key-change command opens that window; the first
   start on the new key set closes it); audit checkpoint ticks of a replica fenced at runtime (a key
   change next to a live replica needs the presence lock bypassed); server binaries predating the epoch.

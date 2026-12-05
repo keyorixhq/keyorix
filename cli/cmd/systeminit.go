@@ -16,6 +16,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -52,8 +53,9 @@ This is the network-bootstrap half only. Local host setup (config file, encrypti
 keys, database) is "keyorix-server admin init", a separate host-filesystem tool this
 network-only CLI does not run.
 
-The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden)
-when that is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do
+The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden,
+and asked twice on a terminal: a mismatch stops before anything is sent) when that
+is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do
 not pass either on the command line: arguments are visible via ps/proc and saved
 in shell history.
 
@@ -177,6 +179,8 @@ func runSystemInit(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+var errAdminPasswordRequired = errors.New("admin password is required to bootstrap a server (set KEYORIX_ADMIN_PASSWORD or KEYORIX_ADMIN_PASSWORD_FILE, or enter one at the prompt)")
+
 // resolveSystemInitAdminPassword resolves the admin password in order of
 // preference: the (insecure, warned) --admin-password flag, then
 // KEYORIX_ADMIN_PASSWORD, then an interactive no-echo prompt (login.go's
@@ -196,12 +200,16 @@ func resolveSystemInitAdminPassword(cmd *cobra.Command) (string, error) {
 	if found {
 		return p, nil
 	}
-	p, err = promptPassword("Enter admin password for the new account: ")
-	if err != nil {
+	// The first admin has no other way in: a typo here would lock them out of a fresh
+	// server, so a terminal is asked twice and a mismatch stops before anything is sent.
+	p, err = promptConfirmed("Enter admin password for the new account: ", "Confirm admin password: ", errAdminPasswordRequired)
+	switch {
+	case errors.Is(err, errAdminPasswordRequired):
+		return "", err
+	case errors.Is(err, errPromptMismatch):
+		return "", fmt.Errorf("admin password: %w", err)
+	case err != nil:
 		return "", fmt.Errorf("read admin password: %w", err)
-	}
-	if p == "" {
-		return "", fmt.Errorf("admin password is required to bootstrap a server (--admin-password, KEYORIX_ADMIN_PASSWORD, or enter one at the prompt)")
 	}
 	return p, nil
 }

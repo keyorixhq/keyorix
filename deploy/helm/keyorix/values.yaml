@@ -50,6 +50,13 @@ auth:
 # On by default since v0.96.0. It NEEDS A SERVER IMAGE NEWER THAN v0.95.3
 # (metrics_token_file is new): when pinning an older image.tag, set
 # secureBaseline.enabled=false (deploy TestHelmSecureBaselineOnByDefaultAfterRelease).
+# Do not turn it off on a newer image: with enabled=false the chart renders the server
+# listener on 0.0.0.0 without TLS, and a server from v0.98.0 refuses to start with that
+# (ADR-126 2.7, "serves cleartext"; exit 78, the pod crash-loops). A release that already has
+# users is only warned until v0.100.0. The chart has no certificate-source value and no
+# switch to allow cleartext, on purpose: keep enabled=true. Pinned to v0.95.3 or older, the
+# server does not know the rule, so false still works there
+# (deploy TestHelmSecureBaselineOffIsRefusedByTheCleartextRule).
 secureBaseline:
   enabled: true
   # Lifetime of the generated pod-to-pod certificates (server <-> web,

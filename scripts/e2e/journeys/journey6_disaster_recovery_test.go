@@ -443,7 +443,7 @@ func TestJourney_DisasterRecovery(t *testing.T) {
 		// so a single flipped byte in the COMPRESSED stream almost always
 		// desyncs DEFLATE decoding from that point on (confirmed live,
 		// deterministically, across repeated runs -- never once reached
-		// backup_v1_legacy.go's own per-entry size/checksum integrity
+		// the per-entry size/checksum integrity
 		// check), surfacing as archive/tar's own "invalid tar header"
 		// instead. Both are genuine proof the corruption was caught and the
 		// restore refused -- this journey's actual claim -- just at

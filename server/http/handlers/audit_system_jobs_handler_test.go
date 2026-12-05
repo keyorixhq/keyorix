@@ -5,7 +5,9 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -69,4 +71,31 @@ func TestAuditLogs_SystemJobHeartbeatsHiddenByDefault(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, csvBody)
 	require.Contains(t, csvBody, "admin_job.anomaly_alerts_run")
 	require.Contains(t, csvBody, "secret.read")
+}
+
+// TestAuditVerify_CountsHeartbeatRows: the chain walk covers every row, whatever the
+// list shows (#4807). The list answers one row; verify must account for both.
+func TestAuditVerify_CountsHeartbeatRows(t *testing.T) {
+	cs, db := freshAuditSearchCore(t)
+	now := time.Now().UTC().Add(-time.Hour)
+	require.NoError(t, db.Create(&models.AuditEvent{EventType: "admin_job.anomaly_alerts_run", ActorType: "system", EventTime: now}).Error)
+	require.NoError(t, db.Create(&models.AuditEvent{EventType: "secret.read", EventTime: now.Add(time.Second)}).Error)
+	h := NewAuditHandler(cs)
+
+	code, def, body := callAudit(t, h.GetAuditLogs, "/api/v1/audit/logs", url.Values{})
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, def.Data.Logs, 1, "the list hides the heartbeat")
+
+	req := withUserCtx(httptest.NewRequest(http.MethodGet, "/api/v1/audit/verify", nil))
+	w := httptest.NewRecorder()
+	h.VerifyAuditChain(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var env struct {
+		Data struct {
+			Chained   int `json:"chained_events"`
+			Unchained int `json:"unchained_events"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env), w.Body.String())
+	require.Equal(t, 2, env.Data.Chained+env.Data.Unchained, "verify counts the heartbeat row too: %s", w.Body.String())
 }

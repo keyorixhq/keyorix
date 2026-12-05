@@ -5229,7 +5229,7 @@ Bootstrap a running Keyorix server: creates the admin user, default RBAC roles, 
 .PP
 This is the network\-bootstrap half only. Local host setup (config file, encryption keys, database) is "keyorix\-server admin init", a separate host\-filesystem tool this network\-only CLI does not run.
 .PP
-The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden) when that is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do not pass either on the command line: arguments are visible via ps/proc and saved in shell history.
+The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden, and asked twice on a terminal: a mismatch stops before anything is sent) when that is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do not pass either on the command line: arguments are visible via ps/proc and saved in shell history.
 .PP
 Examples:
 .nf
@@ -5352,7 +5352,7 @@ Usage: \fBkeyorix user [command]\fR
 .SS keyorix user create
 Create a new user
 .PP
-Create a new user. By default you set the initial password: it is read from a hidden prompt, or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by KEYORIX_INITIAL_PASSWORD_FILE (never from the command line, where ps and shell history would show it).
+Create a new user. By default you set the initial password: it is read from a hidden prompt (asked twice on a terminal), or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by KEYORIX_INITIAL_PASSWORD_FILE (never from the command line, where ps and shell history would show it).
 .PP
 Or use \-\-setup\-link to provision a setup link instead: the account is created in pending_first_login state and the user sets their own password via the link. In out\-of\-band mode the link is printed for you to relay.
 .PP

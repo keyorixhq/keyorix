@@ -27,7 +27,6 @@ package admin
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -275,61 +274,4 @@ func TestBackupRestore_PropertyRoundTrip(t *testing.T) {
 			runPropertyRoundTrip(t, d.src, d.dst)
 		})
 	}
-}
-
-// TestBackupRestore_PropertyRoundTrip_V1ArchiveOnHEAD proves design §11.1's
-// second requirement: a v1 (physical-format) archive produced by a REAL
-// older release still restores cleanly on this (v2-writing) binary.
-// testdata/v0.95.0-backup.tar.gz is not synthetic -- it's the literal
-// `admin backup` output of the actual v0.95.0 release binary
-// (keyorix-server_darwin_arm64, downloaded via `gh release download v0.95.0`)
-// run against a freshly `admin init`'d + `admin migrate`'d local/sqlite
-// instance, encrypted with the passphrase this test supplies below. Kept
-// deliberately small (an otherwise-empty database, ~21KB compressed) --
-// this test's job is proving the v1 archive SHAPE still restores, not
-// exercising data volume (that's H6's scripts/release-qa/ proof, which
-// restores a real populated database into Postgres and checks secrets/
-// audit/authz).
-func TestBackupRestore_PropertyRoundTrip_V1ArchiveOnHEAD(t *testing.T) {
-	resetBackupRestoreFlags(t)
-	restoreAcceptUnsignedV1 = true // the real v0.95.0 archive is an unsigned v1 fixture
-	require.NoError(t, i18n.InitializeForTesting())
-	t.Setenv("KEYORIX_MASTER_PASSWORD", "v095-fixture-passphrase-1234")
-
-	// Resolve the fixture's path BEFORE chdirTest moves the process into
-	// dstDir below -- "testdata/..." is relative to this package's own
-	// directory (Go test's default working directory), not wherever the
-	// restore target's config file happens to live.
-	wd, err := os.Getwd()
-	require.NoError(t, err)
-	fixturePath := filepath.Join(wd, "testdata", "v0.95.0-backup.tar.gz")
-
-	dstDir := t.TempDir()
-	chdirTest(t, dstDir)
-	dstDBPath := filepath.Join(dstDir, "secrets.db")
-	// The fixture's own config used "keys/dek.key"/"keys/kek.salt" (admin
-	// init's real default template, not this test package's own
-	// writeBackupRestoreTestConfig helper, which uses top-level paths) --
-	// restore's key-file-set check refuses a mismatched path set, so the
-	// target config must match what the archive actually recorded.
-	cfgPath := filepath.Join(dstDir, "keyorix.yaml")
-	require.NoError(t, os.WriteFile(cfgPath, []byte(fmt.Sprintf(`storage:
-  type: local
-  database:
-    path: %s
-  encryption:
-    enabled: true
-    dek_path: keys/dek.key
-    salt_path: keys/kek.salt
-`, dstDBPath)), 0600))
-	configPathFlag = cfgPath
-
-	restoreInput = fixturePath
-	restoreOverwriteExisting = false
-	restoreMaxEntryBytes = 0
-	restoreMaxTotalBytes = 0
-
-	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
-	require.NoError(t, err, "output was:\n%s", out)
-	require.Contains(t, out, "verify-audit on the restored database: VALID")
 }

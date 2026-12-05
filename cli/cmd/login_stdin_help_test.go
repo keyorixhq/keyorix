@@ -31,6 +31,26 @@ func TestLoginHelp_DescribesTheStdinPasswordPath(t *testing.T) {
 	}
 }
 
+// The other half of #4943: the help names the terminal prompt and the password variables,
+// as rendered by `login --help` (not only the Long field).
+func TestLoginHelp_NamesThePromptAndThePasswordVariables(t *testing.T) {
+	var buf strings.Builder
+	loginCmd.SetOut(&buf)
+	loginCmd.SetErr(&buf)
+	t.Cleanup(func() { loginCmd.SetOut(nil); loginCmd.SetErr(nil) })
+	_ = loginCmd.Help()
+	for _, want := range []string{
+		"KEYORIX_PASSWORD",
+		"KEYORIX_PASSWORD_FILE",
+		"no-echo prompt",
+		"never taken from the command line",
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("login --help does not contain %q", want)
+		}
+	}
+}
+
 func TestResolveLoginPassword_NoTerminalNoVariableReadsStdin(t *testing.T) {
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		t.Skip("stdin is a terminal here, so the interactive prompt path would be taken; this test covers the non-TTY path only")

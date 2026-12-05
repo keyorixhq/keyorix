@@ -244,6 +244,11 @@ What you will see on first start, and what it means:
   every start. A permission change is reported separately as `[FIXED] <path>`; if
   there is no such line, nothing was changed. Set the option to `false` in
   `keyorix.yaml` to silence it.
+- **`WARNING: storage.encryption.dek_path/salt_path are relative to the config file's directory ...`.**
+  Informational. The generated config names the key files relative (`keys/dek.key`,
+  `keys/kek.salt`), so the server and every `admin` command must be started from the
+  directory that holds `keyorix.yaml`; from any other directory they refuse. Put absolute
+  paths in `storage.encryption` to remove the dependency and the warning.
 - **`storage: opening existing SQLite database ...` several times** from every
   `admin` command. Harmless, including after a brand-new `admin init`.
 

@@ -8,8 +8,6 @@ package admin
 
 import (
 	"context"
-	"database/sql"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,66 +17,85 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// minimalValidSQLiteBytes returns the bytes of a genuine, minimal SQLite
-// database file -- unlike an arbitrary byte string, this is required for a
-// test that expects restore to proceed PAST the rollback check into the
-// real migration step (storage.NewStorageFactory().CreateStorage opens it
-// for real). Tests that expect restore to be REFUSED before that point
-// don't need this -- the rollback check runs before the archive's own DB
-// bytes are ever opened.
-func minimalValidSQLiteBytes(t *testing.T) []byte {
+// seedRollbackTestArchive takes a real v2 backup of a fresh encrypted local/sqlite install and returns
+// the archive's path and the audit high-water mark (certified chain length) it records. With
+// events >= 0 the install first logs that many audit events and writes a signed checkpoint; with
+// events < 0 it never ran a checkpoint, so the archive records no high-water at all and the returned
+// mark is 0. The caller's working directory and --config are restored before it returns, so a
+// restore target set up first stays in place.
+func seedRollbackTestArchive(t *testing.T, dir string, events int) (archivePath string, highWater int64) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "minimal.db")
-	db, err := sql.Open("sqlite", path)
+	origWD, err := os.Getwd()
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE t(id INTEGER)")
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	data, err := os.ReadFile(path) // #nosec G304 -- our own just-created temp file
-	require.NoError(t, err)
-	return data
-}
+	origCfg := configPathFlag
+	origOut := backupOutput
+	defer func() {
+		_ = os.Chdir(origWD)
+		configPathFlag = origCfg
+		backupOutput = origOut
+	}()
 
-// seedRollbackTestArchive builds a minimal backup archive (a genuine SQLite
-// db + no key files, matching buildTestManifest's own shape) whose manifest
-// carries highWaterEvents as its recorded audit high-water mark (or leaves
-// AuditHighWater unset when highWaterEvents < 0), and returns the archive's
-// path.
-func seedRollbackTestArchive(t *testing.T, dir string, highWaterEvents int64) string {
-	t.Helper()
-	dbData := minimalValidSQLiteBytes(t)
-	manifest := buildTestManifest(dbData, nil)
-	if highWaterEvents >= 0 {
-		cp := &auditverify.Checkpoint{ChainedEvents: highWaterEvents, HeadID: 1, HeadHash: "aa", KeyVersion: "v1"}
-		manifest.AuditHighWater = auditverify.EncodeHighWater(cp, "placeholder-sig")
+	const pass = "test-passphrase-1234"
+	t.Setenv("KEYORIX_MASTER_PASSWORD", pass)
+	srcDir := t.TempDir()
+	chdirTest(t, srcDir)
+	encCfg := &config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}
+	svc := encryption.NewService(encCfg, srcDir)
+	require.NoError(t, svc.Initialize(pass))
+	configPathFlag = writeBackupRestoreTestConfig(t, srcDir, filepath.Join(srcDir, "secrets.db"))
+	srcCfg, err := loadConfig()
+	require.NoError(t, err)
+	st, err := createStorageClosedAtCleanup(t, srcCfg) // creates + migrates the source DB
+	require.NoError(t, err)
+
+	if events >= 0 {
+		ctx := context.Background()
+		key, keyID, ok := svc.AuditCheckpointKey()
+		require.True(t, ok, "the KEK-derived audit checkpoint key must be available")
+		c := core.NewKeyorixCore(st)
+		c.SetAuditCheckpointKey(key, keyID)
+		success := true
+		for range events {
+			require.NoError(t, st.LogAuditEvent(ctx, &models.AuditEvent{
+				EventType: "secret.read", Description: "rollback test event", Success: &success, EventTime: time.Now().UTC(),
+			}))
+		}
+		_, _, err = c.WriteAuditCheckpoint(ctx)
+		require.NoError(t, err)
+		db, oerr := storage.OpenGormDB(srcCfg)
+		require.NoError(t, oerr)
+		var meta models.SystemMetadata
+		require.NoError(t, db.Where("key = ?", auditHighWaterMetadataKey).Take(&meta).Error)
+		closeGormDB(db)
+		cp, _, parsed := auditverify.ParseHighWater(meta.Value)
+		require.True(t, parsed)
+		highWater = cp.ChainedEvents
 	}
-	archivePath := filepath.Join(dir, "backup.tar.gz")
-	require.NoError(t, writeBackupArchive(archivePath, manifest, dbData, nil))
-	return archivePath
+
+	archivePath = filepath.Join(dir, "backup.tar.gz")
+	backupOutput = archivePath
+	require.NoError(t, runAdminBackup(nil, nil))
+	return archivePath, highWater
 }
 
-// setUpRollbackRestoreTarget prepares a fresh restore-target directory
-// (config + chdir) and returns its config path and DB path. Deliberately
-// writes a config with NO encryption key-file paths configured (unlike
-// writeBackupRestoreTestConfig, which the round-trip test uses) --
-// keyfiles.Registry then expects zero key files, matching
-// seedRollbackTestArchive's own db-only manifest (nil key files). These
-// tests are about the rollback comparison, not key-file handling, which
-// backup_restore_integration_test.go already covers.
+// setUpRollbackRestoreTarget prepares a fresh restore-target directory (config + chdir) and returns
+// its config path and DB path. The config names the same relative key-file paths the seeded archive
+// was taken from, as restore requires.
 func setUpRollbackRestoreTarget(t *testing.T) (cfgPath, dbPath string) {
 	t.Helper()
+	t.Setenv("KEYORIX_MASTER_PASSWORD", "test-passphrase-1234")
 	dstDir := t.TempDir()
 	chdirTest(t, dstDir)
-	restoreAcceptUnsignedV1 = true // the rollback archives are unsigned v1 fixtures (reset by resetBackupRestoreFlags)
 	dbPath = filepath.Join(dstDir, "secrets.db")
-	cfgPath = filepath.Join(dstDir, "keyorix.yaml")
-	content := fmt.Sprintf("storage:\n  type: local\n  database:\n    path: %s\n", dbPath)
-	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0600))
+	cfgPath = writeBackupRestoreTestConfig(t, dstDir, dbPath)
 	return cfgPath, dbPath
 }
 
@@ -95,13 +112,13 @@ func TestAdminRestore_RefusesRollback_WithoutOverride(t *testing.T) {
 
 	// This host has already certified 100 audit events (e.g. a revocation
 	// recorded after the backup below was taken).
+	var hw int64
+	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
 	witnessPath := auditverify.WitnessPath(dbPath)
-	hostCP := &auditverify.Checkpoint{ChainedEvents: 100, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
+	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
 	_, err := auditverify.WriteWitnessIfHigher(witnessPath, auditverify.EncodeHighWater(hostCP, "sig"))
 	require.NoError(t, err)
 
-	// The backup archive is only at 10 events -- 90 events behind.
-	restoreInput = seedRollbackTestArchive(t, t.TempDir(), 10)
 	restoreOverwriteExisting = false
 	restoreAllowRollback = false
 	restoreMaxEntryBytes = 0
@@ -128,12 +145,13 @@ func TestAdminRestore_AllowsRollback_WithOverride(t *testing.T) {
 	cfgPath, dbPath := setUpRollbackRestoreTarget(t)
 	configPathFlag = cfgPath
 
+	var hw int64
+	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
 	witnessPath := auditverify.WitnessPath(dbPath)
-	hostCP := &auditverify.Checkpoint{ChainedEvents: 100, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
+	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
 	_, err := auditverify.WriteWitnessIfHigher(witnessPath, auditverify.EncodeHighWater(hostCP, "sig"))
 	require.NoError(t, err)
 
-	restoreInput = seedRollbackTestArchive(t, t.TempDir(), 10)
 	restoreOverwriteExisting = false
 	restoreAllowRollback = true
 	restoreMaxEntryBytes = 0
@@ -172,7 +190,8 @@ func TestAdminRestore_FreshHost_NoWitness_Proceeds(t *testing.T) {
 	_, statErr := os.Stat(witnessPath)
 	require.True(t, os.IsNotExist(statErr), "sanity: no witness file must exist yet on this fresh target")
 
-	restoreInput = seedRollbackTestArchive(t, t.TempDir(), 10)
+	var hw int64
+	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
 	restoreOverwriteExisting = false
 	restoreAllowRollback = false
 	restoreMaxEntryBytes = 0
@@ -183,7 +202,7 @@ func TestAdminRestore_FreshHost_NoWitness_Proceeds(t *testing.T) {
 	cp, _, found, err := auditverify.ReadWitness(witnessPath)
 	require.NoError(t, err)
 	require.True(t, found, "restore must write the witness file for a fresh host, protecting the NEXT restore here")
-	require.Equal(t, int64(10), cp.ChainedEvents)
+	require.Equal(t, hw, cp.ChainedEvents)
 }
 
 // TestAdminRestore_NewerOrEqualArchive_Proceeds proves the archive-at-least-
@@ -195,13 +214,14 @@ func TestAdminRestore_NewerOrEqualArchive_Proceeds(t *testing.T) {
 	cfgPath, dbPath := setUpRollbackRestoreTarget(t)
 	configPathFlag = cfgPath
 
+	var hw int64
+	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
 	witnessPath := auditverify.WitnessPath(dbPath)
-	hostCP := &auditverify.Checkpoint{ChainedEvents: 10, HeadID: 1, HeadHash: "aa", KeyVersion: "v1"}
+	hostCP := &auditverify.Checkpoint{ChainedEvents: hw, HeadID: 1, HeadHash: "aa", KeyVersion: "v1"}
 	_, err := auditverify.WriteWitnessIfHigher(witnessPath, auditverify.EncodeHighWater(hostCP, "sig"))
 	require.NoError(t, err)
 
 	// Archive is at the SAME high-water mark (10) -- not behind.
-	restoreInput = seedRollbackTestArchive(t, t.TempDir(), 10)
 	restoreOverwriteExisting = false
 	restoreAllowRollback = false
 	restoreMaxEntryBytes = 0
@@ -229,7 +249,7 @@ func TestAdminRestore_NoRecordedHighWater_TreatedAsBehind(t *testing.T) {
 	require.NoError(t, err)
 
 	// -1 tells seedRollbackTestArchive to leave AuditHighWater unset.
-	restoreInput = seedRollbackTestArchive(t, t.TempDir(), -1)
+	restoreInput, _ = seedRollbackTestArchive(t, t.TempDir(), -1)
 	restoreOverwriteExisting = false
 	restoreAllowRollback = false
 	restoreMaxEntryBytes = 0
@@ -262,7 +282,7 @@ func TestAdminRestore_LiteralRepro_NoCheckpointNoWitness_RefusesOverwrite(t *tes
 
 	// The backup was taken from a fresh install -- no checkpoint had ever
 	// run, so its manifest carries no recorded high-water at all.
-	restoreInput = seedRollbackTestArchive(t, t.TempDir(), -1)
+	restoreInput, _ = seedRollbackTestArchive(t, t.TempDir(), -1)
 
 	// The target host's OWN database has since recorded a real audit event
 	// (e.g. a credential revocation) -- with NO checkpoint run afterward, so

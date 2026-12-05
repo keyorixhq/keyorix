@@ -110,7 +110,11 @@ must not appear in: error text from `Load`/`Validate`, `fmt` of the loaded confi
 the process stdout/stderr and log files for a start or a refusal, `admin validate`,
 `admin validate --posture`, `admin diagnose`, unauthenticated `/health`,
 `/api/v1/system/info`, and `/metrics` without a token. A canary in a file written by
-the harness itself (the config file) is not a leak.
+the harness itself (the config file) is not a leak. In `storage.database.dsn` only the
+password is a secret (URL userinfo password, a `password` / `sslpassword` key, also
+percent-encoded, and anything after `user:` in a URL whose `@` is missing): pgx repeats an
+unparsable DSN with the password redacted, so a canary placed only in the DSN's host,
+user, database name or another key is not a leak (KFZ-2026-207).
 
 ### I5 Precedence and aliases are consistent and never weaken (S2)
 

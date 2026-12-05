@@ -27,9 +27,8 @@
   **Not covered**: PostgreSQL (no DSN wiring here; the PG restore path is covered by
   `FuzzBackupRestoreRoundTrip` when `KEYORIX_TEST_PG_DSN` is set); real N-1/N-2 *binary*
   output (the fixture is current-writer bytes frozen — see its doc comment and
-  `INV-BACKUPFMT-oldrelease-restore-lossless` / `scripts/release-qa`); the v1 physical
-  format (`readBackupArchive`, covered by `FuzzReadBackupArchive` /
-  `TestAdminRestore_V0953Archive`). A *tampered* fixture can only exercise the two
+  `INV-BACKUPFMT-oldrelease-restore-lossless` / `scripts/release-qa`); the retired v1 physical
+  format (refused outright, `TestAdminRestore_RelabelledV1Archive_IsRefused`; the v1 reader was removed). A *tampered* fixture can only exercise the two
   cryptographic gates (per-entry SHA-256 and manifest signature); the deeper validators
   (referential-integrity/dangling-reference, row-count, schema-delta, atomic staging) are
   only reachable by a TRUSTED-but-buggy archive, so O2's deeper refusals are backstopped in

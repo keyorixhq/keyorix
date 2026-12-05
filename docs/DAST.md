@@ -44,7 +44,15 @@ from any production environment. The `docker-compose.yml` defines two services:
 The Keyorix server is configured by `/opt/keyorix-dast/keyorix-dast.yaml`:
 
 - HTTP on port `8080`, TLS disabled (scanner talks plain HTTP inside the Docker
-  network — no certificate setup needed)
+  network). Since ADR-126 (cleartext on a non-loopback address is refused unless the
+  certificate source is declared) the file sets `server.certificates.source: proxy` and
+  `server.http.trusted_proxies` to the compose network's pinned subnet
+  (`networks.default.ipam` in `docker-compose.yml`): the server answers only loopback and
+  that subnet, and the port is published on the host's `127.0.0.1` only. Never publish it
+  on another address or start the stack with `source` removed: the server refuses to
+  start ([UPGRADING §6zz](UPGRADING.md#6zz-cleartext-listeners-on-the-network-refused-outside-proxy-mode-adr-126)).
+  If the subnet overlaps one already in use on the host, change it in both files together;
+  `TestScriptsComposeFilesServeNoOpenCleartext` fails when they disagree.
 - gRPC disabled (API surface is HTTP-only for DAST purposes)
 - Swagger/OpenAPI endpoint enabled (`/openapi.yaml`) so ZAP can discover routes
 - Rate limiting disabled (scanner would otherwise hit its own limits)

@@ -1,5 +1,5 @@
 diff --git a/internal/crypto/passphrase.go b/internal/crypto/passphrase.go
-index f72dd188..fa5671f6 100644
+index e514dabc7e..d789610c2c 100644
 --- a/internal/crypto/passphrase.go
 +++ b/internal/crypto/passphrase.go
 @@ -216,7 +216,7 @@ func readPassphraseFileNamed(flag, path string) ([]byte, error) {
@@ -9,5 +9,5 @@ index f72dd188..fa5671f6 100644
 -	return trimTrailingNewline(data), nil
 +	return []byte(strings.TrimSpace(string(trimTrailingNewline(data)))), nil
  }
- 
+
  // Seams for the terminal branch: tests replace them instead of opening a pty.
