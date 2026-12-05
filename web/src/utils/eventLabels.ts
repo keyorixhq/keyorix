@@ -340,6 +340,8 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'tls.ca_rotated': 'Private CA rotated',
     'tls.ca_rotated_failed': 'Private CA rotation failed',
     'tls.ca_rotation_cancelled': 'Staged private CA rotation cancelled',
+    'tls.issuer_reissued': 'Private CA issuer re-issued',
+    'tls.issuer_reissued_failed': 'Private CA issuer re-issue failed',
 };
 
 // Words that must stay upper-case when a fallback label is built from a raw name.

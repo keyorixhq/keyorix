@@ -44,6 +44,7 @@ func resetTLSFlags(t *testing.T) {
 	reset := func() {
 		rotateCAConfirm, rotateCAActivate, rotateCACancel, rotateCANow, rotateCACompromised, rotateCALockOut = false, false, false, false, false, false
 		rotateCAExportPath = ""
+		reissueConfirm, reissueRootKey = false, ""
 		tlsPassphraseSource = crypto.PassphraseSource{}
 		configPathFlag = ""
 	}
