@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/servercert"
 )
 
@@ -51,8 +52,18 @@ func testLeaf(t *testing.T, valid time.Duration, dns []string, ips []string) *x5
 	return c
 }
 
-func servedLeaf(c *x509.Certificate) func() (*x509.Certificate, error) {
-	return func() (*x509.Certificate, error) { return c, nil }
+// servedLeaf serves c on every listener.
+func servedLeaf(c *x509.Certificate) func(string) (*x509.Certificate, error) {
+	return func(string) (*x509.Certificate, error) { return c, nil }
+}
+
+// onlyListener is the observation's single listener reading.
+func onlyListener(t *testing.T, o core.TransportCertificateObservation) core.TransportListenerCertificate {
+	t.Helper()
+	if len(o.Listeners) != 1 {
+		t.Fatalf("observation %+v, want exactly one listener", o)
+	}
+	return o.Listeners[0]
 }
 
 func tlsConfig(source string, names ...string) *config.Config {
@@ -68,10 +79,11 @@ func TestObserveTransportCertificate_EachSource(t *testing.T) {
 
 	t.Run("private-ca: the live leaf, names covered", func(t *testing.T) {
 		o := observeTransportCertificate(tlsConfig(config.CertSourcePrivateCA, "keyorix.lab.example", "10.20.0.5"), "v0.99.0", false, servedLeaf(good))
-		if o.Source != "private-ca" || !o.TLSEnabled || o.Certificate == nil {
-			t.Fatalf("observation %+v, want a private-ca leaf", o)
+		l := onlyListener(t, o)
+		if o.Source != "private-ca" || !o.TLSEnabled || l.Listener != "HTTP" || l.Certificate == nil {
+			t.Fatalf("observation %+v, want a private-ca leaf on HTTP", o)
 		}
-		c := o.Certificate
+		c := l.Certificate
 		if !c.NamesChecked || len(c.MissingNames) != 0 {
 			t.Fatalf("names checked=%v missing=%v, want all covered", c.NamesChecked, c.MissingNames)
 		}
@@ -81,13 +93,13 @@ func TestObserveTransportCertificate_EachSource(t *testing.T) {
 	})
 	t.Run("byo: a configured name the leaf does not cover is reported", func(t *testing.T) {
 		o := observeTransportCertificate(tlsConfig(config.CertSourceBYO, "keyorix.lab.example", "10.99.0.1"), "v0.99.0", false, servedLeaf(good))
-		if o.Certificate == nil || !reflect.DeepEqual(o.Certificate.MissingNames, []string{"10.99.0.1"}) {
+		if c := onlyListener(t, o).Certificate; c == nil || !reflect.DeepEqual(c.MissingNames, []string{"10.99.0.1"}) {
 			t.Fatalf("observation %+v, want 10.99.0.1 missing", o)
 		}
 	})
 	t.Run("legacy: no names declared, none checked", func(t *testing.T) {
 		o := observeTransportCertificate(tlsConfig(""), "v0.99.0", false, servedLeaf(good))
-		if o.Certificate == nil || o.Certificate.NamesChecked || o.Source != "" {
+		if c := onlyListener(t, o).Certificate; c == nil || c.NamesChecked || o.Source != "" {
 			t.Fatalf("observation %+v, want a legacy leaf with no names judged", o)
 		}
 	})
@@ -95,45 +107,47 @@ func TestObserveTransportCertificate_EachSource(t *testing.T) {
 		cfg := tlsConfig(config.CertSourceProxy)
 		cfg.Server.HTTP.TLS.Enabled = false
 		cfg.Server.HTTP.TrustedProxies = []string{"10.0.0.5"}
-		o := observeTransportCertificate(cfg, "v0.99.0", false, func() (*x509.Certificate, error) {
+		o := observeTransportCertificate(cfg, "v0.99.0", false, func(string) (*x509.Certificate, error) {
 			t.Fatal("the proxy source has no certificate to read")
 			return nil, nil
 		})
-		if o.Source != "proxy" || o.Certificate != nil || len(o.CleartextListeners) != 0 || o.CleartextGraceEndsRelease != "" {
+		if o.Source != "proxy" || len(o.Listeners) != 0 || len(o.CleartextListeners) != 0 || o.CleartextGraceEndsRelease != "" {
 			t.Fatalf("observation %+v, want proxy with no certificate and no cleartext finding", o)
 		}
 	})
 	t.Run("acme: absent, never the legacy pair", func(t *testing.T) {
-		o := observeTransportCertificate(tlsConfig(config.CertSourceACME, "keyorix.example.com"), "v0.99.0", false, func() (*x509.Certificate, error) {
+		o := observeTransportCertificate(tlsConfig(config.CertSourceACME, "keyorix.example.com"), "v0.99.0", false, func(string) (*x509.Certificate, error) {
 			t.Fatal("source acme is not served by this build: no certificate must be read for it")
 			return nil, nil
 		})
-		if o.Certificate != nil || !strings.Contains(o.Unobservable, "acme") {
+		if len(o.Listeners) != 0 || !strings.Contains(o.Unobservable, "acme") {
 			t.Fatalf("observation %+v, want an unobservable acme source", o)
 		}
 	})
 	t.Run("legacy auto_cert: nothing readable ahead of a handshake", func(t *testing.T) {
-		o := observeTransportCertificate(tlsConfig(""), "v0.99.0", false, func() (*x509.Certificate, error) { return nil, servercert.ErrNoServedCertificate })
-		if o.Certificate != nil || !strings.Contains(o.Unobservable, "auto_cert") {
+		cfg := tlsConfig("")
+		cfg.Server.HTTP.TLS.AutoCert = true
+		o := observeTransportCertificate(cfg, "v0.99.0", false, func(string) (*x509.Certificate, error) { return nil, servercert.ErrNoServedCertificate })
+		if l := onlyListener(t, o); l.Certificate != nil || !strings.Contains(l.Unobservable, "auto_cert") {
 			t.Fatalf("observation %+v, want an auto_cert explanation", o)
 		}
 	})
 	t.Run("a source that fails is unobservable, with its error", func(t *testing.T) {
-		o := observeTransportCertificate(tlsConfig(config.CertSourcePrivateCA, "keyorix.lab.example"), "v0.99.0", false, func() (*x509.Certificate, error) {
+		o := observeTransportCertificate(tlsConfig(config.CertSourcePrivateCA, "keyorix.lab.example"), "v0.99.0", false, func(string) (*x509.Certificate, error) {
 			return nil, errors.New("private CA: no server certificate is available")
 		})
-		if o.Certificate != nil || !strings.Contains(o.Unobservable, "no server certificate is available") {
+		if l := onlyListener(t, o); l.Certificate != nil || !strings.Contains(l.Unobservable, "no server certificate is available") {
 			t.Fatalf("observation %+v", o)
 		}
 	})
 	t.Run("loopback-only server with TLS off", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Server.HTTP = config.ServerInstanceConfig{Enabled: true, Host: "127.0.0.1", Port: "8080"}
-		o := observeTransportCertificate(cfg, "v0.99.0", false, func() (*x509.Certificate, error) {
+		o := observeTransportCertificate(cfg, "v0.99.0", false, func(string) (*x509.Certificate, error) {
 			t.Fatal("no TLS listener: nothing to read")
 			return nil, nil
 		})
-		if o.TLSEnabled || o.Certificate != nil || len(o.CleartextListeners) != 0 {
+		if o.TLSEnabled || len(o.Listeners) != 0 || len(o.CleartextListeners) != 0 {
 			t.Fatalf("observation %+v, want no TLS and no cleartext on the network", o)
 		}
 	})
@@ -142,7 +156,7 @@ func TestObserveTransportCertificate_EachSource(t *testing.T) {
 // #5080 on both sides of the grace boundary: the real cleartext rule decides
 // whether a start is softened, and the observation follows it.
 func TestObserveTransportCertificate_CleartextGraceBoundary(t *testing.T) {
-	never := func() (*x509.Certificate, error) { return nil, servercert.ErrNoServedCertificate }
+	never := func(string) (*x509.Certificate, error) { return nil, servercert.ErrNoServedCertificate }
 
 	t.Run("release N, upgraded deployment: deviation naming the ending release", func(t *testing.T) {
 		cfg := cleartextConfig(t, "0.0.0.0")

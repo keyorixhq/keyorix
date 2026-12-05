@@ -30,13 +30,16 @@ import (
 // The other sources are not wired yet (ADR-126 PR-6, PR-11) and keep the
 // legacy behaviour here. The caller handles legacy auto_cert before this.
 //
-// The hook that is returned is also recorded for ServedLeaf, which the compliance
+// The hook that is returned is also recorded for ServedLeafOf, which the compliance
 // control and the crypto inventory read the live certificate through.
 func ListenerCertificate(cfg *config.Config, inst config.ServerInstanceConfig, listener string, ev Events) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
 	get, err := listenerCertificate(cfg, inst, listener, ev)
-	if err == nil {
-		RegisterServed(listener, get)
+	if err != nil {
+		// A listener that failed to build serves nothing: forget an earlier hook
+		// so a report never reads a certificate this listener no longer serves.
+		get = nil
 	}
+	RegisterServed(listener, get)
 	return get, err
 }
 

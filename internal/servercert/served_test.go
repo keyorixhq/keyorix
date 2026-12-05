@@ -18,7 +18,7 @@ func forgetServed(t *testing.T) {
 	})
 }
 
-// ServedLeaf reads the leaf through the same GetCertificate the listener hands to
+// ServedLeafOf reads the leaf through the same GetCertificate the listener hands to
 // TLS, for every source ListenerCertificate builds, and returns the public
 // certificate only.
 func TestServedLeaf_EachSource(t *testing.T) {
@@ -32,7 +32,7 @@ func TestServedLeaf_EachSource(t *testing.T) {
 
 	t.Run("nothing registered", func(t *testing.T) {
 		forgetServed(t)
-		if _, err := ServedLeaf(); !errors.Is(err, ErrNoServedCertificate) {
+		if _, err := ServedLeafOf("HTTP"); !errors.Is(err, ErrNoServedCertificate) {
 			t.Fatalf("err = %v, want ErrNoServedCertificate", err)
 		}
 	})
@@ -43,7 +43,7 @@ func TestServedLeaf_EachSource(t *testing.T) {
 		if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{}); err != nil {
 			t.Fatal(err)
 		}
-		leaf, err := ServedLeaf()
+		leaf, err := ServedLeafOf("HTTP")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func TestServedLeaf_EachSource(t *testing.T) {
 		if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{}); err != nil {
 			t.Fatal(err)
 		}
-		leaf, err := ServedLeaf()
+		leaf, err := ServedLeafOf("HTTP")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +81,7 @@ func TestServedLeaf_EachSource(t *testing.T) {
 		if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{}); err != nil {
 			t.Fatal(err)
 		}
-		leaf, err := ServedLeaf()
+		leaf, err := ServedLeafOf("HTTP")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,26 +90,54 @@ func TestServedLeaf_EachSource(t *testing.T) {
 		}
 	})
 
-	t.Run("gRPC is read when HTTP serves none", func(t *testing.T) {
+	t.Run("each listener is read on its own: legacy files differ per listener", func(t *testing.T) {
+		forgetServed(t)
+		gder, gkey := issue(t, root, leafSpec{cn: "grpc.example"})
+		grpcCert, grpcKey := writePair(t, t.TempDir(), gkey, gder)
+		cfg := listenerConfig(legacyCert, legacyKey)
+		cfg.Server.GRPC.Enabled, cfg.Server.GRPC.TLS.Enabled = true, true
+		cfg.Server.GRPC.TLS.CertFile, cfg.Server.GRPC.TLS.KeyFile = grpcCert, grpcKey
+		if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ListenerCertificate(cfg, cfg.Server.GRPC, "gRPC", Events{}); err != nil {
+			t.Fatal(err)
+		}
+		for listener, cn := range map[string]string{"HTTP": "legacy.example", "gRPC": "grpc.example"} {
+			leaf, err := ServedLeafOf(listener)
+			if err != nil {
+				t.Fatalf("%s: %v", listener, err)
+			}
+			if leaf.Subject.CommonName != cn {
+				t.Fatalf("%s serves CN %q, want %q", listener, leaf.Subject.CommonName, cn)
+			}
+		}
+	})
+
+	t.Run("only gRPC built (HTTP on auto_cert): HTTP is not read as gRPC's", func(t *testing.T) {
 		forgetServed(t)
 		cfg := listenerConfig(legacyCert, legacyKey)
 		if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "gRPC", Events{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ServedLeaf(); err != nil {
+		if _, err := ServedLeafOf("gRPC"); err != nil {
 			t.Fatalf("gRPC listener's leaf not read: %v", err)
+		}
+		if _, err := ServedLeafOf("HTTP"); !errors.Is(err, ErrNoServedCertificate) {
+			t.Fatalf("HTTP err = %v, want ErrNoServedCertificate", err)
 		}
 	})
 
-	t.Run("a listener that failed to build registers nothing", func(t *testing.T) {
+	t.Run("a listener that failed to build registers nothing and forgets an earlier hook", func(t *testing.T) {
 		forgetServed(t)
 		cfg := listenerConfig(legacyCert, legacyKey)
 		cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourcePrivateCA}
 		UsePrivateCA(nil)
+		RegisterServed("HTTP", func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &tls.Certificate{}, nil })
 		if _, err := ListenerCertificate(cfg, cfg.Server.HTTP, "HTTP", Events{}); err == nil {
 			t.Fatal("expected the private-ca listener to refuse without a source")
 		}
-		if _, err := ServedLeaf(); !errors.Is(err, ErrNoServedCertificate) {
+		if _, err := ServedLeafOf("HTTP"); !errors.Is(err, ErrNoServedCertificate) {
 			t.Fatalf("err = %v, want ErrNoServedCertificate", err)
 		}
 	})
@@ -117,12 +145,34 @@ func TestServedLeaf_EachSource(t *testing.T) {
 	t.Run("a source that returns no certificate is an error, never a guess", func(t *testing.T) {
 		forgetServed(t)
 		RegisterServed("HTTP", func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, errors.New("boom") })
-		if _, err := ServedLeaf(); err == nil || errors.Is(err, ErrNoServedCertificate) {
+		if _, err := ServedLeafOf("HTTP"); err == nil || errors.Is(err, ErrNoServedCertificate) {
 			t.Fatalf("err = %v, want the source's error", err)
 		}
 		RegisterServed("HTTP", func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &tls.Certificate{}, nil })
-		if _, err := ServedLeaf(); err == nil {
+		if _, err := ServedLeafOf("HTTP"); err == nil {
 			t.Fatal("an empty chain must be an error")
 		}
 	})
+}
+
+// EnabledTLSListeners is the list both readers walk: a listener that is off, or on
+// without TLS, has no certificate to report.
+func TestEnabledTLSListeners(t *testing.T) {
+	cfg := &config.Config{}
+	if got := EnabledTLSListeners(cfg); len(got) != 0 {
+		t.Fatalf("nothing enabled: %v", got)
+	}
+	cfg.Server.HTTP.Enabled, cfg.Server.HTTP.TLS.Enabled = true, true
+	cfg.Server.GRPC.TLS.Enabled = true // TLS block on, listener off
+	if got := EnabledTLSListeners(cfg); len(got) != 1 || got[0] != "HTTP" {
+		t.Fatalf("got %v, want [HTTP]", got)
+	}
+	cfg.Server.GRPC.Enabled = true
+	if got := EnabledTLSListeners(cfg); len(got) != 2 || got[0] != "HTTP" || got[1] != "gRPC" {
+		t.Fatalf("got %v, want [HTTP gRPC]", got)
+	}
+	cfg.Server.HTTP.TLS.Enabled = false
+	if got := EnabledTLSListeners(cfg); len(got) != 1 || got[0] != "gRPC" {
+		t.Fatalf("got %v, want [gRPC]", got)
+	}
 }

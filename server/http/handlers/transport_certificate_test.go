@@ -7,6 +7,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"math/big"
 	"net/http"
@@ -100,12 +102,27 @@ func TestComplianceControlsHandler_TransportCertificate(t *testing.T) {
 	t.Run("a healthy private-ca leaf passes", func(t *testing.T) {
 		now := time.Now()
 		coreSvc.SetTransportCertificateObserver(func() core.TransportCertificateObservation {
-			return core.TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Certificate: &core.TransportCertificate{
+			return core.TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Listeners: []core.TransportListenerCertificate{{Listener: "HTTP", Certificate: &core.TransportCertificate{
 				NotBefore: now.Add(-time.Hour), NotAfter: now.Add(80 * 24 * time.Hour), KeyAlgorithm: "ECDSA-P256", KeySizeBits: 256, NamesChecked: true,
-			}}
+			}}}}
 		})
 		status, detail := controlOf(t)
 		assert.Equal(t, "pass", status, detail)
+	})
+
+	t.Run("a healthy HTTP leaf beside an expired gRPC leaf is a gap", func(t *testing.T) {
+		now := time.Now()
+		leaf := func(left time.Duration) *core.TransportCertificate {
+			return &core.TransportCertificate{NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(left), KeyAlgorithm: "ECDSA-P256", KeySizeBits: 256}
+		}
+		coreSvc.SetTransportCertificateObserver(func() core.TransportCertificateObservation {
+			return core.TransportCertificateObservation{TLSEnabled: true, Listeners: []core.TransportListenerCertificate{
+				{Listener: "HTTP", Certificate: leaf(90 * 24 * time.Hour)}, {Listener: "gRPC", Certificate: leaf(-time.Hour)},
+			}}
+		})
+		status, detail := controlOf(t)
+		assert.Equal(t, "gap", status, detail)
+		assert.Contains(t, detail, "gRPC listener")
 	})
 
 	t.Run("the CSV export carries the row too", func(t *testing.T) {
@@ -159,9 +176,9 @@ func TestCryptoInventoryHandler_TransportCertificateFromLiveSource(t *testing.T)
 		f := newCryptoInvFixture(t)
 		f.cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourcePrivateCA, Names: []string{"keyorix.lab.example"}}
 		assets := byID(inventoryOf(t, f))
-		require.Contains(t, assets, "tls.transport")
+		require.Contains(t, assets, "tls.transport.http")
 		assert.NotContains(t, assets, "tls.http", "the listener's cert_file is not what private-ca serves")
-		a := assets["tls.transport"]
+		a := assets["tls.transport.http"]
 		assert.Equal(t, "ECDSA-P256", a.Algorithm)
 		assert.Equal(t, 256, a.KeySizeBits)
 		require.NotNil(t, a.ExpiresAt)
@@ -169,21 +186,44 @@ func TestCryptoInventoryHandler_TransportCertificateFromLiveSource(t *testing.T)
 		assert.True(t, a.Risk.QuantumVulnerable)
 	})
 
+	t.Run("private-ca, both listeners on: one live entry each, gRPC never dropped", func(t *testing.T) {
+		f := newCryptoInvFixture(t)
+		f.cfg.Server.GRPC.Enabled = true
+		f.cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourcePrivateCA, Names: []string{"keyorix.lab.example"}}
+		inv := inventoryOf(t, f)
+		assets := byID(inv)
+		require.Contains(t, assets, "tls.transport.http")
+		require.Contains(t, assets, "tls.transport.grpc", "the gRPC listener's certificate is its own asset")
+		assert.Equal(t, "ECDSA-P256", assets["tls.transport.http"].Algorithm)
+		// gRPC registered no hook here: it stays in, unreadable and fail-closed.
+		assert.Equal(t, "unknown", assets["tls.transport.grpc"].Algorithm)
+		assert.Contains(t, strings.Join(inv.Warnings, " "), "of the gRPC listener could not be inspected")
+
+		servercert.RegisterServed("gRPC", func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+		})
+		t.Cleanup(func() { servercert.RegisterServed("gRPC", nil) })
+		assets = byID(inventoryOf(t, f))
+		assert.Equal(t, "ECDSA-P256", assets["tls.transport.grpc"].Algorithm)
+	})
+
 	t.Run("byo: the byo pair's locations, not the listener files", func(t *testing.T) {
 		f := newCryptoInvFixture(t)
 		f.cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourceBYO, Names: []string{"keyorix.lab.example"},
 			BYO: config.BYOCertConfig{CertFile: "certs/server.crt", KeyFile: "certs/server.key"}}
 		assets := byID(inventoryOf(t, f))
-		require.Contains(t, assets, "tls.transport")
+		require.Contains(t, assets, "tls.transport.http")
 		assert.NotContains(t, assets, "tls.http")
-		assert.Contains(t, assets["tls.transport"].Storage, "certs/server.crt")
+		assert.Contains(t, assets["tls.transport.http"].Storage, "certs/server.crt")
 	})
 
 	t.Run("legacy keeps its per-listener entry", func(t *testing.T) {
 		f := newCryptoInvFixture(t)
 		assets := byID(inventoryOf(t, f))
 		assert.Contains(t, assets, "tls.http")
-		assert.NotContains(t, assets, "tls.transport")
+		for id := range assets {
+			assert.NotContains(t, id, "tls.transport")
+		}
 	})
 
 	t.Run("a private-ca source that cannot be read stays in, with a warning", func(t *testing.T) {
@@ -191,7 +231,7 @@ func TestCryptoInventoryHandler_TransportCertificateFromLiveSource(t *testing.T)
 		f := newCryptoInvFixture(t)
 		f.cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourcePrivateCA, Names: []string{"keyorix.lab.example"}}
 		inv := inventoryOf(t, f)
-		a := byID(inv)["tls.transport"]
+		a := byID(inv)["tls.transport.http"]
 		assert.Equal(t, "unknown", a.Algorithm)
 		assert.Contains(t, strings.Join(inv.Warnings, " "), "transport certificate")
 	})
@@ -208,6 +248,8 @@ func TestCryptoInventoryHandler_TransportCertificateFromLiveSource(t *testing.T)
 			body := w.Body.String()
 			assert.NotContains(t, body, "PRIVATE KEY", q)
 			assert.NotContains(t, body, string(keyDER), q)
+			assert.NotContains(t, body, base64.StdEncoding.EncodeToString(keyDER), q)
+			assert.NotContains(t, strings.ToLower(body), hex.EncodeToString(keyDER), q)
 			assert.NotContains(t, strings.ToLower(body), "fingerprint", q)
 		}
 	})

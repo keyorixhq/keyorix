@@ -6,13 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/keyorixhq/keyorix/internal/config"
 )
 
 // The certificate a listener serves is held by its source (a private-ca leaf in
 // memory, a byo or legacy pair in a reloader), so a report about it cannot re-read
 // a file. ListenerCertificate records each listener's GetCertificate here and
-// ServedLeaf asks it, which is the one place the compliance control and the crypto
-// inventory (CBOM) read the live certificate from (ADR-126 2.12).
+// ServedLeafOf asks it, which is the one place the compliance control and the crypto
+// inventory (CBOM) read the live certificate from (ADR-126 2.12). Each listener
+// serves its own certificate (under the legacy source, its own tls.cert_file), so
+// both readers walk EnabledTLSListeners and read every one: judging one listener
+// for both would report a healthy HTTP certificate while gRPC serves an expired one.
 
 var served struct {
 	mu  sync.Mutex
@@ -35,22 +40,33 @@ func RegisterServed(listener string, get func(*tls.ClientHelloInfo) (*tls.Certif
 	served.get[listener] = get
 }
 
-// ErrNoServedCertificate is returned by ServedLeaf when no listener serves a
-// certificate from a source this package builds: TLS is off, the proxy source is
-// in use, or the certificate comes from auto_cert, which issues on demand for a
+// ErrNoServedCertificate is returned by ServedLeafOf when the listener registered
+// no certificate this package builds: it was not built, the proxy source is in
+// use, or its certificate comes from auto_cert, which issues on demand for a
 // client's server name and has no leaf to read ahead of a handshake.
-var ErrNoServedCertificate = errors.New("no listener serves a certificate this server can read")
+var ErrNoServedCertificate = errors.New("the listener serves no certificate this server can read")
 
-// ServedLeaf returns the leaf certificate the server's TLS listeners serve right
-// now: the HTTP listener's, or the gRPC listener's when HTTP serves none. It
-// parses the public certificate only; the private key of the pair is never read
-// or returned.
-func ServedLeaf() (*x509.Certificate, error) {
-	served.mu.Lock()
-	get := served.get["HTTP"]
-	if get == nil {
-		get = served.get["gRPC"]
+// EnabledTLSListeners names the listeners ("HTTP", "gRPC") that are enabled with
+// TLS on, in that order: the ones whose served certificate a report must read.
+func EnabledTLSListeners(cfg *config.Config) []string {
+	var out []string
+	for _, l := range []struct {
+		name string
+		inst config.ServerInstanceConfig
+	}{{"HTTP", cfg.Server.HTTP}, {"gRPC", cfg.Server.GRPC}} {
+		if l.inst.Enabled && l.inst.TLS.Enabled {
+			out = append(out, l.name)
+		}
 	}
+	return out
+}
+
+// ServedLeafOf returns the leaf certificate the listener ("HTTP" or "gRPC")
+// serves right now. It parses the public certificate only; the private key of
+// the pair is never read or returned.
+func ServedLeafOf(listener string) (*x509.Certificate, error) {
+	served.mu.Lock()
+	get := served.get[listener]
 	served.mu.Unlock()
 	if get == nil {
 		return nil, ErrNoServedCertificate

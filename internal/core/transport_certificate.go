@@ -57,9 +57,22 @@ type TransportCertificateObservation struct {
 	// is open (cleartext is allowed with a warning): the release that ends it.
 	// Empty means the grace period is over or never applied.
 	CleartextGraceEndsRelease string
-	// Certificate is the live leaf, nil when none is observable.
+	// Listeners holds one reading per enabled TLS listener. Each listener serves
+	// its own certificate (under the legacy source, its own tls.cert_file), so the
+	// control judges every one and the worst verdict wins.
+	Listeners []TransportListenerCertificate
+	// Unobservable says, in words, why no listener was read although TLS is on
+	// (the source as a whole has no certificate to read, e.g. acme).
+	Unobservable string
+}
+
+// TransportListenerCertificate is what one TLS listener serves.
+type TransportListenerCertificate struct {
+	// Listener is "HTTP" or "gRPC".
+	Listener string
+	// Certificate is the listener's live leaf, nil when none is observable.
 	Certificate *TransportCertificate
-	// Unobservable says, in words, why Certificate is nil when TLS is on.
+	// Unobservable says, in words, why Certificate is nil.
 	Unobservable string
 }
 
@@ -115,7 +128,7 @@ func transportCertificateVerdict(p *CompliancePosture) (ControlStatus, string) {
 	if o.Source == "proxy" {
 		return ControlStatusUnknown, "UNKNOWN — TLS terminated at the proxy: the certificate is not observable by Keyorix"
 	}
-	if o.Certificate == nil {
+	if len(o.Listeners) == 0 {
 		if !o.TLSEnabled {
 			return ControlStatusNotConfigured, "no listener serves TLS, and none is reachable from the network (loopback only)"
 		}
@@ -126,12 +139,57 @@ func transportCertificateVerdict(p *CompliancePosture) (ControlStatus, string) {
 		return ControlStatusUnknown, "UNKNOWN — " + why
 	}
 
-	return judgeTransportCertificate(o, p.GeneratedAt)
+	return judgeTransportListeners(o, p.GeneratedAt)
 }
 
-// judgeTransportCertificate judges a live leaf at now.
-func judgeTransportCertificate(o *TransportCertificateObservation, now time.Time) (ControlStatus, string) {
-	c := o.Certificate
+// transportStatusRank orders the per-listener verdicts: a Gap on any listener is
+// the control's Gap, a listener that could not be read keeps the control Unknown
+// even when the other passes, and only every listener passing is a Pass.
+func transportStatusRank(s ControlStatus) int {
+	switch s {
+	case ControlStatusGap:
+		return 2
+	case ControlStatusUnknown:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// judgeTransportListeners judges every listener's leaf at now; the worst verdict
+// wins and the detail names each listener that has it.
+func judgeTransportListeners(o *TransportCertificateObservation, now time.Time) (ControlStatus, string) {
+	worst := ControlStatusPass
+	var details []string
+	for _, l := range o.Listeners {
+		var s ControlStatus
+		var d string
+		if l.Certificate == nil {
+			why := l.Unobservable
+			if why == "" {
+				why = "no certificate could be read from the certificate source"
+			}
+			s, d = ControlStatusUnknown, why
+		} else {
+			s, d = judgeTransportCertificate(o.Source, l.Certificate, now)
+		}
+		d = "the " + l.Listener + " listener: " + d
+		switch r, w := transportStatusRank(s), transportStatusRank(worst); {
+		case r > w:
+			worst, details = s, []string{d}
+		case r == w:
+			details = append(details, d)
+		}
+	}
+	detail := strings.Join(details, "; ")
+	if worst == ControlStatusUnknown {
+		detail = "UNKNOWN — " + detail
+	}
+	return worst, detail
+}
+
+// judgeTransportCertificate judges one live leaf at now.
+func judgeTransportCertificate(source string, c *TransportCertificate, now time.Time) (ControlStatus, string) {
 	left := c.NotAfter.Sub(now)
 	switch {
 	case now.After(c.NotAfter):
@@ -143,7 +201,7 @@ func judgeTransportCertificate(o *TransportCertificateObservation, now time.Time
 	case c.NamesChecked && len(c.MissingNames) > 0:
 		return ControlStatusGap, fmt.Sprintf("the server certificate does not cover %s of server.certificates.names; clients using them get a name error", strings.Join(c.MissingNames, ", "))
 	}
-	detail := fmt.Sprintf("%s, %s, expires %s (%s left)", sourceWords(o.Source), c.KeyAlgorithm, c.NotAfter.UTC().Format("2006-01-02"), daysLeft(left))
+	detail := fmt.Sprintf("%s, %s, expires %s (%s left)", sourceWords(source), c.KeyAlgorithm, c.NotAfter.UTC().Format("2006-01-02"), daysLeft(left))
 	if left < transportCertSoonWithin {
 		detail += "; renew soon"
 	}

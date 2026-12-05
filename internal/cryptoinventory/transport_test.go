@@ -39,11 +39,11 @@ func liveLeaf(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey) {
 func transportAssetOf(t *testing.T, inv Inventory) Asset {
 	t.Helper()
 	for _, a := range inv.Assets {
-		if a.ID == "tls.transport" {
+		if a.ID == "tls.transport.http" {
 			return a
 		}
 	}
-	t.Fatalf("no tls.transport asset in %d assets", len(inv.Assets))
+	t.Fatalf("no tls.transport.http asset in %d assets", len(inv.Assets))
 	return Asset{}
 }
 
@@ -52,7 +52,7 @@ func transportAssetOf(t *testing.T, inv Inventory) Asset {
 func TestBuild_TransportCertificateFromLiveLeaf(t *testing.T) {
 	leaf, key := liveLeaf(t)
 	ci := DescribeCertificate(leaf)
-	inv := Build(Inputs{Transport: &TransportInput{Source: "private-ca", Storage: "private CA leaf held in memory", Leaf: &ci}}, DefaultPolicy(), riskNow)
+	inv := Build(Inputs{Transport: []TransportInput{{Source: "private-ca", Listener: "HTTP", Storage: "private CA leaf held in memory", Leaf: &ci}}}, DefaultPolicy(), riskNow)
 
 	a := transportAssetOf(t, inv)
 	assert.Equal(t, ClassTLSCertificate, a.Class)
@@ -76,6 +76,7 @@ func TestBuild_TransportCertificateFromLiveLeaf(t *testing.T) {
 		assert.NotContains(t, s, "private key", name)
 		assert.NotContains(t, s, "begin certificate", name)
 		assert.NotContains(t, s, strings.ToLower(base64Std(keyDER)), name)
+		assert.NotContains(t, s, hex.EncodeToString(keyDER), name)
 		assert.NotContains(t, s, hex.EncodeToString(sum[:]), name, "no certificate fingerprint")
 		assert.NotContains(t, s, "fingerprint", name)
 	}
@@ -85,7 +86,7 @@ func TestBuild_TransportCertificateFromLiveLeaf(t *testing.T) {
 func TestBuild_TransportCertificateByoNamesTheFileLocationsOnly(t *testing.T) {
 	leaf, _ := liveLeaf(t)
 	ci := DescribeCertificate(leaf)
-	inv := Build(Inputs{Transport: &TransportInput{Source: "byo", Storage: "certificate certs/server.crt; private key certs/server.key", Leaf: &ci}}, DefaultPolicy(), riskNow)
+	inv := Build(Inputs{Transport: []TransportInput{{Source: "byo", Listener: "HTTP", Storage: "certificate certs/server.crt; private key certs/server.key", Leaf: &ci}}}, DefaultPolicy(), riskNow)
 	a := transportAssetOf(t, inv)
 	assert.Contains(t, a.Storage, "certs/server.key", "the key is named by location only")
 	assert.Contains(t, a.Name, "byo")
@@ -94,7 +95,7 @@ func TestBuild_TransportCertificateByoNamesTheFileLocationsOnly(t *testing.T) {
 // A source that cannot be read stays in the inventory, scored by the fail-closed
 // rule, with a warning; it is never dropped.
 func TestBuild_TransportCertificateUnreadableIsReportedNotDropped(t *testing.T) {
-	inv := Build(Inputs{Transport: &TransportInput{Source: "private-ca", Err: "private CA: no server certificate is available"}}, DefaultPolicy(), riskNow)
+	inv := Build(Inputs{Transport: []TransportInput{{Source: "private-ca", Listener: "HTTP", Err: "private CA: no server certificate is available"}}}, DefaultPolicy(), riskNow)
 	a := transportAssetOf(t, inv)
 	assert.Equal(t, "unknown", a.Algorithm)
 	assert.NotEqual(t, LevelLow, a.Risk.Level, "an unreadable certificate cannot be assumed safe")
@@ -103,9 +104,30 @@ func TestBuild_TransportCertificateUnreadableIsReportedNotDropped(t *testing.T) 
 
 // Behind a proxy Keyorix holds no transport certificate: a note, no asset.
 func TestBuild_TransportProxyHoldsNoCertificate(t *testing.T) {
-	inv := Build(Inputs{Transport: &TransportInput{Source: "proxy"}}, DefaultPolicy(), riskNow)
+	inv := Build(Inputs{Transport: []TransportInput{{Source: "proxy"}}}, DefaultPolicy(), riskNow)
 	for _, a := range inv.Assets {
-		assert.NotEqual(t, "tls.transport", a.ID)
+		assert.NotContains(t, a.ID, "tls.transport")
 	}
 	assert.Contains(t, strings.Join(inv.Notes, " "), "proxy")
+}
+
+// Each listener's certificate is its own asset: a gRPC certificate that differs
+// from (or, unreadable, fails beside) the HTTP one is never dropped.
+func TestBuild_TransportCertificateOneAssetPerListener(t *testing.T) {
+	leaf, _ := liveLeaf(t)
+	ci := DescribeCertificate(leaf)
+	inv := Build(Inputs{Transport: []TransportInput{
+		{Source: "private-ca", Listener: "HTTP", Leaf: &ci},
+		{Source: "private-ca", Listener: "gRPC", Err: "the listener serves no certificate this server can read"},
+	}}, DefaultPolicy(), riskNow)
+	byID := map[string]Asset{}
+	for _, a := range inv.Assets {
+		byID[a.ID] = a
+	}
+	require.Contains(t, byID, "tls.transport.http")
+	require.Contains(t, byID, "tls.transport.grpc")
+	assert.Equal(t, "ECDSA-P256", byID["tls.transport.http"].Algorithm)
+	assert.Contains(t, byID["tls.transport.grpc"].Name, "gRPC listener")
+	assert.Equal(t, "unknown", byID["tls.transport.grpc"].Algorithm)
+	assert.Contains(t, strings.Join(inv.Warnings, " "), "of the gRPC listener could not be inspected")
 }

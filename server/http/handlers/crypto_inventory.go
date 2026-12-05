@@ -91,34 +91,39 @@ func MakeCryptoInventoryHandler(cfg *config.Config, coreService *core.KeyorixCor
 	}
 }
 
-// transportInventoryInput describes the server's own certificate for the sources
-// whose certificate is not the listeners' cert_file (ADR-126 2.12): it reads the
-// leaf from the live certificate source (servercert.ServedLeaf), so the algorithm,
-// key size and not-after are those of the certificate being served. Public data
-// only; the key is never opened. Nil for the legacy and acme sources.
-func transportInventoryInput(cfg *config.Config) *cryptoinventory.TransportInput {
+// transportInventoryInput describes the server's own certificates for the sources
+// whose certificate is not the listeners' cert_file (ADR-126 2.12): one entry per
+// enabled TLS listener (servercert.EnabledTLSListeners, the same reader the
+// transport-certificate control walks), each read from that listener's live
+// certificate source (servercert.ServedLeafOf), so the algorithm, key size and
+// not-after are those of the certificate being served there. Public data only;
+// the key is never opened. Nil for the legacy and acme sources; one entry with no
+// listener for proxy.
+func transportInventoryInput(cfg *config.Config) []cryptoinventory.TransportInput {
 	src := cfg.Server.Certificates.Source
 	switch src {
 	case config.CertSourceProxy:
-		return &cryptoinventory.TransportInput{Source: src}
+		return []cryptoinventory.TransportInput{{Source: src}}
 	case config.CertSourcePrivateCA, config.CertSourceBYO:
 	default:
 		return nil
 	}
-	t := &cryptoinventory.TransportInput{Source: src}
+	storage := "private CA leaf held in memory and renewed in place; no certificate or key file; the CA is in the database"
 	if src == config.CertSourceBYO {
-		t.Storage = "certificate " + cfg.Server.Certificates.BYO.CertFile + "; private key " + cfg.Server.Certificates.BYO.KeyFile
-	} else {
-		t.Storage = "private CA leaf held in memory and renewed in place; no certificate or key file; the CA is in the database"
+		storage = "certificate " + cfg.Server.Certificates.BYO.CertFile + "; private key " + cfg.Server.Certificates.BYO.KeyFile
 	}
-	leaf, err := servercert.ServedLeaf()
-	if err != nil {
-		t.Err = err.Error()
-		return t
+	var out []cryptoinventory.TransportInput
+	for _, listener := range servercert.EnabledTLSListeners(cfg) {
+		t := cryptoinventory.TransportInput{Source: src, Listener: listener, Storage: storage}
+		if leaf, err := servercert.ServedLeafOf(listener); err != nil {
+			t.Err = err.Error()
+		} else {
+			ci := cryptoinventory.DescribeCertificate(leaf)
+			t.Leaf = &ci
+		}
+		out = append(out, t)
 	}
-	ci := cryptoinventory.DescribeCertificate(leaf)
-	t.Leaf = &ci
-	return t
+	return out
 }
 
 // cryptoInventoryPolicy overlays the configured values on the documented defaults.
@@ -178,9 +183,10 @@ func cryptoInventoryInputs(ctx context.Context, cfg *config.Config, coreService 
 	}
 	if tlsOn {
 		in.Transport = transportInventoryInput(cfg)
-		if in.Transport != nil && in.Transport.Source != config.CertSourceProxy {
+		if cfg.Server.Certificates.Source == config.CertSourcePrivateCA || cfg.Server.Certificates.Source == config.CertSourceBYO {
 			// The listeners' own cert_file entries are not what is served under
-			// private-ca (no files) or byo (the byo pair): the live entry replaces them.
+			// private-ca (no files) or byo (the byo pair): the live entry of each
+			// listener replaces them.
 			in.TLS = nil
 		}
 	}

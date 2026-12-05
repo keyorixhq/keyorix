@@ -25,11 +25,12 @@ type Inputs struct {
 	// rather than the time the database recorded for this DEK.
 	DEKCreatedAtEstimated bool
 	TLS                   []TLSInput
-	// Transport is the live server certificate read from its certificate source
-	// (ADR-126 2.12), for sources whose certificate is not the listeners' own
-	// cert_file (private-ca, byo) or that Keyorix does not hold (proxy). Nil keeps
-	// the per-listener TLS entries above as the only record.
-	Transport       *TransportInput
+	// Transport is the live server certificate of each enabled TLS listener, read
+	// from its certificate source (ADR-126 2.12), for sources whose certificate is
+	// not the listeners' own cert_file (private-ca, byo), or one entry for a source
+	// Keyorix does not hold (proxy). Empty keeps the per-listener TLS entries above
+	// as the only record.
+	Transport       []TransportInput
 	Recovery        *RecoveryInput
 	WebAuthnEnabled bool
 	WebAuthnRPID    string
@@ -92,6 +93,8 @@ type TLSInput struct {
 // (server.certificates.source). It carries the parsed public certificate only.
 type TransportInput struct {
 	Source string // "private-ca", "byo" or "proxy"
+	// Listener is the listener that serves it ("HTTP" or "gRPC"); empty for proxy.
+	Listener string
 	// Storage says where the certificate and its key live, as locations only.
 	Storage string
 	// Leaf is the served certificate; nil with Err set when it could not be read,
@@ -135,8 +138,8 @@ func Build(in Inputs, p Policy, now time.Time) Inventory {
 			inv.Warnings = append(inv.Warnings, warn)
 		}
 	}
-	if in.Transport != nil {
-		a, warn, note := transportAsset(*in.Transport)
+	for _, t := range in.Transport {
+		a, warn, note := transportAsset(t)
 		if a != nil {
 			assets = append(assets, *a)
 		}
@@ -339,13 +342,13 @@ func transportAsset(t TransportInput) (*Asset, string, string) {
 	if t.Source == "proxy" {
 		return nil, "", "TLS ends at the proxy (server.certificates.source: proxy): Keyorix holds no transport certificate, so none is inventoried."
 	}
-	a := Asset{ID: "tls.transport", Name: "Server transport certificate (" + t.Source + ")", Class: ClassTLSCertificate,
+	a := Asset{ID: "tls.transport." + strings.ToLower(t.Listener), Name: "Server transport certificate (" + t.Source + ", " + t.Listener + " listener)", Class: ClassTLSCertificate,
 		Primitive: "signature", Asymmetric: true, Storage: t.Storage}
 	if t.Leaf == nil {
 		a.Algorithm = "unknown"
 		a.Asymmetric = false // unclassifiable: scored by the fail-closed rule
 		a.Notes = "certificate could not be read: " + t.Err
-		return &a, "the server transport certificate could not be inspected: " + t.Err, ""
+		return &a, "the server transport certificate of the " + t.Listener + " listener could not be inspected: " + t.Err, ""
 	}
 	a.Algorithm, a.KeySizeBits = t.Leaf.KeyAlgorithm, t.Leaf.KeySizeBits
 	nb, na := t.Leaf.NotBefore, t.Leaf.NotAfter

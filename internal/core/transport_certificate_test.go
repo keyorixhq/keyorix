@@ -28,6 +28,11 @@ func leafValidFor(left time.Duration) *TransportCertificate {
 	}
 }
 
+// onHTTP is an observation of the HTTP listener only, serving c.
+func onHTTP(c *TransportCertificate) []TransportListenerCertificate {
+	return []TransportListenerCertificate{{Listener: "HTTP", Certificate: c}}
+}
+
 func TestTransportCertificateControl_EachMode(t *testing.T) {
 	t.Parallel()
 	const day = 24 * time.Hour
@@ -43,19 +48,19 @@ func TestTransportCertificateControl_EachMode(t *testing.T) {
 		wantDetail string
 	}{
 		{"no observer: the control cannot see a certificate", nil, ControlStatusUnknown, "observed only inside the running server"},
-		{"private-ca, healthy", &TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Certificate: leafValidFor(60 * day)},
+		{"private-ca, healthy", &TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Listeners: onHTTP(leafValidFor(60 * day))},
 			ControlStatusPass, "certificate from the private CA, ECDSA-P256, expires 2027-02-03 (60 days left)"},
-		{"byo, healthy", &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Certificate: leafValidFor(200 * day)},
+		{"byo, healthy", &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Listeners: onHTTP(leafValidFor(200 * day))},
 			ControlStatusPass, "operator (byo)"},
-		{"byo, names not covered", &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Certificate: missing},
+		{"byo, names not covered", &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Listeners: onHTTP(missing)},
 			ControlStatusGap, "does not cover 10.20.0.5"},
-		{"byo, expired", &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Certificate: leafValidFor(-time.Hour)},
+		{"byo, expired", &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Listeners: onHTTP(leafValidFor(-time.Hour))},
 			ControlStatusGap, "expired on 2026-12-05"},
 		{"proxy: TLS ends outside Keyorix", &TransportCertificateObservation{Source: "proxy"},
 			ControlStatusUnknown, "terminated at the proxy"},
 		{"acme: no certificate from it is observable", &TransportCertificateObservation{Source: "acme", TLSEnabled: true, Unobservable: "source acme is not served by this build yet"},
 			ControlStatusUnknown, "acme is not served"},
-		{"legacy with a certificate and no declared names", &TransportCertificateObservation{TLSEnabled: true, Certificate: unnamed},
+		{"legacy with a certificate and no declared names", &TransportCertificateObservation{TLSEnabled: true, Listeners: onHTTP(unnamed)},
 			ControlStatusPass, "names are not checked"},
 		{"legacy, loopback only, no TLS", &TransportCertificateObservation{}, ControlStatusNotConfigured, "loopback only"},
 		{"TLS on but the source could not be read", &TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Unobservable: "private CA: no server certificate is available"},
@@ -95,7 +100,7 @@ func TestTransportCertificateControl_ExpiryBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			o := &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Certificate: leafValidFor(tt.left)}
+			o := &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Listeners: onHTTP(leafValidFor(tt.left))}
 			got := findControl(t, EvaluateControls(transportPosture(o)), "transport-certificate")
 			assert.Equal(t, tt.want, got.Status, "detail: %s", got.Detail)
 			assert.Contains(t, got.Detail, tt.note)
@@ -109,7 +114,7 @@ func TestTransportCertificateControl_ExpiryBoundaries(t *testing.T) {
 		t.Parallel()
 		leaf := leafValidFor(90 * day)
 		leaf.NotBefore = transportNow.Add(time.Hour)
-		o := &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Certificate: leaf}
+		o := &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Listeners: onHTTP(leaf)}
 		got := findControl(t, EvaluateControls(transportPosture(o)), "transport-certificate")
 		assert.Equal(t, ControlStatusGap, got.Status)
 		assert.Contains(t, got.Detail, "not valid until")
@@ -118,7 +123,7 @@ func TestTransportCertificateControl_ExpiryBoundaries(t *testing.T) {
 	t.Run("the same certificate flips with the injected clock", func(t *testing.T) {
 		t.Parallel()
 		leaf := leafValidFor(40 * day)
-		o := &TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Certificate: leaf}
+		o := &TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Listeners: onHTTP(leaf)}
 		p := transportPosture(o)
 		assert.Equal(t, ControlStatusPass, findControl(t, EvaluateControls(p), "transport-certificate").Status)
 		p.GeneratedAt = leaf.NotAfter.Add(-6 * day)
@@ -126,6 +131,63 @@ func TestTransportCertificateControl_ExpiryBoundaries(t *testing.T) {
 		p.GeneratedAt = leaf.NotAfter.Add(time.Second)
 		assert.Equal(t, ControlStatusGap, findControl(t, EvaluateControls(p), "transport-certificate").Status)
 	})
+}
+
+// Each TLS listener serves its own certificate (legacy: its own tls.cert_file), so
+// every one is judged and the worst verdict wins: a healthy HTTP certificate never
+// hides an expired gRPC one, and a listener whose certificate cannot be read keeps
+// the control Unknown, never Pass.
+func TestTransportCertificateControl_EveryListenerWorstWins(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	unread := TransportListenerCertificate{Listener: "HTTP", Unobservable: "auto_cert issues one on demand"}
+	tests := []struct {
+		name      string
+		listeners []TransportListenerCertificate
+		want      ControlStatus
+		contains  []string
+		excludes  []string
+	}{
+		{"HTTP healthy, gRPC expired: gap naming gRPC", []TransportListenerCertificate{
+			{Listener: "HTTP", Certificate: leafValidFor(90 * day)},
+			{Listener: "gRPC", Certificate: leafValidFor(-time.Hour)},
+		}, ControlStatusGap, []string{"the gRPC listener: the server certificate expired on 2026-12-05"}, []string{"HTTP"}},
+		{"HTTP expired, gRPC healthy: gap naming HTTP", []TransportListenerCertificate{
+			{Listener: "HTTP", Certificate: leafValidFor(-time.Hour)},
+			{Listener: "gRPC", Certificate: leafValidFor(90 * day)},
+		}, ControlStatusGap, []string{"the HTTP listener: the server certificate expired"}, []string{"gRPC"}},
+		{"HTTP not readable, gRPC healthy: unknown, never pass", []TransportListenerCertificate{
+			unread, {Listener: "gRPC", Certificate: leafValidFor(90 * day)},
+		}, ControlStatusUnknown, []string{"UNKNOWN — the HTTP listener: auto_cert"}, []string{"gRPC"}},
+		{"HTTP not readable, gRPC expired: gap wins over unknown", []TransportListenerCertificate{
+			unread, {Listener: "gRPC", Certificate: leafValidFor(-time.Hour)},
+		}, ControlStatusGap, []string{"the gRPC listener: the server certificate expired"}, []string{"UNKNOWN"}},
+		{"a listener with no certificate and no reason is unknown", []TransportListenerCertificate{
+			{Listener: "HTTP", Certificate: leafValidFor(90 * day)}, {Listener: "gRPC"},
+		}, ControlStatusUnknown, []string{"the gRPC listener: no certificate could be read"}, nil},
+		{"both healthy: pass naming both", []TransportListenerCertificate{
+			{Listener: "HTTP", Certificate: leafValidFor(90 * day)},
+			{Listener: "gRPC", Certificate: leafValidFor(60 * day)},
+		}, ControlStatusPass, []string{"the HTTP listener: certificate source not declared (legacy)", "the gRPC listener: certificate source not declared (legacy)", "60 days left"}, nil},
+		{"both expiring: gap naming both", []TransportListenerCertificate{
+			{Listener: "HTTP", Certificate: leafValidFor(2 * day)},
+			{Listener: "gRPC", Certificate: leafValidFor(-time.Hour)},
+		}, ControlStatusGap, []string{"the HTTP listener: the server certificate expires in 2 days", "the gRPC listener: the server certificate expired"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o := &TransportCertificateObservation{TLSEnabled: true, Listeners: tt.listeners}
+			got := findControl(t, EvaluateControls(transportPosture(o)), "transport-certificate")
+			assert.Equal(t, tt.want, got.Status, "detail: %s", got.Detail)
+			for _, c := range tt.contains {
+				assert.Contains(t, got.Detail, c)
+			}
+			for _, x := range tt.excludes {
+				assert.NotContains(t, got.Detail, x)
+			}
+		})
+	}
 }
 
 // #5080: while cleartext is still allowed (the upgrade grace period) the control
@@ -157,7 +219,7 @@ func TestTransportCertificateControl_CleartextGrace(t *testing.T) {
 	})
 	t.Run("a healthy certificate on the other listener does not hide cleartext", func(t *testing.T) {
 		t.Parallel()
-		o := &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Certificate: healthy, CleartextListeners: []string{"the gRPC listener on 0.0.0.0"}, CleartextGraceEndsRelease: "v0.100.0"}
+		o := &TransportCertificateObservation{Source: "byo", TLSEnabled: true, Listeners: onHTTP(healthy), CleartextListeners: []string{"the gRPC listener on 0.0.0.0"}, CleartextGraceEndsRelease: "v0.100.0"}
 		got := findControl(t, EvaluateControls(transportPosture(o)), "transport-certificate")
 		assert.Equal(t, ControlStatusGap, got.Status)
 		assert.Contains(t, got.Detail, "DEVIATION")
@@ -176,7 +238,7 @@ func TestGetComplianceControls_TransportCertificateFromObserver(t *testing.T) {
 	assert.Equal(t, ControlStatusUnknown, findControl(t, got.Controls, "transport-certificate").Status, "no observer installed")
 
 	c.SetTransportCertificateObserver(func() TransportCertificateObservation {
-		return TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Certificate: leafValidFor(90 * 24 * time.Hour)}
+		return TransportCertificateObservation{Source: "private-ca", TLSEnabled: true, Listeners: onHTTP(leafValidFor(90 * 24 * time.Hour))}
 	})
 	got, err = c.GetComplianceControls(context.Background())
 	require.NoError(t, err)
@@ -189,7 +251,7 @@ func TestGetComplianceControls_TransportCertificateFromObserver(t *testing.T) {
 // changes no response schema.
 func TestCompliancePosture_TransportCertificateNotSerialised(t *testing.T) {
 	t.Parallel()
-	p := transportPosture(&TransportCertificateObservation{Source: "byo", Certificate: leafValidFor(time.Hour)})
+	p := transportPosture(&TransportCertificateObservation{Source: "byo", Listeners: onHTTP(leafValidFor(time.Hour))})
 	b, err := json.Marshal(p)
 	require.NoError(t, err)
 	assert.NotContains(t, string(b), "transport")

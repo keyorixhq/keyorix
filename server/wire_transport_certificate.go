@@ -19,19 +19,21 @@ import (
 func wireTransportCertificate(cw *coreWiring) error {
 	cfg, coreService := cw.cfg, cw.core
 	coreService.SetTransportCertificateObserver(func() core.TransportCertificateObservation {
-		return observeTransportCertificate(cfg, cleartextBuildVersion(), cleartextRuleSoftened.Load(), servercert.ServedLeaf)
+		return observeTransportCertificate(cfg, cleartextBuildVersion(), cleartextRuleSoftened.Load(), servercert.ServedLeafOf)
 	})
 	return nil
 }
 
 // observeTransportCertificate reports the server's own transport security as
-// plain data, from the configuration and the live certificate source (served).
+// plain data, from the configuration and the live certificate source (served,
+// asked once per enabled TLS listener: each listener serves its own certificate,
+// and one that serves none readable is reported as such, never as the other's).
 // buildVersion and softened decide whether cleartext on the network is inside the
 // ADR-126 upgrade grace period: this boot softened the refusal, and this release
 // is still before the one that ends the grace period.
 //
 // It reads the public leaf only. No key, and no fingerprint, enters the result.
-func observeTransportCertificate(cfg *config.Config, buildVersion string, softened bool, served func() (*x509.Certificate, error)) core.TransportCertificateObservation {
+func observeTransportCertificate(cfg *config.Config, buildVersion string, softened bool, served func(listener string) (*x509.Certificate, error)) core.TransportCertificateObservation {
 	certs := cfg.Server.Certificates
 	o := core.TransportCertificateObservation{
 		Source: certs.Source,
@@ -60,16 +62,29 @@ func observeTransportCertificate(cfg *config.Config, buildVersion string, soften
 		return o
 	}
 
-	leaf, err := served()
-	switch {
-	case errors.Is(err, servercert.ErrNoServedCertificate):
-		o.Unobservable = "no certificate is readable ahead of a handshake (auto_cert issues one on demand for the name a client asks for)"
-	case err != nil:
-		o.Unobservable = err.Error()
-	default:
-		o.Certificate = transportCertificate(leaf, certs.Names)
+	for _, listener := range servercert.EnabledTLSListeners(cfg) {
+		l := core.TransportListenerCertificate{Listener: listener}
+		leaf, err := served(listener)
+		switch {
+		case errors.Is(err, servercert.ErrNoServedCertificate) && listenerAutoCert(cfg, listener):
+			l.Unobservable = "no certificate is readable ahead of a handshake (auto_cert issues one on demand for the name a client asks for)"
+		case errors.Is(err, servercert.ErrNoServedCertificate):
+			l.Unobservable = "the listener registered no certificate source this server can read"
+		case err != nil:
+			l.Unobservable = err.Error()
+		default:
+			l.Certificate = transportCertificate(leaf, certs.Names)
+		}
+		o.Listeners = append(o.Listeners, l)
 	}
 	return o
+}
+
+func listenerAutoCert(cfg *config.Config, listener string) bool {
+	if listener == "gRPC" {
+		return cfg.Server.GRPC.TLS.AutoCert
+	}
+	return cfg.Server.HTTP.TLS.AutoCert
 }
 
 // transportCertificate is the public description of leaf, with the configured
