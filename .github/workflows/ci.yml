@@ -11,7 +11,22 @@ on:
     # existing concurrency block below cancels a superseded one immediately,
     # so this costs one extra ~5min run per irrelevant label event, not a
     # pile-up.
-    types: [opened, synchronize, reopened, labeled]
+    # `edited` added so a PR whose base changes gets CI. A PR stacked on another
+    # PR has a base such as fuzz/oh-batchN that the `branches` filter below does
+    # not list, so no run starts; when the predecessor merges GitHub retargets
+    # the PR to main (timeline event automatic_base_change_succeeded), and that
+    # retarget fires `pull_request` with action `edited` and changes.base set --
+    # no other trigger type. `edited` also fires for every title or body edit,
+    # and such a run is a normal full FAST run (same as opened/synchronize), so
+    # a non-base edit costs one extra ~5min run; edits are rare (4 rename or
+    # base-change events across the last 40 PRs). It gets its own concurrency
+    # group (see the block below) so it never cancels the PR's in-flight run.
+    # A base change keeps the PR's normal group and supersedes the older run,
+    # which is right because the base moved. Do NOT skip jobs on a non-base
+    # edit: a SKIPPED check from the newer run replaces the still-running real
+    # one for the same head SHA, and mergeStateStatus went CLEAN with 6 checks
+    # still pending (#5158 first attempt).
+    types: [opened, synchronize, reopened, labeled, edited]
     # main plus the stacked-PR branch conventions used for multi-PR review
     # chains (each PR in a stack targets its predecessor's branch, not main
     # directly, until it's that PR's turn to land) — without these, a PR
@@ -77,11 +92,20 @@ permissions: {}
 # left ~20 approved PRs with an all-cancelled run reported as a build-and-test
 # failure. A push (synchronize), reopen, or the ci:full label still supersede
 # the in-flight run exactly as before.
+# An `edited` event that does not change the base (title or body edit) gets its
+# own group the same way (suffix -edited-<run_id>), so it cannot cancel the PR's
+# in-flight run. It then runs the full FAST CI like any other pull_request run
+# and reports real results for every required check (no job is skipped for it:
+# a SKIPPED check from the newer run overrides the still-running real one for
+# the same head SHA, which made a PR look mergeable with checks pending). The
+# price is one extra ~5min run per title/body edit. An `edited` event that DOES
+# change the base (github.event.changes.base is set) keeps the PR's normal group
+# and supersedes the older run, because the base moved.
 # Only pull_request runs are ever superseded. push to main, merge_group and
 # workflow_dispatch get a group of their own (run_id), so neither an in-flight
 # nor a queued run of those is cancelled by a newer one.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}${{ (github.event.action == 'labeled' && github.event.label.name != 'ci:full') && format('-label-{0}', github.run_id) || '' }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}${{ (github.event.action == 'labeled' && github.event.label.name != 'ci:full') && format('-label-{0}', github.run_id) || (github.event.action == 'edited' && github.event.changes.base == null) && format('-edited-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
