@@ -45,6 +45,7 @@ func resetTLSFlags(t *testing.T) {
 		rotateCAConfirm, rotateCAActivate, rotateCACancel, rotateCANow, rotateCACompromised, rotateCALockOut = false, false, false, false, false, false
 		rotateCAExportPath = ""
 		reissueConfirm, reissueRootKey = false, ""
+		namesConfirm, namesExportPath = false, ""
 		tlsPassphraseSource = crypto.PassphraseSource{}
 		configPathFlag = ""
 	}
@@ -57,6 +58,35 @@ func newTLSInstall(t *testing.T, names ...string) *tlsInstall {
 	if len(names) == 0 {
 		names = []string{"keyorix.lab.example", "10.20.0.5"}
 	}
+	nameYAML := ""
+	for _, n := range names {
+		nameYAML += fmt.Sprintf("      - %q\n", n)
+	}
+	in := newTLSBase(t, func(in *tlsInstall) string {
+		in.export = filepath.Join(in.usb, "root.key")
+		return "    source: private-ca\n    names:\n" + nameYAML + "    private_ca:\n      root_key_export_path: " + in.export + "\n"
+	}, "    tls:\n      enabled: true\n")
+	cfg, err := loadConfig()
+	require.NoError(t, err)
+	svc := encryption.NewService(&cfg.Storage.Encryption, in.dir)
+	require.NoError(t, svc.Initialize(tlsTestMaster))
+	defer svc.Shutdown()
+	db, err := storage.OpenGormDB(cfg)
+	require.NoError(t, err)
+	defer closeGormDB(db)
+	_, err = privateca.Open(context.Background(), cfg, privateca.Deps{
+		Store: &privateca.GormStore{DB: db, Cfg: cfg}, Sealer: privateca.ServiceSealer{Svc: svc},
+		Audit: nopCAAudit{}, DataDirs: []string{in.dir},
+	})
+	require.NoError(t, err)
+	return in
+}
+
+// newTLSBase is an encrypted SQLite install whose server.certificates block is
+// what certBlock returns (indented under certificates:, "" for none) and whose
+// server section gets extra lines (indented under server:).
+func newTLSBase(t *testing.T, certBlock func(in *tlsInstall) string, serverExtra string) *tlsInstall {
+	t.Helper()
 	resetTLSFlags(t)
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Setenv("KEYORIX_MASTER_PASSWORD", tlsTestMaster)
@@ -66,11 +96,10 @@ func newTLSInstall(t *testing.T, names ...string) *tlsInstall {
 	enc := &config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}
 	require.NoError(t, encryption.NewService(enc, in.dir).Initialize(tlsTestMaster))
 	in.dbPath = filepath.Join(in.dir, "secrets.db")
-	in.export = filepath.Join(in.usb, "root.key")
 	in.cfgPath = filepath.Join(in.dir, "keyorix.yaml")
-	nameYAML := ""
-	for _, n := range names {
-		nameYAML += fmt.Sprintf("      - %q\n", n)
+	certs := ""
+	if b := certBlock(in); b != "" {
+		certs = "  certificates:\n" + b
 	}
 	require.NoError(t, os.WriteFile(in.cfgPath, fmt.Appendf(nil, `storage:
   type: local
@@ -84,32 +113,21 @@ server:
   http:
     enabled: true
     port: "8443"
-    tls:
-      enabled: true
-  certificates:
-    source: private-ca
-    names:
-%s    private_ca:
-      root_key_export_path: %s
-`, in.dbPath, nameYAML, in.export), 0o600))
+%s%s`, in.dbPath, serverExtra, certs), 0o600))
 	configPathFlag = in.cfgPath
 	cfg, err := loadConfig()
 	require.NoError(t, err)
 	_, err = createStorageClosedAtCleanup(t, cfg)
 	require.NoError(t, err)
-
-	svc := encryption.NewService(&cfg.Storage.Encryption, in.dir)
-	require.NoError(t, svc.Initialize(tlsTestMaster))
-	defer svc.Shutdown()
-	db, err := storage.OpenGormDB(cfg)
-	require.NoError(t, err)
-	defer closeGormDB(db)
-	_, err = privateca.Open(context.Background(), cfg, privateca.Deps{
-		Store: &privateca.GormStore{DB: db, Cfg: cfg}, Sealer: privateca.ServiceSealer{Svc: svc},
-		Audit: nopCAAudit{}, DataDirs: []string{in.dir},
-	})
-	require.NoError(t, err)
 	return in
+}
+
+// cfgNames reads server.certificates.names from the config file on disk.
+func (in *tlsInstall) cfgNames(t *testing.T) []string {
+	t.Helper()
+	cfg, err := config.Load(in.cfgPath)
+	require.NoError(t, err)
+	return cfg.Server.Certificates.Names
 }
 
 // rows returns the tls_ca rows by id.
