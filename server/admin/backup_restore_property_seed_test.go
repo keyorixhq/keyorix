@@ -71,6 +71,8 @@ var propertySeedOverrides = []propertySeedOverride{
 	{Model: "TLSCA", Field: "RootCertDER", Value: seedBytes("seed-root-der")},
 	{Model: "TLSCA", Field: "IssuerCertDER", Value: seedBytes("seed-issuer-der")},
 	{Model: "TLSCA", Field: "IssuerKeyEnc", Value: seedBytes("seed-sealed-key")},
+	// acme_cache's sealed entry is NOT NULL too (ADR-126 PR-11).
+	{Model: "ACMECacheEntry", Field: "DataEnc", Value: seedBytes("seed-sealed-entry")},
 }
 
 // seedBytes is a fixed non-empty byte value for a NOT NULL []byte column.
