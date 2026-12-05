@@ -83,20 +83,38 @@ type TPMKeyProvider struct {
 	baseDir    string
 	blobPath   string
 	open       func() (transport.TPMCloser, error)
+	// hasData reports whether key material wrapped under this provider's KEK
+	// already exists (ADR-117 D5). It is asked only when the sealed blob is
+	// missing; a nil probe, an error or true all refuse to generate a KEK.
+	hasData func() (bool, error)
+	// store is the blob's durable-write path; tests swap it to inject faults.
+	store tpmBlobStore
 }
 
 // NewTPMKeyProvider builds a TPM provider. blobPath is resolved under baseDir; an
 // empty device path defaults to DefaultTPMDevice.
+//
+// The provider generates and seals a new KEK only when the blob is missing AND
+// a has-data probe (SetHasDataProbe) reports that nothing is wrapped under the
+// KEK yet. Without a probe it never generates one.
 func NewTPMKeyProvider(devicePath, baseDir, blobPath string) *TPMKeyProvider {
 	if devicePath == "" {
 		devicePath = DefaultTPMDevice
 	}
-	p := &TPMKeyProvider{devicePath: devicePath, baseDir: baseDir, blobPath: blobPath}
+	p := &TPMKeyProvider{devicePath: devicePath, baseDir: baseDir, blobPath: blobPath, store: osBlobStore{}}
 	// transport.OpenTPM is the cross-platform device opener; the suggested
 	// replacements (linuxtpm/windowstpm) are build-tagged per-OS and would force
 	// platform-split files for no behavioural gain here.
 	p.open = func() (transport.TPMCloser, error) { return transport.OpenTPM(p.devicePath) } //nolint:staticcheck // SA1019: cross-platform opener kept deliberately
 	return p
+}
+
+// SetHasDataProbe installs the check KEK() runs before it would generate a new
+// KEK for a missing blob: probe returns true when key material wrapped under
+// this provider's KEK exists (the wrapped DEK, for the live service), or an
+// error when that cannot be ruled out. Either refuses with TPMClassBlobMissing.
+func (p *TPMKeyProvider) SetHasDataProbe(probe func() (bool, error)) {
+	p.hasData = probe
 }
 
 func (p *TPMKeyProvider) Name() string { return "tpm" }
@@ -107,30 +125,49 @@ func (p *TPMKeyProvider) KEK() ([]byte, error) {
 	}
 	full := filepath.Join(p.baseDir, p.blobPath)
 	if _, err := os.Stat(full); os.IsNotExist(err) {
+		if rerr := p.refuseMintOverData(); rerr != nil {
+			return nil, rerr
+		}
 		return p.generateAndSeal()
 	}
 	data, err := securefiles.SafeReadFile(p.baseDir, p.blobPath)
 	if err != nil {
-		return nil, fmt.Errorf("tpm key provider: read sealed blob: %w", err)
+		return nil, tpmErr(TPMClassBlobUnreadable, "read sealed blob", p.blobPath, err)
 	}
 	var blob tpmSealedBlob
 	if jerr := json.Unmarshal(data, &blob); jerr != nil {
-		return nil, fmt.Errorf("tpm key provider: corrupt sealed blob %s: %w", p.blobPath, jerr)
+		// The JSON error is dropped: its text can quote bytes of the blob.
+		return nil, tpmErr(TPMClassBlobUnreadable, "corrupt sealed blob: not valid JSON", p.blobPath, nil)
 	}
+	// unseal classifies its own failures. No PCR policy is enforced here (see the
+	// package doc), so a PCR/boot-state mismatch is never the cause and no class
+	// suggests it.
 	kek, uerr := p.unseal(blob)
 	if uerr != nil {
-		// No PCR policy is enforced here (see the package doc), so a PCR/boot-state
-		// mismatch is never the cause of an unseal failure — do not suggest it. The
-		// only reasons this TPM can fail to unseal the blob are: it is not the TPM
-		// (or does not derive the same primary) that sealed it, or the blob itself is
-		// corrupt/truncated.
-		return nil, fmt.Errorf("tpm key provider: unseal failed (not the sealing TPM, or the sealed blob is corrupt): %w", uerr)
+		return nil, uerr
 	}
 	return validateKEK(kek, "tpm")
 }
 
+// refuseMintOverData returns a TPMClassBlobMissing refusal unless the has-data
+// probe positively reports that no key material exists yet.
+func (p *TPMKeyProvider) refuseMintOverData() error {
+	if p.hasData == nil {
+		return tpmErr(TPMClassBlobMissing, "sealed blob missing and no existing-data check is configured, so a new KEK is not generated", p.blobPath, nil)
+	}
+	exists, err := p.hasData()
+	if err != nil {
+		return tpmErr(TPMClassBlobMissing, "sealed blob missing and existing key material could not be ruled out", p.blobPath, err)
+	}
+	if exists {
+		return tpmErr(TPMClassBlobMissing, "sealed blob missing but key material wrapped under its KEK exists", p.blobPath, nil)
+	}
+	return nil
+}
+
 // generateAndSeal creates a fresh KEK, seals it to the TPM, durably persists the
-// sealed blob (0600), and returns the plaintext KEK. First-run only.
+// sealed blob (0600), and returns the plaintext KEK. First-run only: KEK() calls
+// it only after refuseMintOverData passed.
 func (p *TPMKeyProvider) generateAndSeal() ([]byte, error) {
 	kek := make([]byte, KEKSize)
 	if _, err := rand.Read(kek); err != nil {
@@ -138,18 +175,67 @@ func (p *TPMKeyProvider) generateAndSeal() ([]byte, error) {
 	}
 	blob, err := p.seal(kek)
 	if err != nil {
-		return nil, fmt.Errorf("tpm key provider: seal failed: %w", err)
+		WipeBytes(kek)
+		return nil, err
 	}
 	out, err := json.Marshal(blob)
 	if err != nil {
+		WipeBytes(kek)
 		return nil, err
 	}
 	// Durably persist before returning: the DEK will be wrapped under this KEK, and
 	// the sealed blob is the only way to recover it on restart.
-	if err := securefiles.SecureWriteFileSync(p.baseDir, p.blobPath, out, 0600); err != nil {
-		return nil, fmt.Errorf("tpm key provider: persist sealed blob: %w", err)
+	if err := p.persistBlob(out); err != nil {
+		WipeBytes(kek)
+		return nil, err
 	}
 	return kek, nil
+}
+
+// tpmBlobStore is the sealed blob's durable-write path. Production uses
+// osBlobStore; tests substitute one that fails or "crashes" at a chosen step.
+type tpmBlobStore interface {
+	writeSync(baseDir, rel string, data []byte) error
+	rename(oldFull, newFull string) error
+	syncDir(dir string) error
+}
+
+type osBlobStore struct{}
+
+func (osBlobStore) writeSync(baseDir, rel string, data []byte) error {
+	return securefiles.SecureWriteFileSync(baseDir, rel, data, 0600)
+}
+func (osBlobStore) rename(oldFull, newFull string) error { return os.Rename(oldFull, newFull) }
+func (osBlobStore) syncDir(dir string) error             { return securefiles.SyncDir(dir) }
+
+// persistBlob commits a newly sealed blob the way the wrapped DEK is committed
+// (keymanager_lifecycle.go ensureWrappedDEKExists): write <blob>.pending and
+// fsync it, rename it over the final path, fsync the directory. A crash or a
+// full disk before the rename leaves no file at the final path, so the next
+// start sees a missing blob and (with no data yet) seals again, overwriting
+// any leftover .pending; it never finds a torn blob it cannot read. After the
+// rename the blob is complete; a failed directory sync is still reported, and
+// the next start unseals the committed blob.
+func (p *TPMKeyProvider) persistBlob(data []byte) error {
+	store := p.store
+	if store == nil {
+		store = osBlobStore{}
+	}
+	pendingRel := p.blobPath + ".pending"
+	pendingFull := filepath.Join(p.baseDir, pendingRel)
+	full := filepath.Join(p.baseDir, p.blobPath)
+	if err := store.writeSync(p.baseDir, pendingRel, data); err != nil {
+		_ = os.Remove(pendingFull)
+		return tpmErr(TPMClassBlobWriteFailed, "persist sealed blob: write", pendingRel, err)
+	}
+	if err := store.rename(pendingFull, full); err != nil {
+		_ = os.Remove(pendingFull)
+		return tpmErr(TPMClassBlobWriteFailed, "persist sealed blob: rename", p.blobPath, err)
+	}
+	if err := store.syncDir(filepath.Dir(full)); err != nil {
+		return tpmErr(TPMClassBlobWriteFailed, "persist sealed blob: sync key directory", p.blobPath, err)
+	}
+	return nil
 }
 
 // primaryTemplate is the storage-root primary used as the sealing parent. It is the
@@ -172,13 +258,13 @@ func flush(t transport.TPM, h tpm2.TPMHandle) {
 func (p *TPMKeyProvider) seal(secret []byte) (tpmSealedBlob, error) {
 	t, err := p.open()
 	if err != nil {
-		return tpmSealedBlob{}, err
+		return tpmSealedBlob{}, tpmErr(TPMClassUnavailable, "seal failed: cannot open the TPM device", p.devicePath, err)
 	}
 	defer func() { _ = t.Close() }()
 
 	prim, err := createPrimary(t)
 	if err != nil {
-		return tpmSealedBlob{}, fmt.Errorf("create primary: %w", err)
+		return tpmSealedBlob{}, classifyTPMCommandErr("seal failed", p.devicePath, p.blobPath, fmt.Errorf("create primary: %w", err))
 	}
 	defer flush(t, prim.ObjectHandle)
 
@@ -199,7 +285,7 @@ func (p *TPMKeyProvider) seal(secret []byte) (tpmSealedBlob, error) {
 		}),
 	}.Execute(t)
 	if err != nil {
-		return tpmSealedBlob{}, fmt.Errorf("create sealed object: %w", err)
+		return tpmSealedBlob{}, classifyTPMCommandErr("seal failed", p.devicePath, p.blobPath, fmt.Errorf("create sealed object: %w", err))
 	}
 	return tpmSealedBlob{
 		Public:  tpm2.Marshal(created.OutPublic),
@@ -219,25 +305,28 @@ func unmarshalSealedPrivate(b []byte) (*tpm2.TPM2BPrivate, error) {
 }
 
 // unseal reloads the sealed blob under a fresh primary and returns the secret.
+// Every failure is a classified *TPMError. The blob is decoded before the TPM
+// is opened, and a decode failure drops the decoder's message (it could
+// describe blob bytes).
 func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
 	pub, err := unmarshalSealedPublic(blob.Public)
 	if err != nil {
-		return nil, fmt.Errorf("decode sealed public: %w", err)
+		return nil, tpmErr(TPMClassBlobUnreadable, "corrupt sealed blob: decode sealed public", p.blobPath, nil)
 	}
 	priv, err := unmarshalSealedPrivate(blob.Private)
 	if err != nil {
-		return nil, fmt.Errorf("decode sealed private: %w", err)
+		return nil, tpmErr(TPMClassBlobUnreadable, "corrupt sealed blob: decode sealed private", p.blobPath, nil)
 	}
 
 	t, err := p.open()
 	if err != nil {
-		return nil, err
+		return nil, tpmErr(TPMClassUnavailable, "unseal failed: cannot open the TPM device", p.devicePath, err)
 	}
 	defer func() { _ = t.Close() }()
 
 	prim, err := createPrimary(t)
 	if err != nil {
-		return nil, fmt.Errorf("create primary: %w", err)
+		return nil, classifyTPMCommandErr("unseal failed", p.devicePath, p.blobPath, fmt.Errorf("create primary: %w", err))
 	}
 	defer flush(t, prim.ObjectHandle)
 
@@ -247,7 +336,7 @@ func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
 		InPublic:     *pub,
 	}.Execute(t)
 	if err != nil {
-		return nil, fmt.Errorf("load sealed object: %w", err)
+		return nil, classifyTPMCommandErr("unseal failed", p.devicePath, p.blobPath, fmt.Errorf("load sealed object: %w", err))
 	}
 	defer flush(t, loaded.ObjectHandle)
 
@@ -255,7 +344,7 @@ func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
 		ItemHandle: tpm2.NamedHandle{Handle: loaded.ObjectHandle, Name: loaded.Name},
 	}.Execute(t)
 	if err != nil {
-		return nil, fmt.Errorf("unseal: %w", err)
+		return nil, classifyTPMCommandErr("unseal failed", p.devicePath, p.blobPath, fmt.Errorf("unseal: %w", err))
 	}
 	return un.OutData.Buffer, nil
 }
