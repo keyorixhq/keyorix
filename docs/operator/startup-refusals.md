@@ -15,7 +15,10 @@ with `Error:`.
 
 **First step for any of them:** `keyorix-server admin diagnose --config ./keyorix.yaml`
 runs the checks that start-up depends on and tells you which one fails, without opening a
-listener. Most configuration refusals below also show up there.
+listener. The refusals that depend only on the config and on files show up there as
+`[FAIL] <name>: ...` lines (the `<name>` is the prefix the server prints). What diagnose cannot
+check without writing or opening storage it lists as `[SKIP] <name> (not checked by diagnose:
+<why>)`: a skip is not a pass.
 
 ## How to read an entry
 
@@ -371,8 +374,10 @@ behind a TLS-terminating proxy or load balancer, set `server.certificates.source
 list the proxy's addresses in `server.http.trusted_proxies`. **In place:** yes.
 
 `keyorix-server admin validate --posture` reports this configuration as a `[tls/...]` deviation
-before you start. `admin diagnose` does not run this check yet: it ends with "All startup
-checks that can fail this server's boot passed" on a config the server then refuses (#5161).
+before you start, and `admin diagnose` fails on it with the same text as a
+`[FAIL] transport security: ...` line (it does not print "All startup checks ... passed"). For an
+upgraded deployment inside the grace period below, diagnose prints the start-up warning as
+`[WARN] transport security: ...` and exits 0, as the server starts.
 
 The rule is new in v0.98.0. A deployment that already has users and was upgraded is only
 warned on every start (`WARNING: ... ADR-126 upgrade grace period ...`) until a start that

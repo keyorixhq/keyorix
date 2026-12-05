@@ -325,6 +325,8 @@ const maxResponseElements = 1000
 //   - every such Subject has exactly one identifier child, and it is a NameID in the
 //     assertion namespace (no NameID-named child in any other namespace, no BaseID or
 //     EncryptedID beside it), and that NameID holds text only;
+//   - the whole response holds at most one element named Assertion, Subject, Conditions
+//     and NameID each, in any namespace and at any depth (KFZ-2026-202);
 //   - only the HTTP-POST binding with plaintext assertions: no SAMLart form key, no
 //     root-level EncryptedAssertion, one root element, at most maxResponseDepth deep
 //     and at most maxResponseElements elements.
@@ -366,6 +368,12 @@ func strictAssertionShape(r *http.Request) (string, error) {
 	var stack []*frame
 	nameID, haveNameID, sawRoot := "", false, false
 	elements := 0
+	// anywhere counts the elements named Assertion, Subject, Conditions and NameID in the
+	// whole response, whatever their namespace or position (KFZ-2026-202). The position
+	// checks below only look at the places the library binds; an extra one nested elsewhere
+	// (inside ds:SignatureValue, Advice, an extension element) is inert today but is one
+	// library change away from being read, so it is refused here, fail-closed.
+	anywhere := map[string]int{}
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -429,6 +437,12 @@ func strictAssertionShape(r *http.Request) (string, error) {
 			}
 			if elements++; elements > maxResponseElements {
 				return "", fmt.Errorf("saml: response has more than %d elements", maxResponseElements)
+			}
+			switch t.Name.Local {
+			case "Assertion", "Subject", "Conditions", "NameID":
+				if anywhere[t.Name.Local]++; anywhere[t.Name.Local] > 1 {
+					return "", fmt.Errorf("saml: response has more than one %s element", t.Name.Local)
+				}
 			}
 			stack = append(stack, f)
 		case xml.CharData:
