@@ -388,15 +388,17 @@ func FuzzAuthzDiff(f *testing.F) {
 	// The decision paths a role grant does not reach: a machine identity granted at a scope
 	// other than the target's (no roles at the target), the actor-0 principal against an
 	// ownerless secret, and a restricted personal access token, each on a secret read, update
-	// and delete, with no permission and every permission. Before these a replay of the seeds
-	// ran only two cases, so a lax branch in those paths was never exercised.
+	// and delete; the machine token also at each grant scope with no permission and every
+	// permission. Before these a replay of the seeds ran only two cases, so a lax branch in
+	// those paths was never exercised. scopeSel and mask only take effect for custom and
+	// machine principals, so actor-0 and the restricted PAT get one seed per op and target.
 	for _, op := range []byte{0, 1, 7} { // secret.update, secret.delete, secret.value.byid
-		for _, pk := range []byte{5, 6, 9} { // machine-token, actor-0, pat-restricted
-			for _, tg := range []byte{0, 1} {
-				for _, sc := range []byte{0, 1, 2} {
-					for _, mask := range []uint16{0, 0xffff} {
-						f.Add(op, pk, tg, byte(0), mask, byte(0), sc)
-					}
+		for _, tg := range []byte{0, 1} {
+			f.Add(op, byte(6), tg, byte(0), uint16(0), byte(0), byte(0)) // actor-0
+			f.Add(op, byte(9), tg, byte(0), uint16(0), byte(0), byte(0)) // pat-restricted
+			for _, sc := range []byte{0, 1, 2} {
+				for _, mask := range []uint16{0, 0xffff} {
+					f.Add(op, byte(5), tg, byte(0), mask, byte(0), sc) // machine-token
 				}
 			}
 		}
