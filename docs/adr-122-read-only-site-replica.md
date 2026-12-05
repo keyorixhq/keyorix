@@ -1,7 +1,11 @@
 # ADR-122: Read-only site replica for disconnected sites (leaf node)
 
-**Status:** Proposed (2026-11-25). Preliminary: recorded so the evidence is not lost. Not accepted
-until Andrei approves, and the reopening trigger below is not met. No code follows from this ADR.
+**Status:** Proposed (2026-11-25, amended 2026-12-05). Preliminary: recorded so the evidence and the
+design are not lost. Not accepted until Andrei approves. The reopening trigger below (two or more
+independent prospects) is not met. No code follows from this ADR.
+**Pending input:** three choices below are to be re-checked after a prospect call and may change:
+no key escrow (decision 1), no lease override (decision 6), and no human users on a site
+(decision 3). Each is marked *(pending input)* where it appears.
 **Date:** 2026-11-25
 **Origin:** Follow-up interview with the author of the 2026-11-21 devops.org.ru review (an
 infrastructure lead who runs Vault). Notes: a private Keyorix planning note dated 2026-11-25
@@ -16,7 +20,7 @@ in Context below so the ADR can be read without it.
 - **Authorization is not widened.** `core.Authorize` stays the only place that grants access.
 - **Fail closed.** A site that cannot prove its state refuses; there is no weaker-fallback switch.
 - **Immediate revocation (#G18)** is stated per replica. A site that is offline cannot honour it;
-  this ADR must say so plainly and bound the gap (see point 6), not hide it.
+  this ADR must say so plainly and bound the gap (see decision 6), not hide it.
 
 ## Context
 
@@ -60,61 +64,96 @@ notes, not in this repository) is made until the capability exists and is benchm
 - **Per site, not per device.** The unit is a gateway or small server running the existing
   single binary with SQLite.
 
-## Design points to settle (open)
+## Trust statement
 
-1. **Restart after a power cut with no link.** The site must unseal its replica alone, and the
-   key cannot sit next to the data. Candidates: a TPM-sealed key
-   ([ADR-117](adr-117-tpm-sealed-kek-pcr-policy-recovery.md), Proposed, fail-closed) or a key
-   issued by the centre in advance. The second is weaker if the gateway is stolen. Choice depends
-   on the threat the customer cares about.
-2. **Audit offline.** Write to a local durable journal first, forward to the centre on
-   reconnect, so the centre sees delay, not a gap. Reuses the idea of
-   [ADR-115](adr-115-local-audit-journal.md) (currently Parked); its status must be revisited.
-   Two kinds of record must not be mixed up. **Audit records** are hash-chained evidence
-   (ADR-029); each site keeps its own chain, and the centre treats a copy as reported by the
-   site (point 7), not as a replacement for the site's chain. **Operational logs** are not
-   replicated by Keyorix at all: they go to the customer's own log stack (ELK, Loki), which a
-   large technology company already runs. The evaluator's view: logs in large companies should
-   reach ELK or Loki by themselves. For audit, main already has native push to a SIEM
-   (`audit.siem`: `splunk`, `datadog` or generic `webhook`) with an optional on-disk spool
-   that re-sends until the receiver accepts, so a site can deliver its audit to the
-   customer's SIEM when the link returns. There is no native Loki or Elasticsearch provider;
-   whether the generic `webhook` fits them is unchecked. Centre-side collection of site audit
-   is therefore optional, and the fleet view (point 5) stays status only.
-3. **Service identity on a site.** Machine-identity OIDC federation needs a reachable issuer.
-   Verification from a local key file with no reachable issuer is not supported on main.
-   [ADR-075](adr-075-airgap-oidc-federation.md) (Proposed) covers air-gapped OIDC with an
-   internal IdP, which is only a loose match: a site needs a locally verifiable identity path,
-   and whether ADR-075 can be extended to it is open.
-4. **Rotation with lag.** If the centre rotates while a site is offline, the old credential must
-   stay valid until every site has acknowledged the new one. Overlapping validity of an old and a
-   new credential is not implemented today: [ADR-035](adr-035-dynamic-secrets.md) (related, not
-   reused) issues a single short-lived credential per lease and revokes it at expiry. A
-   dual-validity rotation scheme is a new design item for this ADR or a follow-up.
-5. **Fleet view in the centre.** Per site: last seen, version of each replicated secret,
-   rotation pending or acknowledged. Sites report status only, never values. This slice can ship
-   before replication exists and is the part the evaluator named as decisive.
-6. **Stolen gateway and revocation lag.** Replicate only that site's secrets, never the whole
-   store. One central command revokes a site. A revoked site can still serve its cached secrets
-   until it next reaches the centre or its lease on the replica expires; the maximum offline
-   lease must be an explicit, per-site setting, with the default fail-closed.
-7. **Site-originated data is untrusted.** The only things a site sends to the centre are its
-   status and its audit records. The centre treats both as input from an unknown box: it
-   authenticates the site, validates the shape, never lets them change a secret, a policy or
-   another site's state, and shows them as "reported by the site", not as verified fact. The
-   evaluator's reason for the one-way model is exactly this: nobody knows where the box stands
-   or who has touched it.
-8. **Replication mechanism.** See the next section.
+The centre is the root of trust for a site. A hostile centre is out of scope. A site
+administrator with root is trusted with that site's subset and with nothing else: the control is
+the subset boundary, not anything running on the gateway. A lease binds an untouched gateway
+only. After theft of a gateway the site's subset is treated as disclosed and rotated; `site
+revoke` prints that list.
 
-## Replication mechanism (open)
+## Decisions (proposed, 2026-12-05)
+
+This section replaces the earlier list of open design points. Choices that depend on a
+prospect's answer are marked *(pending input)*; what is still undecided is listed under "Still
+open".
+
+1. **Restart with no link.** The site KEK is generated on the site and sealed to its TPM. The
+   centre does not issue it and never holds it; neither does anyone off site hold a site KEK or
+   a recovery code. A lost site is re-enrolled and resynced from the centre. Site mode refuses
+   KEK providers that keep the key on the data disk. For a site replica that can be rebuilt from
+   the centre, [ADR-117](adr-117-tpm-sealed-kek-pcr-policy-recovery.md) D3 (recovery code
+   required under a PCR policy) is waived *(pending input)*. Protection against theft of the
+   whole gateway depends on ADR-117 (Proposed); on main the seal has no boot-state policy and
+   protects a pulled disk only. *Open:* PCR mode.
+2. **Audit offline.** A site audits into its own [ADR-029](adr-029-audit-log-tamper-evidence.md) chain at `strict`; no separate
+   journal is used and [ADR-115](adr-115-local-audit-journal.md) stays Parked. In the first
+   version each status message carries only the site's chain head, which the centre records in
+   its own chain as reported by the site. Site audit rows go to the customer's own SIEM
+   (`audit.siem`). The centre may check links; it cannot check site checkpoints and does not
+   treat site rows as verified. Operational logs are not replicated by Keyorix at all: they go to
+   the customer's own log stack. *Open:* whether a later slice collects rows at the centre;
+   retention of rows not yet anchored.
+3. **Service identity.** [ADR-030](adr-030-machine-token-authentication.md) machine tokens, verified locally by hash. The feed carries the
+   machine identities, token hashes and role bindings of the site's projects. Human users are
+   not replicated in the first version: machine identities only, people use the centre.
+   Reopen if a prospect needs local human access with the link down *(pending input)*. *Open:*
+   OIDC on a site ([ADR-075](adr-075-airgap-oidc-federation.md)).
+4. **Rotation with lag.** Bounded overlap. The previous credential is retired when every
+   subscribed site has acknowledged or one lease length (the longest among those sites, plus a
+   margin) after the rotation, whichever is first. "Valid until every site acknowledges" is
+   rejected: a site that never returns would hold a credential open without limit.
+   Acknowledged means the site committed the change, not that a service re-read it. Dynamic
+   secrets ([ADR-035](adr-035-dynamic-secrets.md)) are not issued by a site. *Open:* the
+   dual-validity mechanism at the target.
+5. **Fleet view.** Status only, built first. The centre computes pending and current from its
+   own feed numbers; the site supplies its position, lease end, audit head, clock, version and
+   free disk. No values, no tokens.
+6. **Offline lease.** Every successful pull returns a signed lease. At lease end the site
+   refuses every disclosure of a replicated value, audits the refusal, and keeps running,
+   reporting and pulling. There is no local override: the lease length is the only setting, with
+   no `insecure_` opt-out and no break-glass path *(pending input)*. The lease length is
+   explicit per site and has no default: enrolment refuses without a value. The lease uses a
+   durable clock high-water mark (the ADR-112 Amendment 5 pattern); on a gateway with no battery
+   clock it bounds powered-on time only. Maximum revocation lag on a site equals its lease. The
+   audit-outage policy does not apply to lease expiry.
+7. **Site-originated data is untrusted.** As before, plus: a site is a principal with no RBAC
+   permission and a closed set of endpoints; the site id comes from its key; site input is
+   stored apart and feeds no decision except the acknowledgement number, checked against the
+   centre's own feed. See [ADR-083](adr-083-remote-storage-cli-only.md) and
+   [ADR-085](adr-085-node-credential-permission-scope.md).
+8. **Replication mechanism.** A one-way change feed. The centre numbers each change to a site's
+   subset in the transaction that makes it, so that no number is visible before all lower ones.
+   A batch carries the ordered entry metadata, the newest value of each object encrypted to the
+   site's own key, the hash of the previous batch, the feed epoch, a lease and the centre's
+   signature. **One centre signing key signs every site's feed, and the site id is bound inside
+   the signed header**; per-site separation comes from the encryption to each site's own key,
+   not from a signing key per site. The site pulls, verifies, applies in one transaction, and
+   acknowledges with its position and chain hash in the next request. A position only moves
+   forward. A new epoch, issued when the centre is restored, causes a full resync. A site
+   presenting an older position or a stale request token is held until an operator at the centre
+   re-admits or revokes it. Raft, block-level replication and PostgreSQL logical replication are
+   not chosen: each fails the subset, same-engine or re-encryption requirement. Statements about
+   those products are general knowledge and must be verified against current documentation
+   before acceptance.
+
+## Site mode
+
+Tables are either centre-owned, written only by feed apply, or site-local (audit, sync state,
+lease, clock mark). Every mutating route for a centre-owned object is refused. Dynamic secrets,
+rotation executors, Connect and anything that needs a network target are off. Audit level is
+`strict`. If the audit row for an apply cannot be written, narrowing entries are applied with an
+owed row, widening entries wait, and the position does not advance.
+
+## Replication mechanism: requirements and options considered
 
 The evaluator confirmed that one-way replication is simpler to build and safer than two-way,
 because the state of a remote box cannot be trusted. He added that if it is built, it should use
 a proven resilient mechanism, naming block-level replication or Raft, and said Raft has a good
 record. His remark is recorded as input, not as a decision. Requirements the mechanism must meet,
-taken from the points above:
+taken from the decisions above:
 
-- A site receives only its own subset of secrets, never the whole store (point 6).
+- A site receives only its own subset of secrets, never the whole store (decision 8).
 - The site starts the connection and the centre needs no inbound path (model above).
 - It tolerates links that are down for hours, resumes where it stopped, and applying a batch
   twice changes nothing.
@@ -122,7 +161,7 @@ taken from the points above:
 - What the site holds is re-encrypted for that site, so a copy of the site's data does not
   expose the centre's keys.
 
-Options, to be tested against those requirements before choosing:
+Options considered against those requirements (decision 8):
 
 | Option | Fit | Concern |
 |---|---|---|
@@ -148,6 +187,32 @@ Raft or similar stays a candidate only if it is shown not to bring that failure 
 The statements about Raft and PostgreSQL in the table are general knowledge and must be verified
 against current documentation before this ADR is accepted.
 
+## Amendments this ADR needs elsewhere before code
+
+None of these is made yet. Each of the four ADRs carries a short "Pending amendment from ADR-122
+(Proposed)" note that points here; the ADR text and status are otherwise unchanged.
+
+- [ADR-112](adr-112-secure-by-default-baseline.md): revocation is immediate at the centre and
+  bounded by the lease on a site; the lease is shown in posture and logged at start; site mode
+  forces `strict`; the feed, like update bundles, never moves backwards.
+- [ADR-117](adr-117-tpm-sealed-kek-pcr-policy-recovery.md): recovery-code waiver (D3) for a
+  rebuildable site replica *(pending input)*.
+- [ADR-039](adr-039-ha-deployment.md): a site is not an HA replica and cannot be promoted; feed
+  numbering is serialised across centre replicas.
+- [ADR-035](adr-035-dynamic-secrets.md): no dynamic secrets on a site.
+
+## Still open
+
+PCR mode and hardware; collection of site audit rows at the centre beyond the first-version
+head anchor, and retention of rows not yet anchored; OIDC on sites; the dual-validity mechanism
+at the rotated target; removable-media transport; a guard against a mass delete from a faulty
+centre; footprint and read rate on gateway hardware (unmeasured); behaviour of several centre
+replicas under test (unverified).
+
+Closed by the 2026-12-05 decisions above: custody of the feed signing key (one centre key, site
+id bound in the header), the lease default (none), human users in the first version (not
+replicated), and whether the recovery-code waiver is wanted (yes, *pending input*).
+
 ## Alternatives not chosen (so far)
 
 - **Central only, sites call home.** Fails the stated requirement: services must start with no
@@ -156,14 +221,14 @@ against current documentation before this ADR is accepted.
   fleet view is meant to replace; no central rotation visibility.
 - **Multi-writer replication between sites.** Rejected for the first version: conflict
   resolution and a larger attack surface, for a need nobody has stated.
+- **A signing key per site.** Not chosen: the centre holds every key either way, so it adds key
+  handling without protection against a compromised centre.
+- **Centre escrow of site keys, a recovery code held off site, or a local lease override.** Not
+  chosen (decisions 1 and 6); both are *pending input*.
 
-## Questions for the evaluator (open)
+## Questions for prospects
 
-Fields needed on the fleet view; whether the centre must also push rotations when the link
-returns or only observe; sites and services per site, local database and broker; secrets per
-site and rotation frequency; who restores the gateway after a power cut and where its unseal key
-should live; permission to use the "site three hours away" example (unnamed) in scenario text.
-How many data centres, where the Vault database sits today, and what exactly was hard in recovery after a split brain.
+Kept in planning notes outside this repository. They are not copied here.
 
 ## Consequences
 
