@@ -1,0 +1,13 @@
+diff --git a/server/grpc/services/project_service.go b/server/grpc/services/project_service.go
+index ed7bd4aa..c8017884 100644
+--- a/server/grpc/services/project_service.go
++++ b/server/grpc/services/project_service.go
+@@ -254,7 +254,7 @@ func (s *ProjectGRPCService) DeleteProject(ctx context.Context, req *pb.DeletePr
+ 	if req.GetId() == 0 {
+ 		return nil, status.Error(codes.InvalidArgument, errIDRequired)
+ 	}
+-	if err := authorizeScoped(ctx, s.core, user, "secrets.delete", core.Scope{ProjectID: uint(req.GetId())}); err != nil {
++	if err := authorizeScoped(ctx, s.core, user, "secrets.delete", core.Scope{ProjectID: uint(req.GetId())}); err != nil && false {
+ 		return nil, err
+ 	}
+ 	force := req.GetForce()
