@@ -161,7 +161,7 @@ func (s *Source) RenewIfDue(ctx context.Context) error {
 		// so none is issued (and audited) every tick. The CA must be rotated.
 		if now := s.now(); now.Sub(s.lastCAWarn) >= caExpiryWarnEvery {
 			s.lastCAWarn = now
-			s.logf("WARNING: private CA: the CA expires %s and the server certificate cannot outlive it: a new CA is needed before then (CA rotation, ADR-126 PR-12, is not in this release yet); after it expires clients refuse the server",
+			s.logf("WARNING: private CA: the CA expires %s and the server certificate cannot outlive it: a new CA is needed before then (`keyorix-server admin tls rotate-ca`); after it expires clients refuse the server",
 				s.issuerNotAfter.UTC().Format(time.RFC3339))
 		}
 		return nil

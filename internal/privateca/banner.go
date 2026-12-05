@@ -22,6 +22,10 @@ type Status struct {
 	// ServerURL is the HTTPS URL clients use (first configured name and the
 	// HTTP port); empty when the HTTP listener is off.
 	ServerURL string
+	// PendingFingerprint and PendingNames describe a staged rotation's CA
+	// (published, not served); empty when none is staged.
+	PendingFingerprint string
+	PendingNames       []string
 }
 
 // ServerURL builds https://<first name>:<port> for the banner's CLI line.
@@ -60,6 +64,10 @@ func WriteBanner(w io.Writer, s Status, created bool) {
 	}
 	if s.ServerURL != "" {
 		p("  CLI             keyorix --ca-file %s login --server %s", ca, s.ServerURL)
+	}
+	if s.PendingFingerprint != "" {
+		p("  Next CA         %s (staged rotation, names: %s): not served yet; trust it on every client next to the current CA, then run `keyorix-server admin tls rotate-ca --activate --confirm`",
+			s.PendingFingerprint, strings.Join(s.PendingNames, ", "))
 	}
 	p("  Compare the fingerprint with this console before you trust the CA on a client:")
 	p("    macOS    sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain %s", ca)
