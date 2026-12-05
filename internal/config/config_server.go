@@ -464,8 +464,9 @@ func validateServerSection(c *Config) error {
 	}
 
 	// Under source private-ca the listeners' certificate comes from the CA, not
-	// from cert_file/key_file (validatePrivateCAListeners).
-	privateCA := c.Server.Certificates.Source == CertSourcePrivateCA
+	// from cert_file/key_file (validatePrivateCAListeners); under source acme
+	// from the ACME source (validateACMEListeners).
+	privateCA := c.Server.Certificates.Source == CertSourcePrivateCA || c.Server.Certificates.Source == CertSourceACME
 	if c.Server.HTTP.TLS.Enabled && !privateCA {
 		if c.Server.HTTP.TLS.AutoCert {
 			if len(c.Server.HTTP.TLS.Domains) == 0 {

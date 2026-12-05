@@ -232,6 +232,11 @@ func validateCertificatesSection(c *Config) error {
 			if lerr, ok := errors.AsType[*localca.Error](err); ok && lerr.Problem == localca.ProblemNameWildcard && cert.Source != CertSourcePrivateCA {
 				return fmt.Errorf("%s.names: %q is a wildcard or suffix name: Keyorix serves only the exact names you list, so list each name", p, strings.Join(lerr.Names, ", "))
 			}
+			// "Loopback names are always included" is true of the private CA's
+			// leaf, never of an ACME certificate.
+			if lerr, ok := errors.AsType[*localca.Error](err); ok && lerr.Problem == localca.ProblemNameLoopbackMixed && cert.Source == CertSourceACME {
+				return fmt.Errorf("%s.names: %q cannot be in an ACME certificate (an ACME CA issues only for DNS names with a domain it can validate): remove it", p, strings.Join(lerr.Names, ", "))
+			}
 			return fmt.Errorf("%s.names: %w", p, err)
 		}
 	}
@@ -250,7 +255,19 @@ func validateCertificatesSection(c *Config) error {
 			return fmt.Errorf("%s.names must list the names clients use to reach the server with source byo: the certificate is checked against every listed name", p)
 		}
 	case CertSourceACME:
-		return validateACME(p+".acme", cert.ACME, names)
+		if err := validateACME(p+".acme", cert.ACME, names); err != nil {
+			return err
+		}
+		if err := validateACMENames(names); err != nil {
+			return err
+		}
+		if err := validateACMEEmail(p+".acme", cert.ACME.Email); err != nil {
+			return err
+		}
+		if err := validateACMEListeners(c, names); err != nil {
+			return err
+		}
+		return validateACMEDirectoryForProfile(cert.ACME, airgapProfile)
 	case CertSourceProxy:
 		return validateProxyPeers(c.Server.HTTP.TrustedProxies)
 	}
