@@ -170,15 +170,23 @@ func (c *CA) FailedOrders() int {
 // earlier run obtained, to seed a cache with.
 func (c *CA) IssueEntry(t testing.TB, domain string, lifetime time.Duration) []byte {
 	t.Helper()
+	now := time.Now()
+	return c.IssueEntryValidity(t, domain, now.Add(-time.Minute), now.Add(lifetime))
+}
+
+// IssueEntryValidity is IssueEntry for a certificate valid from notBefore to
+// notAfter: one issued earlier in its lifetime, such as a 90-day certificate
+// with 10 days left.
+func (c *CA) IssueEntryValidity(t testing.TB, domain string, notBefore, notAfter time.Time) []byte {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 64))
-	now := time.Now()
 	tpl := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: domain}, DNSNames: []string{domain},
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(lifetime),
+		NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, c.caCert, &key.PublicKey, c.caKey)
