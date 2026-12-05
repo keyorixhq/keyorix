@@ -253,10 +253,11 @@ func (h *SCIMHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := h.coreService.ProvisionSCIMUser(r.Context(), 0, p.UserName, p.displayName(), p.primaryEmail(), p.ExternalID, active)
 	if err != nil {
-		// The domain refusal's text is a fixed core literal, safe to pass through.
+		// The domain refusal's WHOLE text is a fixed core literal, safe to pass through
+		// (a wrapped storage error can contain the same words).
 		// Everything else is classified by sentinel: a storage failure is a 500 the
 		// IdP retries, not a 400 it gives up on (#3494).
-		if strings.Contains(err.Error(), errDomainNotAllowed) {
+		if err.Error() == msgEmailDomainNotAllowed {
 			scimError(w, http.StatusForbidden, err.Error())
 			return
 		}

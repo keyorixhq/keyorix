@@ -44,6 +44,10 @@ func sanitiseSSOError(code string) string {
 	return "SSO login failed"
 }
 
+// msgEmailDomainNotAllowed is core's WHOLE domain-allowlist refusal (internal/core
+// sso.go and scim.go); a handler reflects it only on an exact match.
+const msgEmailDomainNotAllowed = "email domain is not on the allowlist"
+
 // safeSSOErrors is the small set of deliberately-crafted, safe messages core's SSO
 // and SAML paths return WITHOUT wrapping a lower-layer error. Each entry is the whole
 // Error() text: an authorization-code exchange failure, an id_token verification
@@ -63,7 +67,7 @@ var safeSSOErrors = map[string]bool{
 	"the assertion carried no subject or email":                   true,
 	"no Keyorix account matches this SSO identity":                true,
 	"the IdP returned no email; cannot auto-provision an account": true,
-	"email domain is not on the allowlist":                        true,
+	msgEmailDomainNotAllowed:                                      true,
 	// #2903: a login refused because the IdP's group/role assertion could not be
 	// fully applied. core returns these as the WHOLE Error() of its refusal
 	// (ssoLoginRefusedError), with the storage cause kept only in the Unwrap chain.
