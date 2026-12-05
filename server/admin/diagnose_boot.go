@@ -89,14 +89,25 @@ func diagnoseBootRefusals(cfg *config.Config) error {
 // the config file, the TLS files and the key material, the key files present,
 // the database file readable. Same variant and grace as boot: the tolerant
 // variant while enable_file_permission_check is at its ADR-112 default, and a
-// failure inside the upgrade grace period is [WARN]. It must run before anything
-// in diagnose opens the database: opening a local database tightens its mode to
-// 0600 (storage.OpenGormDB, also behind upgradegrace.Inspect), which would hide
-// a 0644 database from this check.
+// failure inside the upgrade grace period is [WARN].
+//
+// Same order as boot, too: boot reads the database to decide the ADR-112 grace
+// periods (resolveADR112BootPosture, upgradegrace.Inspect) before this
+// validation whenever a key is left at its secure default, and opening a local
+// database tightens its mode to 0600 (logged "SECURITY: corrected ..."), so boot
+// validates the tightened file and starts. Diagnose reads it at the same point
+// and no earlier: every other line that opens the database runs after this one,
+// so with both keys written in the config a 0644 database is the [FAIL] boot
+// refuses on.
 func diagnoseStartupValidation(cfg *config.Config) error {
 	if !cfg.Security.EnableFilePermissionCheck {
 		fmt.Println("[SKIP] startup validation (security.enable_file_permission_check is false; boot skips it too)")
 		return nil
+	}
+	var st upgradegrace.State
+	fileImplicit, mfaImplicit := upgradegrace.ImplicitDefaults(cfg)
+	if fileImplicit || mfaImplicit {
+		st = upgradegrace.Inspect(cfg)
 	}
 	result, err := startup.ValidateStartupReadOnly(config.ResolvedPath(configPathFlag), cfg.Security.EnableFilePermissionCheckImplicitDefault)
 	if result != nil {
@@ -108,10 +119,11 @@ func diagnoseStartupValidation(cfg *config.Config) error {
 		fmt.Println("[ OK ] startup validation (file permissions, key files, database file)")
 		return nil
 	}
-	// After the validation read: the grace reader opens the database.
-	if grace, _ := upgradegrace.FilePermissionGrace(cfg); grace {
-		fmt.Printf("[WARN] startup validation: %v (softened by the ADR-112 upgrade grace period: the server logs this and starts; fix it, then set security.enable_file_permission_check: true explicitly)\n", err)
-		return nil
+	if fileImplicit {
+		if grace, _ := st.Grace(st.FileMarker); grace {
+			fmt.Printf("[WARN] startup validation: %v (softened by the ADR-112 upgrade grace period: the server logs this and starts; fix it, then set security.enable_file_permission_check: true explicitly)\n", err)
+			return nil
+		}
 	}
 	fmt.Printf("[FAIL] startup validation: %v\n", err)
 	return fmt.Errorf("startup validation: %w", err)

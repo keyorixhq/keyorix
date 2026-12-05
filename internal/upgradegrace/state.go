@@ -112,6 +112,16 @@ func closeGormDB(db *gorm.DB) {
 	}
 }
 
+// ImplicitDefaults reports which ADR-112 keys are on through their secure
+// default rather than written in the config. Boot reads the database (Inspect)
+// to decide their grace periods when either is, before its startup validation;
+// `admin diagnose` follows the same condition so it validates what boot does.
+func ImplicitDefaults(cfg *config.Config) (filePerm, requireMFA bool) {
+	sec := cfg.Security
+	return sec.EnableFilePermissionCheck && sec.EnableFilePermissionCheckImplicitDefault,
+		sec.RequireMFA && sec.RequireMFAImplicitDefault
+}
+
 // FilePermissionGrace reports whether this boot is an upgraded deployment
 // inside the enable_file_permission_check grace period, with a reason either
 // way. Only a key left at its implicit ADR-112 default gets it; a key the

@@ -84,8 +84,7 @@ var adr112GraceSoftened atomic.Bool
 // core.KeyorixCore.MFARequired once armADR112MFAGrace installed it.
 func applyADR112UpgradeGrace(cfg *config.Config) {
 	sec := &cfg.Security
-	fileImplicit := sec.EnableFilePermissionCheck && sec.EnableFilePermissionCheckImplicitDefault
-	mfaImplicit := sec.RequireMFA && sec.RequireMFAImplicitDefault
+	fileImplicit, mfaImplicit := upgradegrace.ImplicitDefaults(cfg)
 	if !fileImplicit && !mfaImplicit {
 		return
 	}
