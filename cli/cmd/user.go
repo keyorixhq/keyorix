@@ -17,23 +17,14 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	openapitypes "github.com/oapi-codegen/runtime/types"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 )
-
-// readPassword is the function used to read a password from the terminal. It is a
-// variable so tests can inject a mock without requiring a real PTY (mirrors the old CLI's
-// internal/cli/user/create.go).
-var readPassword = func() ([]byte, error) {
-	return term.ReadPassword(int(syscall.Stdin))
-}
 
 var userCmd = &cobra.Command{
 	Use:   "user",
@@ -103,7 +94,7 @@ var userCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new user",
 	Long: "Create a new user. By default you set the initial password: it is read from a\n" +
-		"hidden prompt, or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by\n" +
+		"hidden prompt (asked twice on a terminal), or in a script from KEYORIX_INITIAL_PASSWORD or the 0600 file named by\n" +
 		"KEYORIX_INITIAL_PASSWORD_FILE (never from the command line, where ps and shell\n" +
 		"history would show it).\n\n" +
 		"Or use --setup-link to provision a setup link instead: the account is created\n" +
@@ -130,6 +121,9 @@ func init() {
 	_ = userCreateCmd.Flags().MarkDeprecated("by", "it has no effect (the acting admin is always your session) and will be removed in the next minor release")
 }
 
+// --password is refused (applySecretFlagPolicy), so the message names the ways in that work.
+const userPasswordRequiredMsg = "password is required: set KEYORIX_INITIAL_PASSWORD (or KEYORIX_INITIAL_PASSWORD_FILE), enter it at the prompt, or use --setup-link or --one-time-password"
+
 func runUserCreate(cmd *cobra.Command, _ []string) error {
 	if userCreateUsername == "" {
 		return usageErrorf("username is required (use --username)")
@@ -152,7 +146,7 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 		if pw == "" {
-			return usageErrorf("password is required (use --password, KEYORIX_INITIAL_PASSWORD, or the interactive prompt), or use --setup-link or --one-time-password")
+			return usageErrorf("%s", userPasswordRequiredMsg)
 		}
 		password = pw
 	}
@@ -245,6 +239,9 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// errInitialPasswordEmpty stops promptConfirmed before it asks to confirm an empty answer.
+var errInitialPasswordEmpty = errors.New("initial password is empty")
+
 // resolveInitialPassword returns the new user's initial password without ever requiring it
 // on argv: the (insecure, warned) --password flag if set, else KEYORIX_INITIAL_PASSWORD
 // or KEYORIX_INITIAL_PASSWORD_FILE, else an interactive no-echo prompt. Mirrors the old CLI's identical helper
@@ -263,13 +260,19 @@ func resolveInitialPassword(_ *cobra.Command) (string, error) {
 	if found {
 		return pw, nil
 	}
-	fmt.Fprint(os.Stderr, "Initial password: ")
-	b, err := readPassword()
-	fmt.Fprintln(os.Stderr)
-	if err != nil {
+	// A typo here would set a password nobody knows for the new account: ask twice on a
+	// terminal. An empty answer is not confirmed: it is left to runUserCreate, which names
+	// every way out.
+	pw, err = promptConfirmed("Initial password: ", "Confirm initial password: ", errInitialPasswordEmpty)
+	switch {
+	case errors.Is(err, errInitialPasswordEmpty):
+		return "", nil
+	case errors.Is(err, errPromptMismatch):
+		return "", fmt.Errorf("initial password: %w", err)
+	case err != nil:
 		return "", fmt.Errorf("failed to read password: %w", err)
 	}
-	return string(b), nil
+	return pw, nil
 }
 
 // ── user get ─────────────────────────────────────────────────────────────────

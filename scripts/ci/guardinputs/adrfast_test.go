@@ -27,12 +27,14 @@ package main
 // schedule run and every non-ADR PR still verify both ledgers in full.
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -317,11 +319,13 @@ func TestADRTextOnlyTurnsOffForAnyOtherPath(t *testing.T) {
 	if len(allow) < 50 {
 		t.Fatalf("only %d tracked files match the allowlist: the ADR naming changed", len(allow))
 	}
-	// The filter treats a list of 300 or more files as unknown (the compare API
-	// cap) and never ADR-only, so at most 299 go in at once. Once the tracked
-	// set reaches the cap, check the 299 that sort last: the newest ADRs and
-	// fragments.
-	const filterFileCap = 300
+	// The filter treats a list of filterFileCap or more files as unknown (the
+	// compare API cap) and never ADR-only, so at most cap-1 go in at once. Once
+	// the tracked set reaches the cap, check the cap-1 that sort last: the
+	// newest ADRs and fragments. The queue tests main plus the PR's own
+	// fragment, so the tree a queue run sees can be one file over what main has
+	// (#5058), and the result must not depend on how many fragments exist.
+	filterFileCap := mergeGroupFileCap(t, g.filter)
 	batch := allow
 	if len(batch) >= filterFileCap {
 		slices.Sort(batch)
@@ -352,6 +356,65 @@ func TestADRTextOnlyTurnsOffForAnyOtherPath(t *testing.T) {
 	// push, schedule and dispatch have no file list: never ADR-only.
 	if out := runFilter(t, g.filter, "push", nil); out["adr_text_only"] != "false" {
 		t.Errorf("push: adr_text_only=%q, want false", out["adr_text_only"])
+	}
+}
+
+// capRE finds the merge_group list cap in the real filter step:
+// `[ "$(printf '%s\n' "$changed" | grep -c .)" -ge 300 ]`.
+var capRE = regexp.MustCompile(`grep -c \.\)" -ge ([0-9]+) \]`)
+
+// mergeGroupFileCap is the number of changed files at which the filter treats
+// a merge_group list as unknown, read from the step so the tests follow it.
+func mergeGroupFileCap(t *testing.T, step string) int {
+	t.Helper()
+	m := capRE.FindStringSubmatch(step)
+	if m == nil {
+		t.Fatal("ci.yml filter step: the merge_group file-list cap (`grep -c .` -ge N) was not found; update capRE")
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < 2 {
+		t.Fatalf("ci.yml filter step: unusable file-list cap %q", m[1])
+	}
+	return n
+}
+
+// TestADRTextOnlyFileCapBoundary pins the cap with synthetic lists, so the
+// answer does not move with the number of ADRs and changelog fragments tracked
+// today (#5058: main sat one file under the cap and every queue entry, which
+// adds its own fragment, went over it). cap-1 allowlisted files are ADR-text-
+// only on both events; at the cap the merge_group list is unknown and fails
+// safe, while pull_request (a paginated list, no cap) stays ADR-text-only.
+func TestADRTextOnlyFileCapBoundary(t *testing.T) {
+	root := repoRoot(t)
+	g := loadPathGate(t, root)
+	capN := mergeGroupFileCap(t, g.filter)
+	list := func(n int) []string {
+		var l []string
+		for i := range n {
+			l = append(l, fmt.Sprintf("changelog.d/zz-cap-%04d.md", i))
+		}
+		return l
+	}
+	for _, f := range list(capN) {
+		if !adrTextOnlyPath(f) {
+			t.Fatalf("%s is not in the allowlist: the synthetic fragment name is wrong", f)
+		}
+	}
+	for _, c := range []struct {
+		ev   string
+		n    int
+		want string
+	}{
+		{"merge_group", capN - 1, "true"},
+		{"merge_group", capN, "false"},
+		{"merge_group", capN + 1, "false"},
+		{"pull_request", capN - 1, "true"},
+		{"pull_request", capN, "true"},
+		{"pull_request", capN + 40, "true"},
+	} {
+		if out := runFilter(t, g.filter, c.ev, list(c.n)); out["adr_text_only"] != c.want {
+			t.Errorf("%s with %d allowlisted files: adr_text_only=%q, want %q", c.ev, c.n, out["adr_text_only"], c.want)
+		}
 	}
 }
 

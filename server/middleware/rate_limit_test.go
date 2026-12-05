@@ -145,3 +145,50 @@ func TestIPFailureLimiter_StillEnforcesBudget(t *testing.T) {
 	}
 	assert.False(t, l.allow("198.51.100.5"), "a call past the burst must be denied")
 }
+
+// RATELIMIT-PRINCIPAL-DEFAULT: the budget is keyed by the authenticated principal,
+// not the source address, so one noisy credential behind a shared NAT (or an
+// office proxy) cannot exhaust the budget of everybody else on that address. A
+// machine identity has its own bucket even when its id equals a user's id, and
+// the unauthenticated IP-keyed bucket of the same address is separate as well.
+func TestPrincipalRateLimit_SharedAddressPrincipalsHaveIndependentBudgets(t *testing.T) {
+	mw := PrincipalRateLimit(config.RateLimitConfig{Enabled: true, RequestsPerSecond: 1, Burst: 2})
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	const nat = "198.51.100.7:40000"
+	mid := uint(7)
+	as := func(uc *UserContext) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/compliance/posture", nil)
+		req.RemoteAddr = nat
+		if uc != nil {
+			req = req.WithContext(context.WithValue(req.Context(), GetUserContextKey(), uc))
+		}
+		return req
+	}
+	serve := func(req *http.Request) int {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	// The noisy principal (user 7) exhausts its own burst and is limited.
+	noisy := &UserContext{UserID: 7}
+	for i := range 2 {
+		require.Equal(t, http.StatusOK, serve(as(noisy)), "request %d within burst", i)
+	}
+	require.Equal(t, http.StatusTooManyRequests, serve(as(noisy)), "the noisy principal is limited")
+
+	// Everybody else behind the same address still has a full budget.
+	for name, uc := range map[string]*UserContext{
+		"other user":                    {UserID: 8},
+		"machine identity with id 7":    {UserID: 0, MachineIdentityID: &mid, ActorType: "machine_identity"},
+		"unauthenticated (IP fallback)": nil,
+	} {
+		for i := range 2 {
+			assert.Equal(t, http.StatusOK, serve(as(uc)), "%s, request %d: independent of the noisy principal on the same address", name, i)
+		}
+	}
+	assert.Equal(t, "user:7", rateLimitKey(as(noisy)))
+	assert.Equal(t, "machine:7", rateLimitKey(as(&UserContext{MachineIdentityID: &mid})))
+	assert.Equal(t, "ip:198.51.100.7", rateLimitKey(as(nil)), "the IP fallback ignores the ephemeral port")
+}

@@ -38,6 +38,26 @@ describe('MaintenanceSection', () => {
         expect(await screen.findByText(/Broadcast 3 anomaly alert\(s\)\./)).toBeInTheDocument();
     });
 
+    it('warns instead of reporting success when some anomalies could not be announced (#5069)', async () => {
+        anomalyMutate.mockImplementation((_v, opts) => opts.onSuccess({ alerted: 1, failed: 2 }));
+        render(<MaintenanceSection />);
+        fireEvent.click(screen.getByRole('button', { name: 'Anomaly alerts' }));
+        const warning = await screen.findByText(
+            /Broadcast 1 anomaly alert\(s\); 2 could not be announced yet and will be retried/
+        );
+        // Rendered as a warning alert, not the success one.
+        expect(warning.closest('.rounded-md')?.className).toContain('--alert-bg:var(--warning-subtle)');
+        expect(screen.queryByText(/^Broadcast 1 anomaly alert\(s\)\.$/)).not.toBeInTheDocument();
+    });
+
+    it('reports plain success when no anomaly failed', async () => {
+        anomalyMutate.mockImplementation((_v, opts) => opts.onSuccess({ alerted: 2, failed: 0 }));
+        render(<MaintenanceSection />);
+        fireEvent.click(screen.getByRole('button', { name: 'Anomaly alerts' }));
+        expect(await screen.findByText(/^Broadcast 2 anomaly alert\(s\)\.$/)).toBeInTheDocument();
+        expect(screen.queryByText(/could not be announced/)).not.toBeInTheDocument();
+    });
+
     it('defaults the anomaly count to 0 when the result omits it', async () => {
         anomalyMutate.mockImplementation((_v, opts) => opts.onSuccess({}));
         render(<MaintenanceSection />);

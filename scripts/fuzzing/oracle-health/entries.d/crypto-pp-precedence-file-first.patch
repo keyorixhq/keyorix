@@ -2,7 +2,7 @@ diff --git a/internal/crypto/passphrase.go b/internal/crypto/passphrase.go
 index e514dabc7e..d2c854c66b 100644
 --- a/internal/crypto/passphrase.go
 +++ b/internal/crypto/passphrase.go
-@@ -81,10 +81,10 @@ func (src PassphraseSource) flagName(kind string) string {
+@@ -113,10 +113,10 @@ func (src PassphraseSource) flagName(kind string) string {
  // matching this codebase's pre-existing behavior.
  func ResolvePassphrase(src PassphraseSource, envVarName string) ([]byte, error) {
  	switch {
@@ -13,5 +13,5 @@ index e514dabc7e..d2c854c66b 100644
 +	case src.FDSet:
 +		return readPassphraseFDNamed(src.flagName("fd"), src.FD)
  	case src.Stdin:
- 		return readPassphraseStdin()
+ 		return readPassphraseStdin(src)
  	}

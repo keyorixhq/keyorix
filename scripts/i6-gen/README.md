@@ -52,8 +52,7 @@ fixture budget, so they are committed rather than regenerated at test time.
   raw-storage seeding layer this generator uses (it needs full core/auth
   context). The `audit_events` table is empty — an empty chain verifies VALID.
   Non-empty-chain old→new restore is already covered by the real-binary
-  fixtures `server/admin/testdata/v0.95.3-backup.tar.gz` (TestAdminRestore_V0953Archive)
-  and `v0.95.0-backup.tar.gz` (TestBackupRestore_PropertyRoundTrip_V1ArchiveOnHEAD).
+  fixtures `server/admin/testdata/v0.95.3-backup.tar.gz` (TestAdminRestore_V0953Archive).
 - **Pending key-rotation state** and **passphrase-change history**: no
   straightforward raw-storage API exists for them at this tag; the structural
   tables are present but empty.

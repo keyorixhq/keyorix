@@ -17,6 +17,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/identity"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 const (
@@ -322,6 +323,12 @@ func columnExists(db *gorm.DB, table, column string) bool {
 // is the default backend. That means the very unique indexes this file (and
 // the #490 fix in particular) exists to create were never actually being
 // created on SQLite at all.
+//
+// tableExists and columnExists read a failed catalog query as "absent" (#5111).
+// That is by design only where "absent" leads to a step that fails loudly on its
+// own (the add-if-missing migration steps: ADD COLUMN on a column that exists
+// is an error). A caller whose "absent" answer skips a check or rewrites data
+// uses tableExistsErr / columnExistsErr and handles the error.
 func tableExists(db *gorm.DB, table string) bool {
 	var count int64
 	if db.Dialector.Name() == "postgres" {
@@ -330,6 +337,16 @@ func tableExists(db *gorm.DB, table string) bool {
 		db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&count)
 	}
 	return count > 0
+}
+
+// tableExistsErr is tableExists with the catalog query's error kept.
+func tableExistsErr(db *gorm.DB, table string) (bool, error) {
+	return tableprobe.Exists(db, table)
+}
+
+// columnExistsErr is columnExists with the catalog query's error kept.
+func columnExistsErr(db *gorm.DB, table, column string) (bool, error) {
+	return tableprobe.HasColumn(db, table, column)
 }
 
 // schemaCheckRefusal marks a refusal of checkSchemaEpoch inside migrateDatabase.
@@ -509,7 +526,11 @@ func rebuildRolePKIfNeeded(db *gorm.DB) error {
 	}
 
 	for _, spec := range tables {
-		if !tableExists(db, spec.name) {
+		exists, err := tableExistsErr(db, spec.name)
+		if err != nil {
+			return fmt.Errorf("PK rebuild for %s: %w", spec.name, err)
+		}
+		if !exists {
 			continue
 		}
 		if rolePKIsComplete(db, spec.name) {
@@ -537,9 +558,19 @@ func rebuildRolePKIfNeeded(db *gorm.DB) error {
 // what prior migration steps managed to run.
 func rebuildRolePKSQLite(db *gorm.DB, table, idCol, pkCols string) error {
 	newTable := table + "_new"
-	hasExpiresAt := columnExists(db, table, "expires_at")
-	hasProjectID := columnExists(db, table, "project_id")
-	hasEnvID := columnExists(db, table, "environment_id")
+	// A failed probe is an error, never "column absent" (#5111): reading
+	// expires_at as absent would rebuild the table without it (a grant that
+	// expired becomes permanent), and project_id / environment_id as absent would
+	// rewrite every scoped grant as global (0).
+	var has [3]bool
+	for i, col := range []string{"expires_at", "project_id", "environment_id"} {
+		ok, err := columnExistsErr(db, table, col)
+		if err != nil {
+			return fmt.Errorf("PK rebuild for %s: %w", table, err)
+		}
+		has[i] = ok
+	}
+	hasExpiresAt, hasProjectID, hasEnvID := has[0], has[1], has[2]
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		// Build column list for SELECT: substitute 0 for columns not yet present.

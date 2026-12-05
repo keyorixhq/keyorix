@@ -14,6 +14,6 @@
   `KEYORIX_TEST_PG_DSN` is set, PostgreSQL).
   **Not covered**: a non-empty audit chain, pending key-rotation state and passphrase-change
   history are absent from the generated fixture (an empty chain verifies VALID); non-empty-
-  chain old-release restore is covered by `TestAdminRestore_V0953Archive` and
-  `TestBackupRestore_PropertyRoundTrip_V1ArchiveOnHEAD`, which use real binaries that wrote
-  audit events.
+  chain old-release restore is covered by `TestAdminRestore_V0953Archive`, which uses a real
+  binary that wrote audit events. The retired v1 format is no longer read (refused by
+  `TestAdminRestore_RelabelledV1Archive_IsRefused`).

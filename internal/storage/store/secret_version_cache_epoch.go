@@ -23,6 +23,8 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // SecretVersionCacheEpochColumn is the column's name.
@@ -35,11 +37,19 @@ const SecretVersionCacheEpochColumn = "cache_epoch"
 // secret_versions exists. NOT NULL DEFAULT 0 so existing rows read as epoch 0
 // with no backfill: the term only has to CHANGE when a row's ciphertext does.
 func EnsureSecretVersionCacheEpoch(db *gorm.DB) error {
-	if !tableExistsRaw(db, "secret_versions") {
+	exists, err := tableExistsRaw(db, "secret_versions")
+	if err != nil {
+		return fmt.Errorf("secret version cache epoch: %w", err)
+	}
+	if !exists {
 		return nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		if columnExistsRaw(tx, "secret_versions", SecretVersionCacheEpochColumn) {
+		hasColumn, err := columnExistsRaw(tx, "secret_versions", SecretVersionCacheEpochColumn)
+		if err != nil {
+			return fmt.Errorf("secret version cache epoch: %w", err)
+		}
+		if hasColumn {
 			return nil
 		}
 		if err := tx.Exec("ALTER TABLE secret_versions ADD COLUMN cache_epoch BIGINT NOT NULL DEFAULT 0").Error; err != nil {
@@ -51,28 +61,12 @@ func EnsureSecretVersionCacheEpoch(db *gorm.DB) error {
 
 // tableExistsRaw and columnExistsRaw are catalog lookups for the same reason as
 // secretNodesTableExists: the Migrator path panics rather than erroring on an
-// unusable handle, and any error is read as "not there", so the caller's next
-// step (an idempotent ADD COLUMN) either works or fails loudly.
-func tableExistsRaw(db *gorm.DB, table string) bool {
-	var count int64
-	q := "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
-	if db.Dialector.Name() == "postgres" {
-		q = "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ? AND table_schema = CURRENT_SCHEMA()"
-	}
-	if err := db.Raw(q, table).Scan(&count).Error; err != nil {
-		return false
-	}
-	return count > 0
+// unusable handle. A failed lookup is an error, never "not there" (#5111): the
+// caller returns before it skips the step.
+func tableExistsRaw(db *gorm.DB, table string) (bool, error) {
+	return tableprobe.Exists(db, table)
 }
 
-func columnExistsRaw(db *gorm.DB, table, column string) bool {
-	var count int64
-	q := "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?"
-	if db.Dialector.Name() == "postgres" {
-		q = "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = ? AND column_name = ? AND table_schema = CURRENT_SCHEMA()"
-	}
-	if err := db.Raw(q, table, column).Scan(&count).Error; err != nil {
-		return false
-	}
-	return count > 0
+func columnExistsRaw(db *gorm.DB, table, column string) (bool, error) {
+	return tableprobe.HasColumn(db, table, column)
 }

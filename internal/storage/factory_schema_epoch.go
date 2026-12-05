@@ -170,7 +170,14 @@ func checkSchemaEpoch(db *gorm.DB) error {
 // produced the newer schema explicitly declared it safe for this binary
 // (an old replica mid-rollout, or a rollback that does not cross the floor).
 func checkSchemaEpochFor(db *gorm.DB, binaryEpoch int) error {
-	if !tableExists(db, "system_metadata") {
+	// A failed catalog read must not read as "no epoch table, nothing to check":
+	// that would let a binary older than the schema start on a database it
+	// cannot read (#5111).
+	exists, err := tableExistsErr(db, "system_metadata")
+	if err != nil {
+		return fmt.Errorf("failed to look for the schema epoch table: %w", err)
+	}
+	if !exists {
 		return nil
 	}
 	m, epochFound, err := readSchemaMetadata(db, schemaEpochMetadataKey)

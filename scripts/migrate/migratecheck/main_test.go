@@ -1,7 +1,5 @@
-//go:build ignore
-
-// Run with: go test -tags ignore ./scripts/migrate/migratecheck
-// (main.go is excluded from every default build by the same tag).
+// Run with: go test ./scripts/migrate/migratecheck (no build tag: the default
+// test target runs these, #5068).
 
 package main
 
@@ -11,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
 	"github.com/keyorixhq/keyorix/internal/testutil/sqlitetest"
 )
 
@@ -69,6 +68,36 @@ func TestDeliberateColumns_StrictComparesCacheEpoch(t *testing.T) {
 	dst := fixtureDB(t, "mc_dst_strict", "secret_versions", 0)
 	if equalLines(rowsOf(src, "secret_versions"), rowsOf(dst, "secret_versions")) {
 		t.Fatal("--strict must still see secret_versions.cache_epoch")
+	}
+}
+
+// TestRowsOf_SQLiteAndPostgresRenderTheSame is the reason the tool exists: the
+// same logical row, read back from a SQLite file and from PostgreSQL, renders to
+// the same line (bool vs 0/1, timestamp zone and precision, bytea vs BLOB, NULL).
+// It needs a database from KEYORIX_TEST_PG_DSN (kpg dsn <name>) and skips
+// without one.
+func TestRowsOf_SQLiteAndPostgresRenderTheSame(t *testing.T) {
+	pg := fuzzworld.OpenPostgres(t, "mc_parity")
+	if pg == nil {
+		t.Skip(fuzzworld.PGDSNEnv + " not set")
+	}
+	lite := sqlitetest.Open(t, "mc_parity_sqlite")
+	const table = "parity_rows"
+	if err := lite.Exec("CREATE TABLE " + table + " (id INTEGER PRIMARY KEY, flag NUMERIC NOT NULL, at DATETIME, blob BLOB, txt TEXT, n INTEGER, gone TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Exec("CREATE TABLE " + table + " (id BIGINT PRIMARY KEY, flag BOOLEAN NOT NULL, at TIMESTAMPTZ, blob BYTEA, txt TEXT, n BIGINT, gone TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := lite.Exec("INSERT INTO " + table + " (id, flag, at, blob, txt, n, gone) VALUES (1, 1, '2026-01-02 03:04:05.123456+00:00', x'00ff10', 'héllo', 42, NULL)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Exec("INSERT INTO " + table + " (id, flag, at, blob, txt, n, gone) VALUES (1, TRUE, '2026-01-02 03:04:05.123456+00', '\\x00ff10', 'héllo', 42, NULL)").Error; err != nil {
+		t.Fatal(err)
+	}
+	a, b := rowsOf(lite, table), rowsOf(pg, table)
+	if len(a) != 1 || !equalLines(a, b) {
+		t.Fatalf("the same row renders differently:\nsqlite:   %q\npostgres: %q", a, b)
 	}
 }
 

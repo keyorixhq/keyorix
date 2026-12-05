@@ -1,12 +1,6 @@
-// backup_v1_tail_test.go: `admin restore` must refuse a v1 archive whose gzip
-// trailer or tar entry padding is damaged. The tar reader never reads entry
-// padding or anything after the end-of-archive marker, so unless the gzip
-// stream is drained to EOF (which makes compress/gzip verify its CRC-32 and
-// length over everything it inflated) such a byte flip is accepted: every
-// entry's own SHA-256 still matches. v2 already drains
-// (backupfmt.ExtractArchive); this file pins the same for the v1 reader.
-//
-// Not t.Parallel(): drives runAdminRestore, which mutates package-level flags.
+// backup_v1_tail_test.go: archive-manipulation helpers (tar layout, gzip re-wrapping, directory
+// snapshots) shared by restore_archive_regions_test.go. The v1 reader tests that once lived here were
+// removed with the v1 reader (KFZ-2026-186); v2 drains the gzip stream in backupfmt.ExtractArchive.
 package admin
 
 import (
@@ -25,8 +19,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/keyorixhq/keyorix/internal/i18n"
 )
 
 // tarSpan locates one tar entry inside an uncompressed tar stream.
@@ -130,51 +122,6 @@ func dirSnapshot(t *testing.T, dir string) []string {
 	return out
 }
 
-const v1FixturePassphrase = "v095-fixture-passphrase-1234"
-
-// v1FixturePath is absolute and fixed at package init: tests chdir into their
-// restore target, which would break a relative "testdata/..." lookup.
-var v1FixturePath = func() string {
-	wd, err := os.Getwd()
-	if err != nil {
-		panic(err)
-	}
-	return filepath.Join(wd, "testdata", "v0.95.0-backup.tar.gz")
-}()
-
-// v1RestoreTarget prepares an empty restore target whose config matches the
-// real v0.95.0 archive's recorded key-file paths (see
-// TestBackupRestore_PropertyRoundTrip_V1ArchiveOnHEAD) and returns the target
-// directory plus the fixture archive's bytes.
-func v1RestoreTarget(t *testing.T) (dstDir string, fixture []byte) {
-	t.Helper()
-	resetBackupRestoreFlags(t)
-	restoreAcceptUnsignedV1 = true // the real v0.95.0 archive is an unsigned v1 fixture
-	require.NoError(t, i18n.InitializeForTesting())
-	t.Setenv("KEYORIX_MASTER_PASSWORD", v1FixturePassphrase)
-
-	fixture, err := os.ReadFile(v1FixturePath)
-	require.NoError(t, err)
-
-	dstDir = t.TempDir()
-	chdirTest(t, dstDir)
-	cfgPath := filepath.Join(dstDir, "keyorix.yaml")
-	require.NoError(t, os.WriteFile(cfgPath, fmt.Appendf(nil, `storage:
-  type: local
-  database:
-    path: %s
-  encryption:
-    enabled: true
-    dek_path: keys/dek.key
-    salt_path: keys/kek.salt
-`, filepath.Join(dstDir, "secrets.db")), 0600))
-	configPathFlag = cfgPath
-	restoreOverwriteExisting = false
-	restoreMaxEntryBytes = 0
-	restoreMaxTotalBytes = 0
-	return dstDir, fixture
-}
-
 // restoreArchiveBytes writes archive into a fresh file and runs `admin
 // restore` on it.
 func restoreArchiveBytes(t *testing.T, archive []byte) (string, error) {
@@ -182,59 +129,4 @@ func restoreArchiveBytes(t *testing.T, archive []byte) (string, error) {
 	restoreInput = filepath.Join(t.TempDir(), "backup.tar.gz")
 	require.NoError(t, os.WriteFile(restoreInput, archive, 0600))
 	return captureStdout(t, func() error { return runAdminRestore(nil, nil) })
-}
-
-// TestAdminRestore_V1RefusesDamagedGzipTail: a v1 archive with one byte
-// flipped in the gzip trailer or in tar entry padding (every entry checksum
-// still matches) must be refused as corrupted, leaving the target untouched.
-func TestAdminRestore_V1RefusesDamagedGzipTail(t *testing.T) {
-	_, fixture := v1RestoreTarget(t)
-	tarBytes := gunzipAll(t, fixture)
-	spans, _ := tarLayout(t, tarBytes)
-
-	padOffset := -1
-	for _, s := range spans {
-		if s.padLen > 0 {
-			padOffset = s.pad // last entry with padding wins
-		}
-	}
-	require.GreaterOrEqual(t, padOffset, 0, "fixture: no entry has tar padding")
-	require.Zero(t, tarBytes[padOffset], "fixture: padding byte must be zero")
-
-	cases := []struct {
-		name    string
-		archive func() []byte
-	}{
-		{"flipped byte in gzip CRC trailer", func() []byte {
-			gz := gzipOf(t, tarBytes)
-			gz[len(gz)-8] ^= 0x01
-			return gz
-		}},
-		{"flipped byte in tar entry padding", func() []byte {
-			flipped := bytes.Clone(tarBytes)
-			flipped[padOffset] ^= 0x01
-			return gzipWithTrailerOf(t, flipped, tarBytes)
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dstDir, _ := v1RestoreTarget(t) // a fresh target per case: a wrongly accepted archive must not poison the next
-			before := dirSnapshot(t, dstDir)
-			out, err := restoreArchiveBytes(t, tc.archive())
-			require.Error(t, err, "output was:\n%s", out)
-			require.Contains(t, err.Error(), "corrupted or has been tampered with")
-			require.Equal(t, before, dirSnapshot(t, dstDir), "a refused restore must leave the target untouched")
-		})
-	}
-}
-
-// TestAdminRestore_V1ReGzippedFixtureRestores is the green control for the
-// test above: the same fixture, decompressed and recompressed with a correct
-// trailer, still restores, so the refusals there come from the damage and not
-// from the recompression.
-func TestAdminRestore_V1ReGzippedFixtureRestores(t *testing.T) {
-	_, fixture := v1RestoreTarget(t)
-	out, err := restoreArchiveBytes(t, gzipOf(t, gunzipAll(t, fixture)))
-	require.NoError(t, err, "output was:\n%s", out)
-	require.Contains(t, out, "verify-audit on the restored database: VALID")
 }

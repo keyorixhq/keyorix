@@ -35,6 +35,13 @@ func codePrompts() []codePrompt {
 	return []codePrompt{
 		{"mfa activate", "Enter TOTP code from your authenticator app: ", func(*testing.T) (string, error) { return promptMFAActivateCode() }},
 		{"mfa stepup", "Enter TOTP or recovery code: ", func(*testing.T) (string, error) { return promptMFAStepUpCode() }},
+		{"mfa-reset", "Enter your current authenticator (TOTP) code to confirm this request: ", func(t *testing.T) (string, error) {
+			t.Setenv("KEYORIX_MFA_CODE", "")
+			t.Setenv("KEYORIX_MFA_CODE_FILE", "")
+			_ = os.Unsetenv("KEYORIX_MFA_CODE")
+			_ = os.Unsetenv("KEYORIX_MFA_CODE_FILE")
+			return mfaResetCode("request")
+		}},
 		{"login", "Authenticator code (or an unused recovery code): ", func(t *testing.T) (string, error) {
 			t.Setenv("KEYORIX_MFA_CODE", "")
 			t.Setenv("KEYORIX_MFA_CODE_FILE", "")
