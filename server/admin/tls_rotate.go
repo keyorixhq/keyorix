@@ -105,6 +105,9 @@ func runAdminTLSRotateCA(cmd *cobra.Command, _ []string) error {
 	if !oneStep && rotateCALockOut {
 		return fmt.Errorf("nothing was changed: --lock-out-clients applies only to --now and --compromised")
 	}
+	if (rotateCAActivate || rotateCACancel) && rotateCAExportPath != "" {
+		return fmt.Errorf("nothing was changed: --root-key-export-path applies only when a new root is created (rotate-ca --confirm, --now, --compromised), not to --activate or --cancel")
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err

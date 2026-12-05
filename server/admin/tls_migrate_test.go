@@ -30,6 +30,7 @@ func TestAdminTLSMigrate_DryRunWritesNothing(t *testing.T) {
 	require.Contains(t, out, "legacy (not declared) -> private-ca")
 	require.Contains(t, out, "server.http.tls.enabled")
 	require.Contains(t, out, "keyorix login --server https://keyorix.lab.example:8443 --ca-fingerprint")
+	require.Contains(t, out, "the next start creates the private CA")
 	require.Contains(t, out, "Dry run: nothing was written")
 	after, err := os.ReadFile(in.cfgPath)
 	require.NoError(t, err)
@@ -97,7 +98,7 @@ func TestAdminTLSMigrate_ApplyIsSteppedUpAuditedAndStartable(t *testing.T) {
 	after, err := os.ReadFile(in.cfgPath)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "a refused migrate rewrote the config")
-	withProbeDB(t, in.dbPath, func(db *gorm.DB) { require.NoError(t, db.Exec("DROP TRIGGER "+auditOutageTrigger).Error) })
+	withProbeDB(t, in.dbPath, func(db *gorm.DB) { require.NoError(t, db.Exec("DROP TRIGGER "+auditOutageTrigger).Error) }) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- auditOutageTrigger is a test constant
 
 	out, err := runTLS(t, runAdminTLSMigrate)
 	require.NoError(t, err, out)
@@ -115,4 +116,27 @@ func TestAdminTLSMigrate_ApplyIsSteppedUpAuditedAndStartable(t *testing.T) {
 	require.True(t, o.Created)
 	require.FileExists(t, migrateRootKeyExportPath)
 	require.Contains(t, in.rows(t), privateca.ActiveID)
+}
+
+// TestAdminTLSMigrate_BackToPrivateCASaysItReusesTheCA: after migrating away
+// from private-ca the CA row stays; a migration back with the same names reuses
+// it, and the plan says so with that root's fingerprint instead of promising a
+// new CA.
+func TestAdminTLSMigrate_BackToPrivateCASaysItReusesTheCA(t *testing.T) {
+	in := newTLSInstall(t)
+	r1 := in.rootFP(t, privateca.ActiveID)
+	names := []string{"keyorix.lab.example", "10.20.0.5"}
+	migrateTo, migrateApply = "byo", true
+	migrateBYOCert, migrateBYOKey, migrateBYOBundle = writeBYOPair(t, in.dir, names...)
+	out, err := runTLS(t, runAdminTLSMigrate)
+	require.NoError(t, err, out)
+
+	migrateTo, migrateApply, migrateNames = "private-ca", false, names
+	migrateBYOCert, migrateBYOKey, migrateBYOBundle = "", "", ""
+	migrateRootKeyExportPath = filepath.Join(in.usb, "root2.key")
+	out, err = runTLS(t, runAdminTLSMigrate)
+	require.NoError(t, err, out)
+	require.Contains(t, out, "reuses it")
+	require.Contains(t, out, "keyorix login --server https://keyorix.lab.example:8443 --ca-fingerprint "+r1)
+	require.NotContains(t, out, "creates the private CA")
 }

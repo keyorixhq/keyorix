@@ -31,7 +31,8 @@ encryption key, takes no lock and works while the server runs.
 --ca-pem prints the CA certificate (PEM) instead, for example:
   keyorix-server admin tls status --ca-pem > ca.pem
 While a CA rotation is staged (admin tls rotate-ca), it prints the current
-and the next root, so clients trust both before the switch.
+and the next root, so clients trust both before the switch: first compare
+the next root's fingerprint with the one rotate-ca printed.
 
 It reads the database without the keys, so it cannot tell a certificate
 someone with database write access replaced: before clients trust it, compare

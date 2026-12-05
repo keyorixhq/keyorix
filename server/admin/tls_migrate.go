@@ -92,6 +92,9 @@ type migrationPlan struct {
 	from   string
 	block  config.CertificatesConfig
 	fields map[string]any // YAML key path -> value, written by SaveFields
+	// reuseRoot is the fingerprint of the CA already in the database that
+	// --to private-ca will use (same names); "" when the next start creates one.
+	reuseRoot string
 }
 
 func runAdminTLSMigrate(cmd *cobra.Command, _ []string) error {
@@ -150,6 +153,7 @@ func planMigration(cfg *config.Config) (*migrationPlan, error) {
 	b := config.CertificatesConfig{Source: to, Names: slices.Clone(names)}
 	cand := *cfg
 	fields := map[string]any{}
+	reuse := ""
 	switch to {
 	case config.CertSourcePrivateCA:
 		b.PrivateCA = config.PrivateCAConfig{RootKey: migrateRootKey, RootKeyExportPath: migrateRootKeyExportPath}
@@ -166,7 +170,8 @@ func planMigration(cfg *config.Config) (*migrationPlan, error) {
 				fields["server."+l.key+".tls.enabled"] = true
 			}
 		}
-		if err := requireNoOtherCA(cfg, b.Names); err != nil {
+		var err error
+		if reuse, err = requireNoOtherCA(cfg, b.Names); err != nil {
 			return nil, err
 		}
 	case config.CertSourceBYO:
@@ -188,34 +193,35 @@ func planMigration(cfg *config.Config) (*migrationPlan, error) {
 		}
 	}
 	fields["server.certificates"] = b
-	return &migrationPlan{from: from, block: b, fields: fields}, nil
+	return &migrationPlan{from: from, block: b, fields: fields, reuseRoot: reuse}, nil
 }
 
 // requireNoOtherCA refuses private-ca when the database already holds a CA for
 // other names: the server would refuse to start on it (a CA covers only its
-// names). Without a database or a CA there is nothing to check.
-func requireNoOtherCA(cfg *config.Config, names []string) error {
+// names). Without a database or a CA there is nothing to check. A CA for the
+// same names is reused by the next start: its root fingerprint is returned.
+func requireNoOtherCA(cfg *config.Config, names []string) (string, error) {
 	exists, err := adminAuditChainExists(cfg)
 	if err != nil || !exists {
-		return err
+		return "", err
 	}
 	db, err := storage.OpenGormDB(cfg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer closeGormDB(db)
 	if !db.Migrator().HasTable(&models.TLSCA{}) {
-		return nil
+		return "", nil
 	}
 	rec, err := (&privateca.GormStore{DB: db, Cfg: cfg}).Load(context.Background(), privateca.ActiveID)
 	if err != nil || rec == nil {
-		return err
+		return "", err
 	}
 	if !sameNames(rec.Names, names) {
-		return fmt.Errorf("the database already holds a private CA (root %s) for the names %s: use those names (--name), or migrate with them and change the names afterwards with `keyorix-server admin tls names`",
+		return "", fmt.Errorf("the database already holds a private CA (root %s) for the names %s: use those names (--name), or migrate with them and change the names afterwards with `keyorix-server admin tls names`",
 			fp(rec), strings.Join(rec.Names, ", "))
 	}
-	return nil
+	return fp(rec), nil
 }
 
 func printMigrationPlan(w io.Writer, cfg *config.Config, p *migrationPlan) {
@@ -233,6 +239,11 @@ func printMigrationPlan(w io.Writer, cfg *config.Config, p *migrationPlan) {
 	}
 	switch p.block.Source {
 	case config.CertSourcePrivateCA:
+		if p.reuseRoot != "" {
+			pr("Clients: the database already holds a private CA for these names, and the next start reuses it (no new root, nothing is exported): root %s. The old certificate is no longer presented: every client trusts that root once; every CLI runs %s.",
+				p.reuseRoot, privateca.LoginCommand(url, p.reuseRoot))
+			break
+		}
 		pr("Clients: the next start creates the private CA (it needs %s or root_key_passphrase_file for the export) and prints its fingerprint. The old certificate is no longer presented: every client trusts the new root once; every CLI runs %s.",
 			privateca.PassphraseEnv, privateca.LoginCommand(url, "<the printed fingerprint>"))
 	case config.CertSourceBYO:

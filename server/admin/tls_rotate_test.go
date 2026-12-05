@@ -193,3 +193,25 @@ func TestAdminTLSRotateCA_CancelIsOwedAudit(t *testing.T) {
 	require.Contains(t, err.Error(), "owed")
 	require.NotContains(t, in.rows(t), privateca.PendingID, "the narrowing change must not wait for the audit write")
 }
+
+// TestAdminTLSRotateCA_ExportPathRefusedWhereItDoesNotApply: --activate and
+// --cancel create no root, so a --root-key-export-path there is refused rather
+// than silently ignored, with nothing changed.
+func TestAdminTLSRotateCA_ExportPathRefusedWhereItDoesNotApply(t *testing.T) {
+	in := newTLSInstall(t)
+	rotateCAConfirm, rotateCAExportPath = true, filepath.Join(in.usb, "root2.key")
+	_, err := runTLS(t, runAdminTLSRotateCA)
+	require.NoError(t, err)
+	before := in.snapshot(t)
+	unused := filepath.Join(in.usb, "root3.key")
+	for _, set := range []func(){func() { rotateCAActivate = true }, func() { rotateCAActivate, rotateCACancel = false, true }} {
+		set()
+		rotateCAExportPath = unused
+		_, err := runTLS(t, runAdminTLSRotateCA)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "--root-key-export-path applies only")
+		require.Equal(t, before, in.snapshot(t))
+		require.NoFileExists(t, unused)
+	}
+	require.Equal(t, []string{"tls.ca_rotation_staged"}, in.tlsEvents(t))
+}
