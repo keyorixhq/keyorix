@@ -1,0 +1,1 @@
+internal/storage/auditsync	none	-	SQLITE-NORMAL-SYNC-1 (ADR-112 Amendment 8, Decision 1): new leaf package, a status struct and an atomic provider registry that GET /system/info reads (security.audit_sync); holds no storage handle and runs nothing; no package-specific review pass yet	pending

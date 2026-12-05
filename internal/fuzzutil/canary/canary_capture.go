@@ -160,12 +160,13 @@ func (c *Capture) Uninstall() {
 // target calls this once per process. slog.SetDefault itself repoints the standard
 // logger, so it has to come first.
 func (c *Capture) InstallLogs() (restore func()) {
-	prevLog, prevSlog := log.Writer(), slog.Default()
+	prevLog, prevFlags, prevSlog := log.Writer(), log.Flags(), slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(c.Writer(ChannelSlog), nil)))
 	log.SetOutput(c.Writer(ChannelLog))
 	return func() {
 		slog.SetDefault(prevSlog)
 		log.SetOutput(prevLog)
+		log.SetFlags(prevFlags) // slog.SetDefault zeroed them; restoring the handler does not undo that
 	}
 }
 

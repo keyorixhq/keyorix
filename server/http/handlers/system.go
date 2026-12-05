@@ -9,6 +9,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/solewriter"
+	"github.com/keyorixhq/keyorix/internal/storage/auditsync"
 	"github.com/keyorixhq/keyorix/internal/version"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
@@ -71,6 +72,13 @@ type SecurityInfo struct {
 	// or power loss). Lets a buyer's auditor read the level over the API
 	// without host access. Both levels are baseline; neither is a deviation.
 	AuditDurability string `json:"audit_durability"`
+	// AuditSync is the state of the SQLite -wal sync task that bounds
+	// audit_durability standard's loss window to audit_sync_interval (ADR-112
+	// Amendment 8, Decision 1): interval, whether rows are pending, sync and
+	// failure counts, and failed_closed_to_strict once repeated failures moved
+	// every audit commit to strict until restart. Absent on every other
+	// backend and level.
+	AuditSync *auditsync.Status `json:"audit_sync,omitempty"`
 	// AuditReadsSkipped is storage.database.insecure_audit_skip_reads (ADR-112
 	// Amendment 4): true means successful secret-value reads are NOT audited
 	// on this install (writes, permission changes, authentication, denied
@@ -284,6 +292,7 @@ func MakeSystemInfoHandler(cfg *config.Config, coreService *core.KeyorixCore) ht
 				// this value, which keeps the setting config-file-only (the
 				// guard is TestAuditDurability_NoWriteAssignment).
 				AuditDurability:      string(cfg.Storage.Database.EffectiveAuditDurability(cfg.Storage.Type).Level),
+				AuditSync:            auditsync.Current(),
 				AuditReadsSkipped:    cfg.Storage.Database.InsecureAuditSkipReads,
 				AccessLogOnSinkStall: cfg.Server.AccessLog.EffectiveOnSinkStall(),
 				AccessLogDropped:     middleware.AccessLogDropped(),

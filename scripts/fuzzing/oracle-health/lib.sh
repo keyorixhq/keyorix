@@ -103,7 +103,8 @@ oh_markers_match() {
 # oh_verdict <control> <planted> <known_blind>
 #   control: PASS FAIL SKIP ERROR NA (selftest entries have no separate control: NA)
 #   planted: DETECTED (failed and every marker present) WRONGFAIL (failed, marker
-#            missing) PASS SKIP ERROR NOAPPLY
+#            missing, or every marker was already in the passing control log, so
+#            oh_markers_match holds there too) PASS SKIP ERROR NOAPPLY
 # Prints "<VERDICT> <ok|bad>"; ok means the entry does not fail the run.
 oh_verdict() {
 	local control=$1 planted=$2 blind=${3:-}
