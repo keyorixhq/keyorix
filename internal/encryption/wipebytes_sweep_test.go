@@ -104,6 +104,7 @@ var notKeyMaterialCallees = map[string]string{
 	"verifyOrSeedOwnKEKEpoch":  "KEK epoch start-up check: returns the public epoch string, not key bytes",
 	"lockRelPath":              "lock file path",
 	"TLSCAIssuerKeyAAD":        "AAD of tls_ca.issuer_key_enc: row id and certificate hashes, public",
+	"ACMECacheAAD":             "AAD of acme_cache.data_enc: directory id and cache name, public",
 	"openKeyLockFile":          "lock file handle",
 	"keyFileSpecs":             "file permission specs",
 	"normalizeKeyPaths":        "file paths",

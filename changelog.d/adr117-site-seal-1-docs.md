@@ -1,0 +1,2 @@
+### Documentation
+- **ADR-117 (Proposed) gets Amendment B for site replicas.** Adds D18 to D22: the D3 waiver for a rebuildable site replica, the minimum seal mode and no-TPM rule for a site, the root-filesystem limit, provider defects fixed in every mode, and options assessed and not taken (PIN, NV counter, software key). Decisions not yet taken by Andrei are marked "recommended, pending Andrei". Status stays Proposed; no code and no behaviour change. `docs/design-rd-tpm-seal.md` points to it and to the first-slice split.

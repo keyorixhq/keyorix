@@ -9,7 +9,11 @@ plus the update and recovery flow, the fail-closed principle and the claims-vs-e
 **Addendum (2026-11-10, TPM-ADR117-AMEND-1; Andrei approved it as Proposed the same day):** D14 to
 D17 at the end: policy distribution and cut-off, recovery authority, no fallback, and a correction
 to D9. Neither is Accepted.
-**Date:** 2026-10-23 (amended 2026-10-27, 2026-11-10)
+**Amendment B (2026-12-05, ADR117-SITE-SEAL-1; Andrei signed off on writing it in, status stays
+Proposed):** D18 to D22, placed before the Addendum: the D3 waiver for a rebuildable site replica,
+the mode of a site, the root-filesystem limit, provider defects fixed in every mode, and options
+assessed and not taken. Text marked "recommended, pending Andrei" is not decided.
+**Date:** 2026-10-23 (amended 2026-10-27, 2026-11-10, 2026-12-05)
 **Session:** RD-TPM-SEAL-1, against origin/main `760e92e32`.
 **Design note:** [design-rd-tpm-seal.md](design-rd-tpm-seal.md) (formats, flows, CLI, test plan,
 implementation plan). **Threat model:**
@@ -493,6 +497,188 @@ chosen; the obligations below follow from those options and bind the implementat
    as an option for offline custody, never as the default,** including for regulated deployments.
    It reuses the existing Shamir code, with the check kept outside the shares.
 
+## Amendment B (2026-12-05): site replicas, and options assessed and not taken (ADR117-SITE-SEAL-1, from FABLE-TPM-SEAL-ADR117-1)
+
+Status: **Proposed**; no code. Against origin/main `dce52b8ab`. Andrei signed off on writing it into
+this ADR on 2026-12-05 (21:49); he may amend it after a prospect call. Where it differs from
+Amendment A or the Addendum, it wins. It changes nothing for a central server except D21.
+Placement: it sits before the Addendum, not at the end of the file, only so that this edit stays
+textually apart from the "Pending amendment from ADR-122" note that open PR #5189 appends at the end.
+In date order it comes after the Addendum.
+
+Marks used below. **"Recommended, pending Andrei"** means the text is the author's recommendation
+and Andrei has not decided it. It is not part of the decided record until the mark is removed.
+Decisions already taken carry no such mark.
+
+Sources read on 2026-12-05 (systemd main-branch man page sources, fetched from GitHub):
+systemd-cryptenroll(1), systemd-pcrlock(8), systemd-measure(1). The TCG specifications and the
+Flatcar documentation were not read for this amendment; statements about them remain as marked in
+the text above.
+
+| Label | Meaning |
+|---|---|
+| [F:cryptenroll N], [F:pcrlock N], [F:measure N] | Fetched on 2026-12-05: line N of the systemd main-branch man page source of that name. |
+| [ADR-S] | Stated elsewhere in this ADR with its own sources S1 to S7. Not re-fetched. |
+| [PROTO] | Result of the reference-TPM prototype in [design-rd-tpm-seal.md](design-rd-tpm-seal.md) section 2. Reference TPM, not hardware. |
+| [GK-U] | General knowledge, unverified. No document was fetched. |
+
+### D18. Waiver of D3 for a rebuildable site replica
+
+ADR-122 (Proposed) proposes this waiver and marks it pending input from a prospect call. The exact
+condition below is **recommended, pending Andrei** (decision 5).
+
+D3 requires a recovery slot whenever a PCR policy is on. A sealed KEK may exist without a recovery
+slot only when all of these hold:
+
+1. The instance was initialised by site enrolment (ADR-122) with a centre-issued enrolment token,
+   into an empty database.
+2. The role "site replica", the centre identity and the site identity are stored inside the sealed
+   payload, with the KEK. They are not a config key and not a plain field of the blob file.
+3. The instance holds no data of record: every object it serves was written by applying the
+   centre's feed and can be issued again by the centre.
+4. Enrolment prints what is lost with the key: what the site had not yet reported to the centre.
+
+Enforcement:
+
+- No flag grants the waiver. `--no-recovery-slot` stays valid for mode `none` only. Under any
+  other mode, site enrolment is the only path that seals without a slot.
+- Site enrolment refuses a database that is not empty.
+- At every start the server compares the role it unsealed with the mode it is configured to run
+  in. A mismatch is a startup error. No `insecure_` key lifts it.
+- The site KEK is generated on the site and never leaves it. The centre holds no copy, no wrapped
+  copy and no recovery material for it.
+
+The waiver is tied to the property "rebuildable", not to the name of a mode. A site that comes to
+hold data the centre cannot issue again is outside the waiver, and D3 applies to it.
+
+A site under the waiver has one recovery path for every D5 class: enrol again and resynchronise.
+
+A site mode does not exist in the code, so the waiver cannot be built yet. It does not block D21.
+
+### D19. Mode for a site replica
+
+1. A site uses the D10.5 chain, evaluated once at enrolment (D11.4). The mode is reported to the
+   centre at enrolment and shown there per site.
+2. **Minimum mode (Andrei, 2026-12-05).** A site may enrol with `signed-uki`, `pcrlock` or
+   `secure-boot`; `secure-boot` carries the reduced claim of the claims below. Mode `none` is
+   refused at enrolment unless an `insecure_` opt-out is set at the centre for that site, under the
+   ADR-112 rule (warning at every start, audit event on change, posture deviation at the centre
+   and at the site). Andrei may revisit this once the site hardware is known.
+3. **No TPM (Andrei, 2026-12-05).** A host with no usable TPM cannot enrol as a site. Enrolment
+   refuses it.
+4. D16 applies unchanged: on a site the `tpm` provider is the only provider.
+5. Under `secure-boot` and under the PCR 7 term of `signed-uki`, every Secure Boot variable change
+   is a refusal ([F:cryptenroll 154]), and under D18 every refusal is a re-enrolment. This cost is
+   accepted for now and is the first reason to prefer `pcrlock` or a signed policy that covers the
+   change (open item O3) once the hardware is known.
+
+### D20. What the seal does not cover: the root filesystem
+
+The modes bind the boot chain: Secure Boot state (PCR 7) and the unified kernel image (PCR 11)
+([F:cryptenroll 154], [F:cryptenroll 173]). They do not bind the root filesystem. On a host whose
+root filesystem is neither verified by the kernel (dm-verity or equivalent, with its root hash
+covered by the measured image) nor encrypted with a key bound to the same boot state, a person
+with the disk can change it offline, boot the accepted image and obtain the KEK as root. This is
+reasoning from what PCR 7 and PCR 11 measure [GK-U]. Keyorix does not check this condition (D12.2).
+Any statement about a stolen or tampered unit must name it.
+
+### D21. Provider defects fixed regardless of mode
+
+These apply to mode `none` as well and need no PCR decision. The first slice of the implementation
+is split on them in [design-rd-tpm-seal.md](design-rd-tpm-seal.md) section 10.
+
+1. The provider never generates a KEK when key material or data already exists (D5), for every
+   caller, not only server start.
+2. A failure to open the TPM device is reported as its own class, not as "not the sealing TPM".
+3. The sealed blob is written through a pending file, a rename and a directory sync.
+4. An object sealed under any mode other than `none` is created without UserWithAuth, so that a
+   reader that knows no policy, including an older Keyorix, cannot unseal it. [PROTO]: the password
+   path then returns `TPM_RC_AUTH_UNAVAILABLE`.
+5. Exit status, proposed: 78 (operator must act) for every D5 class except "TPM device
+   unavailable", which is 75 (retry). Both open no listener.
+
+### D22. Options assessed and not taken
+
+1. **PIN or auth value as an added boot factor (Andrei, 2026-12-05).** D3 rejected a PIN as the
+   recovery path. As an added condition for every unseal it was assessed here: it stops a thief who
+   does not know it, and it ends unattended restart, which ADR-122 requires. Wrong entries count
+   against the TPM's dictionary-attack lockout, which is shared by all users of the chip
+   ([F:cryptenroll 705-728]). A PIN is never required, in any mode, and is not built now. It is
+   recorded as an option that may be added later for an attended central server.
+2. **NV counter.** Decision 4 of 2026-11-10 stands. A site replica does not change it: rollback
+   and cloning of a site are detected at the centre (ADR-122), not on the unit.
+3. **Software key in place of the TPM.** Not offered under the name `tpm` and never as a fallback
+   of a `tpm` provider (D16). The `file` and `password` providers keep their documented claim:
+   access to the host is access to the data. A site with no TPM is refused (D19.3).
+4. **Time.** No policy term uses time (D14.3). A wrong clock cannot cause or prevent an unseal.
+
+### Claims (adds to the table under D12)
+
+**Recommended, pending Andrei** (decision 5, customer promise): the whole of this section, that
+is the table below and the sentences under "Honest claims". Nothing here is website or marketing
+text, and none of it may be used as such.
+
+| Statement | Allowed? | Evidence that must exist |
+|---|---|---|
+| "A site replica's key is generated on the site and sealed to that unit's TPM; no copy exists elsewhere; a lost unit is enrolled again and resynchronised." | Future tense until site mode and D18 are built | D18 tests; one hardware run |
+| "A stolen unit booted from other media does not release the key" | Future tense, and only with: a signed or pcrlock mode, and the D20 condition | Mode tests; one hardware run on the named board |
+| "A stolen gateway cannot be read" | **Never** | Contradicted by D20 and the comparison table |
+| "The site key can be recovered" | **Never** under D18 | n/a |
+| "Hardware-bound" for a virtual TPM | **Never** without naming the hypervisor administrator as the party in control | n/a |
+| "FIPS-validated sealing" | **Never** | The TPM's cryptography is outside the Go FIPS module |
+
+### Honest claims
+
+Exact sentences. Recommended, pending Andrei.
+
+**May be said today (code on main):**
+
+1. "The TPM provider binds the key-encryption key to one TPM chip. A copy of the disk or the data directory does not open on another machine." Add: "Verified against a reference TPM; hardware validation is pending." (Claims table under D12.)
+2. "Today the seal is not bound to the boot state. Anyone who can run code on that machine can ask the TPM for the key." (`docs/edge-deployment.md`.)
+3. "Keyorix does not fall back silently to a weaker key provider." (Claims table under D12.)
+4. "A TPM-sealed key cannot be restored on a replacement unit, and today there is no recovery copy." (`docs/edge-deployment.md`.)
+
+**May be said only in the future tense ("is designed to"), until built and tested:**
+
+5. "Keyorix is designed to refuse to start when the measured boot state is not one its policy accepts, and to say which measurement changed."
+6. "Under a signed policy, a kernel update is designed to need no Keyorix step."
+7. "A site replica's key is designed to be generated on the site and sealed to that unit's TPM. No copy of it exists at the centre or anywhere else. A lost or reset unit is enrolled again and resynchronised."
+8. "A stolen gateway that is booted from other media is designed not to release the key, when the site uses a signed or pcrlock policy **and** its root filesystem is verified or encrypted."
+
+**May not be said, ever or in this form:**
+
+| Sentence | Why not |
+|---|---|
+| "A stolen gateway cannot be read." | The unit can be booted normally and attacked while running; RAM, bus and console attacks are outside the seal; with raw PCR 7 a same-authority medium unseals (D10, comparison table). |
+| "The key is protected by the TPM" with no qualifier, for mode `none` | In mode `none` this stops only the pulled disk. |
+| "Protects against root", "tamper-proof", "unbreakable" | No mode protects against root on the running host (D10, D12). |
+| "Detects a compromised or tampered OS" | D12. |
+| "Prevents rollback to older software" | False for `signed-uki` and `secure-boot` (claims table under D12). |
+| "Survives any update without operator action" | Secure Boot variable changes and fTPM resets need recovery (claims table under D12). |
+| "The site key can be recovered" | Under the waiver it cannot. The honest sentence is 7. |
+| "Hardware-backed" or "hardware-bound" for a VM with a virtual TPM | The vTPM is a file on the hypervisor; the binding is to that file [GK-U]. Say "bound to the VM's virtual TPM, which the hypervisor administrator controls". |
+| "Hardware-validated", "tested on physical TPMs" | No lab run exists (claims table under D12). |
+| "FIPS-validated key sealing" | The TPM's cryptography is outside the Go FIPS module. |
+| "With a PIN the key is safe from theft" | Not built; and a PIN on an unprotected root filesystem can be logged. |
+| "Attested", "remote attestation" | ADR-119 is not built (claims table under D12). |
+
+### Open items
+
+- O1. The gateway board, its TPM, its boot chain and its root filesystem are not known. D19.1
+  cannot be applied to a real site until they are, and D19.2 may be revisited then.
+- O2. No test has run on a physical TPM or on swtpm. Pending hardware; pending e2e VM.
+- O3. A fleet-signed policy: the fleet owner signs the accepted PCR 7 and PCR 11 values and the
+  signature travels in the feed, so that a Secure Boot variable change needs no re-enrolment. It
+  needs identical boards and a prediction of PCR 7, and it means the fleet signing key together
+  with a stolen unit opens that unit's key. To be assessed after O1.
+- O4. The shipped service units give the service user no access to the TPM device.
+- O5. The rate of Secure Boot variable changes in the field (the cost in D19.5) is not known.
+- O6. Not yet decided by Andrei: the exact D18 condition (decision 5) and the wording of the
+  claims (decision 4). Both are marked "recommended, pending Andrei" above.
+
+Closed by Andrei on 2026-12-05 and therefore no longer open: the minimum mode of a site (D19.2),
+a site with no TPM (D19.3), and the PIN (D22.1).
+
 ## Addendum (2026-11-10): signed-policy distribution, recovery authority, no fallback (TPM-ADR117-AMEND-1)
 
 Status: **Proposed**, approved as Proposed on 2026-11-10; no code. Against origin/main `9c4cf42be`. Amendment A
@@ -595,3 +781,11 @@ Andrei chose the recommended option for each question. Status stays Proposed.
    self-asserted names is accepted, and the limit in D15.2 and D15.3 must be documented.
 4. **Rollback floor for same-key `signed-uki`: not now.** No TPM NV counter. Deployments that need
    old UKIs to stop unsealing use one signing key per release line, or `pcrlock`.
+
+## Pending amendment from ADR-122 (Proposed)
+
+Not in force; the text above is unchanged. [ADR-122](adr-122-read-only-site-replica.md) proposes
+a waiver of D3 (recovery slot required under a PCR policy) for a read-only site replica, which
+can be rebuilt from the centre: no recovery code is held for it, and a lost site is re-enrolled
+and resynced. This choice is pending input from a prospect call. Applied only if ADR-122 is
+accepted.

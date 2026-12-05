@@ -249,15 +249,20 @@ func (c *azureGraphClient) do(ctx context.Context, method, url string, body, out
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("graph %s: %w", method, netutil.SafeTransportError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("graph %s returned %d: %s", method, resp.StatusCode, bytes.TrimSpace(msg))
+		// The response body is server-controlled and is not echoed (KFZ-2026-191): the
+		// status code is what an operator needs, and the Graph error text can be read
+		// from the tenant's own audit log.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2048))
+		return fmt.Errorf("graph %s returned %d", method, resp.StatusCode)
 	}
 	if out != nil {
-		return json.NewDecoder(io.LimitReader(resp.Body, maxGraphResponseBytes)).Decode(out)
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxGraphResponseBytes)).Decode(out); err != nil {
+			return fmt.Errorf("graph %s: %s", method, netutil.TextMalformedJSON)
+		}
 	}
 	return nil
 }

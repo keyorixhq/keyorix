@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -109,7 +110,7 @@ func (rt *erroringRoundTripper) RoundTrip(*http.Request) (*http.Response, error)
 func TestAzureGraphClient_Do_HTTPDoError(t *testing.T) {
 	c := &azureGraphClient{
 		tokenSource: &fakeTokenCredential{token: "tok"},
-		http:        &http.Client{Transport: &erroringRoundTripper{err: fmt.Errorf("connection refused")}},
+		http:        &http.Client{Transport: &erroringRoundTripper{err: fmt.Errorf("dial tcp: %w", syscall.ECONNREFUSED)}},
 	}
 	err := c.do(context.Background(), http.MethodGet, "http://127.0.0.1/unreachable", nil, nil)
 	require.Error(t, err)

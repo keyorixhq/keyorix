@@ -50,6 +50,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 		&models.DynamicSecretLease{},
 		&models.NotificationChannel{}, // #2433: now swept by SweepAllTables too
 		&models.TLSCA{},               // ADR-126 PR-4: the private CA's issuer key
+		&models.ACMECacheEntry{},      // ADR-126 PR-11: the ACME account and certificate keys
 		&models.SystemMetadata{},      // holds the DEK-rotation redo marker written in the sweep txn
 	}
 	for _, m := range tables {

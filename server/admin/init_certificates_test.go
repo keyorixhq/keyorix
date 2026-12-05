@@ -77,8 +77,7 @@ func TestChoiceFromFlags_Refusals(t *testing.T) {
 	}{
 		{"name without a mode", certFlags{names: []string{"keyorix.lab.example"}}, "--name needs --certificates"},
 		{"root key without a mode", certFlags{rootKey: "discard"}, "--certificates"},
-		{"unknown mode", certFlags{mode: "self-signed"}, "private-ca, byo, proxy"},
-		{"acme is not wired yet", certFlags{mode: "acme", names: []string{"keyorix.example.com"}}, "acme is not available"},
+		{"unknown mode", certFlags{mode: "self-signed"}, "private-ca, acme, byo, proxy"},
 		{"private-ca wildcard", certFlags{mode: "private-ca", names: []string{"*.lab.example"}}, "wildcard"},
 		{"private-ca bad name", certFlags{mode: "private-ca", names: []string{"not a name"}}, "name"},
 		{"private-ca unknown root key", certFlags{mode: "private-ca", names: []string{"localhost"}, rootKey: "keep"}, "export"},
@@ -351,7 +350,6 @@ func TestAsk_RefusalsAndFailClosedOnEOF(t *testing.T) {
 	cases := []struct{ name, answers, want string }{
 		{"EOF before an answer", "", "no answer"},
 		{"garbage three times", "x\nfoo\n9\n", "0 to 5"},
-		{"acme is not available", "3\n", "acme is not available"},
 		{"wildcard name", "2\n*.lab.example\n*.lab.example\n*.lab.example\n", "wildcard"},
 		{"proxy without addresses", "4\n\n\n\n", "trusted_proxies"},
 		{"proxy match-everything", "4\n0.0.0.0/0\n0.0.0.0/0\n0.0.0.0/0\n", "every address"},

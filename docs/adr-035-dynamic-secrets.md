@@ -229,3 +229,9 @@ why, and what operators should do about it (shortest practical TTL, prefer
 incident response for AWS/Azure/GCP leases) lives in
 [`CONFIGURATION.md`'s "Credential revocation semantics by backend"](CONFIGURATION.md#credential-revocation-semantics-by-backend) —
 this addendum is the design-history pointer, not a duplicate of the operator guidance.
+
+## Pending amendment from ADR-122 (Proposed)
+
+Not in force; the text above is unchanged. [ADR-122](adr-122-read-only-site-replica.md) proposes
+that dynamic secrets are not issued on a read-only site replica, because issuing and revoking
+are writes. Applied only if ADR-122 is accepted.

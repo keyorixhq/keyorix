@@ -125,11 +125,11 @@ func (d Dialer) ValidateHost(ctx context.Context, host string) error {
 // resolver-specific (and, for a raw dial, "" means the local host).
 func (d Dialer) resolveValidated(ctx context.Context, host string) (net.IP, error) {
 	if strings.TrimSpace(host) == "" {
-		return nil, fmt.Errorf("netutil: refusing to dial an empty host")
+		return nil, &DialRefusedError{msg: "netutil: refusing to dial an empty host"}
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if d.disallow(ip) {
-			return nil, fmt.Errorf("netutil: refusing to dial disallowed address %s", ip)
+			return nil, &DialRefusedError{msg: fmt.Sprintf("netutil: refusing to dial disallowed address %s", ip)}
 		}
 		return ip, nil
 	}
@@ -149,7 +149,7 @@ func (d Dialer) resolveValidated(ctx context.Context, host string) (net.IP, erro
 	var chosen net.IP
 	for _, a := range addrs {
 		if d.disallow(a.IP) {
-			return nil, fmt.Errorf("netutil: host %q resolves to disallowed address %s; refusing to dial", host, a.IP)
+			return nil, &DialRefusedError{msg: fmt.Sprintf("netutil: host %q resolves to disallowed address %s; refusing to dial", host, a.IP)}
 		}
 		if chosen == nil {
 			chosen = a.IP

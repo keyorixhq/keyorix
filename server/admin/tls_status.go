@@ -4,7 +4,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/keyorixhq/keyorix/internal/acmecert"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/privateca"
 	"github.com/keyorixhq/keyorix/internal/storage"
@@ -21,8 +23,12 @@ var tlsCmd = &cobra.Command{
 
 var tlsStatusCmd = &cobra.Command{
 	Use:   "status",
-	Short: "Print the private CA's fingerprint, names and root-key location",
-	Long: `Prints the block the server prints when it creates its private CA
+	Short: "Print the server certificate source: the private CA, or the ACME certificates",
+	Long: `With server.certificates.source: acme it prints the ACME directory host,
+the active challenge and, for each obtained certificate, its name and expiry
+(notAfter), from the database's public columns.
+
+Otherwise it prints the block the server prints when it creates its private CA
 (server.certificates.source: private-ca): the names, the CA fingerprint to
 compare on each client, where the root key was exported, and the commands to
 trust the CA. It reads only public data from the database: it needs no
@@ -63,11 +69,22 @@ var errNoPrivateCA = errors.New("there is no private CA in the database: it is c
 
 func printTLSStatus(cmd *cobra.Command, cfg *config.Config, caPEM bool) error {
 	w := cmd.OutOrStdout()
+	if cfg.Server.Certificates.Source == config.CertSourceACME && caPEM {
+		return errors.New("--ca-pem is for source private-ca: an ACME certificate chains to its CA's public root, which clients already trust")
+	}
 	db, err := storage.OpenGormDB(cfg)
 	if err != nil {
 		return err
 	}
 	defer closeGormDB(db)
+	if cfg.Server.Certificates.Source == config.CertSourceACME {
+		st, err := acmecert.ReadStatus(cmd.Context(), db, cfg)
+		if err != nil {
+			return err
+		}
+		acmecert.WriteStatus(w, st, time.Now())
+		return nil
+	}
 	if !db.Migrator().HasTable(&models.TLSCA{}) {
 		return errNoPrivateCA
 	}

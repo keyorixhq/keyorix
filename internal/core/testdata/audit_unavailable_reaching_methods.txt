@@ -18,6 +18,7 @@ AssignRoleToUser
 AssignUserRole
 AssignUserRoleScoped
 AssignUserRoleWithExpiry
+AuditTLSACMECertificateObtained
 AuditTLSCACreated
 AuditTLSLeafIssued
 BeginMFAEnrollment

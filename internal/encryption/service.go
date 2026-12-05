@@ -132,7 +132,7 @@ func (s *Service) buildKeyProvider(passphrase string) (crypto.KeyProvider, error
 	// s.keyBaseDir, not km.baseDir: a tpm/*-kms wrapped_key_path resolves against
 	// the same base keyfiles uses (#4504 F1); newKeyProviderFromConfig
 	// normalizes it for the password provider's salt itself.
-	provider, err := newKeyProviderFromConfig(s.config, s.keyBaseDir, passphrase, s.auditKMSContextFallback)
+	provider, err := newKeyProviderFromConfig(s.config, s.keyBaseDir, passphrase, s.auditKMSContextFallback, useLive)
 	if err != nil {
 		return nil, err
 	}
@@ -183,9 +183,12 @@ func (s *Service) wireKMSAuditSink(provider crypto.KeyProvider) {
 // config than the running service's — the returned provider gets no
 // kms-context-fallback audit wiring (see newKeyProviderFromConfig), which is
 // correct here since a migration-target provider is never used to serve a live
-// decrypt.
+// decrypt. For the same reason a tpm provider built here may seal a new KEK
+// when its blob is missing: nothing is wrapped under a migration target's KEK
+// until the re-wrap (useMigrationTarget). The live service's own provider
+// refuses that whenever a wrapped DEK exists (useLive, ADR-117 D5).
 func NewKeyProviderFromConfig(cfg *config.EncryptionConfig, baseDir, passphrase string) (crypto.KeyProvider, error) {
-	return newKeyProviderFromConfig(cfg, baseDir, passphrase, nil)
+	return newKeyProviderFromConfig(cfg, baseDir, passphrase, nil, useMigrationTarget)
 }
 
 // newKeyProviderFromConfig is NewKeyProviderFromConfig's implementation, with an
@@ -196,7 +199,7 @@ func NewKeyProviderFromConfig(cfg *config.EncryptionConfig, baseDir, passphrase 
 // existing NewKeyProviderFromConfig call sites (tests, the migration CLI) that
 // have no audit sink to wire don't need updating for an audit path that doesn't
 // apply to them.
-func newKeyProviderFromConfig(cfg *config.EncryptionConfig, baseDir, passphrase string, kmsFallbackHook KMSFallbackHook) (crypto.KeyProvider, error) {
+func newKeyProviderFromConfig(cfg *config.EncryptionConfig, baseDir, passphrase string, kmsFallbackHook KMSFallbackHook, use providerUse) (crypto.KeyProvider, error) {
 	// Re-derive the same (baseDir, saltPath) normalizeKeyPaths already computes for
 	// the KeyManager built from this same config (NewKeyManager, above), rather than
 	// trusting cfg.SaltPath as-is: cfg is the Service's own config pointer, and
@@ -211,7 +214,7 @@ func newKeyProviderFromConfig(cfg *config.EncryptionConfig, baseDir, passphrase 
 	// from — also fixes the exact same bug in NewKeyProviderFromConfig's other real
 	// caller, the KEK-provider migration tool, which builds a target provider with no
 	// KeyManager of its own to normalize on its behalf.
-	normBaseDir, _, normSaltPath, err := normalizeKeyPaths(baseDir, cfg.DEKPath, cfg.EffectiveSaltPath())
+	normBaseDir, normDEKPath, normSaltPath, err := normalizeKeyPaths(baseDir, cfg.DEKPath, cfg.EffectiveSaltPath())
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +229,14 @@ func newKeyProviderFromConfig(cfg *config.EncryptionConfig, baseDir, passphrase 
 		if kp.UsesSalt() {
 			base = normBaseDir
 		}
-		return buildSingleProvider(kp, base, passphrase, normSaltPath, kmsFallbackHook)
+		p, err := buildSingleProvider(kp, base, passphrase, normSaltPath, kmsFallbackHook)
+		if err != nil {
+			return nil, err
+		}
+		// The DEK lives at normBaseDir/normDEKPath (as NewKeyManager resolves it),
+		// whatever base the provider's own blob path is resolved against.
+		wireTPMHasDataProbe(p, use, normBaseDir, normDEKPath)
+		return p, nil
 	}
 	primary, err := build(&cfg.KeyProvider)
 	if err != nil {
