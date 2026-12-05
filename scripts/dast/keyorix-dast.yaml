@@ -3,6 +3,15 @@ locale:
   language: "en"
   fallback_language: "en"
 server:
+  # ADR-126 2.7: cleartext on a non-loopback address is refused unless the certificate
+  # source is declared. The scanner containers reach keyorix:8080 over the compose network,
+  # so the listener cannot be loopback-only; instead `proxy` makes the server answer only
+  # loopback and the peers in server.http.trusted_proxies (the scanners, and the host's
+  # curl through the port published on 127.0.0.1). The subnet is pinned in
+  # docker-compose.yml (networks.default.ipam) and must stay inside trusted_proxies:
+  # TestScriptsComposeFilesServeNoOpenCleartext fails when the two drift apart.
+  certificates:
+    source: proxy
   http:
     enabled: true
     # The scanner containers reach keyorix:8080 over the compose network, so the
@@ -11,6 +20,8 @@ server:
     port: "8080"
     domain: "localhost"
     swagger_enabled: true
+    trusted_proxies:
+      - "172.29.240.0/24"
     tls:
       enabled: false
     ratelimit:
