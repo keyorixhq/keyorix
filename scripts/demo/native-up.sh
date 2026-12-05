@@ -15,6 +15,12 @@
 #                    demo carries on; only its scenario refuses to run.
 #   --no-helpers     build only the server, CLI and TOTP helper.
 #   --build-only     build the binaries, start nothing (exit 1 if a helper failed to build).
+#   --tls            serve https like the container demo (scripts/demo/up.sh): the secure
+#                    config with `admin init --certificates private-ca --root-key discard`
+#                    (names: localhost, 127.0.0.1, ::1; loopback bind) instead of the DEV-ONLY
+#                    cleartext one. The CA is exported to .demo-native/ca.pem and recorded as
+#                    DEMO_CA_FILE in state.env; scripts verify against it, never with -k.
+#                    SQLite only. An existing demo keeps the mode it was created with.
 #
 # Everything lives in .demo-native/ (gitignored): config, keys, SQLite file, server.log,
 # cli-home, state.env (0600: demo logins + TOTP keys, read by scenario scripts). Idempotent:
@@ -35,12 +41,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
-WITH_HELPERS=true BUILD_ONLY=false
+WITH_HELPERS=true BUILD_ONLY=false TLS=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --with-helpers) WITH_HELPERS=true; shift ;;
     --no-helpers) WITH_HELPERS=false; shift ;;
     --build-only) BUILD_ONLY=true; shift ;;
+    --tls) TLS=true; shift ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \?//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 1 ;;
   esac
@@ -54,8 +61,17 @@ CLI_BIN="$BIN/keyorix"
 TOTPGEN_BIN="$BIN/totpgen"
 CLI_HOME="$WORK/cli-home"
 STATE_ENV="$WORK/state.env"
-SERVER_URL="http://127.0.0.1:${PORT}"
 DEMO_SERVER_LOG="$WORK/server.log"
+CA_PEM="$WORK/ca.pem"
+# An existing demo keeps the mode it was created with; --tls only chooses for a new one.
+if [ -f "$WORK/keyorix.yaml" ]; then
+  if grep -q '^    source: private-ca' "$WORK/keyorix.yaml"; then TLS=true; else TLS=false; fi
+fi
+if [ "$TLS" = true ]; then
+  SERVER_URL="https://127.0.0.1:${PORT}"
+else
+  SERVER_URL="http://127.0.0.1:${PORT}"
+fi
 PID_FILE="$WORK/server.pid"
 
 BOOTSTRAP_TOKEN_FILE="$WORK/bootstrap-token"   # generated per demo (openssl rand -hex 32), 0600
@@ -74,7 +90,20 @@ ok()   { echo -e "${GREEN}  ok${NC} $1"; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required (JSON handling in scripts/demo/lib.sh)" >&2; exit 1; }
 command -v go >/dev/null 2>&1 || { echo "go is required" >&2; exit 1; }
 
-healthy() { curl -s -o /dev/null --max-time 3 "$SERVER_URL/health"; }
+# export_ca: the server's private CA certificate (public; created at its first start) from
+# the server's own database, a local read, so trusting it is not trust on first use.
+export_ca() {
+  ( cd "$WORK" && "$SERVER_BIN" admin tls status --ca-pem --config keyorix.yaml > "$CA_PEM.tmp" 2>/dev/null ) \
+    && grep -q -- '-----BEGIN CERTIFICATE-----' "$CA_PEM.tmp" && ! grep -q 'PRIVATE KEY' "$CA_PEM.tmp" \
+    && mv -f "$CA_PEM.tmp" "$CA_PEM" && demo_use_ca "$CA_PEM" || { rm -f "$CA_PEM.tmp"; return 1; }
+}
+
+healthy() {
+  if [ "$TLS" = true ]; then
+    [ "$DEMO_CA_FILE" = "$CA_PEM" ] || export_ca || return 1
+  fi
+  demo_curl -s -o /dev/null --max-time 3 "$SERVER_URL/health"
+}
 
 # This demo's own server: the pid file names a live process. A /health answer alone proves
 # only that SOMETHING listens on the port (maybe another demo).
@@ -246,6 +275,12 @@ on_exit() {
 trap on_exit EXIT
 
 STORAGE_ARGS=()
+INIT_ARGS=(--dev)
+if [ "$TLS" = true ]; then
+  [ -z "${KEYORIX_DEMO_PG_DSN:-}" ] || { echo "--tls is SQLite only for now; unset KEYORIX_DEMO_PG_DSN or drop --tls" >&2; exit 1; }
+  INIT_ARGS=(--certificates private-ca --root-key discard)
+  info "TLS: private-ca for localhost (the CA is created at the server's first start)"
+fi
 if [ -n "${KEYORIX_DEMO_PG_DSN:-}" ]; then
   STORAGE_ARGS=(--storage-type postgres)
   info "Storage: PostgreSQL (DSN from KEYORIX_DEMO_PG_DSN)"
@@ -258,7 +293,7 @@ export KEYORIX_MASTER_PASSWORD="$MASTER_PASSWORD"
 # For PostgreSQL the first init only writes the config and exits non-zero until the DSN is
 # set (below); the second init then finishes the job.
 init_rc=0
-init_err="$( cd "$WORK" && "$SERVER_BIN" admin init --dev --config keyorix.yaml ${STORAGE_ARGS[@]+"${STORAGE_ARGS[@]}"} 2>&1 >/dev/null )" || init_rc=$?
+init_err="$( cd "$WORK" && "$SERVER_BIN" admin init "${INIT_ARGS[@]}" --config keyorix.yaml ${STORAGE_ARGS[@]+"${STORAGE_ARGS[@]}"} 2>&1 >/dev/null )" || init_rc=$?
 if [ "$init_rc" -ne 0 ] && [ -z "${KEYORIX_DEMO_PG_DSN:-}" ]; then
   echo "admin init failed (exit $init_rc); its stderr:" >&2
   printf '%s\n' "$init_err" | sed 's/^/  /' >&2
