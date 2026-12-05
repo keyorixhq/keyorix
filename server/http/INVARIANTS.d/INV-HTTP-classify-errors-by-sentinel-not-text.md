@@ -14,9 +14,11 @@
   (`error_class_locale_helper_test.go`) and asserts not-found -> 404 and an injected storage
   failure (`faultstorage`) -> 5xx: `users_error_class_locale_test.go`
   (`TestUserRoutes_MissingUserIs404InEveryLocale`, `TestUserRoutes_StorageFaultIs5xxInEveryLocale`,
-  `TestImpersonationStart_TargetLookupClassifiedByFailureInEveryLocale`). UNGUARDED until the
-  repo-wide text-match guard lands (task 4): a new text match in an unmigrated handler is not
-  caught by CI. `project_members.go`'s `AddProjectMember` was missing an
+  `TestImpersonationStart_TargetLookupClassifiedByFailureInEveryLocale`). A new text match in
+  `server/http/handlers` (or its subpackages) fails the ratchet
+  `TestNoNewErrorTextClassification` (`errtext_match_ratchet_guard_test.go`), which holds the
+  remaining matches as a per-file baseline that may only go down
+  (`testdata/errtext_match_baseline.tsv`); report-only for its first day. `project_members.go`'s `AddProjectMember` was missing an
   `errors.Is(err, core.ErrPermissionDenied)` case entirely (not just a text match for it) —
   found and fixed alongside authzdiff known-06/D6 — so every `requireGranterHoldsRolePermissions`
   refusal through that handler fell through to its switch's 500 default instead of 403;
