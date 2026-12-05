@@ -91,15 +91,15 @@ func TestErrTextMatchRatchetCalibration(t *testing.T) {
 		}
 	}
 
-	baseline := map[string]int{"a.go": 2, "b.go": 1}
-	if p := errTextMatchRatchet(map[string]int{"a.go": 2, "b.go": 1}, baseline); len(p) != 0 {
+	baseline := map[string]int{"file-a": 2, "file-b": 1}
+	if p := errTextMatchRatchet(map[string]int{"file-a": 2, "file-b": 1}, baseline); len(p) != 0 {
 		t.Errorf("at the baseline the ratchet must pass, got %v", p)
 	}
 	for name, counts := range map[string]map[string]int{
-		"a new site in a listed file": {"a.go": 3, "b.go": 1},
-		"a new file":                  {"a.go": 2, "b.go": 1, "c.go": 1},
-		"a count that fell":           {"a.go": 1, "b.go": 1},
-		"a stale row":                 {"a.go": 2},
+		"a new site in a listed file": {"file-a": 3, "file-b": 1},
+		"a new file":                  {"file-a": 2, "file-b": 1, "file-c": 1},
+		"a count that fell":           {"file-a": 1, "file-b": 1},
+		"a stale row":                 {"file-a": 2},
 	} {
 		if p := errTextMatchRatchet(counts, baseline); len(p) != 1 {
 			t.Errorf("%s: want exactly one problem, got %v", name, p)
