@@ -73,7 +73,7 @@ func openTLSAdmin(cfg *config.Config) (_ *tlsAdmin, err error) {
 		return nil, fmt.Errorf("nothing was changed: no master passphrase (%w); pass --passphrase-fd/--passphrase-file/--passphrase-stdin or set KEYORIX_MASTER_PASSWORD", err)
 	}
 	if a.svc, err = encryptionops.InitLocalKeyOpService(cfg, ".", pass, false); err != nil {
-		return nil, fmt.Errorf("nothing was changed: the encryption keys could not be unlocked (wrong master passphrase, or not the account that holds the key files): %w", err)
+		return nil, fmt.Errorf("nothing was changed: the encryption keys could not be unlocked: %w", err)
 	}
 	if a.db, err = storage.OpenGormDB(cfg); err != nil {
 		return nil, err
