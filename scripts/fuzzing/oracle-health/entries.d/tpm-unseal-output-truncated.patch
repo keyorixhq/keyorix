@@ -1,10 +1,9 @@
 diff --git a/internal/crypto/tpm_provider.go b/internal/crypto/tpm_provider.go
-index bccda1273..3429641e7 100644
 --- a/internal/crypto/tpm_provider.go
 +++ b/internal/crypto/tpm_provider.go
-@@ -246,5 +246,5 @@ func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
+@@ -346,5 +346,5 @@ func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
  	if err != nil {
- 		return nil, fmt.Errorf("unseal: %w", err)
+ 		return nil, classifyTPMCommandErr("unseal failed", p.devicePath, p.blobPath, fmt.Errorf("unseal: %w", err))
  	}
 -	return un.OutData.Buffer, nil
 +	return un.OutData.Buffer[:len(un.OutData.Buffer)-1], nil
