@@ -63,17 +63,45 @@ func fetchUnavailableReason(err error) string {
 	return ""
 }
 
+// errRedirectRefused is what refuseRedirect returns. It carries no part of the redirect
+// target: the Location header is server-controlled (#4062, KFZ-2026-181).
+var errRedirectRefused = errors.New("k8ssync: refusing to follow redirect")
+
+// transportError is a transport failure with a FIXED message. The http.Client error is
+// deliberately not printed: its *url.Error layer repeats the request or redirect URL, and
+// net/http builds malformed-status and malformed-head texts from the bytes the server
+// sent, all of which are server-controlled (#4062, KFZ-2026-181). The cause stays on the
+// Unwrap chain so errors.Is(err, context.DeadlineExceeded) and friends keep working.
+type transportError struct {
+	msg    string
+	kind   error // ErrTimeout, ErrUnreachable, or nil for an abandoned pass
+	causes []error
+}
+
+func (e *transportError) Error() string { return e.msg }
+
+func (e *transportError) Unwrap() []error {
+	out := make([]error, 0, 1+len(e.causes))
+	if e.kind != nil {
+		out = append(out, e.kind)
+	}
+	return append(out, e.causes...)
+}
+
 // classifyTransportError wraps a failed http.Client.Do error with ErrTimeout or
-// ErrUnreachable. A cancelled context (the pass was abandoned) is left unclassified.
+// ErrUnreachable under a fixed message. A cancelled context (the pass was abandoned) is
+// left unclassified.
 func classifyTransportError(err error) error {
 	var ne net.Error
 	switch {
 	case errors.Is(err, context.Canceled):
-		return fmt.Errorf("request failed: %w", err)
+		return &transportError{msg: "request failed: " + context.Canceled.Error(), causes: []error{err}}
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
-		return fmt.Errorf("request failed: %w: %w", err, ErrTimeout)
+		return &transportError{msg: "request failed: " + ErrTimeout.Error(), kind: ErrTimeout, causes: []error{err}}
+	case errors.Is(err, errRedirectRefused):
+		return &transportError{msg: "request failed: " + errRedirectRefused.Error() + ": " + ErrUnreachable.Error(), kind: ErrUnreachable, causes: []error{err}}
 	default:
-		return fmt.Errorf("request failed: %w: %w", err, ErrUnreachable)
+		return &transportError{msg: "request failed: " + ErrUnreachable.Error(), kind: ErrUnreachable, causes: []error{err}}
 	}
 }
 
@@ -239,8 +267,8 @@ func NewKeyorixFetcher(baseURL, token string, projectID uint) *KeyorixFetcher {
 // 3xx response from a compromised/misconfigured Keyorix server could bounce the
 // bearer-token-bearing request to an internal host (e.g. cloud IMDS) at request
 // time, even though baseURL itself was validated at config-load time (CWE-918).
-func refuseRedirect(req *http.Request, _ []*http.Request) error {
-	return fmt.Errorf("k8ssync: refusing to follow redirect to %q", netutil.RedactURLHost(req.URL.String()))
+func refuseRedirect(_ *http.Request, _ []*http.Request) error {
+	return errRedirectRefused
 }
 
 // validateFetcherBaseURL checks that baseURL is a well-formed absolute http(s) URL,

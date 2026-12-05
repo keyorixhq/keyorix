@@ -16,12 +16,14 @@ package k8ssync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
@@ -30,6 +32,37 @@ const (
 	hostileFetchToken = "kx-hostile-fetcher-token-3b9a"
 	hostileFetchValue = "s3cr3t-db-password"
 )
+
+// pristineDialAttempts bounds the retries of a pristine fetch that failed before the
+// server saw a request (see runFetcherHostile).
+const pristineDialAttempts = 6
+
+// errCauses lists the leaf errors under err. The fetcher's own message is fixed text
+// (#4062), so an O6 failure would otherwise not say why the transport failed.
+func errCauses(err error) string {
+	var out []string
+	var walk func(error)
+	walk = func(e error) {
+		switch u := e.(type) {
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c)
+			}
+		case interface{ Unwrap() error }:
+			if c := u.Unwrap(); c != nil {
+				walk(c)
+				return
+			}
+			out = append(out, e.Error())
+		default:
+			out = append(out, e.Error())
+		}
+	}
+	if err != nil {
+		walk(err)
+	}
+	return strings.Join(out, "; ")
+}
 
 type fetchObs struct {
 	mu        sync.Mutex
@@ -238,11 +271,26 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 	var val []byte
 	err := h.Run("KeyorixFetcher.FetchWithExpiry", func(ctx context.Context) error {
 		var e error
-		val, _, e = fe.FetchWithExpiry(ctx, "prod/db-pass")
-		return e
+		for attempt := 1; ; attempt++ {
+			val, _, e = fe.FetchWithExpiry(ctx, "prod/db-pass")
+			// The fetcher's transport error text is fixed, so a client-side dial
+			// failure (ephemeral ports used up by the earlier fuzz targets of the
+			// same shard, a saturated host) looks like "server unreachable". A
+			// pristine program whose first request never reached the server is
+			// retried a few times: a fetcher that really cannot reach a healthy
+			// server fails every attempt and is still reported by O6.
+			if e == nil || !p.Pristine() || !errors.Is(e, ErrUnreachable) || len(h.Served("envs")) > 0 || attempt == pristineDialAttempts {
+				return e
+			}
+			select {
+			case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
+			case <-ctx.Done():
+				return e
+			}
+		}
 	})
 	if p.Pristine() && (err != nil || string(val) != hostileFetchValue) {
-		h.Violate("O6 LIVENESS: pristine fetch returned %q, %v (unmatched: %v)", val, err, h.Unmatched())
+		h.Violate("O6 LIVENESS: pristine fetch returned %q, %v [cause: %s] (unmatched: %v)", val, err, errCauses(err), h.Unmatched())
 	}
 	if err == nil {
 		// The strict list and value decoders need the scope the earlier

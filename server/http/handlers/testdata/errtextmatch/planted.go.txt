@@ -1,0 +1,43 @@
+// Fixture for TestErrTextMatchRatchetCalibration: every line marked PLANTED is one
+// error-text match the ratchet must count; every other line must not be counted.
+package fixture
+
+import (
+	"errors"
+	"strings"
+)
+
+var errSentinel = errors.New("sentinel")
+
+func classify(err error, name string, safe []string) int {
+	if strings.Contains(err.Error(), "a") { // PLANTED: direct .Error()
+		return 1
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "b") { // PLANTED: msg
+		return 2
+	}
+	text := "wrapped: " + err.Error()
+	if strings.HasPrefix(text, "c") { // PLANTED: derived identifier
+		return 3
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "d") { // PLANTED: lower-cased
+		return 4
+	}
+	if strings.Index(msg, "e") >= 0 { // PLANTED: Index
+		return 5
+	}
+	for _, s := range safe {
+		if strings.Contains(msg, s) { // PLANTED: allowlist loop
+			return 6
+		}
+	}
+	// Not counted: sentinels, exact comparisons, and text that is not an error's.
+	if errors.Is(err, errSentinel) || err.Error() == "exact" || strings.EqualFold(err.Error(), "x") {
+		return 7
+	}
+	if strings.Contains(name, "f") {
+		return 8
+	}
+	return 0
+}

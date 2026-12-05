@@ -532,7 +532,9 @@ skip.
   manifest additionally requires the KEK-derived key to forge, so it closes
   that specific gap. v2 restore also fails closed on a **stale** backup by
   default: restoring an archive older than the target's own recorded audit
-  high-water mark is refused unless you pass `--allow-rollback` explicitly.
+  high-water mark is refused unless you pass `--allow-rollback` explicitly. The
+  witness behind that mark exists on SQLite only, and it advances only when a signed
+  checkpoint is certified; PostgreSQL has none (section 7).
 - **Restoring a v0.95.x backup into this release (#3452).** A backup taken
   by v0.95.0–v0.95.3 restores directly, on SQLite and on PostgreSQL; no
   intermediate version is needed. Those releases stored a notification
@@ -2039,7 +2041,8 @@ Now:
   and only when the database is already at this binary's schema epoch. Otherwise the backup's
   stderr says it was not recorded; the refusal itself (exit 4) is unchanged.
 - Because the refusal is now an audit event, an archive taken before a refused backup restores on
-  the same host only with `--allow-rollback`, as after any audited admin action.
+  the same host only with `--allow-rollback`, as after any audited admin action (SQLite;
+  PostgreSQL has no witness and is not asked for it, section 7).
 
 Nothing to do on upgrade. A wrapper that moved `kek.salt.pending` aside by hand keeps working;
 switch it to the command to get the checks and the audit record.
@@ -2520,10 +2523,46 @@ What to do:
    audit-access`: it now lists the grants that release created because it did not see a deny, or
    read a commented-out stanza, as widened. Review and narrow them.
 
+## 6zzj. DEK rotation protocol 3: never rotate with an older admin binary after this release has served the database
+
+The DEK rotation now re-encrypts the private CA's issuer key (`tls_ca`, `server.certificates.source:
+private-ca`) together with the other encrypted rows, and the rotation protocol recorded in
+`system_metadata` (`dek.rotation_protocol`) is now 3 (#5097). The first start of this release raises it
+from 2 to 3; it is never lowered.
+
+- Do not run an older `keyorix-server admin encryption rotate` (an N-1 admin image, a pinned older
+  release in a job or CI step) against a database a newer server has touched. A protocol-2 binary that
+  reads the marker refuses with `this database records DEK rotation protocol 3 ..., this binary
+  implements 2` and changes nothing; run the rotation with the servers' version. Binaries older than
+  the marker (v0.96.x) do not read it at all: the rule in `docs/operator/key-rotation-runbook.md`
+  ("never rotate with an older admin binary than the servers") still applies to them.
+- What the refusal prevents: a protocol-2 rotation skipped `tls_ca`, deleted the old DEK and left the
+  issuer key sealed under a key that no longer exists. Every `private-ca` replica then refused to start,
+  and with `root_key: discard` the CA could not be recovered.
+- Nothing to do for a database that was last served by an older release: the new binary rotates it
+  (recorded protocol absent or 2, with or without a `tls_ca` table) and records 3.
+- `admin restore` refuses a target recorded at 3 with an older binary in the same way (UPGRADING §6zs).
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
 Compose, SQLite and PostgreSQL), is [operator/upgrade-rollback.md](operator/upgrade-rollback.md).
+
+**Rolling back to the v0.97.0 binary from a later build (main): restore into a fresh
+target, not in place.** A v0.97.0 binary refuses a database whose servers recorded DEK
+rotation protocol 3 (a later build records it on every start with encryption on, §6zs,
+§6zzj): `this binary's DEK rotation is older than the one this database's servers use:
+this database records DEK rotation protocol 3 ..., this binary implements 2`. It refuses
+even with `--overwrite-existing --replace-existing-data --allow-rollback`, so the
+in-place recipe in step 3 below cannot work from a later build back to v0.97.0 on a
+database that build has started against. Restore into a fresh, empty data directory
+(SQLite) or a new, empty database (PostgreSQL) with the v0.97.0 binary, then run
+`admin verify-audit` with it. Tested both ways on the v0.97.0 release assets rolled back
+from main: the restore exits 0, `verify-audit` is VALID, the server starts and logins and
+secrets are intact (data written on the later build is gone). The evidence and the exact
+refusal texts per flag combination are in
+[operations/upgrade-drill-v0.97.0-to-main.md](operations/upgrade-drill-v0.97.0-to-main.md)
+sections 3.2 and 4.
 
 **First decide which rollback is possible.** A server refuses to start when the
 database records a compatibility floor above its own schema epoch (ADR-101).
@@ -2545,21 +2584,41 @@ Restoring the backup you took in step 1:
 1. Stop the new version and put back the old binary or image. Restore with that old
    binary, the version the backup came from. `admin restore` refuses an archive
    whose schema epoch is newer than its own.
-2. Restoring over the upgraded install on the same host needs `--allow-rollback`.
-   Without it, restore refuses with a message about the archive being behind the
-   host's own audit high-water mark. That refusal is the intended rollback protection:
-   the restore un-revokes anything revoked after the backup. With the flag it prints a
-   loud warning and records the override to the audit trail.
-3. SQLite: `admin restore ... --overwrite-existing --allow-rollback` moves the existing
-   database and key files aside (`*.pre-restore-<timestamp>`). **PostgreSQL: empty the
+2. **SQLite:** restoring over the upgraded install on the same host may need
+   `--allow-rollback`. Without it, restore refuses with `refusing to restore: this
+   backup's audit trail (N event(s)) is M event(s) BEHIND this host's own last known
+   state (K event(s)) -- restoring it would silently un-revoke any user/credential
+   access revoked since this backup was taken. Pass --allow-rollback if this is a
+   genuine disaster-recovery restore of an intentionally older backup`. That refusal is
+   the intended rollback protection: the restore un-revokes anything revoked after the
+   backup. With the flag it prints a loud warning and records the override to the audit
+   trail. The refusal compares the archive with the host's audit high-water witness
+   (`.audit-highwater-witness`, next to the database) and with the audit events the
+   target database itself holds. The witness advances only when a signed checkpoint is
+   certified (the scheduler's first tick is 24 hours after a start by default, and
+   `keyorix audit checkpoint` forces one), so right after an upgrade, with no
+   checkpoint since the backup, the refusal may not appear and `--allow-rollback` is
+   not needed; after `keyorix audit checkpoint` it does appear.
+   **PostgreSQL:** there is no audit high-water witness. The server wires it for SQLite
+   only (`server/wire_audit.go`; [known-limitations.md](operator/known-limitations.md),
+   [#5016](https://github.com/keyorixhq/keyorix/issues/5016)), so the witness part of
+   this refusal does not occur and, into an emptied or new database,
+   `--allow-rollback` is not asked for. Do not add it.
+3. SQLite: `admin restore ... --overwrite-existing` moves the existing database and key
+   files aside (`*.pre-restore-<timestamp>`); add `--allow-rollback` only if step 2's
+   refusal appears, and leave `.audit-highwater-witness` where it is. **PostgreSQL: empty the
    database first** (`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`, or drop and
-   recreate the database), then restore with the same two flags.
+   recreate the database), then restore with `--overwrite-existing` (the key files
+   exist, so the flag is needed).
    `--overwrite-existing` does not empty a PostgreSQL database: over existing rows the
    restore fails on a duplicate key *after* it has already replaced the key files
    (SELF_HOSTING.md §5). These are the v0.96.x binary's flags. With a v0.97.0 binary,
-   a restore over a database that holds data needs `--replace-existing-data` as well,
-   and is refused outright when the target's servers recorded a newer DEK rotation
-   protocol than that binary's (§6zs).
+   a restore over a database that holds data needs `--replace-existing-data` as well
+   (`--overwrite-existing` alone is refused with `the restore target database holds
+   data (tables with rows: ...) -- restore refuses to replace it with
+   --overwrite-existing alone`), and a v0.97.0 binary is refused outright when the
+   target's servers recorded DEK rotation protocol 3: see the v0.97.0 case at the top
+   of this section and §6zs.
 4. Run `admin verify-audit` after the restore, with the binary you rolled back to, and
    check that the chain is intact.
 5. Do not run key operations (`rotate`, `rotate-kek`, `migrate-provider`) on the

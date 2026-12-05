@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/local_purge.go b/internal/storage/store/local_purge.go
+index e1b4b344..955514b6 100644
+--- a/internal/storage/store/local_purge.go
++++ b/internal/storage/store/local_purge.go
+@@ -325,7 +325,7 @@ func (ls *LocalStorage) PurgeDeletedSecretsBefore(ctx context.Context, before ti
+ 		if e := purgeSecretReferences(tx, stillEligible); e != nil {
+ 			return e
+ 		}
+-		if e := tx.Where("secret_node_id IN (?)", stillEligible()).Delete(&models.SecretVersion{}).Error; e != nil {
++		if e := tx.Where("secret_node_id IN (?) AND 1 = 0", stillEligible()).Delete(&models.SecretVersion{}).Error; e != nil {
+ 			return e
+ 		}
+ 		if e := tx.Where("dependent_secret_id IN (?) OR depends_on_secret_id IN (?)", stillEligible(), stillEligible()).

@@ -27,6 +27,10 @@ func FuzzParseDSNHosts(f *testing.F) {
 		"",
 		"not-a-dsn",
 		"host=203.0.113.5 host=169.254.169.254 user=a",
+		"host=203.0.113.5 host=203.0.113.5",
+		"postgres://203.0.113.5/db?host=203.0.113.5",
+		"u:p@tcp(203.0.113.5:3306)/db",
+		"u:p@(203.0.113.5:3306)",
 		"host='169.254.169.254' user=a",
 		"host = 169.254.169.254",
 		`host=169.254.169.25\4`,
@@ -44,6 +48,7 @@ func FuzzParseDSNHosts(f *testing.F) {
 		"mongodb://%31%36%39.254.169.254+:27017/",
 		`{"api_server":"https://203.0.113.5,169.254.169.254"}`,
 		`{"api_server":""}`,
+		`{"api_server":"https://203.0.113.5:6443"}`,
 	} {
 		f.Add(s)
 	}

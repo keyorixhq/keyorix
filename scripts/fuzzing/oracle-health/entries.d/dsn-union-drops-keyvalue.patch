@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/dsn.go b/internal/core/dsn/dsn.go
+index 3bbeef3a..ecb48be3 100644
+--- a/internal/core/dsn/dsn.go
++++ b/internal/core/dsn/dsn.go
+@@ -65,7 +65,7 @@ func ParseDSNHosts(dsn string) []string {
+ 		add(h)
+ 	}
+ 	// PostgreSQL key-value: every host= (and hostaddr=) value, libpq-tokenized.
+-	add(ParseDSNHostsFromKeyValue(dsn)...)
++	_ = ParseDSNHostsFromKeyValue
+ 	if len(out) == 0 {
+ 		return nil
+ 	}

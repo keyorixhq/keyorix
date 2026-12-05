@@ -53,13 +53,20 @@ var hostnameLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-
 // generateSecureBaselineFiles creates the TLS certificate/key and the metrics
 // token the freshly written config names, skipping any that already exist.
 func generateSecureBaselineFiles(cfg *config.Config, extraDNSNames []string) error {
+	// A declared certificate source (ADR-126) supplies or validates the certificate
+	// itself: a self-signed pair generated at the listener's paths would be wrong
+	// (byo: the operator's paths) or unused (private-ca, proxy).
+	declared := cfg.Server.Certificates.Source != ""
+	if declared {
+		fmt.Printf("TLS certificate: server.certificates.source is %s, so init generates no certificate file\n", cfg.Server.Certificates.Source)
+	}
 	type tlsPair struct{ cert, key string }
 	var pairs []tlsPair
 	seenPair := map[tlsPair]bool{}
 	tokens := map[string]bool{}
 	var tokenPaths []string
 	for _, inst := range []config.ServerInstanceConfig{cfg.Server.HTTP, cfg.Server.GRPC} {
-		if inst.TLS.Enabled && inst.TLS.CertFile != "" && inst.TLS.KeyFile != "" {
+		if !declared && inst.TLS.Enabled && inst.TLS.CertFile != "" && inst.TLS.KeyFile != "" {
 			p := tlsPair{inst.TLS.CertFile, inst.TLS.KeyFile}
 			if !seenPair[p] {
 				seenPair[p] = true

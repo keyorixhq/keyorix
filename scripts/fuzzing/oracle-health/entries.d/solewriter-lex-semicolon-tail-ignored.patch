@@ -1,0 +1,14 @@
+diff --git a/internal/solewriter/tracker.go b/internal/solewriter/tracker.go
+index 3d0ccb15..bbb1e7f8 100644
+--- a/internal/solewriter/tracker.go
++++ b/internal/solewriter/tracker.go
+@@ -473,9 +473,6 @@ func lexStatement(sql string) (clean string, ok bool) {
+ 				i = j
+ 			}
+ 		case c == ';':
+-			if strings.Trim(sql[i:], "; \t\n\r\f\v") != "" {
+-				return "", false
+-			}
+ 			return b.String(), true
+ 		default:
+ 			b.WriteByte(c)

@@ -137,20 +137,17 @@ func TestKeyorixFetcher_ErrorSitesVsServerControlledBytes(t *testing.T) {
 		{name: "value: answer for another secret", a: answers{value: jsonBody(200, `{"data":{"value":"v","secret":{"id":99,"project_id":5,"environment_id":6},"x":"`+canary+`"}}`)}},
 		{name: "value: empty value", a: answers{value: jsonBody(200, `{"data":{"value":"","secret":{"id":7,"project_id":1,"environment_id":3},"x":"`+canary+`"}}`)}},
 
-		// --- transport: KNOWN FINDINGS ---
-		// refuseRedirect formats netutil.RedactURLHost(Location), but classifyTransportError
-		// wraps the http.Client error, whose *url.Error layer prints the redirect target in
-		// full ("Get \"<Location>\": ..."): host, path and query are all server-controlled
-		// and reach the error, and the host survives even RedactURLHost.
-		{name: "redirect Location host", finding: "ERR-ECHO-1", wantEcho: true,
+		// --- transport (KFZ-2026-181: fixed; these rows are the regression guard) ---
+		// The redirect target and net/http's own error text are server-controlled;
+		// classifyTransportError prints a fixed message and keeps the cause for errors.Is only.
+		{name: "redirect Location host", finding: "ERR-ECHO-1",
 			a: answers{envs: redirect("http://" + canary + ".example/")}},
-		{name: "redirect Location query", finding: "ERR-ECHO-1", wantEcho: true,
+		{name: "redirect Location query", finding: "ERR-ECHO-1",
 			a: answers{envs: redirect("http://example.invalid/p?token=" + canary)}},
-		// net/http builds these texts from the bytes the server sent and
-		// classifyTransportError wraps the error with %w.
-		{name: "malformed status line", finding: "ERR-ECHO-2", wantEcho: true,
+		// net/http builds these texts from the bytes the server sent.
+		{name: "malformed status line", finding: "ERR-ECHO-2",
 			raw: "HTTP/1.1 " + canary + " OK\r\n\r\n"},
-		{name: "malformed response head", finding: "ERR-ECHO-2", wantEcho: true,
+		{name: "malformed response head", finding: "ERR-ECHO-2",
 			raw: canary + "\r\n\r\n"},
 	}
 

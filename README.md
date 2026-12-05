@@ -101,7 +101,7 @@ password (an unused recovery code works too).
 **Create and use secrets** (passwords and values are prompted or read from a file, not passed as flags, because command-line arguments are visible via `ps` and saved in shell history):
 
 ```bash
-keyorix secret create --name db-password --interactive   # value typed at a hidden prompt
+keyorix secret create --name db-password --environment 3 --interactive   # value typed at a hidden prompt; 3 = production in the default project
 keyorix run --env production --var DATABASE_URL=db-password -- node app.js
 keyorix run --env production --var DATABASE_URL=db-password -- flask run
 keyorix run --env production --var DATABASE_URL=db-password -- ./myapp

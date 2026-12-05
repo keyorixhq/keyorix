@@ -42,6 +42,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -385,6 +386,85 @@ func defaultBuild(src []byte) bool {
 	return expr.Eval(func(tag string) bool {
 		return tag == "linux" || tag == "unix" || tag == "amd64" || tag == "gc" || strings.HasPrefix(tag, "go1.")
 	})
+}
+
+// buildIgnoredHeader reports whether src's file header (the lines before the
+// package clause, where Go reads constraints) carries a //go:build line that is
+// false on a plain linux/amd64 build and true once the `ignore` tag is set: the
+// "go run only" convention. A `//go:build` line inside a string later in the
+// file is not a constraint and is not read.
+func buildIgnoredHeader(src []byte) bool {
+	for l := range strings.SplitSeq(string(src), "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "package ") {
+			return false
+		}
+		if !strings.HasPrefix(l, "//go:build ") {
+			continue
+		}
+		expr, err := constraint.Parse(l)
+		if err != nil {
+			return false
+		}
+		eval := func(ignore bool) bool {
+			return expr.Eval(func(tag string) bool {
+				return tag == "linux" || tag == "unix" || tag == "amd64" || tag == "gc" || strings.HasPrefix(tag, "go1.") || (ignore && tag == "ignore")
+			})
+		}
+		return !eval(false) && eval(true)
+	}
+	return false
+}
+
+// TestNoTestFileIsBuildIgnored: a *_test.go file that only builds under the
+// `ignore` tag is never compiled by `go test`, so its tests never run and
+// nothing says so (#5068: scripts/migrate/migratecheck had main.go and
+// main_test.go both tagged, and the documented `go test -tags ignore` does not
+// build either). Such a file is not a guard, it is a comment. Move the code
+// under test to a normally built package, or drop the tag. testdata/ trees are
+// not compiled by Go and are skipped.
+func TestNoTestFileIsBuildIgnored(t *testing.T) {
+	root := repoRoot(t)
+	scanned := 0
+	for _, f := range trackedFiles(t, root) {
+		if !strings.HasSuffix(f, "_test.go") || slices.Contains(strings.Split(f, "/"), "testdata") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(root, f)) // #nosec G304 -- tracked repo file
+		if err != nil {
+			t.Fatal(err)
+		}
+		scanned++
+		if buildIgnoredHeader(b) {
+			t.Errorf("%s only builds under the `ignore` tag, so `go test` never runs it. Remove the //go:build line (or move the code under test into a package that builds).", f)
+		}
+	}
+	if scanned < 1000 {
+		t.Fatalf("only %d tracked _test.go files scanned: the tracked layout changed", scanned)
+	}
+}
+
+// The tripwire must be able to go red, and stay green for the tags that are
+// legitimately off by default.
+func TestBuildIgnoredHeaderCalibration(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		want      bool
+	}{
+		{"ignore", "//go:build ignore\n\npackage main\n", true},
+		{"ignore with a doc comment first", "// Run with go run.\n//go:build ignore\n\npackage main\n", true},
+		{"ignore or windows", "//go:build ignore || windows\n\npackage p\n", true},
+		{"plain", "package p\n", false},
+		{"linux", "//go:build linux\n\npackage p\n", false},
+		{"integration tag is its own concern", "//go:build integration\n\npackage p\n", false},
+		{"not ignore builds", "//go:build !ignore\n\npackage p\n", false},
+		{"windows only", "//go:build windows\n\npackage p\n", false},
+		{"ignore only in a string after the package clause", "package p\n\nconst red = `\n//go:build ignore\n`\n", false},
+	} {
+		if got := buildIgnoredHeader([]byte(c.src)); got != c.want {
+			t.Errorf("%s: buildIgnoredHeader=%v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 // index is the tracked tree: files, the directories holding them, and the

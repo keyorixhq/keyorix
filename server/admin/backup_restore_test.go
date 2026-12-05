@@ -1,11 +1,7 @@
-// backup_restore_test.go covers the hardening the #2099 review asked for on
-// admin backup/admin restore (server/admin/backup.go, restore.go): bounded
-// decompression (readBackupArchive never buffers more than its caps allow,
-// regardless of what an archive claims), 0600-always + fsync on every
-// restored file, atomic temp-file-then-rename/link writes that leave an
-// existing target unchanged on failure, and rejection of non-regular/
-// duplicate/unlisted tar entries. FuzzReadBackupArchive at the bottom is the
-// same property continuously: never panics, never reads past its caps.
+// backup_restore_test.go covers the file-writing half of admin restore (server/admin/restore.go):
+// 0600-always + fsync on every restored file, and atomic temp-file-then-rename/link writes that
+// leave an existing target unchanged on failure. The v1 archive reader these tests once sat beside
+// was removed (KFZ-2026-186); v2 archive parsing is covered in internal/backupfmt.
 //
 // Not t.Parallel(): several tests here mutate the package-level cobra flag
 // var restoreOverwriteExisting, matching this package's existing convention
@@ -15,13 +11,10 @@ package admin
 import (
 	"archive/tar"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -35,226 +28,21 @@ func resetRestoreOverwriteFlag(t *testing.T) {
 	t.Cleanup(func() { restoreOverwriteExisting, restoreReplaceExistingData = orig, origReplace })
 }
 
-// buildTestManifest builds a backupManifest whose DBFile/KeyFiles entries
-// correctly describe dbData/keyData (correct SHA256 + Size), the shape
-// writeBackupArchive itself produces.
-func buildTestManifest(dbData []byte, keyData [][]byte) backupManifest {
-	dbSum := sha256.Sum256(dbData)
-	m := backupManifest{
-		FormatVersion: backupFormatVersion,
-		CreatedAt:     time.Now().UTC(),
-		Backend:       "sqlite",
-		DBFile: backupFileEntry{
-			OriginalPath: "db.sqlite",
-			TarName:      "db.sqlite",
-			Mode:         0600,
-			SHA256:       hex.EncodeToString(dbSum[:]),
-			Size:         int64(len(dbData)),
-		},
-	}
-	for i, kb := range keyData {
-		sum := sha256.Sum256(kb)
-		m.KeyFiles = append(m.KeyFiles, backupFileEntry{
-			OriginalPath: filepath.Join("keys", string(rune('a'+i))),
-			TarName:      "keyfiles/" + string(rune('0'+i)),
-			Mode:         0600,
-			SHA256:       hex.EncodeToString(sum[:]),
-			Size:         int64(len(kb)),
-		})
-	}
-	return m
-}
-
-// writeBackupArchive/writeBackupArchiveContents/writeTarEntry are v1's
-// original archive WRITER (#2099) -- production code no longer calls this
-// (backup.go writes only the v2 logical format now, design §3.6 decision
-// 6), but readBackupArchive's own defensive-parsing tests (this file,
-// backup_restore_rollback_test.go, backup_restore_fuzz_test.go) still need
-// a real v1-shaped archive to feed it. Kept here, test-only, purely as
-// fixture-construction support for the v1 reader this package still ships.
-func writeBackupArchive(outputPath string, manifest backupManifest, dbBytes []byte, keyBlobs [][]byte) error {
-	f, err := os.OpenFile(outputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- test-only fixture writer
-	if err != nil {
-		return err
-	}
-	if err := writeBackupArchiveContents(f, manifest, dbBytes, keyBlobs); err != nil {
-		_ = f.Close()
-		_ = os.Remove(outputPath)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(outputPath)
-		return err
-	}
-	return nil
-}
-
-func writeBackupArchiveContents(f *os.File, manifest backupManifest, dbBytes []byte, keyBlobs [][]byte) error {
+// writeFormatVersionArchive writes a gzipped tar whose only entry is a MANIFEST.json declaring
+// the given format_version -- enough for restore's dispatch (peekFormatVersion) to act on it.
+func writeFormatVersionArchive(t *testing.T, path string, version int) {
+	t.Helper()
+	f, err := os.Create(path) // #nosec G304 -- test-controlled path under t.TempDir()
+	require.NoError(t, err)
+	defer f.Close() //nolint:errcheck
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
-
-	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := writeTarEntry(tw, "MANIFEST.json", manifestJSON); err != nil {
-		return err
-	}
-	if err := writeTarEntry(tw, manifest.DBFile.TarName, dbBytes); err != nil {
-		return err
-	}
-	for i, blob := range keyBlobs {
-		if err := writeTarEntry(tw, manifest.KeyFiles[i].TarName, blob); err != nil {
-			return err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	return gz.Close()
-}
-
-func writeTarEntry(tw *tar.Writer, name string, data []byte) error {
-	hdr := &tar.Header{Name: name, Mode: 0600, Size: int64(len(data))}
-	if err := tw.WriteHeader(hdr); err != nil {
-		return err
-	}
-	_, err := tw.Write(data)
-	return err
-}
-
-func TestReadBackupArchive_ValidRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	dbData := []byte("fake-db-bytes")
-	keyData := [][]byte{[]byte("key-material-1"), []byte("key-material-2")}
-	manifest := buildTestManifest(dbData, keyData)
-
-	path := filepath.Join(dir, "backup.tar.gz")
-	require.NoError(t, writeBackupArchive(path, manifest, dbData, keyData))
-
-	gotManifest, gotDB, gotKeys, err := readBackupArchive(path, 0, 0)
+	data := []byte(fmt.Sprintf(`{"format_version":%d}`, version))
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "MANIFEST.json", Mode: 0600, Typeflag: tar.TypeReg, Size: int64(len(data))}))
+	_, err = tw.Write(data)
 	require.NoError(t, err)
-	require.Equal(t, manifest.Backend, gotManifest.Backend)
-	require.Equal(t, manifest.FormatVersion, gotManifest.FormatVersion)
-	require.Equal(t, dbData, gotDB)
-	require.Len(t, gotKeys, len(keyData))
-	for i := range keyData {
-		require.Equal(t, keyData[i], gotKeys[i])
-	}
-}
-
-func TestReadBackupArchive_RejectsDeclaredSizeAboveMaxEntryBytes(t *testing.T) {
-	dir := t.TempDir()
-	dbData := []byte("small")
-	manifest := buildTestManifest(dbData, nil)
-	// The manifest LIES about its own database entry's size -- a hostile
-	// archive declaring a huge size to try to force a huge allocation, even
-	// though the real tar entry (written below) is tiny.
-	manifest.DBFile.Size = 10_000_000_000
-
-	path := filepath.Join(dir, "backup.tar.gz")
-	require.NoError(t, writeBackupArchive(path, manifest, dbData, nil))
-
-	_, _, _, err := readBackupArchive(path, 4096, 1<<20)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "per-entry limit")
-}
-
-func TestReadBackupArchive_RejectsEntryExceedingItsOwnDeclaredSize(t *testing.T) {
-	// The manifest declares an honest, small size for db.sqlite, but the
-	// actual tar entry bytes are much larger -- the decompression-bomb
-	// shape: readCapped must stop at the declared size (bounded read), never
-	// buffer the full oversized entry to find out it's wrong.
-	dbData := []byte("small-declared-size")
-	manifest := buildTestManifest(dbData, nil)
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "backup.tar.gz")
-	oversized := make([]byte, len(dbData)+50_000)
-	writeRawTestArchive(t, path, []rawEntry{
-		{name: "MANIFEST.json", data: mustMarshalManifest(t, manifest)},
-		{name: "db.sqlite", data: oversized},
-	})
-
-	_, _, _, err := readBackupArchive(path, 1<<20, 1<<20)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "per-entry size limit")
-}
-
-func TestReadBackupArchive_TotalBytesCapped(t *testing.T) {
-	dbData := make([]byte, 600)
-	keyData := [][]byte{make([]byte, 600)}
-	manifest := buildTestManifest(dbData, keyData)
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "backup.tar.gz")
-	require.NoError(t, writeBackupArchive(path, manifest, dbData, keyData))
-
-	// Each entry individually fits under maxEntryBytes, but the two
-	// together exceed maxTotalBytes.
-	_, _, _, err := readBackupArchive(path, 2000, 1000)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "total decompressed size limit")
-}
-
-func TestReadBackupArchive_RejectsSymlinkEntry(t *testing.T) {
-	manifest := buildTestManifest([]byte("db"), nil)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "backup.tar.gz")
-	writeRawTestArchive(t, path, []rawEntry{
-		{name: "MANIFEST.json", data: mustMarshalManifest(t, manifest)},
-		{name: "db.sqlite", typeflag: tar.TypeSymlink, data: []byte("/etc/passwd")},
-	})
-
-	_, _, _, err := readBackupArchive(path, 0, 0)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not a regular file")
-}
-
-func TestReadBackupArchive_RejectsDuplicateEntry(t *testing.T) {
-	keyData := [][]byte{[]byte("key")}
-	manifest := buildTestManifest([]byte("db"), keyData)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "backup.tar.gz")
-	writeRawTestArchive(t, path, []rawEntry{
-		{name: "MANIFEST.json", data: mustMarshalManifest(t, manifest)},
-		{name: "db.sqlite", data: []byte("db")},
-		{name: "keyfiles/0", data: keyData[0]},
-		{name: "keyfiles/0", data: keyData[0]}, // duplicate
-	})
-
-	_, _, _, err := readBackupArchive(path, 0, 0)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "duplicate entry")
-}
-
-func TestReadBackupArchive_RejectsUnlistedEntry(t *testing.T) {
-	manifest := buildTestManifest([]byte("db"), nil) // no key files referenced
-	dir := t.TempDir()
-	path := filepath.Join(dir, "backup.tar.gz")
-	writeRawTestArchive(t, path, []rawEntry{
-		{name: "MANIFEST.json", data: mustMarshalManifest(t, manifest)},
-		{name: "db.sqlite", data: []byte("db")},
-		{name: "keyfiles/0", data: []byte("not referenced by the manifest")},
-	})
-
-	_, _, _, err := readBackupArchive(path, 0, 0)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not referenced by its own MANIFEST.json")
-}
-
-func TestReadBackupArchive_RequiresManifestFirst(t *testing.T) {
-	manifest := buildTestManifest([]byte("db"), nil)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "backup.tar.gz")
-	writeRawTestArchive(t, path, []rawEntry{
-		{name: "db.sqlite", data: []byte("db")},
-		{name: "MANIFEST.json", data: mustMarshalManifest(t, manifest)},
-	})
-
-	_, _, _, err := readBackupArchive(path, 0, 0)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "expected MANIFEST.json")
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
 }
 
 // TestWriteRestoredFile_AlwaysWrites0600 is the "mode clamped" case (#2099
@@ -368,49 +156,3 @@ func TestWriteRestoredFile_FailureLeavesTargetUnchanged(t *testing.T) {
 }
 
 // --- test-only archive construction helpers ---
-
-func mustMarshalManifest(t *testing.T, m backupManifest) []byte {
-	t.Helper()
-	data, err := json.Marshal(m)
-	require.NoError(t, err)
-	return data
-}
-
-type rawEntry struct {
-	name     string
-	typeflag byte
-	data     []byte
-}
-
-// writeRawTestArchive writes a gzipped tar with exactly the given entries,
-// verbatim -- unlike writeBackupArchive, this can construct archives
-// readBackupArchive must reject (wrong first entry, non-regular entries,
-// duplicates, entries the manifest doesn't reference, oversized entries).
-func writeRawTestArchive(t *testing.T, path string, entries []rawEntry) {
-	t.Helper()
-	f, err := os.Create(path) // #nosec G304 -- test-controlled path under t.TempDir()
-	require.NoError(t, err)
-	defer f.Close() //nolint:errcheck
-
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
-	for _, e := range entries {
-		typ := e.typeflag
-		if typ == 0 {
-			typ = tar.TypeReg
-		}
-		hdr := &tar.Header{Name: e.name, Mode: 0600, Typeflag: typ}
-		if typ == tar.TypeSymlink {
-			hdr.Linkname = string(e.data)
-		} else {
-			hdr.Size = int64(len(e.data))
-		}
-		require.NoError(t, tw.WriteHeader(hdr))
-		if typ != tar.TypeSymlink {
-			_, err := tw.Write(e.data)
-			require.NoError(t, err)
-		}
-	}
-	require.NoError(t, tw.Close())
-	require.NoError(t, gz.Close())
-}

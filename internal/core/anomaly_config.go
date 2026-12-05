@@ -30,19 +30,20 @@ const (
 // quarantine) that ApplyAnomalyConfig's dedup never covers.
 const EventAnomalyConfigUpdated = "anomaly_config.updated" // #nosec G101 -- audit event type, not a credential
 
-// validateAnomalyConfig bounds the knobs that drive per-scan detector cost.
+// validateAnomalyConfig bounds the knobs that drive per-scan detector cost. Its
+// refusals match ErrValidation (the handler reflects their text by that sentinel).
 func validateAnomalyConfig(cfg *models.AnomalyConfigRecord) error {
 	if cfg.LookbackDays > maxAnomalyLookbackDays {
-		return fmt.Errorf("lookback_days exceeds the maximum of %d", maxAnomalyLookbackDays)
+		return validationErrorf("lookback_days exceeds the maximum of %d", maxAnomalyLookbackDays)
 	}
 	if cfg.QuarantineHours > maxAnomalyQuarantineHrs {
-		return fmt.Errorf("quarantine_hours exceeds the maximum of %d", maxAnomalyQuarantineHrs)
+		return validationErrorf("quarantine_hours exceeds the maximum of %d", maxAnomalyQuarantineHrs)
 	}
 	if cfg.MLNumTrees > maxAnomalyMLNumTrees {
-		return fmt.Errorf("ml_num_trees exceeds the maximum of %d", maxAnomalyMLNumTrees)
+		return validationErrorf("ml_num_trees exceeds the maximum of %d", maxAnomalyMLNumTrees)
 	}
 	if cfg.MLSampleSize > maxAnomalyMLSampleSize {
-		return fmt.Errorf("ml_sample_size exceeds the maximum of %d", maxAnomalyMLSampleSize)
+		return validationErrorf("ml_sample_size exceeds the maximum of %d", maxAnomalyMLSampleSize)
 	}
 	return nil
 }

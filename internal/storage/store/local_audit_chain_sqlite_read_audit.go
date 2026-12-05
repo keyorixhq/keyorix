@@ -70,9 +70,11 @@ func isSQLiteNormalReadAuditBatch(batch []*auditBatchItem) bool {
 
 // auditBatchDB is the handle commitBatchAttemptTx commits batch on: the
 // read-audit connection when this store has one and every row of batch is a
-// successful read audit, otherwise the shared pool.
+// successful read audit, otherwise the shared pool. After the -wal sync task
+// failed closed (SQLiteWALSyncTracker.FailClosedToStrict) every batch goes to
+// the shared pool.
 func (ls *LocalStorage) auditBatchDB(batch []*auditBatchItem) (db *gorm.DB, normal bool) {
-	if ls.sqliteReadAuditDB != nil && isSQLiteNormalReadAuditBatch(batch) {
+	if ls.sqliteReadAuditDB != nil && !ls.sqliteWALSync.FailedClosed() && isSQLiteNormalReadAuditBatch(batch) {
 		return ls.sqliteReadAuditDB, true
 	}
 	return ls.db, false

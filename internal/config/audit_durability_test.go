@@ -6,10 +6,12 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -111,7 +113,7 @@ func TestConfigValidate_AcceptsStandardAuditDurabilityOnSQLite(t *testing.T) {
 				cfg, err := loadAndValidate(t, writeAuditDurabilityConfig(t, storageType, line))
 				require.NoError(t, err, "standard is a valid SQLite level since Amendment 7")
 				st := cfg.Storage.Database.EffectiveAuditDurability(cfg.Storage.Type)
-				require.Equal(t, AuditDurabilityStatus{Level: AuditDurabilityStandard, Explicit: true, SQLite: true}, st)
+				require.Equal(t, AuditDurabilityStatus{Level: AuditDurabilityStandard, Explicit: true, SQLite: true, SyncInterval: DefaultAuditSyncInterval}, st)
 			})
 		}
 		for _, lines := range [][]string{nil, {"audit_durability: strict"}, {"insecure_audit_skip_durable_sync: false"}} {
@@ -127,14 +129,16 @@ func TestConfigValidate_AcceptsStandardAuditDurabilityOnSQLite(t *testing.T) {
 }
 
 // TestAuditDurabilityStatus_SQLiteStandardMeaning: SQLite's standard line
-// says what SQLite actually does (read audits only, no time bound), never
-// PostgreSQL's ~600 ms figure.
+// says what SQLite actually does (read audits only, bounded by the effective
+// audit_sync_interval since ADR-112 Amendment 8), never PostgreSQL's ~600 ms
+// figure.
 func TestAuditDurabilityStatus_SQLiteStandardMeaning(t *testing.T) {
-	line := AuditDurabilityStatus{Level: AuditDurabilityStandard, Explicit: true, SQLite: true}.StartupLine()
-	require.Equal(t, "audit durability: standard ("+sqliteStandardAuditDurabilityMeaning+")", line)
+	line := AuditDurabilityStatus{Level: AuditDurabilityStandard, Explicit: true, SQLite: true, SyncInterval: 250 * time.Millisecond}.StartupLine()
+	require.Equal(t, "audit durability: standard ("+fmt.Sprintf(sqliteStandardAuditDurabilityMeaningFormat, "250ms")+")", line)
 	require.NotContains(t, line, "600 ms")
 	require.Contains(t, line, "secret mutations and their audit rows are synced to disk")
-	require.Contains(t, line, "no time bound")
+	require.Contains(t, line, "within audit_sync_interval (250ms)")
+	require.NotContains(t, line, "no time bound")
 	strict := AuditDurabilityStatus{Level: AuditDurabilityStrict, SQLite: true}.StartupLine()
 	require.Equal(t, AuditDurabilityStatus{Level: AuditDurabilityStrict}.StartupLine(), strict, "strict means the same on both backends")
 }

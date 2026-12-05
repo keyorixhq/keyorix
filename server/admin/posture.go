@@ -569,13 +569,19 @@ func collectKeyFileSetPosture(cfg *config.Config, report *postureReport) {
 // warns during the upgrade grace period, server/cleartext_rule.go), and so is
 // a non-loopback bind with loopback-only server.certificates.names. Both use
 // the same servercert functions as the start-up check. In proxy mode each
-// cleartext listener is informational and names the trusted proxy ranges.
+// cleartext listener is informational and names the trusted proxy ranges, also
+// with security.require_transport_tls set: servercert.ProxyCleartextSatisfiesRequireTLS
+// is the condition the start-up check uses (#5114), and it holds only as far as the
+// peer filter enforces it (the proxy-to-server hop is still cleartext).
 func collectTLSPosture(cfg *config.Config, report *postureReport) {
-	if err := servercert.LoopbackNamesOnNetwork(cfg); err != nil {
-		report.deviate("tls", err.Error())
+	// No grace function: posture reports the rule's own verdict (the same
+	// servercert.JudgeCleartextRule start-up and diagnose call).
+	verdict := servercert.JudgeCleartextRule(cfg, "", nil)
+	if verdict.NamesErr != nil {
+		report.deviate("tls", verdict.NamesErr.Error())
 	}
-	if err := servercert.CleartextRuleError(servercert.CleartextOnNetwork(cfg)); err != nil {
-		report.deviate("tls", fmt.Sprintf("%v (refused at start; an upgraded deployment is only warned until it starts without cleartext on the network once, or until release %s)", err, servercert.CleartextGraceEndsRelease))
+	if verdict.RuleErr != nil {
+		report.deviate("tls", fmt.Sprintf("%v (refused at start; an upgraded deployment is only warned until it starts without cleartext on the network once, or until release %s)", verdict.RuleErr, servercert.CleartextGraceEndsRelease))
 	}
 	proxy := cfg.Server.Certificates.Source == config.CertSourceProxy
 	if proxy {
@@ -594,8 +600,15 @@ func collectTLSPosture(cfg *config.Config, report *postureReport) {
 			report.info(tlsModeLine(name, inst.TLSMode))
 			return
 		}
-		if cfg.Security.RequireTransportTLS {
-			report.deviate("tls", fmt.Sprintf("%s listener has no TLS but security.require_transport_tls is set", name))
+		// Same condition as the start-up check (#5114): source proxy with a usable
+		// trusted_proxies meets the requirement, so it falls through to the proxy line.
+		proxyMeetsRequire, proxyErr := servercert.ProxyCleartextSatisfiesRequireTLS(cfg)
+		if cfg.Security.RequireTransportTLS && !proxyMeetsRequire {
+			detail := fmt.Sprintf("%s listener has no TLS but security.require_transport_tls is set", name)
+			if proxyErr != nil {
+				detail += ": " + proxyErr.Error()
+			}
+			report.deviate("tls", detail)
 			return
 		}
 		if proxy {

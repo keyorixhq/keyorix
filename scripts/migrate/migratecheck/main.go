@@ -1,8 +1,9 @@
-//go:build ignore
-
-// migratecheck is the Go half of scripts/migrate/sqlite-to-pg-check.sh. Like
-// scripts/totpgen it is deliberately not part of any shipped binary or
-// `go build ./...` target (the //go:build ignore tag).
+// migratecheck is the Go half of scripts/migrate/sqlite-to-pg-check.sh. It is
+// not part of any shipped binary: the drill scripts build it with
+// `go build -o <bin> scripts/migrate/migratecheck/main.go`. It carries no build
+// tag, so `go build ./...` compiles it and `go test ./scripts/migrate/migratecheck`
+// runs its tests (a //go:build ignore tag on main.go and main_test.go kept the
+// tests from ever running, #5068).
 //
 //	migratecheck seed-audit  --config keyorix.yaml --count N --age-days D [--tag T] [--restamp-head K]
 //	migratecheck table-sums  --config keyorix.yaml [--audit-max-id N] [--strict]
@@ -219,10 +220,8 @@ func seedAudit(cfg *config.Config, n, ageDays int, tag string, restamp int) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			for i := range jobs {
 				ok := true
 				ev := &models.AuditEvent{
@@ -245,9 +244,9 @@ func seedAudit(cfg *config.Config, n, ageDays int, tag string, restamp int) {
 					mu.Unlock()
 				}
 			}
-		}()
+		})
 	}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		jobs <- i
 	}
 	close(jobs)
@@ -395,7 +394,7 @@ func tableSums(cfg *config.Config, auditMax uint) {
 		walkRows(gdb, t, auditMax, func(l string) {
 			d := sha256.Sum256([]byte(l))
 			var carry uint64
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				w := binary.BigEndian.Uint64(d[i*8:])
 				sum, c1 := bits.Add64(acc[i], w, carry)
 				acc[i], carry = sum, c1
@@ -403,7 +402,7 @@ func tableSums(cfg *config.Config, auditMax uint) {
 			count++
 		})
 		var out [32]byte
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			binary.BigEndian.PutUint64(out[i*8:], acc[i])
 		}
 		_ = enc.Encode(tableSum{Table: t, Count: count, SHA256: hex.EncodeToString(out[:])})

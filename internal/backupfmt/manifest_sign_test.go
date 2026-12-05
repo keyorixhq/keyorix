@@ -103,7 +103,7 @@ func TestVerifyManifestSignature_ContentAndChecksumAlteredSignatureStale(t *test
 // signature): for every byte offset in the signed manifest's JSON encoding,
 // flip it and confirm the mutated manifest never verifies. A mutation that
 // breaks JSON parsing entirely is an equally-refused case in the real
-// restore path (readBackupArchive fails before verification is even
+// restore path (archive parsing fails before verification is even
 // reached), so it's excluded here as "trivially refused," not skipped as
 // untested.
 func TestVerifyManifestSignature_ExhaustiveSingleByteTamper(t *testing.T) {

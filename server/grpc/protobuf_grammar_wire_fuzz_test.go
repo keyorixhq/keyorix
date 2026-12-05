@@ -60,6 +60,7 @@ package grpc_test
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -351,6 +352,21 @@ func FuzzGRPCProtobufGrammarWireInvariants(f *testing.F) {
 	// ensuring every RPC is exercised at least once in a plain `go test` run.
 	for i := range len(w.methods) {
 		f.Add([]byte{byte(i), 0})
+	}
+	// Programs (method index, no mutation, grammar bytes) that make a state-changing RPC
+	// SUCCEED for the admin: without them every grammar seed is rejected by validation, and
+	// a missing authorisation check on that RPC is never seen to change the database.
+	for _, h := range []string{
+		"2f38c037fce0ab576a5a31b476d16676cf41fa2d6f2a7d0640658e71f7a0119afb9786339cf5f4942255452e5dc5453a7ce604576e598b75f1943b6196", // DeleteProject
+		"2dc81dff708c88e9edbd56ce72becc4697f3d528ac6d42a444263a7f7b388287bab1dda4ee80d85f996c1872",                                   // CreateProject
+		"1c5014636fa74f38d34d7976ce47e017add598121e963e8a95bc09056fbf00b25b8782caa004a0f8b7c52cfa09d2f3418b1eb2e3a3573267d62544",     // CreateGroup
+		"1e98e4010ca201c677ae9f900da84bfb4bb59bed78fbd27137b34cf5fb82e5714e57273c24e7fe59e9ceaf834294d901",                           // DeleteGroup
+	} {
+		b, err := hex.DecodeString(h)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
 	}
 	// Seeds exercising wire mutation kinds: one entry per mutation kind on method 0.
 	for k := range wireMutNumKinds {

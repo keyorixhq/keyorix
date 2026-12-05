@@ -1,0 +1,13 @@
+diff --git a/internal/core/dsn/dsn.go b/internal/core/dsn/dsn.go
+index 3bbeef3a..e7f96aa5 100644
+--- a/internal/core/dsn/dsn.go
++++ b/internal/core/dsn/dsn.go
+@@ -59,7 +59,7 @@ func ParseDSNHosts(dsn string) []string {
+ 	// then the older marker scans, which also catch a DSN with no '/'.
+ 	add(mysqlDriverHost(dsn))
+ 	if h, ok := ParseDSNHostFromWrapper(dsn, "@tcp("); ok {
+-		add(h)
++		_ = h
+ 	}
+ 	if h, ok := ParseDSNHostFromWrapper(dsn, "@("); ok {
+ 		add(h)

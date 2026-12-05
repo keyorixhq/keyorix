@@ -117,7 +117,8 @@ type DatabaseConfig struct {
 	//     only of successful secret-value read audits commit on one dedicated
 	//     synchronous=NORMAL connection; everything else stays on the FULL
 	//     pool. An OS crash or power loss can lose a TAIL of read-audit rows
-	//     committed since the last WAL sync, with no time bound.
+	//     committed since the last WAL sync; a background task syncs the WAL
+	//     at most every AuditSyncInterval (ADR-112 Amendment 8, Decision 1).
 	//   - "" (unset): the backend default -- standard on PostgreSQL, strict on
 	//     SQLite.
 	//
@@ -133,6 +134,17 @@ type DatabaseConfig struct {
 	// to conflicting levels refuses to start (Validate); Load adds a
 	// deprecation line to DeprecatedSettingWarnings whenever it is present.
 	InsecureAuditSkipDurableSync *bool `yaml:"insecure_audit_skip_durable_sync"`
+
+	// AuditSyncInterval (ADR-112 Amendment 8, Decision 1) bounds SQLite
+	// standard's loss window: a background task makes pending
+	// synchronous=NORMAL read-audit commits durable (an fsync of the -wal file)
+	// at most this often, and only when there are such commits, so an idle
+	// database does no work. A Go duration, default 500ms, allowed 10ms to 5s.
+	// Valid only with storage.type local/sqlite and audit_durability standard;
+	// anywhere else it refuses to start, because nothing would read it
+	// (PostgreSQL's window is its WAL writer's, ~600 ms). Config file only,
+	// like AuditDurability. Read it through EffectiveAuditDurability.
+	AuditSyncInterval string `yaml:"audit_sync_interval"`
 
 	// InsecureAuditSkipReads (ADR-112 Amendment 4) stops SUCCESSFUL secret-value
 	// reads from writing an audit row (and their secret_access_logs row): every
@@ -213,11 +225,26 @@ const AuditDurabilitySettingName = "storage.database.audit_durability"
 // auditDurabilityDeprecatedAliasName is the dotted path of the deprecated alias.
 const auditDurabilityDeprecatedAliasName = "storage.database.insecure_audit_skip_durable_sync"
 
-// sqliteStandardAuditDurabilityMeaning is standard's meaning on SQLite (ADR-112
-// Amendment 7): only read audits are relaxed, and no timer bounds the window.
-const sqliteStandardAuditDurabilityMeaning = "committed before every disclosure; secret mutations and their audit " +
-	"rows are synced to disk, successful read audits are not: an OS crash or power loss can lose the read-audit rows " +
-	"written since the last sync (no time bound on SQLite); set audit_durability: strict to wait for the disk sync"
+// sqliteStandardAuditDurabilityMeaningFormat is standard's meaning on SQLite
+// (ADR-112 Amendment 7): only read audits are relaxed. The %s is the
+// effective audit_sync_interval, which bounds the window (Amendment 8,
+// Decision 1).
+const sqliteStandardAuditDurabilityMeaningFormat = "committed before every disclosure; secret mutations and their audit " +
+	"rows are synced to disk, successful read audits are synced within audit_sync_interval (%s): an OS crash or power " +
+	"loss can lose up to about that long of read-audit rows; set audit_durability: strict to wait for the disk sync"
+
+// AuditSyncIntervalSettingName is the dotted path of audit_sync_interval.
+const AuditSyncIntervalSettingName = "storage.database.audit_sync_interval"
+
+// DefaultAuditSyncInterval, MinAuditSyncInterval and MaxAuditSyncInterval are
+// audit_sync_interval's default and bounds. The default matches PostgreSQL
+// standard's window (Amendment 3); below the minimum the task is an fsync
+// loop, above the maximum the window stops being comparable to PostgreSQL's.
+const (
+	DefaultAuditSyncInterval = 500 * time.Millisecond
+	MinAuditSyncInterval     = 10 * time.Millisecond
+	MaxAuditSyncInterval     = 5 * time.Second
+)
 
 // isSQLiteStorageType reports whether storageType names the SQLite backend.
 func isSQLiteStorageType(storageType string) bool {
@@ -281,6 +308,41 @@ func (d *DatabaseConfig) validateAuditDurability() error {
 	return err
 }
 
+// parseAuditSyncInterval validates an explicit audit_sync_interval. "" means
+// unset (the default).
+func parseAuditSyncInterval(v string) (time.Duration, error) {
+	if v == "" {
+		return DefaultAuditSyncInterval, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %q is not a duration (e.g. 500ms): %w", AuditSyncIntervalSettingName, v, err)
+	}
+	if d < MinAuditSyncInterval || d > MaxAuditSyncInterval {
+		return 0, fmt.Errorf("%s: %s is outside the allowed range %s to %s", AuditSyncIntervalSettingName, d,
+			MinAuditSyncInterval, MaxAuditSyncInterval)
+	}
+	return d, nil
+}
+
+// validateAuditSyncInterval is Validate's check for audit_sync_interval
+// (ADR-112 Amendment 8, Decision 1): a duration in range, and set only where
+// it does something, SQLite at audit_durability standard. Anywhere else it
+// refuses to start rather than be silently ignored: an operator who sets it on
+// PostgreSQL or SQLite strict believes in a bound nothing enforces.
+func (d *DatabaseConfig) validateAuditSyncInterval(storageType string) error {
+	if d.AuditSyncInterval == "" {
+		return nil
+	}
+	st := d.EffectiveAuditDurability(storageType)
+	if !st.SQLite || st.Level != AuditDurabilityStandard {
+		return fmt.Errorf("%s applies only to storage.type local/sqlite with audit_durability: standard "+
+			"(this config: storage.type %q, audit_durability %s); remove it", AuditSyncIntervalSettingName, storageType, st.Level)
+	}
+	_, err := parseAuditSyncInterval(d.AuditSyncInterval)
+	return err
+}
+
 // AuditDurabilityStatus is the effective audit durability of one loaded
 // config, the single source of truth the storage factory, the start-up line,
 // admin validate, the posture report, the settings diff and GET /system/info
@@ -294,6 +356,10 @@ type AuditDurabilityStatus struct {
 	// SQLite is true when the backend is SQLite, where standard relaxes read
 	// audits only (ADR-112 Amendment 7) and Meaning says so.
 	SQLite bool
+	// SyncInterval is the effective audit_sync_interval: how often, at most,
+	// the -wal sync task makes pending read-audit commits durable (ADR-112
+	// Amendment 8, Decision 1). Non-zero only for SQLite at standard.
+	SyncInterval time.Duration
 }
 
 // EffectiveAuditDurability computes the effective level for storageType:
@@ -311,7 +377,13 @@ func (d *DatabaseConfig) EffectiveAuditDurability(storageType string) AuditDurab
 	explicit := err == nil && level != ""
 	if isSQLiteStorageType(storageType) {
 		if explicit && level == AuditDurabilityStandard {
-			return AuditDurabilityStatus{Level: AuditDurabilityStandard, Explicit: true, SQLite: true}
+			interval, ierr := parseAuditSyncInterval(d.AuditSyncInterval)
+			if ierr != nil {
+				// Refused by Validate; a config that skipped it gets the
+				// default bound rather than none.
+				interval = DefaultAuditSyncInterval
+			}
+			return AuditDurabilityStatus{Level: AuditDurabilityStandard, Explicit: true, SQLite: true, SyncInterval: interval}
 		}
 		return AuditDurabilityStatus{Level: AuditDurabilityStrict, Explicit: explicit, SQLite: true}
 	}
@@ -341,7 +413,7 @@ func (s AuditDurabilityStatus) StartupLine() string {
 // Meaning is the level's operator-facing meaning on this status's backend.
 func (s AuditDurabilityStatus) Meaning() string {
 	if s.SQLite && s.Level == AuditDurabilityStandard {
-		return sqliteStandardAuditDurabilityMeaning
+		return fmt.Sprintf(sqliteStandardAuditDurabilityMeaningFormat, s.SyncInterval)
 	}
 	return s.Level.Meaning()
 }
@@ -416,6 +488,11 @@ func validateStorageSection(c *Config) error {
 	// ADR-112 Amendment 3: a known level, no conflict with the deprecated
 	// alias, and standard only on PostgreSQL (a SQLite backend refuses it).
 	if err := c.Storage.Database.validateAuditDurability(); err != nil {
+		return err
+	}
+	// ADR-112 Amendment 8, Decision 1: audit_sync_interval in range, and only
+	// on SQLite standard.
+	if err := c.Storage.Database.validateAuditSyncInterval(c.Storage.Type); err != nil {
 		return err
 	}
 	// ADR-112 Amendment 4: a compliance profile refuses insecure_audit_skip_reads.

@@ -506,11 +506,16 @@ rolls the database's metadata back below the witness and deletes rows, so that o
 certifies the tail. **It cannot run natively on PostgreSQL, and what is missing is the witness itself.**
 `wireAuditHighWaterWitness` (`server/wire_audit.go`) sets the witness path only for `storage.type`
 `local` or `sqlite`, from the database file's path (`auditverify.WitnessPath(dbPath)`, a file "sibling to
-the database"); a PostgreSQL install has no database file to put one next to, and nothing writes one.
-[audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md) section 8 ("Whole-trail rollback") already says what that
-means ("PostgreSQL ... Not detected"). The comment in that function gives as its reason that PostgreSQL
-installs "have no `admin restore` path"; section 2 above shows they do, so the reason is stale even though
-the behaviour is documented.
+the database"); a PostgreSQL install has no database file to put one next to, and the running server writes
+none. (`admin restore` on PostgreSQL does keep a witness beside the first key file, but only a restore
+writes it and `accept-loss` does not read it on PostgreSQL: a restore-time lower bound, not a witness of the
+running trail.) **On PostgreSQL a whole-trail rollback (the restore of an older consistent copy of the
+whole database while no server runs) is not detected: `audit verify` reads `VALID` afterwards, and
+accept-loss step 6 does not run.** [audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md)
+section 8 ("Whole-trail rollback") and [known-limitations.md](../operator/known-limitations.md) ("PostgreSQL
+has no audit high-water witness") say the same. The comment in that function used to give as its reason
+that PostgreSQL installs "have no `admin restore` path"; section 2 above shows they do, and the comment was
+corrected on main (`364ded180`, #5016).
 
 What changed in the drill: the skip is no longer taken on trust. After steps 1 to 5 (server running,
 checkpoints, a seal, `rotate-kek`) the drill runs `find <instance directory> -name
@@ -523,10 +528,12 @@ its leg (the SQLite leg is the model). On this run:
 SKIP postgres: step 6 (witness above the database): PostgreSQL installs have no host witness file (checked above); the property is SQLite only ...
 ```
 
-To run step 6 on PostgreSQL the product needs a witness location for PostgreSQL installs (a data
-directory or a config key) and the wiring and `admin restore` / `accept-loss` reads that follow from it.
-That is a change in `server/` and `internal/auditverify`, outside this pass; it is a product decision, not
-a test gap.
+To run step 6 on PostgreSQL the product needs a witness location for PostgreSQL installs and the wiring
+and `admin restore` / `accept-loss` reads that follow from it. Andrei decided on 2026-12-02 (#5005) to keep
+the witness SQLite only until that location had a design; the design is
+[ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) (Accepted 2026-12-03, published audit
+anchors in an operator-chosen directory; Amendment 1 Proposed). **None of it is built yet**: step 4 of its
+implementation plan gives this drill a PostgreSQL leg for step 6. Tracked in #5016.
 
 Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
 

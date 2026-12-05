@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-// migratecheck's main.go is excluded from every default build (//go:build ignore),
-// so its own tests do not run under `go test ./...`. This keeps its list of columns
-// a restore deliberately does not carry over in step with the docs that name them
-// (#4923: secret_versions.cache_epoch was missing from both).
+// migratecheck's own tests (scripts/migrate/migratecheck/main_test.go) check what the
+// list does to a comparison. This keeps its list of columns a restore deliberately
+// does not carry over in step with the docs that name them (#4923:
+// secret_versions.cache_epoch was missing from both).
 func TestMigratecheckDeliberateColumns_AreDocumented(t *testing.T) {
 	root := repoRoot(t)
 	src, err := os.ReadFile(filepath.Join(root, "scripts/migrate/migratecheck/main.go"))

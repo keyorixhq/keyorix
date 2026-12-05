@@ -435,9 +435,13 @@ docker compose run --rm -v "$PWD/keyorix-backup-YYYY-MM-DD.tar.gz:/tmp/backup.ta
 docker compose up -d
 ```
 
-On the same host, restoring an older backup also needs `--allow-rollback` (see
-"Version-skipping upgrades" below); [operator/upgrade-rollback.md](operator/upgrade-rollback.md)
-§4B is this procedure as a verified rollback. A restore you interrupted yourself is the
+On SQLite, on the same host, restoring an older backup may also need `--allow-rollback`
+(see "Version-skipping upgrades" below); PostgreSQL has no audit high-water witness, so
+into an emptied database it is not asked for. [UPGRADING.md](UPGRADING.md) §7 states
+which case applies, including the v0.97.0 binary, which cannot restore in place over a
+database a later build has started against;
+[operator/upgrade-rollback.md](operator/upgrade-rollback.md) §4B is this procedure as a
+verified rollback. A restore you interrupted yourself is the
 exception, see "If the restore is interrupted" below.
 
 **Recovery point (RPO).** The recovery point is the backup itself: a restore
@@ -506,10 +510,9 @@ After a manual restore, run `docker compose run --rm backend ./keyorix-server ad
 config that points at an empty PostgreSQL database: same commands and code path as any
 other restore, no separate migration tool (`docs/design-b3-backup-v2.md` §8). It works
 for any archive a v2-writing binary produced. An archive from an *older* release that
-only wrote the v1 (physical, SQLite-only) format can only restore into SQLite: restore
-it there first with the current binary (a v1 archive carries no signature, so restore
-refuses it unless you pass `--accept-unsigned-v1`; see `docs/UPGRADING.md` section 4), take a
-fresh backup of that, and restore *that* into Postgres.
+only wrote the v1 (physical, SQLite-only) format is refused: it carries no signature and
+this binary no longer reads it. Restore it with a release that still reads v1 into an
+intermediate SQLite database, take a v2 backup of that, and restore *that* into Postgres.
 
 **Verified procedure** (`scripts/migrate/sqlite-to-pg-check.sh`, see
 [operator/drill-sqlite-to-postgres.md](operator/drill-sqlite-to-postgres.md), exercises
@@ -625,8 +628,10 @@ against and cannot be protected by this mechanism alone (see
 externally-anchored check independent of the restoring host's own state is
 designed in §6.4 but not yet implemented).
 
-For a genuine disaster-recovery restore of an intentionally older backup,
-pass `--allow-rollback`. This proceeds, but writes an explicit audit event
+For a genuine disaster-recovery restore of an intentionally older backup that
+this refusal stops, pass `--allow-rollback` (SQLite: the witness exists only
+there, and advances only when a signed checkpoint is certified; PostgreSQL has none,
+[known-limitations.md](operator/known-limitations.md)). This proceeds, but writes an explicit audit event
 to the restored database (once its chain is writable again) recording how
 many events behind the restore went — there is no silent, warning-only
 path.

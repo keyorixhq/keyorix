@@ -45,7 +45,7 @@ import (
 
 // exemptCeiling is the number of exempt rows at the time the lint was added. Lower it
 // as rows are removed; raising it needs a reason in review.
-const exemptCeiling = 458
+const exemptCeiling = 448
 
 const fuzzingDir = "../fuzzing"
 

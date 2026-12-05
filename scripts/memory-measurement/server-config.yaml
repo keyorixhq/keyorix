@@ -1,0 +1,31 @@
+# Server config of the container the memory-measurement harness runs (container_env.py
+# copies this file to the container's /app/keyorix.yaml). It matches the shipped Helm
+# chart's default storage backend: SQLite (storage.type: local).
+#
+# ADR-126 2.7: a listener without TLS on a non-loopback address is refused unless the
+# certificate source is declared. Inside the container the listener must bind 0.0.0.0 (a
+# loopback bind would not be reachable through the published port), so `proxy` makes the
+# server answer only loopback and server.http.trusted_proxies, and container_env.py
+# publishes the port on the host's 127.0.0.1 only. Docker's default address pools are all
+# inside 172.16.0.0/12 and the host reaches a published port from the bridge gateway; if
+# your daemon uses another pool (daemon.json "default-address-pools"), list that network.
+storage:
+  type: local
+  database:
+    path: data/keyorix.db
+  encryption:
+    enabled: true
+    dek_path: keys/dek.key
+    salt_path: keys/kek.salt
+server:
+  certificates:
+    source: proxy
+  http:
+    enabled: true
+    host: "0.0.0.0"
+    port: 8080
+    trusted_proxies:
+      - "172.16.0.0/12"
+locale:
+  language: en
+  fallback_language: en
