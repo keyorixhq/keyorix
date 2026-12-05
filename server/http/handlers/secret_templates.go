@@ -216,7 +216,9 @@ func (h *SecretTemplateHandler) Apply(w http.ResponseWriter, r *http.Request) {
 		case strings.Contains(msg, errNotFound):
 			sendError(w, "NotFound", errSecretTemplateNotFound, http.StatusNotFound, nil)
 			return
-		case strings.Contains(msg, "invalid classification"):
+		case errors.Is(err, core.ErrSecretInvalidInput):
+			// core's typed refusal; a storage error core wrapped can contain the
+			// same words, so the text is never the test.
 			sendError(w, "Error", msg, http.StatusBadRequest, nil)
 			return
 		default:
