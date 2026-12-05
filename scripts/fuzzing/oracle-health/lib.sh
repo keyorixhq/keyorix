@@ -100,10 +100,43 @@ oh_markers_match() {
 	return 0
 }
 
+# oh_marker_in_control <control-logfile> <markers>: the control run is the harness
+# UNMODIFIED and green, so a marker already in its log cannot tell the planted
+# defect's failure from any other failure (a generic "--- FAIL" or "FAIL" that a
+# passing test logs, the last element of the PKG path that `go test` prints on its
+# "ok" line, a test name). Prints the first such marker (' || '-separated, fixed
+# string, like oh_markers_match) and succeeds; fails when none of them occurs.
+# ANY marker counts, not all: the runner requires every marker in the planted log, but
+# one that the control already prints proves nothing on its own. An empty part
+# matches every log and is reported as <empty>. Not applied to KIND=selftest, whose
+# single passing run must contain its markers by design.
+oh_marker_in_control() {
+	local log=$1 rest=$2 m
+	[ -n "$rest" ] || return 1
+	while [ -n "$rest" ]; do
+		case $rest in
+		*' || '*)
+			m=${rest%%' || '*}
+			rest=${rest#*' || '}
+			;;
+		*)
+			m=$rest
+			rest=
+			;;
+		esac
+		if grep -qF -- "$m" "$log"; then
+			printf '%s\n' "${m:-<empty>}"
+			return 0
+		fi
+	done
+	return 1
+}
+
 # oh_verdict <control> <planted> <known_blind>
 #   control: PASS FAIL SKIP ERROR NA (selftest entries have no separate control: NA)
 #   planted: DETECTED (failed and every marker present) WRONGFAIL (failed, marker
-#            missing) PASS SKIP ERROR NOAPPLY
+#            missing, or a marker was already in the passing control log) PASS SKIP
+#            ERROR NOAPPLY
 # Prints "<VERDICT> <ok|bad>"; ok means the entry does not fail the run.
 oh_verdict() {
 	local control=$1 planted=$2 blind=${3:-}

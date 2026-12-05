@@ -93,6 +93,49 @@ setup() {
 	[ "$status" -ne 0 ]
 }
 
+# ---- oh_marker_in_control ---------------------------------------------------
+
+@test "control markers: a generic banner already in the passing control log is reported" {
+	printf '=== RUN   FuzzX\n    x_test.go:7: injected FAIL path handled\n--- PASS: FuzzX (0.00s)\nPASS\n' >"$T/c"
+	run oh_marker_in_control "$T/c" "--- FAIL || FAIL"
+	[ "$status" -eq 0 ]
+	[ "$output" = "FAIL" ]
+}
+
+@test "control markers: the last element of the PKG path is in the ok line, so it is reported" {
+	printf -- '--- PASS: FuzzX (0.00s)\nPASS\nok  \texample.com/repo/pkg/widget\t0.01s\n' >"$T/c"
+	run oh_marker_in_control "$T/c" "widget"
+	[ "$status" -eq 0 ]
+	[ "$output" = "widget" ]
+}
+
+@test "control markers: ANY marker in the control log counts, not only all of them" {
+	printf -- '--- PASS: FuzzX (0.00s)\nPASS\nsaw ORACLE FIRED earlier\n' >"$T/c"
+	run oh_marker_in_control "$T/c" "never printed || ORACLE FIRED"
+	[ "$status" -eq 0 ]
+	[ "$output" = "ORACLE FIRED" ]
+}
+
+@test "control markers: specific markers the control never prints are not reported" {
+	printf -- '=== RUN   FuzzX\n--- PASS: FuzzX (0.00s)\nPASS\n' >"$T/c"
+	run oh_marker_in_control "$T/c" "invariant 6: interrupted migration || M4 SUBJECT"
+	[ "$status" -ne 0 ]
+	[ -z "$output" ]
+}
+
+@test "control markers: fixed strings, an empty marker list is not a hit, an empty part is" {
+	printf -- 'allocated 5 bytes (limit 3)\nPASS\n' >"$T/c"
+	run oh_marker_in_control "$T/c" "allocated .* bytes"
+	[ "$status" -ne 0 ]
+	run oh_marker_in_control "$T/c" "allocated 5 bytes (limit 3)"
+	[ "$status" -eq 0 ]
+	run oh_marker_in_control "$T/c" ""
+	[ "$status" -ne 0 ]
+	run oh_marker_in_control "$T/c" "x ||  || y"
+	[ "$status" -eq 0 ]
+	[ "$output" = "<empty>" ]
+}
+
 # ---- oh_classify_run --------------------------------------------------------
 
 @test "classify: passing run, failing run" {
@@ -198,6 +241,7 @@ EOF
 if grep -q 'Guard = false' a.go && [ -z "$STUB_BLIND" ]; then
 	echo "--- FAIL: FuzzX (0.00s)"; echo "    x_test.go:1: ORACLE FIRED"; echo FAIL; exit 1
 fi
+[ -z "$STUB_PASS_LINE" ] || echo "$STUB_PASS_LINE"
 echo "=== RUN   FuzzX"; echo "--- PASS: FuzzX (0.00s)"; echo PASS; exit 0
 EOF
 	chmod +x "$T/bin/go"
@@ -336,3 +380,56 @@ selftest_entry() {
 	[[ "$output" == *"e1"*"PASS"*"DETECTED"* ]]
 	[ -f "$T/work/e1/testdata/fuzz/FuzzX/replay-1" ]
 }
+
+# set_marker <MARKERS value> [PKG]: rewrite e1's marker (and package) and commit it.
+set_marker() {
+	local conf="$R/scripts/fuzzing/oracle-health/entries.d/e1.conf"
+	printf 'PKG=%s\nRUN=^FuzzX$\nMARKERS=%s\n' "${2:-./.}" "$1" >"$conf"
+	git -C "$R" add -A
+	git -C "$R" -c user.email=t@t -c user.name=t commit -q -m marker
+}
+
+@test "runner: a generic marker the passing control already prints is WRONG-MARKER, and the plant is not run" {
+	make_repo
+	set_marker "FAIL"
+	run env STUB_PASS_LINE='    x_test.go:7: injected FAIL path handled' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"e1"*"WRONG-MARKER"*"marker already in the passing control log: FAIL"* ]]
+	[[ "$output" != *"DETECTED"* ]]
+	[[ "$output" == *"plant not run"* ]]
+	[ -f "$T/work/e1.control.log" ]
+	grep -qF 'injected FAIL path handled' "$T/work/e1.control.log"
+}
+
+@test "runner: the last element of the PKG path as marker is WRONG-MARKER" {
+	make_repo
+	set_marker "widget" "./pkg/widget"
+	run env STUB_PASS_LINE=$'ok  \texample.com/repo/pkg/widget\t0.00s' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"WRONG-MARKER"*"marker already in the passing control log: widget"* ]]
+}
+
+@test "runner: one of several markers already in the control log is enough" {
+	make_repo
+	set_marker "ORACLE FIRED || FAIL"
+	run env STUB_PASS_LINE='note: FAIL injection is expected' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"WRONG-MARKER"*"control log: FAIL"* ]]
+}
+
+@test "runner: a specific marker that only the planted run prints stays DETECTED even when the control logs other text" {
+	make_repo
+	run env STUB_PASS_LINE='    x_test.go:7: injected FAIL path handled' PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"e1"*"PASS"*"DETECTED"* ]]
+	[[ "$output" != *"WRONG-MARKER"* ]]
+}
+
+@test "runner: a self-test entry is not subject to the control-log check (its passing run holds its markers)" {
+	make_repo
+	selftest_entry "printf -- '--- PASS: TestWanted (0.00s)\nPASS\n'" "--- PASS: TestWanted"
+	run bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"s1"*"DETECTED"* ]]
+}
+
