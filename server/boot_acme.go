@@ -73,8 +73,12 @@ func serveACME(ctx context.Context, cfg *config.Config, src *acmecert.Source) er
 	servercert.UseACME(src.GetCertificate)
 	helperAddr := ""
 	if src.Challenge() == acmecert.ChallengeHTTP01 {
-		helperAddr = net.JoinHostPort(cfg.Server.HTTP.BindHost(), acmeHTTP01Port)
-		ln, err := net.Listen("tcp", helperAddr)
+		// Same host as the HTTPS listener, port 80, through bindListener (the
+		// one place package main opens a TCP listener).
+		helperInst := cfg.Server.HTTP
+		helperInst.Port = acmeHTTP01Port
+		helperAddr = helperInst.ListenAddr()
+		ln, err := bindListener(helperInst)
 		if err != nil {
 			return fmt.Errorf("the HTTP-01 helper cannot listen on %s (%v): the ACME CA validates HTTP-01 on port 80, so give the server that port "+
 				"(for example CAP_NET_BIND_SERVICE), or set server.http.port to 443 to use TLS-ALPN-01 on the HTTPS listener", helperAddr, err)
