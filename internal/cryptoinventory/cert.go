@@ -72,6 +72,11 @@ func certificatesFromPEM(data []byte, limit int) ([]CertInfo, error) {
 	return out, nil
 }
 
+// DescribeCertificate returns the public metadata of an already parsed
+// certificate, for a certificate that is held in memory rather than in a file
+// (the leaf a listener serves).
+func DescribeCertificate(c *x509.Certificate) CertInfo { return certInfo(c) }
+
 func certInfo(c *x509.Certificate) CertInfo {
 	ci := CertInfo{
 		SubjectName:        c.Subject.String(),

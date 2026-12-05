@@ -19,6 +19,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/cryptoinventory"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/version"
 	"github.com/keyorixhq/keyorix/server/middleware"
@@ -83,11 +84,46 @@ func MakeCryptoInventoryHandler(cfg *config.Config, coreService *core.KeyorixCor
 			w.Header().Set("Content-Type", "application/vnd.cyclonedx+json; version=1.6")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Content-Disposition", `attachment; filename="crypto-inventory.cbom.json"`)
-			_, _ = w.Write(body)
+			_, _ = w.Write(body) // nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- body is CBOM JSON from inv.CBOM(), served as application/vnd.cyclonedx+json with nosniff, never HTML
 			return
 		}
 		sendSuccess(w, inv, "")
 	}
+}
+
+// transportInventoryInput describes the server's own certificates for the sources
+// whose certificate is not the listeners' cert_file (ADR-126 2.12): one entry per
+// enabled TLS listener (servercert.EnabledTLSListeners, the same reader the
+// transport-certificate control walks), each read from that listener's live
+// certificate source (servercert.ServedLeafOf), so the algorithm, key size and
+// not-after are those of the certificate being served there. Public data only;
+// the key is never opened. Nil for the legacy and acme sources; one entry with no
+// listener for proxy.
+func transportInventoryInput(cfg *config.Config) []cryptoinventory.TransportInput {
+	src := cfg.Server.Certificates.Source
+	switch src {
+	case config.CertSourceProxy:
+		return []cryptoinventory.TransportInput{{Source: src}}
+	case config.CertSourcePrivateCA, config.CertSourceBYO:
+	default:
+		return nil
+	}
+	storage := "private CA leaf held in memory and renewed in place; no certificate or key file; the CA is in the database"
+	if src == config.CertSourceBYO {
+		storage = "certificate " + cfg.Server.Certificates.BYO.CertFile + "; private key " + cfg.Server.Certificates.BYO.KeyFile
+	}
+	var out []cryptoinventory.TransportInput
+	for _, listener := range servercert.EnabledTLSListeners(cfg) {
+		t := cryptoinventory.TransportInput{Source: src, Listener: listener, Storage: storage}
+		if leaf, err := servercert.ServedLeafOf(listener); err != nil {
+			t.Err = transportSourceErrText(listener, err)
+		} else {
+			ci := cryptoinventory.DescribeCertificate(leaf)
+			t.Leaf = &ci
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // cryptoInventoryPolicy overlays the configured values on the documented defaults.
@@ -133,6 +169,7 @@ func cryptoInventoryInputs(ctx context.Context, cfg *config.Config, coreService 
 
 	// A listener that is switched off holds no live certificate, whatever its
 	// tls block says.
+	tlsOn := false
 	for _, l := range []struct {
 		name string
 		inst config.ServerInstanceConfig
@@ -140,8 +177,20 @@ func cryptoInventoryInputs(ctx context.Context, cfg *config.Config, coreService 
 		if !l.inst.Enabled || !l.inst.TLS.Enabled {
 			continue
 		}
+		tlsOn = true
 		t := l.inst.TLS
 		in.TLS = append(in.TLS, cryptoinventory.TLSInput{Name: l.name, CertFile: t.CertFile, KeyFile: t.KeyFile, AutoCert: t.AutoCert})
+	}
+	// Under proxy the listeners usually serve cleartext behind the proxy; the
+	// inventory still notes that TLS ends there.
+	if tlsOn || cfg.Server.Certificates.Source == config.CertSourceProxy {
+		in.Transport = transportInventoryInput(cfg)
+		if cfg.Server.Certificates.Source == config.CertSourcePrivateCA || cfg.Server.Certificates.Source == config.CertSourceBYO {
+			// The listeners' own cert_file entries are not what is served under
+			// private-ca (no files) or byo (the byo pair): the live entry of each
+			// listener replaces them.
+			in.TLS = nil
+		}
 	}
 
 	if cfg.OIDC.Enabled {

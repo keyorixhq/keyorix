@@ -326,6 +326,11 @@ type CompliancePosture struct {
 	Risk             RiskPosture             `json:"risk"`
 	Certificates     CertificatePosture      `json:"certificates"`
 	SupplyChain      SupplyChainPosture      `json:"supply_chain"`
+	// TransportCertificate is what the server reports about its own certificate, for
+	// the transport-certificate control only. It is not part of the wire shape (the
+	// control's verdict is, as a row of the control matrix); nil when this process
+	// has no observer.
+	TransportCertificate *TransportCertificateObservation `json:"-"`
 	// Degraded is true when one or more sub-rollups below could not be queried — the
 	// zero/clean values they carry are UNKNOWN, not verified-clean. An evidence pack
 	// consumer must treat a degraded snapshot as incomplete, not passing.
@@ -683,6 +688,10 @@ func (c *KeyorixCore) compliancePostureFromSnapshot(ctx context.Context, snap *c
 
 	// Certificate hygiene from the cached cert expiry (ADR-056).
 	p.Certificates = c.certificatePosture(ctx, p)
+
+	// The certificate the server itself serves (ADR-126 2.12), for the
+	// transport-certificate control.
+	p.TransportCertificate = c.observeTransportCertificate()
 
 	// Data-retention windows (A.5.33).
 	rp := c.retentionPolicy

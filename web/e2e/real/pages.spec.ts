@@ -257,6 +257,34 @@ test('demo seed: the anomaly view lists no high-severity alert', async () => {
     await expect(page.locator('tbody tr').getByText(/^(high|critical)$/i)).toHaveCount(0);
 });
 
+// TLS-BOOTSTRAP-10 (ADR-126 2.12, #5080): the Compliance page shows a tile for the
+// server's own certificate and a matrix row for the same control. Whatever TLS mode the
+// server under test runs (the smoke server and the demo differ), both must exist and tell
+// the same story: a Pass row is a "Valid" tile, a Gap row is a "Gap" or "Deviation" tile (the
+// upgrade grace period), an Unknown row an "Unknown" tile, a Not-configured row an "N/A" tile.
+test('compliance: the server transport certificate tile and its control row agree', async () => {
+    const page = shared;
+    await page.goto('/compliance');
+    await page.waitForLoadState('networkidle', { timeout: 15_000 });
+
+    const row = page.getByRole('listitem').filter({ hasText: 'Server transport certificate' });
+    await expect(row).toHaveCount(1);
+    const badge = (await row.locator('span').first().innerText()).trim();
+
+    const tile = page.locator('div.rounded-lg').filter({ hasText: 'Server transport certificate' });
+    await expect(tile).toHaveCount(1);
+    const value = (await tile.locator('div.text-lg').innerText()).trim();
+
+    const expected: Record<string, string[]> = {
+        Pass: ['Valid'],
+        Gap: ['Gap', 'Deviation'],
+        Unknown: ['Unknown'],
+        'N/A': ['N/A'],
+    };
+    expect(expected[badge], `matrix badge ${badge} has no known tile value`).toBeDefined();
+    expect(expected[badge], `tile says ${value} while the matrix row says ${badge}`).toContain(value);
+});
+
 // WEB-SA-1: the Service Accounts feature was retired (docs/adr-113-retire-
 // legacy-service-accounts.md) -- its page and API client were deleted, but
 // an old bookmark/link to either admin URL must redirect to Machine
