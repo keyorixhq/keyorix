@@ -46,8 +46,7 @@ scenario23_sqlite.sh <server-bin> <cli-bin> [work-dir]
 ## scenario_version_skip_postgres.sh
 
 design-b3-backup-v2.md §11.1/H6's version-skipping upgrade proof: `admin backup`
-with a REAL OLD release binary (v0.95.0 or v0.94.0, SQLite — that's all the v1
-physical format ever supported), then HEAD gets that data into a REAL, separate
+with a REAL OLD release binary that writes the v2 format (v0.95.3 or later, SQLite), then HEAD gets that data into a REAL, separate
 Postgres database, then proves secrets decrypt identically, the audit chain
 verifies, and authz answers (both an ALLOWED and a DENIED probe) match what the
 old binary computed for the identical stored grants.
@@ -59,12 +58,9 @@ scenario_version_skip_postgres.sh <old-server-bin> <old-cli-bin> \
 
 - `<postgres-dsn>` must point at an EMPTY, dedicated Postgres database — restore
   refuses a non-empty target by design.
-- The OLD binary's `admin backup` writes the v1 (physical, SQLite-only) format —
-  v1 archives can only restore into SQLite (design §3.6 decision 3; there is no
-  "raw SQLite file bytes" equivalent on Postgres). The script proves the real
-  operator procedure this implies: HEAD restores the v1 archive into an
-  intermediate SQLite database first, takes a fresh v2 backup of THAT, and
-  restores the v2 archive into Postgres — the actual SQLite→Postgres leg.
+- The OLD binary's `admin backup` must write the v2 (logical) format: HEAD no longer reads
+  the retired v1 format (KFZ-2026-186), and the script stops with a message if it meets
+  one. A v2 archive restores into Postgres directly, so there is no intermediate SQLite hop.
 - Download an old release binary once via `gh release download <version> -R
   keyorixhq/keyorix -p "keyorix-server_<os>_<arch>"` (and the matching
   `keyorix_<os>_<arch>` CLI) — deliberately not automated in this script itself,

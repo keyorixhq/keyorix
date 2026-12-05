@@ -36,8 +36,8 @@
 // What this harness does NOT verify:
 //   - PostgreSQL: SQLite only (no KEYORIX_TEST_PG_DSN wiring here); the metamorphic
 //     fuzzer covers the PG restore path when a DSN is present.
-//   - Real old *binary* output (see provenance above) and the v1 physical format
-//     (readBackupArchive, covered by FuzzReadBackupArchive / TestAdminRestore_V0953Archive).
+//   - Real old *binary* output (see provenance above) and the retired v1 physical
+//     format (refused outright: TestAdminRestore_RelabelledV1Archive_IsRefused).
 //   - The manifest HMAC signature gate's refuse path in isolation (manifest_sign_fuzz_test.go).
 //   - Anything about on-disk physical layout beyond "no half-restored rows."
 package admin
