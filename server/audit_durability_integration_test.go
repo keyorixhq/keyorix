@@ -112,6 +112,10 @@ func TestAuditDurability_SQLiteStandardBootsEndToEnd(t *testing.T) {
 			for _, want := range []string{
 				"INFO: audit durability: standard (committed before every disclosure; secret mutations and their audit rows are synced to disk",
 				"successful secret-read audits commit on a dedicated synchronous=NORMAL connection; every other transaction stays synchronous=FULL",
+				// ADR-112 Amendment 8, Decision 1: the window is bounded and
+				// the line says by what.
+				"successful read audits are synced within audit_sync_interval (500ms)",
+				"audit_sync_interval 500ms: pending read-audit commits are made durable (fsync of the -wal file)",
 			} {
 				if !strings.Contains(string(serverLog), want) {
 					t.Errorf("a SQLite boot at standard must log %q. Server log was:\n%s", want, serverLog)
@@ -137,6 +141,37 @@ func TestAuditDurability_SQLiteStandardBootsEndToEnd(t *testing.T) {
 				t.Errorf("expected a VALID verdict from verify-audit, got:\n%s", verifyOut)
 			}
 		})
+	}
+}
+
+// TestAuditSyncInterval_RefusedOnSQLiteStrictByTheRealBinary: the real
+// binary refuses storage.database.audit_sync_interval on a SQLite install at
+// strict (the default), where nothing would read it (ADR-112 Amendment 8,
+// Decision 1), and accepts it at standard.
+func TestAuditSyncInterval_RefusedOnSQLiteStrictByTheRealBinary(t *testing.T) {
+	bin := buildServerBinary(t)
+	dir := t.TempDir()
+	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-audit-sync-interval")
+	if out, err := runAdmin(t, bin, dir, env, "init", "--dev", "--config", "./keyorix.yaml"); err != nil {
+		t.Fatalf("admin init failed: %v\n%s", err, out)
+	}
+	cfgPath := filepath.Join(dir, "keyorix.yaml")
+	addDatabaseLineToConfig(t, cfgPath, "audit_sync_interval: 200ms")
+	out, err := runAdmin(t, bin, dir, env, "validate", "--config", "./keyorix.yaml")
+	if err == nil || !strings.Contains(out, "audit_sync_interval applies only to storage.type local/sqlite with audit_durability: standard") {
+		t.Fatalf("admin validate must refuse audit_sync_interval at strict; err=%v output:\n%s", err, out)
+	}
+	addDatabaseLineToConfig(t, cfgPath, "audit_durability: standard")
+	adminEncryptionInit(t, bin, dir, env)
+	if out, err := runAdmin(t, bin, dir, env, "migrate", "--config", "./keyorix.yaml"); err != nil {
+		t.Fatalf("admin migrate failed: %v\n%s", err, out)
+	}
+	out, err = runAdmin(t, bin, dir, env, "validate", "--config", "./keyorix.yaml")
+	if err != nil {
+		t.Fatalf("admin validate must accept audit_sync_interval at standard: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "within audit_sync_interval (200ms)") {
+		t.Errorf("admin validate must state the effective interval. Output:\n%s", out)
 	}
 }
 
