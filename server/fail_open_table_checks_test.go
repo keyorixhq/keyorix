@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
+	"github.com/keyorixhq/keyorix/internal/upgradegrace"
 )
 
 // closedBootstrappedDB is a migrated database whose connection is closed:
@@ -52,8 +53,8 @@ func TestRefuseKeyGenerationOverEncryptedData_FreshDatabaseAllows(t *testing.T) 
 
 // An unreadable database is not a fresh install and grants no grace period.
 func TestADR112StateFromDB_UnreadableDatabaseFailsClosed(t *testing.T) {
-	st := adr112StateFromDB(closedBootstrappedDB(t))
-	if !st.failClosed {
+	st := upgradegrace.FromDB(closedBootstrappedDB(t))
+	if !st.FailClosed {
 		t.Fatalf("unreadable database: state %+v, want failClosed", st)
 	}
 }
