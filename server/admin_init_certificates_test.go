@@ -177,7 +177,7 @@ func TestAdminInitCertificates_RefusalsWriteNothing(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"acme", []string{"--certificates", "acme", "--name", "keyorix.example.com"}, "acme is not available"},
+		{"acme without a name", []string{"--certificates", "acme"}, "--certificates acme needs --name"},
 		{"name without a mode", []string{"--name", "keyorix.lab.example"}, "--name needs --certificates"},
 		{"wildcard", []string{"--certificates", "private-ca", "--name", "*.lab.example"}, "wildcard"},
 		{"proxy without proxies", []string{"--certificates", "proxy"}, "trusted_proxies"},
