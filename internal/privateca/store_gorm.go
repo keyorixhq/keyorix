@@ -76,6 +76,45 @@ func (s *GormStore) InsertIfAbsent(ctx context.Context, r *CARow) error {
 	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&m).Error
 }
 
+// Replace deletes del (each only while its id, root and issuer certificates are
+// unchanged) and inserts ins in one transaction (RotationStore).
+func (s *GormStore) Replace(ctx context.Context, del, ins []*CARow) error {
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, r := range del {
+			res := tx.Where("id = ? AND root_cert_der = ? AND issuer_cert_der = ?", r.ID, r.RootCertDER, r.IssuerCertDER).Delete(&models.TLSCA{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return ErrRowChanged
+			}
+		}
+		for _, r := range ins {
+			m, err := toModel(r)
+			if err != nil {
+				return err
+			}
+			// A plain insert: a row with this id must not exist any more.
+			if err := tx.Create(&m).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func toModel(r *CARow) (models.TLSCA, error) {
+	names, err := json.Marshal(r.Names)
+	if err != nil {
+		return models.TLSCA{}, err
+	}
+	return models.TLSCA{
+		ID: r.ID, RootCertDER: r.RootCertDER, IssuerCertDER: r.IssuerCertDER, IssuerKeyEnc: r.IssuerKeySealed,
+		Names: string(names), RootKeyMode: r.RootKeyMode, RootKeyExportPath: r.RootKeyExportPath,
+		CreatedAudited: r.CreatedAudited, CreatedAt: r.CreatedAt,
+	}, nil
+}
+
 // MarkCreatedAudited records that tls.ca_created is committed.
 func (s *GormStore) MarkCreatedAudited(ctx context.Context, id string) error {
 	res := s.DB.WithContext(ctx).Model(&models.TLSCA{}).Where("id = ?", id).Update("created_audited", true)

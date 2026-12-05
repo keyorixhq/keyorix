@@ -36,7 +36,7 @@ func startPrivateCA(ctx context.Context, cfg *config.Config, coreService *core.K
 	}
 	servercert.UsePrivateCA(opened.Source.GetCertificate)
 	if f := cfg.Server.Certificates.PrivateCA.ExportCAFile; f != "" {
-		if err := writePublicCA(f, opened.RootDER); err != nil {
+		if err := writePublicCA(f, opened.PublishedDER); err != nil {
 			bootFatal(operatorFix(fmt.Errorf("private CA: server.certificates.private_ca.export_ca_file: %w", err)))
 		}
 	}
@@ -84,9 +84,13 @@ func serverDataDirs(cfg *config.Config) []string {
 	return dirs
 }
 
-// writePublicCA writes the root certificate (public) as PEM, 0644.
-func writePublicCA(path string, rootDER []byte) error {
-	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
+// writePublicCA writes the root certificates (public) as PEM, 0644: the
+// active CA's and, while a rotation is staged, the next CA's.
+func writePublicCA(path string, rootsDER [][]byte) error {
+	var data []byte
+	for _, der := range rootsDER {
+		data = append(data, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
 	return securefiles.SecureWriteFileSync(filepath.Dir(path), filepath.Base(path), data, 0o644)
 }
 
