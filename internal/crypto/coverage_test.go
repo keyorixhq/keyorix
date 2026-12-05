@@ -50,6 +50,7 @@ func TestTPMProvider_SealOpenFailure(t *testing.T) {
 	dir := t.TempDir()
 	p := NewTPMKeyProvider("", dir, "kek.tpm")
 	p.open = errorOpener("tpm: open failed: device not found")
+	p.SetHasDataProbe(noExistingData)
 
 	_, err := p.KEK()
 	require.Error(t, err)
@@ -68,6 +69,7 @@ func TestTPMProvider_UnsealOpenFailure(t *testing.T) {
 	// First, seal with the simulator to produce a valid blob.
 	sealer := NewTPMKeyProvider("", dir, "kek.tpm")
 	sealer.open = simOpener(t, 42)
+	sealer.SetHasDataProbe(noExistingData)
 	_, err := sealer.KEK()
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(dir, "kek.tpm"))
@@ -95,6 +97,7 @@ func TestTPMProvider_GenerateAndSeal_PersistFailure(t *testing.T) {
 
 	p := NewTPMKeyProvider("", dir, "kek.tpm")
 	p.open = simOpener(t, 7)
+	p.SetHasDataProbe(noExistingData)
 
 	_, err := p.KEK()
 	require.Error(t, err)
@@ -380,6 +383,7 @@ func TestTPMKeyProvider_Seal_CreatePrimaryFailure(t *testing.T) {
 	dir := t.TempDir()
 	p := NewTPMKeyProvider("", dir, "kek.tpm")
 	p.open = failAfterOpener(t, 101, 0)
+	p.SetHasDataProbe(noExistingData)
 
 	_, err := p.KEK()
 	require.Error(t, err)
@@ -393,6 +397,7 @@ func TestTPMKeyProvider_Seal_CreateSealedObjectFailure(t *testing.T) {
 	dir := t.TempDir()
 	p := NewTPMKeyProvider("", dir, "kek.tpm")
 	p.open = failAfterOpener(t, 102, 1)
+	p.SetHasDataProbe(noExistingData)
 
 	_, err := p.KEK()
 	require.Error(t, err)

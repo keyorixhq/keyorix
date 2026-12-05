@@ -33,10 +33,17 @@ func simOpener(t *testing.T, seed int64) func() (transport.TPMCloser, error) {
 	}
 }
 
+// noExistingData is the has-data probe of a first boot: nothing is wrapped
+// under the KEK yet, so a missing blob may be sealed fresh.
+func noExistingData() (bool, error) { return false, nil }
+
+// newTPMProvider builds a simulator-backed provider for a fresh key directory
+// (the has-data probe reports no data, so a missing blob is sealed).
 func newTPMProvider(t *testing.T, baseDir string, seed int64) *TPMKeyProvider {
 	t.Helper()
 	p := NewTPMKeyProvider("", baseDir, "kek.tpm")
 	p.open = simOpener(t, seed)
+	p.SetHasDataProbe(noExistingData)
 	return p
 }
 
