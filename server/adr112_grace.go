@@ -36,7 +36,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +44,7 @@ import (
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
+	"github.com/keyorixhq/keyorix/internal/upgradegrace"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -84,15 +84,14 @@ var adr112GraceSoftened atomic.Bool
 // core.KeyorixCore.MFARequired once armADR112MFAGrace installed it.
 func applyADR112UpgradeGrace(cfg *config.Config) {
 	sec := &cfg.Security
-	fileImplicit := sec.EnableFilePermissionCheck && sec.EnableFilePermissionCheckImplicitDefault
-	mfaImplicit := sec.RequireMFA && sec.RequireMFAImplicitDefault
+	fileImplicit, mfaImplicit := upgradegrace.ImplicitDefaults(cfg)
 	if !fileImplicit && !mfaImplicit {
 		return
 	}
 	st := inspectADR112State(cfg)
 
 	if fileImplicit {
-		eligible, why := st.grace(st.fileMarker)
+		eligible, why := st.Grace(st.FileMarker)
 		sec.EnableFilePermissionCheckUpgradeGrace = eligible
 		if eligible {
 			log.Printf("WARNING: ADR-112 grace period: security.enable_file_permission_check now defaults to true and this config never set it; %s. A problem the startup checks find is logged as a warning instead of refusing to start until this deployment boots clean once (it is then enforced for good) or sets the key explicitly.", why)
@@ -101,7 +100,7 @@ func applyADR112UpgradeGrace(cfg *config.Config) {
 		}
 	}
 	if mfaImplicit {
-		eligible, why := st.grace(st.mfaMarker)
+		eligible, why := st.Grace(st.MFAMarker)
 		if eligible {
 			eligible, why = beginADR112MFAGrace(cfg, adr112Now())
 		}
@@ -220,97 +219,17 @@ func armADR112MFAGrace(cfg *config.Config, coreService *core.KeyorixCore) {
 	}
 }
 
-// adr112State is what the database says about this deployment.
-type adr112State struct {
-	fresh                             bool
-	fileMarker, mfaMarker, scimMarker string // the marker's value, "" when absent
-	cleartextMarker                   string // ADR-126 cleartext rule (cleartext_rule.go)
-	why                               string // fresh / undecidable reason, or "" for an upgrade
-	failClosed                        bool
-}
+// adr112State is what the database says about this deployment; the reader lives
+// in internal/upgradegrace, shared with `admin diagnose`.
+type adr112State = upgradegrace.State
 
-// grace reports whether a key whose marker is marker gets the grace period.
-func (st adr112State) grace(marker string) (bool, string) {
-	switch {
-	case st.failClosed || st.fresh:
-		return false, st.why
-	case marker != "":
-		return false, "this deployment has been enforced since " + marker
-	default:
-		return true, "this is an upgraded deployment (its database already has users)"
-	}
-}
+// inspectADR112State reads the database facts (never creating the database).
+func inspectADR112State(cfg *config.Config) adr112State { return upgradegrace.Inspect(cfg) }
 
 // adr112UpgradeGraceEligible reports whether this boot is an upgraded deployment
 // inside the enable_file_permission_check grace period, with a reason either way.
 func adr112UpgradeGraceEligible(cfg *config.Config) (bool, string) {
-	sec := cfg.Security
-	if !sec.EnableFilePermissionCheck || !sec.EnableFilePermissionCheckImplicitDefault {
-		return false, "the key is set explicitly"
-	}
-	st := inspectADR112State(cfg)
-	return st.grace(st.fileMarker)
-}
-
-// inspectADR112State reads the database facts. It never creates the database: a
-// local SQLite file that does not exist yet is a fresh install, and is left for
-// the normal boot path to create with its own permissions.
-func inspectADR112State(cfg *config.Config) adr112State {
-	switch cfg.Storage.Type {
-	case "postgres", "postgresql":
-	default: // "local", "sqlite", ""
-		if _, err := os.Stat(cfg.Storage.Database.Path); errors.Is(err, os.ErrNotExist) {
-			return adr112State{fresh: true, why: "this is a fresh install (no database yet)"}
-		} else if err != nil {
-			return adr112State{failClosed: true, why: "could not inspect the database file (" + err.Error() + "), failing closed"}
-		}
-	}
-	db, err := appstorage.OpenGormDB(cfg)
-	if err != nil {
-		return adr112State{failClosed: true, why: "could not open the database to tell a fresh install from an upgrade (" + err.Error() + "), failing closed"}
-	}
-	defer closeGormDB(db)
-	return adr112StateFromDB(db)
-}
-
-// adr112StateFromDB is inspectADR112State's database half.
-func adr112StateFromDB(db *gorm.DB) adr112State {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	db = db.WithContext(ctx)
-	switch hasUsers, err := tableprobe.Exists(db, &models.User{}); {
-	case err != nil:
-		return adr112State{failClosed: true, why: "could not tell whether the database has a schema (" + err.Error() + "), failing closed"}
-	case !hasUsers:
-		return adr112State{fresh: true, why: "this is a fresh install (no schema yet)"}
-	}
-	var users int64
-	if err := db.Unscoped().Model(&models.User{}).Count(&users).Error; err != nil {
-		return adr112State{failClosed: true, why: "could not count users (" + err.Error() + "), failing closed"}
-	}
-	if users == 0 {
-		return adr112State{fresh: true, why: "this is a fresh install (no users yet)"}
-	}
-	st := adr112State{}
-	switch hasMetadata, err := tableprobe.Exists(db, &models.SystemMetadata{}); {
-	case err != nil:
-		// Not "no markers": that would grant the grace period to a deployment
-		// already enforced.
-		return adr112State{failClosed: true, why: "could not read the ADR-112 enforcement markers (" + err.Error() + "), failing closed"}
-	case !hasMetadata:
-		return st
-	}
-	for key, dst := range map[string]*string{adr112FilePermEnforcedKey: &st.fileMarker, adr112RequireMFAEnforcedKey: &st.mfaMarker, adr112SCIMTokenEnforcedKey: &st.scimMarker, config.ADR126CleartextEnforcedMarker: &st.cleartextMarker} {
-		var row models.SystemMetadata
-		err := db.Where("key = ?", key).Take(&row).Error
-		switch {
-		case err == nil:
-			*dst = row.Value
-		case !errors.Is(err, gorm.ErrRecordNotFound):
-			return adr112State{failClosed: true, why: "could not read the ADR-112 enforcement markers (" + err.Error() + "), failing closed"}
-		}
-	}
-	return st
+	return upgradegrace.FilePermissionGrace(cfg)
 }
 
 // recordADR112Markers writes the enforcement markers for the keys this boot

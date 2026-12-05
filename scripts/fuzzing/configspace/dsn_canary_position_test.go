@@ -11,9 +11,16 @@ func dsnDoc(dsn string) string {
 	return "storage:\n  type: postgres\n  database:\n    dsn: \"" + dsn + "\"\n"
 }
 
-// TestConfigspaceI4_DSNHostCanaryIsNotALeak is the KFZ-2026-207 green case through the real
-// loader: pgx refuses a DSN whose canary sits in the host and repeats the DSN in its error.
-// No password is in that DSN, so the echo is not a secret.
+// plantedPgxEcho is the verdict the loader gave before KFZ-2026-20x: pgx's own parse error,
+// which quotes the whole DSN. internal/config no longer produces it (postgresDSNParseError),
+// so the oracle's verdict on that text is checked with the text planted.
+func plantedPgxEcho(dsn string) string {
+	return "validate: storage.database: invalid PostgreSQL connection settings: cannot parse `" + dsn + "`: failed to parse"
+}
+
+// TestConfigspaceI4_DSNHostCanaryIsNotALeak is the KFZ-2026-207 green case: the old pgx echo
+// of a DSN whose canary sits in the host is not an I4 leak (no password is in that DSN), and
+// since KFZ-2026-20x the real loader no longer repeats the DSN at all.
 func TestConfigspaceI4_DSNHostCanaryIsNotALeak(t *testing.T) {
 	for _, dsn := range []string{
 		"postgres://" + fuzzCanary + " 0",                // the reproducer's shape (684d12d3788e6658)
@@ -22,12 +29,19 @@ func TestConfigspaceI4_DSNHostCanaryIsNotALeak(t *testing.T) {
 		"postgres://k@db.example.com/" + fuzzCanary + " x",
 	} {
 		doc := dsnDoc(dsn)
-		verdict, cfg := loadAndValidate(t, doc)
-		if cfg == nil || !leaksCanary(verdict) {
-			t.Fatalf("premise: %q: want a Validate error that repeats the canary, got %q (loaded %v)", dsn, verdict, cfg != nil)
+		planted := plantedPgxEcho(dsn)
+		if !leaksCanary(planted) {
+			t.Fatalf("premise: %q: planted echo does not repeat the canary: %q", dsn, planted)
 		}
-		if i4Leak(verdict, []byte(doc), true) {
-			t.Errorf("%q: canary outside the password span flagged: %s", dsn, verdict)
+		if i4Leak(planted, []byte(doc), true) {
+			t.Errorf("%q: canary outside the password span flagged: %s", dsn, planted)
+		}
+		verdict, cfg := loadAndValidate(t, doc)
+		if cfg == nil || verdict == "" {
+			t.Fatalf("premise: %q: want a Validate error from the real loader, got %q (loaded %v)", dsn, verdict, cfg != nil)
+		}
+		if leaksCanary(verdict) {
+			t.Errorf("%q: the real loader still repeats the DSN: %s", dsn, verdict)
 		}
 	}
 }
@@ -74,20 +88,27 @@ var dsnLengthChangingPad = strings.Repeat("Ⱥ", 12)
 var dsnMissingAtShape = "postgres://k:" + fuzzCanary + "/k"
 
 // TestConfigspaceI4_DSNMissingAtIsStillFlagged: the oracle keeps treating that shape as a
-// secret (fail closed), so the real loader's echo of it is still reported as an I4 leak,
-// exactly as before KFZ-2026-207. Whether internal/config should redact it is a product
-// question this oracle change does not settle.
+// secret (fail closed), so the old pgx echo of it is still reported as an I4 leak, exactly
+// as before KFZ-2026-207. The echo is planted: since KFZ-2026-20x the real loader no longer
+// repeats the DSN, which this test asserts too.
 func TestConfigspaceI4_DSNMissingAtIsStillFlagged(t *testing.T) {
 	if !dsnCanaryInPasswordSpan(dsnMissingAtShape) {
 		t.Fatal("userinfo with the '@' left out not treated as a password span")
 	}
 	doc := dsnDoc(dsnMissingAtShape)
-	verdict, cfg := loadAndValidate(t, doc)
-	if cfg == nil || !leaksCanary(verdict) {
-		t.Fatalf("premise: want a Validate error that repeats the canary, got %q (loaded %v)", verdict, cfg != nil)
+	planted := plantedPgxEcho(dsnMissingAtShape)
+	if !leaksCanary(planted) {
+		t.Fatalf("premise: planted echo does not repeat the canary: %q", planted)
 	}
-	if !i4Leak(verdict, []byte(doc), true) {
-		t.Fatalf("the real echo of a password typed without its '@' is no longer flagged: %s", verdict)
+	if !i4Leak(planted, []byte(doc), true) {
+		t.Fatalf("the echo of a password typed without its '@' is no longer flagged: %s", planted)
+	}
+	verdict, cfg := loadAndValidate(t, doc)
+	if cfg == nil || verdict == "" {
+		t.Fatalf("premise: want a Validate error from the real loader, got %q (loaded %v)", verdict, cfg != nil)
+	}
+	if leaksCanary(verdict) || i4Leak(verdict, []byte(doc), true) {
+		t.Fatalf("the real loader still repeats the DSN: %s", verdict)
 	}
 }
 
