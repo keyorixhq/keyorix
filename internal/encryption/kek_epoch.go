@@ -56,6 +56,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // kekEpochKey is the system_metadata key holding the KEK epoch. Not secret.
@@ -101,6 +102,23 @@ func (s *Service) KEKEpoch() (string, error) {
 		return "", fmt.Errorf("KEK epoch: not derived")
 	}
 	return e, nil
+}
+
+// kekEpochTableSeeded reports whether db can hold a KEK epoch at all: false
+// with no error for no database (remote storage) or a database without the
+// system_metadata table (never served: nothing to fence, the first server
+// start seeds the epoch). A failed check is an error, never "no table": gorm's
+// HasTable discards the query error, so an unreadable database read as
+// "nothing seeded" and every caller passed with nothing read or written (#5095).
+func kekEpochTableSeeded(db *gorm.DB) (bool, error) {
+	if db == nil {
+		return false, nil
+	}
+	ok, err := tableprobe.Exists(db, &models.SystemMetadata{})
+	if err != nil {
+		return false, fmt.Errorf("KEK epoch: %w", err)
+	}
+	return ok, nil
 }
 
 // readMetadata returns the value of key, found=false when there is none.
@@ -192,8 +210,8 @@ func verifyOrSeedKEKEpoch(db *gorm.DB, own string) error {
 // refused for its KEK, the current one for its DEK), and its backup restores
 // into a server that is refused at start. A failed read is returned (fail closed).
 func CheckKEKEpoch(db *gorm.DB, own string) error {
-	if db == nil || !db.Migrator().HasTable(&models.SystemMetadata{}) {
-		return nil
+	if seeded, err := kekEpochTableSeeded(db); err != nil || !seeded {
+		return err
 	}
 	v, found, err := readMetadata(db, kekEpochKey)
 	if err != nil {
@@ -221,8 +239,8 @@ func CheckKEKEpoch(db *gorm.DB, own string) error {
 // moves to. A database without the system_metadata table (never served) has
 // nothing to fence: the first server start seeds the epoch.
 func PrepareKEKEpochChange(db *gorm.DB, oldEpoch, newEpoch string) error {
-	if db == nil || !db.Migrator().HasTable(&models.SystemMetadata{}) {
-		return nil
+	if seeded, err := kekEpochTableSeeded(db); err != nil || !seeded {
+		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		v, found, err := readMetadata(tx, kekEpochKey)
@@ -249,8 +267,8 @@ func PrepareKEKEpochChange(db *gorm.DB, oldEpoch, newEpoch string) error {
 // next row is dropped, in one transaction. From here a server on the old key
 // files is refused at start.
 func CommitKEKEpochChange(db *gorm.DB, newEpoch string) error {
-	if db == nil || !db.Migrator().HasTable(&models.SystemMetadata{}) {
-		return nil
+	if seeded, err := kekEpochTableSeeded(db); err != nil || !seeded {
+		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := upsertMetadata(tx, kekEpochKey, newEpoch); err != nil {
@@ -263,7 +281,10 @@ func CommitKEKEpochChange(db *gorm.DB, newEpoch string) error {
 // AbortKEKEpochChange drops the next row of a key change whose key files were
 // not changed. Best effort: a leftover row names a KEK no key file holds.
 func AbortKEKEpochChange(db *gorm.DB, newEpoch string) {
-	if db == nil || !db.Migrator().HasTable(&models.SystemMetadata{}) {
+	if seeded, err := kekEpochTableSeeded(db); err != nil || !seeded {
+		if err != nil {
+			log.Printf("[WARN] could not remove the record of an aborted KEK change: %v", err)
+		}
 		return
 	}
 	if err := db.Where("key = ? AND value = ?", kekEpochNextKey, newEpoch).Delete(&models.SystemMetadata{}).Error; err != nil {

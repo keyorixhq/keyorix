@@ -36,7 +36,9 @@ package faultops
 // cleanup), so the single-fault state oracles are applied to it only for oracle (c)
 // on a sticky EIO authz read; R1, R3 and R4 always are. They are not applied to a
 // credential flow (login, MFA, WebAuthn, setup consume) at all: the #2880 by-design
-// rows decide a faulted storage method, not a driver-level fault. So a disk that
+// rows decide a faulted storage method, not a driver-level fault. A by-design row
+// marked judgedUnderIOFaults (the #4963 display-record rows) does not make its op a
+// credential flow: its decision holds whatever refused the write. So a disk that
 // stays full has no success-after-failed-write state oracle. Not red-proved: oracle
 // (c) on a sticky EIO, R4 (hang) and R1's same-op re-run.
 // A fault that lands on a different statement than predicted (a detached goroutine
@@ -338,10 +340,11 @@ func runIOFaultIteration(t *testing.T, rep fuzzVerdict, data []byte, refW, w *fa
 	return out
 }
 
-// isCredentialFlowOp reports whether op has a by-design row in oracleAByDesignErrors.
+// isCredentialFlowOp reports whether op has a by-design row in oracleAByDesignErrors
+// that does not opt back into the state oracles (judgedUnderIOFaults).
 func isCredentialFlowOp(op string) bool {
 	for _, e := range oracleAByDesignErrors {
-		if e.op == op {
+		if e.op == op && !e.judgedUnderIOFaults {
 			return true
 		}
 	}

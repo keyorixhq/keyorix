@@ -13,22 +13,57 @@ example `v0.96.1`) throughout.
       are re-checked against `git log PREV..origin/main --first-parent` (a PR merged
       after the draft was written is not in it).
 - [ ] `main` is green: `gh run list --branch main --limit 5`.
-- [ ] Mutation check on the security packages (slow: `./internal/crypto` alone takes
-      about 20 minutes on a laptop and `./internal/auditverify` about 10, so run the
-      packages one at a time and plan for about an hour in total; the weekly mutation run is stopped as of 2026-10-23 and would only cover
+- [ ] Mutation check on the security packages (`./internal/crypto` alone takes over
+      20 minutes on a laptop and `./internal/auditverify` about 10; the seven packages
+      in the table below take about 9 minutes together, so plan for under an hour in
+      total, and run the packages one at a time; the weekly mutation run is stopped as of 2026-10-23 and would only cover
       `internal/core` and `internal/storage/store`):
       `GOMAXPROCS=2 gremlins unleash --workers 2 ./internal/crypto` and the same for
       `./internal/keyfiles`, `./internal/securefiles`, `./internal/recoverykey` and
       `./internal/evidencesink`, `./internal/netutil` and `./internal/serverguard`, `./internal/solewriter`, `./internal/core/rules`, `./internal/identity`, `./internal/auditverify` (the latter also covers `anchorbundle`; use `--workers 1` for securefiles: its RLIMIT tests
       are process-wide). Test efficacy must not be lower than the last recorded
-      value (2026-10-23: crypto 98.8% after #3612, keyfiles 100%, securefiles 98.3%,
-      recoverykey 82.4%, evidencesink 100%, netutil 100%, auditverify 99.55%, serverguard 100%, solewriter 99.26% (both without a Postgres DSN), core/rules 98.06%, identity 100%; the three remaining crypto survivors are
+      value (2026-10-23: crypto 98.8% after #3612, keyfiles 100%, securefiles 98.3% (96.6% on macOS, see below),
+      recoverykey 82.4%, evidencesink 100%, netutil 100%, auditverify 99.55%, serverguard 100%, solewriter 99.26% (both without a Postgres DSN), core/rules 98.19%, identity 100%; the three remaining crypto survivors are
       equivalent mutants listed in `internal/crypto/mutation_equivalents_test.go`, the
       rest are listed as equivalent in the MUTANT-SEC-1 commits and `run-mutation.sh`
       holds the floors).
       Add `./internal/secretenv` and `./internal/saml` once their mutants are
       reachable (today most are not covered). Record the new numbers here when they
       change.
+
+      Measured 2026-12-04 (RELEASE-MUTATION-CHECKS-DEC-1; one Apple Silicon Mac,
+      darwin/arm64, shared with other sessions, so these are measurements on that
+      machine, not benchmarks; the gremlins binary reports `dev`, no Postgres DSN):
+
+      | Package | Workers | Wall time | Killed | Lived | Not covered | Efficacy |
+      |---|---|---|---|---|---|---|
+      | `internal/keyfiles` | 2 | 1 min 49 s (2 min 13 s with the new tests) | 180, then 185 | 5, then 0 | 16 | 97.30%, then 100% |
+      | `internal/securefiles` | 1 | 1 min 10 s | 56, then 57 | 3, then 2 | 2 | 94.92%, then 96.61% |
+      | `internal/recoverykey` | 2 | 16 s | 14 | 3 (equivalent) | 0 | 82.35% |
+      | `internal/evidencesink` | 2 | 1 min 25 s | 68 | 0 | 2 | 100% |
+      | `internal/serverguard` | 2 | 1 min 37 s | 29 | 0 | 30 | 100% |
+      | `internal/core/rules` | 2 | 1 min 43 s | 109 | 2 (equivalent) | 9 | 98.19% |
+      | `internal/identity` | 2 | 10 s | 8 | 0 | 1 | 100% |
+
+      The two `securefiles` survivors are the fsync error returns of
+      `SecureWriteFileSync` and `SecureCreateFileSync`: no write can pass open,
+      chmod and write and then fail fsync on macOS (fsync on a FIFO succeeds
+      there), so the 98.3% recorded earlier is a Linux value (the Linux-only
+      FIFO test reaches `SecureWriteFileSync`'s). Below 98.3% on a Mac is not by
+      itself a regression; check the two survivors are those lines.
+
+      Running one package fast (commands that worked on that Mac):
+      - `GOMAXPROCS=2 gremlins unleash --workers 2 --timeout-coefficient 10 -o <file>.json ./internal/<pkg>`
+        run from the repo root; the coefficient keeps a loaded machine from turning
+        kills into `TIMED OUT` (not counted in the efficacy). If most mutants come
+        back `TIMED OUT`, the machine is busy: rerun, do not read the efficacy.
+      - `GOFLAGS=-count=1` for `./internal/securefiles` (with `--workers 1`): its
+        RLIMIT test leaves a file-size limit that makes Go's cached-run test log fail
+        ("file too large") and the coverage step abort.
+      - `GOFLAGS=` (empty) when the machine-wide `GOFLAGS` has `-trimpath`: it
+        breaks tests that locate their sources.
+      - gremlins edits the sources in place: use a clone of its own, one package at
+        a time, and `df -h` first (the Go cache fills fast).
 - [ ] If the release is meant to ship linux/arm (armv7): the Makefile `release`
       target and `_sbom-generate` have the targets (they did not at v0.97.0 prep;
       `make release` builds linux/darwin × amd64/arm64 only), `install.sh` maps

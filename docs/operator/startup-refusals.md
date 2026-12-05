@@ -1518,7 +1518,7 @@ target. **In place:** no. [drill-backup-restore.md](drill-backup-restore.md).
 |---|---|
 | `restore refuses to mix formats` | the archive format differs from what this binary expects; use the release that wrote it |
 | `the restore target database holds data` | `admin restore --overwrite-existing` found rows in the target database (outside `system_metadata`, and audit events other than `admin_cli` bookkeeping); nothing was changed. `--overwrite-existing` alone is for re-running a restore into an empty database. To replace the data on purpose, back it up first and add `--replace-existing-data` (on PostgreSQL the rows are deleted) |
-| `restore refuses to mix backends` | an SQLite archive into PostgreSQL, or the reverse; see [SELF_HOSTING.md "Moving from SQLite to Postgres"](../SELF_HOSTING.md#moving-from-sqlite-to-postgres) |
+| `is in the retired v1 format` | the archive was written by the pre-2026-09-28 physical SQLite-only format (v0.95.0), which carries no manifest signature and is no longer read by this binary. Restore it with a release that still reads v1 into an intermediate SQLite database, then take a v2 backup; see [upgrading](../upgrading.d/restore-v1-archives-removed.md) |
 | `changed during the backup` | a key file changed while the backup ran (rotation in progress); nothing was written, retry |
 | `could not read the rollback-protection witness file` | the host's witness file is unreadable or corrupt; investigate before restoring, it is not treated as absent |
 | `restore refuses a partial/mismatched key-file set` | the archive holds a different number of key files than this config's encryption settings expect; restore with the config the backup was taken with |

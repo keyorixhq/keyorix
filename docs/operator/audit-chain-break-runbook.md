@@ -738,6 +738,14 @@ after the break is not notarised: decide soon.
   the database no longer holds does not authenticate and the command refuses. Treat a resume of
   a seal you did not just run (check the "recorded ... by ..." line of the plan) as a rollback
   until proven otherwise, and compare the trail with such an anchor before you confirm.
+
+  On PostgreSQL there is no high-water witness at all: after a whole-database restore made while
+  no server runs, `audit verify`, `audit verify --full` and `admin verify-audit` read `VALID`, and
+  step 6 of the accept-loss drill (`scripts/drills/accept-loss.sh`, the witness step) does not run
+  (`SKIP postgres`). See [known-limitations.md](known-limitations.md), "PostgreSQL has no audit
+  high-water witness". The automatic fix, published anchors read back by the server, `admin
+  restore` and `accept-loss`, is designed in
+  [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) and not built (#5016).
 - An acceptance left unfinished and then a `rotate-kek` or `migrate-provider`: the key change
   does not complete while the seal is pending (nothing is signed against an untrusted seal
   list). Re-run `accept-loss` with the new key, without `--confirm`, then complete it with the

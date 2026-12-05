@@ -9,10 +9,7 @@
 package admin
 
 import (
-	"database/sql"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,7 +20,6 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
-	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -80,58 +76,38 @@ func TestAdminRestoreV2_AuditOutage_KeepsJournalUntilRecorded(t *testing.T) {
 	require.Equal(t, []string{"in-backup"}, f.projectNames(t))
 }
 
-// migratedSQLiteBytes returns the bytes of a fully migrated, empty SQLite
-// database, with the audit outage trigger for eventType installed in it.
-func migratedSQLiteBytes(t *testing.T, outageEventType string) []byte {
-	t.Helper()
-	dir := t.TempDir()
-	cfg := &config.Config{Storage: config.StorageConfig{Type: "local", Database: config.DatabaseConfig{Path: filepath.Join(dir, "src.db")}}}
-	st, err := storage.NewStorageFactory().CreateStorage(cfg)
-	require.NoError(t, err)
-	closeStorage(st)
-	db, err := sql.Open("sqlite", cfg.Storage.Database.Path)
-	require.NoError(t, err)
-	_, err = db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-	require.NoError(t, err)
-	_, err = db.Exec(fmt.Sprintf("CREATE TRIGGER %s BEFORE INSERT ON audit_events FOR EACH ROW WHEN NEW.event_type = '%s' "+
-		"BEGIN SELECT RAISE(ABORT, 'injected audit outage'); END", auditOutageTrigger, outageEventType))
-	require.NoError(t, err)
-	_, err = db.Exec("PRAGMA journal_mode=DELETE")
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	data, err := os.ReadFile(cfg.Storage.Database.Path) // #nosec G304 -- our own just-created temp file
-	require.NoError(t, err)
-	return data
-}
-
-// TestAdminRestoreV1_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded
-// covers restore.go's v1 path and the event #4720 names as the one that must
-// never be lost: admin.restore_rollback_override, the only record that the
-// restore undid later revocations. On main the v1 path removed its journal
-// before writing either event, and the outage was a printed note.
-func TestAdminRestoreV1_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *testing.T) {
+// TestAdminRestore_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded covers the event #4720 names
+// as the one that must never be lost: admin.restore_rollback_override, the only record that the
+// restore undid later revocations. An outage of just that event, hit after the restored database is
+// in place, must keep the journal and fail the run; --recover then writes the event.
+func TestAdminRestore_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *testing.T) {
 	resetBackupRestoreFlags(t)
-	restoreAcceptUnsignedV1 = true // an unsigned v1 fixture
 	require.NoError(t, i18n.InitializeForTesting())
 	cfgPath, dbPath := setUpRollbackRestoreTarget(t)
 	configPathFlag = cfgPath
 	cfg, err := config.Load(cfgPath)
 	require.NoError(t, err)
 
-	hostCP := &auditverify.Checkpoint{ChainedEvents: 100, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
+	var hw int64
+	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
+	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
 	_, err = auditverify.WriteWitnessIfHigher(auditverify.WitnessPath(dbPath), auditverify.EncodeHighWater(hostCP, "sig"))
 	require.NoError(t, err)
 
-	dbData := migratedSQLiteBytes(t, "admin.restore_rollback_override")
-	manifest := buildTestManifest(dbData, nil)
-	manifest.AuditHighWater = auditverify.EncodeHighWater(
-		&auditverify.Checkpoint{ChainedEvents: 10, HeadID: 1, HeadHash: "aa", KeyVersion: "v1"}, "placeholder-sig")
-	restoreInput = filepath.Join(t.TempDir(), "backup.tar.gz")
-	require.NoError(t, writeBackupArchive(restoreInput, manifest, dbData, nil))
 	restoreOverwriteExisting, restoreAllowRollback = false, true
 	restoreMaxEntryBytes, restoreMaxTotalBytes = 0, 0
 
+	orig := restoreStepHook
+	t.Cleanup(func() { restoreStepHook = orig })
+	restoreStepHook = func(step string) error {
+		if step == "installed-4" { // the last entry: the restored database is in place
+			withConfigDB(t, cfg, func(db *gorm.DB) { setAuditOutage(t, db, "admin.restore_rollback_override") })
+		}
+		return nil
+	}
+
 	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
+	restoreStepHook = orig
 	requireRestoreJournalKept(t, cfg, err, out)
 	require.Contains(t, err.Error(), "admin.restore_rollback_override")
 	withConfigDB(t, cfg, func(db *gorm.DB) {
@@ -154,7 +130,7 @@ func TestAdminRestoreV1_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t 
 	cp, _, found, err := auditverify.ReadWitness(auditverify.WitnessPath(dbPath))
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, int64(100), cp.ChainedEvents, "the witness never moves backwards")
+	require.Equal(t, hw+90, cp.ChainedEvents, "the witness never moves backwards")
 }
 
 // TestAdminRestoreRecover_RolledForward_RecoveredEventOutage covers --recover's

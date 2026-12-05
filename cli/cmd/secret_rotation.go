@@ -3,6 +3,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -16,6 +17,9 @@ var (
 	rotateID    int
 	rotateValue string
 )
+
+// --value is refused (applySecretFlagPolicy), so the message names the ways in that work.
+const rotateValueRequiredMsg = "secret value is required (enter it at the prompt, or pipe it on stdin)"
 
 var secretRotateCmd = &cobra.Command{
 	Use:          "rotate",
@@ -32,14 +36,19 @@ func runSecretRotate(cmd *cobra.Command, _ []string) error {
 	warnInsecureFlag(cmd, "value", "omit the flag to be prompted instead.")
 	value := rotateValue
 	if !cmd.Flags().Changed("value") {
-		v, err := promptPassword("New secret value (hidden): ")
-		if err != nil {
-			return fmt.Errorf("read value: %w", err)
+		// The old value is replaced for every consumer: a typo here rotates the secret to
+		// a value nobody meant, so a terminal is asked twice (promptConfirmed).
+		v, err := readHiddenValue("New secret value (hidden): ", "Confirm new secret value (hidden): ")
+		if errors.Is(err, errSecretValueRequired) {
+			return usageErrorf(rotateValueRequiredMsg)
 		}
-		value = v
+		if err != nil {
+			return err
+		}
+		value = string(v)
 	}
 	if value == "" {
-		return usageErrorf("secret value is required (use --value or enter it at the prompt)")
+		return usageErrorf(rotateValueRequiredMsg)
 	}
 
 	client, err := secretAPIClient()

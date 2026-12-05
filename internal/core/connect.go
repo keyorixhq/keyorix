@@ -453,6 +453,11 @@ func (c *KeyorixCore) ListConnectRefGrants(ctx context.Context) ([]*models.Conne
 // grant time-bound (nil = permanent), mirroring UserRole.ExpiresAt / ShareRecord.
 // ExpiresAt — a Connect grant is otherwise permanent with no way to make it JIT.
 // Audited.
+//
+// Every create fails closed, the connector's FIRST grant too (#5067): it narrows
+// the connector for its owners (connectRefAllowed) but opens the ADR-082 §F
+// delegation path for every non-owning holder of the role
+// (connectRefGrantDelegates), so it is a widening.
 func (c *KeyorixCore) CreateConnectRefGrant(ctx context.Context, actorID, roleID uint, connectorName, refPrefix string, expiresAt *time.Time) (*models.ConnectRefGrant, error) {
 	if c.connectManager == nil {
 		return nil, ErrConnectDisabled

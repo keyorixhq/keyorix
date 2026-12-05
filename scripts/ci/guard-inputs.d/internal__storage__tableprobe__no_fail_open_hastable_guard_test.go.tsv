@@ -1,0 +1,1 @@
+internal/storage/tableprobe/no_fail_open_hastable_guard_test.go	!operator/**	walks internal/ and server/ only (not the repository root)
