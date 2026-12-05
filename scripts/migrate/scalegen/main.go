@@ -1,8 +1,8 @@
 //go:build ignore
 
 // scalegen is the data-set generator of scripts/migrate/scale-check.sh (SCALE-OPS-1).
-// Like scripts/migrate/migratecheck it is a fixture tool, not part of any shipped
-// binary or `go build ./...` target (the //go:build ignore tag).
+// It is a fixture tool, not part of any shipped binary or `go build ./...` target
+// (the //go:build ignore tag).
 //
 //	scalegen seed --config keyorix.yaml [--audit N] [--secrets N] [--versions V] [--access-logs N]
 //	              [--users N] [--shares N] [--projects N]
