@@ -49,6 +49,8 @@ var auditEchoAllowed = map[string]struct {
 		"argument of the classifier ClassifySecretReadDenial, which returns a SecretReadDenialReason constant"},
 	"setup_consume.go:(*KeyorixCore).abandonInvitationAccept:cause": {2,
 		"argument of the classifier invitationAcceptAuditCause, which returns one of two constants; the cause itself goes to log.Printf"},
+	"auth.go:(*KeyorixCore).ResolveSessionAuthFacts:err": {1,
+		"argument of the classifier sessionFactsCause (#5126), which returns one of four constants"},
 	"rotation_executor.go:(*KeyorixCore).rotateOneSecret:rerr": {1,
 		"the branch guarded by errors.Is(rerr, ErrRotatedValueStoredSecretDeleted): RotateSecret returns errRotatedValueStoredSecretDeleted unwrapped, whose text is an i18n constant plus the secret id and version number; every other rerr use in the function goes to the log"},
 	"audit_seal.go:(*KeyorixCore).readAuditSeals:perr": {1,
