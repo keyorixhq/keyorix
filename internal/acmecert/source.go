@@ -43,9 +43,12 @@ import (
 	"github.com/keyorixhq/keyorix/internal/localca"
 )
 
-// RenewBefore is when autocert renews: 30 days before expiry, the private-ca
-// margin, so an audit or CA outage has a month before it is a TLS outage.
-const RenewBefore = 30 * 24 * time.Hour
+// Renewal timing: autocert's default, a third of the certificate's lifetime
+// before its expiry and at most 30 days (renewThreshold): 30 days for a
+// 90-day certificate, the private-ca margin, so an audit or CA outage has a
+// month before it is a TLS outage; 8 hours for a 24-hour one. Manager.
+// RenewBefore stays 0: autocert caps a set value at 30 days but never at the
+// lifetime, so a fixed 30 days renews a shorter-lived certificate in a loop.
 
 // overdueAfter is how long past the start of the renewal window a renewal may
 // take before it is reported as overdue: autocert's first attempt plus a
@@ -139,13 +142,12 @@ func New(cfg *config.Config, d Deps) (*Source, error) {
 	}
 	s.cache = &Cache{
 		DB: d.DB, Sealer: d.Sealer, DirectoryID: DirectoryID(dirURL), DirectoryHost: s.dirHost,
-		RenewBefore: RenewBefore, OnObtained: s.auditObtained, OnLoaded: s.markLoaded,
+		OnObtained: s.auditObtained, OnLoaded: s.markLoaded, Logf: s.logf,
 	}
 	s.m = &autocert.Manager{
 		Prompt:                 s.acceptTOS,
 		Cache:                  s.cache,
 		HostPolicy:             autocert.HostWhitelist(domains...),
-		RenewBefore:            RenewBefore,
 		Email:                  certs.ACME.Email,
 		ExternalAccountBinding: eab,
 		Client:                 &acme.Client{DirectoryURL: dirURL, HTTPClient: d.HTTPClient, UserAgent: "keyorix-server"},
@@ -229,7 +231,7 @@ func (s *Source) redirect(w http.ResponseWriter, r *http.Request) {
 		target += ":" + s.httpPort
 	}
 	// #nosec G710 -- the host is one of server.certificates.names (checked above) and the port is the configured one; only the path comes from the request, after the host.
-	http.Redirect(w, r, target+r.URL.RequestURI(), http.StatusFound)
+	http.Redirect(w, r, target+r.URL.RequestURI(), http.StatusFound) // nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- the host is one of server.certificates.names (checked above), never the client's
 }
 
 // GetCertificate serves the ACME certificate for the client's name. A
@@ -244,6 +246,12 @@ func (s *Source) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 		return nil, errors.New("acme: no client hello: the certificate depends on the name the client asks for")
 	}
 	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto {
+		// A challenge handshake for a name this server does not obtain a
+		// certificate for has no token: refuse it before autocert looks one up
+		// in the database (any client can send this hello).
+		if !slices.Contains(s.domains, strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))) {
+			return nil, errors.New("acme: no challenge for this name")
+		}
 		return s.m.GetCertificate(hello)
 	}
 	cert, err := s.m.GetCertificate(hello)
@@ -352,11 +360,12 @@ func (s *Source) Check(ctx context.Context) bool {
 			s.logf("ACME certificate in use for %s: serial %s, valid until %s, from %s", strings.Join(leaf.DNSNames, ", "),
 				leaf.SerialNumber.Text(16), leaf.NotAfter.UTC().Format(time.RFC3339), s.dirHost)
 		}
-		left := leaf.NotAfter.Sub(s.now())
-		if left < RenewBefore-overdueAfter {
+		now := s.now()
+		if renewalOverdue(leaf.NotBefore, leaf.NotAfter, now) {
+			left := leaf.NotAfter.Sub(now)
 			s.logf("ACME: RENEWAL OVERDUE for %s: still serving the cached certificate, which expires %s (%s left); the renewal due %s has not succeeded "+
 				"and is retried every 30 to 60 minutes. Check that %s reaches this server for the %s challenge and that %s is reachable",
-				d, leaf.NotAfter.UTC().Format(time.RFC3339), left.Round(time.Hour), leaf.NotAfter.Add(-RenewBefore).UTC().Format(time.RFC3339),
+				d, leaf.NotAfter.UTC().Format(time.RFC3339), left.Round(time.Hour), leaf.NotAfter.Add(-renewThreshold(leaf.NotBefore, leaf.NotAfter)).UTC().Format(time.RFC3339),
 				d, s.challenge, s.dirHost)
 		}
 	}

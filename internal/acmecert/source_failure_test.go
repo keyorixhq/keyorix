@@ -36,7 +36,7 @@ func TestSource_FirstIssuanceFailureHasNoFallback(t *testing.T) {
 	assert.Contains(t, r.logs.text(), "never serves a self-signed certificate")
 
 	var leases int64
-	require.NoError(t, openSQLite(t, path).Model(&models.ACMECacheEntry{}).Where("name LIKE ?", "%"+leaseSuffix).Count(&leases).Error)
+	require.NoError(t, openSQLite(t, path).Model(&models.ACMECacheEntry{}).Where("name LIKE ?", leasePrefix+"%").Count(&leases).Error)
 	assert.Zero(t, leases)
 
 	// autocert keeps a failed order for a minute before it tries again (Run
@@ -87,7 +87,8 @@ func TestSource_RenewalFailureKeepsCachedCertificate(t *testing.T) {
 	path := newDBPath(t)
 	r := newReplica(t, ca, path, "443", newSealer(t))
 	ca.TLSALPNAddr = func(string) string { return r.addr }
-	seeded := ca.IssueEntry(t, testDomain, 10*24*time.Hour) // 10 days left: renewal due
+	now := time.Now()
+	seeded := ca.IssueEntryValidity(t, testDomain, now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour)) // 90 days, 10 left: renewal due
 	require.NoError(t, r.src.cache.Put(context.Background(), testDomain, seeded))
 
 	before, err := handshake(r.addr, testDomain, ca)
@@ -109,7 +110,9 @@ func TestSource_RenewalWritesAuditRecord(t *testing.T) {
 	ca := acmefake.New(t)
 	r := newReplica(t, ca, newDBPath(t), "443", newSealer(t))
 	ca.TLSALPNAddr = func(string) string { return r.addr }
-	require.NoError(t, r.src.cache.Put(context.Background(), testDomain, ca.IssueEntry(t, testDomain, 10*24*time.Hour)))
+	now := time.Now()
+	require.NoError(t, r.src.cache.Put(context.Background(), testDomain,
+		ca.IssueEntryValidity(t, testDomain, now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour)))) // 90 days, 10 left: renewal due
 	before, err := handshake(r.addr, testDomain, ca)
 	require.NoError(t, err)
 

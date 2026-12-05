@@ -17,13 +17,17 @@ type ACMECacheEntry struct {
 	// DirectoryID is the hex SHA-256 of the ACME directory URL.
 	DirectoryID string `gorm:"primaryKey;size:64" json:"directory_id"`
 	// Name is autocert's cache key: "acme_account+key", "<domain>",
-	// "<domain>+rsa", "<domain>+token" or "<token>+http-01".
+	// "<domain>+rsa", "<domain>+token" or "<token>+http-01"; or a lease,
+	// "keyorix-lease+<hex SHA-256 of the entry's name>".
 	Name string `gorm:"primaryKey;size:255" json:"name"`
 	// DirectoryHost is the directory URL's host, for `admin tls status`.
 	DirectoryHost string `gorm:"size:255;not null" json:"directory_host"`
 	DataEnc       []byte `gorm:"not null" json:"-"`
-	// NotAfter is the certificate's expiry for a certificate entry (public,
-	// for `admin tls status` without the DEK); nil for the others.
+	// NotBefore and NotAfter are the certificate's validity for a certificate
+	// entry (public, for `admin tls status` without the DEK: the renewal
+	// window is a third of the lifetime); nil for the others. A lease row
+	// keeps its expiry in NotAfter.
+	NotBefore *time.Time `json:"not_before,omitempty"`
 	NotAfter  *time.Time `json:"not_after,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at"`
 }

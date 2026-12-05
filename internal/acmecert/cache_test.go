@@ -20,7 +20,7 @@ import (
 const testDomain = "demo.keyorix.com"
 
 func newCache(db *gorm.DB, s Sealer, dir string) *Cache {
-	return &Cache{DB: db, Sealer: s, DirectoryID: DirectoryID(dir), DirectoryHost: "ca.example", RenewBefore: RenewBefore, leasePoll: 10 * time.Millisecond}
+	return &Cache{DB: db, Sealer: s, DirectoryID: DirectoryID(dir), DirectoryHost: "ca.example", leasePoll: 10 * time.Millisecond}
 }
 
 // TestCache_EncryptedAtRestAndBound: every entry is sealed (no PEM, no key
@@ -110,7 +110,7 @@ func TestCache_PutAuditsBeforeWriting(t *testing.T) {
 	require.NotNil(t, row.NotAfter)
 	assert.WithinDuration(t, audited[0].NotAfter, *row.NotAfter, time.Second)
 
-	require.Error(t, c.Put(ctx, testDomain+leaseSuffix, []byte("x")), "lease names are reserved")
+	require.Error(t, c.Put(ctx, leaseName(testDomain), []byte("x")), "lease names are reserved")
 }
 
 // TestCache_OneReplicaOrdersAMissingEntry is the replica coordination on two
@@ -168,7 +168,7 @@ func runOneOrders(t *testing.T, dbA, dbB *gorm.DB) {
 	require.NoError(t, results[other].err, "the waiting replica must receive the certificate, not a miss")
 	assert.Equal(t, issued, results[other].data)
 	var leases int64
-	require.NoError(t, dbA.Model(&models.ACMECacheEntry{}).Where("name LIKE ?", "%"+leaseSuffix).Count(&leases).Error)
+	require.NoError(t, dbA.Model(&models.ACMECacheEntry{}).Where("name LIKE ?", leasePrefix+"%").Count(&leases).Error)
 	assert.Zero(t, leases, "the lease is released when the entry is written")
 }
 
@@ -210,8 +210,9 @@ func TestCache_ReleaseLeases(t *testing.T) {
 }
 
 // TestCache_OneReplicaRenews: a certificate inside the renewal window is
-// renewed by the replica holding the lease; the other replica's renewal
-// read waits and gets the renewed certificate instead of ordering.
+// renewed by the replica holding the lease. The other replica's first read
+// (autocert's handshake path) gets the still-valid certificate at once; its
+// renewal read waits and gets the renewed certificate instead of ordering.
 func TestCache_OneReplicaRenews(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -225,6 +226,13 @@ func TestCache_OneReplicaRenews(t *testing.T) {
 	got, err := a.Get(ctx, testDomain)
 	require.NoError(t, err)
 	assert.Equal(t, old, got, "the lease holder gets the current certificate and renews it")
+	var leases int64
+	require.NoError(t, a.DB.Model(&models.ACMECacheEntry{}).Where("name LIKE ?", leasePrefix+"%").Count(&leases).Error)
+	require.EqualValues(t, 1, leases, "a, which wrote the certificate, reads it as a renewal and takes the lease")
+
+	first, err := b.Get(ctx, testDomain)
+	require.NoError(t, err, "a first read is the handshake path: never blocked by a's lease")
+	assert.Equal(t, old, first)
 
 	done := make(chan []byte, 1)
 	go func() {
@@ -248,13 +256,13 @@ func TestCache_OneReplicaRenews(t *testing.T) {
 // it an unaudited certificate) is caught when x/crypto is upgraded.
 func TestKindOf(t *testing.T) {
 	for name, want := range map[string]entryKind{
-		"acme_account+key":       kindAccount,
-		"acme_account.key":       kindAccount,
-		testDomain:               kindCertificate,
-		testDomain + "+rsa":      kindCertificate,
-		testDomain + "+token":    kindToken,
-		"abc+http-01":            kindToken,
-		testDomain + leaseSuffix: kindLease,
+		"acme_account+key":    kindAccount,
+		"acme_account.key":    kindAccount,
+		testDomain:            kindCertificate,
+		testDomain + "+rsa":   kindCertificate,
+		testDomain + "+token": kindToken,
+		"abc+http-01":         kindToken,
+		leaseName(testDomain): kindLease,
 	} {
 		assert.Equal(t, want, kindOf(name), name)
 	}

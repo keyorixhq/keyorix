@@ -54,6 +54,7 @@ column acme_cache.directory_host character varying nullable=NO default=<none>
 column acme_cache.directory_id character varying nullable=NO default=<none>
 column acme_cache.name character varying nullable=NO default=<none>
 column acme_cache.not_after timestamp with time zone nullable=YES default=<none>
+column acme_cache.not_before timestamp with time zone nullable=YES default=<none>
 column acme_cache.updated_at timestamp with time zone nullable=YES default=<none>
 column alert_escalation_policies.channel_ids text nullable=YES default=<none>
 column alert_escalation_policies.created_at timestamp with time zone nullable=YES default=<none>

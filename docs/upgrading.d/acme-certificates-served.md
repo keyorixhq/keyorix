@@ -27,13 +27,15 @@ source, are unchanged.
 - **Failure behaviour.** The server never serves a self-signed certificate in place of the ACME
   one. Until the first certificate is obtained, HTTPS handshakes for the name fail, and the log
   says why on every retry (1 minute, backing off to 30). A failed renewal keeps the cached
-  certificate (renewal starts 30 days before expiry), and the log reports `RENEWAL OVERDUE` every
-  hour until it succeeds. Each obtained certificate writes a `tls.acme_certificate_obtained`
+  certificate (renewal starts a third of the certificate's lifetime before expiry, at most 30
+  days: 30 days for a 90-day certificate, 8 hours for step-ca's default 24-hour one), and the log
+  reports `RENEWAL OVERDUE` every hour until it succeeds. Each obtained certificate writes a `tls.acme_certificate_obtained`
   audit record (domain, notAfter, directory host) before it is stored or served.
 - **Replicas.** The ACME account and certificates are kept in the database (new `acme_cache`
   table), encrypted under the DEK, so every replica serves the one certificate. Replicas take
-  turns: one orders or renews and the others wait for its result. Source acme therefore needs
-  encryption enabled.
+  turns: one orders or renews and the others wait for its result, serving the still-valid cached
+  certificate meanwhile (a replica started during another's renewal serves it at once). Source
+  acme therefore needs encryption enabled.
 - **`admin init`** answers "From the internet at a public domain" (option 3, or
   `--certificates acme --name <domain> [--acme-email] [--acme-directory-url]`) with this source,
   bound to `0.0.0.0:443`. **`admin tls status`** shows the directory host, the challenge and each

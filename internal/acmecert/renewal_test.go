@@ -5,6 +5,7 @@ package acmecert
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,4 +77,52 @@ func TestSource_ColdReplicaServesValidCertificateDuringOtherReplicasLease(t *tes
 		return err == nil && after.SerialNumber.Cmp(before.SerialNumber) != 0
 	}, 10*time.Second, 20*time.Millisecond, "the replica serves the certificate the lease holder renewed")
 	assert.Empty(t, ca.Issued(), "the cold replica never ordered")
+}
+
+// TestRenewThreshold: autocert's default window, a third of the lifetime and
+// at most 30 days.
+func TestRenewThreshold(t *testing.T) {
+	nb := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for life, want := range map[time.Duration]time.Duration{
+		24 * time.Hour:       8 * time.Hour,
+		6 * 24 * time.Hour:   2 * 24 * time.Hour,
+		90 * 24 * time.Hour:  30 * 24 * time.Hour,
+		397 * 24 * time.Hour: 30 * 24 * time.Hour,
+	} {
+		assert.Equal(t, want, renewThreshold(nb, nb.Add(life)), life)
+	}
+}
+
+// TestWriteStatus_PerCertificateWindow: `admin tls status` reports a renewal
+// overdue against the certificate's own window, so a fresh 24-hour
+// certificate is not "overdue" and a 90-day one keeps the 30-day window.
+func TestWriteStatus_PerCertificateWindow(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	status := func(notBefore, notAfter time.Time) string {
+		var b strings.Builder
+		WriteStatus(&b, Status{Names: []string{testDomain}, DirectoryHost: "ca.example", Challenge: ChallengeTLSALPN, Port: "443",
+			Certificates: []CertStatus{{Name: testDomain, NotBefore: notBefore, NotAfter: notAfter, UpdatedAt: notBefore}}}, now)
+		return b.String()
+	}
+	assert.NotContains(t, status(now.Add(-time.Hour), now.Add(23*time.Hour)), "overdue", "a fresh 24-hour certificate")
+	assert.Contains(t, status(now.Add(-19*time.Hour), now.Add(5*time.Hour)), "renewal overdue", "24 hours, 5 left: due at 8, retried for 3")
+	assert.NotContains(t, status(now.Add(-60*24*time.Hour-time.Hour), now.Add(30*24*time.Hour-time.Hour)), "overdue", "90 days, inside the first hours of the 30-day window")
+	assert.Contains(t, status(now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour)), "renewal overdue", "90 days, 10 left")
+}
+
+// TestReadStatus_StoresTheLifetime: the certificate row carries NotBefore,
+// so the status needs no DEK to know the certificate's window.
+func TestReadStatus_StoresTheLifetime(t *testing.T) {
+	ctx := context.Background()
+	cfg := acmeConfig("https://ca.example/dir", "443")
+	db := openSQLite(t, newDBPath(t))
+	c := newCache(db, newSealer(t), DirectoryURLOf(cfg.Server.Certificates.ACME))
+	notAfter := time.Now().Add(20 * time.Hour).UTC().Truncate(time.Second)
+	require.NoError(t, c.Put(ctx, testDomain, certPEM(t, testDomain, notAfter)))
+
+	st, err := ReadStatus(ctx, db, cfg)
+	require.NoError(t, err)
+	require.Len(t, st.Certificates, 1)
+	assert.WithinDuration(t, notAfter.Add(-90*24*time.Hour), st.Certificates[0].NotBefore, time.Second)
+	assert.WithinDuration(t, notAfter, st.Certificates[0].NotAfter, time.Second)
 }

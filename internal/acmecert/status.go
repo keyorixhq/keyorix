@@ -15,7 +15,9 @@ import (
 
 // CertStatus is one obtained certificate as `admin tls status` shows it.
 type CertStatus struct {
-	Name      string
+	Name string
+	// NotBefore zero (unknown) makes the renewal window the 30-day maximum.
+	NotBefore time.Time
 	NotAfter  time.Time
 	UpdatedAt time.Time
 }
@@ -39,7 +41,7 @@ func ReadStatus(ctx context.Context, db *gorm.DB, cfg *config.Config) (Status, e
 		return st, nil
 	}
 	var rows []models.ACMECacheEntry
-	if err := db.WithContext(ctx).Select("name, not_after, updated_at").
+	if err := db.WithContext(ctx).Select("name, not_before, not_after, updated_at").
 		Where("directory_id = ? AND not_after IS NOT NULL", DirectoryID(DirectoryURLOf(a))).Order("name").Find(&rows).Error; err != nil {
 		return st, fmt.Errorf("the ACME cache could not be read: %w", err)
 	}
@@ -47,7 +49,11 @@ func ReadStatus(ctx context.Context, db *gorm.DB, cfg *config.Config) (Status, e
 		if kindOf(r.Name) != kindCertificate {
 			continue
 		}
-		st.Certificates = append(st.Certificates, CertStatus{Name: r.Name, NotAfter: r.NotAfter.UTC(), UpdatedAt: r.UpdatedAt.UTC()})
+		cs := CertStatus{Name: r.Name, NotAfter: r.NotAfter.UTC(), UpdatedAt: r.UpdatedAt.UTC()}
+		if r.NotBefore != nil {
+			cs.NotBefore = r.NotBefore.UTC()
+		}
+		st.Certificates = append(st.Certificates, cs)
 	}
 	return st, nil
 }
@@ -75,7 +81,7 @@ func WriteStatus(w io.Writer, st Status, now time.Time) {
 		switch {
 		case left <= 0:
 			note = "EXPIRED"
-		case left < RenewBefore-overdueAfter:
+		case renewalOverdue(c.NotBefore, c.NotAfter, now):
 			note += ", renewal overdue: see the server log"
 		}
 		_, _ = fmt.Fprintf(w, "%s %s  valid until %s (%s), stored %s\n", label, c.Name, c.NotAfter.Format(time.RFC3339), note, c.UpdatedAt.Format(time.RFC3339))

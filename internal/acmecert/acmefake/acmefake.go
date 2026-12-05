@@ -260,7 +260,7 @@ func (c *CA) serve(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 2 && parts[0] == "cert":
 		w.Header().Set("Content-Type", "application/pem-certificate-chain")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(c.certs[parts[1]])
+		_, _ = w.Write(c.certs[parts[1]]) // nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- a PEM chain (application/pem-certificate-chain) from the test-only fake CA, not HTML
 	case len(parts) == 2 && parts[0] == "account":
 		writeJSON(w, http.StatusOK, map[string]any{"status": "valid"})
 	default:
@@ -530,8 +530,9 @@ func validateTLSALPN(addr func(string) string, domain, keyAuth string) error {
 		return fmt.Errorf("no route to %s:443", domain)
 	}
 	d := &net.Dialer{Timeout: 5 * time.Second}
-	conn, err := tls.DialWithDialer(d, "tcp", addr(domain), &tls.Config{
+	conn, err := tls.DialWithDialer(d, "tcp", addr(domain), &tls.Config{ // nosemgrep: problem-based-packs.insecure-transport.go-stdlib.bypass-tls-verification.bypass-tls-verification -- RFC 8737: the challenge certificate is self-signed; its acmeIdentifier extension is checked below
 		ServerName: domain, NextProtos: []string{"acme-tls/1"}, InsecureSkipVerify: true, // #nosec G402 -- the challenge certificate is self-signed by design (RFC 8737)
+		MinVersion: tls.VersionTLS12, // RFC 8737 section 4: TLS 1.2 or later
 	})
 	if err != nil {
 		return err
