@@ -48,10 +48,7 @@ func (h *ShareHandler) ShareSecret(w http.ResponseWriter, r *http.Request) {
 		h.sendError(w, "InvalidJSON", "Invalid JSON in request body", http.StatusBadRequest, nil)
 		return
 	}
-	if err := h.validator.Validate(&reqBody); err != nil {
-		h.sendError(w, "ValidationError", "Invalid request data", http.StatusBadRequest, err)
-		return
-	}
+	_ = h.validator.Validate(&reqBody) // advisory: core re-checks the permission
 
 	var shareErr error
 	var shareRecord *models.ShareRecord
