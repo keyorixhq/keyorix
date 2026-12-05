@@ -187,6 +187,11 @@ func parseCertDuration(s string) (time.Duration, error) {
 	return time.Duration(n) * unit, nil
 }
 
+// ValidateCertificates is Validate's server.certificates step alone, for the
+// commands that edit the block (`keyorix-server admin tls names`, `migrate`):
+// they refuse what the next start would refuse before writing anything.
+func ValidateCertificates(c *Config) error { return validateCertificatesSection(c) }
+
 // validateCertificatesSection checks server.certificates (Validate step). An
 // absent block is valid and untouched: that is the legacy configuration. It reads
 // nothing from disk: paths are checked for presence, not existence; reading them
