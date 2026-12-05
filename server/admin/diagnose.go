@@ -72,6 +72,7 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	// and a refusal fails the command at the end so the checks below are still shown.
 	transportErr := diagnoseTransport(cfg)
 	tlsErr := diagnoseTLS(cfg)
+	bootErr := diagnoseBootRefusals(cfg)
 
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
@@ -110,14 +111,17 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 
 	diagnoseRecoveryKey(db, cfg)
 
-	if transportErr != nil || tlsErr != nil {
+	if transportErr != nil || tlsErr != nil || bootErr != nil {
+		if bootErr != nil {
+			fmt.Println("\nThe server would refuse to start on the [FAIL] lines above (the same refusals its boot path runs before it opens a listener).")
+		}
 		if transportErr != nil {
 			fmt.Println("\nThe server would refuse to start on its transport security (see the [FAIL] transport security line above).")
 		}
 		if tlsErr != nil {
 			fmt.Println("\nThe server would refuse to start on its TLS certificate (see the [FAIL] tls lines above).")
 		}
-		return errors.Join(transportErr, tlsErr)
+		return errors.Join(transportErr, tlsErr, bootErr)
 	}
 	fmt.Println("\nAll startup checks that can fail this server's boot passed.")
 	if !upToDate {
