@@ -15,24 +15,19 @@ import time
 
 IMAGE_TAG = "keyorix-server-memory-measurement"
 
-_KEYORIX_YAML = """\
-storage:
-  type: local
-  database:
-    path: data/keyorix.db
-  encryption:
-    enabled: true
-    dek_path: keys/dek.key
-    salt_path: keys/kek.salt
-server:
-  http:
-    enabled: true
-    host: "0.0.0.0"
-    port: 8080
-locale:
-  language: en
-  fallback_language: en
-"""
+# The server config lives in server-config.yaml beside this file, so a Go test can load it
+# through the real config validator (internal/docsdrift,
+# TestHarnessConfigsPassTheCleartextRule). It declares server.certificates.source: proxy
+# (ADR-126 2.7: cleartext on a non-loopback address is refused otherwise), which is why
+# run_container publishes the port on 127.0.0.1 only.
+#
+# (These lines stand where the inline YAML was, so the line numbers below stay put: the
+# code-scanning alert on wait_healthy's urlopen call is anchored to its line, and
+# moving that line would close it and respawn it as a new alert, see CLAUDE.md,
+# "Code-scanning alerts". Keep this comment block the length it is, or adjust the
+# change elsewhere above wait_healthy by the same number of lines. The original line
+# number is 128.)
+_KEYORIX_YAML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server-config.yaml")
 
 ADMIN_PASSWORD = "Zk9-Repro-Harness-Bootstrap"  # policy: upper+digit, and must not overlap username/email/display name
 MASTER_PASSWORD = "measurement-harness-master-pass"
@@ -60,8 +55,7 @@ class Workdir:
         os.makedirs(os.path.join(self.path, "keys"), exist_ok=True)
         os.makedirs(os.path.join(self.path, "data"), exist_ok=True)
         self._open_mounts_to_container_user()
-        with open(os.path.join(self.path, "keyorix.yaml"), "w") as f:
-            f.write(_KEYORIX_YAML)
+        shutil.copyfile(_KEYORIX_YAML_PATH, os.path.join(self.path, "keyorix.yaml"))
 
     def _open_mounts_to_container_user(self):
         """The image runs as uid 1001. On a Linux Docker host a bind mount keeps the
@@ -88,7 +82,13 @@ def run_container(name: str, workdir: Workdir, host_port: int, memory_cap: str =
                    with_admin_bootstrap: bool = True) -> None:
     """Start a fresh container named `name`, publishing host_port -> 8080.
     memory_cap, if given, is passed straight to `docker run --memory`
-    (e.g. "512m")."""
+    (e.g. "512m").
+
+    The port is published on the host's 127.0.0.1 only. The server inside serves
+    cleartext (keyorix.yaml: server.certificates.source: proxy), so ADR-126 2.7
+    wants no other machine to reach it, and the config's trusted_proxies lets in
+    only Docker's private networks, where the published port's traffic comes from.
+    Publishing on 0.0.0.0 here would put a cleartext server on the LAN."""
     subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
     # `docker rm -f` returning doesn't guarantee the host port it held is
     # immediately rebindable -- back-to-back oom_check/sustained scenarios
@@ -104,7 +104,7 @@ def run_container(name: str, workdir: Workdir, host_port: int, memory_cap: str =
         "-v", f"{workdir.path}/keys:/app/keys",
         "-v", f"{workdir.path}/data:/app/data",
         "-e", f"KEYORIX_MASTER_PASSWORD={MASTER_PASSWORD}",
-        "-p", f"{host_port}:8080",
+        "-p", f"127.0.0.1:{host_port}:8080",
     ]
     if with_admin_bootstrap:
         cmd += [

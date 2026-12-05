@@ -104,7 +104,7 @@ func (h *GroupHandler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 			sendError(w, "ConflictError", "A group with that name already exists", http.StatusConflict, nil)
 			return
 		}
-		if strings.Contains(err.Error(), i18n.T("ErrorValidation", nil)) {
+		if errors.Is(err, storage.ErrInvalidGroupRequest) {
 			sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)
 			return
 		}
@@ -189,7 +189,7 @@ func (h *GroupHandler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 			sendError(w, "NotFound", errGroupNotFound, http.StatusNotFound, nil)
 			return
 		}
-		if strings.Contains(err.Error(), i18n.T("ErrorValidation", nil)) {
+		if errors.Is(err, storage.ErrInvalidGroupRequest) {
 			sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)
 			return
 		}

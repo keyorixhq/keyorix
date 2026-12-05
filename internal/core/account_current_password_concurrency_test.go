@@ -3,13 +3,32 @@
 // /auth/change-password or PUT /auth/profile (email change) must not get more out
 // of the per-account budget than the same burst at /auth/login does
 // (TestConcurrency_LoginLockout_NoLostIncrements). verifyCurrentPassword feeds
-// recordFailedLogin, whose read-increment-write is serialized; a lost increment
-// or a check-then-act re-trip would show here as a missing lock, a lockout count
-// above 1, or more than one account.locked event.
+// recordFailedLogin; these tests assert the account ends locked exactly once
+// (lockout count 1, one account.locked event), that no failure was diverted to the
+// in-memory fallback, and that the locked account refuses the right password.
+//
+// What each variant proves, and what it does not. recordFailedLogin's
+// read-increment-write is serialised by two layers on SQLite: the user's
+// loginFailureLock shard mutex, and the writer lock the production DSN's
+// _txlock=immediate takes at BEGIN (Postgres has FOR UPDATE instead). Measured by
+// replacing the shard mutex with a fresh mutex per call in a scratch copy:
+//
+//   - TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce runs on the
+//     production DSN shape (_txlock=immediate). It stays green with the shard mutex
+//     removed (10 of 10 runs), so it guards the end-to-end budget on the shape SQLite
+//     deployments run and does NOT prove the mutex.
+//   - TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce_DeferredTx drops
+//     _txlock=immediate (SQLite's default deferred BEGIN, no writer lock up front),
+//     so the shard mutex is the only in-process serialisation. With the mutex removed
+//     it went red in 7 of 10 runs, and only on its fallback assertion: SQLite refuses
+//     the write of a transaction whose read snapshot went stale, so an increment is
+//     never silently lost there; the loser's failure instead falls back to memory
+//     (auth_budget.go). A lost increment in the stored count is therefore NOT what
+//     this variant detects, and it is not a deterministic detector (3 of 10 runs
+//     stayed green). It does not model Postgres or a second replica.
 package core
 
 import (
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -25,17 +44,24 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/sqlitetest"
 )
 
 // newConcurrentCurrentPasswordCore is newCurrentPasswordCore on a file-backed
 // SQLite database with several connections, so the attackers really overlap in
-// storage instead of queueing on one ":memory:" connection.
-func newConcurrentCurrentPasswordCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
+// storage instead of queueing on one ":memory:" connection. txlockImmediate
+// selects the production DSN shape (BEGIN IMMEDIATE, which already serialises
+// writers); false leaves SQLite's default deferred BEGIN so only the core's own
+// loginFailureLock shard mutex serialises recordFailedLogin.
+func newConcurrentCurrentPasswordCore(t *testing.T, txlockImmediate bool) (*KeyorixCore, *gorm.DB) {
 	t.Helper()
 	require.NoError(t, i18n.Initialize(&config.Config{
 		Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"},
 	}))
-	dsn := "file:" + filepath.Join(t.TempDir(), "curpw.db") + "?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"
+	dsn := "file:" + sqlitetest.FactoryPath(t, "curpw") + "?_busy_timeout=10000&_journal_mode=WAL"
+	if txlockImmediate {
+		dsn += "&_txlock=immediate"
+	}
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, kxstorage.MigrateExisting(db))
@@ -51,13 +77,27 @@ func newConcurrentCurrentPasswordCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 
 // Many concurrent wrong current passwords lock the account exactly once, audit
 // the lock once, and the lock then refuses the right password on the endpoint
-// with nothing changed. Run with -race.
+// with nothing changed. Run with -race. On the production DSN shape; see the
+// file header for what that does and does not prove.
 func TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce(t *testing.T) {
 	t.Parallel()
+	assertConcurrentWrongGuessesLockExactlyOnce(t, true)
+}
+
+// The same burst with _txlock=immediate dropped, so the loginFailureLock shard
+// mutex is the only thing serialising recordFailedLogin's read-increment-write:
+// the variant that goes red when the mutex stops working.
+func TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce_DeferredTx(t *testing.T) {
+	t.Parallel()
+	assertConcurrentWrongGuessesLockExactlyOnce(t, false)
+}
+
+func assertConcurrentWrongGuessesLockExactlyOnce(t *testing.T, txlockImmediate bool) {
+	t.Helper()
 	for _, op := range currentPasswordOps {
 		t.Run(op.name, func(t *testing.T) {
 			t.Parallel()
-			c, db := newConcurrentCurrentPasswordCore(t)
+			c, db := newConcurrentCurrentPasswordCore(t, txlockImmediate)
 
 			const attackers = 30 // ten times the threshold
 			start := make(chan struct{})
@@ -82,6 +122,9 @@ func TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce(t *testing.T) {
 			assert.True(t, time.Now().Before(*u.LoginLockedUntil), "the lock must still be active")
 			assert.Equal(t, 1, u.LoginLockoutCount, "one burst locks exactly once (no lost increment, no re-trip of the backoff)")
 			assert.Equal(t, 0, u.FailedLoginAttempts, "the window counter resets when the lock trips")
+
+			assert.Zero(t, c.authBudgetFallback(accountLockoutBudget).size(),
+				"every failure must be written to the account's lockout columns: a deferred write that lost the race and fell back to memory means nothing serialised the writers")
 
 			var lockEvents int64
 			require.NoError(t, db.Model(&models.AuditEvent{}).

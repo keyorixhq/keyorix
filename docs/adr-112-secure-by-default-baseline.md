@@ -41,8 +41,11 @@ opened with `synchronous=NORMAL`. `strict` stays the SQLite default. See
 "Amendment 7" below; it replaces the "SQLite" rejection in Amendment 1 and the
 SQLite row of Amendment 3's table.
 
-Amendment 8 (2026-11-25, **proposed, pending Andrei's OK**): a bounded sync
-window for `standard` on SQLite, and an authenticated power-state signal that
+Amendment 8 (2026-11-25; **Decision 1 decided by Andrei 2026-12-04 and
+implemented, Decision 2 still proposed and not implemented**): a bounded sync
+window for `standard` on SQLite (`audit_sync_interval`, default 500 ms; with it
+PostgreSQL ~600 ms and SQLite about the interval are the two stated windows),
+and an authenticated power-state signal that
 switches audit to `strict` while a UPS reports battery. It adds no speed beyond
 `standard`; it closes `standard`'s loss window on a signalled power failure. See
 "Amendment 8" below.
@@ -732,7 +735,9 @@ any non-read audit batch) or checkpoint. Unlike PostgreSQL's WAL writer
 the window**. On a read-only workload it lasts until the next write or
 checkpoint, or until the OS writes the dirty pages back on its own, which has
 no timing guarantee. The start-up INFO line and `admin validate` state this for
-SQLite rather than repeating PostgreSQL's figure.
+SQLite rather than repeating PostgreSQL's figure. *(Superseded by Amendment 8,
+Decision 1, implemented 2026-12: a background task now bounds the window to
+about `audit_sync_interval`, default 500 ms, and the INFO line states it.)*
 
 An external monitor that recorded a head from `verify-audit` inside a lost tail
 sees the recovered chain end before that head. That is tail truncation, and it
@@ -772,9 +777,23 @@ backend is SQLite.
 
 ## Amendment 8 (2026-11-25): bounded sync window for `standard`, and a UPS-assisted switch to `strict`
 
-**Proposed, pending Andrei's OK.** Design only; nothing is implemented. Builds on
+**Decision 1 accepted (Andrei, 2026-12-04) and implemented. Decision 2 is NOT
+implemented** and stays a proposal: there is no `audit-power` operation and no
+UPS logic. Andrei's reason for Decision 1: the pilot customer's backend is not
+known yet, so both backends need a stated loss window at `standard`. Builds on
 Amendment 3 (`audit_durability`) and Amendment 7 (SQLite `standard`). It does not
 change the default of either backend and does not relax `strict`.
+
+Loss window at `audit_durability: standard` on an OS crash or power loss, after
+Decision 1:
+
+| Backend | What can be lost | Bound |
+|---|---|---|
+| PostgreSQL | a tail of audit entries | ~600 ms (3 × `wal_writer_delay`, Amendment 3) |
+| SQLite | a tail of successful read-audit rows (mutations and their audit rows lose nothing, Amendment 7) | about `audit_sync_interval` plus one fsync; default 500 ms |
+
+A Keyorix process crash loses nothing on either backend. `strict` loses nothing
+on either backend.
 
 ### Origin
 
@@ -814,6 +833,53 @@ checkpoint) is an implementation choice, constrained by that argument.
 
 This is useful with or without a UPS, and it gives SQLite `standard` a stated
 loss window like PostgreSQL's.
+
+**As implemented (2026-12).** `storage.database.audit_sync_interval`, a Go
+duration, default `500ms`, allowed `10ms` to `5s`, config file only. It is
+valid only with `storage.type` `local`/`sqlite` and `audit_durability:
+standard`; anywhere else it refuses to start rather than promise a bound nothing
+enforces. It follows the conventions of the other audit settings: read only
+through `EffectiveAuditDurability` (the raw-field and env-var guards of
+`audit_durability_reachability_test.go` cover it), a `TrackedSettings` entry so
+a change of the effective interval between starts is audited by the settings
+diff, and the start-up INFO line, `admin validate` and the posture line state
+the interval in the SQLite meaning of `standard`.
+
+- **Pending state.** `store.SQLiteWALSyncTracker` counts the batches committed
+  on the NORMAL connection (in `commitBatchAttemptTx`, the only place a NORMAL
+  batch commits) and how many are known durable. A NORMAL attempt counts even
+  if it reported an error; a later audit batch committed on the FULL pool clears
+  everything counted before its transaction began, because its own fsync covers
+  those frames. An idle database has nothing pending and the task does nothing.
+- **Mechanism: an fsync of the `-wal` file, not a PASSIVE checkpoint.** The task
+  reads the committed count, fsyncs the `-wal` file SQLite names for the main
+  database (`PRAGMA database_list` + `-wal`, opened by name each time), and only
+  then marks that count durable. By the WAL-prefix argument of Amendment 7, every
+  commit before the fsync began has its frames earlier in the one log, so it is
+  durable when the fsync returns; the task writes nothing, so it cannot reorder
+  a row, open a gap or fork the chain; recovery keeps a prefix as before. A
+  PASSIVE checkpoint was rejected: SQLite syncs the WAL in a checkpoint only when
+  it can backfill a frame, so a reader on an old snapshot or a busy read lock
+  makes it return without syncing, exactly under load. It also writes and
+  syncs the database file, more I/O than the bound needs. The argument is in
+  the code comment of `internal/storage/factory_sqlite_wal_sync.go`.
+- **Off the hot path.** The task holds no audit chain lock, no SQLite lock and
+  no connection; no commit waits for it, and it is not on any secret-mutation
+  path. `LocalStorage.Close` stops it with one final sync before it closes any
+  connection.
+- **Failure.** Each failed fsync logs an `ERROR`, counts in
+  `keyorix_audit_wal_sync_failures_total` and in `GET /system/info`
+  (`security.audit_sync`), and leaves the rows pending for the next tick; no row
+  is dropped or reordered. Three failures in a row **fail closed to `strict`**
+  until restart: the audit flusher stops using the NORMAL connection, so every
+  audit commit waits for its own fsync and a disk that cannot sync fails the
+  request loudly. This follows the direction this amendment sets for every
+  doubt about `standard` (move toward stricter, never below the configured
+  level; Decision 2's rule 2). A later successful sync does not undo it.
+- **Proof status.** The bound is machine checked against a simulated power cut
+  (the `-wal` file cut at the last fsync, recovered by SQLite, chain verified at
+  every frame boundary); a real power cut stays pending e2e VM (dm-flakey), as
+  in Amendment 7.
 
 ### Decision 2: a power-state signal that switches audit to `strict` temporarily
 
@@ -881,17 +947,34 @@ and no loss on a signalled power failure with a working UPS", never as
   override of `standard`, not a third baseline level, so the posture model stays
   with two levels.
 
-### Enforcement (to write with the implementation)
+### Enforcement
 
-- A test that on SQLite `standard` pending NORMAL commits are made durable within
-  `audit_sync_interval`, and that an idle database does no sync work.
+Decision 1 (implemented):
+
+- `TestSQLiteWALSync_PowerCutAfterIdleKeepsTheReadAudits`: after an idle
+  interval a simulated power cut keeps every read audit, and the chain recovered
+  at every frame cut verifies. Before the task:
+  `TestSQLiteNormalReadAudits_WithoutSyncTask_TailIsLostToAPowerCut` (the tail
+  is lost however long the database stays idle).
+- `TestSQLiteWALSync_IdleDatabaseDoesNoSyncWork`,
+  `TestSQLiteWALSync_FullCommitClearsThePendingState`,
+  `TestSQLiteWALSync_CloseRunsAFinalSync`,
+  `TestSQLiteWALSync_RepeatedFailureFailsClosedToStrict`,
+  `TestSQLiteWALSync_KillMinus9LosesNothingAcknowledged` (kill -9 with the task
+  running: nothing acknowledged lost, chain valid), `TestSQLiteWALSyncTracker_*`.
+- Config: `internal/config/audit_sync_interval_test.go` (default, range, refused
+  on PostgreSQL and SQLite `strict`, settings-diff value).
+- `GET /system/info`: `TestMakeSystemInfoHandler_ReportsAuditSync`.
+- Invariant: `internal/storage/INVARIANTS.d/INV-STORAGE-sqlite-wal-sync-bounds-normal-tail.md`.
+
+Decision 2 (not implemented; to write with it):
 - A test that `on-battery` makes pending rows durable and moves all audit commits
   to `strict` on both backends, and that `on-mains` restores the configured level
   but never goes below it.
 - A test that the operation is refused without an admin credential and reports
   "nothing to change" at `strict`.
-- The `verify-audit` chain test after `kill -9` under load at `standard`, with
-  and without the sync task, stays VALID.
+- The `verify-audit` chain test after `kill -9` under load at `standard` with
+  the power-state override active stays VALID.
 - Power-loss behaviour stays "pending e2e VM (dm-flakey)", as in Amendment 7: no
   claim beyond the WAL-prefix argument is made without that test.
 
@@ -899,7 +982,9 @@ and no loss on a signalled power failure with a working UPS", never as
 
 1. Name and surface of the operation (CLI command, admin API, local socket), and
    how a containerised server receives the host's signal.
-2. Default `audit_sync_interval`, and whether it is configurable.
+2. ~~Default `audit_sync_interval`, and whether it is configurable.~~ Settled
+   with Decision 1: default 500 ms, configurable from 10 ms to 5 s, SQLite
+   `standard` only.
 3. What happens to requests in flight at the moment of the switch to `strict`.
 4. Whether a UPS-assisted site may advertise a stronger posture line than plain
    `standard`, and in what words.
@@ -934,6 +1019,15 @@ and no loss on a signalled power failure with a working UPS", never as
   successful secret-value read audits. Mutations and mutation audits stay
   FULL. `strict` stays the SQLite default. A single-writer SQLite mode
   (option a) is not the default.
+
+## Decisions recorded (2026-12-04)
+
+- Amendment 8, Decision 1 accepted and implemented (Andrei; R1.20): SQLite
+  `standard` makes pending read-audit commits durable at most every
+  `storage.database.audit_sync_interval` (default 500 ms) by an fsync of the
+  `-wal` file, so both backends state a loss window at `standard` (PostgreSQL
+  ~600 ms, SQLite about the interval). Repeated sync failure fails closed to
+  `strict` until restart. Decision 2 (power-state signal) is not implemented.
 
 ## Definition of done
 

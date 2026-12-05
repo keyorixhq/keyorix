@@ -22,8 +22,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI_BIN="$REPO_ROOT/bin/keyorix"
 SERVER_BIN="$REPO_ROOT/bin/keyorix-server"
 SERVER_PORT=18089
-# admin init writes the secure baseline (SECURE-DEFAULT-1): TLS with a generated
-# self-signed certificate, so the server is HTTPS from the first boot.
+# admin init writes the secure baseline (SECURE-DEFAULT-1): TLS from a private CA
+# the server creates at its first start (ADR-126), so the server is HTTPS from the
+# first boot.
 SERVER_URL="https://127.0.0.1:$SERVER_PORT"
 
 fail() {
@@ -76,8 +77,11 @@ cd "$SMOKE_DIR"
 # old smoke.sh's equivalent step.
 CONFIG_PATH="./keyorix.yaml"
 
-echo "==> keyorix-server admin init"
-"$SERVER_BIN" admin init --config "$CONFIG_PATH" || fail "admin init exited non-zero"
+# No removable media and no passphrase here, so the root key is explicitly discarded
+# (the default, root_key: export, needs a passphrase source and an export path).
+echo "==> keyorix-server admin init (private-ca for localhost, root key discarded)"
+"$SERVER_BIN" admin init --config "$CONFIG_PATH" --certificates private-ca --name localhost --root-key discard \
+    || fail "admin init exited non-zero"
 [ -f "$CONFIG_PATH" ] || fail "admin init did not create $CONFIG_PATH"
 # admin init's generated config always listens on the default port -- point this
 # run's server at an isolated one so it never collides with a real dev server or
@@ -99,17 +103,26 @@ $POSTURE_OUT"
 echo "$POSTURE_OUT" | grep -qF "No deviations found." || fail "posture check did not report zero deviations:
 $POSTURE_OUT"
 
-# The CLI (and curl below) trust the generated self-signed certificate -- the one
-# step QUICK_START.md shows after admin init.
-CA_FILE="$SMOKE_DIR/certs/server.crt"
-[ -f "$CA_FILE" ] || fail "admin init did not generate $CA_FILE"
-echo "==> keyorix config set ca_file"
-"$CLI_BIN" config set ca_file "$CA_FILE" || fail "config set ca_file exited non-zero"
-
 echo "==> starting keyorix-server"
 KEYORIX_CONFIG_PATH="$CONFIG_PATH" KEYORIX_BOOTSTRAP_TOKEN="$BOOTSTRAP_TOKEN" "$SERVER_BIN" \
     > "$SMOKE_DIR/server.log" 2>&1 &
 SERVER_PID=$!
+
+# The server creates its private CA at the first start. The CLI (and curl below)
+# trust that CA's certificate, printed offline from the database by `admin tls
+# status --ca-pem`: the CA-file path of ADR-126 2.4.
+CA_FILE="$SMOKE_DIR/ca.pem"
+for _ in $(seq 1 60); do
+    if "$SERVER_BIN" admin tls status --ca-pem --config "$CONFIG_PATH" > "$CA_FILE" 2>/dev/null && [ -s "$CA_FILE" ]; then break; fi
+    sleep 0.5
+done
+if [ ! -s "$CA_FILE" ]; then
+    echo "the private CA was never created -- see $SMOKE_DIR/server.log" >&2
+    cat "$SMOKE_DIR/server.log" >&2
+    fail "keyorix-server did not create its private CA"
+fi
+echo "==> keyorix config set ca_file"
+"$CLI_BIN" config set ca_file "$CA_FILE" || fail "config set ca_file exited non-zero"
 
 for _ in $(seq 1 30); do
     if curl -fs --cacert "$CA_FILE" "$SERVER_URL/health" >/dev/null 2>&1; then break; fi

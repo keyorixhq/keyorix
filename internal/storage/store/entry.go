@@ -237,6 +237,10 @@ type LocalStorage struct {
 	// transaction-scoped clones: their audit rows go through
 	// logAuditEventDirect inside the caller's FULL transaction.
 	sqliteReadAuditDB *gorm.DB
+	// sqliteWALSync tracks which commits on sqliteReadAuditDB are not yet
+	// known to be durable (ADR-112 Amendment 8, Decision 1). Created with
+	// sqliteReadAuditDB and nil whenever it is nil.
+	sqliteWALSync *SQLiteWALSyncTracker
 	// secretMetaCache backs GetSecret/GetLatestSecretVersion/GetSecretAccessSchedule's
 	// read-path cache (PERF-3, docs/specs/read-path-caching.md). A pointer so a
 	// transaction-scoped LocalStorage (see WithTransaction) shares the SAME cache as
@@ -481,6 +485,7 @@ func (ls *LocalStorage) SetAuditSkipDurableSync(skip bool) {
 // the storage serves traffic. Close closes it.
 func (ls *LocalStorage) SetSQLiteReadAuditDB(db *gorm.DB) {
 	ls.sqliteReadAuditDB = db
+	ls.sqliteWALSync = newSQLiteWALSyncTracker()
 }
 
 // PoolStats returns the live connection-pool statistics of the underlying
@@ -522,6 +527,9 @@ func (ls *LocalStorage) Close() error {
 		ls.nativeReads.Close()
 	}
 	var errs []error
+	// The SQLite -wal sync task first, with its final sync, while both
+	// connections are still open (ADR-112 Amendment 8, Decision 1).
+	errs = append(errs, ls.sqliteWALSync.stopTask())
 	for _, lockDB := range []*sql.DB{ls.schedulerLockDB, ls.namedLockDB} {
 		if lockDB != nil {
 			errs = append(errs, lockDB.Close())

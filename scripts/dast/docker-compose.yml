@@ -30,8 +30,10 @@ services:
       KEYORIX_ADMIN_EMAIL: ${KEYORIX_ADMIN_EMAIL:-dast@keyorix.local}
       KEYORIX_ADMIN_PASSWORD: ${KEYORIX_ADMIN_PASSWORD:?required}
       KEYORIX_BOOTSTRAP_TOKEN: ${KEYORIX_BOOTSTRAP_TOKEN:?required}
+    # Published on the host's loopback only: the stack serves cleartext (ADR-126 2.7,
+    # server.certificates.source: proxy in keyorix-dast.yaml), so no other machine may reach it.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -43,6 +45,16 @@ services:
       # actually serves the real dashboard (single-binary mode) instead of
       # the "Web UI not bundled" placeholder, matching the CI dast.yml fix.
       - /opt/keyorix-dast/src/web/dist:/app/web-dist:ro
+
+# The scanner containers join this network (keyorix-dast_default). Its subnet is pinned so
+# keyorix-dast.yaml can list it in server.http.trusted_proxies: in proxy mode the server
+# answers cleartext only to loopback and those peers. Change both together; if the subnet
+# overlaps one already in use on the host, pick another private /24 and edit both files.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.240.0/24
 
 volumes:
   postgres_data:

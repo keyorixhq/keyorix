@@ -423,7 +423,7 @@ func (h *UserHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 			sendError(w, "NotFound", errUserNotFound, http.StatusNotFound, nil)
 		case errors.Is(err, core.ErrUserAlreadyExists):
 			sendError(w, "ConflictError", errUserAlreadyExists, http.StatusConflict, nil)
-		case strings.Contains(err.Error(), "last install administrator"):
+		case isLastAdminRefusal(err):
 			// Sibling of DeleteUser's identical case below: core.UpdateUser's
 			// deactivating branch (IsActive=false) shares the SAME
 			// guardLastAdminDeactivation core.DeleteUser calls, but until now
@@ -473,7 +473,7 @@ func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 			sendError(w, "PermissionDenied", clientSafe(err), http.StatusForbidden, nil)
 		case errors.Is(err, storage.ErrUserNotFound):
 			sendError(w, "NotFound", errUserNotFound, http.StatusNotFound, nil)
-		case strings.Contains(err.Error(), "last install administrator"):
+		case isLastAdminRefusal(err):
 			sendError(w, "Conflict", err.Error(), http.StatusConflict, nil)
 		case errors.Is(err, core.ErrValidation):
 			// "user ID is required": a refusal of the request, not a fault (was 500).
@@ -568,7 +568,7 @@ func (h *UserHandler) accountStateAction(w http.ResponseWriter, r *http.Request,
 		switch {
 		case errors.Is(err, core.ErrInsufficientAdminAuthority):
 			status = http.StatusForbidden
-		case strings.Contains(err.Error(), "last install administrator"):
+		case isLastAdminRefusal(err):
 			// SuspendUser calls guardLastAdminDeactivation (#G02) exactly as
 			// UpdateUser and DeleteUser do, and both of those map this refusal to a
 			// readable 409 (see their own switches above). This one did not, so the
@@ -758,4 +758,12 @@ func (h *UserHandler) ResendSetupLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sendSuccess(w, res, "Setup link resent")
+}
+
+// isLastAdminRefusal reports whether err is the last-install-administrator guard's
+// refusal (core.ErrLastAdminDeactivation, or storage.ErrWouldStrandLastAdmin from a
+// guarded role removal). Its text is core's fixed sentence; a storage error the guard
+// wrapped can contain the same words, so the text is never the test.
+func isLastAdminRefusal(err error) bool {
+	return errors.Is(err, core.ErrLastAdminDeactivation) || errors.Is(err, storage.ErrWouldStrandLastAdmin)
 }

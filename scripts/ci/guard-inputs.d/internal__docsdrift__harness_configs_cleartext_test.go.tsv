@@ -1,0 +1,1 @@
+internal/docsdrift/harness_configs_cleartext_test.go	**/*.yaml,**/*.yml,scripts/memory-measurement/container_env.py	server configs under scripts/ (testdata skipped) loaded through config.Load and the ADR-126 cleartext rule; it walks scripts/ only, the repo-wide yaml globs are the estimator's root walk; reads container_env.py as text

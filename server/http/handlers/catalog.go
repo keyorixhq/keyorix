@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
-	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/errclass"
 	"github.com/keyorixhq/keyorix/server/middleware"
@@ -295,7 +294,7 @@ func (h *CatalogHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(err.Error(), "already exists"):
 			sendError(w, "ConflictError", "A project with that name already exists", http.StatusConflict, nil)
-		case strings.Contains(err.Error(), i18n.T("ErrorValidation", nil)):
+		case errors.Is(err, core.ErrValidation):
 			sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)
 		default:
 			sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)

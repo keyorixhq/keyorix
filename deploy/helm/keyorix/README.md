@@ -121,7 +121,7 @@ existing release or `existingSecret` keeps working on upgrade.
 | `externalDatabase.caSecret.key` | `ca.crt` | The key in that Secret holding the PEM. |
 | `auditDurability` | `""` | Server `storage.database.audit_durability`: `strict` (an audit entry's commit waits for the disk sync) or `standard` (it does not). Empty leaves it unset, so the backend default applies (`standard` on PostgreSQL, which this chart always uses). Set `strict` on edge/PostgreSQL where audit loss is unacceptable (a power loss or PostgreSQL crash can otherwise lose the last few hundred ms of audit entries; [docs/PERFORMANCE.md](../../../docs/PERFORMANCE.md#audit-durability)). Any other value fails `helm template`/`install` (`values.schema.json`). |
 | `externalDatabase.pooler` | `""` | Connection pooler in front of the external database (`storage.database.pooler`): `""` (none), `pgbouncer-session` or `pgbouncer-transaction`. Point `externalDatabase.host`/`port` at PgBouncer. Transaction mode also needs PgBouncer settings: see [docs/postgresql-poolers.md](../../../docs/postgresql-poolers.md). |
-| `secureBaseline.enabled` | `true` | ADR-112 secure baseline: server TLS (Helm-generated certificate, verified by the web pod), rate limiting, `/metrics` token, bundled Postgres over TLS, runtime files 0600. `admin validate --posture` then reports zero deviations. On by default since v0.96.0. **Needs a server image newer than v0.95.3**: with an older `image.tag`, set it to `false`. See below. |
+| `secureBaseline.enabled` | `true` | ADR-112 secure baseline: server TLS (Helm-generated certificate, verified by the web pod), rate limiting, `/metrics` token, bundled Postgres over TLS, runtime files 0600. `admin validate --posture` then reports zero deviations. On by default since v0.96.0. **Needs a server image newer than v0.95.3**: with an older `image.tag`, set it to `false`. **With `false` and a server image from v0.98.0 on, a fresh install refuses to start** (cleartext on `0.0.0.0`, ADR-126): there is no value that allows it, see below. |
 
 ## Upgrading: egress NetworkPolicy
 
@@ -262,6 +262,16 @@ replace each `CHANGE-ME`.
   GitOps (ArgoCD) renders with `helm template`, which cannot `lookup` the
   cluster, so the generated values would change on every sync: use
   `secureBaseline.existingSecret` (next section).
+- **`secureBaseline.enabled=false` is refused by a current server image.** Without the
+  baseline the chart renders the server listener on `0.0.0.0` with no TLS. A server from
+  v0.98.0 refuses to start with that (`transport security: the HTTP listener on 0.0.0.0
+  serves cleartext (no TLS) on an address other machines can reach ...`, exit 78, so the pod
+  crash-loops); a release whose database already has users is only warned on every start
+  until v0.100.0
+  ([UPGRADING §6zz](../../../docs/UPGRADING.md#6zz-cleartext-listeners-on-the-network-refused-outside-proxy-mode-adr-126)).
+  The chart deliberately has no certificate-source value and no way to allow cleartext:
+  leave the baseline on. The one case for `false` is an `image.tag` of v0.95.3 or older,
+  which has neither the baseline nor the rule.
 - **Swap:** run the nodes backing this deployment with swap disabled (the
   Kubernetes default). Decrypted secret memory is not locked against swap
   in-process (see `docs/adr-100-mlockall-removal-deployment-swap-control.md`

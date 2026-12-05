@@ -1,0 +1,12 @@
+diff --git a/internal/storage/store/local_rbac.go b/internal/storage/store/local_rbac.go
+index b1f85a37..2d0d01b9 100644
+--- a/internal/storage/store/local_rbac.go
++++ b/internal/storage/store/local_rbac.go
+@@ -429,6 +429,7 @@ func (ls *LocalStorage) RemoveRole(ctx context.Context, userID, roleID uint, sco
+ 	if result.RowsAffected == 0 {
+ 		return fmt.Errorf("%s: %w", i18n.T("ErrorRoleNotAssigned", nil), storage.ErrRoleNotAssigned)
+ 	}
++	ls.db.WithContext(ctx).Create(&models.UserRole{UserID: userID, RoleID: roleID, ProjectID: scope.ProjectID, EnvironmentID: scope.EnvironmentID})
+ 	return nil
+ }
+ 

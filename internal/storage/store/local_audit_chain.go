@@ -787,7 +787,13 @@ func (ls *LocalStorage) commitBatchAttempt(ctx context.Context, batch []*auditBa
 // handle committed.
 func (ls *LocalStorage) commitBatchAttemptTx(ctx context.Context, batch []*auditBatchItem) error {
 	db, normal := ls.auditBatchDB(batch)
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// Pending-sync tracking for the -wal sync task (ADR-112 Amendment 8,
+	// Decision 1; SQLiteWALSyncTracker). nil, and a no-op, without a
+	// read-audit connection. No deferred closure here: the transaction
+	// closure below must stay commitBatchAttemptTx$1, the name the scheduler
+	// audit-read registry knows it by.
+	syncMark := ls.sqliteWALSync.beforeAuditCommit()
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if tx.Dialector.Name() == "postgres" {
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", int64(auditAdvisoryLockKey)).Error; err != nil {
 				return err
@@ -816,6 +822,8 @@ func (ls *LocalStorage) commitBatchAttemptTx(ctx context.Context, batch []*audit
 		}
 		return createAuditRowsMultiRow(tx, accessLogs)
 	})
+	ls.sqliteWALSync.afterAuditCommit(normal, syncMark, err)
+	return err
 }
 
 // chainAuditBatch links batch onto the chain head headHash (genesis when

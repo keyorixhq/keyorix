@@ -9,3 +9,5 @@ Format: `INV-ADMIN-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`
 Invariants are kept one per file in `INVARIANTS.d/` (see `docs/invariants-fragments.md`).
 
 ## Backup and restore
+
+## Init

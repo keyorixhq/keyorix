@@ -149,6 +149,8 @@ func FuzzCoreOperationSequence(f *testing.F) {
 	// enables op i (0=create,1=grant,2=revoke,3=read,4=rotate).
 	f.Add([]byte{0b10010, 1, 0, 0, 4, 1, 2, 1}) // grant(bit1) + rotate(bit4) only
 	f.Add([]byte{0b01100, 2, 0, 0, 3, 1, 2, 1}) // revoke(bit2) + read(bit3) only
+	// create, grant principal 0, read, revoke principal 0, read: the revoke must take effect
+	f.Add([]byte{0xFF, 0, 0, 0, 1, 0, 0, 3, 0, 0, 2, 0, 0, 3, 0, 0})
 
 	f.Fuzz(func(t *testing.T, program []byte) {
 		for _, w := range worlds {

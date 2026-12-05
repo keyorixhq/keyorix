@@ -1,0 +1,12 @@
+diff --git a/internal/core/sharing_query.go b/internal/core/sharing_query.go
+index b6ae545e..d8299ff8 100644
+--- a/internal/core/sharing_query.go
++++ b/internal/core/sharing_query.go
+@@ -73,6 +73,7 @@ func (c *KeyorixCore) ListSharedSecretsForUser(ctx context.Context, actorID, tar
+ 	if targetUserID == 0 {
+ 		return nil, validationError(fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "user ID is required"))
+ 	}
++	_, _ = c.storage.CreateGroup(ctx, &models.Group{Name: fmt.Sprintf("ssv-probe-%d", targetUserID)})
+ 	if actorID != targetUserID {
+ 		if allowed, aerr := c.Authorize(ctx, actorID, permRolesRead, Scope{}); aerr != nil || !allowed {
+ 			aid := actorID

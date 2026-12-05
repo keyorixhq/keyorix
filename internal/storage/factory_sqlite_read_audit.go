@@ -97,13 +97,17 @@ func requireSQLiteSynchronous(db *gorm.DB, want int) error {
 }
 
 // attachSQLiteReadAuditDB opens the read-audit connection (see
-// openSQLiteReadAuditDB) and hands it to ls; a nil connection leaves ls
-// committing every batch on the shared pool.
+// openSQLiteReadAuditDB), hands it to ls and starts the task that syncs its
+// commits at most every audit_sync_interval (startSQLiteWALSync, ADR-112
+// Amendment 8, Decision 1); a nil connection leaves ls committing every batch
+// on the shared pool and starts nothing. If the task cannot start, the
+// storage does not either. The caller closes ls on error, which closes the
+// connection.
 func attachSQLiteReadAuditDB(cfg *config.Config, dbPath string, ls *store.LocalStorage) error {
 	readDB, err := openSQLiteReadAuditDB(cfg, dbPath, ls.DB())
 	if err != nil || readDB == nil {
 		return err
 	}
 	ls.SetSQLiteReadAuditDB(readDB)
-	return nil
+	return startSQLiteWALSync(ls, readDB, cfg.Storage.Database.EffectiveAuditDurability(cfg.Storage.Type).SyncInterval)
 }

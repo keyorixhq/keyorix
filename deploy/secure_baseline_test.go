@@ -221,7 +221,9 @@ func TestHelmSecureConfig_NoInsecureSettingInEffect(t *testing.T) {
 }
 
 // The control: secureBaseline explicitly off (the default before v0.96.0) still has the deviations,
-// including the bundled PostgreSQL's ssl_mode: disable.
+// including the bundled PostgreSQL's ssl_mode: disable. This config is a registry control only:
+// a server from v0.98.0 refuses to start with it (cleartext on 0.0.0.0, ADR-126 2.7), see
+// TestHelmSecureBaselineOffIsRefusedByTheCleartextRule.
 func TestHelmDefaultConfig_StillHasTheDeviations(t *testing.T) {
 	in := strings.Join(insecureInEffect(t, renderHelmServerConfig(t, "secureBaseline.enabled=false")), " ")
 	for _, want := range []string{
