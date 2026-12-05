@@ -1035,3 +1035,11 @@ Decision 2 (not implemented; to write with it):
 - `insecure_` naming, start-up warnings and audit events are enforced by a test over all config keys.
 - The posture report exists and reports zero deviations on a default install.
 - The hardening guide in `docs/` lists the baseline, the posture command and every `insecure_` setting.
+
+## Pending amendment from ADR-122 (Proposed)
+
+Not in force; the text above is unchanged. [ADR-122](adr-122-read-only-site-replica.md) proposes
+that, on a read-only site replica, revocation is immediate at the centre and bounded by the
+offline lease on the site, the lease is shown in posture and logged at start, site mode forces
+`strict`, and the site's change feed never moves backwards (as update bundles cannot be
+downgraded). Applied only if ADR-122 is accepted.

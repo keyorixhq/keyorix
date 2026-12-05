@@ -595,3 +595,11 @@ Andrei chose the recommended option for each question. Status stays Proposed.
    self-asserted names is accepted, and the limit in D15.2 and D15.3 must be documented.
 4. **Rollback floor for same-key `signed-uki`: not now.** No TPM NV counter. Deployments that need
    old UKIs to stop unsealing use one signing key per release line, or `pcrlock`.
+
+## Pending amendment from ADR-122 (Proposed)
+
+Not in force; the text above is unchanged. [ADR-122](adr-122-read-only-site-replica.md) proposes
+a waiver of D3 (recovery slot required under a PCR policy) for a read-only site replica, which
+can be rebuilt from the centre: no recovery code is held for it, and a lost site is re-enrolled
+and resynced. This choice is pending input from a prospect call. Applied only if ADR-122 is
+accepted.

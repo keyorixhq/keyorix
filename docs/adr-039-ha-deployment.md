@@ -105,3 +105,10 @@ Centralized (Redis/DB-backed) login rate limiting across replicas; making anomal
 detection opt-in; a config-time warning when the `password` KEK provider is used
 without a shared salt; automated multi-replica integration tests against a live
 PostgreSQL.
+
+## Pending amendment from ADR-122 (Proposed)
+
+Not in force; the text above is unchanged. [ADR-122](adr-122-read-only-site-replica.md) proposes
+that a read-only site replica is not an HA replica and can never be promoted to a writer, and
+that its change-feed numbering is serialised across centre replicas sharing one PostgreSQL.
+Applied only if ADR-122 is accepted.
