@@ -73,6 +73,7 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	transportErr := diagnoseTransport(cfg)
 	tlsErr := diagnoseTLS(cfg)
 	bootErr := diagnoseBootRefusals(cfg)
+	diagnoseReportSkips()
 
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {

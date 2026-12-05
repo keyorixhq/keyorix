@@ -6,6 +6,8 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/bootchecks"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/encryption"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/upgradegrace"
 )
 
@@ -34,6 +36,11 @@ var diagnoseBootChecks = []diagnoseBootCheck{
 	{"relative key path base", noGrace(func(cfg *config.Config) error {
 		return cfg.Storage.Encryption.CheckRelativeKeyPathBase(".")
 	})},
+	// server/main.go: under GODEBUG=fips140=only, every AEAD path is exercised once
+	// with a throwaway key (a no-op otherwise).
+	{"FIPS self-test", noGrace(func(*config.Config) error { return encryption.BootFIPSSelfTest() })},
+	// server/main.go: the locale files and settings (i18n.Initialize).
+	{"i18n", noGrace(func(cfg *config.Config) error { return i18n.Initialize(cfg) })},
 	// bootRefusals "key file security": key material readable beyond its owner.
 	{"key file security", bootchecks.KeyFilePermissions},
 	// bootRefusals "secret file security": the files behind KEYORIX_*_FILE secrets.
