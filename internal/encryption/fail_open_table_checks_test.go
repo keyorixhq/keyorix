@@ -67,3 +67,17 @@ func TestProbeDecryptsNewestSecretVersion_UnreadableDatabaseFails(t *testing.T) 
 		t.Fatal("probeDecryptsNewestSecretVersion on an unreadable database returned nil")
 	}
 }
+
+func TestSweepACMECache_UnreadableDatabaseFails(t *testing.T) {
+	oldSvc, _ := newTestService(t, "acme-unreadable-old")
+	defer oldSvc.Shutdown()
+	newSvc, _ := newTestService(t, "acme-unreadable-new")
+	defer newSvc.Shutdown()
+	db := closedDB(t)
+	if _, err := sweepACMECache(db, oldSvc.encryptionService, newSvc.encryptionService, newSvc.keyManager.GetKeyVersion(), false); err == nil {
+		t.Error("sweepACMECache on an unreadable database returned nil: the rotation would skip the ACME keys and wipe their DEK")
+	}
+	if _, _, err := readSweptACMECache(db, 0, sweepBatchSize); err == nil {
+		t.Error("readSweptACMECache on an unreadable database returned nil: the sweep verifier would pass acme_cache unread")
+	}
+}
