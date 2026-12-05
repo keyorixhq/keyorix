@@ -1,0 +1,35 @@
+name: Oracle-health stale patches
+
+# Daily, seconds long: every planted-defect patch in scripts/fuzzing/oracle-health/entries.d
+# must still apply to main. A patch that stops applying silently stops watching its fuzzer;
+# the full replay (oracle-health.sh) is too slow to notice that early. A red run here means
+# regenerate the named entry's patch.
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale-patches:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+
+      - name: Check that every planted-defect patch applies
+        run: |
+          set -o pipefail
+          bash scripts/fuzzing/oracle-health/check-patches.sh | tee out.txt
+          status=$?
+          {
+            echo '### Oracle-health stale patches'
+            echo '```'
+            tail -n 40 out.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
