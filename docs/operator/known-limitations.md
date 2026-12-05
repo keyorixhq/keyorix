@@ -23,7 +23,11 @@ The status of every runbook gap, with the command or test that proves it, is in
     declared valid again.
   - Workaround: keep running on the broken chain, or restore a known-good archive
     ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 7 and 8).
-  - Tracked: #4824. Fix trigger: none set.
+  - Today: a modified row cannot be sealed or repaired by any command, so the chain stays
+    `BROKEN` and no checkpoint is written after the break.
+  - Tracked: #4824. Design: [ADR draft, continuing the audit chain after a proven modified
+    row](../adr-draft-audit-modified-row-repair.md) (Proposed 2026-12-05, waiting for the owner's
+    decision; nothing of it is built). Fix trigger: none set.
 - **`admin backup` accepts a chain broken by a modified row (exits 0, the archive restores into a
   BROKEN database).** Accepted limitation, pending the product decision on whether `admin backup`
   should refuse a broken chain. `admin backup` does not run the audit verification. On a chain
@@ -64,7 +68,12 @@ The status of every runbook gap, with the command or test that proves it, is in
     refuses an archive that is behind the host's audit trail), otherwise roll forward. The
     procedure and what a restore loses are in
     [key-rotation-runbook.md](key-rotation-runbook.md#6-rollback), section 6.
-  - Tracked: #4823. Fix trigger: none set.
+  - Today: after a committed DEK rotation the old DEK exists only in archives taken before it, so
+    the ways back are rotating forward again or restoring such an archive.
+  - Tracked: #4823. Design: [decision paper, reversing a DEK
+    rotation](../adr-draft-dek-rotation-reverse.md) (Proposed 2026-12-05, waiting for the owner's
+    decision). It recommends no reverse command: roll forward, and restore-test the pre-rotation
+    archive before rotating. Fix trigger: none set.
 - **A backup archive is bound to the master passphrase it was taken under.** `rotate-kek` does not
   invalidate an older archive, but restoring it needs the passphrase that was current when it was
   taken, and puts the host back on that key set.
@@ -136,7 +145,13 @@ The status of every runbook gap, with the command or test that proves it, is in
     merged by [#5028](https://github.com/keyorixhq/keyorix/pull/5028)): the server publishes every checkpoint as an `export-checkpoint` file into a
     configured directory and reads the newest back (its option (b); a witness file overwritten in
     place, option (a), was rejected). **Nothing of it is built**: no configuration key, no
-    `--anchor-dir`, no publication exists on `main`.
+    `--anchor-dir`, no publication exists on `main`. How `admin restore` and `accept-loss` read
+    those anchors on PostgreSQL, and building that before publication so accept-loss step 6 can
+    run on PostgreSQL, is [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md)
+    (Proposed 2026-12-05, waiting for the owner's decision; not built).
+  - Today: on PostgreSQL `accept-loss` reads no witness and `admin restore` reads only the one
+    earlier restores left beside the key files, so a rollback shows only through an
+    `export-checkpoint` file you pass with `--anchor` to `accept-loss` or `admin verify-audit`.
   - Proof: `TestRollbackProof_WholeSnapshotRestored_UndetectedOnBox_AnchorCatches` (offline and
     restarted-server verdicts `VALID`, the anchor taken after the snapshot point `BROKEN`),
     `TestRollbackProof_WholeSnapshotRestored_UnderRunningServer_Detected` and
