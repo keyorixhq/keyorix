@@ -1,0 +1,1 @@
+internal/docsdrift/harness_cleartext_test.go	**/*.yaml,**/*.yml	compose files under scripts/ that start keyorix-server and the server config each mounts, checked against the ADR-126 cleartext rule; it walks scripts/ only, the repo-wide yaml globs are the estimator's root walk
