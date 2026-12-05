@@ -128,10 +128,7 @@ func New(cfg *config.Config, d Deps) (*Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	dirURL := certs.ACME.DirectoryURL
-	if dirURL == "" {
-		dirURL = acme.LetsEncryptURL
-	}
+	dirURL := DirectoryURLOf(certs.ACME)
 	s := &Source{
 		domains: domains, dirHost: certs.ACME.ACMEDirectoryHost(), httpPort: cfg.Server.HTTP.Port,
 		audit: d.Audit, replica: d.Replica, logf: d.Logf, now: time.Now,
@@ -153,15 +150,29 @@ func New(cfg *config.Config, d Deps) (*Source, error) {
 		ExternalAccountBinding: eab,
 		Client:                 &acme.Client{DirectoryURL: dirURL, HTTPClient: d.HTTPClient, UserAgent: "keyorix-server"},
 	}
-	// TLS-ALPN-01 needs the CA to reach this listener on port 443; on any other
-	// port the CA validates over HTTP-01 on port 80 (HTTPHandler). autocert
-	// always offers TLS-ALPN-01 first, so the HTTPS listener keeps answering it
-	// too (it succeeds when the public port 443 is forwarded here).
-	s.challenge = ChallengeTLSALPN
-	if s.httpPort != "443" {
-		s.challenge = ChallengeHTTP01
-	}
+	s.challenge = ChallengeFor(s.httpPort)
 	return s, nil
+}
+
+// ChallengeFor is the challenge the CA validates for an HTTPS listener on
+// port: TLS-ALPN-01 needs the CA to reach the listener on 443; on any other
+// port the CA validates HTTP-01 on port 80 (HTTPHandler). autocert always
+// offers TLS-ALPN-01 first, so the HTTPS listener keeps answering it too (it
+// succeeds when the public port 443 is forwarded there).
+func ChallengeFor(port string) string {
+	if port == "443" {
+		return ChallengeTLSALPN
+	}
+	return ChallengeHTTP01
+}
+
+// DirectoryURLOf is the ACME directory source acme uses: directory_url, or
+// Let's Encrypt's when it is empty.
+func DirectoryURLOf(a config.ACMECertConfig) string {
+	if a.DirectoryURL == "" {
+		return acme.LetsEncryptURL
+	}
+	return a.DirectoryURL
 }
 
 func (s *Source) acceptTOS(tosURL string) bool {

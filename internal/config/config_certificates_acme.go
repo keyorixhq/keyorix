@@ -130,3 +130,26 @@ func validateACMEListeners(c *Config, names localca.Names) error {
 	}
 	return nil
 }
+
+// CheckACMEChoice judges the names and the acme block `admin init` is about
+// to write with the rules Validate applies at start (everything but the
+// listeners, which init writes itself), so init never writes an acme config
+// the server would refuse. airgap is the build's profile (IsAirgapProfile),
+// a parameter so init's tests can stand in for the air-gapped build.
+func CheckACMEChoice(rawNames []string, a ACMECertConfig, airgap bool) error {
+	const p = "server.certificates.acme"
+	names, err := parseCertNames(rawNames, CertSourceACME)
+	if err != nil {
+		return err
+	}
+	if err := validateACME(p, a, names); err != nil {
+		return err
+	}
+	if err := validateACMENames(names); err != nil {
+		return err
+	}
+	if err := validateACMEEmail(p, a.Email); err != nil {
+		return err
+	}
+	return validateACMEDirectoryForProfile(a, airgap)
+}
