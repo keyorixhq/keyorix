@@ -84,7 +84,7 @@ func MakeCryptoInventoryHandler(cfg *config.Config, coreService *core.KeyorixCor
 			w.Header().Set("Content-Type", "application/vnd.cyclonedx+json; version=1.6")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Content-Disposition", `attachment; filename="crypto-inventory.cbom.json"`)
-			_, _ = w.Write(body)
+			_, _ = w.Write(body) // nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- body is CBOM JSON from inv.CBOM(), served as application/vnd.cyclonedx+json with nosniff, never HTML
 			return
 		}
 		sendSuccess(w, inv, "")
