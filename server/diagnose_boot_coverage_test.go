@@ -27,6 +27,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -205,9 +206,7 @@ func TestBootCoverageCheck_CatchesAPlantedStep(t *testing.T) {
 	}
 
 	cov := map[string]admin.BootStepCoverage{}
-	for k, v := range admin.BootCoverage {
-		cov[k] = v
-	}
+	maps.Copy(cov, admin.BootCoverage)
 	cov["gone"] = admin.BootStepCoverage{Skip: "x"}
 	cov["cfg.Validate"] = admin.BootStepCoverage{Check: "no such line"}
 	cov["enforceCleartextRule"] = admin.BootStepCoverage{}
