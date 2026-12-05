@@ -24,8 +24,8 @@ jobs:
       - name: Check that every planted-defect patch applies
         run: |
           set -o pipefail
-          bash scripts/fuzzing/oracle-health/check-patches.sh | tee out.txt
-          status=$?
+          status=0
+          bash scripts/fuzzing/oracle-health/check-patches.sh | tee out.txt || status=$?
           {
             echo '### Oracle-health stale patches'
             echo '```'
