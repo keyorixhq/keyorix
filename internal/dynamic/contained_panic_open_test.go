@@ -3,6 +3,7 @@ package dynamic
 import (
 	"context"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,12 @@ const leakWait = 400 * time.Millisecond
 
 func assertConnStaysOpen(t *testing.T, clientClosed <-chan struct{}) {
 	t.Helper()
+	// Force the GC the full tier delivers by chance: a leaked client that is not retained
+	// has its socket closed by the netFD finalizer, which is not a release by the tracker.
+	for range 3 {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
 	select {
 	case <-clientClosed:
 		t.Error("control: the connection was closed with no tracker; the test cannot tell a release from a server-side close")
@@ -50,6 +57,19 @@ func openThenPanic(t *testing.T, open func(*ConnTracker)) {
 	open(nil)
 }
 
+// retainUnlessTracked keeps the client an untracked (control) opener leaks reachable until
+// the test ends. The leaked client is garbage the moment the opener panics, and a GC cycle
+// (any other test's allocations will do, which is why this only failed in the full tier)
+// runs the netFD finalizer, which closes the socket: the server then sees a close and the
+// control reads it as a release. With a tracker the connection is closed by the tracker, so
+// there is nothing to retain.
+func retainUnlessTracked(t *testing.T, tr *ConnTracker, closeFn func()) {
+	t.Helper()
+	if tr == nil {
+		t.Cleanup(closeFn)
+	}
+}
+
 // ---- postgres ------------------------------------------------------------------
 
 func postgresOpenThenPanic(t *testing.T, addr string) func(*ConnTracker) {
@@ -60,9 +80,11 @@ func postgresOpenThenPanic(t *testing.T, addr string) func(*ConnTracker) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := connectPostgres(ctx, cfg, true, tr); err != nil {
+		conn, err := connectPostgres(ctx, cfg, true, tr)
+		if err != nil {
 			t.Fatalf("connectPostgres: %v", err)
 		}
+		retainUnlessTracked(t, tr, func() { _ = conn.Close(context.Background()) })
 		panic(sitePanicValue)
 	}
 }
@@ -130,9 +152,11 @@ func mongoOpenThenPanic(t *testing.T, uri string) func(*ConnTracker) {
 	return func(tr *ConnTracker) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := connectMongoTracked(ctx, uri, true, true, tr); err != nil {
+		client, err := connectMongoTracked(ctx, uri, true, true, tr)
+		if err != nil {
 			t.Fatalf("connectMongoTracked: %v", err)
 		}
+		retainUnlessTracked(t, tr, func() { _ = client.Disconnect(context.Background()) })
 		panic(sitePanicValue)
 	}
 }
@@ -164,9 +188,11 @@ func redisOpenThenPanic(t *testing.T, addr string) func(*ConnTracker) {
 		defer cancel()
 		// "localhost", not the listener's IP: the plaintext warning logs the host, and
 		// assertSiteContained treats the loopback IP as a leak.
-		if _, err := connectRedisTracked(ctx, "redis://"+localhostAddr(addr)+"/0", true, true, tr); err != nil {
+		client, err := connectRedisTracked(ctx, "redis://"+localhostAddr(addr)+"/0", true, true, tr)
+		if err != nil {
 			t.Fatalf("connectRedisTracked: %v", err)
 		}
+		retainUnlessTracked(t, tr, func() { _ = client.Close() })
 		panic(sitePanicValue)
 	}
 }
