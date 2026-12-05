@@ -3,6 +3,7 @@ package dynamic
 import (
 	"context"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +23,10 @@ import (
 // production connect function with the tracker Issue passes it, lets it connect to a
 // loopback server, then panics before returning the client: the shape of a library panic
 // during open, after the dial. The check is on the server side: it must see the client
-// close the connection. The control test runs the same opener with no tracker and
-// requires the connection to stay open, so a passing check cannot be a server that
-// closes by itself.
+// close the connection. The control tests run the same opener with no tracker, and with a
+// tracker nothing releases, and require the connection to stay open; the opener retains
+// the client either way, so a passing check can be neither a server that closes by itself
+// nor the GC finalizer closing a leaked client.
 
 // leakWait is how long the control waits for a close that must not come. It is well under
 // the 5 s idle deadline of serveObserved, which does not count as a client close.
@@ -32,6 +34,12 @@ const leakWait = 400 * time.Millisecond
 
 func assertConnStaysOpen(t *testing.T, clientClosed <-chan struct{}) {
 	t.Helper()
+	// Force the GC the full tier delivers by chance: a leaked client that is not retained
+	// has its socket closed by the netFD finalizer, which is not a release by the tracker.
+	for range 3 {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
 	select {
 	case <-clientClosed:
 		t.Error("control: the connection was closed with no tracker; the test cannot tell a release from a server-side close")
@@ -39,15 +47,27 @@ func assertConnStaysOpen(t *testing.T, clientClosed <-chan struct{}) {
 	}
 }
 
-// openThenPanic runs open with a nil tracker and swallows its panic: the control.
-func openThenPanic(t *testing.T, open func(*ConnTracker)) {
+// openThenPanic runs open with tr (nil, or a tracker nothing ever releases) and swallows
+// its panic: the control.
+func openThenPanic(t *testing.T, open func(*ConnTracker), tr *ConnTracker) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r != sitePanicValue {
 			t.Fatalf("control opener: want the injected panic, got %v", r)
 		}
 	}()
-	open(nil)
+	open(tr)
+}
+
+// retainClient keeps the client the opener leaks reachable until the test ends, in every
+// case (tracked or not). The leaked client is garbage the moment the opener panics, and a
+// GC cycle (any other test's allocations will do, which is why this only failed in the
+// full tier) runs the netFD finalizer, which closes the socket: the server then sees a
+// close that is not a release by the tracker. Retained, the tracker's release is the only
+// thing that can close the socket, so the positive checks cannot pass without it.
+func retainClient(t *testing.T, closeFn func()) {
+	t.Helper()
+	t.Cleanup(closeFn)
 }
 
 // ---- postgres ------------------------------------------------------------------
@@ -60,9 +80,11 @@ func postgresOpenThenPanic(t *testing.T, addr string) func(*ConnTracker) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := connectPostgres(ctx, cfg, true, tr); err != nil {
+		conn, err := connectPostgres(ctx, cfg, true, tr)
+		if err != nil {
 			t.Fatalf("connectPostgres: %v", err)
 		}
+		retainClient(t, func() { _ = conn.Close(context.Background()) })
 		panic(sitePanicValue)
 	}
 }
@@ -119,7 +141,14 @@ func TestPostgresRevoke_PanicDuringOpenClosesDialedConn(t *testing.T) {
 
 func TestPostgresOpen_PanicWithoutTrackerLeavesConnOpen(t *testing.T) {
 	addr, closed := postgresStartupServer(t)
-	openThenPanic(t, postgresOpenThenPanic(t, addr))
+	openThenPanic(t, postgresOpenThenPanic(t, addr), nil)
+	assertConnStaysOpen(t, closed)
+}
+
+// A tracker nothing releases must leave the connection open too: only a release closes it.
+func TestPostgresOpen_PanicWithUnreleasedTrackerLeavesConnOpen(t *testing.T) {
+	addr, closed := postgresStartupServer(t)
+	openThenPanic(t, postgresOpenThenPanic(t, addr), &ConnTracker{})
 	assertConnStaysOpen(t, closed)
 }
 
@@ -130,9 +159,11 @@ func mongoOpenThenPanic(t *testing.T, uri string) func(*ConnTracker) {
 	return func(tr *ConnTracker) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := connectMongoTracked(ctx, uri, true, true, tr); err != nil {
+		client, err := connectMongoTracked(ctx, uri, true, true, tr)
+		if err != nil {
 			t.Fatalf("connectMongoTracked: %v", err)
 		}
+		retainClient(t, func() { _ = client.Disconnect(context.Background()) })
 		panic(sitePanicValue)
 	}
 }
@@ -152,7 +183,13 @@ func TestMongoIssue_PanicDuringOpenClosesDialedConn(t *testing.T) {
 
 func TestMongoOpen_PanicWithoutTrackerLeavesConnOpen(t *testing.T) {
 	uri, closed := serveFakeMongoObserved(t)
-	openThenPanic(t, mongoOpenThenPanic(t, uri))
+	openThenPanic(t, mongoOpenThenPanic(t, uri), nil)
+	assertConnStaysOpen(t, closed)
+}
+
+func TestMongoOpen_PanicWithUnreleasedTrackerLeavesConnOpen(t *testing.T) {
+	uri, closed := serveFakeMongoObserved(t)
+	openThenPanic(t, mongoOpenThenPanic(t, uri), &ConnTracker{})
 	assertConnStaysOpen(t, closed)
 }
 
@@ -164,9 +201,11 @@ func redisOpenThenPanic(t *testing.T, addr string) func(*ConnTracker) {
 		defer cancel()
 		// "localhost", not the listener's IP: the plaintext warning logs the host, and
 		// assertSiteContained treats the loopback IP as a leak.
-		if _, err := connectRedisTracked(ctx, "redis://"+localhostAddr(addr)+"/0", true, true, tr); err != nil {
+		client, err := connectRedisTracked(ctx, "redis://"+localhostAddr(addr)+"/0", true, true, tr)
+		if err != nil {
 			t.Fatalf("connectRedisTracked: %v", err)
 		}
+		retainClient(t, func() { _ = client.Close() })
 		panic(sitePanicValue)
 	}
 }
@@ -205,6 +244,12 @@ func TestRedisIssue_PanicDuringOpenClosesDialedConn(t *testing.T) {
 
 func TestRedisOpen_PanicWithoutTrackerLeavesConnOpen(t *testing.T) {
 	addr, closed := redisPongServer(t)
-	openThenPanic(t, redisOpenThenPanic(t, addr))
+	openThenPanic(t, redisOpenThenPanic(t, addr), nil)
+	assertConnStaysOpen(t, closed)
+}
+
+func TestRedisOpen_PanicWithUnreleasedTrackerLeavesConnOpen(t *testing.T) {
+	addr, closed := redisPongServer(t)
+	openThenPanic(t, redisOpenThenPanic(t, addr), &ConnTracker{})
 	assertConnStaysOpen(t, closed)
 }

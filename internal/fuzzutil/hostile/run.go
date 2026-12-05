@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"log/slog"
 	"os"
 	"runtime"
@@ -18,13 +20,15 @@ import (
 // logCapture swaps slog's default logger for a buffer for the life of a
 // Harness, so the O7 leakage oracle can scan what connectors log.
 type logCapture struct {
-	mu   sync.Mutex
-	buf  bytes.Buffer
-	prev *slog.Logger
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	prev      *slog.Logger
+	prevW     io.Writer // std log writer and flags: slog.SetDefault rewires both
+	prevFlags int
 }
 
 func captureLogs() *logCapture {
-	lc := &logCapture{prev: slog.Default()}
+	lc := &logCapture{prev: slog.Default(), prevW: log.Writer(), prevFlags: log.Flags()}
 	slog.SetDefault(slog.New(slog.NewTextHandler(lc, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	return lc
 }
@@ -44,7 +48,14 @@ func (l *logCapture) text() string {
 	return l.buf.String()
 }
 
-func (l *logCapture) restore() { slog.SetDefault(l.prev) }
+// restore puts back the slog default and, because slog.SetDefault of a non-default handler
+// also points the std log package at it and zeroes its flags (and restoring the old default
+// handler undoes neither), the std log writer and flags found at capture time.
+func (l *logCapture) restore() {
+	slog.SetDefault(l.prev)
+	log.SetOutput(l.prevW)
+	log.SetFlags(l.prevFlags)
+}
 
 // Logs returns what was captured from slog so far.
 func (h *Harness) Logs() string { return h.logs.text() }
