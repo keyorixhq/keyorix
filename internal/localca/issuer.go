@@ -149,6 +149,24 @@ func (r *RootKey) SignIssuerAndZero(pub *ecdsa.PublicKey, o VerifyOptions) ([]by
 	return der, nil
 }
 
+// ReissueIssuer makes a new issuer under an existing root: a fresh issuer key,
+// signed by root (from OpenRootKeyExport) for o.Names, which must equal the
+// root's own constraints. The root key is wiped whether or not it succeeds
+// (`admin tls reissue-issuer --root-key`, ADR-126 2.3): the root and every
+// client's trust in it stay, the old issuer key is no longer needed.
+func ReissueIssuer(root *RootKey, o VerifyOptions) (*Issuer, error) {
+	defer root.zero()
+	key, err := newKey()
+	if err != nil {
+		return nil, err
+	}
+	der, err := root.SignIssuerAndZero(&key.PublicKey, o)
+	if err != nil {
+		return nil, err
+	}
+	return newIssuer(key, der, root.certDER, o)
+}
+
 func newIssuer(key *ecdsa.PrivateKey, issuerDER, rootDER []byte, o VerifyOptions) (*Issuer, error) {
 	if err := VerifyIssuer(issuerDER, rootDER, o); err != nil {
 		return nil, err
