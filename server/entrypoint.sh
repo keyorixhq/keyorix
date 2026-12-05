@@ -73,6 +73,43 @@ if [ "$#" -gt 0 ]; then
     exec "$@"
 fi
 
+# --- BEGIN cert_init (extracted verbatim by server/entrypoint_cert_init_test.go) ---
+# cert_init: KEYORIX_CERT_SOURCE (private-ca | byo | proxy) writes a NEW config with
+# `admin init --certificates ...` (ADR-126 2.2). The variables map to init options,
+# each value one argument. The root-key passphrase is NEVER an argument (it would show
+# in `ps`): KEYORIX_CA_ROOT_KEY_PASSPHRASE / _FILE stay in the environment for the
+# server. An existing config is never changed (init refuses), so a restart on a kept
+# volume, or a config from KEYORIX_CONFIG_SOURCE, skips this step and says so.
+cert_init() {
+    : "${KEYORIX_CONFIG_PATH:?KEYORIX_CERT_SOURCE is set, so KEYORIX_CONFIG_PATH must name the config to write}"
+    if [ -e "$KEYORIX_CONFIG_PATH" ]; then
+        echo "KEYORIX_CERT_SOURCE=$KEYORIX_CERT_SOURCE ignored: $KEYORIX_CONFIG_PATH already exists, and init never changes an existing config (edit server.certificates in it)"
+        return 0
+    fi
+    set -- --config "$KEYORIX_CONFIG_PATH" --certificates "$KEYORIX_CERT_SOURCE"
+    # The lists split on whitespace only: no glob expansion against the working directory.
+    set -f
+    for name in $KEYORIX_TLS_DNS_NAMES; do
+        set -- "$@" --name "$name"
+    done
+    for proxy in $KEYORIX_TRUSTED_PROXIES; do
+        set -- "$@" --trusted-proxy "$proxy"
+    done
+    set +f
+    [ -z "$KEYORIX_CA_ROOT_KEY" ] || set -- "$@" --root-key "$KEYORIX_CA_ROOT_KEY"
+    [ -z "$KEYORIX_CA_ROOT_KEY_EXPORT_PATH" ] || set -- "$@" --root-key-export-path "$KEYORIX_CA_ROOT_KEY_EXPORT_PATH"
+    [ -z "$KEYORIX_BYO_CERT_FILE" ] || set -- "$@" --byo-cert-file "$KEYORIX_BYO_CERT_FILE"
+    [ -z "$KEYORIX_BYO_KEY_FILE" ] || set -- "$@" --byo-key-file "$KEYORIX_BYO_KEY_FILE"
+    [ -z "$KEYORIX_BYO_CA_BUNDLE_FILE" ] || set -- "$@" --byo-ca-bundle-file "$KEYORIX_BYO_CA_BUNDLE_FILE"
+    echo "Writing the config for KEYORIX_CERT_SOURCE=$KEYORIX_CERT_SOURCE: keyorix-server admin init $*"
+    "${_kx_server_bin:-/app/keyorix-server}" admin init "$@"
+}
+# --- END cert_init ---
+
+if [ -n "$KEYORIX_CERT_SOURCE" ]; then
+    cert_init
+fi
+
 if [ "$KEYORIX_INIT_SECURE_FILES" = "true" ]; then
     set --
     if [ -n "$KEYORIX_CONFIG_PATH" ]; then

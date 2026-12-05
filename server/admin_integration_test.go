@@ -515,7 +515,7 @@ func TestAdminGuard_RefusesWhileServerRunning_ThenForceOverrides(t *testing.T) {
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-guard")
 
-	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml"); err != nil {
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("admin init failed: %v\n%s", err, out)
 	}
 	pinFreeHTTPPort(t, dir)
@@ -674,7 +674,7 @@ func TestServerStartup_RefusedWhileAdminHoldsExclusiveLock_SQLite(t *testing.T) 
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-reverse-guard")
 
-	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml"); err != nil {
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("admin init failed: %v\n%s", err, out)
 	}
 	pinFreeHTTPPort(t, dir)
@@ -782,7 +782,7 @@ func TestAdminBackupRestore_SQLite_RoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-backup-restore")
 
-	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml"); err != nil {
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("admin init failed: %v\n%s", err, out)
 	}
 	adminEncryptionInit(t, bin, dir, env)
@@ -871,7 +871,7 @@ func TestAdminBackup_OutputAlreadyExists_Refuses(t *testing.T) {
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-backup-exists")
 
-	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml"); err != nil {
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("admin init failed: %v\n%s", err, out)
 	}
 	adminEncryptionInit(t, bin, dir, env)
@@ -899,7 +899,7 @@ func TestAdminRestore_RefusesNonEmptyTargetWithoutOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-restore-nonempty")
 
-	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml"); err != nil {
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("admin init failed: %v\n%s", err, out)
 	}
 	adminEncryptionInit(t, bin, dir, env)
@@ -944,7 +944,7 @@ func TestAdminRestore_ChecksumMismatchDetected(t *testing.T) {
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-restore-corrupt")
 
-	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml"); err != nil {
+	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("admin init failed: %v\n%s", err, out)
 	}
 	adminEncryptionInit(t, bin, dir, env)
