@@ -335,6 +335,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'tls.ca_created': 'Private CA created',
     'tls.leaf_issued': 'Server TLS certificate issued by the private CA',
     'tls.leaf_renewal_failed': 'Server TLS certificate renewal failed',
+    'tls.acme_certificate_obtained': 'Server TLS certificate obtained from the ACME CA',
     'tls.ca_rotation_staged': 'Private CA rotation staged',
     'tls.ca_rotation_staged_failed': 'Private CA rotation staging failed',
     'tls.ca_rotated': 'Private CA rotated',

@@ -37,6 +37,7 @@ type SweepResult struct {
 	DynamicSecretLeasesSwept  int
 	NotificationChannelsSwept int
 	TLSCAsSwept               int
+	ACMECacheEntriesSwept     int
 	LegacyAADUpgraded         int
 }
 
@@ -124,6 +125,16 @@ func SweepAllTables(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionSe
 		return nil, fmt.Errorf("tls_ca sweep failed: %w", err)
 	}
 	result.TLSCAsSwept = sweptTLSCA
+
+	// ADR-126 PR-11: the ACME cache (account key, certificate keys) is
+	// DEK-encrypted and AAD-bound. Without this a rotation would leave it under
+	// the retired DEK: the server would re-register and re-issue, against the
+	// CA's rate limits.
+	sweptACME, err := sweepACMECache(tx, oldSvc, newSvc, newKeyVersion, dryRun)
+	if err != nil {
+		return nil, fmt.Errorf("acme_cache sweep failed: %w", err)
+	}
+	result.ACMECacheEntriesSwept = sweptACME
 
 	return result, nil
 }

@@ -12,10 +12,10 @@ matrix of ADR-126 §3 (e2e VM and browsers) has passed.
   The other answers are: only this machine, a LAN or air-gapped network (it
   asks the names and offers this machine's name and addresses, but never picks one for you), a
   proxy that does TLS (it asks the proxy addresses), or your organisation's certificate (it asks
-  the files and checks them now). The public-internet (ACME) answer is refused until the server
-  can obtain ACME certificates. `--tls-dns-name` alone skips the question and keeps the
+  the files and checks them now). The public-internet answer writes source `acme` (see the note
+  "ACME certificates are served"). `--tls-dns-name` alone skips the question and keeps the
   self-signed certificate.
-- **To choose without a terminal**: `--certificates private-ca|byo|proxy`, `--name <dns-or-ip>`
+- **To choose without a terminal**: `--certificates private-ca|acme|byo|proxy`, `--name <dns-or-ip>`
   (repeatable), `--root-key export|discard`, `--root-key-export-path`,
   `--root-key-passphrase-file` (both absolute paths), `--trusted-proxy`, `--byo-cert-file`,
   `--byo-key-file`, `--byo-ca-bundle-file`. There is no flag for the root-key passphrase: the
@@ -27,7 +27,7 @@ matrix of ADR-126 §3 (e2e VM and browsers) has passed.
   identity). The seeded origins carry port 8080: change them too if you change
   `server.http.port`. A LAN name sets `server.http.host: "0.0.0.0"` (TLS stays on); a proxy config
   binds `0.0.0.0` and answers only `trusted_proxies`.
-- Refused, writing nothing: a wildcard or unparsable name, a missing answer, `acme`, a `byo` pair
+- Refused, writing nothing: a wildcard or unparsable name, a missing answer, a `byo` pair
   the server would not serve, `--certificates` (or its companions) together with `--dev`,
   `--secure-files` or an existing config, and `--tls-dns-name` together with `--certificates`.
 

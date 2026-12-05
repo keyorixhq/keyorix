@@ -876,6 +876,7 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 	settingExists := tableExists(db, "settings")
 	mfaResetRequestsExists := tableExists(db, "mfa_reset_requests")
 	tlsCAExists := tableExists(db, "tls_ca")
+	acmeCacheExists := tableExists(db, "acme_cache")
 
 	// Migration steps, part 2 (every boot, after the snapshot): create a table an
 	// existing database is missing, or add columns to one it has via the Migrator.
@@ -1045,6 +1046,10 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 	}
 
 	if err := createTLSCA(db, tlsCAExists); err != nil {
+		return err
+	}
+
+	if err := createACMECache(db, acmeCacheExists); err != nil {
 		return err
 	}
 

@@ -57,6 +57,7 @@ var BootCoverage = map[string]BootStepCoverage{
 	"solewriter.Start":                                {Skip: "it takes the single-writer holder lock and writes the fence marker"},
 	"solewriter.CheckOff":                             {Skip: "it may remove a fence marker an earlier single_writer server left (a write)"},
 	"startPrivateCA":                                  {Skip: "it opens, and on a first start creates, the private CA in the database (a write)"},
+	"startACME":                                       {Skip: "with server.certificates.source acme it opens the database, stores the ACME account and certificate keys (writes) and binds the HTTP-01 helper port; the settings it needs are refused at config parse"},
 	"initializeCoreService":                           {Skip: "it opens storage and runs migrations (writes), initialises the key service and runs the core wiring steps; diagnose reports KEK access, database open and migration state read-only instead"},
 	"swGuard.InstallFence":                            {Skip: "it installs database triggers (a write)"},
 	"swGuard.Settle":                                  {Skip: "it waits on the single-writer holder lock"},

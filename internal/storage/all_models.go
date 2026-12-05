@@ -21,6 +21,7 @@ import "github.com/keyorixhq/keyorix/internal/storage/models"
 // the mechanism this list's correctness actually rests on, not this comment.
 func AllModels() []any {
 	return []any{
+		&models.ACMECacheEntry{},
 		&models.AccessRequest{},
 		&models.AccessRequestApproval{},
 		&models.AccessReviewCampaign{},

@@ -11,6 +11,7 @@
 # manual review item, not something CI enforces.
 #
 # store	kind	owner	count
+ACMECacheEntry	db_table	internal/storage/models	1
 APICallLog	db_table	internal/storage/models	1
 APIClient	db_table	internal/storage/models	1
 APIToken	db_table	internal/storage/models	1

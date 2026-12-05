@@ -182,9 +182,11 @@ func TestValidateCertificates(t *testing.T) {
 		}, "server.certificates.names"},
 
 		{"acme with a domain", func(c *Config) {
+			c.Server.HTTP = ServerInstanceConfig{Enabled: true, TLS: TLSConfig{Enabled: true}}
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceACME, Names: []string{"keyorix.example.com"}}
 		}, ""},
 		{"acme with an internal directory and EAB", func(c *Config) {
+			c.Server.HTTP = ServerInstanceConfig{Enabled: true, TLS: TLSConfig{Enabled: true}}
 			c.Server.Certificates = CertificatesConfig{Source: CertSourceACME, Names: []string{"keyorix.corp.example"},
 				ACME: ACMECertConfig{DirectoryURL: "https://ca.corp.example/acme/directory", EABKeyIDFile: "kid", EABHMACKeyFile: "hmac"}}
 		}, ""},

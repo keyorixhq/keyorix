@@ -14,6 +14,7 @@ package admin
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -52,6 +53,9 @@ type certFlags struct {
 	byoCert    string
 	byoKey     string
 	byoCA      string
+	// acme (ADR-126 PR-11)
+	acmeEmail     string
+	acmeDirectory string
 }
 
 // firstSet names the first option that is set, or "" when none is.
@@ -75,6 +79,10 @@ func (f certFlags) firstSet() string {
 		return "--byo-key-file"
 	case f.byoCA != "":
 		return "--byo-ca-bundle-file"
+	case f.acmeEmail != "":
+		return "--acme-email"
+	case f.acmeDirectory != "":
+		return "--acme-directory-url"
 	}
 	return ""
 }
@@ -89,10 +97,19 @@ type certChoice struct {
 	PassphraseFile string
 	TrustedProxies []string
 	BYO            config.BYOCertConfig
+	ACME           config.ACMECertConfig
 }
 
-var errACMENotAvailable = fmt.Errorf("acme is not available in `admin init` yet: the server does not obtain ACME certificates in this release (ADR-126 PR-11). " +
-	"Use private-ca (a CA for your own names, trusted once through its fingerprint), byo (a certificate from your organisation's CA) or proxy (a TLS-terminating proxy in front)")
+// acmeHTTPPort is server.http.port for source acme: the public HTTPS port, on
+// which the CA validates TLS-ALPN-01 (ADR-126 2.6).
+const acmeHTTPPort = "443"
+
+// initAirgap reports the air-gapped build; a variable so a test can stand in
+// for it.
+var initAirgap = config.IsAirgapProfile
+
+var errACMEAirgap = errors.New("option 3 (a public domain, acme) is not in the air-gapped build: it would need a public ACME CA on the internet. " +
+	"For an internal ACME CA use --certificates acme --acme-directory-url <its directory>; otherwise choose private-ca or byo")
 
 // choiceFromFlags turns the flags into a choice: nil, nil when no certificate flag
 // is set (the caller asks, or takes the default).
@@ -100,14 +117,28 @@ func choiceFromFlags(f certFlags) (*certChoice, error) {
 	if first := f.firstSet(); first == "" {
 		return nil, nil
 	} else if f.mode == "" {
-		return nil, fmt.Errorf("%s needs --certificates <mode>: say how clients reach this server (private-ca, byo or proxy), and init will not guess it", first)
+		return nil, fmt.Errorf("%s needs --certificates <mode>: say how clients reach this server (private-ca, acme, byo or proxy), and init will not guess it", first)
 	}
 	foreign := func(opt, only string) error {
 		return fmt.Errorf("%s applies only to --certificates %s, not to %s", opt, only, f.mode)
 	}
+	if f.mode != config.CertSourceACME && (f.acmeEmail != "" || f.acmeDirectory != "") {
+		return nil, foreign("--acme-*", config.CertSourceACME)
+	}
 	switch f.mode {
 	case config.CertSourceACME:
-		return nil, errACMENotAvailable
+		for opt, set := range map[string]bool{"--root-key": f.rootKey != "", "--root-key-export-path": f.exportPath != "", "--root-key-passphrase-file": f.passFile != ""} {
+			if set {
+				return nil, foreign(opt, config.CertSourcePrivateCA)
+			}
+		}
+		if len(f.proxies) > 0 {
+			return nil, foreign("--trusted-proxy", config.CertSourceProxy)
+		}
+		if f.byoCert != "" || f.byoKey != "" || f.byoCA != "" {
+			return nil, foreign("--byo-*", config.CertSourceBYO)
+		}
+		return acmeChoice(f)
 	case config.CertSourcePrivateCA:
 		if len(f.proxies) > 0 {
 			return nil, foreign("--trusted-proxy", config.CertSourceProxy)
@@ -140,7 +171,25 @@ func choiceFromFlags(f certFlags) (*certChoice, error) {
 		}
 		return proxyChoice(f)
 	}
-	return nil, fmt.Errorf("--certificates must be one of private-ca, byo, proxy (got %q)", f.mode)
+	return nil, fmt.Errorf("--certificates must be one of private-ca, acme, byo, proxy (got %q)", f.mode)
+}
+
+// acmeChoice: a public domain (ADR-126 2.2 option 3). The names must be DNS
+// names an ACME CA can validate; the server listens on 0.0.0.0:443, where the
+// CA validates TLS-ALPN-01. The checks are the server's own (CheckACMEChoice).
+func acmeChoice(f certFlags) (*certChoice, error) {
+	if len(f.names) == 0 {
+		return nil, fmt.Errorf("--certificates acme needs --name with the public domain name clients type (for example --name demo.keyorix.com)")
+	}
+	a := config.ACMECertConfig{Email: strings.TrimSpace(f.acmeEmail), DirectoryURL: strings.TrimSpace(f.acmeDirectory)}
+	names, _, err := parsedNames(f.names)
+	if err != nil {
+		return nil, err
+	}
+	if err := config.CheckACMEChoice(names, a, initAirgap()); err != nil {
+		return nil, err
+	}
+	return &certChoice{Mode: config.CertSourceACME, Names: names, ACME: a, Bind: networkBind}, nil
 }
 
 func parsedNames(raw []string) ([]string, bool, error) {
@@ -271,15 +320,17 @@ func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, in
 
 // legacyDefaultNote is what init prints after it wrote the legacy default config:
 // how to choose the ADR-126 certificate sources instead. No behaviour of its own.
-const legacyDefaultNote = "Certificates: self-signed certs/server.crt (the default in this release). For a private CA, your organisation's certificate or a TLS proxy, run init in a fresh directory with --certificates private-ca|byo|proxy (see `keyorix-server admin init --help`)."
+const legacyDefaultNote = "Certificates: self-signed certs/server.crt (the default in this release). For a private CA, a public domain (ACME), your organisation's certificate or a TLS proxy, run init in a fresh directory with --certificates private-ca|acme|byo|proxy (see `keyorix-server admin init --help`)."
 
 // ---- the question ----
 
+// certQuestion is the ADR-126 2.2 question; %s is option 3's answer, which
+// the air-gapped build does not offer.
 const certQuestion = `How will clients reach this server?
   0) Keep the self-signed certificate (the default in this release) -> certs/server.crt
   1) Only from this machine                         -> private-ca, names: localhost
   2) On a LAN or air-gapped network (name or IP)    -> private-ca, you give the names
-  3) From the internet at a public domain           -> acme (not available yet)
+  3) From the internet at a public domain           -> %s
   4) Through a load balancer or proxy that does TLS -> proxy, you give the proxy addresses
   5) With a certificate from my organisation's CA   -> byo, you give the files (checked now)
 `
@@ -325,7 +376,11 @@ func askValid(in *bufio.Reader, out io.Writer, prompt string, accept func(string
 // choice and no error: the legacy self-signed default. The PR that flips the
 // default removes that answer.
 func askCertChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certChoice, error) {
-	_, _ = fmt.Fprint(out, certQuestion)
+	option3 := "acme (Let's Encrypt), you give the domain and an e-mail"
+	if initAirgap() {
+		option3 = "not in the air-gapped build"
+	}
+	_, _ = fmt.Fprintf(out, certQuestion, option3)
 	var pick string
 	_, err := askValid(in, out, "Choose 0 to 5: ", func(a string) error {
 		if len(a) != 1 || a[0] < '0' || a[0] > '5' {
@@ -346,7 +401,10 @@ func askCertChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certCh
 	case "2":
 		c, err = askLANChoice(in, out, suggested)
 	case "3":
-		return nil, errACMENotAvailable
+		if initAirgap() {
+			return nil, errACMEAirgap
+		}
+		c, err = askACMEChoice(in, out)
 	case "4":
 		c, err = askProxyChoice(in, out)
 	case "5":
@@ -372,6 +430,27 @@ func askLANChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certCho
 			return fmt.Errorf("type at least one name or address: init does not choose one for you")
 		}
 		c, err = choiceFromFlags(certFlags{mode: config.CertSourcePrivateCA, names: names})
+		return err
+	})
+	return c, err
+}
+
+func askACMEChoice(in *bufio.Reader, out io.Writer) (*certChoice, error) {
+	var domain string
+	_, err := askValid(in, out, "Public domain name clients type (its DNS must point at this host, for example demo.keyorix.com): ", func(a string) error {
+		if a == "" {
+			return fmt.Errorf("type the domain name: init does not choose one for you")
+		}
+		_, err := choiceFromFlags(certFlags{mode: config.CertSourceACME, names: splitList(a)})
+		domain = a
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var c *certChoice
+	_, err = askValid(in, out, "E-mail for the ACME account (the CA's notices; empty for none): ", func(a string) (err error) {
+		c, err = choiceFromFlags(certFlags{mode: config.CertSourceACME, names: splitList(domain), acmeEmail: a})
 		return err
 	})
 	return c, err
@@ -500,7 +579,7 @@ func originHost(name string) string {
 // only names under it are passkey origins. An IP address is never an rp_id.
 func (c *certChoice) seededIdentity() (origins []string, rpID string, rpOrigins []string) {
 	for _, n := range c.Names {
-		origins = append(origins, "https://"+originHost(n)+":"+initHTTPPort)
+		origins = append(origins, c.origin(n))
 	}
 	for _, n := range c.Names {
 		if net.ParseIP(n) == nil && n != "localhost" {
@@ -516,10 +595,26 @@ func (c *certChoice) seededIdentity() (origins []string, rpID string, rpOrigins 
 	}
 	for _, n := range c.Names {
 		if net.ParseIP(n) == nil && (n == rpID || strings.HasSuffix(n, "."+rpID)) {
-			rpOrigins = append(rpOrigins, "https://"+n+":"+initHTTPPort)
+			rpOrigins = append(rpOrigins, c.origin(n))
 		}
 	}
 	return origins, rpID, rpOrigins
+}
+
+// httpPort is server.http.port for c: 443 for acme, the template's otherwise.
+func (c *certChoice) httpPort() string {
+	if c.Mode == config.CertSourceACME {
+		return acmeHTTPPort
+	}
+	return initHTTPPort
+}
+
+// origin is the browser origin of name on c's port (443 is implied).
+func (c *certChoice) origin(name string) string {
+	if c.httpPort() == "443" {
+		return "https://" + originHost(name)
+	}
+	return "https://" + originHost(name) + ":" + c.httpPort()
 }
 
 // certificatesBlock is the server.certificates text for c.
@@ -543,6 +638,18 @@ func (c *certChoice) certificatesBlock() string {
 			if c.PassphraseFile != "" {
 				_, _ = fmt.Fprintf(&sb, "      root_key_passphrase_file: %q\n", c.PassphraseFile)
 			}
+		}
+	case config.CertSourceACME:
+		if c.ACME.Email != "" || c.ACME.DirectoryURL != "" {
+			sb.WriteString("    acme:\n")
+			if c.ACME.DirectoryURL != "" {
+				_, _ = fmt.Fprintf(&sb, "      directory_url: %q\n", c.ACME.DirectoryURL)
+			}
+			if c.ACME.Email != "" {
+				_, _ = fmt.Fprintf(&sb, "      email: %q\n", c.ACME.Email)
+			}
+		} else {
+			sb.WriteString("    # acme.directory_url is empty: the certificate comes from Let's Encrypt.\n")
 		}
 	case config.CertSourceBYO:
 		sb.WriteString("    byo:\n")
@@ -606,7 +713,10 @@ func renderCertConfig(tpl []byte, c *certChoice) ([]byte, error) {
 
 	origins, rpID, rpOrigins := c.seededIdentity()
 	var port strings.Builder
-	port.WriteString("    port: \"" + initHTTPPort + "\"\n")
+	if c.Mode == config.CertSourceACME {
+		port.WriteString("    # The public HTTPS port: the ACME CA validates TLS-ALPN-01 here (ADR-126). Another port needs port 80 for HTTP-01.\n")
+	}
+	port.WriteString("    port: \"" + c.httpPort() + "\"\n")
 	if c.Mode == config.CertSourceProxy {
 		port.WriteString("    # Only these peers (and loopback) are answered in cleartext (ADR-126 2.7).\n    trusted_proxies:\n" + yamlList("      ", c.TrustedProxies))
 	} else if len(origins) > 0 {
@@ -643,12 +753,21 @@ func (c *certChoice) notes() []string {
 		out = append(out, fmt.Sprintf("Certificates: byo, %s checked now and valid for %s. The server re-checks it at every start and reload.", c.BYO.CertFile, strings.Join(c.Names, ", ")))
 	case config.CertSourceProxy:
 		out = append(out, fmt.Sprintf("Certificates: proxy. The server listens in cleartext on %s and answers only %s (and loopback). Set server.http.allowed_origins and webauthn.rp_id to the address users type at the proxy.", c.Bind, strings.Join(c.TrustedProxies, ", ")))
+	case config.CertSourceACME:
+		from := "Let's Encrypt (" + c.ACME.ACMEDirectoryHost() + ")"
+		if c.ACME.DirectoryURL != "" {
+			from = "the ACME CA at " + c.ACME.ACMEDirectoryHost()
+		}
+		out = append(out,
+			fmt.Sprintf("Certificates: acme for %s from %s. The server obtains the certificate at its first start and renews it a third of its lifetime before expiry (at most 30 days: 30 for a 90-day certificate), through TLS-ALPN-01 on port 443.", strings.Join(c.Names, ", "), from),
+			"  Before the first start: point the DNS name(s) at this host, open port 443 to the CA, and let the server bind port 443 (root, or CAP_NET_BIND_SERVICE on Linux). Until a certificate is obtained, HTTPS requests fail; the log says why.",
+			"  A CA that needs external account binding: set KEYORIX_ACME_EAB_KEY_ID and KEYORIX_ACME_EAB_HMAC_KEY (or server.certificates.acme.eab_key_id_file and eab_hmac_key_file). `keyorix-server admin tls status` shows the certificate.")
 	}
 	if _, rpID, _ := c.seededIdentity(); c.Mode != config.CertSourceProxy {
 		if rpID == "" {
 			out = append(out, "  No passkey identity was seeded: a passkey is bound to a DNS name, not an IP address. Set webauthn.rp_id when the server has a name.")
 		} else {
-			out = append(out, fmt.Sprintf("  Seeded server.http.allowed_origins and webauthn.rp_id (%s) from the names; passkeys stay off until webauthn.enabled is true. The seeded origins carry port %s: change them too if you change server.http.port.", rpID, initHTTPPort))
+			out = append(out, fmt.Sprintf("  Seeded server.http.allowed_origins and webauthn.rp_id (%s) from the names; passkeys stay off until webauthn.enabled is true. The seeded origins carry port %s: change them too if you change server.http.port.", rpID, c.httpPort()))
 		}
 	}
 	return out
