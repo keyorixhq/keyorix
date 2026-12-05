@@ -321,8 +321,9 @@ func (c *KeyorixCore) auditTailCheck(ctx context.Context, maxRows int, forWrite 
 		v.AnchorTrustRootConfigured = c.CheckpointAnchorVerifiable()
 		if c.checkpointAnchorRoots != nil {
 			if _, _, aerr := c.VerifyCheckpointAnchor(cp); aerr != nil {
+				log.Printf("SECURITY: audit checkpoint #%d external anchor failed verification against the configured trust root: %v", cp.ID, aerr)
 				c.failCheckpoint(v, nil,
-					fmt.Sprintf("audit checkpoint #%d external anchor failed verification against the configured trust root: %v", cp.ID, aerr))
+					fmt.Sprintf("audit checkpoint #%d external anchor failed verification against the configured trust root", cp.ID))
 			}
 		}
 	}

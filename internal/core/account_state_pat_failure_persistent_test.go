@@ -90,7 +90,7 @@ func TestRequirePasswordReset_PATListingPersistentFailure_IsReported(t *testing.
 		var ev models.AuditEvent
 		require.NoError(t, rw.db.Where("event_type = ?", EventSessionRevocationFailed).First(&ev).Error)
 		assert.Contains(t, ev.Description, wantLog+" to evict them from the auth cache")
-		assert.Contains(t, ev.Description, "injected: PAT listing unavailable")
+		assert.NotContains(t, ev.Description, "injected: PAT listing unavailable", "the failure text stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 		assert.NotContains(t, ev.Description, "could not list the sessions", "the audit row must not blame the sessions")
 	})
 }

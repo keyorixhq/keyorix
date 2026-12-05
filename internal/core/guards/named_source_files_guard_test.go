@@ -55,6 +55,7 @@ var namedFileSearchDirs = []string{
 // exist. Today every entry is a synthetic, in-memory fixture name of a
 // self-test (a source string parsed under a made-up file name).
 var namedFileAllowlist = map[string]string{
+	"internal/core/audit_description_error_echo_guard_test.go:src.go":                          synthetic,
 	"internal/core/guards/account_state_exhaustiveness_guard_test.go:account_state_fixture.go": synthetic,
 	"internal/core/guards/csv_writer_completeness_test.go:csv_fixture.go":                      synthetic,
 	"internal/core/guards/notify_recipients_guard_test.go:good.go":                             synthetic,

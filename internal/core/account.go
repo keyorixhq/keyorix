@@ -336,7 +336,7 @@ func (c *KeyorixCore) resolveKeepSession(ctx context.Context, userID uint, keepS
 	if serr != nil {
 		log.Printf("SECURITY: %s: could not resolve the caller's own session (%v) -- purging ALL sessions for user %d instead of sparing the caller's", reason, serr, userID)
 		c.writeAuditEventFailedFull(ctx, EventKeepSessionLookupFailed, &userID, nil, nil, "",
-			fmt.Sprintf("%s: the caller's own session could not be resolved (%v), so the session purge included it too instead of sparing it", reason, serr))
+			fmt.Sprintf("%s: the caller's own session could not be resolved, so the session purge included it too instead of sparing it", reason))
 		return 0, ""
 	}
 	return s.ID, s.SessionToken
@@ -371,7 +371,7 @@ func (c *KeyorixCore) deleteSessionsForUserAndEvict(ctx context.Context, userID,
 	defer func() {
 		if r := recover(); r != nil {
 			c.writeAuditEventFailedFull(ctx, EventSessionRevocationPanicked, &userID, nil, nil, "",
-				fmt.Sprintf("panic revoking sessions for user %d: %v — sessions may not have been fully revoked, review manually", userID, r))
+				fmt.Sprintf("panic revoking sessions for user %d — sessions may not have been fully revoked, review manually", userID))
 			log.Printf("SECURITY: deleteSessionsForUserAndEvict panicked for user %d (best-effort, primary operation already succeeded): %v\n%s", userID, r, debug.Stack())
 			err = nil
 		}
@@ -381,7 +381,7 @@ func (c *KeyorixCore) deleteSessionsForUserAndEvict(ctx context.Context, userID,
 	if err != nil {
 		log.Printf("SECURITY: deleteSessionsForUserAndEvict failed to purge sessions for user %d (best-effort, primary operation already succeeded): %v", userID, err)
 		c.writeAuditEventFailedFull(ctx, EventSessionRevocationFailed, &userID, nil, nil, "",
-			fmt.Sprintf("failed to purge sessions for user %d: %v — sessions may not have been fully revoked, review manually", userID, err))
+			fmt.Sprintf("failed to purge sessions for user %d — sessions may not have been fully revoked, review manually", userID))
 	}
 	if ev.ListErr != nil {
 		// Without the hash list the kept session cannot be told apart, so the fallback
@@ -574,8 +574,9 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 	hashes, herr := c.revokePATsAfterPasswordChange(ctx, user.ID)
 	if herr != nil {
 		uid := user.ID
+		log.Printf("SECURITY: password changed for user %d, but revoking their personal access tokens failed: %v", user.ID, herr)
 		c.writeAuditEventFailed(ctx, EventPasswordChangePATRevokeFailed, &uid, nil, "",
-			fmt.Sprintf("password changed for user %d, but FAILED to revoke their personal access tokens: %v — any PAT minted from a compromised session remains live, investigate immediately", user.ID, herr))
+			fmt.Sprintf("password changed for user %d, but FAILED to revoke their personal access tokens — any PAT minted from a compromised session remains live, investigate immediately", user.ID))
 	} else {
 		c.invalidateTokenCache(hashes...)
 	}

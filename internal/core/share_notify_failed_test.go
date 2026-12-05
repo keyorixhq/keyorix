@@ -155,7 +155,7 @@ func TestShareNotifiers_PanickingGroupMemberLookup_DoesNotFailTheRevoke(t *testi
 			rows := f.failedNotificationRows()
 			require.Len(t, rows, before+1, "the failed lookup is recorded")
 			assert.Contains(t, rows[len(rows)-1].Description, "secret_share.group_revoke_notify")
-			assert.Contains(t, rows[len(rows)-1].Description, "injected member lookup fault")
+			assert.NotContains(t, rows[len(rows)-1].Description, "injected member lookup fault", "the failure text stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 		})
 	}
 }

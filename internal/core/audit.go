@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 	"unicode"
@@ -793,8 +795,9 @@ func (c *KeyorixCore) LogAuthFailure(ctx context.Context, username, ip string) {
 // exists ONLY for an operator reading the audit trail -- it changes nothing
 // the caller can observe.
 func (c *KeyorixCore) LogAuthError(ctx context.Context, username, ip string, err error) {
+	log.Printf("SECURITY: auth.login_error: login for username %q denied by a storage error after the password matched: %v", username, err)
 	c.writeAuditEventFailed(ctx, "auth.login_error", nil, nil, ip,
-		fmt.Sprintf("Login for username %s denied by a storage error AFTER the password matched: %v", username, err))
+		fmt.Sprintf("Login for username %s denied by a storage error AFTER the password matched", username))
 }
 
 // LogAuthNotEvaluated writes the same auth.login_error event as LogAuthError,
@@ -805,8 +808,9 @@ func (c *KeyorixCore) LogAuthError(ctx context.Context, username, ip string, err
 // purpose: one error event for a login the server could not complete, the
 // message says which kind. username is "" when the request named none.
 func (c *KeyorixCore) LogAuthNotEvaluated(ctx context.Context, username, ip string, err error) {
+	log.Printf("SECURITY: auth.login_error: login for username %q could not be evaluated, storage error before any credential was checked: %v", username, err)
 	c.writeAuditEventFailed(ctx, "auth.login_error", nil, nil, ip,
-		fmt.Sprintf("Login for username %q could not be evaluated: storage error before any credential was checked: %v", username, err))
+		fmt.Sprintf("Login for username %q could not be evaluated: storage error before any credential was checked", username))
 }
 
 // LogCurrentPasswordFailure writes the auth.login_failed event a wrong password
@@ -829,8 +833,9 @@ func (c *KeyorixCore) LogCurrentPasswordFailure(ctx context.Context, userID uint
 // says what really happened.
 func (c *KeyorixCore) LogCurrentPasswordError(ctx context.Context, userID uint, username, ip, op string, err error) {
 	uid := userID
+	log.Printf("SECURITY: auth.login_error: current-password check for user %d (%s) denied by a storage error after the password matched: %v", userID, op, err)
 	c.writeAuditEventFailed(ctx, "auth.login_error", &uid, nil, ip,
-		fmt.Sprintf("Current-password check for username %s (%s) denied by a storage error AFTER the password matched: %v", username, op, err))
+		fmt.Sprintf("Current-password check for username %s (%s) denied by a storage error AFTER the password matched", username, op))
 }
 
 // LogSetupConsumeFailure writes setup_token.consume_failed (Success=false) for a
@@ -838,9 +843,38 @@ func (c *KeyorixCore) LogCurrentPasswordError(ctx context.Context, userID uint, 
 // used, or an account that cannot take a local password (AUTH-2 item 1). The
 // counterpart of auth.login_failed for this unauthenticated endpoint, so a
 // burst of dead-link attempts is visible to an operator.
+//
+// The row names the reason in fixed words chosen by errors.Is over the refusal
+// sentinels (setupRefusal, ErrInvitationAcceptAbandoned), never err's text, which
+// can carry a storage error (INV-CORE-audit-description-no-external-error-text);
+// the text goes to the server log.
 func (c *KeyorixCore) LogSetupConsumeFailure(ctx context.Context, ip string, err error) {
+	log.Printf("setup_token.consume_failed from %s: %v", ip, err)
+	reason := "an unclassified refusal (detail in the server log)"
+	switch {
+	case errors.Is(err, errSetupRefusedUnknownLink):
+		reason = "unknown link"
+	case errors.Is(err, errSetupRefusedExpiredLink):
+		reason = "expired link"
+	case errors.Is(err, errSetupRefusedInactiveLink):
+		reason = "link no longer active (used, revoked or expired)"
+	case errors.Is(err, errSetupRefusedUsedLink):
+		reason = "link already used (a concurrent consume won)"
+	case errors.Is(err, errSetupRefusedWrongFlow):
+		reason = "link not valid for this flow"
+	case errors.Is(err, errSetupRefusedAccount):
+		reason = "account missing or blocked"
+	case errors.Is(err, errSetupRefusedExternal):
+		reason = "account managed by an external identity provider cannot take a local password"
+	case errors.Is(err, errSetupRefusedInvitation):
+		reason = "invitation cannot be accepted (missing, no longer pending, revoked, an account already exists for its email, or its grants or inviter are not valid)"
+	case errors.Is(err, ErrInvitationAcceptAbandoned):
+		reason = "invitation accept failed after the account was created and was undone (see invitation.accept_failed)"
+	case errors.Is(err, errSetupRefusedInternal):
+		reason = "an internal error (detail in the server log)"
+	}
 	c.writeAuditEventFailed(ctx, "setup_token.consume_failed", nil, nil, ip,
-		fmt.Sprintf("setup link consume refused: %v", err))
+		"setup link consume refused: "+reason)
 }
 
 // LogSetupConsumeError writes setup_token.consume_error (Success=false): the
@@ -850,8 +884,9 @@ func (c *KeyorixCore) LogSetupConsumeFailure(ctx context.Context, ip string, err
 // row says so, #4718). The client got exactly the dead-link answer, so only this
 // event tells the two apart.
 func (c *KeyorixCore) LogSetupConsumeError(ctx context.Context, ip string, err error) {
+	log.Printf("SECURITY: setup_token.consume_error from %s: %v", ip, err)
 	c.writeAuditEventFailed(ctx, "setup_token.consume_error", nil, nil, ip,
-		fmt.Sprintf("setup link consume failed AFTER the token was validated (nothing granted, the link still works; the account's PATs and sessions may have been ended, see user.credentials_revoked): %v", err))
+		"setup link consume failed AFTER the token was validated (nothing granted, the link still works; the account's PATs and sessions may have been ended, see user.credentials_revoked)")
 }
 
 // LogAuthLogout writes an auth.logout audit event.

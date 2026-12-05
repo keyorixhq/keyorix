@@ -64,8 +64,9 @@ func (c *KeyorixCore) sessionWriteLanded(ctx context.Context, token string, user
 		if storage.IsSessionNotFound(err) {
 			return nil
 		}
+		log.Printf("SECURITY: %s failed for user %d (%v), and whether its session was written could not be checked: %v", origin, userID, writeErr, err)
 		c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
-			fmt.Sprintf("%s failed for user %d (%v), and whether its session was written could not be checked: %v; a live session the user never received may exist", origin, userID, writeErr, err))
+			fmt.Sprintf("%s failed for user %d, and whether its session was written could not be checked; a live session the user never received may exist", origin, userID))
 		return err
 	})
 	return row
@@ -84,8 +85,9 @@ func (c *KeyorixCore) revokeUndeliveredSession(ctx context.Context, token string
 			if storage.IsSessionNotFound(err) {
 				return nil
 			}
+			log.Printf("SECURITY: %s failed for user %d, and the session it may have written could not be looked up: %v", origin, userID, err)
 			c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
-				fmt.Sprintf("%s failed for user %d, and the session it may have written could not be looked up: %v; a live session the user never received may exist", origin, userID, err))
+				fmt.Sprintf("%s failed for user %d, and the session it may have written could not be looked up; a live session the user never received may exist", origin, userID))
 			return err
 		}
 		// A revocation is never blocked by the audit log (#4718): the delete commits
@@ -104,8 +106,9 @@ func (c *KeyorixCore) revokeUndeliveredSession(ctx context.Context, token string
 			if _, gerr := c.storage.GetSession(ctx, token); storage.IsSessionNotFound(gerr) {
 				return nil
 			}
+			log.Printf("SECURITY: %s failed for user %d after its session %d was written, and deleting it failed: %v", origin, userID, row.ID, err)
 			c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
-				fmt.Sprintf("%s failed for user %d after its session %d was written, and deleting it failed: %v; the session is live and was never delivered", origin, userID, row.ID, err))
+				fmt.Sprintf("%s failed for user %d after its session %d was written, and deleting it failed; the session is live and was never delivered", origin, userID, row.ID))
 			return err
 		}
 		return nil

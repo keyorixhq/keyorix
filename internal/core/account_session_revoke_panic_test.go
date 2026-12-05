@@ -77,8 +77,9 @@ func TestDeleteSessionsForUserAndEvict_PanicListingOrDeletingSessions_StillRetur
 
 	require.Len(t, spy.auditEvents, 1)
 	assert.Equal(t, EventSessionRevocationPanicked, spy.auditEvents[0].EventType)
-	assert.Contains(t, spy.auditEvents[0].Description, "simulated DeleteSessionsForUserExcept panic",
-		"the audit event must include the panic value, not just a generic message")
+	assert.Contains(t, spy.auditEvents[0].Description, "panic revoking sessions for user 7")
+	assert.NotContains(t, spy.auditEvents[0].Description, "simulated DeleteSessionsForUserExcept panic",
+		"the panic value stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 	require.NotNil(t, spy.auditEvents[0].UserID, "the audit event must name the affected user")
 	assert.Equal(t, uint(7), *spy.auditEvents[0].UserID)
 }
@@ -94,7 +95,7 @@ func TestDeleteSessionsForUserAndEvict_PanicInCacheEvictLoop_StillReturnsNilAndA
 
 	require.Len(t, spy.auditEvents, 1)
 	assert.Equal(t, EventSessionRevocationPanicked, spy.auditEvents[0].EventType)
-	assert.Contains(t, spy.auditEvents[0].Description, "simulated cache-evict panic")
+	assert.NotContains(t, spy.auditEvents[0].Description, "simulated cache-evict panic", "the failure text stays in the server log, not the audit row (INV-CORE-audit-description-no-external-error-text)")
 	require.NotNil(t, spy.auditEvents[0].UserID)
 	assert.Equal(t, uint(9), *spy.auditEvents[0].UserID)
 }

@@ -138,8 +138,8 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 	}
 	reason := "both setup steps are done"
 	if err != nil {
-		reason = fmt.Sprintf("the account could not be re-read (%v), so the setup session was ended rather than continued", err)
-		log.Printf("SECURITY: EndSetupSessionIfComplete: user %d: %s", userID, reason)
+		reason = "the account could not be re-read, so the setup session was ended rather than continued"
+		log.Printf("SECURITY: EndSetupSessionIfComplete: user %d: %s (%v)", userID, reason, err)
 	}
 	// Every session, the caller's included (keepID 0): the setup session must not
 	// survive, and no other session of this account predates the setup.
@@ -152,7 +152,7 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 		// re-authentication answer (HTTP EnforceAccountSetup, gRPC
 		// enforceGRPCAccessPolicy), so it never gains full access; report true
 		// so the client is told to sign in again.
-		outcome = fmt.Sprintf("its sessions could not be revoked (%v); the setup-only session is refused on every endpoint until it expires", err)
+		outcome = "its sessions could not be revoked; the setup-only session is refused on every endpoint until it expires"
 	}
 	c.writeAuditEventFull(ctx, EventAccountSetupCompleted, &userID, nil, nil, "",
 		fmt.Sprintf("user %d finished account setup in a setup-only session (%s); %s", userID, reason, outcome))

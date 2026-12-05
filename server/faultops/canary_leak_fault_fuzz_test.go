@@ -229,9 +229,14 @@ func scanLeakChannels(t *testing.T, label string, needles []string, httpOrGRPCDe
 	if strings.Contains(metricsSnapshot, faultRowDataToken) {
 		t.Errorf("CANARY-LEAK VIOLATION — %s: the storage error's row data leaked into metrics output", label)
 	}
-	// Audit rows are the operator's own failure trail and record the cause by design
-	// (notification.failed: "... was not delivered: <err>"), so the token is allowed
-	// there: audit rows are read by admins, not returned to the failing caller.
+	// Audit rows are exported and forwarded to SIEMs: a core audit description keeps
+	// fixed wording and ids, and the storage error goes to the server log
+	// (INV-CORE-audit-description-no-external-error-text).
+	for i, a := range auditTexts {
+		if strings.Contains(a, faultRowDataToken) {
+			t.Errorf("CANARY-LEAK VIOLATION — %s: the storage error's row data leaked into audit_events row #%d", label, i)
+		}
+	}
 	check("http/grpc response", httpOrGRPCDetail)
 	check("server log output", logSlice)
 	check("metrics output", metricsSnapshot)

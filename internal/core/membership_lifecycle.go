@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -657,9 +658,10 @@ func (c *KeyorixCore) revertFailedActivation(ctx context.Context, m *models.Proj
 		return nil
 	})
 	if err != nil {
+		log.Printf("SECURITY: failed to revert orphaned active membership %d for user %d in project %d (state %s) after a role-grant failure: %v", m.ID, m.UserID, m.ProjectID, toState, err)
 		c.auditProjectScopedFailed(ctx, "membership.activation_race_revert_failed", m.UserID, m.ProjectID,
-			fmt.Sprintf("failed to revert orphaned active membership %d for user %d in project %d (state %s) after a role-grant failure: %v — MANUAL CLEANUP REQUIRED",
-				m.ID, m.UserID, m.ProjectID, toState, err))
+			fmt.Sprintf("failed to revert orphaned active membership %d for user %d in project %d (state %s) after a role-grant failure — MANUAL CLEANUP REQUIRED",
+				m.ID, m.UserID, m.ProjectID, toState))
 		return func() {}
 	}
 	return settle

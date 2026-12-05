@@ -191,6 +191,7 @@ func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref strin
 			Value: secret,
 			Err: fmt.Errorf("azure-app: rotated %q but failed to delete prior secret(s) %v (the old secret is still live and must be removed manually): %w",
 				ref, undeleted, lastErr),
+			Leftover: undeleted,
 		}
 	}
 	return secret, nil
