@@ -1274,6 +1274,10 @@
   "type": "string"
  },
  {
+  "path": "storage.database.audit_sync_interval",
+  "type": "string"
+ },
+ {
   "path": "storage.database.conn_max_lifetime_minutes",
   "type": "int"
  },
