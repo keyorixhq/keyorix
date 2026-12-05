@@ -104,6 +104,22 @@ func TestParseResponse_StrictShape_Refuses(t *testing.T) {
 		"missing Conditions": func(a *etree.Element) {
 			a.RemoveChild(childByTag(a, "Conditions"))
 		},
+		// KFZ-2026-202: a second Assertion, Subject, Conditions or NameID anywhere in the
+		// response is refused, not only at the positions the checks above walk. The signed
+		// Advice below is correctly placed, so only the whole-document count refuses it.
+		"nested Assertion inside Advice": func(a *etree.Element) {
+			advice := a.CreateElement("saml:Advice")
+			inner := a.Copy()
+			advice.AddChild(inner)
+		},
+		"nested Subject inside Advice": func(a *etree.Element) {
+			advice := a.CreateElement("saml:Advice")
+			advice.AddChild(childByTag(a, "Subject").Copy())
+		},
+		"nested Conditions inside Advice": func(a *etree.Element) {
+			advice := a.CreateElement("saml:Advice")
+			advice.AddChild(childByTag(a, "Conditions").Copy())
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
