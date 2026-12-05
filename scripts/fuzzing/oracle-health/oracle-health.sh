@@ -4,7 +4,10 @@
 # the tree, runs the harness unmodified (the control, must be green), applies the
 # planted-defect patch, replays the harness's seed corpus (deterministic, no
 # fuzzing time) and requires a FAIL that carries the entry's marker text.
-# A harness that stays green on its planted defect has gone blind: exit 1.
+# A harness that stays green on its planted defect has gone blind: exit 1. A marker
+# whose every part the green control run already prints (the harness name from its
+# "--- PASS" line, the last element of the PKG path) cannot name the planted defect:
+# a planted FAIL with such a marker is WRONG-MARKER, exit 1.
 #
 # Usage: oracle-health.sh [--list] [--only id[,id...]] [--heavy] [--strict]
 #                         [--ref REF] [--workdir DIR] [--tsv FILE] [--keep]
@@ -45,7 +48,7 @@ while [ $# -gt 0 ]; do
 	--workdir) workdir=$2; shift ;;
 	--tsv) tsv=$2; shift ;;
 	--keep) keep=1 ;;
-	-h | --help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
+	-h | --help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
 	*) echo "oracle-health: unknown argument $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -203,10 +206,19 @@ for id in "${ids[@]}"; do
 					run_go "$tree" "$plog"; rc=$?
 					planted=$(oh_classify_run "$rc" "$plog")
 					if [ "$planted" = FAIL ]; then
-						if oh_markers_match "$plog" "$OH_MARKERS"; then planted=DETECTED; else planted=WRONGFAIL; fi
+						if ! oh_markers_match "$plog" "$OH_MARKERS"; then
+							planted=WRONGFAIL; why="failed without: $OH_MARKERS"
+						elif oh_markers_match "$clog" "$OH_MARKERS"; then
+							# The runner's rule is all parts, so the marker names the planted check
+							# only when the unmodified, green control lacks at least one part. The
+							# plant still runs first: a blind harness stays MISSED, not WRONG-MARKER.
+							planted=WRONGFAIL; why="every marker already in the passing control log: $OH_MARKERS"
+							[ $keep = 1 ] || { cp "$clog" "$workdir/$id.control.log" 2>/dev/null && log "$id: control log kept at $workdir/$id.control.log"; }
+						else
+							planted=DETECTED
+						fi
 					fi
-					log "$id: planted $planted (rc=$rc)"
-					[ "$planted" != WRONGFAIL ] || why="failed without: $OH_MARKERS"
+					log "$id: planted $planted (rc=$rc)${why:+: $why}"
 				fi
 				verdict=$(oh_verdict "$control" "$planted" "${OH_KNOWN_BLIND:-}")
 			fi
@@ -231,7 +243,7 @@ for id in "${ids[@]}"; do
 			verdict=$(oh_verdict NA "$planted" "")
 		fi
 		if [ "$planted" = PASS ] && [ -n "${OH_KNOWN_BLIND:-}" ]; then why="open finding $OH_KNOWN_BLIND"; fi
-		if [ $keep = 0 ] && [ "${verdict##* }" = bad ]; then
+		if [ $keep = 0 ] && [ "${verdict##* }" = bad ] && [ -f "$plog" ]; then
 			cp "$plog" "$workdir/$id.planted.log" 2>/dev/null && log "$id: planted-run log kept at $workdir/$id.planted.log"
 		fi
 	fi
