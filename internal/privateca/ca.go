@@ -39,8 +39,8 @@ type CARow struct {
 	CreatedAudited bool
 }
 
-// ActiveID is the id of the CA in use. Rotation (PR-12) adds rows in other
-// states; this PR knows only the active one.
+// ActiveID is the id of the CA in use. A staged rotation adds PendingID
+// (rotate.go); no other row ids exist.
 const ActiveID = "active"
 
 // Store persists the CA row. WithCreationLock runs fn holding a lock shared by
@@ -97,6 +97,9 @@ type Opened struct {
 	Created bool
 	// RootDER is the root certificate of the row Open verified (not a re-read).
 	RootDER []byte
+	// PublishedDER is what export_ca_file holds: RootDER and, while a rotation
+	// is staged, the next CA's root.
+	PublishedDER [][]byte
 }
 
 // Open loads the CA, creating it on the first start, and issues the first leaf.
@@ -162,7 +165,16 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 		return nil, err
 	}
 	st.ExportCAFile = cc.PrivateCA.ExportCAFile
-	return &Opened{Source: src, Status: st, Created: created, RootDER: append([]byte(nil), rec.RootCertDER...)}, nil
+	pub := [][]byte{append([]byte(nil), rec.RootCertDER...)}
+	pen, err := d.Store.Load(ctx, PendingID)
+	if err != nil {
+		return nil, fmt.Errorf("the staged private CA row could not be read: %w", err)
+	}
+	if pen != nil {
+		pub = append(pub, append([]byte(nil), pen.RootCertDER...))
+		st.PendingFingerprint, st.PendingNames = localca.Fingerprint(pen.RootCertDER), pen.Names
+	}
+	return &Opened{Source: src, Status: st, Created: created, RootDER: pub[0], PublishedDER: pub}, nil
 }
 
 // openError words a stored CA that cannot be used.
@@ -172,7 +184,7 @@ func openError(err error) error {
 		return fmt.Errorf("the private CA's issuer key could not be decrypted (wrong data encryption key, or the tls_ca row was changed): the server does not start in private-ca mode. Restore the matching keys or database: %w", err)
 	case localca.IsProblem(err, localca.ProblemNameOutsideCA), localca.IsProblem(err, localca.ProblemNameNotConfigured),
 		localca.IsProblem(err, localca.ProblemIssuerInvalid):
-		return fmt.Errorf("server.certificates.names no longer match the private CA's names: a CA covers only the names it was created for, so a new name needs a new CA (CA rotation, ADR-126 PR-12, is not in this release yet), or restore the previous names: %w", err)
+		return fmt.Errorf("server.certificates.names no longer match the private CA's names: a CA covers only the names it was created for, so a new name needs a new CA (`keyorix-server admin tls names add|remove` stages one, `keyorix-server admin tls rotate-ca --activate` switches to it and writes the names), or restore the previous names: %w", err)
 	}
 	return fmt.Errorf("the stored private CA cannot be used: %w", err)
 }
@@ -180,50 +192,18 @@ func openError(err error) error {
 // create makes a new CA, exports or discards its root key, seals the issuer key
 // and inserts the row. Called only under the creation lock with no row present.
 func create(ctx context.Context, cfg *config.Config, d Deps, caLife time.Duration) (*CARow, error) {
-	pc := cfg.Server.Certificates.PrivateCA
-	mode, err := localca.ParseRootKeyMode(pc.RootKey)
+	p, err := prepareCA(cfg.Server.Certificates.PrivateCA, cfg.Server.Certificates.Names, ActiveID, d, caLife)
 	if err != nil {
+		if errors.Is(err, errExport) {
+			return nil, exportRefusal(err)
+		}
 		return nil, err
 	}
-	params := localca.CAParams{Names: cfg.Server.Certificates.Names, Lifetime: caLife, Mode: mode, Clock: d.Now, BuildDate: d.BuildDate}
-	if mode == localca.RootKeyExport {
-		if err := checkExportPath(pc.RootKeyExportPath, d.DataDirs); err != nil {
-			return nil, exportRefusal(err)
-		}
-		pass, err := readPassphrase(pc)
-		if err != nil {
-			return nil, exportRefusal(err)
-		}
-		defer clear(pass)
-		params.Passphrase = pass
-	}
-	ca, err := localca.CreateCA(params)
-	if localca.IsProblem(err, localca.ProblemPassphraseTooShort) {
+	defer p.wipe()
+	if err := p.writeExport(); err != nil {
 		return nil, exportRefusal(err)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("the private CA could not be created: %w", err)
-	}
-	if mode == localca.RootKeyExport {
-		if err := writeExport(pc.RootKeyExportPath, ca.RootKeyExport, params.Passphrase, ca.RootCertDER); err != nil {
-			return nil, exportRefusal(err)
-		}
-	}
-	now := time.Now
-	if d.Now != nil {
-		now = d.Now
-	}
-	r := &CARow{
-		ID: ActiveID, RootCertDER: ca.RootCertDER, IssuerCertDER: ca.IssuerCertDER,
-		Names: append([]string(nil), cfg.Server.Certificates.Names...), RootKeyMode: mode.String(),
-		CreatedAt: now().UTC(),
-	}
-	if mode == localca.RootKeyExport {
-		r.RootKeyExportPath = pc.RootKeyExportPath
-	}
-	if r.IssuerKeySealed, err = ca.Issuer.Seal(d.Sealer, aad(r)); err != nil {
-		return nil, undoExport(r, fmt.Errorf("the private CA's issuer key could not be encrypted: %w", err))
-	}
+	r := p.row
 	// From here on the row may be committed even when a call reports an error
 	// (a lost commit acknowledgement, a failed read-back): the export is then
 	// the only copy of this CA's root key and is kept. The next start either
@@ -244,6 +224,79 @@ func create(ctx context.Context, cfg *config.Config, d Deps, caLife time.Duratio
 		return back, undoExport(r, nil)
 	}
 	return back, nil
+}
+
+// errExport marks a prepareCA failure about the root-key export (path,
+// passphrase): the caller words what to set.
+var errExport = errors.New("root-key export")
+
+// prepared is a new CA built in memory with its issuer key sealed for row id:
+// nothing is written anywhere yet. writeExport, then the row's insert, commit it.
+type prepared struct {
+	row        *CARow
+	export     []byte // the encrypted root key; nil in discard mode
+	passphrase localca.Secret
+	issuer     *localca.Issuer
+}
+
+func (p *prepared) wipe() { clear(p.passphrase) }
+
+// writeExport writes the root-key export (export mode), reads it back and checks
+// it; on failure the file is gone and nothing may be committed.
+func (p *prepared) writeExport() error {
+	if p.export == nil {
+		return nil
+	}
+	return writeExport(p.row.RootKeyExportPath, p.export, p.passphrase, p.row.RootCertDER)
+}
+
+// prepareCA creates a root and issuer for names in memory (root key exported to
+// a blob or discarded per pc.RootKey, then wiped) and seals the issuer key for
+// row id. Errors about the export path or passphrase wrap errExport.
+func prepareCA(pc config.PrivateCAConfig, names []string, id string, d Deps, caLife time.Duration) (*prepared, error) {
+	mode, err := localca.ParseRootKeyMode(pc.RootKey)
+	if err != nil {
+		return nil, err
+	}
+	params := localca.CAParams{Names: names, Lifetime: caLife, Mode: mode, Clock: d.Now, BuildDate: d.BuildDate}
+	if mode == localca.RootKeyExport {
+		if err := checkExportPath(pc.RootKeyExportPath, d.DataDirs); err != nil {
+			return nil, fmt.Errorf("%w: %w", errExport, err)
+		}
+		pass, err := readPassphrase(pc)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errExport, err)
+		}
+		params.Passphrase = pass
+	}
+	p := &prepared{passphrase: params.Passphrase}
+	ca, err := localca.CreateCA(params)
+	if localca.IsProblem(err, localca.ProblemPassphraseTooShort) {
+		p.wipe()
+		return nil, fmt.Errorf("%w: %w", errExport, err)
+	}
+	if err != nil {
+		p.wipe()
+		return nil, fmt.Errorf("the private CA could not be created: %w", err)
+	}
+	now := time.Now
+	if d.Now != nil {
+		now = d.Now
+	}
+	r := &CARow{
+		ID: id, RootCertDER: ca.RootCertDER, IssuerCertDER: ca.IssuerCertDER,
+		Names: append([]string(nil), names...), RootKeyMode: mode.String(),
+		CreatedAt: now().UTC(),
+	}
+	if mode == localca.RootKeyExport {
+		r.RootKeyExportPath = pc.RootKeyExportPath
+	}
+	if r.IssuerKeySealed, err = ca.Issuer.Seal(d.Sealer, aad(r)); err != nil {
+		p.wipe()
+		return nil, fmt.Errorf("the private CA's issuer key could not be encrypted: %w", err)
+	}
+	p.row, p.export, p.issuer = r, ca.RootKeyExport, ca.Issuer
+	return p, nil
 }
 
 func removeQuiet(path string) { _ = os.Remove(path) }

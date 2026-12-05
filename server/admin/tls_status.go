@@ -30,6 +30,8 @@ encryption key, takes no lock and works while the server runs.
 
 --ca-pem prints the CA certificate (PEM) instead, for example:
   keyorix-server admin tls status --ca-pem > ca.pem
+While a CA rotation is staged (admin tls rotate-ca), it prints the current
+and the next root, so clients trust both before the switch.
 
 It reads the database without the keys, so it cannot tell a certificate
 someone with database write access replaced: before clients trust it, compare
@@ -68,7 +70,8 @@ func printTLSStatus(cmd *cobra.Command, cfg *config.Config, caPEM bool) error {
 	if !db.Migrator().HasTable(&models.TLSCA{}) {
 		return errNoPrivateCA
 	}
-	rec, err := (&privateca.GormStore{DB: db, Cfg: cfg}).Load(cmd.Context(), privateca.ActiveID)
+	store := &privateca.GormStore{DB: db, Cfg: cfg}
+	rec, err := store.Load(cmd.Context(), privateca.ActiveID)
 	if err != nil {
 		return fmt.Errorf("the private CA row could not be read: %w", err)
 	}
@@ -76,11 +79,27 @@ func printTLSStatus(cmd *cobra.Command, cfg *config.Config, caPEM bool) error {
 		return errNoPrivateCA
 	}
 	if caPEM {
-		return pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: rec.RootCertDER})
+		roots, err := privateca.PublishedRoots(cmd.Context(), store)
+		if err != nil {
+			return err
+		}
+		for _, r := range roots {
+			if err := pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: r}); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	st, err := privateca.StatusOf(rec)
 	if err != nil {
 		return err
+	}
+	pen, err := store.Load(cmd.Context(), privateca.PendingID)
+	if err != nil {
+		return fmt.Errorf("the staged private CA row could not be read: %w", err)
+	}
+	if pen != nil {
+		st.PendingFingerprint, st.PendingNames = fp(pen), pen.Names
 	}
 	st.ExportCAFile = cfg.Server.Certificates.PrivateCA.ExportCAFile
 	if cfg.Server.HTTP.Enabled {
