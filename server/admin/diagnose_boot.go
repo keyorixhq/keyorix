@@ -38,6 +38,13 @@ var diagnoseBootChecks = []diagnoseBootCheck{
 	{"key file security", bootchecks.KeyFilePermissions},
 	// bootRefusals "secret file security": the files behind KEYORIX_*_FILE secrets.
 	{"secret file security", func(cfg *config.Config) (bool, error) { return cfg.EnforceSecretFilePermissions() }},
+	// bootRefusals "scim" (#3397): a SCIM bearer token that is obviously not random.
+	{"scim", func(cfg *config.Config) (bool, error) {
+		return bootchecks.SCIMTokenStrength(cfg, func() (bool, string) {
+			st := upgradegrace.Inspect(cfg)
+			return st.Grace(st.SCIMMarker)
+		})
+	}},
 	// bootRefusals "key file consistency": an interrupted restore journal, a
 	// partial key set, or one mixed from different generations.
 	{"key file consistency", noGrace(bootchecks.KeyFileSetConsistency)},

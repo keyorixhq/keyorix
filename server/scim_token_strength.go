@@ -19,11 +19,10 @@
 package main
 
 import (
-	"log"
 	"sync/atomic"
 
+	"github.com/keyorixhq/keyorix/internal/bootchecks"
 	"github.com/keyorixhq/keyorix/internal/config"
-	"github.com/keyorixhq/keyorix/internal/core"
 )
 
 // adr112SCIMTokenSoftened is set when enforceSCIMTokenStrength turned a refusal
@@ -34,25 +33,17 @@ var adr112SCIMTokenSoftened atomic.Bool
 // enforceSCIMTokenStrength applies the checks above to the configured SCIM
 // token. Nothing is checked when SCIM is disabled or the token is unset (every
 // SCIM request is then refused by the middleware).
+//
+// The checks themselves are bootchecks.SCIMTokenStrength, shared with
+// `admin diagnose`; this wrapper supplies the grace decision and records a
+// softened boot.
 func enforceSCIMTokenStrength(cfg *config.Config) error {
-	if !cfg.SCIM.Enabled {
-		return nil
-	}
-	token := cfg.SCIM.GetToken()
-	if err := core.ValidateSCIMTokenStrength(token); err != nil {
-		return err
-	}
-	others := cfg.ConfiguredSecretValues()
-	delete(others, "KEYORIX_SCIM_TOKEN")
-	err := core.CheckSCIMTokenShape(token, others)
-	if err == nil {
-		return nil
-	}
-	st := inspectADR112State(cfg)
-	if grace, why := st.Grace(st.SCIMMarker); grace {
+	softened, err := bootchecks.SCIMTokenStrength(cfg, func() (bool, string) {
+		st := inspectADR112State(cfg)
+		return st.Grace(st.SCIMMarker)
+	})
+	if softened {
 		adr112SCIMTokenSoftened.Store(true)
-		log.Printf("WARNING: %v. ADR-112 grace period: %s, so this only warns for now. Replace the token; the first start with a token that passes ends the grace period for good, and from then on a weak SCIM token refuses to start.", err, why)
-		return nil
 	}
 	return err
 }
