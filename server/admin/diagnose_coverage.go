@@ -42,7 +42,7 @@ var BootCoverage = map[string]BootStepCoverage{
 	"logging.Setup":               {Skip: "it only opens the logger's output; the server.log.format value it applies is refused at config parse"},
 	"encryption.BootFIPSSelfTest": {Check: "FIPS self-test"},
 	"cfg.Storage.Encryption.CheckRelativeKeyPathBase": {Check: "relative key path base"},
-	"runStartupValidation":                            {Skip: "it may chmod key files (security.auto_fix_file_permissions) and opens the database; its file-permission, key-existence and database-reachability parts are the key file security, KEK/passphrase access and database open lines"},
+	"runStartupValidation":                            {Check: "startup validation"},
 	"hardening.ApplyMemoryHardening":                  {Skip: "it changes the process's own limits (core dumps off), nothing about the config or the files"},
 	"i18n.Initialize":                                 {Check: "i18n"},
 	"checkTransportTLSPosture":                        {Check: "transport security"},
@@ -86,7 +86,7 @@ func init() {
 }
 
 // diagnoseFixedLabels are the diagnose lines that are not in diagnoseBootChecks.
-var diagnoseFixedLabels = []string{"config parse", "transport security", "tls", "KEK/passphrase access", "database open", "migration state"}
+var diagnoseFixedLabels = []string{"config parse", "startup validation", "transport security", "tls", "KEK/passphrase access", "database open", "migration state"}
 
 // DiagnoseCheckLabels is every label a BootStepCoverage.Check may name: the
 // fixed lines and each diagnoseBootChecks entry.

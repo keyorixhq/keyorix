@@ -3,11 +3,13 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/keyorixhq/keyorix/internal/bootchecks"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	"github.com/keyorixhq/keyorix/internal/startup"
 	"github.com/keyorixhq/keyorix/internal/upgradegrace"
 )
 
@@ -79,4 +81,38 @@ func diagnoseBootRefusals(cfg *config.Config) error {
 		}
 	}
 	return errors.Join(refused...)
+}
+
+// diagnoseStartupValidation runs boot's runStartupValidation read-only
+// (startup.ValidateStartupReadOnly: security.auto_fix_file_permissions is not
+// applied, so a wrong mode is reported, not fixed): 0600 on the database file,
+// the config file, the TLS files and the key material, the key files present,
+// the database file readable. Same variant and grace as boot: the tolerant
+// variant while enable_file_permission_check is at its ADR-112 default, and a
+// failure inside the upgrade grace period is [WARN]. It must run before anything
+// in diagnose opens the database: opening a local database tightens its mode to
+// 0600 (storage.OpenGormDB, also behind upgradegrace.Inspect), which would hide
+// a 0644 database from this check.
+func diagnoseStartupValidation(cfg *config.Config) error {
+	if !cfg.Security.EnableFilePermissionCheck {
+		fmt.Println("[SKIP] startup validation (security.enable_file_permission_check is false; boot skips it too)")
+		return nil
+	}
+	result, err := startup.ValidateStartupReadOnly(config.ResolvedPath(configPathFlag), cfg.Security.EnableFilePermissionCheckImplicitDefault)
+	if result != nil {
+		for _, w := range result.Warnings {
+			log.Printf("startup validation warning: %s", w)
+		}
+	}
+	if err == nil {
+		fmt.Println("[ OK ] startup validation (file permissions, key files, database file)")
+		return nil
+	}
+	// After the validation read: the grace reader opens the database.
+	if grace, _ := upgradegrace.FilePermissionGrace(cfg); grace {
+		fmt.Printf("[WARN] startup validation: %v (softened by the ADR-112 upgrade grace period: the server logs this and starts; fix it, then set security.enable_file_permission_check: true explicitly)\n", err)
+		return nil
+	}
+	fmt.Printf("[FAIL] startup validation: %v\n", err)
+	return fmt.Errorf("startup validation: %w", err)
 }

@@ -37,7 +37,8 @@ var diagnoseCmd = &cobra.Command{
 	Use:   "diagnose",
 	Short: "Run the startup checks the server would run, and report which one fails",
 	Long: `Runs, in order, the same checks server startup depends on: config parse,
-the listener transport rules (cleartext on the network, certificate names),
+the startup validation (file modes, key files, database file; read-only,
+security.auto_fix_file_permissions is not applied), the listener transport rules (cleartext on the network, certificate names),
 the TLS certificate the listeners would serve, encryption key (KEK/passphrase)
 access, database open, and migration state -- reporting exactly which check
 fails and why, without starting a listener.
@@ -67,6 +68,10 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	// Before the key lock and the key checks: an interrupted rotation is also what
 	// can make those fail, and this line is the one that explains the backups.
 	diagnoseBackupRefusal(cfg)
+
+	// Boot's startup validation first, as boot runs it, and before any line below
+	// opens the database (which tightens a local database file's mode).
+	startupErr := diagnoseStartupValidation(cfg)
 
 	// The listener refusals and the certificate need no database: reported first,
 	// and a refusal fails the command at the end so the checks below are still shown.
@@ -112,7 +117,10 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 
 	diagnoseRecoveryKey(db, cfg)
 
-	if transportErr != nil || tlsErr != nil || bootErr != nil {
+	if startupErr != nil || transportErr != nil || tlsErr != nil || bootErr != nil {
+		if startupErr != nil {
+			fmt.Println("\nThe server would refuse to start on its startup validation (see the [FAIL] startup validation line above).")
+		}
 		if bootErr != nil {
 			fmt.Println("\nThe server would refuse to start on the [FAIL] lines above (the same refusals its boot path runs before it opens a listener).")
 		}
@@ -122,7 +130,7 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 		if tlsErr != nil {
 			fmt.Println("\nThe server would refuse to start on its TLS certificate (see the [FAIL] tls lines above).")
 		}
-		return errors.Join(transportErr, tlsErr, bootErr)
+		return errors.Join(startupErr, transportErr, tlsErr, bootErr)
 	}
 	fmt.Println("\nAll startup checks that can fail this server's boot passed.")
 	if !upToDate {

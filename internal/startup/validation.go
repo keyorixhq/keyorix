@@ -87,7 +87,7 @@ type InsecureSettingStatus struct {
 // intent (e.g. an explicit CLI flag) takes effect without silently depending
 // on a field read from the very config file being validated.
 func ValidateStartup(configPath string, forceAutoFix bool) (*ValidationResult, error) {
-	return validateStartup(configPath, forceAutoFix, false)
+	return validateStartup(configPath, forceAutoFix, false, false)
 }
 
 // ValidateStartupTolerant is ValidateStartup, except a KEK salt/wrapped-DEK pair
@@ -117,10 +117,19 @@ func ValidateStartup(configPath string, forceAutoFix bool) (*ValidationResult, e
 // warning naming the file and the fix rather than an error (see
 // validateFilePermissions). Key material and the database stay strict.
 func ValidateStartupTolerant(configPath string, forceAutoFix bool) (*ValidationResult, error) {
-	return validateStartup(configPath, forceAutoFix, true)
+	return validateStartup(configPath, forceAutoFix, true, false)
 }
 
-func validateStartup(configPath string, forceAutoFix bool, tolerateUnprovisionedKeys bool) (*ValidationResult, error) {
+// ValidateStartupReadOnly is the validation server boot runs (ValidateStartupTolerant
+// when tolerant is set, ValidateStartup otherwise) without changing any file:
+// security.auto_fix_file_permissions is ignored, so a file with the wrong mode or
+// owner is reported, not fixed. `admin diagnose` calls it, so it reports what boot
+// would refuse instead of repairing it and reporting a pass.
+func ValidateStartupReadOnly(configPath string, tolerant bool) (*ValidationResult, error) {
+	return validateStartup(configPath, false, tolerant, true)
+}
+
+func validateStartup(configPath string, forceAutoFix, tolerateUnprovisionedKeys, readOnly bool) (*ValidationResult, error) {
 	result := &ValidationResult{
 		ConfigValid:   false,
 		PermissionsOK: false,
@@ -140,6 +149,9 @@ func validateStartup(configPath string, forceAutoFix bool, tolerateUnprovisioned
 		return result, fmt.Errorf("configuration validation failed: %w", err)
 	}
 	result.ConfigValid = true
+	if readOnly {
+		cfg.Security.AutoFixFilePermissions = false
+	}
 	// The tolerant variant's relaxations exist only for ADR-112's implicit default;
 	// a config that writes the key itself is audited strictly whoever the caller is.
 	tolerateUnprovisionedKeys = tolerateUnprovisionedKeys && cfg.Security.EnableFilePermissionCheckImplicitDefault
