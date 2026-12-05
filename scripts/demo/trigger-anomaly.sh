@@ -173,7 +173,7 @@ do_login_burst() {
   ip="198.51.100.$(( (RANDOM % 250) + 1 ))"
   for i in 1 2 3 4 5 6; do
     code="$(printf '{"username":"%s","password":"wrong-password-attempt"}' "$name" \
-      | curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H 'Content-Type: application/json' -H "X-Forwarded-For: $ip" --data-binary @- "$SCN_URL/auth/login")"
+      | demo_curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H 'Content-Type: application/json' -H "X-Forwarded-For: $ip" --data-binary @- "$SCN_URL/auth/login")"
     printf '      attempt %s -> HTTP %s\n' "$i" "$code"
   done
   scn_ok "no anomaly alert exists for this (see header): the evidence is the audit trail"

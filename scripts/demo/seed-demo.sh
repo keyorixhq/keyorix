@@ -117,7 +117,8 @@ ensure_bootstrap_token() {
 command -v openssl >/dev/null 2>&1 || { [ "$GENERATE_PASSWORDS" = 0 ] || { echo "openssl is required to generate passwords" >&2; exit 1; }; }
 
 export HOME="$CLI_HOME" DEMO_STEP_DIR="$CLI_HOME"
-curl -s -o /dev/null --max-time 5 "$SERVER_URL/health" || { echo "server not reachable at $SERVER_URL" >&2; exit 1; }
+# An https server (native-up.sh --tls) is verified against DEMO_CA_FILE (lib.sh), never -k.
+demo_curl -s -o /dev/null --max-time 5 "$SERVER_URL/health" || { echo "server not reachable at $SERVER_URL${DEMO_CA_FILE:+ (verified against the CA $DEMO_CA_FILE)}" >&2; exit 1; }
 
 # ── Idempotent re-run ─────────────────────────────────────────────────────
 if [ -f "$STATE_ENV" ]; then
@@ -217,6 +218,7 @@ step "Writing $STATE_ENV (0600, demo logins for the scenario scripts)"
     printf "DEMO_PG_DSN='%s'\n" "${KEYORIX_DEMO_PG_DSN:-}"
     printf "DEMO_CONFIG='%s'\n" "$STATE_DIR/keyorix.yaml"
     printf "DEMO_OIDC_PORT='%s'\n" "${KEYORIX_DEMO_OIDC_PORT:-18520}"
+    [ -z "$DEMO_CA_FILE" ] || printf "DEMO_CA_FILE='%s'\n" "$DEMO_CA_FILE"
   } > "$STATE_ENV" )
 
 step "Waiting for the first detection pass, then acknowledging what the seed itself caused"
