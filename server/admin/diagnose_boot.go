@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/keyorixhq/keyorix/internal/bootchecks"
 	"github.com/keyorixhq/keyorix/internal/config"
 )
 
@@ -26,6 +27,9 @@ var diagnoseBootChecks = []diagnoseBootCheck{
 	{"relative key path base", func(cfg *config.Config) error {
 		return cfg.Storage.Encryption.CheckRelativeKeyPathBase(".")
 	}},
+	// bootRefusals "key file consistency": an interrupted restore journal, a
+	// partial key set, or one mixed from different generations.
+	{"key file consistency", bootchecks.KeyFileSetConsistency},
 }
 
 // diagnoseBootRefusals prints one line per check and returns the refusals
