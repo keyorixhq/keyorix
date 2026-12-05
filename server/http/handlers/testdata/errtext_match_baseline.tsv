@@ -1,0 +1,25 @@
+# Handler-family files that still classify a core error by a substring of its text
+# (TestNoNewErrorTextClassification). file<TAB>count; the count may only go down.
+admin_impersonation.go	2
+auth.go	1
+bulk_access_requests.go	5
+catalog.go	6
+groups_handler.go	8
+invitations.go	30
+legal_hold.go	6
+project_members.go	8
+project_memberships.go	5
+risk_exceptions.go	8
+secret_access_requests.go	12
+secret_acl_handler.go	5
+secret_templates.go	2
+secrets_bulk_delete.go	2
+secrets_bulk_rename.go	2
+secrets_bulk_rotate.go	2
+secrets_copy_environment.go	4
+secrets_crud.go	6
+secrets_extend_expiring.go	1
+secrets_versions.go	1
+shares_crud.go	5
+shares_query.go	1
+users_crud.go	4

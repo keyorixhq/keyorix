@@ -128,7 +128,10 @@ func (h *SecretHandler) CreateSecret(w http.ResponseWriter, r *http.Request) {
 			h.sendError(w, "ConflictError", "Secret with this name already exists", http.StatusConflict, nil)
 		} else if errors.Is(err, core.ErrSecretTargetInvalid) {
 			h.sendError(w, "ValidationError", err.Error(), http.StatusUnprocessableEntity, nil)
-		} else if strings.Contains(err.Error(), i18n.T("ErrorValidation", nil)) {
+		} else if errors.Is(err, core.ErrSecretInvalidInput) || errors.Is(err, storage.ErrSecretNotFound) {
+			// core's typed refusals (a missing parent folder is ErrSecretNotFound with
+			// a validation sentence); a storage error core wrapped can carry the same
+			// "Validation error" prefix, so the text is never the test.
 			h.sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)
 		} else {
 			h.sendError(w, "InternalError", "Failed to create secret", http.StatusInternalServerError, nil)
