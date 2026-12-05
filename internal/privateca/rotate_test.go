@@ -266,14 +266,33 @@ func TestRotation_DiscardWritesNoExport(t *testing.T) {
 // fails (duplicate id) changes nothing; a matching one deletes and inserts in
 // one transaction.
 func TestGormStore_Replace_AtomicAndCompareAndSwap(t *testing.T) {
-	e := newEnv(t)
 	db := openSQLite(t, filepath.Join(t.TempDir(), "keyorix.db"))
 	if err := db.AutoMigrate(&models.TLSCA{}); err != nil {
 		t.Fatal(err)
 	}
 	storeCfg := &config.Config{}
 	storeCfg.Storage.Type = "local"
-	gs := &GormStore{DB: db, Cfg: storeCfg}
+	checkReplace(t, &GormStore{DB: db, Cfg: storeCfg})
+}
+
+// TestGormStore_Postgres_Replace is the same on PostgreSQL (bytea comparison in
+// the delete, one transaction); pg-gated.
+func TestGormStore_Postgres_Replace(t *testing.T) {
+	db, storeCfg := openPG(t)
+	if err := db.Migrator().DropTable(&models.TLSCA{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.TLSCA{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Migrator().DropTable(&models.TLSCA{}) })
+	checkReplace(t, &GormStore{DB: db, Cfg: storeCfg})
+}
+
+func checkReplace(t *testing.T, gs *GormStore) {
+	t.Helper()
+	e := newEnv(t)
+	db := gs.DB
 	cfg, _ := testCfg(t)
 	d := e.deps()
 	d.Store = gs
