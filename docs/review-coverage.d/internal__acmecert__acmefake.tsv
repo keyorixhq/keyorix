@@ -1,0 +1,1 @@
+internal/acmecert/acmefake	none	-	TLS-BOOTSTRAP-11: in-process fake ACME directory and challenge responder (RFC 8555 subset) for the acme source tests; imported only by internal/acmecert and server _test.go files, never by production code; not linked into any shipped binary	test-helper
