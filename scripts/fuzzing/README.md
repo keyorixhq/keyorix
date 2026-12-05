@@ -126,7 +126,9 @@ scripts/fuzzing/oracle-health/oracle-health.sh [--list] [--only id,id] [--heavy]
 
 Verdicts: `DETECTED` (healthy), `MISSED` (the harness is blind to its plant: a
 finding, file an issue, do not fix the plant), `CONTROL-RED`, `WRONG-MARKER` (failed
-for another reason than the intended oracle), `PLANT-STALE` (the patch no longer
+for another reason than the intended oracle, or every marker part is already in the
+passing control log, so it could not tell the plant from any other failure; the plant
+still runs first, so a blind harness stays `MISSED`), `PLANT-STALE` (the patch no longer
 applies: re-base it), `PLANT-BROKEN` (the plant does not build), `SKIP` (no Postgres,
 heavy entry, harness skipped itself: shown, never counted as a pass; `--strict` makes
 it exit 3), `KNOWN-BLIND` (a filed finding, kept visible; flips to `BLIND-FIXED`,
