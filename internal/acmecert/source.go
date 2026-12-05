@@ -228,6 +228,7 @@ func (s *Source) redirect(w http.ResponseWriter, r *http.Request) {
 	if s.httpPort != "443" {
 		target += ":" + s.httpPort
 	}
+	// #nosec G710 -- the host is one of server.certificates.names (checked above) and the port is the configured one; only the path comes from the request, after the host.
 	http.Redirect(w, r, target+r.URL.RequestURI(), http.StatusFound)
 }
 

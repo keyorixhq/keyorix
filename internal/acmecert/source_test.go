@@ -170,6 +170,14 @@ func TestSource_HTTP01HelperOffPort443(t *testing.T) {
 	assert.Equal(t, http.StatusFound, res.StatusCode)
 	assert.Equal(t, "https://"+testDomain+":8443/login?x=1", res.Header.Get("Location"))
 
+	// A path that looks like a scheme-relative URL stays a path on the configured host.
+	req, _ = http.NewRequest(http.MethodGet, "http://"+helper+"//evil.example/x", nil)
+	req.Host = testDomain
+	res, err = noRedirect.Do(req)
+	require.NoError(t, err)
+	_ = res.Body.Close()
+	assert.True(t, strings.HasPrefix(res.Header.Get("Location"), "https://"+testDomain+":8443/"), res.Header.Get("Location"))
+
 	req, _ = http.NewRequest(http.MethodGet, "http://"+helper+"/", nil)
 	req.Host = "evil.example"
 	res, err = noRedirect.Do(req)

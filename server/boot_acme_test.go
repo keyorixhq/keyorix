@@ -184,8 +184,7 @@ func TestServeACME_HTTP01Helper(t *testing.T) {
 	t.Cleanup(func() { acmeHTTP01Port = orig })
 	logs := captureACMELog(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	if err := serveACME(ctx, cfg, src); err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +219,7 @@ func TestServeACME_TLSALPNLogLine(t *testing.T) {
 	src, cfg := acmeTestSource(t, ca, "443")
 	t.Cleanup(func() { servercert.UseACME(nil) })
 	logs := captureACMELog(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	if err := serveACME(ctx, cfg, src); err != nil {
 		t.Fatal(err)
 	}

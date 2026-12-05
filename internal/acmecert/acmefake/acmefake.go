@@ -610,7 +610,13 @@ func (j *jws) verify(jwk map[string]any) error {
 	if errX != nil || errY != nil || errS != nil || jwk["kty"] != "EC" || jwk["crv"] != "P-256" || len(sig) != 64 {
 		return fmt.Errorf("unsupported account key or signature")
 	}
-	pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}
+	if len(x) != 32 || len(y) != 32 {
+		return fmt.Errorf("unsupported account key")
+	}
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+	if err != nil {
+		return fmt.Errorf("bad account key: %w", err)
+	}
 	h := crypto.SHA256.New()
 	h.Write([]byte(j.protected + "." + j.payloadB64))
 	if !ecdsa.Verify(pub, h.Sum(nil), new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
