@@ -344,10 +344,11 @@ func validateFilePermissions(cfg *config.Config, configPath string, forceAutoFix
 		}
 	}
 
-	// Under source private-ca the listeners serve a certificate from memory
-	// (internal/privateca); their cert_file/key_file are not read, so they are
-	// not judged here either (servercert.ServedFiles agrees).
-	privateCA := cfg.Server.Certificates.Source == config.CertSourcePrivateCA
+	// Under source private-ca and acme the listeners serve a certificate from
+	// memory (internal/privateca, internal/acmecert); their cert_file/key_file
+	// are not read, so they are not judged here either (servercert.ServedFiles
+	// agrees).
+	privateCA := cfg.Server.Certificates.Source == config.CertSourcePrivateCA || cfg.Server.Certificates.Source == config.CertSourceACME
 	if cfg.Server.HTTP.TLS.Enabled && !privateCA {
 		certPath, err := SafeFilePermPath("HTTP TLS cert", cfg.Server.HTTP.TLS.CertFile)
 		if err != nil {
