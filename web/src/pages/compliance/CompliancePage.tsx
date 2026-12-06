@@ -288,9 +288,14 @@ function auditChainTone(a: CompliancePosture['auditIntegrity']): 'good' | 'warn'
 }
 
 // headId and eventsSinceCheck are also set when the last check failed, the chain is
-// sealed or not proven. Only a verified chain may say its events were verified.
+// sealed, repaired or not proven. Only a verified chain may say its events were verified.
 function auditChainHeadVerified(a: CompliancePosture['auditIntegrity']): boolean {
-    return a.chainVerified && a.verificationStatus !== 'not_proven' && a.verificationStatus !== 'sealed';
+    return (
+        a.chainVerified &&
+        a.verificationStatus !== 'not_proven' &&
+        a.verificationStatus !== 'sealed' &&
+        a.verificationStatus !== 'repaired'
+    );
 }
 
 function auditChainHeadTone(a: CompliancePosture['auditIntegrity']): 'warn' | 'bad' | undefined {

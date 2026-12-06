@@ -26,7 +26,7 @@ triage, containment and evidence. Section 7 lists what does exist, section 8 wha
 
 | Where | Command / signal | Verdicts |
 |---|---|---|
-| Running server | `keyorix audit verify` (add `--full` for a full walk now, `--json` for the raw result) | `VALID`, `BROKEN`, `NOT PROVEN`, `SEALED` (prints the seal's `state_reason`); non-zero exit unless `VALID`, and `SEALED` exits 4 like `keyorix-server admin verify-audit` |
+| Running server | `keyorix audit verify` (add `--full` for a full walk now, `--json` for the raw result) | `VALID`, `BROKEN`, `NOT PROVEN`, `SEALED` (prints the seal's `state_reason`), `REPAIRED` (section 3c); non-zero exit unless `VALID`, and `SEALED` exits 4 and `REPAIRED` 5 like `keyorix-server admin verify-audit` |
 | Prometheus (these series are on the authenticated `GET /api/v1/admin/scheduler-metrics`, **not** on `/metrics`: a scrape of `/metrics` on a server with a recorded break has none of them, RUNBOOK-CAPTURE-2) | `keyorix_audit_verify_failure_recorded` (1 while a break is recorded: page on it), `keyorix_audit_verify_state_discontinuity` (1 while a sticky state discontinuity is recorded), `keyorix_audit_verify_state_rejected`, `keyorix_audit_verify_last_success_timestamp_seconds{check="tail"\|"full"}` | |
 | Compliance posture | `GET /api/v1/compliance/posture`, field `audit_integrity` | reads the persisted state, walks nothing |
 | Offline, independent code | `keyorix-server admin verify-audit` | exit `0` VALID, `1` BROKEN, `2` INDETERMINATE, `3` usage/input error |
@@ -429,6 +429,26 @@ Audit chain: SEALED
   sealed:           the audit chain is sealed: a loss of audit events was accepted with the checkpoint key (seal #1 at 2026-11-22T01:32:00Z by ops: 1 event(s) between audit event #5 and #7 (INC-12)). The rows that remain verify; the chain is not whole and is never reported valid again (docs/operator/audit-chain-break-runbook.md)
 Error: audit chain SEALED: the audit chain is sealed: a loss of audit events was accepted with the checkpoint key (seal #1 at 2026-11-22T01:32:00Z by ops: 1 event(s) between audit event #5 and #7 (INC-12)). The rows that remain verify; the chain is not whole and is never reported valid again (docs/operator/audit-chain-break-runbook.md)
 ```
+
+### 3c. REPAIRED: the verdict exists, the command does not ship yet (#4824)
+
+The verifiers know a fifth verdict, **REPAIRED**: audit rows that were modified after they were
+written have been put back to their certified originals, and the modified bytes are kept in a
+signed repair record in `audit_seals`. Every row verifies; the chain was tampered with, so it is
+never reported valid again. `keyorix-server admin verify-audit` prints `Verdict: REPAIRED` and
+exits **5**, listing each repair under `Seal records (accepted audit losses and repaired rows)`
+(`--json`: `seal.seals[].kind = "repair"`, the rows in `seal.seals[].rows[]`). The running server
+reports status `repaired` (`keyorix audit verify` exits 5), the compliance posture reads
+`chain_verified: false`, and `keyorix_audit_verify_seal_records{kind="repair"}` counts the
+records. A chain with both an accepted loss and a repair reads **SEALED** (exit 4) and lists both.
+A deleted, altered or replayed repair record, a removed `system.audit_row_repaired` event, or a
+repaired row changed again reads BROKEN. A verifier older than this verdict reads a repaired
+chain BROKEN, never VALID.
+
+**The command that writes a repair (`admin audit repair-row`) is not shipped yet.** Until it is,
+no supported path produces REPAIRED: a modified row stays BROKEN with the options of section 7.
+If you see REPAIRED on a deployment where nobody ran a repair, treat it like any other break and
+keep the evidence (section 6).
 
 ## 4. Benign causes first
 

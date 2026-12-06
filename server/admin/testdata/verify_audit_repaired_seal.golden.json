@@ -1,0 +1,39 @@
+{
+  "approver": "sec-officer",
+  "at": "<time>",
+  "digest": "<sha256>",
+  "evidence": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "kind": "repair",
+  "lost_events": 0,
+  "operator": "ops-oncall",
+  "reason": "INC-77",
+  "rows": [
+    {
+      "certified_hash": "<sha256>",
+      "id": 3,
+      "modified_digest": "<sha256>",
+      "modified_row": {
+        "acting_as": null,
+        "actor_type": "user",
+        "description": "forged",
+        "diff": "",
+        "entry_hash": "<sha256>",
+        "event_time_us": "<time>",
+        "event_type": "secret.read",
+        "id": 3,
+        "impersonated_by": null,
+        "impersonation": false,
+        "ip_address": "",
+        "machine_identity_id": null,
+        "prev_hash": "<sha256>",
+        "project_id": null,
+        "secret_node_id": null,
+        "success": true,
+        "user_id": null
+      },
+      "original_source_digest": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "pin_source": "signed checkpoint #1"
+    }
+  ],
+  "seq": 1
+}

@@ -48,14 +48,17 @@ var auditVerifyCmd = &cobra.Command{
 By default this reads the server's incremental verification: the rolling full
 re-walk (every row re-hashed at least once per cycle) plus a check of the rows
 after the latest signed checkpoint. Status is VALID, BROKEN, NOT PROVEN
-(no recent full verification covers the older rows yet) or SEALED (the rows
+(no recent full verification covers the older rows yet), SEALED (the rows
 that remain verify, but an audit loss was accepted with "admin audit
-accept-loss"; the reason names the seal). --full runs a full walk on the
-server now, as a background job, and waits for it.
+accept-loss"; the reason names the seal) or REPAIRED (every row verifies, but
+rows modified after they were written were restored to their certified
+originals; the reason names the repair). --full
+runs a full walk on the server now, as a background job, and waits for it.
 
-Exit codes: 0 VALID; 1 BROKEN or NOT PROVEN; 4 SEALED (the same code
-"keyorix-server admin verify-audit" uses for SEALED; note that 4 is also this
-CLI's "permission denied" code, so check the printed status when it matters).`,
+Exit codes: 0 VALID; 1 BROKEN or NOT PROVEN; 4 SEALED; 5 REPAIRED (the codes
+"keyorix-server admin verify-audit" uses; note that 4 and 5 are also this
+CLI's "permission denied" and "not found" codes, so check the printed status
+when it matters).`,
 	SilenceUsage: true,
 	RunE:         runAuditVerify,
 }
@@ -146,7 +149,7 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		}
 		fmt.Println(string(b))
 	} else {
-		label := map[string]string{"valid": "VALID", "broken": "BROKEN", "not_proven": "NOT PROVEN", "sealed": "SEALED"}[status]
+		label := map[string]string{"valid": "VALID", "broken": "BROKEN", "not_proven": "NOT PROVEN", "sealed": "SEALED", "repaired": "REPAIRED"}[status]
 		if label == "" {
 			label = strings.ToUpper(status)
 		}
@@ -179,6 +182,8 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 			fmt.Println("  hint:             'keyorix audit verify --full' runs a full walk now")
 		case "sealed":
 			fmt.Printf("  sealed:           %s\n", sealedReason(v))
+		case "repaired":
+			fmt.Printf("  repaired:         %s\n", repairedReason(v))
 		default:
 			if v.CheckpointReason != "" {
 				fmt.Printf("  note:             %s\n", v.CheckpointReason)
@@ -205,6 +210,10 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		// Exit 4 matches "keyorix-server admin verify-audit" (SEALED). It is also the CLI's
 		// permission-denied code; the printed status tells the two apart.
 		return withExitCode(exitSealed, fmt.Errorf("audit chain SEALED: %s", sealedReason(v)))
+	case "repaired":
+		// Exit 5 matches "keyorix-server admin verify-audit" (REPAIRED). It is also the
+		// CLI's not-found code; the printed status tells the two apart.
+		return withExitCode(exitRepaired, fmt.Errorf("audit chain REPAIRED: %s", repairedReason(v)))
 	default:
 		return fmt.Errorf("audit chain verification FAILED (first broken id %d): %s", v.FirstBrokenID, v.Reason)
 	}
@@ -214,6 +223,10 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 // verifier (auditverify.VerdictSealed) uses.
 const exitSealed = 4
 
+// exitRepaired is the exit code of `audit verify` on a repaired chain: the one the
+// offline verifier (auditverify.VerdictRepaired) uses.
+const exitRepaired = 5
+
 // sealedReason is the server's state_reason for a sealed chain (seal number, time,
 // operator), or a fixed sentence when an older server sent none.
 func sealedReason(v *verifyResult) string {
@@ -221,6 +234,15 @@ func sealedReason(v *verifyResult) string {
 		return v.StateReason
 	}
 	return "an audit loss was accepted with 'admin audit accept-loss' (the server gave no details)"
+}
+
+// repairedReason is the server's state_reason for a repaired chain (repair number,
+// rows, operator and approver), or a fixed sentence when the server sent none.
+func repairedReason(v *verifyResult) string {
+	if v.StateReason != "" {
+		return v.StateReason
+	}
+	return "audit rows modified after they were written were restored to their certified originals (the server gave no details)"
 }
 
 // runAuditVerifyFullJob starts a server-side full walk (?full=true) and polls

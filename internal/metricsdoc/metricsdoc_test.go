@@ -63,6 +63,7 @@ var boundedLabels = map[string]string{
 	"pool":      "fixed names of the database pools (request, scheduler_lock, named_lock; storage/db_pool_metrics.go)",
 	"limiter":   "closed set of rate limiters (ratelimitmetrics.Limiter: principal, token_auth_failure, grpc_principal, grpc_token_auth_failure)",
 	"check":     "closed set: tail, full (audit verification kinds)",
+	"kind":      "closed set: loss, repair (audit seal record kinds)",
 	"listener":  "closed set: http, grpc (tlsmetrics.HTTP / tlsmetrics.GRPC)",
 	"group":     "closed set: TLS key-exchange group mapped by tlsmetrics.GroupName (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521, none, other)",
 	"op":        "closed set: encrypt, decrypt",
@@ -104,6 +105,7 @@ var endpointOverrides = map[string]string{
 	"keyorix_audit_checkpoint_truncation_refused_total":   epScheduler,
 	"keyorix_audit_verify_state_discontinuity":            epScheduler,
 	"keyorix_audit_verify_state_discontinuities_total":    epScheduler,
+	"keyorix_audit_verify_seal_records":                   epScheduler,
 
 	// Posture and tamper signals (an anonymous reader must not learn that encryption is
 	// off, that decrypts or audit appends fail, that the KEK chain downgraded, how hard
@@ -140,6 +142,7 @@ var postureMetricsMustBeProtected = []string{
 	"keyorix_audit_checkpoint_truncation_refused_total",
 	"keyorix_audit_verify_state_discontinuity",
 	"keyorix_audit_verify_state_discontinuities_total",
+	"keyorix_audit_verify_seal_records",
 }
 
 func endpointOf(d metricDef) string {

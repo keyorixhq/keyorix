@@ -63,6 +63,7 @@ Served at: server `GET /api/v1/admin/scheduler-metrics` (needs `system.write`; N
 | `keyorix_audit_owed_pending` | gauge | - | Number of owed audit rows (every owed revocation, not only suspend and degraded break-glass) not yet backfilled (the audit log refused the write after the action took effect). 0 is normal; NaN means the count could not be read. Cluster-wide; alert when above 0 for 10 minutes. |
 | `keyorix_audit_verify_failure_recorded` | gauge | - | 1 while a sticky audit-chain verification failure (a detected break) is recorded; it clears only after a passing full verification. NaN until this process has read the state. Page on 1. |
 | `keyorix_audit_verify_last_success_timestamp_seconds` | gauge | `check` | Unix time of the last audit-chain verification that passed, by check (tail = latest-checkpoint tail check; full = complete rolling or background re-walk). Absent until one has passed. |
+| `keyorix_audit_verify_seal_records` | gauge | `kind` | Authenticated audit seal records, by kind: loss (an accepted loss, admin audit accept-loss; the chain reads sealed) and repair (a row modified after it was written and restored to its certified original; the chain reads repaired). Any non-zero value means the chain is never reported valid. Absent until this process has authenticated the seal record. |
 | `keyorix_audit_verify_state_discontinuities_total` | counter | - | Audit verification state discontinuities this process detected and recorded (each also appends a system.audit_verification_state_discontinuity event). Page on any increase. |
 | `keyorix_audit_verify_state_discontinuity` | gauge | - | 1 while a sticky audit verification state discontinuity is recorded: the persisted state was deleted, garbled, signed under another key epoch, claimed rows past the chain head or predated a recorded break, so continuity with earlier verifications is lost. No verification clears it; keyorix_audit_verify_failure_recorded is 1 too. NaN until this process has read the state. Page on 1. |
 | `keyorix_audit_verify_state_rejected` | gauge | - | 1 while the persisted verification state was found untrusted (bad signature, replayed or rolled back) and the status is therefore not_proven; it clears after a passing full verification. NaN until this process has read the state. |
@@ -97,6 +98,7 @@ Every label used above and why its values are bounded. Secret names, paths, user
 | `channel` | notification channel type (webhook/email/slack/... fixed set) |
 | `check` | closed set: tail, full (audit verification kinds) |
 | `group` | closed set: TLS key-exchange group mapped by tlsmetrics.GroupName (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521, none, other) |
+| `kind` | closed set: loss, repair (audit seal record kinds) |
 | `limiter` | closed set of rate limiters (ratelimitmetrics.Limiter: principal, token_auth_failure, grpc_principal, grpc_token_auth_failure) |
 | `listener` | closed set: http, grpc (tlsmetrics.HTTP / tlsmetrics.GRPC) |
 | `lock` | closed set of advisory-lock kinds (config.lockLossKinds plus `other`), listed in the metric help |

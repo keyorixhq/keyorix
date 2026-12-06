@@ -51,6 +51,11 @@ var (
 		Help: "1 while a sticky audit verification state discontinuity is recorded: the persisted state was deleted, garbled, signed under another key epoch, claimed rows past the chain head or predated a recorded break, so continuity with earlier verifications is lost. No verification clears it; keyorix_audit_verify_failure_recorded is 1 too. NaN until this process has read the state. Page on 1.",
 	})
 
+	auditVerifySealRecords = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "keyorix_audit_verify_seal_records",
+		Help: "Authenticated audit seal records, by kind: loss (an accepted loss, admin audit accept-loss; the chain reads sealed) and repair (a row modified after it was written and restored to its certified original; the chain reads repaired). Any non-zero value means the chain is never reported valid. Absent until this process has authenticated the seal record.",
+	}, []string{"kind"})
+
 	auditVerifyStateDiscontinuities = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "keyorix_audit_verify_state_discontinuities_total",
 		Help: "Audit verification state discontinuities this process detected and recorded (each also appends a system.audit_verification_state_discontinuity event). Page on any increase.",
@@ -59,7 +64,7 @@ var (
 
 func init() {
 	protectedmetrics.MustRegister(auditVerifyLastSuccess, auditVerifyFailureRecorded, auditVerifyStateRejected, auditCheckpointTruncationRefused,
-		auditVerifyStateDiscontinuityRecorded, auditVerifyStateDiscontinuities)
+		auditVerifyStateDiscontinuityRecorded, auditVerifyStateDiscontinuities, auditVerifySealRecords)
 	// Unknown until this process has read the persisted state, never a false 0: a
 	// restarted server must not report "no break recorded" before it has looked.
 	auditVerifyFailureRecorded.Set(math.NaN())
@@ -140,4 +145,19 @@ func (c *KeyorixCore) observeAuditVerifyStateUntrusted(st *auditVerifyState, rej
 	if st != nil && st.Discontinuity != nil {
 		auditVerifyStateDiscontinuityRecorded.Set(1)
 	}
+}
+
+// observeAuditSealRecords publishes the number of authenticated seal records by
+// kind (audit_seal.go, audit_seal_repair.go).
+func observeAuditSealRecords(recs []*auditSeal) {
+	var loss, repair int
+	for _, r := range recs {
+		if r.isRepair() {
+			repair++
+		} else {
+			loss++
+		}
+	}
+	auditVerifySealRecords.WithLabelValues("loss").Set(float64(loss))
+	auditVerifySealRecords.WithLabelValues("repair").Set(float64(repair))
 }

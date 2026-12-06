@@ -307,23 +307,30 @@ type auditVerifyEvidence struct {
 	// older binary's text).
 	markerGen      uint64
 	failureUnnamed uint
-	// seal is the newest system.audit_loss_accepted event; sealNamed maps the
-	// seal record digest each such event names to its id (audit_seal.go).
-	seal      uint
-	sealNamed map[string]uint
+	// seal is the newest system.audit_loss_accepted or system.audit_row_repaired
+	// event; sealNamed maps the seal record digest each accepted-loss event
+	// names to its id (audit_seal.go), repairNamed that of each repair event
+	// (audit_seal_repair.go).
+	seal        uint
+	sealNamed   map[string]uint
+	repairNamed map[string]uint
 }
 
-// noteSeal adds one accepted-loss event.
-func (ev *auditVerifyEvidence) noteSeal(id uint, description string) {
+// noteSeal adds one accepted-loss (repair false) or row-repair event.
+func (ev *auditVerifyEvidence) noteSeal(id uint, description string, repair bool) {
 	ev.seal = max(ev.seal, id)
 	m := auditSealEventDigestRE.FindStringSubmatch(description)
 	if m == nil {
 		return
 	}
-	if ev.sealNamed == nil {
-		ev.sealNamed = map[string]uint{}
+	named := &ev.sealNamed
+	if repair {
+		named = &ev.repairNamed
 	}
-	ev.sealNamed[m[1]] = max(ev.sealNamed[m[1]], id)
+	if *named == nil {
+		*named = map[string]uint{}
+	}
+	(*named)[m[1]] = max((*named)[m[1]], id)
 }
 
 // noteFailure adds one failure event. The result does not depend on the order
@@ -425,7 +432,7 @@ func (c *KeyorixCore) scanAuditVerifyEvidence(ctx context.Context) (auditVerifyE
 	for after < head {
 		from := after
 		evs, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{
-			Actions:   []string{auditVerifyStateMarkerEvent, auditChainVerificationFailedEvent, auditVerifyStateDiscontinuityEvent, auditKeyTransitionEvent, auditSealEvent},
+			Actions:   []string{auditVerifyStateMarkerEvent, auditChainVerificationFailedEvent, auditVerifyStateDiscontinuityEvent, auditKeyTransitionEvent, auditSealEvent, auditRepairEvent},
 			AfterID:   &from,
 			UpToID:    &head,
 			Ascending: true,
@@ -450,8 +457,8 @@ func (c *KeyorixCore) scanAuditVerifyEvidence(ctx context.Context) (auditVerifyE
 				idx.ev.discontinuity = max(idx.ev.discontinuity, e.ID)
 			case auditKeyTransitionEvent:
 				idx.ev.keyTransition = max(idx.ev.keyTransition, e.ID)
-			case auditSealEvent:
-				idx.ev.noteSeal(e.ID, e.Description)
+			case auditSealEvent, auditRepairEvent:
+				idx.ev.noteSeal(e.ID, e.Description, e.EventType == auditRepairEvent)
 			}
 			after = max(after, e.ID)
 		}
@@ -460,6 +467,7 @@ func (c *KeyorixCore) scanAuditVerifyEvidence(ctx context.Context) (auditVerifyE
 	idx.ev.head = head
 	ev := idx.ev
 	ev.sealNamed = maps.Clone(idx.ev.sealNamed)
+	ev.repairNamed = maps.Clone(idx.ev.repairNamed)
 	return ev, nil
 }
 
@@ -682,7 +690,7 @@ func auditVerifyStateSealProblem(s *auditVerifyState, seals *auditSealSet, ev au
 	case s.Discontinuity != nil:
 		return ""
 	case len(seals.recs) == 0 && seals.problem == "" && ev.seal > 0:
-		return fmt.Sprintf("audit event #%d records an accepted loss, but the audit_seals record is missing", ev.seal)
+		return fmt.Sprintf("audit event #%d records an accepted loss or a row repair, but the audit_seals record is missing", ev.seal)
 	case seals.problem != "":
 		return "the audit seal record cannot be trusted: " + seals.problem
 	case s.Seals < len(seals.recs):

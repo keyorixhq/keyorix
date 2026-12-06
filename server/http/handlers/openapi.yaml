@@ -7047,11 +7047,14 @@ paths:
       responses:
         '200':
           description: >-
-            Envelope {data, message}. data: status (valid|broken|not_proven|sealed; sealed: an
-            audit loss was accepted with admin audit accept-loss, state_reason names it), valid (true
+            Envelope {data, message}. data: status (valid|broken|not_proven|sealed|repaired;
+            sealed: an audit loss was accepted with admin audit accept-loss, state_reason names it;
+            repaired: audit rows modified after they were written were restored to their certified
+            originals (a signed repair record), every row verifies, state_reason names the
+            repair; a chain with both reads sealed), valid (true
             only for status=valid), mode (incremental|full), chained_events,
             unchained_events, head_id, head_hash, checkpointed; when broken also
-            first_broken_id and reason; when sealed also reason (the seal text, as in
+            first_broken_id and reason; when sealed or repaired also reason (the seal text, as in
             state_reason; never empty); when not_proven not_proven_reason; in incremental
             mode coverage {checkpoint_id, tail_from_id, tail_through_id, tail_complete},
             last_full_verification_at (null if none), last_full_verification_started_at,
@@ -9651,7 +9654,7 @@ components:
         chained_events: {type: integer, format: int64}
         checkpointed: {type: boolean}
         reason: {type: string, description: 'Why the chain is not fully verified, when it is not.'}
-        verification_status: {type: string, enum: [valid, broken, not_proven, sealed]}
+        verification_status: {type: string, enum: [valid, broken, not_proven, sealed, repaired]}
         last_full_verification_at: {type: string, format: date-time}
         last_checked_at: {type: string, format: date-time, description: 'When the chain tail was last checked.'}
         head_id: {type: integer, description: 'Id of the chain head as of the last check.'}

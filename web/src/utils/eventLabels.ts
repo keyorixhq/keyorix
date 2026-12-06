@@ -232,6 +232,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     // Audit log integrity
     'system.audit_chain_verification_failed': 'Audit chain verification failed',
     'system.audit_loss_accepted': 'Audit gap accepted by admin',
+    'system.audit_row_repaired': 'Modified audit record restored by admin',
     'system.audit_key_transition': 'Audit signing key changed',
     'system.audit_verification_state_initialized': 'Audit verification state initialized',
     'system.audit_verification_state_discontinuity': 'Audit verification history broken',
