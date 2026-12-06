@@ -249,7 +249,7 @@ func pgURLQueryStart(s string) int {
 func parseMySQLRevokeDSN(adminDSN string) (*mysql.Config, []string, error) {
 	cfg, err := mysql.ParseDSN(adminDSN)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid mysql admin DSN: %w", err)
+		return nil, nil, fmt.Errorf("invalid mysql admin DSN: %w", MySQLDSNParseError(err))
 	}
 	var removed []string
 	if cfg.AllowAllFiles {

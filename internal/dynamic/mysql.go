@@ -219,7 +219,7 @@ func openMySQLTracked(ctx context.Context, adminDSN string, allowPrivateNetwork 
 	}
 	cfg, err := mysql.ParseDSN(adminDSN)
 	if err != nil {
-		return nil, fmt.Errorf("invalid mysql admin DSN: %w", err)
+		return nil, fmt.Errorf("invalid mysql admin DSN: %w", MySQLDSNParseError(err))
 	}
 	if err := transport.check(mysqlTransportWeakness(cfg)); err != nil {
 		return nil, err
