@@ -1,0 +1,3 @@
+### Security
+
+- A PostgreSQL or MySQL connection string that fails to parse is no longer quoted back in the rotation executors' and dynamic-secret engines' errors (`postgresql: connect`, `mysql: open`, `connect to target`, `invalid mysql admin DSN`). pgx quotes the whole string and the MySQL driver repeats the database name and parameter values, so a mistyped DSN put its password into logs, API responses and the audit trail; the error now names a fixed reason (for example "the port is not a number") and nothing of the string. A new repo-wide guard keeps driver parse errors out of returned errors and log calls.
