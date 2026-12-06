@@ -53,7 +53,8 @@ func (e *PostgresExecutor) conn(ctx context.Context) (pgConn, error) {
 	defer tracker.ReleaseOnPanic()()
 	cfg, err := pgx.ParseConfig(e.dsn)
 	if err != nil {
-		return nil, fmt.Errorf("postgresql: connect: %w", err)
+		// pgx's error quotes the DSN; only a reason class leaves here.
+		return nil, fmt.Errorf("postgresql: connect: %w", dynamic.PostgresDSNParseError(err))
 	}
 	if e.configure != nil {
 		e.configure(cfg)

@@ -23,6 +23,9 @@ import (
 // literal without recovering in their own frame, each with why that is right. The
 // guard fails on a stale entry.
 var auditWriterRecoverExempt = map[string]string{
+	"audit_seal_repair_plan.go:AuditRowFromContent": "pure conversion of a repair record's canonical row form " +
+		"(admin audit repair-row reading an --original copy): it writes nothing, so a panic fails the offline " +
+		"command before anything is written",
 	"audit.go:buildAuditEventOutcome": "pure builder: writeAuditEventDiffOn calls it under its own recover, and " +
 		"SuspendSecret (via buildAuditEvent) builds before anything commits, so a panic there fails the suspend " +
 		"with nothing written",
