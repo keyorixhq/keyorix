@@ -430,8 +430,10 @@ func normFolding(s string) string { return strings.TrimSpace(foldingWS.ReplaceAl
 var headerNamePrefix = regexp.MustCompile(`^[!-9;-~]+: `)
 
 // unbreakableHeaderLine models LF1-GOMAIL-long-header-word: go-mail folds
-// header values only at spaces, so one word longer than the line limit is
-// written as one over-long line. Only a line with no fold point qualifies.
+// header values only at spaces (never at a tab), so one word longer than the
+// line limit, or tab-joined pieces with no space, is written as one over-long
+// line. Only a line with no space qualifies (same rule as the libconformance
+// copy, fuzz-corpus#232; this copy had counted a tab as a fold point, #288).
 func unbreakableHeaderLine(line []byte) bool {
 	rest := bytes.TrimLeft(line, " \t")
 	if len(rest) == len(line) {
@@ -441,7 +443,7 @@ func unbreakableHeaderLine(line []byte) bool {
 		}
 		rest = line[loc[1]:]
 	}
-	return !bytes.ContainsAny(rest, " \t")
+	return !bytes.Contains(rest, []byte(" "))
 }
 
 func headerShape(h mail.Header) map[string]int {
@@ -481,4 +483,25 @@ func crlfLineBreaks(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
+// TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint: a long line holding a space is a new
+// defect, one holding only tabs is the known go-mail limit (fuzz-corpus#288).
+func TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint(t *testing.T) {
+	long := strings.Repeat("x", 600)
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"single word", "Subject: " + long + long, true},
+		{"continuation word", " " + long + long, true},
+		{"tabs only", " " + long + "\t" + long, true},
+		{"a space inside", " " + long + " " + long, false},
+		{"space and tab", " " + long + "\t" + long + " " + long, false},
+	} {
+		if got := unbreakableHeaderLine([]byte(tc.line)); got != tc.want {
+			t.Errorf("%s: unbreakableHeaderLine = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
