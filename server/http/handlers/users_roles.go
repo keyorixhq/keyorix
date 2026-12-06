@@ -290,15 +290,13 @@ func (h *UsersRolesHandler) UpdateUserRoles(w http.ResponseWriter, r *http.Reque
 		allRoles, err := h.coreService.Storage().ListRoles(r.Context())
 		if err != nil {
 			log.Printf("Error listing roles for validation: %v", err)
-			sendError(w, "InternalError", "Failed to validate role IDs", http.StatusInternalServerError, nil)
-			return
 		}
 		existingIDs := make(map[uint]bool, len(allRoles))
 		for _, role := range allRoles {
 			existingIDs[role.ID] = true
 		}
 		for _, id := range req.RoleIDs {
-			if !existingIDs[id] {
+			if err == nil && !existingIDs[id] {
 				sendError(w, "NotFound", fmt.Sprintf("Role ID %d does not exist", id), http.StatusBadRequest, nil)
 				return
 			}
