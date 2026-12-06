@@ -749,17 +749,15 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	// the ceremony row) go back only if this login is delivered.
 	lc.holdLoginSlots(ch.LoginAttemptID, sess.LoginAttemptID)
 	// The session and its login row commit together (#4718): a row the audit log
-	// refuses leaves no session, and the refusal is not a credential verdict, so it
-	// is neither counted nor reported as one (the held slots stay counted). A panic
-	// in the insert is denied like its error (#3277, mintAuditedLoginSession).
+	// refuses leaves no session. The refusal comes after the assertion verified, so
+	// it is post-verdict like any other mint failure (#5098): counted and answered
+	// as a failed assertion, never a distinct 503 (the held slots stay counted). A
+	// panic in the insert is denied like its error (#3277, mintAuditedLoginSession).
 	uid := ch.UserID
 	session, err := c.mintAuditedLoginSession(ctx, ch.UserID, userAgent, ip, func(tgt auditTarget) {
 		c.writeAuditEventFullOn(ctx, tgt, "webauthn.login_verified", &uid, nil, nil, ip,
 			fmt.Sprintf("user %s passed WebAuthn", wu.user.Username))
 	})
-	if errors.Is(err, ErrMutationAuditUnavailable) {
-		return nil, wu.user, UserIdentity{}, nil, err
-	}
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, wu.user, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
@@ -956,16 +954,14 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 		return nil, resolved, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
 	}
 	// The session and its login row commit together (#4718), as in
-	// FinishWebAuthnLoginPending. A panic in the insert is denied like its error
+	// FinishWebAuthnLoginPending; a refused row is post-verdict like any other
+	// mint failure (#5098). A panic in the insert is denied like its error
 	// (#3277, mintAuditedLoginSession).
 	uid := resolved.ID
 	session, err := c.mintAuditedLoginSession(ctx, resolved.ID, userAgent, ip, func(tgt auditTarget) {
 		c.writeAuditEventFullOn(ctx, tgt, "webauthn.passwordless_login", &uid, nil, nil, ip,
 			fmt.Sprintf("user %s logged in passwordlessly via WebAuthn", resolved.Username))
 	})
-	if errors.Is(err, ErrMutationAuditUnavailable) {
-		return nil, resolved, UserIdentity{}, nil, err
-	}
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, resolved, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
