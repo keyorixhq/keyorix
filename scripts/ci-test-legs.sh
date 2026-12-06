@@ -100,16 +100,27 @@ coverage_floor_grep_patterns() {
   coverage_floor_exclusions | cut -d'|' -f1
 }
 
+# date_epoch_utc: epoch seconds of 00:00 UTC on a YYYY-MM-DD date, on both
+# GNU date (Linux, CI) and BSD date (macOS). GNU takes -d; BSD rejects it
+# ("illegal option") and takes -j -f instead. Prints nothing and returns 1 for
+# a date neither understands, so a malformed row is not read as epoch 0.
+date_epoch_utc() {
+  local ymd="$1" out
+  out=$(date -u -d "$ymd" +%s 2>/dev/null) || out=$(date -u -j -f '%Y-%m-%d %H:%M:%S' "$ymd 00:00:00" +%s 2>/dev/null) || return 1
+  [ -n "$out" ] || return 1
+  echo "$out"
+}
+
 # check_coverage_floor_exclusion_freshness: same discipline as
 # check_exclusion_freshness below, applied to coverage_floor_exclusions
 # instead of exclusion_entries.
 check_coverage_floor_exclusion_freshness() {
   local today_epoch failed=0
-  today_epoch=$(date -u -d "$(date -u +%Y-%m-%d)" +%s)
+  today_epoch=$(date_epoch_utc "$(date -u +%Y-%m-%d)")
   while IFS='|' read -r pattern kind reason issue added; do
     [ "$kind" = "TEMPORARY" ] || continue
     local added_epoch age_days
-    added_epoch=$(date -u -d "$added" +%s)
+    added_epoch=$(date_epoch_utc "$added") || { echo "UNPARSEABLE DATE in coverage-floor exclusion: $pattern (added '$added')"; failed=1; continue; }
     age_days=$(( (today_epoch - added_epoch) / 86400 ))
     if [ "$age_days" -gt 30 ]; then
       echo "STALE COVERAGE-FLOOR EXCLUSION (${age_days}d > 30d budget): $pattern -- $reason ($issue, added $added)"
@@ -593,11 +604,11 @@ leg_run_filter() {
 # unnoticed.
 check_exclusion_freshness() {
   local today_epoch failed=0
-  today_epoch=$(date -u -d "$(date -u +%Y-%m-%d)" +%s)
+  today_epoch=$(date_epoch_utc "$(date -u +%Y-%m-%d)")
   while IFS='|' read -r pattern kind reason issue added; do
     [ "$kind" = "TEMPORARY" ] || continue
     local added_epoch age_days
-    added_epoch=$(date -u -d "$added" +%s)
+    added_epoch=$(date_epoch_utc "$added") || { echo "UNPARSEABLE DATE in exclusion: $pattern (added '$added')"; failed=1; continue; }
     age_days=$(( (today_epoch - added_epoch) / 86400 ))
     if [ "$age_days" -gt 30 ]; then
       echo "STALE EXCLUSION (${age_days}d > 30d budget): $pattern -- $reason ($issue, added $added)"

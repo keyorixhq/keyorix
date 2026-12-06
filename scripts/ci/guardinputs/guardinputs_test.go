@@ -48,6 +48,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/guardrules"
+
 	yaml "go.yaml.in/yaml/v4"
 )
 
@@ -424,6 +426,7 @@ func buildIgnoredHeader(src []byte) bool {
 // under test to a normally built package, or drop the tag. testdata/ trees are
 // not compiled by Go and are skipped.
 func TestNoTestFileIsBuildIgnored(t *testing.T) {
+	g := guardrules.Rollout(t)
 	root := repoRoot(t)
 	scanned := 0
 	for _, f := range trackedFiles(t, root) {
@@ -436,7 +439,7 @@ func TestNoTestFileIsBuildIgnored(t *testing.T) {
 		}
 		scanned++
 		if buildIgnoredHeader(b) {
-			t.Errorf("%s only builds under the `ignore` tag, so `go test` never runs it. Remove the //go:build line (or move the code under test into a package that builds).", f)
+			g.Errorf("%s only builds under the `ignore` tag, so `go test` never runs it. Remove the //go:build line (or move the code under test into a package that builds).", f)
 		}
 	}
 	if scanned < 1000 {
