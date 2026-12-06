@@ -4503,7 +4503,6 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
-        "LogSecretScheduleSet",
         "SetSecretSchedule"
       ]
     },
@@ -9634,19 +9633,6 @@
       "core": "LogSecretScheduleDeleted",
       "rest": [
         "DELETE /api/v1/secrets/{id}/schedule"
-      ],
-      "grpc": null,
-      "mutating": true,
-      "secret_reading": false,
-      "reached_by_all_ops": 1,
-      "infra": false,
-      "guards": null,
-      "core_refusal": "none"
-    },
-    {
-      "core": "LogSecretScheduleSet",
-      "rest": [
-        "PUT /api/v1/secrets/{id}/schedule"
       ],
       "grpc": null,
       "mutating": true,
