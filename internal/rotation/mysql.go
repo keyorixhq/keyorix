@@ -51,7 +51,7 @@ func (e *MySQLExecutor) conn(ctx context.Context) (mysqlConn, error) {
 	}
 	cfg, err := mysql.ParseDSN(e.dsn)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: open: %w", err)
+		return nil, fmt.Errorf("mysql: open: %w", dynamic.MySQLDSNParseError(err))
 	}
 	// Refuse an absurd announced column count on the wire (the driver sizes its column
 	// slice from it); with TLS the guard terminates the driver's session and verifies
