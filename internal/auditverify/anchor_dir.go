@@ -81,9 +81,9 @@ func readAnchorFile(path string) (AnchorDirFile, error) {
 		return f, nil
 	}
 	data, err := readRegularFile("anchor file", path)
-	var nr *notRegularError
+	_, notRegular := errors.AsType[*notRegularError](err)
 	switch {
-	case errors.As(err, &nr):
+	case notRegular:
 		f.Problem = "not a regular file"
 		return f, nil
 	case err != nil:
@@ -104,8 +104,7 @@ func readAnchorFile(path string) (AnchorDirFile, error) {
 }
 
 func unwrapPathError(err error) error {
-	var pe *os.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*os.PathError](err); ok {
 		return pe.Err
 	}
 	return err
