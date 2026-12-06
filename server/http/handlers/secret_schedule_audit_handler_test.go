@@ -46,7 +46,7 @@ func TestDeleteSecretSchedule_AuditOutage_503ScheduleStands(t *testing.T) {
 	var n int64
 	require.NoError(t, db.Model(&models.SecretAccessSchedule{}).Where("secret_node_id = ?", sid).Count(&n).Error)
 	assert.EqualValues(t, 1, n, "the delete whose audit row was refused must not commit")
-	require.NoError(t, db.Model(&models.AuditEvent{}).Where("event_type = ?", core.EventSecretScheduleDeleted).Count(&n).Error)
+	require.NoError(t, db.Model(&models.AuditEvent{}).Where("event_type = ?", "secret.schedule_deleted").Count(&n).Error)
 	assert.Zero(t, n)
 }
 
