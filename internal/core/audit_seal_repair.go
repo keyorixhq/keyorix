@@ -40,10 +40,10 @@ const (
 	auditRepairEvent = "system.audit_row_repaired"
 	// auditSealKindRepair is the kind of a v 2 seal record.
 	auditSealKindRepair = "repair"
-	// auditControlEventPrefix marks audit control evidence (seals, key
+	// auditControlTypePrefix marks audit control evidence (seals, key
 	// transitions, the state marker), which a repair never touches (ADR §3
 	// requirement 4).
-	auditControlEventPrefix = "system.audit_"
+	auditControlTypePrefix = "system.audit_"
 )
 
 // AuditSealRepairRow is one repaired row in a repair record: the hash a signed
@@ -259,7 +259,7 @@ func auditRowRepairProblem(req *AuditRowRepair) error {
 			return auditRepairRefused("audit event #%d: the original's entry hash is not the certified hash", m.ID)
 		case !isSHA256Hex(strings.ToLower(row.OriginalSourceDigest)) || strings.TrimSpace(row.PinSource) == "":
 			return auditRepairRefused("audit event #%d: the pin source and the original source's SHA-256 are required", m.ID)
-		case strings.HasPrefix(m.EventType, auditControlEventPrefix) || strings.HasPrefix(o.EventType, auditControlEventPrefix):
+		case strings.HasPrefix(m.EventType, auditControlTypePrefix) || strings.HasPrefix(o.EventType, auditControlTypePrefix):
 			return auditRepairRefused("audit event #%d is audit control evidence (%s): it is never repaired", m.ID, o.EventType)
 		}
 		prev = m.ID
