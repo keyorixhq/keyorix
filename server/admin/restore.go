@@ -126,6 +126,19 @@ recovery restore of an intentionally older backup -- this writes an audit
 event to the restored database recording exactly how far back the restore
 went, once the chain is writable again.
 
+--anchor-dir (repeatable) also reads every *.json 'export-checkpoint' file in a
+directory kept outside the database (ADR-129): the newest one that
+authenticates under the archive's checkpoint key and seal list is a third
+reference, and a refusal names the file. Files under another key version or
+that do not parse are listed, never trusted and never a refusal. A directory
+that is missing or unreadable, or one this restore writes into, refuses; so
+does an anchor under the archive's key but under a seal list the archive does
+not hold (exported after an accepted loss the backup predates), unless
+--allow-rollback. The restore never writes, renames or removes a file there:
+after a --allow-rollback restore the newer anchors stay, and the events they
+certify beyond the archive are accounted for with 'admin audit accept-loss'.
+With one directory per replica, copy each to this host and pass each.
+
 An archive taken under the old (v1, pre-2026-09-28) physical/SQLite-only
 format is refused: it carries no manifest signature, so nothing proves its
 database file is the one that was backed up, and this binary no longer reads
@@ -303,6 +316,10 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	if err := refuseExistingKeySetManifest(cfg); err != nil {
 		return err
 	}
+	anchorDirs, err := readRestoreAnchorDirsFor(cfg, isPG, dbPath, targetKeyPaths)
+	if err != nil {
+		return err
+	}
 
 	archiveInfo, err := os.Stat(restoreInput)
 	if err != nil {
@@ -362,11 +379,12 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	if err != nil {
 		return err
 	}
-	manifestKey, err := unwrapManifestKeyWith(stagedCfg, kekStagingDir, restorePassphrase.resolve, nil)
+	manifestKey, ckptKey, err := unwrapManifestAndCheckpointKeys(stagedCfg, kekStagingDir, restorePassphrase.resolve)
 	if err != nil {
 		return err
 	}
 	defer crypto.WipeBytes(manifestKey)
+	defer crypto.WipeBytes(ckptKey.key)
 
 	if !backupfmt.VerifyManifestSignature(manifest, manifestKey) {
 		return fmt.Errorf("backup archive's manifest signature is invalid -- the archive may be corrupted or " +
@@ -412,7 +430,22 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 			return fmt.Errorf("read existing destination database's newer audit events: %w", err)
 		}
 	}
-	rollbackCheck, err := checkRollbackProtection(highWaterEncoded, identityPath, destinationFloor, archiveRaw, newerSubstantive)
+	var anchors *restoreAnchors
+	switch {
+	case len(anchorDirs) > 0:
+		seals, serr := archiveSealRecords(stagingDir, manifest)
+		if serr != nil {
+			return fmt.Errorf("read the archive's seal records to authenticate the anchors: %w", serr)
+		}
+		anchors = classifyRestoreAnchors(anchorDirs, ckptKey, seals)
+		for _, line := range anchors.lines {
+			fmt.Println(line)
+		}
+	case isPG:
+		fmt.Println("no anchor directory read: on PostgreSQL only the witness file a restore leaves in the key directory and the destination database " +
+			"are compared with this archive; pass --anchor-dir with the directory your export-checkpoint runs fill")
+	}
+	rollbackCheck, err := checkRollbackProtectionAnchored(highWaterEncoded, identityPath, destinationFloor, archiveRaw, newerSubstantive, anchors)
 	if err != nil {
 		return err
 	}
@@ -866,6 +899,19 @@ type rollbackCheckOutcome struct {
 // "absent" -- deleting or corrupting either one must not be a way to evade
 // this check.
 func checkRollbackProtection(highWaterEncoded, dbPath string, destinationFloor, archiveRaw, newerSubstantive int64) (rollbackCheckOutcome, error) {
+	return checkRollbackProtectionAnchored(highWaterEncoded, dbPath, destinationFloor, archiveRaw, newerSubstantive, nil)
+}
+
+// checkRollbackProtectionAnchored is checkRollbackProtection with the anchor
+// directories as a third reference (ADR-129 §5.3): reference = max(witness
+// file, newest anchor under the archive's key and seal list, destination
+// floor), seals ordered first, and the refusal names what set the reference.
+// An anchor that claims the archive's key but authenticates under none of
+// its seal lists was exported after an accepted loss the archive predates
+// (or was altered): refused like the witness's seal case. With
+// --allow-rollback the anchors stay where they are and the warning says how
+// to account for the events they certify (§5.4).
+func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinationFloor, archiveRaw, newerSubstantive int64, anchors *restoreAnchors) (rollbackCheckOutcome, error) {
 	var archiveSigned int64
 	archiveCP := &auditverify.Checkpoint{}
 	if highWaterEncoded != "" {
@@ -886,20 +932,42 @@ func checkRollbackProtection(highWaterEncoded, dbPath string, destinationFloor, 
 			"could not read the rollback-protection witness file %q: %w -- investigate before proceeding "+
 				"(a corrupted witness is not treated as absent)", witnessPath, err)
 	}
+	printAnchorHints := func() {
+		for _, line := range anchors.acceptLossHints(archiveSigned) {
+			fmt.Println(line)
+		}
+	}
 
 	// Two independent comparisons, each between values of the same kind:
 	//   - raw: the live destination database's MAX(audit_events.id) vs the
 	//     archived database's own MAX(audit_events.id);
-	//   - signed: the host witness's certified high-water vs the archive's
-	//     certified high-water.
-	// The archive is behind if EITHER says so; the reported gap is the larger.
+	//   - signed: the host witness's and the newest anchor's certified
+	//     high-water vs the archive's certified high-water.
+	// The archive is behind if ANY says so; the reported gap is the largest.
 	var gap, archiveEvents, reference int64
+	var source string
 	// Raw: only events newer than the archive's own head that are NOT the
 	// backup tool's own bookkeeping count (admin backup writes
 	// admin.backup_created AFTER taking its snapshot, so the source database
 	// is always one bookkeeping event ahead of its own freshest backup).
 	if newerSubstantive > 0 {
-		gap, archiveEvents, reference = newerSubstantive, archiveRaw, destinationFloor
+		gap, archiveEvents, reference, source = newerSubstantive, archiveRaw, destinationFloor, "the destination database's own audit trail"
+	}
+	// An anchor exported under a seal list the archive does not hold: the
+	// archive is from before an accepted loss (or the file was altered).
+	if anchors != nil && anchors.unbound != nil {
+		u := anchors.unbound
+		if !restoreAllowRollback {
+			return rollbackCheckOutcome{}, fmt.Errorf(
+				"refusing to restore: the anchor file %s (%d events through #%d) is signed with this archive's checkpoint key but under a seal list "+
+					"this archive does not hold (it holds the first %d seal(s) of the trail at most) -- it was exported after an audit loss acceptance this "+
+					"backup predates, so restoring it would bring back the state that acceptance replaced, or the file was altered. Pass --allow-rollback if "+
+					"this is a genuine disaster-recovery restore of an intentionally older backup", u.path, u.cp.ChainedEvents, u.cp.HeadID, anchors.archiveSeals)
+		}
+		fmt.Printf("WARNING: --allow-rollback is in effect. The anchor file %s was exported after an audit loss acceptance this backup predates. "+
+			"Recording this override to the audit trail.\n", u.path)
+		printAnchorHints()
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: max(gap, 1), archiveEncoded: highWaterEncoded}, nil
 	}
 	// Sealed marks (admin audit accept-loss): a mark written under more seals
 	// is newer whatever its count, because an accepted loss lowers the count.
@@ -917,11 +985,19 @@ func checkRollbackProtection(highWaterEncoded, dbPath string, destinationFloor, 
 		}
 		fmt.Printf("WARNING: --allow-rollback is in effect. This backup was taken before audit loss acceptance #%d recorded "+
 			"on this host. Recording this override to the audit trail.\n", archiveCP.Seals+1)
+		printAnchorHints()
 		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: max(gap, 1), archiveEncoded: highWaterEncoded}, nil
 	case found && witnessCP.Seals < archiveCP.Seals:
 		// The archive is newer by seal order; only the raw comparison applies.
 	case found && witnessCP.ChainedEvents > archiveSigned && witnessCP.ChainedEvents-archiveSigned > gap:
-		gap, archiveEvents, reference = witnessCP.ChainedEvents-archiveSigned, archiveSigned, witnessCP.ChainedEvents
+		gap, archiveEvents, reference, source = witnessCP.ChainedEvents-archiveSigned, archiveSigned, witnessCP.ChainedEvents, "the witness file "+absOrSame(witnessPath)
+	}
+	// The newest anchor under the archive's full seal list (an anchor under
+	// an earlier one is older by seal order and never gets here).
+	if anchors != nil && anchors.newest != nil {
+		if a := anchors.newest.cp; a.ChainedEvents > archiveSigned && a.ChainedEvents-archiveSigned > gap {
+			gap, archiveEvents, reference, source = a.ChainedEvents-archiveSigned, archiveSigned, a.ChainedEvents, "the anchor file "+anchors.newest.path
+		}
 	}
 	if gap == 0 {
 		return rollbackCheckOutcome{archiveEncoded: highWaterEncoded}, nil
@@ -929,14 +1005,15 @@ func checkRollbackProtection(highWaterEncoded, dbPath string, destinationFloor, 
 	if !restoreAllowRollback {
 		return rollbackCheckOutcome{}, fmt.Errorf(
 			"refusing to restore: this backup's audit trail (%d event(s)) is %d event(s) BEHIND this host's own "+
-				"last known state (%d event(s)) -- restoring it would silently un-revoke any user/credential access "+
+				"last known state (%d event(s)), set by %s -- restoring it would silently un-revoke any user/credential access "+
 				"revoked since this backup was taken. Pass --allow-rollback if this is a genuine disaster-recovery "+
-				"restore of an intentionally older backup", archiveEvents, gap, reference)
+				"restore of an intentionally older backup", archiveEvents, gap, reference, source)
 	}
 	fmt.Printf("WARNING: --allow-rollback is in effect. This backup's audit trail (%d event(s)) is %d event(s) "+
-		"behind this host's own last known state (%d event(s)) -- proceeding will silently un-revoke any "+
+		"behind this host's own last known state (%d event(s)), set by %s -- proceeding will silently un-revoke any "+
 		"user/credential access revoked since this backup was taken. Recording this override to the audit trail.\n",
-		archiveEvents, gap, reference)
+		archiveEvents, gap, reference, source)
+	printAnchorHints()
 	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveEncoded: highWaterEncoded}, nil
 }
 
