@@ -531,8 +531,24 @@ func unwrapManifestKey(cfg *config.Config, baseDir string, passphraseSource cryp
 }
 
 func unwrapManifestKeyWith(cfg *config.Config, baseDir string, resolve masterPassphrase, onLocked func() error) ([]byte, error) {
-	key, _, err := unwrapManifestKeyFingerprint(cfg, baseDir, resolve, onLocked, false)
+	key, _, err := unwrapManifestKeyFingerprint(cfg, baseDir, resolve, onLocked, false, nil)
 	return key, err
+}
+
+// auditCheckpointKey is the KEK-derived audit checkpoint key and its version
+// (the fingerprint every checkpoint and export-checkpoint file carries).
+type auditCheckpointKey struct {
+	key     []byte
+	version string
+}
+
+// unwrapManifestAndCheckpointKeys is unwrapManifestKeyWith that also returns
+// the audit checkpoint key of the same KEK (restore authenticates anchor
+// files with it), from the one KEK derivation.
+func unwrapManifestAndCheckpointKeys(cfg *config.Config, baseDir string, resolve masterPassphrase) ([]byte, auditCheckpointKey, error) {
+	var ck auditCheckpointKey
+	key, _, err := unwrapManifestKeyFingerprint(cfg, baseDir, resolve, nil, false, &ck)
+	return key, ck, err
 }
 
 // keyDirEpochs is what a key directory's DEK and KEK are called in the
@@ -547,10 +563,10 @@ type keyDirEpochs struct {
 // unwrapManifestKeyAndDEK is unwrapManifestKeyWith that also returns the
 // epochs of the DEK and KEK the key files open to.
 func unwrapManifestKeyAndDEK(cfg *config.Config, baseDir string, resolve masterPassphrase, onLocked func() error) ([]byte, keyDirEpochs, error) {
-	return unwrapManifestKeyFingerprint(cfg, baseDir, resolve, onLocked, true)
+	return unwrapManifestKeyFingerprint(cfg, baseDir, resolve, onLocked, true, nil)
 }
 
-func unwrapManifestKeyFingerprint(cfg *config.Config, baseDir string, resolve masterPassphrase, onLocked func() error, fingerprint bool) ([]byte, keyDirEpochs, error) {
+func unwrapManifestKeyFingerprint(cfg *config.Config, baseDir string, resolve masterPassphrase, onLocked func() error, fingerprint bool, ckpt *auditCheckpointKey) ([]byte, keyDirEpochs, error) {
 	providerType := cfg.Storage.Encryption.KeyProvider.Type
 	var passphrase string
 	if providerType == "" || providerType == "password" {
@@ -576,6 +592,11 @@ func unwrapManifestKeyFingerprint(cfg *config.Config, baseDir string, resolve ma
 	key, _, ok := svc.BackupManifestKey()
 	if !ok {
 		return nil, keyDirEpochs{}, fmt.Errorf("backup-manifest signing key unavailable (encryption not enabled?)")
+	}
+	if ckpt != nil {
+		if ckpt.key, ckpt.version, ok = svc.AuditCheckpointKey(); !ok {
+			return nil, keyDirEpochs{}, fmt.Errorf("audit checkpoint key unavailable (encryption not enabled?)")
+		}
 	}
 	if onLocked != nil {
 		if err := onLocked(); err != nil {
