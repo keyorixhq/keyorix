@@ -481,7 +481,7 @@ func (tmpl *auditChainTemplate) open(t *testing.T) (*diffFixture, error) {
 	if err := os.WriteFile(dst, raw, 0o600); err != nil {
 		return nil, err
 	}
-	db, err := gorm.Open(sqlitedialect.Open(dst), &gorm.Config{})
+	db, err := gorm.Open(sqlitedialect.Open(dst+productionShapedSQLiteQuery), &gorm.Config{})
 	if err != nil {
 		return nil, err
 	}
