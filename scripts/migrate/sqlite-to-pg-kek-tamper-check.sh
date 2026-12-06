@@ -6,8 +6,10 @@
 #      archive is bound to the NEW passphrase. `admin backup` -> `admin restore` into an empty
 #      PostgreSQL database with the new passphrase: every table equal, every secret (also one
 #      written after the rotation) decrypts, MFA login, the machine token and its role limits,
-#      the soft-deleted secret, chain VALID and extended by new events; the OLD passphrase is
-#      refused and leaves the target untouched. ~500 audit rows ride along.
+#      the soft-deleted secret, chain VALID and extended by new events (offline verify-audit, and
+#      the server's own `keyorix audit verify --full` before and after a new write, which also
+#      checks the signed verification state); the OLD passphrase is refused and leaves the target
+#      untouched. ~500 audit rows ride along.
 #   B. a TAMPERED source (one audit row of the SQLite chain edited before the move): the break
 #      is reported by verify-audit on the source, and it is not hidden by the move: either the
 #      backup/restore refuses, or the migrated database reports the same first broken id.
@@ -189,6 +191,16 @@ cli "$DST" "$PDST" secret trash --project 1 | grep -q 'pay-old-cert' || fail "so
 [ "$(create_status "$DST" "$PDST" "$d/bearer.machine.hdr")" = "$SRC_VIEWER_STATUS" ] \
     || fail "the viewer token's write is no longer HTTP $SRC_VIEWER_STATUS on PostgreSQL"
 ok "secrets 1-3 and 5 decrypt, share intact, MFA login, machine token read ok and write 403, secret 4 still soft-deleted"
+# The server-side verify also checks the signed verification state the server keeps (and which the
+# rotated KEK's audit key must have carried over); the offline verify-audit above does not read it.
+out="$(cli "$DST" "$PDST" audit verify --full 2>&1)" || { echo "$out" >&2; fail "audit verify --full on PostgreSQL failed"; }
+grep -q 'Audit chain: VALID' <<<"$out" || { echo "$out" >&2; fail "audit verify --full on PostgreSQL is not VALID"; }
+(umask 077 && printf 'post-move-%s' "$(rand_hex 6)" >"$DRILL_DIR/$DST/val.6")
+cli "$DST" "$PDST" secret create --name post-move --from-file ./val.6 --project 1 --environment 1 >/dev/null \
+    || fail "create a secret on PostgreSQL after the move"
+out="$(cli "$DST" "$PDST" audit verify --full 2>&1)" || { echo "$out" >&2; fail "second audit verify --full on PostgreSQL failed"; }
+grep -q 'Audit chain: VALID' <<<"$out" || { echo "$out" >&2; fail "audit verify --full after new writes on PostgreSQL is not VALID"; }
+ok "keyorix audit verify --full on PostgreSQL: VALID after the move and again after a new secret was written"
 srv_stop "$DST"
 verify_audit "$DST"
 [ "$(mc "$DST" audit-tail --after "$SRC_AUDIT_MAX" | wc -l | tr -d ' ')" -gt "$(echo "$TAIL" | wc -l | tr -d ' ')" ] \
