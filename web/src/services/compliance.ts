@@ -9,7 +9,7 @@ export interface CompliancePosture {
         chainedEvents: number;
         checkpointed: boolean;
         reason?: string;
-        // valid | broken | not_proven (incremental verification); absent from older servers.
+        // valid | broken | not_proven | sealed | repaired (incremental verification); absent from older servers.
         verificationStatus?: string;
         // When the last full re-walk of the chain completed; absent when none has.
         lastFullVerificationAt?: string;

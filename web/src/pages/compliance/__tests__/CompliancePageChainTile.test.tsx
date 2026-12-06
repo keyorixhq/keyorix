@@ -123,16 +123,19 @@ describe('CompliancePage audit chain tile when the chain is not verified', () =>
             eventsSinceCheck: 246,
         });
 
-    it.each(['broken', 'sealed'])('a %s chain shows the head as not verified, in the bad tone', async (status) => {
-        (complianceApi.getPosture as any).mockResolvedValue(notVerified(status));
-        render(<CompliancePage />);
+    it.each(['broken', 'sealed', 'repaired'])(
+        'a %s chain shows the head as not verified, in the bad tone',
+        async (status) => {
+            (complianceApi.getPosture as any).mockResolvedValue(notVerified(status));
+            render(<CompliancePage />);
 
-        const head = await screen.findByText('#13');
-        expect(screen.queryByText(/events verified/)).not.toBeInTheDocument();
-        expect(screen.getByText('Chain head at last check (not verified)')).toBeInTheDocument();
-        expect(head.getAttribute('style')).toContain('var(--error)');
-        expect(screen.getByText('246').getAttribute('style')).toContain('var(--error)');
-    });
+            const head = await screen.findByText('#13');
+            expect(screen.queryByText(/events verified/)).not.toBeInTheDocument();
+            expect(screen.getByText('Chain head at last check (not verified)')).toBeInTheDocument();
+            expect(head.getAttribute('style')).toContain('var(--error)');
+            expect(screen.getByText('246').getAttribute('style')).toContain('var(--error)');
+        }
+    );
 
     it('a not-proven chain shows the head as not verified, in the warn tone', async () => {
         (complianceApi.getPosture as any).mockResolvedValue({

@@ -497,8 +497,12 @@ func (h *AuditHandler) writeAuditVerifyReport(w http.ResponseWriter, r *http.Req
 }
 
 // auditSealedFallbackReason is the `reason` of a sealed report whose state text is
-// empty (it should not be: state_reason carries the seal text).
-const auditSealedFallbackReason = "the audit chain is sealed: it is not whole, though the rows since each seal verify"
+// empty (it should not be: state_reason carries the seal text);
+// auditRepairedFallbackReason the same for a repaired one.
+const (
+	auditSealedFallbackReason   = "the audit chain is sealed: it is not whole, though the rows since each seal verify"
+	auditRepairedFallbackReason = "the audit chain is repaired: rows modified after they were written were restored to their certified originals; every row verifies, the chain is never reported valid again"
+)
 
 // auditVerifyResponse renders a verification report. The pre-incremental keys
 // keep their names and presence rules; valid is true only for status "valid".
@@ -521,10 +525,13 @@ func auditVerifyResponse(v *core.AuditVerifyReport) map[string]any {
 		resp["first_broken_id"] = v.FirstBrokenID
 		resp["reason"] = v.Reason
 	}
-	if v.Status == core.AuditVerifyStatusSealed {
+	switch v.Status {
+	case core.AuditVerifyStatusSealed:
 		// Sealed is not a failed walk, but a client that renders `reason` must
 		// never print an empty one: carry the seal text there too (#4230).
 		resp["reason"] = cmp.Or(v.StateReason, auditSealedFallbackReason)
+	case core.AuditVerifyStatusRepaired:
+		resp["reason"] = cmp.Or(v.StateReason, auditRepairedFallbackReason)
 	}
 	if v.NotProvenReason != "" {
 		resp["not_proven_reason"] = v.NotProvenReason

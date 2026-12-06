@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -112,11 +113,20 @@ the loss was accepted) and the anchor it names: the SHA-256 of an --anchor file
 is compared with that digest, which is how a seal accepted with --anchor-sha256
 gets checked at all. Neither changes the verdict.
 
+A chain whose audit rows were modified after they were written and restored to
+their certified originals (a repair record; the command that writes one is
+not shipped yet) is reported REPAIRED:
+every row verifies, the chain was tampered with. Each repair is listed with the
+rows it restored, who approved it and the SHA-256 of the modified bytes it keeps.
+A chain with both an accepted loss and a repair reads SEALED and lists both.
+
 Exit codes: 0 VALID, 1 BROKEN (tamper detected), 2 INDETERMINATE (could not
 fully verify -- e.g. an unauthenticated retention gap, or no key to check a
 real truncation), 3 usage/input error (bad DSN, unreadable file, malformed
 key or anchor, or an unloadable config file that could have configured one),
-4 SEALED (verified since an accepted audit loss; never VALID again).
+4 SEALED (verified since an accepted audit loss; never VALID again),
+5 REPAIRED (every row verifies; modified rows were restored to their certified
+originals; never VALID again).
 Never 0 when something was silently left unverified.`,
 	RunE: runVerifyAudit,
 }
@@ -489,8 +499,16 @@ func printVerifyAuditReport(r *auditverify.Result) {
 	}
 
 	if st := r.Seal; st.Present {
-		fmt.Printf("\nAccepted audit losses (seals): %d recorded, authenticated: %v\n", st.Records, st.Authenticated)
+		heading := "Accepted audit losses (seals)"
+		if slices.ContainsFunc(st.Seals, func(sl auditverify.SealSummary) bool { return sl.Kind == auditverify.SealKindRepair }) {
+			heading = "Seal records (accepted audit losses and repaired rows)"
+		}
+		fmt.Printf("\n%s: %d recorded, authenticated: %v\n", heading, st.Records, st.Authenticated)
 		for _, sl := range st.Seals {
+			if sl.Kind == auditverify.SealKindRepair {
+				printRepairSeal(sl)
+				continue
+			}
 			lost := "unmeasured"
 			if sl.LostEvents >= 0 {
 				lost = fmt.Sprintf("%d event(s)", sl.LostEvents)
@@ -567,4 +585,16 @@ func printVerifyAuditReport(r *auditverify.Result) {
 	}
 
 	fmt.Printf("\nGenerated at %s by %s.\n", r.GeneratedAt.Format(time.RFC3339), r.VerifierVersion)
+}
+
+// printRepairSeal prints one repair record of the verify-audit report.
+func printRepairSeal(sl auditverify.SealSummary) {
+	at := sl.At.UTC().Format(time.RFC3339)
+	fmt.Printf("  repair seal #%d at %s by %s, approved by %s; reason: %s; evidence sha256 %s\n",
+		sl.Seq, at, sl.Operator, sl.Approver, sl.Reason, sl.Evidence)
+	for _, row := range sl.Rows {
+		fmt.Printf("    audit event #%d was MODIFIED after it was written and restored from %s on %s by %s, approved by %s; "+
+			"modified bytes kept in the record (sha256 %s); certified hash %s (%s)\n",
+			row.ID, row.OriginalSourceDigest, at, sl.Operator, sl.Approver, row.ModifiedDigest, row.CertifiedHash, row.PinSource)
+	}
 }

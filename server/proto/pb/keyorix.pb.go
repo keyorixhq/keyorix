@@ -4329,15 +4329,17 @@ type VerifyAuditChainResponse struct {
 	Reason           string                 `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`                                             // set only when !valid
 	CheckpointReason string                 `protobuf:"bytes,9,opt,name=checkpoint_reason,json=checkpointReason,proto3" json:"checkpoint_reason,omitempty"` // non-fatal notes (e.g. checkpoint under a prior key)
 	// Incremental verification (docs/specs/audit-incremental-verification.md):
-	// status is valid | broken | not_proven | sealed, and valid is true only for "valid";
+	// status is valid | broken | not_proven | sealed | repaired, and valid is true only for "valid";
 	// "sealed" means the chain was walked but an audit loss was accepted with
-	// `audit accept-loss` (see state_reason); it is not a clean pass.
+	// `audit accept-loss` (see state_reason); "repaired" means every row verifies but
+	// rows modified after they were written were restored to their certified originals
+	// (see state_reason); neither is a clean pass.
 	// mode is incremental (tail check + persisted state) or full (walked now).
 	Status                 string                 `protobuf:"bytes,10,opt,name=status,proto3" json:"status,omitempty"`
 	Mode                   string                 `protobuf:"bytes,11,opt,name=mode,proto3" json:"mode,omitempty"`
 	NotProvenReason        string                 `protobuf:"bytes,12,opt,name=not_proven_reason,json=notProvenReason,proto3" json:"not_proven_reason,omitempty"` // set only when status is not_proven
 	LastFullVerificationAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=last_full_verification_at,json=lastFullVerificationAt,proto3,oneof" json:"last_full_verification_at,omitempty"`
-	// Names the accepted audit loss when status is sealed, and says why a persisted
+	// Names the accepted audit loss (or repair) when status is sealed or repaired, and says why a persisted
 	// verification state was ignored when it was. Empty when there is nothing to say.
 	// Same value as "state_reason" on GET /api/v1/audit/verify.
 	StateReason   string `protobuf:"bytes,14,opt,name=state_reason,json=stateReason,proto3" json:"state_reason,omitempty"`

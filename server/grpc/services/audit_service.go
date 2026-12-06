@@ -302,7 +302,7 @@ func (s *AuditGRPCService) VerifyAuditChain(ctx context.Context, _ *emptypb.Empt
 // verifyAuditChainResponse renders a verification report as the gRPC response. It
 // carries the same fields, from the same report, as server/http/handlers'
 // auditVerifyResponse (parity test: server/http/audit_verify_http_grpc_parity_test.go).
-// StateReason is what tells a client WHY a status such as "sealed" is not a clean
+// StateReason is what tells a client WHY a status such as "sealed" or "repaired" is not a clean
 // pass (AUDIT-ACCEPT-LOSS-1): without it gRPC showed status sealed with no reason.
 func verifyAuditChainResponse(v *core.AuditVerifyReport) *pb.VerifyAuditChainResponse {
 	resp := &pb.VerifyAuditChainResponse{
