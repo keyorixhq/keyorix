@@ -8931,7 +8931,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data?: unknown;
+                        data?: Record<string, never> | null;
                         message?: string;
                     };
                 };

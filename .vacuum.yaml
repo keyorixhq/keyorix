@@ -99,12 +99,15 @@ rules:
   path-item-refs: warn
   paths-kebab-case: warn
 
-  # --- extra vacuum rules with findings on main: off (follow-up idea, counts
-  # from vacuum v0.33.0 on server/http/handlers/openapi.yaml) ---
-  camel-case-properties: false        # 523
-  oas3-missing-example: false         # 483
-  oas3-parameter-description: false   # 232
-  description-duplication: false      # 52
-  component-description: false        # 28
-  no-request-body: false              # 2 (DELETE with a body)
-  oas-missing-type: false             # 2
+  # --- extra vacuum rules with findings on main (counts from vacuum v0.33.0 on
+  # server/http/handlers/openapi.yaml). Enabled after their findings were
+  # fixed (#3445): ---
+  oas-missing-type: warn
+
+  # --- off, with the reason (#3445) ---
+  camel-case-properties: false        # 523: the wire format is snake_case (user_id, role_id); renaming would break every client
+  oas3-missing-example: false         # 483: examples are documentation only; no contract risk
+  oas3-parameter-description: false   # 232: descriptions are documentation only; no contract risk
+  description-duplication: false      # 52: style only; operation summaries and descriptions repeat by design
+  component-description: false        # 28: documentation only; no contract risk
+  no-request-body: false              # 2: removeUserRole and liftLegalHold are DELETEs whose handlers take their input (ids, reason) from the JSON body; dropping it would change the public API
