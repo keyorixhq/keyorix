@@ -20,11 +20,31 @@ import (
 // audit_seals row written by internal/core/audit_seal.go. Byte-identical,
 // independent reimplementation of its parser, MAC and walk rules; the
 // differential tests build the fixtures with the real core code path.
+//
+// The same row holds repair records (v 2, kind "repair",
+// internal/core/audit_seal_repair.go): a row modified after it was written and
+// restored to the hash a signed pin certified. A chain whose records are all
+// repairs reads REPAIRED, one with any accepted loss SEALED; never VALID.
 const (
-	auditSealsKey   = "audit_seals"
-	auditSealEvent  = "system.audit_loss_accepted"
-	auditSealDomain = "auditseal-v1\x00"
+	auditSealsKey    = "audit_seals"
+	auditSealEvent   = "system.audit_loss_accepted"
+	auditRepairEvent = "system.audit_row_repaired"
+	auditSealDomain  = "auditseal-v1\x00"
+	// SealKindLoss and SealKindRepair are the kinds of seal record
+	// (SealSummary.Kind).
+	SealKindLoss   = "loss"
+	SealKindRepair = "repair"
 )
+
+// SealRepairRow is one repaired row (internal/core.AuditSealRepairRow).
+type SealRepairRow struct {
+	ID                   uint64          `json:"id"`
+	CertifiedHash        string          `json:"certified_hash"`
+	PinSource            string          `json:"pin_source"`
+	ModifiedDigest       string          `json:"modified_digest"`
+	ModifiedRow          json.RawMessage `json:"modified_row"`
+	OriginalSourceDigest string          `json:"original_source_digest"`
+}
 
 // SealGap is one accepted gap (internal/core.AuditSealGap).
 type SealGap struct {
@@ -87,6 +107,10 @@ type Seal struct {
 	// Unpinned: a rewrite of these rows before the acceptance cannot be
 	// excluded (#3802). Absent on records written before it was recorded.
 	Unpinned []SealSpan `json:"unpinned,omitempty"`
+	// Kind, Approver and Rows: a v 2 repair record only.
+	Kind     string          `json:"kind,omitempty"`
+	Approver string          `json:"approver,omitempty"`
+	Rows     []SealRepairRow `json:"rows,omitempty"`
 
 	payload  []byte
 	kid, mac string
@@ -97,6 +121,9 @@ func (s *Seal) Digest() string {
 	sum := sha256.Sum256(s.payload)
 	return hex.EncodeToString(sum[:])
 }
+
+// IsRepair reports whether the record is a row repair (v 2).
+func (s *Seal) IsRepair() bool { return s.Kind == SealKindRepair }
 
 // KeyVersion is the key version the record claims it is signed under.
 func (s *Seal) KeyVersion() string { return s.kid }
@@ -122,7 +149,10 @@ type SealStatus struct {
 
 // SealSummary is one authenticated record in the report.
 type SealSummary struct {
-	Seq        int       `json:"seq"`
+	Seq int `json:"seq"`
+	// Kind is SealKindLoss (an accepted loss) or SealKindRepair (repaired
+	// rows, listed in Rows, approved by Approver).
+	Kind       string    `json:"kind"`
 	At         time.Time `json:"at"`
 	Operator   string    `json:"operator"`
 	Reason     string    `json:"reason"`
@@ -135,7 +165,9 @@ type SealSummary struct {
 	Anchor *SealAnchorCheck `json:"anchor,omitempty"`
 	// Unpinned are the surviving rows before the loss that nothing signed
 	// pinned at acceptance: a rewrite of them before it cannot be excluded.
-	Unpinned []SealSpan `json:"unpinned,omitempty"`
+	Unpinned []SealSpan      `json:"unpinned,omitempty"`
+	Approver string          `json:"approver,omitempty"`
+	Rows     []SealRepairRow `json:"rows,omitempty"`
 }
 
 // Values of SealAnchorCheck.Check.
@@ -178,7 +210,7 @@ func ParseSeals(val string) ([]*Seal, error) {
 			return nil, errSealMalformed
 		}
 		r := &Seal{}
-		if err := json.Unmarshal(payload, r); err != nil || r.V != 1 || !sealShapeValid(r) {
+		if err := json.Unmarshal(payload, r); err != nil || (r.V != 1 && r.V != 2) || !sealShapeValid(r) {
 			return nil, errSealMalformed
 		}
 		r.payload, r.kid, r.mac = payload, parts[2], parts[3]
@@ -190,7 +222,17 @@ func ParseSeals(val string) ([]*Seal, error) {
 	return recs, nil
 }
 
+// sealShapeValid: a v 2 record is a well-formed repair (repairShapeValid);
+// any other is an accepted loss with nothing of a repair. ParseSeals refuses
+// every version but 1 and 2, so a reader that predates a version reads the row
+// as untrusted (BROKEN).
 func sealShapeValid(r *Seal) bool {
+	if r.V == 2 {
+		return repairShapeValid(r)
+	}
+	if r.Kind != "" || r.Approver != "" || len(r.Rows) > 0 {
+		return false
+	}
 	if len(r.Gaps) == 0 && r.Truncation == nil {
 		return false
 	}
@@ -202,6 +244,45 @@ func sealShapeValid(r *Seal) bool {
 		prev = g.ResumeID
 	}
 	return true
+}
+
+// repairShapeValid mirrors internal/core.auditRepairShapeValid: at least one
+// row, ids strictly ascending, a certified hash and an original source digest
+// (64 lowercase hex) per row, recorded modified bytes whose SHA-256 is the
+// recorded digest and which name the same id, two different people, nothing
+// of a loss.
+func repairShapeValid(r *Seal) bool {
+	if r.Kind != SealKindRepair || len(r.Rows) == 0 || len(r.Gaps) > 0 || r.Truncation != nil || len(r.Unpinned) > 0 {
+		return false
+	}
+	op, ap := strings.TrimSpace(r.Operator), strings.TrimSpace(r.Approver)
+	if op == "" || ap == "" || strings.EqualFold(op, ap) {
+		return false
+	}
+	var prev uint64
+	for _, row := range r.Rows {
+		sum := sha256.Sum256(row.ModifiedRow)
+		if row.ID <= prev || !isLowerSHA256Hex(row.CertifiedHash) || !isLowerSHA256Hex(row.OriginalSourceDigest) ||
+			len(row.ModifiedRow) == 0 || hex.EncodeToString(sum[:]) != row.ModifiedDigest {
+			return false
+		}
+		var content struct {
+			ID uint64 `json:"id"`
+		}
+		if json.Unmarshal(row.ModifiedRow, &content) != nil || content.ID != row.ID {
+			return false
+		}
+		prev = row.ID
+	}
+	return true
+}
+
+func isLowerSHA256Hex(s string) bool {
+	if len(s) != sha256.Size*2 || strings.ToLower(s) != s {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 // sealBinding is what checkpoints written after the seals are bound to
@@ -237,10 +318,12 @@ func sealedGaps(recs []*Seal) []sealedGap {
 
 var sealEventDigestRE = regexp.MustCompile(`\(record ([0-9a-f]{64})\)`)
 
-// sealEvent is an in-chain system.audit_loss_accepted row.
+// sealEvent is an in-chain system.audit_loss_accepted (repair false) or
+// system.audit_row_repaired (repair true) row.
 type sealEvent struct {
 	id     uint64
 	digest string
+	repair bool
 }
 
 // loadedSeals is what loadSeals found: the parsed records (nil when absent),
@@ -296,8 +379,13 @@ func loadSeals(ctx context.Context, db *DB, opts Options) (*loadedSeals, error) 
 func checkSealEvents(result *Result, s *loadedSeals) {
 	named := map[string]uint64{}
 	for _, e := range result.sealEvents {
-		if e.digest == "" || !slices.ContainsFunc(s.recs, func(r *Seal) bool { return r.Digest() == e.digest }) {
-			result.escalate(VerdictBroken, fmt.Sprintf("audit event #%d names an accepted loss the audit_seals record does not hold (the record was replaced)", e.id))
+		// An event names a record of its own kind only.
+		if e.digest == "" || !slices.ContainsFunc(s.recs, func(r *Seal) bool { return r.Digest() == e.digest && r.IsRepair() == e.repair }) {
+			what := "an accepted loss"
+			if e.repair {
+				what = "a row repair"
+			}
+			result.escalate(VerdictBroken, fmt.Sprintf("audit event #%d names %s the audit_seals record does not hold (the record was replaced)", e.id, what))
 			return
 		}
 		named[e.digest] = e.id
@@ -309,9 +397,45 @@ func checkSealEvents(result *Result, s *loadedSeals) {
 		if result.RetentionGap.Sanctioned && result.RetentionGap.RowID > r.After.HeadID+1 {
 			continue
 		}
-		result.escalate(VerdictBroken, fmt.Sprintf("seal #%d has no in-chain %s event: the acceptance did not finish, or its event was removed", r.Seq, auditSealEvent))
+		ev, what := auditSealEvent, "acceptance"
+		if r.IsRepair() {
+			ev, what = auditRepairEvent, "repair"
+		}
+		result.escalate(VerdictBroken, fmt.Sprintf("seal #%d has no in-chain %s event: the %s did not finish, or its event was removed", r.Seq, ev, what))
 		return
 	}
+}
+
+// checkRepairedRows mirrors internal/core.auditRepairedRowsProblem: every row
+// an authenticated repair record names still carries the certified hash it was
+// restored to; a row that is gone is accepted only inside a later accepted
+// loss or below an authenticated retention anchor.
+func checkRepairedRows(ctx context.Context, db *DB, result *Result, recs []*Seal) error {
+	for i, r := range recs {
+		if !r.IsRepair() {
+			continue
+		}
+		for _, row := range r.Rows {
+			hash, found, err := db.AuditEntryHashByID(ctx, row.ID)
+			if err != nil {
+				return err
+			}
+			id := row.ID
+			switch {
+			case found && hash != row.CertifiedHash:
+				result.FirstBrokenID = &id
+				result.escalate(VerdictBroken, fmt.Sprintf("audit event #%d, repaired by seal #%d to its certified hash, no longer carries it: the row was changed again after the repair", row.ID, r.Seq))
+				return nil
+			case found, sealsCover(recs, i+1, row.ID), result.retentionAnchorRowID != 0 && row.ID < result.retentionAnchorRowID:
+				continue
+			default:
+				result.FirstBrokenID = &id
+				result.escalate(VerdictBroken, fmt.Sprintf("audit event #%d, repaired by seal #%d, is missing: it was removed after the repair", row.ID, r.Seq))
+				return nil
+			}
+		}
+	}
+	return nil
 }
 
 // sealsCover reports whether a missing row id lies inside a range a seal after
@@ -333,9 +457,13 @@ func sealsCover(recs []*Seal, k int, id uint64) bool {
 func summarizeSeals(recs []*Seal, opts Options, result *Result) []SealSummary {
 	out := make([]SealSummary, len(recs))
 	for i, r := range recs {
-		out[i] = SealSummary{Seq: r.Seq, At: r.At, Operator: r.Operator, Reason: r.Reason, Evidence: r.Evidence,
+		kind := SealKindLoss
+		if r.IsRepair() {
+			kind = SealKindRepair
+		}
+		out[i] = SealSummary{Seq: r.Seq, Kind: kind, At: r.At, Operator: r.Operator, Reason: r.Reason, Evidence: r.Evidence,
 			Gaps: r.Gaps, Truncated: r.Truncation != nil, LostEvents: r.LostEvents, Digest: r.Digest(),
-			Anchor: checkSealAnchor(r, opts, result), Unpinned: r.Unpinned}
+			Anchor: checkSealAnchor(r, opts, result), Unpinned: r.Unpinned, Approver: r.Approver, Rows: r.Rows}
 	}
 	return out
 }

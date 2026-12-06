@@ -46,15 +46,23 @@ const (
 	// loss of audit events was accepted with the checkpoint key (`admin audit
 	// accept-loss`, seal.go): the chain is not whole. Never VALID again.
 	VerdictSealed Verdict = "SEALED"
+	// VerdictRepaired means every check passed and every row verifies, but
+	// rows modified after they were written were restored to their certified
+	// originals (`admin audit repair-row`, a v 2 seal record of kind "repair"):
+	// the chain was tampered with, nothing is missing. Never VALID again. A
+	// chain with an accepted loss as well reads SEALED and lists both.
+	VerdictRepaired Verdict = "REPAIRED"
 )
 
 // verdictRank orders verdicts by severity so escalate() only ever moves a
-// Result toward the more severe finding, regardless of check order.
+// Result toward the more severe finding, regardless of check order:
+// VALID < REPAIRED < SEALED < INDETERMINATE < BROKEN.
 var verdictRank = map[Verdict]int{
 	VerdictValid:         0,
-	VerdictSealed:        1,
-	VerdictIndeterminate: 2,
-	VerdictBroken:        3,
+	VerdictRepaired:      1,
+	VerdictSealed:        2,
+	VerdictIndeterminate: 3,
+	VerdictBroken:        4,
 }
 
 // Range bounds the audit_events rows this run actually walked.
@@ -210,8 +218,10 @@ const ReasonCodeLegacyHashEncoding = "legacy_hash_encoding"
 // ExitCode maps this run's verdict to the process exit code
 // docs/design-b4-offline-audit-verify.md §6 specifies: 0 VALID, 1 BROKEN
 // (tamper detected), 2 INDETERMINATE (could not fully verify — e.g. an
-// unauthenticated retention gap, or no key to check a real truncation), and
-// 4 SEALED (verified since an accepted audit loss; the chain is not whole).
+// unauthenticated retention gap, or no key to check a real truncation),
+// 4 SEALED (verified since an accepted audit loss; the chain is not whole) and
+// 5 REPAIRED (every row verifies; modified rows were restored to their
+// certified originals).
 // Never 0 when something was silently unverified — that distinction is the
 // single most important behavior of the whole command (design §6). Exit
 // code 3 (usage/input error) is NOT represented here: that is a condition
@@ -228,6 +238,8 @@ func (r *Result) ExitCode() int {
 		return 2
 	case VerdictSealed:
 		return 4
+	case VerdictRepaired:
+		return 5
 	default:
 		return 1
 	}
@@ -347,6 +359,11 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 		result.escalate(VerdictBroken, why)
 	} else if seals.authenticated && result.Verdict != VerdictBroken {
 		checkSealEvents(result, seals)
+		if result.Verdict != VerdictBroken {
+			if err := checkRepairedRows(ctx, db, result, seals.recs); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// A genuine content/linkage break (or an authenticated-but-mismatched
@@ -385,8 +402,27 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	if seals.authenticated && len(seals.recs) > 0 {
 		result.Seal.Authenticated = result.Verdict != VerdictBroken
 		result.Seal.Seals = summarizeSeals(seals.recs, opts, result)
-		result.escalate(VerdictSealed, fmt.Sprintf("the audit chain is sealed: %d loss(es) of audit events were accepted with the checkpoint key "+
-			"(admin audit accept-loss); the rows that remain verify, the chain is not whole", len(seals.recs)))
+		var losses, repairs int
+		for _, r := range seals.recs {
+			if r.IsRepair() {
+				repairs++
+			} else {
+				losses++
+			}
+		}
+		switch {
+		case losses > 0 && repairs > 0:
+			result.escalate(VerdictSealed, fmt.Sprintf("the audit chain is sealed: %d loss(es) of audit events were accepted with the checkpoint key "+
+				"(admin audit accept-loss) and %d repair(s) restored modified rows to their certified originals; "+
+				"the rows that remain verify, the chain is not whole", losses, repairs))
+		case losses > 0:
+			result.escalate(VerdictSealed, fmt.Sprintf("the audit chain is sealed: %d loss(es) of audit events were accepted with the checkpoint key "+
+				"(admin audit accept-loss); the rows that remain verify, the chain is not whole", losses))
+		default:
+			result.escalate(VerdictRepaired, fmt.Sprintf("the audit chain is repaired: %d repair(s) restored audit events modified after they were "+
+				"written to their certified originals with the checkpoint key; every row verifies, the chain was "+
+				"tampered with and is never reported valid again", repairs))
+		}
 	}
 
 	result.NotProven = buildNotProven(opts, result)
@@ -548,8 +584,8 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 			switch e.EventType {
 			case auditKeyTransitionEvent:
 				result.keyTransitionEvents = append(result.keyTransitionEvents, keyTransitionEvent{id: e.ID, description: e.Description})
-			case auditSealEvent:
-				se := sealEvent{id: e.ID}
+			case auditSealEvent, auditRepairEvent:
+				se := sealEvent{id: e.ID, repair: e.EventType == auditRepairEvent}
 				if m := sealEventDigestRE.FindStringSubmatch(e.Description); m != nil {
 					se.digest = m[1]
 				}
@@ -794,6 +830,15 @@ func buildNotProven(opts Options, result *Result) []string {
 	}
 	if st := result.Seal; st.Present && st.Authenticated {
 		for _, sl := range st.Seals {
+			if sl.Kind == SealKindRepair {
+				for _, row := range sl.Rows {
+					notProven = append(notProven, fmt.Sprintf(
+						"who modified audit event #%d, or when: seal #%d restored its certified original (%s, by %s, approved by %s: %s); "+
+							"the modified bytes are kept in the record (sha256 %s)", row.ID, sl.Seq, sl.At.UTC().Format(time.RFC3339),
+						sl.Operator, sl.Approver, sl.Reason, row.ModifiedDigest))
+				}
+				continue
+			}
 			lost := "an unmeasured number of"
 			if sl.LostEvents >= 0 {
 				lost = fmt.Sprintf("%d", sl.LostEvents)
