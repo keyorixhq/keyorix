@@ -85,6 +85,9 @@ var NamedLockOrder = []NamedLockFamily{
 	// Taken alone, as the first statement of a ref-grant delete's transaction
 	// (LockNamedKeyInTx, #4968); nothing nests with it.
 	{Prefix: "connect-ref-grant:", Constructor: "core.connectRefGrantLockKey"},
+	// Taken alone, as the first statement of a tagged schedule set's transaction
+	// (AUDIT-CONNECT-FAILCLOSED-1); nothing nests with it.
+	{Prefix: "secret-schedule:", Constructor: "core.secretScheduleLockKey"},
 }
 
 // namedLockFamilyOf returns key's rank in NamedLockOrder and its numeric ID

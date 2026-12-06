@@ -7,7 +7,8 @@
   revoke, project delete, environment delete, enabling a project's MFA requirement, and since
   AUDIT-FAILCLOSED-GOVERN-2 (#4718) OIDC binding delete, dynamic-secret config disable, a
   membership transition to revoked and the revert of a failed activation, and a Connect
-  ref-grant delete that leaves the connector other grants, since AUDIT-FAILCLOSED-LOGIN-1
+  ref-grant delete that leaves the connector other grants, since AUDIT-CONNECT-FAILCLOSED-1 a
+  secret's FIRST access schedule (no schedule means readable at any time, so it only narrows), since AUDIT-FAILCLOSED-LOGIN-1
   (#4718) the failed-login auto lock (its login response is the same either way), the delete
   of an undelivered session, ending an impersonation and setup-link expiry, a role update
   that adds no permission and a share update that widens nothing (`UpdateRole`,

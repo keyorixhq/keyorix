@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -90,7 +91,25 @@ func (c *KeyorixCore) GetSecretSchedule(ctx context.Context, secretID uint) (*mo
 	return c.storage.GetSecretAccessSchedule(ctx, secretID)
 }
 
+// errSecretScheduleDirectionChanged: SetSecretSchedule classified the write from a
+// read outside its transaction and the transaction found the other answer (a
+// concurrent set or delete on the same secret). The transaction rolled back; the
+// call is retried once with the direction it found.
+var errSecretScheduleDirectionChanged = errors.New("secret access schedule changed concurrently")
+
 // SetSecretSchedule validates and upserts a temporal access schedule for secretID.
+//
+// A transport that tagged ctx (WithMutationAuditActor) gets the secret.schedule_set
+// row written inside the write's transaction (AUDIT-CONNECT-FAILCLOSED-1). A secret
+// with no schedule is readable at any time, so the direction depends on what is
+// there: the FIRST schedule only narrows (nobody gains a read), a revocation whose
+// row is owed (withAuditedOrOwedMutation); REPLACING a schedule may widen the
+// window, so it fails closed (withAuditedMutation). A replacement is not compared
+// window by window: every replacement is the fail-closed one, also when the new
+// window is narrower. When the current schedule cannot be read the write is
+// treated as the replacement. The transaction takes secretScheduleLockKey(secretID)
+// first and re-reads, so two concurrent first sets cannot both run as the
+// narrowing one. Untagged callers get the write with no audit row, as before.
 func (c *KeyorixCore) SetSecretSchedule(ctx context.Context, secretID uint, days string, startHour, endHour int, timezone string) (*models.SecretAccessSchedule, error) {
 	if err := validateScheduleParams(days, startHour, endHour, timezone); err != nil {
 		return nil, err
@@ -102,10 +121,54 @@ func (c *KeyorixCore) SetSecretSchedule(ctx context.Context, secretID uint, days
 		EndHour:      endHour,
 		Timezone:     timezone,
 	}
-	if err := c.storage.SetSecretAccessSchedule(ctx, sched); err != nil {
-		return nil, err
+	actor, tagged := mutationAuditActorFromContext(ctx)
+	if !tagged {
+		if err := c.storage.SetSecretAccessSchedule(ctx, sched); err != nil {
+			return nil, err
+		}
+		return sched, nil
 	}
-	return sched, nil
+	replaces := true
+	if cur, err := c.storage.GetSecretAccessSchedule(ctx, secretID); err == nil {
+		replaces = cur != nil
+	}
+	for attempt := 0; ; attempt++ {
+		err := c.withAuditedOrOwedMutation(ctx, replaces, func(tx storage.Storage, tgt auditTarget) error {
+			if err := lockNamedKeysInTxOn(ctx, tx, secretScheduleLockKey(secretID)); err != nil {
+				return err
+			}
+			cur, err := tx.GetSecretAccessSchedule(ctx, secretID)
+			if err != nil {
+				return err
+			}
+			if (cur != nil) != replaces {
+				return errSecretScheduleDirectionChanged
+			}
+			if err := tx.SetSecretAccessSchedule(ctx, sched); err != nil {
+				return err
+			}
+			c.logSecretScheduleSetOn(ctx, tgt, tx, actor, secretID, replaces)
+			return nil
+		})
+		if errors.Is(err, errSecretScheduleDirectionChanged) {
+			if attempt == 0 {
+				replaces = !replaces
+				continue
+			}
+			return nil, fmt.Errorf("the access schedule of secret %d is changing concurrently; nothing was set, retry: %w", secretID, err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return sched, nil
+	}
+}
+
+// secretScheduleLockKey is the in-transaction named lock serializing the
+// schedule sets of one secret, so "does it already have a schedule" is decided
+// against the state the previous set committed.
+func secretScheduleLockKey(secretID uint) string {
+	return fmt.Sprintf("secret-schedule:%d", secretID)
 }
 
 // DeleteSecretSchedule removes the temporal access schedule for secretID (idempotent).
@@ -119,10 +182,27 @@ func (c *KeyorixCore) DeleteSecretSchedule(ctx context.Context, secretID uint) e
 // actor parameter, same reasoning as LogRoleCreated/LogRoleUpdated/
 // LogRoleDeleted (audit.go). A schedule restricts WHEN a secret can be read,
 // so changing it is a real access-control change worth a trail.
+//
+// LogSecretScheduleSet is for an untagged SetSecretSchedule caller; a caller that
+// tags ctx with WithMutationAuditActor gets the row from SetSecretSchedule itself
+// and must not write it again.
 func (c *KeyorixCore) LogSecretScheduleSet(ctx context.Context, actorID, secretID uint) {
 	sid := secretID
-	c.writeAuditEventFull(ctx, "secret.schedule_set", actorPtr(actorID), &sid, nil, "",
+	c.writeAuditEventFull(ctx, EventSecretScheduleSet, actorPtr(actorID), &sid, nil, "",
 		fmt.Sprintf("access schedule set for %s", c.auditRef(ctx, c.storage, auditKindSecret, secretID)))
+}
+
+// EventSecretScheduleSet is the audit event of a secret access schedule set.
+const EventSecretScheduleSet = "secret.schedule_set"
+
+func (c *KeyorixCore) logSecretScheduleSetOn(ctx context.Context, tgt auditTarget, st storage.Storage, actorID, secretID uint, replaced bool) {
+	sid := secretID
+	what := "set"
+	if replaced {
+		what = "replaced"
+	}
+	c.writeAuditEventFullOn(ctx, tgt, EventSecretScheduleSet, actorPtr(actorID), &sid, nil, "",
+		fmt.Sprintf("access schedule %s for %s", what, c.auditRef(ctx, st, auditKindSecret, secretID)))
 }
 
 func (c *KeyorixCore) LogSecretScheduleDeleted(ctx context.Context, actorID, secretID uint) {

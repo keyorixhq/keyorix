@@ -162,7 +162,6 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `LogCurrentPasswordFailure` | Y |  | none |  | DELETE /api/v1/auth/webauthn/credentials/{id}<br>POST /api/v1/auth/change-password<br>POST /api/v1/auth/mfa/activate<br>POST /api/v1/auth/mfa/disable<br>POST /api/v1/auth/mfa/recovery-codes/regenerate<br>POST /api/v1/auth/mfa/stepup<br>POST /api/v1/auth/webauthn/register/finish<br>PUT /api/v1/auth/profile | — | no gRPC |
 | `LogSecretReadWithProject` |  |  | none |  | GET /api/v1/secrets/value<br>GET /api/v1/secrets/{id} | keyorix.v1.SecretService.GetSecretValue |  |
 | `LogSecretScheduleDeleted` | Y |  | none |  | DELETE /api/v1/secrets/{id}/schedule | — | no gRPC |
-| `LogSecretScheduleSet` | Y |  | none |  | PUT /api/v1/secrets/{id}/schedule | — | no gRPC |
 | `LogSecretTemplateApplied` | Y |  | none |  | POST /api/v1/secret-templates/{id}/apply | — | no gRPC |
 | `LogSecretTemplateDeleted` | Y |  | none |  | DELETE /api/v1/secret-templates/{id} | — | no gRPC |
 | `LogSecretTemplateUpdated` | Y |  | none |  | PUT /api/v1/secret-templates/{id} | — | no gRPC |

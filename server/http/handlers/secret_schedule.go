@@ -61,8 +61,17 @@ func (h *SecretHandler) SetSecretSchedule(w http.ResponseWriter, r *http.Request
 	if body.Timezone == "" {
 		body.Timezone = "UTC"
 	}
-	sched, err := h.coreService.SetSecretSchedule(r.Context(), uint(secretID), body.AllowedDays, body.StartHour, body.EndHour, body.Timezone)
+	var actorID uint
+	if userCtx := middleware.GetUserFromContext(r.Context()); userCtx != nil {
+		actorID = userCtx.UserID
+	}
+	// Tagged: core writes the secret.schedule_set row inside the write's
+	// transaction (owed for a first schedule, fail closed for a replacement).
+	sched, err := h.coreService.SetSecretSchedule(core.WithMutationAuditActor(r.Context(), actorID), uint(secretID), body.AllowedDays, body.StartHour, body.EndHour, body.Timezone)
 	if err != nil {
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		status := http.StatusBadRequest
 		if !isScheduleValidationError(err) {
 			status = http.StatusInternalServerError
@@ -77,11 +86,6 @@ func (h *SecretHandler) SetSecretSchedule(w http.ResponseWriter, r *http.Request
 		h.sendError(w, "Error", msg, status, nil)
 		return
 	}
-	var actorID uint
-	if userCtx := middleware.GetUserFromContext(r.Context()); userCtx != nil {
-		actorID = userCtx.UserID
-	}
-	h.coreService.LogSecretScheduleSet(r.Context(), actorID, uint(secretID))
 	h.sendSuccess(w, sched, "schedule set")
 }
 
