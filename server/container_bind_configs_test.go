@@ -42,22 +42,27 @@ func TestContainerConfigsBindAllInterfaces(t *testing.T) {
 	}
 }
 
-// The demo's host insert is a sed; if it silently matched nothing the demo
-// would come up unreachable. up.sh must re-check after the sed and abort.
+// The demo config comes from `admin init --certificates private-ca`, which binds
+// 0.0.0.0 for the published port. A volume left over from an older (cleartext)
+// demo keeps its old keyorix.yaml and would come up unreachable, so up.sh must
+// grep the config for the TLS source and the host after the init step and abort.
 func TestDemoUpScriptVerifiesHostInsert(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "scripts", "demo", "up.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	sedAt := strings.Index(src, `sed -i "s|^    port:`)
-	if sedAt < 0 {
-		t.Fatal("up.sh no longer inserts server.http.host; update this test with the new mechanism")
+	initAt := strings.Index(src, `admin init --config keyorix.yaml --certificates private-ca`)
+	if initAt < 0 {
+		t.Fatal("up.sh no longer creates the demo config with admin init --certificates private-ca; update this test with the new mechanism")
 	}
-	after := src[sedAt:]
+	after := src[initAt:]
 	checkAt := strings.Index(after, `grep -q "^    host: \"0.0.0.0\""`)
-	exitAt := strings.Index(after, "exit 1")
-	if checkAt < 0 || exitAt < 0 || exitAt < checkAt {
-		t.Fatal("up.sh must grep for the inserted host line after the sed and exit 1 when it is missing")
+	if checkAt < 0 {
+		t.Fatal("up.sh must grep for server.http.host 0.0.0.0 in the demo config after the init step")
+	}
+	exitAt := strings.Index(after[checkAt:], "exit 1")
+	if exitAt < 0 {
+		t.Fatal("up.sh must exit 1 when the demo config does not carry the host line")
 	}
 }

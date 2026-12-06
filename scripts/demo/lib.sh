@@ -36,6 +36,31 @@ except Exception:
 "
 }
 
+# TLS (DEMO-TLS-1): the container demo (up.sh) serves HTTPS with a private CA
+# (ADR-126 private-ca) and every client here trusts exactly that CA, never anything
+# else and never -k: curl through demo_curl (--cacert), the CLI and its children
+# through KEYORIX_CA_FILE. A cleartext demo (native-up.sh without --tls, the
+# --postgres compose stack) never calls demo_use_ca and is unchanged.
+# A script started by one that called demo_use_ca inherits DEMO_CA_FILE.
+DEMO_CA_FILE="${DEMO_CA_FILE:-}"
+DEMO_CURL_TLS=()
+[ -z "$DEMO_CA_FILE" ] || DEMO_CURL_TLS=(--cacert "$DEMO_CA_FILE")
+
+# demo_use_ca FILE — trust FILE (PEM) for the demo server from now on, in this shell
+# and the processes it starts. Fails when FILE is missing or holds no certificate.
+demo_use_ca() {
+  grep -q -- '-----BEGIN CERTIFICATE-----' "$1" 2>/dev/null || { echo "demo CA file $1 is missing or holds no PEM certificate" >&2; return 1; }
+  DEMO_CA_FILE="$1"
+  DEMO_CURL_TLS=(--cacert "$1")
+  export DEMO_CA_FILE KEYORIX_CA_FILE="$1"
+}
+
+# demo_curl ARGS... — curl with the demo CA (when demo_use_ca was called). Use it for
+# every request to the demo server.
+demo_curl() {
+  curl ${DEMO_CURL_TLS[@]+"${DEMO_CURL_TLS[@]}"} "$@"
+}
+
 # demo_api METHOD BASE_URL PATH [TOKEN] [JSON_BODY]
 # Sets DEMO_HTTP_CODE / DEMO_BODY. The JSON body is fed on stdin so credentials
 # never appear in the curl command line.
@@ -51,9 +76,9 @@ demo_api() {
   fi
   local out
   if [ -n "$body" ]; then
-    out="$(printf '%s' "$body" | curl "${args[@]}" -H "Content-Type: application/json" --data-binary @-)"
+    out="$(printf '%s' "$body" | demo_curl "${args[@]}" -H "Content-Type: application/json" --data-binary @-)"
   else
-    out="$(curl "${args[@]}")"
+    out="$(demo_curl "${args[@]}")"
   fi
   [ -n "$hdr" ] && rm -f "$hdr"
   DEMO_HTTP_CODE="${out##*$'\n'}"

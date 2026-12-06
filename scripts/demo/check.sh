@@ -14,11 +14,15 @@
 # only makes sense against an instance that was seeded the same way (the
 # CI job's own instance, or a demo you already brought up yourself).
 #
-# Usage: scripts/demo/check.sh [--url URL] [--state FILE] [--used]
+# Usage: scripts/demo/check.sh [--url URL] [--state FILE] [--ca-file FILE] [--used]
 #                              [--sqlite|--postgres] [--keep]
 #                              [--ui|--no-ui] [--offline]
 #   --url URL     check an already-running, already-seeded instance instead
 #                 of bringing one up (and never tears it down).
+#   --ca-file FILE  the CA an https demo is verified against (never -k). Default:
+#                 DEMO_CA_FILE from a native state.env, else KEYORIX_CA_FILE, else
+#                 .demo-2-cli-home/demo-ca.pem (written by scripts/demo/up.sh, whose
+#                 container serves https).
 #   --state FILE  the demo's state file: .demo-2-state (scripts/demo/up.sh) or
 #                 .demo-native/state.env (scripts/demo/native-up.sh). Default: with
 #                 --url, the file whose URL matches (.demo-2-state first, then
@@ -71,11 +75,12 @@ ensure_totpgen() {
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[0;33m'; NC='\033[0m'
 
-URL="" BACKEND="sqlite" KEEP=false UI_MODE="auto" OFFLINE=false STATE_FILE="" USED=false
+URL="" BACKEND="sqlite" KEEP=false UI_MODE="auto" OFFLINE=false STATE_FILE="" USED=false CA_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --url) [ $# -ge 2 ] || { echo "--url needs a value" >&2; exit 1; }; URL="$2"; shift 2 ;;
     --state) [ $# -ge 2 ] || { echo "--state needs a value" >&2; exit 1; }; STATE_FILE="$2"; shift 2 ;;
+    --ca-file) [ $# -ge 2 ] || { echo "--ca-file needs a value" >&2; exit 1; }; CA_FILE="$2"; shift 2 ;;
     --used) USED=true; shift ;;
     --sqlite) BACKEND="sqlite"; shift ;;
     --postgres) BACKEND="postgres"; shift ;;
@@ -114,9 +119,9 @@ req() { # req METHOD PATH [BEARER_TOKEN] [JSON_BODY]
   fi
   if [ -n "$body" ]; then
     args+=(-H "Content-Type: application/json" --data-binary @-)
-    HTTP_CODE="$(printf '%s' "$body" | curl "${args[@]}")"
+    HTTP_CODE="$(printf '%s' "$body" | demo_curl "${args[@]}")"
   else
-    HTTP_CODE="$(curl "${args[@]}")"
+    HTTP_CODE="$(demo_curl "${args[@]}")"
   fi
   rm -f "$SCRATCH/req.hdr"
   RESP_BODY="$(cat "$SCRATCH/resp.json" 2>/dev/null || true)"
@@ -414,7 +419,7 @@ if [ -n "$URL" ]; then
 else
   echo "==> bringing up the $BACKEND demo"
   if [ "$BACKEND" = "sqlite" ]; then
-    SERVER_URL="http://localhost:${KEYORIX_DEMO_PORT:-8080}"
+    SERVER_URL="https://localhost:${KEYORIX_DEMO_PORT:-8080}"
     bring_up_sqlite || { echo "demo bring-up failed -- see scripts/demo/up.sh output above"; exit 1; }
   else
     bring_up_postgres || { echo "demo bring-up failed -- see docker compose output above"; exit 1; }
@@ -465,6 +470,22 @@ elif [ "$BACKEND" = "postgres" ] && [ -f "$REPO_ROOT/.demo-2-pg-state" ]; then
   MACHINE_TOKEN="$(cat "$REPO_ROOT/.demo-2-pg-state")"
 fi
 
+# An https demo is verified against its own CA (up.sh's container, native-up.sh --tls),
+# never with -k; without the CA file every step would fail on the certificate, so stop here.
+if [ "${SERVER_URL#https://}" != "$SERVER_URL" ]; then
+  if [ -z "$CA_FILE" ]; then
+    if [ -n "${DEMO_CA_FILE:-}" ]; then
+      CA_FILE="$DEMO_CA_FILE"
+    elif [ -n "${KEYORIX_CA_FILE:-}" ]; then
+      CA_FILE="$KEYORIX_CA_FILE"   # the CLI's own variable (deploy/demo-lan/install.sh sets it)
+    else
+      CA_FILE="$REPO_ROOT/.demo-2-cli-home/demo-ca.pem"
+    fi
+  fi
+  demo_use_ca "$CA_FILE" || { echo "$SERVER_URL is https: pass the demo's CA with --ca-file (scripts/demo/up.sh writes .demo-2-cli-home/demo-ca.pem)" >&2; exit 1; }
+  echo "==> verifying $SERVER_URL against the demo CA $CA_FILE" >&2
+fi
+
 CHECK_STATE_DIR="$REPO_ROOT/.demo-2-check-state"
 mkdir -p "$CHECK_STATE_DIR"
 
@@ -503,7 +524,7 @@ step_version() {
 
 step_webui() {
   local code body_file="$SCRATCH/root.html"
-  code="$(curl -s -o "$body_file" -w '%{http_code}' --max-time 10 "$SERVER_URL/")"
+  code="$(demo_curl -s -o "$body_file" -w '%{http_code}' --max-time 10 "$SERVER_URL/")"
   [ "$code" = "200" ] || { echo "GET / returned $code, expected the embedded web UI -- see #2752, scripts/demo/up.sh's populate-webui-dist step"; return 1; }
   grep -qi '<div id="root"' "$body_file" || grep -qi '<!doctype html' "$body_file" || {
     echo "GET / did not look like the web UI's index.html -- #2752 (web UI not embedded in this image)"; return 1
@@ -926,7 +947,7 @@ step_latency() {
   fi
   ( umask 077; printf 'Authorization: Bearer %s\n' "$ADMIN_TOKEN" >"$SCRATCH/latency.hdr" )
   for _ in $(seq 1 "$n"); do
-    curl -s -o /dev/null -w '%{time_total}\n' --max-time 5 \
+    demo_curl -s -o /dev/null -w '%{time_total}\n' --max-time 5 \
       -H "@$SCRATCH/latency.hdr" "${SERVER_URL}/api/v1/secrets/value?ref=$ref" >>"$times_file"
   done
   rm -f "$SCRATCH/latency.hdr"
@@ -1004,6 +1025,8 @@ step_ui() {
       export KEYORIX_E2E_ADMIN_TOTP_LAST_STEP="$totp_last"
     fi
     export KEYORIX_E2E_WEB_PORT=18199
+    # https demo: Node (the Vite dev proxy, Playwright's request context) trusts the demo CA.
+    [ -z "$DEMO_CA_FILE" ] || export NODE_EXTRA_CA_CERTS="$DEMO_CA_FILE"
     # Turns on pages.spec.ts's two seed-posture tests (Compliance + anomaly views):
     # they only make sense against scripts/demo/up.sh's seed, so the sqlite backend.
     [ "$BACKEND" != "sqlite" ] || export KEYORIX_E2E_DEMO_SEED=1
