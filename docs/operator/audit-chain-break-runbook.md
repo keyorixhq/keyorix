@@ -11,14 +11,18 @@ Background: [ADR-029](../adr-029-audit-log-tamper-evidence.md),
 
 Output captured on `deb388fb3`, 2026-11-22, native (SQLite copies; sections 3a and 3b). It includes #4553 (the `--db` private copy). Tokens, keys and paths are replaced by placeholders.
 
-**No command repairs a broken chain or restarts it, on purpose.** Silently
+**No command silently repairs a broken chain or restarts it, on purpose.** Silently
 "fixing" a chain that may reflect tampering would destroy the evidence
-(`server/admin/recover_admin_logic.go` says so). The one command that changes how a
-break reads is `keyorix-server admin audit accept-loss`, and only for rows that are
-**gone** (a gap or a proven tail truncation): it records the loss in a signed seal, and the
-chain then reads **sealed**, never valid again. A break caused by a **modified** row cannot be
-sealed: `accept-loss` refuses it (`that is a modified row, not a lost one`), writes nothing, and
-`verify-audit` keeps reading BROKEN with the same first broken id
+(`server/admin/recover_admin_logic.go` says so). Two offline commands change how a break reads,
+each only on proof and each leaving the break on record. `keyorix-server admin audit
+accept-loss` handles rows that are **gone** (a gap or a proven tail truncation): it records the
+loss in a signed seal, and the chain then reads **sealed**, never valid again. `keyorix-server
+admin audit repair-row` handles a row that was **modified** after it was written and whose
+original hash a signed artifact certifies: it puts the original bytes back from a copy that
+recomputes to that hash, keeps the modified bytes in a signed repair record, and the chain then
+reads **repaired**, never valid again (section 3c, section 7 option 4). `accept-loss` refuses a
+modified row (`that is a modified row, not a lost one (see admin audit repair-row)`), writes
+nothing, and `verify-audit` keeps reading BROKEN with the same first broken id
 (`TestAcceptLoss_ModifiedRow_RefusedAndStaysBroken`, `server/admin`). Everything else below is
 triage, containment and evidence. Section 7 lists what does exist, section 8 what is missing.
 
@@ -430,7 +434,7 @@ Audit chain: SEALED
 Error: audit chain SEALED: the audit chain is sealed: a loss of audit events was accepted with the checkpoint key (seal #1 at 2026-11-22T01:32:00Z by ops: 1 event(s) between audit event #5 and #7 (INC-12)). The rows that remain verify; the chain is not whole and is never reported valid again (docs/operator/audit-chain-break-runbook.md)
 ```
 
-### 3c. REPAIRED: the verdict exists, the command does not ship yet (#4824)
+### 3c. REPAIRED: a modified row restored from its proven original (#4824)
 
 The verifiers know a fifth verdict, **REPAIRED**: audit rows that were modified after they were
 written have been put back to their certified originals, and the modified bytes are kept in a
@@ -445,10 +449,9 @@ A deleted, altered or replayed repair record, a removed `system.audit_row_repair
 repaired row changed again reads BROKEN. A verifier older than this verdict reads a repaired
 chain BROKEN, never VALID.
 
-**The command that writes a repair (`admin audit repair-row`) is not shipped yet.** Until it is,
-no supported path produces REPAIRED: a modified row stays BROKEN with the options of section 7.
-If you see REPAIRED on a deployment where nobody ran a repair, treat it like any other break and
-keep the evidence (section 6).
+`keyorix-server admin audit repair-row` writes a repair (section 7, option 4). If you see
+REPAIRED on a deployment where nobody ran one, treat it like any other break and keep the
+evidence (section 6): the record names the operator, the approver and the host user.
 
 ## 4. Benign causes first
 
@@ -751,6 +754,61 @@ after the break is not notarised: decide soon.
    is refused as a rollback unless `--allow-rollback` is given. `admin recover-admin` never seals:
    it records a break in its event and leaves the decision to this command.
 
+4. **Repair a modified row and continue** (`keyorix-server admin audit repair-row`). For a row
+   that was changed after it was written (an `UPDATE` of `audit_events`, or a rewrite with a
+   recomputed hash), when you hold a copy of the original. The design and its limits are in the
+   [ADR draft](../adr-draft-audit-modified-row-repair.md). The original bytes go back into the
+   row. The modified bytes are kept in a signed repair record (`audit_seals`, kind `repair`),
+   with one in-chain `system.audit_row_repaired` event. Checkpoints resume. The chain reads
+   **repaired** from then on (`verify-audit` exits 5), never valid again (section 3c).
+
+   It needs two secrets and two names: the master passphrase and the local recovery key (read
+   from stdin, so pass the passphrase with `--passphrase-fd` or `--passphrase-file`), and two
+   different people, `--operator` and `--approver`. One person holding both secrets can still act
+   alone; the record stores both names and the host user. It runs offline only: every server
+   stopped, under the exclusive database lock, `--force` refused. No API, gRPC, web or CLI-over-HTTP
+   route reaches it (`TestRepairRow_NoOnlineRoute`, `server/admin`).
+
+   `--original` is the copy the original row is taken from:
+   - an `admin backup` archive;
+   - a SQLite database file copy;
+   - a plain-format `pg_dump` (convert a custom-format one with `pg_restore -f dump.sql`);
+   - a JSON row export: one object, an array or NDJSON, with `audit_events` rows keyed by Go field
+     names, or the canonical form a repair record keeps.
+
+   The copy's own trust does not matter: the row must recompute (`store.ComputeAuditEntryHash`) to
+   the hash a signed artifact certified for it. That artifact is a checkpoint, the high-water mark,
+   the verification state, the retention anchor, the host witness or an earlier seal. It certifies
+   either the row itself, or a row further up when the next row's `prev_hash` links to the
+   original. The command refuses, and writes nothing, when:
+   - no artifact certifies the row (a row written after the newest checkpoint);
+   - the copy does not recompute ("this copy is not the original either");
+   - the row is a `system.audit_*` control event, is inside or on the edge of an earlier seal, is
+     already repaired, or is missing (a lost row: option 3);
+   - the walk with the named rows replaced by their originals still breaks: name every modified
+     row with `--modified-id` (repeatable).
+
+   With every server stopped, after the evidence in section 6:
+
+   ```bash
+   # the plan (writes nothing; exits 1 with "nothing was written"): per row the certified
+   # hash and the artifact that pins it, the current and the original bytes field by field
+   printf '%s\n' "$RECOVERY_KEY" | keyorix-server admin audit repair-row --recovery-key - \
+     --modified-id <id> --original ./backup-before-the-change.tar.gz \
+     --operator "<your name>" --approver "<the recovery-key holder>" \
+     --reason "<incident or ticket, no secrets>" --evidence-sha256 <digest from section 6> \
+     --passphrase-file /run/keyorix/master --config ./keyorix.yaml
+   # the same with --confirm to write it
+   ```
+
+   It writes in this order: the repair record, the original bytes, the event, a fresh checkpoint
+   and high-water mark, and the verification state. If it stops part way, the chain reads broken
+   until the repair is completed. Run it again without `--confirm` and read the plan (pass the
+   same `--original` and `--modified-id` if a row is not restored yet). Then, only if you started
+   that repair, complete it with `--resume-seal <digest> --confirm`. `accept-loss` does not
+   complete a repair record. A `rotate-kek` or `migrate-provider` carries the record over.
+   `scripts/drills/repair-row.sh` runs the whole path with the real binaries.
+
 ## 8. Gaps in the product today
 
 - **Whole-trail rollback.** Someone with write access to the database and an older copy of it
@@ -808,13 +866,10 @@ after the break is not notarised: decide soon.
   `--previous-checkpoint-key-file` to authenticate it (key-rotation-runbook.md section 5,
   `TestRotateKEK_PreRotationCheckpoint_OfflineVerify` in `internal/encryptionops`). There is no
   per-checkpoint key-version lookup: keep every old checkpoint key with the exports it signed.
-- **Known limitation (product decision pending):** there is no marked chain-segment restart after a
-  verified break. `accept-loss` seals rows that are gone; a break caused by a **modified** row
-  stays broken in every report and every checkpoint stays refused, so the only ways forward are the
-  options in section 7 (keep running on the broken chain, or restore a known-good archive).
-  Pinned by `TestAcceptLoss_ModifiedRow_RefusedAndStaysBroken` (`server/admin`): with the id
-  `verify-audit` names and `--confirm`, `accept-loss` refuses, writes no seal, and the verdict
-  stays BROKEN (exit 1) at the same first broken id. No restart command exists (#4824).
+- A modified row with no surviving copy of the original, or with no signed artifact that
+  certifies its original hash, stays BROKEN: `repair-row` refuses it and the ways forward are
+  options 1 and 2 of section 7 (ADR draft §5.5; sealing forged content in place was rejected).
+  `system.audit_*` control events are not repaired by any command.
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the
   chain. On a chain broken by a modified row (`UPDATE audit_events SET description=... WHERE id=18`,
