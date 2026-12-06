@@ -297,3 +297,24 @@ func TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes(t *testing.T) {
 		})
 	}
 }
+
+// TestRepairRow_ConsecutiveRows: two modified rows next to each other, one
+// rewritten with a recomputed hash: the walk with the originals links the
+// first original straight to the second.
+func TestRepairRow_ConsecutiveRows(t *testing.T) {
+	fcRun(t, func(t *testing.T, e *fcEnv) {
+		fcCertify(t, e)
+		o4, _ := repairModify(t, e, 4)
+		o5 := repairRowOf(t, e.db, 5)
+		forged := *o5
+		forged.Description = "rewritten and rehashed"
+		forged.EntryHash = store.ComputeAuditEntryHash(&forged, forged.PrevHash)
+		require.NoError(t, e.db.Exec("UPDATE audit_events SET description = ?, entry_hash = ? WHERE id = 5", forged.Description, forged.EntryHash).Error)
+		repairRefusedPlan(t, e.c, repairPlanReq(o4), "still breaks at audit event #6")
+		plan := repairApply(t, e, repairPlanReq(o4, o5))
+		require.Len(t, plan.Rows, 2)
+		assert.Equal(t, o4.EntryHash, plan.Rows[0].CertifiedHash)
+		assert.Equal(t, o5.EntryHash, plan.Rows[1].CertifiedHash)
+		assert.Equal(t, o5.Description, repairRowOf(t, e.db, 5).Description)
+	})
+}
