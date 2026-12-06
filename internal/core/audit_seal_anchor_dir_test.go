@@ -28,9 +28,49 @@ func dirOfLatestCheckpoint(t *testing.T, c *KeyorixCore, dir string) AuditAnchor
 	cp, err := c.storage.LatestAuditCheckpoint(context.Background())
 	require.NoError(t, err)
 	require.NotNil(t, cp)
-	return AuditAnchorDir{Path: dir, Files: []AuditAnchorFile{{Path: filepath.Join(dir, "anchor.json"), Anchor: &AuditLossAnchor{
+	return AuditAnchorDir{Path: dir, Files: []AuditAnchorFile{anchorFileOf(filepath.Join(dir, "anchor.json"), *cp)}}
+}
+
+// anchorFileOf is one export-checkpoint file of checkpoint cp, parsed.
+func anchorFileOf(path string, cp models.AuditCheckpoint) AuditAnchorFile {
+	return AuditAnchorFile{Path: path, Anchor: &AuditLossAnchor{
 		Digest: strings.Repeat("d", 64), ChainedEvents: cp.ChainedEvents, HeadID: cp.HeadID, HeadHash: cp.HeadHash,
-		KeyVersion: cp.KeyVersion, Signature: cp.Signature}}}}
+		KeyVersion: cp.KeyVersion, Signature: cp.Signature}}
+}
+
+// Every authenticated directory anchor is a pin, not only the newest. Rows
+// 1..K are rewritten and rehashed and row K+1 deleted, so the break reads as a
+// loss; the metadata that pinned K inside the database (the first checkpoint
+// row, the verification state) is rolled back with them, as on PostgreSQL.
+// Without the directory the plan seals 1..K as unpinned; with an anchor
+// exported from the first checkpoint it must refuse the rewrite, though a
+// newer anchor past the gap is the reference.
+func TestAuditSeal_DirAnchorPinsRewrittenPrefix(t *testing.T) {
+	fcRun(t, func(t *testing.T, e *fcEnv) {
+		ctx := context.Background()
+		fcCertify(t, e)
+		var cps []models.AuditCheckpoint
+		require.NoError(t, e.db.Order("id ASC").Find(&cps).Error)
+		require.GreaterOrEqual(t, len(cps), 2, "precondition: an older checkpoint and a latest one")
+		first, latest := cps[0], cps[len(cps)-1]
+		k := first.HeadID
+		require.Greater(t, latest.HeadID, k+2, "precondition: the latest checkpoint pins a head past the gap")
+		dir := AuditAnchorDir{Path: "/anchors/a", Files: []AuditAnchorFile{
+			anchorFileOf("/anchors/a/old.json", first), anchorFileOf("/anchors/a/new.json", latest)}}
+
+		require.NoError(t, e.db.Delete(&models.AuditCheckpoint{}, first.ID).Error)
+		fcDeleteState(t, e.db)
+		rehashFrom(t, e.db, 1, k)
+		resume := sealDeleteRow(t, e, e.c, k+1)
+
+		plan, err := e.restart().PlanAuditLossAcceptance(ctx, sealReq(resume))
+		require.NoError(t, err, "precondition: without the directory nothing in the database pins 1..K")
+		require.Equal(t, []AuditSealSpan{{FromID: 1, ThroughID: k}}, plan.Unpinned)
+
+		req := sealReq(resume)
+		req.AnchorDirs = []AuditAnchorDir{dir}
+		sealRefused(t, e.restart(), req, "anchor file /anchors/a/old.json certified")
+	})
 }
 
 // The resume shape of TestAuditSeal_ResumeRefusesRollbackBelowWitness with

@@ -80,7 +80,7 @@ func readAnchorFile(path string) (AnchorDirFile, error) {
 		f.Problem = fmt.Sprintf("larger than %d bytes, not an anchor", MaxAnchorFileBytes)
 		return f, nil
 	}
-	data, err := readRegularFile("anchor file", path)
+	data, err := readRegularFile("anchor file", path, MaxAnchorFileBytes+1)
 	_, notRegular := errors.AsType[*notRegularError](err)
 	switch {
 	case notRegular:

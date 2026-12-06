@@ -239,6 +239,9 @@ func TestAcceptLoss_Postgres_AnchorFlagRefusesUnnamedHead(t *testing.T) {
 		out, err := runAL(t, e)
 		require.NoError(t, err)
 		assert.Contains(t, out, "certified before the loss: 13 events through #13 (external anchor)")
+		// No --anchor-dir: the note that nothing outside the database
+		// certifies the trail is printed on PostgreSQL only.
+		assert.Equal(t, e.backend == "postgres", strings.Contains(out, "no anchor directory read"))
 		assert.Equal(t, 1, sealCount(t, e))
 	})
 }

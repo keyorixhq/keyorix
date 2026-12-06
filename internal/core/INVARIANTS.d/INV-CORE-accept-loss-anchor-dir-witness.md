@@ -2,7 +2,9 @@
   is given (`--anchor-dir`) as a witness outside the database and never writes to them: the
   newest anchor that authenticates under the current key and the full seal list counts in
   "certified before the loss" (a cut head it certifies must be named, the file and head named
-  in the refusal); an anchor claiming the current key version that authenticates under no seal
+  in the refusal); every authenticated directory anchor (any seal list the database holds,
+  not only the newest) is a pin, so a row it certified that still exists with another hash
+  refuses as a rewrite instead of being sealed as unpinned; an anchor claiming the current key version that authenticates under no seal
   list the database holds refuses as a rollback (the export carries no binding, so an altered
   file reads the same); a missing or unreadable directory, or an unreadable anchor file,
   refuses naming the path; anchors under another key version, under an earlier seal list, or
@@ -16,4 +18,5 @@
   `TestAcceptLoss_AnchorDirs_TwoReplicaDirsNewestWins`,
   `TestAcceptLoss_AnchorDir_NeverWritesOrRemovesFiles` (SQLite and PostgreSQL);
   `TestAuditSeal_ResumeRefusesRollbackBelowDirAnchor`,
-  `TestAuditSeal_DirAnchorBeforeEarlierSealNotCounted` (audit_seal_anchor_dir_test.go).
+  `TestAuditSeal_DirAnchorBeforeEarlierSealNotCounted`,
+  `TestAuditSeal_DirAnchorPinsRewrittenPrefix` (audit_seal_anchor_dir_test.go).

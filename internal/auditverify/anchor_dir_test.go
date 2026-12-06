@@ -88,6 +88,17 @@ func TestReadAnchorDir_MissingOrUnreadableRefusesNamingPath(t *testing.T) {
 	assert.Contains(t, err.Error(), p)
 }
 
+// The read itself is bounded, not only the Stat before it: a file that grew
+// past the cap after the Stat is read to MaxAnchorFileBytes+1 bytes, never
+// whole, and readAnchorFile's length check reports it as too large.
+func TestReadRegularFile_AnchorReadIsBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.json")
+	require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte("x"), 4*MaxAnchorFileBytes), 0o600))
+	data, err := readRegularFile("anchor file", path, MaxAnchorFileBytes+1)
+	require.NoError(t, err)
+	assert.Len(t, data, MaxAnchorFileBytes+1)
+}
+
 func TestReadAnchorDir_EmptyDirectoryIsNoAnchors(t *testing.T) {
 	d, err := ReadAnchorDir(t.TempDir())
 	require.NoError(t, err)

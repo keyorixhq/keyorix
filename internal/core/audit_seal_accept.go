@@ -127,6 +127,13 @@ type AuditLossPlan struct {
 	// written: the acceptance's fresh checkpoint must be exported into it.
 	AnchorDirs []AuditAnchorDirReport
 	AnchorRef  *AuditSealCount
+	// AnchorForks names anchors under the current seal list that certify
+	// the same count but different heads.
+	AnchorForks []string
+	// dirAnchors are every anchor the directories hold that authenticates
+	// under the current key and a seal list the database holds; each is a
+	// pin (auditLossPins), not only the newest.
+	dirAnchors []auditDirAnchor
 	// Unpinned are the surviving rows before each break that no signed
 	// artifact pins: a rewrite of them before this acceptance cannot be
 	// excluded (#3802). The seal records them.
@@ -172,7 +179,7 @@ func (p *AuditLossPlan) Describe() []string {
 	if p.WitnessNote != "" {
 		out = append(out, "  host witness file: "+p.WitnessNote)
 	}
-	out = append(out, describeAnchorDirs(p.AnchorDirs, p.AnchorRef)...)
+	out = append(out, describeAnchorDirs(p.AnchorDirs, p.AnchorRef, p.AnchorForks)...)
 	for _, s := range p.Unpinned {
 		out = append(out, fmt.Sprintf("  unauthenticated: audit events #%d through #%d are pinned by no signed checkpoint, mark, anchor or state; a rewrite of them before this acceptance cannot be excluded (the seal records it)", s.FromID, s.ThroughID))
 	}
@@ -253,7 +260,7 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 		}
 		return &AuditLossPlan{Seq: last.Seq, Gaps: last.Gaps, Truncation: last.Truncation, Before: last.Before, After: last.After,
 			LostEvents: last.LostEvents, Anchor: last.Anchor, Accepted: auditLossResumeAccepted(last, f.state), Unpinned: last.Unpinned,
-			AnchorDirs: reports, AnchorRef: auditLossNewestDirAnchor(anchors, len(f.seals.recs)),
+			AnchorDirs: reports, AnchorRef: auditLossNewestDirAnchor(anchors, len(f.seals.recs)), AnchorForks: auditLossDirAnchorForks(anchors, len(f.seals.recs)),
 			Resume: true, ResumeDigest: digest, seal: last, resumeNamed: req.ResumeSeal != ""}, nil
 	}
 	if req.ResumeSeal != "" {
@@ -296,7 +303,8 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 	if err != nil {
 		return nil, err
 	}
-	plan.AnchorDirs, plan.AnchorRef = reports, auditLossNewestDirAnchor(anchors, len(f.seals.recs))
+	plan.AnchorDirs, plan.AnchorRef, plan.dirAnchors = reports, auditLossNewestDirAnchor(anchors, len(f.seals.recs)), anchors
+	plan.AnchorForks = auditLossDirAnchorForks(anchors, len(f.seals.recs))
 	before, err := c.auditLossBefore(ctx, f, plan.Witness, plan.AnchorRef)
 	if err != nil {
 		return nil, err

@@ -257,7 +257,7 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	for _, line := range plan.Describe() {
 		fmt.Println(line)
 	}
-	if len(req.AnchorDirs) == 0 && cfg.Storage.Type != "local" && cfg.Storage.Type != "sqlite" {
+	if len(req.AnchorDirs) == 0 && isPostgresStorage(cfg) {
 		fmt.Println("  no anchor directory read: on this backend nothing outside the database certifies the trail, so a cut of the newest rows")
 		fmt.Println("  together with their checkpoints is not measured; pass --anchor-dir with the directory your export-checkpoint runs fill")
 	}

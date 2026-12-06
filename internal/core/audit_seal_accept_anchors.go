@@ -115,8 +115,26 @@ func auditLossNewestDirAnchor(anchors []auditDirAnchor, n int) *AuditSealCount {
 	return best
 }
 
+// auditLossDirAnchorForks names each pair of anchors under the full seal
+// list that certify the same count but different heads: two replicas (or one
+// directory over time) that saw different trails, a fork or a rollback. Both
+// are pins, so a head that still exists and does not match is refused; this
+// says so when the heads are gone too.
+func auditLossDirAnchorForks(anchors []auditDirAnchor, n int) []string {
+	var out []string
+	for i, x := range anchors {
+		for _, y := range anchors[i+1:] {
+			if x.seals == n && y.seals == n && x.a.ChainedEvents == y.a.ChainedEvents && (x.a.HeadID != y.a.HeadID || x.a.HeadHash != y.a.HeadHash) {
+				out = append(out, fmt.Sprintf("anchor files %s (head #%d, %s) and %s (head #%d, %s) both certify %d events but name different heads: the trail forked or was rolled back between them; investigate before you confirm",
+					x.path, x.a.HeadID, shortHash(x.a.HeadHash), y.path, y.a.HeadID, shortHash(y.a.HeadHash), x.a.ChainedEvents))
+			}
+		}
+	}
+	return out
+}
+
 // describeAnchorDirs is the plan's account of the directories read.
-func describeAnchorDirs(reports []AuditAnchorDirReport, ref *AuditSealCount) []string {
+func describeAnchorDirs(reports []AuditAnchorDirReport, ref *AuditSealCount, forks []string) []string {
 	if len(reports) == 0 {
 		return nil
 	}
@@ -143,6 +161,9 @@ func describeAnchorDirs(reports []AuditAnchorDirReport, ref *AuditSealCount) []s
 		out = append(out, fmt.Sprintf("  newest anchor: %s certifies %d events through #%d", strings.TrimPrefix(ref.Source, "anchor file "), ref.Events, ref.HeadID))
 	} else {
 		out = append(out, "  no anchor in these directories authenticates under the current key and seal list: none of them certifies the trail")
+	}
+	for _, fk := range forks {
+		out = append(out, "  "+fk)
 	}
 	out = append(out, "  if each replica keeps its own anchor directory, copy every replica's directory to this host and pass each with --anchor-dir before you confirm")
 	return out
