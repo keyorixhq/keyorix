@@ -1,0 +1,1 @@
+server/admin/audit_repair_row_route_test.go	!operator/**/*.go	TestRepairRow_NoOnlineRoute walks every non-test .go file of this module for the repair entry points; it skips operator/, a separate Go module that cannot import internal packages

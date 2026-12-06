@@ -46,6 +46,8 @@ import (
 var plainAuditWalks = []string{"walkAuditChain", "walkAuditChainGaps", "VerifyAuditChain", "VerifyAuditChainSegment"}
 
 // acceptLossNoPurge is why accept-loss planning may walk plainly.
+const repairRowNoPurge = "repair-row planning: `admin audit repair-row` runs only under the exclusive database lock with every server stopped (server/admin/audit_repair_row.go), so no retention purge runs during it"
+
 const acceptLossNoPurge = "accept-loss planning: `admin audit accept-loss` runs only under the exclusive database lock with every server stopped (server/admin/audit_accept_loss.go), so no retention purge runs during it"
 
 // allowedPlainAuditWalkSites: "file:enclosing function|callee" -> why this
@@ -62,6 +64,8 @@ var allowedPlainAuditWalkSites = map[string]string{
 	"audit_seal_accept.go:KeyorixCore.planAuditGaps|walkAuditChainGaps":                  acceptLossNoPurge,
 	"audit_seal_accept.go:KeyorixCore.planAuditGaps|VerifyAuditChainSegment":             acceptLossNoPurge + "; a one-row pin check of a named id",
 	"audit_seal_accept.go:KeyorixCore.planAuditTruncation|walkAuditChainGaps":            acceptLossNoPurge,
+	"audit_seal_repair_plan.go:KeyorixCore.PlanAuditRowRepair|walkAuditChainGaps":        repairRowNoPurge,
+	"audit_seal_repair_plan.go:KeyorixCore.auditRepairWalkOriginals|walkAuditChainGaps":  repairRowNoPurge,
 }
 
 func auditWalkFuncKey(fd *ast.FuncDecl) string {

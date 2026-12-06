@@ -244,6 +244,9 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 	}
 	if f.resume {
 		last := f.seals.recs[len(f.seals.recs)-1]
+		if last.isRepair() {
+			return nil, auditLossRefused("seal #%d is a row repair that did not finish, not an accepted loss: complete it with admin audit repair-row (its plan prints the --resume-seal digest)", last.Seq)
+		}
 		if named := last.namedIDs(); len(req.BrokenIDs) > 0 && !sameIDs(req.BrokenIDs, named) {
 			return nil, auditLossRefused("seal #%d was recorded for audit events %v but its acceptance did not finish: re-run without --first-broken-id (or with %v) to complete it, then accept a new loss", last.Seq, named, named)
 		}
@@ -746,7 +749,7 @@ func (c *KeyorixCore) planAuditGaps(ctx context.Context, f *auditLossFindings, i
 		// resumes at found that row changed since its hash was recorded: a
 		// modified row, never a second gap at the same id.
 		if g, ok := gapResumingAt(all, id); ok {
-			return nil, nil, auditLossRefused("audit event #%d is where the gap of seal #%d resumes and it no longer matches the recorded hash (%s): a modified row, not a lost one", id, g.Seq, v.Reason)
+			return nil, nil, auditLossRefused("audit event #%d is where the gap of seal #%d resumes and it no longer matches the recorded hash (%s): a modified row, not a lost one (see admin audit repair-row)", id, g.Seq, v.Reason)
 		}
 		// The storage walk sets LinkBroken on a walk from the chain start only:
 		// there it must be set. A walk pinned after a sealed gap never carries
@@ -755,7 +758,7 @@ func (c *KeyorixCore) planAuditGaps(ctx context.Context, f *auditLossFindings, i
 			return g.ResumeID < id && (f.anchor == nil || g.ResumeID > f.anchor.RowID)
 		})
 		if !pinned && !v.LinkBroken {
-			return nil, nil, auditLossRefused("audit event #%d does not verify (%s): that is a modified row, not a lost one", id, v.Reason)
+			return nil, nil, auditLossRefused("audit event #%d does not verify (%s): that is a modified row, not a lost one (see admin audit repair-row)", id, v.Reason)
 		}
 		row, err := c.auditEventByID(ctx, id)
 		if err != nil {
@@ -776,7 +779,7 @@ func (c *KeyorixCore) planAuditGaps(ctx context.Context, f *auditLossFindings, i
 			return nil, nil, err
 		}
 		if !pin.Valid {
-			return nil, nil, auditLossRefused("audit event #%d itself does not verify (%s): a modified row, not a lost one", id, pin.Reason)
+			return nil, nil, auditLossRefused("audit event #%d itself does not verify (%s): a modified row, not a lost one (see admin audit repair-row)", id, pin.Reason)
 		}
 		pre, err := c.walkAuditChainGaps(ctx, storage.AuditChainSegment{Anchor: f.anchor, ThroughID: id - 1}, all)
 		if err != nil {
@@ -797,7 +800,7 @@ func (c *KeyorixCore) planAuditGaps(ctx context.Context, f *auditLossFindings, i
 			// The walk reads in id order: with no id between them, nothing
 			// was deleted, so the row before (it still recomputes, so its
 			// hash was recomputed too) was rewritten (#3802).
-			return nil, nil, auditLossRefused("audit event #%d's prev_hash does not link to #%d, the row right before it, and no id is missing between them: a rewritten row, not a lost one; investigate", id, pre.HeadID)
+			return nil, nil, auditLossRefused("audit event #%d's prev_hash does not link to #%d, the row right before it, and no id is missing between them: a rewritten row, not a lost one; investigate (see admin audit repair-row)", id, pre.HeadID)
 		}
 		if pre.HeadID > 1 {
 			// The chained row before pre's head (the walk reads in id order).
@@ -1032,7 +1035,7 @@ func (c *KeyorixCore) planAuditTruncation(ctx context.Context, f *auditLossFindi
 	case found && hash == before.HeadHash:
 		return nil, auditLossRefused("audit event #%d, the certified head, is present and unchanged: nothing was lost", id)
 	case found:
-		return nil, auditLossRefused("audit event #%d, the certified head, was rewritten: a modified row, not a lost one", id)
+		return nil, auditLossRefused("audit event #%d, the certified head, was rewritten: a modified row, not a lost one (see admin audit repair-row)", id)
 	case after.Events >= before.Events:
 		return nil, auditLossRefused("the certified head #%d is gone but %d events survive of %d certified: not a proven loss", id, after.Events, before.Events)
 	}

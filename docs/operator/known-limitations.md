@@ -14,20 +14,6 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Keys and audit chain
 
-- **No marked chain-segment restart after a verified break.** `admin audit accept-loss` seals rows
-  that are gone; a break caused by a modified row stays broken in every report and every
-  checkpoint stays refused.
-  - You see: `that is a modified row, not a lost one` from `accept-loss`; `BROKEN` in every
-    `audit verify`.
-  - Data or access: no data is lost and no access decision changes; the chain cannot be
-    declared valid again.
-  - Workaround: keep running on the broken chain, or restore a known-good archive
-    ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) sections 7 and 8).
-  - Today: a modified row cannot be sealed or repaired by any command, so the chain stays
-    `BROKEN` and no checkpoint is written after the break.
-  - Tracked: #4824. Design: [ADR draft, continuing the audit chain after a proven modified
-    row](../adr-draft-audit-modified-row-repair.md) (Proposed 2026-12-05, waiting for the owner's
-    decision; nothing of it is built). Fix trigger: none set.
 - **`admin backup` accepts a chain broken by a modified row (exits 0, the archive restores into a
   BROKEN database).** Accepted limitation, pending the product decision on whether `admin backup`
   should refuse a broken chain. `admin backup` does not run the audit verification. On a chain
@@ -332,3 +318,15 @@ and `TestKEKEpoch_StaleReplicaRefusedAfterRotateKEK_Postgres` (`server`, the sec
 PostgreSQL, not skipped), and `scripts/pg-migration-proof/multireplica.sh` steps 5.1 and 5.2 (a
 second process on the pre-`rotate-kek` key files and old passphrase refused; `audit verify --full`
 on the other replica `VALID`), `26 step(s), 0 failed`.
+
+**No restart after a break caused by a modified row ([#4824](https://github.com/keyorixhq/keyorix/issues/4824)).**
+`admin audit accept-loss` seals only rows that are gone, so a modified row left the chain `BROKEN`
+and refused every checkpoint. `keyorix-server admin audit repair-row` (offline, master passphrase
+plus recovery key, two different names) now puts a modified row back from a copy whose canonical
+hash equals the hash a signed artifact certified, keeps the modified bytes in a signed repair
+record, and checkpoints resume. The chain then reads `REPAIRED` (`verify-audit` exit 5), never
+valid ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7, option 4). **It is on
+`main` and in no release yet.** A modified row with no surviving original copy, or no signed
+artifact certifying its original hash, still stays `BROKEN`. Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
+and `TestRepairRow_OriginalSources` (`server/admin`) and `TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes`
+(`internal/core`), each on SQLite and PostgreSQL, and `scripts/drills/repair-row.sh`.

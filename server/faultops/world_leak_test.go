@@ -32,6 +32,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,6 +80,30 @@ func heapAllocAfterGC() uint64 {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return m.HeapAlloc
+}
+
+// waitAuditFlushersIdle waits until no LocalStorage audit flusher goroutine is alive.
+// A world's flusher outlives the world by up to auditFlusherIdleTimeout (200 ms) and
+// pins the world's storage graph until it idles out; worlds are built ~15 ms apart, so
+// at any instant the last ~13-15 are still pinned by that window. That is a bounded,
+// time-based retention, not a leak (160 worlds plateau at the same heap and goroutine
+// count, ~16 MiB / 17), but a measurement taken inside the window reads it as growth
+// (~470 KiB/world over 24 worlds). Waiting it out leaves only what a world pins
+// permanently. A flusher that never exits fails here instead of passing silently.
+func waitAuditFlushersIdle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if !strings.Contains(string(buf[:n]), "(*LocalStorage).runAuditFlusher") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("an audit flusher goroutine is still running 5 s after its worlds were torn down (idle timeout is 200 ms)")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // TestWorldFixtureLeakProfile is the profiling run (not a correctness gate):
@@ -141,12 +166,14 @@ func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 	const maxPerWorldBytes = 256 * 1024
 
 	t.Run("warmup", buildAndExerciseWorld)
+	waitAuditFlushersIdle(t)
 	before := heapAllocAfterGC()
 	beforeGoroutines := runtime.NumGoroutine()
 
 	for range n {
 		t.Run("", buildAndExerciseWorld)
 	}
+	waitAuditFlushersIdle(t)
 	after := heapAllocAfterGC()
 	afterGoroutines := runtime.NumGoroutine()
 
