@@ -3,9 +3,10 @@ package core
 // login_completion_audit_rows_test.go — AUDIT-FAILCLOSED-LOGIN-1 item 2 (#4718): a
 // login completed by its second factor (TOTP or recovery code, WebAuthn) or by a
 // passkey alone commits its session together with its login row. A row the audit log
-// refuses leaves no session, and the call reports ErrMutationAuditUnavailable (the
-// transport's 503 audit_unavailable), not a credential verdict: the lockout counter
-// stays where the credential check left it.
+// refuses leaves no session. AUTH-OUTAGE-DEC-1 (#5098): the refusal comes after the
+// factor matched, so it is post-verdict (ErrLoginPostVerdict, ErrMutationAuditUnavailable
+// kept in the chain) and counted toward the lockout exactly like a wrong factor; the
+// transport answers the wrong-factor 401, never a 503 that would confirm the factor.
 //
 // Red on main: the session was minted first and mfa.login_verified /
 // webauthn.login_verified / webauthn.passwordless_login written afterwards through
@@ -25,13 +26,15 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// loginRefusedByAudit checks the outage leg's outcome: refused with the audit
-// sentinel (not as a credential verdict), no session, no login row, counter unchanged.
-func loginRefusedByAudit(t *testing.T, db *gorm.DB, o *auditOutage, eventType string, session *models.Session, user *models.User, err error) {
+// loginRefusedByAudit checks the outage leg's outcome: refused post-verdict (the
+// transport's wrong-factor 401), no session, no login row, and the lockout counter
+// where a wrong factor leaves it (wantFailed: 1, or 0 on the passwordless path, which
+// never counts a failed assertion).
+func loginRefusedByAudit(t *testing.T, db *gorm.DB, o *auditOutage, eventType string, wantFailed int, session *models.Session, user *models.User, err error) {
 	t.Helper()
 	require.Positive(t, o.fired(), "the login never appended %s", eventType)
 	require.ErrorIs(t, err, ErrMutationAuditUnavailable, "a login whose %s row was refused must not succeed", eventType)
-	require.NotErrorIs(t, err, ErrLoginPostVerdict, "the refusal is not a credential verdict: the transport answers 503, not the wrong-credential 401")
+	require.ErrorIs(t, err, ErrLoginPostVerdict, "the factor matched: the refusal must answer like a wrong factor (401), not a distinct 503 (#5098)")
 	require.Nil(t, session)
 	require.NotNil(t, user, "the transport names the account")
 	var sessions, rows int64
@@ -41,7 +44,7 @@ func loginRefusedByAudit(t *testing.T, db *gorm.DB, o *auditOutage, eventType st
 	require.Zero(t, rows)
 	var u models.User
 	require.NoError(t, db.First(&u, user.ID).Error)
-	require.Zero(t, u.FailedLoginAttempts, "an audit refusal after the factor matched is not a failed attempt")
+	require.Equal(t, wantFailed, u.FailedLoginAttempts, "an audit refusal after the factor matched counts exactly like a wrong factor (#5098)")
 }
 
 func loginRowWritten(t *testing.T, db *gorm.DB, eventType string, session *models.Session, err error) {
@@ -56,6 +59,7 @@ func loginRowWritten(t *testing.T, db *gorm.DB, eventType string, session *model
 func TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack(t *testing.T) {
 	t.Parallel()
 	c, db, fixed := newMFATestCore(t)
+	c.SetLoginLockoutPolicy(postVerdictParityPolicy) // counted like a wrong factor (#5098)
 	ctx := context.Background()
 	_, secret, err := c.BeginMFAEnrollment(ctx, 1)
 	require.NoError(t, err)
@@ -72,7 +76,7 @@ func TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack(t *te
 	ch, err := c.CreateMFAChallenge(ctx, 1)
 	require.NoError(t, err)
 	session, user, _, err := c.VerifyMFALogin(ctx, ch, code, "ua", "198.51.100.7")
-	loginRefusedByAudit(t, db, o, "mfa.login_verified", session, user, err)
+	loginRefusedByAudit(t, db, o, "mfa.login_verified", 1, session, user, err)
 
 	// The step went back: the same code completes a fresh challenge once the audit
 	// log accepts the row.
@@ -86,6 +90,7 @@ func TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack(t *te
 func TestVerifyMFALogin_RecoveryCodeLoginRefusedWhenItsRowsAreRefused(t *testing.T) {
 	t.Parallel()
 	c, db, fixed := newMFATestCore(t)
+	c.SetLoginLockoutPolicy(postVerdictParityPolicy) // counted like a wrong factor (#5098)
 	ctx := context.Background()
 	_, secret, err := c.BeginMFAEnrollment(ctx, 1)
 	require.NoError(t, err)
@@ -101,7 +106,7 @@ func TestVerifyMFALogin_RecoveryCodeLoginRefusedWhenItsRowsAreRefused(t *testing
 	ch, err := c.CreateMFAChallenge(ctx, 1)
 	require.NoError(t, err)
 	session, user, _, err := c.VerifyMFALogin(ctx, ch, codes[0], "ua", "198.51.100.7")
-	loginRefusedByAudit(t, db, o, "mfa.recovery_used", session, user, err)
+	loginRefusedByAudit(t, db, o, "mfa.recovery_used", 1, session, user, err)
 	var verified int64
 	require.NoError(t, db.Model(&models.AuditEvent{}).Where("event_type = ?", "mfa.login_verified").Count(&verified).Error)
 	require.Zero(t, verified, "both rows commit with the session or neither does")
@@ -110,6 +115,7 @@ func TestVerifyMFALogin_RecoveryCodeLoginRefusedWhenItsRowsAreRefused(t *testing
 func TestFinishWebAuthnLogin_AuditRefusalLeavesNoSession(t *testing.T) {
 	t.Parallel()
 	c, db := newWebAuthnSpecTestCore(t)
+	c.SetLoginLockoutPolicy(postVerdictParityPolicy) // counted like a wrong factor (#5098)
 	ctx := context.Background()
 	seedSpecCredential(t, c, db, 1)
 	ch, err := c.CreateMFAChallenge(ctx, 1)
@@ -122,12 +128,13 @@ func TestFinishWebAuthnLogin_AuditRefusalLeavesNoSession(t *testing.T) {
 	c.storage = failAuditTxStorage(c.storage, o)
 	o.arm("webauthn.login_verified")
 	session, user, _, err := c.FinishWebAuthnLogin(ctx, ch, token, "ua", "198.51.100.7", parsed)
-	loginRefusedByAudit(t, db, o, "webauthn.login_verified", session, user, err)
+	loginRefusedByAudit(t, db, o, "webauthn.login_verified", 1, session, user, err)
 }
 
 func TestFinishWebAuthnPasswordlessLogin_AuditRefusalLeavesNoSession(t *testing.T) {
 	t.Parallel()
 	c, db := newWebAuthnSpecTestCore(t)
+	c.SetLoginLockoutPolicy(postVerdictParityPolicy) // counted like a wrong factor (#5098)
 	ctx := context.Background()
 	seedSpecCredential(t, c, db, 1)
 	parsed, challenge := specLoginAssertion(t)
@@ -139,5 +146,5 @@ func TestFinishWebAuthnPasswordlessLogin_AuditRefusalLeavesNoSession(t *testing.
 	c.storage = failAuditTxStorage(c.storage, o)
 	o.arm("webauthn.passwordless_login")
 	session, user, _, err := c.FinishWebAuthnPasswordlessLogin(ctx, token, "ua", "198.51.100.7", parsed)
-	loginRefusedByAudit(t, db, o, "webauthn.passwordless_login", session, user, err)
+	loginRefusedByAudit(t, db, o, "webauthn.passwordless_login", 0, session, user, err)
 }

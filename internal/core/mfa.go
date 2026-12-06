@@ -825,14 +825,14 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 		}
 		c.writeAuditEventFullOn(ctx, tgt, "mfa.login_verified", &uid, nil, nil, ip, fmt.Sprintf("user %s passed MFA", user.Username))
 	})
-	if errors.Is(err, ErrMutationAuditUnavailable) {
-		// Not a credential verdict: the code matched and nothing was delivered. The
-		// TOTP step goes back (the same code works on retry within its window), the
-		// lockout counter stays as the credential check left it, and the held slots
-		// stay counted (the strict side). A recovery code stays spent.
-		c.releaseTOTPStepAfterRefusedLogin(ctx, user.ID, consumedTOTPStep)
-		return nil, user, UserIdentity{}, nil, err
-	}
+	// A refused login row (ErrMutationAuditUnavailable, #4718) is NOT special-cased
+	// (#5098): the code matched, so a distinct 503 would confirm it to whoever sent
+	// it. It takes the post-verdict path below like any other mint failure: counted
+	// toward the lockout and answered with the wrong-code 401 (#2740 option C,
+	// #2894). The TOTP step goes back, which is also the state a wrong code leaves
+	// (a wrong code never consumes a step), so retrying the same code after the
+	// outage behaves the same whether it was right or wrong. A recovery code stays
+	// spent (the anti-replay write committed before the mint).
 	if err != nil {
 		// #2567: VerifyMFACredentials already consumed the TOTP step (anti-replay)
 		// before this, independent mintSession/CreateSession call. A failure here

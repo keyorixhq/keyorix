@@ -26,7 +26,8 @@
   security.anomaly_detected row (AUDIT-FAILCLOSED-TAILS-1), audit-chain re-encoding, the security-posture
   snapshot with its change events, and the soft-delete, compliance-record and login-attempt
   purges; since AUDIT-FAILCLOSED-MFA-1 (#4718, #4963), MFA enrolment start, activation, disable
-  and recovery-code regeneration, passkey registration and removal, the WebAuthn re-auth grant,
+  and recovery-code regeneration, passkey registration and removal of the last passkey (one
+  of several is an owed revocation, #5099), the WebAuthn re-auth grant,
   the restricted-read step-up grant, and the out-of-band display record of an MFA-reset or
   reissued one-time password; a refused row on a re-auth or step-up grant is a post-verdict
   denial answered like a wrong code, never 503) writes its audit row(s)
@@ -80,7 +81,9 @@
   Since AUDIT-FAILCLOSED-LOGIN-1 (#4718): a login completed by TOTP / recovery code /
   WebAuthn / passkey / SAML / OIDC commits its session with its login row
   (`mintAuditedLoginSession`), as do SSO JIT provisioning, impersonation start, the
-  setup-link spend, and the invitation accept's account and accept steps (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
+  setup-link spend, and the invitation accept's account and accept steps; a second-factor
+  or passkey login whose row is refused is a post-verdict denial answered and counted like a
+  wrong factor, never 503 (#5098, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`) (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
   `TestCompleteSAML_LoginRowRefused_NoSession`,
   `TestProvisionSSOUser_JITRowRefused_NoAccountAndNoSession`,
   `TestStartImpersonation_RefusedWhenItsRowIsRefused`,
