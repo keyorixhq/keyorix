@@ -1,0 +1,1 @@
+TestGuardsRegistryLiterals_DoNotGrow	internal/core/guards	#5213	new guard: the declared literal of mfaStepUpPurposeAllowlist and bestEffortCallAllowlist has no more elements than its baseline (0); a row is a new file calling a register function
