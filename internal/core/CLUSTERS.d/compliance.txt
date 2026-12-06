@@ -2,6 +2,7 @@
 # One glob per line, matched against the file name (README.md).
 compliance_*.go
 control_framework.go
+transport_certificate.go
 evidence_*.go
 risk_exceptions.go
 data_retention.go

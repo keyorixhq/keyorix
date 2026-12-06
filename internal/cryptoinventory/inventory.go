@@ -25,9 +25,15 @@ type Inputs struct {
 	// rather than the time the database recorded for this DEK.
 	DEKCreatedAtEstimated bool
 	TLS                   []TLSInput
-	Recovery              *RecoveryInput
-	WebAuthnEnabled       bool
-	WebAuthnRPID          string
+	// Transport is the live server certificate of each enabled TLS listener, read
+	// from its certificate source (ADR-126 2.12), for sources whose certificate is
+	// not the listeners' own cert_file (private-ca, byo), or one entry for a source
+	// Keyorix does not hold (proxy). Empty keeps the per-listener TLS entries above
+	// as the only record.
+	Transport       []TransportInput
+	Recovery        *RecoveryInput
+	WebAuthnEnabled bool
+	WebAuthnRPID    string
 	// WebAuthnEnumerated is true when WebAuthnCredentials is the complete list of
 	// stored credentials (possibly empty). False leaves the single generic asset.
 	WebAuthnEnumerated  bool
@@ -83,6 +89,20 @@ type TLSInput struct {
 	AutoCert bool
 }
 
+// TransportInput is the server's own certificate as its certificate source holds it
+// (server.certificates.source). It carries the parsed public certificate only.
+type TransportInput struct {
+	Source string // "private-ca", "byo" or "proxy"
+	// Listener is the listener that serves it ("HTTP" or "gRPC"); empty for proxy.
+	Listener string
+	// Storage says where the certificate and its key live, as locations only.
+	Storage string
+	// Leaf is the served certificate; nil with Err set when it could not be read,
+	// and nil with no Err for proxy, where TLS ends outside Keyorix.
+	Leaf *CertInfo
+	Err  string
+}
+
 // RecoveryInput is the admin recovery key's stored metadata (never the key or its hash).
 type RecoveryInput struct {
 	KeyVersion int
@@ -116,6 +136,18 @@ func Build(in Inputs, p Policy, now time.Time) Inventory {
 		assets = append(assets, a)
 		if warn != "" {
 			inv.Warnings = append(inv.Warnings, warn)
+		}
+	}
+	for _, t := range in.Transport {
+		a, warn, note := transportAsset(t)
+		if a != nil {
+			assets = append(assets, *a)
+		}
+		if warn != "" {
+			inv.Warnings = append(inv.Warnings, warn)
+		}
+		if note != "" {
+			inv.Notes = append(inv.Notes, note)
 		}
 	}
 	switch {
@@ -300,6 +332,30 @@ func tlsAsset(t TLSInput) (Asset, string) {
 	a.Certificate = &info
 	a.Notes = "signed with " + info.SignatureAlgorithm
 	return a, ""
+}
+
+// transportAsset inventories the live server certificate: its algorithm, key size
+// and not-after come from the certificate the listeners serve, not from a file the
+// configuration names. Only public certificate data is used; the key is never a
+// field of the input.
+func transportAsset(t TransportInput) (*Asset, string, string) {
+	if t.Source == "proxy" {
+		return nil, "", "TLS ends at the proxy (server.certificates.source: proxy): Keyorix holds no transport certificate, so none is inventoried."
+	}
+	a := Asset{ID: "tls.transport." + strings.ToLower(t.Listener), Name: "Server transport certificate (" + t.Source + ", " + t.Listener + " listener)", Class: ClassTLSCertificate,
+		Primitive: "signature", Asymmetric: true, Storage: t.Storage}
+	if t.Leaf == nil {
+		a.Algorithm = "unknown"
+		a.Asymmetric = false // unclassifiable: scored by the fail-closed rule
+		a.Notes = "certificate could not be read: " + t.Err
+		return &a, "the server transport certificate of the " + t.Listener + " listener could not be inspected: " + t.Err, ""
+	}
+	a.Algorithm, a.KeySizeBits = t.Leaf.KeyAlgorithm, t.Leaf.KeySizeBits
+	nb, na := t.Leaf.NotBefore, t.Leaf.NotAfter
+	a.CreatedAt, a.ExpiresAt = &nb, &na
+	a.Certificate = t.Leaf
+	a.Notes = "signed with " + t.Leaf.SignatureAlgorithm + "; read from the live certificate source"
+	return &a, "", ""
 }
 
 func webAuthnAsset(rpID string) Asset {

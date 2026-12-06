@@ -1,7 +1,7 @@
 import { formatDateTime } from '../../utils/datetime';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { complianceApi, type CompliancePosture } from '../../services/compliance';
+import { complianceApi, type CompliancePosture, type ControlState } from '../../services/compliance';
 import { apiClient } from '../../services/client';
 import { triggerBlobDownload } from '../../utils';
 import { CryptoInventoryPanel } from './CryptoInventoryPanel';
@@ -209,7 +209,8 @@ const Tile: React.FC<{
     value: React.ReactNode;
     tone?: 'good' | 'warn' | 'bad' | undefined;
     hint?: string | undefined;
-}> = ({ label, value, tone, hint }) => {
+    title?: string | undefined;
+}> = ({ label, value, tone, hint, title }) => {
     let color = 'var(--text-primary)';
     if (tone === 'good') color = 'var(--success)';
     else if (tone === 'warn') color = 'var(--warning)';
@@ -218,6 +219,7 @@ const Tile: React.FC<{
         <div
             className="rounded-lg border px-3 py-2.5"
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-app)' }}
+            title={title}
         >
             <div className="text-lg font-semibold" style={{ color }}>
                 {value}
@@ -295,6 +297,55 @@ function auditChainHeadTone(a: CompliancePosture['auditIntegrity']): 'warn' | 'b
     if (auditChainHeadVerified(a)) return undefined;
     return a.verificationStatus === 'not_proven' ? 'warn' : 'bad';
 }
+
+// The server's transport-certificate control (ADR-126 2.12, internal/core/transport_certificate.go)
+// is judged from the certificate the server serves. A cleartext listener that is only allowed
+// during the upgrade grace period is reported as a Gap whose detail starts with this word, so
+// the tile can say "Deviation" (amber, with the end of the grace period in the detail) instead
+// of the red "Gap" that a finding with no grace period gets.
+const TRANSPORT_CERT_CONTROL_ID = 'transport-certificate';
+const TRANSPORT_DEVIATION_PREFIX = 'DEVIATION';
+
+function transportCertificateTone(c: ControlState): { value: string; tone: 'good' | 'warn' | 'bad' | undefined } {
+    switch (c.status) {
+        case 'pass':
+            return { value: 'Valid', tone: 'good' };
+        case 'gap':
+            return c.detail.startsWith(TRANSPORT_DEVIATION_PREFIX)
+                ? { value: 'Deviation', tone: 'warn' }
+                : { value: 'Gap', tone: 'bad' };
+        case 'unknown':
+            return { value: 'Unknown', tone: 'warn' };
+        default:
+            return { value: 'N/A', tone: undefined };
+    }
+}
+
+const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+// TransportCertificateTile shows the certificate the server itself presents. Its verdict is a
+// row of the control matrix (GET /compliance/controls, the same cached query as the matrix
+// panel), so it needs audit.read; without the row (403, or an older server) no tile is shown.
+const TransportCertificateTile: React.FC = () => {
+    const { data: m } = useQuery({
+        queryKey: ['compliance', 'controls'],
+        queryFn: () => complianceApi.getControls(),
+        staleTime: 60_000,
+        retry: false,
+    });
+    const c = m?.controls.find((x) => x.id === TRANSPORT_CERT_CONTROL_ID);
+    if (!c) return null;
+    const { value, tone } = transportCertificateTone(c);
+    return (
+        <Tile
+            label="Server transport certificate"
+            value={value}
+            tone={tone}
+            hint={clip(c.detail, 110)}
+            title={c.detail}
+        />
+    );
+};
 
 // PosturePanel surfaces the live controls-posture report (GET /compliance/posture).
 // It needs system.read; non-admins get 403 and the panel shows a quiet note rather
@@ -443,6 +494,7 @@ const PosturePanel: React.FC = () => {
                     tone={countTone(p.classification.unclassified, 'warn')}
                 />
                 <Tile label="Open anomalies (NIS2)" value={anomalyValue} tone={anomalyTone} />
+                <TransportCertificateTile />
             </div>
             <div className="px-6 pb-5 pt-1">
                 <h3

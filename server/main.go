@@ -511,6 +511,7 @@ var coreWiringSteps = []coreWiringStep{
 	wireAuditHighWaterWitness,
 	wireWebAuthn,
 	wireLicenseGate,
+	wireTransportCertificate,
 }
 
 // bootRefusals run in this order after the transport-security and clock checks and

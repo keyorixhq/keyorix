@@ -216,6 +216,14 @@ func EvaluateControls(p *CompliancePosture) []ControlState {
 			Frameworks: FrameworkRefs{ISO27001: []string{ctrlA515, "A.8.24"}, SOC2: []string{"CC6.1"}, NIS2: []string{"Art.21(2)(h)"}, ENS: []string{"op.exp.11"}},
 		},
 		{
+			// ADR-126 2.12: the certificate the server itself presents, read from the
+			// live source. A control of its own, never folded into certificate-hygiene.
+			ID: "transport-certificate", Name: "Server transport certificate", Area: "Cryptography",
+			Status:     transportCertificateStatus(p),
+			Detail:     transportCertificateDetail(p),
+			Frameworks: FrameworkRefs{ISO27001: []string{"A.8.20", "A.8.24"}, SOC2: []string{"CC6.1", "CC6.7"}, NIS2: []string{"Art.21(2)(h)"}, DORA: []string{"Art.9"}, ENS: []string{"mp.com.2"}},
+		},
+		{
 			ID: "data-classification", Name: "Secret data classification", Area: "Asset management",
 			Status:     classificationStatus(p),
 			Detail:     classificationDetail(p),
