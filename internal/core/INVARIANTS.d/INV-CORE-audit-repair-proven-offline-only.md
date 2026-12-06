@@ -16,5 +16,6 @@
   `TestRepairRow_Unpinned_Refused`, `TestRepairRow_OriginalHashMismatch_Refused`,
   `TestRepairRow_UnnamedSecondBreak_Refused`, `TestRepairRow_InsideEarlierSeal_Refused`,
   `TestRepairRow_ControlEvent_Refused`, `TestRepairRow_MachineIdentityFromCopy_NotWritten`,
+  `TestRepairRow_MachineIdentityFromCopy_PlanSaysKept`,
   `TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes`
   (SQLite and PostgreSQL), `TestRepairRow_NoOnlineRoute` (`server/admin`).
