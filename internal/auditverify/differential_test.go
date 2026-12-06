@@ -33,6 +33,14 @@ import (
 
 var fixedCheckpointKey = bytes.Repeat([]byte{0x7}, 32)
 
+// productionShapedSQLiteQuery is the part of the production DSN (storage.sqliteDSN) that
+// decides who waits for whom: WAL so a status poll never blocks the full-verification
+// job's result save, and _txlock=immediate so a writer takes its lock at BEGIN and waits
+// for it under the busy timeout. With only a busy timeout on a rollback-journal file a
+// deferred read-then-write returns SQLITE_BUSY at once (the busy handler is never
+// consulted) and strands the job "running"; root-4 failed that way (#5110).
+const productionShapedSQLiteQuery = "?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"
+
 // diffFixture is a real, file-backed SQLite chain built through the actual
 // server write path (store.LocalStorage), plus a KeyorixCore over the same
 // DB handle for checkpoint writes and the "oracle" (online) verification.
@@ -50,11 +58,7 @@ func newDiffFixture(t *testing.T) *diffFixture {
 	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	path := filepath.Join(t.TempDir(), "audit.db")
-	// busy_timeout: without it a second pooled connection (a status poll reading
-	// while the full-verification job saves its result) fails at once with
-	// SQLITE_BUSY, which strands the job "running" and reads as "interrupted".
-	// The production DSN sets the same pragma.
-	db, err := gorm.Open(sqlitedialect.Open(path+"?_pragma=busy_timeout(10000)"), &gorm.Config{})
+	db, err := gorm.Open(sqlitedialect.Open(path+productionShapedSQLiteQuery), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.AuditCheckpoint{}, &models.SystemMetadata{}, &models.LegalHold{}))
 
