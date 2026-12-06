@@ -10,9 +10,11 @@
 #      with only dek.key copied (no manifest) it is refused too; with the whole key set it serves the
 #      same data; the audit chain is VALID on both
 #   4. rotate-kek on A (both stopped), the new key set to B, both serve and verify
-#   5. last, because it can leave the audit chain BROKEN: B started on the pre-rotate-kek key files
-#      with the old passphrase (a replica that missed rotate-kek, issue #4992); a FINDING row is a
-#      result the operator must know about, not a failed walk
+#   5. B started on the pre-rotate-kek key files with the old passphrase (a replica that missed
+#      rotate-kek, issue #4992) is refused at start by the KEK epoch fence and writes no audit
+#      checkpoint or verification state; audit verify --full on A stays VALID. Either one failing
+#      fails the walk (it was a FINDING row before the fence existed). Run last all the same: a
+#      regression leaves the chain BROKEN.
 #
 # Usage: KEYORIX_TEST_PG_DSN=<url of an EMPTY database> DRILL_SERVER_BIN=... DRILL_CLI_BIN=... \
 #        scripts/pg-migration-proof/multireplica.sh
@@ -180,16 +182,22 @@ verify_audit "$A"
 verify_audit "$B"
 rec 4.6 PASS "admin verify-audit with both replicas stopped: VALID from A's and from B's directory"
 
-step "5. a replica that missed rotate-kek: the pre-rotate-kek key files and the OLD passphrase (run last: it can leave the chain BROKEN)"
+step "5. a replica that missed rotate-kek: the pre-rotate-kek key files and the OLD passphrase are refused at start"
 cp -p "$DRILL_DIR/keys.pre-kek/"* "$DRILL_DIR/$B/keys/"
 rc=0
 KEYORIX_MASTER_PASSWORD="$OLD_PW" SRV_TRY_LINGER_FOR='Audit rolling verification|Audit checkpoint written|Audit-checkpoint error|discontinuity' \
     srv_try "$B" "$PB" "$DRILL_SERVER_BIN" || rc=$?
 echo "NOTE B's audit lines while it ran on the old key files: $(grep -E 'Audit|audit' "$DRILL_DIR/$B/try.log" | grep -vE 'durability|scheduler enabled' | cut -c1-200 | tr '\n' '|')"
-if [ "$rc" = 0 ]; then
-    rec 5.1 PASS "B on the old key files with the old passphrase: refused: $(tail -2 "$DRILL_DIR/$B/try.log" | cut -c1-300 | tr '\n' ' ')"
+# The KEK epoch fence (#4992): B must exit at start with a refusal that names rotate-kek and the key
+# files to copy, before its first audit-checkpoint tick could re-sign the verification state.
+if [ "$rc" != 0 ]; then
+    rec 5.1 FAIL "B on the old key files with the old passphrase was NOT refused: it started and served (#4992 regressed)"
+elif ! grep -q 'rotate-kek' "$DRILL_DIR/$B/try.log" || ! grep -q 'kek.salt' "$DRILL_DIR/$B/try.log"; then
+    rec 5.1 FAIL "B exited, but not with the KEK epoch refusal (want rotate-kek and kek.salt named): $(tail -2 "$DRILL_DIR/$B/try.log" | cut -c1-300 | tr '\n' ' ')"
+elif grep -qE 'Audit checkpoint written|Audit rolling verification' "$DRILL_DIR/$B/try.log"; then
+    rec 5.1 FAIL "B was refused only after it wrote audit checkpoint or verification state"
 else
-    rec 5.1 FINDING "B on the old key files with the old passphrase was NOT refused: it started and served (the DEK and its epoch are unchanged, so the DEK-epoch check passes); issue #4992"
+    rec 5.1 PASS "B on the old key files with the old passphrase: refused at start, no audit write: $(grep -m1 'rotate-kek' "$DRILL_DIR/$B/try.log" | cut -c1-300)"
 fi
 cp -p "$DRILL_DIR/$A/keys/"* "$DRILL_DIR/$B/keys/"
 srv_start "$A" "$PA"
@@ -198,7 +206,7 @@ cli "$A" "$PA" audit verify --full >"$DRILL_DIR/r5.2" 2>&1 || rc=$?
 if [ "$rc" = 0 ] && grep -q 'Audit chain: VALID' "$DRILL_DIR/r5.2"; then
     rec 5.2 PASS "audit verify --full on A afterwards: VALID"
 else
-    rec 5.2 FINDING "(#4992) audit verify --full on A afterwards (exit $rc): $(grep -m1 -E 'Audit chain:|reason:|Error' "$DRILL_DIR/r5.2" | cut -c1-120) / $(grep -m1 'reason:' "$DRILL_DIR/r5.2" | cut -c1-260)"
+    rec 5.2 FAIL "(#4992) audit verify --full on A afterwards (exit $rc): $(grep -m1 -E 'Audit chain:|reason:|Error' "$DRILL_DIR/r5.2" | cut -c1-120) / $(grep -m1 'reason:' "$DRILL_DIR/r5.2" | cut -c1-260)"
 fi
 srv_stop "$A"
 
