@@ -31,12 +31,16 @@ import (
 // Verification statuses (spec §4). Valid is reported only for StatusValid.
 // Sealed: everything a valid report requires holds for the rows that remain,
 // but a loss of audit events was accepted (audit_seal.go), so the chain is not
-// whole; it is never reported valid again.
+// whole; it is never reported valid again. Repaired: everything a valid report
+// requires holds, but rows modified after they were written were restored to
+// their certified originals (audit_seal_repair.go): the chain was tampered
+// with, nothing is missing; never valid again. A chain with both reads sealed.
 const (
 	AuditVerifyStatusValid     = "valid"
 	AuditVerifyStatusBroken    = "broken"
 	AuditVerifyStatusNotProven = "not_proven"
 	AuditVerifyStatusSealed    = "sealed"
+	AuditVerifyStatusRepaired  = "repaired"
 )
 
 // Report modes.
@@ -184,6 +188,9 @@ func fullAuditVerifyReport(v *storage.AuditChainVerification) *AuditVerifyReport
 	switch {
 	case !v.Valid:
 		r.Status = AuditVerifyStatusBroken
+	case v.Seals > 0 && v.SealRepairs == v.Seals:
+		r.Status = AuditVerifyStatusRepaired
+		r.StateReason = v.SealReason
 	case v.Seals > 0:
 		r.Status = AuditVerifyStatusSealed
 		r.StateReason = v.SealReason
@@ -429,9 +436,8 @@ func (c *KeyorixCore) applyAuditStateToReport(r *AuditVerifyReport, st *auditVer
 		r.NotProvenReason = "the tail after the latest checkpoint was not fully verified"
 	case st.Seals > 0:
 		// Everything above holds for the rows since the seal; the chain is not
-		// whole (audit_seal.go).
-		r.Status = AuditVerifyStatusSealed
-		r.StateReason = c.auditSealStateText(st)
+		// whole (audit_seal.go), or rows were repaired (audit_seal_repair.go).
+		r.Status, r.StateReason = c.auditSealStateStatus(st)
 	default:
 		r.Status = AuditVerifyStatusValid
 	}

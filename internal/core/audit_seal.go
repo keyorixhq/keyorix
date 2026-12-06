@@ -28,6 +28,13 @@
 // chain is not whole. Key changes carry the row over like the other signed
 // artifacts (audit_key_transition.go: the record names its digest, completion
 // re-signs it under the new key before anything else).
+//
+// The same list holds repair records (v 2, kind "repair", audit_seal_repair.go):
+// a row modified after it was written and put back to its certified original.
+// They share the numbering, MAC, checkpoint binding and state count; their
+// in-chain event is system.audit_row_repaired. A chain whose records are all
+// repairs reads "repaired" (AuditVerifyStatusRepaired), one with any accepted
+// loss "sealed"; never valid.
 package core
 
 import (
@@ -151,6 +158,11 @@ type auditSeal struct {
 	// accepted: a rewrite of them before the acceptance cannot be excluded
 	// (#3802). Absent on records written before it was recorded.
 	Unpinned []AuditSealSpan `json:"unpinned,omitempty"`
+	// Kind, Approver and Rows are set only on a v 2 repair record
+	// (audit_seal_repair.go); a v 1 record is an accepted loss.
+	Kind     string               `json:"kind,omitempty"`
+	Approver string               `json:"approver,omitempty"`
+	Rows     []AuditSealRepairRow `json:"rows,omitempty"`
 
 	payload  []byte
 	kid, mac string
@@ -158,8 +170,11 @@ type auditSeal struct {
 
 func (s *auditSeal) digest() string { return auditDigest(string(s.payload)) }
 
-// lostRange describes the accepted range in messages.
+// lostRange describes the accepted range (or the repaired rows) in messages.
 func (s *auditSeal) lostRange() string {
+	if s.isRepair() {
+		return "audit event(s) " + s.repairedIDs() + " modified after they were written, restored to their certified originals"
+	}
 	lost := "an unmeasured number of events"
 	if s.LostEvents >= 0 {
 		lost = fmt.Sprintf("%d event(s)", s.LostEvents)
@@ -261,9 +276,18 @@ func encodeAuditSeals(recs []*auditSeal) string {
 
 var errAuditSealMalformed = errors.New("the audit_seals record is malformed")
 
-// auditSealShapeValid: at least one loss, gaps in id order, each resuming past
-// the row before it.
+// auditSealShapeValid: a v 2 record is a well-formed repair
+// (auditRepairShapeValid); any other holds at least one loss, gaps in id
+// order, each resuming past the row before it, and nothing of a repair.
+// parseAuditSeals refuses every version but 1 and 2, so a reader that predates
+// a version reads the row as untrusted (BROKEN), never as no seals.
 func auditSealShapeValid(r *auditSeal) bool {
+	if r.V == 2 {
+		return auditRepairShapeValid(r)
+	}
+	if r.Kind != "" || r.Approver != "" || len(r.Rows) > 0 {
+		return false
+	}
 	if len(r.Gaps) == 0 && r.Truncation == nil {
 		return false
 	}
@@ -291,7 +315,7 @@ func parseAuditSeals(val string) ([]*auditSeal, error) {
 			return nil, errAuditSealMalformed
 		}
 		r := &auditSeal{}
-		if err := json.Unmarshal(payload, r); err != nil || r.V != 1 || !auditSealShapeValid(r) {
+		if err := json.Unmarshal(payload, r); err != nil || (r.V != 1 && r.V != 2) || !auditSealShapeValid(r) {
 			return nil, errAuditSealMalformed
 		}
 		r.payload, r.kid, r.mac = payload, parts[2], parts[3]
@@ -349,8 +373,20 @@ var auditSealEventDigestRE = regexp.MustCompile(`\(record ([0-9a-f]{64})\)`)
 
 // auditSealEventText is the description of seal r's in-chain event.
 func auditSealEventText(r *auditSeal) string {
+	if r.isRepair() {
+		return fmt.Sprintf("audit row repaired: seal #%d (record %s), %s, by %s, approved by %s (host user %s): %s",
+			r.Seq, r.digest(), r.lostRange(), r.Operator, r.Approver, r.OSUser, r.Reason)
+	}
 	return fmt.Sprintf("audit loss accepted: seal #%d (record %s), %s, by %s (host user %s): %s",
 		r.Seq, r.digest(), r.lostRange(), r.Operator, r.OSUser, r.Reason)
+}
+
+// auditSealEventType is the in-chain event type that must name record r.
+func auditSealEventType(r *auditSeal) string {
+	if r.isRepair() {
+		return auditRepairEvent
+	}
+	return auditSealEvent
 }
 
 // loadAuditSeals reads and authenticates the seal row, checks it against the
@@ -373,21 +409,24 @@ func (c *KeyorixCore) loadAuditSeals(ctx context.Context) (*auditSealSet, error)
 	} else {
 		set.bind = sealBindingOf(set.recs)
 		c.auditSealSeen = max(c.auditSealSeen, len(set.recs))
+		observeAuditSealRecords(set.recs)
 	}
 	c.auditSealBind, c.auditSealRecs = set.bind, set.recs
 	return set, nil
 }
 
-// auditSealStateText is the reported reason of a sealed state: the seals the
-// last load authenticated (the state load checked their count against it).
-func (c *KeyorixCore) auditSealStateText(st *auditVerifyState) string {
+// auditSealStateStatus is the status and reported reason of a state saved
+// under st.Seals records: the seals the last load authenticated (the state
+// load checked their count against it). When the counts differ it reads
+// sealed, the stricter of the two.
+func (c *KeyorixCore) auditSealStateStatus(st *auditVerifyState) (status, reason string) {
 	c.auditSealMu.Lock()
 	recs := c.auditSealRecs
 	c.auditSealMu.Unlock()
 	if len(recs) == st.Seals {
-		return auditSealText(recs)
+		return auditSealsStatus(recs), auditSealText(recs)
 	}
-	return fmt.Sprintf("the audit chain is sealed: %d loss(es) of audit events were accepted with the checkpoint key; the chain is not whole and is never reported valid again", st.Seals)
+	return AuditVerifyStatusSealed, fmt.Sprintf("the audit chain is sealed: %d loss(es) of audit events (or row repairs) were accepted with the checkpoint key; the chain is not whole and is never reported valid again", st.Seals)
 }
 
 // readAuditSeals is loadAuditSeals without the in-process checks and caching.
@@ -431,8 +470,13 @@ func (c *KeyorixCore) readAuditSeals(ctx context.Context) (*auditSealSet, error)
 		}
 	}
 	for digest, id := range ev.sealNamed {
-		if !auditSealNamed(recs, digest) {
+		if !auditSealNamed(recs, digest, false) {
 			return &auditSealSet{problem: fmt.Sprintf("audit event #%d names an accepted loss the audit_seals record does not hold (the record was replaced)", id)}, nil
+		}
+	}
+	for digest, id := range ev.repairNamed {
+		if !auditSealNamed(recs, digest, true) {
+			return &auditSealSet{problem: fmt.Sprintf("audit event #%d names a row repair the audit_seals record does not hold (the record was replaced)", id)}, nil
 		}
 	}
 	anchor, err := c.loadAuditRetentionAnchor(ctx)
@@ -440,7 +484,11 @@ func (c *KeyorixCore) readAuditSeals(ctx context.Context) (*auditSealSet, error)
 		return nil, fmt.Errorf("failed to load audit chain re-anchor: %w", err)
 	}
 	for i, r := range recs {
-		if _, named := ev.sealNamed[r.digest()]; named {
+		named := ev.sealNamed
+		if r.isRepair() {
+			named = ev.repairNamed
+		}
+		if _, ok := named[r.digest()]; ok {
 			continue
 		}
 		// A sanctioned purge past the seal's surviving head may have removed
@@ -448,16 +496,24 @@ func (c *KeyorixCore) readAuditSeals(ctx context.Context) (*auditSealSet, error)
 		if anchor != nil && anchor.RowID > r.After.HeadID+1 {
 			continue
 		}
-		set := &auditSealSet{recs: recs, problem: fmt.Sprintf("seal #%d has no in-chain %s event: the acceptance did not finish (re-run admin audit accept-loss), or its event was removed", r.Seq, auditSealEvent)}
+		what := "acceptance did not finish (re-run admin audit accept-loss)"
+		if r.isRepair() {
+			what = "repair did not finish"
+		}
+		set := &auditSealSet{recs: recs, problem: fmt.Sprintf("seal #%d has no in-chain %s event: the %s, or its event was removed",
+			r.Seq, auditSealEventType(r), what)}
 		set.pending = i == len(recs)-1
 		return set, nil
 	}
 	return &auditSealSet{recs: recs}, nil
 }
 
-func auditSealNamed(recs []*auditSeal, digest string) bool {
+// auditSealNamed reports whether recs hold a record of the given kind (a
+// repair, or an accepted loss) with digest: an event of one kind naming a
+// record of the other is a replaced record.
+func auditSealNamed(recs []*auditSeal, digest string, repair bool) bool {
 	for _, r := range recs {
-		if r.digest() == digest {
+		if r.digest() == digest && r.isRepair() == repair {
 			return true
 		}
 	}
@@ -515,14 +571,37 @@ func (c *KeyorixCore) auditSealsAuthentic(val string) bool {
 	return true
 }
 
-// auditSealText is the reported reason of a sealed chain.
+// auditSealText is the reported reason of a sealed (or repaired) chain.
 func auditSealText(recs []*auditSeal) string {
 	parts := make([]string, len(recs))
 	for i, r := range recs {
-		parts[i] = fmt.Sprintf("seal #%d at %s by %s: %s (%s)", r.Seq, r.At.UTC().Format(time.RFC3339), r.Operator, r.lostRange(), r.Reason)
+		by := r.Operator
+		if r.isRepair() {
+			by += ", approved by " + r.Approver
+		}
+		parts[i] = fmt.Sprintf("seal #%d at %s by %s: %s (%s)", r.Seq, r.At.UTC().Format(time.RFC3339), by, r.lostRange(), r.Reason)
+	}
+	if auditSealsStatus(recs) == AuditVerifyStatusRepaired {
+		return "the audit chain is repaired: audit events modified after they were written were restored to their certified originals with the checkpoint key (" +
+			strings.Join(parts, "; ") + "). Every row verifies; the chain was tampered with and is never reported valid again; the modified bytes are kept in the seal record (docs/operator/audit-chain-break-runbook.md)"
 	}
 	return "the audit chain is sealed: a loss of audit events was accepted with the checkpoint key (" + strings.Join(parts, "; ") +
 		"). The rows that remain verify; the chain is not whole and is never reported valid again (docs/operator/audit-chain-break-runbook.md)"
+}
+
+// auditSealsStatus is the status a verified chain under recs reads: repaired
+// when every record is a repair, sealed when any is an accepted loss (it
+// outranks a repair), valid without records.
+func auditSealsStatus(recs []*auditSeal) string {
+	if len(recs) == 0 {
+		return AuditVerifyStatusValid
+	}
+	for _, r := range recs {
+		if !r.isRepair() {
+			return AuditVerifyStatusSealed
+		}
+	}
+	return AuditVerifyStatusRepaired
 }
 
 // sealedWalkBroken marks v broken at id with reason.
@@ -553,9 +632,23 @@ func (c *KeyorixCore) walkAuditChain(ctx context.Context, seg storage.AuditChain
 	if err != nil {
 		return nil, err
 	}
+	if out.Valid {
+		id, why, err := c.auditRepairedRowsProblem(ctx, set.recs)
+		if err != nil {
+			return nil, err
+		}
+		if why != "" {
+			return sealedWalkBroken(out, id, why), nil
+		}
+	}
 	if out.Valid && len(set.recs) > 0 {
 		out.Seals = len(set.recs)
 		out.SealReason = auditSealText(set.recs)
+		for _, r := range set.recs {
+			if r.isRepair() {
+				out.SealRepairs++
+			}
+		}
 	}
 	return out, nil
 }

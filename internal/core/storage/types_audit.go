@@ -220,9 +220,13 @@ type AuditChainVerification struct {
 	// `admin audit accept-loss`) the core's walk stepped over; SealReason
 	// describes them. Valid with Seals > 0 means the rows that remain verify
 	// and the chain is NOT whole: every report shows it as "sealed", never as
-	// valid. Never set by the storage layer.
-	Seals      int
-	SealReason string
+	// valid. Never set by the storage layer. SealRepairs is how many of them
+	// are row repairs (internal/core/audit_seal_repair.go): with SealRepairs ==
+	// Seals the chain reads "repaired" (every row verifies, some were modified
+	// and restored), never valid either.
+	Seals       int
+	SealRepairs int
+	SealReason  string
 }
 
 // AuditChainAnchor is an authenticated re-anchor point for VerifyAuditChain's
