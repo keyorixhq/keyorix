@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -24,16 +25,44 @@ import (
 
 const scanLocationProbe = "SELECT '2024-03-10 23:30:15.123456+00'::timestamptz, '2024-03-10 23:30:15.123456'::timestamp"
 
-// withHostZone makes time.Local a non-UTC zone for the test, as TZ=<zone> does
-// for a process started with it.
-func withHostZone(t *testing.T, name string) *time.Location {
+// scanLocationChildEnv marks a subprocess of this test binary started with
+// TZ=<zone>; its value is the zone. No test assigns time.Local (a process-wide
+// global, FLAKE-TZ-1): a host zone is a real TZ=<zone> process, as in
+// server/admin/backup_restore_tz_test.go.
+const scanLocationChildEnv = "KEYORIX_TEST_SCAN_LOCATION_TZ_CHILD"
+
+// inHostZone returns true when the test body should run now: in the subprocess
+// started under TZ=zone, after checking that the runtime adopted it as
+// time.Local. In the parent it re-executes the binary for test `name` with
+// TZ=zone, requires that the test ran and passed there, and returns false.
+func inHostZone(t *testing.T, name, zone string) bool {
 	t.Helper()
-	loc, err := time.LoadLocation(name)
+	if got := os.Getenv(scanLocationChildEnv); got != "" {
+		require.Equal(t, zone, got)
+		want, err := time.LoadLocation(zone)
+		require.NoError(t, err)
+		ref := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
+		_, gotOff := ref.In(time.Local).Zone()
+		_, wantOff := ref.In(want).Zone()
+		require.Equal(t, wantOff, gotOff, "subprocess time.Local does not match TZ=%s", zone)
+		return true
+	}
+	exe, err := os.Executable()
 	require.NoError(t, err)
-	prev := time.Local
-	time.Local = loc
-	t.Cleanup(func() { time.Local = prev })
-	return loc
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "TZ=") && !strings.HasPrefix(kv, scanLocationChildEnv+"=") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "TZ="+zone, scanLocationChildEnv+"="+zone)
+	cmd := exec.Command(exe, "-test.run=^"+name+"$", "-test.v", "-test.count=1")
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "subprocess TZ=%s failed:\n%s", zone, out)
+	require.Contains(t, string(out), "--- PASS: "+name+" ", "subprocess TZ=%s did not run %s:\n%s", zone, name, out)
+	require.NotContains(t, string(out), "--- SKIP", "subprocess TZ=%s skipped:\n%s", zone, out)
+	return false
 }
 
 func scanLocationPGDSN(t *testing.T) string {
@@ -102,7 +131,9 @@ var scanLocationInstant = time.Date(2024, 3, 10, 23, 30, 15, 123456000, time.UTC
 // timestamptz back in UTC, on both pools.
 func TestPostgresScanLocation_TimestamptzIsUTCWhenDSNNamesNoZone(t *testing.T) {
 	dsn := scanLocationPGDSN(t)
-	withHostZone(t, "America/Los_Angeles")
+	if !inHostZone(t, "TestPostgresScanLocation_TimestamptzIsUTCWhenDSNNamesNoZone", "America/Los_Angeles") {
+		return
+	}
 
 	for name, probe := range map[string]func(*testing.T, string, string) (time.Time, time.Time){
 		"request pool": probeRequestPool,
@@ -122,7 +153,9 @@ func TestPostgresScanLocation_TimestamptzIsUTCWhenDSNNamesNoZone(t *testing.T) {
 // zone, timestamptz is untouched (time.Local). It must stay exactly this.
 func TestPostgresScanLocation_DSNWithZoneIsUnchanged(t *testing.T) {
 	dsn := scanLocationPGDSN(t)
-	host := withHostZone(t, "America/Los_Angeles")
+	if !inHostZone(t, "TestPostgresScanLocation_DSNWithZoneIsUnchanged", "America/Los_Angeles") {
+		return
+	}
 	zoned := dsnWithZone(t, dsn, "Europe/Berlin")
 	berlin, err := time.LoadLocation("Europe/Berlin")
 	require.NoError(t, err)
@@ -134,7 +167,7 @@ func TestPostgresScanLocation_DSNWithZoneIsUnchanged(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tstz, ts := probe(t, zoned, "")
 			require.True(t, scanLocationInstant.Equal(tstz))
-			require.Equal(t, host.String(), tstz.Location().String(), "timestamptz stays in the host zone, as before")
+			require.Equal(t, time.Local.String(), tstz.Location().String(), "timestamptz stays in the host zone, as before")
 			require.Equal(t, berlin.String(), ts.Location().String(), "timestamp is read in the DSN's zone")
 			require.Equal(t, "2024-03-10 23:30:15.123456", ts.Format("2006-01-02 15:04:05.000000"))
 		})
