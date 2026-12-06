@@ -6,7 +6,7 @@ scenario scripts.
 | | Command | Needs | Verified |
 |---|---|---|---|
 | Native (host binaries) | `scripts/demo/native-up.sh` | Go, python3, openssl; `pnpm` for the web UI | SQLite and PostgreSQL |
-| Container (air-gapped image) | `scripts/demo/up.sh` | Docker | not re-run in this change (pending e2e VM) |
+| Container (air-gapped image) | `scripts/demo/up.sh` (https, its own private CA) | Docker | not re-run in this change (pending e2e VM) |
 
 Both seed the same calm org through the public API and CLI only (`scripts/demo/seed.sh`). The
 step-by-step presenter walk through the UI is `docs/demo/GOLDEN-PATH.md`; this page adds the live
@@ -16,6 +16,7 @@ anomaly demo and the scenario catalogue.
 
 ```sh
 scripts/demo/native-up.sh              # SQLite, http://127.0.0.1:18490
+scripts/demo/native-up.sh --tls        # SQLite, https://127.0.0.1:18490 (as the container serves it)
 ```
 
 For PostgreSQL give the server a database (the DSN travels in the environment, never on a command
@@ -52,6 +53,59 @@ address), break-glass is on, a local stand-in CI issuer is trusted for the OIDC 
 dynamic-secret sweeper runs every 10 seconds with a loopback PostgreSQL allowed as a target even
 without TLS (the dynamic-credentials scenario's database). None of this is a production
 recommendation.
+
+### HTTPS: the container demo, and `native-up.sh --tls`
+
+`scripts/demo/up.sh` serves **https://localhost:8080** (`KEYORIX_DEMO_PORT` moves it) straight
+from the container, with the server's own private CA (ADR-126 `private-ca`): the container runs
+`admin init --certificates private-ca --name keyorix-demo --root-key discard`, and at its first
+start the server creates a CA for `keyorix-demo` (the container hostname) plus `localhost`,
+`127.0.0.1` and `::1`, which is how the published port is reached. The root key is discarded at
+creation (the explicit opt-in: a throwaway demo keeps no root copy; a new demo is a new CA). No
+proxy, no cleartext listener, and the demo seed is the same.
+
+`up.sh` exports the CA certificate from the container (`docker exec ... admin tls status
+--ca-pem`, a local read) to `.demo-2-cli-home/demo-ca.pem` and prints its SHA-256 fingerprint,
+which matches the `CA fingerprint` line of the server's banner (`docker logs keyorix-demo`). Every
+client verifies against it, never with `-k`:
+
+```sh
+curl --cacert .demo-2-cli-home/demo-ca.pem https://localhost:8080/health
+export KEYORIX_CA_FILE=$PWD/.demo-2-cli-home/demo-ca.pem        # the CLI
+scripts/demo/check.sh --url https://localhost:8080 --no-ui      # finds the CA itself (or --ca-file FILE)
+```
+
+A demo volume from before this change (cleartext behind `source: proxy`) is not converted: the
+container stops with a message saying so; run `scripts/demo/down.sh --wipe` and `up.sh` again.
+
+`scripts/demo/native-up.sh --tls` does the same on host binaries (SQLite only): the secure config
+with `private-ca` for `localhost` on the loopback bind, `https://127.0.0.1:18490`, the CA in
+`.demo-native/ca.pem`, recorded as `DEMO_CA_FILE` in `state.env` so `check.sh --url` and the
+scenario scripts verify against it. Without `--tls` the native demo stays the cleartext
+DEV-ONLY one on loopback.
+
+#### Trusting the demo CA in the browser
+
+A browser does not know the demo CA, so until you trust it the presenter sees a certificate
+warning on `https://localhost:8080`. Trust it once per demo (each `down.sh --wipe` + `up.sh`
+makes a new CA: remove the old one, add the new one), from the checkout:
+
+| | Add | Remove after the demo |
+|---|---|---|
+| macOS (Safari, Chrome, Edge) | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain .demo-2-cli-home/demo-ca.pem` | `sudo security delete-certificate -c "Keyorix Private CA Root" /Library/Keychains/System.keychain` |
+| Windows (Chrome, Edge) | elevated prompt: `certutil -addstore -f Root demo-ca.pem` | `certutil -delstore Root "Keyorix Private CA Root"` |
+| Debian / Ubuntu (system tools) | `sudo cp .demo-2-cli-home/demo-ca.pem /usr/local/share/ca-certificates/keyorix-demo.crt && sudo update-ca-certificates` | `sudo rm /usr/local/share/ca-certificates/keyorix-demo.crt && sudo update-ca-certificates --fresh` |
+| Chrome / Chromium on Linux | `certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n keyorix-demo -i .demo-2-cli-home/demo-ca.pem` (libnss3-tools) | `certutil -d sql:$HOME/.pki/nssdb -D -n keyorix-demo` |
+| Firefox (own store) | Settings > Privacy & Security > Certificates > View Certificates > Authorities > Import, tick "Trust this CA to identify websites" | the same dialog, select "Keyorix Private CA Root", Delete or Distrust |
+
+Then restart the browser. What trusting it means: the CA carries critical name constraints, so it
+can vouch only for `keyorix-demo`, `localhost`, `127.0.0.1` and `::1`, never for another site, and
+its root key no longer exists. Its issuer key does: it lives in the demo volume, encrypted under
+the demo's fixed, public master passphrase, so anyone who can read that volume can sign a
+`localhost` certificate your browser accepts while the CA is installed. Remove it after the demo.
+
+No name avoids the warning offline: a name with a publicly trusted certificate needs the internet
+(ACME) or a certificate from your organisation's CA, which this throwaway demo does not use.
 
 One side effect of the 15-second cadence: every detector pass writes an
 `admin_job.anomaly_alerts_run` audit row (actor `system`), four rows a minute with nobody using

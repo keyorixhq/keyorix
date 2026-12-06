@@ -18,9 +18,12 @@ failed=0
 # permitted" for a process of another user; ps still sees it).
 alive() { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }
 
-# answers_health: the URL native-up.sh recorded in server.url still serves /health.
+# answers_health: the URL native-up.sh recorded in server.url still serves /health
+# (verified against the demo's CA when native-up.sh --tls exported one; never -k).
 answers_health() {
-  [ -s "$WORK/server.url" ] && curl -s -o /dev/null --max-time 3 "$(cat "$WORK/server.url")/health"
+  local ca=()
+  [ ! -s "$WORK/ca.pem" ] || ca=(--cacert "$WORK/ca.pem")
+  [ -s "$WORK/server.url" ] && curl ${ca[@]+"${ca[@]}"} -s -o /dev/null --max-time 3 "$(cat "$WORK/server.url")/health"
 }
 
 if [ -f "$WORK/server.pid" ]; then
