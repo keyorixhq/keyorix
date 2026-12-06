@@ -271,6 +271,7 @@ its `user.updated` row to the owed record and adds
 | Lease renew | `RenewLease` | `dynamic_lease.renewed` | fail closed; the target is renewed back on refusal |
 | Membership invite / transition / failed-activation revert | `inviteMemberWithMode`, `TransitionMembership`, `revertFailedActivation` | `membership.*` | fail closed; to revoked and the revert owed |
 | Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; delete owed unless it removes the connector's last grant |
+| Passkey removal (#5099, AUTH-OUTAGE-DEC-1) | `DeleteWebAuthnCredential` | `webauthn.credential_removed` | owed unless it removes the account's last passkey (WebAuthn off), which stays fail closed |
 | Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
 | Audit chain re-encoding | `MigrateAuditChainEncoding` | `audit.chain_migrated` | fail closed (migration nested in the transaction) |
 | Retention purges | `PurgeExpiredSoftDeletes`, `PurgeExpiredComplianceRecords`, `PruneLoginAttempts` | `data.purged`, `data.retention_purged`, `data.login_attempts_pruned` | fail closed |
@@ -285,7 +286,10 @@ post-commit discards are listed one per file, with their reason, in
 
 A login refused because its row could not be written answers `503 audit_unavailable`
 (the SSO/SAML callbacks put the same sentence in the redirect fragment; the public
-setup-link endpoint answers like a dead link and the link stays usable).
+setup-link endpoint answers like a dead link and the link stays usable). The exception
+is a login completed by a second factor or a passkey (#5098, AUTH-OUTAGE-DEC-1): the
+refusal comes after the factor matched, so it is answered and counted exactly like a
+wrong factor (401, same body; `ErrLoginPostVerdict`), and a TOTP step goes back.
 
 | Change | Function | Row(s) | Shape |
 |---|---|---|---|
