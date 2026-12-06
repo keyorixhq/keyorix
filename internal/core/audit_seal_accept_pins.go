@@ -121,7 +121,7 @@ func (c *KeyorixCore) auditLossCheckPins(ctx context.Context, f *auditLossFindin
 			continue // lost (inside a named gap or truncation) or purged
 		}
 		if hash != p.Hash {
-			return nil, auditLossRefused("audit event #%d differs from the hash %s certified (hash %s, now %s): it was rewritten after it was certified, which is tampering, not a row loss; investigate",
+			return nil, auditLossRefused("audit event #%d differs from the hash %s certified (hash %s, now %s): it was rewritten after it was certified, which is tampering, not a row loss; investigate (see admin audit repair-row)",
 				p.ID, p.Source, shortHash(p.Hash), shortHash(hash))
 		}
 		held = append(held, p.ID)

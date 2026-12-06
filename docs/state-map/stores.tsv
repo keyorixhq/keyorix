@@ -177,6 +177,7 @@ scripts/powercut/main.go (os.OpenFile)	file_write	scripts/powercut	1
 scripts/refactor/coretestclass/main.go (os.WriteFile)	file_write	scripts/refactor/coretestclass	1
 server/admin/audit_export_checkpoint.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_export_checkpoint_key.go (os.OpenFile)	file_write	server/admin	1
+server/admin/audit_repair_row_original.go (os.OpenFile)	file_write	server/admin	1
 server/admin/backup.go (os.OpenFile)	file_write	server/admin	1
 server/admin/backup.go (os.WriteFile)	file_write	server/admin	1
 server/admin/init.go (os.OpenFile)	file_write	server/admin	2
