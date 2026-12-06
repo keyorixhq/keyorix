@@ -20345,8 +20345,8 @@ type RevokeProjectInvitationResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *struct {
-		Data    *interface{} `json:"data"`
-		Message *string      `json:"message,omitempty"`
+		Data    *map[string]interface{} `json:"data"`
+		Message *string                 `json:"message,omitempty"`
 	}
 	JSON401 *Error
 	JSON403 *Error
@@ -32339,8 +32339,8 @@ func ParseRevokeProjectInvitationResponse(rsp *http.Response) (*RevokeProjectInv
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
-			Data    *interface{} `json:"data"`
-			Message *string      `json:"message,omitempty"`
+			Data    *map[string]interface{} `json:"data"`
+			Message *string                 `json:"message,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
