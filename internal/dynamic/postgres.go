@@ -162,7 +162,8 @@ func parsePostgresAdminDSN(adminDSN string) (*pgx.ConnConfig, error) {
 		if strings.Contains(err.Error(), "ConnStringAllowedKeys") {
 			return nil, &dsn.ForbiddenOptionError{Backend: "postgres", Option: "?", Reason: "allowed options are " + strings.Join(postgresAdminDSNKeys, ", ")}
 		}
-		return nil, fmt.Errorf("connect to target: %w", err)
+		// pgx's error quotes the DSN; only a reason class leaves here.
+		return nil, fmt.Errorf("connect to target: %w", PostgresDSNParseError(err))
 	}
 
 	// Did the DSN itself set a password? The same parse with "password" left out
@@ -210,7 +211,8 @@ func postgresDSNOwnPassword(adminDSN string) (string, error) {
 	if strings.HasPrefix(adminDSN, "postgres://") || strings.HasPrefix(adminDSN, "postgresql://") {
 		u, err := url.Parse(adminDSN)
 		if err != nil {
-			return "", err
+			// url.Error quotes the whole URL.
+			return "", &DSNParseError{Backend: "postgresql", Reason: genericDSNParseReason}
 		}
 		u.Fragment, u.RawFragment = "", ""
 		if u.RawQuery != "" {
@@ -224,7 +226,7 @@ func postgresDSNOwnPassword(adminDSN string) (string, error) {
 	keys := append(slices.Clone(postgresAdminDSNKeys), "passfile")
 	c, err := pgconn.ParseConfigWithOptions(probe, pgconn.ParseConfigOptions{ConnStringAllowedKeys: keys})
 	if err != nil {
-		return "", err
+		return "", PostgresDSNParseError(err)
 	}
 	return c.Password, nil
 }
