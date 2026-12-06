@@ -30,7 +30,9 @@ package core
 //     PostgreSQL with KEYORIX_TEST_PG_DSN), behaves as its declared mode: the first
 //     entry commits with its row owed, or is refused and leaves nothing behind; a
 //     later entry (or a replacement) of a set whose first entry is owed fails
-//     closed.
+//     closed. Removing the LAST entry reopens the set to everyone, so each set's
+//     remove-to-empty path fails closed whatever its create mode (the schedule
+//     delete was fail-open, REVIEW-5207-DEEP-1 MEDIUM-1).
 //
 // Not covered: config-only lists (membership.domain_allowlist, connect and
 // auto_rotation allowed_refs) have no runtime create path; a restriction embedded
@@ -73,6 +75,10 @@ type emptyMeansOpenSet struct {
 	// entry to a non-empty set, nil when the set holds one entry at most and its
 	// create cannot run twice (a second legal hold is refused, not added).
 	first, later func(w *govWorld, tag string) govTarget
+	// remove deletes the set's last entry (the set is empty after): it reopens the
+	// set to everyone and always fails closed. removeEvent is its audit event.
+	remove      func(w *govWorld, tag string) govTarget
+	removeEvent string
 }
 
 var emptyMeansOpenSets = []emptyMeansOpenSet{
@@ -80,23 +86,27 @@ var emptyMeansOpenSets = []emptyMeansOpenSet{
 		model: "ConnectRefGrant", create: "CreateConnectRefGrant", mode: emptyOpenFailClosed, eventType: EventConnectRefGrantCreate,
 		why:   "the first grant scopes the connector for its owners but opens ADR-082 delegation to every non-owning holder of the role (#5067)",
 		first: connectGrantTarget(false), later: connectGrantTarget(true),
+		remove: connectGrantRemoveLast, removeEvent: EventConnectRefGrantDelete,
 	},
 	{
 		model: "SecretAccessSchedule", create: "SetSecretSchedule", mode: emptyOpenFirstOwed, eventType: "secret.schedule_set",
 		why:   "no schedule = readable at any time; the first schedule only narrows, a replacement may widen the window",
 		first: scheduleSetTarget(false), later: scheduleSetTarget(true),
+		remove: scheduleDeleteTarget, removeEvent: scheduleDeletedEvent,
 	},
 	{
 		model: "SoDPolicy", create: "CreateSoDPolicy", mode: emptyOpenFailClosed, eventType: EventSoDPolicyCreated,
 		why: "a policy only refuses future grants (narrows), but INV-CORE-security-mutation-audit-same-tx lists SoD policy create " +
 			"as a fail-closed preventive-control change; ask audit-connect-failclosed-1-sod-create-mode",
 		first: sodPolicyTarget(false), later: sodPolicyTarget(true),
+		remove: sodPolicyRemoveLast, removeEvent: EventSoDPolicyDeleted,
 	},
 	{
 		model: "LegalHold", create: "PlaceLegalHold", mode: emptyOpenFailClosed, eventType: EventLegalHoldPlaced,
 		why: "a hold only refuses purges and deletes (narrows), but INV-CORE-security-mutation-audit-same-tx lists legal hold place " +
 			"as fail-closed; ask audit-connect-failclosed-1-legal-hold-place-mode",
-		first: legalHoldTarget,
+		first:  legalHoldTarget,
+		remove: legalHoldLift, removeEvent: EventLegalHoldLifted,
 	},
 }
 
@@ -219,6 +229,12 @@ func TestEmptyMeansOpenCreatePaths_DeclaredModeHolds(t *testing.T) {
 			if s.later != nil {
 				kinds = append(kinds, govRowKind{name: s.model + "/later", eventType: s.eventType, setup: s.later})
 			}
+			if s.remove == nil || s.removeEvent == "" {
+				g.Errorf("%s declares no remove-to-empty path: removing its last entry reopens the set to everyone, "+
+					"so name the core delete and its event and keep it fail closed", s.model)
+				continue
+			}
+			kinds = append(kinds, govRowKind{name: s.model + "/remove", eventType: s.removeEvent, setup: s.remove})
 		}
 		runGovRowKinds(t, kinds)
 	})
@@ -320,5 +336,42 @@ func legalHoldTarget(w *govWorld, tag string) govTarget {
 		committed: func() bool {
 			return w.count(&models.LegalHold{}, "reason = ? AND released = ?", reason, false) == 1
 		},
+	}
+}
+
+// connectGrantRemoveLast deletes the only ref-grant of the world's "gov"
+// connector, which leaves it readable by every owner.
+func connectGrantRemoveLast(w *govWorld, tag string) govTarget {
+	w.connectWorld()
+	require.NoError(w.t, w.f.dbA.Where("connector = ?", "gov").Delete(&models.ConnectRefGrant{}).Error)
+	g := &models.ConnectRefGrant{RoleID: w.viewerRoleID(), Connector: "gov", RefPrefix: "last-" + tag + "/"}
+	require.NoError(w.t, w.f.dbA.Create(g).Error)
+	return govTarget{
+		mutate:    func() error { return w.c.DeleteConnectRefGrant(w.ctx, w.f.adminID, g.ID) },
+		committed: func() bool { return w.count(&models.ConnectRefGrant{}, "id = ?", g.ID) == 0 },
+	}
+}
+
+// sodPolicyRemoveLast deletes the deployment's only SoD policy.
+func sodPolicyRemoveLast(w *govWorld, tag string) govTarget {
+	require.NoError(w.t, w.f.dbA.Where("1 = 1").Delete(&models.SoDPolicy{}).Error)
+	p := &models.SoDPolicy{Name: "last-" + tag, PermissionA: "secrets.read", PermissionB: "secrets." + tag,
+		CreatedBy: w.f.adminID, CreatedAt: w.c.now()}
+	require.NoError(w.t, w.f.dbA.Create(p).Error)
+	return govTarget{
+		mutate:    func() error { return w.c.DeleteSoDPolicy(w.ctx, w.f.adminID, p.ID) },
+		committed: func() bool { return w.count(&models.SoDPolicy{}, "id = ?", p.ID) == 0 },
+	}
+}
+
+// legalHoldLift lifts the deployment's only legal hold, placed by the fixture
+// admin after releasing any active one.
+func legalHoldLift(w *govWorld, tag string) govTarget {
+	require.NoError(w.t, w.f.dbA.Model(&models.LegalHold{}).Where("released = ?", false).Update("released", true).Error)
+	h := &models.LegalHold{Reason: "last " + tag, PlacedBy: w.f.adminID, PlacedAt: w.c.now()}
+	require.NoError(w.t, w.f.dbA.Create(h).Error)
+	return govTarget{
+		mutate:    func() error { return w.c.LiftLegalHold(w.ctx, w.f.adminID, "lift "+tag) },
+		committed: func() bool { return w.count(&models.LegalHold{}, "id = ? AND released = ?", h.ID, true) == 1 },
 	}
 }

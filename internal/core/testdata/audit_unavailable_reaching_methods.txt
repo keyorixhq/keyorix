@@ -70,6 +70,7 @@ DeleteNotificationChannel
 DeleteOIDCBinding
 DeleteRotationPolicy
 DeleteSecret
+DeleteSecretSchedule
 DeleteSecretWithPermissionCheck
 DeleteSoDPolicy
 DeleteWebAuthnCredential
