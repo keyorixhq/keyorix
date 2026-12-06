@@ -776,8 +776,11 @@ after the break is not notarised: decide soon.
    - a JSON row export: one object, an array or NDJSON, with `audit_events` rows keyed by Go field
      names, or the canonical form a repair record keeps.
 
-   The copy's own trust does not matter: the row must recompute (`store.ComputeAuditEntryHash`) to
-   the hash a signed artifact certified for it. That artifact is a checkpoint, the high-water mark,
+   The copy's own trust does not matter for the columns the entry hash covers: the row must
+   recompute (`store.ComputeAuditEntryHash`) to the hash a signed artifact certified for it. The
+   hash does not cover `machine_identity_id` or `request_id`, so no copy proves them: the row keeps
+   its current values, and the plan names a `machine_identity_id` the copy holds differently
+   ("kept ...: the copy holds ..."). Check that column against your own records. That artifact is a checkpoint, the high-water mark,
    the verification state, the retention anchor, the host witness or an earlier seal. It certifies
    either the row itself, or a row further up when the next row's `prev_hash` links to the
    original. The command refuses, and writes nothing, when:
@@ -803,10 +806,10 @@ after the break is not notarised: decide soon.
 
    It writes in this order: the repair record, the original bytes, the event, a fresh checkpoint
    and high-water mark, and the verification state. If it stops part way, the chain reads broken
-   until the repair is completed. Run it again without `--confirm` and read the plan (pass the
-   same `--original` and `--modified-id` if a row is not restored yet). Then, only if you started
-   that repair, complete it with `--resume-seal <digest> --confirm`. `accept-loss` does not
-   complete a repair record. A `rotate-kek` or `migrate-provider` carries the record over.
+   until the repair is completed. Run it again without `--confirm`, with the same `--original` and
+   `--modified-id` (the plan needs them even when every row is restored), and read the plan. Then,
+   only if you started that repair, complete it with `--resume-seal <digest> --confirm`.
+   `accept-loss` does not complete a repair record. A `rotate-kek` or `migrate-provider` carries the record over.
    `scripts/drills/repair-row.sh` runs the whole path with the real binaries.
 
 ## 8. Gaps in the product today

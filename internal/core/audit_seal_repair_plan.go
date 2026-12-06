@@ -65,6 +65,10 @@ type AuditRowRepairPlanRow struct {
 	Modified, Original *models.AuditEvent
 	Restored           bool
 	Fields             []AuditRowFieldDiff
+	// Kept lists the columns the entry hash does not cover where the copy
+	// differs from the row (machine_identity_id): no copy proves them, so the
+	// row keeps its current value and Original carries it too.
+	Kept []AuditRowFieldDiff
 }
 
 // AuditRowRepairPlan is what repair-row will write, for the operator to
@@ -113,9 +117,12 @@ func (p *AuditRowRepairPlan) Describe() []string {
 			out = append(out, "    already carries its certified hash (restored before the stop)")
 			continue
 		}
-		out = append(out, fmt.Sprintf("    current (modified) entry_hash %s, original recomputes to %s", shortHash(r.Modified.EntryHash), shortHash(r.CertifiedHash)))
+		out = append(out, fmt.Sprintf("    current (modified) entry_hash %q, original recomputes to %s", shortHash(r.Modified.EntryHash), shortHash(r.CertifiedHash)))
 		for _, d := range r.Fields {
 			out = append(out, fmt.Sprintf("    %-20s current %s", d.Field, d.Current), fmt.Sprintf("    %-20s original %s", "", d.Original))
+		}
+		for _, d := range r.Kept {
+			out = append(out, fmt.Sprintf("    %-20s kept %s: the copy holds %s, but the entry hash does not cover it, so the copy does not prove it", d.Field, d.Current, d.Original))
 		}
 	}
 	out = append(out, "After this the chain reads REPAIRED (verify-audit exit 5, status repaired), never VALID: it was tampered with.",
@@ -258,7 +265,27 @@ func (c *KeyorixCore) auditRepairCandidate(ctx context.Context, f *auditLossFind
 		return nil, auditRepairRefused("audit event #%d is audit control evidence in the original copy (%s): it is never repaired by this command", id, orig.EventType)
 	}
 	o := *orig
-	return &AuditRowRepairPlanRow{ID: id, Modified: row, Original: &o}, nil
+	return &AuditRowRepairPlanRow{ID: id, Modified: row, Original: &o, Kept: keepUnprovenColumns(&o, row)}, nil
+}
+
+// keepUnprovenColumns sets o's machine_identity_id, which the entry hash does
+// not cover (store.ComputeAuditEntryHash), to the current row's: the hash match
+// proves every other column of the copy, never this one, so a repair does not
+// write it (request_id likewise; it is never read from a copy). It returns the
+// copy's value when it differs, for the plan.
+func keepUnprovenColumns(o, row *models.AuditEvent) []AuditRowFieldDiff {
+	uptr := func(p *uint) string {
+		if p == nil {
+			return "null"
+		}
+		return strconv.FormatUint(uint64(*p), 10)
+	}
+	cur, copied := uptr(row.MachineIdentityID), uptr(o.MachineIdentityID)
+	o.MachineIdentityID = row.MachineIdentityID
+	if cur == copied {
+		return nil
+	}
+	return []AuditRowFieldDiff{{Field: "machine_identity_id", Current: cur, Original: copied}}
 }
 
 // auditRepairNext is the row after id (nil at the head).
@@ -459,8 +486,8 @@ func auditRowFieldDiffs(m, o *models.AuditEvent) []AuditRowFieldDiff {
 		{"impersonation", strconv.FormatBool(m.Impersonation), strconv.FormatBool(o.Impersonation)},
 		{"actor_type", strconv.Quote(m.ActorType), strconv.Quote(o.ActorType)},
 		{"machine_identity_id", uptr(m.MachineIdentityID), uptr(o.MachineIdentityID)},
-		{"prev_hash", m.PrevHash, o.PrevHash},
-		{"entry_hash", m.EntryHash, o.EntryHash},
+		{"prev_hash", strconv.Quote(m.PrevHash), strconv.Quote(o.PrevHash)},
+		{"entry_hash", strconv.Quote(m.EntryHash), strconv.Quote(o.EntryHash)},
 	}
 	var out []AuditRowFieldDiff
 	for _, p := range pairs {
@@ -525,6 +552,7 @@ func (c *KeyorixCore) planAuditRowRepairResume(ctx context.Context, f *auditLoss
 		}
 		o := *orig
 		o.EntryHash = rr.CertifiedHash
+		pr.Kept = keepUnprovenColumns(&o, row)
 		pr.Original = &o
 		pr.Fields = auditRowFieldDiffs(row, &o)
 		plan.Rows = append(plan.Rows, pr)

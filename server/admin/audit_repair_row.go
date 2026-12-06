@@ -74,7 +74,9 @@ It verifies first and refuses, writing nothing:
 pg_dump (pg_restore -f converts a custom-format one), or a JSON row export (one
 object, an array or NDJSON; audit_events rows keyed by Go field names, or the
 canonical form a repair record keeps). The copy's own trust does not matter: the
-hash match is the proof. Its SHA-256 is recorded.
+hash match is the proof for every column the entry hash covers. It does not cover
+machine_identity_id or request_id, so those keep their current values (the plan
+names a machine_identity_id the copy holds differently). Its SHA-256 is recorded.
 
 It prints, per row, the certified hash and the artifact that pins it, the current
 (modified) and the original bytes field by field, and writes nothing without
@@ -82,9 +84,8 @@ It prints, per row, the certified hash and the artifact that pins it, the curren
 bytes back into each row, ONE in-chain system.audit_row_repaired event, a fresh
 checkpoint and high-water mark, and the verification state. If it stops part way
 the chain reads broken until the repair is completed: run the command again
-without --confirm (with the same --original when a row is not restored yet), read
-the plan, and only if you started that repair complete it with
---resume-seal <digest> --confirm.
+without --confirm, with the same --original and --modified-id, read the plan, and
+only if you started that repair complete it with --resume-seal <digest> --confirm.
 
 Afterwards the status reads not_proven until a full verification completes, then
 repaired; 'verify-audit' exits 5 (REPAIRED). It is never valid again.
@@ -268,9 +269,9 @@ func repairRow(ctx context.Context, storageType, dbPath string, st corestorage.S
 	fmt.Fprintln(os.Stderr, "Writing the repair record, the original rows, the audit event, a fresh checkpoint and the verification state...")
 	res, err := c.RepairAuditRows(ctx, plan, restore)
 	if err != nil {
-		next := "run this command again without --confirm, read the plan and complete it with the --resume-seal digest it prints"
+		next := "run this command again without --confirm, with the same --original and --modified-id, read the plan and complete it with the --resume-seal digest it prints"
 		if d := plan.RecordDigest(); d != "" {
-			next = fmt.Sprintf("run this command again without --confirm, check that it shows record digest %s, then complete it with --resume-seal %s --confirm", d, d)
+			next = fmt.Sprintf("run this command again without --confirm, with the same --original and --modified-id, check that it shows record digest %s, then complete it with --resume-seal %s --confirm", d, d)
 		}
 		return fmt.Errorf("%w (if part of it was written, the chain reads broken until the repair is completed: %s)", err, next)
 	}

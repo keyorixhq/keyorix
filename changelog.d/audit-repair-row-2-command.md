@@ -5,7 +5,9 @@
   command puts the original bytes back from `--original`: an `admin backup` archive, a SQLite file
   copy, a plain `pg_dump` or a JSON row export. The copy's row must recompute to the hash a signed
   artifact (checkpoint, high-water mark, verification state, retention anchor, host witness or an
-  earlier seal) certified, and the plan names that artifact. The modified bytes are kept in the
+  earlier seal) certified, and the plan names that artifact. Only the columns that hash covers are
+  written back: `machine_identity_id` and `request_id` keep their current values, and the plan names
+  a `machine_identity_id` the copy holds differently. The modified bytes are kept in the
   signed repair record and checkpoints resume. The chain then reads `REPAIRED` (`verify-audit` exit
   5), never `VALID`. It runs with every server stopped, under the exclusive lock (`--force` is
   refused), with the master passphrase and the local recovery key (`--recovery-key -`, stdin), and

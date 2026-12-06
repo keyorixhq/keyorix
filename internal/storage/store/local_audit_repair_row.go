@@ -20,32 +20,32 @@ import (
 )
 
 // RestoreAuditEventRow overwrites the row with original.ID with original's
-// columns (every column the entry hash covers, the two hashes and the machine
-// identity), in one UPDATE by primary key. It never inserts: a row that is not
-// there is an error. request_id is left as it is: it is not covered by the
-// hash, so no copy proves it (models.AuditEvent.RequestID). Core checks the
-// row carries its certified hash afterwards.
+// columns (every column the entry hash covers and the two hashes), in one
+// UPDATE by primary key. It never inserts: a row that is not there is an
+// error. machine_identity_id and request_id are left as they are: the hash
+// covers neither (computeAuditEntryHash), so no copy proves them, and a value
+// read from an unproven copy must not be presented as the certified original.
+// Core checks the row carries its certified hash afterwards.
 func (ls *LocalStorage) RestoreAuditEventRow(ctx context.Context, original *models.AuditEvent) error {
 	if original == nil || original.ID == 0 {
 		return fmt.Errorf("restore audit row: no row id")
 	}
 	res := ls.db.WithContext(ctx).Model(&models.AuditEvent{}).Where("id = ?", original.ID).Updates(map[string]any{
-		"event_type":          original.EventType,
-		"user_id":             original.UserID,
-		"secret_node_id":      original.SecretNodeID,
-		"project_id":          original.ProjectID,
-		"ip_address":          original.IPAddress,
-		"description":         original.Description,
-		"success":             original.Success,
-		"event_time":          original.EventTime.UTC(),
-		"diff":                original.Diff,
-		"impersonated_by":     original.ImpersonatedBy,
-		"acting_as":           original.ActingAs,
-		"impersonation":       original.Impersonation,
-		"actor_type":          original.ActorType,
-		"machine_identity_id": original.MachineIdentityID,
-		"prev_hash":           original.PrevHash,
-		"entry_hash":          original.EntryHash,
+		"event_type":      original.EventType,
+		"user_id":         original.UserID,
+		"secret_node_id":  original.SecretNodeID,
+		"project_id":      original.ProjectID,
+		"ip_address":      original.IPAddress,
+		"description":     original.Description,
+		"success":         original.Success,
+		"event_time":      original.EventTime.UTC(),
+		"diff":            original.Diff,
+		"impersonated_by": original.ImpersonatedBy,
+		"acting_as":       original.ActingAs,
+		"impersonation":   original.Impersonation,
+		"actor_type":      original.ActorType,
+		"prev_hash":       original.PrevHash,
+		"entry_hash":      original.EntryHash,
 	})
 	// The row may be the chain head: the next append must re-read it.
 	ls.invalidateAuditChainHead()

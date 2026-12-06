@@ -86,7 +86,13 @@ func readRepairOriginal(path string, ids []uint) (*repairOriginal, error) {
 		err = readRepairOriginalArchive(f, keep)
 	case bytes.HasPrefix(head, []byte("SQLite format 3\x00")):
 		o.Kind = "SQLite database copy"
-		err = readRepairOriginalSQLite(path, ids, keep)
+		var wal bool
+		// The rows are read with the -wal applied, so the recorded digest
+		// covers it too: h already holds the file, the -wal follows.
+		if wal, err = readRepairOriginalSQLite(path, ids, keep, h); wal {
+			o.Kind = "SQLite database copy with its -wal (sha256 over the file, then the -wal)"
+			o.Digest = hex.EncodeToString(h.Sum(nil))
+		}
 	case bytes.HasPrefix(head, []byte("PGDMP")):
 		return nil, fmt.Errorf("--original: %s is a pg_dump custom-format archive; convert it to plain SQL first (pg_restore -f dump.sql %s) and pass that file", path, path)
 	case bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("[")):
@@ -160,44 +166,46 @@ func readRepairNDJSON(r io.Reader, fn func([]byte) error) error {
 
 // readRepairOriginalSQLite copies the database file (and its -wal) into a
 // private directory and reads the rows from the copy, so the operator's file
-// is never opened for writing.
-func readRepairOriginalSQLite(path string, ids []uint, keep func(*models.AuditEvent)) error {
+// is never opened for writing. The -wal's bytes, as copied, also go to walSum;
+// wal reports whether there was one.
+func readRepairOriginalSQLite(path string, ids []uint, keep func(*models.AuditEvent), walSum io.Writer) (wal bool, err error) {
 	dir, err := os.MkdirTemp("", "keyorix-repair-row-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck
 	dst := filepath.Join(dir, "original.db")
-	for _, sfx := range []string{"", "-wal"} {
-		if err := copyRepairFile(path+sfx, dst+sfx); err != nil {
-			if sfx != "" && errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return err
-		}
+	if err := copyRepairFile(path, dst, io.Discard); err != nil {
+		return false, err
+	}
+	switch err := copyRepairFile(path+"-wal", dst+"-wal", walSum); {
+	case err == nil:
+		wal = true
+	case !errors.Is(err, os.ErrNotExist):
+		return false, err
 	}
 	cfg := &config.Config{}
 	cfg.Storage.Type = "local"
 	cfg.Storage.Database.Path = dst
 	db, err := storage.OpenGormDB(cfg)
 	if err != nil {
-		return err
+		return wal, err
 	}
 	if sqlDB, err := db.DB(); err == nil {
 		defer sqlDB.Close() //nolint:errcheck
 	}
 	var evs []*models.AuditEvent
 	if err := db.Where("id IN ?", ids).Find(&evs).Error; err != nil {
-		return fmt.Errorf("read audit_events: %w", err)
+		return wal, fmt.Errorf("read audit_events: %w", err)
 	}
 	for _, e := range evs {
 		e.EventTime = e.EventTime.UTC()
 		keep(e)
 	}
-	return nil
+	return wal, nil
 }
 
-func copyRepairFile(src, dst string) error {
+func copyRepairFile(src, dst string, sum io.Writer) error {
 	in, err := secretenv.OpenRegularNamed("--original copy", src)
 	if err != nil {
 		return err
@@ -207,7 +215,7 @@ func copyRepairFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	if _, err := io.Copy(io.MultiWriter(out, sum), in); err != nil {
 		_ = out.Close()
 		return err
 	}
