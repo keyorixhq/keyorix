@@ -20,6 +20,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
+	"github.com/keyorixhq/keyorix/internal/secretenv"
 )
 
 var restoreAnchorDirs []string
@@ -142,7 +143,7 @@ func archiveSealRecords(stagingDir string, manifest backupfmt.Manifest) ([]*audi
 	if tarName == "" {
 		return nil, nil
 	}
-	f, err := os.Open(filepath.Join(stagingDir, tarName)) // #nosec G304 -- our own staged file, already checksum-verified by ExtractArchive
+	f, err := secretenv.OpenRegularNamed("staged system_metadata file", filepath.Join(stagingDir, tarName))
 	if err != nil {
 		return nil, fmt.Errorf("open staged system_metadata file: %w", err)
 	}
