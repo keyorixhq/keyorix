@@ -386,41 +386,67 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 	// read runs on the SAME tx handle so it sees the delete that just happened,
 	// not a stale pre-delete count.
 	//
-	// The webauthn.credential_removed row commits with the removal (#4718), fail
-	// closed like DisableMFA: removing a factor is the user's own re-authenticated
-	// change of the account's protection, not a revocation of someone else's
-	// access. (A passkey suspected cloned is disabled by the owed path,
-	// markWebAuthnCredentialClonedDisabled, never blocked by the audit log.)
+	// The webauthn.credential_removed row is audited by direction (#5099). Removing
+	// the LAST passkey disables WebAuthn for the account, a downgrade of its
+	// protection: the row commits with the removal, fail closed like DisableMFA
+	// (#4718). Removing one of several leaves WebAuthn on and only revokes that
+	// authenticator's access, and a revocation is never blocked by the audit log
+	// (Andrei 2026-10-14): its row is owed (AUDIT-TX-3), as for a passkey suspected
+	// cloned (markWebAuthnCredentialClonedDisabled). The direction is read before the
+	// transaction (an unreadable count is treated as the last passkey: fail closed)
+	// and re-checked inside it under the user's row lock, so two concurrent removals
+	// of an account's last two passkeys are decided one after the other and the
+	// second runs fail closed; a changed answer rolls back and retries once with the
+	// direction the transaction found (as DeleteConnectRefGrant, #4968).
+	last := true
+	if before, err := c.storage.CountWebAuthnCredentials(ctx, userID); err == nil {
+		last = before <= 1
+	}
 	var n int64
 	var ev sessionEvictions
 	uid := userID
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		if err := tx.DeleteWebAuthnCredential(ctx, userID, id); err != nil {
-			return err
-		}
-		var cerr error
-		n, cerr = tx.CountWebAuthnCredentials(ctx, userID)
-		if cerr != nil {
-			return cerr
-		}
-		if n == 0 {
-			if err := tx.SetUserWebAuthnEnabled(ctx, userID, false); err != nil {
+	for attempt := 0; ; attempt++ {
+		err := c.withAuditedOrOwedMutation(ctx, last, func(tx storage.Storage, tgt auditTarget) error {
+			if _, err := tx.LockUserForUpdate(ctx, userID); err != nil {
 				return err
 			}
-			// Last passkey removed — security downgrade. Every session and step-up grant
-			// minted under WebAuthn enforcement ends with it, in this transaction
-			// (PURGE-TX-NOV-1, symmetric with FinishWebAuthnRegistration's purge on first
-			// enrolment): a failed purge refuses the removal.
-			var perr error
-			if ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0); perr != nil {
-				return retryablePurgeFault(perr)
+			if err := tx.DeleteWebAuthnCredential(ctx, userID, id); err != nil {
+				return err
 			}
+			var cerr error
+			n, cerr = tx.CountWebAuthnCredentials(ctx, userID)
+			if cerr != nil {
+				return cerr
+			}
+			if (n == 0) != last {
+				return errWebAuthnRemovalDirectionChanged
+			}
+			ev = sessionEvictions{}
+			if n == 0 {
+				if err := tx.SetUserWebAuthnEnabled(ctx, userID, false); err != nil {
+					return err
+				}
+				// Last passkey removed — security downgrade. Every session and step-up grant
+				// minted under WebAuthn enforcement ends with it, in this transaction
+				// (PURGE-TX-NOV-1, symmetric with FinishWebAuthnRegistration's purge on first
+				// enrolment): a failed purge refuses the removal.
+				var perr error
+				if ev, perr = purgeSessionsAndStepUpGrantsInTx(ctx, tx, userID, 0); perr != nil {
+					return retryablePurgeFault(perr)
+				}
+			}
+			c.writeAuditEventFullOn(ctx, tgt, "webauthn.credential_removed", &uid, nil, nil, "",
+				fmt.Sprintf("user %d removed a passkey (%d remaining)", userID, n))
+			return nil
+		})
+		if errors.Is(err, errWebAuthnRemovalDirectionChanged) && attempt == 0 {
+			last = !last
+			continue
 		}
-		c.writeAuditEventFullOn(ctx, tgt, "webauthn.credential_removed", &uid, nil, nil, "",
-			fmt.Sprintf("user %d removed a passkey (%d remaining)", userID, n))
-		return nil
-	}); err != nil {
-		return err
+		if err != nil {
+			return err
+		}
+		break
 	}
 	if n == 0 {
 		// Committed: evict the purged sessions from the auth cache.
@@ -428,6 +454,12 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 	}
 	return nil
 }
+
+// errWebAuthnRemovalDirectionChanged: DeleteWebAuthnCredential chose its audit
+// direction (last passkey or not) from a read outside its transaction and the
+// transaction found the other answer (a concurrent registration or removal). The
+// transaction rolled back; the call is retried once with the direction it found.
+var errWebAuthnRemovalDirectionChanged = errors.New("passkey set changed concurrently; nothing was removed, retry")
 
 // webauthnReauthSessionPurpose is the WebAuthnSession.Purpose value for the
 // step-up re-authentication ceremony below — distinct from "register",
