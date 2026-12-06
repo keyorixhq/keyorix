@@ -79,6 +79,7 @@ func TestAcceptLoss_ModifiedRow_RefusedAndStaysBroken(t *testing.T) {
 	err = acceptLoss(ctx, cfg, st, acceptLossTestKey, "v1", req)
 	require.ErrorIs(t, err, core.ErrAuditLossRefused)
 	assert.Contains(t, err.Error(), "a modified row, not a lost one")
+	assert.Contains(t, err.Error(), "(see admin audit repair-row)", "the refusal points at the command that repairs a modified row")
 
 	_, found, err := st.GetSystemMetadata(ctx, "audit_seals")
 	require.NoError(t, err)
