@@ -114,7 +114,7 @@ func TestKEKEpoch_OtherKEKRefusedAtStart(t *testing.T) {
 	if errors.Is(err, ErrDEKEpochMismatch) {
 		t.Fatalf("refused as a DEK mismatch: %v", err)
 	}
-	for _, want := range []string{"rotate-kek", "copy the current key files", "kek.salt", "restart"} {
+	for _, want := range []string{"rotate-kek", "copy the current key files", "kek.salt", "restart", "do not roll back the key Secret"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal %q does not name %q", err, want)
 		}

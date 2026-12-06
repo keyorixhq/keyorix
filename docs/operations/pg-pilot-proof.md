@@ -21,7 +21,8 @@ that back them are under "Existing drills".
 
 **Second pass (section 5, PG-MULTIREPLICA-PROOF-DEC-1, 2026-12-02).** Two replicas on one database:
 **PASS**, with one finding ([#4992](https://github.com/keyorixhq/keyorix/issues/4992): a replica that
-missed `rotate-kek` is not refused and leaves `audit verify` BROKEN). An older binary against the migrated
+missed `rotate-kek` was not refused and left `audit verify` BROKEN; fixed by #5040, and since
+KEK-ROTATE-FENCE-DEC-1 the walk asserts the refusal, see MR-5). An older binary against the migrated
 database: **PASS** (the v0.96.3 server and `migrate` refuse and write nothing; the older `encryption rotate
 --confirm` is the documented exception). Lost admin with an SSO-created account: **PASS** (the account is
 seeded in the SSO shape, there is no IdP). Accept-loss step 6 on PostgreSQL: **cannot run** (PostgreSQL
@@ -323,9 +324,10 @@ Master passphrase change on A, with both replicas stopped:
 (There is no MR-4.2: the experiment that was 4.2 in the first runs moved to MR-5 because it can leave the
 audit chain BROKEN, so it runs last.)
 
-**A replica that missed `rotate-kek` is not refused, and breaks the audit status
+**A replica that missed `rotate-kek` was not refused, and broke the audit status
 ([#4992](https://github.com/keyorixhq/keyorix/issues/4992)).** B on its pre-rotation key files with the
-old passphrase, started after A's `rotate-kek`:
+old passphrase, started after A's `rotate-kek`. The table is the 2026-12-02 run, before the KEK epoch fence
+(#5040):
 
 | # | Command | Expected | Actual | Result |
 |---|---|---|---|---|
@@ -333,11 +335,18 @@ old passphrase, started after A's `rotate-kek`:
 | MR-5.2 | stop B, start A on the new key set, `keyorix audit verify --full` | VALID | `Audit chain: BROKEN`, `first broken id: 0`, `reason: audit verification state discontinuity (other key epoch) ... This alarm is sticky; no verification clears it` | **FINDING** |
 
 No row was lost or changed: the alarm is about the verification state B re-signed under the old key.
-The walk prints MR-5.1 and MR-5.2 as `FINDING` and does not fail on them; when the refusal exists they become
-`PASS` rows. Until then, after `rotate-kek` copy the new key files and the new passphrase to **every**
-replica before any starts, and delete the old ones.
 
-Item 1: **PASS** for the walk (26 steps, 0 failed); one **FINDING** (MR-5.1, MR-5.2, #4992). A replica on
+Since the fence, the walk asserts both rows and fails on either (KEK-ROTATE-FENCE-DEC-1): MR-5.1 passes only
+when B exits at start with the KEK epoch refusal (naming `rotate-kek` and `kek.salt`) and its log has no
+`Audit checkpoint written` or `Audit rolling verification` line; MR-5.2 passes only on `Audit chain: VALID`.
+Re-run 2026-12-06 with the server binary of `main` `e173da7c2` (PostgreSQL 16, native, no container): `MR-5.1 PASS` (`refusing to
+start: this server's KEK is not the KEK the database is under ...`), `MR-5.2 PASS`, `PG MULTIREPLICA WALK
+PASSED`. On a released binary without the fence (v0.97.0 and older) the 2026-12-02 behaviour above still
+applies: after `rotate-kek` copy the new key files and the new passphrase to **every** replica before any
+starts, and delete the old ones.
+
+Item 1: **PASS** for the walk (26 steps, 0 failed); one **FINDING** (MR-5.1, MR-5.2, #4992), fixed and
+asserted since (above). A replica on
 another host, containers and Kubernetes (the Secret-mode walk `scripts/k8s-e2e/multi-replica-secret.sh`) stay
 under "Pending e2e VM".
 
