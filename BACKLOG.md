@@ -181,6 +181,11 @@ section. For architectural rationale see the ADRs (`docs/` and
 ## Backlog
 
 ### Other
+- **ADR-130 UI audit: apply the humane-interface / cognitive-load rules to the web UI** — Proposed
+  2026-12-07 (direction from Andrei). One audit of the primary pages and the first-run path (counted cost
+  per task, modes, decisions the product could take, places work can be lost, errors without a next
+  step), then ranked one-PR changes. Same audit for the CLI and DashDiag. See
+  [`docs/adr-130-humane-interface-cognitive-load-budget.md`](docs/adr-130-humane-interface-cognitive-load-budget.md).
 - **ADR-020** — project detail page (frontend, `web/`), still Proposed.
 - **Refactor candidates (cyclomatic complexity)** — see
   [`docs/REFACTOR-CANDIDATES.md`](docs/REFACTOR-CANDIDATES.md). 55 functions
