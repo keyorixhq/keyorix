@@ -230,7 +230,8 @@ secret written on main).
 - **SQLite, same directory.** Stop main. Move `keyorix.db*` and `keys/` aside, leave
   `.audit-highwater-witness`. `admin restore --input <backup>` with the v0.97.0 binary; if it refuses with
   the rollback message above, add `--allow-rollback`.
-- **PostgreSQL, same directory.** Stop main. Drop and recreate the database. `admin restore
+- **PostgreSQL, same directory.** Stop main. Drop and recreate the database (the target is an empty
+  database, so `--replace-existing-data` is not needed). `admin restore
   --overwrite-existing --input <backup>` with the v0.97.0 binary (the key files exist, so the flag is
   needed; the first try without it stops at `Error: key file "keys/kek.salt" already exists and is not
   empty`). The old key files are kept as `*.pre-restore-<timestamp>`.

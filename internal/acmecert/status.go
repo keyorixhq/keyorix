@@ -11,6 +11,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // CertStatus is one obtained certificate as `admin tls status` shows it.
@@ -37,7 +38,11 @@ type Status struct {
 func ReadStatus(ctx context.Context, db *gorm.DB, cfg *config.Config) (Status, error) {
 	a := cfg.Server.Certificates.ACME
 	st := Status{Names: cfg.Server.Certificates.Names, DirectoryHost: a.ACMEDirectoryHost(), Challenge: ChallengeFor(cfg.Server.HTTP.Port), Port: cfg.Server.HTTP.Port}
-	if !db.Migrator().HasTable(&models.ACMECacheEntry{}) {
+	has, err := tableprobe.Exists(db, &models.ACMECacheEntry{})
+	if err != nil {
+		return st, fmt.Errorf("the ACME cache could not be read: %w", err)
+	}
+	if !has {
 		return st, nil
 	}
 	var rows []models.ACMECacheEntry
