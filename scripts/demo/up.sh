@@ -29,6 +29,10 @@
 #   .demo-2-cli-home/demo-secrets.env  0600, DEMO ONLY: the demo's fixed master
 #                                      passphrase as KEYORIX_DEMO_MASTER_PASSWORD,
 #                                      for docs/demo/GOLDEN-PATH.md's backup step
+#   .demo-2-cli-home/demo-ca.pem       the demo's private CA certificate (public):
+#                                      the server serves https on the published port
+#                                      (ADR-126 private-ca), and every client trusts
+#                                      this CA (curl --cacert, KEYORIX_CA_FILE), never -k
 # and one extra local image, keyorix-demo-sqlite:local (alpine + sqlite3), built
 # once so the tamper demo needs no network on stage.
 #
@@ -67,6 +71,12 @@ PORT="${KEYORIX_DEMO_PORT:-8080}"
 STATE_FILE="$REPO_ROOT/.demo-2-state"
 CLI_HOME="$REPO_ROOT/.demo-2-cli-home"
 SECRETS_ENV_FILE="$CLI_HOME/demo-secrets.env"
+# TLS: the container serves https with its own private CA (ADR-126 private-ca). Its
+# certificate names TLS_NAME (the container hostname) plus localhost, 127.0.0.1 and
+# ::1; clients trust the CA exported to DEMO_CA_PEM, and nothing else.
+TLS_NAME="keyorix-demo"
+DEMO_CA_PEM="$CLI_HOME/demo-ca.pem"
+SERVER_URL="https://localhost:${PORT}"
 SQLITE_TOOL_IMAGE="${KEYORIX_DEMO_SQLITE_IMAGE:-keyorix-demo-sqlite:local}"
 
 # Fixed, clearly-labeled demo credentials — not security-sensitive, this is a
@@ -219,9 +229,25 @@ BOOTSTRAP_TOKEN="$(cat "$BOOTSTRAP_TOKEN_FILE")"
   } > "$SECRETS_ENV_FILE" )
 chmod 600 "$SECRETS_ENV_FILE"
 
+# export_demo_ca: write the running container's CA certificate (public; the root
+# key was discarded at creation) to DEMO_CA_PEM. Read from the container itself
+# through `docker exec`, a local channel, so trusting it is not trust on first use
+# of the network connection it is about to verify.
+export_demo_ca() {
+  local tmp="$DEMO_CA_PEM.tmp"
+  docker exec "$CONTAINER_NAME" /app/keyorix-server admin tls status --ca-pem --config keyorix.yaml > "$tmp" || { rm -f "$tmp"; return 1; }
+  if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$tmp" || grep -q 'PRIVATE KEY' "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$DEMO_CA_PEM"
+}
+
 # ── Idempotent re-run: already seeded ──────────────────────────────────────
 if [ "$DEMO_RUNNING_SEEDED" = true ]; then
   info "Demo already running and seeded — reprinting connection info"
+  export_demo_ca || warn "Could not export the demo CA from $CONTAINER_NAME to $DEMO_CA_PEM; clients need it to verify $SERVER_URL"
   cat "$STATE_FILE"
   exit 0
 fi
@@ -277,47 +303,37 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
   CONTAINER_ENV_FILE="$(mktemp)"
   ( umask 077; printf 'KEYORIX_MASTER_PASSWORD=%s\nKEYORIX_BOOTSTRAP_TOKEN=%s\n' "$MASTER_PASSWORD" "$BOOTSTRAP_TOKEN" > "$CONTAINER_ENV_FILE" )
   docker run -d --name "$CONTAINER_NAME" \
+    --hostname "$TLS_NAME" \
     -p "${PORT}:8080" \
     -v "$VOLUME_NAME:/app/data" \
     -w /app/data \
     --env-file "$CONTAINER_ENV_FILE" \
     -e KEYORIX_CONFIG_PATH=keyorix.yaml \
+    -e KEYORIX_DEMO_TLS_NAME="$TLS_NAME" \
     --entrypoint /bin/sh \
     "$IMAGE_TAG" \
     -c '
       set -e
       if [ ! -f keyorix.yaml ]; then
-        # Local demo over plain HTTP: the relaxed, DEV-ONLY-labelled config.
-        /app/keyorix-server admin init --dev --config keyorix.yaml
+        # TLS from the first start (ADR-126 private-ca, `admin init --certificates`):
+        # the server creates a CA for the container hostname at its first start
+        # and serves a leaf for it plus localhost, 127.0.0.1 and ::1 (always
+        # included), which is what the published port is reached by. A network
+        # name is what lets init bind 0.0.0.0, which the published port needs; a
+        # 0.0.0.0 bind with loopback-only names is refused at start. root_key:
+        # discard, the explicit opt-in: a throwaway demo keeps no root-key copy,
+        # and a new CA is simply a new demo (down.sh --wipe).
+        /app/keyorix-server admin init --config keyorix.yaml --certificates private-ca --name "$KEYORIX_DEMO_TLS_NAME" --root-key discard
         /app/keyorix-server admin encryption init --config keyorix.yaml
         /app/keyorix-server admin migrate --config keyorix.yaml
         # Break-glass is off by default (secure default); the demo turns it on
         # explicitly so `keyorix break-glass activate` works (#2943).
         printf "\nbreak_glass:\n  enabled: true\n  emergency_role: project_developer\n  default_ttl: 4h\n  max_ttl: 24h\n" >> keyorix.yaml
       fi
-      # The server binds 127.0.0.1 by default (#2939); inside the container it
-      # must listen on all interfaces for the published -p port to work. Done on
-      # every start (not only on creation) so demo volumes created before that
-      # change are fixed too, and it fails loudly if the insert did not land.
-      if ! grep -q "^    host: \"0.0.0.0\"" keyorix.yaml; then
-        sed -i "s|^    port: \"8080\"|    host: \"0.0.0.0\"\n    port: \"8080\"|" keyorix.yaml
-        if ! grep -q "^    host: \"0.0.0.0\"" keyorix.yaml; then
-          echo "up.sh: could not set server.http.host to 0.0.0.0 in keyorix.yaml (no 4-space-indented port: \"8080\" line to anchor on); the published port would not work" >&2
-          exit 1
-        fi
-      fi
-      # ADR-126 2.7 refuses cleartext on 0.0.0.0 unless server.certificates.source
-      # is proxy; in proxy mode the server answers only trusted_proxies and
-      # loopback. Interim until PR-8 moves the demo to TLS: the published port
-      # reaches the container from the docker bridge (172.16.0.0/12).
-      if ! grep -q "^    trusted_proxies:" keyorix.yaml; then
-        sed -i "s|^    host: \"0.0.0.0\"|    host: \"0.0.0.0\"\n    trusted_proxies: [\"172.16.0.0/12\"]|" keyorix.yaml
-      fi
-      if ! grep -q "^  certificates:" keyorix.yaml; then
-        sed -i "s|^server:\$|server:\n  certificates:\n    source: proxy|" keyorix.yaml
-      fi
-      if ! grep -q "^    source: proxy" keyorix.yaml || ! grep -q "^    trusted_proxies:" keyorix.yaml; then
-        echo "up.sh: could not set server.certificates.source: proxy and server.http.trusted_proxies in keyorix.yaml; the server would refuse cleartext on 0.0.0.0" >&2
+      # A volume from the cleartext demo (DEV-ONLY config behind source: proxy)
+      # cannot serve the https URL up.sh uses; it is not converted in place.
+      if ! grep -q "^    source: private-ca" keyorix.yaml || ! grep -q "^    host: \"0.0.0.0\"" keyorix.yaml; then
+        echo "up.sh: keyorix.yaml in this demo volume is not the TLS demo config (server.certificates.source: private-ca on 0.0.0.0); it predates it. Start over: scripts/demo/down.sh --wipe && scripts/demo/up.sh" >&2
         exit 1
       fi
       exec /app/keyorix-server
@@ -326,11 +342,16 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
   ok "Container started"
 fi
 
-step "Waiting for the server to be healthy"
+step "Waiting for the server to be healthy (https, verified against the demo CA)"
+# The CA is created at the server's first start; until then the export fails and
+# the loop retries. Exported fresh every run: a new volume is a new CA.
+rm -f "$DEMO_CA_PEM"
 for _ in $(seq 1 30); do
-  if curl -s -o /dev/null "http://localhost:${PORT}/health"; then
-    ok "Server is healthy"
-    break
+  if [ -s "$DEMO_CA_PEM" ] || export_demo_ca 2>/dev/null; then
+    if curl -s -o /dev/null --cacert "$DEMO_CA_PEM" "$SERVER_URL/health"; then
+      ok "Server is healthy at $SERVER_URL (demo CA: $DEMO_CA_PEM)"
+      break
+    fi
   fi
   if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
     docker logs "$CONTAINER_NAME" 2>&1 | tail -20 >&2
@@ -343,6 +364,12 @@ for _ in $(seq 1 30); do
   fi
   sleep 1
 done
+if ! curl -s -o /dev/null --cacert "$DEMO_CA_PEM" "$SERVER_URL/health"; then
+  docker logs "$CONTAINER_NAME" 2>&1 | tail -20 >&2
+  echo "The server did not answer $SERVER_URL/health with a certificate from the demo CA within 30 s (log tail above)." >&2
+  exit 1
+fi
+demo_use_ca "$DEMO_CA_PEM"
 
 if [ "$ALREADY_SEEDED" = true ]; then
   info "Data volume already seeded from a previous run — skipping seed, container just (re)started"
@@ -357,8 +384,6 @@ fi
 export HOME="$REPO_ROOT/.demo-2-cli-home"
 mkdir -p "$HOME"
 rm -f "$HOME/.keyorix/cli.yaml" 2>/dev/null || true
-
-SERVER_URL="http://localhost:${PORT}"
 
 step "Bootstrapping the admin account (public API, via 'keyorix system init')"
 # Credentials travel in the environment (KEYORIX_ADMIN_PASSWORD / _BOOTSTRAP_TOKEN),
@@ -410,11 +435,18 @@ demo_seed_org
 docker exec "$CONTAINER_NAME" touch /app/data/.demo-seeded
 SEED_IN_PROGRESS=false
 
+DEMO_CA_FINGERPRINT="$(openssl x509 -noout -fingerprint -sha256 -in "$DEMO_CA_PEM" | sed 's/^.*=/SHA256:/')"
 cat > "$STATE_FILE" <<EOF
 ======================================================================
   Keyorix air-gapped demo is up.
 
-  URL:            $SERVER_URL
+  URL:            $SERVER_URL   (https; certificate from the demo's own private CA)
+  Demo CA:        $DEMO_CA_PEM
+                  $DEMO_CA_FINGERPRINT
+                  curl: --cacert <that file>; CLI: export KEYORIX_CA_FILE=<that file>
+                  Browser: trust it once (docs/demo.md, "Trusting the demo CA"), or it
+                  shows a certificate warning. The CA can only vouch for localhost,
+                  127.0.0.1, ::1 and $TLS_NAME (name constraints); remove it after the demo.
   Admin login:    $ADMIN_USER / $ADMIN_PASSWORD   + a 6-digit code (MFA is required)
   Admin TOTP key: $MFA_SECRET
                   $MFA_URI
