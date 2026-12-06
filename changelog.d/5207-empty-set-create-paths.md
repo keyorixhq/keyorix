@@ -10,7 +10,7 @@
   `secret.schedule_deleted` audit row inside the same transaction as the delete and fails closed: a secret with
   no schedule is readable at any time, so during an audit outage the delete is refused with
   `503 audit_unavailable` and the schedule stays. Deleting a schedule that does not exist still succeeds and
-  writes no row. A schedule set that finds the schedule changing under it twice now answers `409` with a retry
+  is audited as a no-op. A schedule set that finds the schedule changing under it twice now answers `409` with a retry
   hint instead of `500` (#5207).
 
 ### Testing

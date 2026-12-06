@@ -22,10 +22,12 @@ func TestDeleteSecretSchedule_FailsClosed(t *testing.T) {
 	})
 }
 
-// TestDeleteSecretSchedule_NoSchedule_NoRowNoError: deleting a schedule that
-// does not exist stays idempotent for a tagged caller: no error, no audit row and
-// no owed row, also during an audit outage (nothing changed, nothing to refuse).
-func TestDeleteSecretSchedule_NoSchedule_NoRowNoError(t *testing.T) {
+// TestDeleteSecretSchedule_NoSchedule_AuditedNothingChanges: deleting a schedule
+// that does not exist stays idempotent for a tagged caller: it succeeds and
+// writes its secret.schedule_deleted row (the request is audited, as the
+// transport did before), and during an audit outage it is refused and still
+// leaves no schedule, no row and no owed row.
+func TestDeleteSecretSchedule_NoSchedule_AuditedNothingChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		f    func(t *testing.T) *ctaReview
@@ -33,15 +35,18 @@ func TestDeleteSecretSchedule_NoSchedule_NoRowNoError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newGovWorld(t, tc.f(t))
 			s := w.f.secret("sched-del-none", w.f.adminID)
-			rows, pending := w.rows(scheduleDeletedEvent), w.pending(scheduleDeletedEvent)
 			ctx := WithMutationAuditActor(w.ctx, w.f.adminID)
+			rows, pending := w.rows(scheduleDeletedEvent), w.pending(scheduleDeletedEvent)
 			require.NoError(t, w.c.DeleteSecretSchedule(ctx, s.ID))
+			require.EqualValues(t, 1, w.rows(scheduleDeletedEvent)-rows, "an idempotent delete is still audited")
+			rows = w.rows(scheduleDeletedEvent)
 			w.outage.arm(scheduleDeletedEvent)
 			err := w.c.DeleteSecretSchedule(ctx, s.ID)
 			w.outage.arm("")
-			require.NoError(t, err, "deleting no schedule changes nothing, so an audit outage must not refuse it")
-			require.Equal(t, rows, w.rows(scheduleDeletedEvent), "deleting no schedule must not write a %s row", scheduleDeletedEvent)
-			require.Equal(t, pending, w.pending(scheduleDeletedEvent), "deleting no schedule must not owe a %s row", scheduleDeletedEvent)
+			require.ErrorIs(t, err, ErrMutationAuditUnavailable)
+			require.Equal(t, rows, w.rows(scheduleDeletedEvent), "the refused %s row must not exist", scheduleDeletedEvent)
+			require.Equal(t, pending, w.pending(scheduleDeletedEvent), "a fail-closed delete owes no %s row", scheduleDeletedEvent)
+			require.Zero(t, w.count(&models.SecretAccessSchedule{}, "secret_node_id = ?", s.ID))
 		})
 	}
 }
