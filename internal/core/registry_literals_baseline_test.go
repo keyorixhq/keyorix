@@ -50,7 +50,7 @@ var registryLiteralBaseline = map[string]int{
 // that initialises the top-level var `name` in src; a var with no initialiser or
 // a make(...) call counts 0. found is false when src declares no such var.
 func registryLiteralLen(src, name string) (n int, found bool, err error) {
-	f, err := parser.ParseFile(token.NewFileSet(), "src.go", src, parser.SkipObjectResolution)
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
 	if err != nil {
 		return 0, false, err
 	}
@@ -77,6 +77,7 @@ func registryLiteralLen(src, name string) (n int, found bool, err error) {
 	return 0, false, nil
 }
 
+// dir-listing-ok: lists this package's own *_test.go files (the registry tables are declared in test files), not core sources
 func TestCoreRegistryLiterals_DoNotGrow(t *testing.T) {
 	g := guardrules.Rollout(t)
 	dir := srcpath.PkgDir()
