@@ -118,6 +118,19 @@ type AnchorBinding struct {
 	Digest string
 }
 
+// AnchorBindings is every seal list a checkpoint of a trail with seal
+// records recs may have been exported under, oldest first: none, the first
+// record, ..., all of them. Index k is the binding of the first k records,
+// so the binding index AuthenticateAnchor returns is the anchor's seal count.
+func AnchorBindings(recs []*Seal) []AnchorBinding {
+	out := make([]AnchorBinding, 0, len(recs)+1)
+	for k := 0; k <= len(recs); k++ {
+		b := sealBindingOf(recs[:k])
+		out = append(out, AnchorBinding{Seals: b.N, Digest: b.Digest})
+	}
+	return out
+}
+
 // AuthenticateAnchor reports under which key of keys (the current checkpoint
 // key first, then each --previous-checkpoint-key-file) and which binding of
 // bindings b's signature verifies. An export-checkpoint file does not carry

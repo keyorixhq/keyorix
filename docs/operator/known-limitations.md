@@ -118,8 +118,9 @@ The status of every runbook gap, with the command or test that proves it, is in
   it and `accept-loss` does not read it, so it is a restore-time lower bound, not a witness of the
   running trail. Restoring an older snapshot of the whole database puts back every audit row,
   checkpoint and verification state together, so everything agrees with itself, and nothing outside
-  the database says the trail went back. `accept-loss` sees such a rollback only through the
-  `export-checkpoint` files you give it (`--anchor`, or a directory of them with `--anchor-dir`).
+  the database says the trail went back. `accept-loss` and `admin restore` see such a rollback only
+  through the `export-checkpoint` files you give them (`--anchor` on `accept-loss`, or a directory of
+  them with `--anchor-dir` on either).
   - You see: nothing. `audit verify` reports `VALID` on a rolled-back database.
   - Detected today: a changed, inserted, deleted or reordered event that is still in the database;
     a cut of the newest events while any checkpoint, high-water mark or verification-state trace of
@@ -128,7 +129,9 @@ The status of every runbook gap, with the command or test that proves it, is in
     rollback to any point before an `admin audit export-checkpoint` file you kept off the host,
     checked with `admin verify-audit --anchor <file> --checkpoint-key-file <key>`; in `admin audit
     accept-loss`, a cut of rows that an `export-checkpoint` file in a directory passed with
-    `--anchor-dir` certifies (the plan refuses until the cut head is named, naming the file).
+    `--anchor-dir` certifies (the plan refuses until the cut head is named, naming the file); in
+    `admin restore`, an archive behind the newest anchor in a directory passed with `--anchor-dir`
+    (refused without `--allow-rollback`, naming the file).
   - Not detected today: the restore of the whole database to an earlier consistent point while no
     server runs (stop, restore, start), by `audit verify`, `audit verify --full` or `admin
     verify-audit`, with or without the checkpoint key; the next checkpoint then certifies the
@@ -149,17 +152,19 @@ The status of every runbook gap, with the command or test that proves it, is in
     configured directory and reads the newest back (its option (b); a witness file overwritten in
     place, option (a), was rejected). How `admin restore` and `accept-loss` read those anchors,
     built before publication, is [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md)
-    (option (b) accepted 2026-12-06). **Built:** `admin audit accept-loss --anchor-dir <dir>`
-    (repeatable), ADR-129's first step. **Not built:** the configuration key
-    `audit.anchor_publication.dir` (so no directory is read unless you pass it), publication by
-    the server, the server's read at start, `admin verify-audit --anchor-dir`, and `admin
-    restore` reading the directory (ADR-129's next step).
+    (option (b) accepted 2026-12-06). **Built:** `admin audit accept-loss --anchor-dir <dir>` and
+    `admin restore --anchor-dir <dir>` (both repeatable), ADR-129 §5.2-§5.4. **Not built:** the
+    configuration key `audit.anchor_publication.dir` (so no directory is read unless you pass it),
+    publication by the server, the server's read at start (so a server restored with
+    `--allow-rollback` past an anchor still starts `VALID`), and `admin verify-audit --anchor-dir`.
   - Today: on PostgreSQL `accept-loss` reads the directories you pass with `--anchor-dir` (fill
     them with scheduled `admin audit export-checkpoint --output <dir>/<new name>.json` runs; one
     directory per replica, each passed) and any file you pass with `--anchor`; `admin restore`
-    reads only the witness earlier restores left beside the key files; `audit verify` and `admin
-    verify-audit` see a rollback only through an `--anchor` file. Events written after the newest
-    export are not covered.
+    reads the witness earlier restores left beside the key files and the directories you pass with
+    `--anchor-dir`, authenticating each anchor with the archive's own checkpoint key (an anchor
+    signed under a later key epoch, after `rotate-kek`, is listed and not counted); `audit verify`
+    and `admin verify-audit` see a rollback only through an `--anchor` file. Events written after
+    the newest export are not covered.
   - Proof: `TestRollbackProof_WholeSnapshotRestored_UndetectedOnBox_AnchorCatches` (offline and
     restarted-server verdicts `VALID`, the anchor taken after the snapshot point `BROKEN`),
     `TestRollbackProof_WholeSnapshotRestored_UnderRunningServer_Detected` and
@@ -168,6 +173,11 @@ The status of every runbook gap, with the command or test that proves it, is in
     `main`); run at `dc3955cea` with that PR's file they pass on both backends. `accept-loss
     --anchor-dir`: the `TestAcceptLoss_AnchorDir*` tests in `server/admin` on SQLite and
     PostgreSQL, and step 6 of `scripts/drills/accept-loss.sh` with `DRILL_BACKEND=postgres`.
+    `admin restore --anchor-dir`: `TestAdminRestore_Postgres_OlderThanNewestAnchor_Refused`,
+    `TestAdminRestore_AnchorDir_MaxOfAllReferences`,
+    `TestAdminRestore_AllowRollback_LeavesAnchorsAndPrintsAcceptLossHint` and
+    `TestAdminRestore_AnchorDir_FailClosedCases` in `server/admin`, on SQLite and PostgreSQL; the
+    container drill leg is pending the e2e VM.
 - **An older binary's `encryption rotate --confirm` still succeeds against a newer database.** The
   database's schema-epoch check stops an older server and `admin migrate`, but not the rotation
   command: a v0.96.x `keyorix-server admin encryption rotate --confirm` against a v0.97 database

@@ -133,3 +133,25 @@ func TestAuthenticateAnchor_KeysAndBindings(t *testing.T) {
 	_, _, ok = AuthenticateAnchor(sign(cur, bindings[0]), [][]byte{nil}, bindings)
 	assert.False(t, ok, "an empty key authenticates nothing")
 }
+
+// AnchorBindings lists every prefix of the seal records, oldest first, so
+// the binding index AuthenticateAnchor returns is the anchor's seal count
+// (admin restore compares it with the archive's).
+func TestAnchorBindings_EveryPrefixOldestFirst(t *testing.T) {
+	assert.Equal(t, []AnchorBinding{{}}, AnchorBindings(nil), "no seal records: the v1 binding only")
+
+	recs, err := ParseSeals(repairLine(t, nil))
+	require.NoError(t, err)
+	require.Len(t, recs, 1)
+	bindings := AnchorBindings(recs)
+	assert.Equal(t, []AnchorBinding{{}, {Seals: 1, Digest: recs[0].Digest()}}, bindings)
+
+	key := bytes.Repeat([]byte{3}, 32)
+	cp := &Checkpoint{ChainedEvents: 4, HeadID: 6, HeadHash: "h", KeyVersion: "k", Seals: 1, SealDigest: recs[0].Digest()}
+	b := &ExternalAnchorBundle{ChainedEvents: 4, HeadID: 6, HeadHash: "h", KeyVersion: "k", Signature: SignCheckpoint(cp, key)}
+	_, k, ok := AuthenticateAnchor(b, [][]byte{key}, bindings)
+	require.True(t, ok)
+	assert.Equal(t, 1, bindings[k].Seals, "an anchor exported after the first seal authenticates under one seal")
+	_, _, ok = AuthenticateAnchor(b, [][]byte{key}, AnchorBindings(nil))
+	assert.False(t, ok, "and under no seal list of a trail without that seal")
+}
