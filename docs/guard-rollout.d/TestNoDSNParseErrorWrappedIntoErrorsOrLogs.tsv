@@ -1,0 +1,1 @@
+TestNoDSNParseErrorWrappedIntoErrorsOrLogs	internal/dsnechoguard	#5204	new repo-wide guard: a pgx/pgconn/pgxpool ParseConfig* or mysql.ParseDSN error is never wrapped into a returned error or a log call
