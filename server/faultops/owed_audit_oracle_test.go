@@ -654,11 +654,28 @@ func owedAuditNotConverged(got, ref dbSnapshot, stripLate bool, ignored map[stri
 			}
 			continue
 		}
-		if got.Tables[name].Hash != ref.Tables[name].Hash {
+		gotHash, refHash := got.Tables[name].Hash, ref.Tables[name].Hash
+		if cols := owedAuditRerunSerialColumns[name]; len(cols) > 0 {
+			gotHash = rowsHashExcludingColumns(got.Tables[name].Rows, cols)
+			refHash = rowsHashExcludingColumns(ref.Tables[name].Rows, cols)
+		}
+		if gotHash != refHash {
 			out = append(out, fmt.Sprintf("%s differs (%d row(s) vs %d in the reference)", name, len(got.Tables[name].Rows), len(ref.Tables[name].Rows)))
 		}
 	}
 	return out
+}
+
+// owedAuditRerunSerialColumns lists, per table, the serial primary key of a row an
+// owing operation INSERTs. When the pending-record write fails, runOwedAuditMutation
+// runs the operation's fn a second time; on PostgreSQL the first run's rolled-back
+// INSERT has already consumed a sequence value, so the committed row carries the next
+// id (2) where the fault-free reference has 1. The id is not part of the row's
+// meaning (SecretAccessSchedule is keyed by SecretNodeID, unique), so it is left out
+// of this one comparison; every other column of the table is still compared, and a
+// missing, extra or changed row is still a difference.
+var owedAuditRerunSerialColumns = map[string][]string{
+	"SecretAccessSchedule": {"ID"},
 }
 
 // lateSuffix is the text BackfillPendingAuditEvents appends to a backfilled row's

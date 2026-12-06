@@ -124,6 +124,8 @@ from core, as before, so there are no duplicates.
 | Project create | `CreateProject`, `CreateProjectWithEnvs` with `WithMutationAuditActor` | `project.created` | transport, after commit | in tx |
 | Environment create | `CreateEnvironment` with `WithMutationAuditActor` | `environment.created` | transport, after commit | in tx |
 | SoD policy create / delete | `CreateSoDPolicy`, `DeleteSoDPolicy` | `sod.policy_created` / `sod.policy_deleted` | after commit | in tx |
+| Secret access schedule replacement (AUDIT-CONNECT-FAILCLOSED-1; the FIRST schedule only narrows and is owed) | `SetSecretSchedule` with `WithMutationAuditActor` | `secret.schedule_set` | transport, after commit with the result discarded | in tx |
+| Secret access schedule delete (AUDIT-CONNECT-FAILCLOSED-1; no schedule = readable at any time) | `DeleteSecretSchedule` with `WithMutationAuditActor` | `secret.schedule_deleted` | transport, after commit with the result discarded | in tx |
 | Secret create/update/rotate/rollback/delete | (#3297) | `secret.*` | – | in tx (already) |
 | **Untagged secret mutations** (scheduler and bulk rotate, copy, CLI bulk delete, folder create, classify, bulk rename, extend-expiring, move, ownership transfer) | `mutationAuditRowFor` always derives the row (AUDIT-FAILCLOSED-SECRETS-1, #4719) | `secret.*`, `folder.created`, `secret.moved`, `secret.owner_transferred` | none, or after commit with the result discarded | in tx |
 | **Auto-rotation config, dependencies, retention override** | `SetSecretAutoRotate`, `Add/RemoveSecretDependency`, `SetSecretRetentionOverride` (#4718) | `secret.auto_rotate_config`, `secret.dependency_added/removed`, `secret.retention_override_set` | after commit | in tx; unbinding a rotation backend is owed |

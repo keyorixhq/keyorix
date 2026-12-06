@@ -4474,8 +4474,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
-        "DeleteSecretSchedule",
-        "LogSecretScheduleDeleted"
+        "DeleteSecretSchedule"
       ]
     },
     {
@@ -4503,7 +4502,6 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
-        "LogSecretScheduleSet",
         "SetSecretSchedule"
       ]
     },
@@ -9626,32 +9624,6 @@
       "mutating": false,
       "secret_reading": false,
       "reached_by_all_ops": 3,
-      "infra": false,
-      "guards": null,
-      "core_refusal": "none"
-    },
-    {
-      "core": "LogSecretScheduleDeleted",
-      "rest": [
-        "DELETE /api/v1/secrets/{id}/schedule"
-      ],
-      "grpc": null,
-      "mutating": true,
-      "secret_reading": false,
-      "reached_by_all_ops": 1,
-      "infra": false,
-      "guards": null,
-      "core_refusal": "none"
-    },
-    {
-      "core": "LogSecretScheduleSet",
-      "rest": [
-        "PUT /api/v1/secrets/{id}/schedule"
-      ],
-      "grpc": null,
-      "mutating": true,
-      "secret_reading": false,
-      "reached_by_all_ops": 1,
       "infra": false,
       "guards": null,
       "core_refusal": "none"
