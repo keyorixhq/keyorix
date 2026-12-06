@@ -23,7 +23,7 @@ The same table, with run times and what each drill proves, is in `scripts/drills
 
 | Drill | Backends covered |
 | --- | --- |
-| `accept-loss.sh` | sqlite, postgres (step 6, the host witness file, is SQLite only: on PostgreSQL the drill asserts that no witness file exists, then prints `SKIP postgres`) |
+| `accept-loss.sh` | sqlite, postgres (step 6 uses the host witness file on SQLite and an anchor directory read with `--anchor-dir` on PostgreSQL) |
 | `upgrade.sh` | sqlite, postgres |
 | `backup-restore.sh` | sqlite, postgres (needs `DRILL_PG_DSN_FILE2`; the tamper leg also `DRILL_PG_DSN_FILE3`, else `SKIP postgres`) |
 | `key-rotation.sh` | sqlite, postgres (needs `DRILL_PG_DSN_FILE2`) |

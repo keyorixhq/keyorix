@@ -70,6 +70,10 @@ type AuditLossRequest struct {
 	// (#3803), so a habitual re-run with --confirm cannot complete a record
 	// the operator never looked at.
 	ResumeSeal string
+	// AnchorDirs are the anchor directories the command read (--anchor-dir):
+	// their newest authenticated anchor is a witness outside the database
+	// (audit_seal_accept_anchors.go).
+	AnchorDirs []AuditAnchorDir
 }
 
 // Limits on the operator name and reason, which the seal stores in its record
@@ -117,6 +121,19 @@ type AuditLossPlan struct {
 	// witness that is present is not counted (it is replaced all the same).
 	Witness     *AuditSealCount
 	WitnessNote string
+	// AnchorDirs says what each anchor directory read held; AnchorRef is
+	// the newest anchor under the current key and seal list, which counts
+	// in Before as the witness does. A directory is never lowered or
+	// written: the acceptance's fresh checkpoint must be exported into it.
+	AnchorDirs []AuditAnchorDirReport
+	AnchorRef  *AuditSealCount
+	// AnchorForks names anchors under the current seal list that certify
+	// the same count but different heads.
+	AnchorForks []string
+	// dirAnchors are every anchor the directories hold that authenticates
+	// under the current key and a seal list the database holds; each is a
+	// pin (auditLossPins), not only the newest.
+	dirAnchors []auditDirAnchor
 	// Unpinned are the surviving rows before each break that no signed
 	// artifact pins: a rewrite of them before this acceptance cannot be
 	// excluded (#3802). The seal records them.
@@ -162,6 +179,7 @@ func (p *AuditLossPlan) Describe() []string {
 	if p.WitnessNote != "" {
 		out = append(out, "  host witness file: "+p.WitnessNote)
 	}
+	out = append(out, describeAnchorDirs(p.AnchorDirs, p.AnchorRef, p.AnchorForks)...)
 	for _, s := range p.Unpinned {
 		out = append(out, fmt.Sprintf("  unauthenticated: audit events #%d through #%d are pinned by no signed checkpoint, mark, anchor or state; a rewrite of them before this acceptance cannot be excluded (the seal records it)", s.FromID, s.ThroughID))
 	}
@@ -233,11 +251,16 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 		if req.ResumeSeal != "" && !strings.EqualFold(req.ResumeSeal, digest) {
 			return nil, auditLossRefused("--resume-seal %s does not name the unfinished seal #%d (record digest %s): run without --resume-seal, read the plan, then pass the digest it prints", req.ResumeSeal, last.Seq, digest)
 		}
-		if err := c.auditLossResumeCheck(ctx, f, last); err != nil {
+		anchors, reports, err := c.auditLossDirAnchors(f, req.AnchorDirs)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.auditLossResumeCheck(ctx, f, last, anchors); err != nil {
 			return nil, err
 		}
 		return &AuditLossPlan{Seq: last.Seq, Gaps: last.Gaps, Truncation: last.Truncation, Before: last.Before, After: last.After,
 			LostEvents: last.LostEvents, Anchor: last.Anchor, Accepted: auditLossResumeAccepted(last, f.state), Unpinned: last.Unpinned,
+			AnchorDirs: reports, AnchorRef: auditLossNewestDirAnchor(anchors, len(f.seals.recs)), AnchorForks: auditLossDirAnchorForks(anchors, len(f.seals.recs)),
 			Resume: true, ResumeDigest: digest, seal: last, resumeNamed: req.ResumeSeal != ""}, nil
 	}
 	if req.ResumeSeal != "" {
@@ -276,7 +299,13 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 	if plan.Witness, plan.WitnessNote, err = c.auditLossWitness(f); err != nil {
 		return nil, err
 	}
-	before, err := c.auditLossBefore(ctx, f, plan.Witness)
+	anchors, reports, err := c.auditLossDirAnchors(f, req.AnchorDirs)
+	if err != nil {
+		return nil, err
+	}
+	plan.AnchorDirs, plan.AnchorRef, plan.dirAnchors = reports, auditLossNewestDirAnchor(anchors, len(f.seals.recs)), anchors
+	plan.AnchorForks = auditLossDirAnchorForks(anchors, len(f.seals.recs))
+	before, err := c.auditLossBefore(ctx, f, plan.Witness, plan.AnchorRef)
 	if err != nil {
 		return nil, err
 	}
@@ -437,8 +466,10 @@ func (c *KeyorixCore) auditStateBehindSeals(ctx context.Context, n int) (bool, e
 // auditLossResumeCheck: completing an acceptance rewrites the checkpoint and
 // high-water mark from the sealed walk, so the chain must still hold at least
 // what the seal recorded as surviving, with its head unchanged (nothing was
-// cut since the record was written).
-func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFindings, last *auditSeal) error {
+// cut since the record was written). anchors are the directory anchors: one
+// under the current seal list certified the sealed chain, as the witness
+// does; one under an earlier list predates this acceptance.
+func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFindings, last *auditSeal, anchors []auditDirAnchor) error {
 	v, err := c.walkAuditChainGaps(ctx, storage.AuditChainSegment{Anchor: f.anchor}, sealedGaps(f.seals.recs, nil))
 	if err != nil {
 		return err
@@ -467,6 +498,11 @@ func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFind
 	certs, err := c.auditLossSealedCertifications(ctx, f, last)
 	if err != nil {
 		return err
+	}
+	for _, d := range anchors {
+		if d.seals == len(f.seals.recs) {
+			certs = append(certs, AuditSealCount{Events: d.a.ChainedEvents, HeadID: d.a.HeadID, HeadHash: d.a.HeadHash, Source: "anchor file " + d.path})
+		}
 	}
 	for _, cert := range certs {
 		if cert.Events > v.ChainedEvents+anchorPurgedEvents(f.anchor) {
@@ -788,11 +824,13 @@ func gapResumingAt(gaps []sealedGap, id uint) (sealedGap, bool) {
 }
 
 // auditLossBefore is the newest authenticated certification before the loss:
-// the largest of the latest checkpoint, the high-water mark, the state pin and
-// the host witness (witness, from auditLossWitness; nil when there is none).
-// The witness lives outside the database, so after an in-database rollback of
-// the metadata it is the one certification that still counts the lost rows.
-func (c *KeyorixCore) auditLossBefore(ctx context.Context, f *auditLossFindings, witness *AuditSealCount) (*AuditSealCount, error) {
+// the largest of the latest checkpoint, the high-water mark, the state pin,
+// the host witness (witness, from auditLossWitness) and the newest directory
+// anchor (anchor, from auditLossNewestDirAnchor); nil when there is none.
+// The witness and the anchors live outside the database, so after an
+// in-database rollback of the metadata they are the certifications that
+// still count the lost rows.
+func (c *KeyorixCore) auditLossBefore(ctx context.Context, f *auditLossFindings, witness, anchor *AuditSealCount) (*AuditSealCount, error) {
 	var best *AuditSealCount
 	take := func(events int64, id uint, hash, source string) {
 		if events > 0 && (best == nil || events > best.Events) {
@@ -816,8 +854,10 @@ func (c *KeyorixCore) auditLossBefore(ctx context.Context, f *auditLossFindings,
 	if p := f.state.Pin; p != nil && f.state.Seals == len(f.seals.recs) {
 		take(p.Events, p.HeadID, p.HeadHash, "signed verification state")
 	}
-	if witness != nil {
-		take(witness.Events, witness.HeadID, witness.HeadHash, witness.Source)
+	for _, w := range []*AuditSealCount{witness, anchor} {
+		if w != nil {
+			take(w.Events, w.HeadID, w.HeadHash, w.Source)
+		}
 	}
 	return best, nil
 }

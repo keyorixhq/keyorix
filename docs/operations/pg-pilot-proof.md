@@ -498,46 +498,36 @@ SCIM-provisioned variant (`pending_first_login`).
 
 ### 5.5 Accept-loss drill step 6 on PostgreSQL
 
-`DRILL_BACKEND=postgres scripts/drills/accept-loss.sh` on this database: **ACCEPT-LOSS DRILL PASSED**
-(steps 1 to 5, 7, 8 and 9 run; step 6 ends in `SKIP postgres`, see below).
+`DRILL_BACKEND=postgres scripts/drills/accept-loss.sh` on kpg (PostgreSQL, native, 2026-12-06,
+PG-WITNESS-READERS-1 branch): **ACCEPT-LOSS DRILL PASSED** with all nine steps run; step 6 no longer
+ends in `SKIP postgres`.
 
-Step 6 is the host witness file (`.audit-highwater-witness`, AUDIT-SEAL-TAILS-1 finding 2): its leg
-rolls the database's metadata back below the witness and deletes rows, so that only the witness still
-certifies the tail. **It cannot run natively on PostgreSQL, and what is missing is the witness itself.**
-`wireAuditHighWaterWitness` (`server/wire_audit.go`) sets the witness path only for `storage.type`
-`local` or `sqlite`, from the database file's path (`auditverify.WitnessPath(dbPath)`, a file "sibling to
-the database"); a PostgreSQL install has no database file to put one next to, and the running server writes
-none. (`admin restore` on PostgreSQL does keep a witness beside the first key file, but only a restore
-writes it and `accept-loss` does not read it on PostgreSQL: a restore-time lower bound, not a witness of the
-running trail.) **On PostgreSQL a whole-trail rollback (the restore of an older consistent copy of the
-whole database while no server runs) is not detected: `audit verify` reads `VALID` afterwards, and
-accept-loss step 6 does not run.** [audit-chain-break-runbook.md](../operator/audit-chain-break-runbook.md)
-section 8 ("Whole-trail rollback") and [known-limitations.md](../operator/known-limitations.md) ("PostgreSQL
-has no audit high-water witness") say the same. The comment in that function used to give as its reason
-that PostgreSQL installs "have no `admin restore` path"; section 2 above shows they do, and the comment was
-corrected on main (`364ded180`, #5016).
-
-What changed in the drill: the skip is no longer taken on trust. After steps 1 to 5 (server running,
-checkpoints, a seal, `rotate-kek`) the drill runs `find <instance directory> -name
-.audit-highwater-witness` and fails if it finds one, because then step 6 has something to check and needs
-its leg (the SQLite leg is the model). On this run:
+Step 6 (AUDIT-SEAL-TAILS-1 finding 2) rolls the database's metadata back below a witness and deletes
+rows, so that only the witness still certifies the tail. On SQLite the witness is the host file
+`.audit-highwater-witness`. PostgreSQL has none (`wireAuditHighWaterWitness` sets it only for
+`storage.type` `local` or `sqlite`), so its leg uses the witness of
+[ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) §5.1: a directory filled by
+`admin audit export-checkpoint --output <dir>/<file>.json`, read by `admin audit accept-loss
+--anchor-dir <dir>`. On this run:
 
 ```
-==> 6. witness above the database (finding 2)
-    ok: no .audit-highwater-witness exists in the instance directory after steps 1-5
-SKIP postgres: step 6 (witness above the database): PostgreSQL installs have no host witness file (checked above); the property is SQLite only ...
+==> 6. witness above the database (finding 2; PostgreSQL: the anchor directory, ADR-129)
+    ok: anchor .../inst/anchors/anchor-step6.json certifies through #69
+    ok: anchor head not named: refused naming the file and #69, directory unchanged
+    ok: plan counts the anchor: certified before the loss: 68 events through #69 (anchor file anchors/anchor-step6.json)
+    ok: sealed #2; the anchor directory is unchanged and the command asks for a fresh export
+    ok: verify-audit exit 4: Verdict: SEALED
 ```
 
-To run step 6 on PostgreSQL the product needs a witness location for PostgreSQL installs and the wiring
-and `admin restore` / `accept-loss` reads that follow from it. Andrei decided on 2026-12-02 (#5005) to keep
-the witness SQLite only until that location had a design; the design is
-[ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) (Accepted 2026-12-03, published audit
-anchors in an operator-chosen directory; Amendment 1 Proposed). **None of it is built yet**: step 4 of its
-implementation plan gives this drill a PostgreSQL leg for step 6.
-[ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) (Proposed 2026-12-05, waiting for the
-owner's decision) details how `admin restore` and `accept-loss` read that directory and proposes building
-them right after the directory reader, before publication, so step 6 can run on PostgreSQL earlier. Today
-the step does not run on PostgreSQL. Tracked in #5016.
+The drill compares the directory's listing and SHA-256 sums before and after the refusal, the plan and
+the confirmed acceptance: the command never writes there (ADR-129 requirement 4).
+
+What this does **not** show: `audit verify`, `audit verify --full` and `admin verify-audit` still read
+`VALID` after a whole-trail rollback made while no server runs (they read no directory; ADR-127 steps 1
+and 3); `admin restore` does not read the directory yet (ADR-129's next step); no server publishes
+anchors (ADR-127 step 2), so the directory holds only what the operator's scheduled exports put there,
+and the configuration key `audit.anchor_publication.dir` does not exist yet: a directory is read only
+when passed with `--anchor-dir`. Tracked in #5016.
 
 Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
 

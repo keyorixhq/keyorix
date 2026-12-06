@@ -27,8 +27,11 @@ type auditLossPin struct {
 // authenticates under the current key and the seal binding of some prefix of
 // the seal list (the one it was written under), the high-water mark, the
 // retention anchor, the verification state's pin, last tail check and rolling
-// cycle, the host witness, the earlier seal records and a verified anchor
-// file. A checkpoint signed under another key, or one that authenticates under
+// cycle, the host witness, the earlier seal records, every anchor in the
+// anchor directories that authenticates under the current key and a seal
+// list the database holds (not only the newest: an older one is the last
+// proof, on PostgreSQL after a metadata rollback, that rows it certified
+// were not rewritten) and a verified anchor file. A checkpoint signed under another key, or one that authenticates under
 // nothing, is not a pin: it is ignored, never trusted.
 func (c *KeyorixCore) auditLossPins(ctx context.Context, f *auditLossFindings, plan *AuditLossPlan) ([]auditLossPin, error) {
 	var pins []auditLossPin
@@ -88,6 +91,9 @@ func (c *KeyorixCore) auditLossPins(ctx context.Context, f *auditLossFindings, p
 			add(g.ResumeID, g.ResumeHash, src)
 		}
 		add(r.After.HeadID, r.After.HeadHash, src)
+	}
+	for _, d := range plan.dirAnchors {
+		add(d.a.HeadID, d.a.HeadHash, "anchor file "+d.path)
 	}
 	if a := plan.Anchor; a != nil && a.Verified {
 		add(a.HeadID, a.HeadHash, "the external anchor file")

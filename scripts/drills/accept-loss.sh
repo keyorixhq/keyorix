@@ -11,9 +11,11 @@
 #      offline verify-audit exits 4 (SEALED);
 #   5. rotate-kek: the seal is carried over, a fresh checkpoint is written, and both verifiers
 #      still read SEALED under the new key (offline with the newly exported key);
-#   6. (SQLite, AUDIT-SEAL-TAILS-1 finding 2) the database metadata is rolled back below the host
+#   6. (AUDIT-SEAL-TAILS-1 finding 2, ADR-129) the database metadata is rolled back below the
 #      witness and more rows are lost: the plan counts and names the witness, refuses until its
-#      missing head is named, and the confirmed acceptance lowers it only as the plan said;
+#      missing head is named. SQLite: the host witness file, which the confirmed acceptance lowers
+#      only as the plan said. PostgreSQL: an anchor directory filled by export-checkpoint and read
+#      with --anchor-dir, which no run writes, renames or removes;
 #   7. (#3814, AUDIT-SEAL-TAILS-2) an acceptance left unfinished after its seal record (the
 #      database and witness put back to what a crash after that write leaves), then rotate-kek:
 #      the audit transition waits for the pending seal; the accept-loss re-run on the new key
@@ -182,17 +184,55 @@ wait_status sealed 60
 srv_stop "$I"
 offline 4
 
-step "6. witness above the database (finding 2)"
+step "6. witness above the database (finding 2; PostgreSQL: the anchor directory, ADR-129)"
 if [ "$DRILL_BACKEND" = "postgres" ]; then
-    # The leg's precondition is a host witness file next to the database (server/wire_audit.go wires it
-    # for SQLite only; audit-chain-break-runbook.md section 6 table: "PostgreSQL ... Not detected").
-    # Check that claim instead of trusting it: after steps 1-5 (server runs, checkpoints, a seal,
-    # rotate-kek) no witness file exists anywhere in the instance directory. If one ever appears on
-    # PostgreSQL, this leg has something to check and must be written (the SQLite leg below is the model).
-    WITNESS_FILES="$(find "$d" -name '.audit-highwater-witness' | wc -l | tr -d ' ')"
-    [ "$WITNESS_FILES" = 0 ] || fail "a PostgreSQL install wrote a host witness file ($WITNESS_FILES found): step 6 can now run on PostgreSQL and needs its leg"
-    ok "no .audit-highwater-witness exists in the instance directory after steps 1-5"
-    drill_skip postgres "step 6 (witness above the database): PostgreSQL installs have no host witness file (checked above); the property is SQLite only and a rollback of the PostgreSQL metadata is not detected by design (audit-chain-break-runbook.md)"
+    # PostgreSQL has no host witness file: the witness is a directory the operator's scheduled
+    # export-checkpoint runs fill (ADR-129 5.1), read by accept-loss --anchor-dir.
+    A="$d/anchors"
+    mkdir -p "$A" && chmod 700 "$A"
+    CP0="$(db_query "SELECT MAX(id) FROM audit_checkpoints")"
+    db_exec "CREATE TABLE drill_meta_snap6 AS SELECT * FROM system_metadata WHERE \"key\" IN ('audit_checkpoint_highwater', 'audit_verification_state')" >/dev/null
+    srv_start "$I" "$P"
+    for _ in 1 2 3 4 5 6; do login_admin "$I" "$P"; done
+    cli "$I" "$P" audit checkpoint >/dev/null || fail "audit checkpoint failed"
+    srv_stop "$I"
+    inst_admin "$I" audit export-checkpoint --output ./anchors/anchor-step6.json >/dev/null || fail "export-checkpoint into the anchor directory failed"
+    AHEAD="$(jq -r .head_id "$A/anchor-step6.json")"
+    [ -n "$AHEAD" ] && [ "$AHEAD" -gt 0 ] || fail "cannot read the anchor head from $A/anchor-step6.json"
+    ok "anchor $A/anchor-step6.json certifies through #$AHEAD"
+    anchors_state() { (cd "$A" && ls -la && shasum -a 256 ./*); }
+    A0="$(anchors_state)"
+    # An in-database rollback of the metadata to before that checkpoint, then the two newest
+    # rows and one more row are lost: only the anchor still certifies the tail.
+    db_exec "DELETE FROM audit_checkpoints WHERE id > $CP0" >/dev/null
+    db_exec "UPDATE system_metadata SET value = (SELECT s.value FROM drill_meta_snap6 s WHERE s.\"key\" = system_metadata.\"key\") WHERE \"key\" IN ('audit_checkpoint_highwater', 'audit_verification_state')" >/dev/null
+    db_exec "DROP TABLE drill_meta_snap6" >/dev/null
+    db_exec "DELETE FROM audit_events WHERE id >= $((AHEAD - 1))" >/dev/null
+    GAP=$((AHEAD - 4))
+    db_exec "DELETE FROM audit_events WHERE id = $GAP" >/dev/null
+    common2=(--operator drill-oncall --reason "DRILL-2: row $GAP and the tail lost" --evidence-sha256 "$EVIDENCE")
+    if inst_admin "$I" audit accept-loss --first-broken-id $((GAP + 1)) --anchor-dir ./anchors "${common2[@]}" --confirm >"$DRILL_DIR/al2-unnamed.log" 2>&1; then
+        fail "accept-loss sealed a gap while the anchor's head is gone and not named"
+    fi
+    grep -q "anchor file anchors/anchor-step6.json certifies .* through #$AHEAD, and audit event #$AHEAD is gone" "$DRILL_DIR/al2-unnamed.log" \
+        || { cat "$DRILL_DIR/al2-unnamed.log" >&2; fail "unnamed anchor head: the refusal does not name the file and the head"; }
+    [ "$(anchors_state)" = "$A0" ] || fail "the anchor directory changed on a refused acceptance"
+    ok "anchor head not named: refused naming the file and #$AHEAD, directory unchanged"
+    if inst_admin "$I" audit accept-loss --first-broken-id $((GAP + 1)) --first-broken-id "$AHEAD" --anchor-dir ./anchors "${common2[@]}" >"$DRILL_DIR/al2-dry.log" 2>&1; then
+        fail "accept-loss wrote without --confirm"
+    fi
+    grep -q "anchors read from: anchors" "$DRILL_DIR/al2-dry.log" || { cat "$DRILL_DIR/al2-dry.log" >&2; fail "the plan does not list the directory read"; }
+    grep -q "certified before the loss: .* through #$AHEAD (anchor file anchors/anchor-step6.json)" "$DRILL_DIR/al2-dry.log" \
+        || { cat "$DRILL_DIR/al2-dry.log" >&2; fail "the plan does not count the anchor"; }
+    [ "$(anchors_state)" = "$A0" ] || fail "the anchor directory changed on a dry run"
+    ok "plan counts the anchor: $(grep -m1 'certified before the loss' "$DRILL_DIR/al2-dry.log" | sed 's/^ *//' | cut -c1-140)"
+    inst_admin "$I" audit accept-loss --first-broken-id $((GAP + 1)) --first-broken-id "$AHEAD" --anchor-dir ./anchors "${common2[@]}" --confirm \
+        >"$DRILL_DIR/al2.log" 2>&1 || { cat "$DRILL_DIR/al2.log" >&2; fail "accept-loss --confirm (seal #2) failed"; }
+    grep -q "Accepted: seal #2" "$DRILL_DIR/al2.log" || { cat "$DRILL_DIR/al2.log" >&2; fail "accept-loss did not report seal #2"; }
+    grep -q "export a fresh anchor into anchors now" "$DRILL_DIR/al2.log" || { cat "$DRILL_DIR/al2.log" >&2; fail "accept-loss did not say to export a fresh anchor"; }
+    [ "$(anchors_state)" = "$A0" ] || fail "the anchor directory changed on a confirmed acceptance"
+    ok "sealed #2; the anchor directory is unchanged and the command asks for a fresh export"
+    offline 4
 else
     W="$d/.audit-highwater-witness"
     HW0="$(sqlite_meta_hex audit_checkpoint_highwater)"

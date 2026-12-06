@@ -666,6 +666,21 @@ after the break is not notarised: decide soon.
      A witness signed under a seal list the database does not hold (more seals, or another list
      of the same length) is refused as a rollback of the database, seal record included
      (section 8).
+   - On every backend, and the only witness on PostgreSQL: pass the directory your scheduled
+     `admin audit export-checkpoint --output <dir>/<new name>.json` runs fill with `--anchor-dir
+     <dir>` (repeat it for each replica's directory, copied to this host). The newest file that
+     authenticates under the current key and seal list counts in "certified before the loss" as
+     the witness does; if its head is gone, the plan refuses until you name it and says which
+     file certifies it. The plan prints `anchors read from:` and, per directory, how many files
+     authenticate, how many are from before an earlier accepted loss, how many are signed under
+     another key version, and which entries are not anchors and why: these are notes, never a
+     refusal. A directory that is missing or unreadable, or a file in it that cannot be read,
+     refuses, naming the path. A file that claims the current key version but authenticates
+     under no seal list the database holds refuses as a rollback (or an altered file). The
+     command never writes there: after `--confirm` it prints `export a fresh anchor into <dir>
+     now`, because until you do the newest anchor is from before this seal. The configuration
+     key `audit.anchor_publication.dir` (ADR-127) does not exist yet, so a directory is read only
+     when you pass it.
 
    Afterwards:
 
@@ -754,18 +769,23 @@ after the break is not notarised: decide soon.
   told apart from an install that never wrote one), and a host snapshot that restores the data
   directory restores the witness with it. Against a rollback that includes the witness, or on
   PostgreSQL, the only defence is evidence held off the host: an `export-checkpoint` file
-  written after the seal (section 7). Pass it with `--anchor`; an anchor exported under a seal
-  the database no longer holds does not authenticate and the command refuses. Treat a resume of
+  written after the seal (section 7). Pass it with `--anchor`, or the directory of such files
+  with `--anchor-dir`: an anchor exported under a seal the database no longer holds does not
+  authenticate and the command refuses (with `--anchor-dir`, as a rollback, naming the file);
+  one that certifies rows a rollback before the last checkpoint cut counts, and its head must
+  be named. A resume is refused when an anchor under the current seal list certifies rows that
+  are gone. Treat a resume of
   a seal you did not just run (check the "recorded ... by ..." line of the plan) as a rollback
   until proven otherwise, and compare the trail with such an anchor before you confirm.
 
-  On PostgreSQL there is no high-water witness at all: after a whole-database restore made while
-  no server runs, `audit verify`, `audit verify --full` and `admin verify-audit` read `VALID`, and
-  step 6 of the accept-loss drill (`scripts/drills/accept-loss.sh`, the witness step) does not run
-  (`SKIP postgres`). See [known-limitations.md](known-limitations.md), "PostgreSQL has no audit
-  high-water witness". The automatic fix, published anchors read back by the server, `admin
-  restore` and `accept-loss`, is designed in
-  [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) and not built (#5016).
+  On PostgreSQL there is no high-water witness file: after a whole-database restore made while
+  no server runs, `audit verify`, `audit verify --full` and `admin verify-audit` read `VALID`.
+  `accept-loss` reads the anchor directories you pass with `--anchor-dir` (step 6 of
+  `scripts/drills/accept-loss.sh` runs this on PostgreSQL). See
+  [known-limitations.md](known-limitations.md), "PostgreSQL has no audit high-water witness".
+  Publication by the server, its read at start and `admin restore` reading the directory are
+  designed in [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) and
+  [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) and not built (#5016).
 - An acceptance left unfinished and then a `rotate-kek` or `migrate-provider`: the key change
   does not complete while the seal is pending (nothing is signed against an untrusted seal
   list). Re-run `accept-loss` with the new key, without `--confirm`, then complete it with the

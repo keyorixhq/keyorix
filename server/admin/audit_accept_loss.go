@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -39,6 +40,7 @@ var (
 	acceptLossAnchorSHA256 string
 	acceptLossConfirm      bool
 	acceptLossResumeSeal   string
+	acceptLossAnchorDirs   []string
 	acceptLossPassphrase   crypto.PassphraseSource
 )
 
@@ -87,6 +89,18 @@ file taken after the lost rows existed (it must cover the lost range and is
 authenticated with the checkpoint key); --anchor-sha256 records only the digest of
 one kept elsewhere ('verify-audit --anchor <file>' compares the file with it later).
 
+--anchor-dir (repeatable) reads every *.json 'export-checkpoint' file in a directory
+kept outside the database (ADR-129): the newest one that authenticates under the
+current key and seal list counts in "certified before the loss", as the SQLite host
+witness file does, so a cut tail it certifies must be named. Files signed under
+another key version, from before an earlier accepted loss, or that do not parse are
+listed, never trusted and never a refusal. A directory that is missing or unreadable,
+or an anchor file in it that cannot be read, refuses; so does an anchor signed under
+the current key but under a seal list this database does not hold (a rollback of the
+database, or an altered file). With one directory per replica, copy each to this host
+and pass each. The command never writes, renames or removes a file there: after the
+acceptance, export a fresh anchor into each directory.
+
 Exit codes: 0 accepted, 1 refused or failed (nothing written unless it says so).`,
 	RunE: runAcceptLoss,
 }
@@ -100,6 +114,7 @@ func init() {
 	f.StringVar(&acceptLossAnchorFile, "anchor", "", "An 'export-checkpoint' file taken after the lost rows existed: authenticated, must cover the lost range, measures the loss")
 	f.StringVar(&acceptLossAnchorSHA256, "anchor-sha256", "", "SHA-256 of an anchor file kept elsewhere (recorded only; verify-audit --anchor <file> checks it later)")
 	f.BoolVar(&acceptLossConfirm, "confirm", false, "Write the seal (without it, only print what would be accepted)")
+	f.StringArrayVar(&acceptLossAnchorDirs, "anchor-dir", nil, "A directory of 'export-checkpoint' files kept outside the database: its newest authenticated anchor is a witness (repeatable, one per replica's directory)")
 	f.StringVar(&acceptLossResumeSeal, "resume-seal", "", "Complete an unfinished acceptance: the record digest its plan prints (required for a resume, even with --confirm)")
 	registerPassphraseFlags(acceptLossCmd, &acceptLossPassphrase)
 	auditCmd.AddCommand(acceptLossCmd)
@@ -171,7 +186,43 @@ func acceptLossRequest() (core.AuditLossRequest, error) {
 		req.Anchor = &core.AuditLossAnchor{Digest: hex.EncodeToString(sum[:]), ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID),
 			HeadHash: b.HeadHash, KeyVersion: b.KeyVersion, Signature: b.Signature}
 	}
+	dirs, err := readAcceptLossAnchorDirs(acceptLossAnchorDirs)
+	if err != nil {
+		return req, err
+	}
+	req.AnchorDirs = dirs
 	return req, nil
+}
+
+// readAcceptLossAnchorDirs reads each --anchor-dir once (repeats of the same
+// cleaned path are read once). A missing or unreadable directory, or an
+// anchor file that cannot be read, refuses, naming the path.
+func readAcceptLossAnchorDirs(paths []string) ([]core.AuditAnchorDir, error) {
+	var out []core.AuditAnchorDir
+	seen := map[string]bool{}
+	for _, p := range paths {
+		p = filepath.Clean(p)
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		fmt.Fprintf(os.Stderr, "Reading anchor directory %s...\n", p)
+		d, err := auditverify.ReadAnchorDir(p)
+		if err != nil {
+			return nil, fmt.Errorf("--anchor-dir: %w (a configured witness that cannot be read is not treated as empty)", err)
+		}
+		cd := core.AuditAnchorDir{Path: d.Path, Ignored: d.Ignored}
+		for _, f := range d.Files {
+			af := core.AuditAnchorFile{Path: f.Path, Problem: f.Problem}
+			if b := f.Bundle; b != nil {
+				af.Anchor = &core.AuditLossAnchor{Digest: f.SHA256, ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID),
+					HeadHash: b.HeadHash, KeyVersion: b.KeyVersion, Signature: b.Signature}
+			}
+			cd.Files = append(cd.Files, af)
+		}
+		out = append(out, cd)
+	}
+	return out, nil
 }
 
 // acceptLossApplyError says how to finish after a failed apply. digest is the
@@ -206,6 +257,10 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	for _, line := range plan.Describe() {
 		fmt.Println(line)
 	}
+	if len(req.AnchorDirs) == 0 && isPostgresStorage(cfg) {
+		fmt.Println("  no anchor directory read: on this backend nothing outside the database certifies the trail, so a cut of the newest rows")
+		fmt.Println("  together with their checkpoints is not measured; pass --anchor-dir with the directory your export-checkpoint runs fill")
+	}
 	if plan.Resume && req.ResumeSeal == "" {
 		return fmt.Errorf("nothing was written: this completes the unfinished seal #%d; read the plan above and, only if you started that acceptance, re-run with --resume-seal %s --confirm", plan.Seq, plan.ResumeDigest)
 	}
@@ -222,5 +277,9 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	fmt.Println("Next: start the server. The status reads not_proven until a full verification completes, then sealed;")
 	fmt.Println("'keyorix-server admin verify-audit --checkpoint-key-file <key>' now exits 4 (SEALED). Export a fresh")
 	fmt.Println("anchor with 'keyorix-server admin audit export-checkpoint' and keep it with the evidence.")
+	for _, d := range req.AnchorDirs {
+		fmt.Printf("Then export a fresh anchor into %s now: until you do, the newest anchor there is from before this seal\n", d.Path)
+		fmt.Printf("  (keyorix-server admin audit export-checkpoint --output %s)\n", filepath.Join(d.Path, fmt.Sprintf("anchor-seal-%d-%d.json", res.Seq, res.Checkpoint.ChainedEvents)))
+	}
 	return nil
 }
