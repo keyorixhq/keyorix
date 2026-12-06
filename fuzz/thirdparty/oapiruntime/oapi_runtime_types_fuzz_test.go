@@ -41,15 +41,14 @@
 //	    dateRoundTripViolation, which the oracle validation tests drive RED
 //	    with planted marshalers.
 //
-// # Known upstream deviation (tolerated, pinned)
+// # Former upstream deviation (fixed in runtime v1.10.0)
 //
-// Upstream (*Email).UnmarshalJSON stores the UNQUOTED local part of the parsed
-// address, which its own MarshalJSON then rejects for any quoted local part
-// ("a b"@example.com, "a@b"@x.com). Issue #4797. The Email oracle tolerates
-// exactly that class (emailNeedsQuotedLocalPart) and
-// repro_email_quoted_localpart_test.go pins the upstream behaviour, so it
-// fails when upstream is fixed and the tolerance can be removed. Any other
-// marshal failure after a successful unmarshal is a violation.
+// Before v1.10.0 upstream (*Email).UnmarshalJSON stored the unquoted local part
+// of the parsed address, which its own MarshalJSON then rejected for any quoted
+// local part ("a b"@example.com, "a@b"@x.com; issue #4797, fixed by
+// oapi-codegen/runtime#200). The oracle no longer tolerates that class: any
+// marshal failure after a successful unmarshal is a violation, and
+// upstream_email_quoted_localpart_guard_test.go keeps the fix pinned.
 //
 // # What these oracles do NOT verify
 //
@@ -67,8 +66,6 @@ package oapiruntime
 
 import (
 	"fmt"
-	"net/mail"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -140,25 +137,6 @@ func assertOp(t *testing.T, r opResult) {
 	}
 }
 
-// emailNeedsQuotedLocalPart reports whether e is the known upstream deviation
-// (issue #4797): the stored value is the unquoted local part of a quoted
-// address, so it either does not re-parse as written (ErrValidationEmail on
-// marshal) or re-parses to a different address (" 0@0" becomes "0@0"), but
-// quoting its local part yields an address that parses back to exactly e.
-// Nothing else is tolerated.
-func emailNeedsQuotedLocalPart(e openapi_types.Email) bool {
-	s := string(e)
-	if a, err := mail.ParseAddress(s); err == nil && a.Address == s {
-		return false
-	}
-	at := strings.LastIndex(s, "@")
-	if at <= 0 {
-		return false
-	}
-	a, err := mail.ParseAddress(strconv.Quote(s[:at]) + s[at:])
-	return err == nil && a.Address == s
-}
-
 // emailRoundTripViolation runs the Email oracles (a) and (b) on data and
 // returns "" or a description of the violation. marshal is injected so the
 // validation tests can plant a non-idempotent marshaler.
@@ -182,9 +160,6 @@ func emailRoundTripViolation(data []byte, marshal func(openapi_types.Email) ([]b
 		return v
 	}
 	if rm.err != nil {
-		if emailNeedsQuotedLocalPart(e1) {
-			return "" // known upstream deviation, #4797
-		}
 		return fmt.Sprintf("IDEMPOTENCE BROKEN: Email.UnmarshalJSON succeeded on %q → %q, but MarshalJSON failed: %v",
 			data, string(e1), rm.err)
 	}
@@ -199,9 +174,6 @@ func emailRoundTripViolation(data []byte, marshal func(openapi_types.Email) ([]b
 			data, marshaled, r2.err)
 	}
 	if e1 != e2 {
-		if emailNeedsQuotedLocalPart(e1) {
-			return "" // known upstream deviation, #4797
-		}
 		return fmt.Sprintf("IDEMPOTENCE BROKEN: Email.UnmarshalJSON(%q) → %q, re-unmarshal → %q (differ)",
 			data, string(e1), string(e2))
 	}

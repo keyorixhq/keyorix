@@ -89,32 +89,19 @@ func TestOracleIdempotence_RedGreen(t *testing.T) {
 }
 
 // TestOracleEmailMarshalFailure_RedGreen validates the M1 rule: a MarshalJSON
-// error after a successful UnmarshalJSON is a violation, except the pinned
-// quoted-local-part class (#4797).
+// error after a successful UnmarshalJSON is a violation. The former quoted
+// local part exception (#4797) is gone: upstream v1.10.0 rejects such input.
 func TestOracleEmailMarshalFailure_RedGreen(t *testing.T) {
 	failing := func(openapi_types.Email) ([]byte, error) { return nil, errPlanted }
 
-	// RED: an ordinary address whose marshal fails is not the known class.
+	// RED: an address whose marshal fails after a successful unmarshal is a violation.
 	if v := emailRoundTripViolation([]byte(`"user@example.com"`), failing); !strings.Contains(v, "IDEMPOTENCE BROKEN") {
 		t.Fatalf("RED: marshal failure on a plain address not reported: %q", v)
 	}
-	// GREEN (tolerated): the real upstream failure on a quoted local part.
+	// GREEN: the real library either rejects a quoted local part up front or round-trips it.
 	for _, in := range []string{`"\"a b\"@example.com"`, `"\"a@b\"@x.com"`} {
 		if v := emailRoundTripViolation([]byte(in), realEmailMarshal); v != "" {
-			t.Fatalf("GREEN: known upstream class %s reported: %s", in, v)
-		}
-	}
-	// The tolerance predicate itself: true for the class, false for a valid
-	// address and for garbage.
-	for in, want := range map[string]bool{
-		`a b@example.com`:  true,
-		`a@b@x.com`:        true,
-		`user@example.com`: false,
-		`nonsense`:         false,
-		``:                 false,
-	} {
-		if got := emailNeedsQuotedLocalPart(openapi_types.Email(in)); got != want {
-			t.Fatalf("emailNeedsQuotedLocalPart(%q) = %v, want %v", in, got, want)
+			t.Fatalf("GREEN: %s reported: %s", in, v)
 		}
 	}
 }
