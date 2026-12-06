@@ -35,7 +35,7 @@ func resetAcceptLossFlags(t *testing.T) {
 	reset := func() {
 		acceptLossBrokenIDs, acceptLossOperator, acceptLossReason, acceptLossEvidence = nil, "", "", ""
 		acceptLossAnchorFile, acceptLossAnchorSHA256, acceptLossConfirm = "", "", false
-		acceptLossResumeSeal = ""
+		acceptLossResumeSeal, acceptLossAnchorDirs = "", nil
 	}
 	reset()
 	t.Cleanup(reset)
