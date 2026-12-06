@@ -1,0 +1,1 @@
+TestCoreRegistryLiterals_DoNotGrow	internal/core	#5213	new guard: the declared literal of g4FuzzSeedPrograms, pendingSeedFix and secretNodesRawSQLAllowlist has no more elements than its baseline (0); a row is a new file calling a register function
