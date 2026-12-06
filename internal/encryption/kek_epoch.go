@@ -146,6 +146,8 @@ func kekEpochMismatchError(dbEpoch, own string) error {
 		"The KEK was changed on another host (`admin encryption rotate-kek` or `migrate-provider`) and this server still has the "+
 		"key files and passphrase from before the change: copy the current key files (dek.key, kek.salt, keyset.manifest.json) from "+
 		"the host that changed the KEK, set the current master passphrase or key provider, and restart this server. "+
+		"On Kubernetes, do not roll back the key Secret or the master passphrase Secret to the pre-rotation ones (a `helm rollback` "+
+		"across a KEK change is refused the same way): update them to the current key set. "+
 		"Starting with this KEK would sign audit checkpoints under the old audit key, which every server on the new key set "+
 		"reports as a broken audit chain", ErrKEKEpochMismatch, dbEpoch, own)
 }
