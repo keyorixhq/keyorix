@@ -1,0 +1,2 @@
+### Fixed
+- **PostgreSQL `timestamptz` values now read back in UTC when the DSN names no time zone (#3455).** They were returned in the host's local zone, so a server started with a non-UTC `TZ` produced values whose `Location` (and any date or hour taken from them) differed from SQLite and from a UTC host. The instant is unchanged; only the zone of the returned `time.Time` is. A DSN that sets `TimeZone`/`timezone`/`time_zone` behaves exactly as before.

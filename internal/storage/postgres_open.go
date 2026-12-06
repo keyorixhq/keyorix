@@ -55,12 +55,28 @@ func openPostgresSQLDB(d *config.DatabaseConfig) (*sql.DB, *pgx.ConnConfig, erro
 }
 
 // postgresAfterConnect is the per-connection setup every pool opened from cc
-// runs: the timestamp scan location for a DSN time zone setting. nil when
-// there is nothing to set up.
+// runs. A DSN that names a time zone sets the timestamp (without zone) scan
+// location to it. A DSN that names none scans timestamptz into UTC: pgx would
+// otherwise return it in time.Local, so a host with a non-UTC TZ read every
+// instant back in that zone (#3455). The instant is the same either way.
 func postgresAfterConnect(cc *pgx.ConnConfig) func(context.Context, *pgx.Conn) error {
 	tz := postgresTimeZone(cc)
 	if tz == "" {
-		return nil
+		return func(_ context.Context, conn *pgx.Conn) error {
+			m := conn.TypeMap()
+			// Re-register under the name pgx itself gave the OID (no type-name literal here:
+			// TestNoHandWrittenTimestampColumnDDL).
+			t, ok := m.TypeForOID(pgtype.TimestamptzOID)
+			if !ok {
+				return fmt.Errorf("pgx type map has no type for OID %d", pgtype.TimestamptzOID)
+			}
+			m.RegisterType(&pgtype.Type{
+				Name:  t.Name,
+				OID:   pgtype.TimestamptzOID,
+				Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC},
+			})
+			return nil
+		}
 	}
 	return func(_ context.Context, conn *pgx.Conn) error {
 		loc, err := time.LoadLocation(tz)
