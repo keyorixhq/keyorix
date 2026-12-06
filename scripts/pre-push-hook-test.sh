@@ -205,5 +205,21 @@ check "ledger check still refuses without golangci-lint" 1 "pkg/b"
 run_hook "$d" "$bin_nogo"
 check "ledger check skipped without go" 0 "skipping the coverage-ledger check" "coverage-ledger check failed"
 
+# 11. CLAUDEMD-WIRE-1: the flat-docs check runs from the hook. A feature branch that edits CHANGELOG.md is reported
+# (report-only: exit 0, warning names the file); with FLAT_DOCS_ENFORCE=1 the push is refused; a fold branch passes.
+d=$(new_fixture flat-docs)
+mkdir -p "$d/scripts/ci"
+cp "$repo/scripts/ci/check-flat-docs-edits.sh" "$d/scripts/ci/"
+(cd "$d" && printf '# changelog\n' >CHANGELOG.md && git add -A && git commit -q -m "add flat doc" && git checkout -q main && git merge -q --ff-only feature && git checkout -q -b feat/x)
+printf 'entry\n' >>"$d/CHANGELOG.md"
+commit_all "$d" "edit CHANGELOG"
+run_hook "$d" "$bin_full"
+check "flat docs edit is reported, push not refused (report-only)" 0 "CHANGELOG.md"
+rc=0; out=$(cd "$d" && PATH="$bin_full" FLAT_DOCS_ENFORCE=1 sh .githooks/pre-push 2>&1) || rc=$?
+check "flat docs edit is refused with FLAT_DOCS_ENFORCE=1" 1 "CHANGELOG.md"
+(cd "$d" && git checkout -q -b docs/fold-x)
+rc=0; out=$(cd "$d" && PATH="$bin_full" FLAT_DOCS_ENFORCE=1 sh .githooks/pre-push 2>&1) || rc=$?
+check "a docs/fold-* branch may edit flat docs" 0 "" "CHANGELOG.md.*(refus|not allowed)"
+
 echo "pre-push-hook-test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
