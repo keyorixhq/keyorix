@@ -92,7 +92,9 @@ anchoring, tamper-detection, all offline. No cloud SDKs are linked in at all
 
 ## 1. Log in, show the dashboard (~1 min)
 
-Open the URL `up.sh` printed (default **http://localhost:8080**) and log in
+Open the URL `up.sh` printed (default **https://localhost:8080**, served with
+the demo's own CA: trust it first, `docs/demo.md` "Trusting the demo CA", or
+the browser shows a certificate warning) and log in
 with the admin credentials it printed plus the 6-digit code from your
 authenticator app. Walk the dashboard: total secrets,
 active users, audit events, security status.
@@ -166,8 +168,9 @@ dialog stuck, #2738 — close and reopen it if that happens.)
 it either way:
 
 ```sh
+export KEYORIX_CA_FILE=$PWD/.demo-2-cli-home/demo-ca.pem   # the demo's CA, exported by up.sh
 export HOME=./.demo-2-cli-home   # the isolated CLI credential store up.sh used
-./bin/keyorix login --server http://localhost:8080 --username alice
+./bin/keyorix login --server https://localhost:8080 --username alice
                                            # paste alice's password (from the up.sh output) at the hidden prompt;
                                            # alice is enrolled by up.sh, so the CLI then prompts for a 6-digit
                                            # code: generate it from her setup key (".demo-2-state", "Alice TOTP key")
@@ -214,7 +217,7 @@ recipient is not a member"). A share never applies to a non-member.
 ## 4. An audited secret reveal (~1.5 min)
 
 ```sh
-./bin/keyorix login --server http://localhost:8080 --username admin
+./bin/keyorix login --server https://localhost:8080 --username admin
 # hidden prompts: the admin password (from the up.sh output), then the
 # 6-digit code from your authenticator app
 ./bin/keyorix secret get --id 1 --show-value       # stripe-api-key, already rotated to v2 by up.sh
@@ -227,7 +230,7 @@ recipient is not a member"). A share never applies to a non-member.
 (printed by `up.sh`). As the "CI job" would:
 
 ```sh
-curl -H "Authorization: Bearer <machine token from up.sh output>" "http://localhost:8080/api/v1/secrets/1?include_value=true"
+curl --cacert "$KEYORIX_CA_FILE" -H "Authorization: Bearer <machine token from up.sh output>" "https://localhost:8080/api/v1/secrets/1?include_value=true"
 ./bin/keyorix audit logs --actor-type machine_identity --limit 3   # secret.read, actor ci-app, "Machine identity ci-app read secret stripe-api-key"
 ```
 

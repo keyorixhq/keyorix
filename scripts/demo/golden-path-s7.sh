@@ -37,6 +37,12 @@ docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER" \
   || fail "container $CONTAINER not found; run scripts/demo/up.sh first (names must match $DOC)"
 [ -f .demo-2-cli-home/demo-secrets.env ] \
   || fail ".demo-2-cli-home/demo-secrets.env missing; run scripts/demo/up.sh first"
+# The CA the demo is verified against: check.sh's (inherited DEMO_CA_FILE), else
+# the one up.sh exported. Checked before anything is stopped.
+# shellcheck source=scripts/demo/lib.sh
+. "$SCRIPT_DIR/lib.sh"
+demo_use_ca "${DEMO_CA_FILE:-$REPO_ROOT/.demo-2-cli-home/demo-ca.pem}" \
+  || fail "no demo CA to verify the https server against; run scripts/demo/up.sh first"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -87,12 +93,23 @@ docker run --rm --entrypoint /bin/sh -v "$VOLUME:/app/data" "$IMAGE" \
   -c 'test -s /app/data/keyorix.db && test -s /app/data/keyorix.db.pre-restore' \
   || fail "keyorix.db / keyorix.db.pre-restore missing after restore"
 
+# The demo serves https only (private-ca). The probe verifies the server against
+# the CA up.sh exported BEFORE the restore, never -k and never a fresh export:
+# the CA lives in the database (tls_ca), so a restore that lost or replaced it
+# fails here as a certificate error, not as a silently re-trusted new CA.
 port="$(docker port "$CONTAINER" 8080/tcp | head -1 | sed 's/.*://')"
+curl_rc=0
 for _ in $(seq 1 60); do
-  if curl -sf --max-time 3 "http://127.0.0.1:${port}/health" > /dev/null; then
-    echo "golden-path-s7: OK (section 7 ran as written; restored database VALID; server healthy again)"
+  curl_rc=0
+  demo_curl -sf -o /dev/null --max-time 3 "https://127.0.0.1:${port}/health" || curl_rc=$?
+  if [ "$curl_rc" -eq 0 ]; then
+    echo "golden-path-s7: OK (section 7 ran as written; restored database VALID; server healthy again, verified against the demo CA $DEMO_CA_FILE)"
     exit 0
   fi
   sleep 1
 done
-fail "server did not become healthy after the restore"
+# curl 60: certificate not verified; 35/58/77: TLS handshake / CA file problems.
+case "$curl_rc" in
+  35|58|60|77) fail "server answered after the restore but its certificate does not verify against the demo CA $DEMO_CA_FILE (curl exit $curl_rc): the restore lost or replaced the private CA" ;;
+esac
+fail "server did not become healthy after the restore (https://127.0.0.1:${port}/health, curl exit $curl_rc)"

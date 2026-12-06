@@ -30,6 +30,8 @@ scn_init() {
   # shellcheck disable=SC1091
   . "$SCN_WORK/state.env"
   SCN_URL="$DEMO_URL"
+  # native-up.sh --tls: verify against the demo's own CA (lib.sh demo_use_ca), never -k.
+  [ -z "${DEMO_CA_FILE:-}" ] || demo_use_ca "$DEMO_CA_FILE" || return 1
   CLI_BIN="$SCN_REPO_ROOT/bin/keyorix"
   TOTPGEN_BIN="$SCN_REPO_ROOT/bin/totpgen"
   SCN_CLI_HOME="$SCN_WORK/cli-home"
@@ -37,7 +39,7 @@ scn_init() {
   export HOME="$SCN_CLI_HOME"
   export KEYORIX_SERVER="$SCN_URL"
   [ -x "$CLI_BIN" ] && [ -x "$TOTPGEN_BIN" ] || { echo "bin/keyorix or bin/totpgen missing — run scripts/demo/native-up.sh" >&2; return 1; }
-  curl -s -o /dev/null --max-time 3 "$SCN_URL/health" || { echo "demo server not reachable at $SCN_URL" >&2; return 1; }
+  demo_curl -s -o /dev/null --max-time 3 "$SCN_URL/health" || { echo "demo server not reachable at $SCN_URL" >&2; return 1; }
 }
 
 # scn_token USER — sets SCN_TOKEN to a valid session for admin|alice|officer, logging in
@@ -73,7 +75,7 @@ scn_get_with_token() {
   local token="$1" path="$2" hdr out; shift 2
   hdr="$(mktemp)"
   ( umask 077; printf 'Authorization: Bearer %s\n' "$token" > "$hdr" )
-  out="$(curl -s --max-time 15 -w '\n%{http_code}' -H "@$hdr" "$@" "${SCN_URL}${path}")"
+  out="$(demo_curl -s --max-time 15 -w '\n%{http_code}' -H "@$hdr" "$@" "${SCN_URL}${path}")"
   rm -f "$hdr"
   printf '%s\n' "$out"
 }
