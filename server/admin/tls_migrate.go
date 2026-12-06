@@ -21,7 +21,9 @@ import (
 	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 	"github.com/spf13/cobra"
+	"gorm.io/gorm"
 )
 
 const eventTLSSourceChanged = "tls.source_changed"
@@ -210,7 +212,18 @@ func requireNoOtherCA(cfg *config.Config, names []string) (string, error) {
 		return "", err
 	}
 	defer closeGormDB(db)
-	if !db.Migrator().HasTable(&models.TLSCA{}) {
+	return requireNoOtherCAIn(db, cfg, names)
+}
+
+// requireNoOtherCAIn is requireNoOtherCA on an open handle. A catalog query that
+// fails is an error, never "no CA": reading it as absent would let a migration
+// pass with the existing CA unread.
+func requireNoOtherCAIn(db *gorm.DB, cfg *config.Config, names []string) (string, error) {
+	has, err := tableprobe.Exists(db, &models.TLSCA{})
+	if err != nil {
+		return "", fmt.Errorf("check whether the database holds a private CA: %w", err)
+	}
+	if !has {
 		return "", nil
 	}
 	rec, err := (&privateca.GormStore{DB: db, Cfg: cfg}).Load(context.Background(), privateca.ActiveID)
