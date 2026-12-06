@@ -524,10 +524,21 @@ the confirmed acceptance: the command never writes there (ADR-129 requirement 4)
 
 What this does **not** show: `audit verify`, `audit verify --full` and `admin verify-audit` still read
 `VALID` after a whole-trail rollback made while no server runs (they read no directory; ADR-127 steps 1
-and 3); `admin restore` does not read the directory yet (ADR-129's next step); no server publishes
+and 3); no server publishes
 anchors (ADR-127 step 2), so the directory holds only what the operator's scheduled exports put there,
 and the configuration key `audit.anchor_publication.dir` does not exist yet: a directory is read only
 when passed with `--anchor-dir`. Tracked in #5016.
+
+`admin restore --anchor-dir <dir>` (ADR-129 §5.3, §5.4; PG-WITNESS-RESTORE-1) reads the same directory:
+the newest anchor that authenticates under the archive's checkpoint key and seal list joins the key-dir
+witness and the destination database as a reference, and an archive behind it is refused without
+`--allow-rollback`, naming the file. With `--allow-rollback` the anchors stay and the warning says to
+account for the events beyond the archive with `accept-loss`; until servers read anchors at start
+(ADR-127 step 3) the restored server starts `VALID`. Shown by the `server/admin` tests
+`TestAdminRestore_Postgres_OlderThanNewestAnchor_Refused`, `TestAdminRestore_AnchorDir_MaxOfAllReferences`,
+`TestAdminRestore_AllowRollback_LeavesAnchorsAndPrintsAcceptLossHint` and
+`TestAdminRestore_AnchorDir_FailClosedCases`, each on SQLite and on PostgreSQL (kpg, native). Not shown:
+a `backup-restore.sh` drill step with the directory, and the container leg (pending e2e VM).
 
 Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
 

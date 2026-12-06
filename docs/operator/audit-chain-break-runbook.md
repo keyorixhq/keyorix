@@ -501,7 +501,8 @@ A server older than that release reports the chain broken (`docs/CONFIGURATION.m
 `audit_checkpoints`). Do not downgrade after a purge; upgrade the verifier.
 
 **e. A restored older state.** `admin restore` refuses an archive behind the host's
-`.audit-highwater-witness` file unless `--allow-rollback` is given, and then records an
+`.audit-highwater-witness` file, the destination database, or the newest anchor in a directory
+passed with `--anchor-dir`, unless `--allow-rollback` is given, and then records an
 `admin.restore_rollback_override` event saying how many events behind it went. Search the
 trail for that event, and ask who restored what.
 
@@ -595,7 +596,18 @@ after the break is not notarised: decide soon.
 2. **Stand up a clean database from a known-good archive** (`keyorix-server admin restore`, see
    [AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)), keep the broken one offline as the exhibit. The
    restore runs `verify-audit` itself and fails on BROKEN. Expect `--allow-rollback` and the
-   revocation caveat in section 5.
+   revocation caveat in section 5. If you keep `export-checkpoint` files in a directory, pass it
+   with `--anchor-dir` (repeatable, one per replica's directory copied to this host): the restore
+   authenticates each anchor with the archive's checkpoint key, prints `anchors read from:`, and
+   refuses an archive behind the newest one, naming the file. A missing or unreadable directory,
+   or one the restore writes into (the database's or a key file's directory), refuses; files
+   under another key version or that do not parse are listed and not counted. With
+   `--allow-rollback` the restore never moves or deletes an anchor: the newer anchors stay, and
+   the warning says `the anchors in <dir> certify N events beyond this archive: after the
+   restore, accept the loss with admin audit accept-loss`. Do that next (option 3, naming the
+   anchor's head as the truncation): until servers read anchors at start (not built, ADR-127
+   step 3) the restored server reads `VALID` on its own, and the next `accept-loss` or `admin
+   restore` with the directory sees the anchors above the database.
 3. **Seal the loss and continue** (`keyorix-server admin audit accept-loss`). The loss is
    accepted with the checkpoint key and recorded in the chain, in a signed seal record and in the
    signed verification state. Checkpoints resume for the rows written from then on. The chain
@@ -781,9 +793,9 @@ after the break is not notarised: decide soon.
   On PostgreSQL there is no high-water witness file: after a whole-database restore made while
   no server runs, `audit verify`, `audit verify --full` and `admin verify-audit` read `VALID`.
   `accept-loss` reads the anchor directories you pass with `--anchor-dir` (step 6 of
-  `scripts/drills/accept-loss.sh` runs this on PostgreSQL). See
-  [known-limitations.md](known-limitations.md), "PostgreSQL has no audit high-water witness".
-  Publication by the server, its read at start and `admin restore` reading the directory are
+  `scripts/drills/accept-loss.sh` runs this on PostgreSQL), and so does `admin restore` (section
+  7, option 2). See [known-limitations.md](known-limitations.md), "PostgreSQL has no audit
+  high-water witness". Publication by the server and its read at start are
   designed in [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) and
   [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) and not built (#5016).
 - An acceptance left unfinished and then a `rotate-kek` or `migrate-provider`: the key change
