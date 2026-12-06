@@ -129,11 +129,10 @@ func readRepairOriginalArchive(r io.Reader, keep func(*models.AuditEvent)) error
 	}
 	defer tf.Close() //nolint:errcheck
 	return readRepairNDJSON(tf, func(line []byte) error {
-		e := &models.AuditEvent{}
-		if err := json.Unmarshal(line, e); err != nil {
-			return fmt.Errorf("decode an audit_events row: %w", err)
+		e, err := repairRowFromGoJSON(line)
+		if err != nil {
+			return err
 		}
-		e.EventTime = e.EventTime.UTC()
 		keep(e)
 		return nil
 	})
@@ -270,12 +269,15 @@ func repairRowFromJSON(raw json.RawMessage) (*models.AuditEvent, error) {
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return nil, fmt.Errorf("decode a canonical audit row: %w", err)
 		}
-		return &models.AuditEvent{ID: c.ID, EventType: c.EventType, UserID: c.UserID, SecretNodeID: c.SecretNodeID, ProjectID: c.ProjectID,
-			IPAddress: c.IPAddress, Description: c.Description, Success: c.Success, EventTime: time.UnixMicro(c.EventTimeMicros).UTC(), Diff: c.Diff,
-			ImpersonatedBy: c.ImpersonatedBy, ActingAs: c.ActingAs, Impersonation: c.Impersonation, ActorType: c.ActorType,
-			MachineIdentityID: c.MachineIdentityID, PrevHash: c.PrevHash, EntryHash: c.EntryHash}, nil
+		return core.AuditRowFromContent(c), nil
 	}
-	e := &models.AuditEvent{}
+	return repairRowFromGoJSON(raw)
+}
+
+// repairRowFromGoJSON decodes an audit_events row keyed by Go field names
+// (the backup archive's row form).
+func repairRowFromGoJSON(raw []byte) (*models.AuditEvent, error) {
+	e := new(models.AuditEvent)
 	if err := json.Unmarshal(raw, e); err != nil {
 		return nil, fmt.Errorf("decode an audit_events row: %w", err)
 	}
@@ -321,86 +323,70 @@ func readRepairOriginalPGDump(r io.Reader, keep func(*models.AuditEvent)) error 
 	}
 }
 
-// pgDumpAuditRow decodes one COPY text-format line into a row.
+// pgDumpAuditRow decodes one COPY text-format line into a row. Columns this
+// binary does not know are ignored.
 func pgDumpAuditRow(cols, vals []string) (*models.AuditEvent, error) {
 	if len(vals) != len(cols) {
 		return nil, fmt.Errorf("a COPY line has %d fields for %d columns", len(vals), len(cols))
 	}
-	e := &models.AuditEvent{}
+	v := map[string]*string{}
 	for i, col := range cols {
-		raw := vals[i]
-		null := raw == `\N`
-		v, err := pgCopyUnescape(raw)
+		if vals[i] == `\N` {
+			v[col] = nil
+			continue
+		}
+		s, err := pgCopyUnescape(vals[i])
 		if err != nil {
 			return nil, fmt.Errorf("column %s: %w", col, err)
 		}
-		uptr := func(dst **uint) error {
-			if null {
-				return nil
-			}
-			n, err := strconv.ParseUint(v, 10, 32)
-			if err != nil {
-				return err
-			}
-			u := uint(n)
-			*dst = &u
+		v[col] = &s
+	}
+	str := func(col string) string {
+		if p := v[col]; p != nil {
+			return *p
+		}
+		return ""
+	}
+	var perr error
+	uptr := func(col string) *uint {
+		p := v[col]
+		if p == nil {
 			return nil
 		}
-		switch col {
-		case "id":
-			var p *uint
-			err = uptr(&p)
-			if p != nil {
-				e.ID = *p
-			}
-		case "event_type":
-			e.EventType = v
-		case "user_id":
-			err = uptr(&e.UserID)
-		case "secret_node_id":
-			err = uptr(&e.SecretNodeID)
-		case "project_id":
-			err = uptr(&e.ProjectID)
-		case "ip_address":
-			e.IPAddress = v
-		case "description":
-			e.Description = v
-		case "success":
-			if !null {
-				b := v == "t"
-				e.Success = &b
-			}
-		case "event_time":
-			if !null {
-				e.EventTime, err = parsePGTimestamp(v)
-			}
-		case "diff":
-			e.Diff = v
-		case "impersonated_by":
-			err = uptr(&e.ImpersonatedBy)
-		case "acting_as":
-			err = uptr(&e.ActingAs)
-		case "impersonation":
-			e.Impersonation = v == "t"
-		case "actor_type":
-			e.ActorType = v
-		case "machine_identity_id":
-			err = uptr(&e.MachineIdentityID)
-		case "request_id":
-			if !null {
-				s := v
-				e.RequestID = &s
-			}
-		case "prev_hash":
-			e.PrevHash = v
-		case "entry_hash":
-			e.EntryHash = v
+		n, err := strconv.ParseUint(*p, 10, 32)
+		if err != nil && perr == nil {
+			perr = fmt.Errorf("column %s: %w", col, err)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("column %s: %w", col, err)
+		u := uint(n)
+		return &u
+	}
+	bptr := func(col string) *bool {
+		if v[col] == nil {
+			return nil
+		}
+		b := *v[col] == "t"
+		return &b
+	}
+	var at time.Time
+	if p := v["event_time"]; p != nil {
+		var err error
+		if at, err = parsePGTimestamp(*p); err != nil {
+			return nil, fmt.Errorf("column event_time: %w", err)
 		}
 	}
-	return e, nil
+	var id uint
+	if p := uptr("id"); p != nil {
+		id = *p
+	}
+	c := core.AuditRowContent{ID: id, EventType: str("event_type"), UserID: uptr("user_id"), SecretNodeID: uptr("secret_node_id"),
+		ProjectID: uptr("project_id"), IPAddress: str("ip_address"), Description: str("description"), Success: bptr("success"),
+		EventTimeMicros: at.UnixMicro(), Diff: str("diff"), ImpersonatedBy: uptr("impersonated_by"), ActingAs: uptr("acting_as"),
+		Impersonation: str("impersonation") == "t", ActorType: str("actor_type"), MachineIdentityID: uptr("machine_identity_id"),
+		PrevHash: str("prev_hash"), EntryHash: str("entry_hash")}
+	if perr != nil {
+		return nil, perr
+	}
+	return core.AuditRowFromContent(c), nil
 }
 
 // parsePGTimestamp parses a timestamptz (or timestamp, read as UTC) in

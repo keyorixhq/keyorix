@@ -20,10 +20,11 @@ import (
 )
 
 // RestoreAuditEventRow overwrites the row with original.ID with original's
-// columns (every column the entry hash covers, the two hashes, the machine
-// identity and the request id), in one UPDATE by primary key. It never inserts:
-// a row that is not there is an error. Core checks the row carries its
-// certified hash afterwards.
+// columns (every column the entry hash covers, the two hashes and the machine
+// identity), in one UPDATE by primary key. It never inserts: a row that is not
+// there is an error. request_id is left as it is: it is not covered by the
+// hash, so no copy proves it (models.AuditEvent.RequestID). Core checks the
+// row carries its certified hash afterwards.
 func (ls *LocalStorage) RestoreAuditEventRow(ctx context.Context, original *models.AuditEvent) error {
 	if original == nil || original.ID == 0 {
 		return fmt.Errorf("restore audit row: no row id")
@@ -43,7 +44,6 @@ func (ls *LocalStorage) RestoreAuditEventRow(ctx context.Context, original *mode
 		"impersonation":       original.Impersonation,
 		"actor_type":          original.ActorType,
 		"machine_identity_id": original.MachineIdentityID,
-		"request_id":          original.RequestID,
 		"prev_hash":           original.PrevHash,
 		"entry_hash":          original.EntryHash,
 	})

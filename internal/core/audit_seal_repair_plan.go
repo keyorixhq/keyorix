@@ -566,6 +566,15 @@ func (c *KeyorixCore) planAuditRowRepairResume(ctx context.Context, f *auditLoss
 	return plan, nil
 }
 
+// AuditRowFromContent is the audit row c describes (the inverse of the
+// canonical form a repair record keeps; event_time in UTC).
+func AuditRowFromContent(c AuditRowContent) *models.AuditEvent {
+	return &models.AuditEvent{ID: c.ID, EventType: c.EventType, UserID: c.UserID, SecretNodeID: c.SecretNodeID, ProjectID: c.ProjectID,
+		IPAddress: c.IPAddress, Description: c.Description, Success: c.Success, EventTime: time.UnixMicro(c.EventTimeMicros).UTC(), Diff: c.Diff,
+		ImpersonatedBy: c.ImpersonatedBy, ActingAs: c.ActingAs, Impersonation: c.Impersonation, ActorType: c.ActorType,
+		MachineIdentityID: c.MachineIdentityID, PrevHash: c.PrevHash, EntryHash: c.EntryHash}
+}
+
 // auditRowContentJSON is e's canonical form as a repair record keeps it.
 func auditRowContentJSON(e *models.AuditEvent) (string, error) {
 	b, err := json.Marshal(auditRowContentOf(e))
