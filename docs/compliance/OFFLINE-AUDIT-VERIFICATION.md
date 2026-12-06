@@ -113,6 +113,8 @@ the same way.
 | `1` | `BROKEN` | Tamper evidence found — a modified row, a broken linkage, a certified checkpoint/high-water regression, or an anchor that fails to authenticate. |
 | `2` | `INDETERMINATE` | The chain re-walks consistently from a given point forward, but this run could not authenticate something it needed to rule out tampering — most notably an unauthenticated retention gap (a real, sanctioned purge left behind a gap, but no key was supplied to confirm it). Never conflated with `BROKEN` (that would false-alarm on every purged deployment) or with `VALID` (that would silently trust an unauthenticated gap). |
 | `3` | — | Usage or input error: an unreadable `--db`/`--anchor` file, a malformed `--pg-dsn`, a checkpoint key that is neither valid hex nor base64, or the database's lock being held by another process. |
+| `4` | `SEALED` | Every check passed for the rows that remain, but a loss of audit events was accepted with the checkpoint key (`admin audit accept-loss`): the chain is not whole. Never `VALID` again. |
+| `5` | `REPAIRED` | Every row verifies, but rows modified after they were written were restored to their certified originals; the modified bytes are kept in a signed repair record (`seal.seals[].kind = "repair"`). Never `VALID` again. A chain with an accepted loss as well reads `SEALED`. The command that writes a repair is not shipped yet (runbook §3c). |
 
 A CI gate or cron job can treat exit code `0` as the only "safe to ignore"
 result; `1` and `2` both need a human to look, for different reasons.
