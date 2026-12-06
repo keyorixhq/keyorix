@@ -38,8 +38,9 @@ var (
 // the storage interface (so nothing holding a corestorage.Storage reaches it
 // without the admin command's type assertion); and neither the route
 // registry nor the gRPC service names a repair. It scans every non-test .go
-// file in the repository, generated ones included; it does not see a call made
-// through reflection or a function value taken inside an allowed file.
+// file in the repository (operator/, a separate module, excluded), generated
+// ones included; it does not see a call made through reflection or a function
+// value taken inside an allowed file.
 func TestRepairRow_NoOnlineRoute(t *testing.T) {
 	_, onIface := reflect.TypeFor[corestorage.Storage]().MethodByName("RestoreAuditEventRow")
 	assert.False(t, onIface, "the audit row writer must not be on the storage interface")
@@ -54,7 +55,8 @@ func TestRepairRow_NoOnlineRoute(t *testing.T) {
 		rel, _ := filepath.Rel(root, p)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "node_modules" || d.Name() == "testdata" {
+			// operator/ is its own Go module: it cannot import this module's internal packages.
+			if strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "node_modules" || d.Name() == "testdata" || rel == "operator" {
 				return filepath.SkipDir
 			}
 			return nil

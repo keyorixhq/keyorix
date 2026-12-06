@@ -27,6 +27,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -50,7 +51,7 @@ func readRepairOriginal(path string, ids []uint) (*repairOriginal, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("--original: %s is not a regular file", path)
 	}
-	f, err := os.Open(path) // #nosec G304 -- the operator's own --original copy, read only
+	f, err := secretenv.OpenRegularNamed("--original copy", path)
 	if err != nil {
 		return nil, fmt.Errorf("--original: %w", err)
 	}
@@ -123,7 +124,7 @@ func readRepairOriginalArchive(r io.Reader, keep func(*models.AuditEvent)) error
 	if i < 0 {
 		return errors.New("the archive has no audit_events table")
 	}
-	tf, err := os.Open(filepath.Join(dir, filepath.FromSlash(m.Tables[i].TarName))) // #nosec G304 -- a staged entry ExtractArchive checked against the manifest
+	tf, err := secretenv.OpenRegularNamed("staged audit_events table", filepath.Join(dir, filepath.FromSlash(m.Tables[i].TarName)))
 	if err != nil {
 		return err
 	}
@@ -197,7 +198,7 @@ func readRepairOriginalSQLite(path string, ids []uint, keep func(*models.AuditEv
 }
 
 func copyRepairFile(src, dst string) error {
-	in, err := os.Open(src) // #nosec G304 -- the operator's --original copy (and its -wal)
+	in, err := secretenv.OpenRegularNamed("--original copy", src)
 	if err != nil {
 		return err
 	}
