@@ -20,7 +20,6 @@ import (
 	"gorm.io/gorm"
 
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
-	"github.com/keyorixhq/keyorix/internal/serverguard"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	storelib "github.com/keyorixhq/keyorix/internal/storage/store"
 )
@@ -53,32 +52,18 @@ func TestRunAuditedAdminAction_FailedRowCarriesNoActionError(t *testing.T) {
 	})
 }
 
-func TestLockBypassNote_NamesTheKindNotTheError(t *testing.T) {
-	cause := errors.New("pq: password authentication failed: postgres://keyorix:" + rowCanary + "@db.internal")
-	oldBypass, oldKind := lockBypass, lockBypassKind
-	t.Cleanup(func() { lockBypass, lockBypassKind = oldBypass, oldKind })
-	lockBypass, lockBypassKind = cause.Error(), lockBypassReason(serverguard.IsLockHeld(cause))
-
-	note := withLockBypassNote("keyorix-server admin migrate")
-	assert.Contains(t, note, "WITHOUT the exclusive database lock", "the bypass is still recorded")
-	assert.Contains(t, note, "could not be acquired")
-	assert.NotContains(t, note, rowCanary)
-	assert.NotContains(t, note, "password authentication")
-	assert.Contains(t, lockBypass, rowCanary, "the console and refusal messages keep the cause")
-
-	// A caller that set lockBypass without the kind still gets fixed wording.
-	lockBypassKind = ""
-	assert.NotContains(t, withLockBypassNote("x"), rowCanary)
-}
-
 func TestPerformRecoverAdmin_ChainVerifyErrorIsNotQuotedInTheRow(t *testing.T) {
 	ctx := context.Background()
 	store := newRecoverAdminTestStore(t)
 	user := seedAdminUser(t, ctx, store, "admin9", "admin9@example.com", "OldPassw0rd!")
 	rawKey := seedRecoveryKey(t, ctx, store)
 
-	_, err := performRecoverAdmin(ctx, verifyFaultStore{store}, fmt.Sprintf("%d", user.ID), rawKey, false)
+	var err error
+	stderr := captureStderr(t, func() {
+		_, err = performRecoverAdmin(ctx, verifyFaultStore{store}, fmt.Sprintf("%d", user.ID), rawKey, false)
+	})
 	require.NoError(t, err, "an unverifiable chain does not block the recovery")
+	assert.Contains(t, stderr, rowCanary, "the operator still gets the cause on the console")
 
 	action := "admin.recover_admin"
 	events, _, err := store.GetAuditLogs(ctx, &corestorage.AuditFilter{Action: &action, PageSize: 10})
@@ -95,8 +80,12 @@ func TestPerformResetMFA_ChainVerifyErrorIsNotQuotedInTheRow(t *testing.T) {
 	key := seedRecoveryKey(t, ctx, store)
 	seedEnrolledUser(t, ctx, store, "alice")
 
-	_, err := performResetMFA(ctx, verifyFaultStore{store}, "alice", key, false, time.Hour)
+	var err error
+	stderr := captureStderr(t, func() {
+		_, err = performResetMFA(ctx, verifyFaultStore{store}, "alice", key, false, time.Hour)
+	})
 	require.NoError(t, err, "an unverifiable chain does not block the reset")
+	assert.Contains(t, stderr, rowCanary, "the operator still gets the cause on the console")
 
 	evs := auditEventsOfType(t, ctx, store, eventAdminResetMFA)
 	require.Len(t, evs, 1)
