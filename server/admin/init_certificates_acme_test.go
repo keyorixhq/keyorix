@@ -23,22 +23,8 @@ import (
 
 func notesText(c *certChoice) string { return strings.Join(c.notes(), "\n") }
 
-// fullBuild makes initAirgap report the full server build, so the question
-// flow of option 3 does not depend on the build tags the suite runs under (the
-// release-dry-run job runs with -tags noaws,noazure,nogcp, the air-gapped
-// profile, where option 3 is refused by design).
-func fullBuild(t *testing.T) {
-	t.Helper()
-	orig := initAirgap
-	initAirgap = func() bool { return false }
-	t.Cleanup(func() { initAirgap = orig })
-}
-
 func TestRenderACME_PublicDomain(t *testing.T) {
 	if initAirgap() {
-		// The rendered config goes through the real loader, which refuses an empty
-		// directory_url (Let's Encrypt) in this profile; TestACME_AirgapBuild
-		// asserts that refusal.
 		t.Skip("the air-gapped build refuses a public ACME CA by design; TestACME_AirgapBuild covers that")
 	}
 	c := mustChoice(t, certFlags{mode: "acme", names: []string{"Demo.Keyorix.com"}, acmeEmail: "ops@keyorix.com"})
@@ -121,7 +107,9 @@ func TestChoiceFromFlags_ACMERefusals(t *testing.T) {
 }
 
 func TestAsk_Option3AsksDomainAndEmail(t *testing.T) {
-	fullBuild(t)
+	if initAirgap() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design; TestACME_AirgapBuild covers that")
+	}
 	c, out, err := askWith(t, "3\ndemo.keyorix.com\nops@keyorix.com\n", nil)
 	if err != nil {
 		t.Fatal(err)
