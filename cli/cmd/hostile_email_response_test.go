@@ -7,12 +7,13 @@ import (
 	"testing"
 )
 
-// #4797: oapi-codegen's openapi_types.Email stores the unquoted address on decode and then
-// refuses to marshal it back, so a quoted local part from a hostile server would not round
-// trip. These tests pin that the commands which print a response email never go through that
-// type: they decode the field as a plain string and show the address exactly as sent. The
-// remaining openapi_types.Email fields in the generated client are request bodies only, built
-// from operator input by cliEmailAddress (emailflag.go).
+// #4797: before runtime v1.10.0, oapi-codegen's openapi_types.Email stored the unquoted
+// address on decode and then refused to marshal it back; since v1.10.0 it rejects such a
+// value on decode, which would still fail a whole response. These tests pin that the
+// commands which print a response email never go through that type: they decode the field as
+// a plain string and show the address exactly as sent. The remaining openapi_types.Email
+// fields in the generated client are request bodies only, built from operator input by
+// cliEmailAddress (emailflag.go).
 
 const hostileQuotedEmail = `"a b"@x.io`
 
