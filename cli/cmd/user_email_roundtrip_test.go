@@ -13,18 +13,16 @@ import (
 
 const quotedLocalPartEmail = `"a b"@example.com`
 
-// TestGeneratedEmailRuntimeGap pins the premise cliEmailAddress rests on: the
-// oapi-codegen runtime's Email decodes a quoted local part into a value its own
-// encoder rejects. If a runtime upgrade fixes that, this fails: remove the guard
-// (or narrow it) instead of keeping a check for a defect that no longer exists.
-func TestGeneratedEmailRuntimeGap(t *testing.T) {
+// TestGeneratedEmailRuntimeRejectsQuotedLocalPart pins the fixed runtime
+// behaviour (oapi-codegen/runtime v1.10.0, upstream #200): the Email type no
+// longer decodes a quoted local part into a value its own encoder rejects, it
+// refuses the input. cliEmailAddress stays as the client-side check for the
+// flag value (one error naming the flag, before any request is made).
+func TestGeneratedEmailRuntimeRejectsQuotedLocalPart(t *testing.T) {
 	var body apiclient.UpdateUserJSONRequestBody
 	raw := fmt.Sprintf(`{"email":%q}`, quotedLocalPartEmail)
-	if err := json.Unmarshal([]byte(raw), &body); err != nil {
-		t.Fatalf("runtime no longer decodes %s (%v): re-check cliEmailAddress", raw, err)
-	}
-	if _, err := json.Marshal(body); err == nil {
-		t.Fatal("runtime now re-encodes a decoded quoted local part: cliEmailAddress may be unnecessary")
+	if err := json.Unmarshal([]byte(raw), &body); err == nil {
+		t.Fatalf("runtime decodes %s again: the v1.10.0 fix regressed, re-check cliEmailAddress", raw)
 	}
 }
 

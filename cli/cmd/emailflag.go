@@ -10,14 +10,14 @@ import (
 // cliEmailAddress turns an --email style flag value into the generated client's
 // Email type, refusing a value the client would not send as typed.
 //
-// The oapi-codegen runtime (checked up to v1.9.1) parses an Email with
-// net/mail and keeps only m.Address. For a quoted local part ("a b"@example.com)
-// that is the unquoted a b@example.com, which MarshalJSON itself then rejects:
-// a value read back from the server cannot be sent again, and a quoted value typed
-// on the command line is silently rewritten into a different address. A display
-// name ("Bob <bob@example.com>") is dropped the same way. The runtime is vendored
-// third-party code, so the check lives here: one error that names the flag, raised
-// before anything is sent. The value is not echoed back.
+// The oapi-codegen runtime's MarshalJSON parses an Email with net/mail and sends
+// only m.Address. A quoted local part ("a b"@example.com) is therefore sent as the
+// unquoted a b@example.com, and a display name ("Bob <bob@example.com>") is
+// dropped: a value typed on the command line would silently become a different
+// address. (Since v1.10.0 UnmarshalJSON rejects such values on decode; MarshalJSON
+// still rewrites them.) The runtime is third-party code, so the check lives here:
+// one error that names the flag, raised before anything is sent. The value is not
+// echoed back.
 //
 // hint is appended to the "not a valid email address" error (may be empty).
 func cliEmailAddress(flag, value, hint string) (types.Email, error) {

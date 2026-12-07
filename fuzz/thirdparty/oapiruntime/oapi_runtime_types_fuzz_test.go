@@ -1,21 +1,17 @@
 // Reachability-first fuzz harness for github.com/oapi-codegen/runtime/types:
 // the four custom JSON/text marshal types of the module version the root,
-// cli and migrate go.mod files require (v1.9.0).
+// cli and migrate go.mod files require (v1.10.0).
 //
 // # Reachability trace
 //
-// Only Email is reachable from shipped code. cli/internal/apiclient/types.gen.go
-// declares five openapi_types.Email fields (json:"email", at lines ~1933, 2296,
-// 2804, 2833 and 2867); migrate/internal/apiclient uses none. Date, Duration and
-// File have no Keyorix call site: they are library-hardening targets.
-//
-// When a generated Parse*Response function in client.gen.go calls
-//
-//	json.Unmarshal(bodyBytes, &dest)
-//
-// and &dest contains an openapi_types.Email field, encoding/json's reflection
-// loop calls (*types.Email).UnmarshalJSON(fieldBytes), which lives in this
-// library. A hostile Keyorix server controls bodyBytes entirely.
+// Only Email is used by shipped code. cli/internal/apiclient/types.gen.go
+// declares five openapi_types.Email fields (json:"email"), all in request-body
+// types built from operator input (cliEmailAddress, cli/cmd/emailflag.go); the
+// CLI decodes response emails as plain strings
+// (cli/cmd/hostile_email_response_test.go). migrate/internal/apiclient uses
+// none. Date, Duration and File have no Keyorix call site: they are
+// library-hardening targets. The decoder is fuzzed as the library's own input
+// surface: any value it accepts must be one it can write back.
 //
 // Note: every runtime.StyleParamWithLocation(...) call in client.gen.go goes
 // OUTBOUND (CLI to server) and is not attacker-controlled.
@@ -41,22 +37,20 @@
 //	    dateRoundTripViolation, which the oracle validation tests drive RED
 //	    with planted marshalers.
 //
-// # Known upstream deviation (tolerated, pinned)
+// # Former upstream deviation (fixed in runtime v1.10.0)
 //
-// Upstream (*Email).UnmarshalJSON stores the UNQUOTED local part of the parsed
-// address, which its own MarshalJSON then rejects for any quoted local part
-// ("a b"@example.com, "a@b"@x.com). Issue #4797. The Email oracle tolerates
-// exactly that class (emailNeedsQuotedLocalPart) and
-// repro_email_quoted_localpart_test.go pins the upstream behaviour, so it
-// fails when upstream is fixed and the tolerance can be removed. Any other
-// marshal failure after a successful unmarshal is a violation.
+// Before v1.10.0 upstream (*Email).UnmarshalJSON stored the unquoted local part
+// of the parsed address, which its own MarshalJSON then rejected for any quoted
+// local part ("a b"@example.com, "a@b"@x.com; issue #4797, fixed by
+// oapi-codegen/runtime#200). The oracle no longer tolerates that class: any
+// marshal failure after a successful unmarshal is a violation, and
+// upstream_email_quoted_localpart_guard_test.go keeps the fix pinned.
 //
 // # What these oracles do NOT verify
 //
 //   - NOT that the parsed value is semantically correct (net/mail / time.Parse
 //     are the arbiters; we trust the stdlib).
 //   - NOT constant-time comparison properties.
-//   - NOT round-trip of quoted Email local parts (known upstream deviation above).
 //   - NOT Duration's idempotence via UnmarshalJSON, String, ParseDuration
 //     (the no-panic oracle is the meaningful property for the custom ISO-8601
 //     parser here).
@@ -67,8 +61,6 @@ package oapiruntime
 
 import (
 	"fmt"
-	"net/mail"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -140,25 +132,6 @@ func assertOp(t *testing.T, r opResult) {
 	}
 }
 
-// emailNeedsQuotedLocalPart reports whether e is the known upstream deviation
-// (issue #4797): the stored value is the unquoted local part of a quoted
-// address, so it either does not re-parse as written (ErrValidationEmail on
-// marshal) or re-parses to a different address (" 0@0" becomes "0@0"), but
-// quoting its local part yields an address that parses back to exactly e.
-// Nothing else is tolerated.
-func emailNeedsQuotedLocalPart(e openapi_types.Email) bool {
-	s := string(e)
-	if a, err := mail.ParseAddress(s); err == nil && a.Address == s {
-		return false
-	}
-	at := strings.LastIndex(s, "@")
-	if at <= 0 {
-		return false
-	}
-	a, err := mail.ParseAddress(strconv.Quote(s[:at]) + s[at:])
-	return err == nil && a.Address == s
-}
-
 // emailRoundTripViolation runs the Email oracles (a) and (b) on data and
 // returns "" or a description of the violation. marshal is injected so the
 // validation tests can plant a non-idempotent marshaler.
@@ -182,9 +155,6 @@ func emailRoundTripViolation(data []byte, marshal func(openapi_types.Email) ([]b
 		return v
 	}
 	if rm.err != nil {
-		if emailNeedsQuotedLocalPart(e1) {
-			return "" // known upstream deviation, #4797
-		}
 		return fmt.Sprintf("IDEMPOTENCE BROKEN: Email.UnmarshalJSON succeeded on %q → %q, but MarshalJSON failed: %v",
 			data, string(e1), rm.err)
 	}
@@ -199,9 +169,6 @@ func emailRoundTripViolation(data []byte, marshal func(openapi_types.Email) ([]b
 			data, marshaled, r2.err)
 	}
 	if e1 != e2 {
-		if emailNeedsQuotedLocalPart(e1) {
-			return "" // known upstream deviation, #4797
-		}
 		return fmt.Sprintf("IDEMPOTENCE BROKEN: Email.UnmarshalJSON(%q) → %q, re-unmarshal → %q (differ)",
 			data, string(e1), string(e2))
 	}
@@ -275,7 +242,7 @@ func FuzzOapiRuntimeEmail(f *testing.F) {
 	f.Add(longLocalPart)                     // long local-part (DoS-shaped)
 	f.Add([]byte{0x00, 0x01, 0x02})          // NUL bytes as raw binary input
 	f.Add([]byte(`"user+test@example.com"`)) // plus-quoted local part
-	f.Add([]byte(`"\"a b\"@example.com"`))   // quoted local part: known upstream deviation (#4797)
+	f.Add([]byte(`"\"a b\"@example.com"`))   // quoted local part: rejected since v1.10.0 (#4797)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > maxInputBytes {
