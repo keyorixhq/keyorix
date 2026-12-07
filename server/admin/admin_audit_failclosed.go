@@ -59,6 +59,12 @@ func auditAdminAction(cfg *config.Config, eventType, description string) error {
 	return nil
 }
 
+// adminActionFailedNote ends the description of an eventType+"_failed" row. It names no cause:
+// the action's error can quote a DSN, a row value or input, and an audit row is read by
+// auditors and forwarded to SIEMs (INV-CORE-audit-description-no-external-error-text). The
+// caller returns the error, which the command prints on the operator's console.
+const adminActionFailedNote = " -- FAILED: the action returned an error (the cause is on the operator's console)"
+
 // errAuditBeforeAction is the refusal runAuditedAdminAction returns when the
 // audit event it writes before the action could not be written.
 var errAuditBeforeAction = errors.New("nothing was changed: the audit event could not be written before the action")
@@ -95,7 +101,7 @@ func runAuditedAdminAction(cfg *config.Config, eventType, description string, ac
 		return fmt.Errorf("%w (%s): %w", errAuditBeforeAction, eventType, err)
 	}
 	if err := action(); err != nil {
-		if aerr := writeAdminAuditEvent(cfg, eventType+"_failed", description+" -- FAILED: "+err.Error(), false); aerr != nil {
+		if aerr := writeAdminAuditEvent(cfg, eventType+"_failed", description+adminActionFailedNote, false); aerr != nil {
 			return fmt.Errorf("%w (and the %s_failed audit event could not be written: %v)", err, eventType, aerr)
 		}
 		return err
@@ -138,7 +144,7 @@ func runEncryptionopsAuditedAction(cfg *config.Config, eventType, description st
 		if !written {
 			return err // refused before its first write, or the audit write itself failed: nothing changed
 		}
-		if aerr := writeAdminAuditEvent(cfg, eventType+"_failed", description+" -- FAILED: "+err.Error(), false); aerr != nil {
+		if aerr := writeAdminAuditEvent(cfg, eventType+"_failed", description+adminActionFailedNote, false); aerr != nil {
 			return fmt.Errorf("%w (and the %s_failed audit event could not be written: %v)", err, eventType, aerr)
 		}
 		return err

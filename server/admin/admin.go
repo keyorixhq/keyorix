@@ -255,7 +255,7 @@ var runningInContainer = func() bool {
 // See internal/serverguard's package doc for the underlying detection
 // mechanism and its limits.
 func acquireDatabaseLock(cfg *config.Config) (*serverguard.Exclusive, error) {
-	lockBypass = ""
+	lockBypass, lockBypassKind = "", ""
 	// Before the lock, as the server does (server/main.go): behind an undeclared
 	// transaction-mode pooler the session advisory lock would stay on a server
 	// connection the pooler shares, and a refusal afterwards cannot release it.
@@ -290,6 +290,7 @@ func acquireDatabaseLock(cfg *config.Config) (*serverguard.Exclusive, error) {
 			}
 			fmt.Printf("WARNING: could not acquire this database's exclusive lock (%v) — proceeding anyway because --force was given. A live server or another admin command may be concurrently using this database; this command is not protected against that race.\n", err)
 			lockBypass = err.Error()
+			lockBypassKind = lockBypassReason(serverguard.IsLockHeld(err))
 			return nil, nil
 		}
 		// #2362: AcquireExclusive fails the same way whether a server genuinely holds the
@@ -351,6 +352,13 @@ func closeStorage(st corestorage.Storage) {
 // run without the exclusive database lock (acquireDatabaseLock), "" otherwise.
 var lockBypass string
 
+// lockBypassKind is what the audit note says instead of lockBypass: fixed wording chosen from
+// the failure's kind. The acquisition error can quote a DSN fragment or a driver message, and
+// an audit row is read by auditors and forwarded to SIEMs
+// (INV-CORE-audit-description-no-external-error-text); the error itself stays in lockBypass,
+// which only reaches the operator's console and refusal messages.
+var lockBypassKind string
+
 // withLockBypassNote appends to an audit description that the command ran
 // under --force without the exclusive database lock, so the audit chain tells a
 // forced, unguarded run from a guarded one (the WARNING went to stdout only).
@@ -359,8 +367,26 @@ func withLockBypassNote(description string) string {
 	if lockBypass == "" {
 		return description
 	}
-	return description + " -- run with --force WITHOUT the exclusive database lock (" + lockBypass +
+	return description + " -- run with --force WITHOUT the exclusive database lock (" + lockBypassNote() +
 		"): a live server or another admin command may have used this database at the same time"
+}
+
+// lockBypassReason classifies a failed lock attempt for the audit note: held by a live
+// server or admin command, or not acquirable for another reason (the cause is printed on the
+// operator's console by the WARNING above its call).
+func lockBypassReason(held bool) string {
+	if held {
+		return "the lock is held by a server or another admin command"
+	}
+	return "the lock could not be acquired; the cause is on the operator's console"
+}
+
+// lockBypassNote is lockBypassKind, or a fixed fallback when a caller set lockBypass without it.
+func lockBypassNote() string {
+	if lockBypassKind == "" {
+		return "the lock was not held"
+	}
+	return lockBypassKind
 }
 
 // recordAdminAction writes an audit-chain event for an admin command after its
