@@ -28,9 +28,12 @@ var requiredApkFloors = []struct {
 	pkg        string
 	min        string
 }{
+	{"web/Dockerfile", "busybox", "1.37.0-r32"},
+	{"web/Dockerfile", "busybox-binsh", "1.37.0-r32"},
 	{"web/Dockerfile", "libcrypto3", "3.5.10-r0"},
 	{"web/Dockerfile", "libssl3", "3.5.10-r0"},
 	{"web/Dockerfile", "libxml2", "2.13.9-r5"},
+	{"web/Dockerfile", "ssl_client", "1.37.0-r32"},
 	// server/Dockerfile (also the server-airgap image) inherits libcrypto3 and
 	// libssl3 from alpine:3.24 for busybox wget (HEALTHCHECK, entrypoint.sh) and
 	// deletes the apk database, so Trivy cannot see them there: the floor is the
