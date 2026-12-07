@@ -115,15 +115,7 @@ func TestObserveTransportCertificate_EachSource(t *testing.T) {
 			t.Fatalf("observation %+v, want proxy with no certificate and no cleartext finding", o)
 		}
 	})
-	t.Run("acme: absent, never the legacy pair", func(t *testing.T) {
-		o := observeTransportCertificate(tlsConfig(config.CertSourceACME, "keyorix.example.com"), "v0.99.0", false, func(string) (*x509.Certificate, error) {
-			t.Fatal("source acme is not served by this build: no certificate must be read for it")
-			return nil, nil
-		})
-		if len(o.Listeners) != 0 || !strings.Contains(o.Unobservable, "acme") {
-			t.Fatalf("observation %+v, want an unobservable acme source", o)
-		}
-	})
+	// source acme: wire_transport_certificate_acme_test.go.
 	t.Run("legacy auto_cert: nothing readable ahead of a handshake", func(t *testing.T) {
 		cfg := tlsConfig("")
 		cfg.Server.HTTP.TLS.AutoCert = true
