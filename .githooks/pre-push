@@ -166,6 +166,15 @@ if [ -n "$top" ] && cd "$top"; then
     fi
   fi
 
+  # CLAUDEMD-WIRE-1: flat docs are edited only by fold/release PRs (report-only until FLAT_DOCS_ENFORCE=1, same switch as CI);
+  # the rollout-body check is a reminder only, the PR body does not exist at push time. Both are ~0.1 s.
+  if [ -x scripts/ci/check-flat-docs-edits.sh ]; then
+    scripts/ci/check-flat-docs-edits.sh "$base_ref" HEAD || status=1
+  fi
+  if [ -x scripts/ci/check-guard-rollout-body.sh ]; then
+    PR_BODY='' scripts/ci/check-guard-rollout-body.sh "$base_ref" HEAD || true
+  fi
+
   # coverage ledger: CI's adr-numbers job fails a round when a root-module Go
   # package has no docs/review-coverage row, or a row names a package that is
   # gone. cli/, operator/, migrate/ and devtools/* are separate modules that

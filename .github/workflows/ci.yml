@@ -965,6 +965,42 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: ./scripts/ci/check-bug-origin-block.sh
 
+  # CLAUDEMD-WIRE-1 (GUARDS-FROM-CLAUDEMD-1, #5214): report-only. CHANGELOG.md, CONFIGURATION.md and UPGRADING.md are
+  # edited only by fold/release PRs; the script names the offending files. Flip to required with FLAT_DOCS_ENFORCE: 1
+  # after one green day (guard-rollout-contract). BRANCH is passed via env, never interpolated into the script text.
+  flat-docs-edits-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Flat docs are edited only by fold/release PRs
+        env:
+          BRANCH: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          # FLAT_DOCS_ENFORCE: 1   # the flip, one line
+        run: ./scripts/ci/check-flat-docs-edits.sh "origin/${BASE_REF}" HEAD
+
+  # CLAUDEMD-WIRE-1: warn-only. A PR that adds a guard-rollout row must paste scripts/guard-meets-open-prs.sh output
+  # (docs/guard-rollout-contract.md). PR body is passed via env:, read as data.
+  guard-rollout-body-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Guard PRs paste guard-meets-open-prs output
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+        run: ./scripts/ci/check-guard-rollout-body.sh "origin/${BASE_REF}" HEAD
+
   # Not gated by docs_only: docs/adr-*.md files ARE classified as docs, but
   # this check is a single find|sed|sort pass, cheap enough to always run
   # regardless of what this specific PR touches, matching
