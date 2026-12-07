@@ -23,23 +23,9 @@ import (
 
 func notesText(c *certChoice) string { return strings.Join(c.notes(), "\n") }
 
-// fullProfile makes the `admin init` questions behave as in the full build, so
-// the option-3 (Let's Encrypt) test also runs when the package is tested with
-// the air-gapped tags (release-dry-run); TestACME_AirgapBuild covers the
-// air-gapped side.
-func fullProfile(t *testing.T) {
-	t.Helper()
-	orig := initAirgap
-	initAirgap = func() bool { return false }
-	t.Cleanup(func() { initAirgap = orig })
-}
-
 func TestRenderACME_PublicDomain(t *testing.T) {
-	if config.IsAirgapProfile() {
-		// The config loader itself refuses the default (Let's Encrypt)
-		// directory in the air-gapped build; TestACME_AirgapBuild and the
-		// config package's airgap tests cover that refusal.
-		t.Skip("a public ACME CA is refused by the air-gapped build's config loader")
+	if initAirgap() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design; TestACME_AirgapBuild covers that")
 	}
 	c := mustChoice(t, certFlags{mode: "acme", names: []string{"Demo.Keyorix.com"}, acmeEmail: "ops@keyorix.com"})
 	if err := c.check(); err != nil {
@@ -121,7 +107,9 @@ func TestChoiceFromFlags_ACMERefusals(t *testing.T) {
 }
 
 func TestAsk_Option3AsksDomainAndEmail(t *testing.T) {
-	fullProfile(t)
+	if initAirgap() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design; TestACME_AirgapBuild covers that")
+	}
 	c, out, err := askWith(t, "3\ndemo.keyorix.com\nops@keyorix.com\n", nil)
 	if err != nil {
 		t.Fatal(err)
