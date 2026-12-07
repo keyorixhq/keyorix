@@ -273,7 +273,7 @@ Notes and open points (each is for counsel):
   market. `SECURITY.md` says Keyorix operates under this regime, and also carries an open
   note that pre-1.0 development tags may be outside it (`SUPPORT.md` says they are not
   placed on the EU market). Reconcile before relying on either.
-  `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel]`.
+  `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel. Proposed: report under Art. 14 from 11 September 2026 for every public release that can be downloaded in the EU, pre-1.0 tags included; counsel confirms; SECURITY.md and SUPPORT.md then say the same]`.
   The step-by-step CRA reporting procedure (deadline template, report templates,
   evidence list) is [`../security/cra-reporting-process.md`](../security/cra-reporting-process.md).
 - **What triggers the 24 h clock** for a vendor is *actively exploited* vulnerability or
@@ -282,13 +282,13 @@ Notes and open points (each is for counsel):
 - **NIS2.** Scope depends on size, sector (Annex I and II of the Directive) and national
   transposition. Whether a self-hosted software vendor is in scope is not concluded here.
   Implementing Regulation (EU) 2024/2690 was not read: UNVERIFIED.
-  `[VENDOR TO CONFIRM: whether Keyorix SL is an in-scope entity, and the national CSIRT]`.
+  `[VENDOR TO CONFIRM: whether Keyorix SL is an in-scope entity, and the national CSIRT. Proposed: working position that Keyorix SL is not in scope (a micro-enterprise vendor of self-hosted software that runs no service for customers), counsel to confirm in writing; the CSIRT is the one of Spain, whose designation is still to be verified]`.
 - **DORA.** Art. 30 contract terms and Implementing Regulation (EU) 2025/302 were not
   read: UNVERIFIED. The notice duties that reach Keyorix come through each financial
-  customer's contract. `[VENDOR TO CONFIRM: contract clauses]`.
+  customer's contract. `[VENDOR TO CONFIRM: contract clauses. Proposed: Keyorix has no direct DORA duty, being an ICT provider and not a financial entity; before signing a financial-sector pilot read the customer's Art. 30 clauses and offer the 24-hour notice of section 7]`.
 - **GDPR.** Art. 34 (notice to data subjects) was not read: UNVERIFIED. Keyorix has no
   telemetry, so a breach usually concerns company data (contacts, staff) only.
-  `[VENDOR TO CONFIRM: controller or processor role]`.
+  `[VENDOR TO CONFIRM: controller or processor role. Proposed: controller of its own business data (contacts, staff, licence buyers); neither controller nor processor for customer secrets, because it has no access to them; if pilot support ever involves a customer's personal data, a processor clause is signed first]`.
 - A proposed simplification of incident reporting (the "digital omnibus") could not be
   confirmed from a primary source; treat any such proposal as not adopted until the
   Official Journal says otherwise. Re-check all of this table before first use.
@@ -302,7 +302,7 @@ Follow section 6 of the plan. Short form: record time and hands; export to a res
 location that is not the suspect system and write each file's SHA-256 into the record;
 keep read-only copies of suspect artifacts and never run them on a machine holding
 credentials; take the exports before revoking or deleting; keep the final record for
-`[VENDOR TO CONFIRM: retention period, with counsel]`. For the vendor scenarios add:
+`[VENDOR TO CONFIRM: retention period, with counsel. Proposed: 5 years after closure, the general civil limitation period in Spain, with personal data inside the record minimised as soon as it is not needed]`. For the vendor scenarios add:
 the repository variable and secret edit history, the workflow run that built each
 suspect release, the embedded key list extracted from each suspect binary, and the
 signature, certificate and transparency-log evidence.
