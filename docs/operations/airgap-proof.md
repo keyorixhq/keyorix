@@ -89,7 +89,7 @@ Connected side (`scripts/airgap-proof/prepare-connected.sh --with-postgres`; the
 | Download the 29 assets of v0.97.0 plus `checksums.txt`, `.sig`, `.pem` | all present |
 | `cosign verify-blob` of `checksums.txt` (exact-tag identity, as verifying-releases.md; and the `--certificate-identity-regexp` form of `/SECURITY.md`) | `Verified OK` both |
 | `sha256sum -c checksums.txt` | 29 of 29 `OK` |
-| Build test-keyed `keyorix` and `keyorix-server-airgap` from the tag | built; see "Open product defects" 2, 3 |
+| Build test-keyed `keyorix` and `keyorix-server-airgap` from the tag | built by hand with the `-X` flags (the release Makefile path did not embed keys then; product defects 1 to 3 below, now closed) |
 | Build bundles (`airgapkit bundle-build`): good `v0.97.1` (min-upgrade-from v0.97.0), older `v0.96.0`, signed by an unembedded key, one with a component byte flipped | built |
 | Issue licenses (`airgapkit license-issue`): good (`airgap_updates`, 90 d), no feature, expired (-60 d), unembedded key, one character changed | built |
 | Copy everything into a new directory; `SHA256SUMS` inside | 3,547 files (29 release assets, PostgreSQL files, docs), `SHA256SUMS` checked intact on the other side |
@@ -157,20 +157,17 @@ Where a document assumes a network, from reading them and from running the air-g
 6. `docs/SELF_HOSTING.md` lists only Docker as a prerequisite while the quick start needs github.com, three image
    pulls and, with TLS, ACME.
 
-**Open product defects (outside this PR's paths; each needs its own change):**
+**Product defects found by the proof:**
 
-1. **The release embeds no update or license key.** `release.yml` and the Makefile (`TRUST_UPDATE_KEYS?=`,
-   `TRUST_LICENSE_KEYS?=`) set none, so a v0.97.0 `keyorix bundle verify` fails with `no trusted keys
-   configured for purpose` and `license install` refuses every token. Until a production key is embedded
-   no customer can use ADR-064 or ADR-065 from a release.
-2. **Even with keys set, the shipped CLI would still trust none.** `CLI_LDFLAGS` in the Makefile
-   (`-X ...cliversion.Version` only) has no `-X github.com/keyorixhq/keyorix/pkg/trust.*`; the trust
-   variables are in `VERSION_LDFLAGS`, used by the server. The CLI is where `bundle verify|import` and
-   `license install|status` live; the Makefile comment says the thin CLI has no such surface, which is stale.
-   The proof builds the CLI with the `-X` flags by hand.
-3. **`keyorix trust keygen` prints the wrong linker flag:** `-X github.com/keyorixhq/keyorix/internal/trust.updateKeysB64=...`
-   (`cli/cmd/trust.go:137`); the package is `pkg/trust`. A build with the printed flag embeds nothing,
-   silently (the Makefile uses the right path).
+1. **Closed (#4889): the release embedded no update or license key.** `make` now reads the public keys from
+   `update.pub` and `license.pub` in `deploy/trust/`, and `make release` (what `release.yml` runs) stops,
+   naming the file, while either is missing, empty or malformed. The one release step is: commit the public halves,
+   tag ([trust-key-custody.md](trust-key-custody.md)). Until a release is tagged with them, published binaries still
+   trust no key ([caveat](../security/embedded-keys-caveat.md)). Tests: `scripts/release/trustembed`
+   (`TestReleaseBuildEmbedsCommittedKeyFiles`, `TestTrustKeysCheck`).
+2. **Closed (#4890): the shipped CLI would have trusted no key even with keys set.** `CLI_LDFLAGS` and
+   `CLI_RELEASE_LDFLAGS` now carry the `pkg/trust` `-X` flags; guard `TestMakefileCLILdflagsCarryTrustKeys`.
+3. **Closed (#4891): `keyorix trust keygen` printed the wrong linker flag** (the internal/trust package path instead of `pkg/trust`).
 4. **Closed by the AIRGAP-TAILS-DEC-1 PR (#4892): the first `bundle import` on a clean account failed after staging.**
    `pkg/bundleverify/install_state.go` writes its install-state record under `$XDG_CONFIG_HOME/keyorix/bundle-installs`
    or `~/.keyorix/bundle-installs`, and `mkdirAllNoSymlink(base, base)` did not create the missing parent: `Error:
@@ -194,7 +191,7 @@ Where a document assumes a network, from reading them and from running the air-g
    Not re-run on the proof host: the proof's own steps 13, 15 and 16 above were recorded before this change; the
    container and namespace checks stay "pending e2e VM".
 
-Open product defects 1 to 3 remain open (#4889, and the Makefile/CLI trust flags). Test-harness findings #4894
+Product defects 1 to 5 are closed. Test-harness findings #4894
 (unverified file names read from `checksums.txt`, unpinned cosign, TOTP secret and recovery codes in the transcript,
 `airgapkit` key parser, `sh -c` string splicing) are closed in `scripts/airgap-proof/`; `selftest.sh` there checks the
 name filter against a hostile `checksums.txt` and the redaction against a sample transcript.

@@ -204,11 +204,11 @@ encryption path that writes undecryptable data, a key-handling bug.
 
 **Current state, checked on `origin/main`:**
 
-- Published binaries embed no update or licence key; the custody, generation and rotation
-  decision is open in issue
-  [#4889](https://github.com/keyorixhq/keyorix/issues/4889). Until then nobody can use
-  offline bundles or licence tokens from a release, and there is no production key to
-  lose. `[VENDOR TO CONFIRM: custody decision, per #4889]`.
+- Published binaries embed no update or licence key yet. Custody was decided on 2026-12-01
+  ([trust-key-custody.md](trust-key-custody.md), issue
+  [#4889](https://github.com/keyorixhq/keyorix/issues/4889)); the first release with the
+  public halves committed in `deploy/trust/` embeds them. Until then nobody can use
+  offline bundles or licence tokens from a release.
 - `pkg/trust` has no revocation list and no key expiry. A binary trusts every key it
   embeds until it is replaced. `DefaultRegistry` accepts several `keyID=pubkey` entries,
   so a new key can be added next to an old one, but only by shipping a new binary.
@@ -227,9 +227,9 @@ encryption path that writes undecryptable data, a key-handling bug.
 4. Licence tokens signed by a compromised key cannot be told apart from forgeries
    without a vendor record. Keep a register of issued tokens.
    `[VENDOR TO CONFIRM: register location and owner]`.
-5. Custody record (to be written once #4889 is decided; link it here): where each private
-   half is stored, who can use it, how it is backed up, how it is destroyed.
-   `[VENDOR TO CONFIRM: custody record]`.
+5. Custody record: [trust-key-custody.md](trust-key-custody.md) (where each private half is
+   stored and who can use it). Backup and destruction of the private halves are not recorded
+   yet: `[VENDOR TO CONFIRM: backup and destruction]`.
 6. A check that the key list embedded in a built binary equals the published production
    fingerprint, failing the release when it differs, does not exist today. Written as a
    CI need, not done here: needs a change under `.github/workflows` and the release
