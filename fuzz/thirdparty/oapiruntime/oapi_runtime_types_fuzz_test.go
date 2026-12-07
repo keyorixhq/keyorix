@@ -1,21 +1,17 @@
 // Reachability-first fuzz harness for github.com/oapi-codegen/runtime/types:
 // the four custom JSON/text marshal types of the module version the root,
-// cli and migrate go.mod files require (v1.9.0).
+// cli and migrate go.mod files require (v1.10.0).
 //
 // # Reachability trace
 //
-// Only Email is reachable from shipped code. cli/internal/apiclient/types.gen.go
-// declares five openapi_types.Email fields (json:"email", at lines ~1933, 2296,
-// 2804, 2833 and 2867); migrate/internal/apiclient uses none. Date, Duration and
-// File have no Keyorix call site: they are library-hardening targets.
-//
-// When a generated Parse*Response function in client.gen.go calls
-//
-//	json.Unmarshal(bodyBytes, &dest)
-//
-// and &dest contains an openapi_types.Email field, encoding/json's reflection
-// loop calls (*types.Email).UnmarshalJSON(fieldBytes), which lives in this
-// library. A hostile Keyorix server controls bodyBytes entirely.
+// Only Email is used by shipped code. cli/internal/apiclient/types.gen.go
+// declares five openapi_types.Email fields (json:"email"), all in request-body
+// types built from operator input (cliEmailAddress, cli/cmd/emailflag.go); the
+// CLI decodes response emails as plain strings
+// (cli/cmd/hostile_email_response_test.go). migrate/internal/apiclient uses
+// none. Date, Duration and File have no Keyorix call site: they are
+// library-hardening targets. The decoder is fuzzed as the library's own input
+// surface: any value it accepts must be one it can write back.
 //
 // Note: every runtime.StyleParamWithLocation(...) call in client.gen.go goes
 // OUTBOUND (CLI to server) and is not attacker-controlled.
@@ -55,7 +51,6 @@
 //   - NOT that the parsed value is semantically correct (net/mail / time.Parse
 //     are the arbiters; we trust the stdlib).
 //   - NOT constant-time comparison properties.
-//   - NOT round-trip of quoted Email local parts (known upstream deviation above).
 //   - NOT Duration's idempotence via UnmarshalJSON, String, ParseDuration
 //     (the no-panic oracle is the meaningful property for the custom ISO-8601
 //     parser here).
@@ -247,7 +242,7 @@ func FuzzOapiRuntimeEmail(f *testing.F) {
 	f.Add(longLocalPart)                     // long local-part (DoS-shaped)
 	f.Add([]byte{0x00, 0x01, 0x02})          // NUL bytes as raw binary input
 	f.Add([]byte(`"user+test@example.com"`)) // plus-quoted local part
-	f.Add([]byte(`"\"a b\"@example.com"`))   // quoted local part: known upstream deviation (#4797)
+	f.Add([]byte(`"\"a b\"@example.com"`))   // quoted local part: rejected since v1.10.0 (#4797)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > maxInputBytes {

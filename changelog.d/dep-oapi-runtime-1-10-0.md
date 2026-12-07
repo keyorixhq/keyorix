@@ -1,6 +1,6 @@
 ### Fixed
 
-- github.com/oapi-codegen/runtime is updated from v1.9.1 to v1.10.0 in the root, cli and migrate modules. The release carries the upstream fix we contributed (oapi-codegen/runtime#200): an Email with a quoted local part is no longer accepted on input and then rejected on output, so a server-supplied address can no longer make a CLI value unserializable (KFZ-2026-195).
+- github.com/oapi-codegen/runtime is updated from v1.9.1 to v1.10.0 in the root, cli and migrate modules. The release carries the upstream fix we contributed (oapi-codegen/runtime#200): the Email type now rejects a quoted local part that would not round-trip instead of storing a value it cannot write back (KFZ-2026-195).
 
 ### Testing
 
