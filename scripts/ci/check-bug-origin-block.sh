@@ -111,7 +111,11 @@ self_test() {
     return "$fail"
 }
 
+# is_fix_title TITLE: the one definition of "this is a fix PR" (also used by check-ledger-row.sh).
+is_fix_title() { [[ "$1" =~ ^fix(\(.+\))?: ]]; }
+
 case "${1:-}" in
+    --is-fix) is_fix_title "${PR_TITLE:-}"; exit $? ;; # exit 0 = fix PR, 1 = not
     --self-test) self_test; exit $? ;;
     --replay) replay "${2:?replay FILE}"; exit $? ;;
 esac
@@ -119,7 +123,7 @@ esac
 : "${PR_TITLE:?PR_TITLE must be set}"
 : "${PR_BODY:=}"
 
-if ! [[ "$PR_TITLE" =~ ^fix(\(.+\))?: ]]; then
+if ! is_fix_title "$PR_TITLE"; then
     echo "Not a fix(...)/fix: PR (title: \"$PR_TITLE\") -- Bug origin block not required."
     exit 0
 fi
