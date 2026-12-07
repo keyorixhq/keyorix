@@ -170,7 +170,7 @@ Steps, for a suspect or malicious artifact, after the plan's snapshot-first rule
 
 1. Preserve first: export the organisation and repository audit logs, workflow runs,
    token and deploy-key lists, installed apps and OAuth grants for the window (retention
-   is finite: `[VENDOR TO CONFIRM: GitHub retention on our plan]`).
+   is finite: `[VENDOR TO CONFIRM: GitHub retention on our plan. Proposed: export at declaration and never rely on retention; GitHub documents 180 days for organisation audit-log events (7 days for Git events) and 90 days by default for Actions logs, to be re-read against the organisation's plan]`).
 2. Contain: revoke the credential, end the account's sessions, disable the release and
    publish workflows, remove unknown collaborators, keys, secrets and workflow edits.
    Check the repository variables and secrets (including `TRUST_UPDATE_KEYS` and
@@ -208,7 +208,11 @@ encryption path that writes undecryptable data, a key-handling bug.
   decision is open in issue
   [#4889](https://github.com/keyorixhq/keyorix/issues/4889). Until then nobody can use
   offline bundles or licence tokens from a release, and there is no production key to
-  lose. `[VENDOR TO CONFIRM: custody decision, per #4889]`.
+  lose. Interim custody, decided by Andrei on 2026-12-01 in #4889: until 1.0 the update
+  and licence private keys are generated with `keyorix trust keygen` and kept on the
+  maintainer's laptop (mode 0600, outside any repository, never in CI secrets), with an
+  encrypted backup off the laptop. Nothing signed with them is promised to customers.
+  Custody (hardware token or HSM, off the laptop) is revisited before 1.0.
 - `pkg/trust` has no revocation list and no key expiry. A binary trusts every key it
   embeds until it is replaced. `DefaultRegistry` accepts several `keyID=pubkey` entries,
   so a new key can be added next to an old one, but only by shipping a new binary.
@@ -221,15 +225,17 @@ encryption path that writes undecryptable data, a key-handling bug.
 2. After a compromise, **old binaries keep trusting the old key**. Only replacing the
    binary closes the exposure. Dropping the old key from the new build removes trust in
    it; keeping it (an overlap period) keeps it. The decision and its reason go in the
-   record: `[VENDOR TO CONFIRM: overlap policy]`.
+   record. Policy: a planned rotation keeps old and new key embedded for one release
+   (#4889) and then drops the old one; after a compromise there is no overlap, and the
+   new build drops the compromised key at once.
 3. A forged bundle needs a delivery path to a customer. The advisory says that, without
    minimising it, and tells air-gapped customers how to obtain a fixed binary.
 4. Licence tokens signed by a compromised key cannot be told apart from forgeries
    without a vendor record. Keep a register of issued tokens.
-   `[VENDOR TO CONFIRM: register location and owner]`.
+   `[VENDOR TO CONFIRM: register location and owner. Proposed: an append-only file (token id, customer, issue and expiry dates, key id) in the private keyorixhq/keyorix-private repository, owned by Andrei, created when the first token is issued]`.
 5. Custody record (to be written once #4889 is decided; link it here): where each private
    half is stored, who can use it, how it is backed up, how it is destroyed.
-   `[VENDOR TO CONFIRM: custody record]`.
+   Interim custody is stated above; `[VENDOR TO CONFIRM: where the encrypted backup lives, and who signs once there is a second maintainer (both undecided in #4889). Proposed: backup on an encrypted offline medium kept away from the laptop, recorded in the private contact sheet; Andrei is the only signer until a second maintainer is named]`.
 6. A check that the key list embedded in a built binary equals the published production
    fingerprint, failing the release when it differs, does not exist today. Written as a
    CI need, not done here: needs a change under `.github/workflows` and the release
@@ -335,5 +341,5 @@ Each corrective action needs a check that fails when it regresses (`CLAUDE.md`,
 
 All marked `[VENDOR TO CONFIRM]` above: named backup; counsel; contact sheet and customer
 contact register; fix target under active exploitation; pilot response times; custody of
-update and licence keys (#4889), overlap policy, token register; CRA position for pre-1.0;
+update and licence key backup location and second signer (#4889), token register; CRA position for pre-1.0;
 NIS2 scope; DORA contract terms; GDPR role; evidence retention; GitHub log retention.
