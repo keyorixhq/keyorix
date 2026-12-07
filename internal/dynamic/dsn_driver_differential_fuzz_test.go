@@ -56,6 +56,7 @@ func FuzzDSNHostsCoverDriverHosts(f *testing.F) {
 		"admin:pass@(db.internal:3306)/app?tls=true",
 		"mongodb://%31%36%39.254.169.254:27017/",
 		"mongodb://u:p@h1:27017,h2:27017/db?replicaSet=rs0",
+		"postgres://\f[]", // form feed before an empty bracket pair: guard and covered() must normalize alike
 	} {
 		f.Add(s)
 	}
@@ -71,9 +72,12 @@ func FuzzDSNHostsCoverDriverHosts(f *testing.F) {
 		covered := func(host string) bool {
 			// Surrounding spaces: the parser trims them (SplitDSNHostList); a
 			// resolver given " h" fails rather than dialing "h".
-			want := strings.TrimSpace(stripBrackets(host))
+			// Same order as the guard in check() below: trim, strip brackets, trim. A
+			// space-class byte before a bracket pair ("\f[]") must not hide the pair from
+			// stripBrackets on this side only (fuzz-corpus#291).
+			want := strings.TrimSpace(stripBrackets(strings.TrimSpace(host)))
 			for _, g := range got {
-				g = strings.TrimSpace(stripBrackets(g))
+				g = strings.TrimSpace(stripBrackets(strings.TrimSpace(g)))
 				if g == want {
 					return true
 				}
