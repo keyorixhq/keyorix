@@ -52,6 +52,15 @@ example `v0.96.1`) throughout.
       FIFO test reaches `SecureWriteFileSync`'s). Below 98.3% on a Mac is not by
       itself a regression; check the two survivors are those lines.
 
+      The release rehearsal RELEASE-PREP-DEC-2 ran only `./internal/crypto`, on the
+      assembled tree: 98.82% efficacy (recorded 98.8%), and it took over 20 minutes
+      wall, so the old "about 4 minutes for all" claim was wrong for that package
+      alone. It did not run the other packages (keyfiles, securefiles, recoverykey,
+      evidencesink, netutil, serverguard, solewriter, core/rules, identity,
+      auditverify). Of those, netutil and solewriter have no measured wall time
+      in this checklist, and the table above is the only measured set, so
+      "under an hour in total" is an estimate until each has been timed.
+
       Running one package fast (commands that worked on that Mac):
       - `GOMAXPROCS=2 gremlins unleash --workers 2 --timeout-coefficient 10 -o <file>.json ./internal/<pkg>`
         run from the repo root; the coefficient keeps a loaded machine from turning

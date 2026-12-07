@@ -8,6 +8,30 @@ import (
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/complexity"
 )
 
+// yamlComplexityBudget is the cost ceiling for FuzzYAMLParseComplexity and for
+// the yaml case of TestComplexityOracleRedGreen (one definition, so the two
+// cannot drift). yaml v4's own expansion budget should keep decoding linear in
+// the input; a 2 MiB floor plus a 2048 B/byte slope flags a genuine blow-up
+// while tolerating the moderate fan-out of legitimate alias reuse. No fixed
+// absolute ceiling (no network size limit applies); the slope is the oracle.
+//
+// Why 2048 and not 512 (FZI-305): nested flow collections cost about 0.4-0.96
+// KiB per input byte, linearly in depth, until the parser's hard depth cap
+// (10000 levels, "exceeded max depth of 10000") stops it; beyond the cap the
+// cost is flat. Measured on go.yaml.in/yaml/v4 v4.0.0 over 30 unit shapes
+// ("[", "{a: b, c: ", "[a,b,c,d,e,f,", ...), the worst was 957 B/byte above the
+// floor, so 512 flagged plain deep nesting (a 3697-byte "[{{{..." allocated
+// 4.13 MB against a 3.99 MB budget) as an amplification. 2048 leaves 2.1x
+// headroom over that. Real amplification stays far above it: duplicate map keys
+// decode O(n^2) (FINDING Y1) at 12,800 B/byte for 2.5 KB and 38,000 B/byte for
+// 7.5 KB, so the duplicate-key red case in TestComplexityOracleRedGreen still
+// fires. The depth-nesting seeds in testdata/fuzz/FuzzYAMLParseComplexity pin
+// the shapes that sit closest to this slope.
+var yamlComplexityBudget = complexity.Budget{
+	MaxAllocBytesPerByte: 2048,
+	FloorBytes:           2 << 20,
+}
+
 // FuzzYAMLParseComplexity is a cost-per-byte oracle over go.yaml.in/yaml/v4's
 // decoder, with a focus on the anchor/alias/merge-key expansion that is the
 // classic YAML "billion laughs" amplification: a few hundred bytes of nested
@@ -44,14 +68,7 @@ func FuzzYAMLParseComplexity(f *testing.F) {
 	f.Add([]byte("a: &a [x,x]\nb: &b [*a,*a]\nc: &c [*b,*b]\nd: [*c,*c]\n"))
 	f.Add([]byte(""))
 
-	// yaml v4's own expansion budget should keep this linear-ish; a 512 B/byte
-	// slope with a 2 MiB floor flags a genuine exponential blow-up while
-	// tolerating the moderate fan-out of legitimate alias reuse. No fixed
-	// absolute ceiling (no network size limit applies); the slope is the oracle.
-	budget := complexity.Budget{
-		MaxAllocBytesPerByte: 512,
-		FloorBytes:           2 << 20,
-	}
+	budget := yamlComplexityBudget
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		n := len(data)

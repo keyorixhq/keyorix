@@ -12,10 +12,10 @@ import (
 // TestComplexityOracleRedGreen is the per-target red/green proof that each
 // Fuzz*Complexity target's calibrated Budget both (green) passes the measured
 // cost of a legitimate large input and (red) FIRES on an amplified cost at the
-// same input size. The budgets here are the SAME literals the fuzz targets use;
-// if a target's budget is retuned, update it here too (there is no shared
-// constant because each target documents its own budget inline next to its
-// rationale).
+// same input size. The yaml budget is the fuzz target's own yamlComplexityBudget;
+// the other budgets here are the SAME literals the fuzz targets use, so if one is
+// retuned, update it here too (those targets document their budget inline next
+// to its rationale).
 //
 // Note the asymmetry by design: for yaml the red side uses the REAL parser on a
 // real known-bad vector (duplicate keys), because yaml v4 genuinely exhibits the
@@ -30,7 +30,7 @@ func TestComplexityOracleRedGreen(t *testing.T) {
 	}
 
 	t.Run("yaml-real-vector", func(t *testing.T) {
-		budget := complexity.Budget{MaxAllocBytesPerByte: 512, FloorBytes: 2 << 20}
+		budget := yamlComplexityBudget
 		// GREEN: distinct keys (legit large map) must pass.
 		green := complexity.Measure(func() { var v any; _ = yaml.Unmarshal(yamlDistinct(1500), &v) })
 		if fired(budget, "yaml", len(yamlDistinct(1500)), green) {
