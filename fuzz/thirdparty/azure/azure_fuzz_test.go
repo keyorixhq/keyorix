@@ -266,7 +266,7 @@ func FuzzAzureGetSecret(f *testing.F) {
 		for _, sp := range specs {
 			known = known || hostile.KnownAzcoreNestedErrorBody(sp.status, sp.body)
 		}
-		if haveBudget && !known { // known: azcore #28052, pinned by TestAzcoreNestedErrorBodyStillAmplifies
+		if haveBudget && !known { // known: azcore #28052 KFZ-2026-055, pinned by TestAzcoreNestedErrorBodyStillAmplifies
 			budget.Check(t.Fatalf, cost)
 		}
 	})

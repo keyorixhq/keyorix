@@ -160,7 +160,7 @@ func FuzzAzureKeysResponse(f *testing.F) {
 		resguard.FeedCoverage(cost)
 
 		cloudfuzz.CheckNoLeak(t, "azkeys response fuzz")
-		if haveBudget && !hostile.KnownAzcoreNestedErrorBody(code, body) { // azcore #28052
+		if haveBudget && !hostile.KnownAzcoreNestedErrorBody(code, body) { // azcore #28052 KFZ-2026-055
 			budget.Check(t.Fatalf, cost)
 		}
 	})
