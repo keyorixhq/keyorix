@@ -402,7 +402,20 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	// below is read via the Postgres-specific helpers instead.
 	identityPath := dbPath
 	var destinationFloor, newerSubstantive int64
-	highWaterEncoded := checkpointBundleToHighWaterString(manifest.Checkpoint)
+	// The archive's seal records (staged system_metadata, covered by the
+	// manifest signature checked above) give its mark its seal binding: the
+	// manifest's Checkpoint carries no seal fields (#5200).
+	archiveSeals, err := archiveSealRecords(stagingDir, manifest)
+	if err != nil {
+		return fmt.Errorf("read the archive's seal records: %w", err)
+	}
+	highWaterEncoded, sealNote, err := archiveSealedHighWater(manifest.Checkpoint, archiveSeals, ckptKey)
+	if err != nil {
+		return err
+	}
+	if sealNote != "" {
+		fmt.Println(sealNote)
+	}
 	archiveRaw, err := archiveHeadFromStagedAuditEvents(stagingDir, manifest)
 	if err != nil {
 		return fmt.Errorf("read the archived database's audit event count: %w", err)
@@ -433,11 +446,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	var anchors *restoreAnchors
 	switch {
 	case len(anchorDirs) > 0:
-		seals, serr := archiveSealRecords(stagingDir, manifest)
-		if serr != nil {
-			return fmt.Errorf("read the archive's seal records to authenticate the anchors: %w", serr)
-		}
-		anchors = classifyRestoreAnchors(anchorDirs, ckptKey, seals)
+		anchors = classifyRestoreAnchors(anchorDirs, ckptKey, archiveSeals)
 		for _, line := range anchors.lines {
 			fmt.Println(line)
 		}
@@ -793,6 +802,48 @@ func checkpointBundleToHighWaterString(b *auditverify.ExternalAnchorBundle) stri
 		KeyVersion:    b.KeyVersion,
 	}
 	return auditverify.EncodeHighWater(cp, b.Signature)
+}
+
+// archiveSealedHighWater is the archive's high-water mark with the seal
+// binding its signature was made under (#5200). The manifest's Checkpoint has
+// no seal fields, so a mark written after an accepted audit loss would
+// otherwise read as unsealed: a sealed host would refuse its own newest
+// backup, and the witness the restore writes would lose the seal. With seal
+// records in the archive, the mark is authenticated under the archive's
+// checkpoint key against each seal list the archive holds (none, the first
+// record, ..., all of them) and re-encoded under the one it verifies with, so
+// the comparison and the witness both carry that binding.
+//
+// Fail closed: a mark under this archive's key version that verifies under no
+// seal list the archive holds (altered, or signed under a seal digest the
+// archive does not carry) refuses. A mark under another key version (signed
+// before a KEK rotation) cannot be authenticated here and keeps the unsealed
+// encoding, which orders below any sealed witness; the note says so.
+func archiveSealedHighWater(b *auditverify.ExternalAnchorBundle, seals []*auditverify.Seal, ck auditCheckpointKey) (encoded, note string, err error) {
+	if b == nil || len(seals) == 0 {
+		return checkpointBundleToHighWaterString(b), "", nil
+	}
+	if b.KeyVersion != ck.version {
+		return checkpointBundleToHighWaterString(b), fmt.Sprintf("note: this archive holds %d audit loss acceptance seal(s), but its checkpoint "+
+			"is signed under key version %s, not this archive's %s, so its seal list cannot be confirmed: it is compared as a mark from "+
+			"before any seal (a host whose witness is sealed refuses it without --allow-rollback)", len(seals), b.KeyVersion, ck.version), nil
+	}
+	bindings := auditverify.AnchorBindings(seals)
+	_, k, ok := auditverify.AuthenticateAnchor(b, [][]byte{ck.key}, bindings)
+	if !ok {
+		return "", "", fmt.Errorf("refusing to restore: the backup archive's audit checkpoint (%d events through #%d) does not authenticate "+
+			"under this archive's checkpoint key and any of the %d seal list(s) its audit seal records allow -- the manifest or its seal "+
+			"records may be corrupted or tampered with", b.ChainedEvents, b.HeadID, len(bindings))
+	}
+	cp := &auditverify.Checkpoint{
+		ChainedEvents: b.ChainedEvents,
+		HeadID:        b.HeadID,
+		HeadHash:      b.HeadHash,
+		KeyVersion:    b.KeyVersion,
+		Seals:         bindings[k].Seals,
+		SealDigest:    bindings[k].Digest,
+	}
+	return auditverify.EncodeHighWater(cp, b.Signature), "", nil
 }
 
 // archiveHeadFromStagedAuditEvents returns the archived database's raw

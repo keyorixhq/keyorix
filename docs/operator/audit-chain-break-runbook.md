@@ -763,7 +763,11 @@ after the break is not notarised: decide soon.
    Then write and export a fresh anchor (above) and keep it with the evidence. A `rotate-kek` or
    `migrate-provider` carries the seal over; if the seal record cannot be trusted when the key
    change completes, completion stops and signs nothing (key-rotation-runbook.md §5). A restore of an archive taken before the seal
-   is refused as a rollback unless `--allow-rollback` is given. `admin recover-admin` never seals:
+   is refused as a rollback unless `--allow-rollback` is given. An archive taken after the seal
+   restores without it: the restore authenticates the archive's checkpoint under the seal records
+   the archive itself holds and compares, and writes the witness, under that seal list. The
+   backup/restore drill after an `accept-loss` therefore needs no `--allow-rollback` and records no
+   `admin.restore_rollback_override` (#5200). `admin recover-admin` never seals:
    it records a break in its event and leaves the decision to this command.
 
 4. **Repair a modified row and continue** (`keyorix-server admin audit repair-row`). For a row

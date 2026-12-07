@@ -170,7 +170,17 @@ leg() {
     (umask 077 && printf '%s' "$SECRET_VALUE" > ./secret-value.txt)
     "$OLD_CLI_BIN" secret create --name bipc-secret --from-file ./secret-value.txt \
         --project 1 --environment 1 >/dev/null || fail "$label: old secret create"
-    "$OLD_CLI_BIN" notification channel add bipc-hook --type webhook --url "$CHANNEL_URL" \
+    # v0.97.0 and later CLIs refuse --url (UPGRADING 6l) and take --url-file <relative
+    # path>; v0.95.x and v0.96.x only know --url. Detect it from the old CLI's help.
+    channel_help="$("$OLD_CLI_BIN" notification channel add --help 2>&1 || true)"
+    case "$channel_help" in
+    *--url-file*)
+        (umask 077 && printf '%s' "$CHANNEL_URL" > ./channel-url.txt)
+        channel_url_args=(--url-file channel-url.txt)
+        ;;
+    *) channel_url_args=(--url "$CHANNEL_URL") ;;
+    esac
+    "$OLD_CLI_BIN" notification channel add bipc-hook --type webhook "${channel_url_args[@]}" \
         --events anomaly.detected >/dev/null || fail "$label: old notification channel add"
     stop_server
     unset KEYORIX_TOKEN

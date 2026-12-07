@@ -13,20 +13,24 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SERVER_BIN="$1"
-CLI_BIN="$2"
+fail() { echo "" >&2; echo "SCENARIO1 FAILED: $1" >&2; exit 1; }
+pass() { echo "==> $1"; }
+
+# Absolute: the script cd's into the work dir before the first binary call.
+# One substitution per path, so a missing directory reaches `|| fail`.
+abspath() { local d; d="$(cd "$(dirname "$1")" 2>/dev/null && pwd)" || return 1; echo "$d/$(basename "$1")"; }
+SERVER_BIN="$(abspath "$1")" || fail "server binary not found/executable: $1"
+CLI_BIN="$(abspath "$2")" || fail "cli binary not found/executable: $2"
 WORK_DIR="${3:-$(mktemp -d)}"
 SERVER_PORT="${KEYORIX_QA_PORT:-18089}"
 SERVER_URL="http://127.0.0.1:$SERVER_PORT"
 STORAGE="${KEYORIX_QA_STORAGE:-sqlite}"
 
-fail() { echo "" >&2; echo "SCENARIO1 FAILED: $1" >&2; exit 1; }
-pass() { echo "==> $1"; }
-
 [ -x "$SERVER_BIN" ] || fail "server binary not found/executable: $SERVER_BIN"
 [ -x "$CLI_BIN" ] || fail "cli binary not found/executable: $CLI_BIN"
 
 mkdir -p "$WORK_DIR"
+WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 SERVER_PID=""
 cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; }
 trap cleanup EXIT
@@ -45,7 +49,10 @@ pass "keyorix-server admin init (storage=$STORAGE)"
 # secure baseline (TLS) by default, so ask for the DEV-ONLY config; an older
 # release binary has no --dev and already writes the relaxed config.
 INIT_DEV=""
-"$SERVER_BIN" admin init --help 2>&1 | grep -q -- '--dev' && INIT_DEV="--dev"
+# Capture the help first: `... | grep -q` under pipefail SIGPIPEs the server when
+# grep exits early, which left INIT_DEV empty in about half the runs (#5166).
+INIT_HELP="$("$SERVER_BIN" admin init --help 2>&1 || true)"
+case "$INIT_HELP" in *--dev*) INIT_DEV="--dev" ;; esac
 "$SERVER_BIN" admin init $INIT_DEV --config "$CONFIG_PATH" || fail "admin init exited non-zero"
 [ -f "$CONFIG_PATH" ] || fail "admin init did not create $CONFIG_PATH"
 sed -i.bak -E "s/port: \"8080\"/port: \"$SERVER_PORT\"/" "$CONFIG_PATH"
