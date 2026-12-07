@@ -24,6 +24,9 @@ import (
 func notesText(c *certChoice) string { return strings.Join(c.notes(), "\n") }
 
 func TestRenderACME_PublicDomain(t *testing.T) {
+	if initAirgap() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design; TestACME_AirgapBuild covers that")
+	}
 	c := mustChoice(t, certFlags{mode: "acme", names: []string{"Demo.Keyorix.com"}, acmeEmail: "ops@keyorix.com"})
 	if err := c.check(); err != nil {
 		t.Fatal(err)
@@ -104,6 +107,9 @@ func TestChoiceFromFlags_ACMERefusals(t *testing.T) {
 }
 
 func TestAsk_Option3AsksDomainAndEmail(t *testing.T) {
+	if initAirgap() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design; TestACME_AirgapBuild covers that")
+	}
 	c, out, err := askWith(t, "3\ndemo.keyorix.com\nops@keyorix.com\n", nil)
 	if err != nil {
 		t.Fatal(err)
