@@ -225,14 +225,12 @@ encryption path that writes undecryptable data, a key-handling bug.
 2. After a compromise, **old binaries keep trusting the old key**. Only replacing the
    binary closes the exposure. Dropping the old key from the new build removes trust in
    it; keeping it (an overlap period) keeps it. The decision and its reason go in the
-   record. Policy: a planned rotation keeps old and new key embedded for one release
-   (#4889) and then drops the old one; after a compromise there is no overlap, and the
-   new build drops the compromised key at once.
+   record. `[VENDOR TO CONFIRM: overlap policy. Proposed: one-release overlap for a planned rotation (listed for revisit before 1.0 in #4889); no overlap after a compromise, the new build drops the compromised key at once]`.
 3. A forged bundle needs a delivery path to a customer. The advisory says that, without
    minimising it, and tells air-gapped customers how to obtain a fixed binary.
 4. Licence tokens signed by a compromised key cannot be told apart from forgeries
    without a vendor record. Keep a register of issued tokens.
-   `[VENDOR TO CONFIRM: register location and owner. Proposed: an append-only file (token id, customer, issue and expiry dates, key id) in the private keyorixhq/keyorix-private repository, owned by Andrei, created when the first token is issued]`.
+   `[VENDOR TO CONFIRM: register location and owner. Proposed: an append-only file (token id, customer, issue and expiry dates, key id) in the private keyorixhq/keyorix-private repository, owned by Andrei, created when the first token is issued, with an offline encrypted copy kept like the contact sheet so a GitHub compromise does not reach the only record]`.
 5. Custody record (to be written once #4889 is decided; link it here): where each private
    half is stored, who can use it, how it is backed up, how it is destroyed.
    Interim custody is stated above; `[VENDOR TO CONFIRM: where the encrypted backup lives, and who signs once there is a second maintainer (both undecided in #4889). Proposed: backup on an encrypted offline medium kept away from the laptop, recorded in the private contact sheet; Andrei is the only signer until a second maintainer is named]`.
@@ -341,5 +339,5 @@ Each corrective action needs a check that fails when it regresses (`CLAUDE.md`,
 
 All marked `[VENDOR TO CONFIRM]` above: named backup; counsel; contact sheet and customer
 contact register; fix target under active exploitation; pilot response times; custody of
-update and licence key backup location and second signer (#4889), token register; CRA position for pre-1.0;
+update and licence key backup location and second signer (#4889), overlap policy, token register; CRA position for pre-1.0;
 NIS2 scope; DORA contract terms; GDPR role; evidence retention; GitHub log retention.
