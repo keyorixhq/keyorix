@@ -24,12 +24,25 @@ BUILD_DIR=./bin
 VERSION?=dev
 GIT_COMMIT?=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 BUILD_DATE?=$(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)
-# Air-gap trust keys (ADR-062): embed the trusted update/license signing PUBLIC keys at
-# build time, each "keyID=base64pub". Empty by default → a dev build trusts no keys and
-# verification fails closed; release builds set these. `keyorix trust keygen` prints the
-# exact value to use.
-TRUST_UPDATE_KEYS?=
-TRUST_LICENSE_KEYS?=
+# Air-gap trust keys (ADR-062, #4889): embed the trusted update/license signing PUBLIC keys
+# at build time, each "keyID=base64pub". Unless set on the command line or in the
+# environment, they are read from the committed files below (one key per line, see
+# deploy/trust/README.md). A missing or empty file leaves them empty: a dev build then trusts
+# no keys and verification fails closed. `make release` refuses that (trust-keys-check), so a
+# release can never ship without both keys. `keyorix trust keygen` prints the line to commit.
+TRUST_KEYS_DIR?=deploy/trust
+TRUST_UPDATE_KEYS_FILE?=$(TRUST_KEYS_DIR)/update.pub
+TRUST_LICENSE_KEYS_FILE?=$(TRUST_KEYS_DIR)/license.pub
+TRUST_UPDATE_KEYS_SOURCE:=TRUST_UPDATE_KEYS ($(origin TRUST_UPDATE_KEYS))
+TRUST_LICENSE_KEYS_SOURCE:=TRUST_LICENSE_KEYS ($(origin TRUST_LICENSE_KEYS))
+ifeq ($(origin TRUST_UPDATE_KEYS),undefined)
+TRUST_UPDATE_KEYS:=$(shell sh scripts/release/trust-keys.sh spec '$(TRUST_UPDATE_KEYS_FILE)')
+TRUST_UPDATE_KEYS_SOURCE:=$(TRUST_UPDATE_KEYS_FILE)
+endif
+ifeq ($(origin TRUST_LICENSE_KEYS),undefined)
+TRUST_LICENSE_KEYS:=$(shell sh scripts/release/trust-keys.sh spec '$(TRUST_LICENSE_KEYS_FILE)')
+TRUST_LICENSE_KEYS_SOURCE:=$(TRUST_LICENSE_KEYS_FILE)
+endif
 # Shared by the server (VERSION_LDFLAGS) and the CLI (CLI_VERSION_LDFLAGS): both link
 # pkg/trust and call trust.DefaultRegistry(). cli/cmd/trust_ldflags_test.go fails if the CLI
 # loses either flag.
@@ -63,7 +76,7 @@ CLI_RELEASE_LDFLAGS=-ldflags "-s -w $(CLI_VERSION_LDFLAGS)"
 MIGRATE_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/migrate/internal/migrateversion.Version=$(VERSION)
 MIGRATE_RELEASE_LDFLAGS=-ldflags "-s -w $(MIGRATE_VERSION_LDFLAGS)"
 
-.PHONY: build build-cli build-server build-server-airgap airgap-dependency-guard cgo-dependency-guard build-ui populate-webui-dist install install-cli install-server clean run db-up dev docker-build docker-up docker-down docker-logs proto proto-deps proto-lint release sbom _sbom-generate smoke check-release-assets airgap-e2e k8s-e2e demo-check
+.PHONY: build build-cli build-server build-server-airgap trust-keys-check airgap-dependency-guard cgo-dependency-guard build-ui populate-webui-dist install install-cli install-server clean run db-up dev docker-build docker-up docker-down docker-logs proto proto-deps proto-lint release sbom _sbom-generate smoke check-release-assets airgap-e2e k8s-e2e demo-check
 
 # Pinned protoc-gen plugin versions (match google.golang.org/{protobuf,grpc} in go.mod).
 PROTOC_GEN_GO_VERSION=v1.36.11
@@ -189,7 +202,12 @@ dev: install-cli
 # simplest and harmless for the 4 CLI builds. The placeholder is restored
 # once, at the very end, after every build that needs the real dist/ has
 # already run.
-release: populate-webui-dist
+# The release gate for the embedded trust keys: fails, naming the file, unless both the update
+# and the license key are present and well-formed (scripts/release/trust-keys.sh check).
+trust-keys-check:
+	@sh scripts/release/trust-keys.sh check "$(TRUST_UPDATE_KEYS)" "$(TRUST_UPDATE_KEYS_SOURCE)" "$(TRUST_LICENSE_KEYS)" "$(TRUST_LICENSE_KEYS_SOURCE)"
+
+release: trust-keys-check populate-webui-dist
 	@echo "→ Cross-compiling $(VERSION)"
 	@mkdir -p dist
 	(cd cli && GOWORK=off GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 go build $(CLI_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_CLI)_linux_amd64    .)

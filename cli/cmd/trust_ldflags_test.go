@@ -74,8 +74,13 @@ func TestMakefileCLILdflagsCarryTrustKeys(t *testing.T) {
 			t.Fatalf("Makefile no longer defines %s", name)
 		}
 	}
-	if got := vars["TRUST_UPDATE_KEYS"] + vars["TRUST_LICENSE_KEYS"]; got != "" {
-		t.Fatalf("TRUST_UPDATE_KEYS/TRUST_LICENSE_KEYS must default to empty (production keys are not embedded by default), got %q", got)
+	// #4889: the default comes only from the committed public-key files (deploy/trust/*.pub),
+	// never from a key literal in the Makefile.
+	for _, v := range []string{"TRUST_UPDATE_KEYS", "TRUST_LICENSE_KEYS"} {
+		want := "$(shell sh scripts/release/trust-keys.sh spec '$(" + v + "_FILE)')"
+		if got := vars[v]; got != want {
+			t.Fatalf("%s must default to the key file (%s), got %q", v, want, got)
+		}
 	}
 
 	vars["TRUST_UPDATE_KEYS"] = "upd-test=UPDMARKER"

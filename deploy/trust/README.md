@@ -1,0 +1,37 @@
+# deploy/trust: the release trust anchors (public keys only)
+
+`make` reads the Ed25519 **public** keys that every `keyorix` and `keyorix-server` build embeds
+(ADR-062) from two files here:
+
+| File | Make variable | Verifies |
+|---|---|---|
+| `update.pub` | `TRUST_UPDATE_KEYS` | update bundles (`keyorix bundle verify` / `import`, ADR-064) |
+| `license.pub` | `TRUST_LICENSE_KEYS` | license tokens (`keyorix license install` / `status`, ADR-065) |
+
+Format: one key per line, `<key-id>=<base64 public key>`, exactly the value after
+`updateKeysB64=` / `licenseKeysB64=` in the output of `keyorix trust keygen`. `#` starts a
+comment; start each file with one saying the content is a public key:
+
+```
+# Keyorix release trust anchor (update bundles): PUBLIC key only, safe to publish.
+# The private half never enters this repository or CI (docs/operations/trust-key-custody.md).
+update-2026=<base64>
+```
+
+**Nothing secret belongs here.** The `*.private.pem` file `keygen` writes next to the public one
+stays offline with its custodian.
+
+Behaviour:
+
+- A missing or empty file gives a build that trusts no key: every bundle and license is refused
+  (`no trusted keys configured for purpose`). That is the state of a dev build.
+- `make release` runs `make trust-keys-check` first and stops, naming the file, unless both files
+  hold well-formed keys with separate key-ids and separate public keys
+  (`scripts/release/trust-keys.sh`). There is no placeholder that passes.
+- `TRUST_UPDATE_KEYS=...` / `TRUST_LICENSE_KEYS=...` on the make command line or in the
+  environment replace the file (tests, one-off builds); the check applies to them the same way.
+- Several lines = several trusted keys (rotation overlap). Removing a line revokes the key for
+  binaries built afterwards only.
+
+Custody, the release step and rotation: [`docs/operations/trust-key-custody.md`](../../docs/operations/trust-key-custody.md).
+Tests: `scripts/release/trustembed`.
