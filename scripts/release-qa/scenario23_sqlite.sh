@@ -52,7 +52,10 @@ CONFIG_PATH="./keyorix.yaml"
 pass "fresh install"
 # Plain-HTTP harness: --dev where the binary has it (see scenario1.sh).
 INIT_DEV=""
-"$SERVER_BIN" admin init --help 2>&1 | grep -q -- '--dev' && INIT_DEV="--dev"
+# Capture the help first: `... | grep -q` under pipefail SIGPIPEs the server when
+# grep exits early, which left INIT_DEV empty in about half the runs (#5166).
+INIT_HELP="$("$SERVER_BIN" admin init --help 2>&1 || true)"
+case "$INIT_HELP" in *--dev*) INIT_DEV="--dev" ;; esac
 "$SERVER_BIN" admin init $INIT_DEV --config "$CONFIG_PATH" || fail "admin init exited non-zero"
 sed -i.bak -E "s/port: \"8080\"/port: \"$SERVER_PORT\"/" "$CONFIG_PATH"
 "$SERVER_BIN" admin encryption init --config "$CONFIG_PATH" || fail "admin encryption init exited non-zero"
