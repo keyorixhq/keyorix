@@ -92,25 +92,29 @@ func MakeCryptoInventoryHandler(cfg *config.Config, coreService *core.KeyorixCor
 }
 
 // transportInventoryInput describes the server's own certificates for the sources
-// whose certificate is not the listeners' cert_file (ADR-126 2.12): one entry per
+// whose certificate is not the listeners' cert_file (private-ca, byo and acme,
+// ADR-126 2.12): one entry per
 // enabled TLS listener (servercert.EnabledTLSListeners, the same reader the
 // transport-certificate control walks), each read from that listener's live
 // certificate source (servercert.ServedLeafOf), so the algorithm, key size and
 // not-after are those of the certificate being served there. Public data only;
-// the key is never opened. Nil for the legacy and acme sources; one entry with no
-// listener for proxy.
+// the key is never opened. Nil for the legacy source, whose listeners' own
+// cert_file entries are the inventory; one entry with no listener for proxy.
 func transportInventoryInput(cfg *config.Config) []cryptoinventory.TransportInput {
 	src := cfg.Server.Certificates.Source
 	switch src {
 	case config.CertSourceProxy:
 		return []cryptoinventory.TransportInput{{Source: src}}
-	case config.CertSourcePrivateCA, config.CertSourceBYO:
+	case config.CertSourcePrivateCA, config.CertSourceBYO, config.CertSourceACME:
 	default:
 		return nil
 	}
 	storage := "private CA leaf held in memory and renewed in place; no certificate or key file; the CA is in the database"
-	if src == config.CertSourceBYO {
+	switch src {
+	case config.CertSourceBYO:
 		storage = "certificate " + cfg.Server.Certificates.BYO.CertFile + "; private key " + cfg.Server.Certificates.BYO.KeyFile
+	case config.CertSourceACME:
+		storage = "ACME certificate obtained and renewed by the built-in ACME source; no certificate or key file; the certificate and its key are sealed in the database (acme_cache)"
 	}
 	var out []cryptoinventory.TransportInput
 	for _, listener := range servercert.EnabledTLSListeners(cfg) {
@@ -185,10 +189,11 @@ func cryptoInventoryInputs(ctx context.Context, cfg *config.Config, coreService 
 	// inventory still notes that TLS ends there.
 	if tlsOn || cfg.Server.Certificates.Source == config.CertSourceProxy {
 		in.Transport = transportInventoryInput(cfg)
-		if cfg.Server.Certificates.Source == config.CertSourcePrivateCA || cfg.Server.Certificates.Source == config.CertSourceBYO {
+		if src := cfg.Server.Certificates.Source; src == config.CertSourcePrivateCA || src == config.CertSourceBYO || src == config.CertSourceACME {
 			// The listeners' own cert_file entries are not what is served under
-			// private-ca (no files) or byo (the byo pair): the live entry of each
-			// listener replaces them.
+			// private-ca (no files), byo (the byo pair) or acme (the ACME
+			// certificate; the listener logs its cert_file as not used): the live
+			// entry of each listener replaces them.
 			in.TLS = nil
 		}
 	}
