@@ -7,6 +7,8 @@ overrides:
   # minimatch >=7.0.0 <11.0.1: Dependabot #40 (GHSA-g3hv-75wg-m249, DoS via globparts amplification). Dev-only, pulled
   # transitively by glob/test tooling.
   minimatch@>=7.0.0 <11.0.1: ^11.0.1
+  # minimatch >=11.0.6 <=11.0.9: Dependabot #50 (GHSA-3924-r96c-gp9w, CVE-2026-141514), fixed in 11.0.10.
+  minimatch@>=11.0.6 <11.0.10: ^11.0.10
   form-data@>=4.0.0 <4.0.6: ^4.0.6
   # undici <7.29.0: 6 CVEs (TLS bypass, SOCKS5 cross-origin routing, cache
   # whitespace bypass, Set-Cookie injection, SameSite downgrade, keep-alive

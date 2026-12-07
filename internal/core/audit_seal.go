@@ -464,7 +464,10 @@ func (c *KeyorixCore) readAuditSeals(ctx context.Context) (*auditSealSet, error)
 		}
 		if !hmac.Equal([]byte(auditSealMAC(c.auditCkptKey, c.auditCkptKeyVersion, r.payload)), []byte(r.mac)) {
 			if r.kid != c.auditCkptKeyVersion {
-				return &auditSealSet{problem: fmt.Sprintf("seal #%d claims key version %q and does not authenticate under the current key version %q (a key change that did not carry it over, or an altered record)", r.Seq, r.kid, c.auditCkptKeyVersion)}, nil
+				// r.kid is read from the stored record (writable by whoever can write the row,
+				// and parsed before any MAC check): it is not quoted. The current key version
+				// comes from the operator's key files. The record itself holds the claimed one.
+				return &auditSealSet{problem: fmt.Sprintf("seal #%d claims a key version other than the current key version %q and does not authenticate under it (a key change that did not carry it over, or an altered record)", r.Seq, c.auditCkptKeyVersion)}, nil
 			}
 			return &auditSealSet{problem: fmt.Sprintf("seal #%d fails its signature under the current key (forged or altered)", r.Seq)}, nil
 		}

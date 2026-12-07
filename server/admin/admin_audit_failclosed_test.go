@@ -63,7 +63,10 @@ func TestRunAuditedAdminAction_ActionFailureIsRecorded(t *testing.T) {
 		require.NoError(t, db.Where("event_type = ?", "admin.test_action_failed").First(&ev).Error)
 		require.NotNil(t, ev.Success)
 		require.False(t, *ev.Success)
-		require.Contains(t, ev.Description, "FAILED: action failed")
+		// The row says the action failed, not why (errtext_rows_test.go): the cause is the
+		// returned error, printed on the operator's console.
+		require.Contains(t, ev.Description, adminActionFailedNote)
+		require.NotContains(t, ev.Description, "action failed")
 	})
 }
 

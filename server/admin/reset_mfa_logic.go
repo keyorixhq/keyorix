@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -78,7 +79,9 @@ func performResetMFA(ctx context.Context, store corestorage.Storage, ref, rawRec
 	// A broken chain does not block the reset: refusing it would leave the user
 	// locked out over an unrelated integrity fault, and the event says so loudly.
 	if v, verr := store.VerifyAuditChain(ctx, nil); verr != nil {
-		summary.chainNote = fmt.Sprintf(" -- note: the audit chain could not be verified before this event (%v)", verr)
+		// verr is a storage error: the row says only that the check did not run.
+		fmt.Fprintf(os.Stderr, "note: the audit chain could not be verified before this event: %v\n", verr)
+		summary.chainNote = " -- note: the audit chain could not be verified before this event (the cause is on the operator's console)"
 	} else if !v.Valid {
 		first := uint(0)
 		if v.FirstBrokenID != nil {
