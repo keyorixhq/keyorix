@@ -11,16 +11,17 @@ import (
 )
 
 func TestRotationStoreFailureDetail_ClassifiesAndNeverEchoes(t *testing.T) {
-	assert.Contains(t, rotationStoreFailureDetail(false), "server log")
-	assert.NotContains(t, rotationStoreFailureDetail(false), "deleted")
-	assert.Contains(t, rotationStoreFailureDetail(true), "the secret was deleted during the rotation")
+	assert.Contains(t, rotationStoreFailureDetail(false, false), "server log")
+	assert.NotContains(t, rotationStoreFailureDetail(false, false), "deleted")
+	assert.Contains(t, rotationStoreFailureDetail(true, false), "the secret was deleted during the rotation")
+	assert.Contains(t, rotationStoreFailureDetail(false, true), MutationAuditUnavailableMessage)
 }
 
 // The branch the executor takes is chosen by errors.Is over the sentinel, so a wrapped
 // sentinel selects it and the wrapped text, which can carry anything, is never read.
 func TestRotationStoreFailureDetail_SelectedBySentinelNotText(t *testing.T) {
-	wrapped := errors.Join(ErrRotatedValueStoredSecretDeleted, errors.New(columnCanary))
-	got := rotationStoreFailureDetail(errors.Is(wrapped, ErrRotatedValueStoredSecretDeleted))
-	assert.Contains(t, got, "the secret was deleted during the rotation")
+	wrapped := errors.Join(ErrMutationAuditUnavailable, errors.New(columnCanary))
+	got := rotationStoreFailureDetail(errors.Is(wrapped, ErrRotatedValueStoredSecretDeleted), errors.Is(wrapped, ErrMutationAuditUnavailable))
+	assert.Contains(t, got, MutationAuditUnavailableMessage)
 	assert.NotContains(t, got, columnCanary)
 }

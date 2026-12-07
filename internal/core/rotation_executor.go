@@ -472,7 +472,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	// branch below. The secret.auto_rotated rows after it describe the policy run.
 	if _, rerr := c.RotateSecret(ctx, secret.ID, []byte(storeVal), 0, "system:auto-rotation"); rerr != nil {
 		log.Printf("auto-rotation: rotate secret %d: %v", secret.ID, rerr)
-		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: rotationStoreFailureDetail(errors.Is(rerr, ErrRotatedValueStoredSecretDeleted))}
+		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: rotationStoreFailureDetail(errors.Is(rerr, ErrRotatedValueStoredSecretDeleted), errors.Is(rerr, ErrMutationAuditUnavailable))}
 		sid := secret.ID
 		pid := secret.ProjectID
 		switch {
@@ -688,9 +688,12 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 // rotationStoreFailureDetail is the text stamped into LastRotationError when storing the new
 // version failed. It takes the one fact the caller read from the error (a bool), never the
 // error, so no error value reaches the column.
-func rotationStoreFailureDetail(secretDeleted bool) string {
+func rotationStoreFailureDetail(secretDeleted, auditRefused bool) string {
 	if secretDeleted {
 		return "store new version: the new value was stored, but the secret was deleted during the rotation"
+	}
+	if auditRefused {
+		return "store new version: " + MutationAuditUnavailableMessage // core's constant: the audit row was refused
 	}
 	return "store new version failed (detail in the server log)"
 }
