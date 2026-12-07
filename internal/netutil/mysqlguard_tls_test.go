@@ -106,7 +106,7 @@ func TestMySQLGuardTLSAgreesWithDriver(t *testing.T) {
 			t.Run(tc.name+"/"+shape, func(t *testing.T) {
 				o := myServerOpts{maria: tc.maria, tls: srv}
 				r := myRunDriverOpts(t, false, o, shape, tc.reply)
-				if want := !tc.textOnly || shape != "prepared"; r.harmful() != want {
+				if want, skip := myCalibrationWant(tc.name, !tc.textOnly || shape != "prepared"); !skip && r.harmful() != want {
 					t.Fatalf("calibration: unguarded driver over TLS harmful=%v (panic %v, %d MiB, err %v), want %v", r.harmful(), r.panicked, r.allocMiB, r.err, want)
 				}
 				r = myRunDriverOpts(t, true, o, shape, tc.reply)

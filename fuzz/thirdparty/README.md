@@ -72,7 +72,7 @@ Seed corpora (valid exchanges + known-bad shapes) are added via `f.Add` in
 engine dials against an **operator-configured target** database
 (`internal/dynamic/{postgres,mysql}.go`, `internal/rotation/{postgres,mysql}.go`):
 `jackc/pgx/v5` (COPY, notice-flood, TLS-negotiation coverage) and
-`go-sql-driver/mysql` v1.10.1 (handshake/auth, query, prepared-statement and
+`go-sql-driver/mysql` v1.11.0 (handshake/auth, query, prepared-statement and
 LOCAL INFILE oracles). Same threat model as above (attacker-controlled target
 server, real client, loopback listener, no Keyorix wrapper in the loop) but
 each package states its own oracles in its file header rather than the four

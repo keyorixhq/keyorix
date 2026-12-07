@@ -234,7 +234,7 @@ func (r myDriverRun) harmful() bool { return r.panicked != nil || r.allocMiB > 6
 // test binary is >= v1.10.2 (upstream #1858). ok is false when the version cannot be
 // read or parsed (no build info, a pseudo-version or a replace), so callers skip rather
 // than guess.
-func myDriverHasTruncatedErrorFix() (fixed, ok bool) {
+func myDriverAtLeast(major, minor, patch int) (ge, ok bool) {
 	bi, found := debug.ReadBuildInfo()
 	if !found {
 		return false, false
@@ -260,9 +260,42 @@ func myDriverHasTruncatedErrorFix() (fixed, ok bool) {
 			}
 			v[i] = n
 		}
-		return v[0] > 1 || (v[0] == 1 && (v[1] > 10 || (v[1] == 10 && v[2] >= 2))), true
+		return v[0] > major || (v[0] == major && (v[1] > minor || (v[1] == minor && v[2] >= patch))), true
 	}
 	return false, false
+}
+
+// myDriverHasTruncatedErrorFix reports whether the linked go-sql-driver/mysql is >= v1.10.2
+// (upstream #1858). ok is false when the version cannot be read: callers skip, not guess.
+func myDriverHasTruncatedErrorFix() (fixed, ok bool) { return myDriverAtLeast(1, 10, 2) }
+
+// myFixedIn111 names the hostile replies go-sql-driver/mysql v1.11.0 turns into an error
+// (ErrMalformPkt) instead of a panic; before v1.11.0 they are harmful to an unguarded
+// driver. The guard refuses all of them on every driver version (defence in depth).
+// The announced-column-count replies are NOT here: they are still harmful on v1.11.0 and
+// on master (verified 2026-12-06; upstream #1866 was closed unmerged), which is the
+// reason the guard exists.
+var myFixedIn111 = map[string]bool{
+	"0xfe alone":                          true,
+	"short 0xfe":                          true,
+	"more results then short 0xfe":        true,
+	"mariadb count without metadata flag": true,
+}
+
+// myCalibrationWant is whether the unguarded driver must misbehave on the named reply:
+// def for a reply no release fixed, false for one fixed in v1.11.0 when the linked driver
+// has the fix, and skip when the version cannot be read.
+func myCalibrationWant(name string, def bool) (want, skip bool) {
+	if myFixedIn111[name] {
+		ge, ok := myDriverAtLeast(1, 11, 0)
+		if !ok {
+			return false, true
+		}
+		if ge {
+			return false, false
+		}
+	}
+	return def, false
 }
 
 func myOKPkt(status uint16) []byte { return []byte{0, 0, 0, byte(status), byte(status >> 8), 0, 0} }
@@ -316,7 +349,7 @@ func TestMySQLGuardAgreesWithDriver(t *testing.T) {
 		for _, shape := range myQueryShapes {
 			t.Run(tc.name+"/"+shape, func(t *testing.T) {
 				r := myRunDriver(t, false, tc.maria, shape, tc.reply)
-				if want := !tc.textOnly || shape != "prepared"; r.harmful() != want {
+				if want, skip := myCalibrationWant(tc.name, !tc.textOnly || shape != "prepared"); !skip && r.harmful() != want {
 					t.Fatalf("calibration: unguarded driver harmful=%v (panic %v, %d MiB, err %v), want %v", r.harmful(), r.panicked, r.allocMiB, r.err, want)
 				}
 				r = myRunDriver(t, true, tc.maria, shape, tc.reply)
@@ -336,8 +369,8 @@ func TestMySQLGuardAgreesWithDriver(t *testing.T) {
 	// test must agree with both 1.10.1 and 1.10.2: the guarded run is always asserted,
 	// and the unguarded calibration follows the driver version the test binary was built
 	// with. If the version cannot be read the calibration is skipped, not guessed.
-	// The count cases above stay harmful: upstream #1866 (readColumns sized from the
-	// announced count) is still open.
+	// The count cases above stay harmful on every release up to v1.11.0 and on master:
+	// upstream #1866 (readColumns sized from the announced count) was closed unmerged.
 	for _, shape := range myQueryShapes {
 		t.Run("truncated error/"+shape, func(t *testing.T) {
 			reply := [][]byte{{0xff, 0x15}}

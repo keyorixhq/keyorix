@@ -1,4 +1,4 @@
-// Hostile-SERVER fuzz harness for go-sql-driver/mysql v1.10.1, the driver Keyorix uses
+// Hostile-SERVER fuzz harness for go-sql-driver/mysql v1.11.0, the driver Keyorix uses
 // to mint/revoke dynamic MySQL accounts (internal/dynamic/mysql.go) and rotate account
 // passwords (internal/rotation/mysql.go) against an OPERATOR-CONFIGURED target.
 //

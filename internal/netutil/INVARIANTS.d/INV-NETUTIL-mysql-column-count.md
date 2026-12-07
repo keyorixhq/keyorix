@@ -24,13 +24,12 @@
   wire order and unsolicited bytes stay on the socket for the driver's liveness check. A
   connection from `MySQLGuardDialer` (no TLS config for the server side) refuses an
   SSLRequest instead of passing ciphertext through, and an SSLRequest inside TLS is refused.
-  Why: go-sql-driver/mysql (v1.10.1 and v1.10.2 alike; v1.10.2 only fixed the truncated ERR
-  packet, go-sql-driver/mysql#1858, which the guard still refuses) sizes its column slice from the announced count before it
+  Why: go-sql-driver/mysql (v1.10.1, v1.10.2 and the pinned v1.11.0 alike; v1.10.2 only fixed the truncated ERR
+  packet, go-sql-driver/mysql#1858, and v1.11.0 turns four other malformed replies into errors, both of which the guard still refuses) sizes its column slice from the announced count before it
   reads a column packet, so a hostile or intercepted server could make the client allocate hundreds
   of megabytes (or panic) with a reply of a few bytes (fuzz-found, KFZ-2026-005; the MORE_RESULTS
-  path and the short heads found in review of #4567); the driver's own fix is a separate upstream
-  change (go-sql-driver/mysql#1866) and does not make this guard redundant until the pin includes
-  it. Guard: `internal/netutil` `TestMySQLGuardAgreesWithDriver` (the pinned driver itself behind
+  path and the short heads found in review of #4567); the driver's own fix was proposed upstream
+  (go-sql-driver/mysql#1866) but closed unmerged, so the pinned v1.11.0 still needs this guard. Guard: `internal/netutil` `TestMySQLGuardAgreesWithDriver` (the pinned driver itself behind
   the guard: no panic and no large allocation for any reply the guard passes; the named harmful
   replies are first shown to misbehave unguarded), `TestMySQLScannerVerdicts` and
   `TestMySQLScannerContinuationPackets` (accept/reject vectors, every chunking),
