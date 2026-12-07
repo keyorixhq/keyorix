@@ -93,8 +93,8 @@ acted alone; (4) keep the contact sheet outside this public repository
   answered the same hour.
 - **Not stated anywhere yet:** a target for a *fix* under a live exploit, a pilot-specific
   acknowledgement or defect response time, and a time to disclose after a fix.
-  `[VENDOR TO CONFIRM: fix target under active exploitation]`,
-  `[VENDOR TO CONFIRM: pilot acknowledgement and defect response times]`. Do not quote
+  `[VENDOR TO CONFIRM: fix target under active exploitation. Proposed: mitigation or workaround guidance within 24 hours of confirmation and a fixed release within 7 days, best effort and not a guarantee]`,
+  `[VENDOR TO CONFIRM: pilot acknowledgement and defect response times. Proposed: acknowledge a pilot security issue within 1 business day and give a first response to a pilot defect within 2 business days, Spanish business days]`. Do not quote
   invented numbers.
 - **Detection beyond reports:** GitHub secret scanning and push protection, Dependabot, an
   unexpected release or workflow run, a failing signature or attestation check, a failing
@@ -249,7 +249,7 @@ who did it.
 - The message states: affected versions and digests, how to check, what to do now, the
   fixed version, and the time of the next update.
 - Contracts may set shorter notice periods than any law: read each signed pilot agreement.
-  `[VENDOR TO CONFIRM: pilot contract notice terms]`.
+  `[VENDOR TO CONFIRM: pilot contract notice terms. Proposed: tell an affected pilot within 72 hours of confirming an incident that affects their deployment, and within 24 hours for a financial-sector pilot; the shortest period in a signed agreement wins]`.
 - Do not comment on a compromise to press or social media from this page; route to counsel.
 
 ## 8. Notification duties: clocks and what is not verified
