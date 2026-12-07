@@ -152,7 +152,9 @@ func buildFromEncodingXML(data []byte) (*xmlNode, bool) {
 		case xml.StartElement:
 			n := &xmlNode{name: nsName(t.Name.Space, t.Name.Local), attrs: map[string]string{}}
 			for _, a := range t.Attr {
-				if a.Name.Space == "xmlns" || a.Name.Local == "xmlns" {
+				// Same predicate as the etree side: a prefixed attribute whose local name is
+				// `xmlns` (`n:xmlns`) is data, not a namespace declaration.
+				if isXMLNSDecl(a.Name.Space, a.Name.Local) {
 					continue
 				}
 				n.attrs[a.Name.Local] = a.Value
