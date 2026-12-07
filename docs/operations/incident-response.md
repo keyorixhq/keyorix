@@ -67,11 +67,11 @@ slot is named but not invented.
 
 | Hat | Does | Holder | Backup |
 |---|---|---|---|
-| Incident commander | Declares, sets severity, decides, keeps the clock | Andrei | `[VENDOR TO CONFIRM: named backup]` |
-| Technical lead | Contain, investigate, fix, preserve evidence | Andrei | `[VENDOR TO CONFIRM: named backup]` |
-| Communications | Drafts messages to customers, reporters and regulators | Andrei | `[VENDOR TO CONFIRM: named backup]` |
-| Scribe | One line per event or decision, in UTC | Andrei, as a text file | `[VENDOR TO CONFIRM]` |
-| Counsel | Confirms notification duties and wording | `[VENDOR TO CONFIRM: firm and contact]` | none |
+| Incident commander | Declares, sets severity, decides, keeps the clock | Andrei | `[VENDOR TO CONFIRM: named backup. Proposed: none named; the record says "single-person incident" and rule 3 applies]` |
+| Technical lead | Contain, investigate, fix, preserve evidence | Andrei | `[VENDOR TO CONFIRM: named backup. Proposed: none named; as for the incident commander]` |
+| Communications | Drafts messages to customers, reporters and regulators | Andrei | `[VENDOR TO CONFIRM: named backup. Proposed: none named; counsel reviews the wording of anything sent to a regulator]` |
+| Scribe | One line per event or decision, in UTC | Andrei, as a text file | `[VENDOR TO CONFIRM. Proposed: none; the scribe file is the first thing opened]` |
+| Counsel | Confirms notification duties and wording | `[VENDOR TO CONFIRM: firm and contact. Proposed: engage one Spanish firm with cyber and data-protection practice before the first pilot goes live; name and contact go in the private contact sheet, not in this repository]` | none |
 
 Rules while one person wears every hat: (1) the scribe file is the first thing opened;
 (2) say in the record that all decisions were taken by one person; (3) do the plan's
@@ -79,7 +79,7 @@ two-person confirmation for irreversible outward actions (withdrawing a release,
 publishing an advisory, notifying a regulator, rotating a signing key) with the backup or
 counsel if either can be reached in the time available, and otherwise record why you
 acted alone; (4) keep the contact sheet outside this public repository
-(`[VENDOR TO CONFIRM: location]`).
+(`[VENDOR TO CONFIRM: location. Proposed: the private keyorixhq/keyorix-private repository, plus an offline encrypted copy that is not on GitHub, so that a GitHub account compromise (scenario C) cannot take the sheet with it]`).
 
 ## 4. Intake
 
@@ -243,7 +243,7 @@ confirms a duty. What to do comes before what happened; facts only, no speculati
 who did it.
 
 - Channels: direct email to each pilot's security contact
-  (`[VENDOR TO CONFIRM: customer contact register]`), the GHSA for public issues, the
+  (`[VENDOR TO CONFIRM: customer contact register. Proposed: one row per pilot (organisation, security contact, backup contact, email, phone, agreed channel, contract notice period), created at signature and kept in the private contact sheet]`), the GHSA for public issues, the
   GitHub release notes and the changelog `### Security` entry. Do not use a channel the
   incident may have touched.
 - The message states: affected versions and digests, how to check, what to do now, the
