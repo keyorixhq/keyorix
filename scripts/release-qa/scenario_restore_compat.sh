@@ -147,7 +147,17 @@ BOB_ID="$(echo "$BOB_OUT" | grep -iE '^[[:space:]]*"?id"?[[:space:]]*[:=]' | hea
     || fail "old rbac assign-role"
 python3 "$CLIENT" post "$SERVER_URL" "$TOKEN" /api/v1/secrets/1/share \
     "{\"secret_id\":1,\"recipient_id\":$BOB_ID,\"permission\":\"read\"}" >/dev/null || fail "old share create"
-"$OLD_CLI_BIN" notification channel add qarc-hook --type webhook --url "$CHANNEL_URL" \
+# v0.97.0 and later CLIs refuse --url (UPGRADING 6l) and take --url-file <relative
+# path>; v0.95.x and v0.96.x only know --url. Detect it from the old CLI's help.
+CHANNEL_HELP="$("$OLD_CLI_BIN" notification channel add --help 2>&1 || true)"
+case "$CHANNEL_HELP" in
+*--url-file*)
+    (umask 077 && printf '%s' "$CHANNEL_URL" > ./channel-url.txt)
+    CHANNEL_URL_ARGS=(--url-file channel-url.txt)
+    ;;
+*) CHANNEL_URL_ARGS=(--url "$CHANNEL_URL") ;;
+esac
+"$OLD_CLI_BIN" notification channel add qarc-hook --type webhook "${CHANNEL_URL_ARGS[@]}" \
     --events anomaly.detected >/dev/null \
     || fail "old notification channel add"
 stop_server
