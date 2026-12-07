@@ -6,6 +6,10 @@ package hostile
 // SDK builds a ResponseError for all of them) and whose JSON body starts with a long run of opening brackets, which runtime.NewResponseError
 // pretty-prints eagerly (json.Indent, quadratic in nesting depth).
 //
+// Registry record: KFZ-2026-055 (upstream fix Azure/azure-sdk-for-go#28096, merged, not yet in a release).
+// Remove this function and its call sites once an azcore release that carries the fix is pinned
+// (the registry's `exemptions` field for KFZ-2026-055 lists them).
+//
 // Harnesses that drive azcore skip only the resguard budget for such a response (every other
 // oracle still runs); the pinned test in fuzz/thirdparty/azure asserts the amplification
 // still exists, and fails once azcore is fixed, which is the cue to delete this exemption.
