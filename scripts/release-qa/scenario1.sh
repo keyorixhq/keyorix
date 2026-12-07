@@ -13,8 +13,9 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SERVER_BIN="$1"
-CLI_BIN="$2"
+# Absolute: the script cd's into the work dir before the first binary call.
+SERVER_BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+CLI_BIN="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 WORK_DIR="${3:-$(mktemp -d)}"
 SERVER_PORT="${KEYORIX_QA_PORT:-18089}"
 SERVER_URL="http://127.0.0.1:$SERVER_PORT"
@@ -27,6 +28,7 @@ pass() { echo "==> $1"; }
 [ -x "$CLI_BIN" ] || fail "cli binary not found/executable: $CLI_BIN"
 
 mkdir -p "$WORK_DIR"
+WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 SERVER_PID=""
 cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; }
 trap cleanup EXIT
