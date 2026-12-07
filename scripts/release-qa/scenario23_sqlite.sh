@@ -8,15 +8,17 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+fail() { echo "" >&2; echo "SCENARIO23 FAILED: $1" >&2; exit 1; }
+pass() { echo "==> $1"; }
+
 # Absolute: the script cd's into the work dir before the first binary call.
-SERVER_BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-CLI_BIN="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+# One substitution per path, so a missing directory reaches `|| fail`.
+abspath() { local d; d="$(cd "$(dirname "$1")" 2>/dev/null && pwd)" || return 1; echo "$d/$(basename "$1")"; }
+SERVER_BIN="$(abspath "$1")" || fail "server binary not found/executable: $1"
+CLI_BIN="$(abspath "$2")" || fail "cli binary not found/executable: $2"
 WORK_DIR="${3:-$(mktemp -d)}"
 SERVER_PORT="${KEYORIX_QA_PORT:-18091}"
 SERVER_URL="http://127.0.0.1:$SERVER_PORT"
-
-fail() { echo "" >&2; echo "SCENARIO23 FAILED: $1" >&2; exit 1; }
-pass() { echo "==> $1"; }
 
 start_server() {
     KEYORIX_CONFIG_PATH="$CONFIG_PATH" "$SERVER_BIN" > "$WORK_DIR/server-$1.log" 2>&1 &

@@ -6,7 +6,8 @@
 # relative <server-bin> used to fail with "No such file or directory". The test
 # hands each script RELATIVE paths to fake binaries and checks the fake server
 # was exec'd by an absolute path, and that `admin init --help` containing --dev
-# is detected (the fake's help is long, to exercise the capture, not a pipe).
+# is detected. The fake prints --dev first and then more than a pipe buffer of
+# padding, so the old `--help | grep -q -- --dev` probe fails under pipefail.
 # No real server or CLI is started: the fake server fails `admin init`, which
 # ends the script right after the argument handling. Exits non-zero on the
 # first failed assertion.
@@ -34,9 +35,12 @@ cat > "$TMPDIR_T/bin/fake-server" <<'EOF'
 echo "$0 $*" >> "$FAKE_LOG"
 case "$*" in
 *--help*)
-    i=0
-    while [ "$i" -lt 2000 ]; do echo "padding line $i"; i=$((i + 1)); done
+    # --dev first, then far more than a pipe buffer: a `| grep -q -- --dev`
+    # probe exits while this is still writing, so under pipefail the writer's
+    # SIGPIPE fails the probe. Only a captured help text detects --dev here.
     echo "      --dev    write the DEV-ONLY config"
+    i=0
+    while [ "$i" -lt 20000 ]; do echo "padding line $i"; i=$((i + 1)); done
     exit 0
     ;;
 esac
@@ -64,7 +68,7 @@ for script in scenario1.sh scenario23_sqlite.sh; do
     # Every recorded invocation used the absolute path.
     r=0; [ -s "$log" ] || r=1
     check "$script: the fake server was invoked" "$r"
-    r=0; ! grep -v '^/' "$log" | grep -q . || r=1
+    r=0; if grep -qv '^/' "$log"; then r=1; fi
     check "$script: server-bin was exec'd by an absolute path" "$r"
     # --dev from the (long) help text was detected.
     r=0; grep -q 'admin init --dev --config' "$log" || r=1

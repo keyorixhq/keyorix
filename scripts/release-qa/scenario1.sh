@@ -13,16 +13,18 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+fail() { echo "" >&2; echo "SCENARIO1 FAILED: $1" >&2; exit 1; }
+pass() { echo "==> $1"; }
+
 # Absolute: the script cd's into the work dir before the first binary call.
-SERVER_BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-CLI_BIN="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+# One substitution per path, so a missing directory reaches `|| fail`.
+abspath() { local d; d="$(cd "$(dirname "$1")" 2>/dev/null && pwd)" || return 1; echo "$d/$(basename "$1")"; }
+SERVER_BIN="$(abspath "$1")" || fail "server binary not found/executable: $1"
+CLI_BIN="$(abspath "$2")" || fail "cli binary not found/executable: $2"
 WORK_DIR="${3:-$(mktemp -d)}"
 SERVER_PORT="${KEYORIX_QA_PORT:-18089}"
 SERVER_URL="http://127.0.0.1:$SERVER_PORT"
 STORAGE="${KEYORIX_QA_STORAGE:-sqlite}"
-
-fail() { echo "" >&2; echo "SCENARIO1 FAILED: $1" >&2; exit 1; }
-pass() { echo "==> $1"; }
 
 [ -x "$SERVER_BIN" ] || fail "server binary not found/executable: $SERVER_BIN"
 [ -x "$CLI_BIN" ] || fail "cli binary not found/executable: $CLI_BIN"
