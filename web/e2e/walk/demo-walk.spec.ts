@@ -16,6 +16,11 @@ function readState(): Record<string, string> {
         const m = /^([A-Z_]+)='(.*)'$/.exec(line);
         if (m) out[m[1] as string] = m[2] as string;
     }
+    // A seed run with KEYORIX_DEMO_ADMIN_PASSWORD_FILE records the file, not the password.
+    if (out.DEMO_ADMIN_PASSWORD === undefined && out.DEMO_ADMIN_PASSWORD_FILE)
+        out.DEMO_ADMIN_PASSWORD = readFileSync(out.DEMO_ADMIN_PASSWORD_FILE, 'utf8').replace(/\r?\n$/, '');
+    for (const key of ['DEMO_ADMIN_PASSWORD', 'DEMO_ADMIN_TOTP'])
+        if (!out[key]) throw new Error(`${key} is missing from ${path} (re-run scripts/demo/seed-demo.sh)`);
     return out;
 }
 
@@ -72,18 +77,28 @@ test.describe('demo UI walk', () => {
         await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
     });
 
-    test('2. dashboard Recent Activity lists events with a named actor', async () => {
-        const section = page
+    // The Recent Activity card; "View all" is scoped to it because the Security Alerts card has its own.
+    const recentActivity = () =>
+        page
             .getByRole('heading', { name: 'Recent Activity' })
             .locator('xpath=ancestor::div[contains(@class,"rounded-xl")][1]');
-        await expect(section.getByText('No recent activity')).toHaveCount(0);
-        await expect(section.locator('p.text-sm').first()).toBeVisible({ timeout: 15_000 });
-        // One assertion: every row names its actor and an event; nothing renders a raw placeholder.
+
+    test('2. dashboard Recent Activity lists events with a named actor', async () => {
+        const section = recentActivity();
+        // Only a real ActivityRow renders p.text-sm > span.font-semibold (the actor). The empty state
+        // ("No activity yet" / "No recent activity to show.") is a bare p.text-sm, so an empty or
+        // still-loading list cannot satisfy this.
+        await expect(section.locator('p.text-sm > span.font-semibold').first()).toHaveText(/\S/, {
+            timeout: 15_000,
+        });
+        // Nothing renders a raw placeholder.
         await expect(section).not.toContainText(/undefined|null|\[object/);
     });
 
     test('3a. "View all" opens the audit log', async () => {
-        await page.getByRole('button', { name: /View all/ }).click();
+        await recentActivity()
+            .getByRole('button', { name: /View all/ })
+            .click();
         await expect(page.getByRole('heading', { name: 'Audit Log' })).toBeVisible();
     });
 
@@ -104,6 +119,9 @@ test.describe('demo UI walk', () => {
 
     test('4. Compliance tiles show the verified audit chain', async () => {
         await page.goto('/compliance');
-        await expect(page.getByText('Audit chain verified (A.5.28)')).toBeVisible({ timeout: 15_000 });
+        // The label is always rendered; the verdict is the tile value just before it (auditChainValue():
+        // Yes / No / Not yet proven). Only "Yes" is a verified chain.
+        const label = page.getByText('Audit chain verified (A.5.28)', { exact: true });
+        await expect(label.locator('xpath=preceding-sibling::div[1]')).toHaveText('Yes', { timeout: 15_000 });
     });
 });

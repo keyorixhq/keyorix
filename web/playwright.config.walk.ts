@@ -6,6 +6,11 @@
 //     pnpm exec playwright test --config=playwright.config.walk.ts
 // The spec reads the demo logins and TOTP keys from that state.env (0600); nothing secret is
 // kept in this file. KEYORIX_E2E_BACKEND_URL defaults to the native demo's URL.
+//
+// Traces: 'retain-on-failure' records the typed admin password and TOTP code in
+// test-results/**/trace.zip (gitignored). Fine for the throwaway native demo password; against a
+// hosted demo (seeded with KEYORIX_DEMO_ADMIN_PASSWORD_FILE) run with
+// `--trace=off` and delete test-results/ afterwards.
 import { defineConfig, devices } from '@playwright/test';
 
 const backendURL = process.env.KEYORIX_E2E_BACKEND_URL || 'http://127.0.0.1:18490';
