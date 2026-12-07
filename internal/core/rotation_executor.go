@@ -405,7 +405,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	val, gerr := generateRotatedValueSpec(secret.RotationLength, secret.RotationCharset)
 	if gerr != nil {
 		log.Printf("auto-rotation: generate value for secret %d: %v", secret.ID, gerr)
-		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: fmt.Sprintf("generate value: %v", gerr)}
+		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: "generate value failed (detail in the server log)"}
 		c.stampRotationState(ctx, policy.ID, RotationStateFailed, failed[secret.ID].Detail)
 		return false
 	}
@@ -445,7 +445,12 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			// to remove the leftover.
 			storeVal = partial.Value
 			leftover = partial.Leftover
-			incompleteMsg = fmt.Sprintf("via backend %q ref %q: %v", secret.RotationBackend, secret.RotationRef, err)
+			// The rotation-state column and the failure detail name the leftover ids the backend
+			// reported (key ids or resource names), never err's text, which carries the upstream
+			// API error (INV-CORE-audit-description-no-external-error-text).
+			log.Printf("auto-rotation: backend partial rotation of secret %d: %v", secret.ID, err)
+			incompleteMsg = fmt.Sprintf("via backend %q ref %q: the new credential was stored but a prior credential could not be removed (leftover %s; detail in the server log)",
+				secret.RotationBackend, secret.RotationRef, rotationLeftoverText(leftover))
 		case err != nil:
 			sid := secret.ID
 			pid := secret.ProjectID
@@ -454,7 +459,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			log.Printf("auto-rotation: backend rotate secret %d: %v", secret.ID, err)
 			failed[secret.ID] = rotationFailureDetail{
 				SecretName: secret.Name,
-				Detail:     fmt.Sprintf("via backend %q ref %q: %v", secret.RotationBackend, secret.RotationRef, err),
+				Detail:     fmt.Sprintf("via backend %q ref %q: the backend call failed (detail in the server log)", secret.RotationBackend, secret.RotationRef),
 			}
 			c.stampRotationState(ctx, policy.ID, RotationStateFailed, failed[secret.ID].Detail)
 			return false
@@ -467,7 +472,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	// branch below. The secret.auto_rotated rows after it describe the policy run.
 	if _, rerr := c.RotateSecret(ctx, secret.ID, []byte(storeVal), 0, "system:auto-rotation"); rerr != nil {
 		log.Printf("auto-rotation: rotate secret %d: %v", secret.ID, rerr)
-		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: fmt.Sprintf("store new version: %v", rerr)}
+		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: rotationStoreFailureDetail(errors.Is(rerr, ErrRotatedValueStoredSecretDeleted), errors.Is(rerr, ErrMutationAuditUnavailable))}
 		sid := secret.ID
 		pid := secret.ProjectID
 		switch {
@@ -680,6 +685,19 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 // rotationLeftoverText names, for an INCOMPLETE audit row, the prior credentials a partial
 // rotation left live. Every internal/rotation executor that builds a RotationPartialError fills
 // Leftover; one that did not would print "[]" and the id would vanish from the row unnoticed.
+// rotationStoreFailureDetail is the text stamped into LastRotationError when storing the new
+// version failed. It takes the one fact the caller read from the error (a bool), never the
+// error, so no error value reaches the column.
+func rotationStoreFailureDetail(secretDeleted, auditRefused bool) string {
+	if secretDeleted {
+		return "store new version: the new value was stored, but the secret was deleted during the rotation"
+	}
+	if auditRefused {
+		return "store new version: " + MutationAuditUnavailableMessage // core's constant: the audit row was refused
+	}
+	return "store new version failed (detail in the server log)"
+}
+
 func rotationLeftoverText(leftover []string) string {
 	if len(leftover) == 0 {
 		return "not reported by the backend"

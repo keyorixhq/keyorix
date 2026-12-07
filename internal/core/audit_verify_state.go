@@ -773,7 +773,9 @@ func (c *KeyorixCore) auditCheckpointTrailUnauthenticated(ctx context.Context) (
 		return "", err
 	}
 	if cp != nil && !c.checkpointSignatureValid(cp) {
-		return fmt.Sprintf("audit checkpoint #%d exists but fails its signature under the current key (claiming key version %q)", cp.ID, cp.KeyVersion), nil
+		// cp.KeyVersion is a stored row value (attacker-writable in exactly the tamper case): not
+		// quoted; the checkpoint row itself holds it.
+		return fmt.Sprintf("audit checkpoint #%d exists but fails its signature under the current key", cp.ID), nil
 	}
 	val, ok, err := c.storage.GetSystemMetadata(ctx, auditHighWaterKey)
 	if err != nil || !ok {
@@ -838,9 +840,10 @@ func (c *KeyorixCore) decodeAuditVerifyState(val string) (*auditVerifyState, str
 	var s auditVerifyState
 	jerr := json.Unmarshal(payload, &s)
 	if !hmac.Equal([]byte(c.signAuditVerifyState(payload)), []byte(parts[2])) {
-		// The key version is not authenticated here: it only names the failure.
+		// The key version is not authenticated here: it only selects the failure kind, and it is
+		// not quoted (a stored row value; the state row itself holds it).
 		if jerr == nil && s.KID != "" && s.KID != c.auditCkptKeyVersion {
-			return nil, auditDiscOtherEpoch, fmt.Sprintf("the persisted verification state fails its signature under the current key version %q and claims key version %q (a key change that did not carry the state over, or a relabelled row)", c.auditCkptKeyVersion, s.KID)
+			return nil, auditDiscOtherEpoch, fmt.Sprintf("the persisted verification state fails its signature under the current key version %q and claims another key version (a key change that did not carry the state over, or a relabelled row)", c.auditCkptKeyVersion)
 		}
 		return nil, auditDiscGarbled, "the persisted verification state fails its signature under the current key (tampered, or signed under an earlier key before rows recorded their key version)"
 	}

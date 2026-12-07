@@ -260,7 +260,9 @@ func (c *KeyorixCore) auditKeyTransitionProblem(ctx context.Context, s *auditVer
 			return fmt.Sprintf("key transition #%d to the current key version %q fails its new-key signature (forged or altered)", recs[n-2].Seq, kid), nil
 		}
 	default:
-		return fmt.Sprintf("the latest key transition (#%d, %q to %q) is for another key epoch than the current key version %q: the key changed without carrying the audit state over", last.Seq, last.OldKID, last.NewKID, kid), nil
+		// last.OldKID/NewKID are read from the stored record, parsed before any MAC check:
+		// not quoted. kid is the current key version from the operator's key files.
+		return fmt.Sprintf("the latest key transition (#%d) is for another key epoch than the current key version %q: the key changed without carrying the audit state over", last.Seq, kid), nil
 	}
 	if s != nil && s.KeyEpoch != nil {
 		if e := s.KeyEpoch; e.Seq < 1 || e.Seq > len(recs) || recs[e.Seq-1].digest() != e.Digest {
