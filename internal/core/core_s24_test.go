@@ -798,6 +798,7 @@ func TestListUserShareViews_ZeroUserID(t *testing.T) {
 func TestListUserShareViews_StorageErrorOnReceived(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", mock.Anything, uint(1)).Return(nil, errors.New("db err"))
 	c := NewKeyorixCore(ms)
 	_, err := c.ListUserShareViews(context.Background(), 1)
@@ -807,6 +808,7 @@ func TestListUserShareViews_StorageErrorOnReceived(t *testing.T) {
 func TestListUserShareViews_EmptyShares(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", mock.Anything, uint(1)).Return([]*models.ShareRecord{}, nil)
 	ms.On("ListSharesByOwner", mock.Anything, uint(1)).Return([]*models.ShareRecord{}, nil)
 	c := NewKeyorixCore(ms)
@@ -827,6 +829,7 @@ func TestListUserShareViews_UserShare(t *testing.T) {
 		Permission:  "read",
 		CreatedAt:   time.Now(),
 	}
+	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", mock.Anything, uint(1)).Return([]*models.ShareRecord{share}, nil)
 	ms.On("ListSharesByOwner", mock.Anything, uint(1)).Return([]*models.ShareRecord{}, nil)
 	ms.On("GetUsernamesByIDs", mock.Anything, mock.Anything).Return(map[uint]string{1: "owner", 2: "recipient"}, nil)
@@ -852,6 +855,7 @@ func TestListUserShareViews_GroupShare(t *testing.T) {
 		Permission:  "write",
 		CreatedAt:   time.Now(),
 	}
+	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", mock.Anything, uint(1)).Return([]*models.ShareRecord{}, nil)
 	ms.On("ListSharesByOwner", mock.Anything, uint(1)).Return([]*models.ShareRecord{share}, nil)
 	ms.On("GetUsernamesByIDs", mock.Anything, mock.Anything).Return(map[uint]string{1: "owner"}, nil)
