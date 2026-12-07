@@ -17,8 +17,11 @@
 darwin/arm64	full	85200000	66700
 darwin/arm64	airgap	60300000	-
 linux/amd64	full	90500000	-
-linux/amd64	airgap	63200000	-
+linux/amd64	airgap	66000000	-
 linux/arm64	full	82500000	-
 linux/arm64	airgap	58600000	-
 linux/arm	full	84800000	-
 linux/arm	airgap	60200000	-
+# 2026-12-07: linux/amd64 airgap raised 63,200,000 -> 66,000,000. CI measured 63,799,456 on main (the web UI is embedded in the CI build) and
+# 63,852,704 with go-sql-driver/mysql v1.11.0, so the old row was already about 600 KB short; only PRs touching go.mod run release-dry-run, which is
+# why nobody saw it. About 3% headroom. The planned BINARY-SIZE work (BACKLOG) is where this number should go back down.
