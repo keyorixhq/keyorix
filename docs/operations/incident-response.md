@@ -67,11 +67,11 @@ slot is named but not invented.
 
 | Hat | Does | Holder | Backup |
 |---|---|---|---|
-| Incident commander | Declares, sets severity, decides, keeps the clock | Andrei | `[VENDOR TO CONFIRM: named backup]` |
-| Technical lead | Contain, investigate, fix, preserve evidence | Andrei | `[VENDOR TO CONFIRM: named backup]` |
-| Communications | Drafts messages to customers, reporters and regulators | Andrei | `[VENDOR TO CONFIRM: named backup]` |
-| Scribe | One line per event or decision, in UTC | Andrei, as a text file | `[VENDOR TO CONFIRM]` |
-| Counsel | Confirms notification duties and wording | `[VENDOR TO CONFIRM: firm and contact]` | none |
+| Incident commander | Declares, sets severity, decides, keeps the clock | Andrei | `[VENDOR TO CONFIRM: named backup. Proposed: none named; the record says "single-person incident" and rule 3 applies]` |
+| Technical lead | Contain, investigate, fix, preserve evidence | Andrei | `[VENDOR TO CONFIRM: named backup. Proposed: none named; as for the incident commander]` |
+| Communications | Drafts messages to customers, reporters and regulators | Andrei | `[VENDOR TO CONFIRM: named backup. Proposed: none named; counsel reviews the wording of anything sent to a regulator]` |
+| Scribe | One line per event or decision, in UTC | Andrei, as a text file | `[VENDOR TO CONFIRM. Proposed: none; the scribe file is the first thing opened]` |
+| Counsel | Confirms notification duties and wording | `[VENDOR TO CONFIRM: firm and contact. Proposed: engage one Spanish firm with cyber and data-protection practice before the first pilot goes live; name and contact go in the private contact sheet, not in this repository]` | none |
 
 Rules while one person wears every hat: (1) the scribe file is the first thing opened;
 (2) say in the record that all decisions were taken by one person; (3) do the plan's
@@ -79,7 +79,7 @@ two-person confirmation for irreversible outward actions (withdrawing a release,
 publishing an advisory, notifying a regulator, rotating a signing key) with the backup or
 counsel if either can be reached in the time available, and otherwise record why you
 acted alone; (4) keep the contact sheet outside this public repository
-(`[VENDOR TO CONFIRM: location]`).
+(`[VENDOR TO CONFIRM: location. Proposed: the private keyorixhq/keyorix-private repository, plus an offline encrypted copy that is not on GitHub, so that a GitHub account compromise (scenario C) cannot take the sheet with it]`).
 
 ## 4. Intake
 
@@ -93,8 +93,8 @@ acted alone; (4) keep the contact sheet outside this public repository
   answered the same hour.
 - **Not stated anywhere yet:** a target for a *fix* under a live exploit, a pilot-specific
   acknowledgement or defect response time, and a time to disclose after a fix.
-  `[VENDOR TO CONFIRM: fix target under active exploitation]`,
-  `[VENDOR TO CONFIRM: pilot acknowledgement and defect response times]`. Do not quote
+  `[VENDOR TO CONFIRM: fix target under active exploitation. Proposed: mitigation or workaround guidance within 24 hours of confirmation and a fixed release within 7 days, best effort and not a guarantee]`,
+  `[VENDOR TO CONFIRM: pilot acknowledgement and defect response times. Proposed: acknowledge a pilot security issue within 1 business day and give a first response to a pilot defect within 2 business days, Spanish business days]`. Do not quote
   invented numbers.
 - **Detection beyond reports:** GitHub secret scanning and push protection, Dependabot, an
   unexpected release or workflow run, a failing signature or attestation check, a failing
@@ -170,7 +170,7 @@ Steps, for a suspect or malicious artifact, after the plan's snapshot-first rule
 
 1. Preserve first: export the organisation and repository audit logs, workflow runs,
    token and deploy-key lists, installed apps and OAuth grants for the window (retention
-   is finite: `[VENDOR TO CONFIRM: GitHub retention on our plan]`).
+   is finite: `[VENDOR TO CONFIRM: GitHub retention on our plan. Proposed: export at declaration and never rely on retention; GitHub documents 180 days for organisation audit-log events (7 days for Git events) and 90 days by default for Actions logs, to be re-read against the organisation's plan]`).
 2. Contain: revoke the credential, end the account's sessions, disable the release and
    publish workflows, remove unknown collaborators, keys, secrets and workflow edits.
    Check the repository variables and secrets (including `TRUST_UPDATE_KEYS` and
@@ -208,7 +208,12 @@ encryption path that writes undecryptable data, a key-handling bug.
   ([trust-key-custody.md](trust-key-custody.md), issue
   [#4889](https://github.com/keyorixhq/keyorix/issues/4889)); the first release with the
   public halves committed in `deploy/trust/` embeds them. Until then nobody can use
-  offline bundles or licence tokens from a release.
+  offline bundles or licence tokens from a release, and there is no production key to
+  lose. Interim custody, decided by Andrei on 2026-12-01 in #4889: until 1.0 the update
+  and licence private keys are generated with `keyorix trust keygen` and kept on the
+  maintainer's laptop (mode 0600, outside any repository, never in CI secrets), with an
+  encrypted backup off the laptop. Nothing signed with them is promised to customers.
+  Custody (hardware token or HSM, off the laptop) is revisited before 1.0.
 - `pkg/trust` has no revocation list and no key expiry. A binary trusts every key it
   embeds until it is replaced. `DefaultRegistry` accepts several `keyID=pubkey` entries,
   so a new key can be added next to an old one, but only by shipping a new binary.
@@ -221,15 +226,16 @@ encryption path that writes undecryptable data, a key-handling bug.
 2. After a compromise, **old binaries keep trusting the old key**. Only replacing the
    binary closes the exposure. Dropping the old key from the new build removes trust in
    it; keeping it (an overlap period) keeps it. The decision and its reason go in the
-   record: `[VENDOR TO CONFIRM: overlap policy]`.
+   record. `[VENDOR TO CONFIRM: overlap policy. Proposed: one-release overlap for a planned rotation (listed for revisit before 1.0 in #4889); no overlap after a compromise, the new build drops the compromised key at once]`.
 3. A forged bundle needs a delivery path to a customer. The advisory says that, without
    minimising it, and tells air-gapped customers how to obtain a fixed binary.
 4. Licence tokens signed by a compromised key cannot be told apart from forgeries
    without a vendor record. Keep a register of issued tokens.
-   `[VENDOR TO CONFIRM: register location and owner]`.
+   `[VENDOR TO CONFIRM: register location and owner. Proposed: an append-only file (token id, customer, issue and expiry dates, key id) in the private keyorixhq/keyorix-private repository, owned by Andrei, created when the first token is issued, with an offline encrypted copy kept like the contact sheet so a GitHub compromise does not reach the only record]`.
 5. Custody record: [trust-key-custody.md](trust-key-custody.md) (where each private half is
-   stored and who can use it). Backup and destruction of the private halves are not recorded
-   yet: `[VENDOR TO CONFIRM: backup and destruction]`.
+   stored and who can use it). Interim custody is stated above; backup and destruction of
+   the private halves are not recorded yet:
+   `[VENDOR TO CONFIRM: where the encrypted backup lives, and who signs once there is a second maintainer (both undecided in #4889). Proposed: backup on an encrypted offline medium kept away from the laptop, recorded in the private contact sheet; Andrei is the only signer until a second maintainer is named]`.
 6. A check that the key list embedded in a built binary equals the published production
    fingerprint, failing the release when it differs, does not exist today. Written as a
    CI need, not done here: needs a change under `.github/workflows` and the release
@@ -243,13 +249,13 @@ confirms a duty. What to do comes before what happened; facts only, no speculati
 who did it.
 
 - Channels: direct email to each pilot's security contact
-  (`[VENDOR TO CONFIRM: customer contact register]`), the GHSA for public issues, the
+  (`[VENDOR TO CONFIRM: customer contact register. Proposed: one row per pilot (organisation, security contact, backup contact, email, phone, agreed channel, contract notice period), created at signature and kept in the private contact sheet]`), the GHSA for public issues, the
   GitHub release notes and the changelog `### Security` entry. Do not use a channel the
   incident may have touched.
 - The message states: affected versions and digests, how to check, what to do now, the
   fixed version, and the time of the next update.
 - Contracts may set shorter notice periods than any law: read each signed pilot agreement.
-  `[VENDOR TO CONFIRM: pilot contract notice terms]`.
+  `[VENDOR TO CONFIRM: pilot contract notice terms. Proposed: tell an affected pilot within 72 hours of confirming an incident that affects their deployment, and within 24 hours for a financial-sector pilot; the shortest period in a signed agreement wins]`.
 - Do not comment on a compromise to press or social media from this page; route to counsel.
 
 ## 8. Notification duties: clocks and what is not verified
@@ -273,7 +279,7 @@ Notes and open points (each is for counsel):
   market. `SECURITY.md` says Keyorix operates under this regime, and also carries an open
   note that pre-1.0 development tags may be outside it (`SUPPORT.md` says they are not
   placed on the EU market). Reconcile before relying on either.
-  `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel]`.
+  `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel. Proposed: report under Art. 14 from 11 September 2026 for every public release that can be downloaded in the EU, pre-1.0 tags included; counsel confirms; SECURITY.md and SUPPORT.md then say the same]`.
   The step-by-step CRA reporting procedure (deadline template, report templates,
   evidence list) is [`../security/cra-reporting-process.md`](../security/cra-reporting-process.md).
 - **What triggers the 24 h clock** for a vendor is *actively exploited* vulnerability or
@@ -282,13 +288,13 @@ Notes and open points (each is for counsel):
 - **NIS2.** Scope depends on size, sector (Annex I and II of the Directive) and national
   transposition. Whether a self-hosted software vendor is in scope is not concluded here.
   Implementing Regulation (EU) 2024/2690 was not read: UNVERIFIED.
-  `[VENDOR TO CONFIRM: whether Keyorix SL is an in-scope entity, and the national CSIRT]`.
+  `[VENDOR TO CONFIRM: whether Keyorix SL is an in-scope entity, and the national CSIRT. Proposed: working position that Keyorix SL is not in scope (a micro-enterprise vendor of self-hosted software that runs no service for customers), counsel to confirm in writing; the CSIRT is the one of Spain, whose designation is still to be verified]`.
 - **DORA.** Art. 30 contract terms and Implementing Regulation (EU) 2025/302 were not
   read: UNVERIFIED. The notice duties that reach Keyorix come through each financial
-  customer's contract. `[VENDOR TO CONFIRM: contract clauses]`.
+  customer's contract. `[VENDOR TO CONFIRM: contract clauses. Proposed: Keyorix has no direct DORA duty, being an ICT provider and not a financial entity; before signing a financial-sector pilot read the customer's Art. 30 clauses and offer the 24-hour notice of section 7]`.
 - **GDPR.** Art. 34 (notice to data subjects) was not read: UNVERIFIED. Keyorix has no
   telemetry, so a breach usually concerns company data (contacts, staff) only.
-  `[VENDOR TO CONFIRM: controller or processor role]`.
+  `[VENDOR TO CONFIRM: controller or processor role. Proposed: controller of its own business data (contacts, staff, licence buyers); neither controller nor processor for customer secrets, because it has no access to them; if pilot support ever involves a customer's personal data, a processor clause is signed first]`.
 - A proposed simplification of incident reporting (the "digital omnibus") could not be
   confirmed from a primary source; treat any such proposal as not adopted until the
   Official Journal says otherwise. Re-check all of this table before first use.
@@ -302,7 +308,7 @@ Follow section 6 of the plan. Short form: record time and hands; export to a res
 location that is not the suspect system and write each file's SHA-256 into the record;
 keep read-only copies of suspect artifacts and never run them on a machine holding
 credentials; take the exports before revoking or deleting; keep the final record for
-`[VENDOR TO CONFIRM: retention period, with counsel]`. For the vendor scenarios add:
+`[VENDOR TO CONFIRM: retention period, with counsel. Proposed: 5 years after closure, the general civil limitation period in Spain, with personal data inside the record minimised as soon as it is not needed]`. For the vendor scenarios add:
 the repository variable and secret edit history, the workflow run that built each
 suspect release, the embedded key list extracted from each suspect binary, and the
 signature, certificate and transparency-log evidence.
@@ -335,5 +341,5 @@ Each corrective action needs a check that fails when it regresses (`CLAUDE.md`,
 
 All marked `[VENDOR TO CONFIRM]` above: named backup; counsel; contact sheet and customer
 contact register; fix target under active exploitation; pilot response times; custody of
-update and licence keys (#4889), overlap policy, token register; CRA position for pre-1.0;
+update and licence key backup location and second signer (#4889), overlap policy, token register; CRA position for pre-1.0;
 NIS2 scope; DORA contract terms; GDPR role; evidence retention; GitHub log retention.

@@ -282,7 +282,9 @@ func recordRecoveryAuditEvent(ctx context.Context, store corestorage.Storage, su
 				"this recovery proceeded anyway (refusing would be a worse outcome than a recorded, visible recovery)",
 			description, summary.auditChainFirstBrokenID, verification.Reason)
 	} else if err != nil {
-		description = fmt.Sprintf("%s -- note: could not verify audit chain integrity before this event (%v)", description, err)
+		// err is a storage error: the row says only that the check did not run.
+		fmt.Fprintf(os.Stderr, "note: could not verify audit chain integrity before this event: %v\n", err)
+		description += " -- note: could not verify audit chain integrity before this event (the cause is on the operator's console)"
 	}
 
 	uid := summary.userID

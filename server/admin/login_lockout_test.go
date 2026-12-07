@@ -190,5 +190,6 @@ func TestClearLoginLockout_ClearFailureIsAuditedAsFailed(t *testing.T) {
 	require.NoError(t, db.Where("event_type = ?", "admin.login_lockout_clear_failed").First(&ev).Error)
 	require.NotNil(t, ev.Success)
 	assert.False(t, *ev.Success)
-	assert.Contains(t, ev.Description, "injected lockout-update fault")
+	assert.Contains(t, ev.Description, "FAILED")
+	assert.NotContains(t, ev.Description, "injected lockout-update fault", "the cause is not quoted in the row (see login_lockout_errtext_test.go)")
 }

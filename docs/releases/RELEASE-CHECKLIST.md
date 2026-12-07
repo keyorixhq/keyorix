@@ -267,7 +267,12 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
 - Helm install on a cluster, multi-replica rollout and the container and kind variants of
   the upgrade drill: pending e2e VM. The native upgrade drill from PREV
   (`scripts/drills/upgrade.sh`, SQLite and PostgreSQL) runs on a laptop; its last
-  recorded run is v0.96.3 to v0.97.0 in `docs/operator/drill-upgrade.md`.
+  recorded run is v0.96.3 to v0.97.0 in `docs/operator/drill-upgrade.md`. With PREV
+  v0.97.0 or newer its SQLite rollback leg (`upgrade.sqlite` in the RC gate) is red until
+  [#5237](https://github.com/keyorixhq/keyorix/issues/5237) is fixed: the v0.97.0
+  binary refuses the in-place `--overwrite-existing` restore the script uses. The
+  PostgreSQL leg and both backup-restore legs pass. Do not read that red as a product
+  defect, and do not sign off the RC with it.
 - linux/arm (armv7) and linux/arm64 *running*: only compile-checked (`scripts/edge/cross-build.sh`).
 - `keyorix-operator` has no version stamp and no SBOM, and is not in `make release`
   (it ships only as an image built by `docker-publish.yml`).

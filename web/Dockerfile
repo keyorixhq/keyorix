@@ -62,6 +62,8 @@ FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc
 # package: a bump is then a one-line diff, and deploy/web_dockerfile_floors_test.go
 # fails a malformed or unsorted floor in PR CI instead of in the nightly trivy gate):
 #   brotli-libs >= 1.2.1-r0   CVE-2026-111497 (CRITICAL)
+#   busybox  >= 1.37.0-r32  CVE-2026-140044 (HIGH; trivy lists busybox, busybox-binsh and ssl_client separately)
+#   busybox-binsh >= 1.37.0-r32 CVE-2026-140044 (HIGH)
 #   curl     >= 8.23.0-r0   CVE-2026-92392 (HIGH)
 #   libcrypto3 >= 3.5.10-r0 CVE-2026-107494/124709 (HIGH; 3.5.10-r0 also covers the 3.5.9-r2 fix)
 #   libcurl  >= 8.23.0-r0   CVE-2026-92392 (HIGH; trivy lists curl and libcurl separately)
@@ -73,11 +75,12 @@ FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc
 #   libxslt  >= 1.1.43-r4   CVE-2026-125350/87636/9947 (HIGH)
 #   musl-utils >= 1.2.6-r3  CVE-2026-107891 (HIGH)
 #   pcre2    >= 10.49-r0    CVE-2026-103111 (HIGH)
-#   tiff     >= 4.7.2-r0    CVE-2026-4775 (HIGH)
+#   ssl_client >= 1.37.0-r32 CVE-2026-140044 (HIGH)
+#   tiff    >= 4.7.2-r0    CVE-2026-4775 (HIGH)
 # brotli-libs, curl, libcurl and musl-utils were added after the nightly
 # docker-publish trivy gate (run 42820322092) failed on them against this digest.
 # Drop a floor once a refreshed base digest ships the fixed version.
-RUN apk update && apk add --no-cache --upgrade 'brotli-libs>=1.2.1-r0' 'curl>=8.23.0-r0' 'libcrypto3>=3.5.10-r0' 'libcurl>=8.23.0-r0' 'libexpat>=2.8.5-r0' 'libssl3>=3.5.10-r0' 'libuuid>=2.42.3-r1' 'libx11>=1.8.14-r0' 'libxml2>=2.13.9-r5' 'libxslt>=1.1.43-r4' 'musl-utils>=1.2.6-r3' 'pcre2>=10.49-r0' 'tiff>=4.7.2-r0'
+RUN apk update && apk add --no-cache --upgrade 'brotli-libs>=1.2.1-r0' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'curl>=8.23.0-r0' 'libcrypto3>=3.5.10-r0' 'libcurl>=8.23.0-r0' 'libexpat>=2.8.5-r0' 'libssl3>=3.5.10-r0' 'libuuid>=2.42.3-r1' 'libx11>=1.8.14-r0' 'libxml2>=2.13.9-r5' 'libxslt>=1.1.43-r4' 'musl-utils>=1.2.6-r3' 'pcre2>=10.49-r0' 'ssl_client>=1.37.0-r32' 'tiff>=4.7.2-r0'
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY keyorix-backend.conf /etc/nginx/keyorix-backend.conf
 # HSTS-behind-a-load-balancer policy: nginx-hsts.conf is the "no trusted proxy,
