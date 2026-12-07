@@ -35,11 +35,11 @@ func fullBuild(t *testing.T) {
 }
 
 func TestRenderACME_PublicDomain(t *testing.T) {
-	if config.IsAirgapProfile() {
+	if initAirgap() {
 		// The rendered config goes through the real loader, which refuses an empty
 		// directory_url (Let's Encrypt) in this profile; TestACME_AirgapBuild
 		// asserts that refusal.
-		t.Skip("public ACME CA is refused by design in the air-gapped profile")
+		t.Skip("the air-gapped build refuses a public ACME CA by design; TestACME_AirgapBuild covers that")
 	}
 	c := mustChoice(t, certFlags{mode: "acme", names: []string{"Demo.Keyorix.com"}, acmeEmail: "ops@keyorix.com"})
 	if err := c.check(); err != nil {

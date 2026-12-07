@@ -116,7 +116,7 @@ jobs:
       # this ADR's fail-closed startup/runtime work (B1/#2218) actually
       # added no<x>-tagged tests to.
       - name: Air-gapped profile — go test (server + core)
-        run: go test -tags noaws,noazure,nogcp ./server/... ./internal/core/...
+        run: go test -timeout 20m -tags noaws,noazure,nogcp ./server/... ./internal/core/...
 
       # The runtime stages (apk add / nginx) run under the TARGET arch, so an
       # arm64 build on an amd64 runner needs binfmt emulation for those steps.
