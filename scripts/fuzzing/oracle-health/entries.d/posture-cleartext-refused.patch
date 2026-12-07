@@ -1,13 +1,13 @@
 diff --git a/server/startup_checks.go b/server/startup_checks.go
-index 5eae44c1cb..f5d652add7 100644
+index 8180d3cd5..617a7ca8f 100644
 --- a/server/startup_checks.go
 +++ b/server/startup_checks.go
-@@ -67,7 +67,7 @@ func checkTransportTLSPosture(cfg *config.Config) error {
+@@ -70,7 +70,7 @@ func checkTransportTLSPosture(cfg *config.Config) error {
  		if inst.TLS.Enabled {
  			return nil
  		}
 -		if require {
 +		if true || require {
- 			return fmt.Errorf("%s listener has no TLS but security.require_transport_tls is set: refusing to serve credentials/secrets in cleartext (enable tls or front it with a TLS-terminating proxy and unset the requirement)", name)
- 		}
- 		log.Printf("WARNING: %s listener is serving CLEARTEXT (no TLS) — bearer tokens and secret values are unencrypted. Front it with a TLS-terminating proxy, enable tls, or set security.require_transport_tls to fail closed.", name)
+ 			// Source proxy: TLS ends at the proxy and the peer filter answers only
+ 			// loopback and trusted_proxies, so the cleartext listener meets the
+ 			// requirement (#5114). Only as far as the filter enforces it: the
