@@ -472,7 +472,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	// branch below. The secret.auto_rotated rows after it describe the policy run.
 	if _, rerr := c.RotateSecret(ctx, secret.ID, []byte(storeVal), 0, "system:auto-rotation"); rerr != nil {
 		log.Printf("auto-rotation: rotate secret %d: %v", secret.ID, rerr)
-		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: rotationStoreFailureDetail(rerr)}
+		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: rotationStoreFailureDetail(errors.Is(rerr, ErrRotatedValueStoredSecretDeleted))}
 		sid := secret.ID
 		pid := secret.ProjectID
 		switch {
@@ -685,8 +685,11 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 // rotationLeftoverText names, for an INCOMPLETE audit row, the prior credentials a partial
 // rotation left live. Every internal/rotation executor that builds a RotationPartialError fills
 // Leftover; one that did not would print "[]" and the id would vanish from the row unnoticed.
-func rotationStoreFailureDetail(err error) string {
-	if errors.Is(err, ErrRotatedValueStoredSecretDeleted) {
+// rotationStoreFailureDetail is the text stamped into LastRotationError when storing the new
+// version failed. It takes the one fact the caller read from the error (a bool), never the
+// error, so no error value reaches the column.
+func rotationStoreFailureDetail(secretDeleted bool) string {
+	if secretDeleted {
 		return "store new version: the new value was stored, but the secret was deleted during the rotation"
 	}
 	return "store new version failed (detail in the server log)"

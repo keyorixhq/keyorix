@@ -69,15 +69,37 @@ var auditEchoAllowed = map[string]struct {
 	"compliance_posture.go:(*CompliancePosture).degrade:err": {1,
 		"DegradedReasons entries are \"<area>: <err>\"; the one description path to them is degradedAreas (the evidence export's DEGRADED note), which keeps only the text before the first \": \", the area: constants and ids written by every degrade caller, none containing \": \". Caveat: the key is the source, so a second description path to DegradedReasons would be hidden by this entry"},
 	// Text fields of an error value that core never assigns (filled outside the package):
-	"dynamic_secrets.go:(*KeyorixCore).RevokeLease:fe.Option": {1,
-		"dsn.ForbiddenOptionError.Option is an option NAME: a fixed name (tlsInsecure, skip_verify, allowallfiles), a key matched against a fixed list, or the key a regex extracts from the admin DSN (internal/core/dsn, internal/dynamic); never the option's value (a password, host) or any other part of the DSN"},
+	"dynamic_secrets.go:(*KeyorixCore).RevokeLease:fe.Option": {2,
+		"two uses, the lease's RevokeError column and the audit row's refused option. dsn.ForbiddenOptionError.Option is an option NAME: a fixed name (tlsInsecure, skip_verify, allowallfiles), a key matched against a fixed list, or the key a regex extracts from the admin DSN (internal/core/dsn, internal/dynamic); never the option's value (a password, host) or any other part of the DSN"},
+	// Persisted error column (RotationPolicy.LastRotationError, via stampRotationState):
+	"rotation_executor.go:(*KeyorixCore).rotateOneSecret:ErrSecretMutationAuditUnavailable": {1,
+		"the sentinel itself: fmt.Errorf(\"%w\", ErrMutationAuditUnavailable), whose text is the constant MutationAuditUnavailableMessage in mutation_audit_tx.go; stamped as the failure detail when the started row is refused"},
 	"rotation_executor.go:(*KeyorixCore).rotateOneSecret:partial.Leftover": {1,
 		"ports.RotationPartialError.Leftover: the internal/rotation backends fill it with the ids of the prior keys (AWS access key id, Azure key id, GCP key resource name) they failed to remove, never key material or upstream error text"},
 	"rotation_executor.go:(*KeyorixCore).RotateSecretOnDemand:partial.Leftover": {1,
 		"ports.RotationPartialError.Leftover: the internal/rotation backends fill it with the ids of the prior keys (AWS access key id, Azure key id, GCP key resource name) they failed to remove, never key material or upstream error text"},
 }
 
-// auditEchoFinding is one place where error or panic text reaches an audit description.
+// Persisted error columns are base sinks too (ERRTEXT-ROWS-TAILS-1): a text column an admin
+// reads in the UI or API gets the same rule as an audit description, because it is the same
+// leak read through another door. A value is a base sink when it is
+//   - written to a struct field named in auditEchoPersistedFields (a keyed or positional
+//     composite literal, or an assignment): DynamicSecretLease.RevokeError and
+//     RotationPolicy.LastRotationError, wherever core fills them;
+//   - passed as argument n of a call to a method named in auditEchoPersistedCalls: the storage
+//     methods that write those columns (UpdateRotationState's errMsg, RecordDynamicSecretLease
+//     Revocation's revokeError). They are interface methods, which the scan cannot resolve to a
+//     declaration, so the argument is named here instead of derived.
+//
+// A new text column that holds an error message is added to these two tables in the PR that
+// adds the column; the guard cannot find one by itself.
+var (
+	auditEchoPersistedFields = map[string]bool{"RevokeError": true, "LastRotationError": true}
+	auditEchoPersistedCalls  = map[string]int{"UpdateRotationState": 3, "RecordDynamicSecretLeaseRevocation": 4}
+)
+
+// auditEchoFinding is one place where error or panic text reaches an audit description or a
+// persisted error column.
 type auditEchoFinding struct {
 	key  string // "<file>:<function>:<source expression>", the allowlist key
 	pos  string // "<file>:<line>", for the failure message
@@ -136,9 +158,9 @@ type auditEchoSeenKey struct {
 //   - a text field of an error value that core assigns somewhere is followed only through
 //     core's own assignments: a value the same field gets outside the package is not seen;
 //   - a text field of a value that is not an error (a model row read back from storage) is
-//     followed only through core's assignments to it: a column core once filled with error
-//     text in another code path and re-reads later (models' LastRotationError, RevokeError)
-//     is covered only if that assignment is itself in core and reached;
+//     followed only through core's assignments to it; the error columns known today
+//     (RevokeError, LastRotationError) are base sinks (auditEchoPersistedFields/Calls), a new
+//     one is not found by itself and must be added to those tables with the column;
 //   - calls it cannot resolve to a declaration in this package: calls through an interface
 //     method, a func-typed struct field or parameter, or a method value; and a parameter of a
 //     func literal that is passed directly as an argument (its caller is outside the scan).
@@ -374,6 +396,11 @@ func (s *auditEchoScanner) index(f *ast.File) []auditEchoSite {
 				if obj := s.calleeObject(x); obj != nil {
 					s.calls[obj] = append(s.calls[obj], auditEchoCall{call: x, fn: fn})
 				}
+				if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok {
+					if i, ok := auditEchoPersistedCalls[sel.Sel.Name]; ok && i < len(x.Args) {
+						base = append(base, auditEchoSite{expr: x.Args[i], fn: fn})
+					}
+				}
 				if b, args := s.builderWrite(x); b != nil {
 					for _, a := range args {
 						s.assigned[b] = append(s.assigned[b], auditEchoSite{expr: a, fn: fn})
@@ -398,7 +425,8 @@ func (s *auditEchoScanner) index(f *ast.File) []auditEchoSite {
 					if obj := s.lhsObject(l); obj != nil {
 						s.assigned[obj] = append(s.assigned[obj], site)
 					}
-					if sel, ok := ast.Unparen(l).(*ast.SelectorExpr); ok && sel.Sel.Name == "Description" && auditEchoIsAuditEvent(s.info.TypeOf(sel.X)) {
+					if sel, ok := ast.Unparen(l).(*ast.SelectorExpr); ok &&
+						(sel.Sel.Name == "Description" && auditEchoIsAuditEvent(s.info.TypeOf(sel.X)) || auditEchoPersistedFields[sel.Sel.Name]) {
 						base = append(base, site)
 					}
 				}
@@ -456,7 +484,7 @@ func (s *auditEchoScanner) indexCompositeLit(x *ast.CompositeLit, fn string) []a
 			continue
 		}
 		s.assigned[field] = append(s.assigned[field], auditEchoSite{expr: val, fn: fn})
-		if isAudit && field.Name() == "Description" {
+		if isAudit && field.Name() == "Description" || auditEchoPersistedFields[field.Name()] {
 			base = append(base, auditEchoSite{expr: val, fn: fn})
 		}
 	}
@@ -719,6 +747,7 @@ var auditEchoUnbound = map[string]string{
 func TestAuditDescriptions_DoNotFormatErrorText(t *testing.T) {
 	g := guardrules.Rollout(t)
 	fset := token.NewFileSet()
+	auditEchoScanOtherPackages(t)
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax,
 		Dir:  ".",
@@ -759,7 +788,7 @@ func TestAuditDescriptions_DoNotFormatErrorText(t *testing.T) {
 			}
 			continue
 		}
-		g.Errorf("%s: audit description formats error or panic text: %s\n\treaches the description via %s\n"+
+		g.Errorf("%s: audit description or persisted error column formats error or panic text: %s\n\treaches the description or column via %s\n"+
 			"\tKeep the detail in log.Printf and give the audit row fixed wording plus the ids it already names. "+
 			"Only an error whose message is a constant written in internal/core may be allowlisted in auditEchoAllowed.", f.pos, f.key, f.path)
 	}
@@ -786,6 +815,86 @@ func TestAuditDescriptions_DoNotFormatErrorText(t *testing.T) {
 	}
 }
 
+// auditEchoOtherPackages are packages outside internal/core that build models.AuditEvent
+// themselves (host-side commands that work below core). The same sinks and rules apply; the
+// scan is package-local, so it follows values inside the package only. server/http,
+// server/grpc and cli are NOT scanned: they write audit rows through core.
+var auditEchoOtherPackages = []string{"github.com/keyorixhq/keyorix/server/admin"}
+
+// auditEchoOtherAllowed lists reviewed uses in those packages, keyed "<package base>/<file>:<function>:<expression>",
+// with the finding count and the reason, as auditEchoAllowed does.
+var auditEchoOtherAllowed = map[string]struct {
+	n   int
+	why string
+}{}
+
+// auditEchoOtherUnbound lists the reviewed sink parameters of func literals passed directly as an
+// argument in those packages, keyed "<package base>/<key as the scan prints it>".
+var auditEchoOtherUnbound = map[string]string{
+	"admin/init_certificates.go askACMEChoice (parameter a of a func literal passed as an argument)":  "askValid passes the operator's own typed answer at the host console of `admin init`; choiceFromFlags validates it as a name, and it is never an error",
+	"admin/init_certificates.go askLANChoice (parameter a of a func literal passed as an argument)":   "askValid passes the operator's own typed answer at the host console of `admin init`; choiceFromFlags validates it as names, and it is never an error",
+	"admin/init_certificates.go askProxyChoice (parameter a of a func literal passed as an argument)": "askValid passes the operator's own typed answer at the host console of `admin init`; choiceFromFlags validates it as proxy addresses, and it is never an error",
+	"admin/tls_names.go init (parameter args of a func literal passed as an argument)":                "cobra passes the names the operator typed on the command line of `admin tls names add|remove`; localca.ParseNames validates each, and it is never an error",
+}
+
+// auditEchoScanOtherPackages applies the scan to auditEchoOtherPackages, one subtest per
+// package of TestAuditDescriptions_DoNotFormatErrorText, so it reports through the same
+// docs/guard-rollout.d row (looked up by the part of the test name before the first "/").
+func auditEchoScanOtherPackages(t *testing.T) {
+	for _, pattern := range auditEchoOtherPackages {
+		base := pattern[strings.LastIndex(pattern, "/")+1:]
+		t.Run(base, func(t *testing.T) {
+			g := guardrules.Rollout(t)
+			fset := token.NewFileSet()
+			pkgs, err := packages.Load(&packages.Config{
+				Mode: packages.NeedName | packages.NeedFiles | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax,
+				Dir:  ".",
+				Fset: fset,
+			}, pattern)
+			if err != nil {
+				g.Fatalf("packages.Load %s: %v", pattern, err)
+			}
+			if packages.PrintErrors(pkgs) > 0 || len(pkgs) != 1 {
+				g.Fatalf("audit echo scan: %s failed to load or type-check (%d packages)", pattern, len(pkgs))
+			}
+			s := newAuditEchoScanner(fset, pkgs[0].TypesInfo)
+			findings := s.scan(pkgs[0].Syntax)
+			if len(s.seen) == 0 {
+				g.Fatalf("audit echo scan: %s: no audit description sink was reached; the scan is blind (or the package no longer writes audit rows)", pattern)
+			}
+			used := map[string]int{}
+			for _, f := range findings {
+				key := base + "/" + f.key
+				if _, ok := auditEchoOtherAllowed[key]; ok {
+					used[key]++
+					continue
+				}
+				g.Errorf("%s/%s: audit description or persisted error column formats error or panic text: %s\n\treaches it via %s\n"+
+					"\tKeep the detail in the operator's console or log and give the audit row fixed wording. "+
+					"Only an error whose message is a constant may be allowlisted in auditEchoOtherAllowed.", base, f.pos, key, f.path)
+			}
+			for k, a := range auditEchoOtherAllowed {
+				if strings.HasPrefix(k, base+"/") && used[k] != a.n {
+					g.Errorf("auditEchoOtherAllowed entry %q expects %d finding(s), the scan found %d", k, a.n, used[k])
+				}
+			}
+			for _, u := range s.unbound {
+				if _, ok := auditEchoOtherUnbound[base+"/"+u]; !ok {
+					g.Errorf("unreviewed sink the scan cannot follow in %s: %s; review what the callee passes and add it to auditEchoOtherUnbound", base, u)
+				}
+			}
+			for k := range auditEchoOtherUnbound {
+				if strings.HasPrefix(k, base+"/") && !slices.Contains(s.unbound, strings.TrimPrefix(k, base+"/")) {
+					g.Errorf("auditEchoOtherUnbound entry %q matches nothing; remove it", k)
+				}
+			}
+			if os.Getenv("KX_AUDIT_ECHO_REPORT") != "" {
+				g.Logf("%s: %d findings, %d sink values reached", base, len(findings), len(s.seen))
+			}
+		})
+	}
+}
+
 // descParamIsSink reports whether the scan derived fn's parameter named description as a sink:
 // i.e. at least one argument passed in that position was visited.
 func (s *auditEchoScanner) descParamIsSink(fn *types.Func) bool {
@@ -809,6 +918,11 @@ func TestAuditDescriptions_DoNotFormatErrorText_Calibration(t *testing.T) {
 	const src = `package p
 
 type AuditEvent struct{ Description string; Diff string }
+type Lease struct{ RevokeError string; Status string }
+type Policy struct{ LastRotationError string }
+type Store struct{}
+func (Store) UpdateRotationState(ctx int, id uint, state, errMsg string) error { return nil }
+func (Store) RecordDynamicSecretLeaseRevocation(ctx int, id, status, reason, revokeError string) (bool, error) { return true, nil }
 type Core struct{ events []*AuditEvent }
 type wrapped struct{ msg string; leftover []string }
 func (w *wrapped) Error() string { return w.msg }
@@ -860,12 +974,31 @@ func throughMultiValueArg(c *Core, err error) { area, _, _ := Cut(err.Error(), "
 func pair(id uint) (string, error) { var err error = &wrapped{msg: "m"}; return "fixed", err }
 func forward(id uint) (string, error) { return pair(id) }
 
+// red: persisted error columns (auditEchoPersistedFields / auditEchoPersistedCalls)
+func columnLiteral(err error) *Lease { return &Lease{RevokeError: "orphaned: " + err.Error()} }
+func columnPositional(err error) *Lease { return &Lease{err.Error(), "x"} }
+func columnAssign(l *Lease, err error) { l.RevokeError = Sprintf("refused: %v", err) }
+func columnOtherField(p *Policy, err error) { p.LastRotationError = err.Error() }
+func columnThroughLocal(l *Lease, err error) { msg := "x: " + err.Error(); l.RevokeError = msg }
+func columnStoreCall(s Store, err error) { _ = s.UpdateRotationState(0, 1, "failed", err.Error()) }
+func columnStoreCallParam(s Store, state, errMsg string) { _ = s.UpdateRotationState(0, 1, state, errMsg) }
+func columnStoreCallThroughParam(s Store, err error) { columnStoreCallParam(s, "failed", err.Error()) }
+func columnRecordCall(s Store, err error) { _, _ = s.RecordDynamicSecretLeaseRevocation(0, "l", "revoke_failed", "manual", err.Error()) }
+func columnPanicValue(l *Lease) { defer func() { if r := recover(); r != nil { l.RevokeError = Sprintf("%v", r) } }() }
+
 // green
 func textFieldOfError(c *Core, w *wrapped) { c.write(Sprintf("leftover %v", w.leftover)) } // filled in newWrapped
 func countOfErrors(c *Core, errs []error, m map[string]error) { c.write(Sprintf("%d+%d failures", len(errs), len(m))) }
 func otherResultIsError(c *Core, id uint) { d, _ := pair(id); c.write(d) } // only result 1 is followed
 func otherResultThroughReturn(c *Core, id uint) { d, _ := forward(id); c.write(d) }
 func idsOnly(c *Core, id uint, name string) { c.write(Sprintf("item %d (%s) removed", id, name)) }
+func classifyBool(b bool) string { if b { return "yes" }; return "no" }
+func columnFixed(l *Lease, id uint) { l.RevokeError = Sprintf("orphaned on aborted issue %d", id) }
+func columnBoolOfError(l *Lease, err, target error) { l.RevokeError = Sprintf("matched=%t", Is(err, target)) }
+func columnClassifierOfBool(p *Policy, err, target error) { p.LastRotationError = classifyBool(Is(err, target)) }
+func columnStoreFixed(s Store) { _ = s.UpdateRotationState(0, 1, "failed", "fixed") }
+func columnErrorOnlyLogged(l *Lease, err error) string { l.RevokeError = "fixed"; return err.Error() }
+func columnOtherFieldOfLease(l *Lease, err error) { l.Status = err.Error() } // only the named columns are sinks
 func boolOfError(c *Core, err, target error) { c.write(Sprintf("matched=%t", Is(err, target))) }
 func notADescription(c *Core, err error) { c.events = append(c.events, &AuditEvent{Description: "fixed", Diff: err.Error()}) }
 func errorNotInAudit(c *Core, err error) string { c.write("fixed"); return err.Error() }
@@ -873,6 +1006,15 @@ func builderNotInAudit(c *Core, err error) string { var b Builder; b.WriteString
 `
 	want := []string{
 		"src.go:classifier:err",
+		"src.go:columnAssign:err",
+		"src.go:columnLiteral:err",
+		"src.go:columnOtherField:err",
+		"src.go:columnPanicValue:recover()",
+		"src.go:columnPositional:err",
+		"src.go:columnRecordCall:err",
+		"src.go:columnStoreCall:err",
+		"src.go:columnStoreCallThroughParam:err",
+		"src.go:columnThroughLocal:err",
 		"src.go:concreteError:w",
 		"src.go:describe:err",
 		"src.go:directVerb:err",

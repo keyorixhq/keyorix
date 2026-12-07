@@ -11,11 +11,16 @@ import (
 )
 
 func TestRotationStoreFailureDetail_ClassifiesAndNeverEchoes(t *testing.T) {
-	got := rotationStoreFailureDetail(errors.New("pq: duplicate key value violates constraint, row (" + columnCanary + ")"))
-	assert.NotContains(t, got, columnCanary)
-	assert.Contains(t, got, "server log")
+	assert.Contains(t, rotationStoreFailureDetail(false), "server log")
+	assert.NotContains(t, rotationStoreFailureDetail(false), "deleted")
+	assert.Contains(t, rotationStoreFailureDetail(true), "the secret was deleted during the rotation")
+}
 
-	got = rotationStoreFailureDetail(errors.Join(ErrRotatedValueStoredSecretDeleted, errors.New(columnCanary)))
-	assert.NotContains(t, got, columnCanary)
+// The branch the executor takes is chosen by errors.Is over the sentinel, so a wrapped
+// sentinel selects it and the wrapped text, which can carry anything, is never read.
+func TestRotationStoreFailureDetail_SelectedBySentinelNotText(t *testing.T) {
+	wrapped := errors.Join(ErrRotatedValueStoredSecretDeleted, errors.New(columnCanary))
+	got := rotationStoreFailureDetail(errors.Is(wrapped, ErrRotatedValueStoredSecretDeleted))
 	assert.Contains(t, got, "the secret was deleted during the rotation")
+	assert.NotContains(t, got, columnCanary)
 }
