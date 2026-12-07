@@ -34,11 +34,15 @@ import (
 var fixedCheckpointKey = bytes.Repeat([]byte{0x7}, 32)
 
 // productionShapedSQLiteQuery is the part of the production DSN (storage.sqliteDSN) that
-// decides who waits for whom: WAL so a status poll never blocks the full-verification
-// job's result save, and _txlock=immediate so a writer takes its lock at BEGIN and waits
-// for it under the busy timeout. With only a busy timeout on a rollback-journal file a
-// deferred read-then-write returns SQLITE_BUSY at once (the busy handler is never
+// decides who waits for whom, and is shared with production by these three settings:
+// WAL so a status poll never blocks the full-verification job's result save,
+// _txlock=immediate so a writer takes its lock at BEGIN and waits for it, and the
+// 10000 ms busy timeout it waits under. With only a busy timeout on a rollback-journal
+// file a deferred read-then-write returns SQLITE_BUSY at once (the busy handler is never
 // consulted) and strands the job "running"; root-4 failed that way (#5110).
+// Not shared: _foreign_keys and _synchronous, which do not change who waits.
+// TestDiffFixture_* (diff_fixture_dsn_test.go) reads the three settings back from the
+// live connection, so dropping one from this constant fails there.
 const productionShapedSQLiteQuery = "?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"
 
 // diffFixture is a real, file-backed SQLite chain built through the actual
