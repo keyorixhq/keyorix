@@ -24,8 +24,10 @@ for a --reuse-values upgrade from a release without it).
 {{- if not (regexMatch "^/[A-Za-z0-9._/-]*$" $mp) -}}
 {{- fail (printf "audit.anchorPublication.mountPath: %q must be an absolute path (letters, digits, . _ - /)" $mp) -}}
 {{- end -}}
-{{- if has ".." (splitList "/" $mp) -}}
-{{- fail (printf "audit.anchorPublication.mountPath: %q must not contain .." $mp) -}}
+{{- range $seg := splitList "/" (trimPrefix "/" $mp) -}}
+{{- if or (eq $seg "") (eq $seg ".") (eq $seg "..") -}}
+{{- fail (printf "audit.anchorPublication.mountPath: %q must be a clean absolute path: no \".\" or \"..\" segment and no empty segment (no \"//\", no trailing \"/\"), such as /app/anchors" $mp) -}}
+{{- end -}}
 {{- end -}}
 {{- $p := trimSuffix "/" $mp -}}
 {{- range $r := list "/app/keys" "/app/run" "/app/db-ca" "/app/keyorix.yaml" "/run/secrets/keyorix" "/tmp" -}}
