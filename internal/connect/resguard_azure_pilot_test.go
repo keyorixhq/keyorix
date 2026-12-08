@@ -104,14 +104,15 @@ func TestResguardAzureCalibrate(t *testing.T) {
 // GREEN: the correct config (RetryDelay 1 ms) retrying a 500 meters only a few ms
 // of backoff — under the calibrated ceiling.
 //
-// RED: RetryDelay -1 — the SDK's own documented way to ask for "no delay" — is
-// normalized to 0 by setDefaults and then MISCLASSIFIED as overflow by calcDelay
-// (0 < factor), so the policy intends a ~MaxRetryDelay (60 s) backoff on the very
-// first retry. The SleepClock meters that ~60 s via the log seam while a 500 ms
-// context deadline keeps the REAL sleep sub-second — so the oracle fires on an
-// unbounded backoff that a wall-clock test under the same deadline would miss
-// entirely. This is a vendored-SDK behaviour (THIRD-PARTY), reproduced to prove
-// the oracle catches the class; no Keyorix production code is involved.
+// RED: a 30 s RetryDelay under a 60 s MaxRetryDelay makes the policy intend a
+// ~30 s then 60 s backoff. The SleepClock meters that via the log seam while a
+// 500 ms context deadline keeps the REAL sleep sub-second — so the oracle fires
+// on a long backoff that a wall-clock test under the same deadline would miss
+// entirely. The original red trigger (RetryDelay -1, which azcore < 1.24.1
+// misclassified as overflow in calcDelay and turned into a 60 s backoff) was
+// fixed upstream in azcore 1.24.1 (RetryDelay < 0 now yields no delay), so the
+// trigger is now an explicitly large delay; the oracle under test is unchanged.
+// No Keyorix production code is involved.
 func TestResguardAzureSleepRedGreen(t *testing.T) {
 	b := calibrateAzure(t)
 	if _, ok := b.Meters["sleep_ns"]; !ok {
@@ -129,14 +130,14 @@ func TestResguardAzureSleepRedGreen(t *testing.T) {
 		t.Fatalf("GREEN: correct-config backoff (%s metered) must pass the budget", green.Sleep)
 	}
 
-	// RED: RetryDelay -1 -> ~60 s intended backoff, metered but not slept.
+	// RED: RetryDelay 30 s -> ~30 s then 60 s intended backoff, metered but not slept.
 	redStart := time.Now()
 	red := measureAzureGet(t, probe, nm, 500, []byte(``),
-		policy.RetryOptions{MaxRetries: 2, RetryDelay: -1, MaxRetryDelay: 60 * time.Second},
+		policy.RetryOptions{MaxRetries: 2, RetryDelay: 30 * time.Second, MaxRetryDelay: 60 * time.Second},
 		500*time.Millisecond)
 	wall := time.Since(redStart)
 	if red.Sleep < 10*time.Second {
-		t.Fatalf("RED: RetryDelay -1 should meter a ~60 s intended backoff, got %s metered", red.Sleep)
+		t.Fatalf("RED: RetryDelay 30 s should meter a long intended backoff, got %s metered", red.Sleep)
 	}
 	if wall > 5*time.Second {
 		t.Fatalf("RED: the real sleep must be aborted by the context deadline (wall %s), proving the oracle sees what the wall clock cannot", wall)
