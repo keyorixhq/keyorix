@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -11,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,7 +108,19 @@ func TestCryptoInventory_ACMERealSource(t *testing.T) {
 		return cryptoinventory.Asset{}
 	}
 
-	var logs bytes.Buffer
+	// The standard logger is process-global: a last-used coalescer timer an
+	// earlier test left behind can write here, so the buffer is synchronized and
+	// those unrelated lines are ignored; anything else is still a failure.
+	var logs syncBuffer
+	ownLogs := func() string {
+		var own []string
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if l != "" && !strings.Contains(l, "last-used flush") {
+				own = append(own, l)
+			}
+		}
+		return strings.Join(own, "\n")
+	}
 	orig := log.Writer()
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(orig) })
@@ -117,7 +129,7 @@ func TestCryptoInventory_ACMERealSource(t *testing.T) {
 		require.Equal(t, "unknown", a.Algorithm)
 		require.Contains(t, a.Notes, "no ACME certificate for demo.keyorix.com has been obtained from 127.0.0.1")
 	}
-	require.Empty(t, logs.String(), "an ACME source without a certificate yet is a state, not a failure: no log line per read")
+	require.Empty(t, ownLogs(), "an ACME source without a certificate yet is a state, not a failure: no log line per read")
 	require.Empty(t, ca.Issued(), "serving the inventory ordered a certificate")
 	accounts, _ := ca.Registrations()
 	require.Zero(t, accounts, "serving the inventory contacted the CA")
@@ -149,5 +161,5 @@ func TestCryptoInventory_ACMERealSource(t *testing.T) {
 		require.NotNil(t, a.Certificate)
 	}
 	require.Len(t, ca.Issued(), 1, "serving the inventory ordered another certificate")
-	require.Empty(t, logs.String())
+	require.Empty(t, ownLogs())
 }
