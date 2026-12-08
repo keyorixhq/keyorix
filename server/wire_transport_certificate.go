@@ -55,14 +55,10 @@ func observeTransportCertificate(cfg *config.Config, buildVersion string, soften
 		return o
 	}
 
-	// The acme source is not wired into the listeners yet (ADR-126 PR-11): they
-	// serve the legacy pair, which is not the certificate source acme names, so
-	// reporting it would describe a certificate nobody chose.
-	if certs.Source == config.CertSourceACME {
-		o.Unobservable = "server.certificates.source is acme, which this build does not serve yet, so there is no certificate from it to read"
-		return o
-	}
-
+	// Every source that serves a certificate (private-ca, byo, acme, legacy)
+	// registers its hook through servercert.ListenerCertificate, so one reading
+	// serves them all. A listener with no source registered is Unobservable below,
+	// never described by another source's certificate.
 	for _, listener := range servercert.EnabledTLSListeners(cfg) {
 		l := core.TransportListenerCertificate{Listener: listener}
 		leaf, err := served(listener)
