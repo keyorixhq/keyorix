@@ -643,7 +643,7 @@ describe('GroupsPage — shared secrets', () => {
     });
 
     it('shows an empty state when no secrets are shared', () => {
-        state.sharedSecrets = { data: [], isLoading: false };
+        state.sharedSecrets = { data: { secrets: [], truncated: false }, isLoading: false };
         render(<GroupsPage />);
         fireEvent.click(screen.getByTitle('Shared secrets'));
         expect(screen.getByText('No secrets are shared with this group.')).toBeInTheDocument();
@@ -651,10 +651,13 @@ describe('GroupsPage — shared secrets', () => {
 
     it('lists the secrets shared with the group', () => {
         state.sharedSecrets = {
-            data: [
-                { id: 1, name: 'db-password', type: 'password' },
-                { id: 2, name: 'api-key', type: 'api_key' },
-            ],
+            data: {
+                secrets: [
+                    { id: 1, name: 'db-password', type: 'password' },
+                    { id: 2, name: 'api-key', type: 'api_key' },
+                ],
+                truncated: false,
+            },
             isLoading: false,
         };
         render(<GroupsPage />);
@@ -665,10 +668,36 @@ describe('GroupsPage — shared secrets', () => {
         expect(within(dialog).getByText('db-password')).toBeInTheDocument();
         expect(within(dialog).getByText('password')).toBeInTheDocument();
         expect(within(dialog).getByText('api-key')).toBeInTheDocument();
+        expect(within(dialog).queryByText(/this group has more/)).not.toBeInTheDocument();
+    });
+
+    it('warns that the list is cut off when the server reports truncation', () => {
+        state.sharedSecrets = {
+            data: { secrets: [{ id: 1, name: 'db-password', type: 'password' }], truncated: true },
+            isLoading: false,
+        };
+        render(<GroupsPage />);
+        fireEvent.click(screen.getByTitle('Shared secrets'));
+
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByText('db-password')).toBeInTheDocument();
+        expect(within(dialog).getByRole('alert')).toHaveTextContent(
+            'Showing the secrets behind the first 10000 shares; this group has more.'
+        );
+    });
+
+    it('still warns when a truncated list resolves to no live secrets', () => {
+        state.sharedSecrets = { data: { secrets: [], truncated: true }, isLoading: false };
+        render(<GroupsPage />);
+        fireEvent.click(screen.getByTitle('Shared secrets'));
+
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('this group has more');
+        expect(within(dialog).getByText('No secrets are shared with this group.')).toBeInTheDocument();
     });
 
     it('closes the shared secrets modal from its own footer Close button', () => {
-        state.sharedSecrets = { data: [], isLoading: false };
+        state.sharedSecrets = { data: { secrets: [], truncated: false }, isLoading: false };
         render(<GroupsPage />);
         fireEvent.click(screen.getByTitle('Shared secrets'));
 
@@ -681,7 +710,7 @@ describe('GroupsPage — shared secrets', () => {
     });
 
     it('closes the shared secrets modal via the dialog close (X) button', () => {
-        state.sharedSecrets = { data: [], isLoading: false };
+        state.sharedSecrets = { data: { secrets: [], truncated: false }, isLoading: false };
         render(<GroupsPage />);
         fireEvent.click(screen.getByTitle('Shared secrets'));
 
