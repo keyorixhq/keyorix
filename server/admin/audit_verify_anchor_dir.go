@@ -24,7 +24,7 @@ const anchorSourceDir = "anchor-dir"
 
 func init() {
 	verifyAuditCmd.Flags().StringArrayVar(&verifyAuditAnchorDirs, "anchor-dir", nil,
-		"A directory of 'export-checkpoint' files kept outside the database (audit.anchor_publication.dir, or where your export-checkpoint runs write): its newest anchor under the checkpoint key and the trail's current seal list is checked like --anchor (repeatable, one per replica's directory; needs --checkpoint-key-file)")
+		"A directory of 'export-checkpoint' files kept outside the database (audit.anchor_publication.dir, or where your export-checkpoint runs write): its newest anchor under the checkpoint key and a seal list the trail holds is checked like --anchor (repeatable: the server's replicas share one directory, pass several for copies taken off other hosts; needs --checkpoint-key-file)")
 }
 
 // applyVerifyAuditAnchorDirs reads --anchor-dir into opts. An anchor from

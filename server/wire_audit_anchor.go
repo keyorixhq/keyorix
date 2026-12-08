@@ -29,6 +29,11 @@ func wireAuditAnchorPublication(cw *coreWiring) error {
 	if warning != "" {
 		log.Printf("SECURITY: %s", warning)
 	}
+	if !cw.core.AuditCheckpointsAvailable() {
+		log.Printf("SECURITY: %s %s is set, but there is no audit checkpoint key (storage.encryption.enabled is false): no anchor is published or read, and a rollback of the whole audit trail is not detected",
+			config.AuditAnchorPublicationSettingName, dir)
+		return nil
+	}
 	cw.core.SetAuditAnchorPublisher(auditanchor.New(dir))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

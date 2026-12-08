@@ -105,14 +105,18 @@ to break. Every report (human and --json) states which source actually
 served the anchor: "flag", "config (audit.offline_anchor_path)", "anchor-dir"
 or "none".
 
---anchor-dir (repeatable, one per replica's directory) reads every *.json
+--anchor-dir (repeatable: the server's replicas share one directory; pass
+several for copies taken off other hosts) reads every *.json
 'export-checkpoint' file in a directory kept outside the database: the one
 audit.anchor_publication.dir names, or where your export-checkpoint runs
-write. The newest anchor that authenticates under --checkpoint-key-file and
-the trail's current seal list is checked like --anchor, so a whole trail
-rolled back below it (a restore while no server ran) reads BROKEN. Files
-under another key version or seal list, or that are not anchors, are listed
-and never trusted; when no file authenticates (or the directories are
+write. The newest anchor that authenticates under --checkpoint-key-file (or a
+--previous-checkpoint-key-file) and a seal list the trail holds is checked
+like --anchor, so a whole trail rolled back below it (a restore while no
+server ran) reads BROKEN. An anchor under the current key version that
+authenticates under none of the trail's seal lists reads BROKEN too (the
+trail was rolled back past an accepted loss, or the file was altered). Files
+under another key version, or that are not anchors, are listed and never
+trusted; when no file authenticates (or the directories are
 empty) the verdict is at best INDETERMINATE. A directory that is missing or
 cannot be read is exit 3, never read as empty. It cannot be combined with
 --anchor or audit.offline_anchor_path.

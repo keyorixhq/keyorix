@@ -21,12 +21,25 @@ it on storage the database's backups and snapshots do not restore together
 with the database (another volume, an NFS/RWX mount shared by every replica, or
 a path a sync job copies off the host); a directory inside the database's own
 snapshot set proves nothing. On Kubernetes a pod-local path or `emptyDir` is
-lost with the pod.
+lost with the pod. Every replica uses the same shared directory: a replica
+started with its own empty directory after another replica recorded the
+marker event below reads BROKEN and publishes nothing. Separate per-host
+directories are for offline checks only (copy each and pass each with
+`admin verify-audit --anchor-dir`).
 
 - Files are named `anchor-<chained_events>-<head_id>-<12 hex of signature>.json`,
   created exclusively with mode `0600` and synced; a file is never overwritten,
-  renamed or deleted by the server. Removing old files is the operator's choice:
-  only the newest is read.
+  renamed or deleted by the server. Every file is read: the newest anchor that
+  authenticates sets the certified count, and every anchor that authenticates
+  has its head row checked, so removing older files weakens the detection of
+  a rolled-back trail that was written again. Copy files off the host before
+  removing any.
+- An anchor signed under the current checkpoint key but under a seal list the
+  database does not hold (published after an `admin audit accept-loss` or
+  `repair-row` the restored database does not have) reads BROKEN: the trail
+  was rolled back past an accepted loss, or the file was altered. The server
+  then refuses to write a checkpoint over that trail and publishes nothing.
+  Anchors from before a later accepted loss are not counted.
 - A configured directory that is missing, not a directory or unreadable at
   start refuses the start. A directory the server cannot write into at start is
   a start-up warning, not a refusal.

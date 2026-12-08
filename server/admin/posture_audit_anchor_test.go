@@ -32,6 +32,7 @@ func TestPosture_AuditAnchorPublication(t *testing.T) {
 	t.Run("on with a readable directory is informational", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Storage.Type = "postgres"
+		cfg.Storage.Encryption.Enabled = true
 		cfg.Audit.AnchorPublication.Dir = t.TempDir()
 		r := &postureReport{}
 		collectAuditAnchorPublicationPosture(cfg, r)
@@ -42,10 +43,22 @@ func TestPosture_AuditAnchorPublication(t *testing.T) {
 	t.Run("on with a missing directory is a deviation", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Storage.Type = "postgres"
+		cfg.Storage.Encryption.Enabled = true
 		cfg.Audit.AnchorPublication.Dir = filepath.Join(t.TempDir(), "missing")
 		r := &postureReport{}
 		collectAuditAnchorPublicationPosture(cfg, r)
 		require.Len(t, r.deviations, 1)
 		assert.Equal(t, "audit-anchor-publication", r.deviations[0].category)
+	})
+	t.Run("on without a checkpoint key is a deviation, never 'on'", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Storage.Type = "postgres"
+		cfg.Audit.AnchorPublication.Dir = t.TempDir()
+		r := &postureReport{}
+		collectAuditAnchorPublicationPosture(cfg, r)
+		assert.Empty(t, r.informational)
+		require.Len(t, r.deviations, 1)
+		assert.Equal(t, "audit-anchor-publication", r.deviations[0].category)
+		assert.Contains(t, r.deviations[0].detail, "no checkpoint key")
 	})
 }
