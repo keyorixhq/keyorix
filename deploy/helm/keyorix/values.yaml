@@ -387,6 +387,39 @@ postgresql:
 # postgresql.settings.
 auditDurability: ""
 
+# ── Published audit anchors (ADR-127 Amendment 1, A1.3) ───────────────────────
+# audit.anchorPublication makes the server publish a signed audit checkpoint (an
+# "anchor") into a directory after every checkpoint, so a rollback of the WHOLE
+# database (a restore or volume snapshot made while the server is stopped) is
+# detected at the next start. That only works if the directory is NOT lost with the
+# pod and NOT on the database's volume: a pod-local or emptyDir directory goes with
+# the pod, and one on the database volume is rolled back together with it. The chart
+# therefore mounts a PersistentVolumeClaim of its own, and FAILS the render when
+# enabled with the database's (or the keys) volume, with no claim at all, with a
+# mountPath that shadows another mount of the server pod, or with several replicas
+# sharing one ReadWriteOnce claim.
+# Off by default: nothing about it is rendered and an upgrade changes nothing. It
+# needs a server image that knows audit.anchor_publication.dir; turn it on only
+# once the image you run has it (docs/operator, "Published audit anchors").
+# The claim cannot tell that an EXTERNAL database lives on the same storage backend:
+# for externalDatabase pick a class the database's snapshot policy does not cover,
+# and copy the directory off the cluster (A1.3 row 1 residual).
+audit:
+  anchorPublication:
+    enabled: false
+    # Where the claim is mounted, and the server's audit.anchor_publication.dir.
+    mountPath: /app/anchors
+    # Use a claim you created yourself (nothing is rendered for it). Must not be the
+    # database's claim (<release>-keyorix-postgresql) or the keys claim.
+    existingClaim: ""
+    # Otherwise the chart renders a dedicated PVC <release>-keyorix-server-anchors
+    # (helm.sh/resource-policy: keep). Anchors are small; 1Gi is ample.
+    size: 1Gi
+    storageClass: ""
+    # ReadWriteOnce, ReadWriteOncePod, or ReadWriteMany (required with
+    # server.replicas > 1 and a dedicated claim: one shared directory, A1.3).
+    accessMode: ReadWriteOnce
+
 # Used when postgresql.enabled is false.
 externalDatabase:
   host: ""
