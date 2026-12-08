@@ -104,3 +104,20 @@ pruning it is the operator's job.
   The server does not upload (ADR-127 step 6 is not built): run the copy from
   a sync job, and let that copy, not this directory, hold the long history
   while this directory is pruned.
+
+**Behaviour you may see.**
+
+- A checkpoint written by a key transition or a seal repair leaves the marker
+  event `system.audit_anchor_publication_enabled` to the next ordinary
+  checkpoint or the next start. Until it is written, an emptied directory is
+  not yet reported BROKEN.
+- Several replicas started together on one database against one shared
+  directory may each write one marker event. Harmless: the trail then holds
+  more than one.
+- With an external timestamp notary configured, a checkpoint over a trail that
+  has not changed since the last one gets a new receipt, so its anchor file has
+  the same name and different bytes. The server leaves the first file as it is,
+  logs `exists with other content`, counts one
+  `keyorix_audit_anchor_publication_failures_total`, and `audit verify` reads
+  `not_proven` until the next checkpoint over new events publishes. Seen in a
+  test with a stand-in notary; not seen against a real timestamp authority.
