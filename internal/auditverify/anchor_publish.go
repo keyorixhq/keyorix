@@ -120,7 +120,9 @@ func sameAnchorFile(path string, data []byte) (done bool, err error) {
 	if !fi.Mode().IsRegular() || fi.Size() > MaxAnchorFileBytes {
 		return false, fmt.Errorf("%s exists and is not this checkpoint's anchor file (left as it is)", path)
 	}
-	got, err := os.ReadFile(path) // #nosec G304 -- a name this package built inside the configured anchor directory
+	// Non-blocking open + fstat on the same descriptor: a FIFO swapped in after
+	// the Lstat above is refused instead of hanging open(2).
+	got, err := readRegularFile("anchor file", path, MaxAnchorFileBytes+1)
 	if err != nil {
 		return false, err
 	}
