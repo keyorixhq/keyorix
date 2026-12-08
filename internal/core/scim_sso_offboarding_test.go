@@ -64,15 +64,16 @@ func TestSCIMOffboarding_PUTDeactivationWritesNoAttribute(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("Kept#Passw0rd!"), bcrypt.MinCost)
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&models.User{}).Where("id = ?", ssoClaimedUserID).Update("password_hash", string(hash)).Error)
+	// JIT-OFFB-LOCAL-LOGIN-1: a non-admin sso: account never signs in locally, before or after.
 	_, err = c.VerifyPasswordCredentials(ctx, "bob", "Kept#Passw0rd!")
-	require.NoError(t, err, "precondition: the claimed account still has its local password")
+	require.Error(t, err, "the kept local password does not sign in an sso: account")
 	before := loadUser(t, db, ssoClaimedUserID)
 
 	off, sameEmail, otherName := false, "BOB@x.io", "Robert"
 	_, err = c.UpdateSCIMUser(ctx, 9, ssoClaimedUserID, &otherName, &sameEmail, &off)
 	require.NoError(t, err)
 	_, err = c.VerifyPasswordCredentials(ctx, "bob", "Kept#Passw0rd!")
-	require.Error(t, err, "the kept local password no longer signs in")
+	require.Error(t, err, "the kept local password still does not sign in")
 	after := loadUser(t, db, ssoClaimedUserID)
 	require.False(t, after.IsActive)
 	require.Equal(t, AccountDeprovisioned, after.AccountState)
