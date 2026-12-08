@@ -591,6 +591,15 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return nil, false, nil, nil, fmt.Errorf("account is not active")
 	}
+	// No local login for an SSO-linked non-admin (sso_local_login.go): the
+	// password step refuses it already, this covers an account claimed by SSO
+	// after its challenge was issued. Checked before the code is looked at, so a
+	// failure to decide is pre-verdict, like the GetUser branch above.
+	if refused, rerr := c.ssoLocalLoginRefused(ctx, user); rerr != nil {
+		return nil, false, nil, nil, fmt.Errorf("%w: %w: %w", ErrMFAVerificationStorageFailure, ErrMFAVerificationUnavailable, rerr)
+	} else if refused {
+		return nil, false, nil, nil, &localLoginSSOManagedError{}
+	}
 	// Per-account lockout also gates the second factor. The per-IP rate limiter is
 	// spoofable behind a misconfigured proxy, and it is otherwise the ONLY online
 	// throttle on TOTP/recovery-code guessing — binding failures to the account (keyed
