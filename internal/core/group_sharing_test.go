@@ -212,11 +212,12 @@ func TestKeyorixCore_ListGroupShares(t *testing.T) {
 	mockStorage.On("ListSharesByGroup", ctx, uint(2)).Return(shares, nil)
 
 	// Execute
-	result, err := core.ListGroupShares(ctx, ActorTypeUser, 1, 2)
+	result, truncated, err := core.ListGroupShares(ctx, ActorTypeUser, 1, 2)
 
 	// Assert
 	require.NoError(t, err)
 	assert.Equal(t, shares, result)
+	assert.False(t, truncated)
 	mockStorage.AssertExpectations(t)
 }
 
@@ -241,7 +242,7 @@ func TestKeyorixCore_ListGroupShares_ValidationError(t *testing.T) {
 	ctx := context.Background()
 
 	// Execute
-	_, err = core.ListGroupShares(ctx, ActorTypeUser, 1, 0)
+	_, _, err = core.ListGroupShares(ctx, ActorTypeUser, 1, 0)
 
 	// Assert
 	assert.Error(t, err)
@@ -272,8 +273,9 @@ func TestKeyorixCore_ListGroupSharedSecrets(t *testing.T) {
 	ms.On("GetSecret", ctx, uint(3)).Return(&models.SecretNode{ID: 3, Name: "gamma"}, nil)
 	ms.On("GetSecret", ctx, uint(4)).Return((*models.SecretNode)(nil), errors.New("not found"))
 
-	result, err := c.ListGroupSharedSecrets(ctx, ActorTypeUser, 1, 2)
+	result, truncated, err := c.ListGroupSharedSecrets(ctx, ActorTypeUser, 1, 2)
 	require.NoError(t, err)
+	assert.False(t, truncated)
 
 	ids := make([]uint, 0, len(result))
 	for _, s := range result {
@@ -287,7 +289,7 @@ func TestKeyorixCore_ListGroupSharedSecrets(t *testing.T) {
 func TestKeyorixCore_ListGroupSharedSecrets_ValidationError(t *testing.T) {
 	t.Parallel()
 	c := &KeyorixCore{storage: new(MockStorage), now: time.Now}
-	_, err := c.ListGroupSharedSecrets(context.Background(), ActorTypeUser, 1, 0)
+	_, _, err := c.ListGroupSharedSecrets(context.Background(), ActorTypeUser, 1, 0)
 	assert.Error(t, err)
 }
 

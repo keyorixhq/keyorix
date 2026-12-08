@@ -155,6 +155,8 @@ const NOT_COMPARED: Record<string, string> = {
     PasswordResetConfirm: 'UI form state',
     EnvironmentConfig: 'client build/runtime config',
     GroupSharedSecret: 'UI model normalised from the server SecretNode',
+    GroupSharedSecrets:
+        'UI model of the shared-secrets response (secrets + truncated); the route is not in openapi.yaml',
     SecretAccessReport:
         'UI model (services/secrets.ts accessList maps the snake_case listAccessors body, degraded_reasons -> degradedReasons, ' +
         'into it); the spec inlines that 200 body with no named schema, and its accessors items are compared as SecretAccessor',

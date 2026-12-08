@@ -189,6 +189,7 @@ func TestDifferential_RepairSeal(t *testing.T) {
 		e := repaired(t, newEnv)
 		r := e.agree(auditverify.VerdictRepaired)
 		assert.True(t, r.Seal.Authenticated)
+		assert.Contains(t, r.Reason, "the audit chain is repaired: 1 repair(s) restored", "the reason counts the repair")
 		assert.True(t, r.Checkpoint.Authenticated, "the checkpoint written by the repair verifies under the seal binding")
 		require.Len(t, r.Seal.Seals, 1)
 		sl := r.Seal.Seals[0]
@@ -238,6 +239,8 @@ func TestRepairRow_LossAndRepair_ReadsSealed(t *testing.T) {
 		accept(e, 9)
 		r := e.agree(auditverify.VerdictSealed)
 		assert.Equal(t, []string{auditverify.SealKindRepair, auditverify.SealKindLoss}, kinds(r))
+		assert.Contains(t, r.Reason, "1 loss(es) of audit events were accepted", "the reason counts the loss")
+		assert.Contains(t, r.Reason, "and 1 repair(s) restored modified rows", "and the repair beside it")
 
 		e = newEnv(t)
 		e.certified()
@@ -246,6 +249,7 @@ func TestRepairRow_LossAndRepair_ReadsSealed(t *testing.T) {
 		e.modifyAndRepair(5)
 		r = e.agree(auditverify.VerdictSealed)
 		assert.Equal(t, []string{auditverify.SealKindLoss, auditverify.SealKindRepair}, kinds(r))
+		assert.Contains(t, r.Reason, "and 1 repair(s) restored modified rows")
 	})
 }
 
