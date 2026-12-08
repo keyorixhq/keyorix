@@ -725,6 +725,14 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	if err := c.checkWebAuthnAccountGates(wu); err != nil {
 		return nil, nil, UserIdentity{}, nil, err
 	}
+	// No local login for an SSO-linked non-admin (sso_local_login.go), as in
+	// VerifyMFACredentials. Before the assertion is evaluated, so a failure to
+	// decide is not-evaluated.
+	if refused, rerr := c.ssoLocalLoginRefused(ctx, wu.user); rerr != nil {
+		return nil, nil, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrWebAuthnLoginNotEvaluated, rerr)
+	} else if refused {
+		return nil, nil, UserIdentity{}, nil, &localLoginSSOManagedError{}
+	}
 	cred, err := c.webauthnRP.ValidateLogin(wu.rpUser(), sd, parsed)
 	// #3048: the assertion has been evaluated, pass or fail; ValidateLogin makes
 	// no storage call, so every later storage call is post-verdict.
@@ -1032,6 +1040,15 @@ func (c *KeyorixCore) checkPasswordlessAccountState(ctx context.Context, user *m
 	// (is_active=false) leaves AccountState="active", so both must be checked.
 	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return fmt.Errorf("account is not active")
+	}
+	// No local login for an SSO-linked non-admin (sso_local_login.go). This is
+	// the path a JIT account reaches without any password: a passkey enrolled
+	// while signed in through SSO. The assertion has verified, so a failure to
+	// decide is post-verdict (not counted on this path, as below).
+	if refused, err := c.ssoLocalLoginRefused(ctx, user); err != nil {
+		return fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
+	} else if refused {
+		return &localLoginSSOManagedError{}
 	}
 	// Honor an active per-account lockout even for a valid passkey (defense in depth).
 	// We deliberately do NOT feed failures into the lockout here — see the calling
