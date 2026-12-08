@@ -27,6 +27,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/cryptoinventory"
 	"github.com/keyorixhq/keyorix/internal/servercert"
+	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
 )
 
 // Guard for #5219 (the CBOM side of the transport-certificate control's guard in
@@ -128,7 +129,7 @@ func TestCryptoInventory_ReadsEverySourceTheListenersServe(t *testing.T) {
 // internal/config, read from the source so a new source cannot be forgotten.
 func certSourceConstants(t *testing.T) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "..", "internal", "config", "config_certificates.go"), nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(srcpath.RepoRoot(), "internal/config/config_certificates.go"), nil, 0)
 	require.NoError(t, err)
 	var out []string
 	ast.Inspect(f, func(n ast.Node) bool {
