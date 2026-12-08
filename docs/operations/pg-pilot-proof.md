@@ -531,32 +531,41 @@ rows, so that only the witness still certifies the tail. On SQLite the witness i
 The drill compares the directory's listing and SHA-256 sums before and after the refusal, the plan and
 the confirmed acceptance: the command never writes there (ADR-129 requirement 4).
 
-What this does **not** show: `audit verify`, `audit verify --full` and `admin verify-audit` still read
-`VALID` after a whole-trail rollback made while no server runs (they read no directory; ADR-127 steps 1
-and 3); no server publishes
-anchors (ADR-127 step 2), so the directory holds only what the operator's scheduled exports put there,
-and the configuration key `audit.anchor_publication.dir` does not exist yet: a directory is read only
-when passed with `--anchor-dir`. Tracked in #5016.
+What this does **not** show: the drill run predates
+[#5249](https://github.com/keyorixhq/keyorix/issues/5249) and does not set `audit.anchor_publication.dir`,
+so its directory holds only what the drill's exports put there, and no server reads it. Since #5249 a
+server with that key publishes every checkpoint into the directory and reads the newest anchor back
+(ADR-127 steps 1-4 and A1.4; the rows below the table). Tracked in #5016.
 
 What the PostgreSQL witness is, in one place (every row names its proof; a row without one is not claimed):
 
 | Statement | Proof |
 |---|---|
-| The witness is a directory of `export-checkpoint` files outside the database, filled by the operator's scheduled exports; no server writes it and no command ever writes, renames or removes a file in it | `TestAcceptLoss_AnchorDir_NeverWritesOrRemovesFiles`; drill step 6 compares listing and SHA-256 sums; ADR-129 requirement 4 |
+| The witness is a directory of `export-checkpoint` files outside the database, filled by the operator's scheduled exports or, with `audit.anchor_publication.dir` set, by the server; `admin restore` and `accept-loss` never write, rename or remove a file in it | `TestAcceptLoss_AnchorDir_NeverWritesOrRemovesFiles`; drill step 6 compares listing and SHA-256 sums; ADR-129 requirement 4 |
 | `accept-loss` refuses a plan that does not name a head an anchor in a passed directory certifies, naming the file | `TestAcceptLoss_AnchorDir_IsTheWitness`, `TestAcceptLoss_Postgres_AnchorFlagRefusesUnnamedHead` |
 | `accept-loss` refuses an anchor directory that is missing or unreadable, and an anchor under a seal list the database does not hold (a rollback) | `TestAcceptLoss_AnchorDir_MissingOrUnreadable_Refused`, `TestAcceptLoss_AnchorDir_SealListNotHeld_RefusedAsRollback` |
 | An anchor signed under another key epoch (after `rotate-kek`) or a stale replica is listed and not counted, not a refusal | `TestAcceptLoss_AnchorDir_ForeignEpochOnly_NoteNotRefusal` |
 | `admin restore` refuses an archive behind the newest anchor of a passed directory unless `--allow-rollback`; the reference is the highest of key-dir witness, anchor and destination | `TestAdminRestore_Postgres_OlderThanNewestAnchor_Refused`, `TestAdminRestore_AnchorDir_MaxOfAllReferences`, `TestAdminRestore_AnchorDir_FailClosedCases` |
 | A deliberate `--allow-rollback` leaves the anchors in place and prints the `accept-loss` hint | `TestAdminRestore_AllowRollback_LeavesAnchorsAndPrintsAcceptLossHint` |
 | Several replicas with one local directory each: pass every directory, the newest anchor of all wins; both commands print the directories read and tell the operator to collect every replica's directory | `TestAcceptLoss_AnchorDirs_TwoReplicaDirsNewestWins`; the printed hint is in `internal/core/audit_seal_accept_anchors.go` and `server/admin/restore_anchor_dir.go` (no test asserts its wording) |
+| With `audit.anchor_publication.dir` set, the server publishes each checkpoint after it commits, as a new file it never overwrites; a failed publication never fails the checkpoint | `TestAnchorPublish_AfterCommitOnly`, `TestPublishAnchorFile_ExclusiveIdenticalBytesOnly`, `TestAnchorPublish_FailureNeverFailsCheckpoint`, `TestAnchorPublish_TwoCoresOnePGDatabase_DistinctFiles` |
+| A whole-trail rollback made while no server runs reads `BROKEN` at the next start, and that server refuses to certify the shorter trail; if new events were written past the anchor's count before the check, full verification still reads `BROKEN` ("certified head was rewritten"), also after a checkpoint was published over the fork | `TestRollbackProof_WholeSnapshotRestored_DetectedWithAnchorDir`, `TestRollbackProof_WholeSnapshotRestoredThenReplayed_DetectedWithAnchorDir`, `TestRollbackProof_ReplayedThenCheckpointed_OlderAnchorStillChecked` |
+| `admin verify-audit --anchor-dir` reads the same rollback `BROKEN` offline, with every server stopped | `TestVerifyAudit_AnchorDir_WholeFileRollback_Broken`, `TestAnchorDir_SnapshotRollback_Broken`, `TestAnchorDir_PerReplicaDirsMerged` |
+| A missing or unreadable directory refuses the start; one where no anchor authenticates reads `not_proven`, never `VALID` | `TestWireAuditAnchorPublication_MissingDirRefusesStart`, `TestAnchorRead_UnreadableAtRuntime_NotProven`, `TestAnchorRead_NoneAuthenticates_NotProven`, `TestAnchorDir_OnlyForeignEpoch_Indeterminate` |
+| Turning it on over an existing trail publishes a catch-up anchor and records `system.audit_anchor_publication_enabled` once; with that marker present, an emptied directory reads `BROKEN` and is not refilled by the server | `TestAnchorEnable_PreExistingTrail_CatchUpAndMarkerOnce`, `TestAnchorEnable_NoCheckpointYet_MarkerWaitsForFirstAnchor`, `TestAnchorRead_MarkerWithoutAnchors_Broken` |
+| On PostgreSQL with the key unset, `admin validate --posture` says "audit anchor publication is off: a whole-trail rollback is not detected" | `TestPosture_AuditAnchorPublication` |
 
-Still **not** detected on PostgreSQL: a whole-trail rollback made while no server runs, read through `audit
-verify`, `audit verify --full` or `admin verify-audit` without an `--anchor` file; a rollback to a point
-after the newest exported anchor; any rollback when no anchor directory is passed. A set of replica
-directories that is not collected in full gives a lower reference and so a wider window, never a false
-refusal (ADR-129 §5.5, ADR-127 A1.3 row 2; stated by the ADRs, not asserted by a test). The gap is therefore
-**narrowed, not closed**: it closes when ADR-127 steps 2, 3 and the `audit.anchor_publication.dir` key ship
-([#5249](https://github.com/keyorixhq/keyorix/issues/5249)).
+Still **not** detected on PostgreSQL: with `audit.anchor_publication.dir` unset, a whole-trail rollback
+made while no server runs, read through `audit verify`, `audit verify --full` or `admin verify-audit`
+without `--anchor` or `--anchor-dir`; with it set or without it, a rollback to a point after the newest
+anchor, and a snapshot that rolls the directory back together with the database (A1.3 row 1). A set of
+replica directories that is not shared or not collected in full gives a lower reference and so a wider
+window, never a false refusal (ADR-129 §5.5, ADR-127 A1.3 row 2; stated by the ADRs, not asserted by a
+test); `TestAnchorDir_PerReplicaDirsMerged` shows the merged set. A pod-local directory is lost with the
+pod (A1.3 row 3; the Helm chart rule is [#5255](https://github.com/keyorixhq/keyorix/issues/5255)). The
+gap is **closed for an install with the key set on a directory outside the database's snapshot**
+([#5249](https://github.com/keyorixhq/keyorix/issues/5249)); without the key it is narrowed only, and the
+posture line above says so. The container leg of these runs is pending the e2e VM.
 
 `admin restore --anchor-dir <dir>` (ADR-129 §5.3, §5.4; PG-WITNESS-RESTORE-1) reads the same directory:
 the newest anchor that authenticates under the archive's checkpoint key and seal list joins the key-dir

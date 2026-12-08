@@ -191,8 +191,12 @@ func (c *KeyorixCore) VerifyAuditChain(ctx context.Context) (*storage.AuditChain
 	if err := c.checkRestartAnchorBoundary(ctx, v, anchor); err != nil {
 		return nil, fmt.Errorf("failed to verify audit chain: %w", err)
 	}
+	c.readAuditAnchorDir(ctx) // ADR-127 §5.3: raises the watermark enforceAuditCheckpoint compares against
 	if err := c.enforceAuditCheckpoint(ctx, v, anchor); err != nil {
 		return nil, fmt.Errorf("failed to verify audit checkpoint: %w", err)
+	}
+	if err := c.enforceAuditAnchor(ctx, v, anchor); err != nil {
+		return nil, fmt.Errorf("failed to verify the published audit anchor: %w", err)
 	}
 	return v, nil
 }

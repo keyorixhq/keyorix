@@ -103,6 +103,7 @@ var endpointOverrides = map[string]string{
 	"keyorix_audit_owed_oldest_pending_age_seconds":       epScheduler,
 	"keyorix_audit_owed_metric_scrape_errors_total":       epScheduler,
 	"keyorix_audit_checkpoint_truncation_refused_total":   epScheduler,
+	"keyorix_audit_anchor_publication_failures_total":     epScheduler,
 	"keyorix_audit_verify_state_discontinuity":            epScheduler,
 	"keyorix_audit_verify_state_discontinuities_total":    epScheduler,
 	"keyorix_audit_verify_seal_records":                   epScheduler,

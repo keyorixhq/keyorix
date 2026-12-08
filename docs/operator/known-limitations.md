@@ -91,7 +91,10 @@ The status of every runbook gap, with the command or test that proves it, is in
     use the `file` or `env` key provider, which needs no salt (ADR-039).
   - Tracked: ADR-039, "Deferred". Fix trigger: none set.
 - **PostgreSQL has no audit high-water witness: a whole-trail rollback of the database is not
-  detected, and `audit verify` reads `VALID` after it.** `keyorix audit verify` and
+  detected, and `audit verify` reads `VALID` after it, unless `audit.anchor_publication.dir` is
+  set.** With that key set, the server publishes every checkpoint into the directory and reads the
+  newest anchor back at start and on full verification (see "With anchor publication on" below);
+  the rest of this entry describes an install without it. `keyorix audit verify` and
   `keyorix-server admin verify-audit` detect a changed, inserted, deleted or reordered event
   still in the database; they do not detect the restore of the whole database to an earlier
   consistent point (a snapshot, an older dump, point-in-time recovery) made while no server runs:
@@ -118,16 +121,18 @@ The status of every runbook gap, with the command or test that proves it, is in
     `--anchor-dir` certifies (the plan refuses until the cut head is named, naming the file); in
     `admin restore`, an archive behind the newest anchor in a directory passed with `--anchor-dir`
     (refused without `--allow-rollback`, naming the file).
-  - Not detected today: the restore of the whole database to an earlier consistent point while no
-    server runs (stop, restore, start), by `audit verify`, `audit verify --full` or `admin
-    verify-audit`, with or without the checkpoint key; the next checkpoint then certifies the
+  - Not detected today without `audit.anchor_publication.dir`: the restore of the whole database to
+    an earlier consistent point while no server runs (stop, restore, start), by `audit verify`,
+    `audit verify --full` or `admin verify-audit`, with or without the checkpoint key; the next checkpoint then certifies the
     shorter trail. Events written after the newest exported anchor are not covered by it.
   - Data or access: revocations, role changes and secret changes made after the restore point are
     undone with the trail, and nothing in the database shows it; the guarantee that the audit
     trail cannot be rolled back without notice does not hold on PostgreSQL.
-  - Workaround: restrict who can restore or overwrite the PostgreSQL database; run `admin audit
-    export-checkpoint` on a schedule and keep the files on another volume or write-once media (a
-    snapshot of the database volume must not also roll the anchors back); the table in
+  - Workaround: set `audit.anchor_publication.dir` to a directory on another volume than the
+    database (one shared directory for several replicas, a persistent volume on Kubernetes) and
+    copy it off the host or onto write-once media (a snapshot of the database volume must not also
+    roll the anchors back); restrict who can restore or overwrite the PostgreSQL database. Without
+    the key, run `admin audit export-checkpoint` on a schedule into such a directory instead; the table in
     [audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 8 ("Whole-trail
     rollback") lists what is and is not detected.
   - Tracked: [#5016](https://github.com/keyorixhq/keyorix/issues/5016). Fix trigger: ADR-127
@@ -139,19 +144,39 @@ The status of every runbook gap, with the command or test that proves it, is in
     place, option (a), was rejected). How `admin restore` and `accept-loss` read those anchors,
     built before publication, is [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md)
     (option (b) accepted 2026-12-06). **Built:** `admin audit accept-loss --anchor-dir <dir>` and
-    `admin restore --anchor-dir <dir>` (both repeatable), ADR-129 §5.2-§5.4. **Not built:** the
-    configuration key `audit.anchor_publication.dir` (so no directory is read unless you pass it),
-    publication by the server, the server's read at start (so a server restored with
-    `--allow-rollback` past an anchor still starts `VALID`), and `admin verify-audit --anchor-dir`
-    (remaining work: [#5249](https://github.com/keyorixhq/keyorix/issues/5249)).
+    `admin restore --anchor-dir <dir>` (both repeatable), ADR-129 §5.2-§5.4; since
+    [#5249](https://github.com/keyorixhq/keyorix/issues/5249) also the configuration key
+    `audit.anchor_publication.dir`, publication by the server (ADR-127 step 2), the server's read at
+    start and on full verification (step 3), `admin verify-audit --anchor-dir` (step 4) and the
+    Amendment 1 A1.4 enable marker. **Not built:** a Helm chart value that puts the directory on a
+    persistent volume ([#5255](https://github.com/keyorixhq/keyorix/issues/5255)).
   - Today: on PostgreSQL `accept-loss` reads the directories you pass with `--anchor-dir` (fill
     them with scheduled `admin audit export-checkpoint --output <dir>/<new name>.json` runs; one
     directory per replica, each passed) and any file you pass with `--anchor`; `admin restore`
     reads the witness earlier restores left beside the key files and the directories you pass with
     `--anchor-dir`, authenticating each anchor with the archive's own checkpoint key (an anchor
-    signed under a later key epoch, after `rotate-kek`, is listed and not counted); `audit verify`
-    and `admin verify-audit` see a rollback only through an `--anchor` file. Events written after
-    the newest export are not covered.
+    signed under a later key epoch, after `rotate-kek`, is listed and not counted); without
+    `audit.anchor_publication.dir`, `audit verify` sees a rollback only through a running server,
+    and `admin verify-audit` only through `--anchor` or `--anchor-dir`. Events written after the
+    newest export are not covered.
+  - With anchor publication on (`audit.anchor_publication.dir`, ADR-127 §5 and A1.4): every
+    checkpoint is also written into the directory as an `export-checkpoint` file (a failed write
+    is logged as `SECURITY` and never fails the checkpoint). At start the server refuses a missing
+    or unreadable directory, publishes a catch-up anchor for the newest checkpoint and records
+    `system.audit_anchor_publication_enabled` once. A start or full verification that finds the
+    trail behind the newest anchor that authenticates, or a different event at that anchor's
+    head, reads `BROKEN`, and the server then refuses to checkpoint. So does an anchor signed under
+    the current key and a seal list the database does not hold (the database was restored to a copy
+    from before an `accept-loss` or `repair-row`). If the marker is in the trail and the directory holds no anchor, the verdict is
+    `BROKEN` ("anchor publication has been on since audit event #N") and nothing is published into
+    the empty directory until an anchor is copied back. An unreadable directory, or one where no
+    anchor authenticates, reads `not_proven`. Offline, `admin verify-audit --anchor-dir <dir>
+    --checkpoint-key-file <key>` checks the same directory with every server stopped. Not covered:
+    events written after the newest checkpoint; a snapshot that rolls back the directory together
+    with the database (same volume or whole host, A1.3 row 1); with a local directory per replica,
+    a rollback to a point between two replicas' newest anchors is caught only by the replica that
+    holds the newer one (A1.3 row 2); a pod-local directory is lost with the pod (A1.3 row 3,
+    #5255); with the key unset, `admin validate --posture` says "audit anchor publication is off".
   - Several replicas (ADR-127 Amendment 1 A1.3, ADR-129 §5.5): the admin commands run on one host
     with every server stopped and do not fetch other hosts' files. With one shared directory (NFS,
     RWX volume, or a sync job into one place) that host sees every anchor. With a local directory
@@ -172,7 +197,14 @@ The status of every runbook gap, with the command or test that proves it, is in
     `TestAdminRestore_AnchorDir_MaxOfAllReferences`,
     `TestAdminRestore_AllowRollback_LeavesAnchorsAndPrintsAcceptLossHint` and
     `TestAdminRestore_AnchorDir_FailClosedCases` in `server/admin`, on SQLite and PostgreSQL; the
-    container drill leg is pending the e2e VM.
+    container drill leg is pending the e2e VM. Anchor publication:
+    `TestRollbackProof_WholeSnapshotRestored_DetectedWithAnchorDir`,
+    `TestRollbackProof_WholeSnapshotRestoredThenReplayed_DetectedWithAnchorDir`,
+    `TestAnchorRead_MarkerWithoutAnchors_Broken`, `TestAnchorEnable_PreExistingTrail_CatchUpAndMarkerOnce`
+    `TestAnchorPublish_FailureNeverFailsCheckpoint` and `TestAnchorDir_SnapshotRollback_Broken`
+    (the `--anchor-dir` reader) in `internal/auditverify`, on SQLite and PostgreSQL; the
+    `admin verify-audit --anchor-dir` command end to end:
+    `TestVerifyAudit_AnchorDir_WholeFileRollback_Broken` in `server/admin` (SQLite file).
 - **An older binary's `encryption rotate --confirm` still succeeds against a newer database.** The
   database's schema-epoch check stops an older server and `admin migrate`, but not the rotation
   command: a v0.96.x `keyorix-server admin encryption rotate --confirm` against a v0.97 database

@@ -442,6 +442,7 @@ func (c *KeyorixCore) applyAuditStateToReport(r *AuditVerifyReport, st *auditVer
 		r.Status = AuditVerifyStatusValid
 	}
 	r.Valid = r.Status == AuditVerifyStatusValid
+	c.applyAuditAnchorToReport(r)
 }
 
 // VerifyAuditChainIncremental backs GET /audit/verify and gRPC VerifyAuditChain:
@@ -454,7 +455,7 @@ func (c *KeyorixCore) VerifyAuditChainIncremental(ctx context.Context) (*AuditVe
 		if err != nil {
 			return nil, err
 		}
-		return fullAuditVerifyReport(v), nil
+		return c.withAuditAnchor(fullAuditVerifyReport(v)), nil
 	}
 	st, stReason, err := c.loadAuditVerifyState(ctx)
 	if err != nil {
@@ -498,7 +499,7 @@ func (c *KeyorixCore) AuditVerificationStatus(ctx context.Context) (*AuditVerify
 		if err != nil {
 			return nil, err
 		}
-		return fullAuditVerifyReport(v), nil
+		return c.withAuditAnchor(fullAuditVerifyReport(v)), nil
 	}
 	st, stReason, err := c.loadAuditVerifyState(ctx)
 	if err != nil {
@@ -568,6 +569,7 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 	if err != nil {
 		return nil, false, err
 	}
+	c.writeAuditAnchorMarkerAfterCheckpoint(ctx)
 	return newCP, true, nil
 }
 
@@ -576,6 +578,9 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 // is non-nil when this call recorded a new sticky failure.
 func (c *KeyorixCore) writeIncrementalCheckpointLocked(ctx context.Context, st *auditVerifyState) (cp *models.AuditCheckpoint, newFailure *auditVerifyFailure, err error) {
 	now := c.now()
+	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+		return nil, nil, err
+	}
 	t, err := c.auditTailCheck(ctx, 0, true)
 	if err != nil {
 		return nil, nil, err
@@ -898,7 +903,7 @@ func (c *KeyorixCore) runAuditFullVerification(parent context.Context, id string
 		err = errors.New("another replica started a full audit verification at the same time")
 	}
 	if err == nil {
-		rep = fullAuditVerifyReport(v)
+		rep = c.withAuditAnchor(fullAuditVerifyReport(v))
 	}
 	finished := c.now()
 	uerr := c.updateAuditVerifyState(ctx, func(st *auditVerifyState) *auditVerifyFailure {

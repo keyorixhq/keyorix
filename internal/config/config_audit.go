@@ -20,6 +20,17 @@ type AuditConfig struct {
 	// location once instead of remembering the flag on every offline
 	// verification run.
 	OfflineAnchorPath string `yaml:"offline_anchor_path"`
+	// AnchorPublication publishes each signed checkpoint as an
+	// export-checkpoint file and reads the newest one back at start and on
+	// full verification (ADR-127 §5, Amendment 1). Off when Dir is empty.
+	AnchorPublication AnchorPublicationConfig `yaml:"anchor_publication"`
+}
+
+// AnchorPublicationConfig is audit.anchor_publication (ADR-127).
+type AnchorPublicationConfig struct {
+	// Dir is an existing absolute directory, ideally on a volume the
+	// database's backups and snapshots do not cover.
+	Dir string `yaml:"dir"`
 }
 
 // CheckpointNotaryConfig configures external-notary anchoring of audit checkpoints.

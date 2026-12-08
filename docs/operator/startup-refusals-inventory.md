@@ -177,6 +177,7 @@ network or availability error (then 75): the storage factory, the migration fami
 | C | main.go:1281 | `connector(s) with unresolvable project binding` |
 | C | main.go:2940, 3110-3135 | `which this server binary was not built with` (no-cloud build tags) |
 | C | main.go:2990 | `audit.checkpoint_notary` |
+| C | wire_audit_anchor.go (auditanchor.CheckAtStart) | `audit.anchor_publication.dir` (missing, not a directory, unreadable, catch-up or marker write failed) |
 | C | pooler: database_pooler.go:60-100 | pooler / native_read_pool_max misuse (see HA) |
 
 ### Keys and secrets files
