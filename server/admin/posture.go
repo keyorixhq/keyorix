@@ -130,6 +130,9 @@ func runAdminValidatePosture(cfg *config.Config, configPath string) error {
 		if err := collectSSOOnlyAdminPosture(ctx, coreService, report); err != nil {
 			return err
 		}
+		if err := collectSSOAdminLocalLoginPosture(ctx, coreService, report); err != nil {
+			return err
+		}
 		if err := collectAdminMFAPosture(ctx, inGrace, coreService, report); err != nil {
 			return err
 		}
@@ -138,7 +141,7 @@ func runAdminValidatePosture(cfg *config.Config, configPath string) error {
 		return nil
 	})
 	if dbErr != nil {
-		report.deviate("database", fmt.Sprintf("posture check could not query the database, so the require-MFA, SSO-only, admin-MFA, break-glass review and legacy role grant checks and the enable_file_permission_check grace-period check were NOT evaluated: %v", dbErr))
+		report.deviate("database", fmt.Sprintf("posture check could not query the database, so the require-MFA, SSO-only, SSO admin local sign-in, admin-MFA, break-glass review and legacy role grant checks and the enable_file_permission_check grace-period check were NOT evaluated: %v", dbErr))
 	}
 	collectInsecureSettingsPosture(cfg, explicit, report)
 	collectStartupValidationStatePosture(cfg, fileGraceKnown, fileEnforcedSince, report)
@@ -753,6 +756,22 @@ func collectSSOOnlyAdminPosture(ctx context.Context, coreService *core.KeyorixCo
 		"Remedy: create a local break-glass administrator, a password account no identity provider manages "+
 		"(keyorix user create, then keyorix rbac assign-role with the administrator role), and keep its credentials offline.%s",
 		strings.Join(names, ", "), recovery))
+	return nil
+}
+
+// collectSSOAdminLocalLoginPosture warns (JIT-OFFB-LOCAL-LOGIN-1, NA-3 b) about
+// every SSO-linked global administrator: unlike every other sso: account it
+// keeps local sign-in as the break-glass, so disabling it at the IdP does not
+// end that sign-in. Same text as the startup notice. A WARN, not a deviation:
+// it is the chosen design, the operator only has to know who these are.
+func collectSSOAdminLocalLoginPosture(ctx context.Context, coreService *core.KeyorixCore, report *postureReport) error {
+	admins, err := coreService.ListSSOAdminsWithLocalLogin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list SSO-linked administrators: %w", err)
+	}
+	if w := core.SSOAdminLocalLoginWarning(admins); w != "" {
+		report.warn(w)
+	}
 	return nil
 }
 
