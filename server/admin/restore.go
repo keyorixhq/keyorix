@@ -186,6 +186,14 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("admin restore does not support storage type %q", cfg.Storage.Type)
 	}
 
+	// Before the lock: the lock file is created beside the database, so an
+	// --anchor-dir equal to the database directory must be refused first.
+	if !restoreRecover {
+		if err := refuseRestoreIntoAnchorDirs(cfg); err != nil {
+			return err
+		}
+	}
+
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
