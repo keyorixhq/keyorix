@@ -9,7 +9,9 @@ export default defineConfig({
     // default `pnpm test:e2e` never silently tries to run them against mocks.
     // e2e/demo/ (DEMO-E2E-1) is the same kind of suite: real-backend demo journeys
     // (playwright.config.real.ts with KEYORIX_E2E_TEST_DIR), excluded for the same reason.
-    testIgnore: ['real/**', 'demo/**'],
+    // e2e/walk/ (DEMO-UI-WALK) is the demo presenter's UI walk (playwright.config.walk.ts): it
+    // needs a seeded demo server and KEYORIX_WALK_STATE_ENV, so it is excluded here as well.
+    testIgnore: ['real/**', 'demo/**', 'walk/**'],
     fullyParallel: true,
     forbidOnly: !!process.env.CI,
     retries: process.env.CI ? 2 : 0,
