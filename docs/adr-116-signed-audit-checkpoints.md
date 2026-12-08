@@ -6,7 +6,14 @@
 all ten open questions on 2026-10-23 and approved implementation to start
 with the status staying Proposed; the answers and their binding conditions are
 under "Decisions (Andrei, 2026-10-23)". The ADR moves out of Proposed only
-through the normal ADR process. Nothing in this ADR is implemented.
+through the normal ADR process. **What this ADR decides is not implemented** (checked against
+origin/main on 2026-12-08): the hybrid Ed25519 + ML-DSA-65 checkpoint statements, the standalone
+offline verifier `keyorix-verify` and the public-key verification of key transitions. **What
+already ships is the ADR-029 predecessor, not this ADR:** KEK-derived HMAC-signed checkpoints,
+`keyorix audit checkpoint`, `keyorix-server admin audit export-checkpoint` (and
+`export-checkpoint-key`) and `admin verify-audit --anchor <file> --checkpoint-key-file <key>`. They
+are exercised by `scripts/drills/backup-restore.sh`. Verifying them needs the HMAC key, which is
+limit 1 of the Context below.
 
 Design detail, formats, verifier rules and the commit plan:
 `docs/design-rd-audit-ckpt.md`. Demo script (against the future CLI, not
