@@ -14,9 +14,9 @@ example `v0.96.1`) throughout.
       after the draft was written is not in it).
 - [ ] `main` is green: `gh run list --branch main --limit 5`.
 - [ ] Mutation check on the security packages (`./internal/crypto` alone takes over
-      20 minutes on a laptop and `./internal/auditverify` about 10; the seven packages
-      in the table below take about 9 minutes together, so plan for under an hour in
-      total, and run the packages one at a time; the weekly mutation run is stopped as of 2026-10-23 and would only cover
+      20 minutes on a laptop and `./internal/auditverify` about 11; the seven packages
+      in the first table below take about 9 minutes together and netutil 5 more, so plan for
+      over 45 minutes in total (solewriter not timed, see below), and run the packages one at a time; the weekly mutation run is stopped as of 2026-10-23 and would only cover
       `internal/core` and `internal/storage/store`):
       `GOMAXPROCS=2 gremlins unleash --workers 2 ./internal/crypto` and the same for
       `./internal/keyfiles`, `./internal/securefiles`, `./internal/recoverykey` and
@@ -45,6 +45,25 @@ example `v0.96.1`) throughout.
       | `internal/core/rules` | 2 | 1 min 43 s | 109 | 2 (equivalent) | 9 | 98.19% |
       | `internal/identity` | 2 | 10 s | 8 | 0 | 1 | 100% |
 
+      Measured 2026-12-08 (RELEASE-TAILS-3; same kind of machine, one Apple Silicon Mac,
+      darwin/arm64, shared with other sessions, `origin/main` `5cb31c93a`, gremlins `dev`,
+      `GOFLAGS=` empty, `--workers 2 --timeout-coefficient 10`, no Postgres DSN; again
+      measurements on one machine, not benchmarks):
+
+      | Package | Workers | Wall time | Killed | Lived | Not covered | Efficacy |
+      |---|---|---|---|---|---|---|
+      | `internal/netutil` | 2 | 5 min 21 s | 191 (4 timed out, not counted) | 13 | 24 | 93.63% |
+      | `internal/auditverify` | 2 | 11 min 29 s | 500 | 14 | 60 | 97.28% |
+      | `internal/solewriter` | 2 | not measured | | | | |
+
+      Both measured packages are **below** the values recorded on 2026-10-23 (netutil 100%,
+      auditverify 99.55%); netutil's survivors are in `mysqlguard.go`, `mysqlguard_tls.go`
+      and `respguard.go`. This checklist's rule (not lower than the last recorded value)
+      is therefore not met on `main` for these two packages until the survivors are
+      killed or listed as equivalent. `internal/solewriter` could not be timed: a mutant
+      made one `solewriter.test` process grow to 6 GB RSS and it was killed by the
+      machine's per-process limit; the unmutated test passes in 0.03 s.
+
       The two `securefiles` survivors are the fsync error returns of
       `SecureWriteFileSync` and `SecureCreateFileSync`: no write can pass open,
       chmod and write and then fail fsync on macOS (fsync on a FIFO succeeds
@@ -57,9 +76,11 @@ example `v0.96.1`) throughout.
       wall, so the old "about 4 minutes for all" claim was wrong for that package
       alone. It did not run the other packages (keyfiles, securefiles, recoverykey,
       evidencesink, netutil, serverguard, solewriter, core/rules, identity,
-      auditverify). Of those, netutil and solewriter have no measured wall time
-      in this checklist, and the table above is the only measured set, so
-      "under an hour in total" is an estimate until each has been timed.
+      auditverify). Every package except solewriter now has a measured wall time.
+      The measured ones other than crypto add up to about 25 minutes (8 min 10 s
+      for the first table with keyfiles at 1 min 49 s, plus netutil and
+      auditverify); with crypto's 20+ minutes that is over 45 minutes, and
+      solewriter is not in that sum.
 
       Running one package fast (commands that worked on that Mac):
       - `GOMAXPROCS=2 gremlins unleash --workers 2 --timeout-coefficient 10 -o <file>.json ./internal/<pkg>`
@@ -267,12 +288,15 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
 - Helm install on a cluster, multi-replica rollout and the container and kind variants of
   the upgrade drill: pending e2e VM. The native upgrade drill from PREV
   (`scripts/drills/upgrade.sh`, SQLite and PostgreSQL) runs on a laptop; its last
-  recorded run is v0.96.3 to v0.97.0 in `docs/operator/drill-upgrade.md`. With PREV
-  v0.97.0 or newer its SQLite rollback leg (`upgrade.sqlite` in the RC gate) is red until
-  [#5237](https://github.com/keyorixhq/keyorix/issues/5237) is fixed: the v0.97.0
-  binary refuses the in-place `--overwrite-existing` restore the script uses. The
-  PostgreSQL leg and both backup-restore legs pass. Do not read that red as a product
-  defect, and do not sign off the RC with it.
+  recorded run is v0.97.0 to main in `docs/operator/drill-upgrade.md`. The SQLite
+  rollback leg (`upgrade.sqlite` in the RC gate) was red with PREV v0.97.0 because the
+  v0.97.0 binary refuses the in-place `--overwrite-existing` restore the script used
+  ([#5237](https://github.com/keyorixhq/keyorix/issues/5237)); #5247 fixed the drill,
+  which now expects that refusal and restores into a fresh data directory instead. Run
+  on 2026-12-08 against `origin/main` (`5cb31c93a`) with PREV v0.97.0 (built from the
+  tag, `2695b6f52`), natively on one Mac, `scripts/drills/upgrade.sh` on SQLite ended
+  `UPGRADE DRILL PASSED`. The `upgrade.sqlite` leg therefore needs no special reading
+  for PREV v0.97.0; a red there is a real failure. Other PREV values were not run.
 - linux/arm (armv7) and linux/arm64 *running*: only compile-checked (`scripts/edge/cross-build.sh`).
 - `keyorix-operator` has no version stamp and no SBOM, and is not in `make release`
   (it ships only as an image built by `docker-publish.yml`).
