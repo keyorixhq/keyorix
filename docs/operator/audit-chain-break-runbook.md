@@ -608,9 +608,10 @@ after the break is not notarised: decide soon.
    `--allow-rollback` the restore never moves or deletes an anchor: the newer anchors stay, and
    the warning says `the anchors in <dir> certify N events beyond this archive: after the
    restore, accept the loss with admin audit accept-loss`. Do that next (option 3, naming the
-   anchor's head as the truncation): until servers read anchors at start (not built, ADR-127
-   step 3) the restored server reads `VALID` on its own, and the next `accept-loss` or `admin
-   restore` with the directory sees the anchors above the database.
+   anchor's head as the truncation): a server started on the restored database with
+   `audit.anchor_publication.dir` set to that directory reads `BROKEN` at start (ADR-127 step 3);
+   without the key it reads `VALID` on its own, and only the next `accept-loss` or `admin restore`
+   with the directory sees the anchors above the database.
 3. **Seal the loss and continue** (`keyorix-server admin audit accept-loss`). The loss is
    accepted with the checkpoint key and recorded in the chain, in a signed seal record and in the
    signed verification state. Checkpoints resume for the rows written from then on. The chain
@@ -693,9 +694,10 @@ after the break is not notarised: decide soon.
      refuses, naming the path. A file that claims the current key version but authenticates
      under no seal list the database holds refuses as a rollback (or an altered file). The
      command never writes there: after `--confirm` it prints `export a fresh anchor into <dir>
-     now`, because until you do the newest anchor is from before this seal. The configuration
-     key `audit.anchor_publication.dir` (ADR-127) does not exist yet, so a directory is read only
-     when you pass it.
+     now`, because until you do the newest anchor is from before this seal. With
+     `audit.anchor_publication.dir` (ADR-127) set to that directory, the server publishes a fresh
+     anchor with its next checkpoint after the seal; export one by hand only without the key or
+     if you need it before that checkpoint. This command still reads a directory only when you pass it.
 
    Afterwards:
 
@@ -856,13 +858,16 @@ after the break is not notarised: decide soon.
   until proven otherwise, and compare the trail with such an anchor before you confirm.
 
   On PostgreSQL there is no high-water witness file: after a whole-database restore made while
-  no server runs, `audit verify`, `audit verify --full` and `admin verify-audit` read `VALID`.
+  no server runs, `audit verify`, `audit verify --full` and `admin verify-audit` read `VALID`
+  unless `audit.anchor_publication.dir` is set (the server reads the newest anchor at start) or
+  `admin verify-audit --anchor-dir` is given.
   `accept-loss` reads the anchor directories you pass with `--anchor-dir` (step 6 of
   `scripts/drills/accept-loss.sh` runs this on PostgreSQL), and so does `admin restore` (section
   7, option 2). See [known-limitations.md](known-limitations.md), "PostgreSQL has no audit
-  high-water witness". Publication by the server and its read at start are
-  designed in [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) and
-  [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) and not built (#5016).
+  high-water witness". Publication by the server and its read at start
+  ([ADR-127](../adr-127-published-audit-anchors-rollback-detection.md)) are built since #5249;
+  the restore and `accept-loss` readers follow
+  [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md).
 - An acceptance left unfinished and then a `rotate-kek` or `migrate-provider`: the key change
   does not complete while the seal is pending (nothing is signed against an untrusted seal
   list). Re-run `accept-loss` with the new key, without `--confirm`, then complete it with the
