@@ -84,14 +84,14 @@ func TestVerifyReleaseCommand_ExitCodes(t *testing.T) {
 			t.Fatalf("exit %d, stderr %q", code, errs)
 		}
 		for _, s := range []string{out, errs} {
-			if strings.ContainsAny(s, "\x1b\r\u009b‮") {
+			if strings.ContainsAny(s, "\x1b\r\u009b\u202e") {
 				t.Errorf("output carries a raw control character from a file name: %q", s)
 			}
 		}
 	})
 	t.Run("C1 control and bidi override in an extra file name are not echoed raw", func(t *testing.T) {
 		dir := releaseDirForTest(t)
-		name := "a\u009b2J‮gpj.exe"
+		name := "a\u009b2J\u202egpj.exe"
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func TestVerifyReleaseCommand_ExitCodes(t *testing.T) {
 			t.Fatalf("exit %d, stderr %q", code, errs)
 		}
 		for _, s := range []string{out, errs} {
-			if strings.ContainsAny(s, "\u009b‮") {
+			if strings.ContainsAny(s, "\u009b\u202e") {
 				t.Errorf("output carries a raw C1/bidi character from a file name: %q", s)
 			}
 		}

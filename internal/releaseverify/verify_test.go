@@ -234,7 +234,7 @@ func TestVerify_ManifestProblems(t *testing.T) {
 		{"CRLF", good + "  keyorix_linux_amd64\r\n", "control"},
 		{"NUL in name", good + "  keyorix\x00x\n", "control"},
 		{"C1 control (single-byte CSI) in name", good + "  a\u009b2J\n", "control"},
-		{"bidi override in name", good + "  a‮gpj.exe\n", "control"},
+		{"bidi override in name", good + "  a\u202egpj.exe\n", "control"},
 		{"no-break space in name", good + "  a b\n", "control"},
 		{"truncated mid-line", good + "  keyorix_linux_amd64\n" + good[:20], "line too short"},
 		{"lists itself", good + "  checksums.txt\n", "lists itself"},
