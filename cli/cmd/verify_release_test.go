@@ -73,6 +73,48 @@ func TestVerifyReleaseCommand_ExitCodes(t *testing.T) {
 			t.Fatalf("exit %d, stderr %q", code, errs)
 		}
 	})
+	t.Run("escape sequence in an extra file name is not echoed raw", func(t *testing.T) {
+		dir := releaseDirForTest(t)
+		name := "x\x1b[1A\x1b[2K\rCHECKSUMS OK: 2 files match checksums.txt.\x1b[8m"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errs := runVerifyReleaseForTest(t, dir)
+		if code != exitFailure {
+			t.Fatalf("exit %d, stderr %q", code, errs)
+		}
+		for _, s := range []string{out, errs} {
+			if strings.ContainsAny(s, "\x1b\r\u009b‮") {
+				t.Errorf("output carries a raw control character from a file name: %q", s)
+			}
+		}
+	})
+	t.Run("C1 control and bidi override in an extra file name are not echoed raw", func(t *testing.T) {
+		dir := releaseDirForTest(t)
+		name := "a\u009b2J‮gpj.exe"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errs := runVerifyReleaseForTest(t, dir)
+		if code != exitFailure {
+			t.Fatalf("exit %d, stderr %q", code, errs)
+		}
+		for _, s := range []string{out, errs} {
+			if strings.ContainsAny(s, "\u009b‮") {
+				t.Errorf("output carries a raw C1/bidi character from a file name: %q", s)
+			}
+		}
+	})
+	t.Run("a plain non-ASCII name is still shown readably", func(t *testing.T) {
+		dir := releaseDirForTest(t)
+		if err := os.WriteFile(filepath.Join(dir, "größe"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, _ := runVerifyReleaseForTest(t, dir)
+		if code != exitFailure || !strings.Contains(out, "größe") {
+			t.Fatalf("exit %d, stdout %q", code, out)
+		}
+	})
 	t.Run("missing directory exits 1", func(t *testing.T) {
 		if code, _, errs := runVerifyReleaseForTest(t, filepath.Join(t.TempDir(), "absent")); code != exitFailure || !strings.Contains(errs, "NOT VERIFIED") {
 			t.Fatalf("exit %d, stderr %q", code, errs)

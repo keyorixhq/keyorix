@@ -233,11 +233,16 @@ be read or parsed, fails the whole run.
 constant time with the digest `checksums.txt` lists for it. It fails on: a different
 digest, a listed file that is absent, a file in the directory that is not listed, a name
 listed twice (also when only the letter case differs), a name that is absolute, contains
-`/` or `\`, is `.` or `..`, or contains a space or control character, a digest that is not
-64 lowercase hex characters, a blank line, and any file, or `checksums.txt` itself, that
-is a symlink. The order of lines in `checksums.txt` does not matter. `checksums.txt.sig`,
-`.pem`, `.sigstore.json` and `.bundle` may sit in the directory without being listed (they
-sign `checksums.txt`, so it cannot list them).
+`/` or `\`, is `.` or `..`, or contains a space or any non-printable character (control
+characters, including the C1 range, and format characters such as the right-to-left
+override), a digest that is not 64 lowercase hex characters, a blank line, and any file,
+or `checksums.txt` itself, that is a symlink. The order of lines in `checksums.txt` does
+not matter. `checksums.txt.sig`, `.pem`, `.sigstore.json` and `.bundle` may sit in the
+directory without being listed (they sign `checksums.txt`, so it cannot list them).
+Any other file counts as unlisted, so remove a `.DS_Store` that Finder left in the
+directory before you run the check. File names in the output are shown Go-quoted when
+they contain a non-printable character, so a name in the directory cannot rewrite the
+verdict on your terminal.
 
 **What it does not prove.**
 

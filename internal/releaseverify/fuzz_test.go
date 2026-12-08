@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // FuzzParseChecksums: the parser must never panic, and whatever it accepts must be
@@ -32,6 +33,13 @@ func FuzzParseChecksums(f *testing.F) {
 			t.Fatal("accepted a manifest with no entries")
 		}
 		seen := map[string]bool{}
+		for _, e := range entries {
+			for _, r := range e.Name {
+				if !unicode.IsPrint(r) || unicode.Is(unicode.Bidi_Control, r) {
+					t.Fatalf("accepted name %q with non-printable or bidi-control rune %U", e.Name, r)
+				}
+			}
+		}
 		var canon strings.Builder
 		for _, e := range entries {
 			if err := checkName(e.Name); err != nil {

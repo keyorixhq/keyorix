@@ -16,7 +16,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -42,7 +45,8 @@ type Entry struct {
 //   - an empty file, blank lines, CRLF line ends, uppercase or short digests
 //   - the binary-mode form ("<hex> *name") and any other separator
 //   - a name that is empty, absolute, contains a path separator, ".", "..",
-//     a space, a control character or a backslash (so no path traversal)
+//     a space, a backslash (so no path traversal) or a rune that is not printable
+//     (C0/C1 controls, DEL, format characters such as bidi overrides, non-ASCII spaces)
 //   - a repeated name, including one that differs only by letter case (two files
 //     that collide on a case-insensitive file system)
 //
@@ -137,9 +141,37 @@ func checkName(name string) error {
 		return fmt.Errorf("file name %q contains ':'", name)
 	}
 	for _, r := range name {
-		if r < 0x20 || r == 0x7f || r == ' ' || r == 0xfffd {
-			return fmt.Errorf("file name %q contains a space, control or invalid character", name)
+		if r == ' ' || !isPlainRune(r) {
+			return fmt.Errorf("file name %q contains a space, control, non-printable, bidirectional-control or invalid character", name)
 		}
 	}
 	return nil
+}
+
+// isPlainRune reports whether r is safe to print to a terminal as it is: a
+// printable rune that is not a bidirectional control. It rejects C0 and C1
+// controls (U+009B is a one-byte CSI), DEL, Unicode format characters such as
+// U+202E, non-ASCII spaces and U+FFFD (what invalid UTF-8 decodes to).
+func isPlainRune(r rune) bool {
+	return r != utf8.RuneError && unicode.IsPrint(r) && !unicode.Is(unicode.Bidi_Control, r)
+}
+
+// Quote returns s unchanged when every rune is plain (see isPlainRune) and a
+// Go-quoted, escaped form otherwise. Anything built from file names or OS errors
+// goes through it before it is printed, so a name in the directory being checked
+// cannot move the cursor, erase lines or hide text on the operator's terminal.
+func Quote(s string) string {
+	if utf8.ValidString(s) {
+		plain := true
+		for _, r := range s {
+			if !isPlainRune(r) {
+				plain = false
+				break
+			}
+		}
+		if plain {
+			return s
+		}
+	}
+	return strconv.QuoteToGraphic(s)
 }

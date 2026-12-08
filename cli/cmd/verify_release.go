@@ -43,23 +43,26 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 	}
 	dir := args[0]
 	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Checking %s against %s ...\n", dir, releaseverify.ChecksumsFile)
+	// Names, details and OS errors come from the directory being checked, which is
+	// exactly what this command distrusts: print them only through Quote so they
+	// cannot carry terminal escapes that redraw or hide the verdict.
+	_, _ = fmt.Fprintf(out, "Checking %s against %s ...\n", releaseverify.Quote(dir), releaseverify.ChecksumsFile)
 
 	res, err := releaseverify.Verify(dir)
 	if res != nil {
 		for _, f := range res.Files {
 			if f.Status == releaseverify.StatusOK {
-				_, _ = fmt.Fprintf(out, "  ok        %s\n", f.Name)
+				_, _ = fmt.Fprintf(out, "  ok        %s\n", releaseverify.Quote(f.Name))
 			} else {
-				_, _ = fmt.Fprintf(out, "  %-9s %s: %s\n", f.Status, f.Name, f.Detail)
+				_, _ = fmt.Fprintf(out, "  %-9s %s: %s\n", f.Status, releaseverify.Quote(f.Name), releaseverify.Quote(f.Detail))
 			}
 		}
 	}
 	if err != nil {
 		if ve, ok := errors.AsType[*releaseverify.VerifyError](err); ok {
-			return withExitCode(exitFailure, fmt.Errorf("NOT VERIFIED: %s (%s). Do not install these files; download the release again", ve.Summary(), dir))
+			return withExitCode(exitFailure, fmt.Errorf("NOT VERIFIED: %s (%s). Do not install these files; download the release again", ve.Summary(), releaseverify.Quote(dir)))
 		}
-		return withExitCode(exitFailure, fmt.Errorf("NOT VERIFIED: %w", err))
+		return withExitCode(exitFailure, fmt.Errorf("NOT VERIFIED: %s", releaseverify.Quote(err.Error())))
 	}
 	_, _ = fmt.Fprintf(out, "CHECKSUMS OK: %d files match %s.\n", len(res.Files), releaseverify.ChecksumsFile)
 	_, _ = fmt.Fprintf(out, "SIGNATURE NOT VERIFIED: the signature of %s (this build has no Sigstore verifier). The files are the ones checksums.txt lists; that proves nothing about who made checksums.txt.\n", releaseverify.ChecksumsFile)
