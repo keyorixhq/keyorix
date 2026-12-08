@@ -3,7 +3,7 @@ Fill in chart values that older releases did not have. `helm upgrade
 --reuse-values` replaces this chart's values.yaml defaults with the OLD
 release's values, so a key added after that release (secureBaseline.*,
 web.hsts.*, web.trustedProxies, postgresql.runAsUser, auth.existingSecretKeys.*,
-externalDatabase.caSecret.*, server.keysSecret.*)
+externalDatabase.caSecret.*, server.keysSecret.*, audit.anchorPublication.*)
 is absent and `.Values.secureBaseline.enabled` is a nil-pointer error. Every
 template that reads such a key includes this first (`{{- include
 "keyorix.valuesDefaults" . -}}`; it renders nothing). Only a MISSING (or null)
@@ -19,6 +19,7 @@ SYNC with values.yaml: deploy/helm_reuse_values_test.go fails if they drift.
   "postgresql" (dict "runAsUser" 70 "migrateOwnership" false)
   "externalDatabase" (dict "caSecret" (dict "name" "" "key" "ca.crt"))
   "server" (dict "keysSecret" (dict "enabled" false "name" ""))
+  "audit" (dict "anchorPublication" (dict "enabled" false "mountPath" "/app/anchors" "existingClaim" "" "size" "1Gi" "storageClass" "" "accessMode" "ReadWriteOnce"))
 -}}
 {{- range $top, $sub := $defaults -}}
 {{- if not (kindIs "map" (get $v $top)) -}}{{- $_ := set $v $top (dict) -}}{{- end -}}

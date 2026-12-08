@@ -506,7 +506,7 @@ A server older than that release reports the chain broken (`docs/CONFIGURATION.m
 **e. A restored older state.** `admin restore` refuses an archive behind the host's
 `.audit-highwater-witness` file, the destination database, or the newest anchor in a directory
 passed with `--anchor-dir`, unless `--allow-rollback` is given, and then records an
-`admin.restore_rollback_override` event saying how many events behind it went. Search the
+`admin.restore_rollback_override` event naming the newest audit event this host knew of and the archive's own head (audit event ids skip, so the difference is not a count of events). Search the
 trail for that event, and ask who restored what.
 
 **f. A purge during a long online verification.** A retention purge takes no lock that a
