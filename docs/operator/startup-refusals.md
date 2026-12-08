@@ -1261,6 +1261,28 @@ storage.database.insecure_audit_skip_reads: true is refused while the compliance
 The list of compliance profiles is empty in this release, so the refusal cannot occur yet.
 Listed so it is not a surprise when the first profile ships.
 
+### Audit anchor directory missing or unreadable — from code
+
+```
+audit.anchor_publication.dir <dir> cannot be used: <cause> (the server never creates it: create it, or mount its volume, and start again)
+audit.anchor_publication.dir <dir> is not a directory
+audit.anchor_publication.dir: <cause> (an anchor directory that cannot be read is not treated as empty)
+audit.anchor_publication.dir: audit anchor catch-up: <cause>
+```
+
+**Match:** `audit.anchor_publication.dir`
+
+**Cause.** `audit.anchor_publication.dir` is set, and the directory is missing, is not a
+directory, or holds a file that cannot be read. The server does not start, because a volume
+that is not mounted must not silently turn off whole-trail rollback detection (ADR-127 §5.4).
+The last line means the audit trail could not be searched or written while the server
+recorded that publication is on (the `system.audit_anchor_publication_enabled` event).
+A directory the server can read but not write is not a refusal: the server starts, logs a
+`SECURITY:` line, and `audit verify` reports `not_proven` until it can publish.
+**Fix.** Create the directory, or mount its volume, and start again. To turn publication
+off, remove the key. An emptied directory is not a refusal: the server starts and reports
+the audit trail BROKEN. See [known-limitations](known-limitations.md).
+
 ### FIPS 140-only boot self-test failed — from code
 
 ```

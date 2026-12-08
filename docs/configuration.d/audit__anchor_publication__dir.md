@@ -36,10 +36,14 @@ lost with the pod.
   (`keyorix_audit_anchor_publication_failures_total`), and `audit verify`
   reports `not_proven` ("the newest checkpoint was not published since
   <time>") until a publication succeeds.
-- The first start with the key set writes a
-  `system.audit_anchor_publication_enabled` audit event and a catch-up anchor.
-  From then on an empty directory reads BROKEN (the anchors were removed, or the
-  wrong directory is mounted).
+- The first start with the key set publishes a catch-up anchor for the newest
+  existing checkpoint and then writes a `system.audit_anchor_publication_enabled`
+  audit event; a later start writes neither again. On a trail with no
+  checkpoint yet, the event follows the first published anchor. From then on an
+  empty directory reads BROKEN (the anchors were removed, or the wrong directory
+  is mounted), and the server publishes nothing into it while it does, so the
+  evidence survives restarts. After checking the trail offline, copy an
+  off-host anchor or an `admin audit export-checkpoint` file into it.
 - On PostgreSQL with the key unset, `admin validate --posture` prints an
   informational line that a whole-trail rollback is not detected.
 - Config file only. A change between two starts is audited by the settings diff.

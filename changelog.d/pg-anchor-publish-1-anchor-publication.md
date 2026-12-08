@@ -10,4 +10,8 @@
   refuses the start; a failed publication never refuses audit writes and is
   reported as `not_proven`. `admin verify-audit` takes a repeatable
   `--anchor-dir`, with the same semantics as `admin restore` and
-  `admin audit accept-loss`. See `docs/configuration.d/audit__anchor_publication__dir.md`.
+  `admin audit accept-loss`. On an existing trail the first start publishes a
+  catch-up anchor and writes a `system.audit_anchor_publication_enabled` event;
+  from then on an empty directory reads BROKEN. On PostgreSQL with the key unset,
+  `admin validate --posture` says a whole-trail rollback is not detected. See
+  `docs/configuration.d/audit__anchor_publication__dir.md`.

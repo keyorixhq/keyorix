@@ -11,7 +11,8 @@ const AuditAnchorPublicationSettingName = "audit.anchor_publication.dir"
 
 // validateAuditAnchorPublication checks the key's shape only: an absolute,
 // clean path. Whether the directory exists and can be read is a start
-// refusal (ADR-127 D2, server/audit_anchor_publication.go), checked against
+// refusal (ADR-127 D2, server/wire_audit_anchor.go via
+// internal/auditanchor.CheckAtStart), checked against
 // the file system at boot, not here.
 func validateAuditAnchorPublication(c *Config) error {
 	dir := c.Audit.AnchorPublication.Dir
