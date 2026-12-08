@@ -5,6 +5,7 @@ package main
 
 import (
 	"crypto/x509"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,18 @@ func TestObserveTransportCertificate_ACMEReadsTheServedLeaf(t *testing.T) {
 		}
 		if logs.Len() != 0 {
 			t.Fatalf("an unobservable state was logged: %q", logs.String())
+		}
+	})
+	t.Run("a source failure is not a state: fixed text, cause logged", func(t *testing.T) {
+		logs := captureACMELog(t)
+		o := observeTransportCertificate(tlsConfig(config.CertSourceACME, "keyorix.example.com"), "v0.99.0", false, func(string) (*x509.Certificate, error) {
+			return nil, errors.New("acme cache: entry keyorix.example.com does not decrypt with this server's key")
+		})
+		if l := onlyListener(t, o); l.Certificate != nil || l.Unobservable != "the certificate source returned an error (cause in the server log)" {
+			t.Fatalf("observation %+v, want the fixed text", o)
+		}
+		if !strings.Contains(logs.String(), "does not decrypt with this server's key") {
+			t.Fatalf("the source failure was not logged: %q", logs.String())
 		}
 	})
 	t.Run("no source registered: unobservable per listener, never a certificate", func(t *testing.T) {
