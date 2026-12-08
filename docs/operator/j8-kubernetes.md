@@ -117,7 +117,7 @@ keeps both out: `--set audit.anchorPublication.enabled=true` mounts a dedicated 
 (`<release>-keyorix-server-anchors`, kept on uninstall) at `/app/anchors` on the server pod
 and sets the key; `existingClaim`, `size`, `storageClass`, `accessMode` and `mountPath` tune
 it. The render fails when the claim is the bundled database's or the keys volume, when there
-is neither a claim nor a size, when `mountPath` overlaps another mount of the pod, or when
+is neither a claim nor a size, when `mountPath` is not a clean absolute path (no `.`, `..`, `//` or trailing `/`) or overlaps another mount of the pod, or when
 several replicas share a `ReadWriteOnce` claim (they need `ReadWriteMany`). It is off by
 default, so an upgrade changes nothing; turning it on restarts the server pod once and never
 touches the bundled database's volume. The chart cannot see that an external database shares
