@@ -2947,13 +2947,61 @@ Two SAML-only opt-outs, both off by default:
 ### Offboarding an SSO / JIT account
 
 **Disabling a user at the IdP, or deactivating them over SCIM, does not offboard a JIT or
-SSO-claimed account.** Its personal access tokens (PATs) and sessions stay valid until one
-of these happens:
+SSO-claimed account.** Do not tell a customer that SSO or SCIM "handles offboarding" for
+these accounts. What is true today:
 
-- a Keyorix administrator suspends, deactivates or deletes the user (below);
+- **SCIM-managed accounts are offboarded.** For an account SCIM provisioned, a SCIM
+  `active=false` or `DELETE` revokes every session and every PAT in the same transaction
+  (SCIM-3 and SCIM-4 in the threat model, pinned by `TestUpdateSCIMUser_DeactivateRevokesPATs`
+  and `TestDeprovisionSCIMUser_RevokesSessionAndPAT`). Nothing below applies to them.
+- **Group 1: `sso:` accounts are not SCIM-managed.** An account created just-in-time by an
+  SSO sign-in, or a native account claimed by one, carries `external_id`
+  `sso:<provider>:<sub>`. Every SCIM entry point refuses it (decision #3493), so a SCIM
+  deactivation or `DELETE` for it changes nothing and revokes nothing. This includes users
+  at a customer that runs SCIM, if they signed in through SSO before the SCIM push reached
+  them.
+- **Group 2: an SSO-only install gets no IdP-driven offboarding at all.** Nothing at the IdP
+  reaches Keyorix: there is no SCIM push, no back-channel logout, no single logout and no
+  scheduled re-check of the IdP account. Disabling the user at the IdP only stops their
+  *next* SSO sign-in. Sessions and PATs they already hold keep working.
+- **Group 3: an SSO-claimed native account keeps its local password.** Claiming writes only
+  `external_id`; the old password hash stays and the password login does not look at
+  `external_id`. A leaver who knew that password can sign in with it, and mint new sessions
+  and PATs, after the IdP has disabled them. Verified on 2026-12-08 against `main`: a native
+  user claimed through the SSO resolve step still passed `VerifyPasswordCredentials` with
+  the old password. (JIT-created accounts are not affected: they get a random password.)
+- **An IdP ending a session is not honoured.** Keyorix stores no IdP token or session id
+  (only the `id_token` of the code exchange is read, with no `offline_access` scope), so a
+  user logging out at the IdP, or an administrator killing their IdP session, does not end
+  the Keyorix session.
+
+For groups 1 to 3, the credentials stay valid until one of these happens:
+
+- a Keyorix administrator suspends, deactivates or deletes the user (below). This is the only
+  complete step: it blocks the local password login too, and revokes sessions and PATs;
 - each PAT reaches its own expiry (a PAT created without one never does);
-- the session lifetime ends. With `session.absolute_ttl` unset (the default) a session
-  can be refreshed indefinitely, so it is not a dependable bound; set it if you rely on it.
+- the session lifetime ends. `session.absolute_ttl` is **unset by default**, so a session can
+  be refreshed indefinitely. Set it (for example `session.absolute_ttl: "12h"`) if you rely
+  on a bound. It is the existing install-wide key and caps every session, native and SSO
+  alike; there is no SSO-only key yet (`sso.session_absolute_ttl` is only proposed, see
+  below). It bounds sessions only, not PATs and not the local password.
+
+What an operator must do today:
+
+1. Make "disable the account in Keyorix" a step of the leaver process, for every `sso:`
+   account (commands below). Do not rely on the IdP, or on SCIM, for these accounts.
+2. For a claimed native account there is no setting or command that removes its local
+   password while the user stays active: `keyorix user force-password-reset` is **not** a
+   mitigation (the user still authenticates and then sets a new password). Disable the
+   account to close the password path.
+3. Set `session.absolute_ttl`, and give PATs of SSO users short expiries.
+
+What is planned, none of it implemented yet (design:
+[jit-offboarding.md](design/jit-offboarding.md), follow-ups F1 to F4): a per-provider opt-in
+for SCIM to deactivate `sso:` accounts, an SSO session and PAT bound measured from the last
+IdP sign-in (`sso.session_absolute_ttl`, `sso.pat_max_idp_age`), refusing local login for
+`sso:` accounts, and OIDC back-channel logout. Each needs a product decision recorded in the
+design note (NA-1 to NA-3) before it is built.
 
 The inactivity sweep (`keyorix user suspend-inactive --days N`, `SuspendInactiveUsers`) is
 **not scheduled**: nothing in the server runs it (its only caller is the on-demand
@@ -2979,7 +3027,6 @@ keyorix user update --id <user-id> --active false
 #    API equivalent: PUT /api/v1/users/<user-id> with {"active": false}
 
 # 4. Or remove the account (soft delete; sessions and PATs are revoked in the same step).
-# 3. Or remove the account (soft delete; sessions and PATs are revoked in the same step).
 keyorix user delete --id <user-id> --force
 #    API equivalent: DELETE /api/v1/users/<user-id>
 ```

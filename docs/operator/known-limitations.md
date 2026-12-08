@@ -265,6 +265,42 @@ The status of every runbook gap, with the command or test that proves it, is in
     tokens before you reactivate it.
   - Tracked: `internal/core/INVARIANTS.d/INV-CORE-account-state-revocation-errors-reported.md`
     ("Not covered"). Fix trigger: none set.
+- **A native account claimed by an SSO sign-in keeps its local password, so a leaver can still
+  sign in with it.** When an SSO login matches an existing native account by verified email, only
+  `external_id` is written; the password hash stays, and the local password login checks the
+  active flag and account state but not `external_id`. Disabling the user at the IdP, or over
+  SCIM (SCIM refuses `sso:` accounts), does not stop that login.
+  - You see: nothing. The sign-in succeeds and mints a normal session; password reset requests
+    for external accounts are already refused, but login is not.
+  - Data or access: full access of the account (its roles) until a Keyorix administrator
+    suspends, deactivates or deletes it. Verified 2026-12-08 on `main`: a native user claimed
+    through the SSO resolve step still passed `VerifyPasswordCredentials` with the old password.
+    Accounts created just-in-time by SSO are not affected (random password).
+  - Workaround: disable the account in Keyorix as part of the leaver process
+    ([CONFIGURATION.md, "Offboarding an SSO / JIT account"](../CONFIGURATION.md#offboarding-an-sso--jit-account)).
+    `keyorix user force-password-reset` does not help: the user still authenticates and sets a
+    new password. There is no switch that removes the local password of an account that stays
+    active.
+  - Tracked: SCIM-7 in [scim-and-sso-accounts.md](../security/threat-models/scim-and-sso-accounts.md)
+    and BACKLOG `JIT-OFFBOARDING-GAP`; design in [jit-offboarding.md](../design/jit-offboarding.md)
+    (§1 group 3, follow-up F3 `JIT-OFFB-LOCAL-LOGIN-1`, needs product decision NA-3). Fix trigger:
+    none set.
+- **Ending a user's session at the IdP does not end their Keyorix session.** Keyorix keeps no IdP
+  token or session id (only the `id_token` of the code exchange is read, without
+  `offline_access`) and has no back-channel logout, single logout or CAEP receiver. This holds for
+  OIDC and SAML, and for SCIM-managed and `sso:` accounts alike: a user who logs out at the IdP,
+  or whose IdP session an administrator kills, stays signed in to Keyorix.
+  - You see: nothing; the Keyorix session and any PAT keep working.
+  - Data or access: until the session expires or is refreshed past its ceiling. `session.absolute_ttl`
+    is unset by default, so by default a session refreshes indefinitely. For a SCIM-managed
+    account a SCIM deactivate or delete still ends it at once; for an `sso:` account only a
+    Keyorix administrator can.
+  - Workaround: set `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
+    yet) and disable leavers in Keyorix.
+  - Tracked: SCIM-7 and BACKLOG `JIT-OFFBOARDING-GAP`; design in
+    [jit-offboarding.md](../design/jit-offboarding.md) (§2a row E5; option (b) back-channel logout,
+    follow-up F4 `JIT-OFFB-BCL-1`, only if a pilot IdP sends it; the IdP-login-age bound F1
+    `JIT-OFFB-FRESHNESS-1` bounds sessions without an IdP signal). Fix trigger: none set.
 
 ## Brute-force protection
 
