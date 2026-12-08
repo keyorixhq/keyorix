@@ -85,6 +85,7 @@ func (c *KeyorixCore) SeedAuditWatermark(ctx context.Context) {
 		return
 	}
 	c.bumpWatermark(floor)
+	c.readAuditAnchorDir(ctx) // ADR-127 §5.3: the newest published anchor raises it further
 }
 
 // checkpointExists reports whether any signed checkpoint row exists — i.e. whether

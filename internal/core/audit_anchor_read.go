@@ -1,0 +1,153 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
+)
+
+// The online read of published anchors (ADR-127 §5.3, §5.4). At start
+// (SeedAuditWatermark) and at the start of every full verification
+// (VerifyAuditChain) the server reads audit.anchor_publication.dir and raises
+// the in-memory watermark to the newest anchor that authenticates under the
+// current key and seal list. A database restored to an older, self-consistent
+// copy while no server ran then reads as truncated below the certified
+// high-water mark: the incremental tail check, the full walk and the next
+// checkpoint write all compare against max(stored mark, watermark)
+// (auditHighWaterFloor). A full verification also checks the anchor's head
+// row, which catches a rolled-back trail that was written past the anchor's
+// count again (the ids are reused, so the count alone would pass).
+
+// auditAnchorPublicationMarkerEvent is the audit event the first start with
+// publication on writes (ADR-127 A1.4). From then on an empty directory is
+// evidence, not a fresh install.
+const auditAnchorPublicationMarkerEvent = "system.audit_anchor_publication_enabled"
+
+// auditAnchorAuthentic reports whether a is a checkpoint this trail's current
+// key signed under the current seal list.
+func (c *KeyorixCore) auditAnchorAuthentic(a *ports.AuditAnchor) bool {
+	if a == nil || a.KeyVersion != c.auditCkptKeyVersion {
+		return false
+	}
+	cp := &models.AuditCheckpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: a.KeyVersion}
+	return c.checkpointSigMatchesUnder(cp, c.sealBinding(), a.Signature)
+}
+
+// auditAnchorNewer orders anchors the way auditverify.HighWaterOrder does:
+// by certified count, then head id.
+func auditAnchorNewer(a, b *ports.AuditAnchor) bool {
+	if a.ChainedEvents != b.ChainedEvents {
+		return a.ChainedEvents > b.ChainedEvents
+	}
+	return a.HeadID > b.HeadID
+}
+
+// auditAnchorMarkerPresent reports whether the trail holds the marker event.
+func (c *KeyorixCore) auditAnchorMarkerPresent(ctx context.Context) (bool, error) {
+	ev := auditAnchorPublicationMarkerEvent
+	evs, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{Action: &ev, PageSize: 1, Count: storage.AuditCountNone})
+	if err != nil {
+		return false, err
+	}
+	return len(evs) > 0, nil
+}
+
+// readAuditAnchorDir reads the directory, keeps the newest authenticated
+// anchor this process has seen (it never goes down: files removed while the
+// server runs do not lower it) and raises the watermark to it. What it could
+// not prove is kept for the reports (applyAuditAnchorToReport):
+//   - the directory cannot be read now: not_proven (at start a missing or
+//     unreadable directory has already refused the start, server wiring);
+//   - files exist but none authenticates: not_proven;
+//   - the directory has no anchor while the trail holds the marker event:
+//     BROKEN (the anchors were removed, or the wrong directory is mounted).
+func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
+	ap := c.auditAnchors
+	if ap == nil || !c.AuditCheckpointsAvailable() {
+		return
+	}
+	files, err := ap.pub.ReadAuditAnchors(ctx)
+	var (
+		newest     *ports.AuditAnchor
+		newestPath string
+	)
+	for _, f := range files {
+		if c.auditAnchorAuthentic(f.Anchor) && (newest == nil || auditAnchorNewer(f.Anchor, newest)) {
+			newest, newestPath = f.Anchor, f.Path
+		}
+	}
+	marker, merr := false, error(nil)
+	if err == nil && len(files) == 0 {
+		marker, merr = c.auditAnchorMarkerPresent(ctx)
+	}
+
+	ap.mu.Lock()
+	ap.readProblem, ap.broken = "", ""
+	switch {
+	case err != nil:
+		ap.readProblem = fmt.Sprintf("the anchor directory %s cannot be read (%v): a rollback of the whole trail would not be detected", ap.pub.Dir(), err)
+	case newest != nil:
+	case len(files) > 0:
+		ap.readProblem = fmt.Sprintf("none of the %d anchor files in %s authenticates under the current checkpoint key and seal list", len(files), ap.pub.Dir())
+	case merr != nil:
+		ap.readProblem = fmt.Sprintf("the anchor directory %s is empty and the audit trail could not be searched for %s (%v)", ap.pub.Dir(), auditAnchorPublicationMarkerEvent, merr)
+	case marker:
+		ap.broken = fmt.Sprintf("the anchor directory %s holds no anchor, but the audit trail records that anchor publication was enabled (%s): the anchors were removed or the wrong directory is mounted, and a rollback of the whole trail cannot be ruled out",
+			ap.pub.Dir(), auditAnchorPublicationMarkerEvent)
+	}
+	if ap.broken != "" {
+		log.Printf("SECURITY: audit anchor: %s", ap.broken)
+	} else if ap.readProblem != "" {
+		log.Printf("audit anchor: %s", ap.readProblem)
+	}
+	if newest != nil && (ap.newest == nil || auditAnchorNewer(newest, ap.newest)) {
+		ap.newest, ap.newestPath = newest, newestPath
+	}
+	keep := ap.newest
+	ap.mu.Unlock()
+	// Outside ap.mu: auditWatermarkMu has no place after it in lockOrderTable.
+	if keep != nil {
+		c.bumpWatermark(keep.ChainedEvents)
+	}
+}
+
+// enforceAuditAnchor adds the anchor's verdict to a full walk: BROKEN when
+// the directory is empty behind the marker, or when the head row the newest
+// anchor certified exists with another hash (rewritten), or is gone without a
+// signed retention purge past it (truncated). The count itself is enforced by
+// the watermark readAuditAnchorDir raised (enforceAuditHighWater).
+func (c *KeyorixCore) enforceAuditAnchor(ctx context.Context, v *storage.AuditChainVerification, retention *storage.AuditChainAnchor) error {
+	ap := c.auditAnchors
+	if ap == nil {
+		return nil
+	}
+	ap.mu.Lock()
+	broken, newest, path := ap.broken, ap.newest, ap.newestPath
+	ap.mu.Unlock()
+	if broken != "" {
+		c.failCheckpoint(v, nil, broken)
+		return nil
+	}
+	if newest == nil || newest.HeadID == 0 {
+		return nil
+	}
+	hash, found, err := c.storage.AuditEntryHashByID(ctx, newest.HeadID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case found && hash == newest.HeadHash:
+	case found:
+		id := newest.HeadID
+		c.failCheckpoint(v, &id, fmt.Sprintf("audit event #%d hash differs from the newest published anchor %s (certified head was rewritten): the trail was rolled back and written again", newest.HeadID, path))
+	case retention != nil && newest.HeadID < retention.RowID:
+		// Removed by a signed retention purge.
+	default:
+		c.failCheckpoint(v, nil, fmt.Sprintf("audit event #%d, the head certified by the newest published anchor %s, is missing: the trail was rolled back or truncated", newest.HeadID, path))
+	}
+	return nil
+}
