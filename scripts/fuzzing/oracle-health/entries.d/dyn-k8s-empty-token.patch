@@ -1,10 +1,10 @@
 diff --git a/internal/dynamic/kubernetes.go b/internal/dynamic/kubernetes.go
-index 20b8593871..a7d0292756 100644
+index 06447e78a..c55b8da5c 100644
 --- a/internal/dynamic/kubernetes.go
 +++ b/internal/dynamic/kubernetes.go
 @@ -465,7 +465,7 @@ func (m *realK8sMinter) mintToken(ctx context.Context, namespace, serviceAccount
  	if err := json.NewDecoder(io.LimitReader(resp.Body, maxK8sAPIResponseBytes)).Decode(&out); err != nil {
- 		return "", time.Time{}, fmt.Errorf("decode TokenRequest response: %w", err)
+ 		return "", time.Time{}, fmt.Errorf("decode TokenRequest response: %s", netutil.TextMalformedJSON)
  	}
 -	if out.Status.Token == "" {
 +	if false && out.Status.Token == "" {
