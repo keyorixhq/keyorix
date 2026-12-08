@@ -517,9 +517,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		journal.WitnessPath, journal.WitnessValue = witnessPath, rollbackCheck.archiveEncoded
 	}
 	if rollbackCheck.overrodeRollback {
-		journal.RollbackOverrideEvent = fmt.Sprintf("restored a backup behind this host's last known state, which reaches through audit event #%d (archive head #%d); "+
-			"--allow-rollback was used -- any user/credential revocation recorded after that point is undone by this restore",
-			rollbackCheck.knownHead, rollbackCheck.archiveHead)
+		journal.RollbackOverrideEvent = rollbackOverrideEventText(rollbackCheck)
 	}
 
 	if isPG {
@@ -990,6 +988,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		}
 		archiveSigned = archiveCP.ChainedEvents
 	}
+	// archiveRaw is an audit event id (MAX(id) of the staged audit_events), not a count.
 	archiveHead := max(headIDInt64(archiveCP.HeadID), archiveRaw)
 
 	witnessPath := auditverify.WitnessPath(dbPath)
@@ -1035,7 +1034,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. The anchor file %s was exported after an audit loss acceptance this backup predates. "+
 			"Recording this override to the audit trail.\n", u.path)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: newestKnownHead(archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded}, nil
 	}
 	// Sealed marks (admin audit accept-loss): a mark written under more seals
 	// is newer whatever its count, because an accepted loss lowers the count.
@@ -1054,7 +1053,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. This backup was taken before audit loss acceptance #%d recorded "+
 			"on this host. Recording this override to the audit trail.\n", archiveCP.Seals+1)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: newestKnownHead(archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded}, nil
 	case found && witnessCP.Seals < archiveCP.Seals:
 		// The archive is newer by seal order; only the raw comparison applies.
 	case found && witnessCP.ChainedEvents > archiveSigned && witnessCP.ChainedEvents-archiveSigned > gap:
@@ -1085,6 +1084,20 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		archiveEvents, gap, reference, source)
 	printAnchorHints()
 	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveHead: archiveHead, knownHead: max(knownHead, archiveHead), archiveEncoded: highWaterEncoded}, nil
+}
+
+// rollbackOverrideEventText is the admin.restore_rollback_override audit event
+// text. It names the newest known head only when that head is newer than the
+// archive's; otherwise the archive is behind by seal order alone (an audit
+// loss acceptance it predates), and the event says so instead.
+func rollbackOverrideEventText(c rollbackCheckOutcome) string {
+	const undone = "--allow-rollback was used -- any user/credential revocation recorded after that point is undone by this restore"
+	if c.knownHead > c.archiveHead {
+		return fmt.Sprintf("restored a backup behind this host's last known state, which reaches through audit event #%d (archive head #%d); %s",
+			c.knownHead, c.archiveHead, undone)
+	}
+	return fmt.Sprintf("restored a backup behind this host's last known state by seal order (an audit loss acceptance this backup predates; archive head #%d); %s",
+		c.archiveHead, undone)
 }
 
 // newestKnownHeadID is the newest audit head id among the archive, the host's
