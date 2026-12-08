@@ -637,39 +637,54 @@ export const GroupsPage: React.FC = () => {
                     </div>
                 ) : (
                     (() => {
-                        const secretsList = sharedSecrets ?? [];
+                        const secretsList = sharedSecrets?.secrets ?? [];
+                        const truncatedNotice = sharedSecrets?.truncated ? (
+                            <p
+                                role="alert"
+                                className="text-sm mb-2 rounded-md px-3 py-2"
+                                style={{ color: 'var(--text-primary)', backgroundColor: 'var(--bg-subtle)' }}
+                            >
+                                Showing the secrets behind the first 10000 shares; this group has more.
+                            </p>
+                        ) : null;
                         if (secretsList.length === 0) {
                             return (
-                                <p className="text-sm text-center py-4" style={{ color: 'var(--text-muted)' }}>
-                                    No secrets are shared with this group.
-                                </p>
+                                <>
+                                    {truncatedNotice}
+                                    <p className="text-sm text-center py-4" style={{ color: 'var(--text-muted)' }}>
+                                        No secrets are shared with this group.
+                                    </p>
+                                </>
                             );
                         }
                         return (
-                            <ul className="space-y-1 max-h-[55vh] overflow-y-auto pr-1">
-                                {secretsList.map((s) => (
-                                    <li
-                                        key={s.id}
-                                        className="flex items-center justify-between rounded-md px-3 py-2.5"
-                                        style={{ backgroundColor: 'var(--bg-subtle)' }}
-                                    >
-                                        <span
-                                            className="text-sm font-medium truncate"
-                                            style={{ color: 'var(--text-primary)' }}
+                            <>
+                                {truncatedNotice}
+                                <ul className="space-y-1 max-h-[55vh] overflow-y-auto pr-1">
+                                    {secretsList.map((s) => (
+                                        <li
+                                            key={s.id}
+                                            className="flex items-center justify-between rounded-md px-3 py-2.5"
+                                            style={{ backgroundColor: 'var(--bg-subtle)' }}
                                         >
-                                            {s.name}
-                                        </span>
-                                        {s.type && (
                                             <span
-                                                className="text-xs ml-3 shrink-0"
-                                                style={{ color: 'var(--text-muted)' }}
+                                                className="text-sm font-medium truncate"
+                                                style={{ color: 'var(--text-primary)' }}
                                             >
-                                                {s.type}
+                                                {s.name}
                                             </span>
-                                        )}
-                                    </li>
-                                ))}
-                            </ul>
+                                            {s.type && (
+                                                <span
+                                                    className="text-xs ml-3 shrink-0"
+                                                    style={{ color: 'var(--text-muted)' }}
+                                                >
+                                                    {s.type}
+                                                </span>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </>
                         );
                     })()
                 )}

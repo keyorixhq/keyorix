@@ -6,7 +6,7 @@ import {
     RoleAssignableScope,
     RoleWithPermissions,
     GroupRoles,
-    GroupSharedSecret,
+    GroupSharedSecrets,
     Group,
 } from '../types/rbac';
 
@@ -134,14 +134,18 @@ export const rbacApi = {
 
     // Live secrets a group can reach via shares. The server returns SecretNode rows,
     // which serialize with Go field names (PascalCase) — normalize to id/name/type.
-    async getGroupSharedSecrets(groupId: number): Promise<GroupSharedSecret[]> {
+    // data.truncated is only present (true) when the server cut the list off at its cap.
+    async getGroupSharedSecrets(groupId: number): Promise<GroupSharedSecrets> {
         const res = await apiClient.get(`/api/v1/groups/${groupId}/shared-secrets`);
         const list = res.data?.data?.secrets ?? [];
-        return (Array.isArray(list) ? list : []).map((s: any) => ({
-            id: s.id ?? 0,
-            name: s.name ?? '',
-            type: s.type ?? '',
-        }));
+        return {
+            secrets: (Array.isArray(list) ? list : []).map((s: any) => ({
+                id: s.id ?? 0,
+                name: s.name ?? '',
+                type: s.type ?? '',
+            })),
+            truncated: res.data?.data?.truncated === true,
+        };
     },
 
     async assignRoleToGroup(
