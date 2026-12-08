@@ -35,6 +35,8 @@ func TestCheckRollbackProtection_OverrideRecordsHeadDistance(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, out.overrodeRollback)
 		assert.Equal(t, int64(60), out.gapEvents, "witness head #160 minus archive head #100, not the floor of 1")
+		assert.Equal(t, int64(160), out.knownHead)
+		assert.Equal(t, int64(100), out.archiveHead)
 	})
 
 	t.Run("anchor under an unheld seal list", func(t *testing.T) {
@@ -46,6 +48,8 @@ func TestCheckRollbackProtection_OverrideRecordsHeadDistance(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, out.overrodeRollback)
 		assert.Equal(t, int64(75), out.gapEvents, "anchor head #175 minus archive head #100, not the floor of 1")
+		assert.Equal(t, int64(175), out.knownHead)
+		assert.Equal(t, int64(100), out.archiveHead)
 	})
 
 	t.Run("destination gap still wins when larger", func(t *testing.T) {

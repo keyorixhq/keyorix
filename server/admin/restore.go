@@ -517,9 +517,9 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		journal.WitnessPath, journal.WitnessValue = witnessPath, rollbackCheck.archiveEncoded
 	}
 	if rollbackCheck.overrodeRollback {
-		journal.RollbackOverrideEvent = fmt.Sprintf("restored a backup that is %d audit event(s) behind this host's last known state "+
-			"(--allow-rollback was used) -- any user/credential revocation recorded after that point is undone by this restore",
-			rollbackCheck.gapEvents)
+		journal.RollbackOverrideEvent = fmt.Sprintf("restored a backup behind this host's last known state, which reaches through audit event #%d (archive head #%d); "+
+			"--allow-rollback was used -- any user/credential revocation recorded after that point is undone by this restore",
+			rollbackCheck.knownHead, rollbackCheck.archiveHead)
 	}
 
 	if isPG {
@@ -917,7 +917,14 @@ func archiveHeadFromStagedAuditEvents(stagingDir string, manifest backupfmt.Mani
 type rollbackCheckOutcome struct {
 	overrodeRollback bool
 	gapEvents        int64
-	archiveEncoded   string
+	// archiveHead and knownHead are audit event ids: the archive's own head and
+	// the newest head the host's witness, anchors or destination database know.
+	// The audit event names them rather than gapEvents, because ids skip (a
+	// sequence cache, rolled-back inserts), so a distance of ids is not a count
+	// of events.
+	archiveHead    int64
+	knownHead      int64
+	archiveEncoded string
 }
 
 // checkRollbackProtection implements design-b3-backup-v2.md §6.3: compares
@@ -983,6 +990,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		}
 		archiveSigned = archiveCP.ChainedEvents
 	}
+	archiveHead := max(headIDInt64(archiveCP.HeadID), archiveRaw)
 
 	witnessPath := auditverify.WitnessPath(dbPath)
 	witnessCP, _, found, err := auditverify.ReadWitness(witnessPath)
@@ -1003,7 +1011,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 	//   - signed: the host witness's and the newest anchor's certified
 	//     high-water vs the archive's certified high-water.
 	// The archive is behind if ANY says so; the reported gap is the largest.
-	var gap, archiveEvents, reference int64
+	var gap, archiveEvents, reference, knownHead int64
 	var source string
 	// Raw: only events newer than the archive's own head that are NOT the
 	// backup tool's own bookkeeping count (admin backup writes
@@ -1011,6 +1019,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 	// is always one bookkeeping event ahead of its own freshest backup).
 	if newerSubstantive > 0 {
 		gap, archiveEvents, reference, source = newerSubstantive, archiveRaw, destinationFloor, "the destination database's own audit trail"
+		knownHead = destinationFloor
 	}
 	// An anchor exported under a seal list the archive does not hold: the
 	// archive is from before an accepted loss (or the file was altered).
@@ -1026,7 +1035,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. The anchor file %s was exported after an audit loss acceptance this backup predates. "+
 			"Recording this override to the audit trail.\n", u.path)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: newestKnownHead(archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
 	}
 	// Sealed marks (admin audit accept-loss): a mark written under more seals
 	// is newer whatever its count, because an accepted loss lowers the count.
@@ -1045,17 +1054,19 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. This backup was taken before audit loss acceptance #%d recorded "+
 			"on this host. Recording this override to the audit trail.\n", archiveCP.Seals+1)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: newestKnownHead(archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
 	case found && witnessCP.Seals < archiveCP.Seals:
 		// The archive is newer by seal order; only the raw comparison applies.
 	case found && witnessCP.ChainedEvents > archiveSigned && witnessCP.ChainedEvents-archiveSigned > gap:
 		gap, archiveEvents, reference, source = witnessCP.ChainedEvents-archiveSigned, archiveSigned, witnessCP.ChainedEvents, "the witness file "+absOrSame(witnessPath)
+		knownHead = headIDInt64(witnessCP.HeadID)
 	}
 	// The newest anchor under the archive's full seal list (an anchor under
 	// an earlier one is older by seal order and never gets here).
 	if anchors != nil && anchors.newest != nil {
 		if a := anchors.newest.cp; a.ChainedEvents > archiveSigned && a.ChainedEvents-archiveSigned > gap {
 			gap, archiveEvents, reference, source = a.ChainedEvents-archiveSigned, archiveSigned, a.ChainedEvents, "the anchor file "+anchors.newest.path
+			knownHead = headIDInt64(a.HeadID)
 		}
 	}
 	if gap == 0 {
@@ -1073,18 +1084,12 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		"user/credential access revoked since this backup was taken. Recording this override to the audit trail.\n",
 		archiveEvents, gap, reference, source)
 	printAnchorHints()
-	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveEncoded: highWaterEncoded}, nil
+	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveHead: archiveHead, knownHead: max(knownHead, archiveHead), archiveEncoded: highWaterEncoded}, nil
 }
 
-// overrideGap is the gap an --allow-rollback override past a seal or past an
-// anchor under an unheld seal list records in the audit trail: the largest of
-// the destination database's own gap, the distance from the archive's head to
-// the newest head the host's witness or the anchor directories know, and 1.
-// Certified event counts cannot be subtracted across an accepted loss (it
-// lowers them), so the distance is taken in head ids, which only grow. A
-// witness or anchor under fewer seals than the archive is older than it and
-// contributes nothing beyond what its smaller head id already does.
-func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
+// newestKnownHeadID is the newest audit head id among the archive, the host's
+// witness and the anchors (an anchor under an unheld seal list included).
+func newestKnownHeadID(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) uint64 {
 	newest := archiveCP.HeadID
 	if witnessFound && witnessCP != nil {
 		newest = max(newest, witnessCP.HeadID)
@@ -1096,6 +1101,31 @@ func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnes
 			}
 		}
 	}
+	return newest
+}
+
+func newestKnownHead(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
+	return headIDInt64(newestKnownHeadID(archiveCP, witnessCP, witnessFound, anchors))
+}
+
+// headIDInt64 is an audit head id as an int64, clamped at math.MaxInt64.
+func headIDInt64(id uint64) int64 {
+	if id > uint64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(id)
+}
+
+// overrideGap is the gap an --allow-rollback override past a seal or past an
+// anchor under an unheld seal list records in the audit trail: the largest of
+// the destination database's own gap, the distance from the archive's head to
+// the newest head the host's witness or the anchor directories know, and 1.
+// Certified event counts cannot be subtracted across an accepted loss (it
+// lowers them), so the distance is taken in head ids, which only grow. A
+// witness or anchor under fewer seals than the archive is older than it and
+// contributes nothing beyond what its smaller head id already does.
+func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
+	newest := newestKnownHeadID(archiveCP, witnessCP, witnessFound, anchors)
 	if d := newest - archiveCP.HeadID; d > uint64(math.MaxInt64) {
 		gap = math.MaxInt64
 	} else {
