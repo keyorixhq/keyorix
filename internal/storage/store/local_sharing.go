@@ -460,6 +460,30 @@ func (ls *LocalStorage) ListSharesByGroup(ctx context.Context, groupID uint, now
 	return shares, nil
 }
 
+// ListSharesByGroupsPage is the batched, paged form of ListSharesByGroup: one page of
+// the currently-active share records whose recipient is any of groupIDs (same
+// soft-delete/expiry filter, #402), in ascending id order, starting after afterID
+// (0 = the first page), at most limit rows. A page shorter than limit is the last one,
+// so a caller that walks the pages sees every share, which ListSharesByGroup (cut off
+// silently at maxUnboundedListRows) cannot promise. limit is clamped to
+// maxUnboundedListRows so a page is never itself a truncated fetch.
+func (ls *LocalStorage) ListSharesByGroupsPage(ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error) {
+	if len(groupIDs) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > maxUnboundedListRows {
+		limit = maxUnboundedListRows
+	}
+	var shares []*models.ShareRecord
+	if err := ls.db.WithContext(ctx).Where(
+		"recipient_id IN ? AND is_group = ? AND id > ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+		groupIDs, true, afterID, now.UTC(),
+	).Order("id ASC").Limit(limit).Find(&shares).Error; err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), err)
+	}
+	return shares, nil
+}
+
 // ListSharedSecrets returns all secrets shared with userID, directly or via group membership.
 func (ls *LocalStorage) ListSharedSecrets(ctx context.Context, userID uint, now time.Time) ([]*models.SecretNode, error) {
 	var secrets []*models.SecretNode

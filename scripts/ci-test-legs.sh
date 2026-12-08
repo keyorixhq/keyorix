@@ -106,6 +106,12 @@ coverage_floor_grep_patterns() {
 # a date neither understands, so a malformed row is not read as epoch 0.
 date_epoch_utc() {
   local ymd="$1" out
+  # GNU date -d accepts "" (today 00:00) and relative words ("tomorrow"), so a
+  # missing or malformed date would read as a valid epoch: insist on YYYY-MM-DD.
+  case $ymd in
+  [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+  *) return 1 ;;
+  esac
   out=$(date -u -d "$ymd" +%s 2>/dev/null) || out=$(date -u -j -f '%Y-%m-%d %H:%M:%S' "$ymd 00:00:00" +%s 2>/dev/null) || return 1
   [ -n "$out" ] || return 1
   echo "$out"

@@ -1,0 +1,3 @@
+### Fixed
+- **`admin restore` refuses an `--anchor-dir` equal to the database directory before it takes the server lock.** The lock file `<db>.server.lock` was created in the anchor directory before the refusal, although nothing is ever written to an anchor directory (ADR-129). The refusal now comes first, with the same message; the directory is left exactly as it was.
+- **The `admin.restore_rollback_override` audit event names audit event ids, not a count.** It read "N audit event(s) behind", but ids skip (a database sequence cache, rolled-back inserts), so a distance of ids is not a number of events. It now reads "... through audit event #N (archive head #M) ...". Anything that matched the old text must match "through audit event #" instead.

@@ -24,8 +24,12 @@ import (
 // sharesReceivedAndOwned is the shared two-fetch helper: it is a fetch itself,
 // so each of ITS callers is held to the rule.
 var shareListFetches = map[string]bool{
-	"ListSharesByUser":       true, // c.storage.ListSharesByUser
-	"ListSharesByOwner":      true, // c.storage.ListSharesByOwner
+	"ListSharesByUser":  true, // c.storage.ListSharesByUser
+	"ListSharesByOwner": true, // c.storage.ListSharesByOwner
+	// #5248: the per-group fetch is cut off at the same cap. The member's secret listing
+	// no longer uses it (it walks ListSharesByGroupsPage to the end and counts what the
+	// member can read), so a regression to this fetch there is flagged here.
+	"ListSharesByGroup":      true, // c.storage.ListSharesByGroup
 	"sharesReceivedAndOwned": true,
 }
 
@@ -35,6 +39,14 @@ var shareListCapExempt = map[string]string{
 	"sharing_query.go:sharesReceivedAndOwned": "the fetch helper itself; its callers are checked",
 	"permissions.go:ListUserPermissions": "no production caller (see its own comment); a truncated list there " +
 		"only omits share grants, which fails closed",
+	// #5248 follow-up: the two admin views of one group's shares. Each lists what the
+	// storage fetch returned and so shows at most the cap of a group's shares; neither
+	// feeds a member's list or an authorization decision (ListGroupSharedSecrets only
+	// narrows the shares to live secrets). Listed as the open gap it is, not as safe.
+	"group_sharing.go:ListGroupShares": "OPEN: admin view of one group's shares, truncated at the storage cap without a " +
+		"refusal; no authorization decision reads it",
+	"group_sharing.go:ListGroupSharedSecrets": "OPEN: admin view of the secrets shared with one group, truncated at the " +
+		"storage cap without a refusal; no authorization decision reads it",
 	// #3943: it calls shareFetchMayBeTruncated, but only to log, and uses the capped
 	// list as it is. Listed so the exception to the refusal is explicit, not hidden
 	// behind a check whose result is ignored.

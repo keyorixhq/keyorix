@@ -1,5 +1,5 @@
 diff --git a/internal/netutil/dialer.go b/internal/netutil/dialer.go
-index b26c055fdc..1fb76d8049 100644
+index 432a422a9..de4c79323 100644
 --- a/internal/netutil/dialer.go
 +++ b/internal/netutil/dialer.go
 @@ -148,7 +148,7 @@ func (d Dialer) resolveValidated(ctx context.Context, host string) (net.IP, erro
@@ -8,6 +8,6 @@ index b26c055fdc..1fb76d8049 100644
  	for _, a := range addrs {
 -		if d.disallow(a.IP) {
 +		if chosen == nil && d.disallow(a.IP) {
- 			return nil, fmt.Errorf("netutil: host %q resolves to disallowed address %s; refusing to dial", host, a.IP)
+ 			return nil, &DialRefusedError{msg: fmt.Sprintf("netutil: host %q resolves to disallowed address %s; refusing to dial", host, a.IP)}
  		}
  		if chosen == nil {

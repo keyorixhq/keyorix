@@ -90,7 +90,7 @@ func TestAdminRestore_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *t
 
 	var hw int64
 	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
-	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
+	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: uint64(hw) + 90, HeadHash: "bb", KeyVersion: "v1"}
 	_, err = auditverify.WriteWitnessIfHigher(auditverify.WitnessPath(dbPath), auditverify.EncodeHighWater(hostCP, "sig"))
 	require.NoError(t, err)
 
@@ -123,7 +123,8 @@ func TestAdminRestore_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *t
 		var evs []models.AuditEvent
 		require.NoError(t, db.Where("event_type = ?", "admin.restore_rollback_override").Find(&evs).Error)
 		require.Len(t, evs, 1, "--recover must write the override event the failed run could not")
-		require.Contains(t, evs[0].Description, "90 audit event(s) behind")
+		require.Contains(t, evs[0].Description, fmt.Sprintf("through audit event #%d (archive head #%d)", hw+90, hw))
+		require.NotContains(t, evs[0].Description, "audit event(s) behind")
 		// The retry repeats admin.restore_completed (documented: twice, never zero times).
 		require.EqualValues(t, 2, countEventsOfType(t, db, "admin.restore_completed"))
 	})
