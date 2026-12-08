@@ -100,7 +100,11 @@ check, a failing `verify-audit`, a teammate noticing something odd.
   time for a pilot's security issue, the response time for a pilot defect, the named
   contact, the backup contact and the escalation path are Andrei's to set in the pilot plan:
   `[VENDOR TO CONFIRM: pilot security-issue acknowledgement time; pilot defect response time;
-  named contact; backup contact; escalation path]`. Until they are confirmed, do not quote a
+  named contact; backup contact; escalation path. Proposed: acknowledge a pilot security issue
+  within 1 business day and give a first response to a pilot defect within 2 business days
+  (Spanish business days); named contact Andrei at security@keyorix.com; backup contact none
+  until one is named; escalation: no acknowledgement in the stated time, the pilot calls the
+  emergency number written into the pilot agreement]`. Until they are confirmed, do not quote a
   pilot time to anyone. The only published commitments are the ones in
   [`SECURITY.md`](../../SECURITY.md): acknowledge within 48 hours, initial assessment within
   7 days, fix within 90 days.
