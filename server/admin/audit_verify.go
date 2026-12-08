@@ -102,7 +102,24 @@ YAML, a permissions problem), this is a hard error (exit 3), not a silent
 "no anchor" -- an operator who configured audit.offline_anchor_path must
 never have that setting silently dropped because their config also happened
 to break. Every report (human and --json) states which source actually
-served the anchor: "flag", "config (audit.offline_anchor_path)", or "none".
+served the anchor: "flag", "config (audit.offline_anchor_path)", "anchor-dir"
+or "none".
+
+--anchor-dir (repeatable: the server's replicas share one directory; pass
+several for copies taken off other hosts) reads every *.json
+'export-checkpoint' file in a directory kept outside the database: the one
+audit.anchor_publication.dir names, or where your export-checkpoint runs
+write. The newest anchor that authenticates under --checkpoint-key-file (or a
+--previous-checkpoint-key-file) and a seal list the trail holds is checked
+like --anchor, so a whole trail rolled back below it (a restore while no
+server ran) reads BROKEN. An anchor under the current key version that
+authenticates under none of the trail's seal lists reads BROKEN too (the
+trail was rolled back past an accepted loss, or the file was altered). Files
+under another key version, or that are not anchors, are listed and never
+trusted; when no file authenticates (or the directories are
+empty) the verdict is at best INDETERMINATE. A directory that is missing or
+cannot be read is exit 3, never read as empty. It cannot be combined with
+--anchor or audit.offline_anchor_path.
 
 A chain with an accepted audit loss ('admin audit accept-loss') is reported
 SEALED: the rows that remain verify, the chain is not whole. The seal records
@@ -311,6 +328,9 @@ func buildVerifyAuditOptions(cs configLoadState) (auditverify.Options, string, e
 		opts.ExternalAnchor = bundle
 		sum := sha256.Sum256(data) // as accept-loss digests --anchor, so it compares with a seal's anchor digest
 		opts.ExternalAnchorSHA256 = hex.EncodeToString(sum[:])
+	}
+	if anchorSource, err = applyVerifyAuditAnchorDirs(&opts, anchorSource); err != nil {
+		return opts, anchorSource, err
 	}
 	if verifyAuditTSARootFile != "" {
 		roots, err := readTSARootsFile(verifyAuditTSARootFile)
@@ -555,9 +575,16 @@ func printVerifyAuditReport(r *auditverify.Result) {
 	}
 
 	fmt.Printf("\nAnchor source: %s\n", r.AnchorSource)
+	for _, n := range r.AnchorDirNotes {
+		fmt.Printf("  %s\n", n)
+	}
 
 	if r.ExternalAnchor.Supplied {
-		fmt.Println("\nExternal anchor bundle (--anchor):")
+		flag := "--anchor"
+		if r.AnchorSource == anchorSourceDir {
+			flag = "--anchor-dir, newest authenticated anchor"
+		}
+		fmt.Printf("\nExternal anchor bundle (%s):\n", flag)
 		if r.ExternalAnchor.SHA256 != "" {
 			fmt.Printf("  sha256 %s\n", r.ExternalAnchor.SHA256)
 		}

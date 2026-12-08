@@ -85,6 +85,7 @@ func (c *KeyorixCore) SeedAuditWatermark(ctx context.Context) {
 		return
 	}
 	c.bumpWatermark(floor)
+	c.readAuditAnchorDir(ctx) // ADR-127 §5.3: the newest published anchor raises it further
 }
 
 // checkpointExists reports whether any signed checkpoint row exists — i.e. whether
@@ -209,6 +210,7 @@ func (c *KeyorixCore) WriteAuditCheckpoint(ctx context.Context) (*models.AuditCh
 		}
 		return nil, false, err
 	}
+	c.writeAuditAnchorMarkerAfterCheckpoint(ctx)
 	return newCP, true, nil
 }
 
@@ -276,6 +278,9 @@ func (c *KeyorixCore) auditVerifyStateTruncation(ctx context.Context, total int6
 // sequence. The caller MUST hold storage.WithAuditCheckpointLock for the
 // duration of this call (see WriteAuditCheckpoint).
 func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.AuditCheckpoint, error) {
+	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+		return nil, err
+	}
 	// Verify the raw chain (walk only, no checkpoint enforcement) so we never sign
 	// a head over a broken chain. Seeded from the current retention anchor (if
 	// any and authenticated) so a prior sanctioned purge doesn't permanently
@@ -830,6 +835,13 @@ func describeAuditCount(chained, purged int64, suffix string) string {
 // certified at least as much and nothing is written; otherwise it retries once. Losing
 // twice leaves the mark to the next checkpoint write (logged).
 func (c *KeyorixCore) advanceAuditHighWater(ctx context.Context, cp *models.AuditCheckpoint) {
+	c.advanceAuditHighWaterMark(ctx, cp)
+	// ADR-127 A1.2: publish after the commit and after the mark's
+	// compare-and-set (or its logged failure), still inside the lock.
+	c.publishAuditAnchor(ctx, cp)
+}
+
+func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.AuditCheckpoint) {
 	bind := c.sealBinding()
 	sig, err := c.signCheckpointUnder(cp, bind)
 	if err != nil {

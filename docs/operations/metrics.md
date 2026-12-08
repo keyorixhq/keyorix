@@ -56,6 +56,7 @@ Served at: server `GET /api/v1/admin/scheduler-metrics` (needs `system.write`; N
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
+| `keyorix_audit_anchor_publication_failures_total` | counter | - | Audit checkpoints this process could not publish to audit.anchor_publication.dir (ADR-127 A1.2: full disk, unmounted volume, permissions). The checkpoint stands and audit writes continue; audit verify reports not_proven until a publication succeeds. Alert on any increase. |
 | `keyorix_audit_checkpoint_truncation_refused_total` | counter | - | Checkpoint writes refused because the signed audit verification state, still authentic under the current key, proves the chain was truncated (a relabelled key_version cannot re-baseline it). Page on any increase. |
 | `keyorix_audit_owed_failures_total` | counter | - | Owed audit rows (every owed revocation, e.g. a plain secret suspend) the audit log refused when they were due, per process. The action itself still took effect. Each one is either pending for the backfill or logged as lost (SECURITY log line naming the user and secret). |
 | `keyorix_audit_owed_metric_scrape_errors_total` | counter | - | Scrape-time reads of the owed audit table (for keyorix_audit_owed_pending and keyorix_audit_owed_oldest_pending_age_seconds) that failed or timed out, per process. The gauges answer NaN meanwhile, never a stale or zero value. |
