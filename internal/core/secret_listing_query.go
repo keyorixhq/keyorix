@@ -507,7 +507,10 @@ func (c *KeyorixCore) getSharedSecretsWithSharingInfo(ctx context.Context, userI
 // (project membership, group membership scoped to the secret's project, share level and
 // expiry), so a row is listed only if GET would allow it: list is a subset of get by
 // construction. Secrets already in direct are skipped. The row's UserPermission is the
-// highest group share the user holds on it.
+// highest group share the user holds on it through a membership that applies to the
+// secret's project (global or scoped to that project), as the read decision counts it.
+// The batch's share elevations are audited as one row for the list call (#3456,
+// share_list_elevation_audit.go), not one "secrets.read performed" row per secret.
 func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, direct []*models.SecretWithSharingInfo) ([]*models.SecretWithSharingInfo, error) {
 	groups, err := c.storage.GetUserGroups(ctx, userID)
 	if err != nil {
@@ -520,11 +523,9 @@ func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, di
 	for _, d := range direct {
 		have[d.ID] = true
 	}
-	groupIDs := make(map[uint]struct{}, len(groups))
 	bySecret := map[uint][]*models.ShareRecord{}
 	var secretIDs []uint
 	for _, g := range groups {
-		groupIDs[g.ID] = struct{}{}
 		shares, err := c.storage.ListSharesByGroup(ctx, g.ID, c.shareEffectiveNow())
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
@@ -558,10 +559,16 @@ func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, di
 			candidates = append(candidates, sec)
 		}
 	}
-	allowed, err := c.AuthorizeSecretsBatch(ctx, userID, permSecretsRead, candidates)
+	listCtx, rec := shareListElevations(ctx)
+	allowed, err := c.AuthorizeSecretsBatch(listCtx, userID, permSecretsRead, candidates)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
+	memberships, err := c.storage.ListUserLiveGroupMemberships(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	c.writeShareListElevationSummary(ctx, userID, secretListElevationAction, permSecretsRead, rec)
 	ownerIDs := make([]uint, 0, len(candidates))
 	for _, sec := range candidates {
 		if allowed[sec.ID] {
@@ -578,6 +585,12 @@ func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, di
 	for _, sec := range candidates {
 		if !allowed[sec.ID] {
 			continue
+		}
+		groupIDs := map[uint]struct{}{}
+		for _, m := range memberships {
+			if m.ProjectID == 0 || m.ProjectID == sec.ProjectID {
+				groupIDs[m.GroupID] = struct{}{}
+			}
 		}
 		level, _ := c.highestGroupShare(bySecret[sec.ID], groupIDs)
 		perm := string(level)

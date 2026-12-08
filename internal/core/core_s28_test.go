@@ -281,7 +281,6 @@ func TestUpdateUser_EmailRetrievalError(t *testing.T) {
 func TestListSharesByUser_ReceivedError(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
-	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", mock.Anything, uint(3)).Return(nil, errors.New("db error"))
 	c := NewKeyorixCore(ms)
 	_, err := c.ListSharesByUser(context.Background(), 3)
@@ -291,7 +290,6 @@ func TestListSharesByUser_ReceivedError(t *testing.T) {
 func TestListSharesByUser_OwnedError(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
-	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", mock.Anything, uint(3)).Return([]*models.ShareRecord{}, nil)
 	ms.On("ListSharesByOwner", mock.Anything, uint(3)).Return(nil, errors.New("db error"))
 	c := NewKeyorixCore(ms)

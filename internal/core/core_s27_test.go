@@ -539,7 +539,6 @@ func TestListSharesByUser_Success(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
 	shares := []*models.ShareRecord{{ID: 1, SecretID: 10, RecipientID: 2}}
-	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", mock.Anything, uint(2)).Return(shares, nil)
 	ms.On("ListSharesByOwner", mock.Anything, uint(2)).Return([]*models.ShareRecord{}, nil)
 	c := NewKeyorixCore(ms)
