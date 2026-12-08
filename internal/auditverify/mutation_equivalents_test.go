@@ -1,19 +1,20 @@
 package auditverify
 
-// Mutants that gremlins still reports on internal/auditverify after MUTANT-FLOORS-DEC-1
-// (`GOMAXPROCS=2 gremlins unleash --workers 1 ./internal/auditverify`, no Postgres DSN:
-// 448 killed, 9 lived before the last test below was added), and why no test can kill
-// them. A mutant that shows up and is NOT listed here is a new survivor.
+// Mutants that gremlins still reports on internal/auditverify after MUTANT-SEC-TAILS-1
+// (`GOMAXPROCS=2 gremlins unleash --workers 2 --timeout-coefficient 10 ./internal/auditverify`,
+// no Postgres DSN: 500 killed, 14 lived before the MUTANT-SEC-TAILS-1 tests; the six that
+// a test can kill are no longer listed), and why no test can kill the rest. Line numbers
+// are those of that run. A mutant that shows up and is NOT listed here is a new survivor.
 //
 // EQUIVALENT (the mutated program behaves identically for every input):
 //
 //   - db.go:104:9  `err != nil` after sql.Open("pgx", ...) in OpenPostgres. sql.Open
 //     never fails for a registered driver (it only validates the name), so the branch
 //     is unreachable; connection errors come from the Ping that follows.
-//   - verify.go:385:44  `len(seals.recs) > 0` -> `>= 0` in `seals.authenticated &&
+//   - verify.go:402:44  `len(seals.recs) > 0` -> `>= 0` in `seals.authenticated &&
 //     len(seals.recs) > 0`. authenticated is set only after ParseSeals returned at
 //     least one record (ParseSeals rejects an empty value).
-//   - seal.go:199:80  `i > 0` -> `>= 0` in sealShapeValid. At i == 0 prev is 0, so
+//   - seal.go:241:80  `i > 0` -> `>= 0` in sealShapeValid. At i == 0 prev is 0, so
 //     `g.LastGoodID < prev` is false.
 //   - sqlite_wal_copy.go:109:51  `avail < need` -> `<=`: the two differ only when the free
 //     space equals the bytes needed to the byte, which a test cannot arrange on a real

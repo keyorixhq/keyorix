@@ -132,6 +132,32 @@ func TestAuthenticateAnchor_KeysAndBindings(t *testing.T) {
 
 	_, _, ok = AuthenticateAnchor(sign(cur, bindings[0]), [][]byte{nil}, bindings)
 	assert.False(t, ok, "an empty key authenticates nothing")
+
+	// A refusal carries no index: -1 can never be read as key 0 / binding 0.
+	k, b, ok = AuthenticateAnchor(forged, [][]byte{cur, prev}, bindings)
+	assert.False(t, ok)
+	assert.Equal(t, []int{-1, -1}, []int{k, b}, "a refusal returns no key and no binding")
+}
+
+// A file of exactly MaxAnchorFileBytes is still an anchor: the read limit is one
+// byte above the cap, so the last byte is not cut off. The padding sits inside the
+// JSON object (after the opening brace), so only the closing brace is at risk.
+func TestReadAnchorDir_FileOfExactlyTheCapIsParsed(t *testing.T) {
+	dir := t.TempDir()
+	data, err := json.Marshal(&ExternalAnchorBundle{ChainedEvents: 5, HeadID: 5, HeadHash: "h", KeyVersion: "v1", Signature: "s"})
+	require.NoError(t, err)
+	require.Less(t, len(data), MaxAnchorFileBytes)
+	padded := append([]byte("{"), bytes.Repeat([]byte(" "), MaxAnchorFileBytes-len(data))...)
+	padded = append(padded, data[1:]...)
+	require.Len(t, padded, MaxAnchorFileBytes)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "exact.json"), padded, 0o600))
+
+	d, err := ReadAnchorDir(dir)
+	require.NoError(t, err)
+	require.Len(t, d.Files, 1)
+	assert.Empty(t, d.Files[0].Problem, "a file at the cap is not too large and not truncated")
+	require.NotNil(t, d.Files[0].Bundle)
+	assert.Equal(t, int64(5), d.Files[0].Bundle.ChainedEvents)
 }
 
 // AnchorBindings lists every prefix of the seal records, oldest first, so

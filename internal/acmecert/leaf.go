@@ -1,0 +1,68 @@
+package acmecert
+
+import (
+	"context"
+	"crypto/x509"
+	"fmt"
+	"time"
+
+	"github.com/keyorixhq/keyorix/internal/servercert"
+)
+
+// cachedLeafTimeout bounds one CachedLeaf read (database selects only).
+const cachedLeafTimeout = 5 * time.Second
+
+// CachedLeaf returns the certificate the source serves, for the
+// transport-certificate control and the crypto inventory (ADR-126 2.12). The
+// listeners' GetCertificate cannot be asked for it: it needs a client's server
+// name, and a miss there orders a certificate.
+//
+// It reads acme_cache only (Cache.load: one select and a decrypt per domain):
+// no lease is taken, autocert is not called, the CA is not contacted, and
+// nothing is written. It parses the public certificate of each domain's entry
+// (the ECDSA one, which autocert serves to every client that supports it) and
+// never returns the key, which is in the same entry and is cleared with it.
+//
+// autocert issues one certificate per domain and serves a cached one only when
+// it is valid now and covers its domain (validCert); CachedLeaf applies the
+// same rules, so an entry autocert would not serve is never reported as
+// served. A domain without such an entry is a *servercert.UnobservableError
+// with the reason, never a valid certificate. Otherwise it returns the leaf
+// that expires first, so the verdict is that of the weakest certificate. It
+// does not compare the cached key with the certificate as validCert does:
+// entries are written by autocert from one key pair and sealed with their name
+// as associated data, so a mixed entry does not decrypt.
+//
+// A database or decrypt failure is returned as is (an error, not a state).
+func (s *Source) CachedLeaf() (*x509.Certificate, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), cachedLeafTimeout)
+	defer cancel()
+	now := s.now()
+	var first *x509.Certificate
+	for _, d := range s.domains {
+		data, _, err := s.cache.load(ctx, d)
+		if err != nil {
+			return nil, err
+		}
+		if data == nil {
+			return nil, &servercert.UnobservableError{Reason: fmt.Sprintf("no ACME certificate for %s has been obtained from %s yet (none in acme_cache), so the listeners serve none for that name", d, s.dirHost)}
+		}
+		leaf, err := leafOf(data)
+		clear(data)
+		if err != nil {
+			return nil, fmt.Errorf("acme cache: entry %s: %w", d, err)
+		}
+		switch {
+		case now.After(leaf.NotAfter):
+			return nil, &servercert.UnobservableError{Reason: fmt.Sprintf("the ACME certificate for %s in acme_cache expired on %s and is not served; the server orders a new one at the next handshake for that name", d, leaf.NotAfter.UTC().Format("2006-01-02"))}
+		case now.Before(leaf.NotBefore):
+			return nil, &servercert.UnobservableError{Reason: fmt.Sprintf("the ACME certificate for %s in acme_cache is not valid until %s and is not served", d, leaf.NotBefore.UTC().Format("2006-01-02"))}
+		case leaf.VerifyHostname(d) != nil:
+			return nil, &servercert.UnobservableError{Reason: fmt.Sprintf("the ACME certificate in acme_cache under %s does not cover that name and is not served", d)}
+		}
+		if first == nil || leaf.NotAfter.Before(first.NotAfter) {
+			first = leaf
+		}
+	}
+	return first, nil
+}
