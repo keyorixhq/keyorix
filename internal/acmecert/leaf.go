@@ -33,6 +33,12 @@ const cachedLeafTimeout = 5 * time.Second
 // entries are written by autocert from one key pair and sealed with their name
 // as associated data, so a mixed entry does not decrypt.
 //
+// The "<domain>+rsa" entry autocert keeps for a client without ECDSA support is
+// never returned as the served certificate: the entry above is the one nearly
+// every client gets, and a name that has only an RSA entry has none for them
+// (the server orders one at their next handshake). Such a name is
+// Unobservable with a reason that says RSA-only (missing).
+//
 // A database or decrypt failure is returned as is (an error, not a state).
 func (s *Source) CachedLeaf() (*x509.Certificate, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cachedLeafTimeout)
@@ -45,7 +51,7 @@ func (s *Source) CachedLeaf() (*x509.Certificate, error) {
 			return nil, err
 		}
 		if data == nil {
-			return nil, &servercert.UnobservableError{Reason: fmt.Sprintf("no ACME certificate for %s has been obtained from %s yet (none in acme_cache), so the listeners serve none for that name", d, s.dirHost)}
+			return nil, s.missing(ctx, d, now)
 		}
 		leaf, err := leafOf(data)
 		clear(data)
@@ -65,4 +71,24 @@ func (s *Source) CachedLeaf() (*x509.Certificate, error) {
 		}
 	}
 	return first, nil
+}
+
+// missing is the reason a domain with no ECDSA entry has no served certificate.
+// When autocert holds a usable "<domain>+rsa" entry for it (valid now, covering
+// the domain), the reason says RSA-only: that certificate is served only to a
+// client without ECDSA support, so the name is still not reported as served. An
+// unusable RSA entry is the same as none. It reads the cache only.
+func (s *Source) missing(ctx context.Context, d string, now time.Time) error {
+	data, _, err := s.cache.load(ctx, d+"+rsa")
+	if err != nil {
+		return err
+	}
+	if data != nil {
+		leaf, err := leafOf(data)
+		clear(data)
+		if err == nil && !now.After(leaf.NotAfter) && !now.Before(leaf.NotBefore) && leaf.VerifyHostname(d) == nil {
+			return &servercert.UnobservableError{Reason: fmt.Sprintf("only an RSA certificate for %s is in acme_cache (valid until %s, served only to clients without ECDSA support); there is none for other clients, so the server orders an ECDSA one at the next handshake for that name and none is reported as served", d, leaf.NotAfter.UTC().Format("2006-01-02"))}
+		}
+	}
+	return &servercert.UnobservableError{Reason: fmt.Sprintf("no ACME certificate for %s has been obtained from %s yet (none in acme_cache), so the listeners serve none for that name", d, s.dirHost)}
 }
