@@ -1,7 +1,9 @@
 # ADR-draft (unnumbered, proposed): Continuing the audit chain after a proven modified row
 
-**Status:** Proposed (2026-12-05, OPS-GAPS-ADR-DEC-1). **Needs Andrei's gate.** Nothing in it is
-implemented. Not assigned an ADR number: `adr-reserve` holds one number per session tag, and this
+**Status:** Proposed (2026-12-05, OPS-GAPS-ADR-DEC-1). **Needs Andrei's gate.** **Implemented on main
+(2026-12-08), ahead of the gate:** the option (B) command `keyorix-server admin audit repair-row`
+(#5203) and its drill `scripts/drills/repair-row.sh`; this paper's decision is still open, so
+the command's behaviour can change with it. Not assigned an ADR number: `adr-reserve` holds one number per session tag, and this
 session's (ADR-129) went to #5016. The coordinator assigns a number on acceptance.
 **Date:** 2026-12-05
 **Origin:** #4824 (`admin audit accept-loss` refuses a modified row: "that is a modified row, not a
