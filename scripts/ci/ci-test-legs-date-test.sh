@@ -59,6 +59,8 @@ case "\$*" in
 		[ "\$prev" = -d ] && target=\$a
 		prev=\$a
 	done
+	# Real GNU date reads an empty -d as today 00:00 and exits 0.
+	[ -n "\$target" ] || target=\$("\$real" -u +%Y-%m-%d)
 	out=\$(epoch "\$target") || exit 1
 	[ -n "\$out" ] || { echo "date: invalid date '\$target'" >&2; exit 1; }
 	echo "\$out"
