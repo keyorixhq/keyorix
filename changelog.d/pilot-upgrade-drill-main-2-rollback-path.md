@@ -1,0 +1,4 @@
+### Documentation
+
+- Pilot install (`docs/operations/pilot-install.md` section 10): the ADR-126 refusal text now shows DEK rotation protocol 4 (what `main` records), and the PostgreSQL rollback note says that a restore asks for `--allow-rollback` when `--anchor-dir` is passed and the archive is behind the newest anchor (ADR-129), while the v0.97.0 binary has no `--anchor-dir`.
+- The upgrade drill `scripts/drills/upgrade.sh` was re-run v0.97.0 to `main` on SQLite and PostgreSQL. Its rollback leg now follows the documented path for a v0.97.0 binary (the in-place restore must be refused with the ADR-126 text; the archive is then restored into a fresh data directory or emptied database), and it also runs `audit checkpoint`, `admin validate --posture`, `export-checkpoint` and the `restore --anchor-dir` refusal from the pilot install page.

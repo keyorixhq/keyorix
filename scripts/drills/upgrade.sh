@@ -97,6 +97,10 @@ cli "$INST" "$PORT" secret create --name post-upgrade --from-file ./val.post --p
 out="$(cli "$INST" "$PORT" secret get --id 4 --show-value)"
 grep -qF "$(cat "$DRILL_DIR/$INST/val.post")" <<<"$out" || fail "post-upgrade secret does not read back"
 ok "post-upgrade write + read"
+# pilot-install.md step 8: an anchor needs a fresh checkpoint, written with the server running
+cli "$INST" "$PORT" audit checkpoint >"$DRILL_DIR/checkpoint-after-upgrade.log" 2>&1 \
+    || { tail -5 "$DRILL_DIR/checkpoint-after-upgrade.log" >&2; fail "keyorix audit checkpoint failed on the new binary"; }
+ok "audit checkpoint written (pilot-install.md step 8)"
 
 srv_stop "$INST"
 step "verify-audit with the NEW binary"
@@ -104,6 +108,37 @@ verify_audit "$INST"
 [ "${AUDIT_COUNT:-0}" -gt "${audit_before:-0}" ] 2>/dev/null \
     || fail "audit trail did not grow across the upgrade (before ${audit_before:-?}, after ${AUDIT_COUNT:-?})"
 ok "audit trail grew: $audit_before -> $AUDIT_COUNT chained events"
+
+# pilot-install.md step 7: the posture check on the upgraded install (server stopped)
+step "admin validate --posture with the NEW binary (pilot-install.md step 7)"
+posture_rc=0
+inst_admin "$INST" validate --posture >"$DRILL_DIR/posture.log" 2>&1 || posture_rc=$?
+if [ "$DRILL_BACKEND" = "postgres" ]; then
+    # the drill's PostgreSQL is loopback with sslmode=disable (kpg): the one deviation the posture
+    # check must name is the unencrypted database connection, and nothing else (pilot-install.md
+    # expects "No deviations found." only with sslmode=verify-full).
+    if [ "$posture_rc" -ne 1 ] || ! grep -q '^1 deviation(s) found' "$DRILL_DIR/posture.log" \
+        || ! grep -q 'insecure_disable_database_tls' "$DRILL_DIR/posture.log"; then
+        sed -n '1,12p' "$DRILL_DIR/posture.log" >&2
+        fail "posture on a loopback sslmode=disable PostgreSQL is not exactly the database-TLS deviation (exit $posture_rc)"
+    fi
+    ok "posture: exit 1, exactly one deviation (database TLS off, as configured by the drill)"
+else
+    if [ "$posture_rc" -ne 0 ] || ! grep -q 'No deviations found' "$DRILL_DIR/posture.log"; then
+        sed -n '1,12p' "$DRILL_DIR/posture.log" >&2
+        fail "admin validate --posture on the upgraded install is not 'No deviations found.' (exit $posture_rc)"
+    fi
+    ok "posture: No deviations found."
+fi
+
+# pilot-install.md step 8 / ADR-129: the off-host anchor, taken with the server stopped
+step "audit anchor (export-checkpoint) after the upgrade"
+mkdir -p "$DRILL_DIR/$INST/anchors"
+inst_admin "$INST" audit export-checkpoint --output ./anchors/anchor-post-upgrade.json \
+    >"$DRILL_DIR/export-checkpoint.log" 2>&1 \
+    || { tail -5 "$DRILL_DIR/export-checkpoint.log" >&2; fail "admin audit export-checkpoint failed on the upgraded install"; }
+[ -s "$DRILL_DIR/$INST/anchors/anchor-post-upgrade.json" ] || fail "anchor file is empty"
+ok "anchor written: anchors/anchor-post-upgrade.json"
 
 # UPGRADING.md 6q: once the database's schema epoch has advanced past what the OLD binary
 # supports, the OLD binary must refuse to start on it. The refusal is either the ADR-101
@@ -130,32 +165,73 @@ fi
 
 # ---- 3. rollback by restore (docs/operator/upgrade-rollback.md 4B) ----------------
 # The data is now migrated and one secret richer than the pre-upgrade backup. Restore that backup
-# with the OLD binary in place: everything written after it must be gone, and login, a decrypted
-# secret and verify-audit must work on the old release again.
-step "rollback: restore the pre-upgrade backup into the OLD binary (4B)"
+# with the OLD binary: everything written after it must be gone, and login, a decrypted secret and
+# verify-audit must work on the old release again. A v0.97.0 binary is refused over a database a
+# newer build has started against (ADR-126 DEK rotation protocol), so the documented path for it
+# is a fresh data directory / emptied database; an older binary may still restore in place.
 export DRILL_ADMIN_BIN="$DRILL_OLD_SERVER_BIN"
-if [ "$DRILL_BACKEND" = "postgres" ]; then
-    # a v0.96.x binary does not empty a populated PostgreSQL database under --overwrite-existing
-    pg_empty_schema "${DRILL_PG_DSN_FILE:?postgres needs DRILL_PG_DSN_FILE}"
-    ok "public schema emptied (documented step for a v0.96.x restore)"
+RB="$INST"
+# a v0.97.0+ binary refuses a target that holds data unless --replace-existing-data is given
+# as well (UPGRADING.md); a v0.96.x binary does not know the flag.
+restore_flags=(--overwrite-existing --allow-rollback)
+restore_help="$(inst_admin "$INST" restore --help 2>&1 || true)"
+if grep -q -- '--replace-existing-data' <<<"$restore_help"; then
+    restore_flags+=(--replace-existing-data)
 fi
-inst_admin "$INST" restore --input ./pre-upgrade.tar.gz --overwrite-existing --allow-rollback \
-    >"$DRILL_DIR/restore-rollback.log" 2>&1 \
-    || { tail -20 "$DRILL_DIR/restore-rollback.log" >&2; fail "admin restore of the pre-upgrade backup with the old binary failed"; }
-grep -q 'VALID' "$DRILL_DIR/restore-rollback.log" \
-    || { tail -20 "$DRILL_DIR/restore-rollback.log" >&2; fail "restore output does not show verify-audit VALID"; }
-ok "restore finished; its own verify-audit said VALID"
+step "rollback 4B, in place: the OLD binary restores over the migrated data (${restore_flags[*]})"
+if inst_admin "$INST" restore --input ./pre-upgrade.tar.gz "${restore_flags[@]}" \
+    >"$DRILL_DIR/restore-inplace.log" 2>&1; then
+    grep -q 'VALID' "$DRILL_DIR/restore-inplace.log" \
+        || { tail -20 "$DRILL_DIR/restore-inplace.log" >&2; fail "in-place restore output does not show verify-audit VALID"; }
+    ok "in-place restore finished; its own verify-audit said VALID"
+elif grep -q 'DEK rotation is older' "$DRILL_DIR/restore-inplace.log"; then
+    ok "in-place restore refused with the documented ADR-126 text, nothing changed (upgrade-rollback.md 4B)"
+    sed -n 's/^Error: \(this binary.s DEK rotation is older[^.]*\).*/    \1/p' "$DRILL_DIR/restore-inplace.log" | cut -c1-200
+    step "rollback 4B, documented path: restore into a FRESH data directory (PostgreSQL: emptied database)"
+    RB=rb
+    mkdir -p "$DRILL_DIR/$RB/home"
+    cp "$DRILL_DIR/$INST/keyorix.yaml" "$DRILL_DIR/$RB/keyorix.yaml"
+    cp -R "$DRILL_DIR/$INST/certs" "$DRILL_DIR/$RB/certs"
+    cp -R "$DRILL_DIR/$INST/secrets" "$DRILL_DIR/$RB/secrets"
+    cp "$DRILL_DIR/$INST/pre-upgrade.tar.gz" "$DRILL_DIR/$RB/pre-upgrade.tar.gz"
+    # what verify_seed compares against (client-side seed state, not server data)
+    cp "$DRILL_DIR/$INST"/expect.secret* "$DRILL_DIR/$INST"/mfa.secret "$DRILL_DIR/$INST"/bearer.machine.hdr "$DRILL_DIR/$RB/"
+    if [ "$DRILL_BACKEND" = "postgres" ]; then
+        pg_empty_schema "${DRILL_PG_DSN_FILE:?postgres needs DRILL_PG_DSN_FILE}"
+        ok "public schema emptied (a new, empty database for the old binary)"
+    fi
+    # ADR-129 5.3 (PG-WITNESS-RESTORE-1): the archive is behind the anchor taken after the upgrade, so a
+    # restore that reads the anchor directory refuses without --allow-rollback. v0.97.0 has no
+    # --anchor-dir, so this probe runs with the NEW binary and must change nothing.
+    step "restore --anchor-dir with the NEW binary refuses an archive behind the anchor"
+    cp -R "$DRILL_DIR/$INST/anchors" "$DRILL_DIR/$RB/anchors"
+    if DRILL_ADMIN_BIN="$NEW_SERVER_BIN" inst_admin "$RB" restore --input ./pre-upgrade.tar.gz --anchor-dir ./anchors \
+        >"$DRILL_DIR/restore-anchor-probe.log" 2>&1; then
+        fail "restore --anchor-dir accepted an archive that is behind the post-upgrade anchor"
+    fi
+    grep -q 'anchor-post-upgrade.json' "$DRILL_DIR/restore-anchor-probe.log" \
+        || { tail -5 "$DRILL_DIR/restore-anchor-probe.log" >&2; fail "anchor refusal does not name the anchor file"; }
+    ok "refused, names anchors/anchor-post-upgrade.json"
+    inst_admin "$RB" restore --input ./pre-upgrade.tar.gz >"$DRILL_DIR/restore-rollback.log" 2>&1 \
+        || { tail -20 "$DRILL_DIR/restore-rollback.log" >&2; fail "admin restore into a fresh target with the old binary failed"; }
+    grep -q 'VALID' "$DRILL_DIR/restore-rollback.log" \
+        || { tail -20 "$DRILL_DIR/restore-rollback.log" >&2; fail "restore output does not show verify-audit VALID"; }
+    ok "fresh-target restore finished; its own verify-audit said VALID"
+else
+    tail -20 "$DRILL_DIR/restore-inplace.log" >&2
+    fail "in-place restore with the old binary failed with a message other than the documented ADR-126 refusal"
+fi
 
 step "start the OLD binary on the restored data and verify the seed"
-: >"$DRILL_DIR/$INST/server.log"
-srv_start "$INST" "$PORT" "$DRILL_OLD_SERVER_BIN"
-verify_seed "$INST" "$PORT"
-if cli "$INST" "$PORT" secret get --id 4 --show-value >/dev/null 2>&1; then
+: >"$DRILL_DIR/$RB/server.log"
+srv_start "$RB" "$PORT" "$DRILL_OLD_SERVER_BIN"
+verify_seed "$RB" "$PORT"
+if cli "$RB" "$PORT" secret get --id 4 --show-value >/dev/null 2>&1; then
     fail "the post-upgrade secret survived the rollback (recovery point is later than the backup?)"
 fi
 ok "post-upgrade write is absent: the recovery point is the pre-upgrade backup"
-srv_stop "$INST"
-verify_audit "$INST"
+srv_stop "$RB"
+verify_audit "$RB"
 unset DRILL_ADMIN_BIN
 
 drill_end "UPGRADE DRILL"

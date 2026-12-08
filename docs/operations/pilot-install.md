@@ -289,8 +289,9 @@ Two things that surprised the v0.97.0 to `main` drill, with the evidence in
 - **Restoring with the older binary can be refused for a different reason than
   `--allow-rollback`.** A v0.97.0 binary restoring over a database that a later build has
   started against stops with `this binary's DEK rotation is older than the one this
-  database's servers use: this database records DEK rotation protocol 3 ..., this binary
-  implements 2` (ADR-126), even with `--overwrite-existing --replace-existing-data
+  database's servers use: this database records DEK rotation protocol 4 ..., this binary
+  implements 2` (ADR-126; the recorded number is the one the build that served the database
+  writes, 4 on `main` today), even with `--overwrite-existing --replace-existing-data
   --allow-rollback`, and it changes nothing. Do not retry with more flags. Restore the
   pre-upgrade archive into a fresh, empty data directory (SQLite) or a new, empty database
   (PostgreSQL) with the old binary, then run `admin verify-audit` with it. Data written after
@@ -300,8 +301,13 @@ Two things that surprised the v0.97.0 to `main` drill, with the evidence in
   when a signed checkpoint is certified (the scheduler's first tick is 24 hours after a start;
   `keyorix audit checkpoint` forces one). A restore right after an upgrade, with no checkpoint
   since the backup, can therefore proceed without the flag, and after a checkpoint it is
-  refused. PostgreSQL has no witness, so the flag is not asked for there. Do not read a restore
-  that went through without it as proof that nothing was revoked since the backup.
+  refused. PostgreSQL has no host witness file, so the flag is not asked for there unless you
+  pass `--anchor-dir <dir>` (the directory your scheduled `export-checkpoint` of step 8 fills):
+  then an archive behind the newest anchor is refused, naming the anchor file, until you pass
+  `--allow-rollback` (ADR-129). The v0.97.0 binary has no `--anchor-dir`, so a rollback restore
+  with it never reads your anchors: compare the archive with your newest anchor yourself. Do not
+  read a restore that went through without the flag as proof that nothing was revoked since the
+  backup.
 
 ## Binary-only variant (no published images)
 
