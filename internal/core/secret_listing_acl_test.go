@@ -58,13 +58,13 @@ func newACLListCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	return c, db
 }
 
-// addListMember makes userID a live member of projectID (a role grant at that project): the
-// listing shows an owner's secrets only while GET would honour the ownership, which needs
-// membership (requireLiveOwnerAuthority).
+// addListMember gives userID a role grant at projectID that bypasses permission checks. The
+// listing shows an owner's secrets only when the read gate allows them (ownership alone
+// grants nothing), and this is the cheapest grant that does.
 func addListMember(t *testing.T, db *gorm.DB, userID, projectID uint) {
 	t.Helper()
 	name := fmt.Sprintf("member-%d-%d", userID, projectID)
-	role := &models.Role{Name: name, NameFolded: name}
+	role := &models.Role{Name: name, NameFolded: name, BypassesPermissionChecks: true}
 	require.NoError(t, db.Create(role).Error)
 	require.NoError(t, db.Create(&models.UserRole{UserID: userID, RoleID: role.ID, ProjectID: projectID}).Error)
 }

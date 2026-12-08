@@ -184,6 +184,7 @@ func TestGetOwnedSecrets_RecipientNameLookupFailureStillListsShares(t *testing.T
 	ctx := context.Background()
 	ms.On("GetUser", ctx, uint(1)).Return(&models.User{ID: 1, Username: "u"}, nil)
 	ms.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
+	allowOwnedReads(ms)
 	ms.On("ListSecrets", ctx, mock.AnythingOfType("*storage.SecretFilter")).Return([]*models.SecretNode{{ID: 1, Name: "mine", OwnerID: 1, ProjectID: 1}}, int64(1), nil)
 	ms.On("ListSharesBySecretIDs", ctx, []uint{1}, mock.Anything).Return([]*models.ShareRecord{
 		{ID: 1, SecretID: 1, OwnerID: 1, RecipientID: 3, Permission: "read"},

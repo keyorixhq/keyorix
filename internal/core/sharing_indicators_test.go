@@ -202,10 +202,12 @@ func TestListSecretsWithSharingInfo(t *testing.T) {
 	}
 	// A share is listed only while its recipient is a live member of the secret's project.
 	mockStorage.On("ProjectMembershipsAmong", mock.Anything, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
+	allowOwnedReads(mockStorage)
 
 	// Owned secrets are filtered by owner_id (the canonical ownership), not the
 	// created_by username.
 	mockStorage.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
+	allowOwnedReads(mockStorage)
 	mockStorage.On("ListSecrets", mock.Anything, mock.MatchedBy(func(filter *storage.SecretFilter) bool {
 		return filter.OwnerID != nil && *filter.OwnerID == userID
 	})).Return([]*models.SecretNode{ownedSecret}, int64(1), nil)
@@ -293,6 +295,7 @@ func TestSecretListFiltering(t *testing.T) {
 
 		mockStorage.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "owner"}, nil)
 		mockStorage.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
+		allowOwnedReads(mockStorage)
 		mockStorage.On("ListSecrets", mock.Anything, mock.MatchedBy(func(filter *storage.SecretFilter) bool {
 			return filter.OwnerID != nil && *filter.OwnerID == userID
 		})).Return([]*models.SecretNode{ownedSecret}, int64(1), nil)
@@ -325,6 +328,7 @@ func TestSecretListFiltering(t *testing.T) {
 
 		// A share is listed only while its recipient is a live member of the secret's project.
 		mockStorage.On("ProjectMembershipsAmong", mock.Anything, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
+		allowOwnedReads(mockStorage)
 		mockStorage.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 		mockStorage.On("ListSharesByUser", mock.Anything, userID).Return([]*models.ShareRecord{
 			{ID: 1, SecretID: 2, RecipientID: userID, Permission: "read", CreatedAt: time.Now()},

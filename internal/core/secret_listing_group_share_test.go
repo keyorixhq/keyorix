@@ -115,35 +115,48 @@ func TestListReadableSecrets_GroupShareMatchesGet(t *testing.T) {
 // membership. Membership can end without clearing the OwnerID tag (a role removed or
 // expired; only RemoveProjectMember clears it), and the list used to keep every secret the
 // ex-member created while GET refused them.
-func TestListReadableSecrets_OwnerListedOnlyWhileAMember(t *testing.T) {
+func TestListReadableSecrets_OwnerListedOnlyWhenTheGateAllows(t *testing.T) {
 	w := newC4World(t, "sqlite")
 	ctx := context.Background()
 	owner := w.user()
 	p := w.project()
 	e := w.env(p.ID)
 	empty := w.role(false)
+	reader := w.role(false, w.permission("secrets.read"))
 	ur := &models.UserRole{UserID: owner.ID, RoleID: empty.ID, ProjectID: p.ID}
 	require.NoError(t, w.db.Create(ur).Error)
 	sec := &models.SecretNode{Name: "s", ProjectID: p.ID, EnvironmentID: e.ID, IsSecret: true, Type: "generic",
 		Status: "active", OwnerID: owner.ID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	require.NoError(t, w.db.Create(sec).Error)
-	state := func() (listed bool, gerr error) {
+	state := func() (listed, gate bool) {
 		resp, err := w.core.ListReadableSecrets(ctx, owner.ID, owner.ID, &models.SecretListFilter{Page: 1, PageSize: 100})
 		require.NoError(t, err)
 		for _, s := range resp.Secrets {
 			listed = listed || s.ID == sec.ID
 		}
-		_, gerr = w.core.GetSecretWithPermissionCheck(ctx, sec.ID, owner.ID)
-		return listed, gerr
+		gate, err = w.core.AuthorizeSecret(ctx, owner.ID, sec.ID, "secrets.read")
+		require.NoError(t, err)
+		return listed, gate
 	}
-	listed, gerr := state()
-	require.NoError(t, gerr)
-	require.True(t, listed, "a member owner lists the secret (control)")
+	// A member owner whose role grants nothing: the gate (HTTP and gRPC GET) refuses,
+	// ownership alone grants nothing, so the list must not show it.
+	listed, gate := state()
+	require.False(t, gate, "the gate has no owner term")
+	require.False(t, listed, "a member owner without read permission must not list the secret")
 
-	require.NoError(t, w.db.Delete(ur).Error) // membership ends, the OwnerID tag stays
-	listed, gerr = state()
-	require.Error(t, gerr, "GET refuses an owner who is no longer a member")
-	require.False(t, listed, "the list must not show what GET refuses")
+	// The same owner with a role that grants secrets.read: allowed and listed.
+	require.NoError(t, w.db.Model(ur).Update("role_id", reader.ID).Error)
+	listed, gate = state()
+	require.True(t, gate)
+	require.True(t, listed, "a member owner with secrets.read lists the secret (control)")
+
+	// Membership ends, the OwnerID tag stays: refused and not listed.
+	require.NoError(t, w.db.Delete(ur).Error)
+	listed, gate = state()
+	require.False(t, gate)
+	require.False(t, listed, "the list must not show what the gate refuses")
+	_, gerr := w.core.GetSecretWithPermissionCheck(ctx, sec.ID, owner.ID)
+	require.Error(t, gerr)
 }
 
 // A stored share level other than read or write grants nothing (shareLevel); the API only

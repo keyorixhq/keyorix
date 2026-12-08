@@ -32,9 +32,17 @@ type lvgObs struct {
 	secret   string
 	tier3    bool   // the caller has no role-granted read scope
 	listed   bool   // in ListReadableSecrets
-	gettable bool   // GetSecretWithPermissionCheck allows
-	source   string // how GET decides (CheckSecretPermission source), "" for the role
+	gettable bool   // GET reads it: the route gate (AuthorizeSecret) AND GetSecretWithPermissionCheck allow
+	source   string // how core GET decides (CheckSecretPermission source), "" for the role
 	aclWrite bool   // the user holds a secrets.write ACL on the secret or an ancestor
+	// roleAllows: the user's role grants secrets.read at the secret's own scope,
+	// whatever else (ownership, a share, an ACL) also allows it. A tier-2 caller must
+	// list such a secret; the source of core GET cannot say, it reports the first term
+	// that allows (owner before role).
+	roleAllows bool
+	// coreOnly: core GET allows but the route gate refuses (an owner with no role,
+	// share or ACL grant: the gate has no owner term). Not gettable, so not listed.
+	coreOnly bool
 }
 
 func lvgViolations(obs []lvgObs) []string {
@@ -45,7 +53,7 @@ func lvgViolations(obs []lvgObs) []string {
 			out = append(out, fmt.Sprintf("LEAK %s lists %q but GET refuses", o.user, o.secret))
 		case o.gettable && !o.listed && o.tier3:
 			out = append(out, fmt.Sprintf("MISS %s (no role scope) cannot find %q that GET allows via %q", o.user, o.secret, o.source))
-		case o.gettable && !o.listed && !o.tier3 && !lvgTier2Gap(o.source):
+		case o.gettable && !o.listed && !o.tier3 && o.roleAllows:
 			out = append(out, fmt.Sprintf("MISS %s (role scope) does not list %q that GET allows via the role", o.user, o.secret))
 		}
 	}
@@ -53,24 +61,16 @@ func lvgViolations(obs []lvgObs) []string {
 	return out
 }
 
-// lvgTier2Gap: the sources the tier-2 listing documents as outside a role scope.
-func lvgTier2Gap(source string) bool {
-	switch source {
-	case "owner", "acl", "direct_share", "group_share":
-		return true
-	}
-	return false
-}
-
 // lvgCovered reports whether obs exercise what the oracle is about: a world that lists
 // nothing, or only has role-scoped callers, would pass vacuously.
 func lvgCovered(obs []lvgObs) error {
-	var listedOK, tier3, tier3Listed, roleGettable bool
+	var listedOK, tier3, tier3Listed, roleGettable, coreOnly bool
 	for _, o := range obs {
 		listedOK = listedOK || (o.listed && o.gettable)
 		tier3 = tier3 || o.tier3
 		tier3Listed = tier3Listed || (o.tier3 && o.listed)
-		roleGettable = roleGettable || (!o.tier3 && o.gettable && o.source == "rbac")
+		roleGettable = roleGettable || (!o.tier3 && o.gettable && o.roleAllows)
+		coreOnly = coreOnly || o.coreOnly
 	}
 	switch {
 	case len(obs) < 1000:
@@ -81,6 +81,8 @@ func lvgCovered(obs []lvgObs) error {
 		return fmt.Errorf("no tier-3 caller lists anything")
 	case !roleGettable:
 		return fmt.Errorf("no role-scope caller can GET a secret through the role")
+	case !coreOnly:
+		return fmt.Errorf("no owner is refused by the gate while core GET allows: the owner term is not exercised")
 	}
 	return nil
 }
@@ -91,9 +93,19 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 	ctx := context.Background()
 	// The world's owner is users[0], who would list all of it by ownership; give the
 	// secrets an owner who is not one of the callers, so ownership does not mask the
-	// share, ACL and role decisions under test.
+	// share, ACL and role decisions under test, then hand every third secret to a
+	// caller, so the owner term (ownership grants nothing at the gate) is observed too.
 	owner := sw.w.user()
 	require.NoError(t, db.Model(&models.SecretNode{}).Where("1 = 1").Update("owner_id", owner.ID).Error)
+	for i, s := range sw.targets {
+		if s.IsSecret && i%3 == 0 {
+			require.NoError(t, db.Model(&models.SecretNode{}).Where("id = ?", s.ID).Update("owner_id", sw.users[i%len(sw.users)].id).Error)
+		}
+	}
+	targetByID := map[uint]*models.SecretNode{}
+	for _, s := range sw.targets {
+		targetByID[s.ID] = s
+	}
 
 	var obs []lvgObs
 	for _, u := range sw.users {
@@ -103,6 +115,12 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 		listed := map[uint]bool{}
 		for _, s := range resp.Secrets {
 			listed[s.ID] = true
+			// Every listed secret row is checked, not only the targets: a secret the
+			// observations do not cover would otherwise escape the safety check. Folders
+			// (a role scope lists the tree it grants) are not secrets and are skipped.
+			if s.IsSecret && targetByID[s.ID] == nil {
+				t.Errorf("LEAK %s lists %d (%q), a secret the world's observations do not cover", u.label, s.ID, s.Name)
+			}
 		}
 		globalOK, aerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), u.id, permSecretsRead, Scope{})
 		require.NoError(t, aerr)
@@ -114,7 +132,13 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 				continue
 			}
 			_, gerr := c.GetSecretWithPermissionCheck(ctx, s.ID, u.id)
-			o := lvgObs{user: u.label, secret: s.Name, tier3: tier3, listed: listed[s.ID], gettable: gerr == nil}
+			// HTTP and gRPC GET run the route gate first, then the core read.
+			gate, aerr2 := c.AuthorizeSecret(ctx, u.id, s.ID, permSecretsRead)
+			require.NoError(t, aerr2)
+			roleOK, rerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), u.id, permSecretsRead, Scope{ProjectID: s.ProjectID, EnvironmentID: s.EnvironmentID})
+			require.NoError(t, rerr)
+			o := lvgObs{user: u.label, secret: s.Name, tier3: tier3, listed: listed[s.ID], gettable: gerr == nil && gate,
+				roleAllows: roleOK, coreOnly: gerr == nil && !gate}
 			if o.gettable {
 				if pc, perr := c.CheckSecretPermission(ctx, s.ID, u.id, PermissionRead); perr == nil && pc != nil {
 					o.source = pc.Source
@@ -175,7 +199,7 @@ func lvgHoldsWriteACL(t *testing.T, db *gorm.DB, userID, secretID uint) bool {
 func lvgBase() []lvgObs {
 	return []lvgObs{
 		{user: "u-tier3", secret: "a", tier3: true, listed: true, gettable: true, source: "direct_share"},
-		{user: "u-role", secret: "b", listed: true, gettable: true, source: "rbac"},
+		{user: "u-role", secret: "b", listed: true, gettable: true, source: "rbac", roleAllows: true},
 		{user: "u-role", secret: "c", listed: false, gettable: true, source: "acl"}, // documented tier-2 gap
 		{user: "u-none", secret: "d", tier3: true},
 	}
@@ -201,7 +225,11 @@ func TestListVsGet_CheckerPlants(t *testing.T) {
 			return append(o, lvgObs{user: "u-tier3", secret: "x", tier3: true, gettable: true, source: "acl"})
 		}, "MISS"},
 		{"plant: role-scope caller does not list a role-readable secret", func(o []lvgObs) []lvgObs {
-			return append(o, lvgObs{user: "u-role", secret: "x", gettable: true, source: "rbac"})
+			return append(o, lvgObs{user: "u-role", secret: "x", gettable: true, source: "rbac", roleAllows: true})
+		}, "MISS"},
+		{"plant: role-scope owner of a role-readable secret does not list it", func(o []lvgObs) []lvgObs {
+			// core GET reports "owner" first; the role also allows it, so it must be listed
+			return append(o, lvgObs{user: "u-role", secret: "x", gettable: true, source: "owner", roleAllows: true})
 		}, "MISS"},
 		{"control: tier-2 gap sources are not flagged", func(o []lvgObs) []lvgObs {
 			return append(o,
