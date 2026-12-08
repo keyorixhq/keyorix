@@ -50,14 +50,10 @@ type restoreAnchors struct {
 	lines        []string
 }
 
-// readRestoreAnchorDirsFor reads --anchor-dir for a restore into cfg: the
-// directories restore writes into are the database's (SQLite), the key
-// files' and the restore journal's (next to the database or the first key
-// file, both already listed).
-func readRestoreAnchorDirsFor(cfg *config.Config, isPG bool, dbPath string, targetKeyPaths []string) ([]*auditverify.AnchorDir, error) {
-	if len(restoreAnchorDirs) == 0 {
-		return nil, nil
-	}
+// restoreWriteDirsFor lists the directories a restore into cfg writes into:
+// the database's (SQLite), the key files' and the restore journal's (next to
+// the database or the first key file, both already listed).
+func restoreWriteDirsFor(cfg *config.Config, isPG bool, dbPath string, targetKeyPaths []string) ([]string, error) {
 	var writeDirs []string
 	if !isPG {
 		writeDirs = append(writeDirs, filepath.Dir(dbPath))
@@ -72,15 +68,72 @@ func readRestoreAnchorDirsFor(cfg *config.Config, isPG bool, dbPath string, targ
 	if journal != "" {
 		writeDirs = append(writeDirs, filepath.Dir(journal))
 	}
+	return writeDirs, nil
+}
+
+// refuseRestoreIntoAnchorDirs refuses --anchor-dir naming a directory restore
+// writes into. It runs before the database server lock is taken: the lock file
+// lives beside the database, so taking it first would already write into the
+// anchor directory the refusal is there to protect. It only derives paths
+// from cfg (no file is created or read beyond stat), and with no --anchor-dir
+// it does nothing.
+func refuseRestoreIntoAnchorDirs(cfg *config.Config) error {
+	if len(restoreAnchorDirs) == 0 {
+		return nil
+	}
+	isPG := isPostgresStorage(cfg)
+	dbPath := cfg.Storage.Database.Path
+	if dbPath == "" {
+		dbPath = "./secrets.db"
+	}
+	targetKeyPaths, err := expectedKeyFilePaths(cfg)
+	if err != nil {
+		return err
+	}
+	writeDirs, err := restoreWriteDirsFor(cfg, isPG, dbPath, targetKeyPaths)
+	if err != nil {
+		return err
+	}
+	return refuseWriteDirsAsAnchorDirs(restoreAnchorDirs, writeDirs)
+}
+
+// readRestoreAnchorDirsFor reads --anchor-dir for a restore into cfg (see
+// restoreWriteDirsFor for the directories restore writes into).
+func readRestoreAnchorDirsFor(cfg *config.Config, isPG bool, dbPath string, targetKeyPaths []string) ([]*auditverify.AnchorDir, error) {
+	if len(restoreAnchorDirs) == 0 {
+		return nil, nil
+	}
+	writeDirs, err := restoreWriteDirsFor(cfg, isPG, dbPath, targetKeyPaths)
+	if err != nil {
+		return nil, err
+	}
 	return readRestoreAnchorDirs(restoreAnchorDirs, writeDirs)
+}
+
+// refuseWriteDirsAsAnchorDirs refuses a path in paths that is one of
+// writeDirs (the database's, a key file's or the journal's directory),
+// because restore must never write in an anchor directory.
+func refuseWriteDirsAsAnchorDirs(paths, writeDirs []string) error {
+	for _, p := range paths {
+		p = filepath.Clean(p)
+		for _, w := range writeDirs {
+			if sameDir(p, w) {
+				return fmt.Errorf("--anchor-dir %s is a directory this restore writes into (database, key files or restore journal): "+
+					"keep the anchors in a directory of their own, outside the database's and key files' directories", p)
+			}
+		}
+	}
+	return nil
 }
 
 // readRestoreAnchorDirs reads each --anchor-dir once (repeats of the same
 // cleaned path are read once). A directory that is missing or unreadable, or
 // an anchor file in it that cannot be read, refuses naming the path; so does
-// a directory restore writes into (the database's, a key file's or the
-// journal's), because restore must never write in an anchor directory.
+// a directory restore writes into (refuseWriteDirsAsAnchorDirs).
 func readRestoreAnchorDirs(paths, writeDirs []string) ([]*auditverify.AnchorDir, error) {
+	if err := refuseWriteDirsAsAnchorDirs(paths, writeDirs); err != nil {
+		return nil, err
+	}
 	var out []*auditverify.AnchorDir
 	seen := map[string]bool{}
 	for _, p := range paths {
@@ -89,12 +142,6 @@ func readRestoreAnchorDirs(paths, writeDirs []string) ([]*auditverify.AnchorDir,
 			continue
 		}
 		seen[p] = true
-		for _, w := range writeDirs {
-			if sameDir(p, w) {
-				return nil, fmt.Errorf("--anchor-dir %s is a directory this restore writes into (database, key files or restore journal): "+
-					"keep the anchors in a directory of their own, outside the database's and key files' directories", p)
-			}
-		}
 		fmt.Fprintf(os.Stderr, "Reading anchor directory %s...\n", p)
 		d, err := auditverify.ReadAnchorDir(p)
 		if err != nil {
