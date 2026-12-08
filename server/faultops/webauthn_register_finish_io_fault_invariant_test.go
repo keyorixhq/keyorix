@@ -55,6 +55,10 @@ func registerFinishCounts(t *testing.T, w *faultWorld) (creds, registered, usedS
 	return creds, registered, usedSessions
 }
 
+// registerFinishMaxOrdinal bounds the sweep; the op reaches 24 statements on
+// SQLite and 25 on Postgres.
+const registerFinishMaxOrdinal = 64
+
 type registerFinishSweep struct {
 	violations      []string
 	reauthKinds     map[ioFaultKind]bool
@@ -72,7 +76,12 @@ func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep
 	ctx := context.Background()
 	res := registerFinishSweep{reauthKinds: map[ioFaultKind]bool{}}
 	for k := range numIOFaultKinds {
-		for at := 1; at <= 24; at++ {
+		for at := 1; ; at++ {
+			// The op issues more statements on Postgres than on SQLite (the re-auth
+			// audit row alone is one more), so the last ordinal is found, not fixed.
+			if at > registerFinishMaxOrdinal {
+				t.Fatalf("%s: the op still reached statement %d: raise registerFinishMaxOrdinal", k, registerFinishMaxOrdinal)
+			}
 			w.resetForReuse(t, nil)
 			state, err := op.Setup(ctx, w)
 			if err != nil {
@@ -89,7 +98,7 @@ func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep
 				t.Fatalf("%s@%d: timedOut=%v panicked=%v err=%v", k, at, ex.timedOut, ex.panicked, ex.err)
 			}
 			if !fired {
-				continue
+				break // the op ends before this ordinal, so before every later one
 			}
 			drainAllBackgroundGoroutines()
 			label := fmt.Sprintf("%s@%d attributed=%s#%d", k, at, attr.method, attr.nth)
