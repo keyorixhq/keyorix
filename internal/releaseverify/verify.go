@@ -201,7 +201,7 @@ func openRegular(path string) (*os.File, error) {
 	if !li.Mode().IsRegular() {
 		return nil, errors.New("is not a regular file (refused)")
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- operator-named release dir; Lstat above refuses symlinks and SameFile below refuses a swap
 	if err != nil {
 		return nil, err
 	}
