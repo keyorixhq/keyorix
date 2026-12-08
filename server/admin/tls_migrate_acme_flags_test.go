@@ -77,6 +77,11 @@ func TestAdminTLSMigrate_ACMERefusals(t *testing.T) {
 			if c.set != nil {
 				c.set(t, in.dir)
 			}
+			if config.IsAirgapProfile() && migrateACMEDirectory == "" && c.want != config.ErrPublicACMEInAirgapBuild.Error() {
+				// The air-gapped build judges the default Let's Encrypt directory
+				// first; an internal CA lets the case reach its own refusal.
+				migrateACMEDirectory = "https://ca.corp.example/acme/acme/directory"
+			}
 			for _, apply := range []bool{false, true} {
 				migrateApply = apply
 				_, err := runTLS(t, runAdminTLSMigrate)
@@ -94,6 +99,7 @@ func TestAdminTLSMigrate_ACMERefusals(t *testing.T) {
 // config cannot express (it always enables encryption and the HTTP listener)
 // are judged on the plan directly.
 func TestPlanMigration_ACMEListenerAndStorageRefusals(t *testing.T) {
+	skipACMEDefaultDirectoryInAirgap(t)
 	resetTLSFlags(t)
 	clearEABEnv(t)
 	base := func() *config.Config {
