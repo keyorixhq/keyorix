@@ -2,3 +2,8 @@
 # (code_path_refs_test.go). One `path<TAB>reason` per line, path exactly as the test
 # normalises it (no ./, :line or #anchor). An entry no scanned document needs is an error.
 docs/security-closures.tsv	generated and gitignored (scripts/gen-security-closures-tsv.sh builds it from docs/security-closures.d/); absent from a clean checkout by design
+docs/fold-*	branch-name pattern for the documentation fold PRs, cited in docs/agent/git-pr-conventions.md (text moved verbatim from CLAUDE.md), not a file
+docs/consolidate-*	branch-name pattern for the documentation consolidation PRs, cited in docs/agent/git-pr-conventions.md (text moved verbatim from CLAUDE.md), not a file
+internal/cli/run/run.go	historical path named in a past incident narrative in docs/agent/engineering-lessons.md (text moved verbatim from CLAUDE.md); the file no longer lives there
+internal/cli/common	historical path named in a past incident narrative in docs/agent/engineering-lessons.md (text moved verbatim from CLAUDE.md); the package no longer lives there
+server/http/remote_storage_notifications_test.go	historical path named in a past incident narrative in docs/agent/engineering-lessons.md (text moved verbatim from CLAUDE.md); the test file no longer lives there
