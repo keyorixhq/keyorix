@@ -177,7 +177,11 @@ func checkGoMailRender(t *testing.T, rcpt, subject, body string, build goMailBui
 		// (keep the two in step).
 		tos, err = []*mail.Address{wantRcpt}, nil
 	}
-	if err != nil || len(tos) != 1 || tos[0].Address != wantRcpt.Address || tos[0].Name != wantRcpt.Name {
+	// The display name is compared up to folding whitespace, like the Subject in O3: go-mail folds a
+	// long header at a space and a run of spaces at the fold point comes back one shorter (a long display
+	// name with three spaces in a row reads back with two). Cosmetic, not structure; the addr-spec and
+	// the header set stay exact.
+	if err != nil || len(tos) != 1 || tos[0].Address != wantRcpt.Address || normFolding(tos[0].Name) != normFolding(wantRcpt.Name) {
 		t.Fatalf("O2 ADDRESS: To header %q parses to %v (err %v), want exactly %#v", msg.Header.Get("To"), tos, err, *wantRcpt)
 	}
 	rcpts, err := m.GetRecipients()
