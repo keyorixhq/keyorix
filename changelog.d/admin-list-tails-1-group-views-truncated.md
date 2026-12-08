@@ -1,0 +1,2 @@
+### Fixed
+- **A group's share views now say when they are cut off.** `GET /api/v1/groups/{id}/shares` and `GET /api/v1/groups/{id}/shared-secrets` return at most 10000 of a group's shares and used to drop the rest without a word. When the group has that many, the response now carries `"truncated": true` in `data` (a marker on a normal 200, not an error); the field is absent on a complete list. These views gate nothing, so they still list what they have.
