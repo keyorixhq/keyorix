@@ -138,7 +138,8 @@ and `install` fail, naming the value, when:
 - `existingClaim` is the bundled database's claim (`<release>-keyorix-postgresql`) or the
   keys claim;
 - there is neither `existingClaim` nor `size` (the directory would be pod-local);
-- `mountPath` is not absolute or overlaps another mount of the server pod;
+- `mountPath` is not a clean absolute path (relative, or with a `.`/`..` segment or an empty
+  segment: `//`, a trailing `/`) or overlaps another mount of the server pod;
 - `accessMode` is not `ReadWriteOnce`, `ReadWriteOncePod` or `ReadWriteMany`, or is
   `ReadWriteOnce` with `server.replicas > 1` and a dedicated claim (one shared directory).
 
