@@ -35,19 +35,6 @@ type nopACMESealer struct{}
 func (nopACMESealer) Seal(pt, _ []byte) ([]byte, error) { return pt, nil }
 func (nopACMESealer) Open(ct, _ []byte) ([]byte, error) { return ct, nil }
 
-// skipACMEDefaultDirectoryInAirgap skips a test whose subject is the default
-// (Let's Encrypt) directory: the air-gapped build refuses it by design
-// (config.ErrPublicACMEInAirgapBuild), so there is nothing to accept. The
-// air-gapped acceptance is TestAdminTLSMigrate_ACMEInternalCAClients and the
-// refusal is the "air-gapped build with Let's Encrypt" case of
-// TestAdminTLSMigrate_ACMERefusals.
-func skipACMEDefaultDirectoryInAirgap(t *testing.T) {
-	t.Helper()
-	if config.IsAirgapProfile() {
-		t.Skip("the air-gapped build refuses the default Let's Encrypt directory this test migrates to")
-	}
-}
-
 func clearEABEnv(t *testing.T) {
 	t.Helper()
 	for _, v := range []string{acmecert.EABKeyIDEnv, acmecert.EABHMACKeyEnv, acmecert.EABKeyIDEnv + "_FILE", acmecert.EABHMACKeyEnv + "_FILE"} {
@@ -61,7 +48,9 @@ func clearEABEnv(t *testing.T) {
 // tls.enabled, records tls.source_changed, and the written config passes the
 // start's validation and builds the start's ACME source.
 func TestAdminTLSMigrate_ACMEDryRunThenApply(t *testing.T) {
-	skipACMEDefaultDirectoryInAirgap(t)
+	if config.IsAirgapProfile() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design (config.ValidateCertificates); TestAdminTLSMigrate_ACMERefusals covers that")
+	}
 	in := legacyInstall(t, "")
 	clearEABEnv(t)
 	before, err := os.ReadFile(in.cfgPath)
