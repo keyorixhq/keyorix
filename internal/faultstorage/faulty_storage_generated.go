@@ -5575,6 +5575,23 @@ func (w *FaultyStorage) ListSharesByGroup(ctx context.Context, groupID uint, now
 	return w.real.ListSharesByGroup(ctx, groupID, now)
 }
 
+func (w *FaultyStorage) ListSharesByGroupsPage(ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error) {
+	fire, kind, injected := w.check("ListSharesByGroupsPage")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 []*models.ShareRecord
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.ListSharesByGroupsPage(ctx, groupIDs, afterID, limit, now)
+			return rv1, injected
+		}
+	}
+	return w.real.ListSharesByGroupsPage(ctx, groupIDs, afterID, limit, now)
+}
+
 func (w *FaultyStorage) ListSharesByOwner(ctx context.Context, ownerID uint, now time.Time) ([]*models.ShareRecord, error) {
 	fire, kind, injected := w.check("ListSharesByOwner")
 	if fire {
