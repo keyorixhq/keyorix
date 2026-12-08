@@ -43,7 +43,9 @@ func awaitServerHealthy(t *testing.T, cmd *exec.Cmd, logPath, base string) {
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		select {
-		case <-exited:
+		case err := <-exited:
+			// The cleanup just killed the process, so a "signal: killed" exit is expected.
+			t.Logf("server process exited: %v", err)
 		case <-time.After(10 * time.Second):
 		}
 	})

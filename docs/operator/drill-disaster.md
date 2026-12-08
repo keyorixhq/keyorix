@@ -27,6 +27,7 @@ The same table, with run times and what each drill proves, is in `scripts/drills
 | `repair-row.sh` | sqlite, postgres |
 | `upgrade.sh` | sqlite, postgres |
 | `backup-restore.sh` | sqlite, postgres (needs `DRILL_PG_DSN_FILE2`; the tamper leg also `DRILL_PG_DSN_FILE3`, else `SKIP postgres`) |
+| `anchor-restore.sh` | postgres only (`SKIP sqlite`; needs `DRILL_PG_DSN_FILE` and `DRILL_PG_DSN_FILE2`) |
 | `key-rotation.sh` | sqlite, postgres (needs `DRILL_PG_DSN_FILE2`) |
 | `kek-archive.sh` | sqlite, postgres |
 | `recover-admin.sh` | sqlite, postgres |
