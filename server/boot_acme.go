@@ -71,6 +71,9 @@ func runACME(ctx context.Context, cfg *config.Config, audit acmecert.Auditor, en
 // built against the fake CA.
 func serveACME(ctx context.Context, cfg *config.Config, src *acmecert.Source) error {
 	servercert.UseACME(src.GetCertificate)
+	// The reports read the cached certificate, never through GetCertificate
+	// (which needs a client's name and may order one).
+	servercert.UseACMELeaf(src.CachedLeaf)
 	helperAddr := ""
 	if src.Challenge() == acmecert.ChallengeHTTP01 {
 		// Same host as the HTTPS listener, port 80, through bindListener (the

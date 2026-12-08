@@ -49,6 +49,8 @@ func resetTLSFlags(t *testing.T) {
 		migrateTo, migrateApply, migrateNames = "", false, nil
 		migrateBYOCert, migrateBYOKey, migrateBYOBundle = "", "", ""
 		migrateRootKey, migrateRootKeyExportPath = "", ""
+		migrateACMEEmail, migrateACMEDirectory, migrateACMEEABKeyID, migrateACMEEABHMACKey = "", "", "", ""
+		migrateAirgap = config.IsAirgapProfile
 		tlsPassphraseSource = crypto.PassphraseSource{}
 		configPathFlag = ""
 	}
