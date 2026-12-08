@@ -41,10 +41,12 @@ type auditAnchorPublication struct {
 	lastErr     string
 
 	// Set by readAuditAnchorDir (audit_anchor_read.go): the newest anchor
-	// that authenticated, what the last read could not prove (not_proven)
-	// and what it proved wrong (BROKEN).
+	// that authenticated, every anchor the last successful read authenticated
+	// (a full verification checks each one's head row), what the last read
+	// could not prove (not_proven) and what it proved wrong (BROKEN).
 	newest      *ports.AuditAnchor
 	newestPath  string
+	authentic   []ports.AuditAnchorFile
 	readProblem string
 	broken      string
 }

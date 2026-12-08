@@ -74,9 +74,14 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	var (
 		newest     *ports.AuditAnchor
 		newestPath string
+		authentic  []ports.AuditAnchorFile
 	)
 	for _, f := range files {
-		if c.auditAnchorAuthentic(f.Anchor) && (newest == nil || auditAnchorNewer(f.Anchor, newest)) {
+		if !c.auditAnchorAuthentic(f.Anchor) {
+			continue
+		}
+		authentic = append(authentic, f)
+		if newest == nil || auditAnchorNewer(f.Anchor, newest) {
 			newest, newestPath = f.Anchor, f.Path
 		}
 	}
@@ -87,6 +92,9 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 
 	ap.mu.Lock()
 	ap.readProblem, ap.broken = "", ""
+	if err == nil {
+		ap.authentic = authentic
+	}
 	switch {
 	case err != nil:
 		ap.readProblem = fmt.Sprintf("the anchor directory %s cannot be read (%v): a rollback of the whole trail would not be detected", ap.pub.Dir(), err)
@@ -115,39 +123,50 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	}
 }
 
-// enforceAuditAnchor adds the anchor's verdict to a full walk: BROKEN when
-// the directory is empty behind the marker, or when the head row the newest
-// anchor certified exists with another hash (rewritten), or is gone without a
-// signed retention purge past it (truncated). The count itself is enforced by
-// the watermark readAuditAnchorDir raised (enforceAuditHighWater).
+// enforceAuditAnchor adds the anchors' verdict to a full walk: BROKEN when
+// the directory is empty behind the marker, or when a head row an anchor
+// certified exists with another hash (rewritten), or is gone without a signed
+// retention purge past it (truncated). Every authenticated anchor is checked,
+// not only the newest: a trail rolled back, written past the anchor's count
+// again and checkpointed has a newer anchor of its own, and only the older
+// ones still name the rows it rewrote. The count itself is enforced by the
+// watermark readAuditAnchorDir raised (enforceAuditHighWater).
 func (c *KeyorixCore) enforceAuditAnchor(ctx context.Context, v *storage.AuditChainVerification, retention *storage.AuditChainAnchor) error {
 	ap := c.auditAnchors
 	if ap == nil {
 		return nil
 	}
 	ap.mu.Lock()
-	broken, newest, path := ap.broken, ap.newest, ap.newestPath
+	broken := ap.broken
+	anchors := append([]ports.AuditAnchorFile{{Path: ap.newestPath, Anchor: ap.newest}}, ap.authentic...)
 	ap.mu.Unlock()
 	if broken != "" {
 		c.failCheckpoint(v, nil, broken)
 		return nil
 	}
-	if newest == nil || newest.HeadID == 0 {
-		return nil
-	}
-	hash, found, err := c.storage.AuditEntryHashByID(ctx, newest.HeadID)
-	if err != nil {
-		return err
-	}
-	switch {
-	case found && hash == newest.HeadHash:
-	case found:
-		id := newest.HeadID
-		c.failCheckpoint(v, &id, fmt.Sprintf("audit event #%d hash differs from the newest published anchor %s (certified head was rewritten): the trail was rolled back and written again", newest.HeadID, path))
-	case retention != nil && newest.HeadID < retention.RowID:
-		// Removed by a signed retention purge.
-	default:
-		c.failCheckpoint(v, nil, fmt.Sprintf("audit event #%d, the head certified by the newest published anchor %s, is missing: the trail was rolled back or truncated", newest.HeadID, path))
+	checked := map[uint]bool{}
+	for _, f := range anchors {
+		a := f.Anchor
+		if a == nil || a.HeadID == 0 || checked[a.HeadID] {
+			continue
+		}
+		checked[a.HeadID] = true
+		hash, found, err := c.storage.AuditEntryHashByID(ctx, a.HeadID)
+		if err != nil {
+			return err
+		}
+		switch {
+		case found && hash == a.HeadHash:
+		case found:
+			id := a.HeadID
+			c.failCheckpoint(v, &id, fmt.Sprintf("audit event #%d hash differs from the published anchor %s (certified head was rewritten): the trail was rolled back and written again", a.HeadID, f.Path))
+			return nil
+		case retention != nil && a.HeadID < retention.RowID:
+			// Removed by a signed retention purge.
+		default:
+			c.failCheckpoint(v, nil, fmt.Sprintf("audit event #%d, the head certified by the published anchor %s, is missing: the trail was rolled back or truncated", a.HeadID, f.Path))
+			return nil
+		}
 	}
 	return nil
 }

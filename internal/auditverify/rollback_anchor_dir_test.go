@@ -7,6 +7,7 @@ package auditverify_test
 // newest published anchor at start and must not report VALID.
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -80,6 +81,34 @@ func TestRollbackProof_WholeSnapshotRestoredThenReplayed_DetectedWithAnchorDir(t
 		restarted := e.restartedCoreWithAnchors(dir)
 		full := e.fullVerification(restarted)
 		require.Equal(t, core.AuditVerifyStatusBroken, full.Status, "%s %s", full.Reason, full.NotProvenReason)
+		require.Contains(t, full.Reason, "certified head was rewritten")
+	})
+}
+
+// The replayed trail is certified again before any full verification runs:
+// the restarted server writes a checkpoint over the forked rows and publishes
+// its anchor, which is now the newest in the directory. The older anchor still
+// names the head the fork rewrote, so the full verification reads BROKEN.
+func TestRollbackProof_ReplayedThenCheckpointed_OlderAnchorStillChecked(t *testing.T) {
+	// Not parallel: full verification (see above).
+	onEachBackend(t, func(t *testing.T, e *truncEnv) {
+		dir := t.TempDir()
+		e.core.SetAuditAnchorPublisher(auditanchor.New(dir))
+		_, after := e.rollbackChain()
+		e.restoreSnapshot("s")
+		e.log(15, 0)
+
+		restarted := e.restartedCoreWithAnchors(dir)
+		_, wrote, err := restarted.WriteAuditCheckpoint(e.ctx)
+		require.NoError(t, err)
+		require.True(t, wrote, "test premise: the fork is above the anchor's count, so the checkpoint is not refused")
+		files, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Greater(t, len(files), 2, "test premise: the forked checkpoint was published next to the older anchors")
+
+		full := e.fullVerification(e.restartedCoreWithAnchors(dir))
+		require.Equal(t, core.AuditVerifyStatusBroken, full.Status, "%s %s", full.Reason, full.NotProvenReason)
+		require.Contains(t, full.Reason, fmt.Sprintf("audit event #%d", after.HeadID))
 		require.Contains(t, full.Reason, "certified head was rewritten")
 	})
 }
