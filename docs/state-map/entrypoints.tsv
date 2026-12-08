@@ -369,6 +369,7 @@ cli	keyorix user suspend-inactive	cli/cmd/user.go	runUserSuspendInactive	none	si
 cli	keyorix user update	cli/cmd/user.go	runUserUpdate	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix validate	server/admin/validate.go	runAdminValidate	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix verify-audit	server/admin/audit_verify.go	runVerifyAudit	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix verify-release	cli/cmd/verify_release.go	runVerifyRelease	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix version	cli/cmd/version.go	<expr>	D	cli/cmd/version.go:14-17 RunE only does fmt.Printf of static version constants; no writes of any kind.
 grpc	AuditService.GetAuditLogs	server/proto/keyorix.proto	GetAuditLogs	none	single/no write-shaped call found by a 1-hop scan of the handler body
 grpc	AuditService.GetAuditRetention	server/proto/keyorix.proto	GetAuditRetention	none	single/no write-shaped call found by a 1-hop scan of the handler body
