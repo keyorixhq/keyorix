@@ -95,6 +95,9 @@ type TransportInput struct {
 	Source string // "private-ca", "byo" or "proxy"
 	// Listener is the listener that serves it ("HTTP" or "gRPC"); empty for proxy.
 	Listener string
+	// Name is the served name this entry describes, set when the listener serves
+	// a certificate per name (acme with several names); empty otherwise.
+	Name string
 	// Storage says where the certificate and its key live, as locations only.
 	Storage string
 	// Leaf is the served certificate; nil with Err set when it could not be read,
@@ -342,13 +345,16 @@ func transportAsset(t TransportInput) (*Asset, string, string) {
 	if t.Source == "proxy" {
 		return nil, "", "TLS ends at the proxy (server.certificates.source: proxy): Keyorix holds no transport certificate, so none is inventoried."
 	}
-	a := Asset{ID: "tls.transport." + strings.ToLower(t.Listener), Name: "Server transport certificate (" + t.Source + ", " + t.Listener + " listener)", Class: ClassTLSCertificate,
-		Primitive: "signature", Asymmetric: true, Storage: t.Storage}
+	id, name, of := "tls.transport."+strings.ToLower(t.Listener), "Server transport certificate ("+t.Source+", "+t.Listener+" listener)", "of the "+t.Listener+" listener"
+	if t.Name != "" {
+		id, name, of = id+"."+t.Name, "Server transport certificate for "+t.Name+" ("+t.Source+", "+t.Listener+" listener)", "for "+t.Name+" on the "+t.Listener+" listener"
+	}
+	a := Asset{ID: id, Name: name, Class: ClassTLSCertificate, Primitive: "signature", Asymmetric: true, Storage: t.Storage}
 	if t.Leaf == nil {
 		a.Algorithm = "unknown"
 		a.Asymmetric = false // unclassifiable: scored by the fail-closed rule
 		a.Notes = "certificate could not be read: " + t.Err
-		return &a, "the server transport certificate of the " + t.Listener + " listener could not be inspected: " + t.Err, ""
+		return &a, "the server transport certificate " + of + " could not be inspected: " + t.Err, ""
 	}
 	a.Algorithm, a.KeySizeBits = t.Leaf.KeyAlgorithm, t.Leaf.KeySizeBits
 	nb, na := t.Leaf.NotBefore, t.Leaf.NotAfter
