@@ -442,6 +442,7 @@ func (c *KeyorixCore) applyAuditStateToReport(r *AuditVerifyReport, st *auditVer
 		r.Status = AuditVerifyStatusValid
 	}
 	r.Valid = r.Status == AuditVerifyStatusValid
+	c.applyAuditAnchorToReport(r)
 }
 
 // VerifyAuditChainIncremental backs GET /audit/verify and gRPC VerifyAuditChain:
@@ -454,7 +455,7 @@ func (c *KeyorixCore) VerifyAuditChainIncremental(ctx context.Context) (*AuditVe
 		if err != nil {
 			return nil, err
 		}
-		return fullAuditVerifyReport(v), nil
+		return c.withAuditAnchor(fullAuditVerifyReport(v)), nil
 	}
 	st, stReason, err := c.loadAuditVerifyState(ctx)
 	if err != nil {
@@ -498,7 +499,7 @@ func (c *KeyorixCore) AuditVerificationStatus(ctx context.Context) (*AuditVerify
 		if err != nil {
 			return nil, err
 		}
-		return fullAuditVerifyReport(v), nil
+		return c.withAuditAnchor(fullAuditVerifyReport(v)), nil
 	}
 	st, stReason, err := c.loadAuditVerifyState(ctx)
 	if err != nil {
@@ -898,7 +899,7 @@ func (c *KeyorixCore) runAuditFullVerification(parent context.Context, id string
 		err = errors.New("another replica started a full audit verification at the same time")
 	}
 	if err == nil {
-		rep = fullAuditVerifyReport(v)
+		rep = c.withAuditAnchor(fullAuditVerifyReport(v))
 	}
 	finished := c.now()
 	uerr := c.updateAuditVerifyState(ctx, func(st *auditVerifyState) *auditVerifyFailure {

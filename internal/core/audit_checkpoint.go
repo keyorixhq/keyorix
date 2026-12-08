@@ -830,6 +830,13 @@ func describeAuditCount(chained, purged int64, suffix string) string {
 // certified at least as much and nothing is written; otherwise it retries once. Losing
 // twice leaves the mark to the next checkpoint write (logged).
 func (c *KeyorixCore) advanceAuditHighWater(ctx context.Context, cp *models.AuditCheckpoint) {
+	c.advanceAuditHighWaterMark(ctx, cp)
+	// ADR-127 A1.2: publish after the commit and after the mark's
+	// compare-and-set (or its logged failure), still inside the lock.
+	c.publishAuditAnchor(ctx, cp)
+}
+
+func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.AuditCheckpoint) {
 	bind := c.sealBinding()
 	sig, err := c.signCheckpointUnder(cp, bind)
 	if err != nil {

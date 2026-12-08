@@ -1,0 +1,213 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/protectedmetrics"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// Published audit anchors (ADR-127 §5, Amendment 1). With
+// audit.anchor_publication.dir set, every checkpoint this process writes is
+// also written as an export-checkpoint file into a directory outside the
+// database (ports.AuditAnchorPublisher, internal/auditanchor), so a rollback
+// of the whole database, made while no server runs, is detectable afterwards.
+
+var auditAnchorPublicationFailures = prometheus.NewCounter(prometheus.CounterOpts{
+	Name: "keyorix_audit_anchor_publication_failures_total",
+	Help: "Audit checkpoints this process could not publish to audit.anchor_publication.dir (ADR-127 A1.2: full disk, unmounted volume, permissions). The checkpoint stands and audit writes continue; audit verify reports not_proven until a publication succeeds. Alert on any increase.",
+})
+
+func init() {
+	protectedmetrics.MustRegister(auditAnchorPublicationFailures)
+}
+
+// auditAnchorPublication is the publisher and this process's publication
+// state. nil on KeyorixCore when publication is off.
+type auditAnchorPublication struct {
+	pub ports.AuditAnchorPublisher
+
+	mu sync.Mutex
+	// failedSince is when the oldest publication failure not yet followed by
+	// a success happened; zero when the newest attempt succeeded.
+	failedSince time.Time
+	lastErr     string
+
+	// Set by readAuditAnchorDir (audit_anchor_read.go): the newest anchor
+	// that authenticated, what the last read could not prove (not_proven)
+	// and what it proved wrong (BROKEN).
+	newest      *ports.AuditAnchor
+	newestPath  string
+	readProblem string
+	broken      string
+}
+
+// SetAuditAnchorPublisher turns publication on (server wiring, from
+// audit.anchor_publication.dir). nil leaves it off.
+func (c *KeyorixCore) SetAuditAnchorPublisher(p ports.AuditAnchorPublisher) {
+	if p == nil {
+		c.auditAnchors = nil
+		return
+	}
+	c.auditAnchors = &auditAnchorPublication{pub: p}
+}
+
+// AuditAnchorPublicationEnabled reports whether a publisher is wired.
+func (c *KeyorixCore) AuditAnchorPublicationEnabled() bool { return c.auditAnchors != nil }
+
+func auditAnchorOf(cp *models.AuditCheckpoint) ports.AuditAnchor {
+	return ports.AuditAnchor{ChainedEvents: cp.ChainedEvents, HeadID: cp.HeadID, HeadHash: cp.HeadHash,
+		KeyVersion: cp.KeyVersion, Signature: cp.Signature, AnchorToken: cp.AnchorToken, AnchorProvider: cp.AnchorProvider}
+}
+
+// publishAuditAnchor publishes cp, a checkpoint this process just committed.
+// The caller holds WithAuditCheckpointLock and has run advanceAuditHighWater's
+// compare-and-set (ADR-127 A1.2: after the commit, after the mark, inside the
+// lock, not in the transaction). A failure never fails the checkpoint and
+// never refuses an audit write (A1.2: fail closed applies to reading only):
+// it is logged, counted and reported as not_proven until a publication
+// succeeds.
+func (c *KeyorixCore) publishAuditAnchor(ctx context.Context, cp *models.AuditCheckpoint) {
+	ap := c.auditAnchors
+	if ap == nil || cp == nil {
+		return
+	}
+	path, err := ap.pub.PublishAuditAnchor(ctx, auditAnchorOf(cp))
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	if err != nil {
+		auditAnchorPublicationFailures.Inc()
+		if ap.failedSince.IsZero() {
+			ap.failedSince = c.now()
+		}
+		ap.lastErr = err.Error()
+		log.Printf("SECURITY: audit anchor for checkpoint #%d (%d events) was not published to %s: %v (the checkpoint stands and audit writes continue; audit verify reports not_proven until a publication succeeds)",
+			cp.ID, cp.ChainedEvents, ap.pub.Dir(), err)
+		return
+	}
+	if !ap.failedSince.IsZero() {
+		log.Printf("audit anchor: publication to %s works again (%s)", ap.pub.Dir(), path)
+	}
+	ap.failedSince, ap.lastErr = time.Time{}, ""
+}
+
+// auditAnchorVerdict is what publication adds to an audit verify report:
+// broken when the anchor directory proves the trail was rolled back or its
+// anchors were removed, otherwise the not_proven reasons ("" for none).
+func (c *KeyorixCore) auditAnchorVerdict() (broken, notProven string) {
+	ap := c.auditAnchors
+	if ap == nil {
+		return "", ""
+	}
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	var reasons []string
+	if ap.readProblem != "" {
+		reasons = append(reasons, ap.readProblem)
+	}
+	if !ap.failedSince.IsZero() {
+		reasons = append(reasons, fmt.Sprintf("the newest checkpoint was not published since %s (%s): a rollback of the whole trail past it would not be detected",
+			ap.failedSince.UTC().Format(time.RFC3339), ap.lastErr))
+	}
+	return ap.broken, strings.Join(reasons, "; ")
+}
+
+// auditAnchorPublishFailing reports whether the newest publication failed.
+func (c *KeyorixCore) auditAnchorPublishFailing() bool {
+	ap := c.auditAnchors
+	if ap == nil {
+		return false
+	}
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	return !ap.failedSince.IsZero()
+}
+
+// applyAuditAnchorToReport adds the anchor verdict to a report: broken
+// overrides everything else; not_proven lowers a report that would otherwise
+// read valid, sealed or repaired, and leaves a broken or already not_proven
+// one as it is.
+func (c *KeyorixCore) applyAuditAnchorToReport(r *AuditVerifyReport) {
+	if r == nil {
+		return
+	}
+	broken, notProven := c.auditAnchorVerdict()
+	switch {
+	case broken != "":
+		if r.Reason == "" {
+			r.Reason = broken
+		} else if !strings.Contains(r.Reason, broken) {
+			r.Reason += "; also: " + broken
+		}
+		r.Status = AuditVerifyStatusBroken
+	case notProven == "" || r.Status == AuditVerifyStatusBroken || r.Status == AuditVerifyStatusNotProven:
+		return
+	default:
+		r.Status = AuditVerifyStatusNotProven
+		r.NotProvenReason = notProven
+	}
+	r.Valid = false
+}
+
+// PublishAuditAnchorCatchUp is ADR-127 A1.2's catch-up at start, after
+// SeedAuditWatermark: under the checkpoint lock, publish the newest stored
+// checkpoint when no file of its name exists. It closes the crash gap between
+// a commit and its publication, and starts coverage when publication is
+// turned on rather than at the next scheduled checkpoint. Only a checkpoint
+// that authenticates under the current key and seal binding is published (a
+// row planted in the database is not copied out as an anchor). Idempotent:
+// a second start, or another replica, finds the file and writes nothing.
+// It returns the stored checkpoint (nil when there is none) and whether it
+// was published now; a failed write is reported like any publication failure
+// and is not returned as an error.
+func (c *KeyorixCore) PublishAuditAnchorCatchUp(ctx context.Context) (*models.AuditCheckpoint, bool, error) {
+	ap := c.auditAnchors
+	if ap == nil || !c.AuditCheckpointsAvailable() {
+		return nil, false, nil
+	}
+	var (
+		cp        *models.AuditCheckpoint
+		published bool
+	)
+	err := c.storage.WithAuditCheckpointLock(ctx, func(ctx context.Context) error {
+		if _, err := c.loadAuditSeals(ctx); err != nil {
+			return fmt.Errorf("read the audit seal record: %w", err)
+		}
+		latest, err := c.storage.LatestAuditCheckpoint(ctx)
+		if err != nil {
+			return fmt.Errorf("read the latest audit checkpoint: %w", err)
+		}
+		if latest == nil {
+			return nil
+		}
+		cp = latest
+		if latest.KeyVersion != c.auditCkptKeyVersion || !c.checkpointSigMatchesUnder(latest, c.sealBinding(), latest.Signature) {
+			log.Printf("audit anchor: catch-up skipped: the latest checkpoint #%d does not authenticate under the current key and seal list (the next checkpoint write publishes)", latest.ID)
+			return nil
+		}
+		exists, err := ap.pub.AnchorPublished(ctx, auditAnchorOf(latest))
+		if err != nil {
+			return fmt.Errorf("look for the anchor of checkpoint #%d in %s: %w", latest.ID, ap.pub.Dir(), err)
+		}
+		if exists {
+			return nil
+		}
+		c.publishAuditAnchor(ctx, latest)
+		published = !c.auditAnchorPublishFailing()
+		return nil
+	})
+	return cp, published, err
+}
+
+// withAuditAnchor is applyAuditAnchorToReport for a full-walk report.
+func (c *KeyorixCore) withAuditAnchor(r *AuditVerifyReport) *AuditVerifyReport {
+	c.applyAuditAnchorToReport(r)
+	return r
+}
