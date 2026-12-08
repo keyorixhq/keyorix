@@ -44,6 +44,10 @@
   "type": "string"
  },
  {
+  "path": "audit.anchor_publication.dir",
+  "type": "string"
+ },
+ {
   "path": "audit.checkpoint_notary.ca_cert_path",
   "type": "string"
  },

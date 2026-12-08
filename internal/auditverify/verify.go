@@ -162,6 +162,9 @@ type Result struct {
 	// #2084 asked the report to disclose which source served the anchor, not
 	// just whether one was authenticated).
 	AnchorSource string `json:"anchor_source,omitempty"`
+	// AnchorDirNotes says what Options.AnchorDirs held: the directories read,
+	// each file not trusted and why, and the anchor picked (anchor_dir_verify.go).
+	AnchorDirNotes []string `json:"anchor_dir_notes,omitempty"`
 
 	// NotProven states, in plain language, what this specific run — given
 	// the inputs it was handed — does NOT establish. Always non-empty: even
@@ -269,6 +272,11 @@ type Options struct {
 	// ExternalAnchorSHA256 is the hex SHA-256 of the --anchor file's bytes,
 	// compared with the anchor digest each seal records (checkSealAnchor).
 	ExternalAnchorSHA256 string
+	// AnchorDirs are `--anchor-dir` directories (ReadAnchorDir): the newest
+	// anchor in them that authenticates under CheckpointKey and the trail's
+	// current seal list becomes ExternalAnchor; none is INDETERMINATE at best.
+	// Ignored when ExternalAnchor is set (the caller refuses both).
+	AnchorDirs []*AnchorDir
 	// BatchSize overrides DefaultBatchSize for the keyset-paginated walk.
 	BatchSize int
 	// Now overrides time.Now for Result.GeneratedAt (tests only).
@@ -323,6 +331,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	useAnchorDirs(&opts, seals, result)
 	var gaps []sealedGap
 	if seals.authenticated {
 		gaps = sealedGaps(seals.recs)

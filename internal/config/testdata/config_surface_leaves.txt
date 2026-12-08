@@ -13,6 +13,7 @@ anomaly_alerts.ml.sample_size
 anomaly_alerts.ml.seed
 anomaly_alerts.ml.threshold
 anomaly_alerts.schedule
+audit.anchor_publication.dir
 audit.checkpoint_notary.ca_cert_path
 audit.checkpoint_notary.enabled
 audit.checkpoint_notary.timeout
