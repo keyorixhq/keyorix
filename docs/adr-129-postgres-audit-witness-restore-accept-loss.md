@@ -1,7 +1,12 @@
 # ADR-129: The PostgreSQL audit witness for `admin restore` and `accept-loss`
 
-**Status:** Proposed (2026-12-05, OPS-GAPS-ADR-DEC-1). **Needs Andrei's gate.** Nothing in this
-ADR is implemented. It does not reopen ADR-127's decisions D1-D4 or its Amendment 1; it decides
+**Status:** Proposed (2026-12-05, OPS-GAPS-ADR-DEC-1). **Needs Andrei's gate** (option (b) was accepted on 2026-12-06 according to
+`docs/operator/known-limitations.md`; this text has not been moved to Accepted). **Implemented on main
+(2026-12-08):** the two offline readers this ADR decides, `admin audit accept-loss --anchor-dir`
+(#5197) and `admin restore --anchor-dir` (#5201, hardened by #5243 and #5252); the operator-facing
+statement is in `docs/operator/known-limitations.md` (#5250). **Not implemented:** the anchor
+publication they read, which is ADR-127 step 2 and is in open PR #5256; until it merges, the
+directory holds only `export-checkpoint` files the operator wrote. It does not reopen ADR-127's decisions D1-D4 or its Amendment 1; it decides
 what ADR-127 leaves open for the two offline readers of a witness, and in which order to build them.
 **Date:** 2026-12-05
 **Origin:** #5016 (work item 2: "restore/accept-loss reads, step 6 running on PG"). The pilot gap:
