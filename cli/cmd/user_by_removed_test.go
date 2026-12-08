@@ -26,6 +26,17 @@ func TestUserBy_RefusedWithMigrationHint(t *testing.T) {
 			// with a different (auth/unreachable) message, so the text below proves the
 			// refusal came first.
 			isolateCredentials(t)
+			// cobra keeps a flag's Changed state across in-process runs; a real invocation is
+			// one process, so only the tests that share this command object need the reset.
+			sub, _, err := rootCmd.Find(args[:2])
+			if err != nil {
+				t.Fatalf("find %v: %v", args[:2], err)
+			}
+			t.Cleanup(func() {
+				f := sub.Flags().Lookup("by")
+				_ = f.Value.Set("")
+				f.Changed = false
+			})
 			code, stderr := runCLIForTest(t, args...)
 			if code != exitUsage {
 				t.Errorf("exit code = %d, want %d (usage); stderr = %q", code, exitUsage, stderr)
