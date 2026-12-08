@@ -117,12 +117,22 @@ date_epoch_utc() {
   echo "$out"
 }
 
+# today_epoch_utc: epoch seconds of 00:00 UTC today. Prints nothing and returns
+# 1 if today's date cannot be read, so the freshness checks fail closed (an
+# empty today would make every row's age negative, i.e. fresh).
+today_epoch_utc() {
+  local out
+  out=$(date_epoch_utc "$(date -u +%Y-%m-%d)") || return 1
+  case $out in '' | *[!0-9]*) return 1 ;; esac
+  echo "$out"
+}
+
 # check_coverage_floor_exclusion_freshness: same discipline as
 # check_exclusion_freshness below, applied to coverage_floor_exclusions
 # instead of exclusion_entries.
 check_coverage_floor_exclusion_freshness() {
   local today_epoch failed=0
-  today_epoch=$(date_epoch_utc "$(date -u +%Y-%m-%d)")
+  today_epoch=$(today_epoch_utc) || { echo "CANNOT READ TODAY'S DATE in coverage-floor exclusion freshness check"; return 1; }
   while IFS='|' read -r pattern kind reason issue added; do
     [ "$kind" = "TEMPORARY" ] || continue
     local added_epoch age_days
@@ -610,7 +620,7 @@ leg_run_filter() {
 # unnoticed.
 check_exclusion_freshness() {
   local today_epoch failed=0
-  today_epoch=$(date_epoch_utc "$(date -u +%Y-%m-%d)")
+  today_epoch=$(today_epoch_utc) || { echo "CANNOT READ TODAY'S DATE in exclusion freshness check"; return 1; }
   while IFS='|' read -r pattern kind reason issue added; do
     [ "$kind" = "TEMPORARY" ] || continue
     local added_epoch age_days
