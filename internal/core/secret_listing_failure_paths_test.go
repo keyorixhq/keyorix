@@ -28,6 +28,7 @@ func aclListWorld(t *testing.T) (*KeyorixCore, *MockStorage, context.Context) {
 	userID := uint(1)
 	ms.On("GetUser", ctx, userID).Return(&models.User{ID: userID, Username: "u"}, nil)
 	ms.On("ListSecrets", ctx, mock.AnythingOfType("*storage.SecretFilter")).Return([]*models.SecretNode(nil), int64(0), nil)
+	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", ctx, userID).Return([]*models.ShareRecord(nil), nil)
 	ms.On("ListSecretACLsByUser", ctx, userID).Return([]*models.SecretACL{
 		{SecretID: 5, UserID: userID, Permissions: `["secrets.read"]`},
@@ -140,6 +141,7 @@ func TestGetSharedSecrets_OwnerNameLookupFailureLeavesNameEmpty(t *testing.T) {
 	ms := new(MockStorage)
 	c := &KeyorixCore{storage: ms, now: time.Now}
 	ctx := context.Background()
+	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", ctx, uint(1)).Return([]*models.ShareRecord{
 		{ID: 1, SecretID: 2, OwnerID: 7, RecipientID: 1, Permission: "read"},
 	}, nil)
@@ -161,6 +163,7 @@ func TestGetSharedSecrets_MissingSecretIsSkipped(t *testing.T) {
 	ms := new(MockStorage)
 	c := &KeyorixCore{storage: ms, now: time.Now}
 	ctx := context.Background()
+	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	ms.On("ListSharesByUser", ctx, uint(1)).Return([]*models.ShareRecord{
 		{ID: 1, SecretID: 2, OwnerID: 7, RecipientID: 1, Permission: "read"},
 	}, nil)

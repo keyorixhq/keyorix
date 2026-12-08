@@ -488,7 +488,121 @@ func (c *KeyorixCore) getSharedSecretsWithSharingInfo(ctx context.Context, userI
 	if shareFetchMayBeTruncated(shares) {
 		return nil, ErrShareListOverCap
 	}
-	return c.sharedSecretRows(ctx, userID, shares)
+	direct, err := c.sharedSecretRows(ctx, userID, shares)
+	if err != nil {
+		return nil, err
+	}
+	viaGroup, err := c.groupSharedSecretRows(ctx, userID, direct)
+	if err != nil {
+		return nil, err
+	}
+	return append(direct, viaGroup...), nil
+}
+
+// groupSharedSecretRows lists the secrets the user can read through a share to a group
+// they belong to. The share half of the list used to stop at direct shares
+// (ListSharesByUser is is_group = false), so a secret GET allowed through a group share
+// was never listed. Candidates come from the shares of the user's groups; each one is
+// then decided by AuthorizeSecretsBatch, the batch form of the per-secret read decision
+// (project membership, group membership scoped to the secret's project, share level and
+// expiry), so a row is listed only if GET would allow it: list is a subset of get by
+// construction. Secrets already in direct are skipped. The row's UserPermission is the
+// highest group share the user holds on it through a membership that applies to the
+// secret's project (global or scoped to that project), as the read decision counts it.
+// The batch's share elevations are audited as one row for the list call (#3456,
+// share_list_elevation_audit.go), not one "secrets.read performed" row per secret.
+func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, direct []*models.SecretWithSharingInfo) ([]*models.SecretWithSharingInfo, error) {
+	groups, err := c.storage.GetUserGroups(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	have := make(map[uint]bool, len(direct))
+	for _, d := range direct {
+		have[d.ID] = true
+	}
+	bySecret := map[uint][]*models.ShareRecord{}
+	var secretIDs []uint
+	for _, g := range groups {
+		shares, err := c.storage.ListSharesByGroup(ctx, g.ID, c.shareEffectiveNow())
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		}
+		if shareFetchMayBeTruncated(shares) {
+			return nil, ErrShareListOverCap
+		}
+		for _, sh := range shares {
+			if sh == nil || !sh.IsGroup || have[sh.SecretID] {
+				continue
+			}
+			if _, seen := bySecret[sh.SecretID]; !seen {
+				secretIDs = append(secretIDs, sh.SecretID)
+			}
+			bySecret[sh.SecretID] = append(bySecret[sh.SecretID], sh)
+		}
+	}
+	if len(secretIDs) == 0 {
+		return nil, nil
+	}
+	if len(secretIDs) > maxAuthorizeSecretsBatchSize {
+		return nil, ErrShareListOverCap
+	}
+	secretsByID, err := c.secretsByIDs(ctx, secretIDs)
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]*models.SecretNode, 0, len(secretsByID))
+	for _, id := range secretIDs {
+		if sec := secretsByID[id]; sec != nil {
+			candidates = append(candidates, sec)
+		}
+	}
+	listCtx, rec := shareListElevations(ctx)
+	allowed, err := c.AuthorizeSecretsBatch(listCtx, userID, permSecretsRead, candidates)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	memberships, err := c.storage.ListUserLiveGroupMemberships(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	c.writeShareListElevationSummary(ctx, userID, secretListElevationAction, permSecretsRead, rec)
+	ownerIDs := make([]uint, 0, len(candidates))
+	for _, sec := range candidates {
+		if allowed[sec.ID] {
+			ownerIDs = append(ownerIDs, sec.OwnerID)
+		}
+	}
+	ownerNames := map[uint]string{}
+	if len(ownerIDs) > 0 {
+		if m, nerr := c.storage.GetUsernamesByIDs(ctx, ownerIDs); nerr == nil {
+			ownerNames = m
+		}
+	}
+	var rows []*models.SecretWithSharingInfo
+	for _, sec := range candidates {
+		if !allowed[sec.ID] {
+			continue
+		}
+		groupIDs := map[uint]struct{}{}
+		for _, m := range memberships {
+			if m.ProjectID == 0 || m.ProjectID == sec.ProjectID {
+				groupIDs[m.GroupID] = struct{}{}
+			}
+		}
+		level, _ := c.highestGroupShare(bySecret[sec.ID], groupIDs)
+		perm := string(level)
+		rows = append(rows, &models.SecretWithSharingInfo{
+			SecretNode:        sec,
+			IsShared:          true,
+			OwnerUsername:     ownerNames[sec.OwnerID],
+			UserPermission:    perm,
+			SharingIndicators: c.buildSharingIndicators(sec, nil, false, perm),
+		})
+	}
+	return rows, nil
 }
 
 // sharedSecretDecorations is the received-share fetch of
