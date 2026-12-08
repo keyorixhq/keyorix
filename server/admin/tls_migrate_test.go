@@ -41,7 +41,8 @@ func TestAdminTLSMigrate_DryRunWritesNothing(t *testing.T) {
 // TestAdminTLSMigrate_RefusalRules: the plan is refused, in a dry run already,
 // where the next start would refuse it (#5078): proxy without
 // trusted_proxies, cleartext on a network address outside proxy, a network
-// bind with only loopback names; and acme, which this build does not serve.
+// bind with only loopback names. The acme refusals are in
+// tls_migrate_acme_test.go.
 func TestAdminTLSMigrate_RefusalRules(t *testing.T) {
 	cases := []struct {
 		name, serverExtra, to string
@@ -51,7 +52,6 @@ func TestAdminTLSMigrate_RefusalRules(t *testing.T) {
 		{"proxy without trusted_proxies", "", "proxy", []string{"keyorix.lab.example"}, "trusted_proxies is empty"},
 		{"cleartext on 0.0.0.0 under byo", "    host: 0.0.0.0\n", "byo", []string{"keyorix.lab.example"}, "serves cleartext"},
 		{"loopback names on 0.0.0.0", "    host: 0.0.0.0\n", "private-ca", []string{"localhost"}, "lists only localhost"},
-		{"acme", "", "acme", []string{"keyorix.example.com"}, "does not serve source acme"},
 		{"no --to", "", "", nil, "--to is required"},
 	}
 	for _, c := range cases {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -93,13 +92,28 @@ func acmeTestSource(t *testing.T, ca *acmefake.CA, port string) (*acmecert.Sourc
 	return src, cfg
 }
 
-func captureACMELog(t *testing.T) *bytes.Buffer {
+// Len and Reset complete lockedLogBuffer (shutdown_flush_test.go) for
+// captureACMELog: the source's background Run goroutine, which serveACME
+// starts, logs while the test reads.
+func (b *lockedLogBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
+func (b *lockedLogBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+func captureACMELog(t *testing.T) *lockedLogBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	buf := &lockedLogBuffer{}
 	orig := log.Writer()
-	log.SetOutput(&buf)
+	log.SetOutput(buf)
 	t.Cleanup(func() { log.SetOutput(orig) })
-	return &buf
+	return buf
 }
 
 // TestACME_ServerTLSConfigsServeTheSource drives the server's own listener
