@@ -42,7 +42,7 @@ func TestKnownExemptionsCarryRegistryID(t *testing.T) {
 			}
 		}
 	}
-	if seen == 0 {
-		t.Fatal("no Known* exemption found: the ratchet is not looking at anything (renamed?)")
-	}
+	// Zero is the goal: every exemption has been removed once its defect was fixed upstream
+	// (the last one, KnownAzcoreNestedErrorBody, went with azcore v1.24.1).
+	t.Logf("%d Known* exemption(s) checked", seen)
 }
