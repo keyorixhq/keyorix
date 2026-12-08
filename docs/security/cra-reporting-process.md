@@ -123,7 +123,7 @@ can download is "made available" and **report from 11 Sep 2026 regardless of tag
 from 1.0. **Recommendation: (a), report pre-1.0.** Reporting costs a few hours when it
 happens, a missed duty is a regulatory matter, and `SECURITY.md` already tells the
 public we report. This document operates on (a). The vendor runbook carries the same
-open point as `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel]`.
+open point as `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel. Proposed: option (a), report pre-1.0]`.
 Whichever is chosen, `SECURITY.md` (the sentence and `CONFIRM WITH COUNSEL` comment under
 "Reporting a Vulnerability") and `SUPPORT.md` § Current status must say the same thing;
 this change does not edit them. Counsel to confirm.

@@ -142,13 +142,17 @@ func performClearLoginLockout(ctx context.Context, db *gorm.DB, store corestorag
 		// this table under their own prefixes and are not what a login 429 is.
 		res := db.WithContext(ctx).Where("ip = ?", canonical).Delete(&models.LoginAttempt{})
 		if res.Error != nil {
-			return "", failedClear(ctx, store, description, target, fmt.Errorf("clear login attempts for %s: %w", canonical, res.Error))
+			return "", failedClear(ctx, store, description, target,
+				"the IP's counted login attempts could not be cleared",
+				fmt.Errorf("clear login attempts for %s: %w", canonical, res.Error))
 		}
 		parts = append(parts, fmt.Sprintf("cleared %d counted login attempt(s) for IP %s", res.RowsAffected, canonical))
 	}
 	if target != nil {
 		if err := store.UpdateLoginLockoutState(ctx, target.ID, 0, nil, nil, 0); err != nil {
-			return "", failedClear(ctx, store, description, target, fmt.Errorf("clear login lockout for user %d: %w", target.ID, err))
+			return "", failedClear(ctx, store, description, target,
+				"the account lockout could not be cleared",
+				fmt.Errorf("clear login lockout for user %d: %w", target.ID, err))
 		}
 		parts = append(parts, fmt.Sprintf("cleared the login lockout of user %q (id %d)", target.Username, target.ID))
 	}
@@ -159,8 +163,15 @@ func performClearLoginLockout(ctx context.Context, db *gorm.DB, store corestorag
 // admin.login_lockout_cleared event did not (fully) happen, and returns the
 // original error. The failure event is best effort: the operator already gets
 // the error, and a second audit fault must not mask the first.
-func failedClear(ctx context.Context, store corestorage.Storage, description string, target *models.User, cause error) error {
-	if aerr := logLoginLockoutAudit(ctx, store, "admin.login_lockout_clear_failed", description+" -- FAILED: "+cause.Error(), false, target); aerr != nil {
+//
+// The row names the step that failed in fixed words (step), never cause's text:
+// a driver error can quote a DSN, a row value or input, and an audit row is
+// read by auditors and forwarded to SIEMs
+// (INV-CORE-audit-description-no-external-error-text, KFZ-2026-206 class). The
+// cause reaches the operator through the returned error, which the command
+// prints on the console it was run from.
+func failedClear(ctx context.Context, store corestorage.Storage, description string, target *models.User, step string, cause error) error {
+	if aerr := logLoginLockoutAudit(ctx, store, "admin.login_lockout_clear_failed", description+" -- FAILED: "+step+" (the cause is on the operator's console)", false, target); aerr != nil {
 		return fmt.Errorf("%w (and the failure audit event could not be written: %v)", cause, aerr)
 	}
 	return cause

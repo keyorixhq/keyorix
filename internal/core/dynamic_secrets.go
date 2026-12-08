@@ -781,6 +781,9 @@ func (c *KeyorixCore) revokeOrRecordOrphan(ctx context.Context, cfg *models.Dyna
 		}
 		// No credential is stored — the issue was aborted; only the role name
 		// matters so an operator can drop it. CredentialEnc is intentionally empty.
+		// RevokeError is fixed wording: err is a driver error that can quote the DSN or a
+		// row value (INV-CORE-audit-description-no-external-error-text); the log line
+		// below has it.
 		// Through besteffort.Run: a PANIC in this write must not skip the
 		// revoke_failed audit event below, which is the operator's only other
 		// signal that a live, unleased role exists.
@@ -792,7 +795,7 @@ func (c *KeyorixCore) revokeOrRecordOrphan(ctx context.Context, cfg *models.Dyna
 				EnvironmentID: cfg.EnvironmentID,
 				RoleName:      roleName,
 				Status:        "revoke_failed",
-				RevokeError:   "orphaned on aborted issue: " + err.Error(),
+				RevokeError:   "orphaned on aborted issue: the role was not dropped (see the server log)",
 				IssuedAt:      now,
 				ExpiresAt:     now,
 				RevokedAt:     &now,
@@ -856,11 +859,13 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 		lease.Status = "revoke_failed"
 		log.Printf("failed to revoke dynamic secret lease %s: %s", lease.LeaseID, ports.SanitizeErrorMessage(rerr))
 		lease.RevokeError = "backend revoke failed — see the server log for details"
-		// #3980: an admin_dsn option revoke cannot strip is the whole reason, and
-		// ForbiddenOptionError names only the option, so it is safe to store.
+		// #3980: an admin_dsn option revoke cannot strip is the whole reason. The column
+		// names the option (a name, never a value) and the one thing an operator can do;
+		// fe's own text, with its per-backend reason, is in the log line above, not in the
+		// row an admin reads in the UI and API.
 		refusedOption := "" // named in the audit row; the driver error is not
 		if fe, ok := errors.AsType[*dsn.ForbiddenOptionError](rerr); ok {
-			lease.RevokeError = "backend revoke refused: " + fe.Error()
+			lease.RevokeError = fmt.Sprintf("backend revoke refused: admin_dsn option %q blocks the revoke; drop the lease's role by hand (the reason is in the server log)", fe.Option)
 			refusedOption = fmt.Sprintf(": admin_dsn option %q refused", fe.Option)
 		}
 		// Deliberately NOT stamping RevokedAt here: the target drop failed, so the

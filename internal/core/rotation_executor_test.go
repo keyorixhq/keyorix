@@ -134,7 +134,10 @@ func TestRunAutoRotation_StampsRotationStateOnFailure(t *testing.T) {
 	info, err := c.GetRotationState(context.Background(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, RotationStateFailed, info.State)
-	assert.Contains(t, info.LastRotationError, "connection refused")
+	// The column names the backend and ref and says where the cause is; it does not quote
+	// the upstream error (persisted_error_columns_test.go).
+	assert.Contains(t, info.LastRotationError, `via backend "pg" ref "app_svc"`)
+	assert.NotContains(t, info.LastRotationError, "connection refused")
 }
 
 // TestRunAutoRotation_AuditEventsCarryProjectID is #G23: every rotation-domain
