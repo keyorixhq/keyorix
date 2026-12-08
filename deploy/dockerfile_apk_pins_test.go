@@ -47,6 +47,11 @@ func TestApkUnpinnedWithoutIgnore(t *testing.T) {
 		{"one plain among floors", "FROM alpine\nRUN apk add --no-cache 'curl>=8.23.0-r0' tzdata && \\\n    rm -rf /sbin/apk\n", 1},
 		{"continued floors", "FROM alpine\nRUN apk update && apk add --no-cache \\\n    'curl>=8.23.0-r0' \\\n    'tiff>=4.7.2-r0'\n", 0},
 		{"no apk", "FROM alpine\nRUN echo hi\n", 0},
+		{"second apk add unpinned", "FROM alpine\nRUN apk add 'a>=1' && apk add git\n", 1},
+		{"second apk add pinned", "FROM alpine\nRUN apk add git=1 && apk add 'a>=1'\n", 0},
+		{"virtual name is not a package", "FROM alpine\nRUN apk add --virtual .build-deps 'gcc>=14.2.0-r0'\n", 0},
+		{"short virtual flag name is not a package", "FROM alpine\nRUN apk add -t .build-deps 'gcc>=14.2.0-r0'\n", 0},
+		{"virtual with unpinned package", "FROM alpine\nRUN apk add --virtual .build-deps gcc\n", 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -73,15 +78,19 @@ func apkUnpinnedWithoutIgnore(dockerfile string) []string {
 			i++
 			logical = strings.TrimSuffix(strings.TrimRight(logical, " \t"), "\\") + " " + lines[i]
 		}
-		_, after, found := strings.Cut(logical, "apk add")
-		if !found {
-			continue
-		}
-		after, _, _ = strings.Cut(after, "&&")
 		unpinned := false
-		for f := range strings.FieldsSeq(after) {
-			if !strings.HasPrefix(f, "-") && !strings.ContainsAny(f, "=<>~") {
-				unpinned = true
+		for _, seg := range strings.Split(logical, "apk add")[1:] {
+			seg, _, _ = strings.Cut(seg, "&&")
+			skipNext := false
+			for f := range strings.FieldsSeq(seg) {
+				switch {
+				case skipNext:
+					skipNext = false
+				case f == "--virtual" || f == "-t":
+					skipNext = true
+				case !strings.HasPrefix(f, "-") && !strings.ContainsAny(f, "=<>~"):
+					unpinned = true
+				}
 			}
 		}
 		if !unpinned {
