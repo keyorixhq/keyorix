@@ -106,53 +106,59 @@ func (c *KeyorixCore) ShareSecretWithGroup(ctx context.Context, req *GroupShareS
 	return createdShare, nil
 }
 
-// ListGroupShares lists all shares for a group.
+// ListGroupShares lists the shares for a group. The storage fetch returns at most
+// maxUnboundedListRows rows and cuts the rest off silently, so a result of that size
+// is reported as truncated (the second return) instead of passed on as complete. This
+// admin view feeds no authorization decision, so it shows what it has and says so
+// rather than refusing (the member's secret list refuses, #5248).
 //
 // #G10: this used to have no caller-scoping of its own — any principal reaching it
 // (directly, or via a future transport this codebase hasn't wired yet) could list any
 // group's shares, trusting the HTTP router's own permSecretsRead gate to have already
 // run. It now checks that gate itself, mirroring the router's actual requirement
 // (server/http/router.go), so it's safe to call from any transport.
-func (c *KeyorixCore) ListGroupShares(ctx context.Context, actorKind string, actorID, groupID uint) ([]*models.ShareRecord, error) {
+func (c *KeyorixCore) ListGroupShares(ctx context.Context, actorKind string, actorID, groupID uint) (shares []*models.ShareRecord, truncated bool, err error) {
 	if groupID == 0 {
-		return nil, validationError(fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "group ID is required"))
+		return nil, false, validationError(fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "group ID is required"))
 	}
 	if allowed, err := c.AuthorizePrincipal(ctx, actorKind, actorID, permSecretsRead, Scope{}); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		return nil, false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	} else if !allowed {
-		return nil, permissionDeniedf("%s: %s", i18n.T("ErrorPermissionDenied", nil), "not authorized to list this group's shares")
+		return nil, false, permissionDeniedf("%s: %s", i18n.T("ErrorPermissionDenied", nil), "not authorized to list this group's shares")
 	}
 
 	// Get shares from storage
-	shares, err := c.storage.ListSharesByGroup(ctx, groupID, c.shareEffectiveNow())
+	shares, err = c.storage.ListSharesByGroup(ctx, groupID, c.shareEffectiveNow())
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+		return nil, false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 
-	return shares, nil
+	return shares, shareFetchMayBeTruncated(shares), nil
 }
 
 // ListGroupSharedSecrets lists the live secrets currently shared with a group — the
 // "what can this group reach via shares" view. Composes the group's share records
 // (ListSharesByGroup) with the secrets themselves, skipping expired time-bound shares
 // (which no longer authorize) and any share whose secret is gone, and de-duplicating
-// by secret. Never reads a value.
+// by secret. Never reads a value. truncated is true when the group's share fetch may
+// have been cut off at the storage row cap, so the secrets listed may be incomplete
+// (see ListGroupShares).
 //
 // #G10: this had no caller-scoping parameter at all — same gap as ListGroupShares
 // above, closed the same way.
-func (c *KeyorixCore) ListGroupSharedSecrets(ctx context.Context, actorKind string, actorID, groupID uint) ([]*models.SecretNode, error) {
+func (c *KeyorixCore) ListGroupSharedSecrets(ctx context.Context, actorKind string, actorID, groupID uint) (secrets []*models.SecretNode, truncated bool, err error) {
 	if groupID == 0 {
-		return nil, validationError(fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "group ID is required"))
+		return nil, false, validationError(fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "group ID is required"))
 	}
 	if allowed, err := c.AuthorizePrincipal(ctx, actorKind, actorID, permSecretsRead, Scope{}); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		return nil, false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	} else if !allowed {
-		return nil, permissionDeniedf("%s: %s", i18n.T("ErrorPermissionDenied", nil), "not authorized to list this group's shared secrets")
+		return nil, false, permissionDeniedf("%s: %s", i18n.T("ErrorPermissionDenied", nil), "not authorized to list this group's shared secrets")
 	}
 
 	shares, err := c.storage.ListSharesByGroup(ctx, groupID, c.shareEffectiveNow())
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		return nil, false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 
 	// #1653: shares the same clamp-based clock as shareActive/activeShares
@@ -161,7 +167,7 @@ func (c *KeyorixCore) ListGroupSharedSecrets(ctx context.Context, actorKind stri
 	// calling shareActive, so it gets the same defense against a
 	// backward-stepped clock resurrecting an expired time-bound share.
 	now := c.shareEffectiveNow()
-	secrets := make([]*models.SecretNode, 0, len(shares))
+	secrets = make([]*models.SecretNode, 0, len(shares))
 	seen := make(map[uint]bool, len(shares))
 	for _, s := range shares {
 		// An expired time-bound share no longer authorizes, so it must not surface here.
@@ -178,7 +184,7 @@ func (c *KeyorixCore) ListGroupSharedSecrets(ctx context.Context, actorKind stri
 		seen[s.SecretID] = true
 		secrets = append(secrets, secret)
 	}
-	return secrets, nil
+	return secrets, shareFetchMayBeTruncated(shares), nil
 }
 
 // CheckUserGroupPermission checks if a user has permission to access a secret via group membership

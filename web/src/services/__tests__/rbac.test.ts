@@ -70,15 +70,18 @@ describe('rbacApi.getGroupSharedSecrets', () => {
         });
         const out = await rbacApi.getGroupSharedSecrets(7);
         expect(mocked.get).toHaveBeenCalledWith('/api/v1/groups/7/shared-secrets');
-        expect(out).toEqual([
-            { id: 1, name: 'alpha', type: 'password' },
-            { id: 2, name: 'beta', type: 'token' },
-        ]);
+        expect(out).toEqual({
+            secrets: [
+                { id: 1, name: 'alpha', type: 'password' },
+                { id: 2, name: 'beta', type: 'token' },
+            ],
+            truncated: false,
+        });
     });
 
     it('returns an empty array when there are no shared secrets', async () => {
         mocked.get.mockResolvedValue({ data: { data: { secrets: [] } } });
-        expect(await rbacApi.getGroupSharedSecrets(7)).toEqual([]);
+        expect(await rbacApi.getGroupSharedSecrets(7)).toEqual({ secrets: [], truncated: false });
     });
 
     it('normalizes lowercase id/name/type and defaults a sparse row', async () => {
@@ -86,7 +89,7 @@ describe('rbacApi.getGroupSharedSecrets', () => {
             data: { data: { secrets: [{ id: 3, name: 'gamma', type: 'ssh_key' }, {}] } },
         });
         const out = await rbacApi.getGroupSharedSecrets(7);
-        expect(out).toEqual([
+        expect(out.secrets).toEqual([
             { id: 3, name: 'gamma', type: 'ssh_key' },
             { id: 0, name: '', type: '' },
         ]);
@@ -94,12 +97,30 @@ describe('rbacApi.getGroupSharedSecrets', () => {
 
     it('returns [] when the secrets field is not an array', async () => {
         mocked.get.mockResolvedValue({ data: { data: { secrets: 'not-an-array' } } });
-        expect(await rbacApi.getGroupSharedSecrets(7)).toEqual([]);
+        expect((await rbacApi.getGroupSharedSecrets(7)).secrets).toEqual([]);
     });
 
-    it('returns [] when data.data itself is absent', async () => {
+    it('returns [] and not truncated when data.data itself is absent', async () => {
         mocked.get.mockResolvedValue({ data: {} });
-        expect(await rbacApi.getGroupSharedSecrets(7)).toEqual([]);
+        expect(await rbacApi.getGroupSharedSecrets(7)).toEqual({ secrets: [], truncated: false });
+    });
+
+    it('reports truncated when the server marks the list as cut off at its cap', async () => {
+        mocked.get.mockResolvedValue({
+            data: { data: { secrets: [{ id: 1, name: 'alpha', type: 'password' }], truncated: true } },
+        });
+        const out = await rbacApi.getGroupSharedSecrets(7);
+        expect(out.truncated).toBe(true);
+        expect(out.secrets).toHaveLength(1);
+    });
+
+    it('does not report truncated when the marker is absent or not exactly true', async () => {
+        mocked.get.mockResolvedValue({ data: { data: { secrets: [] } } });
+        expect((await rbacApi.getGroupSharedSecrets(7)).truncated).toBe(false);
+        mocked.get.mockResolvedValue({ data: { data: { secrets: [], truncated: 'true' } } });
+        expect((await rbacApi.getGroupSharedSecrets(7)).truncated).toBe(false);
+        mocked.get.mockResolvedValue({ data: { data: { secrets: [], truncated: false } } });
+        expect((await rbacApi.getGroupSharedSecrets(7)).truncated).toBe(false);
     });
 });
 
