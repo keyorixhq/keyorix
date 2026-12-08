@@ -3,7 +3,7 @@ package libconformance
 // DF1 Oracle D — go.yaml.in/yaml/v4 vs encoding/json on input that is valid JSON.
 //
 // Every JSON document is a YAML document (JSON is a YAML 1.2 subset). Keyorix parses
-// config/policy with yaml v4 (internal/config/config.go:447, internal/k8ssync/config.go:112)
+// config/policy with yaml v4 (internal/config/config.go:447, internal/k8ssync/config.go:113)
 // and parses request/API bodies and many artefacts with encoding/json. Where the same
 // bytes can be read by either — a config value echoed into a JSON API, a JSON body a tool
 // later re-reads as YAML, `cli/cmd/output.go`'s YAML/JSON duality — a value that the two
@@ -40,9 +40,12 @@ import (
 // containsYAMLBreakRunes reports whether s holds a character YAML treats as a line break
 // and folds in scalar content — CR, NEL (U+0085), LINE SEPARATOR (U+2028), PARAGRAPH
 // SEPARATOR (U+2029). Rune constants keep the source ASCII. encoding/json preserves these
-// verbatim; yaml v4 folds them (to a space in a quoted scalar, to \n otherwise). The
-// signature "json kept the break, yaml did not" is exactly that documented folding, not an
-// arbitrary value divergence.
+// verbatim. Measured on go.yaml.in/yaml/v4 v4.0.0: NEL is read as a space; LS and PS are
+// kept between non-blank characters ("a\u2028b" reads identically) but dropped next to
+// whitespace (corpus seed 5563919a96722ee2, `" \u2028"` reads as `" "`); a raw CR cannot
+// appear in a JSON string (json.Valid rejects it), so it only matters if JSON whitespace
+// ever reaches a scalar. The signature "json kept the break, yaml did not" is exactly
+// that documented folding, not an arbitrary value divergence.
 func containsYAMLBreakRunes(s string) bool {
 	for _, r := range s {
 		switch r {
@@ -226,10 +229,11 @@ func treeCompare(j, y any) *yamlJSONMismatch {
 		if ys, ok := y.(string); !ok || ys != jv {
 			ystr := fmt.Sprint(y)
 			key := "string-differs"
-			// yaml v4 folds Unicode line breaks (NEL U+0085, LS U+2028, PS U+2029, CR) in
-			// scalar content; encoding/json preserves them verbatim. If normalising those to
-			// \n on both sides reconciles the strings, this is that documented line-folding,
-			// not an arbitrary value divergence.
+			// yaml v4 folds Unicode line breaks (NEL U+0085 to a space; LS U+2028 / PS
+			// U+2029 dropped next to whitespace) in scalar content; encoding/json preserves
+			// them verbatim. If stripping them and whitespace on both sides reconciles the
+			// strings, this is that documented line-folding, not an arbitrary value
+			// divergence.
 			if ok && (containsYAMLBreakRunes(jv) || containsYAMLBreakRunes(ystr)) && yamlWSFoldEqual(jv, ystr) {
 				key = "yaml-line-break-normalization"
 			}
@@ -302,20 +306,24 @@ var yamlDiffAllow = func() *allowlist {
 		},
 		expectedDiff{
 			key: "yaml-line-break-normalization",
-			reason: "A string containing a Unicode line break YAML folds — NEL (U+0085), LINE " +
-				"SEPARATOR (U+2028), PARAGRAPH SEPARATOR (U+2029), or a bare CR. encoding/json keeps " +
-				"the character verbatim; yaml v4 normalises it (per the YAML line-break rules) so the " +
-				"SAME bytes decode to DIFFERENT string values. This is a SILENT value divergence (both " +
-				"accept) — the dangerous shape — but it is documented YAML behaviour. RED-PROVEN by " +
-				"seed `\"\\u0085\"`. Report Finding D-5: a config/identity string with these separators " +
-				"means one thing to a JSON reader and another to a YAML reader of the same bytes.",
+			reason: "A string containing a Unicode line break yaml v4 folds that valid JSON can carry " +
+				"raw: NEL (U+0085, read as a space), or LINE SEPARATOR U+2028 / PARAGRAPH SEPARATOR " +
+				"U+2029 next to whitespace (dropped; between non-blank characters v4 keeps them, " +
+				"measured on v4.0.0). encoding/json keeps the character verbatim; yaml v4 normalises " +
+				"it (per the YAML line-break rules) so the SAME bytes decode to DIFFERENT string " +
+				"values. This is a SILENT value divergence (both accept) — the dangerous shape — but it is documented YAML behaviour. " +
+				"RED-PROVEN by seed `\"\\u0085\"`. Report Finding D-5: a config/identity string with " +
+				"these separators mean one thing to a JSON reader and another to a YAML reader of the " +
+				"same bytes.",
 		},
 		expectedDiff{
 			key: "yaml-rejects-json-accepts",
-			reason: "General class: a byte sequence encoding/json accepts but yaml v4's " +
-				"indentation-sensitive grammar rejects — a TAB used as leading whitespace (YAML " +
-				"forbids tabs in indentation; JSON treats tab as whitespace), and assorted control " +
-				"characters. Unlike the number/type/value classes, this is a VISIBLE hard reject on " +
+			reason: "General class: a byte sequence encoding/json accepts but yaml v4 rejects — a " +
+				"TAB before a plain scalar (`\\t\\t\\t0`: \"found character that cannot start any " +
+				"token\"; JSON treats tab as whitespace; a tab before a flow collection such as " +
+				"`\\t{\"a\":1}` is accepted by v4 and is not in this class), and control characters " +
+				"or non-characters such as a raw U+FFFE inside a string (\"control characters are " +
+				"not allowed\"). Unlike the number/type/value classes, this is a VISIBLE hard reject on " +
 				"the YAML side, not a silent value divergence, so a dual-reader path fails closed on " +
 				"the YAML consumer rather than acting on a mismatched value — lower severity. The " +
 				"dangerous silent-divergence classes (number-precision, type-differs, *-differs) stay " +
@@ -358,7 +366,7 @@ var yamlSeeds = [][]byte{
 	[]byte(`{"k":"0x10"}`),               // quoted hex-like string stays a string in both
 	[]byte(`{"a":{"b":1},"a":2}`),        // nested then dup key (detector regression seed)
 	[]byte("\"\xba\""),                   // invalid UTF-8 string: yaml rejects, json accepts
-	[]byte("\t\t\t0"),                    // leading tabs: yaml rejects (no tab indentation), json accepts
+	[]byte("\t\t\t0"),                    // tab before a plain scalar: yaml rejects, json accepts
 	[]byte("\"\u0085\""),                 // NEL in a string: yaml folds the line break, json keeps it
 }
 
@@ -423,5 +431,36 @@ func TestYAMLJSONCompare_RedGreen(t *testing.T) {
 	}
 	if hasDuplicateJSONKey([]byte(`{"a":{"b":1},"c":2}`)) {
 		t.Fatal("GREEN: dup-key detector false-positived on distinct keys")
+	}
+}
+
+// TestYAMLJSONCompare_V4Dialect pins the go.yaml.in/yaml/v4 behaviours the allowlist reasons
+// above describe, measured on v4.0.0 (the reasons were written against yaml.v3). If a v4
+// bump changes one, this fails and the matching reason must be re-read.
+func TestYAMLJSONCompare_V4Dialect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		key  string // "" = both libraries read the bytes identically
+	}{
+		{"NEL is folded to a space", "\"a\u0085b\"", "yaml-line-break-normalization"},
+		{"LS between non-blank characters is kept", "\"a\u2028b\"", ""},
+		{"PS between non-blank characters is kept", "\"a\u2029b\"", ""},
+		{"LS next to a space is dropped", "\" \u2028\"", "yaml-line-break-normalization"},
+		{"tab before a flow collection is accepted", "\t{\"a\":1}", ""},
+		{"tab before a plain scalar is rejected", "\t\t\t0", "yaml-rejects-json-accepts"},
+		{"non-character in a string is rejected", "\"\ufffe\"", "yaml-rejects-json-accepts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := yamlJSONCompare([]byte(tc.in))
+			switch {
+			case tc.key == "" && m != nil:
+				t.Fatalf("input %q: expected identical readings, got key=%s (json=%s yaml=%s)", tc.in, m.key, m.jsonV, m.yml)
+			case tc.key != "" && m == nil:
+				t.Fatalf("input %q: expected key=%s, got identical readings", tc.in, tc.key)
+			case tc.key != "" && m.key != tc.key:
+				t.Fatalf("input %q: expected key=%s, got key=%s", tc.in, tc.key, m.key)
+			}
+		})
 	}
 }

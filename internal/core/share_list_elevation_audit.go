@@ -30,8 +30,12 @@ import (
 	"fmt"
 )
 
-// shareListElevationAction names the action of the summary row.
+// shareListElevationAction names the action of the share lists' summary row.
 const shareListElevationAction = "shares.list"
+
+// secretListElevationAction names the action of the secret listing's summary row
+// (groupSharedSecretRows: the no-role list's secrets readable through a group share).
+const secretListElevationAction = "secrets.list"
 
 // shareListElevationDetailCap bounds how many (secret, share) pairs the summary row
 // lists, so the payload stays well under auditDiffMaxLen (8 KiB; a cut Diff is no
@@ -63,14 +67,14 @@ func shareListElevations(ctx context.Context) (context.Context, *ShareElevationR
 }
 
 // writeShareListElevationSummary writes the one share_access_elevated row of a list
-// call for the elevations rec collected, or nothing when there are none.
-// Best-effort like every audit write: the list has already been built.
-func (c *KeyorixCore) writeShareListElevationSummary(ctx context.Context, userID uint, perm string, rec *ShareElevationRecorder) {
+// call (action names the list) for the elevations rec collected, or nothing when there
+// are none. Best-effort like every audit write: the list has already been built.
+func (c *KeyorixCore) writeShareListElevationSummary(ctx context.Context, userID uint, action, perm string, rec *ShareElevationRecorder) {
 	es := rec.drain()
 	if len(es) == 0 {
 		return
 	}
-	d := shareListElevationDetail{Action: shareListElevationAction, Permission: perm, Count: len(es)}
+	d := shareListElevationDetail{Action: action, Permission: perm, Count: len(es)}
 	for i, e := range es {
 		if i == shareListElevationDetailCap {
 			d.Truncated = true
@@ -84,6 +88,6 @@ func (c *KeyorixCore) writeShareListElevationSummary(ctx context.Context, userID
 	detail, _ := json.Marshal(d)
 	uid := userID
 	desc := fmt.Sprintf("%s: %d secret(s) on the list readable only under a share; the actor's role alone does not grant %s",
-		shareListElevationAction, len(es), perm)
+		action, len(es), perm)
 	c.writeAuditEventDiff(ctx, string(ShareAuditEventAccessElevated), &uid, nil, nil, "", desc, string(detail))
 }

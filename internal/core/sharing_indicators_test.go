@@ -218,6 +218,7 @@ func TestListSecretsWithSharingInfo(t *testing.T) {
 	mockStorage.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "owner"}, nil)
 
 	// Mock storage calls for shared secrets
+	mockStorage.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	mockStorage.On("ListSharesByUser", mock.Anything, userID).Return([]*models.ShareRecord{
 		{ID: 2, SecretID: 2, RecipientID: userID, Permission: "write", CreatedAt: time.Now()},
 	}, nil)
@@ -320,6 +321,7 @@ func TestSecretListFiltering(t *testing.T) {
 
 		// A share is listed only while its recipient is a live member of the secret's project.
 		mockStorage.On("ProjectMembershipsAmong", mock.Anything, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
+		mockStorage.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 		mockStorage.On("ListSharesByUser", mock.Anything, userID).Return([]*models.ShareRecord{
 			{ID: 1, SecretID: 2, RecipientID: userID, Permission: "read", CreatedAt: time.Now()},
 		}, nil)

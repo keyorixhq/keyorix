@@ -113,8 +113,11 @@ func absOrSame(p string) string {
 	return p
 }
 
-// sameDir reports whether a and b name the same directory, comparing the
-// absolute paths and, where both resolve, the paths with symlinks resolved.
+// sameDir reports whether a and b name the same directory. Equal absolute
+// paths are the fast path; otherwise both are stat'ed and compared with
+// os.SameFile, which sees through symlinks, bind mounts and a differently
+// cased spelling on a case-insensitive filesystem (string comparison does
+// not). A path that cannot be stat'ed is not the same directory.
 func sameDir(a, b string) bool {
 	aa, err1 := filepath.Abs(a)
 	bb, err2 := filepath.Abs(b)
@@ -124,9 +127,9 @@ func sameDir(a, b string) bool {
 	if aa == bb {
 		return true
 	}
-	ra, err1 := filepath.EvalSymlinks(aa)
-	rb, err2 := filepath.EvalSymlinks(bb)
-	return err1 == nil && err2 == nil && ra == rb
+	ia, err1 := os.Stat(aa)
+	ib, err2 := os.Stat(bb)
+	return err1 == nil && err2 == nil && os.SameFile(ia, ib)
 }
 
 // archiveSealRecords returns the archive's audit seal records, read from
