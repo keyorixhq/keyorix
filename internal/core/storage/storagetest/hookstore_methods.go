@@ -122,6 +122,7 @@ type StoreHooks struct {
 	ListSecretIDsAccessedSince                func(next storage.Storage, ctx context.Context, since time.Time) ([]uint, error)
 	ListSecrets                               func(next storage.Storage, ctx context.Context, filter *storage.SecretFilter) ([]*models.SecretNode, int64, error)
 	ListSessionTokenHashesForUser             func(next storage.Storage, ctx context.Context, userID uint) ([]string, error)
+	ListSharesByGroupsPage                    func(next storage.Storage, ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesByOwner                         func(next storage.Storage, ctx context.Context, ownerID uint, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesBySecret                        func(next storage.Storage, ctx context.Context, secretID uint, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesByUser                          func(next storage.Storage, ctx context.Context, userID uint, now time.Time) ([]*models.ShareRecord, error)

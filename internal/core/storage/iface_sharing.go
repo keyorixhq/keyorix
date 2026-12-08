@@ -66,6 +66,11 @@ type SharingStore interface {
 	ListSharesByUser(ctx context.Context, userID uint, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesByOwner(ctx context.Context, ownerID uint, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesByGroup(ctx context.Context, groupID uint, now time.Time) ([]*models.ShareRecord, error)
+	// ListSharesByGroupsPage is the batched, id-ordered, paged form of ListSharesByGroup
+	// for several groups at once: active shares to any of groupIDs with id > afterID, at
+	// most limit rows (clamped to the unbounded-list cap). A page shorter than limit is
+	// the last; walking the pages sees every share, which ListSharesByGroup cannot promise.
+	ListSharesByGroupsPage(ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error)
 	ListSharedSecrets(ctx context.Context, userID uint, now time.Time) ([]*models.SecretNode, error)
 	CheckSharePermission(ctx context.Context, secretID, userID uint, now time.Time) (string, error)
 	// DeleteExpiredShareRecords removes time-bound shares whose ExpiresAt is non-NULL
