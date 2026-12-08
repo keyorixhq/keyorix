@@ -62,6 +62,7 @@ Exit codes:
 - [`keyorix trust`](#keyorix-trust) — Air-gap signing-key tooling (ed25519 keypairs for update bundles / licenses)
 - [`keyorix usage`](#keyorix-usage) — View usage and activity reports
 - [`keyorix user`](#keyorix-user) — Manage users
+- [`keyorix verify-release`](#keyorix-verify-release) — Check a downloaded release directory against its checksums.txt, offline
 - [`keyorix version`](#keyorix-version) — Print the CLI version and the API version it targets
 
 ## `keyorix access-review`
@@ -6467,6 +6468,37 @@ keyorix user update --id 12 --display-name "Bob Jones"
 | `--email` | `string` | — | New email |
 | `--id` | `uint` | — | User ID (required) |
 | `--username` | `string` | — | New username |
+
+## `keyorix verify-release`
+
+Check a downloaded release directory against its checksums.txt, offline
+
+verify-release hashes every file in \<dir\> (SHA-256) and compares it, in constant time,
+with the digest checksums.txt lists. It needs no network and no login.
+
+It fails (exit 1, nothing is reported as verified) when a file's digest differs, a listed
+file is missing, the directory holds a file checksums.txt does not list, a name in
+checksums.txt is repeated, absolute or leaves the directory, or a file or checksums.txt is
+a symlink. checksums.txt.sig, .pem, .sigstore.json and .bundle may sit in the directory
+unlisted.
+
+What it does NOT check: who produced checksums.txt. This build has no Sigstore verifier, so
+the signature of checksums.txt is not verified and the output says so; --trusted-root is
+refused rather than ignored. Verify the signature separately (docs/operator/verifying-releases.md).
+
+**Usage:** `keyorix verify-release <dir> [--trusted-root file] [flags]`
+
+**Examples:**
+
+```sh
+keyorix verify-release ./keyorix-v1.2.3
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--trusted-root` | `string` | — | Sigstore trusted root JSON to verify the checksums.txt signature bundle with (not available in this build: the command refuses it instead of skipping the check) |
 
 ## `keyorix version`
 
