@@ -58,6 +58,7 @@ func TestListSecretsInScopeWithSharingInfo_OwnedSecretGetsSharingInfo(t *testing
 		IsSecret: true, Status: "active", OwnerID: 2,
 	}
 	require.NoError(t, db.Create(s).Error)
+	addListMember(t, db, 2, 1)
 
 	p1 := uint(1)
 	filter := &models.SecretListFilter{ProjectID: &p1, Page: 1, PageSize: 20}

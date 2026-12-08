@@ -9,6 +9,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -55,6 +56,17 @@ func newACLListCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	now := time.Date(2026, 7, 19, 12, 0, 0, 0, time.UTC)
 	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: func() time.Time { return now }}
 	return c, db
+}
+
+// addListMember makes userID a live member of projectID (a role grant at that project): the
+// listing shows an owner's secrets only while GET would honour the ownership, which needs
+// membership (requireLiveOwnerAuthority).
+func addListMember(t *testing.T, db *gorm.DB, userID, projectID uint) {
+	t.Helper()
+	name := fmt.Sprintf("member-%d-%d", userID, projectID)
+	role := &models.Role{Name: name, NameFolded: name}
+	require.NoError(t, db.Create(role).Error)
+	require.NoError(t, db.Create(&models.UserRole{UserID: userID, RoleID: role.ID, ProjectID: projectID}).Error)
 }
 
 // mkACLListSecret inserts a leaf secret (IsSecret=true) in project 1 / env 1 owned by user 1.
@@ -289,6 +301,7 @@ func TestListSecretsWithSharingInfo_ProjectFilter_HonoursACL(t *testing.T) {
 		IsSecret: true, Status: "active", OwnerID: 2,
 	}
 	require.NoError(t, db.Create(sP1).Error)
+	addListMember(t, db, 2, 1)
 
 	p1 := uint(1)
 	filter := &models.SecretListFilter{ProjectID: &p1, Page: 1, PageSize: 20}
@@ -315,6 +328,7 @@ func TestListSecretsWithSharingInfo_NoACLGrants_NoExtraSecrets(t *testing.T) {
 		IsSecret: true, Status: "active", OwnerID: 2,
 	}
 	require.NoError(t, db.Create(sOwned).Error)
+	addListMember(t, db, 2, 1)
 
 	// Another secret (owned by user 1) that user 2 has NO access to.
 	mkACLListSecret(t, db, "unrelated")

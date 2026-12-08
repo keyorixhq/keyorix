@@ -185,10 +185,11 @@ func TestListSecretsWithSharingInfo(t *testing.T) {
 
 	// Mock owned secrets
 	ownedSecret := &models.SecretNode{
-		ID:      1,
-		Name:    "owned-secret",
-		OwnerID: userID,
-		Type:    "password",
+		ID:        1,
+		Name:      "owned-secret",
+		OwnerID:   userID,
+		ProjectID: 1,
+		Type:      "password",
 	}
 
 	// Mock shared secret
@@ -204,6 +205,7 @@ func TestListSecretsWithSharingInfo(t *testing.T) {
 
 	// Owned secrets are filtered by owner_id (the canonical ownership), not the
 	// created_by username.
+	mockStorage.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
 	mockStorage.On("ListSecrets", mock.Anything, mock.MatchedBy(func(filter *storage.SecretFilter) bool {
 		return filter.OwnerID != nil && *filter.OwnerID == userID
 	})).Return([]*models.SecretNode{ownedSecret}, int64(1), nil)
@@ -282,13 +284,15 @@ func TestSecretListFiltering(t *testing.T) {
 	// Test filtering for owned secrets only
 	t.Run("ShowOwnedOnly", func(t *testing.T) {
 		ownedSecret := &models.SecretNode{
-			ID:      1,
-			Name:    "owned-secret",
-			OwnerID: userID,
-			Type:    "password",
+			ID:        1,
+			Name:      "owned-secret",
+			OwnerID:   userID,
+			ProjectID: 1,
+			Type:      "password",
 		}
 
 		mockStorage.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "owner"}, nil)
+		mockStorage.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
 		mockStorage.On("ListSecrets", mock.Anything, mock.MatchedBy(func(filter *storage.SecretFilter) bool {
 			return filter.OwnerID != nil && *filter.OwnerID == userID
 		})).Return([]*models.SecretNode{ownedSecret}, int64(1), nil)

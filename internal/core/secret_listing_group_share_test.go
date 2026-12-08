@@ -110,3 +110,64 @@ func TestListReadableSecrets_GroupShareMatchesGet(t *testing.T) {
 		})
 	}
 }
+
+// An owner is listed only while GET would honour the ownership, which needs live project
+// membership. Membership can end without clearing the OwnerID tag (a role removed or
+// expired; only RemoveProjectMember clears it), and the list used to keep every secret the
+// ex-member created while GET refused them.
+func TestListReadableSecrets_OwnerListedOnlyWhileAMember(t *testing.T) {
+	w := newC4World(t, "sqlite")
+	ctx := context.Background()
+	owner := w.user()
+	p := w.project()
+	e := w.env(p.ID)
+	empty := w.role(false)
+	ur := &models.UserRole{UserID: owner.ID, RoleID: empty.ID, ProjectID: p.ID}
+	require.NoError(t, w.db.Create(ur).Error)
+	sec := &models.SecretNode{Name: "s", ProjectID: p.ID, EnvironmentID: e.ID, IsSecret: true, Type: "generic",
+		Status: "active", OwnerID: owner.ID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	require.NoError(t, w.db.Create(sec).Error)
+	state := func() (listed bool, gerr error) {
+		resp, err := w.core.ListReadableSecrets(ctx, owner.ID, owner.ID, &models.SecretListFilter{Page: 1, PageSize: 100})
+		require.NoError(t, err)
+		for _, s := range resp.Secrets {
+			listed = listed || s.ID == sec.ID
+		}
+		_, gerr = w.core.GetSecretWithPermissionCheck(ctx, sec.ID, owner.ID)
+		return listed, gerr
+	}
+	listed, gerr := state()
+	require.NoError(t, gerr)
+	require.True(t, listed, "a member owner lists the secret (control)")
+
+	require.NoError(t, w.db.Delete(ur).Error) // membership ends, the OwnerID tag stays
+	listed, gerr = state()
+	require.Error(t, gerr, "GET refuses an owner who is no longer a member")
+	require.False(t, listed, "the list must not show what GET refuses")
+}
+
+// A stored share level other than read or write grants nothing (shareLevel); the API only
+// writes those two, so this is a corrupt row. The list must not show it.
+func TestListReadableSecrets_ShareWithUnknownLevelIsNotListed(t *testing.T) {
+	w := newC4World(t, "sqlite")
+	ctx := context.Background()
+	owner := w.user()
+	alice := w.user()
+	p := w.project()
+	e := w.env(p.ID)
+	empty := w.role(false)
+	for _, u := range []*models.User{owner, alice} {
+		require.NoError(t, w.db.Create(&models.UserRole{UserID: u.ID, RoleID: empty.ID, ProjectID: p.ID}).Error)
+	}
+	sec := &models.SecretNode{Name: "s", ProjectID: p.ID, EnvironmentID: e.ID, IsSecret: true, Type: "generic",
+		Status: "active", OwnerID: owner.ID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	require.NoError(t, w.db.Create(sec).Error)
+	require.NoError(t, w.db.Create(&models.ShareRecord{SecretID: sec.ID, OwnerID: owner.ID, RecipientID: alice.ID, Permission: "owner"}).Error)
+	resp, err := w.core.ListReadableSecrets(ctx, alice.ID, alice.ID, &models.SecretListFilter{Page: 1, PageSize: 100})
+	require.NoError(t, err)
+	for _, s := range resp.Secrets {
+		require.NotEqual(t, sec.ID, s.ID, "listed through a share GET does not honour")
+	}
+	_, gerr := w.core.GetSecretWithPermissionCheck(ctx, sec.ID, alice.ID)
+	require.Error(t, gerr)
+}

@@ -34,6 +34,7 @@ func TestKeyorixCore_ListSecretsWithSharingInfo(t *testing.T) {
 			ID:        1,
 			Name:      "owned-secret",
 			OwnerID:   userID,
+			ProjectID: 1,
 			CreatedAt: time.Now(),
 		},
 	}
@@ -77,6 +78,7 @@ func TestKeyorixCore_ListSecretsWithSharingInfo(t *testing.T) {
 	// A share is listed only while its recipient is a live member of the secret's project.
 	mockStorage.On("ProjectMembershipsAmong", ctx, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
 	// Mock expectations
+	mockStorage.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
 	mockStorage.On("ListSecrets", ctx, mock.AnythingOfType("*storage.SecretFilter")).Return(ownedSecrets, int64(1), nil)
 	mockStorage.On("ListSharesBySecretIDs", ctx, []uint{1}, mock.Anything).Return(ownedSecretShares, nil)
 	mockStorage.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
@@ -139,12 +141,14 @@ func TestKeyorixCore_ListSecretsWithSharingInfo_ShowOwnedOnly(t *testing.T) {
 			ID:        1,
 			Name:      "owned-secret",
 			OwnerID:   userID,
+			ProjectID: 1,
 			CreatedAt: time.Now(),
 		},
 	}
 
 	// Mock expectations
 	mockStorage.On("GetUser", ctx, uint(1)).Return(&models.User{ID: 1, Username: "testuser"}, nil)
+	mockStorage.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
 	mockStorage.On("ListSecrets", ctx, mock.AnythingOfType("*storage.SecretFilter")).Return(ownedSecrets, int64(1), nil)
 	mockStorage.On("ListSharesBySecretIDs", ctx, []uint{1}, mock.Anything).Return([]*models.ShareRecord{}, nil)
 
@@ -338,8 +342,9 @@ func TestKeyorixCore_GetUserSecretPermission(t *testing.T) {
 			secretID: 1,
 			userID:   2,
 			secret: &models.SecretNode{
-				ID:      1,
-				OwnerID: 1,
+				ID:        1,
+				OwnerID:   1,
+				ProjectID: 1,
 			},
 			shares: []*models.ShareRecord{
 				{
@@ -359,8 +364,9 @@ func TestKeyorixCore_GetUserSecretPermission(t *testing.T) {
 			secretID: 1,
 			userID:   3,
 			secret: &models.SecretNode{
-				ID:      1,
-				OwnerID: 1,
+				ID:        1,
+				OwnerID:   1,
+				ProjectID: 1,
 			},
 			shares:      []*models.ShareRecord{},
 			expectError: true,

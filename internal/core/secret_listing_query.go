@@ -420,6 +420,18 @@ func (c *KeyorixCore) getOwnedSecretsWithSharingInfo(ctx context.Context, userID
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 
+	// An owned secret is listed only if GET would let the owner read it: while a live
+	// member of the secret's project (requireLiveOwnerAuthority, RBAC-001), or through
+	// another term. The share and ACL halves of this listing already apply the
+	// membership rule (REVIEW-4628, #4623). Without this a user whose membership ended
+	// by a role removal or expiry (only RemoveProjectMember clears the OwnerID tag) kept
+	// listing every secret they once created while GET refused them. A failed membership
+	// or decision read fails the listing.
+	secrets, err = c.filterOwnedByReadDecision(ctx, userID, secrets)
+	if err != nil {
+		return nil, err
+	}
+
 	// The active shares of every owned secret in one pass (LIST-ENDPOINTS-1), not
 	// one ListSharesBySecret per secret: the query count no longer grows with the
 	// number of owned secrets.
@@ -470,6 +482,56 @@ func (c *KeyorixCore) getOwnedSecretsWithSharingInfo(ctx context.Context, userID
 		result = append(result, s)
 	}
 	return result, nil
+}
+
+// filterOwnedByReadDecision keeps the owned secrets GET would let userID read. An owner who
+// is a live member of the project always can (the owner term of checkSecretPermission); one
+// who is not (membership ended without clearing the OwnerID tag) can only through some
+// other term (a global or scoped role, a share, an ACL), so those rows alone go through
+// AuthorizeSecretsBatch, the batch form of the per-secret decision.
+func (c *KeyorixCore) filterOwnedByReadDecision(ctx context.Context, userID uint, secrets []*models.SecretNode) ([]*models.SecretNode, error) {
+	if len(secrets) == 0 {
+		return secrets, nil
+	}
+	projectIDs := make([]uint, 0, len(secrets))
+	for _, sec := range secrets {
+		projectIDs = append(projectIDs, sec.ProjectID)
+	}
+	members := &batchMembership{known: map[uint]bool{}}
+	if err := members.ensure(ctx, c, userID, projectIDs); err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	kept := make([]*models.SecretNode, 0, len(secrets))
+	var undecided []*models.SecretNode
+	for _, sec := range secrets {
+		if members.known[sec.ProjectID] {
+			kept = append(kept, sec)
+		} else {
+			undecided = append(undecided, sec)
+		}
+	}
+	allowed := map[uint]bool{}
+	for start := 0; start < len(undecided); start += maxAuthorizeSecretsBatchSize {
+		end := min(start+maxAuthorizeSecretsBatchSize, len(undecided))
+		got, err := c.AuthorizeSecretsBatch(ctx, userID, permSecretsRead, undecided[start:end])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		}
+		for id, ok := range got {
+			allowed[id] = ok
+		}
+	}
+	if len(undecided) == 0 {
+		return kept, nil
+	}
+	// Keep the storage order: rebuild from the input rather than appending the allowed tail.
+	out := make([]*models.SecretNode, 0, len(kept)+len(allowed))
+	for _, sec := range secrets {
+		if members.known[sec.ProjectID] || allowed[sec.ID] {
+			out = append(out, sec)
+		}
+	}
+	return out, nil
 }
 
 // listBatchSize bounds one IN (...) list when a listing resolves its rows' related
@@ -672,6 +734,12 @@ func (c *KeyorixCore) sharedSecretRows(ctx context.Context, userID uint, shares 
 	for _, share := range shares {
 		secret := secretsByID[share.SecretID]
 		if secret == nil || !members.known[secret.ProjectID] {
+			continue
+		}
+		// A stored level other than read|write grants nothing (shareLevel); listing it
+		// would show a secret GET refuses. The API only writes those two; this covers a
+		// corrupt row.
+		if shareLevel(share.Permission) == PermissionNone {
 			continue
 		}
 		s := &models.SecretWithSharingInfo{
