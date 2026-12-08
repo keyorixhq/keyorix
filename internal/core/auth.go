@@ -73,9 +73,26 @@ func (c *KeyorixCore) VerifyPasswordCredentials(ctx context.Context, username, p
 		_ = kdfmeter.CompareHashAndPassword(*dummyBcryptHash.Load(), []byte(password))
 		return nil, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
 	}
+	// An SSO-linked account has no local login unless it is a global
+	// administrator (sso_local_login.go, NA-3). Decided BEFORE the comparison,
+	// so the storage reads it costs do not depend on whether the password is
+	// right. A failure to decide reached no verdict: the comparison is spent
+	// for equal latency and the attempt is not-evaluated, like a failed lookup.
+	ssoRefused, ssoErr := c.ssoLocalLoginRefused(ctx, user)
+	if ssoErr != nil {
+		_ = kdfmeter.CompareHashAndPassword(*dummyBcryptHash.Load(), []byte(password))
+		return nil, &loginNotEvaluatedError{}
+	}
 	if err := kdfmeter.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		c.recordFailedLogin(ctx, user) // increment + lock at the threshold
 		return nil, fmt.Errorf("invalid credentials")
+	}
+	// The right password of a refused account is answered and counted exactly
+	// like a wrong one, so the refusal is no oracle for a password the leaver
+	// may reuse elsewhere.
+	if ssoRefused {
+		c.recordFailedLogin(ctx, user)
+		return nil, &localLoginSSOManagedError{}
 	}
 	// An expired one-time password is refused exactly like a wrong one: the same
 	// error (no new oracle: a caller cannot tell "right password, expired" from

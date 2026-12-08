@@ -480,6 +480,7 @@ var coreWiringSteps = []coreWiringStep{
 	wireAuditDurabilityNotice,
 	wireAccessLogStallNotice,
 	wireSCIMJITNotice,
+	wireSSOAdminLocalLoginNotice,
 	wireRBACPermissionCatalog,
 	wireAlertsWriteRole,
 	wireGlobalProjectRoleGrantsNotice,
