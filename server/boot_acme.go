@@ -74,6 +74,7 @@ func serveACME(ctx context.Context, cfg *config.Config, src *acmecert.Source) er
 	// The reports read the cached certificate, never through GetCertificate
 	// (which needs a client's name and may order one).
 	servercert.UseACMELeaf(src.CachedLeaf)
+	servercert.UseACMELeaves(src.CachedLeaves)
 	helperAddr := ""
 	if src.Challenge() == acmecert.ChallengeHTTP01 {
 		// Same host as the HTTPS listener, port 80, through bindListener (the

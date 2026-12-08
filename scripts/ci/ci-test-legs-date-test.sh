@@ -157,6 +157,40 @@ run_flavour() {
 		esac
 		exclusion_entries() { echo "pkg/a|TEMPORARY|reason|#1|$today"; }
 		check 0 "" "exclusions: row added today is fresh" check_exclusion_freshness || rc=1
+
+		# Fail closed when today's date cannot be read: a stale row must not
+		# pass, and nothing may be printed that reads as a pass. The `date`
+		# function shadows the shim for the one plain today lookup only.
+		date() {
+			if [ "$*" = "-u +%Y-%m-%d" ]; then
+				[ "$today_mode" = empty ] && return 0
+				return 1
+			fi
+			command date "$@"
+		}
+		for today_mode in fail empty; do
+			coverage_floor_exclusions() { echo "pkg/a|TEMPORARY|reason|#1|2000-01-01"; }
+			got=$(check_coverage_floor_exclusion_freshness 2>&1) && {
+				echo "FAIL: [$name] coverage-floor: today unreadable ($today_mode) but the check passed: $got"
+				rc=1
+			}
+			case $got in *"CANNOT READ TODAY'S DATE"*) ;; *)
+				echo "FAIL: [$name] coverage-floor: today unreadable ($today_mode), no CANNOT READ line: $got"
+				rc=1
+				;;
+			esac
+			exclusion_entries() { echo "pkg/a|TEMPORARY|reason|#1|2000-01-01"; }
+			got=$(check_exclusion_freshness 2>&1) && {
+				echo "FAIL: [$name] exclusions: today unreadable ($today_mode) but the check passed: $got"
+				rc=1
+			}
+			case $got in *"CANNOT READ TODAY'S DATE"*) ;; *)
+				echo "FAIL: [$name] exclusions: today unreadable ($today_mode), no CANNOT READ line: $got"
+				rc=1
+				;;
+			esac
+		done
+		unset -f date
 		exit "$rc"
 	) >"$work/$name.out" 2>&1
 	rc=$?
