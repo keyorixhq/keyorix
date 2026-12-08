@@ -67,12 +67,16 @@ func observeTransportCertificate(cfg *config.Config, buildVersion string, soften
 			l.Unobservable = "no certificate is readable ahead of a handshake (auto_cert issues one on demand for the name a client asks for)"
 		case errors.Is(err, servercert.ErrNoServedCertificate):
 			l.Unobservable = "the listener registered no certificate source this server can read"
+		case errors.As(err, new(*servercert.UnobservableError)):
+			// A state of the source (e.g. no ACME certificate obtained yet), read
+			// on every posture: reported, not logged.
+			l.Unobservable = err.Error()
 		case err != nil:
 			// The source's own error stays in the server log, not in the posture detail.
 			log.Printf("transport-certificate: the %s listener's certificate source failed: %v", listener, err)
 			l.Unobservable = "the certificate source returned an error (cause in the server log)"
 		default:
-			l.Certificate = transportCertificate(leaf, certs.Names)
+			l.Certificate = transportCertificate(leaf, namesToCheck(certs, leaf))
 		}
 		o.Listeners = append(o.Listeners, l)
 	}
@@ -84,6 +88,29 @@ func listenerAutoCert(cfg *config.Config, listener string) bool {
 		return cfg.Server.GRPC.TLS.AutoCert
 	}
 	return cfg.Server.HTTP.TLS.AutoCert
+}
+
+// namesToCheck is the configured names the served leaf must cover. Under acme
+// each name has a certificate of its own (autocert issues one per domain) and
+// the leaf reader (acmecert.Source.CachedLeaf) returns a leaf only after it
+// checked every name's own certificate covers that name; the leaf it returns is
+// the one expiring first, so only the names that leaf covers are checked on it.
+// A leaf that covers none of them is checked against all (a Gap, never a pass
+// on an empty list). Every other source serves one certificate for all names.
+func namesToCheck(certs config.CertificatesConfig, leaf *x509.Certificate) []string {
+	if certs.Source != config.CertSourceACME {
+		return certs.Names
+	}
+	var out []string
+	for _, n := range certs.Names {
+		if leaf.VerifyHostname(n) == nil {
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return certs.Names
+	}
+	return out
 }
 
 // transportCertificate is the public description of leaf, with the configured
