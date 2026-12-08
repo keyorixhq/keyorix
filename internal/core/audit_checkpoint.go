@@ -278,6 +278,9 @@ func (c *KeyorixCore) auditVerifyStateTruncation(ctx context.Context, total int6
 // sequence. The caller MUST hold storage.WithAuditCheckpointLock for the
 // duration of this call (see WriteAuditCheckpoint).
 func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.AuditCheckpoint, error) {
+	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+		return nil, err
+	}
 	// Verify the raw chain (walk only, no checkpoint enforcement) so we never sign
 	// a head over a broken chain. Seeded from the current retention anchor (if
 	// any and authenticated) so a prior sanctioned purge doesn't permanently

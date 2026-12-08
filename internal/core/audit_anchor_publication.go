@@ -49,6 +49,10 @@ type auditAnchorPublication struct {
 	authentic   []ports.AuditAnchorFile
 	readProblem string
 	broken      string
+	// rolledBack is broken when an anchor proves the database was rolled
+	// back past a seal: no checkpoint is signed over that trail
+	// (auditAnchorCheckpointRefusal).
+	rolledBack string
 
 	// published is set by the first successful publication, markerWritten
 	// once the trail is known to hold the marker event (audit_anchor_enable.go).

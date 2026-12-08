@@ -27,18 +27,27 @@ import (
 // evidence, not a fresh install.
 const auditAnchorPublicationMarkerEvent = "system.audit_anchor_publication_enabled"
 
-// auditAnchorAuthentic reports whether a is a checkpoint this trail's current
-// key signed under the current seal list.
-func (c *KeyorixCore) auditAnchorAuthentic(a *ports.AuditAnchor) bool {
+// auditAnchorSeals is the number of seal records (a prefix of recs) under
+// whose binding a, signed with the current key, authenticates: len(recs) for
+// an anchor of this trail as it is, fewer for one exported before a later
+// accepted loss, -1 when it authenticates under no seal list the database
+// holds or is not signed with the current key version.
+func (c *KeyorixCore) auditAnchorSeals(a *ports.AuditAnchor, recs []*auditSeal) int {
 	if a == nil || a.KeyVersion != c.auditCkptKeyVersion {
-		return false
+		return -1
 	}
 	cp := &models.AuditCheckpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: a.KeyVersion}
-	return c.checkpointSigMatchesUnder(cp, c.sealBinding(), a.Signature)
+	for k := len(recs); k >= 0; k-- {
+		if c.checkpointSigMatchesUnder(cp, sealBindingOf(recs[:k]), a.Signature) {
+			return k
+		}
+	}
+	return -1
 }
 
-// auditAnchorNewer orders anchors the way auditverify.HighWaterOrder does:
-// by certified count, then head id.
+// auditAnchorNewer orders anchors the way auditverify.HighWaterOrder does
+// (more seals first, then the count), for anchors that all authenticate
+// under the full seal list: by certified count, then head id.
 func auditAnchorNewer(a, b *ports.AuditAnchor) bool {
 	if a.ChainedEvents != b.ChainedEvents {
 		return a.ChainedEvents > b.ChainedEvents
@@ -64,20 +73,49 @@ func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
 //     unreadable directory has already refused the start, server wiring);
 //   - files exist but none authenticates: not_proven;
 //   - the directory has no anchor while the trail holds the marker event:
-//     BROKEN (the anchors were removed, or the wrong directory is mounted).
+//     BROKEN (the anchors were removed, or the wrong directory is mounted);
+//   - a file claims the current key version but authenticates under none of
+//     the seal lists the database holds (none, the first record, ..., all of
+//     them): BROKEN, whatever else the directory holds. The database, seal
+//     record included, was rolled back past an accepted loss the anchor was
+//     published under, or the file was altered; the export carries no
+//     binding, so the two cannot be told apart (the rule accept-loss applies,
+//     auditLossDirAnchors). Anchors from before a later seal authenticate
+//     under a prefix of the list: they are evidence of nothing here (the loss
+//     lowered the count), so they neither raise the watermark nor have their
+//     head row checked. Files under another key version stay not_proven.
 func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	ap := c.auditAnchors
 	if ap == nil || !c.AuditCheckpointsAvailable() {
 		return
 	}
 	files, err := ap.pub.ReadAuditAnchors(ctx)
+	// The seal list this database holds now, not the one an earlier read in
+	// this process saw: StartAuditAnchorPublication runs before any
+	// verification has loaded it.
+	seals, serr := c.loadAuditSeals(ctx)
 	var (
 		newest     *ports.AuditAnchor
 		newestPath string
 		authentic  []ports.AuditAnchorFile
+		unheld     []string
 	)
 	for _, f := range files {
-		if !c.auditAnchorAuthentic(f.Anchor) {
+		if err != nil || serr != nil {
+			break
+		}
+		if f.Anchor == nil || f.Anchor.KeyVersion != c.auditCkptKeyVersion {
+			continue
+		}
+		switch k := c.auditAnchorSeals(f.Anchor, seals.recs); {
+		case seals.problem != "":
+			// An untrusted seal record binds nothing (it is reported on
+			// its own); no anchor authenticates and none is evidence.
+			continue
+		case k < 0:
+			unheld = append(unheld, f.Path)
+			continue
+		case k < len(seals.recs):
 			continue
 		}
 		authentic = append(authentic, f)
@@ -91,13 +129,22 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	}
 
 	ap.mu.Lock()
-	ap.readProblem, ap.broken = "", ""
-	if err == nil {
+	ap.readProblem, ap.broken, ap.rolledBack = "", "", ""
+	if err == nil && serr == nil {
 		ap.authentic = authentic
 	}
 	switch {
 	case err != nil:
 		ap.readProblem = fmt.Sprintf("the anchor directory %s cannot be read (%v): a rollback of the whole trail would not be detected", ap.pub.Dir(), err)
+	case serr != nil:
+		ap.readProblem = fmt.Sprintf("the audit seal record could not be read (%v), so the anchors in %s were not checked: a rollback of the whole trail would not be detected", serr, ap.pub.Dir())
+	case len(unheld) > 0:
+		ap.broken = fmt.Sprintf("anchor %s is signed under the current checkpoint key and a seal list this database does not hold (%d seal(s)): the trail was rolled back past an accepted loss, or the file was altered",
+			unheld[0], len(seals.recs))
+		if len(unheld) > 1 {
+			ap.broken += fmt.Sprintf(" (%d such files)", len(unheld))
+		}
+		ap.rolledBack = ap.broken
 	case newest != nil:
 	case len(files) > 0:
 		ap.readProblem = fmt.Sprintf("none of the %d anchor files in %s authenticates under the current checkpoint key and seal list", len(files), ap.pub.Dir())
@@ -121,6 +168,24 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	if keep != nil {
 		c.bumpWatermark(keep.ChainedEvents)
 	}
+}
+
+// auditAnchorCheckpointRefusal refuses a checkpoint over a trail an anchor
+// proves was rolled back past a seal (readAuditAnchorDir): signing its head
+// would certify the rolled-back trail in the database's own checkpoint and
+// high-water mark. Callers hold WithAuditCheckpointLock.
+func (c *KeyorixCore) auditAnchorCheckpointRefusal() error {
+	ap := c.auditAnchors
+	if ap == nil {
+		return nil
+	}
+	ap.mu.Lock()
+	reason := ap.rolledBack
+	ap.mu.Unlock()
+	if reason == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrAuditCheckpointRefused, reason)
 }
 
 // enforceAuditAnchor adds the anchors' verdict to a full walk: BROKEN when

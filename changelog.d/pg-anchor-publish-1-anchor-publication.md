@@ -12,6 +12,9 @@
   `--anchor-dir`, with the same semantics as `admin restore` and
   `admin audit accept-loss`. On an existing trail the first start publishes a
   catch-up anchor and writes a `system.audit_anchor_publication_enabled` event;
-  from then on an empty directory reads BROKEN. On PostgreSQL with the key unset,
+  from then on an empty directory reads BROKEN, and so does an anchor signed
+  under the current key and a seal list the database does not hold (a restore
+  to a copy from before an accepted loss); the server then refuses to write a
+  checkpoint over that trail. On PostgreSQL with the key unset,
   `admin validate --posture` says a whole-trail rollback is not detected. See
   `docs/configuration.d/audit__anchor_publication__dir.md`.

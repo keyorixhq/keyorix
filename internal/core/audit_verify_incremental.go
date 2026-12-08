@@ -578,6 +578,9 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 // is non-nil when this call recorded a new sticky failure.
 func (c *KeyorixCore) writeIncrementalCheckpointLocked(ctx context.Context, st *auditVerifyState) (cp *models.AuditCheckpoint, newFailure *auditVerifyFailure, err error) {
 	now := c.now()
+	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+		return nil, nil, err
+	}
 	t, err := c.auditTailCheck(ctx, 0, true)
 	if err != nil {
 		return nil, nil, err

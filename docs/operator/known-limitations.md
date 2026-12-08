@@ -165,7 +165,9 @@ The status of every runbook gap, with the command or test that proves it, is in
     or unreadable directory, publishes a catch-up anchor for the newest checkpoint and records
     `system.audit_anchor_publication_enabled` once. A start or full verification that finds the
     trail behind the newest anchor that authenticates, or a different event at that anchor's
-    head, reads `BROKEN`, and the server then refuses to checkpoint. If the marker is in the trail and the directory holds no anchor, the verdict is
+    head, reads `BROKEN`, and the server then refuses to checkpoint. So does an anchor signed under
+    the current key and a seal list the database does not hold (the database was restored to a copy
+    from before an `accept-loss` or `repair-row`). If the marker is in the trail and the directory holds no anchor, the verdict is
     `BROKEN` ("anchor publication has been on since audit event #N") and nothing is published into
     the empty directory until an anchor is copied back. An unreadable directory, or one where no
     anchor authenticates, reads `not_proven`. Offline, `admin verify-audit --anchor-dir <dir>
