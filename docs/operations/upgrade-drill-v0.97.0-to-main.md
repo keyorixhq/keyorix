@@ -236,6 +236,18 @@ secret written on main).
   needed; the first try without it stops at `Error: key file "keys/kek.salt" already exists and is not
   empty`). The old key files are kept as `*.pre-restore-<timestamp>`.
 
+`scripts/drills/upgrade.sh` (the `upgrade.sqlite` and `upgrade.postgres` legs of
+`scripts/release/rc-gate.sh`) rolls back with the first recipe. Its in-place attempt is the row of 4.2
+that ends in the DEK rotation refusal; the drill accepts that refusal only with that text, and then
+restores into a fresh directory (PostgreSQL: after emptying `public`). An in-place restore over a
+populated SQLite database with `--overwrite-existing --allow-rollback` alone is refused by a v0.97.0
+binary (row 2 of 4.2); a drill that did only that failed with `DRILL FAILED: admin restore of the
+pre-upgrade backup with the old binary failed` (#5237) before it learned the fresh-directory step.
+After the restore it requires `admin verify-audit` `VALID` against an anchor the old binary exported just
+before the backup (the restored chain starts with the pre-upgrade chain, plus only the restore's own one or
+two events), and the secret written on main absent. Details and the run:
+[drill-upgrade.md](../operator/drill-upgrade.md).
+
 ## 5. Startup messages main prints on the old config
 
 Same configs, same data, started by v0.97.0 and by main. Paths are replaced by `<data-dir>`.

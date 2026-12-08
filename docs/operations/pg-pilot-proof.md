@@ -25,8 +25,8 @@ missed `rotate-kek` was not refused and left `audit verify` BROKEN; fixed by #50
 KEK-ROTATE-FENCE-DEC-1 the walk asserts the refusal, see MR-5). An older binary against the migrated
 database: **PASS** (the v0.96.3 server and `migrate` refuse and write nothing; the older `encryption rotate
 --confirm` is the documented exception). Lost admin with an SSO-created account: **PASS** (the account is
-seeded in the SSO shape, there is no IdP). Accept-loss step 6 on PostgreSQL: **cannot run** (PostgreSQL
-installs have no host witness file; the skip is now asserted, not assumed). Interactive prompts under a
+seeded in the SSO shape, there is no IdP). Accept-loss step 6 on PostgreSQL: **runs** (it first ended in `SKIP postgres` because
+PostgreSQL installs have no host witness file; since PG-WITNESS-READERS-1 its leg reads an anchor directory, see 5.5). Interactive prompts under a
 terminal: **NOT RUN** (the sandbox cannot open a pty).
 
 ## 1. Fresh install on PostgreSQL
@@ -538,6 +538,26 @@ anchors (ADR-127 step 2), so the directory holds only what the operator's schedu
 and the configuration key `audit.anchor_publication.dir` does not exist yet: a directory is read only
 when passed with `--anchor-dir`. Tracked in #5016.
 
+What the PostgreSQL witness is, in one place (every row names its proof; a row without one is not claimed):
+
+| Statement | Proof |
+|---|---|
+| The witness is a directory of `export-checkpoint` files outside the database, filled by the operator's scheduled exports; no server writes it and no command ever writes, renames or removes a file in it | `TestAcceptLoss_AnchorDir_NeverWritesOrRemovesFiles`; drill step 6 compares listing and SHA-256 sums; ADR-129 requirement 4 |
+| `accept-loss` refuses a plan that does not name a head an anchor in a passed directory certifies, naming the file | `TestAcceptLoss_AnchorDir_IsTheWitness`, `TestAcceptLoss_Postgres_AnchorFlagRefusesUnnamedHead` |
+| `accept-loss` refuses an anchor directory that is missing or unreadable, and an anchor under a seal list the database does not hold (a rollback) | `TestAcceptLoss_AnchorDir_MissingOrUnreadable_Refused`, `TestAcceptLoss_AnchorDir_SealListNotHeld_RefusedAsRollback` |
+| An anchor signed under another key epoch (after `rotate-kek`) or a stale replica is listed and not counted, not a refusal | `TestAcceptLoss_AnchorDir_ForeignEpochOnly_NoteNotRefusal` |
+| `admin restore` refuses an archive behind the newest anchor of a passed directory unless `--allow-rollback`; the reference is the highest of key-dir witness, anchor and destination | `TestAdminRestore_Postgres_OlderThanNewestAnchor_Refused`, `TestAdminRestore_AnchorDir_MaxOfAllReferences`, `TestAdminRestore_AnchorDir_FailClosedCases` |
+| A deliberate `--allow-rollback` leaves the anchors in place and prints the `accept-loss` hint | `TestAdminRestore_AllowRollback_LeavesAnchorsAndPrintsAcceptLossHint` |
+| Several replicas with one local directory each: pass every directory, the newest anchor of all wins; both commands print the directories read and tell the operator to collect every replica's directory | `TestAcceptLoss_AnchorDirs_TwoReplicaDirsNewestWins`; the printed hint is in `internal/core/audit_seal_accept_anchors.go` and `server/admin/restore_anchor_dir.go` (no test asserts its wording) |
+
+Still **not** detected on PostgreSQL: a whole-trail rollback made while no server runs, read through `audit
+verify`, `audit verify --full` or `admin verify-audit` without an `--anchor` file; a rollback to a point
+after the newest exported anchor; any rollback when no anchor directory is passed. A set of replica
+directories that is not collected in full gives a lower reference and so a wider window, never a false
+refusal (ADR-129 §5.5, ADR-127 A1.3 row 2; stated by the ADRs, not asserted by a test). The gap is therefore
+**narrowed, not closed**: it closes when ADR-127 steps 2, 3 and the `audit.anchor_publication.dir` key ship
+([#5249](https://github.com/keyorixhq/keyorix/issues/5249)).
+
 `admin restore --anchor-dir <dir>` (ADR-129 §5.3, §5.4; PG-WITNESS-RESTORE-1) reads the same directory:
 the newest anchor that authenticates under the archive's checkpoint key and seal list joins the key-dir
 witness and the destination database as a reference, and an archive behind it is refused without
@@ -562,7 +582,7 @@ Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing i
 | `key-rotation.sh` (DEK dry run, live refusal, SIGKILL during rotation x6, `rotate-kek`, provider migration, pre-rotation archive) | `KEY ROTATION DRILL PASSED` |
 | `kek-archive.sh` (archive before and after `rotate-kek`, `--allow-rollback`) | `KEK ARCHIVE DRILL PASSED` |
 | `recover-admin.sh` (j5, with refusals and the confined setup session) | `RECOVER ADMIN DRILL PASSED` |
-| `accept-loss.sh` (deleted row, plan, seal, `rotate-kek` carry-over, resume; step 6 is `SKIP postgres`, no host witness file) | `ACCEPT-LOSS DRILL PASSED` |
+| `accept-loss.sh` (deleted row, plan, seal, `rotate-kek` carry-over, resume; at that commit step 6 was `SKIP postgres`, no host witness file; superseded by the nine-step run in 5.5) | `ACCEPT-LOSS DRILL PASSED` |
 
 ## Pending e2e VM (not proven here)
 
