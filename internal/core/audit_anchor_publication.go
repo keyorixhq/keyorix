@@ -49,6 +49,11 @@ type auditAnchorPublication struct {
 	authentic   []ports.AuditAnchorFile
 	readProblem string
 	broken      string
+
+	// published is set by the first successful publication, markerWritten
+	// once the trail is known to hold the marker event (audit_anchor_enable.go).
+	published     bool
+	markerWritten bool
 }
 
 // SetAuditAnchorPublisher turns publication on (server wiring, from
@@ -81,6 +86,16 @@ func (c *KeyorixCore) publishAuditAnchor(ctx context.Context, cp *models.AuditCh
 	if ap == nil || cp == nil {
 		return
 	}
+	ap.mu.Lock()
+	broken := ap.broken
+	ap.mu.Unlock()
+	if broken != "" {
+		// An anchor written now would fill the emptied directory and hide
+		// the evidence, also when the database was rolled back with it.
+		log.Printf("SECURITY: audit anchor for checkpoint #%d not published to %s while it reads BROKEN (%s); after checking the trail offline, copy an off-host anchor or an `admin audit export-checkpoint` file into it",
+			cp.ID, ap.pub.Dir(), broken)
+		return
+	}
 	path, err := ap.pub.PublishAuditAnchor(ctx, auditAnchorOf(cp))
 	ap.mu.Lock()
 	defer ap.mu.Unlock()
@@ -98,6 +113,7 @@ func (c *KeyorixCore) publishAuditAnchor(ctx context.Context, cp *models.AuditCh
 		log.Printf("audit anchor: publication to %s works again (%s)", ap.pub.Dir(), path)
 	}
 	ap.failedSince, ap.lastErr = time.Time{}, ""
+	ap.published = true
 }
 
 // auditAnchorVerdict is what publication adds to an audit verify report:

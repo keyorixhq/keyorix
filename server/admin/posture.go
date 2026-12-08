@@ -102,6 +102,7 @@ func runAdminValidatePosture(cfg *config.Config, configPath string) error {
 	collectDatabaseTLSPosture(cfg, report)
 	collectKEKAgePosture(cfg, report)
 	collectSingleWriterPosture(cfg, report)
+	collectAuditAnchorPublicationPosture(cfg, report)
 
 	// A database that cannot be queried is reported as a deviation of its own
 	// and the report is still printed: everything collected above is real, and

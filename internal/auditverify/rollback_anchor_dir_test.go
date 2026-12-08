@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -21,14 +20,14 @@ import (
 )
 
 // restartedCoreWithAnchors is restartedCore with the anchor directory wired
-// before the watermark is seeded, as the server wires it.
+// the way the server wires it: after the watermark seed
+// (wireSecretEncryption), then StartAuditAnchorPublication
+// (wireAuditAnchorPublication).
 func (e *truncEnv) restartedCoreWithAnchors(dir string) *core.KeyorixCore {
 	e.t.Helper()
-	c := core.NewKeyorixCore(e.local)
-	c.SetAuditCheckpointKey(fixedCheckpointKey, "v1")
-	c.SetAuditIncrementalVerification(time.Minute, 4)
+	c := e.restartedCore()
 	c.SetAuditAnchorPublisher(auditanchor.New(dir))
-	c.SeedAuditWatermark(e.ctx)
+	require.NoError(e.t, c.StartAuditAnchorPublication(e.ctx))
 	return c
 }
 
@@ -115,7 +114,9 @@ func TestRollbackProof_ReplayedThenCheckpointed_OlderAnchorStillChecked(t *testi
 
 // Anchor files are present but none authenticates under the current key and
 // seal list (an earlier key epoch, or altered): the server cannot rule out a
-// rollback and reports not_proven, never VALID (ADR-127 §5.4).
+// rollback and reports not_proven, never VALID (ADR-127 §5.4). The directory
+// is read-only, or the start's catch-up would publish this trail's own anchor
+// next to the foreign one.
 func TestAnchorRead_NoneAuthenticates_NotProven(t *testing.T) {
 	t.Parallel()
 	onEachBackend(t, func(t *testing.T, e *truncEnv) {
@@ -127,6 +128,8 @@ func TestAnchorRead_NoneAuthenticates_NotProven(t *testing.T) {
 		dir := t.TempDir()
 		_, err := auditverify.PublishAnchorFile(dir, &b)
 		require.NoError(t, err)
+		require.NoError(t, os.Chmod(dir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 		r, err := e.restartedCoreWithAnchors(dir).VerifyAuditChainIncremental(e.ctx)
 		require.NoError(t, err)

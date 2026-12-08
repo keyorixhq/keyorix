@@ -46,14 +46,14 @@ func auditAnchorNewer(a, b *ports.AuditAnchor) bool {
 	return a.HeadID > b.HeadID
 }
 
-// auditAnchorMarkerPresent reports whether the trail holds the marker event.
-func (c *KeyorixCore) auditAnchorMarkerPresent(ctx context.Context) (bool, error) {
+// auditAnchorMarkerID is the id of a marker event in the trail, 0 for none.
+func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
 	ev := auditAnchorPublicationMarkerEvent
 	evs, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{Action: &ev, PageSize: 1, Count: storage.AuditCountNone})
-	if err != nil {
-		return false, err
+	if err != nil || len(evs) == 0 {
+		return 0, err
 	}
-	return len(evs) > 0, nil
+	return evs[0].ID, nil
 }
 
 // readAuditAnchorDir reads the directory, keeps the newest authenticated
@@ -85,9 +85,9 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 			newest, newestPath = f.Anchor, f.Path
 		}
 	}
-	marker, merr := false, error(nil)
+	marker, merr := uint(0), error(nil)
 	if err == nil && len(files) == 0 {
-		marker, merr = c.auditAnchorMarkerPresent(ctx)
+		marker, merr = c.auditAnchorMarkerID(ctx)
 	}
 
 	ap.mu.Lock()
@@ -103,9 +103,9 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 		ap.readProblem = fmt.Sprintf("none of the %d anchor files in %s authenticates under the current checkpoint key and seal list", len(files), ap.pub.Dir())
 	case merr != nil:
 		ap.readProblem = fmt.Sprintf("the anchor directory %s is empty and the audit trail could not be searched for %s (%v)", ap.pub.Dir(), auditAnchorPublicationMarkerEvent, merr)
-	case marker:
-		ap.broken = fmt.Sprintf("the anchor directory %s holds no anchor, but the audit trail records that anchor publication was enabled (%s): the anchors were removed or the wrong directory is mounted, and a rollback of the whole trail cannot be ruled out",
-			ap.pub.Dir(), auditAnchorPublicationMarkerEvent)
+	case marker != 0:
+		ap.broken = fmt.Sprintf("the anchor directory %s holds no anchor, but anchor publication has been on since audit event #%d (%s): the anchors were removed or the wrong directory is mounted, and a rollback of the whole trail cannot be ruled out",
+			ap.pub.Dir(), marker, auditAnchorPublicationMarkerEvent)
 	}
 	if ap.broken != "" {
 		log.Printf("SECURITY: audit anchor: %s", ap.broken)
