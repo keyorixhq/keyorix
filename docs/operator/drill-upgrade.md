@@ -44,6 +44,23 @@ What it does:
    N is newer than this binary's schema epoch M` instead. The drill only checks for
    the words `schema epoch`, so either message passes. If the two releases share an
    epoch, the old binary starts and the drill says so.
+6. Rolls back by restoring the backup taken with the old binary before the upgrade
+   ([upgrade-rollback.md](upgrade-rollback.md) 4B), with the **old** binary:
+   - It first tries in place, over the migrated data, with `--overwrite-existing
+     --allow-rollback` (plus `--replace-existing-data` when the old binary has that
+     flag). A v0.97.0 or newer binary refuses to restore over a database that holds
+     data without `--replace-existing-data`, and refuses outright over data a newer
+     server has started against (ADR-126 DEK rotation protocol); the drill accepts
+     that refusal only with its documented text and only if nothing changed. Any other
+     failure of the restore fails the drill.
+   - After the ADR-126 refusal it restores into a fresh data directory (PostgreSQL: the
+     `public` schema emptied first), which is the documented path for a v0.97.0 binary.
+     A restore of the archive with the new binary's `--anchor-dir` must refuse an
+     archive behind the post-upgrade anchor and name the anchor file.
+   - The restored data must be the pre-upgrade data, not just a restore that exited 0:
+     `admin verify-audit` on it is `VALID` and its chain has exactly as many events as
+     the backup's source had before the upgrade; then the old binary starts on it, the
+     seed checks pass again and the secret written after the upgrade is gone.
 
 Run it:
 
@@ -107,6 +124,42 @@ and PostgreSQL 16 (2026-10-22): every check passed, including a DEK rotation bef
 upgrade. Both releases are epoch 2, so v0.96.1 started on the upgraded data and served it.
 The rollback paths that came out of that run, including restoring the pre-upgrade backup
 in place, are in [upgrade-rollback.md](upgrade-rollback.md).
+
+## v0.97.0 -> main (2026-12-08), SQLite
+
+The published `keyorix-server_darwin_arm64` of v0.97.0 (checked against its `checksums.txt`) as the old
+side, a plain `go build` of main (`da6f67caf`) as the new side, natively on a laptop.
+
+```sh
+DRILL_OLD_SERVER_BIN="$BIN/keyorix-server_darwin_arm64" DRILL_SERVER_BIN="$BIN/server-main" \
+DRILL_CLI_BIN="$BIN/keyorix-main" scripts/drills/upgrade.sh
+```
+
+Result: every check passed, ending `UPGRADE DRILL PASSED`. The rollback leg:
+
+```
+==> rollback 4B, in place: the OLD binary restores over the migrated data (--overwrite-existing --allow-rollback --replace-existing-data)
+    ok: in-place restore refused with the documented ADR-126 text, nothing changed (upgrade-rollback.md 4B)
+==> rollback 4B, documented path: restore into a FRESH data directory (PostgreSQL: emptied database)
+==> restore --anchor-dir with the NEW binary refuses an archive behind the anchor
+    ok: refused, names anchors/anchor-post-upgrade.json
+    ok: fresh-target restore finished; its own verify-audit said VALID
+==> the restored audit chain is the pre-upgrade chain
+    ok: restored chain length 41 == pre-upgrade 41
+==> start the OLD binary on the restored data and verify the seed
+    ok: post-upgrade write is absent: the recovery point is the pre-upgrade backup
+```
+
+The main database records DEK rotation protocol 4, the v0.97.0 binary implements 2, so the in-place
+restore is refused even with all three flags. The same drill with the script as it was before the
+rollback leg handled that (`7f29fc1e2`) ends `DRILL FAILED: admin restore of the pre-upgrade backup
+with the old binary failed`, with the populated-database refusal as the cause.
+
+The leg still fails when the restore itself fails: with the backup archive truncated to 200 bytes just
+before the in-place restore the drill ends `DRILL FAILED: in-place restore with the old binary failed
+with a message other than the documented ADR-126 refusal` (`read manifest: unexpected EOF`), and with
+only the fresh-target restore's archive truncated it ends `DRILL FAILED: admin restore into a fresh
+target with the old binary failed`. Both exit 1.
 
 ## v0.96.3 -> v0.97.0 (2026-12-02), SQLite
 
@@ -174,6 +227,15 @@ read-outs differ from `upgrade.sh`:
 The old binary's refusal on the migrated data is the ADR-101 floor (3 is above its epoch 2); the
 way back is the restore the drill performs, and the epoch rows above show it returns the
 database to 2 / 2.
+
+That in-place restore (`--overwrite-existing --allow-rollback` over the migrated database) worked
+because the old binary was v0.96.3. It does not work with a v0.97.0 or newer binary as the old
+side: that binary refuses to restore over a database that holds data (`the restore target
+database holds data ... restore refuses to replace it with --overwrite-existing alone`), the
+rule this run predates, and the drill failed on it with `PREV=v0.97.0` (#5237). Since then the
+rollback leg passes `--replace-existing-data` where the old binary has it and falls back to a
+fresh data directory when the old binary refuses with the ADR-126 text; see the v0.97.0 to main
+run above.
 
 ## v0.96.3 -> v0.97.0 (2026-12-02), PostgreSQL
 

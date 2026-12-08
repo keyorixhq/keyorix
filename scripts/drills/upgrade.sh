@@ -14,7 +14,8 @@
 #   - the audit trail grew (the upgrade did not rewrite history);
 #   - rollback by restore (upgrade-rollback.md 4B): a backup taken with the OLD binary before
 #     the upgrade is restored into the OLD binary afterwards; login, a decrypted secret and
-#     `admin verify-audit` VALID work again, and the post-upgrade write is gone.
+#     `admin verify-audit` VALID work again, the restored audit chain has exactly the pre-upgrade
+#     number of events, and the post-upgrade write is gone.
 #
 # Usage:
 #   DRILL_OLD_SERVER_BIN=/path/old/keyorix-server \
@@ -221,6 +222,14 @@ else
     tail -20 "$DRILL_DIR/restore-inplace.log" >&2
     fail "in-place restore with the old binary failed with a message other than the documented ADR-126 refusal"
 fi
+
+# exit 0 and VALID are not proof of WHICH data came back: the restored chain must be exactly the one
+# the pre-upgrade backup was taken from (offline, read-only; the post-upgrade events are not in it)
+step "the restored audit chain is the pre-upgrade chain"
+verify_audit "$RB"
+[ "${AUDIT_COUNT:-}" = "$audit_before" ] \
+    || fail "restored audit chain has ${AUDIT_COUNT:-?} events, the pre-upgrade backup had $audit_before"
+ok "restored chain length $AUDIT_COUNT == pre-upgrade $audit_before"
 
 step "start the OLD binary on the restored data and verify the seed"
 : >"$DRILL_DIR/$RB/server.log"
