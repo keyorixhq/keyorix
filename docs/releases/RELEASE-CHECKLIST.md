@@ -267,12 +267,15 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
 - Helm install on a cluster, multi-replica rollout and the container and kind variants of
   the upgrade drill: pending e2e VM. The native upgrade drill from PREV
   (`scripts/drills/upgrade.sh`, SQLite and PostgreSQL) runs on a laptop; its last
-  recorded run is v0.96.3 to v0.97.0 in `docs/operator/drill-upgrade.md`. With PREV
-  v0.97.0 or newer its SQLite rollback leg (`upgrade.sqlite` in the RC gate) is red until
-  [#5237](https://github.com/keyorixhq/keyorix/issues/5237) is fixed: the v0.97.0
-  binary refuses the in-place `--overwrite-existing` restore the script uses. The
-  PostgreSQL leg and both backup-restore legs pass. Do not read that red as a product
-  defect, and do not sign off the RC with it.
+  recorded run is v0.97.0 to main in `docs/operator/drill-upgrade.md`. The SQLite
+  rollback leg (`upgrade.sqlite` in the RC gate) was red with PREV v0.97.0 because the
+  v0.97.0 binary refuses the in-place `--overwrite-existing` restore the script used
+  ([#5237](https://github.com/keyorixhq/keyorix/issues/5237)); #5247 fixed the drill,
+  which now expects that refusal and restores into a fresh data directory instead. Run
+  on 2026-12-08 against `origin/main` (`5cb31c93a`) with PREV v0.97.0 (built from the
+  tag, `2695b6f52`), natively on one Mac, `scripts/drills/upgrade.sh` on SQLite ended
+  `UPGRADE DRILL PASSED`. The `upgrade.sqlite` leg therefore needs no special reading
+  for PREV v0.97.0; a red there is a real failure. Other PREV values were not run.
 - linux/arm (armv7) and linux/arm64 *running*: only compile-checked (`scripts/edge/cross-build.sh`).
 - `keyorix-operator` has no version stamp and no SBOM, and is not in `make release`
   (it ships only as an image built by `docker-publish.yml`).
