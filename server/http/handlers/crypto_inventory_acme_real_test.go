@@ -114,7 +114,7 @@ func TestCryptoInventory_ACMERealSource(t *testing.T) {
 	var logs syncBuffer
 	ownLogs := func() string {
 		var own []string
-		for _, l := range strings.Split(logs.String(), "\n") {
+		for l := range strings.SplitSeq(logs.String(), "\n") {
 			if l != "" && !strings.Contains(l, "last-used flush") {
 				own = append(own, l)
 			}
