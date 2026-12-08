@@ -327,7 +327,8 @@ echo "    (not compared, by design: secret_nodes.cache_epoch, secret_versions.ca
 echo "     schema_min_compatible_epoch / role_permissions_generation -- see scripts/migrate/migratecheck)"
 TAIL="$(mc "$DST" audit-tail --after "$SRC_AUDIT_MAX")" || fail "audit-tail on the target"
 echo "$TAIL" | cut -f2 | sort | uniq -c | sed 's/^/    audit events appended by the restore: /'
-echo "$TAIL" | cut -f2 | grep -qx 'admin.restore_completed' || fail "no admin.restore_completed bridge event on the target"
+TAIL_EVENTS="$(cut -f2 <<<"$TAIL")"
+grep -qx 'admin.restore_completed' <<<"$TAIL_EVENTS" || fail "no admin.restore_completed bridge event on the target"
 # head unchanged (same id, same entry hash) and the first event written on PostgreSQL chains onto it
 LINK="$(mc "$DST" audit-link --after "$SRC_AUDIT_MAX")" || fail "audit-link on the target"
 [ "$(echo "$LINK" | sed -n 1p | cut -f1,3)" = "$(printf '%s\t%s' "$SRC_AUDIT_MAX" "$SRC_HEAD_ENTRY")" ] \
@@ -366,13 +367,14 @@ verify_migrated() {
     export DRILL_SEED_DIR="$SRC" DRILL_MFA_FROM="$SRC"
     verify_seed "$inst" "$port"
     out="$(cli "$inst" "$port" secret get --id 4 --show-value)" || fail "secret 4 get"
-    echo "$out" | grep -qF "$(cat "$DRILL_DIR/$SRC/expect.secret4")" || fail "secret 4 does not decrypt to its latest version"
+    grep -qF "$(cat "$DRILL_DIR/$SRC/expect.secret4")" <<<"$out" || fail "secret 4 does not decrypt to its latest version"
     [ "$(cli "$inst" "$port" secret versions --id 4 | grep -cE '^[[:space:]]*[0-9]+[[:space:]]')" -ge 2 ] || fail "secret 4 lost a version"
     ok "secret 4 decrypts, 2 versions"
     if cli "$inst" "$port" secret get --id 6 --show-value >/dev/null 2>&1; then fail "suspended secret 6 is readable after the migration"; fi
     ok "suspended secret 6 still refuses value reads"
     if cli "$inst" "$port" secret get --id 5 --show-value >/dev/null 2>&1; then fail "soft-deleted secret 5 is readable after the migration"; fi
-    cli "$inst" "$port" secret trash --project 1 | grep -q 'pay-old-cert' || fail "soft-deleted secret 5 is not in the trash after the migration"
+    out="$(cli "$inst" "$port" secret trash --project 1)" || fail "secret trash on $label"
+    grep -q 'pay-old-cert' <<<"$out" || fail "soft-deleted secret 5 is not in the trash after the migration"
     ok "soft-deleted secret 5 is unreadable and still in the trash"
     [ "$(http_code "$inst" "$port" /api/v1/secrets/1 "$DRILL_DIR/$SRC/bearer.revoked.hdr")" = "401" ] \
         || fail "the REVOKED machine token still authenticates on $label"
@@ -384,17 +386,18 @@ verify_migrated() {
         || fail "second user's password + TOTP login failed on $label"
     ok "second MFA user logs in with password + TOTP"
     out="$(carol_cli break-glass list --project-id 1)" || fail "break-glass list as carol"
-    echo "$out" | grep -q 'drill: second incident' || fail "carol's break-glass history is gone"
+    grep -q 'drill: second incident' <<<"$out" || fail "carol's break-glass history is gone"
     out="$(cli "$inst" "$port" break-glass list --project-id 1)" || fail "break-glass list as admin"
     [ "$(echo "$out" | grep -c 'drill:')" = "2" ] || { echo "$out" >&2; fail "break-glass history is not 2 activations"; }
     ok "break-glass history: 2 activations (one revoked) visible to admin"
     out="$(cli "$inst" "$port" group members platform-team)" || fail "group members"
-    if ! { echo "$out" | grep -q alice && echo "$out" | grep -q carol; }; then
+    if ! { grep -q alice <<<"$out" && grep -q carol <<<"$out"; }; then
         echo "$out" >&2
         fail "group membership lost"
     fi
     ok "group platform-team keeps both members"
-    cli "$inst" "$port" dynamic-secret list --project-id 1 | grep -q drill-pg || fail "dynamic-secret config lost"
+    out="$(cli "$inst" "$port" dynamic-secret list --project-id 1)" || fail "dynamic-secret list on $label"
+    grep -q drill-pg <<<"$out" || fail "dynamic-secret config lost"
     out="$(cli "$inst" "$port" dynamic-secret issue 1 --ttl 60)" || { echo "$out" >&2; fail "dynamic-secret issue on the migrated config failed (admin DSN no longer decrypts?)"; }
     ok "dynamic-secret config issues a credential (its encrypted admin DSN decrypts with the migrated keys)"
     srv_stop "$inst"
@@ -448,7 +451,9 @@ ok "restore's own verify-audit said VALID"
 step "per-table row counts + checksums: PostgreSQL instance vs SQLite target"
 compare_sums "$DRILL_DIR/pg.sums" "$PG_AUDIT_MAX" "$BACK"
 ok "all $(jq -s 'map(select(.table!="__audit_max_id")) | length' "$DRILL_DIR/pg.sums") tables equal (counts + checksums), $PG_ROWS rows"
-mc "$BACK" audit-tail --after "$PG_AUDIT_MAX" | cut -f2 | grep -qx 'admin.restore_completed' || fail "no admin.restore_completed bridge event on the SQLite target"
+BACK_TAIL="$(mc "$BACK" audit-tail --after "$PG_AUDIT_MAX")" || fail "audit-tail on the SQLite target"
+BACK_EVENTS="$(cut -f2 <<<"$BACK_TAIL")"
+grep -qx 'admin.restore_completed' <<<"$BACK_EVENTS" || fail "no admin.restore_completed bridge event on the SQLite target"
 
 step "audit chain: VALID, anchor-checked against the checkpoint exported before the FIRST move, retention anchor and keys preserved"
 cp "$EXT/checkpoint-export.json" "$EXT/checkpoint.key" "$DRILL_DIR/$BACK/"
