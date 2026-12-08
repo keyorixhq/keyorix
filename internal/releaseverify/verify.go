@@ -118,6 +118,10 @@ func Verify(dir string) (*Result, error) {
 	}
 
 	for _, e := range entries {
+		if !filepath.IsLocal(e.Name) {
+			add(e.Name, StatusRefused, "name is not a plain file name inside the release directory")
+			continue
+		}
 		de, ok := present[e.Name]
 		if !ok {
 			add(e.Name, StatusMissing, "listed in "+ChecksumsFile+" but not in the directory")
