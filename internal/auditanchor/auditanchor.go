@@ -1,0 +1,95 @@
+// Package auditanchor is the file implementation of
+// ports.AuditAnchorPublisher (ADR-127 §5.1-§5.3, Amendment 1): the directory
+// of audit.anchor_publication.dir. It only adapts between the core port and
+// internal/auditverify, which owns the file format and the exclusive write
+// (anchor_publish.go) and the reader (anchor_dir.go); internal/core cannot
+// import internal/auditverify and the reverse is forbidden too
+// (INV-AUDITVERIFY-01), so the adapter is its own package.
+package auditanchor
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/keyorixhq/keyorix/internal/auditverify"
+	"github.com/keyorixhq/keyorix/internal/core/ports"
+)
+
+// Dir is one anchor directory.
+type Dir struct {
+	path string
+}
+
+var _ ports.AuditAnchorPublisher = (*Dir)(nil)
+
+// New returns the anchor directory at path. It does not touch the file
+// system: CheckAtStart does, at boot.
+func New(path string) *Dir { return &Dir{path: path} }
+
+// Dir implements ports.AuditAnchorPublisher.
+func (d *Dir) Dir() string { return d.path }
+
+// PublishAuditAnchor implements ports.AuditAnchorPublisher.
+func (d *Dir) PublishAuditAnchor(_ context.Context, a ports.AuditAnchor) (string, error) {
+	return auditverify.PublishAnchorFile(d.path, bundleOf(a))
+}
+
+// AnchorPublished implements ports.AuditAnchorPublisher.
+func (d *Dir) AnchorPublished(_ context.Context, a ports.AuditAnchor) (bool, error) {
+	return auditverify.AnchorFilePublished(d.path, bundleOf(a))
+}
+
+// ReadAuditAnchors implements ports.AuditAnchorPublisher.
+func (d *Dir) ReadAuditAnchors(_ context.Context) ([]ports.AuditAnchorFile, error) {
+	dir, err := auditverify.ReadAnchorDir(d.path)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ports.AuditAnchorFile, 0, len(dir.Files))
+	for _, f := range dir.Files {
+		pf := ports.AuditAnchorFile{Path: f.Path, Problem: f.Problem}
+		if b := f.Bundle; b != nil {
+			pf.Anchor = &ports.AuditAnchor{ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID), HeadHash: b.HeadHash,
+				KeyVersion: b.KeyVersion, Signature: b.Signature, AnchorToken: b.AnchorToken, AnchorProvider: b.AnchorProvider}
+		}
+		out = append(out, pf)
+	}
+	return out, nil
+}
+
+// CheckAtStart is the boot check of a configured directory (ADR-127 §5.4
+// row 1, D2, and A1.2). A directory that is missing, not a directory or
+// cannot be read is an error: the start is refused, because a silently
+// unmounted volume must not turn rollback detection off. A directory the
+// server cannot write into is a warning, not a refusal: ADR-127 A1.2 applies
+// fail-closed to reading only, and a write failure must never become an
+// outage. The warning is returned for the caller to log.
+func CheckAtStart(path string) (warning string, err error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("audit.anchor_publication.dir %s cannot be used: %w (the server never creates it: create it, or mount its volume, and start again)", path, err)
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("audit.anchor_publication.dir %s is not a directory", path)
+	}
+	if _, err := auditverify.ReadAnchorDir(path); err != nil {
+		return "", fmt.Errorf("audit.anchor_publication.dir: %w (an anchor directory that cannot be read is not treated as empty)", err)
+	}
+	probe, err := os.CreateTemp(path, ".anchor-probe-*.tmp")
+	if err != nil {
+		return fmt.Sprintf("audit.anchor_publication.dir %s is not writable (%v): checkpoints will not be published until it is, "+
+			"and audit verify reports not_proven meanwhile; audit writes and secret operations are not affected", path, err), nil
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	if err := os.Remove(name); err != nil {
+		return fmt.Sprintf("audit.anchor_publication.dir %s: the write probe %s could not be removed: %v", path, name, err), nil
+	}
+	return "", nil
+}
+
+func bundleOf(a ports.AuditAnchor) *auditverify.ExternalAnchorBundle {
+	return &auditverify.ExternalAnchorBundle{ChainedEvents: a.ChainedEvents, HeadID: uint64(a.HeadID), HeadHash: a.HeadHash,
+		KeyVersion: a.KeyVersion, Signature: a.Signature, AnchorToken: a.AnchorToken, AnchorProvider: a.AnchorProvider}
+}

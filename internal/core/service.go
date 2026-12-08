@@ -122,8 +122,11 @@ type KeyorixCore struct {
 	// test core with no on-disk database at all. Set from config at startup via
 	// SetAuditHighWaterWitnessPath, to auditverify.WitnessPath(dbPath).
 	auditHighWaterWitnessPath string
-	now                       func() time.Time // For testability
-	passwordPolicy            PasswordPolicy
+	// auditAnchors publishes each checkpoint to audit.anchor_publication.dir
+	// (ADR-127, audit_anchor_publication.go); nil = off.
+	auditAnchors   *auditAnchorPublication
+	now            func() time.Time // For testability
+	passwordPolicy PasswordPolicy
 	// bootstrapToken gates POST /system/init (BootstrapSystem). The first-boot admin
 	// claim is otherwise unauthenticated, so a fresh, network-reachable instance could
 	// be seized by whoever calls /system/init first. The server sets this at startup

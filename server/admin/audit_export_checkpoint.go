@@ -21,7 +21,6 @@ package admin
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 
@@ -103,7 +102,7 @@ func runExportCheckpoint(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("export-checkpoint: %w", err)
 	}
 
-	data, err := json.MarshalIndent(bundle, "", "  ")
+	data, err := auditverify.MarshalAnchorBundle(bundle) // the same bytes the server publishes (ADR-127 §5.1)
 	if err != nil {
 		return fmt.Errorf("encode checkpoint export: %w", err)
 	}

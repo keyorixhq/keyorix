@@ -73,7 +73,8 @@ func wireAuditHighWaterWitness(cw *coreWiring) error {
 	// not live in the database that is rolled back, so PostgreSQL uses a
 	// directory of export-checkpoint files instead (ADR-127, ADR-129): `admin
 	// restore --anchor-dir` and `admin audit accept-loss --anchor-dir` read it
-	// offline. The server does not publish into it or read it yet (#5249).
+	// offline, and with audit.anchor_publication.dir set the server publishes
+	// into it and reads it back (wire_audit_anchor.go, #5249).
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
 		dbPath := cfg.Storage.Database.Path
 		if dbPath == "" {
