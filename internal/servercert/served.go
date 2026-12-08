@@ -25,9 +25,20 @@ import (
 // read-only leaf reader (RegisterServedLeaf), which ServedLeafOf asks instead.
 
 var served struct {
-	mu   sync.Mutex
-	get  map[string]func(*tls.ClientHelloInfo) (*tls.Certificate, error)
-	leaf map[string]func() (*x509.Certificate, error)
+	mu     sync.Mutex
+	get    map[string]func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	leaf   map[string]func() (*x509.Certificate, error)
+	leaves map[string]func() []ServedLeaf
+}
+
+// ServedLeaf is the certificate a listener serves for one name (acme issues one
+// per configured name), or the reason there is none for it: Err is as a leaf
+// reader returns it (an *UnobservableError for a state, any other error for a
+// failure). Name is empty for a source that serves one certificate for all names.
+type ServedLeaf struct {
+	Name string
+	Leaf *x509.Certificate
+	Err  error
 }
 
 // RegisterServed records the GetCertificate hook a listener ("HTTP" or "gRPC")
@@ -38,6 +49,7 @@ func RegisterServed(listener string, get func(*tls.ClientHelloInfo) (*tls.Certif
 	served.mu.Lock()
 	defer served.mu.Unlock()
 	delete(served.leaf, listener)
+	delete(served.leaves, listener)
 	if get == nil {
 		delete(served.get, listener)
 		return
@@ -64,6 +76,24 @@ func RegisterServedLeaf(listener string, leaf func() (*x509.Certificate, error))
 		served.leaf = map[string]func() (*x509.Certificate, error){}
 	}
 	served.leaf[listener] = leaf
+}
+
+// RegisterServedLeaves records a read-only reader of the certificate a listener
+// serves for each of its names, beside the leaf reader (RegisterServedLeaf) and
+// under the same contract: it must not issue, order or contact anything and must
+// return public certificates only. ServedLeavesOf asks it. A listener without a
+// registered hook (RegisterServed) keeps none. Exported for tests of the readers.
+func RegisterServedLeaves(listener string, leaves func() []ServedLeaf) {
+	served.mu.Lock()
+	defer served.mu.Unlock()
+	if leaves == nil || served.get[listener] == nil {
+		delete(served.leaves, listener)
+		return
+	}
+	if served.leaves == nil {
+		served.leaves = map[string]func() []ServedLeaf{}
+	}
+	served.leaves[listener] = leaves
 }
 
 // UnobservableError is returned by a leaf reader when the source works but holds
@@ -94,6 +124,27 @@ func EnabledTLSListeners(cfg *config.Config) []string {
 		}
 	}
 	return out
+}
+
+// ServedLeavesOf returns the certificate the listener serves for each name it
+// has one for: one entry per name when the listener has a per-name reader
+// (acme, RegisterServedLeaves), otherwise the single ServedLeafOf with an empty
+// Name. The error is ServedLeafOf's for a listener with nothing readable; a name
+// that has no certificate is an entry with Err, not an error of the whole.
+func ServedLeavesOf(listener string) ([]ServedLeaf, error) {
+	served.mu.Lock()
+	leaves := served.leaves[listener]
+	served.mu.Unlock()
+	if leaves != nil {
+		if l := leaves(); len(l) > 0 {
+			return l, nil
+		}
+	}
+	leaf, err := ServedLeafOf(listener)
+	if err != nil {
+		return nil, err
+	}
+	return []ServedLeaf{{Leaf: leaf}}, nil
 }
 
 // ServedLeafOf returns the leaf certificate the listener ("HTTP" or "gRPC")

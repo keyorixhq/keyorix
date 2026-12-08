@@ -16,7 +16,7 @@ example `v0.96.1`) throughout.
 - [ ] Mutation check on the security packages (`./internal/crypto` alone takes over
       20 minutes on a laptop and `./internal/auditverify` about 11; the seven packages
       in the first table below take about 9 minutes together and netutil 5 more, so plan for
-      over 45 minutes in total (solewriter not timed, see below), and run the packages one at a time; the weekly mutation run is stopped as of 2026-10-23 and would only cover
+      over 45 minutes in total, and run the packages one at a time; the weekly mutation run is stopped as of 2026-10-23 and would only cover
       `internal/core` and `internal/storage/store`):
       `GOMAXPROCS=2 gremlins unleash --workers 2 ./internal/crypto` and the same for
       `./internal/keyfiles`, `./internal/securefiles`, `./internal/recoverykey` and
@@ -54,15 +54,24 @@ example `v0.96.1`) throughout.
       |---|---|---|---|---|---|---|
       | `internal/netutil` | 2 | 5 min 21 s | 191 (4 timed out, not counted) | 13 | 24 | 93.63% |
       | `internal/auditverify` | 2 | 11 min 29 s | 500 | 14 | 60 | 97.28% |
-      | `internal/solewriter` | 2 | not measured | | | | |
+      | `internal/solewriter` | 1 | 7 min 18 s | 209 (6 timed out, not counted) | 4 (equivalent) | 280 | 98.12% |
 
       Both measured packages are **below** the values recorded on 2026-10-23 (netutil 100%,
       auditverify 99.55%); netutil's survivors are in `mysqlguard.go`, `mysqlguard_tls.go`
       and `respguard.go`. This checklist's rule (not lower than the last recorded value)
       is therefore not met on `main` for these two packages until the survivors are
-      killed or listed as equivalent. `internal/solewriter` could not be timed: a mutant
-      made one `solewriter.test` process grow to 6 GB RSS and it was killed by the
-      machine's per-process limit; the unmutated test passes in 0.03 s.
+      killed or listed as equivalent. The `solewriter` row was measured with
+      `--workers 1`, not 2 (MUTANT-SOLEWRITER-1, no Postgres DSN; with a DSN one pass
+      of the package takes about 4 min here, and two full mutation runs with a DSN
+      did not complete: mutants in `fence.go` and `poller.go` hung the suite until
+      the gremlins timeout). Its 98.12% is
+      below the 99.26% recorded on 2026-10-23, but its four survivors are exactly the
+      equivalent mutants in `internal/solewriter/mutation_equivalents_test.go`, and
+      the six timed-out mutants are loops that spin without allocating (three run by
+      hand peaked under 40 MiB; the other three are in functions that allocate
+      nothing), which gremlins ends by its timeout and counts as neither killed nor
+      lived. A mutant that spins while allocating now ends the
+      test binary at 96 MiB of heap (`runaway_guard_test.go`).
 
       The two `securefiles` survivors are the fsync error returns of
       `SecureWriteFileSync` and `SecureCreateFileSync`: no write can pass open,
@@ -76,11 +85,11 @@ example `v0.96.1`) throughout.
       wall, so the old "about 4 minutes for all" claim was wrong for that package
       alone. It did not run the other packages (keyfiles, securefiles, recoverykey,
       evidencesink, netutil, serverguard, solewriter, core/rules, identity,
-      auditverify). Every package except solewriter now has a measured wall time.
+      auditverify). Every package now has a measured wall time.
       The measured ones other than crypto add up to about 25 minutes (8 min 10 s
       for the first table with keyfiles at 1 min 49 s, plus netutil and
       auditverify); with crypto's 20+ minutes that is over 45 minutes, and
-      solewriter is not in that sum.
+      solewriter (7 min 18 s without a Postgres DSN) is not in that sum.
 
       Running one package fast (commands that worked on that Mac):
       - `GOMAXPROCS=2 gremlins unleash --workers 2 --timeout-coefficient 10 -o <file>.json ./internal/<pkg>`
