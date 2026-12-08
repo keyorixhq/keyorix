@@ -41,7 +41,7 @@ func (c *KeyorixCore) annotateShareViewSecrets(ctx context.Context, userID uint,
 	if aerr != nil {
 		return
 	}
-	c.writeShareListElevationSummary(ctx, userID, permSecretsRead, rec)
+	c.writeShareListElevationSummary(ctx, userID, shareListElevationAction, permSecretsRead, rec)
 	readable := make(map[uint]*models.SecretNode, len(secrets))
 	for _, sec := range secrets {
 		if sec != nil && allowed[sec.ID] {
