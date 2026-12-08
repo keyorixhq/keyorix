@@ -195,6 +195,83 @@ then deploy that digest (or a version you have confirmed still resolves to it:
 A **SKIP** is never a pass. Each SKIP line says what could not run and prints the exact
 command to run somewhere that can.
 
+## Verify a release offline
+
+`keyorix verify-release <dir>` checks a downloaded release directory against its
+`checksums.txt` with no network access, no login and no other tool. Put the 14 binaries,
+the SBOMs and `checksums.txt` in one directory and run it:
+
+```sh
+keyorix verify-release ./release
+```
+
+```text
+Checking ./release against checksums.txt ...
+  ok        keyorix-migrate_darwin_arm64
+  ok        keyorix_darwin_arm64
+  ok        keyorix_darwin_arm64.sbom.cdx.json
+CHECKSUMS OK: 3 files match checksums.txt.
+SIGNATURE NOT VERIFIED: the signature of checksums.txt (this build has no Sigstore verifier). The files are the ones checksums.txt lists; that proves nothing about who made checksums.txt.
+```
+
+(Real output, shortened to three files: a real release lists 29.) Exit code 0 means every
+file matched. On a directory where a file was changed, one was removed and one was added:
+
+```text
+Checking ./release-tampered against checksums.txt ...
+  ok        keyorix-migrate_darwin_arm64
+  MISMATCH  keyorix_darwin_arm64: sha256 is 281c42a7543428c3784e0f240ce30ae5c9e31dc621e623350df35790c9ea8595, checksums.txt lists 23e24e69323420cce3691df14bcae6f92dda77dd2abb0963bee674ef64f48ca5
+  MISSING   keyorix_darwin_arm64.sbom.cdx.json: listed in checksums.txt but not in the directory
+  EXTRA     stray.sh: in the directory but not listed in checksums.txt
+Error: NOT VERIFIED: 1 mismatch, 1 missing, 1 extra (./release-tampered). Do not install these files; download the release again
+```
+
+The exit code is 1. There is no partial pass: any finding, or a `checksums.txt` that cannot
+be read or parsed, fails the whole run.
+
+**What it checks.** Every file in the directory is hashed (SHA-256) and compared in
+constant time with the digest `checksums.txt` lists for it. It fails on: a different
+digest, a listed file that is absent, a file in the directory that is not listed, a name
+listed twice (also when only the letter case differs), a name that is absolute, contains
+`/` or `\`, is `.` or `..`, or contains a space or any non-printable character (control
+characters, including the C1 range, and format characters such as the right-to-left
+override), a digest that is not 64 lowercase hex characters, a blank line, and any file,
+or `checksums.txt` itself, that is a symlink. The order of lines in `checksums.txt` does
+not matter. `checksums.txt.sig`, `.pem`, `.sigstore.json` and `.bundle` may sit in the
+directory without being listed (they sign `checksums.txt`, so it cannot list them).
+Any other file counts as unlisted, so remove a `.DS_Store` that Finder left in the
+directory before you run the check. File names in the output are shown Go-quoted when
+they contain a non-printable character, so a name in the directory cannot rewrite the
+verdict on your terminal.
+
+**What it does not prove.**
+
+- **Who made `checksums.txt`.** This build of `keyorix` has no Sigstore verifier, so it
+  does not check the signature of `checksums.txt`; it says `SIGNATURE NOT VERIFIED` on
+  every successful run. An attacker who can replace the files can replace `checksums.txt`
+  with it. Checksums alone only catch corruption and tampering with the files after
+  `checksums.txt` was obtained from a place you trust. `--trusted-root <file>` (a Sigstore
+  trusted root, to verify a `checksums.txt` signature bundle) is accepted by the parser
+  but refused: the command exits 1 with "nothing was checked" instead of skipping the
+  check. Verify the signature with cosign as described above, on a connected host, and
+  keep that output. Offline signature checking also needs the release pipeline to publish
+  a `.sigstore.json` bundle, which it does not yet.
+- **Reproducibility.** A matching digest says the files are the ones listed, not that
+  they can be rebuilt from the source.
+- **A SLSA level or build provenance.** Provenance is a separate GitHub attestation; this
+  command does not read it.
+- **That the release is the one you meant to install.** It checks the directory against
+  its own `checksums.txt`, not against an expected version or file set. The script
+  `scripts/release/verify-release.sh` additionally requires exactly the 29 files a
+  release has.
+
+**Trusted root and staleness (applies once signature checking exists).** A Sigstore
+trusted root is a snapshot of the keys and certificate authorities Sigstore uses. It is
+exported on a connected host and carried across; a root exported long ago can lack keys
+that Sigstore rotated in, and then a valid, recent release will fail to verify; it can
+equally keep trusting a key Sigstore has since retired. Re-export it before each
+verification on an isolated host. Nothing in this build reads a trusted root today.
+
 ## Air-gapped or mirrored registries
 
 The idea: verify on a connected host, copy the verified artifacts **together with their
