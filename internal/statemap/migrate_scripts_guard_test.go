@@ -7,7 +7,7 @@ import (
 )
 
 // TestMigrateScripts_NoPipeIntoGrepQ runs scripts/migrate/pipefail-selftest.sh in the default
-// `go test`. It guards scripts/migrate/sqlite-to-pg-check.sh against `<cmd> | grep -q ...` under
+// `go test`. It guards every scripts/migrate/*.sh against `<cmd> | grep -q ...` under
 // `set -o pipefail` (grep -q exits at the first match, the left side dies of SIGPIPE on an output
 // above the pipe buffer, and a healthy migration check is reported as a failure). It does NOT run
 // the migration drill (that needs real binaries); it is a static scan plus a large-output case.
