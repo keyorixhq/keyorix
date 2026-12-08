@@ -31,7 +31,7 @@ package auditverify
 //
 // COVERED LATER (added after the last full run; argued, not re-measured by gremlins):
 //
-//   - verify.go:492:22  `chainedEvents == 0` negated, before the sanctioned-purge override of
+//   - verify.go:528:22  `chainedEvents == 0` negated, before the sanctioned-purge override of
 //     a sealed gap's last-good neighbour: pinned by
 //     TestVerify_SealedGapResumeRowIsTheFirstRowAfterASanctionedPurge, which expects SEALED
 //     where the mutant reads BROKEN ("the rows around sealed gap").
