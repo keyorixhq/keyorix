@@ -48,6 +48,7 @@ func ListenerCertificate(cfg *config.Config, inst config.ServerInstanceConfig, l
 	RegisterServed(listener, get)
 	if get != nil && cfg.Server.Certificates.Source == config.CertSourceACME {
 		RegisterServedLeaf(listener, acmeServedLeaf)
+		RegisterServedLeaves(listener, acmeServedLeaves)
 	}
 	return get, err
 }
@@ -123,9 +124,36 @@ func UseACME(get func(*tls.ClientHelloInfo) (*tls.Certificate, error)) {
 	if get == nil {
 		acmeGetCert.Store(nil)
 		acmeLeaf.Store(nil)
+		acmeLeaves.Store(nil)
 		return
 	}
 	acmeGetCert.Store(&get)
+}
+
+// acmeLeaves is the ACME source's per-name read-only reader (UseACMELeaves).
+var acmeLeaves atomic.Pointer[func() []ServedLeaf]
+
+// UseACMELeaves registers the per-name reader beside UseACMELeaf (nil clears
+// it): the certificate the ACME source serves for each configured name, read
+// from the certificate cache only, never ordering one or contacting the CA. The
+// crypto inventory lists one entry per name from it.
+func UseACMELeaves(leaves func() []ServedLeaf) {
+	if leaves == nil {
+		acmeLeaves.Store(nil)
+		return
+	}
+	acmeLeaves.Store(&leaves)
+}
+
+// acmeServedLeaves is the per-name reader both ACME listeners register; like
+// acmeServedLeaf it looks the source's reader up when a report asks. Without
+// one it reads nothing, and ServedLeavesOf falls back to the single leaf.
+func acmeServedLeaves() []ServedLeaf {
+	leaves := acmeLeaves.Load()
+	if leaves == nil {
+		return nil
+	}
+	return (*leaves)()
 }
 
 // acmeLeaf is the ACME source's read-only leaf reader (UseACMELeaf).
