@@ -1,0 +1,161 @@
+package faultops
+
+// webauthn_register_finish_io_fault_invariant_test.go — #5209.
+//
+// The by-design rows for register/finish's re-auth audit row
+// (oracle_a_by_design_entry_post_auth_webauthn_register_finish_reauth_audit*)
+// make the op a credential flow, and FuzzIOFaultOperations applies no state
+// oracle to a credential flow (isCredentialFlowOp). Before #5209 the op was
+// judged, and its passkey transaction passed every IO fault. This test keeps the
+// security-relevant part judged: for every IO fault kind at every statement and
+// COMMIT ordinal the op reaches,
+//   - a passkey never exists without its webauthn.registered row, nor the row
+//     without the passkey (one transaction, #4718), whatever the client was told;
+//   - a reported success has the passkey;
+//   - a fault on the re-auth row (LogAuditEvent#1) is answered byte-for-byte like
+//     a wrong password, stores no passkey, leaves the WebAuthn session unconsumed,
+//     and the same request then succeeds.
+// It also requires that the sweep reached the re-auth row under every kind and a
+// lost acknowledgement of the passkey COMMIT, so it cannot pass vacuously.
+// TestWebAuthnRegisterFinish_IOFaults_PlantedAuditSwallowIsCaught watches the
+// first check fail against the pool's planted swallowWrites defect.
+// Not covered: sticky faults (the op's own audit append fails too) and Postgres.
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/i18n"
+)
+
+func registerFinishOp(t *testing.T) operation {
+	t.Helper()
+	for _, op := range opCatalog {
+		if op.Key == webauthnRegisterFinishOpKey {
+			return op
+		}
+	}
+	t.Fatalf("%s is not in opCatalog", webauthnRegisterFinishOpKey)
+	return operation{}
+}
+
+func registerFinishCounts(t *testing.T, w *faultWorld) (creds, registered, usedSessions int64) {
+	t.Helper()
+	for q, dst := range map[string]*int64{
+		"SELECT count(*) FROM web_authn_credentials":                                 &creds,
+		"SELECT count(*) FROM audit_events WHERE event_type = 'webauthn.registered'": &registered,
+		"SELECT count(*) FROM web_authn_sessions WHERE used_at IS NOT NULL":          &usedSessions,
+	} {
+		if err := w.db.Raw(q).Scan(dst).Error; err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	return creds, registered, usedSessions
+}
+
+// registerFinishMaxOrdinal bounds the sweep; the op reaches 24 statements on
+// SQLite and 25 on Postgres.
+const registerFinishMaxOrdinal = 64
+
+type registerFinishSweep struct {
+	violations      []string
+	reauthKinds     map[ioFaultKind]bool
+	lostPasskeyAcks int
+}
+
+func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep {
+	t.Helper()
+	if err := i18n.InitializeForTesting(); err != nil {
+		t.Fatal(err)
+	}
+	w := buildReusableFaultWorld(t, nil)
+	pool := installIOFaultPool(t, w)
+	op := registerFinishOp(t)
+	ctx := context.Background()
+	res := registerFinishSweep{reauthKinds: map[ioFaultKind]bool{}}
+	for k := range numIOFaultKinds {
+		for at := 1; ; at++ {
+			// The op issues more statements on Postgres than on SQLite (the re-auth
+			// audit row alone is one more), so the last ordinal is found, not fixed.
+			if at > registerFinishMaxOrdinal {
+				t.Fatalf("%s: the op still reached statement %d: raise registerFinishMaxOrdinal", k, registerFinishMaxOrdinal)
+			}
+			w.resetForReuse(t, nil)
+			state, err := op.Setup(ctx, w)
+			if err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			drainAllBackgroundGoroutines()
+			pool.swallow = swallow
+			pool.Arm(&ioFault{kind: k, at: at})
+			ex := execIOGuarded(ctx, w, op, state)
+			fired, attr := pool.Fired()
+			pool.Disarm()
+			pool.swallow = false
+			if ex.timedOut || ex.panicked != nil || ex.err != nil {
+				t.Fatalf("%s@%d: timedOut=%v panicked=%v err=%v", k, at, ex.timedOut, ex.panicked, ex.err)
+			}
+			if !fired {
+				break // the op ends before this ordinal, so before every later one
+			}
+			drainAllBackgroundGoroutines()
+			label := fmt.Sprintf("%s@%d attributed=%s#%d", k, at, attr.method, attr.nth)
+			creds, registered, used := registerFinishCounts(t, w)
+			if (creds > 0) != (registered > 0) {
+				res.violations = append(res.violations, fmt.Sprintf("%s: %d passkey(s) but %d webauthn.registered row(s)", label, creds, registered))
+			}
+			if ex.res.Success && creds == 0 {
+				res.violations = append(res.violations, label+": reported success without a passkey")
+			}
+			if !ex.res.Success && creds > 0 {
+				res.lostPasskeyAcks++
+			}
+			if attr.method != "LogAuditEvent" || attr.nth != 1 {
+				continue
+			}
+			res.reauthKinds[k] = true
+			if ex.res.Detail != wrongRegisterFinishPasswordResponse || creds != 0 || used != 0 {
+				res.violations = append(res.violations, fmt.Sprintf("%s: re-auth audit fault answered %q with %d passkey(s), %d consumed session(s); want the wrong-password answer and neither",
+					label, ex.res.Detail, creds, used))
+				continue
+			}
+			again := execIOGuarded(ctx, w, op, state)
+			drainAllBackgroundGoroutines()
+			creds, registered, _ = registerFinishCounts(t, w)
+			if again.err != nil || !again.res.Success || creds != 1 || registered != 1 {
+				res.violations = append(res.violations, fmt.Sprintf("%s: the retry with the same session did not register the passkey: %q (passkeys=%d, rows=%d)",
+					label, again.res.Detail, creds, registered))
+			}
+		}
+	}
+	return res
+}
+
+func TestWebAuthnRegisterFinish_IOFaults_NoPasskeyWithoutItsAuditRow(t *testing.T) {
+	res := sweepRegisterFinishIOFaults(t, false)
+	for _, v := range res.violations {
+		t.Error(v)
+	}
+	for k := range numIOFaultKinds {
+		if !res.reauthKinds[k] {
+			t.Errorf("the sweep never faulted the re-auth audit row (LogAuditEvent#1) with %s: the check is vacuous for it", k)
+		}
+	}
+	if res.lostPasskeyAcks == 0 {
+		t.Error("the sweep never lost the acknowledgement of a committed passkey: the ambiguous-commit case is not exercised")
+	}
+}
+
+// The pool's planted defect reports a refused write as done: a passkey then
+// commits while its webauthn.registered INSERT never ran.
+func TestWebAuthnRegisterFinish_IOFaults_PlantedAuditSwallowIsCaught(t *testing.T) {
+	res := sweepRegisterFinishIOFaults(t, true)
+	for _, v := range res.violations {
+		if strings.Contains(v, "passkey(s) but 0 webauthn.registered") {
+			return
+		}
+	}
+	t.Fatalf("a passkey committed without its audit row went unnoticed; violations: %v", res.violations)
+}
