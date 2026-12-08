@@ -14,6 +14,7 @@ package solewriter
 // reaches it first. The explicit regression test for the lexer case follows it.
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"runtime"
@@ -61,16 +62,37 @@ func watchHeap(limit uint64, stop <-chan struct{}, exceeded func(heap uint64)) {
 // TestMain ends the process with status 2 when the heap passes
 // runawayHeapLimit. That exit is what makes the mutant "killed": `go test`
 // reports the package as FAIL, and the memory is gone at once.
+//
+// The guard is not armed in a fuzz coordinator or worker (see fuzzing);
+// seed-corpus replay in a plain `go test` run keeps it.
 func TestMain(m *testing.M) {
+	flag.Parse()
 	stop := make(chan struct{})
-	go watchHeap(runawayHeapLimit, stop, func(heap uint64) {
-		fmt.Fprintf(os.Stderr, "solewriter tests: heap %d MiB passed the %d MiB limit; "+
-			"a loop under test does not end (see runaway_guard_test.go)\n", heap>>20, runawayHeapLimit>>20)
-		os.Exit(2)
-	})
+	if !fuzzing() {
+		go watchHeap(runawayHeapLimit, stop, func(heap uint64) {
+			fmt.Fprintf(os.Stderr, "solewriter tests: heap %d MiB passed the %d MiB limit; "+
+				"a loop under test does not end (see runaway_guard_test.go)\n", heap>>20, runawayHeapLimit>>20)
+			os.Exit(2)
+		})
+	}
 	code := m.Run()
 	close(stop)
 	os.Exit(code)
+}
+
+// fuzzing reports whether this process is a fuzz coordinator or worker
+// (-test.fuzz or -test.fuzzworker set). The fuzz engine's own buffers pass
+// runawayHeapLimit at once, so the guard would end every fuzz run
+// (TestRunawayGuard_LetsFuzzingRun).
+func fuzzing() bool {
+	for _, name := range []string{"test.fuzz", "test.fuzzworker"} {
+		if f := flag.Lookup(name); f != nil {
+			if v := f.Value.String(); v != "" && v != "false" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // The watchdog itself fires on a heap that grows without end, and stays quiet
