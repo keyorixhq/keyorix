@@ -155,6 +155,44 @@ func TestHelmAnchorPublication_WrongShapeIsRefused(t *testing.T) {
 	}
 }
 
+// HELM-ANCHOR-DIR-1 tails (REVIEW-5257-DEEP-1 LOW-1/LOW-2): mountPath must be a clean
+// absolute path. A "//", a trailing "/", a "/./" or a bare "/." used to render, so the
+// Deployment mounted one spelling and the config named another.
+func TestHelmAnchorPublication_MountPathMustBeClean(t *testing.T) {
+	const on = "audit.anchorPublication.enabled=true"
+
+	for _, bad := range []string{".", "..", "anchors", "./anchors", "/", "/.", "/..", "/app/anchors/", "/app//anchors", "/app/./anchors", "/app/../anchors", "//app/anchors"} {
+		t.Run("refused "+bad, func(t *testing.T) {
+			out, err := anchorHelm(t, "server-deployment.yaml", on, "audit.anchorPublication.mountPath="+bad)
+			if err == nil {
+				t.Fatalf("mountPath %q must fail the render:\n%s", bad, out)
+			}
+			for _, want := range []string{"audit.anchorPublication.mountPath", `"` + bad + `"`, "absolute path"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("failure for %q should contain %q:\n%s", bad, want, out)
+				}
+			}
+		})
+	}
+
+	for _, good := range []string{"/var/lib/keyorix/anchors", "/data/a.b"} {
+		t.Run("accepted "+good, func(t *testing.T) {
+			set := "audit.anchorPublication.mountPath=" + good
+			dep, err := anchorHelm(t, "server-deployment.yaml", on, set)
+			if err != nil {
+				t.Fatalf("helm template: %v\n%s", err, dep)
+			}
+			cfg, err := anchorHelm(t, "server-config.yaml", on, set)
+			if err != nil {
+				t.Fatalf("helm template: %v\n%s", err, cfg)
+			}
+			if !strings.Contains(dep, "mountPath: "+good+"\n") || !strings.Contains(cfg, `dir: "`+good+`"`) {
+				t.Errorf("mount path %q not applied to both Deployment and config:\n%s\n%s", good, dep, cfg)
+			}
+		})
+	}
+}
+
 // With the block off (the default) nothing about it renders, and turning it on leaves
 // every database-side object exactly as it was: the bundled PostgreSQL PVC, Service
 // and Deployment (so no database volume is recreated) and the keys PVC.

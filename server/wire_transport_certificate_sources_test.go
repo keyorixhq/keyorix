@@ -108,10 +108,14 @@ func TestTransportCertificateControl_ReadsEverySourceTheListenersServe(t *testin
 		return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 	}
 	servercert.UsePrivateCA(hook)
+	// As serveACME registers the ACME source: its hook, and its read-only leaf
+	// reader, which is what the reports read under acme.
 	servercert.UseACME(hook)
+	servercert.UseACMELeaf(func() (*x509.Certificate, error) { return x509.ParseCertificate(der) })
 	t.Cleanup(func() {
 		servercert.UsePrivateCA(nil)
 		servercert.UseACME(nil)
+		servercert.UseACMELeaf(nil)
 		servercert.RegisterServed("HTTP", nil)
 		servercert.RegisterServed("gRPC", nil)
 	})

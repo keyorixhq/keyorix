@@ -2,6 +2,7 @@ package servercert
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log"
 	"strings"
@@ -29,7 +30,8 @@ import (
 //
 //   - source acme: the process-wide ACME source registered with UseACME
 //     (internal/acmecert, ADR-126 2.6), on both listeners; none registered is
-//     an error, never a fallback.
+//     an error, never a fallback. Its leaf is read for reports through the
+//     reader registered with UseACMELeaf, never through GetCertificate.
 //
 // Source proxy has no TLS listener. The caller handles legacy auto_cert
 // before this.
@@ -44,6 +46,9 @@ func ListenerCertificate(cfg *config.Config, inst config.ServerInstanceConfig, l
 		get = nil
 	}
 	RegisterServed(listener, get)
+	if get != nil && cfg.Server.Certificates.Source == config.CertSourceACME {
+		RegisterServedLeaf(listener, acmeServedLeaf)
+	}
 	return get, err
 }
 
@@ -112,13 +117,40 @@ func privateCACertificate(inst config.ServerInstanceConfig, listener string) (fu
 var acmeGetCert atomic.Pointer[func(*tls.ClientHelloInfo) (*tls.Certificate, error)]
 
 // UseACME registers the ACME certificate source both listeners serve (nil
-// clears it). The server calls it after internal/acmecert built the source.
+// clears it, and its leaf reader with it: no source, nothing to report). The
+// server calls it after internal/acmecert built the source.
 func UseACME(get func(*tls.ClientHelloInfo) (*tls.Certificate, error)) {
 	if get == nil {
 		acmeGetCert.Store(nil)
+		acmeLeaf.Store(nil)
 		return
 	}
 	acmeGetCert.Store(&get)
+}
+
+// acmeLeaf is the ACME source's read-only leaf reader (UseACMELeaf).
+var acmeLeaf atomic.Pointer[func() (*x509.Certificate, error)]
+
+// UseACMELeaf registers the reader the reports use for the certificate the ACME
+// source serves (nil clears it): it reads the certificate cache only and never
+// orders a certificate or contacts the CA. The server calls it next to UseACME.
+func UseACMELeaf(leaf func() (*x509.Certificate, error)) {
+	if leaf == nil {
+		acmeLeaf.Store(nil)
+		return
+	}
+	acmeLeaf.Store(&leaf)
+}
+
+// acmeServedLeaf is the leaf reader both ACME listeners register; it looks the
+// source's reader up when a report asks, so the order of boot calls does not
+// matter. Without one, the listener has no certificate this server can read.
+func acmeServedLeaf() (*x509.Certificate, error) {
+	leaf := acmeLeaf.Load()
+	if leaf == nil {
+		return nil, ErrNoServedCertificate
+	}
+	return (*leaf)()
 }
 
 func acmeCertificate(inst config.ServerInstanceConfig, listener string) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
