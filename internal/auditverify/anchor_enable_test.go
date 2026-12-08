@@ -49,26 +49,44 @@ func TestAnchorEnable_PreExistingTrail_CatchUpAndMarkerOnce(t *testing.T) {
 
 // With no checkpoint yet there is nothing to publish, and a marker in front of
 // an empty directory would read BROKEN on the next start: the marker waits for
-// the first anchor.
+// the first anchor. Both checkpoint writers bring it: the API's and the
+// scheduler's (incremental), which is how a real server writes its first one.
 func TestAnchorEnable_NoCheckpointYet_MarkerWaitsForFirstAnchor(t *testing.T) {
 	t.Parallel()
-	onEachBackend(t, func(t *testing.T, e *truncEnv) {
-		e.log(5, 0)
-		dir := t.TempDir()
+	writers := []struct {
+		name  string
+		write func(c *core.KeyorixCore, e *truncEnv) (bool, error)
+	}{
+		{"api", func(c *core.KeyorixCore, e *truncEnv) (bool, error) {
+			_, wrote, err := c.WriteAuditCheckpoint(e.ctx)
+			return wrote, err
+		}},
+		{"scheduler", func(c *core.KeyorixCore, e *truncEnv) (bool, error) {
+			_, wrote, err := c.WriteAuditCheckpointIncremental(e.ctx)
+			return wrote, err
+		}},
+	}
+	for _, w := range writers {
+		t.Run(w.name, func(t *testing.T) {
+			onEachBackend(t, func(t *testing.T, e *truncEnv) {
+				e.log(5, 0)
+				dir := t.TempDir()
 
-		c := e.restartedCoreWithAnchors(dir)
-		require.Zero(t, anchorFileCount(t, dir))
-		require.Zero(t, e.count(markerCountSQL), "no marker before an anchor exists")
-		r, err := e.restartedCoreWithAnchors(dir).VerifyAuditChainIncremental(e.ctx)
-		require.NoError(t, err)
-		require.NotEqual(t, core.AuditVerifyStatusBroken, r.Status, "an empty directory without the marker is a fresh install: %s", r.Reason)
+				c := e.restartedCoreWithAnchors(dir)
+				require.Zero(t, anchorFileCount(t, dir))
+				require.Zero(t, e.count(markerCountSQL), "no marker before an anchor exists")
+				r, err := e.restartedCoreWithAnchors(dir).VerifyAuditChainIncremental(e.ctx)
+				require.NoError(t, err)
+				require.NotEqual(t, core.AuditVerifyStatusBroken, r.Status, "an empty directory without the marker is a fresh install: %s", r.Reason)
 
-		_, wrote, err := c.WriteAuditCheckpoint(e.ctx)
-		require.NoError(t, err)
-		require.True(t, wrote)
-		require.Equal(t, 1, anchorFileCount(t, dir))
-		require.EqualValues(t, 1, e.count(markerCountSQL), "the first published anchor brings the marker")
-	})
+				wrote, err := w.write(c, e)
+				require.NoError(t, err)
+				require.True(t, wrote)
+				require.Equal(t, 1, anchorFileCount(t, dir))
+				require.EqualValues(t, 1, e.count(markerCountSQL), "the first published anchor brings the marker")
+			})
+		})
+	}
 }
 
 // ADR-127 §5.4 row 2: the trail holds the marker and the directory holds no

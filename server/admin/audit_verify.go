@@ -576,7 +576,11 @@ func printVerifyAuditReport(r *auditverify.Result) {
 	}
 
 	if r.ExternalAnchor.Supplied {
-		fmt.Println("\nExternal anchor bundle (--anchor):")
+		flag := "--anchor"
+		if r.AnchorSource == anchorSourceDir {
+			flag = "--anchor-dir, newest authenticated anchor"
+		}
+		fmt.Printf("\nExternal anchor bundle (%s):\n", flag)
 		if r.ExternalAnchor.SHA256 != "" {
 			fmt.Printf("  sha256 %s\n", r.ExternalAnchor.SHA256)
 		}

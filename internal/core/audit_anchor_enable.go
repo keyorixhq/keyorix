@@ -71,7 +71,10 @@ func (c *KeyorixCore) writeAuditAnchorMarker(ctx context.Context) error {
 
 // writeAuditAnchorMarkerAfterCheckpoint is writeAuditAnchorMarker after a
 // checkpoint write: a failure is logged and retried at the next one, never
-// returned (A1.2: publication never fails the checkpoint).
+// returned (A1.2: publication never fails the checkpoint). It runs after
+// WriteAuditCheckpoint and WriteAuditCheckpointIncremental (the scheduler),
+// outside the checkpoint lock. A checkpoint written by a key transition or a
+// seal repair leaves the marker to the next of these or to the next start.
 func (c *KeyorixCore) writeAuditAnchorMarkerAfterCheckpoint(ctx context.Context) {
 	if err := c.writeAuditAnchorMarker(ctx); err != nil {
 		log.Printf("SECURITY: audit anchor: %v (retried after the next checkpoint)", err)

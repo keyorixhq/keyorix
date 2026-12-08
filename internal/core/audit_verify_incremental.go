@@ -569,6 +569,7 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 	if err != nil {
 		return nil, false, err
 	}
+	c.writeAuditAnchorMarkerAfterCheckpoint(ctx)
 	return newCP, true, nil
 }
 
