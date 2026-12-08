@@ -94,6 +94,9 @@ func TestAdminTLSMigrate_ACMERefusals(t *testing.T) {
 // config cannot express (it always enables encryption and the HTTP listener)
 // are judged on the plan directly.
 func TestPlanMigration_ACMEListenerAndStorageRefusals(t *testing.T) {
+	if config.IsAirgapProfile() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design (config.ValidateCertificates); TestAdminTLSMigrate_ACMERefusals covers that")
+	}
 	resetTLSFlags(t)
 	clearEABEnv(t)
 	base := func() *config.Config {

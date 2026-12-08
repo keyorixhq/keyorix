@@ -48,6 +48,9 @@ func clearEABEnv(t *testing.T) {
 // tls.enabled, records tls.source_changed, and the written config passes the
 // start's validation and builds the start's ACME source.
 func TestAdminTLSMigrate_ACMEDryRunThenApply(t *testing.T) {
+	if config.IsAirgapProfile() {
+		t.Skip("the air-gapped build refuses a public ACME CA by design (config.ValidateCertificates); TestAdminTLSMigrate_ACMERefusals covers that")
+	}
 	in := legacyInstall(t, "")
 	clearEABEnv(t)
 	before, err := os.ReadFile(in.cfgPath)
