@@ -14,8 +14,9 @@
 #   - the audit trail grew (the upgrade did not rewrite history);
 #   - rollback by restore (upgrade-rollback.md 4B): a backup taken with the OLD binary before
 #     the upgrade is restored into the OLD binary afterwards; login, a decrypted secret and
-#     `admin verify-audit` VALID work again, the restored audit chain has exactly the pre-upgrade
-#     number of events, and the post-upgrade write is gone.
+#     `admin verify-audit` VALID work again, the restored audit chain starts with the pre-upgrade chain
+#     (checked against an anchor exported before the backup) and adds only the restore's own events,
+#     and the post-upgrade write is gone.
 #
 # Usage:
 #   DRILL_OLD_SERVER_BIN=/path/old/keyorix-server \
@@ -50,6 +51,23 @@ verify_seed "$INST" "$PORT"
 # audit checkpoints and the append-only audit writer flush on stop
 srv_stop "$INST"
 export DRILL_ADMIN_BIN="$DRILL_OLD_SERVER_BIN"  # lib.sh inst_admin runs this binary
+step "pre-upgrade audit chain of the OLD binary (server stopped; the backup below is taken from exactly this chain)"
+# export-checkpoint and backup each append an audit event (backup writes admin.backup_created AFTER it
+# takes its snapshot), so the count that matters is the one taken after the export and BEFORE the backup:
+# that is the number of events the archive holds. A count taken after the backup is one event longer.
+mkdir -p "$DRILL_DIR/$INST/anchors-pre-backup"
+inst_admin "$INST" audit export-checkpoint --output ./anchors-pre-backup/anchor-pre-backup.json \
+    >"$DRILL_DIR/export-checkpoint-pre-backup.log" 2>&1 \
+    || { tail -5 "$DRILL_DIR/export-checkpoint-pre-backup.log" >&2; fail "admin audit export-checkpoint with the old binary failed"; }
+[ -s "$DRILL_DIR/$INST/anchors-pre-backup/anchor-pre-backup.json" ] || fail "pre-backup anchor file is empty"
+ok "anchor written: anchors-pre-backup/anchor-pre-backup.json"
+# without the key verify-audit leaves an --anchor UNAUTHENTICATED and does not cross-check it
+inst_admin "$INST" audit export-checkpoint-key --output ./anchors-pre-backup/checkpoint.key \
+    >"$DRILL_DIR/export-checkpoint-key-pre-backup.log" 2>&1 \
+    || { tail -5 "$DRILL_DIR/export-checkpoint-key-pre-backup.log" >&2; fail "admin audit export-checkpoint-key with the old binary failed"; }
+verify_audit "$INST"
+audit_snapshot="$AUDIT_COUNT"
+[ -n "$audit_snapshot" ] || fail "verify-audit of the old binary printed no 'chained events:' count"
 step "pre-upgrade backup with the OLD binary (server stopped; the rollback leg restores it)"
 inst_admin "$INST" backup --output ./pre-upgrade.tar.gz >"$DRILL_DIR/backup-pre-upgrade.log" 2>&1 \
     || { cat "$DRILL_DIR/backup-pre-upgrade.log" >&2; fail "admin backup with the old binary failed"; }
@@ -186,7 +204,7 @@ if inst_admin "$INST" restore --input ./pre-upgrade.tar.gz "${restore_flags[@]}"
         || { tail -20 "$DRILL_DIR/restore-inplace.log" >&2; fail "in-place restore output does not show verify-audit VALID"; }
     ok "in-place restore finished; its own verify-audit said VALID"
 elif grep -q 'DEK rotation is older' "$DRILL_DIR/restore-inplace.log"; then
-    ok "in-place restore refused with the documented ADR-126 text, nothing changed (upgrade-rollback.md 4B)"
+    ok "in-place restore refused with the documented ADR-126 text (upgrade-rollback.md 4B)"
     sed -n 's/^Error: \(this binary.s DEK rotation is older[^.]*\).*/    \1/p' "$DRILL_DIR/restore-inplace.log" | cut -c1-200
     step "rollback 4B, documented path: restore into a FRESH data directory (PostgreSQL: emptied database)"
     RB=rb
@@ -223,13 +241,29 @@ else
     fail "in-place restore with the old binary failed with a message other than the documented ADR-126 refusal"
 fi
 
-# exit 0 and VALID are not proof of WHICH data came back: the restored chain must be exactly the one
-# the pre-upgrade backup was taken from (offline, read-only; the post-upgrade events are not in it)
-step "the restored audit chain is the pre-upgrade chain"
-verify_audit "$RB"
-[ "${AUDIT_COUNT:-}" = "$audit_before" ] \
-    || fail "restored audit chain has ${AUDIT_COUNT:-?} events, the pre-upgrade backup had $audit_before"
-ok "restored chain length $AUDIT_COUNT == pre-upgrade $audit_before"
+# exit 0 and VALID are not proof of WHICH data came back. The restore appends its own events
+# (admin.restore_completed, and admin.restore_rollback_override on an in-place --allow-rollback), so the
+# restored chain is longer than the archive's. The check is therefore a prefix check: the chain must
+# verify against the anchor (count, head hash) exported from the pre-upgrade chain before the backup, and
+# must hold the archive's events plus only the restore's own one or two (offline, read-only).
+step "the restored audit chain starts with the pre-upgrade chain"
+out="$(inst_admin "$RB" verify-audit --anchor "$DRILL_DIR/$INST/anchors-pre-backup/anchor-pre-backup.json" \
+    --checkpoint-key-file "$DRILL_DIR/$INST/anchors-pre-backup/checkpoint.key" 2>&1)" \
+    || fail "verify-audit of the restored data against the pre-backup anchor failed:
+$out"
+grep -qE '^Verdict: VALID$' <<<"$out" || fail "verify-audit of the restored data did not report Verdict: VALID:
+$out"
+# an anchor that could not be authenticated is advisory only: not a prefix proof
+if grep -q 'UNAUTHENTICATED' <<<"$out"; then
+    fail "verify-audit could not authenticate the pre-backup anchor or checkpoint, so the prefix was not checked:
+$out"
+fi
+AUDIT_COUNT="$(awk '/chained events:/ {print $3}' <<<"$out")"
+[ -n "$AUDIT_COUNT" ] || fail "verify-audit of the restored data printed no 'chained events:' count"
+extra=$((AUDIT_COUNT - audit_snapshot))
+{ [ "$extra" -ge 1 ] && [ "$extra" -le 2 ]; } \
+    || fail "restored audit chain has $AUDIT_COUNT events: expected the pre-upgrade chain ($audit_snapshot) plus the restore's own 1-2 events, got $extra"
+ok "restored chain = pre-upgrade chain ($audit_snapshot events, anchored) + $extra restore event(s)"
 
 step "start the OLD binary on the restored data and verify the seed"
 : >"$DRILL_DIR/$RB/server.log"

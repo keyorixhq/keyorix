@@ -51,16 +51,21 @@ What it does:
      flag). A v0.97.0 or newer binary refuses to restore over a database that holds
      data without `--replace-existing-data`, and refuses outright over data a newer
      server has started against (ADR-126 DEK rotation protocol); the drill accepts
-     that refusal only with its documented text and only if nothing changed. Any other
-     failure of the restore fails the drill.
+     that refusal only with its documented text. Any other failure of the restore fails
+     the drill.
    - After the ADR-126 refusal it restores into a fresh data directory (PostgreSQL: the
      `public` schema emptied first), which is the documented path for a v0.97.0 binary.
      A restore of the archive with the new binary's `--anchor-dir` must refuse an
      archive behind the post-upgrade anchor and name the anchor file.
    - The restored data must be the pre-upgrade data, not just a restore that exited 0:
-     `admin verify-audit` on it is `VALID` and its chain has exactly as many events as
-     the backup's source had before the upgrade; then the old binary starts on it, the
-     seed checks pass again and the secret written after the upgrade is gone.
+     `admin verify-audit` on it is `VALID` against an anchor and checkpoint key that the
+     old binary exported just before the backup (so the restored chain starts with the
+     pre-upgrade chain), and the chain holds the backup's events plus only the restore's
+     own one or two (`admin.restore_completed`, and `admin.restore_rollback_override` on
+     an in-place `--allow-rollback`). The drill counts the backup's events before the
+     backup runs, because `admin backup` itself appends `admin.backup_created` after it
+     takes its snapshot. Then the old binary starts on it, the seed checks pass again and
+     the secret written after the upgrade is gone.
 
 Run it:
 
@@ -139,13 +144,13 @@ Result: every check passed, ending `UPGRADE DRILL PASSED`. The rollback leg:
 
 ```
 ==> rollback 4B, in place: the OLD binary restores over the migrated data (--overwrite-existing --allow-rollback --replace-existing-data)
-    ok: in-place restore refused with the documented ADR-126 text, nothing changed (upgrade-rollback.md 4B)
+    ok: in-place restore refused with the documented ADR-126 text (upgrade-rollback.md 4B)
 ==> rollback 4B, documented path: restore into a FRESH data directory (PostgreSQL: emptied database)
 ==> restore --anchor-dir with the NEW binary refuses an archive behind the anchor
     ok: refused, names anchors/anchor-post-upgrade.json
     ok: fresh-target restore finished; its own verify-audit said VALID
-==> the restored audit chain is the pre-upgrade chain
-    ok: restored chain length 41 == pre-upgrade 41
+==> the restored audit chain starts with the pre-upgrade chain
+    ok: restored chain = pre-upgrade chain (42 events, anchored) + 1 restore event(s)
 ==> start the OLD binary on the restored data and verify the seed
     ok: post-upgrade write is absent: the recovery point is the pre-upgrade backup
 ```
