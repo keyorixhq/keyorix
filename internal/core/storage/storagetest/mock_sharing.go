@@ -86,6 +86,14 @@ func (m *MockStorage) ListSharesByGroup(ctx context.Context, groupID uint, now t
 	return args.Get(0).([]*models.ShareRecord), args.Error(1)
 }
 
+func (m *MockStorage) ListSharesByGroupsPage(ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error) {
+	args := m.Called(ctx, groupIDs, afterID, limit)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]*models.ShareRecord), args.Error(1)
+}
+
 func (m *MockStorage) ListSharedSecrets(ctx context.Context, userID uint, now time.Time) ([]*models.SecretNode, error) {
 	args := m.Called(ctx, userID)
 	if args.Get(0) == nil {

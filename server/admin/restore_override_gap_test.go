@@ -35,6 +35,8 @@ func TestCheckRollbackProtection_OverrideRecordsHeadDistance(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, out.overrodeRollback)
 		assert.Equal(t, int64(60), out.gapEvents, "witness head #160 minus archive head #100, not the floor of 1")
+		assert.Equal(t, int64(160), out.knownHead)
+		assert.Equal(t, int64(100), out.archiveHead)
 	})
 
 	t.Run("anchor under an unheld seal list", func(t *testing.T) {
@@ -46,6 +48,8 @@ func TestCheckRollbackProtection_OverrideRecordsHeadDistance(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, out.overrodeRollback)
 		assert.Equal(t, int64(75), out.gapEvents, "anchor head #175 minus archive head #100, not the floor of 1")
+		assert.Equal(t, int64(175), out.knownHead)
+		assert.Equal(t, int64(100), out.archiveHead)
 	})
 
 	t.Run("destination gap still wins when larger", func(t *testing.T) {
@@ -58,6 +62,21 @@ func TestCheckRollbackProtection_OverrideRecordsHeadDistance(t *testing.T) {
 		out, err := checkRollbackProtection(archive, dbPath, 500, 100, 400)
 		require.NoError(t, err)
 		assert.Equal(t, int64(400), out.gapEvents)
+		assert.Equal(t, int64(500), out.knownHead, "the destination's MAX(id) #500, not the witness head #110")
+		assert.Equal(t, int64(100), out.archiveHead)
+	})
+
+	t.Run("destination head wins over an anchor under an unheld seal list", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "secrets.db")
+		anchors := &restoreAnchors{archiveSeals: 0, unbound: &restoreAnchorFile{path: "a.json", dir: "d",
+			cp: &auditverify.Checkpoint{ChainedEvents: 8, HeadID: 175, HeadHash: "dd", KeyVersion: "v1"}}}
+		restoreAllowRollback = true
+		out, err := checkRollbackProtectionAnchored(archive, dbPath, 500, 100, 400, anchors)
+		require.NoError(t, err)
+		assert.True(t, out.overrodeRollback)
+		assert.Equal(t, int64(400), out.gapEvents)
+		assert.Equal(t, int64(500), out.knownHead, "the destination's MAX(id) #500, not the anchor head #175")
+		assert.Equal(t, int64(100), out.archiveHead)
 	})
 
 	t.Run("floor of one when nothing is comparable", func(t *testing.T) {
@@ -70,5 +89,7 @@ func TestCheckRollbackProtection_OverrideRecordsHeadDistance(t *testing.T) {
 		out, err := checkRollbackProtection(archive, dbPath, 0, 0, 0)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), out.gapEvents)
+		assert.Equal(t, int64(100), out.knownHead)
+		assert.Equal(t, int64(100), out.archiveHead)
 	})
 }

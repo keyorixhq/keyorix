@@ -1,9 +1,9 @@
 diff --git a/internal/connect/vault.go b/internal/connect/vault.go
-index a589ab7686..0c85538e41 100644
+index a89275b7c..6b36ecadb 100644
 --- a/internal/connect/vault.go
 +++ b/internal/connect/vault.go
 @@ -144,6 +144,10 @@ func (c *VaultConnector) CheckTokenTTL(ctx context.Context) (ttlSeconds int, ren
- 		return 0, false, fmt.Errorf("vault: token lookup parse error: %w", err)
+ 		return 0, false, fmt.Errorf("vault: token lookup parse error: %s", netutil.TextMalformedJSON)
  	}
  	if result.Data.TTL == nil {
 +		z := 0

@@ -633,7 +633,8 @@ this refusal stops, pass `--allow-rollback` (SQLite: the witness exists only
 there, and advances only when a signed checkpoint is certified; PostgreSQL has none,
 [known-limitations.md](operator/known-limitations.md)). This proceeds, but writes an explicit audit event
 to the restored database (once its chain is writable again) recording how
-many events behind the restore went — there is no silent, warning-only
+far the restore went back (the newest audit event this host knew of and the
+archive's own head) — there is no silent, warning-only
 path.
 
 ## 6. Upgrades

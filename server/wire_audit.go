@@ -68,10 +68,12 @@ func wireAuditHighWaterWitness(cw *coreWiring) error {
 	// PostgreSQL has `admin backup`/`admin restore` too (restore_postgres.go
 	// compares against a witness anchored at the key directory), but the
 	// server does not write one there, so on PostgreSQL a whole-trail rollback
-	// (restoring an older snapshot) is not detected by this witness. That is a
-	// known gap, decided to stay SQLite-only for now: with several replicas a
-	// file on one host is not enough, and the witness must not live in the
-	// database that is rolled back. Its design is #5016.
+	// (restoring an older snapshot) is not detected by this witness. With
+	// several replicas a file on one host is not enough, and the witness must
+	// not live in the database that is rolled back, so PostgreSQL uses a
+	// directory of export-checkpoint files instead (ADR-127, ADR-129): `admin
+	// restore --anchor-dir` and `admin audit accept-loss --anchor-dir` read it
+	// offline. The server does not publish into it or read it yet (#5249).
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
 		dbPath := cfg.Storage.Database.Path
 		if dbPath == "" {

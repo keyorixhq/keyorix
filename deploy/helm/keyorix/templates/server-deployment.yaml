@@ -1,4 +1,5 @@
 {{- include "keyorix.valuesDefaults" . -}}
+{{- include "keyorix.anchor.validate" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -235,6 +236,12 @@ spec:
               {{- end }}
             - name: tmp
               mountPath: /tmp
+            {{- if include "keyorix.anchor.enabled" . }}
+            # audit.anchorPublication (ADR-127 A1.3): a volume of its own, never the
+            # database's, so the anchors outlive a pod restart and a database restore.
+            - name: anchors
+              mountPath: {{ .Values.audit.anchorPublication.mountPath }}
+            {{- end }}
             {{- if .Values.secureBaseline.enabled }}
             - name: run
               mountPath: /app/run
@@ -343,6 +350,11 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if include "keyorix.anchor.enabled" . }}
+        - name: anchors
+          persistentVolumeClaim:
+            claimName: {{ include "keyorix.anchor.claimName" . }}
+        {{- end }}
         {{- if and (not .Values.postgresql.enabled) .Values.externalDatabase.caSecret.name }}
         # 0440 + the pod's fsGroup, as for `secrets` above: the server's CA check
         # (config.LoadDatabaseCAPool) refuses a group/world-writable CA file.

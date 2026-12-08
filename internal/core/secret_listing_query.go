@@ -496,21 +496,32 @@ func (c *KeyorixCore) getSharedSecretsWithSharingInfo(ctx context.Context, userI
 	if err != nil {
 		return nil, err
 	}
+	if len(direct)+len(viaGroup) > maxShareViewBatchSize {
+		return nil, ErrShareListOverCap
+	}
 	return append(direct, viaGroup...), nil
 }
 
 // groupSharedSecretRows lists the secrets the user can read through a share to a group
 // they belong to. The share half of the list used to stop at direct shares
 // (ListSharesByUser is is_group = false), so a secret GET allowed through a group share
-// was never listed. Candidates come from the shares of the user's groups; each one is
-// then decided by AuthorizeSecretsBatch, the batch form of the per-secret read decision
-// (project membership, group membership scoped to the secret's project, share level and
-// expiry), so a row is listed only if GET would allow it: list is a subset of get by
-// construction. Secrets already in direct are skipped. The row's UserPermission is the
-// highest group share the user holds on it through a membership that applies to the
-// secret's project (global or scoped to that project), as the read decision counts it.
-// The batch's share elevations are audited as one row for the list call (#3456,
-// share_list_elevation_audit.go), not one "secrets.read performed" row per secret.
+// was never listed. Candidates come from the shares of the user's groups, fetched for
+// all the groups at once and page by page (forEachGroupSharePage); each page's new
+// secrets are then decided by AuthorizeSecretsBatch, the batch form of the per-secret
+// read decision (project membership, group membership scoped to the secret's project,
+// share level and expiry), so a row is listed only if GET would allow it: list is a
+// subset of get by construction. Secrets already in direct are skipped. The row's
+// UserPermission is the highest group share the user holds on it through a membership
+// that applies to the secret's project (global or scoped to that project), as the read
+// decision counts it. The batch's share elevations are audited as one row for the list
+// call (#3456, share_list_elevation_audit.go), not one "secrets.read performed" row per
+// secret.
+//
+// The cap counts what the user can read, not the raw share rows (#5248): a group
+// flooded with shares the member cannot read (another project, a membership scoped
+// elsewhere) no longer refuses the member's list. The list is still refused
+// (ErrShareListOverCap) when the readable secrets, direct and through groups together,
+// exceed maxShareViewBatchSize, or when the shares to scan exceed maxGroupShareScanRows.
 func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, direct []*models.SecretWithSharingInfo) ([]*models.SecretWithSharingInfo, error) {
 	groups, err := c.storage.GetUserGroups(ctx, userID)
 	if err != nil {
@@ -519,80 +530,97 @@ func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, di
 	if len(groups) == 0 {
 		return nil, nil
 	}
+	groupIDs := make([]uint, 0, len(groups))
+	for _, g := range groups {
+		groupIDs = append(groupIDs, g.ID)
+	}
 	have := make(map[uint]bool, len(direct))
 	for _, d := range direct {
 		have[d.ID] = true
 	}
-	bySecret := map[uint][]*models.ShareRecord{}
-	var secretIDs []uint
-	for _, g := range groups {
-		shares, err := c.storage.ListSharesByGroup(ctx, g.ID, c.shareEffectiveNow())
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
-		}
-		if shareFetchMayBeTruncated(shares) {
-			return nil, ErrShareListOverCap
-		}
-		for _, sh := range shares {
+
+	listCtx, rec := shareListElevations(ctx)
+	decided := map[uint]bool{}                   // secret id -> the user can read it
+	sharesOf := map[uint][]*models.ShareRecord{} // the group shares of each readable secret
+	readable := map[uint]*models.SecretNode{}    // the readable secrets
+	var order []uint                             // readable secret ids, first seen first
+	err = c.forEachGroupSharePage(ctx, groupIDs, func(page []*models.ShareRecord) error {
+		pageShares := map[uint][]*models.ShareRecord{}
+		var fresh []uint
+		for _, sh := range page {
 			if sh == nil || !sh.IsGroup || have[sh.SecretID] {
 				continue
 			}
-			if _, seen := bySecret[sh.SecretID]; !seen {
-				secretIDs = append(secretIDs, sh.SecretID)
+			if _, done := decided[sh.SecretID]; !done {
+				if _, queued := pageShares[sh.SecretID]; !queued {
+					fresh = append(fresh, sh.SecretID)
+				}
 			}
-			bySecret[sh.SecretID] = append(bySecret[sh.SecretID], sh)
+			pageShares[sh.SecretID] = append(pageShares[sh.SecretID], sh)
 		}
-	}
-	if len(secretIDs) == 0 {
-		return nil, nil
-	}
-	if len(secretIDs) > maxAuthorizeSecretsBatchSize {
-		return nil, ErrShareListOverCap
-	}
-	secretsByID, err := c.secretsByIDs(ctx, secretIDs)
+		if len(fresh) > 0 {
+			byID, err := c.secretsByIDs(ctx, fresh)
+			if err != nil {
+				return err
+			}
+			candidates := make([]*models.SecretNode, 0, len(byID))
+			for _, id := range fresh {
+				decided[id] = false
+				if sec := byID[id]; sec != nil {
+					candidates = append(candidates, sec)
+				}
+			}
+			allowed, err := c.AuthorizeSecretsBatch(listCtx, userID, permSecretsRead, candidates)
+			if err != nil {
+				return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+			}
+			for _, sec := range candidates {
+				if allowed[sec.ID] {
+					decided[sec.ID] = true
+					readable[sec.ID] = sec
+					order = append(order, sec.ID)
+				}
+			}
+			if len(direct)+len(order) > maxShareViewBatchSize {
+				return ErrShareListOverCap
+			}
+		}
+		for id, shs := range pageShares {
+			if decided[id] {
+				sharesOf[id] = append(sharesOf[id], shs...)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	candidates := make([]*models.SecretNode, 0, len(secretsByID))
-	for _, id := range secretIDs {
-		if sec := secretsByID[id]; sec != nil {
-			candidates = append(candidates, sec)
-		}
-	}
-	listCtx, rec := shareListElevations(ctx)
-	allowed, err := c.AuthorizeSecretsBatch(listCtx, userID, permSecretsRead, candidates)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	if len(order) == 0 {
+		return nil, nil
 	}
 	memberships, err := c.storage.ListUserLiveGroupMemberships(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 	c.writeShareListElevationSummary(ctx, userID, secretListElevationAction, permSecretsRead, rec)
-	ownerIDs := make([]uint, 0, len(candidates))
-	for _, sec := range candidates {
-		if allowed[sec.ID] {
-			ownerIDs = append(ownerIDs, sec.OwnerID)
-		}
+	ownerIDs := make([]uint, 0, len(order))
+	for _, id := range order {
+		ownerIDs = append(ownerIDs, readable[id].OwnerID)
 	}
 	ownerNames := map[uint]string{}
-	if len(ownerIDs) > 0 {
-		if m, nerr := c.storage.GetUsernamesByIDs(ctx, ownerIDs); nerr == nil {
-			ownerNames = m
-		}
+	if m, nerr := c.storage.GetUsernamesByIDs(ctx, ownerIDs); nerr == nil {
+		ownerNames = m
 	}
-	var rows []*models.SecretWithSharingInfo
-	for _, sec := range candidates {
-		if !allowed[sec.ID] {
-			continue
-		}
-		groupIDs := map[uint]struct{}{}
+	rows := make([]*models.SecretWithSharingInfo, 0, len(order))
+	for _, id := range order {
+		sec := readable[id]
+		memberGroups := map[uint]struct{}{}
 		for _, m := range memberships {
 			if m.ProjectID == 0 || m.ProjectID == sec.ProjectID {
-				groupIDs[m.GroupID] = struct{}{}
+				memberGroups[m.GroupID] = struct{}{}
 			}
 		}
-		level, _ := c.highestGroupShare(bySecret[sec.ID], groupIDs)
+		level, _ := c.highestGroupShare(sharesOf[id], memberGroups)
 		perm := string(level)
 		rows = append(rows, &models.SecretWithSharingInfo{
 			SecretNode:        sec,
@@ -603,6 +631,54 @@ func (c *KeyorixCore) groupSharedSecretRows(ctx context.Context, userID uint, di
 		})
 	}
 	return rows, nil
+}
+
+// groupSharePageRows is the size of one page of group shares. It is below the storage
+// row cap (maxUnboundedListRows), so a page is never the possibly-truncated fetch the
+// share-list refusal exists for, and it is within one AuthorizeSecretsBatch call.
+const groupSharePageRows = 5000
+
+// maxGroupShareScanRows bounds the group share rows one list call walks (CWE-400): a
+// group flooded past this refuses the list (ErrShareListOverCap) instead of costing an
+// unbounded run of pages.
+const maxGroupShareScanRows = 10 * maxShareViewBatchSize
+
+// forEachGroupSharePage hands fn every active share to any of groupIDs, page by page in
+// id order (ListSharesByGroupsPage), up to maxGroupShareScanRows rows. Unlike
+// ListSharesByGroup, which cuts a group's shares off at the storage row cap, the walk
+// is complete: it ends at the first short page. The groups are queried in batches of
+// listBatchSize ids, and all pages see one clock reading.
+func (c *KeyorixCore) forEachGroupSharePage(ctx context.Context, groupIDs []uint, fn func(page []*models.ShareRecord) error) error {
+	now := c.shareEffectiveNow()
+	scanned := 0
+	for start := 0; start < len(groupIDs); start += listBatchSize {
+		batch := groupIDs[start:min(start+listBatchSize, len(groupIDs))]
+		var after uint
+		for {
+			page, err := c.storage.ListSharesByGroupsPage(ctx, batch, after, groupSharePageRows, now)
+			if err != nil {
+				return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+			}
+			scanned += len(page)
+			if scanned > maxGroupShareScanRows {
+				return ErrShareListOverCap
+			}
+			if len(page) > 0 {
+				last := page[len(page)-1]
+				if last == nil || last.ID <= after {
+					return fmt.Errorf("%s: share page did not advance past id %d", i18n.T("ErrorRetrievalFailed", nil), after)
+				}
+				after = last.ID
+				if err := fn(page); err != nil {
+					return err
+				}
+			}
+			if len(page) < groupSharePageRows {
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // sharedSecretDecorations is the received-share fetch of
