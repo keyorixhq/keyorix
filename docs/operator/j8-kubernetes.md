@@ -105,3 +105,22 @@ Read the chart README's "Upgrading: egress NetworkPolicy" section and
 [UPGRADING.md](../UPGRADING.md) section 5 (Helm-specific steps, including the
 bundled-PostgreSQL ownership change) before your first upgrade of an existing install.
 Take a backup first ([SELF_HOSTING.md](../SELF_HOSTING.md) section 5).
+
+## 5. Published audit anchors (optional)
+
+The audit anchor directory (`audit.anchor_publication.dir`,
+[ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) Amendment 1, A1.3) only
+detects a rolled-back database if it survives pod restarts and is not on the database's own
+volume. With `emptyDir` or a pod-local path it is lost at the next restart, and with the
+database's volume a restore or snapshot of the database rolls the anchors back too. The chart
+keeps both out: `--set audit.anchorPublication.enabled=true` mounts a dedicated PVC
+(`<release>-keyorix-server-anchors`, kept on uninstall) at `/app/anchors` on the server pod
+and sets the key; `existingClaim`, `size`, `storageClass`, `accessMode` and `mountPath` tune
+it. The render fails when the claim is the bundled database's or the keys volume, when there
+is neither a claim nor a size, when `mountPath` overlaps another mount of the pod, or when
+several replicas share a `ReadWriteOnce` claim (they need `ReadWriteMany`). It is off by
+default, so an upgrade changes nothing; turning it on restarts the server pod once and never
+touches the bundled database's volume. The chart cannot see that an external database shares
+a storage backend with the claim: choose a class the database's snapshot policy does not
+cover and copy the directory off the cluster. Turn it on only with a server image that knows
+the key.

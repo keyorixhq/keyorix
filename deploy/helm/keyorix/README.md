@@ -120,8 +120,33 @@ existing release or `existingSecret` keeps working on upgrade.
 | `externalDatabase.caSecret.name` | `""` | A Secret (release namespace) holding the database CA's PEM. The chart mounts it read-only, mode 0440, at `/app/db-ca/ca.crt` in the server pod and renders that path as `ssl_root_cert`. The server reads the CA once, when it opens its database pool: after rotating the Secret, restart the server (`kubectl rollout restart`). Needs `externalDatabase.sslMode` `verify-full` (recommended), `verify-ca` or `require`. Example: `kubectl create secret generic pg-ca --from-file=ca.crt=./pg-ca.pem` then `--set externalDatabase.sslMode=verify-full --set externalDatabase.caSecret.name=pg-ca`. |
 | `externalDatabase.caSecret.key` | `ca.crt` | The key in that Secret holding the PEM. |
 | `auditDurability` | `""` | Server `storage.database.audit_durability`: `strict` (an audit entry's commit waits for the disk sync) or `standard` (it does not). Empty leaves it unset, so the backend default applies (`standard` on PostgreSQL, which this chart always uses). Set `strict` on edge/PostgreSQL where audit loss is unacceptable (a power loss or PostgreSQL crash can otherwise lose the last few hundred ms of audit entries; [docs/PERFORMANCE.md](../../../docs/PERFORMANCE.md#audit-durability)). Any other value fails `helm template`/`install` (`values.schema.json`). |
+| `audit.anchorPublication.enabled` | `false` | Publish audit anchors to a directory on a volume of its own (`audit.anchor_publication.dir`; [ADR-127](../../../docs/adr-127-published-audit-anchors-rollback-detection.md) A1.3 row 3). Off by default: nothing is rendered and an upgrade changes nothing. Needs a server image that knows the key. See "Audit anchor directory" below. |
+| `audit.anchorPublication.mountPath` | `/app/anchors` | Where the claim is mounted on the server pod, and the key's value. Must not overlap `/app/keys`, `/app/run`, `/app/db-ca`, `/run/secrets/keyorix` or `/tmp`. |
+| `audit.anchorPublication.existingClaim` | `""` | Your own PVC (nothing is rendered for it). Never the bundled database's claim or the keys claim: the render fails. |
+| `audit.anchorPublication.size` / `.storageClass` / `.accessMode` | `1Gi` / `""` / `ReadWriteOnce` | The dedicated PVC `<release>-keyorix-server-anchors` (`resource-policy: keep`). `ReadWriteMany` is required with `server.replicas > 1`. |
 | `externalDatabase.pooler` | `""` | Connection pooler in front of the external database (`storage.database.pooler`): `""` (none), `pgbouncer-session` or `pgbouncer-transaction`. Point `externalDatabase.host`/`port` at PgBouncer. Transaction mode also needs PgBouncer settings: see [docs/postgresql-poolers.md](../../../docs/postgresql-poolers.md). |
 | `secureBaseline.enabled` | `true` | ADR-112 secure baseline: server TLS (Helm-generated certificate, verified by the web pod), rate limiting, `/metrics` token, bundled Postgres over TLS, runtime files 0600. `admin validate --posture` then reports zero deviations. On by default since v0.96.0. **Needs a server image newer than v0.95.3**: with an older `image.tag`, set it to `false`. **With `false` and a server image from v0.98.0 on, a fresh install refuses to start** (cleartext on `0.0.0.0`, ADR-126): there is no value that allows it, see below. |
+
+## Audit anchor directory
+
+ADR-127 Amendment 1, A1.3: anchors published into a directory detect a rollback of the whole
+database only when that directory survives a pod restart and is not on the database's volume.
+`audit.anchorPublication.enabled=true` renders a dedicated PVC (or uses `existingClaim`),
+mounts it on the server pod only, and sets `audit.anchor_publication.dir`. `helm template`
+and `install` fail, naming the value, when:
+
+- `existingClaim` is the bundled database's claim (`<release>-keyorix-postgresql`) or the
+  keys claim;
+- there is neither `existingClaim` nor `size` (the directory would be pod-local);
+- `mountPath` is not absolute or overlaps another mount of the server pod;
+- `accessMode` is not `ReadWriteOnce`, `ReadWriteOncePod` or `ReadWriteMany`, or is
+  `ReadWriteOnce` with `server.replicas > 1` and a dedicated claim (one shared directory).
+
+Enabling it on an existing release restarts the server pod once (new volume mount and config)
+and leaves the bundled PostgreSQL PVC, Service and Deployment untouched. With
+`externalDatabase` the chart cannot know where the database's storage is: use a class its
+snapshot policy does not cover, and copy the directory off the cluster. Verified by
+`deploy/helm_anchor_publication_test.go` (renders; no cluster run yet).
 
 ## Upgrading: egress NetworkPolicy
 

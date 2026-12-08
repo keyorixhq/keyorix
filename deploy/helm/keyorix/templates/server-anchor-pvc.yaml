@@ -1,0 +1,23 @@
+{{- include "keyorix.valuesDefaults" . -}}
+{{- include "keyorix.anchor.validate" . -}}
+{{- if and (include "keyorix.anchor.enabled" .) (not .Values.audit.anchorPublication.existingClaim) -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "keyorix.anchor.claimName" . }}
+  labels:
+    {{- include "keyorix.labels" . | nindent 4 }}
+  annotations:
+    # The published anchors are the evidence a rollback is measured against: keep
+    # them even if the release is uninstalled (ADR-127 A1.3).
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - {{ .Values.audit.anchorPublication.accessMode }}
+  resources:
+    requests:
+      storage: {{ .Values.audit.anchorPublication.size }}
+  {{- with .Values.audit.anchorPublication.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+{{- end -}}
