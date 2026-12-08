@@ -142,7 +142,8 @@ The status of every runbook gap, with the command or test that proves it, is in
     `admin restore --anchor-dir <dir>` (both repeatable), ADR-129 §5.2-§5.4. **Not built:** the
     configuration key `audit.anchor_publication.dir` (so no directory is read unless you pass it),
     publication by the server, the server's read at start (so a server restored with
-    `--allow-rollback` past an anchor still starts `VALID`), and `admin verify-audit --anchor-dir`.
+    `--allow-rollback` past an anchor still starts `VALID`), and `admin verify-audit --anchor-dir`
+    (remaining work: [#5249](https://github.com/keyorixhq/keyorix/issues/5249)).
   - Today: on PostgreSQL `accept-loss` reads the directories you pass with `--anchor-dir` (fill
     them with scheduled `admin audit export-checkpoint --output <dir>/<new name>.json` runs; one
     directory per replica, each passed) and any file you pass with `--anchor`; `admin restore`
@@ -151,6 +152,14 @@ The status of every runbook gap, with the command or test that proves it, is in
     signed under a later key epoch, after `rotate-kek`, is listed and not counted); `audit verify`
     and `admin verify-audit` see a rollback only through an `--anchor` file. Events written after
     the newest export are not covered.
+  - Several replicas (ADR-127 Amendment 1 A1.3, ADR-129 §5.5): the admin commands run on one host
+    with every server stopped and do not fetch other hosts' files. With one shared directory (NFS,
+    RWX volume, or a sync job into one place) that host sees every anchor. With a local directory
+    per replica, copy each replica's directory to the host and pass every one with `--anchor-dir`;
+    the newest anchor of all counts (`TestAcceptLoss_AnchorDirs_TwoReplicaDirsNewestWins`). A set
+    that is not collected in full gives a lower reference, so a rollback to a point between two
+    replicas' newest anchors can go unnoticed, but it never causes a false refusal. A pod-local
+    path (Kubernetes `emptyDir`) holds nothing after a pod restart: use a persistent volume.
   - Proof: `TestRollbackProof_WholeSnapshotRestored_UndetectedOnBox_AnchorCatches` (offline and
     restarted-server verdicts `VALID`, the anchor taken after the snapshot point `BROKEN`),
     `TestRollbackProof_WholeSnapshotRestored_UnderRunningServer_Detected` and

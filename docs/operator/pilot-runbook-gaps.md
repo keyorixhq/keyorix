@@ -32,12 +32,13 @@ ADR-129 and the two drafts below are Proposed and wait for the owner's decision;
 - 5c, restart after a modified-row break: #4824, built as `admin audit repair-row` (option B of
   the [ADR draft](../adr-draft-audit-modified-row-repair.md)). A modified row with no original
   copy, or no signed pin for its hash, stays `BROKEN`.
-- 5a and 5b, no audit high-water witness on PostgreSQL: #5016. Today a restore of the whole
+- 5a and 5b, no audit high-water witness on PostgreSQL: #5016, remaining work #5249. Today a restore of the whole
   PostgreSQL database to an earlier point while no server runs reads `VALID` in `audit verify`;
   `accept-loss --anchor-dir` reads a directory of `export-checkpoint` files the operator fills
   (accept-loss drill step 6 runs on PostgreSQL), and `admin restore --anchor-dir` reads it too
   (an archive behind the newest anchor is refused without `--allow-rollback`).
   Design: [ADR-127](../adr-127-published-audit-anchors-rollback-detection.md) (Accepted) and,
   for `admin restore` and `accept-loss`,
-  [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) (the restore reader is its
-  next step).
+  [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) (both readers are built).
+  Not built: server publication of anchors and the server's read at start (#5249), so with every
+  server stopped nothing notices a rollback unless the operator passes the anchor directories.
