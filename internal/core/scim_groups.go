@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"runtime/debug"
 	"slices"
 
@@ -763,17 +764,32 @@ func (c *KeyorixCore) DeprovisionSCIMGroup(ctx context.Context, actorID, groupID
 }
 
 // scimRemovalsGuard is the last-admin guard a SCIM membership change runs for
-// each member it removes (global and project), read through st: before the
+// the members it removes (global and project), read through st: before the
 // write transaction on c.storage, and again inside it through tx
 // (withGroupProjectAdminGuardLocks' fence, NAMEDLOCK-OVERLAP-2).
+//
+// #5308: the removals are checked together, not one by one. A per-member check
+// still counts the request's other removed members as surviving holders, so one
+// PATCH or PUT removing every member of the last admin group passed each check
+// and left no admin. Excluding all of them in one resolution is never weaker
+// than the per-member checks: the surviving holder set only shrinks as more
+// members are excluded.
 func scimRemovalsGuard(groupID uint, removals []uint) func(ctx context.Context, st storage.Storage) error {
 	return func(ctx context.Context, st storage.Storage) error {
-		for _, id := range removals {
-			if err := guardLastGlobalAdminMembershipOn(ctx, st, id, groupID); err != nil {
-				return err
-			}
-			if err := guardLastProjectAdminGroupMembershipOn(ctx, st, id, groupID); err != nil {
-				return err
+		if len(removals) == 0 {
+			return nil
+		}
+		if err := guardLastGlobalAdminMembershipsOn(ctx, st, removals, groupID); err != nil {
+			return err
+		}
+		projectIDs, err := projectAdminScopesHeldByGroupOn(ctx, st, groupID)
+		if err != nil {
+			return err
+		}
+		removed := func(gID, uID uint) bool { return gID == groupID && slices.Contains(removals, uID) }
+		for _, projectID := range slices.Sorted(maps.Keys(projectIDs)) {
+			if err := guardProjectAdminSurvivesGroupChangeOn(ctx, st, projectID, nil, removed); err != nil {
+				return fmt.Errorf("refusing to remove users %v from group %d: %w", removals, groupID, err)
 			}
 		}
 		return nil
