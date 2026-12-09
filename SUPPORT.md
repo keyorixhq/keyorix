@@ -9,8 +9,13 @@ For reporting a vulnerability, see [SECURITY.md](SECURITY.md).
 
 **Keyorix has not yet declared a support period.** Releases before v1.0 are
 development releases. They do not carry a declared support period, a Declaration of
-Conformity, or a CE marking, and they are not offered as products placed on the EU
-market.
+Conformity, or a CE marking, and they are not designated releases.
+
+The CRA reporting duty (Article 14, applicable since 11 September 2026) does not wait
+for 1.0: we report actively exploited vulnerabilities and severe incidents for every
+public release that can be downloaded in the EU, pre-1.0 tags included, through the ENISA
+Single Reporting Platform. This is the vendor's working position and has had no legal
+review. See [SECURITY.md](SECURITY.md#reporting-a-vulnerability).
 
 Pre-1.0, the security fix rules are in the table in
 [SECURITY.md](SECURITY.md#supported-versions-pre-10). In short: fixes of every

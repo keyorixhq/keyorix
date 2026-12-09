@@ -2,7 +2,7 @@
 
 **Status: script ready. No tabletop has been held.** This page is a facilitator script
 and a blank record. Do not fill in the record table, or say in any other document that
-the exercise took place, until it has been run. Facilitator: Andrei `[VENDOR TO CONFIRM. Proposed: Andrei facilitates and keeps the record; a named backup or counsel joins as observer when one exists]`.
+the exercise took place, until it has been run. Facilitator: Andrei, who also keeps the record; a second person joins as observer when one exists.
 
 Plan under test: [`incident-response.md`](incident-response.md), mainly scenario B
 (compromised signing key), the yank-or-supersede decision, and the notification section.
@@ -34,9 +34,10 @@ custody will then be about the decision that is missing, which is still a valid 
 
 ## Setup
 
-- **Duration:** 75 to 90 minutes. **Who:** Andrei and, if they exist, the backup person
-  `[VENDOR TO CONFIRM: named backup. Proposed: none named; play each hat in turn]`. Counsel for the injects marked (counsel). If you
-  are alone, play each hat in turn and write down which hat made each decision.
+- **Duration:** 75 to 90 minutes. **Who:** Andrei; there is no named backup and no
+  counsel yet, so the injects marked (counsel) are answered by Andrei as the vendor's
+  working position, no legal review. Play each hat in turn and write down which hat made
+  each decision.
 - **Rules:** answer from what you could actually see and do on the day. If a step needs a
   document, a key, a contact or a permission you cannot name, that is a finding. Use the
   real plan; do not improvise a better one.
@@ -208,5 +209,5 @@ Date held: ____  Facilitator: ____  Participants and hats: ____
 | Could the roles be filled on the day? (names of backup) | |
 | Was every contact and key location findable without help? | |
 | Which target in the plan was too slow or missing? | |
-| Which `[VENDOR TO CONFIRM]` item blocked a decision? | |
+| Which open decision blocked the exercise? | |
 | Plan changes made as a result (PR links) | |
