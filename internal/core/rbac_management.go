@@ -481,9 +481,19 @@ func (c *KeyorixCore) SetUserRoles(ctx context.Context, actorID, userID uint, ro
 	// self-replacement rules, the two-commit retry semantics its tests pin), and the
 	// router's global gate is a transport policy on top of it. The differential
 	// classifies user.roles.set coreGateExcluded (server/authzdiff).
-	return c.replaceUserRoleSet(ctx, roleSetReplace{
-		actorID: actorID, userID: userID, scope: scope, actorIsMachine: actorIsMachine, want: roleIDs,
-	})
+	r := roleSetReplace{actorID: actorID, userID: userID, scope: scope, actorIsMachine: actorIsMachine, want: roleIDs}
+	// OCT-2 P03: the target must exist. Without this, lockUserRowsOn ignores a
+	// missing user and the additions were written for a user id nobody holds. The
+	// ceiling is judged first, so a request the actor could not make anyway is
+	// refused the same way for a missing user as for an existing one;
+	// replaceUserRoleSet judges it again before reading the target's roles.
+	if err := c.requireGranterHoldsRoleSet(ctx, r, dedupeUints(roleIDs)); err != nil {
+		return err
+	}
+	if err := c.requireGrantTargetExists(ctx, userID); err != nil {
+		return err
+	}
+	return c.replaceUserRoleSet(ctx, r)
 }
 
 // sodGrantLockKey is the WithNamedLock key for every role-grant path guarded by the
