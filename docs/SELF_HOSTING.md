@@ -104,10 +104,17 @@ docker compose run --rm backend ./keyorix-server admin recovery-key rotate
 docker compose start backend
 ```
 
-This prints a 256-bit key **exactly once** — save it somewhere durable and
-separate from this host (a password manager, not a file next to `.env`). It is
-never written to a log file or the audit chain in plaintext, and losing it
-means running the command again (which invalidates the old key). See
+This prints a 256-bit key **exactly once**. Keep it:
+
+- offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+- air-gapped site: removable media in a safe, two copies in different places
+- never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+Keyorix never writes it to a log file or the audit chain in plaintext, but the
+container log keeps what a `docker compose run` command prints: with a log
+driver that ships logs off the host, add `--recipient <age1pq1...>` (the key is
+then printed only age-encrypted). Losing the key means running the command
+again (which invalidates the old key). See
 `docs/design-b2-recover-admin.md` for the full design.
 
 `recover-admin` leaves a deliberate block alone: an account that is `suspended` (an admin's
