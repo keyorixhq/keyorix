@@ -53,6 +53,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
+	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/storage"
 )
 
@@ -413,7 +414,7 @@ func recordRestoreEvents(cfg *config.Config, journalPath string, j restorejourna
 // a mark leaves no witness; the server's next checkpoint writes it. A re-run
 // (--recover) finds the witness already reset and moves nothing.
 func resetWitnessAfterOverride(j restorejournal.Journal) (aside string, err error) {
-	cur, err := os.ReadFile(j.WitnessPath)
+	cur, err := secretenv.ReadRegularFile("rollback-protection witness", j.WitnessPath)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
