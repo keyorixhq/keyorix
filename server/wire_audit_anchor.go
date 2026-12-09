@@ -8,6 +8,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditanchor"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
 )
 
 // wireAuditAnchorPublication turns on audit.anchor_publication.dir (ADR-127
@@ -22,7 +23,9 @@ func wireAuditAnchorPublication(cw *coreWiring) error {
 	if dir == "" {
 		return nil
 	}
-	warning, err := auditanchor.CheckAtStart(dir)
+	checkCtx, checkCancel := context.WithTimeout(context.Background(), core.AuditAnchorReadCeiling)
+	warning, err := auditanchor.CheckAtStart(checkCtx, dir, core.AuditAnchorIOTimeout)
+	checkCancel()
 	if err != nil {
 		return err
 	}
@@ -35,7 +38,9 @@ func wireAuditAnchorPublication(cw *coreWiring) error {
 		return nil
 	}
 	cw.core.SetAuditAnchorPublisher(auditanchor.New(dir))
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// The catch-up reads the whole directory again: the read's own ceiling,
+	// plus the 30s the database steps had before.
+	ctx, cancel := context.WithTimeout(context.Background(), core.AuditAnchorReadCeiling+30*time.Second)
 	defer cancel()
 	if err := cw.core.StartAuditAnchorPublication(ctx); err != nil {
 		return fmt.Errorf("%s: %w", config.AuditAnchorPublicationSettingName, err)

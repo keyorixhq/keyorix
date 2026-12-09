@@ -132,8 +132,8 @@ func azureMeteredClient(t testing.TB, srv *httptest.Server, nm *resguard.NetMete
 // the CORRECT retry config (RetryDelay 1 ms, MaxRetryDelay 1 ms) and asserts that
 // no fuzzed (status, body) can drive the metered backoff above a calibrated,
 // input-size-INDEPENDENT ceiling (sleep_ns in ModeAbsolute), nor leak goroutines/
-// fds, nor dial a non-loopback host. The SDK-bug demonstration (RetryDelay -1 ->
-// 60 s intended backoff) is the separate TestResguardAzureSleepRedGreen.
+// fds, nor dial a non-loopback host. The long-backoff demonstration (RetryDelay
+// 30 s -> ~90 s intended backoff) is the separate TestResguardAzureSleepRedGreen.
 func FuzzResguardAzureConnectorResponse(f *testing.F) {
 	f.Add(200, []byte(`{"value":"s3cr3t","id":"https://v.vault.azure.net/secrets/db/abc123"}`))
 	f.Add(500, []byte(``))          // retriable -> exercises the metered backoff

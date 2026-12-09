@@ -39,6 +39,25 @@ type AuditAnchorPublisher interface {
 	// AnchorPublished reports whether the file a would be published as exists.
 	AnchorPublished(ctx context.Context, a AuditAnchor) (bool, error)
 	// ReadAuditAnchors reads every `*.json` entry. A directory that is missing
-	// or cannot be read is an error, never an empty list.
+	// or cannot be read is an error, never an empty list. It calls
+	// ReportAuditAnchorReadProgress(ctx) after the listing and after each
+	// entry: the server gives up on a read that reports no progress for its
+	// bound, not on one that is merely long (a large directory).
 	ReadAuditAnchors(ctx context.Context) ([]AuditAnchorFile, error)
+}
+
+type auditAnchorReadProgressKey struct{}
+
+// WithAuditAnchorReadProgress returns ctx carrying fn, which
+// ReportAuditAnchorReadProgress calls.
+func WithAuditAnchorReadProgress(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, auditAnchorReadProgressKey{}, fn)
+}
+
+// ReportAuditAnchorReadProgress tells the caller of ReadAuditAnchors that the
+// read moved on (a no-op when ctx carries no progress function).
+func ReportAuditAnchorReadProgress(ctx context.Context) {
+	if fn, ok := ctx.Value(auditAnchorReadProgressKey{}).(func()); ok && fn != nil {
+		fn()
+	}
 }

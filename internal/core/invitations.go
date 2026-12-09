@@ -94,8 +94,10 @@ func (c *KeyorixCore) RequireGranterHoldsRolePermissions(ctx context.Context, ac
 // requireAccessRequestAuthorityAt's) refusal when the actor resolved fine but holds
 // no admin role. A failure to resolve the actor's roles is a different error, so a
 // caller that hides the refusal (ApproveSecretAccessRequest) can still let a
-// storage failure through as one.
-var errAdminAuthorityRequired = errors.New("admin authority is required")
+// storage failure through as one. It is a typed refusal (#5313): it matches
+// ErrPermissionDenied, so a transport that surfaces it answers 403 /
+// PermissionDenied, not 500 / Internal; callers still compare it by identity.
+var errAdminAuthorityRequired = newPermissionSentinel("admin authority is required")
 
 // requireAdminAuthorityAt refuses unless actorID holds an admin role (adminRoleNames)
 // directly assigned at the given project scope (0 = global). The shared primitive

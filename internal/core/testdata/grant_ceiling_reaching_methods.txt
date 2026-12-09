@@ -23,7 +23,6 @@ InviteToProject
 InviteToProjectWithLink
 IssueMachineToken
 RequireGranterHoldsRolePermissions
-RequireMachinePrivilegeCeiling
 RestoreEnvironment
 RestoreGroup
 RestoreProject

@@ -69,6 +69,15 @@ func (c *KeyorixCore) replaceUserRoleSet(ctx context.Context, r roleSetReplace) 
 	if err := c.requireGranterHoldsRoleSet(ctx, r, r.want); err != nil {
 		return err
 	}
+	// OCT-2 P03: the target must exist, for every caller (SetUserRoles,
+	// SetProjectMemberRole). lockUserRowsOn ignores a missing user, so without this
+	// the additions were written for a user id nobody holds: a soft-deleted user got
+	// the grant back on restore, an unused id passed it to a future account. Judged
+	// after the ceiling, so an actor who may not make the request is refused alike
+	// for a missing and an existing user (OWNERSHIP-ORACLE-1).
+	if err := c.requireGrantTargetExists(ctx, r.userID); err != nil {
+		return err
+	}
 	current, err := c.storage.GetUserRoleIDsExact(ctx, r.userID, r.scope)
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)

@@ -8,15 +8,14 @@ import (
 	"time"
 )
 
-// Azure/azure-sdk-for-go#28052: azcore's NewResponseError pretty-prints a nested JSON error
-// body eagerly (json.Indent), so a 40 KB body with 20,000 nested arrays costs ~600 MB. The
-// resguard budget cannot see this (its per-byte allowance is calibrated on tiny seeds), so
-// this test pins the behaviour explicitly.
+// Azure/azure-sdk-for-go#28052: azcore's NewResponseError pretty-printed a nested JSON error
+// body eagerly (json.Indent), so a 40 KB body with 20,000 nested arrays cost ~600 MB. Fixed in
+// azcore v1.24.1 (#28096). The resguard budget cannot see this kind of cost (its per-byte
+// allowance is calibrated on tiny seeds), so these tests pin the behaviour explicitly.
 
 const (
 	nestedErrDepth = 20000
-	flatErrCeiling = 5 << 20   // a flat 40 KB error body must stay under 5 MB
-	nestedErrFloor = 100 << 20 // the unfixed SDK allocates well above this (observed ~600 MB)
+	flatErrCeiling = 5 << 20 // a flat 40 KB error body must stay under 5 MB
 )
 
 func errorBodyAlloc(t *testing.T, depth int) uint64 {
@@ -55,13 +54,11 @@ func TestAzcoreFlatErrorBodyIsCheap(t *testing.T) {
 	}
 }
 
-// Documents the unfixed upstream behaviour. When this FAILS, azcore has been fixed:
-// delete this test, keep TestAzcoreFlatErrorBodyIsCheap, and assert the nested case
-// stays under flatErrCeiling instead.
-func TestAzcoreNestedErrorBodyStillAmplifies(t *testing.T) {
-	got := errorBodyAlloc(t, nestedErrDepth)
-	if got < nestedErrFloor {
-		t.Fatalf("nested error body allocated only %d bytes (< %d): azcore #28052 looks fixed; "+
-			"flip this test into a no-amplification assertion", got, nestedErrFloor)
+// Regression guard for the upstream fix (Azure/azure-sdk-for-go#28096, azcore v1.24.1): the
+// nested body must now cost about as little as a flat one.
+func TestAzcoreNestedErrorBodyIsCheap(t *testing.T) {
+	if got := errorBodyAlloc(t, nestedErrDepth); got > flatErrCeiling {
+		t.Fatalf("nested error body allocated %d bytes, want <= %d: azcore amplification (#28052) is back",
+			got, flatErrCeiling)
 	}
 }
