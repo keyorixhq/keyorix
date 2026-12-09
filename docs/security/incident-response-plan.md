@@ -4,10 +4,12 @@
 Owner: Andrei Beshkov. Review: after every tabletop and every real SEV1/SEV2, and at
 least once a year. Exercise log: [`tabletop-1.md`](tabletop-1.md).
 
-Every legal or regulatory statement in this plan is a **draft marked
-`CONFIRM WITH COUNSEL`**. Deadlines, thresholds and who must be notified are *facts to
-confirm* (section 7), not assertions. Do not rely on them, or quote them to a
-customer or regulator, until counsel has confirmed them.
+Every legal or regulatory statement in this plan is a **working position of the vendor,
+with no legal review** (see "How to read this" in
+[`../operations/incident-response.md`](../operations/incident-response.md)). Deadlines,
+thresholds and who must be notified are *facts to confirm* (section 7), not assertions.
+Do not quote them to a customer or regulator as legal advice; ask counsel once one is
+engaged.
 
 This plan covers incidents in **Keyorix's own operation**: our source repository, CI
 and release pipeline, signing and publishing, company accounts and laptops, and any
@@ -19,21 +21,23 @@ It does **not** cover incidents inside a customer's own Keyorix deployment. Keyo
 self-hosted with no telemetry and no phone-home, so we have no access to a customer's
 instance, secrets or audit log. A customer's incident is the customer's to run; our
 role there is support and, if the root cause is a Keyorix defect, a vulnerability
-response (section 8.4). `CONFIRM WITH COUNSEL`: whether any pilot or hosted
-arrangement makes Keyorix a processor of personal data, which changes this.
+response (section 8.4). Working position (no legal review): whether any pilot or hosted
+arrangement makes Keyorix a processor of personal data is open, and would change this.
 
 ## 1. Roles
 
-Keyorix is a small team: a founder plus cofounders, no on-call rota, no security
-staff. One person will often hold several roles. What must hold regardless:
+Keyorix is one person today (Andrei): no investors, no payroll, no on-call rota, no
+security staff, no deputy and no outside counsel yet (see "How to read this" in
+[`../operations/incident-response.md`](../operations/incident-response.md)). One person
+holds every role. What must hold regardless:
 
 | Role | Does | Default | Deputy |
 |---|---|---|---|
-| **Incident Commander (IC)** | Declares the incident and severity, owns decisions, keeps the clock | Andrei | [cofounder A] |
-| **Technical lead** | Contains, investigates, fixes; owns evidence handling | Andrei, or whoever knows the affected system | [cofounder B] |
-| **Communications lead** | Writes and sends customer, researcher and regulator messages after IC approval | [cofounder A] | Andrei |
-| **Scribe** | Keeps the timeline (UTC, one line per event or decision) | Anyone who is **not** the technical lead | [cofounder B] |
-| **Counsel** | Confirms notification duties and wording | External counsel `[firm, contact: CONFIRM]` | none |
+| **Incident Commander (IC)** | Declares the incident and severity, owns decisions, keeps the clock | Andrei | none; one person holds all roles |
+| **Technical lead** | Contains, investigates, fixes; owns evidence handling | Andrei | none; one person holds all roles |
+| **Communications lead** | Writes and sends customer, researcher and regulator messages after IC approval | Andrei | none; one person holds all roles |
+| **Scribe** | Keeps the timeline (UTC, one line per event or decision) | Andrei, as a text file | none; one person holds all roles |
+| **Counsel** | Confirms notification duties and wording | none yet | none |
 
 Rules for a team this size:
 
@@ -43,10 +47,11 @@ Rules for a team this size:
    person can be reached within 30 minutes. Otherwise write down that you were alone.
 3. **Two-person rule for irreversible, outward-facing actions:** withdrawing a release,
    publishing an advisory, notifying a regulator, rotating a signing identity. The IC
-   proposes, a second person (a cofounder, or counsel) confirms in writing. If nobody
-   can be reached within the response target, the IC acts and records why.
-4. **Out of reach.** If the IC cannot be reached in 1 hour for a SEV1, the deputy
-   becomes IC. Every role holder keeps the contact sheet (below) offline.
+   proposes, a second person confirms in writing if one exists. If nobody can be reached
+   within the response target (today that is always the case), the IC acts and records
+   why: a single-person incident.
+4. **Out of reach.** There is no deputy. The contact sheet (below) is kept in the private
+   repository and as an offline encrypted copy.
 5. Do not discuss the incident on a channel that the suspected compromise may touch
    (company chat or email, if those are in scope). Use the out-of-band channel named
    in the contact sheet.
@@ -96,18 +101,16 @@ check, a failing `verify-audit`, a teammate noticing something odd.
 - Mailbox and GitHub private reports: acknowledge within 48 hours (public
   commitment). Treat a report that describes a live compromise as SEV1/SEV2 and ignore
   the 48-hour target; the IC replies the same hour.
-- **Response times for a pilot customer are not stated in this plan.** The acknowledgement
-  time for a pilot's security issue, the response time for a pilot defect, the named
-  contact, the backup contact and the escalation path are Andrei's to set in the pilot plan:
-  `[VENDOR TO CONFIRM: pilot security-issue acknowledgement time; pilot defect response time;
-  named contact; backup contact; escalation path. Proposed: acknowledge a pilot security issue
-  within 1 business day and give a first response to a pilot defect within 2 business days
-  (Spanish business days); named contact Andrei at security@keyorix.com; backup contact none
-  until one is named; escalation: no acknowledgement in the stated time, the pilot calls the
-  emergency number written into the pilot agreement]`. Until they are confirmed, do not quote a
-  pilot time to anyone. The only published commitments are the ones in
-  [`SECURITY.md`](../../SECURITY.md): acknowledge within 48 hours, initial assessment within
-  7 days, fix within 90 days.
+- **Response times for a pilot customer** (vendor's working position, best effort, not a
+  guarantee, never quoted in a contract): acknowledge a pilot's security issue within 1
+  business day; give a first response to a pilot defect within 2 business days (Spanish
+  business days); for an actively exploited vulnerability, mitigation or workaround
+  guidance within 24 hours of confirmation and a fixed release within 7 days. Named
+  contact: Andrei at security@keyorix.com; backup contact: none, one person holds all
+  roles. Escalation: if there is no acknowledgement in the stated time, the pilot calls the
+  emergency number written into the pilot agreement. The only published commitments are
+  the ones in [`SECURITY.md`](../../SECURITY.md): acknowledge within 48 hours, initial
+  assessment within 7 days, fix within 90 days.
 - **Open a private incident record** at declaration: one private document or
   private GitHub issue titled `INC-YYYY-MM-DD-<slug>` with severity, IC, start time
   (UTC), and the timeline. Keep it out of this public repository until disclosure.
@@ -139,10 +142,11 @@ Work top to bottom. Times are targets from declaration (T+0).
       (section 6).
 - [ ] List what was reachable and what was actually touched. Mark each "confirmed",
       "possible", "ruled out".
-- [ ] Decide customer notification (section 5) with the IC and counsel. If the answer
+- [ ] Decide customer notification (section 5) yourself as IC; record the reason and
+      "no legal review" (ask counsel only once one is engaged). If the answer
       is "probably yes", prepare the message now; do not wait for certainty.
-- [ ] Decide whether a regulatory clock has started (section 7). Ask counsel today,
-      not on day three.
+- [ ] Decide whether a regulatory clock has started (section 7). Decide in the first
+      hour, record the reason and "no legal review"; do not leave it to day three.
 - [ ] Set the next update time and tell the team.
 
 If a step cannot be done in the hour, write why in the timeline and move on.
@@ -151,7 +155,7 @@ If a step cannot be done in the hour, write why in the timeline and move on.
 
 Who we tell, in order: affected pilot and customer contacts → everyone who may have
 installed an affected artifact (public advisory) → the researcher, if there is one →
-regulators, if counsel confirms a duty (section 7).
+regulators, if you decide a duty exists (section 7; record "no legal review").
 
 - **Principle:** tell customers what to *do* first (which versions, which digests,
   which credentials to rotate, how to verify), then what happened. Keep a facts-only
@@ -163,12 +167,12 @@ regulators, if counsel confirms a duty (section 7).
 - **Draft the message in the record**, IC approves, a second person reads it for
   accuracy before it is sent.
 - **Contractual notice.** Pilot and commercial agreements may impose their own
-  incident-notice periods. `CONFIRM WITH COUNSEL` and check each signed agreement;
+  incident-notice periods. Working position, no legal review: check each signed agreement;
   the shortest period governs.
 - **Personal data.** If the incident involves personal data we hold (for example
   customer contact details, or a hosted service we operate), a GDPR notification
   analysis is required (section 7). Because the product has no telemetry, this will
-  usually be company data only. `CONFIRM WITH COUNSEL`.
+  usually be company data only (working position, no legal review).
 - **Researcher.** Keep the reporter informed; agree the disclosure date; credit them
   unless they decline ([`SECURITY.md`](../../SECURITY.md)).
 - **Do not** confirm or deny a compromise to the press or social media from this plan.
@@ -209,34 +213,40 @@ before it is changed or ages out.
      verifies it; the key is a shared secret). Hash each output file. Scripted steps:
      [`tabletop-2.md`](tabletop-2.md).
 3. **Retention clock.** GitHub's audit-log and Actions-log retention windows are
-   finite and plan-dependent. `[retention periods: CONFIRM against our plan]`. Export
-   at T+30 for a SEV1/SEV2 instead of assuming the data will be there later.
+   finite and plan-dependent. Export at declaration (and at T+30 at the latest for a
+   SEV1/SEV2) instead of assuming the data will be there later; the retention windows to
+   re-read are in [`../operations/incident-response.md`](../operations/incident-response.md)
+   section 5 step 1.
 4. **Do not clean up early.** Do not delete the malicious release, force-push over
    history, or remove a token's record until the exports are done and hashed. Hide or
    withdraw instead (section 8.3).
 5. **Legal hold.** Once a regulator or litigation is plausible, stop routine deletion of
-   related records. `CONFIRM WITH COUNSEL`.
-6. **Keep a copy of the final record for at least `[retention: CONFIRM WITH COUNSEL]`.**
+   related records. Working position, no legal review.
+6. **Keep a copy of the final record for at least 5 years after closure** (working
+   position, no legal review; see runbook section 9).
 
 ## 7. Notification clocks: FACTS TO CONFIRM
 
 > **Nothing in this section is advice or an assertion of what applies to Keyorix.** It
 > lists the regimes we believe may apply and the clocks we recall for them, so that
-> counsel can confirm or strike each line before the plan is adopted. Each row is
-> `CONFIRM WITH COUNSEL`. Citations are to be verified against the current official
-> text; they are from memory and may be wrong or out of date.
+> counsel can confirm or strike each line once one is engaged. Until then each row is a
+> working position with no legal review (see "How to read this" in
+> [`../operations/incident-response.md`](../operations/incident-response.md)).
+> Citations are to be verified against the current official text; they are from memory
+> and may be wrong or out of date.
 
 | Regime | Might apply because | Clock we believe exists (verify) | To confirm |
 |---|---|---|---|
 | **GDPR** | We hold personal data (customer contacts, staff, any hosted service) | Controller notifies the supervisory authority without undue delay and, where feasible, within 72 hours of becoming aware of a personal-data breach that is likely to result in a risk; processor notifies the controller without undue delay; data subjects if high risk (Arts. 33 and 34) | Are we a controller, a processor, or both, for any data? Which authority (Keyorix SL, Valencia: AEPD?). What counts as "aware". |
 | **NIS2** | Customers are essential/important entities and may push duties down by contract; we may ourselves be in scope as a provider | Early warning within 24 h, incident notification within 72 h, final report within one month, for significant incidents (Art. 23) | Is Keyorix SL itself an in-scope entity in Spain? Which CSIRT/authority? Do customers' contracts require us to support their reporting? |
 | **DORA** | Financial-sector customers using Keyorix as an ICT third-party service | Financial entities classify and report major ICT incidents on staged deadlines (initial, intermediate, final) set in delegated acts; ICT third-party providers must support them (Art. 19 and the technical standards) | Are we an ICT third-party service provider to any pilot customer? What do the contractual clauses require of us and by when? |
-| **CRA** | We are a manufacturer of a product with digital elements | Manufacturers notify actively exploited vulnerabilities and severe incidents affecting product security via a single reporting platform: early warning within 24 h, notification within 72 h; final report within 14 days after a corrective or mitigating measure is available (actively exploited vulnerability) or within one month after the 72 h notification (severe incident); applies since 11 September 2026 (Art. 14, 16, 71; read from the Official Journal in [`operations/incident-response.md`](../operations/incident-response.md) section 8). Procedure: [`cra-reporting-process.md`](cra-reporting-process.md) | Do pre-1.0 development tags count? (`SUPPORT.md` says they are not placed on the market. `SECURITY.md` currently states we operate under the CRA reporting regime: reconcile. Recommendation in the process document: report pre-1.0.) |
+| **CRA** | We are a manufacturer of a product with digital elements | Manufacturers notify actively exploited vulnerabilities and severe incidents affecting product security via a single reporting platform: early warning within 24 h, notification within 72 h; final report within 14 days after a corrective or mitigating measure is available (actively exploited vulnerability) or within one month after the 72 h notification (severe incident); applies since 11 September 2026 (Art. 14, 16, 71; read from the Official Journal in [`operations/incident-response.md`](../operations/incident-response.md) section 8). Procedure: [`cra-reporting-process.md`](cra-reporting-process.md) | Decided 2026-12-09: yes, report pre-1.0; `SECURITY.md` and `SUPPORT.md` agree (no legal review). See [DECISION] 3 in the process document. |
 | **Contracts** | Pilot / commercial agreements | Customer-specific notice periods | Read each signed agreement. |
 
-Practical rule until counsel responds: **treat the shortest clock in the table as
-running from the moment of awareness for any SEV1, and ask counsel within the first
-hour** whether any of them has actually started. Record the awareness time (section 4).
+Practical rule until counsel is engaged: **treat the shortest clock in the table as
+running from the moment of awareness for any SEV1, and decide yourself within the first
+hour** whether any of them has actually started; record the reason and "no legal
+review" (ask counsel only once one is engaged). Record the awareness time (section 4).
 It is cheaper to be told "no duty" than to discover a missed one.
 
 ## 8. Platform-specific cases
@@ -447,5 +457,6 @@ disclosed or agrees (`scripts/fuzzing/DISCLOSURE-TRIAGE.md`; embargo rule in
 - Open items before adoption (also in the PR): counsel confirmation of section 7; the
   contact sheet; the customer contact register; GitHub retention periods; the
   effect of `rotate-kek` on the backup-manifest signing key (checkpoints are verified, 8.1);
-  the pilot response times (section 3, `VENDOR TO CONFIRM`); deputy names; whether the hosted demo
-  is operated by Keyorix and what data it holds.
+  whether the hosted demo is operated by Keyorix and what data it holds. There are no
+  deputies and no counsel yet: see "How to read this" in
+  [`../operations/incident-response.md`](../operations/incident-response.md).
