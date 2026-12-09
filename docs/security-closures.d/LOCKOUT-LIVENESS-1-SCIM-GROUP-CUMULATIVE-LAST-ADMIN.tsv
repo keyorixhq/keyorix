@@ -1,0 +1,1 @@
+LOCKOUT-LIVENESS-1-SCIM-GROUP-CUMULATIVE-LAST-ADMIN	./internal/core	TestSCIMGroupCumulativeGuard_PatchRemovingAllGlobalAdminsRefused	default-ci	pending-merge	5308	One SCIM group PATCH/PUT removing every member of the last admin group passed the per-member last-admin guard. scimRemovalsGuard now excludes all removals of the request at once (global and project scope).
