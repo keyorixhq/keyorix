@@ -440,9 +440,9 @@ default mode, which echoes what is typed.
 |---|---|---|---|---|
 | 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | PASS (6.3) |
 | 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | PASS (6.3) |
-| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0, hidden on main (6.3) |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:193` -> `promptPassword`), not run on a pty |
 | 5.3.4 | the same | `Account password: ` | hidden | PASS (6.3) |
-| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0, PASS on main (6.3) |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptPassword`), not run on a pty |
 | 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | PASS (6.3) |
 | 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | PASS (6.3) |
 | 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | PASS (6.3) |
@@ -606,7 +606,7 @@ directory and all volumes were deleted afterwards.
 | # | Step (as pilot-install.md writes it) | Expected | Observed | Result |
 |---|---|---|---|---|
 | 6.1.1 | step 2 `init-secrets.sh`, `sudo chown root:<gid> secrets/*`; step 3 `audit_durability: strict` | files written, none printed | as expected | PASS |
-| 6.1.2 | step 4 `up -d` (PG 15, then PG 16) | backend healthy, `Admin bootstrap complete.` | healthy on both; `select version()` on the override run: `PostgreSQL 16.15`, `show ssl`: `on`; backend config `verify-full` | PASS |
+| 6.1.2 | step 4 `up -d` (PG 15, then PG 16) | backend healthy, `Admin bootstrap complete.` | healthy on both; `select version()` on the override run: `PostgreSQL 16.15` (the `postgres:16-alpine` container of this run; the native run in sections 1-4 used 16.16), `show ssl`: `on`; backend config `verify-full` | PASS |
 | 6.1.3 | step 5, in a pty (6.3) | MFA enrolled, own password set | exit 0 on each prompt walk | PASS |
 | 6.1.4 | step 7 `admin validate --posture` after step 5 | `No deviations found.` | PG 16: `No deviations found.`, exit 0. (Run before step 5 it listed one deviation, `admin-mfa`: the order of the page matters.) | PASS |
 | 6.1.5 | step 8 backup, `exec -T ... cat` out of the tmpfs | archive, audit anchor | `created backup archive /tmp/backup.tar.gz (80 table(s), 155 row(s), 2 key file(s))`; anchor `exported audit checkpoint (chained_events=17, head_id=17)` | PASS |
@@ -636,17 +636,17 @@ masked. The CLI and server named in each row are the ones that ran.
 
 | Row | Command, build | Prompt seen | Echo | Result |
 |---|---|---|---|---|
-| 5.3.1 | `keyorix login`, v0.97.0 | `Password:` | hidden | PASS (6.3) |
-| 5.3.2 | the same, MFA account | `Authenticator code (or an unused recovery code):` | hidden | PASS (6.3) |
-| 5.3.3, 5.3.4 | `mfa enroll`, `mfa activate`, v0.97.0 | `Enter TOTP code from your authenticator app:`, then `Account password:` | **TOTP code echoed**, password hidden | **FAIL on v0.97.0** (known, CLI-PROMPT-ECHO-1) |
-| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0, PASS on main (6.3) |
-| 5.3.6 | `change-password`, v0.97.0 | `Current password:`, `New password:`, `Confirm new password:` | hidden | PASS (6.3) |
-| 5.3.7 | `secret create --interactive`, v0.97.0 | `Secret value (hidden):` | hidden | PASS (6.3) |
-| 5.3.8 | `admin audit export-checkpoint-key --passphrase-stdin --output /tmp/k`, `docker compose run`, `main` image | `Master passphrase:` | hidden | PASS (6.3) |
-| 5.3.9 | `admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin`, `main` image | `Current master passphrase:`, `New master passphrase:`, `Confirm new master passphrase:` (this order) | hidden | PASS on main (6.3) |
+| 5.3.1 | `keyorix login`, v0.97.0 | `Password:` | hidden | PASS |
+| 5.3.2 | the same, MFA account | `Authenticator code (or an unused recovery code):` | hidden | PASS |
+| 5.3.3, 5.3.4 | `mfa enroll`, `mfa activate`, v0.97.0 | `Enter TOTP code from your authenticator app:`, then `Account password:` | **TOTP code echoed**, password hidden | **FAIL on v0.97.0** (known, CLI-PROMPT-ECHO-1); not run on a `main` build, hidden there by code only (`cli/cmd/mfa.go:193`) |
+| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptPassword`), not run on a pty |
+| 5.3.6 | `change-password`, v0.97.0 | `Current password:`, `New password:`, `Confirm new password:` | hidden | PASS |
+| 5.3.7 | `secret create --interactive`, v0.97.0 | `Secret value (hidden):` | hidden | PASS |
+| 5.3.8 | `admin audit export-checkpoint-key --passphrase-stdin --output /tmp/k`, `docker compose run`, `main` image | `Master passphrase:` | hidden | PASS |
+| 5.3.9 | `admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin`, `main` image | `Current master passphrase:`, `New master passphrase:`, `Confirm new master passphrase:` (this order) | hidden | PASS on main |
 | 5.3.9b | the same with a different confirmation | the three prompts | hidden | PASS: `Error: the two passphrases do not match; nothing was changed, run the command again`, exit 1 |
 | 5.3.9c | the same command on the **v0.97.0** server image | none | n/a | **FAIL (observed once)**: no prompt and no output at all (`docker logs` empty) for the 11 minutes the container was up, until I removed it. Not root-caused; the labels and the confirmation came with #5065, which `main` has. |
-| 5.3.10 | `keyorix login` and `admin audit export-checkpoint-key`, prompt left unanswered | `Password:` and `Master passphrase:` | n/a | PASS (6.3) |
+| 5.3.10 | `keyorix login` and `admin audit export-checkpoint-key`, prompt left unanswered | `Password:` and `Master passphrase:` | n/a | PASS |
 
 The `docker compose run` containers got a terminal because the driver's own pty was passed through; a
 cron job has none, which is why the backup lines in pilot-install.md use `exec -T`.
