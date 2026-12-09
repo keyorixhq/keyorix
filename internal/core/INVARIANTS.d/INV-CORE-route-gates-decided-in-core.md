@@ -12,7 +12,9 @@
   environment), `GrantSecretACL` and `RevokeSecretACL` (secrets.manage on the node),
   `UpdateRole`, `DeleteRole`, `AssignPermissionToRole` (roles.read + roles.write, global;
   `UpdateRole` also requires the actor to hold every permission it grants), `RestoreGroup`,
-  `AssignRoleToGroup`, `AddUserToGroup` (users.read + roles.assign, global),
+  `AssignRoleToGroup`, `AddUserToGroup` (users.read + roles.assign, global; also
+  `AssignGroupRoleWithExpiry`, the `expires_at` branch of the same POST
+  /groups/{id}/roles route),
   `CreateUserAudited` and `CreateUserWithAssignments` (users.read + users.write, global),
   `InviteGlobalWithLink` (users.write, global), `RestoreProject` (roles.assign at the
   project), `RevokeShare` (secrets.write at the secret's scope, after the
@@ -32,7 +34,8 @@
   `_ProjectsSharesInvitationsBulk`, `_UpdateRoleRequiresTheGrantedPermissions`, `_UpdateRolePermissionReadFaultAnswersRetry` (per op: a
   principal with a real grant short of the gate is refused with `ErrPermissionDenied`, an
   admitted one still succeeds; red before the gates),
-  `TestCoreGateParity_InternalPseudoActorIsExempt`, and the strict differential sweep
+  `TestCoreGateParity_InternalPseudoActorIsExempt`,
+  `TestCoreGateParity_AssignGroupRoleWithExpiry` (and `_Machine`), and the strict differential sweep
   (`server/authzdiff`), whose known-04 waiver is removed (its last row was bulk.suspend
   for a viewer holding a per-secret ACL write, closed by the project gate above:
   `TestSuspendProjectSecrets_ProjectGate`; its siblings resume.all, bulk.rename and
