@@ -1,1 +1,0 @@
-TestPostCommitAuditDiscardGuard_NoStaleExemption	internal/core/guards	#4718	new repo-wide guard: every docs/audit-discard-exempt.d row must still match a hit (#4718)
