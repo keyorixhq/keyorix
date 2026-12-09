@@ -324,7 +324,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	if err := refuseExistingKeySetManifest(cfg); err != nil {
 		return err
 	}
-	anchorDirs, err := readRestoreAnchorDirsFor(cfg, isPG, dbPath, targetKeyPaths)
+	anchorDirs, configuredAnchorDir, err := readRestoreAnchorDirsFor(cfg, isPG, dbPath, targetKeyPaths)
 	if err != nil {
 		return err
 	}
@@ -458,9 +458,12 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		for _, line := range anchors.lines {
 			fmt.Println(line)
 		}
+		if err := refuseEmptyConfiguredAnchorDir(configuredAnchorDir, stagingDir, manifest); err != nil {
+			return err
+		}
 	case isPG:
 		fmt.Println("no anchor directory read: on PostgreSQL only the witness file a restore leaves in the key directory and the destination database " +
-			"are compared with this archive; pass --anchor-dir with the directory your export-checkpoint runs fill")
+			"are compared with this archive; set audit.anchor_publication.dir, or pass --anchor-dir with the directory your export-checkpoint runs fill")
 	}
 	rollbackCheck, err := checkRollbackProtectionAnchored(highWaterEncoded, identityPath, destinationFloor, archiveRaw, newerSubstantive, anchors)
 	if err != nil {
