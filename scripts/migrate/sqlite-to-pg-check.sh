@@ -38,7 +38,7 @@
 #   MIGRATE_AUDIT_EVENTS=10000   number of recent audit events to seed (>= 10000)
 #   DRILL_KEEP=1                 keep the work area (see scripts/drills/lib.sh)
 set -euo pipefail
-# shellcheck source=../drills/lib.sh
+# shellcheck disable=SC1091 # dynamic path (dirname of BASH_SOURCE); scripts/drills/lib.sh is linted on its own
 source "$(dirname "${BASH_SOURCE[0]}")/../drills/lib.sh"
 
 : "${MIGRATE_PG_DSN_FILE:?set MIGRATE_PG_DSN_FILE to a file holding the URL of an EMPTY PostgreSQL database}"
@@ -64,9 +64,9 @@ MC="$DRILL_DIR/bin/migratecheck"
 # the 30 s step of the last login on the source is correctly refused). scripts/drills/lib.sh keeps one
 # "last code" for the whole run, which is not enough with two accounts; this replaces it.
 totp_fresh() {
-    local secret="$1" f code last i
+    local secret="$1" f code last
     f="$DRILL_DIR/.last-totp.$(printf '%s' "$secret" | shasum | cut -c1-12)"
-    for i in $(seq 1 40); do
+    for _ in $(seq 1 40); do
         code="$(totp "$secret")"
         last="$(cat "$f" 2>/dev/null || true)"
         if [ "$code" != "$last" ]; then
