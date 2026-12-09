@@ -94,6 +94,15 @@ jobs:
       # cross-compile, per-binary SBOMs, verify-sbom-links, and checksums.txt
       # generation are exactly what broke for v0.95.0, and none of it needs a
       # signing key or GitHub Release to exercise.
+      # `make release` refuses to build without an update key and a license key (trust-keys-check,
+      # TRUST-KEYS-EMBED-1). The dry run is not a real release, so it signs nothing and needs no real
+      # key: it gets two throwaway PUBLIC keys generated here (random 32 bytes, different per purpose,
+      # never reused, no private half exists). The real release job reads deploy/trust/*.pub instead.
+      - name: Throwaway trust keys for the dry run (public halves only, not production)
+        run: |
+          echo "TRUST_UPDATE_KEYS=dryrun-update=$(head -c 32 /dev/urandom | base64)" >> "$GITHUB_ENV"
+          echo "TRUST_LICENSE_KEYS=dryrun-license=$(head -c 32 /dev/urandom | base64)" >> "$GITHUB_ENV"
+
       - name: Cross-compile release binaries + SBOMs (dry run)
         run: make release VERSION=v0.0.0-dryrun
 
