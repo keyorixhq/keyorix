@@ -78,10 +78,11 @@ Russian.
 We follow coordinated disclosure: we'll agree a disclosure timeline with you,
 credit you in the advisory unless you prefer otherwise, and publish a fix and
 advisory together. As an EU vendor we operate under the EU Cyber Resilience Act
-reporting regime (Article 14, applicable since 11 September 2026): we report actively
-exploited vulnerabilities and severe incidents for every public release that can be
-downloaded in the EU, pre-1.0 tags included, through the ENISA Single Reporting
-Platform. This is the vendor's working position and has had no legal review.
+reporting regime (Article 14, applicable since 11 September 2026): we will report
+actively exploited vulnerabilities and severe incidents for every public release that
+can be downloaded in the EU, pre-1.0 tags included, through the ENISA Single Reporting
+Platform (registration in progress). This is the vendor's working position and has had
+no legal review.
 
 ### Scope
 
@@ -179,8 +180,9 @@ Keyorix server runs **entirely within your perimeter**:
 - Session tokens, personal access tokens and machine tokens are stored only as
   SHA-256 hashes, never in plaintext, and API client secrets are stored hashed
   too. TOTP shared secrets cannot be hashed and are encrypted at rest.
-- Every secret access and every administrative action is written to an append-only
-  audit log in your database.
+- Every secret access and every administrative action is written to a hash-chained,
+  tamper-evident audit log in your database (an administrator can run an explicit,
+  audited purge of old events; see `docs/compliance/AUDIT-LOG-PROVISIONS.md`).
 - RBAC is enforced at the API level, not the UI.
 
 What Keyorix never does: open outbound connections to us, embed third-party
