@@ -276,6 +276,67 @@ func IsSCIMManaged(user *models.User) bool {
 	return scimOwned(user)
 }
 
+// SetSCIMOffboardingProviders sets the SSO providers whose `sso:` accounts SCIM may
+// deactivate and delete (sso.providers[].scim_offboarding, JIT-OFFB-SCIM-ADOPT-1).
+// Set once at startup from config, independent of the provider's discovery, so an IdP
+// that was unreachable at boot can still offboard. A name containing ':' is ignored:
+// it would make the "sso:<provider>:" prefix match another provider's accounts.
+func (c *KeyorixCore) SetSCIMOffboardingProviders(names []string) {
+	set := make(map[string]bool, len(names))
+	for _, n := range names {
+		if n != "" && !strings.Contains(n, ":") {
+			set[n] = true
+		}
+	}
+	c.scimOffboardingProviders = set
+}
+
+// scimOffboardingProvider returns the provider of an `sso:` account whose provider
+// opted in to SCIM offboarding, and false for every other account (SCIM-owned, native,
+// or an `sso:` account of a provider that did not opt in).
+func (c *KeyorixCore) scimOffboardingProvider(user *models.User) (string, bool) {
+	for p := range c.scimOffboardingProviders {
+		if strings.HasPrefix(user.ExternalID, ssoExternalID(p, "")) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// scimMayOffboard is the deactivate/delete-only predicate next to scimOwned: SCIM may
+// deactivate (active=false) or delete user when SCIM owns it, or when it is an `sso:`
+// account of a provider with scim_offboarding on. Only UpdateSCIMUser's active=false
+// transition and DeprovisionSCIMUser use it; every attribute edit, a reactivation and
+// group membership still require scimOwned, so a SCIM token can disable such an
+// account but never rebind or take it over (the reason for #3493).
+func (c *KeyorixCore) scimMayOffboard(user *models.User) bool {
+	if scimOwned(user) {
+		return true
+	}
+	_, ok := c.scimOffboardingProvider(user)
+	return ok
+}
+
+// SCIMVisible reports whether the SCIM read endpoints (GET by id, the userName filter)
+// may return user: a SCIM-owned account, or an account SCIM may offboard, so the IdP
+// can find the id it deactivates. The unfiltered list stays SCIM-owned only.
+func (c *KeyorixCore) SCIMVisible(user *models.User) bool {
+	return c.scimMayOffboard(user)
+}
+
+// scimSSODeactivationOnly decides a SCIM update of an `sso:` account SCIM may offboard
+// (scimMayOffboard true, scimOwned false). Only active=false passes. A PUT carries the
+// whole resource, so an email equal to the stored one (case-folded) and any displayName
+// are accepted and not written; a different email is refused, because the IdP then
+// describes another account than this one, and anything else (no active, active=true)
+// is refused as before.
+func scimSSODeactivationOnly(user *models.User, email *string, active *bool) bool {
+	if active == nil || *active {
+		return false
+	}
+	return email == nil || *email == "" || strings.EqualFold(*email, user.Email)
+}
+
 // UpdateSCIMUser applies a SCIM Replace/PATCH to a user: displayName, email, and the
 // active flag. Deactivation marks the account deprovisioned (blocks login, terminates
 // sessions); activation clears only a prior SCIM deactivation. An admin security
@@ -308,8 +369,15 @@ func (c *KeyorixCore) UpdateSCIMUser(ctx context.Context, actorID, id uint, disp
 	if err != nil {
 		return nil, scimLookupErr(err)
 	}
+	// ssoOffboard: an sso: account of a provider with scim_offboarding on, and the
+	// request is a plain deactivation. Its email and displayName are never written.
+	var ssoOffboard string
 	if !scimOwned(target) {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), ErrNotSCIMManaged)
+		p, ok := c.scimOffboardingProvider(target)
+		if !ok || !scimSSODeactivationOnly(target, email, active) {
+			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), ErrNotSCIMManaged)
+		}
+		ssoOffboard, displayName, email = p, nil, nil
 	}
 	// Refuse an email that collides with a DIFFERENT user (#336). Checked up front
 	// (against id, not a pre-fetched struct) since it targets a DIFFERENT user's row
@@ -380,6 +448,9 @@ func (c *KeyorixCore) UpdateSCIMUser(ctx context.Context, actorID, id uint, disp
 		var serr error
 		settle, serr = c.auditedByDirection(ctx, !revocation, func(tx storage.Storage, tgt auditTarget) error {
 			dn, em, desc := displayName, email, "SCIM updated user %d"
+			if ssoOffboard != "" {
+				desc = "SCIM deactivated user %d (sso provider " + strings.ReplaceAll(ssoOffboard, "%", "%%") + ", scim_offboarding)"
+			}
 			// The email half is decided on the row lock, not on the read above: an email
 			// the stored row already has is no change, any other one is commit 2
 			// (REVIEW-3482B B3). fn may run twice: split is recomputed here.
@@ -507,7 +578,10 @@ func (c *KeyorixCore) scimUpdateUserTx(ctx context.Context, tx storage.Storage, 
 	if err != nil {
 		return nil, false, nil, err
 	}
-	if !scimOwned(user) {
+	// The authoritative ownership decision on the locked row: SCIM-owned, or an sso:
+	// account SCIM may offboard and the request is only active=false (UpdateSCIMUser
+	// cleared its email and displayName).
+	if !scimOwned(user) && (!c.scimMayOffboard(user) || displayName != nil || email != nil || active == nil || *active) {
 		return nil, false, nil, storage.ErrUserNotFound
 	}
 	// Captured before mutation so we only call SetAccountState when the state actually
@@ -721,7 +795,8 @@ func (c *KeyorixCore) GuardLastAdminDeactivation(ctx context.Context, targetID u
 // terminates sessions) and soft-deletes the record, so the account is recoverable
 // within the retention window rather than hard-destroyed. Refuses a target that
 // isn't SCIM-managed (scimOwned) — a valid SCIM token must not be able to
-// deprovision an arbitrary native account it never provisioned.
+// deprovision an arbitrary native account it never provisioned — unless it is an
+// sso: account of a provider with scim_offboarding on (scimMayOffboard).
 func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint) error {
 	// Best-effort pre-check only (matching UpdateSCIMUser's identical pre-fetch, #120):
 	// the authoritative scimOwned decision is re-made below against the fresh,
@@ -730,7 +805,7 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 	if err != nil {
 		return scimLookupErr(err)
 	}
-	if !scimOwned(precheck) {
+	if !c.scimMayOffboard(precheck) {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), ErrNotSCIMManaged)
 	}
 	// #G03: guardLastAdminDeactivation's read is serialized against every other
@@ -790,10 +865,16 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 			if err != nil {
 				return err
 			}
-			if !scimOwned(user) {
+			// scimMayOffboard, not scimOwned: a DELETE may also deprovision an sso:
+			// account of a provider with scim_offboarding on; re-decided on the locked row.
+			if !c.scimMayOffboard(user) {
 				return storage.ErrUserNotFound
 			}
 			username = user.Username
+			via := ""
+			if p, ok := c.scimOffboardingProvider(user); ok && !scimOwned(user) {
+				via = ", sso provider " + p + ", scim_offboarding"
+			}
 			origState := user.AccountState
 			wasActive := user.IsActive
 			user.IsActive = false
@@ -870,7 +951,7 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 				return err
 			}
 			c.writeAuditEventFullOn(ctx, tgt, EventSCIMUserDeprovisioned, actorPtr(actorID), nil, nil, "",
-				fmt.Sprintf("SCIM deprovisioned user %d (%s)", id, username))
+				fmt.Sprintf("SCIM deprovisioned user %d (%s%s)", id, username, via))
 			return nil
 		})
 		committed = serr == nil
@@ -910,12 +991,14 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 // (#G85). The handler maps this error to a generic SCIM 404 either way — same as a
 // truly nonexistent id — so the response never confirms whether an out-of-scope id
 // exists at all, matching SCIM convention for a resource outside the client's scope.
+// An sso: account SCIM may offboard (SCIMVisible) is returned, so the IdP can confirm
+// the id it is about to deactivate.
 func (c *KeyorixCore) GetSCIMUser(ctx context.Context, id uint) (*models.User, error) {
 	user, err := c.storage.GetUser(ctx, id)
 	if err != nil {
 		return nil, scimLookupErr(err)
 	}
-	if !scimOwned(user) {
+	if !c.SCIMVisible(user) {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), ErrNotSCIMManaged)
 	}
 	return user, nil
