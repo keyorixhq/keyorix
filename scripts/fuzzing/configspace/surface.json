@@ -1257,6 +1257,10 @@
   "type": "string"
  },
  {
+  "path": "sso.providers[].scim_offboarding",
+  "type": "bool"
+ },
+ {
   "path": "sso.providers[].scopes",
   "type": "[]string"
  },

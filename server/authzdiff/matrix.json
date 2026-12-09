@@ -5760,7 +5760,8 @@
       "secret_reading": false,
       "core_entries": [
         "FindSCIMUser",
-        "ListSCIMUsersPage"
+        "ListSCIMUsersPage",
+        "SCIMVisible"
       ]
     },
     {

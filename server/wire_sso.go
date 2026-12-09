@@ -193,6 +193,7 @@ func noDiscoveryCrossOriginRedirect(req *http.Request, via []*http.Request) erro
 // with a warning rather than failing startup.
 func wireHumanSSO(cfg *config.Config, coreService *core.KeyorixCore) {
 	sso := cfg.SSO
+	wireSCIMOffboarding(sso, coreService)
 	if !sso.Enabled || len(sso.Providers) == 0 {
 		return
 	}
@@ -201,6 +202,46 @@ func wireHumanSSO(cfg *config.Config, coreService *core.KeyorixCore) {
 		coreService.SetSSOProviders(providers, jwks)
 		log.Printf("Human SSO enabled for %d provider(s)", n)
 	}
+}
+
+// wireSCIMOffboarding hands core the providers with scim_offboarding on. It runs before
+// the sso.enabled check and does not depend on discovery: the sso: accounts exist
+// whether or not the provider can sign anyone in today, and offboarding them is a
+// revocation.
+func wireSCIMOffboarding(sso config.SSOConfig, coreService *core.KeyorixCore) {
+	names := scimOffboardingNames(sso)
+	coreService.SetSCIMOffboardingProviders(names)
+	if len(names) > 0 {
+		log.Printf("SCIM may deactivate and delete sso: accounts of provider(s): %s (sso.providers[].scim_offboarding)", strings.Join(names, ", "))
+	}
+}
+
+// scimOffboardingNames returns the providers with scim_offboarding on, minus any whose
+// name could match another provider's accounts (logged and left off).
+func scimOffboardingNames(sso config.SSOConfig) []string {
+	var names []string
+	for _, p := range sso.Providers {
+		if !p.SCIMOffboarding {
+			continue
+		}
+		if p.Name == "" || strings.Contains(p.Name, ":") || ssoNameShadowed(sso, p.Name) {
+			log.Printf("SECURITY: sso provider %q sets scim_offboarding but its name is empty, contains ':' or is the prefix of another provider's name followed by ':'; SCIM offboarding stays off for it", p.Name)
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	return names
+}
+
+// ssoNameShadowed reports whether another provider's name starts with name+":", so its
+// accounts' "sso:<other>:<sub>" would also carry the "sso:<name>:" prefix.
+func ssoNameShadowed(sso config.SSOConfig, name string) bool {
+	for _, q := range sso.Providers {
+		if strings.HasPrefix(q.Name, name+":") {
+			return true
+		}
+	}
+	return false
 }
 
 // ssoCompleteURL derives the SPA completion URL (<redirect origin>/auth/sso/complete)

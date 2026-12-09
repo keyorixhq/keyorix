@@ -357,6 +357,9 @@ type KeyorixCore struct {
 	// ssoJWKS verifies their id_tokens. Empty = SSO disabled. Set via SetSSOProviders.
 	ssoProviders map[string]*SSOProvider
 	ssoJWKS      JWKSResolver
+	// scimOffboardingProviders are the SSO providers whose sso: accounts SCIM may
+	// deactivate and delete (scimMayOffboard). Set via SetSCIMOffboardingProviders.
+	scimOffboardingProviders map[string]bool
 	// unionPageSizeOverride lowers ListReadableSecrets' per-scope page bound
 	// (secret_readable_listing.go's maxUnionPageSize) so a test can drive the
 	// truncation path without seeding 100001 secrets. 0 = use the real bound; never
