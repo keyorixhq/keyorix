@@ -106,9 +106,7 @@ wait_status valid 60
 srv_stop "$I"
 inst_admin "$I" audit export-checkpoint-key --output ./ckpt.key >/dev/null || fail "export-checkpoint-key failed"
 offline 0
-out="$(inst_admin "$I" recovery-key rotate 2>&1)" || { echo "$out" >&2; fail "recovery-key rotate failed"; }
-RK="$(parse_recovery_key "$out")"
-[ -n "$RK" ] || fail "no recovery key in 'recovery-key rotate' output"
+RK="$(rotate_recovery_key "$I")" || fail "recovery-key rotate failed"
 inst_admin "$I" backup --output ./before.tar.gz >"$DRILL_DIR/backup-before.log" 2>&1 \
     || { cat "$DRILL_DIR/backup-before.log" >&2; fail "admin backup (before the change) failed"; }
 ok "backup before the change: $(shasum -a 256 "$d/before.tar.gz" | cut -c1-16)..."

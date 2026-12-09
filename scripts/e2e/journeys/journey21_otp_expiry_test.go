@@ -82,11 +82,7 @@ func TestJourney_RecoverAdminOneTimePasswordExpires(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	keyOut, err := harness.RunAdminCmd(serverBin, s.Dir, s.Env, "recovery-key", "rotate", "--config", s.ConfigPath)
-	if err != nil {
-		t.Fatalf("admin recovery-key rotate: %v\n%s", err, keyOut)
-	}
-	recoveryKey := parseRecoveryKey(t, keyOut)
+	recoveryKey := rotateRecoveryKey(t, serverBin, s)
 
 	ranAt := time.Now()
 	recoverOut, err := runAdminRecoverAdmin(serverBin, s.Dir, s.Env, s.ConfigPath, adminEmail, recoveryKey)

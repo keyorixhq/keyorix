@@ -87,22 +87,45 @@ last="$(tail -1 <<<"$out")"
 grep -qE '^    elapsed: [0-9]+s \(backend: sqlite\)$' <<<"$out" || rc=1
 check "drill_end prints 'elapsed: Ns (backend: ...)' before the PASSED line (got: $(tr '\n' '|' <<<"$out"))" "$rc"
 
-# --- 6. recovery key / one-time password parsers, API login (PILOT-PG-DRILLS-NOV-1) --------------
-# The text is the shape docs/operator/j5-lost-admin.md shows (placeholders, not real secrets).
-sample_key_out="$(printf '%s\n' 'Recovery key generated (generation 1).' '' '  RECORD THIS KEY NOW -- it is shown exactly once' \
-    '  AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF-GGGGG-HHHHH-JJJJJ-KKKKK-LL' '' 'On a local-KEK-file install ... it protects your admin account.')"
+# --- 6. recovery sheet reader / one-time password parser, API login (PILOT-PG-DRILLS-NOV-1) --------------
+# The texts are the shapes the commands print (placeholders, not real secrets).
+sample_sheet="$WORK/sheet.txt"
+printf '%s\n' 'KEYORIX ADMIN RECOVERY SHEET' '============================' 'Key id:     RK-00000000 (generation 1)' '' \
+    'Recovery key:' '  AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF-' '  GGGGG-HHHHH-JJJJJ-KKKKK-LL' '' \
+    'Use: keyorix-server admin recover-admin --user <admin> --recovery-key -' >"$sample_sheet"
 sample_otp_out="$(printf '%s\n' 'Recovered admin account: admin (user id 1).' 'One-time password (shown once -- copy it now):' \
     '  Abcdefghij0123456789' 'Expires: 2026-11-23T01:20:48Z (UTC). After that, login with it is refused.')"
 rc=0
-got_key="$(parse_recovery_key "$sample_key_out")"
+got_key="$(read_recovery_sheet "$sample_sheet")"
 [ "$got_key" = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF-GGGGG-HHHHH-JJJJJ-KKKKK-LL" ] || rc=1
-[ -z "$(parse_recovery_key "Recovered admin account: admin (user id 1).")" ] || rc=1
-check "parse_recovery_key finds the dash-grouped key and nothing in other text (got '$got_key')" "$rc"
+printf '%s\n' 'Recovered admin account: admin (user id 1).' >"$WORK/not-a-sheet.txt"
+[ -z "$(read_recovery_sheet "$WORK/not-a-sheet.txt")" ] || rc=1
+check "read_recovery_sheet joins the two key lines of a sheet and finds nothing in other text (got '$got_key')" "$rc"
+
+# rotate_recovery_key asks for a sheet outside the instance directory, prints the key and removes the
+# sheet; when rotate fails it fails too and leaves no sheet.
+rc=0
+mkdir -p "$DRILL_DIR/inst"
+# shellcheck disable=SC2329  # called by rotate_recovery_key
+inst_admin() { # <name> recovery-key rotate --recovery-key-file <sheet>
+    [ "$2 $3 $4" = "recovery-key rotate --recovery-key-file" ] || return 9
+    case "$5" in "$DRILL_DIR/inst"/*) return 8 ;; esac
+    cp "$sample_sheet" "$5"
+    echo "Recovery key stored (key id RK-00000000, generation 1). Recovery sheet: $5"
+}
+got_key="$(rotate_recovery_key inst)" || rc=1
+[ "$got_key" = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF-GGGGG-HHHHH-JJJJJ-KKKKK-LL" ] || rc=1
+[ -z "$(ls -A "$DRILL_DIR/.recovery-sheets")" ] || rc=1
+# shellcheck disable=SC2329  # called by rotate_recovery_key
+inst_admin() { echo "recovery-key rotate: refused"; return 1; }
+if (rotate_recovery_key inst) >"$WORK/rk.out" 2>&1; then rc=1; fi
+[ -z "$(ls -A "$DRILL_DIR/.recovery-sheets")" ] || rc=1
+check "rotate_recovery_key returns the key from a sheet outside the instance and removes the sheet (got '$got_key')" "$rc"
 
 rc=0
 got_otp="$(parse_one_time_password "$sample_otp_out")"
 [ "$got_otp" = "Abcdefghij0123456789" ] || rc=1
-[ -z "$(parse_one_time_password "$sample_key_out")" ] || rc=1
+[ -z "$(parse_one_time_password "$(cat "$sample_sheet")")" ] || rc=1
 check "parse_one_time_password takes the line after the heading, nothing without one (got '$got_otp')" "$rc"
 
 # api_login against a stubbed curl: MFA account (login -> challenge -> verify -> token) and an
