@@ -159,7 +159,7 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		if f != found || (f && (existing.KeyVersion != oldVersion || existing.KeyHash != oldHash)) {
 			return errors.New("the stored recovery key changed while the ceremony ran")
 		}
-		now := time.Now()
+		now := time.Now().UTC()
 		record := &models.RecoveryKeyRecord{KeyHash: verifier, KeyVersion: c.generation, CreatedAt: now}
 		if found {
 			record.RotatedAt = &now
