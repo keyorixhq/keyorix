@@ -284,7 +284,8 @@ speculation about who did it.
   after confirming an incident that affects their deployment, best effort and not a
   guarantee. There is no shorter variant: there is no financial-sector pilot before
   counsel is engaged. A signed agreement may set its own period: read it, and never accept
-  a notice period shorter than 24 hours in any agreement without counsel.
+  a notice period shorter than 24 hours in any agreement: refuse it, and sign such a
+  clause only after counsel is engaged.
 - Do not comment on a compromise to press or social media from this page; say nothing
   public until the advisory is out, and then only what the advisory says.
 

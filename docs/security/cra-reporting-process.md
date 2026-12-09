@@ -83,11 +83,11 @@ and the reconciliation list in section 10 change. The facts available in the rep
 - Keyorix SL (Valencia, Spain) is the developer. The product is an on-premise
   secrets manager, self-hosted, with no telemetry. It is dual licensed (AGPL-3.0 and a
   commercial licence) and sold commercially.
-- `SECURITY.md` and `SUPPORT.md` say pre-1.0 tags are development releases, not placed
-  on the market, with no declared support period or Declaration of Conformity.
-- `SECURITY.md` also says "we operate under the EU Cyber Resilience Act reporting regime
-  for actively exploited vulnerabilities", with a `CONFIRM WITH COUNSEL` comment: these
-  two statements need to be reconciled (decision 3).
+- `SECURITY.md` and `SUPPORT.md` say pre-1.0 tags are development releases and not
+  designated releases, with no declared support period or Declaration of Conformity.
+- Before 2026-12-09 the two files disagreed: `SECURITY.md` said we report actively
+  exploited vulnerabilities under the CRA while `SUPPORT.md` said pre-1.0 tags are not
+  placed on the market. Both files now say the same (decision 3).
 
 **[DECISION] 1 — Manufacturer status.** Keyorix SL very probably is a "manufacturer" of
 a "product with digital elements" for the commercially distributed server, CLI and
@@ -114,9 +114,10 @@ of any product with digital elements (section 1); the Article 14 text itself is 
 until counsel says otherwise. The procedure here does not depend on the class.
 
 **[DECISION] 3 — Pre-1.0 tags and the reporting duty.** The Commission page says the
-reporting duty covers products made available on the Union market. `SUPPORT.md` says
-pre-1.0 tags are not offered as products placed on the market, while the AGPL source and
-binaries are public and downloadable from GitHub, and a commercial licence is sold.
+reporting duty covers products made available on the Union market. The AGPL source and
+binaries are public and downloadable from GitHub, and a commercial licence is sold; the
+argument for treating pre-1.0 tags as outside the duty was that they are development
+releases and not designated releases (the position `SUPPORT.md` took before the decision).
 Options: (a) take the conservative position that a public release that anyone in the EU
 can download is "made available" and **report from 11 Sep 2026 regardless of tag**;
 (b) rely on the "development release" position and report only for designated releases
@@ -193,7 +194,7 @@ severity and the decision can be revised.
    reportable until counsel or the IC resolves it within 4 hours. [DECISION] Andrei to
    confirm that 4 h window (recommended: 4 h, so the early warning is not decided in
    its last hours). The vendor runbook §8 gives the same practical rule: write the time
-   of awareness, ask counsel in the first hour, record the answer.
+   of awareness, decide in the first hour, record the reason and "no legal review".
 4. A customer's own incident where Keyorix worked as designed is the customer's to
    report (IR plan, scope paragraph), not ours.
 
@@ -303,7 +304,7 @@ the final report when it is over; **[VERIFY]** the interim-report rule in Articl
 |---|---|
 | `SECURITY.md` § Reporting a Vulnerability | Intake via GHSA private reporting or security@keyorix.com. The 48 h acknowledgement and 7 day assessment continue to apply; a report showing **live exploitation** is a CRA candidate at once, so the IC replies the same hour (as the IR plan already says) and starts the T0 template. |
 | `SECURITY.md` § Remediation Timelines | The 90-day ceiling is unchanged. The CRA 24 h / 72 h / 14-day clocks are regulator notices, not fix deadlines, and run **in parallel** with the private-fork fix and the one-week advance notice. A CRA notification does not publish the vulnerability to the public: it goes to the CSIRT/ENISA. Whether to ask for confidential treatment is [VERIFY]. |
-| `SECURITY.md` § Advisories | The GHSA published with the fix is also the "inform users" channel. If exploitation is ongoing and users need mitigation before a fix, the IC decides with counsel on an earlier advisory or a direct customer email (IR plan section 5). |
+| `SECURITY.md` § Advisories | The GHSA published with the fix is also the "inform users" channel. If exploitation is ongoing and users need mitigation before a fix, the IC decides (no legal review; ask counsel once one is engaged) on an earlier advisory or a direct customer email (IR plan section 5). |
 | `SECURITY.md` § Supported Versions / `SUPPORT.md` | The reporting duty is independent of the support table. A vulnerability exploited in an **unsupported** version still falls to [DECISION] 3, not silently out of scope. |
 | IR plan sections 4, 6, 7 | First-hour checklist and evidence preservation apply unchanged. Section 7's CRA row states the same clocks and points here. |
 | Vendor runbook ([`incident-response.md`](../operations/incident-response.md)) §8 | The table of notification clocks with Official Journal citations. This document uses the same clocks and the same article references. |
@@ -313,8 +314,8 @@ the final report when it is over; **[VERIFY]** the interim-report rule in Articl
 ## 8. Evidence to keep
 
 Keep, in the private incident record with SHA-256 of each file (IR plan section 6 applies
-in full), and retain after closure for the period counsel confirms
-(5 years after closure, personal data minimised once not needed; working position, no
+in full), and retain after closure for
+5 years (personal data minimised once not needed; working position, no
 legal review):
 
 1. The T0 decision: who became aware, when, how, and the basis (messages, logs).
