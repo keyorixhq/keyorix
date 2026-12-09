@@ -237,12 +237,12 @@ its `user.updated` row to the owed record and adds
   (not in #4718's login rows; invitation accept moved with AUDIT-FAILCLOSED-LOGIN-1,
   below).
 - **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
-  the transport writes `auth.login` after delivery, as for the password login.
+  the transport writes `auth.login` after delivery.
 - **`ChangePassword`, MFA and WebAuthn credential enrolment and removal, step-up
-  grants, re-auth, the password login's `auth.login`**: MFA/WebAuthn credential
-  lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's; the password login has no core
-  row (the transport writes `auth.login` after delivery). The login completions,
-  sessions, impersonation and SSO moved with AUDIT-FAILCLOSED-LOGIN-1 (below).
+  grants, re-auth**: MFA/WebAuthn credential lifecycle and step-up are
+  AUDIT-FAILCLOSED-MFA-1's. The login completions, sessions, impersonation and SSO
+  moved with AUDIT-FAILCLOSED-LOGIN-1 (below); the password-only login's `auth.login`
+  moved with AUDIT-OUTAGE-FOLLOWUP-1 item 3 (it commits with its session).
 - **Bulk access request approve/reject summaries**
   (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): a summary
   record of per-request operations that are each audited in their own transaction
