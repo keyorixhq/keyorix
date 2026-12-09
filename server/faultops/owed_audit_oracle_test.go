@@ -673,10 +673,19 @@ func owedAuditNotConverged(got, ref dbSnapshot, stripLate bool, ignored map[stri
 // id (2) where the fault-free reference has 1. The id is not part of the row's
 // meaning (SecretAccessSchedule is keyed by SecretNodeID, unique), so it is left out
 // of this one comparison; every other column of the table is still compared, and a
-// missing, extra or changed row is still a difference.
+// missing, extra or changed row is still a difference. LegalHold is the same shape
+// (PlaceLegalHold is an owing op since AUDIT-OUTAGE-LEGALHOLD-1; at most one hold is
+// active, so the id says nothing about which hold it is), and its audit row names the
+// id in its description (legalHoldIDInText).
 var owedAuditRerunSerialColumns = map[string][]string{
 	"SecretAccessSchedule": {"ID"},
+	"LegalHold":            {"ID"},
 }
+
+// legalHoldIDInText matches the hold id in the description of a data.legal_hold_placed
+// row ("legal hold <id> placed: <reason>"), which differs between a rerun and the
+// reference for the reason given at owedAuditRerunSerialColumns.
+var legalHoldIDInText = regexp.MustCompile(`^legal hold \d+ placed: `)
 
 // lateSuffix is the text BackfillPendingAuditEvents appends to a backfilled row's
 // description (audit_owed.go); it embeds the time the operation happened.
@@ -731,6 +740,11 @@ func owedAuditCanon(row map[string]any, stripLate bool) (string, error) {
 	for _, col := range []string{"Description", "Diff"} {
 		if d, ok := row[col].(string); ok {
 			row[col] = embeddedTime.ReplaceAllString(d, "<time>")
+		}
+	}
+	if et, _ := row["EventType"].(string); et == "data.legal_hold_placed" {
+		if d, ok := row["Description"].(string); ok {
+			row["Description"] = legalHoldIDInText.ReplaceAllString(d, "legal hold <id> placed: ")
 		}
 	}
 	b, err := json.Marshal(row) // map keys are sorted: stable
