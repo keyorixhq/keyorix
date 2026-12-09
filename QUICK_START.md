@@ -139,7 +139,13 @@ generate one, so do it now, while the server is not running yet:
 ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml
 ```
 
-It prints a 256-bit key **exactly once**. Keep it:
+Run it on a terminal. It shows the 256-bit key once, lets you save a
+printable recovery sheet (`s`, for example to a USB stick) or show a QR code
+for your password manager (`q`), then clears the screen and asks you to type
+one group of the key from your stored copy (`c`). Only then is the key stored;
+stopping before that stores nothing. Without a terminal it still prints the key
+to standard output. In a container the key is never shown: see
+[SELF_HOSTING.md](docs/SELF_HOSTING.md). Keep it:
 
 - offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
 - air-gapped site: removable media in a safe, two copies in different places
