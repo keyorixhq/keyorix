@@ -94,7 +94,7 @@ func (c *KeyorixCore) SetProjectMemberRole(ctx context.Context, actorID, project
 	}
 	existing, err := c.storage.GetUserRoleIDsExact(ctx, userID, scope)
 	if err != nil {
-		return err
+		return grantCeilingReadFault(i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 	// Only re-run the domain check when this call is establishing NEW project
 	// membership (the user holds no role at this scope yet) — an existing
