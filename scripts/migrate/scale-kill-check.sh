@@ -18,9 +18,9 @@
 #   SCALE_KILL_AFTER_MS   delay after the "Loading data" line before the signal (default 3000)
 #   SCALE_KILL_BACKUP_MS  delay after a backup starts before the signal (default 12000, must land after the hashing pass)
 set -euo pipefail
-# shellcheck source=../drills/lib.sh
+# shellcheck disable=SC1091 # dynamic path (dirname of BASH_SOURCE); scripts/drills/lib.sh is linted on its own
 source "$(dirname "${BASH_SOURCE[0]}")/../drills/lib.sh"
-# shellcheck source=scale-lib.sh
+# shellcheck disable=SC1091 # dynamic path (dirname of BASH_SOURCE); scale-lib.sh is linted on its own
 source "$(dirname "${BASH_SOURCE[0]}")/scale-lib.sh"
 
 : "${MIGRATE_PG_DSN_FILE:?set MIGRATE_PG_DSN_FILE to a file holding the URL of an EMPTY PostgreSQL database}"
@@ -59,6 +59,7 @@ installed_keys() { # <inst>: number of installed key files (dek.key / kek.salt)
 }
 
 step "source: ${F}x data set ($((BA * F)) audit events)"
+# shellcheck disable=SC2017 # the per-unit count is divided first and then scaled by F, on purpose
 seed_source src "$((BA * F))" "$((BA / 50 * F))" "$((BA / 2 * F))" "$((BA / 300 * F))" "$((BA / 150 * F))"
 SUMS="$DRILL_DIR/src.sums"
 AMAX="$SRC_AUDIT_MAX"

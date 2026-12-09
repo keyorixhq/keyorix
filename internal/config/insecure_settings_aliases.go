@@ -82,11 +82,6 @@ var deprecatedSettingAliases = []deprecatedSettingAlias{
 // struct fields after one minor release). Setting one only adds a start-up
 // warning; the tree is left unchanged.
 var ignoredSettingPaths = []string{
-	"secrets.chunking",
-	"secrets.limits.max_secrets_per_user",
-	// SUBTRACT-202611: only server.grpc.keepalive is read (server/grpc/server.go);
-	// the HTTP twin exists because both listeners share ServerInstanceConfig.
-	"server.http.keepalive",
 	// SUBTRACT-202612 (Andrei 2026-12-01): the deleted thick CLI's settings, and a
 	// notary selector with one possible value. client.auth.api_key is still read
 	// (ConfiguredSecretValues) and stays.
@@ -94,6 +89,53 @@ var ignoredSettingPaths = []string{
 	"client.timeout",
 	"client.auth.type",
 	"audit.checkpoint_notary.type",
+}
+
+// removedSetting is a key that was deprecated-and-ignored, announced as "rejected after the
+// next minor release" in v0.97.0 (UPGRADING §6zg), and deleted in 0.98.0
+// (SUBTRACT-REMOVE-1). Load refuses a file that still sets it, naming the key and what to do,
+// instead of silently ignoring it or falling through to the generic unknown-key error.
+type removedSetting struct {
+	Path string
+	// Why says in a few words what the key never did.
+	Why string
+	// Fix is the migration line: what to delete or use instead.
+	Fix string
+}
+
+var removedSettings = []removedSetting{
+	{"secrets.chunking", "it was never read",
+		`remove the "chunking:" block (and its sub-keys) under "secrets:"`},
+	{"secrets.limits.max_secrets_per_user", "it was never enforced",
+		`remove the "max_secrets_per_user:" line under "secrets: limits:" (to cap a value's size use secrets.limits.max_secret_size)`},
+	// Only server.grpc.keepalive is read (server/grpc/server.go). The struct field stays
+	// because both listeners share ServerInstanceConfig; Load refuses the HTTP spelling.
+	{"server.http.keepalive", "it was never read (only server.grpc.keepalive is)",
+		`remove the "keepalive:" block under "server: http:"`},
+}
+
+// rejectRemovedSettings returns an error naming every removedSettings key data still sets.
+// Only key names and the migration line are put in the error, never a value. A parse error
+// is not reported here (the strict decode after this call reports it with its own text).
+func rejectRemovedSettings(data []byte) error {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil || len(root.Content) == 0 {
+		return nil
+	}
+	var found []string
+	for _, r := range removedSettings {
+		segs := strings.Split(r.Path, ".")
+		walkToParents(root.Content[0], segs, func(parent *yaml.Node) {
+			if k, _ := mapGet(parent, segs[len(segs)-1]); k != nil {
+				found = append(found, fmt.Sprintf("%q was removed in 0.98.0 (%s): %s", r.Path, r.Why, r.Fix))
+			}
+		})
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the config sets %d key(s) removed in 0.98.0; remove them and start again: %s",
+		len(found), strings.Join(found, "; "))
 }
 
 // DeprecatedSettingAliasPaths returns every (old, new) dotted-path pair Load
