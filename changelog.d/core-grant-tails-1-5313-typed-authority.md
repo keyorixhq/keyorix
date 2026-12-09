@@ -1,0 +1,2 @@
+### Security
+- **A missing admin authority is now reported as a permission refusal (#5313).** Binding or unbinding a secret's rotation backend without admin authority, and the `/system` proxy's admin-authority check, now return a typed permission refusal (`ErrPermissionDenied`), so gRPC answers `PermissionDenied` instead of treating the refusal as an internal error. Secret access-request resolution still answers not-found to a non-admin, as before.
