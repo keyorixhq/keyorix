@@ -69,7 +69,8 @@ func runResetMFA(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	keyless := cfg.Security.RecoverAdmin.KeylessMode
-	var rawKey string
+	var key []byte
+	defer func() { clear(key[:cap(key)]) }()
 	if keyless {
 		fmt.Fprintln(os.Stderr, "WARNING: keyless mode is enabled (security.recover_admin.insecure_keyless_admin_recovery) -- "+
 			"proceeding on HOST ACCESS ALONE, no recovery key required or checked.")
@@ -80,7 +81,7 @@ func runResetMFA(cmd *cobra.Command, args []string) error {
 		if resetMFAKey != "-" {
 			return fmt.Errorf(`--recovery-key must be exactly "-" -- the key is read from stdin, never passed as a value here`)
 		}
-		if rawKey, err = readRecoveryKeyFromStdin(); err != nil {
+		if key, err = readRecoveryKeyFromStdin(); err != nil {
 			return err
 		}
 	}
@@ -94,7 +95,7 @@ func runResetMFA(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(os.Stderr, "Resetting the second factor of %q...\n", resetMFAUser)
 	var summary *resetMFASummary
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		s, err := performResetMFA(context.Background(), store, resetMFAUser, rawKey, keyless,
+		s, err := performResetMFA(context.Background(), store, resetMFAUser, string(key), keyless,
 			cfg.Security.GetRecoveryOneTimePasswordExpiry())
 		summary = s
 		return err
