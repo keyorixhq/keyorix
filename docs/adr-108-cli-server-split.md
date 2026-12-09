@@ -16,7 +16,7 @@ history for anything claimed "decided" or "tracked."
 | A3. No local database mode | `internal/storage` is a forbidden import prefix in `depguard`; `go list -deps` shows no gorm/sqlite/pq driver in the module | Same `TestNoServerOrCloudSDKDependencies` | **Implemented** |
 | B1. `admin` subcommands for a server that can't start (diagnose, repair, migrate) | `server/admin/diagnose.go` (diagnose), `server/admin/validate.go --fix` + `init.go --overwrite-existing` (repair — no single subcommand literally named "repair"; the capability is split across these two), `server/admin/migrate.go` (migrate, reuses the server's own boot-time migration code) | Package test suite (`server/admin/*_test.go`) | **Implemented** (repair realized as two flags/subcommands, not one — a documented mapping, not a gap) |
 | B2. `recover-admin` for a fully-locked-out install | `server/admin/recover_admin.go`, `recover_admin_logic.go` | `recover_admin_test.go`, incl. `TestPerformRecoverAdmin_OTPActuallyLogsIn` — the proving test for a real found-and-fixed defect (`recover-admin-empty-hash-lockout-001`, `docs/security-closures.d/`): the empty-password-hash recovery path could never actually log back in | **Implemented, with 1 known gap** (see below) |
-| Decision 2. recover-admin requires a recovery key by default; keyless mode is explicit opt-in; every use is audited and notifies admins | `internal/recoverykey`, `server/admin/recovery_key.go` (`admin recovery-key rotate`), `security.recover_admin.keyless_mode` config field, `server/main.go`'s startup WARNING + `admin.keyless_mode_enabled_at_startup` audit event on every boot with keyless mode on | `TestAdminRecoveryKey_GenerateThenRotate_SQLite`/`_Postgres`, `TestAdminRecoveryKey_ConcurrentRotateRefusesWhileLockHeld` | **Implemented, with 1 known gap**: `docs/design-b2-recover-admin.md`'s own §"Shown once, at install" specifies the key is "generated during first-run bootstrap, same moment `GenerateBootstrapToken` already exists" — the shipped implementation instead requires an explicit, separate `admin recovery-key rotate` run (its own doc even calls out "an install that predates this feature" as a normal case, not an edge case). Until this PR, that manual step also wasn't documented anywhere in `docs/SELF_HOSTING.md` — a real install could go into production with `recover-admin` permanently non-functional (no key ever generated) with no signal. Fixed the documentation gap in this PR (SELF_HOSTING.md §2 now calls out the step explicitly). **NEEDS ANDREI**: whether to also change server bootstrap to auto-generate the key (matching the original design) — recommend keeping it a manual, now-documented step, since auto-printing a security-critical one-time secret during an unattended `docker compose up -d` risks it being lost with no attached TTY to read it from; a docs-first fix is lower-risk than a startup-behavior change. |
+| Decision 2. recover-admin requires a recovery key by default; keyless mode is explicit opt-in; every use is audited and notifies admins | `internal/recoverykey`, `server/admin/recovery_key.go` (`admin recovery-key rotate`), `security.recover_admin.keyless_mode` config field, `server/main.go`'s startup WARNING + `admin.keyless_mode_enabled_at_startup` audit event on every boot with keyless mode on | `TestAdminRecoveryKey_GenerateThenRotate_SQLite`/`_Postgres`, `TestAdminRecoveryKey_ConcurrentRotateRefusesWhileLockHeld` | **Implemented, with 1 known gap**: `docs/design-b2-recover-admin.md`'s own §"Shown once, at install" specifies the key is "generated during first-run bootstrap, same moment `GenerateBootstrapToken` already exists" — the shipped implementation instead requires an explicit, separate `admin recovery-key rotate` run (its own doc even calls out "an install that predates this feature" as a normal case, not an edge case). Until this PR, that manual step also wasn't documented anywhere in `docs/SELF_HOSTING.md` — a real install could go into production with `recover-admin` permanently non-functional (no key ever generated) with no signal. Fixed the documentation gap in this PR (SELF_HOSTING.md §2 now calls out the step explicitly). **NEEDS ANDREI** (proposed answer: Amendment 1 below, a terminal-only key ceremony at install): whether to also change server bootstrap to auto-generate the key (matching the original design) — recommend keeping it a manual, now-documented step, since auto-printing a security-critical one-time secret during an unattended `docker compose up -d` risks it being lost with no attached TTY to read it from; a docs-first fix is lower-risk than a startup-behavior change. |
 | B3. Consistent offline backup/restore, version-skipping upgrades, SQLite→PostgreSQL move, KEK re-encryption sweep | `server/admin/backup.go`/`restore.go` (v1, SQLite-only, `VACUUM INTO`, #2099, merged); `server/admin/encryption.go`'s `rotate-kek` (KEK re-encryption); GORM `AutoMigrate`'s purely-additive schema design makes "version-skipping" implicit, not a separate feature (`docs/SELF_HOSTING.md` §6) | `backup_restore_test.go`, `backup_restore_integration_test.go`, `backup_restore_fuzz_test.go` | **Implemented for backup/restore (SQLite) and KEK re-encryption. SQLite→PostgreSQL move not yet implemented** — `docs/design-b3-backup-v2.md` (PR #2100, merged, Status: Decided) is the complete, already-decided design for a backend-neutral archive format that closes this exact gap ("by construction, the SQLite → Postgres move ADR-108 already named as a sibling requirement — not a separate feature, the same mechanism"); implementation hasn't started (only a related security fix, PR #2233, is in flight). Not a product-decision gap — the design is already decided — but a real, not-yet-built feature. Sizing (HMAC-authenticated manifests, a Postgres `REPEATABLE READ` snapshot mechanism, a new archive format) puts it well beyond this conformance pass's scope; tracked via its own design doc, needs its own implementation PR(s). |
 | B4. Offline audit-chain verification, no running server or trust in it | `server/admin/audit_verify.go` (`admin verify-audit`), `internal/auditverify` package (independent hash-chain re-derivation, direct DB access) | `internal/auditverify`: `differential_test.go`, `tamper_exhaustive_test.go`, `rowdecode_fuzz_test.go`, `postgres_test.go`, `anchor_bundle_test.go`/`_fuzz_test.go`, `dependency_guard_test.go` (proves independence from `internal/storage/store`) | **Implemented** |
 | C. Remove the `/system` storage-proxy tier and `RemoteStorage` | `internal/storage/store/remote_*.go` fully deleted; zero `/system` proxy handlers remain in `server/http/handlers` | `TestNoNewRemoteStorageImportersOutsideAllowlist` (`internal/storage/store`, empty allowlist) | **Implemented** — see SESSION-D item D2 for the accompanying stale-comment sweep |
@@ -91,3 +91,154 @@ These are subcommands of the server binary rather than a third binary, because t
 3. **CLI/server version skew is tiered.** The server advertises its API version and a minimum supported CLI version.
    - Same major version: allowed. An older CLI warns ("upgrade available"). A newer CLI calling an endpoint the server doesn't have gets a clear "server too old for this command" error, not a 404.
    - Different major version, or a CLI below the server's minimum: refused. The minimum lets us force upgrades after a CLI-side security fix.
+
+## Amendment 1 (2026-12-09, PROPOSED — needs Andrei's OK): the recovery key is created at install, on a terminal only
+
+**Status:** Proposed. ADR before implementation: no code changes with this amendment. It closes the open point in the conformance table above (Decision 2, "NEEDS ANDREI": auto-generate at install or keep the manual step). Andrei asked for a Vault-style first run on 2026-12-09: a warning, then a check that the operator stored the key. It keeps the decisions of 2026-09-28 and 2026-12-09 (LEFTOVERS-SEP-1 A5): the key is never auto-generated into a log, state or environment, `admin recovery-key rotate` stays, the startup warning while no key exists stays, every `recover-admin` use is audited and alerted, encrypted output (`--recipient`) stays, and the Shamir split stays deferred. **It reverses one rule, on purpose:** a file is now written, but only at the operator's explicit request (`s` on the key screen, or `--recovery-key-file`), never automatically. This **replaces** the current rule that the command never writes the plaintext key to a file (`server/admin/recovery_key.go:64`, the help text, and `:82`, `--output requires --recipient: this command never writes the plaintext key to a file`; enforced by `TestAdminRecoveryKey_OutputWithoutRecipient_Refused` in `server/admin_recovery_key_integration_test.go:248-250`). Andrei's approval of this amendment is the approval of that change (his 2026-12-09 01:14 request: save to a file). It follows the cognitive-load budget of ADR-130: one screen, one choice, one check.
+
+### What happens today (main at fa1887c03)
+
+- `admin init` never creates the key. Its last line lists `admin recovery-key rotate` as step 4 of "Next" (`server/admin/init.go:297`). The operator can forget it: the server starts normally and logs `WARNING: no recovery key is configured` on every start (`server/startup_audit_events.go:27`). `admin diagnose` prints `[WARN] recovery key not configured` (`server/admin/diagnose.go:180`), the posture check mentions it (`server/admin/posture.go:751`), and `/system/info` shows it to global admins (`server/http/handlers/system.go:228`).
+- `admin recovery-key rotate` writes the plaintext key to stdout whatever stdout is. It has no terminal check (`server/admin/recovery_key.go:208-215`). Redirected or piped, the key lands in a file, a CI log, an AI assistant's transcript, or, through `docker compose run`, the container log driver. The verifier is written before the key is shown (`recovery_key.go:150-169`), so a lost screen means a working key nobody holds.
+- Storage gets only `SHA-256(normalised key)` in `recovery_key_records`. The audit row holds only the generation. Neither the log file nor the environment ever sees the key, and the Helm chart and compose files never touch it.
+
+### Decision
+
+The recovery key is created by one shared step, the **key ceremony**. Both `admin init` and `admin recovery-key rotate` run it. The ceremony runs only when stdin and stdout are both terminals (the rule `init.go:155` already uses). Its order of operations is fixed:
+
+1. Take the exclusive admin lock and read the existing record (as `rotate` does today).
+2. Generate the key in memory. Nothing is written yet, so the old key (if any) still works.
+3. Show the key screen below. The operator may save a printable recovery sheet to a file (one or more copies), or show a QR code.
+4. The operator chooses **continue**. The key and QR code are erased from the screen and, where the terminal supports it, from the scrollback (best effort, and the screen says so).
+5. **Typed check:** the operator types one randomly chosen 5-character group of the key, read from their stored copy. Up to 3 tries.
+6. Only then is the verifier written, in one write that replaces the old one, with the audit event and admin notification as today.
+
+Where it runs:
+
+- **`admin init` on a terminal:** the last step of init, after the config and database steps, when the database already has its schema. On SQLite, init creates the full schema today (`recovery_key_records` included), so the ceremony runs there. On PostgreSQL, init leaves the database alone, so init prints the next step instead, and **`admin migrate` on a terminal** runs the ceremony right after it creates the schema, when no key exists yet.
+- **`admin recovery-key rotate` on a terminal:** the same ceremony, replacing today's plain print.
+- **An existing key:** a repeat `init` or `migrate` never creates a new one. It prints `Recovery key: configured (generation N, key id RK-XXXXXXXX). To replace it: keyorix-server admin recovery-key rotate`.
+
+#### The key screen (exact text)
+
+```
+Admin recovery key   key id RK-5AAD42E4, generation 1
+
+  AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF
+  GGGGG-HHHHH-JJJJJ-KKKKK-LL
+
+If every admin is locked out, this key and access to this host restore one
+(keyorix-server admin recover-admin). It is shown once and cannot be shown
+again: Keyorix keeps only a fingerprint of it.
+
+Keep it:
+  - offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+  - air-gapped site: removable media in a safe, two copies in different places
+  - never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+  s  save a printable recovery sheet to a file (for example a USB stick)
+  q  show a QR code (scan it with your password manager, not a phone camera app)
+  c  continue: I have stored the key
+>
+```
+
+The four `Keep it` lines are the storage rules, and the docs use the same text (`docs/SELF_HOSTING.md`, `QUICK_START.md`, `docs/operator/j5-lost-admin.md`). `RK-5AAD42E4` and the key are placeholders.
+
+- **`s`** asks `Save the recovery sheet to (not inside <data directory>): ` and suggests `keyorix-recovery-RK-5AAD42E4.txt`. On success: `Saved <path> (0600). Read it back: matches.` Then the menu returns, so a second copy can go to a second medium.
+- **`q`** prints the QR code under the key (on demand, so the default screen stays short) and returns to the menu.
+- **`c`** erases the screen and asks for the check:
+
+```
+Check: type group 7 of the key from your stored copy (5 characters): 
+```
+
+- **Right:** `Recovery key stored (key id RK-5AAD42E4, generation 1). recover-admin can now be used on this host.` On a local-KEK-file install, one more line: `This key does not protect your secrets from host root; it protects your admin account from anyone who is not you.` (`docs/design-b2-recover-admin.md`).
+- **Wrong:** `That is not group 7. 2 tries left.`
+
+The **key id** is `RK-` followed by the first 8 hex characters of the stored verifier, upper case. It reveals 32 bits of a SHA-256 of a 260-bit key, which gives nothing usable. Because it derives from what the server stores, `admin diagnose`, `/system/info` and the audit event can show the same id, so a sheet can be matched to a server without the key.
+
+#### Saving to a file
+
+- **The path is the operator's choice.** The ceremony refuses:
+  - a path inside the server's data directories: the config file's directory, the SQLite database's directory, the key directory (`dek_path`/`salt_path`), the TLS, secrets, log and backup directories. Paths are compared after resolving symlinks.
+  - an existing file: created with `O_CREAT|O_EXCL|O_NOFOLLOW`, never overwritten.
+  - anything that is not a regular file: FIFO, device or socket.
+- **The file is written with mode 0600, synced, closed, then read back and compared** with the key in memory before the menu returns. A mismatch or read error deletes the file and says so.
+- **Every file written in a run that does not end in a stored key is deleted** (Ctrl-C, failed check, storage error), and each path is printed. If a delete fails, the message is `Destroy <path>: it holds a key that was never activated.`
+
+#### The recovery sheet (plain text, UTF-8, no PDF dependency)
+
+```
+KEYORIX ADMIN RECOVERY SHEET
+============================
+Instance:   keyorix.example.com (host keyorix-01, config /etc/keyorix/keyorix.yaml)
+Key id:     RK-5AAD42E4 (generation 1)
+Created:    2026-12-09 01:20 UTC, by host user "ops" (uid 1001)
+
+Recovery key:
+  AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF
+  GGGGG-HHHHH-JJJJJ-KKKKK-LL
+
+<QR code of the key, Unicode block characters>
+
+Use: keyorix-server admin recover-admin --user <admin> --recovery-key -
+     (the key is read from stdin; never pass it as an argument)
+A key with a higher generation replaces this one: destroy this sheet then.
+
+Keep it:
+  - offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+  - air-gapped site: removable media in a safe, two copies in different places
+  - never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+Stored by: ________________________  Date: ____________  Signature: ________________________
+```
+
+`Instance` is the first configured server name (`webauthn.rp_id`, else the first TLS DNS name), else the host name, then the host name and config path. The local-KEK-file line is added on such installs.
+
+#### QR code
+
+- **Payload:** the normalised key only, 52 characters with no dashes and no URI scheme. That fits QR alphanumeric mode at version 3 with error correction M (capacity 61). The code is 29×29 modules and prints in 37 columns by 19 lines with half-block characters.
+- **Library:** `github.com/boombuler/barcode` v1.1.1 (MIT). It is already a direct requirement in `go.mod` and is already linked into `keyorix-server` through `github.com/pquerna/otp` (checked with `go version -m`). No new dependency, and no change for the air-gapped build. Rendering to the terminal is a small local function.
+
+#### Not offered, on purpose
+
+- **No direct printing.** The print spooler (CUPS) keeps a copy of the job in its spool directory and job history on this host, outside the operator's control. To print, the operator copies the sheet to another machine.
+- **No clipboard copy.** Other applications, clipboard managers and synced clipboards can read the clipboard, and it survives the session.
+- **The key is never an argument, an environment variable or a log line.** `recover-admin` keeps reading it from stdin.
+
+#### Without a terminal (compose, Helm, CI, air-gapped image builds)
+
+- **The key is never printed.** A command that would create a key without a terminal either refuses or writes it only to a file the operator names:
+  - `admin init` without a terminal never creates a key. It prints the next step, and the startup warning stays until a key exists.
+  - **`--recovery-key-file <path>`** on `admin init`, `admin migrate` and `admin recovery-key rotate`: the same file rules and the same sheet as `s` above (outside the data directory, 0600, never overwritten, read back). Stdout gets only `Recovery key stored (key id RK-..., generation N). Recovery sheet: <path>`. A typed check is not possible without a terminal; the read-back is the check.
+  - `--recipient` (age-encrypted output) stays as today, and so does `--output`: `--output` still requires `--recipient`, so it writes only the age-encrypted key, never the plaintext. `--recovery-key-file` is the only flag that writes the plaintext key. The two are mutually exclusive: `--recovery-key-file` together with `--recipient` or `--output` is refused with exit code 1, before any key is generated: `recovery-key rotate: --recovery-key-file writes the plaintext key to a sheet, --recipient and --output write it age-encrypted. Use one of them.` `--output` without `--recipient` is still refused as today, with the message reworded to point at `--recovery-key-file`.
+  - `admin recovery-key rotate` without a terminal and with neither flag refuses with exit code 1: `recovery-key rotate: no terminal, so the key would land in a log or a pipe. Run it on a terminal, or add --recovery-key-file <path> (a 0600 file outside the data directory) or --recipient <age1pq1...>.` This changes today's behaviour: scripts that capture the key from stdout move to `--recovery-key-file`.
+- **Why a file, and not "refuse and keep the manual path" only:** automated and air-gapped installs (compose entrypoints, image builds, the drills and journeys) need a way to create a key without a person at a terminal. A named 0600 file outside the data directory is the one channel the operator chooses and controls. Refusing outright would push those installs back to scraping stdout, the channel this amendment closes.
+- **Containers and Kubernetes pods are treated as "no private screen".** The output of a container's main process goes to the container log driver even with `-t` (`docker compose run`, a `kubectl run -it` pod). When the process runs in a container or pod (the existing `runningInContainer` check, extended to count Kubernetes pods), the ceremony never shows the key or QR code on screen. It shows the key id, the storage rules and the `s` save prompt, requires at least one saved sheet (on a bind-mounted removable medium), and asks the typed check against that sheet. The Helm chart and compose files do not create keys. Their first start keeps today's startup warning, and the docs give the per-platform command.
+
+#### Failure cases
+
+| Case | Result |
+|---|---|
+| Ctrl-C, SIGTERM or SIGHUP before the typed check passes | No verifier written: the old key (or no key) stays. Sheets written in this run are deleted, and the paths are printed. Exit code 130. |
+| Terminal closed (stdin EOF or I/O error) | Same as Ctrl-C. Exit code 1. |
+| Wrong group 3 times | `Not confirmed. Nothing was changed: no recovery key was stored, and the previous key, if any, still works. Run keyorix-server admin recovery-key rotate to start again.` Sheets from this run deleted. Exit code 1. |
+| No input for 15 minutes at any prompt | Same as Ctrl-C, with `Timed out after 15 minutes; nothing was changed.` (The admin lock is held during the ceremony, so the server cannot start meanwhile; the timeout bounds that.) |
+| Save path inside the data directory, existing, not a regular file, or unwritable | The ceremony says which, and asks again. Nothing is written. |
+| Read-back mismatch | The file is deleted, the error is shown, and the ceremony asks again. |
+| Storage write fails after a correct check | `NOT stored: the key you saved is not valid. Destroy it.` Sheets from this run are deleted. The old key still works. Exit code 1. |
+| Repeat `admin init` or `admin migrate` with a key present | No new key, one status line (above). |
+| Repeat with no key, no terminal | No key, next-step line, and the startup warning continues. |
+| Two ceremonies at once | The second refuses on the admin lock, as `rotate` does today. |
+
+#### Claims and the checks that will prove them (implementation PR)
+
+| Claim | Check |
+|---|---|
+| The key never reaches a non-terminal stdout or stderr | Run the command with pipes for stdout and stderr; assert neither contains the key in any form, dashed or normalised. |
+| No verifier is written before the check passes | Abort at each prompt (EOF, wrong group ×3, signal); assert `recovery_key_records` is unchanged. |
+| The sheet is never written inside the data directory, never overwrites, and is 0600 | A table test over each data directory, a symlink into one, an existing file, a FIFO; plus a mode check. |
+| The sheet and the screen use the docs' storage text | A docsdrift test comparing the four `Keep it` lines in the code with `docs/SELF_HOSTING.md`, `QUICK_START.md` and `docs/operator/j5-lost-admin.md`. |
+| The "never writes the plaintext key to a file" rule is replaced on purpose, not dropped by accident, and `--recovery-key-file` cannot be combined with the encrypted flags | The implementation PR rewrites `TestAdminRecoveryKey_OutputWithoutRecipient_Refused` and the help text and error at `server/admin/recovery_key.go:64,82` (the plaintext-file refusal is gone for `--recovery-key-file`; `--output` without `--recipient` is still refused), and adds a test that `--recovery-key-file` together with `--recipient` (and with `--output`) is refused before any key is generated. |
+| No new module for the QR code | `go.mod` diff and a `go version -m` check in the PR body. |
+| In a container or pod the key is not shown | Pin `runningInContainer` to true; assert the screen has no key. |
