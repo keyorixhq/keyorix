@@ -1,0 +1,1 @@
+internal/docsdrift/recovery_key_storage_text_test.go	docs/SELF_HOSTING.md,QUICK_START.md,docs/operator/j5-lost-admin.md,docs/adr-108-cli-server-split.md,server/admin/recovery_key_ceremony.go	RECKEY-IMPL-1 T9: TestRecoveryKeyStorageText_* compare the recovery key storage lines in recovery_key_ceremony.go with the four docs
