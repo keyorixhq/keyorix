@@ -122,7 +122,7 @@ measured in `docs/security/threat-models/audit-chain.md` §4).
 
 | Mechanism | Summary | Governing ADR |
 |---|---|---|
-| **Sessions** | Short-TTL access token plus a hard **absolute lifetime ceiling** that refresh cannot extend; individually listable/revocable; delivered only via an `HttpOnly`/`Secure`/`SameSite=Lax` cookie, never `localStorage` | — |
+| **Sessions** | Short-TTL access token plus an optional **absolute lifetime ceiling** (`session.absolute_ttl`, off by default) that refresh cannot extend; individually listable/revocable; delivered only via an `HttpOnly`/`Secure`/`SameSite=Lax` cookie, never `localStorage` | — |
 | **Personal Access Tokens (PAT)** | SHA-256-hashed at rest; optionally restricted at creation to a permission allowlist and/or a single project scope — a filter that only ever narrows below the owner, enforced at the same chokepoint (`core.Authorize`) as every other authorization decision, before role resolution and before the admin bypass | ADR-027, ADR-042 |
 | **Machine identities** | Service/CI/Kubernetes principals modelled separately from human users, with their own lifecycle (`pending → active → suspended ⇄ active`, `revoked` terminal); receive **no** admin-role bypass | ADR-030 |
 | **OIDC federation** (human and machine) | Asymmetric-only algorithm allowlist (`HS*`/`none` rejected — defeats key-confusion), required `exp`, bounded `nbf` skew, issuer allowlist checked *before* key retrieval, audience intersection, `jwks_uri` must be `https` | ADR-031 |

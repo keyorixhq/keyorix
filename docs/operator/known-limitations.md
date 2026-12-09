@@ -14,6 +14,30 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Keys and audit chain
 
+- **The audit trail is tamper-evident, not tamper-proof: against someone who can write to the
+  database, events written since the last checkpoint are not protected, and nothing is protected
+  without an anchor held off the database host.** The hash chain is unkeyed, so a database writer
+  can recompute it. Signed checkpoints (on by default when encryption is configured, written every
+  24 h by default, setting `audit_checkpoints.schedule`) cover only the rows up to the last
+  checkpoint. Rows written since the last checkpoint can be changed, deleted, reordered or
+  extended and still verify, and the server certifies the result at its next checkpoint. A writer
+  who also removes every checkpoint, the high-water mark and the verification-state row, and
+  recomputes the chain, leaves the trail reading `VALID` even when the checkpoint key is supplied;
+  only an anchor kept off the database host catches that, and only up to the newest anchor that
+  survives there. Publication of such anchors (`audit.anchor_publication.dir`) is off by default.
+  The machine identity of an event (`machine_identity_id`, also `request_id`) is outside the hash
+  chain by design (ADR-029): changing it is never detected.
+  - You see: nothing. `audit verify` and `admin verify-audit` print `VALID` (exit 0).
+  - Data or access: a changed event in the window, a rewritten history without an anchor, or a
+    re-attributed machine actor reads as authentic.
+  - Workaround: set `audit.anchor_publication.dir` to a directory on another volume than the
+    database and copy it off the host (see the next entries and "With anchor publication on");
+    shorten `audit_checkpoints.schedule` to narrow the window; keep a SIEM copy of the events
+    (SIEM forwarding is best effort: alert on `keyorix_siem_forwards_total{outcome=~"failed|dropped"}`
+    and set `audit.siem.spool_dir`).
+  - Proof: [audit-chain.md](../security/threat-models/audit-chain.md) AUDIT-1 and section 4;
+    `TestTruncationProof_*` in `internal/auditverify/truncation_proof_test.go`.
+  - Tracked: no issue yet. Fix trigger: none set.
 - **`admin backup` accepts a chain broken by a modified row (exits 0, the archive restores into a
   BROKEN database).** Accepted limitation, pending the product decision on whether `admin backup`
   should refuse a broken chain. `admin backup` does not run the audit verification. On a chain
