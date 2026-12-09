@@ -12,6 +12,7 @@ Full explanation: `registry_entries_test.go`.
 | `bestEffortCallAllowlist` (INV-CORE-34 call-site guard) | `guards/besteffort_callsite_allow_entry_<slug>_test.go` (in `internal/core/guards`, next to the guard that reads it) | `registerBestEffortCallAllow` |
 | `secretNodesRawSQLAllowlist` (INV-CORE-30 sweep) | `secret_nodes_allow_entry_<slug>_test.go` | `registerSecretNodesRawSQLAllow` |
 | `pendingSeedFix` | `pending_seed_fix_entry_<issue>_test.go` | `registerPendingSeedFix` |
+| `moreRevKinds` (owed kinds of TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost) | `revocation_owed_audit_entry_<slug>_test.go` | `registerRevKind` |
 
 Put the row's reasoning comment above the `register…` call, in that file. Do not
 add a row to the table's declaration (those literals are empty on purpose). A

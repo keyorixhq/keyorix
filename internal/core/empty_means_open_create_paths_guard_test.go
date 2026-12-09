@@ -102,9 +102,10 @@ var emptyMeansOpenSets = []emptyMeansOpenSet{
 		remove: sodPolicyRemoveLast, removeEvent: EventSoDPolicyDeleted,
 	},
 	{
-		model: "LegalHold", create: "PlaceLegalHold", mode: emptyOpenFailClosed, eventType: EventLegalHoldPlaced,
-		why: "a hold only refuses purges and deletes (narrows), but INV-CORE-security-mutation-audit-same-tx lists legal hold place " +
-			"as fail-closed; ask audit-connect-failclosed-1-legal-hold-place-mode",
+		model: "LegalHold", create: "PlaceLegalHold", mode: emptyOpenFirstOwed, eventType: EventLegalHoldPlaced,
+		why: "a hold only refuses purges and deletes (narrows) and must be placeable while the audit log is down, since the " +
+			"audit-log purge commits without its own row; owed per ask audit-outage-policy-1-legal-hold-place (a), " +
+			"INV-CORE-revocation-audit-owed (AUDIT-OUTAGE-LEGALHOLD-1)",
 		first:  legalHoldTarget,
 		remove: legalHoldLift, removeEvent: EventLegalHoldLifted,
 	},
