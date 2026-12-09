@@ -181,3 +181,7 @@ func HashNormalized(normalized []byte) string {
 
 // GroupSize is the number of symbols in one display group ("ABCDE-...").
 const GroupSize = groupSize
+
+// KeyLength is the number of symbols in a key once Normalize has stripped its
+// dashes and whitespace.
+const KeyLength = keyLength

@@ -85,9 +85,16 @@ command.
 ## 2. Recover the account
 
 ```bash
-printf '%s' 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XX' | \
-  keyorix-server admin recover-admin --user admin@example.com --recovery-key - --config ./keyorix.yaml
+keyorix-server admin recover-admin --user admin@example.com --recovery-key - --config ./keyorix.yaml
 ```
+
+The command asks for the key and does not show what you type. Type or paste it as the sheet
+or the screen showed it, both lines, Enter after each: dashes, spaces, line breaks and case do
+not matter. It reads until it has all 52 symbols, so the second line goes to `recover-admin`,
+not to your shell. Ctrl-C stops it before anything is changed. Never put the key on the command
+line (`echo`, `printf` or an argument): the shell saves it in its history. If the key is stored
+age-encrypted, pipe the decryption in instead:
+`age -d -i <identity file> <encrypted key file> | keyorix-server admin recover-admin --user admin@example.com --recovery-key - --config ./keyorix.yaml`.
 
 `--user` is the account's **email**, not its username: `--user admin` answers
 `Error: recover-admin: no account with email "admin": User not found: user not found` (exit 1).
@@ -97,9 +104,12 @@ The first admin created by `keyorix system init` has the email `admin@keyorix.lo
 `--recovery-key` must be exactly `-` — the key is always read from stdin, never a
 command-line argument, so it never ends up in shell history or `ps` output.
 
-Expected:
+Expected (the first two lines are the prompts, on stderr):
 
 ```
+Recovery key (52 symbols; typing is not shown). Type or paste it as on the sheet, Enter after each line:
+30 of 52 symbols so far; go on with the next line (Ctrl-D ends the input):
+
 Recovered admin account: admin (user id 1).
 Reset: account state, password, MFA enrollment,
   0 WebAuthn credential(s), login-lockout state, 1 active session(s).

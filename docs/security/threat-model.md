@@ -66,7 +66,8 @@ Each row: **Threat → Mitigation → Evidence → Residual risk.**
   reusable tokens SHA-256-hashed and looked up by hash, never compared in
   plaintext → `SECURITY-VERIFICATION.md` "Token handling" → Residual: a leaked
   raw token is valid until revoked/expired; mitigated by short session TTLs and
-  an absolute lifetime ceiling refresh cannot extend.
+  an optional absolute lifetime ceiling (`session.absolute_ttl`, off by default)
+  that refresh cannot extend.
 - **Tampering** (unauthorized data modification) → Every write path funnels
   through `core.Authorize`/`core.AuthorizePrincipal` before mutation; PAT
   restrictions apply *before* role resolution and the admin bypass (ADR-042) →

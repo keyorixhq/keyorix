@@ -17,9 +17,11 @@ and the web UI. There is no Keyorix-operated cloud in the secret-resolution path
 Air-gapped deployment is supported.
 
 **Do you (the vendor) ever see our secrets?**
-No. We operate nothing in your secret path. We have no telemetry that exfiltrates
-secret material, and the product runs without any outbound dependency for core
-operation.
+No. We operate nothing in your secret path. There is no telemetry of any kind
+(checked by a test, `TestEgressSitesAreInventoried`; the list of every outbound
+connection the product can make is
+[`../security/egress-inventory.md`](../security/egress-inventory.md)), and the
+product runs without any outbound dependency for core operation.
 
 **Is there a SaaS option?**
 Not currently — Keyorix is on-premise / self-hosted by design. (A SaaS offering is
@@ -62,8 +64,10 @@ both the HTTP and gRPC surfaces; new users default to least privilege
 
 **How do machine/service workloads authenticate?**
 Service, CI, and Kubernetes principals are modelled as **machine identities**,
-separate from human users, with their own lifecycle. (OIDC service-account auth —
-e.g. Kubernetes projected tokens — is a roadmap item.)
+separate from human users, with their own lifecycle. OIDC service-account auth
+(for example Kubernetes projected tokens) is shipped: set `oidc.enabled` and
+list the trusted issuers under `oidc.issuers`; tokens are verified against the
+issuer's JWKS.
 
 **Do you support MFA?**
 Yes — per-user opt-in **TOTP** (RFC 6238, ADR-034) and **phishing-resistant
@@ -71,8 +75,9 @@ WebAuthn/passkeys** (ADR-036), each with a two-step login and single-use TOTP
 recovery codes; the TOTP secret is encrypted at rest. A deployment can mandate
 either factor for interactive login (`security.require_mfa`), and the mandate
 can be scoped to a single sensitive project even when the global policy is off
-(ADR-037). Password policy, short-lived sessions with an absolute lifetime
-ceiling, and first-login password-change enforcement are also shipped.
+(ADR-037). Password policy, short-lived sessions with an optional absolute
+lifetime ceiling (see "How long do sessions last?" below), and first-login
+password-change enforcement are also shipped.
 
 **Can an admin act as another user, and is that visible?**
 Yes — impersonation issues a separate short-lived session (the admin's own session
@@ -83,10 +88,15 @@ is untouched), and **every** action under it is tagged in the audit log with
 ## Authentication & sessions
 
 **How long do sessions last?**
-Configurable. Access tokens have a short TTL and a hard **absolute lifetime
-ceiling** that token refresh cannot extend; the default is a 24h access window with
-an uncapped ceiling (short-lived is opt-in). Active sessions are listable and
-individually revocable.
+Configurable. Access tokens have a TTL (`session.access_ttl`, default 24h) and an
+optional **absolute lifetime ceiling** (`session.absolute_ttl`) that token refresh
+cannot extend. The built-in default has no ceiling, so a session can be refreshed
+indefinitely until you set one (short-lived is opt-in). A ceiling shorter than the
+first access window is raised to that window, so with a 24h access window a 12h
+ceiling still yields a 24h session. The config file written by `admin init` sets
+`absolute_ttl: "12h"` next to `access_ttl: "24h"`, which therefore means 24h; for
+a real 12h cap also shorten the access window (for example `access_ttl: "30m"`).
+Active sessions are listable and individually revocable.
 
 **What is your password policy?**
 Configurable: minimum length, character-class complexity, reject-personal-info,
@@ -117,8 +127,11 @@ Yes — async push connectors for Splunk HEC, Datadog, and a generic webhook, pl
 cursor-paginated pull export and (when gRPC is enabled) a live stream.
 
 **How long are logs retained?**
-As long as you choose — audit history lives in your PostgreSQL with no Keyorix
-retention cap or paywall.
+As long as you choose — audit history lives in your own database (SQLite by
+default, PostgreSQL when configured) with no Keyorix retention cap or paywall.
+Nothing purges it on a schedule; an administrator can run an explicit purge of
+events older than a chosen number of days (minimum 7), see
+[`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md) §5.
 
 ## Vulnerability management & reporting
 
@@ -138,12 +151,24 @@ We would rather tell you these up front than have you find them:
 
 - **Audit-log tamper-evidence** — a SHA-256 hash chain over audit events
   (ADR-029) is shipped, detecting after-the-fact modification, deletion,
-  insertion, or reordering (`GET /api/v1/audit/verify`, and independently via
-  `keyorix-server admin verify-audit` — see
+  insertion, or reordering of rows still in the database (`GET
+  /api/v1/audit/verify`, and independently via `keyorix-server admin
+  verify-audit` — see
   [`OFFLINE-AUDIT-VERIFICATION.md`](./OFFLINE-AUDIT-VERIFICATION.md)). This is
-  tamper-*evidence*, not WORM prevention: a database-level actor can still
-  alter rows, but cannot do so undetectably. Physical write-once-read-many
-  storage remains operator-owned infrastructure, outside the application.
+  tamper-*evidence*, not WORM prevention, and the chain alone does not stop
+  someone who can write to the database from recomputing it. Such an actor is
+  detected by the signed checkpoints (on by default when encryption is
+  configured, every 24 hours by default) for events up to the last checkpoint;
+  events written since the last checkpoint are not covered yet. Rewriting
+  history together with the checkpoints, and restoring the whole database to an
+  older copy, are detected only against an anchor held off the database host:
+  `audit.anchor_publication.dir` (off by default) or exported checkpoint files.
+  The machine-identity attribution of an event (`machine_identity_id`) is not
+  part of the hash chain by design. Details:
+  [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md) scope note and
+  [known limitations](../operator/known-limitations.md). Physical
+  write-once-read-many storage remains operator-owned infrastructure, outside
+  the application.
 - **Automated purge of soft-deleted records is opt-in.** The retention purge
   scheduler (ADR-032) is wired and runs only when `purge.enabled: true`
   (default off); it hard-deletes soft-deleted records past
@@ -153,7 +178,7 @@ We would rather tell you these up front than have you find them:
   personal access token can be minted with a restricted permission/scope subset
   of its owner's, rather than always inheriting the owner's full authority.
 - **No independent certification yet** — NIS2/DORA/ISO mappings are informational;
-  detailed reviewed reports are targeted for Q3 2026.
+  no independently reviewed mapping report exists yet and none is scheduled.
 - **`keyorix run`'s injected secrets are readable via OS process-environment
   introspection** — for the lifetime of the child process, any process able to
   read this OS user's process environment (e.g. another local process, or an

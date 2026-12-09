@@ -23,7 +23,7 @@ three describe the same shipped capabilities through different frameworks.
 > **operator's own** organizational controls, not something Keyorix ships.
 > This document says so explicitly per criterion below, rather than mapping
 > every CC row to a product feature regardless of fit. See
-> [`README.md`](./README.md) for the shared disclaimer and Q3 2026 note.
+> [`README.md`](./README.md) for the shared disclaimer and the note that no independently reviewed report exists yet.
 
 ## How to read the mapping
 
@@ -133,8 +133,8 @@ full in [`NIS2-DORA-ISO-CONTROLS.md`](./NIS2-DORA-ISO-CONTROLS.md) §1 and §4:
 
 **Keyorix provides:**
 - **Authentication** — TOTP MFA and WebAuthn/passkeys (ADR-034, ADR-036),
-  configurable password policy, short-lived sessions with a hard absolute
-  lifetime ceiling, OIDC and SAML 2.0 federation for enterprise identity
+  configurable password policy, short-lived sessions with an optional absolute
+  lifetime ceiling (`absolute_ttl`, off by default), OIDC and SAML 2.0 federation for enterprise identity
   providers.
 - **Authorization** — scoped RBAC (system/project/environment), least-
   privilege defaults, a 5-state project-membership lifecycle, PAT tokens
@@ -162,9 +162,12 @@ incident; incident response.
   impersonation — each with actor identity, `actor_type`, timestamp, and
   outcome ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)).
 - **Tamper-evidence** — a SHA-256 hash chain over audit events (ADR-029)
-  detects after-the-fact modification, deletion, insertion, or reordering,
-  supporting the integrity of the evidence an incident investigation would
-  rely on.
+  detects after-the-fact modification, deletion, insertion, or reordering of a
+  row still in the database, supporting the integrity of the evidence an
+  incident investigation would rely on. Against an actor who can write to the
+  database the limits are in the scope note of
+  [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md) (events since the last
+  signed checkpoint, and no off-host anchor by default).
 - **SIEM forwarding** — Splunk HEC, Datadog, generic webhook push connectors,
   plus a cursor-paginated pull export, so an operator's own detection tooling
   receives events in near-real-time rather than relying on Keyorix's own UI.

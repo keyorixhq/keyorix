@@ -46,23 +46,24 @@ against Keyorix as shipped, not against Vault.
 | A13 | Restrict access to the storage backend to the secrets-management service itself. | **Partly met.** Database-level access restriction (network/firewall/DB grants) is the operator's responsibility, same as for Vault. The compensating control: even full storage-backend read access does not yield plaintext secrets without the separately-held KEK. | [`threat-models/secret-storage-key-hierarchy.md`](threat-models/secret-storage-key-hierarchy.md) | — |
 | A14 | Automate configuration rollout to reduce manual error. | **Partly met.** The Helm chart / Kubernetes operator installation path is automatable end-to-end; a bare-binary/Docker-Compose deployment's own rollout automation is the operator's choice of tooling. | [`threat-models/kubernetes-operator.md`](threat-models/kubernetes-operator.md) | — |
 | A15 | Use fine-grained, least-privilege ACL policies. | **Met.** Scoped RBAC at system/project/environment granularity; PAT restriction filters that only ever narrow below the owner. | [`threat-models/authorization-rbac.md`](threat-models/authorization-rbac.md) | — |
-| A16 | Tokens SHOULD only be valid as long as access is actually needed (ephemeral TTL). | **Met.** Short session TTLs with a hard absolute lifetime ceiling; time-bounded PATs; machine-identity lifecycle states. | [`threat-models/authentication.md`](threat-models/authentication.md) | — |
+| A16 | Tokens SHOULD only be valid as long as access is actually needed (ephemeral TTL). | **Met.** Session tokens expire (access TTL, default 24 h) and an optional absolute lifetime ceiling (`absolute_ttl`, off by default) stops refresh from extending a session past it; time-bounded PATs; machine-identity lifecycle states. | [`threat-models/authentication.md`](threat-models/authentication.md) | — |
 
 ## 3.3 Requirements for increased protection needs
 
 | ID | Requirement | Status | Evidence link | Gap issue |
 |---|---|---|---|---|
-| A17 | Rotate the master key / shared keys on staff turnover (entry or departure). | **Met, operator-triggered.** `keyorix-server admin encryption rotate` performs a full DEK re-encryption sweep with verified completeness (a structural guard, not a hand-maintained list). Keyorix does not auto-trigger this on a personnel-roster change — the operator runs it as their own process, same expectation this requirement sets for Vault. | [ADR-010](../adr-010-kek-rotation-reencryption-sweep.md); [`architecture.md`](architecture.md) §2 | — |
+| A17 | Rotate the master key / shared keys on staff turnover (entry or departure). | **Met, operator-triggered.** `keyorix-server admin encryption rotate` performs a full DEK re-encryption sweep with verified completeness, and `keyorix-server admin encryption rotate-kek` changes the master passphrase (a new KEK re-wraps the DEK without re-encrypting database rows). The sweep's completeness is a structural guard, not a hand-maintained list. Keyorix does not auto-trigger this on a personnel-roster change — the operator runs it as their own process, same expectation this requirement sets for Vault. | [ADR-010](../adr-010-kek-rotation-reencryption-sweep.md); [`architecture.md`](architecture.md) §2 | — |
 | A18 | Use resource quotas (max RPS, lease quotas) to protect against resource exhaustion/DoS. | **Met.** Rate limiting, request-body size caps, pagination, bulk-op batch caps, a bounded-BFS fix for dependency traversal. | [`threat-models/server-api.md`](threat-models/server-api.md); [`SECURE-CODING.md`](SECURE-CODING.md) §9 | — |
 
 ## Summary
 
 Of 18 requirements: **10 met** (A2, A3, A7, A8, A9, A12, A15, A16, A17,
-A18), **5 partly met** (A1, A4, A13, A14, and A4 differing from the
+A18), **4 partly met** (A1, A4, A13, A14; A4 differs from the
 requirement's specific stated preference by deliberate design), **3 not
 applicable** (A5, A6, A11 — host/operator-owned infrastructure policy,
 the same for Vault itself), and **1 mapped to a Keyorix-specific
-equivalent with the architectural difference stated** (A10). **Zero**
+equivalent with the architectural difference stated** (A10). 10 + 4 + 3 + 1
+= 18. **Zero**
 rows are marked "not met" — no real, unaddressed gap was found against
 this module's 18 requirements; no gap issue was filed because none was
 warranted. This is a self-assessment, not a certification — if a future
