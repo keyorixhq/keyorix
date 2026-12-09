@@ -13,9 +13,8 @@ import (
 )
 
 // TestAdminAuthorityRefusalIsTyped pins #5313: requireAdminAuthorityAt's refusal
-// matches ErrPermissionDenied, so a transport that surfaces it (SetSecretAutoRotate,
-// the /system proxy's RequireAdminAuthorityAt) answers 403 / PermissionDenied
-// rather than an internal error. The callers that hide the refusal compare it by
+// matches ErrPermissionDenied, so a transport that surfaces it (SetSecretAutoRotate)
+// answers 403 / PermissionDenied rather than an internal error. The callers that hide the refusal compare it by
 // identity, so it must stay identity-comparable too.
 func TestAdminAuthorityRefusalIsTyped(t *testing.T) {
 	assert.ErrorIs(t, errAdminAuthorityRequired, ErrPermissionDenied, "the sentinel itself")

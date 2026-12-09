@@ -18,8 +18,8 @@ import (
 //   - untyped: core can return a refusal errors_permission.go's own doc lists
 //     as NOT matching ErrPermissionDenied (ErrBreakGlassListForbidden,
 //     ErrAccessOutsideSchedule, ErrConnectRefNotPermitted, the SCIM
-//     i18n "ErrorNotAuthorized"), plus errAdminAuthorityRequired (a plain
-//     errors.New refusal from requireAdminAuthorityAt, found by reading it).
+//     i18n "ErrorNotAuthorized"). errAdminAuthorityRequired is no longer here:
+//     it is a newPermissionSentinel var (#5313), so it counts as typed.
 //   - neither: core performs no authorization refusal on this path; the
 //     transport gate (router middleware / gRPC service code) is the only one.
 //
@@ -31,7 +31,7 @@ var typedRefusalFuncs = map[string]bool{"newPermissionSentinel": true, "markPerm
 
 var untypedRefusalGlobals = map[string]bool{
 	"ErrBreakGlassListForbidden": true, "ErrAccessOutsideSchedule": true,
-	"ErrConnectRefNotPermitted": true, "errAdminAuthorityRequired": true,
+	"ErrConnectRefNotPermitted": true,
 }
 
 type refusal struct{ typed, untyped bool }
