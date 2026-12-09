@@ -41,8 +41,8 @@ type result struct {
 }
 
 // coreOutcome maps a core error by identity only (OUTCOMES.md, core row).
-// errAdminAuthorityRequired is unexported and, by decision (b), stays Other:
-// its pairs land in the mapping-gap bucket.
+// errAdminAuthorityRequired is a typed permission sentinel (#5313), so it is
+// Denied through ErrPermissionDenied like every other typed refusal.
 func coreOutcome(err error) result {
 	switch {
 	case err == nil:
