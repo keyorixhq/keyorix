@@ -265,6 +265,9 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 			if created, cerr = tx.CreateMachineIdentityCredential(ctx, cred); cerr != nil {
 				return fmt.Errorf("failed to store machine token: %w", cerr)
 			}
+			if lerr := requireLiveMachineProjectInTx(ctx, tx, m.ProjectID, "issue machine tokens in it"); lerr != nil {
+				return lerr
+			}
 			c.logMachineEventOn(ctx, tgt, "machine_identity.token_issued", m, actorID)
 			return nil
 		}); err != nil {
@@ -286,6 +289,13 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 // PartialMutationError. A retry of the same request is safe: revoking an already
 // revoked credential changes nothing, so only the issue is left to do.
 func (c *KeyorixCore) rotateMachineToken(ctx context.Context, projectID uint, m *models.MachineIdentity, actorID, replaceID uint, oldHash string, cred *models.MachineIdentityCredential, raw string) (*IssueMachineTokenResult, error) {
+	// Refuse a rotation under a deleted home project before commit 1 revokes
+	// the old credential, so the refusal is a clean not-found with nothing
+	// revoked. A plain read: commit 2's in-tx check stays the guard for a delete
+	// that lands between the two.
+	if err := requireLiveMachineProjectInTx(ctx, c.storage, m.ProjectID, "issue machine tokens in it"); err != nil {
+		return nil, err
+	}
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if rerr := tx.RevokeMachineIdentityCredential(ctx, projectID, replaceID); rerr != nil {
 			return fmt.Errorf("failed to revoke old credential %d: %w", replaceID, rerr)
@@ -303,6 +313,9 @@ func (c *KeyorixCore) rotateMachineToken(ctx context.Context, projectID uint, m 
 		var cerr error
 		if created, cerr = tx.CreateMachineIdentityCredential(ctx, cred); cerr != nil {
 			return fmt.Errorf("failed to store machine token: %w", cerr)
+		}
+		if lerr := requireLiveMachineProjectInTx(ctx, tx, m.ProjectID, "issue machine tokens in it"); lerr != nil {
+			return lerr
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.token_rotated", m, actorID)
 		return nil
