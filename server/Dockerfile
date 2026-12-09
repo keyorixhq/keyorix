@@ -37,6 +37,8 @@ RUN pnpm build && test -d dist/assets
 # cross-compiles natively via GOOS/GOARCH below, which is far faster than
 # running the whole build stage under QEMU emulation for the target arch.
 FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+# Build-stage tooling only (not in the final image); an exact pin breaks the build when Alpine drops the revision.
+# hadolint ignore=DL3018
 RUN apk add --no-cache git make
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -103,6 +105,9 @@ RUN set -- \
 #   libssl3    >= 3.5.10-r0  CVE-2026-107494/124709 (HIGH)
 # Drop a floor once a refreshed base digest ships the fixed version.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# The security-relevant packages carry floors (see above); ca-certificates and tzdata follow the pinned
+# base digest, and an exact pin breaks the build when Alpine drops the revision.
+# hadolint ignore=DL3018
 RUN apk add --no-cache --upgrade 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' ca-certificates tzdata && \
     rm -rf /sbin/apk /etc/apk /lib/apk /usr/share/apk /var/cache/apk && \
     addgroup -g 1001 keyorix && \

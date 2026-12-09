@@ -1,5 +1,7 @@
 # Build stage
 FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+# Build-stage tooling only (not in the final image); an exact pin breaks the build when Alpine drops the revision.
+# hadolint ignore=DL3018
 RUN apk add --no-cache git
 WORKDIR /app
 COPY go.mod go.sum ./
