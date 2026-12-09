@@ -1229,6 +1229,13 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool) (*
 		return nil, "", fmt.Errorf("accept-loss: write the high-water mark: %w", err)
 	}
 	if c.auditHighWaterWitnessPath != "" {
+		// Checked above (auditWitnessLowerProblem) and again right before the
+		// write: the re-seal never lowers a witness that certifies more.
+		if why, err := c.auditWitnessAboveDatabase(ctx, cp, bind); err != nil {
+			return nil, "", fmt.Errorf("accept-loss: %w", err)
+		} else if why != "" {
+			return nil, "", fmt.Errorf("accept-loss: %s", why)
+		}
 		if err := writeFileAtomic0600(c.auditHighWaterWitnessPath, []byte(hw)); err != nil {
 			return nil, "", fmt.Errorf("accept-loss: update the rollback-protection witness: %w", err)
 		}

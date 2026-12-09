@@ -198,6 +198,7 @@ func (c *KeyorixCore) WriteAuditCheckpoint(ctx context.Context) (*models.AuditCh
 		newCP = cp
 		return werr
 	})
+	c.recordAuditWitnessRefusal(ctx)
 	if err != nil {
 		if errors.Is(err, errAuditSignedStateTruncation) {
 			// Record it as a break like the incremental path does (sticky
@@ -895,25 +896,16 @@ func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.
 	// degrades this host's own future rollback detection, logged so an
 	// operator can notice.
 	//
-	// Written only after the compare-and-set above replaced the very value
-	// the floor came from, deliberately not "write only if higher": val is
-	// at or above that floor, so the database mark it mirrors never went
-	// down, and there is nothing left to compare here. (Two processes on one
-	// host could still finish these file writes in the other order; the
-	// witness is SQLite-only, where no second replica shares the database.)
-	// (internal/core cannot import
-	// internal/auditverify's own WriteWitnessIfHigher for this exact
-	// comparison: auditverify transitively imports internal/notary, which
-	// ADR-109's dependency guard forbids internal/core from depending on —
-	// see docs/adr-109-core-depends-on-interfaces.md. server/admin's restore
-	// path, which has no such restriction, is where the read-and-compare
-	// logic against a POTENTIALLY-tampered witness file actually lives; see
-	// restore.go's checkRollbackProtection.)
+	// Written only after the compare-and-set above, and never over a witness
+	// that certifies more (mirrorAuditWitness): val never lowers the database
+	// mark, but the database file itself can be replaced by an older copy,
+	// whose lower mark must not reach the witness (129-C11). A refusal is
+	// recorded as a verification failure by the checkpoint caller. (Two
+	// processes on one host could still finish these file writes in the other
+	// order; the witness is SQLite-only, where no second replica shares the
+	// database.)
 	if c.auditHighWaterWitnessPath != "" {
-		if werr := writeFileAtomic0600(c.auditHighWaterWitnessPath, []byte(val)); werr != nil {
-			log.Printf("audit high-water: failed to update rollback-protection witness file %q: %v",
-				c.auditHighWaterWitnessPath, werr)
-		}
+		c.mirrorAuditWitness(ctx, cp, bind, val)
 	}
 }
 
