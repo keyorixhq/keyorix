@@ -22,12 +22,19 @@ import (
 
 // recoverySheetDataDirs are the directories a recovery sheet may not be
 // written into, or below: the config file's directory, the SQLite database's,
-// the key material's (dek_path, salt_path, the key provider's files), the TLS
-// certificate and key directories, and the directories of the *_FILE secrets.
-// A relative path counts against both the config directory (what the key
-// files resolve against) and the working directory (what the TLS files
-// resolve against). The server has no configured log or backup directory:
-// its log goes to stderr, and a backup goes where `admin backup --output` says.
+// the key material's (dek_path, salt_path, and for the key provider and each
+// fallback its KEK file, wrapped KEK and Shamir share files), the TLS and
+// certificate directories (HTTP, gRPC, BYO with its CA bundle, the cert cache,
+// the private CA's root key export, passphrase file and public root copy, the
+// ACME EAB files, the TSA CA bundle), the directories Keyorix writes for
+// others to collect (audit anchor publication, SIEM spool, evidence output),
+// and the directories of the *_FILE secrets. A relative path counts against
+// both the config directory (what the key files resolve against) and the
+// working directory (what the TLS files resolve against). The server has no
+// configured log or backup directory: its log goes to stderr, and a backup
+// goes where `admin backup --output` says.
+// TestRecoverySheetDataDirs_EveryPathField fails when a path-typed config
+// field is neither refused here nor exempted there with a reason.
 // sheetDataDir is one refused directory and how a refusal names it.
 type sheetDataDir struct {
 	path string
@@ -42,13 +49,23 @@ func recoverySheetDataDirs(cfg *config.Config) []sheetDataDir {
 	cfgDir := filepath.Dir(config.ResolvedPath(configPathFlag))
 	dirs := []sheetDataDir{{cfgDir, cfgDir}}
 	enc := cfg.Storage.Encryption
+	certs := cfg.Server.Certificates
 	files := []string{
-		cfg.Storage.Database.Path, enc.DEKPath, enc.EffectiveSaltPath(),
-		enc.KeyProvider.FilePath, enc.KeyProvider.WrappedKeyPath,
+		cfg.Storage.Database.Path, enc.DEKPath, enc.SaltPath,
 		cfg.Server.HTTP.TLS.CertFile, cfg.Server.HTTP.TLS.KeyFile,
 		cfg.Server.GRPC.TLS.CertFile, cfg.Server.GRPC.TLS.KeyFile,
-		cfg.Server.Certificates.BYO.CertFile, cfg.Server.Certificates.BYO.KeyFile,
+		certs.BYO.CertFile, certs.BYO.KeyFile, certs.BYO.CABundleFile,
+		certs.PrivateCA.RootKeyExportPath, certs.PrivateCA.ExportCAFile,
+		cfg.Audit.CheckpointNotary.CACertPath,
 	}
+	// Secret files named in the config: a refusal names their directory as
+	// secretFileDirName too, like the *_FILE secrets.
+	secrets := []string{certs.PrivateCA.RootKeyPassphraseFile, certs.ACME.EABKeyIDFile, certs.ACME.EABHMACKeyFile}
+	for _, kp := range append([]config.KeyProviderConfig{enc.KeyProvider}, enc.KeyProvider.Fallbacks...) {
+		files = append(files, kp.FilePath, kp.WrappedKeyPath)
+		secrets = append(secrets, kp.ShamirShareFiles...)
+	}
+	secrets = append(secrets, cfg.SecretFilePaths()...)
 	add := func(dir string, secret bool) {
 		name := func(p string) string {
 			if secret {
@@ -71,13 +88,18 @@ func recoverySheetDataDirs(cfg *config.Config) []sheetDataDir {
 			add(filepath.Dir(f), false)
 		}
 	}
-	for _, f := range cfg.SecretFilePaths() {
+	for _, f := range secrets {
 		if f != "" {
 			add(filepath.Dir(f), true)
 		}
 	}
-	if d := cfg.Server.HTTP.TLS.CertCacheDir; d != "" {
-		add(d, false)
+	for _, d := range []string{
+		cfg.Server.HTTP.TLS.CertCacheDir, cfg.Server.GRPC.TLS.CertCacheDir,
+		cfg.Audit.AnchorPublication.Dir, cfg.Audit.SIEM.SpoolDir, cfg.EvidenceDelivery.OutputDir,
+	} {
+		if d != "" {
+			add(d, false)
+		}
 	}
 	return dirs
 }
