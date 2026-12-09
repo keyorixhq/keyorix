@@ -31,6 +31,7 @@ var rawPathAPICallers = []string{
 	"internal/config/secret_snapshot.go", // SecretFilePermissionProblems: CheckPermissionsNamed / Snapshot.CheckPermissions (NewFileError)
 	"internal/crypto/passphrase.go",      // PassphraseSource.Describe: DescribeFile
 	"cmd/keyorix-k8s-sync/main.go",       // resolveToken: NewFileError
+	"server/admin/recovery_sheet.go",     // recoverySheetDataDirs: only filepath.Dir for a comparison; a refusal names it as secretFileDirName, never the path
 }
 
 // nonSecretFileEnvVars are *_FILE variables whose value is not a secret's path
