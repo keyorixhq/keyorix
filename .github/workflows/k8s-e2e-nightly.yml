@@ -1,0 +1,63 @@
+name: Kubernetes e2e (nightly)
+
+# `make k8s-e2e` drives the Helm chart, the operator and the keyorix-k8s-sync agent against a
+# real kind cluster with a real External Secrets Operator (scripts/k8s-e2e/run.sh). It found four
+# real bugs that helm lint / template / kubeconform cannot (Session J, 2026-09-28) but until now it
+# was a manual target nobody ran, so it could rot silently. This workflow runs it on a schedule.
+# Schedule-only (plus manual dispatch): it builds four images and installs a cluster, far too slow
+# for the merge queue.
+#
+# Failure alerting: one GitHub issue per workflow (scripts/ci/failure-issue.sh), the same way as
+# e2e-nightly.yml -- opened on the first red night, commented on each later red night, closed by the
+# next green one. No webhook or secret.
+on:
+  schedule:
+    # 03:41 UTC nightly, off the round minute and away from e2e-nightly (07:13).
+    - cron: '41 3 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: k8s-e2e-nightly
+  cancel-in-progress: false
+
+jobs:
+  k8s-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+      # The ubuntu-24.04 image ships docker, kind, kubectl and helm; the script's own preflight
+      # (phase 0) fails with a clear message if one is missing.
+      - name: Tool versions (for the log)
+        run: |
+          docker version --format '{{.Server.Version}}'
+          kind version
+          kubectl version --client
+          helm version --short
+      - name: Kubernetes e2e (kind + Helm + operator + k8s-sync + ESO)
+        run: make k8s-e2e
+
+  alert:
+    needs: [k8s-e2e]
+    # Always report, but only for runs on main (a manual dispatch on a feature branch must not
+    # open or close the main-branch issue).
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open, update or close the alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failure' || 'success' }}
+        run: ./scripts/ci/failure-issue.sh "$OUTCOME" "Nightly Kubernetes e2e is failing"
