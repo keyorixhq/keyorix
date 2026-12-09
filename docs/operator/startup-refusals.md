@@ -86,7 +86,8 @@ exceptions: the `session_replication_role` refusal exits 78 there as it does at 
 migrate` and the other commands that open the database use the same check), `admin backup`
 exits 4 when a staging file refuses the backup, `admin check-admin-password` exits 2 for a
 rejected password, and `admin verify-audit` has its own documented verdict statuses (3 when
-the verification cannot run).
+the verification cannot run). `admin recovery-key rotate` exits 130 when a signal interrupts it
+before the key is stored (nothing was changed).
 
 ---
 
