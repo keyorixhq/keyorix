@@ -176,27 +176,37 @@ func TestRotateCeremony_IdleTimeout_StoresNothing(t *testing.T) {
 // here the stored record changes under the ceremony (another writer), which the
 // final write refuses.
 func TestRotateCeremony_StorageFailureAfterCheck_StoresNothing(t *testing.T) {
-	env := newCeremonyEnv(t)
-	key, group7 := pinCeremonyKey(t)
-	sheet := sheetPath(t)
-	other := "other-verifier"
-	in := newScriptedInput(t, "s\n"+sheet+"\nc\n", func() string {
-		require.NoError(t, withUsableStorage(env.cfg, func(store corestorage.Storage) error {
-			return store.SetRecoveryKeyRecord(context.Background(), &models.RecoveryKeyRecord{KeyHash: other, KeyVersion: 5, CreatedAt: time.Now()})
-		}))
-		return group7 + "\n"
-	})
-	out := &fakeTerminalOut{}
-	var err error
-	_, _ = captureStdout(t, func() error { err = runRecoveryKeyCeremony(context.Background(), env.cfg, in, out); return nil })
-	require.Error(t, err)
-	assert.Equal(t, 1, exitCodeOf(err))
-	assert.Contains(t, out.String(), "NOT stored: the key you saved is not valid. Destroy it.")
-	assert.Contains(t, out.String(), "Deleted "+sheet)
-	rec := env.record(t)
-	assert.Equal(t, other, rec.KeyHash, "the ceremony overwrote another writer's record")
-	assert.False(t, recoverykey.Verify(string(key), rec.KeyHash))
-	requireGone(t, sheet)
+	for _, tc := range []struct {
+		name    string
+		version int
+	}{
+		{"a newer generation", 5},
+		{"the same generation with another verifier", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newCeremonyEnv(t)
+			key, group7 := pinCeremonyKey(t)
+			sheet := sheetPath(t)
+			other := "other-verifier"
+			in := newScriptedInput(t, "s\n"+sheet+"\nc\n", func() string {
+				require.NoError(t, withUsableStorage(env.cfg, func(store corestorage.Storage) error {
+					return store.SetRecoveryKeyRecord(context.Background(), &models.RecoveryKeyRecord{KeyHash: other, KeyVersion: tc.version, CreatedAt: time.Now()})
+				}))
+				return group7 + "\n"
+			})
+			out := &fakeTerminalOut{}
+			var err error
+			_, _ = captureStdout(t, func() error { err = runRecoveryKeyCeremony(context.Background(), env.cfg, in, out); return nil })
+			require.Error(t, err)
+			assert.Equal(t, 1, exitCodeOf(err))
+			assert.Contains(t, out.String(), "NOT stored: the key you saved is not valid. Destroy it.")
+			assert.Contains(t, out.String(), "Deleted "+sheet)
+			rec := env.record(t)
+			assert.Equal(t, other, rec.KeyHash, "the ceremony overwrote another writer's record")
+			assert.False(t, recoverykey.Verify(string(key), rec.KeyHash))
+			requireGone(t, sheet)
+		})
+	}
 }
 
 // Without --recipient on a terminal the ceremony runs; with --recipient it

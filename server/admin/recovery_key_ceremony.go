@@ -115,6 +115,7 @@ func recoveryKeyID(verifier string) string {
 func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reader, out io.Writer) error {
 	var found bool
 	var oldVersion int
+	var oldHash string
 	err := withUsableStorage(cfg, func(store corestorage.Storage) error {
 		existing, f, err := store.GetRecoveryKeyRecord(ctx)
 		if err != nil {
@@ -122,7 +123,7 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		}
 		found = f
 		if f {
-			oldVersion = existing.KeyVersion
+			oldVersion, oldHash = existing.KeyVersion, existing.KeyHash
 		}
 		return nil
 	})
@@ -155,7 +156,7 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		if err != nil {
 			return err
 		}
-		if f != found || (f && existing.KeyVersion != oldVersion) {
+		if f != found || (f && (existing.KeyVersion != oldVersion || existing.KeyHash != oldHash)) {
 			return errors.New("the stored recovery key changed while the ceremony ran")
 		}
 		now := time.Now()
