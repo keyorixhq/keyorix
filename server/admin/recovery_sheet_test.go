@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -165,4 +166,25 @@ func TestWriteRecoverySheet_ModeIgnoresUmask(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+// A directory taken from a *_FILE secret's path is refused but never named: a
+// relative X_FILE value may be the secret itself (secretenv's F4 rule).
+func TestWriteRecoverySheet_SecretFileDirNotEchoed(t *testing.T) {
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	chdirTest(t, work)
+	orig := configPathFlag
+	t.Cleanup(func() { configPathFlag = orig })
+	configPathFlag = filepath.Join(t.TempDir(), "keyorix.yaml")
+	const secretish = "Zq7pretendSecret"
+	require.NoError(t, os.Mkdir(secretish, 0o700))
+	t.Setenv("KEYORIX_DB_PASSWORD_FILE", secretish+"/pw")
+
+	_, err = writeRecoverySheet(filepath.Join(secretish, "sheet.txt"), recoverySheetDataDirs(&config.Config{}), []byte("key"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "inside the server's data directory "+secretFileDirName)
+	// The one occurrence is the path the operator typed, not the secret's.
+	assert.Equal(t, 1, strings.Count(err.Error(), secretish), err.Error())
+	requireGone(t, filepath.Join(work, secretish, "sheet.txt"))
 }
