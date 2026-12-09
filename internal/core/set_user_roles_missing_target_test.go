@@ -48,11 +48,10 @@ func TestSetUserRoles_MissingTargetIsNotFoundAndWritesNothing(t *testing.T) {
 			require.NoError(t, db.Delete(&models.User{}, deleted).Error)
 
 			for _, target := range []uint{missing, deleted} {
-				for label, want := range map[string][]uint{"one role": {other}, "empty set": nil} {
+				for _, want := range [][]uint{{other}, nil} {
 					err := f.c.SetUserRoles(ctx, f.actor, target, want, scope, false)
-					require.Error(t, err, label)
-					assert.ErrorIs(t, err, storage.ErrUserNotFound, label)
-					assert.NotErrorIs(t, err, ErrPermissionDenied, label)
+					assert.ErrorIs(t, err, storage.ErrUserNotFound, "user %d, roles %v", target, want)
+					assert.NotErrorIs(t, err, ErrPermissionDenied, "user %d, roles %v", target, want)
 				}
 				var rows int64
 				require.NoError(t, db.Unscoped().Model(&models.UserRole{}).Where("user_id = ?", target).Count(&rows).Error)
