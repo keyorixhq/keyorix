@@ -1,0 +1,2 @@
+### Security
+- **`PUT /users/{id}/roles` answers 404 for a user that does not exist or was deleted, and writes nothing.** Before, it answered 200 and stored the requested roles for that id. A role row on a soft-deleted user became live again when the user was restored, and a row on an unused id would apply to whichever account later got that id. A request for a role the caller may not grant is still refused with 403, whether or not the user exists.

@@ -1,0 +1,1 @@
+CORE-SETUSERROLES-MISSING-TARGET	./internal/core	TestSetUserRoles_MissingTargetIsNotFoundAndWritesNothing	default-ci	pending	-	SetUserRoles on a missing or soft-deleted user returns storage.ErrUserNotFound (HTTP 404) and writes no user_roles row and no role.assigned audit row, at project and global scope; the grant ceiling is still judged first (OCT-2 P03)
