@@ -182,7 +182,8 @@ secrets:
     # 65536 (64 KiB); values above 1 MiB are refused at startup. Reads and deletes of
     # an already stored larger value still work. (There is no per-user secret count
     # quota and no chunking setting: the secrets.chunking.* and
-    # secrets.limits.max_secrets_per_user keys are not enforced.)
+    # secrets.limits.max_secrets_per_user keys were removed in 0.98.0 and a config
+    # that sets them is refused at startup.)
     max_secret_size: 65536
 
 security:
