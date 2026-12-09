@@ -1103,6 +1103,9 @@ func (c *KeyorixCore) approveAccessRequestWithExpiryLocked(ctx context.Context, 
 	if req.ProjectID != projectID {
 		return nil, fmt.Errorf("access request not found")
 	}
+	if err := refuseSecretScopedOnRolePath(req); err != nil {
+		return nil, err
+	}
 	if req.State != AccessRequestPending {
 		return nil, fmt.Errorf("only a pending request can be approved (state is %s)", req.State)
 	}
@@ -1390,14 +1393,42 @@ func (c *KeyorixCore) notifyApprovalProgress(ctx context.Context, req *models.Ac
 	return errors.Join(errs...)
 }
 
-// RejectAccessRequest rejects a pending request with a reason.
+// refuseSecretScopedOnRolePath refuses a secret-scoped request (SecretID set) on
+// the project/role decision path (#5307). That path is gated by roles.assign; a
+// secret-scoped request is decided only by ApproveSecretAccessRequest /
+// RejectSecretAccessRequest, which require admin authority at the request's
+// project (the restricted-secret ceiling). Deciding it here would skip that bar.
+func refuseSecretScopedOnRolePath(req *models.AccessRequest) error {
+	if req.SecretID == nil {
+		return nil
+	}
+	return permissionDeniedf("access request %d is secret-scoped: decide it through the secret access-request path", req.ID)
+}
+
+// RejectAccessRequest rejects a pending project/role request with a reason. A
+// secret-scoped request is refused (#5307): RejectSecretAccessRequest decides it.
 func (c *KeyorixCore) RejectAccessRequest(ctx context.Context, projectID, requestID, approverID, approverMachineID uint, reason string) (*models.AccessRequest, error) {
+	if err := c.requireActorActive(ctx, approverID); err != nil { // #4159, as ApproveAccessRequestWithExpiry
+		return nil, err
+	}
+	return c.rejectAccessRequest(ctx, projectID, requestID, approverID, approverMachineID, reason, false)
+}
+
+// rejectAccessRequest is RejectAccessRequest's state transition, audit and
+// notification. secretPath is true only for RejectSecretAccessRequest, which has
+// already cleared the secret path's admin-authority ceiling.
+func (c *KeyorixCore) rejectAccessRequest(ctx context.Context, projectID, requestID, approverID, approverMachineID uint, reason string, secretPath bool) (*models.AccessRequest, error) {
 	req, err := c.storage.GetAccessRequest(ctx, requestID)
 	if err != nil {
 		return nil, classifyReadError(err, "access request not found")
 	}
 	if req.ProjectID != projectID {
 		return nil, fmt.Errorf("access request not found")
+	}
+	if !secretPath {
+		if err := refuseSecretScopedOnRolePath(req); err != nil {
+			return nil, err
+		}
 	}
 	if req.State != AccessRequestPending {
 		return nil, fmt.Errorf("only a pending request can be rejected (state is %s)", req.State)
