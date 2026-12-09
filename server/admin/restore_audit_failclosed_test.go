@@ -10,6 +10,7 @@ package admin
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -131,7 +132,17 @@ func TestAdminRestore_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *t
 	cp, _, found, err := auditverify.ReadWitness(auditverify.WitnessPath(dbPath))
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, hw+90, cp.ChainedEvents, "the witness never moves backwards")
+	// A sanctioned rollback resets the witness to the restored database (the
+	// server never lowers it, 129-C11); the higher one is kept beside it, once
+	// although the commit step ran twice.
+	require.Equal(t, hw, cp.ChainedEvents, "the witness certifies the restored database")
+	kept, err := filepath.Glob(auditverify.WitnessPath(dbPath) + ".pre-restore-*")
+	require.NoError(t, err)
+	require.Len(t, kept, 1, "the witness from before the restore is moved aside once")
+	old, _, found, err := auditverify.ReadWitness(kept[0])
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, hw+90, old.ChainedEvents, "the witness from before the restore is kept, never deleted")
 }
 
 // TestAdminRestoreRecover_RolledForward_RecoveredEventOutage covers --recover's
