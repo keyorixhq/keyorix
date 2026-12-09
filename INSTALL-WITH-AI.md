@@ -454,18 +454,21 @@ block and wait for "done":
 > Keep `secrets/admin_password`: Compose needs the file at every start (it is only
 > read at first boot). Reply "done".
 
-**C7. HUMAN STEP: the admin recovery key.** It is printed once, so the user runs it:
+**C7. HUMAN STEP: the admin recovery key.** Only the user may see it, so the user runs it:
 
-> In a terminal of your own, from `~/keyorix` (the backend is stopped for a few
-> seconds):
+> In a terminal of your own, from `~/keyorix` (the backend is stopped until you
+> finish). In a container the key is never shown: it goes only into the recovery
+> sheet you save to a host directory mounted at `/recovery` (for example on a USB
+> stick; it must be writable by the container user, uid 1001):
 >
 > ```bash
 > docker compose stop backend
-> docker compose run --rm backend ./keyorix-server admin recovery-key rotate
+> docker compose run --rm -v /media/usb/keyorix:/recovery backend ./keyorix-server admin recovery-key rotate
 > docker compose start backend
 > ```
 >
-> Store the printed key offline, away from this host. Reply "done".
+> Type `s` and save the sheet under `/recovery/`, then `c` and type the group it
+> asks for from the sheet. Store the sheet offline, away from this host. Reply "done".
 
 **C8. Proof: the posture check.** Admin commands need the database to themselves:
 

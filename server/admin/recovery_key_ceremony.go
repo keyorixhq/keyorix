@@ -6,7 +6,9 @@
 // verifier written. Every other ending (a signal, end of input, 15 minutes
 // without input, three wrong answers, a storage error) leaves the stored record
 // as it was, so the old key, if any, keeps working, and deletes every sheet
-// this run wrote.
+// this run wrote. In a container or Kubernetes pod the key and QR code are
+// never shown: the operator must save a sheet to a directory that outlives the
+// container and type the check group from it.
 package admin
 
 import (
@@ -22,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -56,7 +59,48 @@ var (
 		}
 		return int(n.Int64()) + 1, nil
 	}
+	// ceremonyInContainer reports a container or a Kubernetes pod, where what
+	// the process prints goes to the container log even with a TTY and the
+	// working directory is deleted with the container (ADR-108 Amendment 1).
+	// runningInContainer leaves pods out for its compose hint; the kubelet sets
+	// KUBERNETES_SERVICE_HOST in every pod, which counts them here.
+	ceremonyInContainer = func() bool {
+		return runningInContainer() || os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	}
+	// sheetDirOutlivesContainer returns why a sheet in dir (symlinks resolved)
+	// would not survive the container, or nil.
+	sheetDirOutlivesContainer = containerSheetDirCheck
 )
+
+// containerSheetDirCheck refuses a directory on the container's own
+// filesystem (the same device as "/", its writable layer) or in memory
+// (tmpfs): both are gone with the container. A volume or bind mount from the
+// host is another device. A directory it cannot inspect is refused.
+func containerSheetDirCheck(dir string) error {
+	var st, root syscall.Stat_t
+	if err := syscall.Stat(dir, &st); err != nil {
+		return fmt.Errorf("directory %s: %w", dir, err)
+	}
+	if err := syscall.Stat("/", &root); err != nil {
+		return fmt.Errorf("directory /: %w", err)
+	}
+	if st.Dev == root.Dev {
+		return fmt.Errorf("%s is on the container's own filesystem, which is deleted with the container", dir)
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(dir, &fs); err != nil {
+		return fmt.Errorf("directory %s: %w", dir, err)
+	}
+	if int64(fs.Type) == 0x01021994 { // TMPFS_MAGIC
+		return fmt.Errorf("%s is in memory (tmpfs) and is gone with the container", dir)
+	}
+	return nil
+}
+
+// containerSheetHint says what to do instead, with the documented command.
+const containerSheetHint = "mount a host directory, for example a USB stick, and save the sheet there: " +
+	"docker compose run --rm -v /media/usb/keyorix:/recovery backend ./keyorix-server admin recovery-key rotate, " +
+	"then save to /recovery/<file name>"
 
 // recoveryKeyStorageRules are the three storage rules under "Keep it:" on the
 // key screen and the recovery sheet. docs/SELF_HOSTING.md, QUICK_START.md and
@@ -93,6 +137,7 @@ type keyCeremony struct {
 	dataDirs   []sheetDataDir
 	sheet      recoverySheetMeta
 	localKEK   bool
+	container  bool     // key and QR never on screen; a saved sheet is required
 	sheets     []string // written in this run, deleted unless the key is stored
 }
 
@@ -144,7 +189,7 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		ctx: ctx, out: out, lines: readCeremonyLines(in, done),
 		key: key, keyID: recoveryKeyID(verifier), generation: oldVersion + 1,
 		dataDirs: recoverySheetDataDirs(cfg), sheet: newRecoverySheetMeta(cfg),
-		localKEK: usesLocalKEKFile(cfg),
+		localKEK: usesLocalKEKFile(cfg), container: ceremonyInContainer(),
 	}
 
 	if err := c.run(); err != nil {
@@ -259,6 +304,11 @@ func writeStorageRules(w io.Writer, indent string) {
 }
 
 func (c *keyCeremony) menu() {
+	if c.container {
+		_, _ = fmt.Fprint(c.out, "\n  s  save the recovery sheet to a file in a directory mounted from the host\n"+
+			"  c  continue: I have saved the sheet\n")
+		return
+	}
 	_, _ = fmt.Fprint(c.out, "\n  s  save a printable recovery sheet to a file (for example a USB stick)\n"+
 		"  q  show a QR code (scan it with your password manager, not a phone camera app)\n"+
 		"  c  continue: I have stored the key\n")
@@ -266,10 +316,19 @@ func (c *keyCeremony) menu() {
 
 func (c *keyCeremony) run() error {
 	_, _ = fmt.Fprintf(c.out, "Admin recovery key   key id %s, generation %d\n\n", c.keyID, c.generation)
-	writeKey(c.out, c.key, "  ")
-	_, _ = fmt.Fprint(c.out, "\nIf every admin is locked out, this key and access to this host restore one\n"+
-		"(keyorix-server admin recover-admin). It is shown once and cannot be shown\n"+
-		"again: Keyorix keeps only a fingerprint of it.\n\n")
+	if c.container {
+		_, _ = fmt.Fprint(c.out, "This runs in a container or Kubernetes pod: what it prints goes to the\n"+
+			"container log, so the key and its QR code are not shown. The recovery sheet\n"+
+			"you save is the only copy of the key, and the working directory is deleted\n"+
+			"with the container: save it to a directory mounted from the host.\n\n"+
+			"If every admin is locked out, this key and access to this host restore one\n"+
+			"(keyorix-server admin recover-admin). Keyorix keeps only a fingerprint of it.\n\n")
+	} else {
+		writeKey(c.out, c.key, "  ")
+		_, _ = fmt.Fprint(c.out, "\nIf every admin is locked out, this key and access to this host restore one\n"+
+			"(keyorix-server admin recover-admin). It is shown once and cannot be shown\n"+
+			"again: Keyorix keeps only a fingerprint of it.\n\n")
+	}
 	writeStorageRules(c.out, "  ")
 	c.menu()
 	for {
@@ -283,6 +342,10 @@ func (c *keyCeremony) run() error {
 				return err
 			}
 		case "q":
+			if c.container {
+				_, _ = fmt.Fprintln(c.out, "No QR code in a container: it would go to the container log. Save the sheet (s).")
+				break
+			}
 			qrText, err := renderRecoveryQR(c.key, false)
 			if err != nil {
 				_, _ = fmt.Fprintf(c.out, "Cannot show the QR code: %v\n", err)
@@ -290,8 +353,16 @@ func (c *keyCeremony) run() error {
 				_, _ = fmt.Fprint(c.out, "\n", qrText)
 			}
 		case "c":
+			if c.container && len(c.sheets) == 0 {
+				_, _ = fmt.Fprintf(c.out, "Save the sheet first (s): it is the only copy of the key. To save it, %s.\n", containerSheetHint)
+				break
+			}
 			return c.check()
 		default:
+			if c.container {
+				_, _ = fmt.Fprintln(c.out, "Type s or c.")
+				break
+			}
 			_, _ = fmt.Fprintln(c.out, "Type s, q or c.")
 		}
 		c.menu()
@@ -302,12 +373,23 @@ func (c *keyCeremony) run() error {
 // reported and the menu returns. Only a prompt error ends the ceremony.
 func (c *keyCeremony) save() error {
 	suggested := "keyorix-recovery-" + c.keyID + ".txt"
-	path, err := c.prompt(fmt.Sprintf("Save the recovery sheet to (not inside %s) [%s]: ", c.dataDirs[0].name, suggested))
+	p := fmt.Sprintf("Save the recovery sheet to (not inside %s) [%s]: ", c.dataDirs[0].name, suggested)
+	if c.container {
+		// No default: the working directory dies with the container.
+		p = fmt.Sprintf("Save the recovery sheet to (absolute path in a mounted directory, for example /recovery/%s): ", suggested)
+	}
+	path, err := c.prompt(p)
 	if err != nil {
 		return err
 	}
-	if path = strings.TrimSpace(path); path == "" {
+	if path = strings.TrimSpace(path); path == "" && !c.container {
 		path = suggested
+	}
+	if c.container {
+		if err := containerSheetPathAllowed(path); err != nil {
+			_, _ = fmt.Fprintf(c.out, "Not saved: %v. To save it, %s.\n", err, containerSheetHint)
+			return nil
+		}
 	}
 	content, err := recoverySheetContent(c.sheet, c.key, c.keyID, c.generation, c.localKEK)
 	if err != nil {
@@ -325,18 +407,41 @@ func (c *keyCeremony) save() error {
 	return nil
 }
 
+// containerSheetPathAllowed refuses, in a container, a sheet path that would
+// not outlive it: none, relative (the working directory is the container's),
+// or in a directory on the container's own filesystem or in memory.
+func containerSheetPathAllowed(path string) error {
+	if path == "" {
+		return errors.New("no path given")
+	}
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("%s is relative, so it is inside the container and deleted with it", path)
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("directory %s: %w", filepath.Dir(path), err)
+	}
+	return sheetDirOutlivesContainer(dir)
+}
+
 // check erases the screen and asks for one group of the key, up to three tries.
+// In a container the key was never shown: the group is read from the sheet.
 func (c *keyCeremony) check() error {
-	// Clear the screen, the scrollback (xterm's ED 3, where supported) and home.
-	_, _ = fmt.Fprint(c.out, "\x1b[H\x1b[2J\x1b[3J")
-	_, _ = fmt.Fprintln(c.out, "The key was cleared from the screen, and from the scrollback where this terminal supports it.")
+	from := "your stored copy"
+	if c.container {
+		from = "the sheet you saved"
+	} else {
+		// Clear the screen, the scrollback (xterm's ED 3, where supported) and home.
+		_, _ = fmt.Fprint(c.out, "\x1b[H\x1b[2J\x1b[3J")
+		_, _ = fmt.Fprintln(c.out, "The key was cleared from the screen, and from the scrollback where this terminal supports it.")
+	}
 	group, err := pickRecoveryCheckGroup(len(c.key) / recoverykey.GroupSize)
 	if err != nil {
 		return err
 	}
 	want := c.key[(group-1)*recoverykey.GroupSize : group*recoverykey.GroupSize]
 	for left := recoveryCheckTries - 1; left >= 0; left-- {
-		typed, err := c.prompt(fmt.Sprintf("Check: type group %d of the key from your stored copy (5 characters): ", group))
+		typed, err := c.prompt(fmt.Sprintf("Check: type group %d of the key from %s (5 characters): ", group, from))
 		if err != nil {
 			return err
 		}
