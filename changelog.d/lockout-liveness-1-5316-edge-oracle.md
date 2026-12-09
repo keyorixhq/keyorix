@@ -1,0 +1,2 @@
+### Security
+- **Removing a secret dependency no longer reveals whether an edge ID exists (#5316).** `DELETE /api/v1/secrets/{id}/dependencies/{depId}` answered an edge ID that does not exist and an edge ID that exists on other secrets with different 404 texts, so a caller authorized on one secret could probe which edge IDs exist elsewhere. Both now get the same 404 with the same text; a storage read fault is still reported as a fault.
