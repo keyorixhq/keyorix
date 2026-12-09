@@ -27,7 +27,11 @@
   only the last-admin guard (SCIM-5); `DeleteGroup` deletes any group, native included, and
   its members lose the group's roles (matrix rows `groupPatchRemoveMember` and
   `groupReplaceDropsMember` pin the removals as allowed for every kind; `DeleteGroup` is
-  exempted; open follow-up #5370). The group reads (`ListGroups`, `GetGroup`) and the PATCH
-  group response render every member's id and email, native members included
-  (`toSCIMGroup`; reads exempted in the matrix, open follow-up #5363). PUT and POST
-  responses carry only SCIM-managed members, because those writes leave no other member.
+  exempted; open follow-up #5370). The group reads (`ListGroups`, `GetGroup`) render every
+  member's id and email, native members included (`toSCIMGroup`; reads exempted in the
+  matrix, open follow-up #5363). The PATCH response, and the PUT response (and a PATCH
+  `replace members`, which goes through `ReplaceSCIMGroup`), render every member they
+  leave, native members included: a PUT keeps an existing native member it names, because
+  only adds are filtered (matrix rows `groupReplaceKeepsMemberRendersIt` and
+  `groupPatchReplaceKeepsMemberRendersIt` pin this for every kind, #5363). POST responses
+  carry only SCIM-managed members (a new group from filtered adds).

@@ -28,11 +28,12 @@ import (
 // indistinguishable from a missing one) and that the account row and its group
 // memberships are untouched. TestSCIM_OwnershipMatrixCoversEveryHandler fails when a
 // SCIM handler is added without a row here or an explicit exemption. It counts
-// handlers, not operations: rows with allowed: everyone (group member removal) pin
-// operations that are NOT ownership-gated today (#5370); group rename (PUT/PATCH
-// displayName, #5370), DeleteGroup (#5370) and the member rendering of group reads and
-// PATCH responses (#5363) are not driven here and are named in the exemptions and the
-// invariant's "Not covered" note.
+// handlers, not operations: rows with allowed: everyone pin operations that are NOT
+// ownership-gated today: group member removal (#5370), and a PUT or PATCH replace of
+// members that keeps an existing member and renders its email in the response (#5363).
+// Group rename (PUT/PATCH displayName, #5370), DeleteGroup (#5370) and the member
+// rendering of group reads and of PATCH add/remove responses (#5363) are not driven
+// here and are named in the exemptions and the invariant's "Not covered" note.
 //
 // Account kinds:
 //   - native: a local account (no external id).
@@ -76,7 +77,7 @@ func TestSCIM_OwnershipMatrix(t *testing.T) {
 // list must be in the matrix; the exemptions say why each one is not.
 var scimOwnershipExempt = map[string]string{
 	"GetServiceProviderConfig": "static capability document; no account input or output",
-	"ListGroups":               "group read; takes no user id. NOT ownership-gated: it renders every member's id and email, native members included (#5363). The PatchGroup response renders the members a PATCH leaves the same way (toSCIMGroup)",
+	"ListGroups":               "group read; takes no user id. NOT ownership-gated: it renders every member's id and email, native members included (#5363). The PatchGroup and ReplaceGroup responses render the members a PATCH or PUT leaves the same way (toSCIMGroup)",
 	"GetGroup":                 "group read; takes no user id. NOT ownership-gated: same member rendering as ListGroups (#5363)",
 	"DeleteGroup":              "deletes any group, native groups included, and its members lose the group's roles; only the last-admin guard (SCIM-5) applies; NOT ownership-gated (#5370)",
 }
@@ -323,6 +324,22 @@ func scimOwnershipOps() []scimOwnershipOp {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Equal(t, int64(0), e.snapshot(a.id).Groups, "the membership is removed whatever the account kind")
 	}
+	// groupMemberKeptAndRendered pins the #5363 leak on the write path: a member set
+	// that names an existing member keeps it (only adds are filtered) and the response
+	// renders its id and email, native members included.
+	groupMemberKeptAndRendered := func(t *testing.T, e *ownershipEnv, a ownershipAccount, w *httptest.ResponseRecorder) {
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, int64(1), e.snapshot(a.id).Groups, "an existing member named in the member set is kept whatever the account kind")
+		assert.Contains(t, w.Body.String(), `"display":"`+a.email+`"`, "the response renders the kept member's email, native members included (#5363)")
+	}
+	// keepMemberBody names the account as the only member and keeps the group's name,
+	// so the row pins the member set alone and not a rename.
+	keepMemberBody := func(e *ownershipEnv, gid string, a ownershipAccount) string {
+		e.t.Helper()
+		var g models.Group
+		require.NoError(e.t, e.db.First(&g, gid).Error)
+		return groupMemberBody(g.Name, idStr(a.id))
+	}
 
 	return []scimOwnershipOp{
 		{
@@ -471,6 +488,27 @@ func scimOwnershipOps() []scimOwnershipOp {
 				return e.do(http.MethodPut, "/scim/v2/Groups/"+gid, gid, `{"displayName":"grp-emptied","members":[]}`, e.h.ReplaceGroup)
 			},
 			assertAllowed: groupMemberRemoved,
+		},
+		{
+			// NOT ownership-gated (#5363): a PUT member set that names an existing
+			// member keeps it, native included, and the PUT response renders its email.
+			name: "groupReplaceKeepsMemberRendersIt", handler: "ReplaceGroup", allowed: everyone,
+			run: func(e *ownershipEnv, a ownershipAccount) *httptest.ResponseRecorder {
+				gid := memberOfNativeGroup(e, a)
+				return e.do(http.MethodPut, "/scim/v2/Groups/"+gid, gid, keepMemberBody(e, gid, a), e.h.ReplaceGroup)
+			},
+			assertAllowed: groupMemberKeptAndRendered,
+		},
+		{
+			// NOT ownership-gated (#5363): a PATCH replace of members goes through
+			// ReplaceSCIMGroup like a PUT, keeps a named existing member and renders it.
+			name: "groupPatchReplaceKeepsMemberRendersIt", handler: "PatchGroup", allowed: everyone,
+			run: func(e *ownershipEnv, a ownershipAccount) *httptest.ResponseRecorder {
+				gid := memberOfNativeGroup(e, a)
+				body := `{"Operations":[{"op":"replace","path":"members","value":[{"value":"` + idStr(a.id) + `"}]}]}`
+				return e.do(http.MethodPatch, "/scim/v2/Groups/"+gid, gid, body, e.h.PatchGroup)
+			},
+			assertAllowed: groupMemberKeptAndRendered,
 		},
 	}
 }
