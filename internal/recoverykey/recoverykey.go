@@ -154,3 +154,30 @@ func wellFormed(normalized string) bool {
 	}
 	return true
 }
+
+// GenerateSymbols returns a fresh key as its keyLength normalised symbols
+// (no dashes) in a byte slice the caller owns and can wipe after use, unlike
+// the immutable string Generate returns. Same alphabet and draw as Generate.
+func GenerateSymbols() ([]byte, error) {
+	symbols := make([]byte, keyLength)
+	for i := range symbols {
+		sym, err := randomSymbol()
+		if err != nil {
+			clear(symbols)
+			return nil, fmt.Errorf("generate recovery key: %w", err)
+		}
+		symbols[i] = sym
+	}
+	return symbols, nil
+}
+
+// HashNormalized is Hash for a key already in normalised form (GenerateSymbols'
+// output): the same SHA-256 verifier, computed without a string copy of the key.
+func HashNormalized(normalized []byte) string {
+	// codeql[go/weak-sensitive-data-hashing] -- see Hash: a 256-bit random key.
+	sum := sha256.Sum256(normalized)
+	return hex.EncodeToString(sum[:])
+}
+
+// GroupSize is the number of symbols in one display group ("ABCDE-...").
+const GroupSize = groupSize

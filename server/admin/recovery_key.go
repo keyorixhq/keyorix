@@ -12,10 +12,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"filippo.io/age"
 
+	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/recoverykey"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -45,7 +48,15 @@ write, bumping the key generation counter. If no key exists yet (an install
 that predates this feature), this generates the FIRST one -- same command,
 same rules.
 
-By default the new key is printed to stdout in PLAINTEXT, exactly once. It
+On a terminal (stdin and stdout), the key ceremony runs: the key is shown
+once with the storage rules, you may save a printable recovery sheet (0600,
+never inside the server's data directories) or show a QR code, then the screen
+is erased and you type back one 5-character group of the key from your stored
+copy. Only then is the new key stored; any other ending (Ctrl-C, end of input,
+15 minutes without input, three wrong answers) changes nothing and deletes the
+sheets written in that run.
+
+Without a terminal the new key is printed to stdout in PLAINTEXT, exactly once. It
 is never written to a log file or the audit chain in plaintext, and cannot
 be recovered if lost -- losing it just means running 'rotate' again. The
 OLD key stops verifying the instant this command completes; there is no
@@ -132,6 +143,16 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
+
+	// On a terminal, and without --recipient, the key ceremony replaces the
+	// plain print below: the verifier is written only after the operator has
+	// typed back part of the stored key (ADR-108 Amendment 1). Without a
+	// terminal the plain print stays until the non-terminal rule lands.
+	if recipient == nil && stdinIsTerminal() && outputIsTerminal(cmd.OutOrStdout()) {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		return runRecoveryKeyCeremony(ctx, cfg, cmd.InOrStdin(), cmd.OutOrStdout())
+	}
 
 	rawKey, err := recoverykey.Generate()
 	if err != nil {
@@ -223,15 +244,21 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 		"or unset), this key does not protect your secrets from host root -- it " +
 		"protects your admin account from anyone who is not you.")
 
-	// "Fires the same admin-notification path as a recovery event" (design
-	// §2) -- a key rotation is exactly the kind of event every admin should
-	// see, not just recovery itself. Best-effort: opened separately from the
-	// key-storage transaction above, same convention recordAdminAction below
-	// uses for its own post-action storage open.
+	announceRecoveryKey(cfg, action, newVersion)
+	return nil
+}
+
+// announceRecoveryKey notifies every admin and writes the audit event after a
+// new key was stored. "Fires the same admin-notification path as a recovery
+// event" (design §2): a key rotation is exactly the kind of event every admin
+// should see, not just recovery itself. Best-effort: opened separately from the
+// key-storage transaction, same convention recordAdminAction uses for its own
+// post-action storage open.
+func announceRecoveryKey(cfg *config.Config, action string, version int) {
 	notifyErr := withUsableStorage(cfg, func(store corestorage.Storage) error {
 		notifyAllAdmins(store, "Recovery key "+action,
 			fmt.Sprintf("The local admin recovery key was %s on this host (now generation %d). "+
-				"If you did not expect this, investigate immediately.", action, newVersion))
+				"If you did not expect this, investigate immediately.", action, version))
 		return nil
 	})
 	if notifyErr != nil {
@@ -239,7 +266,5 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 	}
 
 	recordAdminAction(cfg, "admin.recovery_key."+action,
-		fmt.Sprintf("%s the recovery key (now generation %d)", action, newVersion), true)
-
-	return nil
+		fmt.Sprintf("%s the recovery key (now generation %d)", action, version), true)
 }

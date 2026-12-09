@@ -1,0 +1,442 @@
+// recovery_key_ceremony.go is the key ceremony of ADR-108 Amendment 1: on a
+// terminal, `admin recovery-key rotate` generates the key in memory, shows it
+// once with the storage rules, lets the operator save a recovery sheet or show
+// a QR code, erases the screen, and asks for one randomly chosen group of the
+// key typed back from the stored copy. Only after that check passes is the
+// verifier written. Every other ending (a signal, end of input, 15 minutes
+// without input, three wrong answers, a storage error) leaves the stored record
+// as it was, so the old key, if any, keeps working, and deletes every sheet
+// this run wrote.
+package admin
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/keyorixhq/keyorix/internal/config"
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/recoverykey"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
+)
+
+// outputIsTerminal reports whether w, the command's output, is a terminal.
+// The ceremony runs only when stdinIsTerminal and this both hold. A writer
+// that reports IsTerminal itself is a test's stand-in for a terminal.
+func outputIsTerminal(w io.Writer) bool {
+	switch v := w.(type) {
+	case interface{ IsTerminal() bool }:
+		return v.IsTerminal()
+	case *os.File:
+		return term.IsTerminal(int(v.Fd())) // #nosec G115 -- a file descriptor fits an int
+	}
+	return false
+}
+
+// Test seams: the idle limit, the key source and the group the check asks for.
+var (
+	recoveryCeremonyIdle       = 15 * time.Minute
+	generateRecoveryKeySymbols = recoverykey.GenerateSymbols
+	pickRecoveryCheckGroup     = func(groups int) (int, error) {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(groups)))
+		if err != nil {
+			return 0, err
+		}
+		return int(n.Int64()) + 1, nil
+	}
+)
+
+// recoveryKeyStorageRules are the three storage rules under "Keep it:" on the
+// key screen and the recovery sheet. docs/SELF_HOSTING.md, QUICK_START.md and
+// docs/operator/j5-lost-admin.md carry the same lines.
+var recoveryKeyStorageRules = []string{
+	"offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe",
+	"air-gapped site: removable media in a safe, two copies in different places",
+	"never in the database backup, git, CI, environment variables, images, or inside this Keyorix",
+}
+
+const recoveryKeyLocalKEKLine = "This key does not protect your secrets from host root; it protects your admin account from anyone who is not you."
+
+const recoveryCheckTries = 3
+
+var (
+	errCeremonySignal       = errors.New("interrupted")
+	errCeremonyInput        = errors.New("the terminal closed (end of input)")
+	errCeremonyTimeout      = errors.New("timed out")
+	errCeremonyNotConfirmed = errors.New("not confirmed")
+)
+
+type ceremonyLine struct {
+	text string
+	err  error
+}
+
+type keyCeremony struct {
+	ctx        context.Context
+	out        io.Writer
+	lines      <-chan ceremonyLine
+	key        []byte // the normalised symbols; wiped by the caller
+	keyID      string
+	generation int
+	dataDirs   []string
+	sheet      recoverySheetMeta
+	localKEK   bool
+	sheets     []string // written in this run, deleted unless the key is stored
+}
+
+// usesLocalKEKFile reports an install whose KEK comes from a file or the
+// passphrase on this host, where host root can reach the secrets anyway.
+func usesLocalKEKFile(cfg *config.Config) bool {
+	t := cfg.Storage.Encryption.KeyProvider.Type
+	return t == "" || t == "file"
+}
+
+// recoveryKeyID is "RK-" and the first 8 hex characters of the verifier, upper
+// case: it names a key without revealing anything usable about it.
+func recoveryKeyID(verifier string) string {
+	return "RK-" + strings.ToUpper(verifier[:8])
+}
+
+// runRecoveryKeyCeremony runs the ceremony and, after a passed check, stores
+// the verifier, notifies the admins and writes the audit event. The caller
+// holds the exclusive admin lock for the whole call.
+func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reader, out io.Writer) error {
+	var found bool
+	var oldVersion int
+	err := withUsableStorage(cfg, func(store corestorage.Storage) error {
+		existing, f, err := store.GetRecoveryKeyRecord(ctx)
+		if err != nil {
+			return err
+		}
+		found = f
+		if f {
+			oldVersion = existing.KeyVersion
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("read existing recovery-key record: %w", err)
+	}
+
+	key, err := generateRecoveryKeySymbols()
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	verifier := recoverykey.HashNormalized(key)
+
+	done := make(chan struct{})
+	defer close(done)
+	c := &keyCeremony{
+		ctx: ctx, out: out, lines: readCeremonyLines(in, done),
+		key: key, keyID: recoveryKeyID(verifier), generation: oldVersion + 1,
+		dataDirs: recoverySheetDataDirs(cfg), sheet: newRecoverySheetMeta(cfg),
+		localKEK: usesLocalKEKFile(cfg),
+	}
+
+	if err := c.run(); err != nil {
+		return c.abort(err)
+	}
+
+	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
+		existing, f, err := store.GetRecoveryKeyRecord(ctx)
+		if err != nil {
+			return err
+		}
+		if f != found || (f && existing.KeyVersion != oldVersion) {
+			return errors.New("the stored recovery key changed while the ceremony ran")
+		}
+		now := time.Now()
+		record := &models.RecoveryKeyRecord{KeyHash: verifier, KeyVersion: c.generation, CreatedAt: now}
+		if found {
+			record.RotatedAt = &now
+		}
+		return store.SetRecoveryKeyRecord(ctx, record)
+	})
+	if err != nil {
+		_, _ = fmt.Fprintln(out, "NOT stored: the key you saved is not valid. Destroy it.")
+		c.deleteSheets()
+		return newExitCodeError(1, fmt.Errorf("store recovery key: %w; the previous key, if any, still works", err))
+	}
+
+	_, _ = fmt.Fprintf(out, "Recovery key stored (key id %s, generation %d). recover-admin can now be used on this host.\n", c.keyID, c.generation)
+	if c.localKEK {
+		_, _ = fmt.Fprintln(out, recoveryKeyLocalKEKLine)
+	}
+	action := "rotated"
+	if !found {
+		action = "generated"
+	}
+	announceRecoveryKey(cfg, action, c.generation)
+	return nil
+}
+
+// readCeremonyLines delivers the input line by line until end of input or
+// until done is closed.
+func readCeremonyLines(in io.Reader, done <-chan struct{}) <-chan ceremonyLine {
+	ch := make(chan ceremonyLine)
+	go func() {
+		defer close(ch)
+		br := bufio.NewReader(in)
+		for {
+			s, err := br.ReadString('\n')
+			if s != "" {
+				select {
+				case ch <- ceremonyLine{text: s}:
+				case <-done:
+					return
+				}
+			}
+			if err != nil {
+				select {
+				case ch <- ceremonyLine{err: err}:
+				case <-done:
+				}
+				return
+			}
+		}
+	}()
+	return ch
+}
+
+// prompt prints p and waits for one line, a signal or the idle limit.
+func (c *keyCeremony) prompt(p string) (string, error) {
+	_, _ = fmt.Fprint(c.out, p)
+	timer := time.NewTimer(recoveryCeremonyIdle)
+	defer timer.Stop()
+	select {
+	case <-c.ctx.Done():
+		return "", errCeremonySignal
+	case <-timer.C:
+		return "", errCeremonyTimeout
+	case l, ok := <-c.lines:
+		if !ok || l.err != nil {
+			return "", errCeremonyInput
+		}
+		return strings.TrimRight(l.text, "\r\n"), nil
+	}
+}
+
+// writeKey writes the key in groups of five, six groups to a line, through a
+// buffer that is wiped afterwards.
+func writeKey(w io.Writer, key []byte, indent string) {
+	buf := make([]byte, 0, 2*len(key))
+	for i, ch := range key {
+		switch {
+		case i == 0:
+			buf = append(buf, indent...)
+		case i%(6*recoverykey.GroupSize) == 0:
+			buf = append(buf, '\n')
+			buf = append(buf, indent...)
+		case i%recoverykey.GroupSize == 0:
+			buf = append(buf, '-')
+		}
+		buf = append(buf, ch)
+	}
+	buf = append(buf, '\n')
+	_, _ = w.Write(buf)
+	clear(buf)
+}
+
+func writeStorageRules(w io.Writer, indent string) {
+	_, _ = fmt.Fprintln(w, "Keep it:")
+	for _, r := range recoveryKeyStorageRules {
+		_, _ = fmt.Fprintf(w, "%s- %s\n", indent, r)
+	}
+}
+
+func (c *keyCeremony) menu() {
+	_, _ = fmt.Fprint(c.out, "\n  s  save a printable recovery sheet to a file (for example a USB stick)\n"+
+		"  q  show a QR code (scan it with your password manager, not a phone camera app)\n"+
+		"  c  continue: I have stored the key\n")
+}
+
+func (c *keyCeremony) run() error {
+	_, _ = fmt.Fprintf(c.out, "Admin recovery key   key id %s, generation %d\n\n", c.keyID, c.generation)
+	writeKey(c.out, c.key, "  ")
+	_, _ = fmt.Fprint(c.out, "\nIf every admin is locked out, this key and access to this host restore one\n"+
+		"(keyorix-server admin recover-admin). It is shown once and cannot be shown\n"+
+		"again: Keyorix keeps only a fingerprint of it.\n\n")
+	writeStorageRules(c.out, "  ")
+	c.menu()
+	for {
+		choice, err := c.prompt("> ")
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(strings.TrimSpace(choice)) {
+		case "s":
+			if err := c.save(); err != nil {
+				return err
+			}
+		case "q":
+			qrText, err := renderRecoveryQR(c.key, false)
+			if err != nil {
+				_, _ = fmt.Fprintf(c.out, "Cannot show the QR code: %v\n", err)
+			} else {
+				_, _ = fmt.Fprint(c.out, "\n", qrText)
+			}
+		case "c":
+			return c.check()
+		default:
+			_, _ = fmt.Fprintln(c.out, "Type s, q or c.")
+		}
+		c.menu()
+	}
+}
+
+// save asks for a path and writes the sheet; a refused or failed write is
+// reported and the menu returns. Only a prompt error ends the ceremony.
+func (c *keyCeremony) save() error {
+	suggested := "keyorix-recovery-" + c.keyID + ".txt"
+	path, err := c.prompt(fmt.Sprintf("Save the recovery sheet to (not inside %s) [%s]: ", c.dataDirs[0], suggested))
+	if err != nil {
+		return err
+	}
+	if path = strings.TrimSpace(path); path == "" {
+		path = suggested
+	}
+	content, err := recoverySheetContent(c.sheet, c.key, c.keyID, c.generation, c.localKEK)
+	if err != nil {
+		_, _ = fmt.Fprintf(c.out, "Not saved: %v\n", err)
+		return nil
+	}
+	written, err := writeRecoverySheet(path, c.dataDirs, content)
+	clear(content)
+	if err != nil {
+		_, _ = fmt.Fprintf(c.out, "Not saved: %v\n", err)
+		return nil
+	}
+	c.sheets = append(c.sheets, written)
+	_, _ = fmt.Fprintf(c.out, "Saved %s (0600). Read it back: matches.\n", written)
+	return nil
+}
+
+// check erases the screen and asks for one group of the key, up to three tries.
+func (c *keyCeremony) check() error {
+	// Clear the screen, the scrollback (xterm's ED 3, where supported) and home.
+	_, _ = fmt.Fprint(c.out, "\x1b[H\x1b[2J\x1b[3J")
+	_, _ = fmt.Fprintln(c.out, "The key was cleared from the screen, and from the scrollback where this terminal supports it.")
+	group, err := pickRecoveryCheckGroup(len(c.key) / recoverykey.GroupSize)
+	if err != nil {
+		return err
+	}
+	want := c.key[(group-1)*recoverykey.GroupSize : group*recoverykey.GroupSize]
+	for left := recoveryCheckTries - 1; left >= 0; left-- {
+		typed, err := c.prompt(fmt.Sprintf("Check: type group %d of the key from your stored copy (5 characters): ", group))
+		if err != nil {
+			return err
+		}
+		got := []byte(recoverykey.Normalize(typed))
+		ok := subtle.ConstantTimeCompare(got, want) == 1
+		clear(got)
+		if ok {
+			return nil
+		}
+		switch left {
+		case 0:
+		case 1:
+			_, _ = fmt.Fprintf(c.out, "That is not group %d. 1 try left.\n", group)
+		default:
+			_, _ = fmt.Fprintf(c.out, "That is not group %d. %d tries left.\n", group, left)
+		}
+	}
+	return errCeremonyNotConfirmed
+}
+
+// abort reports why the ceremony ended without a stored key, deletes this
+// run's sheets and returns the command's error with its exit code.
+func (c *keyCeremony) abort(cause error) error {
+	_, _ = fmt.Fprintln(c.out)
+	code := 1
+	switch {
+	case errors.Is(cause, errCeremonyNotConfirmed):
+		_, _ = fmt.Fprintln(c.out, "Not confirmed. Nothing was changed: no recovery key was stored, and the previous key, if any, still works. Run keyorix-server admin recovery-key rotate to start again.")
+	case errors.Is(cause, errCeremonyTimeout):
+		_, _ = fmt.Fprintf(c.out, "Timed out after %s; nothing was changed.\n", recoveryCeremonyIdle)
+	default:
+		if errors.Is(cause, errCeremonySignal) {
+			code = 130
+		}
+		_, _ = fmt.Fprintln(c.out, "Stopped: nothing was changed. No recovery key was stored, and the previous key, if any, still works.")
+	}
+	c.deleteSheets()
+	return newExitCodeError(code, fmt.Errorf("recovery key ceremony: %w; nothing was changed", cause))
+}
+
+func (c *keyCeremony) deleteSheets() {
+	for _, p := range c.sheets {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			_, _ = fmt.Fprintf(c.out, "Destroy %s: it holds a key that was never activated.\n", p)
+			continue
+		}
+		_, _ = fmt.Fprintf(c.out, "Deleted %s: it held a key that was never activated.\n", p)
+	}
+	c.sheets = nil
+}
+
+// recoverySheetMeta is the header of a recovery sheet.
+type recoverySheetMeta struct {
+	instance, host, configPath, user, uid string
+}
+
+func newRecoverySheetMeta(cfg *config.Config) recoverySheetMeta {
+	m := recoverySheetMeta{configPath: config.ResolvedPath(configPathFlag), uid: fmt.Sprint(os.Getuid())}
+	if abs, err := filepath.Abs(m.configPath); err == nil {
+		m.configPath = abs
+	}
+	m.host, _ = os.Hostname()
+	m.instance = cfg.WebAuthn.RPID
+	if m.instance == "" && len(cfg.Server.HTTP.TLS.Domains) > 0 {
+		m.instance = cfg.Server.HTTP.TLS.Domains[0]
+	}
+	if m.instance == "" {
+		m.instance = m.host
+	}
+	m.user = os.Getenv("USER")
+	if m.user == "" {
+		m.user = "unknown"
+	}
+	return m
+}
+
+// recoverySheetContent is the plain-text sheet (ADR-108 Amendment 1, "The
+// recovery sheet"). The caller wipes the returned bytes.
+func recoverySheetContent(m recoverySheetMeta, key []byte, keyID string, generation int, localKEK bool) ([]byte, error) {
+	qrText, err := renderRecoveryQR(key, true)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	b.Grow(8192) // one allocation, so no copy of the key is left in a discarded buffer
+	b.WriteString("KEYORIX ADMIN RECOVERY SHEET\n============================\n")
+	fmt.Fprintf(&b, "Instance:   %s (host %s, config %s)\n", m.instance, m.host, m.configPath)
+	fmt.Fprintf(&b, "Key id:     %s (generation %d)\n", keyID, generation)
+	fmt.Fprintf(&b, "Created:    %s, by host user %q (uid %s)\n\n", time.Now().UTC().Format("2006-01-02 15:04 UTC"), m.user, m.uid)
+	b.WriteString("Recovery key:\n")
+	writeKey(&b, key, "  ")
+	b.WriteString("\n")
+	b.WriteString(qrText)
+	b.WriteString("\nUse: keyorix-server admin recover-admin --user <admin> --recovery-key -\n" +
+		"     (the key is read from stdin; never pass it as an argument)\n" +
+		"A key with a higher generation replaces this one: destroy this sheet then.\n")
+	if localKEK {
+		b.WriteString(recoveryKeyLocalKEKLine + "\n")
+	}
+	b.WriteString("\n")
+	writeStorageRules(&b, "  ")
+	b.WriteString("\nStored by: ________________________  Date: ____________  Signature: ________________________\n")
+	return b.Bytes(), nil
+}

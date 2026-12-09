@@ -1,0 +1,171 @@
+// recovery_sheet.go writes the printable recovery sheet of the key ceremony
+// (ADR-108 Amendment 1, "Saving to a file"): a plain-text file at a path the
+// operator names, never inside one of the server's data directories, never
+// over an existing file or through a symlink, mode 0600, synced, then read back
+// and compared with the key in memory before the ceremony goes on.
+package admin
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/secretenv"
+)
+
+// recoverySheetDataDirs are the directories a recovery sheet may not be
+// written into, or below: the config file's directory, the SQLite database's,
+// the key material's (dek_path, salt_path, the key provider's files), the TLS
+// certificate and key directories, and the directories of the *_FILE secrets.
+// A relative path counts against both the config directory (what the key
+// files resolve against) and the working directory (what the TLS files
+// resolve against). The server has no configured log or backup directory:
+// its log goes to stderr, and a backup goes where `admin backup --output` says.
+func recoverySheetDataDirs(cfg *config.Config) []string {
+	cfgDir := filepath.Dir(config.ResolvedPath(configPathFlag))
+	dirs := []string{cfgDir}
+	enc := cfg.Storage.Encryption
+	files := []string{
+		cfg.Storage.Database.Path, enc.DEKPath, enc.EffectiveSaltPath(),
+		enc.KeyProvider.FilePath, enc.KeyProvider.WrappedKeyPath,
+		cfg.Server.HTTP.TLS.CertFile, cfg.Server.HTTP.TLS.KeyFile,
+		cfg.Server.GRPC.TLS.CertFile, cfg.Server.GRPC.TLS.KeyFile,
+		cfg.Server.Certificates.BYO.CertFile, cfg.Server.Certificates.BYO.KeyFile,
+	}
+	files = append(files, cfg.SecretFilePaths()...)
+	add := func(dir string) {
+		if filepath.IsAbs(dir) {
+			dirs = append(dirs, dir)
+			return
+		}
+		dirs = append(dirs, filepath.Join(cfgDir, dir))
+		if abs, err := filepath.Abs(dir); err == nil {
+			dirs = append(dirs, abs)
+		}
+	}
+	for _, f := range files {
+		if f != "" && f != ":memory:" {
+			add(filepath.Dir(f))
+		}
+	}
+	if d := cfg.Server.HTTP.TLS.CertCacheDir; d != "" {
+		add(d)
+	}
+	return dirs
+}
+
+// refuseSheetInsideDataDirs returns an error naming the data directory when
+// dir (already symlink-resolved) is one of dataDirs or below one. Each data
+// directory is compared after resolving its own symlinks, and every ancestor of
+// dir is also compared by identity (os.SameFile), so a bind mount or another
+// case spelling on a case-insensitive filesystem is caught too.
+func refuseSheetInsideDataDirs(dir string, dataDirs []string) error {
+	for _, d := range dataDirs {
+		rd, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			if rd, err = filepath.Abs(d); err != nil {
+				continue
+			}
+		}
+		if rel, err := filepath.Rel(rd, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%s is inside the server's data directory %s: save the sheet on other media (for example a USB stick)", dir, d)
+		}
+		for a := dir; ; a = filepath.Dir(a) {
+			if sameDir(a, rd) {
+				return fmt.Errorf("%s is inside the server's data directory %s: save the sheet on other media (for example a USB stick)", dir, d)
+			}
+			if filepath.Dir(a) == a {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// readBackRecoverySheet reads a sheet back for the compare. A variable so a
+// test can inject a read-back mismatch.
+var readBackRecoverySheet = func(path string) ([]byte, error) {
+	f, _, err := secretenv.OpenRegular(path, syscall.O_NOFOLLOW)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(io.LimitReader(f, 1<<20))
+}
+
+// writeRecoverySheet writes content to path under the rules above and returns
+// the absolute path it wrote. On any error nothing is left behind: a file this
+// call created is removed before it returns.
+func writeRecoverySheet(path string, dataDirs []string, content []byte) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("no path given")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return "", fmt.Errorf("directory %s: %w", filepath.Dir(abs), err)
+	}
+	if err := refuseSheetInsideDataDirs(parent, dataDirs); err != nil {
+		return "", err
+	}
+	target := filepath.Join(parent, filepath.Base(abs))
+
+	// O_EXCL never opens an existing name (a file, a FIFO, a device or a
+	// symlink, dangling or not), so the file opened here is one this call
+	// created; O_NOFOLLOW says the same for the last path component.
+	f, err := reserveRecoveryKeyOutputFile(target)
+	if err != nil {
+		return "", err
+	}
+	fail := func(err error) (string, error) {
+		_ = f.Close()
+		if rerr := os.Remove(target); rerr != nil && !os.IsNotExist(rerr) {
+			return "", fmt.Errorf("%w; and it could not be deleted (%v): destroy %s, it holds a key that was never activated", err, rerr, target)
+		}
+		return "", err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return fail(err)
+	}
+	if !info.Mode().IsRegular() {
+		return fail(fmt.Errorf("%s is not a regular file", target))
+	}
+	if info.Mode().Perm() != 0o600 {
+		if err := f.Chmod(0o600); err != nil {
+			return fail(fmt.Errorf("set mode 0600 on %s: %w", target, err))
+		}
+	}
+	if _, err := f.Write(content); err != nil {
+		return fail(fmt.Errorf("write %s: %w", target, err))
+	}
+	if err := f.Sync(); err != nil {
+		return fail(fmt.Errorf("sync %s: %w", target, err))
+	}
+	if err := f.Close(); err != nil {
+		return fail(fmt.Errorf("close %s: %w", target, err))
+	}
+	if d, err := os.Open(parent); err == nil { // #nosec G304 -- the directory just written to
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	back, err := readBackRecoverySheet(target)
+	same := err == nil && bytes.Equal(back, content)
+	clear(back)
+	if !same {
+		if err == nil {
+			err = errors.New("the file read back differs from what was written")
+		}
+		return fail(fmt.Errorf("read back %s: %w; the file was deleted", target, err))
+	}
+	return target, nil
+}
