@@ -92,19 +92,19 @@ func TestSecretAccessRequest_ApproveNotifiesRequester(t *testing.T) {
 	assert.Contains(t, notes[0].Message, "db-password")
 }
 
-// #2032: rejecting a secret-scoped access request (core.RejectAccessRequest,
-// shared with the project/role family — see access_request_proxy.go's own
-// doc comment) notifies the requester too.
+// #2032: rejecting a secret-scoped access request (RejectSecretAccessRequest,
+// which shares RejectAccessRequest's state transition and notification) notifies
+// the requester too. The role path itself refuses a secret-scoped request (#5307).
 func TestSecretAccessRequest_RejectNotifiesRequester(t *testing.T) {
 	t.Parallel()
 	c, st := newBootstrappedCore(t)
-	secretID, requesterID, approverID, projectID := seedClassificationGateFixture(t, st, ClassificationRestricted)
+	secretID, requesterID, approverID, _ := seedClassificationGateFixture(t, st, ClassificationRestricted)
 	ctx := context.Background()
 
 	req, err := c.RequestSecretAccess(ctx, secretID, requesterID, "need it")
 	require.NoError(t, err)
 
-	_, err = c.RejectAccessRequest(ctx, projectID, req.ID, approverID, 0, "not justified")
+	_, err = c.RejectSecretAccessRequest(ctx, req.ID, approverID, 0, "not justified")
 	require.NoError(t, err)
 
 	notes, err := st.ListNotifications(ctx, requesterID, false, 10)
