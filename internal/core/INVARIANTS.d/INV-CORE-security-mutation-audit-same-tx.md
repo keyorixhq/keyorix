@@ -14,7 +14,8 @@
   the credential half of an OTP reissue, SCIM user and group provisioning writes,
   invitations, access request create / partial approval, notification channel and retry
   policy changes, anomaly config, rotation policies, alert escalation policies,
-  risk exception create/approve, legal hold place/lift, machine and token
+  risk exception create/approve, legal hold lift (placing one is owed since
+  AUDIT-OUTAGE-LEGALHOLD-1, INV-CORE-revocation-audit-owed), machine and token
   classification, access review campaign open/close; since UNLOCK-AUDIT-1, an admin
   login-lockout unlock and a secret resume; since AUDIT-FAILCLOSED-GOVERN-2 (#4718), OIDC
   binding create, machine-token classify by id, user-to-machine migration, dynamic-secret
@@ -59,12 +60,12 @@
   Guard: `internal/core` `TestSecurityMutationAudit_RowExistsIffMutationCommitted`
   (SQLite always, PostgreSQL pg-gated; error, effect-then-error, panic, and a
   goroutine death at the append), `TestWithAuditedMutation_NoRowFailsClosed`,
-  `TestSecurityMutationAudit3_RowExistsIffMutationCommitted` (AUDIT-TX-3: 42
+  `TestSecurityMutationAudit3_RowExistsIffMutationCommitted` (AUDIT-TX-3: 41
   kinds incl. `unlock-user` and `resume-secret`, same matrix), `server/faultops`
   `TestSecurityMutationAuditFailure_FailsClosedChangesNothing` (28 REST/gRPC ops,
   no tolerance; break-glass activation:
   `TestBreakGlassActivation_AuditFailure_CommitsDegradedWithOwedRecords`) and
-  `TestAuditTx3Mutation_AuditFailureFailsClosedChangesNothing` (39 more, unlock and
+  `TestAuditTx3Mutation_AuditFailureFailsClosedChangesNothing` (38 more, unlock and
   secret resume included), the
   per-call classification by
   `TestSecurityMutationAudit_UpdateRole_ByDirection`,

@@ -155,7 +155,7 @@ from core, as before, so there are no duplicates.
 | **Rotation policy create / update / delete** | `CreateRotationPolicy`, `UpdateRotationPolicy`, `DeleteRotationPolicy` | `rotation_policy.*` | after commit | in tx |
 | **Alert escalation policy create / update / delete** | `CreateAlertEscalationPolicy`, `UpdateAlertEscalationPolicy`, `DeleteAlertEscalationPolicy` | `alert_escalation_policy.*` | transport, after commit | in tx (tagged) |
 | **Risk exception create / approve** | `CreateRiskException`, `ApproveRiskException` | `risk.exception_created` / `.exception_approved` | after commit | in tx |
-| **Legal hold place / lift** | `PlaceLegalHold`, `LiftLegalHold` | `data.legal_hold_placed` / `.legal_hold_lifted` | after commit | in tx |
+| **Legal hold lift** (placing one is owed since AUDIT-OUTAGE-LEGALHOLD-1: it only stops purges and must be placeable during an audit outage; ask audit-outage-policy-1-legal-hold-place (a), INV-CORE-legal-hold-place-ordered-against-audit-purge) | `LiftLegalHold` (`PlaceLegalHold` owed) | `.legal_hold_lifted` (`data.legal_hold_placed` owed) | after commit | in tx |
 | **Machine / token classification** | `ClassifyMachineIdentity`, `ClassifyMachineToken` | `machine_identity.classified` / `.token_classified` | after commit | in tx |
 | **Access review campaign open / close** | `OpenAccessReviewCampaign`, `CloseAccessReviewCampaign` | `access_review.campaign_opened` / `.campaign_closed` | after commit | in tx |
 | **Dynamic-secret admin DSN replace** (DYNAMIC-ADMIN-DSN-1) | `UpdateDynamicSecretConfigAdminDSN` | `dynamic_secret.config_admin_dsn_updated` (no DSN in it) | new | in tx |

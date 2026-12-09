@@ -16,7 +16,10 @@
   `UpdateSharePermission`), and the narrowing half of a mixed request, INV-CORE-mixed-request-split;
   since AUDIT-FAILCLOSED-MFA-1 (#4718) the disable of a passkey suspected cloned and the revoke
   of a step-up grant that landed for a denied step-up; since AUDIT-FAILCLOSED-ACCOUNTS-1 (#4718) the
-  PAT and session revocation that opens a setup-link password consume)
+  PAT and session revocation that opens a setup-link password consume; since AUDIT-OUTAGE-LEGALHOLD-1
+  (ask audit-outage-policy-1-legal-hold-place (a)) placing a legal hold: it only stops purges, and
+  the audit-log purge commits without its own row, so a hold must be placeable during an audit
+  outage; lifting one stays fail closed, INV-CORE-security-mutation-audit-same-tx)
   is never blocked, delayed or failed by the audit log (Andrei 2026-10-14), and its audit row is
   never silently lost (AUDIT-TX-3, extending INV-CORE-plain-suspend-audit-owed to every revocation).
   The change runs through `withOwedAuditMutation` / `runOwedAuditMutation` (`audit_owed.go`) in ONE
@@ -60,12 +63,12 @@
   suspend/revoke are revocations, back to active is a grant that fails closed).
   Why: Andrei 2026-10-14; before AUDIT-TX-3 these wrote a plain best-effort row after the commit
   with no record, so a refused append or a crash lost the row for good.
-  Guard: `internal/core` `TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost` (35 kinds x
+  Guard: `internal/core` `TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost` (36 kinds x
   success / append error / effect-then-error / panic / crash at the append / pending-record error
   / pending-record panic, SQLite always, PostgreSQL pg-gated; the backfill completes the trail
   exactly once and the chain verifies), `TestUpdateUser_DeactivateAuditInOwnTransaction_NoSQLiteDeadlock`,
   `TestUpdateUser_DeactivateAuditRefused_RowIsOwedAndBackfilled`; the record refused AND a crash at
-  the append (35 kinds, `.../pending-record-error+crash-at-audit` in the test above, red before
+  the append (36 kinds, `.../pending-record-error+crash-at-audit` in the test above, red before
   RD-TLA-OWED-FIX-1) and `TestOwedAudit_CollectOnlyCommitThenCrash_RowsQueuedBeforeTheAppend` (rows
   queued before the append; with the pending table refusing everything, every row named before the
   commit); `server/faultops`
