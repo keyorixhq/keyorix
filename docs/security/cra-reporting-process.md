@@ -123,10 +123,9 @@ can download is "made available" and **report from 11 Sep 2026 regardless of tag
 from 1.0. **Recommendation: (a), report pre-1.0.** Reporting costs a few hours when it
 happens, a missed duty is a regulatory matter, and `SECURITY.md` already tells the
 public we report. This document operates on (a). The vendor runbook carries the same
-open point as `[VENDOR TO CONFIRM: CRA position for pre-1.0 releases, with counsel. Proposed: option (a), report pre-1.0]`.
-Whichever is chosen, `SECURITY.md` (the sentence and `CONFIRM WITH COUNSEL` comment under
-"Reporting a Vulnerability") and `SUPPORT.md` § Current status must say the same thing;
-this change does not edit them. Counsel to confirm.
+position: decided by Andrei on 2026-12-09, option (a), report pre-1.0, no legal review.
+`SECURITY.md` ("Reporting a Vulnerability") and `SUPPORT.md` § Current status say the
+same thing.
 
 **[DECISION] 4 — Main establishment / CSIRT.** The CSIRT receiving the report is the
 one of the Member State of the manufacturer's main establishment, so for Keyorix SL
@@ -135,10 +134,11 @@ coordinator CSIRT for the CRA, and whether the SRP requires manufacturer registr
 before the first report, are **[VERIFY]**. **Recommendation:** register on the SRP
 **before** the first incident so the 24 h clock is not spent on account setup (section 3).
 
-**[DECISION] 5 — Backup for the founder.** The IR plan names cofounders as deputies
-with placeholders. Decide who can file on the SRP if Andrei is unreachable, and give
-them access in advance. **Recommendation:** name one deputy filer and create that
-account before the first incident; until then the IC files alone (section 3).
+**[DECISION] 5 — Backup for the founder.** Decided 2026-12-09: there is no deputy filer
+(no payroll, so nobody can be named); one person holds all roles and the IC files alone
+(section 3). The single-person-incident rule of the vendor runbook applies. Andrei
+registers Keyorix SL on the SRP before the first pilot (a free action); checklist item
+"registered on the SRP before the first pilot".
 
 ## 3. Who does what
 
@@ -148,9 +148,9 @@ Roles are the IR plan's (section 1). For a CRA report:
 |---|---|---|
 | **Incident Commander (IC)** | Decides "reportable or not", signs every submission, owns the clock | Andrei Beshkov (founder) |
 | **Technical lead** | Establishes facts: affected versions, evidence of exploitation, fix or mitigation status | Andrei, or whoever knows the area |
-| **Filer** | Enters reports on the SRP | Andrei; deputy per [DECISION] 5 |
+| **Filer** | Enters reports on the SRP | Andrei; no deputy ([DECISION] 5) |
 | **Scribe** | Keeps the UTC timeline | Anyone who is not the technical lead; if alone, a plain-text file appended as you go |
-| **Counsel** | Confirms wording on request | External counsel `[firm, contact: CONFIRM]` |
+| **Counsel** | Confirms wording on request | None yet; engaged before a paid contract, a financial-sector pilot, or a customer clause with legal duties on deadlines, liability or data (vendor runbook, "How to read this") |
 
 Because the team is one founder, the two-person rule of the IR plan (confirm before
 notifying a regulator) applies **only if a second person can be reached within the
@@ -167,7 +167,8 @@ to use the same address. Phone and out-of-band contact details live in the conta
 sheet outside this repository (the IR plan names it); the SRP credentials and the
 contact sheet must be reachable **without** the possibly-compromised systems.
 
-**SRP access.** `[SRP registration status, account owner, deputy account: CONFIRM]`.
+**SRP access.** Account owner: Andrei, no deputy account. Registration status: not yet
+registered; it is done before the first pilot (section 10).
 The registration procedure is **[VERIFY]**: see the ENISA page
 <https://www.enisa.europa.eu/topics/product-security/single-reporting-platform-srp>
 (not read for this draft).
@@ -313,7 +314,8 @@ the final report when it is over; **[VERIFY]** the interim-report rule in Articl
 
 Keep, in the private incident record with SHA-256 of each file (IR plan section 6 applies
 in full), and retain after closure for the period counsel confirms
-(`[retention: CONFIRM WITH COUNSEL]`):
+(5 years after closure, personal data minimised once not needed; working position, no
+legal review):
 
 1. The T0 decision: who became aware, when, how, and the basis (messages, logs).
 2. The reportable / not-reportable decision and its reasoning, including "not
@@ -336,7 +338,7 @@ CRA REPORT CHECKLIST (print this page)
 [ ] 1  Write T0 (UTC) and its basis. Start the timeline. Open INC-record (private).
 [ ] 2  Exploited vulnerability, or severe incident, or unsure? (section 4). Unsure = treat as yes.
 [ ] 3  Compute and write: early warning T0+24h, notification T0+72h.
-[ ] 4  Log in to the SRP now. Not working? Deputy / fallback channel [VERIFY].
+[ ] 4  Log in to the SRP now. Not working? Fallback channel [VERIFY].
 [ ] 5  Evidence snapshots first (IR plan section 6), then contain.
 [ ] 6  Draft early warning (6.1). Second person reads if reachable within 1h. File by T0+20h.
 [ ] 7  Store SRP reference number + as-sent copy.
@@ -346,14 +348,14 @@ CRA REPORT CHECKLIST (print this page)
        Severe incident: final report due 1 month after the 72h notification.
 [ ] 11 File the final report (6.3). Store the copy.
 [ ] 12 Close with the IR plan section 9. Update this document where it was wrong.
-Contacts: security@keyorix.com | SRP: ENISA single reporting platform | contact sheet: [location]
+Contacts: security@keyorix.com | SRP: ENISA single reporting platform | contact sheet: private keyorix-private repo + offline copy
 ```
 
 ## 10. Open items before adoption
 
 - Andrei, with counsel: [DECISION] 1-5 in section 2 (recommendations: manufacturer;
-  likely important for 1.0 planning; report pre-1.0 tags; one named deputy filer; register
-  on the SRP before the first incident).
+  likely important for 1.0 planning; report pre-1.0 tags; no deputy filer; register
+  on the SRP before the first pilot).
 - Close the remaining [VERIFY] markers. The Official Journal was not reachable when this
   revision was written, so each needs the text below read from
   <https://eur-lex.europa.eu/eli/reg/2024/2847/oj>:
@@ -374,10 +376,10 @@ Contacts: security@keyorix.com | SRP: ENISA single reporting platform | contact 
   | Annex I Part II (not used by the procedure) | ADR-073 cites it for SBOM content; read the Part II vulnerability-handling requirements before the 1.0 conformity work |
   | Spain's coordinator CSIRT, SRP registration steps, SRP fallback channel, form fields (2, 3, 5) | The ENISA SRP pages (<https://www.enisa.europa.eu/topics/product-security/single-reporting-platform-srp>); not on the sandbox allow list |
 
-- Register on the SRP and create the deputy account; test login quarterly.
+- [ ] Registered on the SRP before the first pilot (Andrei, free); test login quarterly.
+  No deputy account: there is no deputy.
 - Run a tabletop on the T0 timeline (extend [`tabletop-1.md`](tabletop-1.md) or
   [`tabletop-2.md`](tabletop-2.md), or
   [`../operations/incident-tabletop-1.md`](../operations/incident-tabletop-1.md)).
-- Reconcile `SECURITY.md` (the sentence and `CONFIRM WITH COUNSEL` comment under
-  "Reporting a Vulnerability") and `SUPPORT.md` § Current status after [DECISION] 3.
+- `SECURITY.md` and `SUPPORT.md` § Current status now match [DECISION] 3.
 - Reconcile with ADR-104's amendment text (not edited here).

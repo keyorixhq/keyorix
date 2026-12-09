@@ -96,18 +96,16 @@ check, a failing `verify-audit`, a teammate noticing something odd.
 - Mailbox and GitHub private reports: acknowledge within 48 hours (public
   commitment). Treat a report that describes a live compromise as SEV1/SEV2 and ignore
   the 48-hour target; the IC replies the same hour.
-- **Response times for a pilot customer are not stated in this plan.** The acknowledgement
-  time for a pilot's security issue, the response time for a pilot defect, the named
-  contact, the backup contact and the escalation path are Andrei's to set in the pilot plan:
-  `[VENDOR TO CONFIRM: pilot security-issue acknowledgement time; pilot defect response time;
-  named contact; backup contact; escalation path. Proposed: acknowledge a pilot security issue
-  within 1 business day and give a first response to a pilot defect within 2 business days
-  (Spanish business days); named contact Andrei at security@keyorix.com; backup contact none
-  until one is named; escalation: no acknowledgement in the stated time, the pilot calls the
-  emergency number written into the pilot agreement]`. Until they are confirmed, do not quote a
-  pilot time to anyone. The only published commitments are the ones in
-  [`SECURITY.md`](../../SECURITY.md): acknowledge within 48 hours, initial assessment within
-  7 days, fix within 90 days.
+- **Response times for a pilot customer** (vendor's working position, best effort, not a
+  guarantee, never quoted in a contract): acknowledge a pilot's security issue within 1
+  business day; give a first response to a pilot defect within 2 business days (Spanish
+  business days); for an actively exploited vulnerability, mitigation or workaround
+  guidance within 24 hours of confirmation and a fixed release within 7 days. Named
+  contact: Andrei at security@keyorix.com; backup contact: none, one person holds all
+  roles. Escalation: if there is no acknowledgement in the stated time, the pilot calls the
+  emergency number written into the pilot agreement. The only published commitments are
+  the ones in [`SECURITY.md`](../../SECURITY.md): acknowledge within 48 hours, initial
+  assessment within 7 days, fix within 90 days.
 - **Open a private incident record** at declaration: one private document or
   private GitHub issue titled `INC-YYYY-MM-DD-<slug>` with severity, IC, start time
   (UTC), and the timeline. Keep it out of this public repository until disclosure.
@@ -447,5 +445,6 @@ disclosed or agrees (`scripts/fuzzing/DISCLOSURE-TRIAGE.md`; embargo rule in
 - Open items before adoption (also in the PR): counsel confirmation of section 7; the
   contact sheet; the customer contact register; GitHub retention periods; the
   effect of `rotate-kek` on the backup-manifest signing key (checkpoints are verified, 8.1);
-  the pilot response times (section 3, `VENDOR TO CONFIRM`); deputy names; whether the hosted demo
-  is operated by Keyorix and what data it holds.
+  whether the hosted demo is operated by Keyorix and what data it holds. There are no
+  deputies and no counsel yet: see "How to read this" in
+  [`../operations/incident-response.md`](../operations/incident-response.md).
