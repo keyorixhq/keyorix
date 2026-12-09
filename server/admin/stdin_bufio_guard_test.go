@@ -38,7 +38,7 @@ var stdinGuardExtraFiles = []string{
 // stdinGuardAllowed maps "file:func" (file as scanned, func as stdinBufioUses names it) to
 // the reason that site cannot lose buffered input.
 var stdinGuardAllowed = map[string]string{
-	"stdin_reader.go:readStdinLine": "the one shared stdin reader of the process; every other stdin read in this package goes through it",
+	"stdin_reader.go:sharedStdinReader": "the one shared stdin reader of the process; every other stdin read in this package goes through it",
 }
 
 // stdinBufioSite is one bufio-over-os.Stdin call: its "file:func" key and its position.

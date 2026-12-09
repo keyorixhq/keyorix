@@ -95,26 +95,39 @@ default. No key exists until you generate one. Like every `keyorix-server admin`
 command except a Postgres backup, it needs the database to itself — it holds
 the exclusive admin lock for the whole rotation, so a concurrent
 `recover-admin` can never see a half-rotated key, and it refuses while the
-server is running. Stop `backend`, run it in a throwaway container, start
-`backend` again (a few seconds of downtime):
+server is running. Stop `backend`, run it in a throwaway container with a
+host directory mounted at `/recovery` (for example on a USB stick; it must be
+writable by the container user, uid 1001), and start `backend` again when it
+has finished (the server is down until then):
 
 ```sh
 docker compose stop backend
-docker compose run --rm backend ./keyorix-server admin recovery-key rotate
+docker compose run --rm -v /media/usb/keyorix:/recovery backend ./keyorix-server admin recovery-key rotate
 docker compose start backend
 ```
 
-This prints a 256-bit key **exactly once**. Keep it:
+What a container prints goes to the container log, so in a container (Docker,
+Podman or a Kubernetes pod) the command never shows the 256-bit key or its QR
+code. It shows the key id and the storage rules, and asks you to save the
+recovery sheet (`s`): give a path under `/recovery/`. A path inside the
+container, a relative one included, is refused: the container and everything in
+it is deleted when the command ends. The sheet is written with mode 0600 and
+read back. Then `c` asks you to type one group of the key from the sheet, and
+only after that is the key stored. Stopping before that (Ctrl-C, end of input,
+three wrong groups, 15 minutes without input) stores nothing and deletes the
+sheet; the previous key, if any, keeps working.
+
+Keep it:
 
 - offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
 - air-gapped site: removable media in a safe, two copies in different places
 - never in the database backup, git, CI, environment variables, images, or inside this Keyorix
 
-Keyorix never writes it to a log file or the audit chain in plaintext, but the
-container log keeps what a `docker compose run` command prints: with a log
-driver that ships logs off the host, add `--recipient <age1pq1...>` (the key is
-then printed only age-encrypted). Losing the key means running the command
-again (which invalidates the old key). See
+Run it with a terminal (no `-T`, no piped input): without one, `rotate` still
+prints the key in plaintext, and the container log keeps it. With a log driver
+that ships logs off the host and no terminal, add `--recipient <age1pq1...>`
+(the key is then printed only age-encrypted). Losing the key means running the
+command again (which invalidates the old key). See
 `docs/design-b2-recover-admin.md` for the full design.
 
 `recover-admin` leaves a deliberate block alone: an account that is `suspended` (an admin's
