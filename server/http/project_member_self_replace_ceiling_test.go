@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -24,7 +25,14 @@ const selfReplaceSecondToken = "self-replace-3684-tok-4"
 // either drop it; proj_viewer (22) carries no permission. User 4 has its own session.
 func newSelfReplaceProjectWorld(t *testing.T) *roleScopeHTTPWorld {
 	t.Helper()
-	w := newRoleScopeHTTPWorld(t)
+	return newSelfReplaceProjectWorldOn(t, nil)
+}
+
+// newSelfReplaceProjectWorldOn is newSelfReplaceProjectWorld with the core's storage
+// passed through wrap (newRoleScopeHTTPWorldOn).
+func newSelfReplaceProjectWorldOn(t *testing.T, wrap func(corestorage.Storage) corestorage.Storage) *roleScopeHTTPWorld {
+	t.Helper()
+	w := newRoleScopeHTTPWorldOn(t, wrap)
 	now := time.Now()
 	require.NoError(t, w.db.AutoMigrate(&models.PendingAuditEvent{}))
 	require.NoError(t, w.db.Where("user_id = ?", 2).Delete(&models.UserRole{}).Error) // no global admin
