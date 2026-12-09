@@ -71,8 +71,9 @@ classical recipient still works but prints a warning, because an
 age-encrypted recovery key harvested today opens to a future quantum
 attacker. --output <file> writes the encrypted
 result to that file (mode 0600, refuses to overwrite an existing file)
-instead of stdout; --output requires --recipient (this command never
-writes the PLAINTEXT key to a file). --output's path is checked (and
+instead of stdout; --output requires --recipient (--output never writes
+the PLAINTEXT key; the only plaintext file is the recovery sheet you ask
+for with 's' on a terminal). --output's path is checked (and
 reserved) BEFORE the key is rotated, so an --output failure -- the path
 already exists, or its parent directory isn't writable -- leaves the OLD
 key valid instead of burning a rotation you never received.`,
@@ -90,7 +91,7 @@ func init() {
 
 func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 	if rotateRecoveryKeyOutput != "" && rotateRecoveryKeyRecipient == "" {
-		return fmt.Errorf("--output requires --recipient: this command never writes the plaintext key to a file")
+		return fmt.Errorf("--output requires --recipient: --output never writes the plaintext key to a file")
 	}
 
 	// Parse/validate the recipient BEFORE touching any state below: a bad
