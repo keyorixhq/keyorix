@@ -15,9 +15,10 @@ import (
 // bulk approve/reject, which delegate to them) must not decide a secret-scoped
 // request. That path is gated by roles.assign at the route; a secret-scoped
 // request needs admin authority at its project (ApproveSecretAccessRequest /
-// RejectSecretAccessRequest). The approver here holds project_viewer and a
-// custom role carrying roles.assign at the project, which is what the role path
-// requires (route gate and grant ceiling), and no admin role.
+// RejectSecretAccessRequest). The approver here holds project_developer (which the
+// requester does not hold yet) and a custom role carrying roles.assign at the
+// project, which is what the role path requires (route gate and grant ceiling),
+// and no admin role.
 //
 // Asserts the effect, not only the return: the request stays pending with no
 // approval recorded.
@@ -25,7 +26,7 @@ func TestRolePathRefusesSecretScopedAccessRequest(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(c *KeyorixCore, projectID, requestID, approverID uint) error{
 		"approve": func(c *KeyorixCore, projectID, requestID, approverID uint) error {
-			_, err := c.ApproveAccessRequestWithExpiry(context.Background(), projectID, requestID, approverID, 0, "project_viewer", 0)
+			_, err := c.ApproveAccessRequestWithExpiry(context.Background(), projectID, requestID, approverID, 0, "project_developer", 0)
 			return err
 		},
 		"reject": func(c *KeyorixCore, projectID, requestID, approverID uint) error {
@@ -45,9 +46,9 @@ func TestRolePathRefusesSecretScopedAccessRequest(t *testing.T) {
 
 			approver, err := st.CreateUser(ctx, foldedTestUser(t, "role-path-approver", "role-path-approver@example.com"))
 			require.NoError(t, err)
-			viewer, err := st.GetRoleByName(ctx, "project_viewer")
+			developer, err := st.GetRoleByName(ctx, "project_developer")
 			require.NoError(t, err)
-			require.NoError(t, st.AssignRole(ctx, approver.ID, viewer.ID, storage.Scope{ProjectID: projectID}))
+			require.NoError(t, st.AssignRole(ctx, approver.ID, developer.ID, storage.Scope{ProjectID: projectID}))
 			var assign models.Permission
 			require.NoError(t, st.DB().Where("name = ?", "roles.assign").First(&assign).Error)
 			assigner := models.Role{Name: "role-path-assigner", NameFolded: "role-path-assigner"}
@@ -73,7 +74,7 @@ func TestRolePathRefusesSecretScopedAccessRequest(t *testing.T) {
 			// refusal above is the secret scope and not the approver's authority.
 			other, err := st.CreateUser(ctx, foldedTestUser(t, "role-path-other", "role-path-other@example.com"))
 			require.NoError(t, err)
-			plain, err := c.RequestProjectAccess(ctx, projectID, other.ID, "project_viewer", "")
+			plain, err := c.RequestProjectAccess(ctx, projectID, other.ID, "project_developer", "")
 			require.NoError(t, err)
 			require.Nil(t, plain.SecretID)
 			require.NoError(t, decide(c, projectID, plain.ID, approver.ID), "premise: the approver may decide on the role path")
