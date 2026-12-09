@@ -165,6 +165,7 @@ func runRepairRow(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer clear(rawKey)
 	if req, err = withRepairOriginal(req); err != nil {
 		return err
 	}
@@ -182,7 +183,7 @@ func runRepairRow(cmd *cobra.Command, args []string) error {
 	}
 	defer crypto.WipeBytes(key)
 	return withUsableStorage(cfg, func(st corestorage.Storage) error {
-		if err := checkRepairRecoveryKey(cmd.Context(), st, rawKey); err != nil {
+		if err := checkRepairRecoveryKey(cmd.Context(), st, string(rawKey)); err != nil {
 			return err
 		}
 		return repairRow(cmd.Context(), cfg.Storage.Type, cfg.Storage.Database.Path, st, key, kid, req)

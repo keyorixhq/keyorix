@@ -22,16 +22,23 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"strconv"
-	"strings"
+	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/recoverykey"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var (
@@ -95,7 +102,8 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 	}
 	keyless := cfg.Security.RecoverAdmin.KeylessMode
 
-	var rawKey string
+	var key []byte
+	defer func() { clear(key[:cap(key)]) }()
 	if keyless {
 		// design §1/§5: keyless mode collapses host access and admin access
 		// into one trust boundary -- loud every time, never a silent
@@ -111,7 +119,7 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 		if recoverAdminKey != "-" {
 			return fmt.Errorf(`--recovery-key must be exactly "-" -- the key is read from stdin, never passed as a value here`)
 		}
-		rawKey, err = readRecoveryKeyFromStdin()
+		key, err = readRecoveryKeyFromStdin()
 		if err != nil {
 			return err
 		}
@@ -128,7 +136,7 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 
 	var summary *recoverAdminSummary
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		s, err := performRecoverAdminOpts(context.Background(), store, recoverAdminUser, rawKey, keyless,
+		s, err := performRecoverAdminOpts(context.Background(), store, recoverAdminUser, string(key), keyless,
 			cfg.Security.GetRecoveryOneTimePasswordExpiry(), recoverAdminForceUnsuspend)
 		summary = s
 		return err
@@ -192,20 +200,117 @@ func recoverAdminNotification(summary *recoverAdminSummary, keyDetail string) st
 		summary.operator, summary.username, summary.userID, keyDetail, lifted)
 }
 
-// readRecoveryKeyFromStdin reads a single line from stdin and returns it
-// trimmed. The key's own Normalize (internal/recoverykey) tolerates
-// whitespace/case/dash variation beyond this, so only the trailing newline
-// needs stripping here.
-func readRecoveryKeyFromStdin() (string, error) {
-	line, err := readStdinLine()
-	if err != nil && line == "" {
-		return "", fmt.Errorf("read recovery key from stdin: %w", err)
+// maxRecoveryKeyInput bounds what readRecoveryKeyFromStdin keeps: the key as
+// shown (52 symbols, ten dashes, two lines with their indent) is under 80 bytes,
+// so this leaves room for any reasonable spacing while the buffer never grows.
+const maxRecoveryKeyInput = 1024
+
+// readRecoveryKeyFromStdin reads the recovery key the way the ceremony shows it:
+// the sheet and the screen print it on two lines (writeKey), so it keeps reading
+// lines until the input holds recoverykey.KeyLength symbols, as Normalize counts
+// them (dashes and whitespace, line breaks included, do not count), or input
+// ends. The key on one line, on two, or re-wrapped over more is read in full;
+// one line too few ends at end of input with a short key, which the verifier
+// refuses like any wrong key (one refused attempt, one audit row). On a terminal
+// the key is not echoed and every line is read here, so no part of it reaches
+// the shell. The caller wipes the returned bytes.
+func readRecoveryKeyFromStdin() ([]byte, error) {
+	key := make([]byte, 0, maxRecoveryKeyInput)
+	var err error
+	if stdinIsTerminal() {
+		key, err = readRecoveryKeyFromTerminal(key)
+	} else {
+		key, err = readRecoveryKeyLines(key, readStdinLineInto, nil)
 	}
-	line = strings.TrimRight(line, "\r\n")
-	if line == "" {
-		return "", fmt.Errorf("no recovery key read from stdin")
+	if err != nil {
+		clear(key[:cap(key)])
+		return nil, err
 	}
-	return line, nil
+	if recoveryKeySymbols(key) == 0 {
+		clear(key[:cap(key)])
+		return nil, fmt.Errorf("no recovery key read from stdin")
+	}
+	return key, nil
+}
+
+// readRecoveryKeyLines appends lines from next to key until key holds a full
+// key's symbols, input ends or the buffer is full. after, when set, is called
+// after each line that leaves the key short, with the symbols read so far.
+func readRecoveryKeyLines(key []byte, next func([]byte) ([]byte, error), after func(symbols int)) ([]byte, error) {
+	for {
+		var err error
+		key, err = next(key)
+		n := recoveryKeySymbols(key)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return key, nil
+			}
+			return key, fmt.Errorf("read recovery key from stdin: %w", err)
+		}
+		if n >= recoverykey.KeyLength || len(key) == cap(key) {
+			return key, nil
+		}
+		if after != nil {
+			after(n)
+		}
+	}
+}
+
+// recoveryKeySymbols counts the runes of b that recoverykey.Normalize keeps.
+func recoveryKeySymbols(b []byte) int {
+	n := 0
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		b = b[size:]
+		if r != '-' && !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// readHiddenTerminalLine reads one line from the terminal on stdin without
+// echoing it. A variable so a test can stand in for a terminal.
+var readHiddenTerminalLine = func() ([]byte, error) {
+	return term.ReadPassword(int(os.Stdin.Fd())) // #nosec G115 -- a file descriptor fits an int
+}
+
+// readRecoveryKeyFromTerminal prompts on stderr and reads the key line by line
+// with echo off. Ctrl-C or SIGTERM while it waits restores the terminal's echo
+// before the process exits; nothing has been opened or changed at that point.
+func readRecoveryKeyFromTerminal(key []byte) ([]byte, error) {
+	fd := int(os.Stdin.Fd()) // #nosec G115 -- a file descriptor fits an int
+	if state, err := term.GetState(fd); err == nil {
+		sigs := make(chan os.Signal, 1)
+		done := make(chan struct{})
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		go func() {
+			select {
+			case <-sigs:
+				_ = term.Restore(fd, state)
+				fmt.Fprintln(os.Stderr, "\nInterrupted: no recovery key was read, nothing was changed.")
+				os.Exit(130)
+			case <-done:
+			}
+		}()
+		defer func() { signal.Stop(sigs); close(done) }()
+	}
+	fmt.Fprintf(os.Stderr, "Recovery key (%d symbols; typing is not shown). Type or paste it as on the sheet, Enter after each line:\n", recoverykey.KeyLength)
+	next := func(dst []byte) ([]byte, error) {
+		line, err := readHiddenTerminalLine()
+		n := min(len(line), cap(dst)-len(dst))
+		dst = append(dst, line[:n]...)
+		clear(line)
+		if err == nil && len(dst) < cap(dst) {
+			dst = append(dst, '\n')
+		}
+		return dst, err
+	}
+	key, err := readRecoveryKeyLines(key, next, func(symbols int) {
+		fmt.Fprintf(os.Stderr, "%d of %d symbols so far; go on with the next line (Ctrl-D ends the input):\n", symbols, recoverykey.KeyLength)
+	})
+	fmt.Fprintln(os.Stderr)
+	return key, err
 }
 
 // resolveTargetUser parses --user as either a numeric ID or an email
