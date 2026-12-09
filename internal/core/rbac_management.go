@@ -481,6 +481,8 @@ func (c *KeyorixCore) SetUserRoles(ctx context.Context, actorID, userID uint, ro
 	// self-replacement rules, the two-commit retry semantics its tests pin), and the
 	// router's global gate is a transport policy on top of it. The differential
 	// classifies user.roles.set coreGateExcluded (server/authzdiff).
+	// The target must exist (OCT-2 P03): replaceUserRoleSet checks it, after the
+	// ceiling, for every role-set replacement.
 	return c.replaceUserRoleSet(ctx, roleSetReplace{
 		actorID: actorID, userID: userID, scope: scope, actorIsMachine: actorIsMachine, want: roleIDs,
 	})

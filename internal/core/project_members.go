@@ -51,6 +51,12 @@ func (c *KeyorixCore) addProjectMember(ctx context.Context, first txFence, actor
 	if err := c.requireGranterHoldsRolePermissions(ctx, actorID, role.ID, Scope{ProjectID: projectID}, actorIsMachine); err != nil {
 		return err
 	}
+	// The target must exist, whether or not a domain allowlist is configured
+	// (domainAllowedForUser reads the user only when one is): assignUserRole would
+	// otherwise write the grant for a missing or soft-deleted user (OCT-2 P03).
+	if err := c.requireGrantTargetExists(ctx, userID); err != nil {
+		return err
+	}
 	if err := c.domainAllowedForUser(ctx, userID); err != nil {
 		return err
 	}

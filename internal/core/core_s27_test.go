@@ -454,6 +454,7 @@ func TestGetAccessReviewCampaign_NotFound(t *testing.T) {
 func TestAssignGroupRoleWithExpiry_RoleNotFound(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil).Maybe() // the acting user is active (#5293)
 	ms.On("GetRole", mock.Anything, uint(99)).Return(nil, errors.New("not found"))
 	c := NewKeyorixCore(ms)
 	err := c.AssignGroupRoleWithExpiry(context.Background(), 1, 2, 99, Scope{}, time.Now().Add(time.Hour), false)

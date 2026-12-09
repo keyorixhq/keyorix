@@ -1,6 +1,6 @@
 // authz_guard_functions_test.go — coverage for a cluster of authorization/
 // session-liveness guard functions that sat at 0% (or near it): the
-// escalation-by-proxy ceilings (RequireMachinePrivilegeCeiling,
+// escalation-by-proxy ceilings (requireMachinePrivilegeCeiling,
 // RequireAdminAuthorityAt, ValidateRoleGrantAuthority,
 // requireUserCredentialsRevokeAuthority), the machine-lifecycle legality
 // check (IsValidMachineTransition), the session/account liveness re-checks
@@ -28,7 +28,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// ── RequireMachinePrivilegeCeiling (MACH-001) ───────────────────────────────
+// ── requireMachinePrivilegeCeiling (MACH-001) ───────────────────────────────
 
 func TestRequireMachinePrivilegeCeiling_AdminTargetActorGlobalAdmin_Allowed(t *testing.T) {
 	t.Parallel()
@@ -41,7 +41,7 @@ func TestRequireMachinePrivilegeCeiling_AdminTargetActorGlobalAdmin_Allowed(t *t
 	ms.On("RoleSetBypassesPermissionChecks", mock.Anything, []uint{99}).Return(true, nil)
 
 	c := NewKeyorixCore(ms)
-	err := c.RequireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 7)
+	err := c.requireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 7)
 	require.NoError(t, err, "a global admin may mint a credential for an admin-tier machine identity")
 }
 
@@ -56,7 +56,7 @@ func TestRequireMachinePrivilegeCeiling_AdminTargetActorNotGlobalAdmin_Denied(t 
 	ms.On("RoleSetBypassesPermissionChecks", mock.Anything, []uint{11}).Return(false, nil)
 
 	c := NewKeyorixCore(ms)
-	err := c.RequireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 7)
+	err := c.requireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 7)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrMachinePrivilegeCeilingDenied)
 }
@@ -72,7 +72,7 @@ func TestRequireMachinePrivilegeCeiling_AdminTarget_MachineActorAlwaysDenied(t *
 	ms.On("RoleSetBypassesPermissionChecks", mock.Anything, []uint{50}).Return(true, nil)
 
 	c := NewKeyorixCore(ms)
-	err := c.RequireMachinePrivilegeCeiling(context.Background(), ActorTypeMachine, 3, 2, 7)
+	err := c.requireMachinePrivilegeCeiling(context.Background(), ActorTypeMachine, 3, 2, 7)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrMachinePrivilegeCeilingDenied)
 }
@@ -87,7 +87,7 @@ func TestRequireMachinePrivilegeCeiling_NewIdentity_ActorHasRolesAssign_Allowed(
 	stubAuthorizedPrincipal(ms, 3, Scope{ProjectID: 2}, permRolesAssign)
 
 	c := NewKeyorixCore(ms)
-	err := c.RequireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 0)
+	err := c.requireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 0)
 	require.NoError(t, err)
 }
 
@@ -97,7 +97,7 @@ func TestRequireMachinePrivilegeCeiling_NewIdentity_ActorLacksRolesAssign_Denied
 	stubUnauthorizedPrincipal(ms, 3, Scope{ProjectID: 2})
 
 	c := NewKeyorixCore(ms)
-	err := c.RequireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 0)
+	err := c.requireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 0)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrMachinePrivilegeCeilingDenied)
 }
@@ -115,7 +115,7 @@ func TestRequireMachinePrivilegeCeiling_NonAdminTarget_ActorLacksRolesAssign_Den
 	stubUnauthorizedPrincipal(ms, 3, Scope{ProjectID: 2})
 
 	c := NewKeyorixCore(ms)
-	err := c.RequireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 7)
+	err := c.requireMachinePrivilegeCeiling(context.Background(), ActorTypeUser, 3, 2, 7)
 	require.Error(t, err)
 }
 

@@ -195,6 +195,9 @@ func (h *SecretHandler) ClassifySecret(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadRequest
 		case isSecretNotFound(err):
 			status = http.StatusNotFound
+		case isPermissionRefusal(err):
+			status = http.StatusForbidden
+			msg = errAccessDenied
 		default:
 			log.Printf("Error classifying secret %d: %v", id, err)
 			msg = clientSafe(err)
@@ -243,6 +246,9 @@ func (h *SecretHandler) SetAutoRotate(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case isSecretNotFound(err):
 			status = http.StatusNotFound
+		case isPermissionRefusal(err):
+			status = http.StatusForbidden
+			msg = errAccessDenied
 		case strings.Contains(msg, "unknown rotation charset"),
 			strings.Contains(msg, "out of range"),
 			strings.Contains(msg, "must be set together"),

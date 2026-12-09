@@ -781,18 +781,6 @@ func (c *KeyorixCore) requireActorHoldsTargetPermissions(ctx context.Context, ac
 	return nil
 }
 
-// RequireMachinePrivilegeCeiling is requireMachinePrivilegeCeiling's exported
-// form, originally for callers outside internal/core that needed the SAME
-// MACH-001 check IssueMachineToken already runs — CreateMachineIdentityCredentialProxy
-// and CreateMachineIdentityProxy, both since deleted along with the rest of the
-// RemoteStorage-sync proxy tree (ADR-108 Phase 6, #2162/#2171). Zero non-test
-// callers remain today -- another candidate for the same follow-up cleanup
-// pass as the plaintextValue/plaintextPassword variadics in
-// internal/core/storage/interface.go, not removed here.
-func (c *KeyorixCore) RequireMachinePrivilegeCeiling(ctx context.Context, actorType string, principalID, projectID, machineID uint) error {
-	return c.requireMachinePrivilegeCeiling(ctx, actorType, principalID, projectID, machineID)
-}
-
 // requireEqualOrGreaterAdminAuthority refuses when targetID holds, at any scope
 // (global OR project-scoped, direct OR group-inherited), a permission actorID
 // does not ALSO effectively hold at that same scope. Unlike the single-scope
