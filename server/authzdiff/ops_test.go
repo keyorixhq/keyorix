@@ -612,7 +612,11 @@ func baseOps() []opSpec {
 			},
 		},
 		{
+			// coreGateExcluded: core's only refusals here are the inactive actor and a
+			// secret-scoped request (#5307); roles.assign at the project is the router's
+			// gate alone (no core check, as before #5307 when core_refusal was "none").
 			name: "accessrequest.reject", row: "RejectAccessRequest", targets: projTargets,
+			coreGateExcluded: true,
 			req: func(fx *fixtures, t tgt, _ byte) requirement {
 				return requirement{perms: []string{"roles.assign"}, scope: pid(fx, t)}
 			},
