@@ -43,6 +43,9 @@ func newCeremonyEnv(t *testing.T) *ceremonyEnv {
 	})
 	rotateRecoveryKeyRecipient, rotateRecoveryKeyOutput = "", ""
 	stdinIsTerminal = func() bool { return true }
+	// Outside a container unless a test says otherwise, also when CI runs in one.
+	setInContainer(t, false)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 
 	dir := t.TempDir()
 	chdirTest(t, dir)
