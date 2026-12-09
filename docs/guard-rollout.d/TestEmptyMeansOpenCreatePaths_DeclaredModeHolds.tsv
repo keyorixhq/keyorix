@@ -1,1 +1,0 @@
-TestEmptyMeansOpenCreatePaths_DeclaredModeHolds	internal/core	#5207	new guard: every model and every `if len(x) == 0 { return true` reader in the internal/core family classified as empty-means-open or not, and each empty-means-open create checked for its audit mode during an outage; green on main and on the five newest open PRs

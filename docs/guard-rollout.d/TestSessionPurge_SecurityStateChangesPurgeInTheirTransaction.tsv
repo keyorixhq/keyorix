@@ -1,1 +1,0 @@
-TestSessionPurge_SecurityStateChangesPurgeInTheirTransaction	internal/core/guards	#4836	new repo-wide guard: every post-commit session/step-up purge carries an argued site marker; listed MFA/WebAuthn/SCIM paths purge, and re-enable paths sweep, inside their transaction
