@@ -21,9 +21,13 @@ need this page: see [lost-totp-runbook.md](lost-totp-runbook.md) for the decisio
 
 ## 0. Before you're locked out: generate a recovery key
 
-Do this once, ahead of time, and store the printed key somewhere offline (a password
-manager, a sealed envelope) — **not** in this terminal's scrollback or a log file. It is
-shown exactly once.
+Do this once, ahead of time. The key is shown exactly once. Keep it:
+
+- offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+- air-gapped site: removable media in a safe, two copies in different places
+- never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+Not in this terminal's scrollback or a log file either.
 
 ```bash
 export KEYORIX_MASTER_PASSWORD_FILE=./secrets/master_password   # or KEYORIX_MASTER_PASSWORD, --passphrase-file, --passphrase-stdin

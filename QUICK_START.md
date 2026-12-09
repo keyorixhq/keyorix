@@ -139,9 +139,13 @@ generate one, so do it now, while the server is not running yet:
 ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml
 ```
 
-It prints a 256-bit key **exactly once**. Store it offline and away from this
-host (a password manager, a sealed envelope) — not next to the database or
-`keys/`. Only a one-way verifier is stored server-side, so a lost key cannot be
+It prints a 256-bit key **exactly once**. Keep it:
+
+- offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+- air-gapped site: removable media in a safe, two copies in different places
+- never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+Only a one-way verifier is stored server-side, so a lost key cannot be
 recovered: run the command again to replace it (the old key stops working
 immediately). It needs the database to itself and refuses while the server is
 running — to rotate the key later, stop the server, run it, then start the
