@@ -576,6 +576,12 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 				result.ChainedEvents, result.UnchainedLegacyEvents = chainedEvents, unchained
 				return nil
 			}
+			if e.nullColumn != "" {
+				broken(e.ID, fmt.Sprintf(
+					"event #%d holds NULL in %s, a column the server never writes NULL into a chained row "+
+						"(written directly into the database)", e.ID, e.nullColumn))
+				return nil
+			}
 			if e.PrevHash != prevHash {
 				id := e.ID
 				result.FirstBrokenID = &id

@@ -231,15 +231,35 @@ type rowScanner interface {
 func scanAuditEventRow(r rowScanner) (*AuditEventRow, error) {
 	var e AuditEventRow
 	var userID, secretNodeID, projectID, impersonatedBy, actingAs sql.NullInt64
-	var success sql.NullBool
+	var success, impersonation sql.NullBool
+	var eventTime sql.NullTime
+	// The text columns are read through NullString: a NULL must reach the walk,
+	// which reports it on the row (BROKEN) instead of stopping the run (audit attack A21).
+	var eventType, ipAddress, description, diff, actorType, prevHash, entryHash sql.NullString
 
 	if err := r.Scan(
-		&e.ID, &e.EventType, &userID, &secretNodeID, &projectID, &e.IPAddress,
-		&e.Description, &success, &e.EventTime, &e.Diff, &impersonatedBy, &actingAs,
-		&e.Impersonation, &e.ActorType, &e.PrevHash, &e.EntryHash,
+		&e.ID, &eventType, &userID, &secretNodeID, &projectID, &ipAddress,
+		&description, &success, &eventTime, &diff, &impersonatedBy, &actingAs,
+		&impersonation, &actorType, &prevHash, &entryHash,
 	); err != nil {
 		return nil, fmt.Errorf("scan audit_events row: %w", err)
 	}
+	for _, c := range []struct {
+		name  string
+		valid bool
+	}{
+		{"event_type", eventType.Valid}, {"ip_address", ipAddress.Valid}, {"description", description.Valid},
+		{"event_time", eventTime.Valid}, {"diff", diff.Valid}, {"impersonation", impersonation.Valid},
+		{"actor_type", actorType.Valid}, {"prev_hash", prevHash.Valid}, {"entry_hash", entryHash.Valid},
+	} {
+		if !c.valid {
+			e.nullColumn = c.name
+			break
+		}
+	}
+	e.EventType, e.IPAddress, e.Description, e.Diff = eventType.String, ipAddress.String, description.String, diff.String
+	e.ActorType, e.PrevHash, e.EntryHash = actorType.String, prevHash.String, entryHash.String
+	e.EventTime, e.Impersonation = eventTime.Time, impersonation.Bool
 
 	var err error
 	if e.UserID, err = nonNegativeUint64(userID, "user_id"); err != nil {
