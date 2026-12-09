@@ -134,6 +134,17 @@ type it once, run `export COMPOSE_PROFILES=tls` in the shell (or put `COMPOSE_PR
 in `.env`). Commands that name one service (`stop backend`, `run --rm backend ...`) do not
 need it.
 
+The bundled PostgreSQL is `postgres:15-alpine`. To pilot on 16, put this in
+`docker-compose.override.yml` before the first `up` (the TLS command and the uid 70 data
+directory are the same; walked end to end in
+[pg-pilot-proof.md §6](pg-pilot-proof.md#6-container-install-on-the-e2e-vm)):
+
+```yaml
+services:
+  postgres:
+    image: postgres:16-alpine
+```
+
 First boot takes a while (migrations and key derivation). The backend log ends with
 `Admin bootstrap complete.`; if it shows `ERROR:` lines instead, see
 [SELF_HOSTING.md §2](../SELF_HOSTING.md#2-quick-start) ("First boot check"). Caddy
@@ -157,6 +168,25 @@ keyorix mfa activate
 keyorix change-password
 ```
 
+What the terminal asks, in order (each prompt appeared before the command waited, in a
+real terminal on the e2e VM):
+
+- `keyorix login`: `Password:`, then after MFA is on `Authenticator code (or an unused recovery code):`.
+- `keyorix mfa activate`: `Enter TOTP code from your authenticator app:` **and then a second
+  prompt, `Account password:`**. A script that answers only the first one hangs.
+- `keyorix change-password`: `Current password:`, `New password:`, `Confirm new password:`.
+
+Passwords and codes are not echoed, except on v0.97.0's CLI, which **echoes the TOTP code**
+at `mfa activate` and `mfa stepup` (hidden on `main`, CLI-PROMPT-ECHO-1). A TOTP code is
+single-use, so that is a screen-sharing and scrollback concern, not a stored credential.
+
+With the bundled Caddy and a name that is not public (`localhost`, a lab host), the CLI
+does not trust Caddy's internal CA. Copy the root out
+(`docker compose --profile tls exec -T caddy cat /data/caddy/pki/authorities/local/root.crt`)
+into a file and point the CLI at it with `keyorix config set ca_file <path>`; the CLI
+refuses a CA file that other users can write, so `chmod 600` it first. `down -v` creates a
+new CA, so fetch it again after one.
+
 Save the recovery codes `mfa activate` prints, offline. The code you activated with is
 single-use: the next `keyorix login` needs the authenticator app's next code. Keep the `admin_password` file:
 Compose needs it to exist at every `up`, and it is only read at first boot.
@@ -175,7 +205,13 @@ docker compose run --rm backend ./keyorix-server admin recovery-key rotate
 docker compose start backend
 ```
 
-The key is printed once. Store it offline, away from this host.
+The key is printed once. Store it offline, away from this host. It does not stay behind in
+Docker: with the default `json-file` log driver the key was in no container log and no
+file under `/var/lib/docker/containers`, and `run --rm` leaves no container
+([pg-pilot-proof.md §6.4](pg-pilot-proof.md#64-the-recovery-key-and-docker-logs)).
+A `run` container that is killed mid-command (a closed terminal) is not removed by `--rm`
+and keeps the database lock: `docker ps -a`, then `docker rm -f` it, before the backend
+will start.
 [SELF_HOSTING.md §2](../SELF_HOSTING.md#2-quick-start),
 [operator/j5-lost-admin.md](../operator/j5-lost-admin.md).
 
@@ -232,6 +268,16 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   `docker compose run --rm -v "$PWD/anchors:/out" backend ./keyorix-server admin audit export-checkpoint --output /out/checkpoint-DATE.json`,
   then `docker compose start backend` (create `anchors/` first, writable by uid 1001).
   [AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md).
+- **Restoring into wiped volumes (`down -v`, a new host) needs one extra step today.** The
+  archive must be owned by uid 1001 with mode 0600 to be read in the container
+  (`sudo chown 1001 archive; chmod 600 archive`), and the restore run does not create
+  `/app/tls/metrics_token` (only the server entrypoint does), so the documented
+  `docker compose run --rm -v "$PWD/archive.tar.gz:/tmp/backup.tar.gz:ro" backend ./keyorix-server admin restore --input /tmp/backup.tar.gz`
+  stops there on a wiped host (issue #5356). What passed on PostgreSQL 15 and 16: `up -d` once so
+  the entrypoint creates it, `docker compose stop backend`, the same `run` with
+  `--overwrite-existing --replace-existing-data` added, then `up -d`. The restore printed
+  `verify-audit on the restored database: VALID`; log in with the password and the MFA
+  device the archive holds (the ones from the backup, not the ones in `secrets/`).
 - **Rehearse a restore** on a spare host before the pilot starts and after any upgrade
   (`admin restore` runs `verify-audit` and fails if the chain is broken).
   `scripts/drills/backup-restore.sh` runs the whole cycle on a throwaway instance; it
@@ -281,7 +327,9 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
 ## 10. Upgrade and rollback
 
 Back up first (step 8), edit the image tags in `docker-compose.yml` to the new release,
-then `docker compose --profile tls pull && docker compose --profile tls up -d`. Read the notes for your version jump
+then `docker compose --profile tls pull && docker compose --profile tls up -d` (an image
+tag that exists only on the host, such as one you built yourself, makes `pull` fail: leave
+`pull` out and run `up -d`). Read the notes for your version jump
 in [UPGRADING.md](../UPGRADING.md); rollback is a restore of the pre-upgrade backup.
 Two things that surprised the v0.97.0 to `main` drill, with the evidence in
 [upgrade-drill-v0.97.0-to-main.md](upgrade-drill-v0.97.0-to-main.md) (sections 3.2, 4.2 and 4.3):
