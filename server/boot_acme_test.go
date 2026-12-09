@@ -69,7 +69,12 @@ func acmeTestSource(t *testing.T, ca *acmefake.CA, port string) (*acmecert.Sourc
 	cfg.Server.GRPC = config.ServerInstanceConfig{Enabled: true, Host: "127.0.0.1", TLS: config.TLSConfig{Enabled: true}}
 	cfg.Server.Certificates = config.CertificatesConfig{Source: config.CertSourceACME, Names: []string{"demo.keyorix.com"},
 		ACME: config.ACMECertConfig{DirectoryURL: ca.DirectoryURL()}}
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "keyorix.db")), &gorm.Config{Logger: logger.Discard})
+	// The cache is written from several goroutines (lease, challenge token,
+	// certificate); autocert drops a failed cache write, so a SQLITE_BUSY on a
+	// loaded runner would leave the certificate obtained but not cached. Same
+	// DSN as internal/acmecert's own tests.
+	dsn := filepath.Join(t.TempDir(), "keyorix.db") + "?_foreign_keys=1&_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
