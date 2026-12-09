@@ -57,7 +57,8 @@ func (c *KeyorixCore) AssignUserRoleWithExpiry(ctx context.Context, actorID, use
 		if err := c.requireNoSoDViolation(ctx, userID, roleID); err != nil {
 			return err
 		}
-		return c.grantUserRoleAudited(ctx, sodUserGrantFence(userID, []uint{roleID}, Scope{}), actorID, userID, roleID, scope, &expiresAt, false)
+		// grantTargetExistsFence: the target check again in the grant's transaction (NOV-3 P03).
+		return c.grantUserRoleAudited(ctx, chainTxFences(grantTargetExistsFence(userID), sodUserGrantFence(userID, []uint{roleID}, Scope{})), actorID, userID, roleID, scope, &expiresAt, false)
 	})
 }
 

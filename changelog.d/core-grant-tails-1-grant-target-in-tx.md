@@ -1,0 +1,2 @@
+### Security
+- **A direct role grant no longer commits for a user deleted while the grant runs.** `AssignUserRole` and `AssignUserRoleWithExpiry` (REST `POST /user-roles`) checked that the target user exists before the grant's transaction; a user deleted after that check still got the role and its `role.assigned` audit row. The grant now locks the target user's row inside its transaction and refuses with "user not found" (404) when the user is gone, writing nothing.

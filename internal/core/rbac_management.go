@@ -582,7 +582,7 @@ func (c *KeyorixCore) AssignUserRole(ctx context.Context, actorID, userID, roleI
 	if err := c.requireGrantTargetUser(ctx, actorID, userID, roleID, scope, actorIsMachine); err != nil {
 		return err
 	}
-	return c.assignUserRole(ctx, noTxFence, actorID, userID, roleID, scope, actorIsMachine)
+	return c.assignUserRole(ctx, grantTargetExistsFence(userID), actorID, userID, roleID, scope, actorIsMachine)
 }
 
 // requireGrantTargetUser refuses a direct role grant to a user id that does not exist:
@@ -611,6 +611,28 @@ func (c *KeyorixCore) requireGrantTargetExists(ctx context.Context, userID uint)
 		return err
 	}
 	return nil
+}
+
+// grantTargetExistsFence is requireGrantTargetExists again inside the grant's
+// transaction (NOV-3 P03): it row-locks the target user (LockUserForUpdate) and
+// refuses with the same user-not-found refusal when there is no live row. The
+// check before the transaction keeps the refusal order (ceiling first,
+// OWNERSHIP-ORACLE-1); this one closes the window after it. DeleteUser locks the
+// same row and soft-deletes it in its own transaction, so a delete that commits
+// between the early check and the grant is seen here and the grant writes
+// nothing, where sodUserGrantFence's lockUserRowsOn skips the missing row and
+// the grant used to commit for a deleted user. Runs before sodUserGrantFence;
+// both lock the same row, so the lock order (user rows) is unchanged.
+func grantTargetExistsFence(userID uint) txFence {
+	return func(ctx context.Context, tx storage.Storage) error {
+		if _, err := tx.LockUserForUpdate(ctx, userID); err != nil {
+			if fault := ReadFault(err); fault != nil {
+				return fault
+			}
+			return err
+		}
+		return nil
+	}
 }
 
 // assignUserRole is AssignUserRole with a caller fence run first in the grant's
