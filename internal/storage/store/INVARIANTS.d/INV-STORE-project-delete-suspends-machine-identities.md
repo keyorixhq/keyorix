@@ -28,8 +28,19 @@
   warm on a replica with no cache invalidator). Mutation-checked: dropping the `updated_at`
   condition, the transition's marker clear, or the "live role elsewhere" clause each turns
   the core test red.
+  The writers that make a machine identity usable keep the rule under an already-deleted
+  project: `CreateMachineIdentity`, `MigrateUserToMachine` (both modes),
+  `TransitionMachineIdentity` to active, `IssueMachineToken` (plain and rotating) and
+  `CreateOIDCBinding` call `LockLiveProject` on the identity's home project AFTER their
+  write, in the same transaction, and roll back with `ErrProjectNotFound` when it is
+  deleted. This holds even for an identity with a live role elsewhere: its home project's
+  deletion blocks re-activation, minting and binding (fail closed). A rotation also checks
+  liveness before it revokes the old credential, so a refused rotation revokes nothing.
+  A re-activation also clears the auth-cache entries of the identity's tokens.
+  Guard: `internal/core/machine_identity_project_liveness_test.go`
+  (`TestMachineIdentityProjectLiveness_*`, SQLite and Postgres), plus the `touched` case
+  above.
   Not covered: two projects deleted with the same stored `deleted_at` (the project-id match
-  in the marker is the guard there, with no test); writers that make a machine identity
-  active, or mint it a token, under an already-deleted project (`CreateMachineIdentity`,
-  `TransitionMachineIdentity` to active, `IssueMachineToken`): they do not re-check project
-  liveness.
+  in the marker is the guard there, with no test); the auth-cache clear after a
+  re-activation (by restore or by transition) reaches only the acting replica, so another
+  replica's cached refusal lives until its short TTL (refusing, never admitting).
