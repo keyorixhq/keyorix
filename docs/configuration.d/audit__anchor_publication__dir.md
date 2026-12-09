@@ -81,7 +81,11 @@ pruning it is the operator's job.
   part of the file and the files are larger; that was not measured. The
   count matters more than the bytes: start and every full verification read
   every file, and a full verification does one point lookup in the database
-  per file that authenticates.
+  per file that authenticates. A read gives up after 10 seconds without
+  progress (a hung mount: the listing or one file does not come back) or
+  after 5 minutes in total; past either the start is refused and `audit
+  verify` reports `not_proven`. Prune before a read of the whole directory
+  nears 5 minutes on your mount.
 - *What is safe to delete.* Only files older than the oldest backup you still
   intend to restore, and only after a copy is somewhere off the host. A
   restored backup holds the head rows those files certify, so they add

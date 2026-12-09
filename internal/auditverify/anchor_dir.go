@@ -54,9 +54,19 @@ func ReadAnchorDir(dir string) (*AnchorDir, error) {
 // ReadAnchorDirContext is ReadAnchorDir that stops between entries once ctx
 // is done, with an error (never a partial list: a read cut short must not
 // drop the newest anchor silently). A single blocked system call is not
-// interrupted; the server bounds the whole read from outside
+// interrupted; the server bounds the read from outside
 // (internal/core AuditAnchorIOTimeout).
 func ReadAnchorDirContext(ctx context.Context, dir string) (*AnchorDir, error) {
+	return ReadAnchorDirProgress(ctx, dir, nil)
+}
+
+// ReadAnchorDirProgress is ReadAnchorDirContext that calls progress (when not
+// nil) after the listing and after each entry, so a caller can tell a large
+// directory that is still being read from a call blocked on a hung mount.
+func ReadAnchorDirProgress(ctx context.Context, dir string, progress func()) (*AnchorDir, error) {
+	if progress == nil {
+		progress = func() {}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("anchor directory %s was not read: %w", dir, err)
 	}
@@ -64,6 +74,7 @@ func ReadAnchorDirContext(ctx context.Context, dir string) (*AnchorDir, error) {
 	if err != nil {
 		return nil, fmt.Errorf("anchor directory %s cannot be read: %w", dir, unwrapPathError(err))
 	}
+	progress()
 	out := &AnchorDir{Path: dir}
 	for _, ent := range ents {
 		if err := ctx.Err(); err != nil {
@@ -78,6 +89,7 @@ func ReadAnchorDirContext(ctx context.Context, dir string) (*AnchorDir, error) {
 			return nil, err
 		}
 		out.Files = append(out.Files, f)
+		progress()
 	}
 	return out, nil
 }
