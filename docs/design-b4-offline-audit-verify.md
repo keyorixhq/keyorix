@@ -202,7 +202,9 @@ a compliance evidence pack:
 ```
 
 **Exit codes**: `0` VALID, `1` BROKEN (tamper detected), `2` INDETERMINATE
-(could not fully verify — missing key/anchor for a real gap; distinct from
+(could not fully verify — missing key/anchor for a real gap, or a key but no
+signed checkpoint, high-water mark or verification state in the database to
+check the rows against, reason code `no_signed_trace`; distinct from
 both, so a CI/compliance script doesn't have to string-match to avoid
 treating "we couldn't check the last bit" as "everything's fine").
 `3` usage/input error (bad DSN, unreadable file). Never exit `0` when a gap

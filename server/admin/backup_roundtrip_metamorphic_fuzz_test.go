@@ -260,6 +260,7 @@ func setupSource(t *testing.T, backend, pgBaseDSN string, program []byte) *round
 	require.NoError(t, err)
 	store, err := createStorageClosedAtCleanup(t, cfg)
 	require.NoError(t, err)
+	serveFirstAuditTick(t, cfg)
 
 	gdb, err := storage.OpenGormDB(cfg)
 	require.NoError(t, err)

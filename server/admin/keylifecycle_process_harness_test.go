@@ -224,6 +224,7 @@ func klSetupWorld(t *testing.T, backend, pgBaseDSN string) *klWorld {
 	if closer, ok := store.(interface{ Close() error }); ok {
 		_ = closer.Close()
 	}
+	serveFirstAuditTickWith(t, cfg, func() ([]byte, error) { return []byte(roundTripPassphrase), nil })
 
 	return &klWorld{
 		t: t, backend: backend, dir: dir, cfgPath: cfgPath,

@@ -80,7 +80,11 @@ in this host), and the strongest guarantee this tool can offer.
 WHAT THIS DOES NOT PROVE: a host admin who holds BOTH this database and its
 checkpoint signing key can fabricate a fully self-consistent, validly-
 checkpointed history -- this tool proves only that a DB-only actor (without
-that key) could not have tampered undetectably. Without
+that key) could not have tampered undetectably with what a signed record in
+the database (checkpoint, high-water mark, verification state) certified.
+With the key but none of those (never written, or erased with the chain
+recomputed from genesis), the verdict is INDETERMINATE, never VALID: only
+--anchor-dir or --anchor can settle it. Without
 --checkpoint-key-file, tail-truncation and genesis re-seed are not detected
 at all -- a shorter, self-consistent chain still verifies, by design (ADR-029
 documents this as the bare re-walk's known limit). A retention gap left by a
@@ -138,8 +142,9 @@ rows it restored, who approved it and the SHA-256 of the modified bytes it keeps
 A chain with both an accepted loss and a repair reads SEALED and lists both.
 
 Exit codes: 0 VALID, 1 BROKEN (tamper detected), 2 INDETERMINATE (could not
-fully verify -- e.g. an unauthenticated retention gap, or no key to check a
-real truncation), 3 usage/input error (bad DSN, unreadable file, malformed
+fully verify -- e.g. an unauthenticated retention gap, no key to check a
+real truncation, or a key but nothing signed in the database to check the
+rows against), 3 usage/input error (bad DSN, unreadable file, malformed
 key or anchor, or an unloadable config file that could have configured one),
 4 SEALED (verified since an accepted audit loss; never VALID again),
 5 REPAIRED (every row verifies; modified rows were restored to their certified
