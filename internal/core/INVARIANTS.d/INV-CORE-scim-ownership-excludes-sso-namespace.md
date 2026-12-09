@@ -1,5 +1,5 @@
-- **INV-CORE-scim-ownership-excludes-sso-namespace** A SCIM token acts only on accounts SCIM
-  provisioned: `scimOwned` (scim.go) is "a stored external id that is NOT in the `sso:`
+- **INV-CORE-scim-ownership-excludes-sso-namespace** Every SCIM user operation and every
+  SCIM group member ADD acts only on accounts SCIM provisioned: `scimOwned` (scim.go) is "a stored external id that is NOT in the `sso:`
   scheme", and every SCIM user operation (get, userName-filter list, page list, replace,
   patch, deprovision) and every SCIM group member add (create, replace, patch) goes through it
   (`scimOwned`, `scimManagedMember`, `IsSCIMManaged` for the handler). An `sso:` id is written
@@ -21,6 +21,13 @@
   `TestSCIMListAndFind_ExcludeSSOClaimedAccounts`);
   `scim_provision_reserved_externalid_test.go:TestProvisionSCIMUser_RejectsReservedSSOExternalID`;
   `scim_sso_link_keeps_scim_external_id_test.go:TestSCIM_SCIMCreatedThenSSOLinkedStaysManaged`.
-  **Not covered**: the SCIM group reads (`ListGroups`, `GetGroup`) are not ownership-gated and
-  render every member's id and email, native members included (exempted in the matrix,
-  open follow-up #5363).
+  **Not covered** (SCIM group writes other than member adds, and group responses, are NOT
+  ownership-gated): group member removal (PATCH remove, PUT with a member set that leaves an
+  account out) and group rename apply to any member and any group, native included, with
+  only the last-admin guard (SCIM-5); `DeleteGroup` deletes any group, native included, and
+  its members lose the group's roles (matrix rows `groupPatchRemoveMember` and
+  `groupReplaceDropsMember` pin the removals as allowed for every kind; `DeleteGroup` is
+  exempted; open follow-up #5370). The group reads (`ListGroups`, `GetGroup`) and the PATCH
+  group response render every member's id and email, native members included
+  (`toSCIMGroup`; reads exempted in the matrix, open follow-up #5363). PUT and POST
+  responses carry only SCIM-managed members, because those writes leave no other member.

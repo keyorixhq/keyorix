@@ -27,7 +27,12 @@ import (
 // it asserts the response is the one a nonexistent id gets (a native id must stay
 // indistinguishable from a missing one) and that the account row and its group
 // memberships are untouched. TestSCIM_OwnershipMatrixCoversEveryHandler fails when a
-// SCIM handler is added without a row here or an explicit exemption.
+// SCIM handler is added without a row here or an explicit exemption. It counts
+// handlers, not operations: rows with allowed: everyone (group member removal) pin
+// operations that are NOT ownership-gated today (#5370); group rename (PUT/PATCH
+// displayName, #5370), DeleteGroup (#5370) and the member rendering of group reads and
+// PATCH responses (#5363) are not driven here and are named in the exemptions and the
+// invariant's "Not covered" note.
 //
 // Account kinds:
 //   - native: a local account (no external id).
@@ -71,9 +76,9 @@ func TestSCIM_OwnershipMatrix(t *testing.T) {
 // list must be in the matrix; the exemptions say why each one is not.
 var scimOwnershipExempt = map[string]string{
 	"GetServiceProviderConfig": "static capability document; no account input or output",
-	"ListGroups":               "group read; takes no user id. NOT ownership-gated: it renders every member's id and email, native members included (#5363)",
+	"ListGroups":               "group read; takes no user id. NOT ownership-gated: it renders every member's id and email, native members included (#5363). The PatchGroup response renders the members a PATCH leaves the same way (toSCIMGroup)",
 	"GetGroup":                 "group read; takes no user id. NOT ownership-gated: same member rendering as ListGroups (#5363)",
-	"DeleteGroup":              "removes a group, never a user; guarded by the last-admin group guard (SCIM-5)",
+	"DeleteGroup":              "deletes any group, native groups included, and its members lose the group's roles; only the last-admin guard (SCIM-5) applies; NOT ownership-gated (#5370)",
 }
 
 func TestSCIM_OwnershipMatrixCoversEveryHandler(t *testing.T) {
@@ -247,6 +252,11 @@ func (op scimOwnershipOp) assertRefused(t *testing.T, e *ownershipEnv, a ownersh
 func onlySCIM(scimKinds map[accountKind]bool) map[accountKind]bool { return scimKinds }
 func nobody(map[accountKind]bool) map[accountKind]bool             { return map[accountKind]bool{} }
 
+// everyone marks an operation that is NOT ownership-gated: it acts on every kind,
+// native accounts included. Such a row pins today's behaviour so that a gating fix
+// flips its cells on purpose (#5370).
+func everyone(map[accountKind]bool) map[accountKind]bool { return kindSet(allAccountKinds...) }
+
 // scimOrOptedIn is the scimMayOffboard / SCIMVisible set: SCIM-owned accounts plus the
 // sso: accounts of a provider with scim_offboarding on (find, deactivate, delete only).
 func scimOrOptedIn(scimKinds map[accountKind]bool) map[accountKind]bool {
@@ -276,15 +286,13 @@ func scimOwnershipOps() []scimOwnershipOp {
 			assert.Equal(t, int64(1), e.snapshot(a.id).Groups, "a SCIM-managed member must be added")
 		}
 	}
-	// A refused member is reported with its id, so compare status and the body with
-	// the id normalised against a nonexistent member.
+	// A refused member answers with the class-based SCIM error, which names no id, so
+	// the body must equal a nonexistent member's byte for byte.
 	groupRefused := func(run func(e *ownershipEnv, id string) *httptest.ResponseRecorder) func(t *testing.T, e *ownershipEnv, a ownershipAccount, w *httptest.ResponseRecorder) {
-		return func(t *testing.T, e *ownershipEnv, a ownershipAccount, w *httptest.ResponseRecorder) {
+		return func(t *testing.T, e *ownershipEnv, _ ownershipAccount, w *httptest.ResponseRecorder) {
 			ref := run(e, idStr(ownershipMissingID))
 			assert.Equal(t, ref.Code, w.Code, "a refused member must answer like a missing one (status); body=%s", w.Body.String())
-			assert.Equal(t, ref.Body.String(),
-				string(bytes.ReplaceAll(w.Body.Bytes(), []byte(idStr(a.id)), []byte(idStr(ownershipMissingID)))),
-				"a refused member must answer like a missing one (body)")
+			assert.Equal(t, ref.Body.String(), w.Body.String(), "a refused member must answer like a missing one (body)")
 		}
 	}
 	groupCreate := func(e *ownershipEnv, id string) *httptest.ResponseRecorder {
@@ -298,6 +306,22 @@ func scimOwnershipOps() []scimOwnershipOp {
 		gid := e.makeGroup()
 		body := `{"Operations":[{"op":"add","path":"members","value":[{"value":"` + id + `"}]}]}`
 		return e.do(http.MethodPatch, "/scim/v2/Groups/"+gid, gid, body, e.h.PatchGroup)
+	}
+	// memberOfNativeGroup puts the account in a natively created group (no SCIM
+	// involvement) and returns the group id, for the removal rows.
+	memberOfNativeGroup := func(e *ownershipEnv, a ownershipAccount) string {
+		e.t.Helper()
+		e.groups++
+		name := fmt.Sprintf("native-grp%d", e.groups)
+		g := &models.Group{Name: name, NameFolded: name}
+		require.NoError(e.t, e.db.Create(g).Error)
+		require.NoError(e.t, e.db.Create(&models.UserGroup{UserID: a.id, GroupID: g.ID}).Error)
+		require.Equal(e.t, int64(1), e.snapshot(a.id).Groups)
+		return idStr(g.ID)
+	}
+	groupMemberRemoved := func(t *testing.T, e *ownershipEnv, a ownershipAccount, w *httptest.ResponseRecorder) {
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, int64(0), e.snapshot(a.id).Groups, "the membership is removed whatever the account kind")
 	}
 
 	return []scimOwnershipOp{
@@ -426,6 +450,27 @@ func scimOwnershipOps() []scimOwnershipOp {
 			},
 			assertAllowed: groupStatus(http.StatusOK),
 			refusedCheck:  groupRefused(groupPatchAdd),
+		},
+		{
+			// NOT ownership-gated (#5370): a PATCH remove strips any member, native
+			// included, from any group; only the last-admin guard (SCIM-5) applies.
+			name: "groupPatchRemoveMember", handler: "PatchGroup", allowed: everyone,
+			run: func(e *ownershipEnv, a ownershipAccount) *httptest.ResponseRecorder {
+				gid := memberOfNativeGroup(e, a)
+				body := `{"Operations":[{"op":"remove","path":"members[value eq \"` + idStr(a.id) + `\"]"}]}`
+				return e.do(http.MethodPatch, "/scim/v2/Groups/"+gid, gid, body, e.h.PatchGroup)
+			},
+			assertAllowed: groupMemberRemoved,
+		},
+		{
+			// NOT ownership-gated (#5370): a PUT member set that leaves an account
+			// out drops it, native included; only the last-admin guard (SCIM-5) applies.
+			name: "groupReplaceDropsMember", handler: "ReplaceGroup", allowed: everyone,
+			run: func(e *ownershipEnv, a ownershipAccount) *httptest.ResponseRecorder {
+				gid := memberOfNativeGroup(e, a)
+				return e.do(http.MethodPut, "/scim/v2/Groups/"+gid, gid, `{"displayName":"grp-emptied","members":[]}`, e.h.ReplaceGroup)
+			},
+			assertAllowed: groupMemberRemoved,
 		},
 	}
 }
