@@ -1,5 +1,6 @@
 - **INV-CORE-revocation-audit-owed** A revocation (role / group-role / permission / role
-  delete, group member removal and delete, project member removal, share revoke / self-removal /
+  delete (EXCEPT, since T02 / CORE-GRANT-TAILS-1, one whose Connect ref-grant cascade leaves a
+  connector with no grant: that is a widening, INV-CORE-security-mutation-audit-same-tx), group member removal and delete, project member removal, share revoke / self-removal /
   expiry sweep, secret ACL revoke, machine suspend / revoke / token revoke (a rotation's revoke of the old credential
   included) / role removal, PAT and
   session revoke, user suspend / deactivate / delete, SCIM deactivate / deprovision, break-glass
