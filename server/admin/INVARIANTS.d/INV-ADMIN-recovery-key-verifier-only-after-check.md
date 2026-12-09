@@ -1,5 +1,6 @@
 - **INV-ADMIN-recovery-key-verifier-only-after-check** On a terminal, `keyorix-server admin
-  recovery-key rotate` (without `--recipient`) stores the new key's verifier only after the
+  recovery-key rotate` (without `--recipient` or `--recovery-key-file`) stores the new key's
+  verifier only after the
   operator has typed one randomly chosen group of the key back from the copy they stored
   (`server/admin/recovery_key_ceremony.go`, ADR-108 Amendment 1). Every other ending (end of
   input at any prompt, three wrong groups, 15 minutes idle, SIGINT/SIGTERM/SIGHUP, the stored
@@ -17,5 +18,5 @@
   `recovery_sheet_test.go` (`TestWriteRecoverySheet_RefusesDataDirectories`,
   `TestWriteRecoverySheet_Cases`, and `TestRecoverySheetDataDirs_EveryPathField`, which fails on
   a new `*Path`/`*File`/`*Files`/`*Dir`/`*Dirs` config field until it is refused or exempted
-  with a reason). Not covered: without a terminal `rotate` still stores first
-  and prints the key (ADR-108 Amendment 1 task T4 turns that into a refusal).
+  with a reason). Without a terminal, or with a
+  destination flag, see `INV-ADMIN-recovery-key-rotate-delivers-before-storing`.

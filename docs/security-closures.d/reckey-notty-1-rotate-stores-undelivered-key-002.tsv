@@ -1,0 +1,1 @@
+reckey-notty-1-rotate-stores-undelivered-key-002	./server	TestAdminRecoveryKey_NoTerminal_StdoutPipe_RefusedNothingStored	default-ci	pending-merge	-	Same finding, the pipe form: with stdout and stderr pipes and no destination flag rotate exits 1, neither stream carries a recovery key in any form and the stored generation does not move. Red before: exit 0 with the key on stdout.
