@@ -209,7 +209,7 @@ dial guard. Redirects: `refused` = `CheckRedirect` returns an error or `ErrUseLa
 | S19 | `internal/rotation/awsiam.go`, `gcpsa.go`, `azure_sdk.go` | E12 | C | no | none (SDK constant endpoints) | n/a | none needed |
 | S20 | `internal/rotation/postgres.go`, `mysql.go`, `mongodb.go`, `redis.go` | E12 | O (`dsn_env`) | no | none for private networks (the target is the operator's own database); MySQL and RESP responses are bounded by `netutil.MySQLGuardDialerTLS` (plaintext and TLS) / `RESPGuardDialer` | n/a | response-bound fuzzers only |
 | S21 | `internal/dynamic/postgres.go`, `mysql.go`, `mongodb.go`, `redis.go` | E13 | P (`admin_dsn`) | **yes** (project admin) | netutil, private tier, every dial, opt-out `allow_private_network`; `mongodb+srv` targets pre-validated; MySQL and RESP responses are bounded by `netutil.MySQLGuardDialerTLS` (plaintext and TLS) / `RESPGuardDialer` | n/a | `FuzzAdminDSNHostSSRFGuard`, `FuzzSSRFGuardDifferential`, `FuzzDSNHostsCoverDriverHosts`, `FuzzEgressDialEnforcement`; table tests `internal/dynamic/egress_guard_test.go` |
-| S22 | `internal/dynamic/kubernetes.go` | E13 | P (`api_server` inside `admin_dsn`) | **yes** (project admin) | netutil, private tier, every dial, opt-out `allow_private_network` (explicit `api_server` only; the in-cluster API address is exempt); register-time host check kept as defence in depth | refused (every hop is re-dialed through the guard) | `TestKubernetesEngine_DialGuard` (`internal/dynamic/kubernetes_dialguard_test.go`: loopback refusal, resolver rebinding, positive control). F1 fixed |
+| S22 | `internal/dynamic/kubernetes.go` | E13 | P (`api_server` inside `admin_dsn`) | **yes** (project admin) | netutil, private tier, every dial, opt-out `allow_private_network` (explicit `api_server` only; the in-cluster API address is exempt); register-time host check kept as defence in depth | refused (every hop is re-dialed through the guard) | `TestKubernetesEngine_DialGuard` (`internal/dynamic/kubernetes_dialguard_test.go`: loopback refusal, resolver rebinding, in-cluster exemption, positive control), `TestKubernetesEngine_DialGuardAddressClasses` (every private-tier class for Issue and Revoke, rebinding through `dialResolve`); **new** `FuzzKubernetesAPIServerEgressParity`, `FuzzKubernetesAPIServerResolverRebinding`. F1 fixed |
 | S23 | `internal/dynamic/awssts.go`, `azure.go`, `gcp.go` | E13 | C | no | none (SDK constant endpoints) | n/a | none needed |
 | S24 | `internal/core/dynamic_secrets.go` | E13 | P | **yes** | this is the register-time DNS check itself (private tier), not a connection | n/a | `FuzzAdminDSNHostSSRFGuard` |
 | S25 | `internal/k8ssync/keyorix_fetcher.go`, `rest_sink.go`, `cmd/keyorix-k8s-sync` | E14 | O (config file), in-cluster API server | no | scheme (https; http loopback only) | refused (fetcher) | none needed |
@@ -233,7 +233,7 @@ encode them, so a change to one of them fails a test instead of passing silently
 | Tier (predicate) | Used by | Refuses | Deliberately permits | Why |
 |---|---|---|---|---|
 | link-local (`IsLinkLocal`) | S09, S10, S11, S12 to S14, S18 | 169.254.0.0/16 and fe80::/10, and every embedded-IPv4 encoding of 169.254/16 (IPv4-mapped, NAT64 well-known and local-use, IPv4-compatible, 6to4, Teredo) | RFC-1918, loopback, CGNAT, IPv6 ULA (so also `fd00:ec2::254`, the AWS IPv6 metadata address), `192.0.0.192` (Oracle metadata), `100.100.100.200` (Alibaba metadata, inside CGNAT) | An on-prem or air-gapped IdP or Vault on 10.x or a ULA address is the primary deployment shape, and http on loopback is a supported dev shape. The IPv4 metadata address 169.254.169.254 is shared by AWS, GCP and Azure. The IPv6 and Oracle/Alibaba metadata addresses are a documented residual (`netutil/dialer.go`, `linkLocalCIDRs`) |
-| private (`IsPrivateOrLinkLocal`) | S16, S21, S24 | the link-local tier, plus RFC-1918, 127.0.0.0/8, 0.0.0.0/8, CGNAT 100.64.0.0/10, ::1, fc00::/7, in every embedded encoding | public addresses, including NAT64 of a public IPv4 (the IPv6-only egress path) | The target is the deployment's backing infrastructure; there is no reason for it to be on the server's own network unless the operator sets the opt-out |
+| private (`IsPrivateOrLinkLocal`) | S16, S21, S22, S24 | the link-local tier, plus RFC-1918, 127.0.0.0/8, 0.0.0.0/8, CGNAT 100.64.0.0/10, ::1, fc00::/7, in every embedded encoding | public addresses, including NAT64 of a public IPv4 (the IPv6-only egress path) | The target is the deployment's backing infrastructure; there is no reason for it to be on the server's own network unless the operator sets the opt-out |
 | webhook (`IsPrivateOrLinkLocalExceptLoopback`) | S01, S03, S05, S07 | the private tier | loopback (direct and embedded) | A receiver on the local host is a legitimate dev/test setup. A policy difference must never become an encoding or range gap |
 | pinned endpoint | S08 | nothing by address | everything, but every dial goes to the IP resolved at construction | The operator names the endpoint, and private object stores are normal |
 | allow-list | S26 | every server not in `--allowed-servers` | the listed servers only | The operator holds cluster-wide Secret read; a tenant must not be able to aim it |
@@ -258,14 +258,15 @@ to one reference by the new targets instead of by three hand-copied table tests.
 
 `FuzzJWKSTransportEgressParity`, `FuzzOIDCDiscoveryTransportEgressParity`,
 `FuzzSSOExchangeTransportEgressParity`,
-`FuzzAzureGraphTransportEgressParity`, `FuzzConnect{Vault,Azure,AWS}TransportEgressParity` and
-`FuzzAzureKMSTransportEgressParity` dial the site's real `DialContext` with one fuzzed
+`FuzzAzureGraphTransportEgressParity`, `FuzzConnect{Vault,Azure,AWS}TransportEgressParity`,
+`FuzzAzureKMSTransportEgressParity` and `FuzzKubernetesAPIServerEgressParity` dial the site's real `DialContext` with one fuzzed
 destination in ten encodings (raw, IPv4-mapped, NAT64 well-known and local-use,
 IPv4-compatible, 6to4, Teredo, `fe80::` with a zone suffix, ULA including `fd00:ec2::254`,
 public IPv6) and compare the guard's refusal with a reference computed from the octets in
 `internal/fuzzutil/egressref`, with no call into netutil. The context is cancelled before the
 dial, so no socket is opened: a refusal is read from the guard's own error, and an address
-the guard lets through ends in a cancelled-context error. `FuzzAzureKMSResolverRebinding`
+the guard lets through ends in a cancelled-context error. `FuzzAzureKMSResolverRebinding` (and
+`FuzzKubernetesAPIServerResolverRebinding` through the `dialResolve` seam, same oracle)
 drives a hostname through a resolver stub that changes its answer after the first call and
 checks that a mixed public/private answer set is refused whole and that the guard resolves
 once per dial.
@@ -299,9 +300,9 @@ What these targets do not verify: a real DNS server or network resolution, the c
 proxy, or over-blocking of a legitimate public address in the rebinding case (the set a
 permitted pair is served as is loopback; the parity targets judge public addresses on
 literals). The stub replaces a process-global variable, so these targets must not run in
-parallel with a test that resolves names. S16 keeps its own seam-based
-`FuzzAzureKMSResolverRebinding`, which drives a pre-cancelled context and therefore cannot
-check where a permitted dial connects.
+parallel with a test that resolves names. S16 and S22 keep their own seam-based
+`FuzzAzureKMSResolverRebinding` and `FuzzKubernetesAPIServerResolverRebinding`, which drive a
+pre-cancelled context and therefore cannot check where a permitted dial connects.
 
 Red proof of the rebinding oracle is `TestOracleRebind` in
 `internal/fuzzutil/egressref/egressref_test.go`: the real guard is green across the sweep, and
@@ -312,7 +313,9 @@ it red for their own reason.
 Not covered: with an egress proxy configured the dial targets the proxy, not the destination
 (accepted and documented at each site); the loopback-permitted tier sites (S01, S03, S05, S07)
 are covered at the predicate level and by table tests, not by a transport-level fuzz target;
-S22 is pinned by a table test (`TestKubernetesEngine_DialGuard`), not a transport-level fuzz target. S10 (the SSO code exchange) runs on the S09 client
+S22's in-cluster mode is exempt from the guard by design (the API address comes from the pod's
+own environment, not from an admin) and is pinned by `TestKubernetesEngine_DialGuard`, not
+fuzzed. S10 (the SSO code exchange) runs on the S09 client
 and is driven by `FuzzSSOExchangeTransportEgressParity`; the rebinding target drives the shared
 transport variable, not the exchange client itself.
 
