@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,8 +15,9 @@ import (
 // bulk approve/reject, which delegate to them) must not decide a secret-scoped
 // request. That path is gated by roles.assign at the route; a secret-scoped
 // request needs admin authority at its project (ApproveSecretAccessRequest /
-// RejectSecretAccessRequest). The approver here holds project_viewer at the
-// project, enough for the role path's grant ceiling, and no admin role.
+// RejectSecretAccessRequest). The approver here holds project_viewer and a
+// custom role carrying roles.assign at the project, which is what the role path
+// requires (route gate and grant ceiling), and no admin role.
 //
 // Asserts the effect, not only the return: the request stays pending with no
 // approval recorded.
@@ -46,6 +48,12 @@ func TestRolePathRefusesSecretScopedAccessRequest(t *testing.T) {
 			viewer, err := st.GetRoleByName(ctx, "project_viewer")
 			require.NoError(t, err)
 			require.NoError(t, st.AssignRole(ctx, approver.ID, viewer.ID, storage.Scope{ProjectID: projectID}))
+			var assign models.Permission
+			require.NoError(t, st.DB().Where("name = ?", "roles.assign").First(&assign).Error)
+			assigner := models.Role{Name: "role-path-assigner", NameFolded: "role-path-assigner"}
+			require.NoError(t, st.DB().Create(&assigner).Error)
+			require.NoError(t, st.DB().Create(&models.RolePermission{RoleID: assigner.ID, PermissionID: assign.ID}).Error)
+			require.NoError(t, st.AssignRole(ctx, approver.ID, assigner.ID, storage.Scope{ProjectID: projectID}))
 			require.ErrorIs(t, c.requireAdminAuthorityAt(ctx, approver.ID, projectID), errAdminAuthorityRequired,
 				"premise: the approver has no admin authority at the request's project")
 
@@ -60,6 +68,15 @@ func TestRolePathRefusesSecretScopedAccessRequest(t *testing.T) {
 			approvals, err := st.ListAccessRequestApprovals(ctx, req.ID)
 			require.NoError(t, err)
 			assert.Empty(t, approvals, "no sign-off was recorded")
+
+			// Control: the same approver decides a project-scoped request, so the
+			// refusal above is the secret scope and not the approver's authority.
+			other, err := st.CreateUser(ctx, foldedTestUser(t, "role-path-other", "role-path-other@example.com"))
+			require.NoError(t, err)
+			plain, err := c.RequestProjectAccess(ctx, projectID, other.ID, "project_viewer", "")
+			require.NoError(t, err)
+			require.Nil(t, plain.SecretID)
+			require.NoError(t, decide(c, projectID, plain.ID, approver.ID), "premise: the approver may decide on the role path")
 		})
 	}
 }
