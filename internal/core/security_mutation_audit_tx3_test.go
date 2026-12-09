@@ -345,16 +345,7 @@ func tx3Kinds() []grantKind {
 			mutate: func(w *satWorld, c *KeyorixCore, s any) error {
 				return c.ApproveRiskException(ctx, w.member.ID, false, s.(*models.RiskException).ID)
 			}},
-		{name: "place-legal-hold", prepare: func(w *satWorld) any {
-			if h, _ := w.c.GetActiveLegalHold(ctx); h != nil {
-				require.NoError(w.t, w.c.LiftLegalHold(ctx, w.f.adminID, "reset between cases"))
-			}
-			return nil
-		},
-			mutate: func(w *satWorld, c *KeyorixCore, _ any) error {
-				_, err := c.PlaceLegalHold(ctx, w.f.adminID, "litigation hold")
-				return err
-			}},
+		// place-legal-hold is owed (AUDIT-OUTAGE-LEGALHOLD-1): revocation_owed_audit_entry_place_legal_hold_test.go.
 		{name: "lift-legal-hold", prepare: holdPlaced,
 			mutate: func(w *satWorld, c *KeyorixCore, _ any) error {
 				return c.LiftLegalHold(ctx, w.f.adminID, "matter closed")

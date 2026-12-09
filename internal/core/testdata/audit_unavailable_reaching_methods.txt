@@ -104,7 +104,6 @@ MigrateUserToMachine
 MoveSecret
 OpenAccessReviewCampaign
 PatchSCIMGroup
-PlaceLegalHold
 ProvisionSCIMGroup
 ProvisionSCIMUser
 PruneLoginAttempts

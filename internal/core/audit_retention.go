@@ -46,6 +46,15 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	cutoff := c.now().UTC().AddDate(0, 0, -cfg.RetentionDays)
 	var n int64
 	txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		// AUDIT-OUTAGE-LEGALHOLD-1: on PostgreSQL the transaction above serializes
+		// nothing, and DeleteAuditLogsBefore's audit-chain lock is taken after the
+		// check (an owed placement does not take it at all), so a hold committed
+		// between the check and the delete went unseen. PlaceLegalHold takes the same
+		// lock before its insert: either it commits first and the read below sees the
+		// hold, or it waits until this purge has committed.
+		if err := lockNamedKeysInTxOn(ctx, tx, legalHoldLockKey); err != nil {
+			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
+		}
 		hold, err := tx.GetActiveLegalHold(ctx)
 		if err != nil {
 			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)

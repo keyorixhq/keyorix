@@ -90,6 +90,10 @@ var NamedLockOrder = []NamedLockFamily{
 	// Taken alone, as the first statement of a tagged schedule set's transaction
 	// (AUDIT-CONNECT-FAILCLOSED-1); nothing nests with it.
 	{Prefix: "secret-schedule:", Constructor: "core.secretScheduleLockKey"},
+	// Taken alone, as the first statement of a legal-hold placement's and of an
+	// audit-log retention purge's transaction (AUDIT-OUTAGE-LEGALHOLD-1); nothing
+	// nests with it.
+	{Prefix: "legal-hold", Exact: true, Constructor: "core.legalHoldLockKey"},
 }
 
 // namedLockFamilyOf returns key's rank in NamedLockOrder and its numeric ID
