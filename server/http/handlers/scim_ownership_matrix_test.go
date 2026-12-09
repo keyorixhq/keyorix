@@ -101,7 +101,7 @@ func TestSCIM_OwnershipMatrixCoversEveryHandler(t *testing.T) {
 	sort.Strings(missing)
 	require.Empty(t, missing, "SCIM handler(s) with no ownership-matrix row and no exemption: add an op to scimOwnershipOps (or an exemption with its reason)")
 	for name := range scimOwnershipExempt {
-		_, ok := typ.MethodByName(name)
+		_, ok := typ.MethodByName(name) // nosemgrep: go.lang.security.audit.unsafe-reflect-by-name.unsafe-reflect-by-name -- test-only lookup of the fixed scimOwnershipExempt keys on *SCIMHandler; no external input
 		require.True(t, ok, "stale exemption %q: no such SCIMHandler method", name)
 	}
 }
