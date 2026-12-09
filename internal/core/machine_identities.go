@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -96,6 +97,9 @@ func (c *KeyorixCore) CreateMachineIdentity(ctx context.Context, projectID uint,
 		var err error
 		if created, err = tx.CreateMachineIdentity(ctx, m); err != nil {
 			return fmt.Errorf("failed to create machine identity: %w", err)
+		}
+		if err := requireLiveMachineProjectInTx(ctx, tx, projectID, "create a machine identity in it"); err != nil {
+			return err
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.created", created, createdBy)
 		return nil
@@ -238,7 +242,36 @@ func (c *KeyorixCore) transitionMachineInTx(ctx context.Context, tx storage.Stor
 		// illegal transition rather than silently overwriting the winner.
 		return nil, refuseAs(ErrMachineTransitionInvalid, fmt.Errorf("cannot transition machine identity from %s to %s", fromState, to))
 	}
+	if to == MachineActive {
+		// After the write (LockLiveProject's ordering contract): an identity of a
+		// deleted project is not re-activated; RestoreProject brings back the ones
+		// its delete suspended.
+		if err := requireLiveMachineProjectInTx(ctx, tx, m.ProjectID, "re-activate its machine identities"); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
+}
+
+// requireLiveMachineProjectInTx refuses a write that makes a machine identity of
+// projectID usable (create, re-activate, mint a token) when the project is
+// soft-deleted. It must run in the write's transaction, AFTER the write: on
+// Postgres LockLiveProject holds FOR SHARE on the project row, so a concurrent
+// DeleteProject cascade (FOR UPDATE on that row, then
+// SuspendMachineIdentitiesForDeletedProject) either commits first and is seen
+// here, or waits and then suspends what this write committed
+// (INV-STORE-project-delete-suspends-machine-identities).
+func requireLiveMachineProjectInTx(ctx context.Context, tx storage.Storage, projectID uint, action string) error {
+	live, err := tx.LockLiveProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if !live {
+		return storage.NotFound(storage.ErrProjectNotFound,
+			fmt.Sprintf("%s: project %d was deleted; restore it before you %s",
+				i18n.T("ErrorNotFound", nil), projectID, action), nil)
+	}
+	return nil
 }
 
 func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, id uint, to string, actorID uint) (*models.MachineIdentity, error) {
@@ -266,6 +299,9 @@ func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, 
 	// reference) get the same guarantee automatically (#r124).
 	if to == MachineSuspended || to == MachineRevoked {
 		c.evictMachineIdentityCacheOrFlush(ctx, id, to)
+	}
+	if to == MachineActive {
+		c.clearMachineIdentityCachedTokens(ctx, id)
 	}
 	settle() // after the eviction: the audit log never delays a revocation taking effect
 	return result, nil
@@ -331,6 +367,29 @@ func (c *KeyorixCore) evictMachineIdentityCacheOrFlush(ctx context.Context, id u
 		return
 	}
 	c.invalidateTokenCache(hashes...)
+}
+
+// clearMachineIdentityCachedTokens deletes the auth-cache entries of machine
+// identity id's credentials after its re-activation has committed. A use of a
+// token while the identity was suspended is negative-cached for
+// invalidTokenTTL; without this the re-activated identity kept being refused
+// until that entry expired. It only deletes entries that exist
+// (clearCachedTokens), never writes a tombstone: the same choice and reasoning
+// as setAccountState's needsCacheClearSweep for a user becoming active (#2402).
+// Best effort: a stale negative entry can only refuse, never grant, so a lookup
+// failure or panic is logged and the committed transition stands.
+func (c *KeyorixCore) clearMachineIdentityCachedTokens(ctx context.Context, id uint) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("machine identity %d: clearing cached tokens after re-activation panicked (transition already committed): %v", id, r)
+		}
+	}()
+	hashes, err := c.MachineTokenHashes(ctx, id)
+	if err != nil {
+		log.Printf("machine identity %d: could not clear cached tokens after re-activation (transition already committed; a cached refusal lasts until it expires): %v", id, err)
+		return
+	}
+	c.clearCachedTokens(hashes...)
 }
 
 // ClassifyMachineIdentity sets (or clears, with "") the data-classification label
