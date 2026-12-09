@@ -16,7 +16,7 @@ under test. Exit codes are the commands' own.
 ## Verdict
 
 **PG PILOT PROOF: PASS (items 1-4)** on PostgreSQL 16.16, native binaries, loopback, `sslmode=disable`.
-What this does not cover is listed under "Pending e2e VM". Details: items 1 to 4 below; the drills
+What this does not cover is listed under "Still pending". Details: items 1 to 4 below; the drills
 that back them are under "Existing drills".
 
 **Second pass (section 5, PG-MULTIREPLICA-PROOF-DEC-1, 2026-12-02).** Two replicas on one database:
@@ -27,7 +27,15 @@ database: **PASS** (the v0.96.3 server and `migrate` refuse and write nothing; t
 --confirm` is the documented exception). Lost admin with an SSO-created account: **PASS** (the account is
 seeded in the SSO shape, there is no IdP). Accept-loss step 6 on PostgreSQL: **runs** (it first ended in `SKIP postgres` because
 PostgreSQL installs have no host witness file; since PG-WITNESS-READERS-1 its leg reads an anchor directory, see 5.5). Interactive prompts under a
-terminal: **NOT RUN** (the sandbox cannot open a pty).
+terminal: not run in the sandbox (no pty); run on the e2e VM in section 6.3.
+
+**Container pass (section 6, PG-CONTAINER-DRILL-1, 2026-12-09, e2e VM).** Compose install on PostgreSQL 15 and 16 with
+`verify-full`, MFA and a pty prompt walk, `admin validate --posture`: `No deviations found.`; backup, upgrade
+v0.97.0 to `main`, rollback and restore: **PASS**, except that the documented restore into **wiped volumes
+fails** ([#5356](https://github.com/keyorixhq/keyorix/issues/5356); workaround in pilot-install.md step 8), the
+v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`), and `rotate-kek` showed no
+prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: **not run** (no control plane
+starts in `kind` on the VM, 6.5).
 
 ## 1. Fresh install on PostgreSQL
 
@@ -42,7 +50,7 @@ passphrase from `generate-secrets` (`KEYORIX_MASTER_PASSWORD_FILE`).
 | 1.3 | set `storage.database.dsn` (`host=<db host> port=<port> user=<role> dbname=<db> sslmode=disable`), write `secrets/db_password`, then `admin init --config ./keyorix.yaml` | connects, creates nothing in the database | `Database: storage.type is "postgres", no local database file to create`; `database TLS: the dsn's sslmode=disable -- connection is NOT encrypted`; exit 0 | PASS |
 | 1.4 | `keyorix-server admin encryption init --config ./keyorix.yaml` | DEK generated and wrapped | `Generated and wrapped new DEK`, `Key version: v1`; exit 0 | PASS |
 | 1.5 | `keyorix-server admin migrate --config ./keyorix.yaml` | schema created | `database migrated successfully`; exit 0 | PASS |
-| 1.6 | `keyorix-server admin validate --posture --config ./keyorix.yaml` | page says "No deviations found" | `1 deviation(s) ... storage.database.insecure_disable_database_tls`, exit 1. This is the `sslmode=disable` of the test database, which the page's own error table names; with `sslmode=require` or `verify-full` it is the clean result (pending e2e VM) | PASS (expected deviation) |
+| 1.6 | `keyorix-server admin validate --posture --config ./keyorix.yaml` | page says "No deviations found" | `1 deviation(s) ... storage.database.insecure_disable_database_tls`, exit 1. This is the `sslmode=disable` of the test database, which the page's own error table names; with `sslmode=require` or `verify-full` it is the clean result (6.1.4 on the e2e VM) | PASS (expected deviation) |
 | 1.7 | `keyorix-server admin recovery-key rotate --config ./keyorix.yaml` | key shown once | `Recovery key generated (generation 1).` plus the banner; exit 0 | PASS |
 | 1.8 | start `keyorix-server`, `curl --cacert certs/server.crt https://127.0.0.1:<port>/health` | healthy | `{"auth_rate_limit":"ok","status":"healthy",...}` | PASS |
 
@@ -80,7 +88,7 @@ Verdict: VALID   (anchor authenticated)                            [exit 0]
 (Event counts are from one run; they differ on every install.)
 
 Item 1: **PASS**. 1.6 is a PASS only because the test database has no TLS; the verify-full variant is
-listed under "Pending e2e VM".
+listed under "Still pending".
 
 ## 2. Backup and restore drill
 
@@ -250,7 +258,7 @@ because that page belongs to AUDIT-OPS-TAILS-DEC-1.
 
 ## 5. Second pass: several replicas, an older binary, interactive prompts, an SSO administrator
 
-Session PG-MULTIREPLICA-PROOF-DEC-1 (backlog R1.11, the items section 1 to 4 left under "Pending e2e VM"
+Session PG-MULTIREPLICA-PROOF-DEC-1 (backlog R1.11, the items section 1 to 4 left under "Pending e2e VM" (now "Still pending")
 that need no container), run 2026-12-02 on the same Mac with `keyorix-server` and `keyorix` built from
 `main` at `0ab0b7b51`, PostgreSQL 16.16 on loopback (`sslmode=disable`). One database served the whole
 pass; it was emptied with `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` between the walks (the
@@ -348,7 +356,7 @@ starts, and delete the old ones.
 Item 1: **PASS** for the walk (26 steps, 0 failed); one **FINDING** (MR-5.1, MR-5.2, #4992), fixed and
 asserted since (above). A replica on
 another host, containers and Kubernetes (the Secret-mode walk `scripts/k8s-e2e/multi-replica-secret.sh`) stay
-under "Pending e2e VM".
+under "Still pending".
 
 ### 5.2 An older binary against the migrated database
 
@@ -406,9 +414,9 @@ Item 2: **PASS**: the older server refuses and writes nothing (OB-2.1, OB-2.2); 
 (OB-3.1); the older admin `encryption rotate --confirm` is the documented, unfixable-in-v0.96.x exception
 (OB-5.1 to OB-5.3).
 
-### 5.3 Interactive prompts under a real terminal: NOT RUN
+### 5.3 Interactive prompts under a real terminal: run on the e2e VM (section 6.3)
 
-**Blocked by the sandbox, not done.** The session had no terminal and could not make one:
+**Not run in the sandbox session; run later on the e2e VM, results in [6.3](#63-interactive-prompts-under-a-real-pty-section-53-rows-run).** The sandbox session had no terminal and could not make one:
 
 ```
 $ python3 -I -c 'import pty; pty.fork()'
@@ -420,8 +428,8 @@ script: openpty: Operation not permitted
 The sandbox denies `/dev/ptmx`, so neither the standard-library `pty` module nor `script(1)` can open
 a pseudo-terminal, and nothing was tried around that. No prompt below was seen on a terminal; the
 `Password:`, `Authenticator code` and passphrase prompts are still proven only through the documented
-environment variables (sections 1 and 4). Every row of this table is pending (a session that can open a
-pty, or the e2e VM).
+environment variables (sections 1 and 4). The "Result" column below is what the sandbox session knew; the
+rows were run on the e2e VM and are in 6.3.
 
 What reading the code says each prompt does, so the run knows what to look for (`cli/cmd/login.go`,
 `cli/cmd/mfa.go`, `internal/crypto/passphrase.go`). "Hidden" means the prompt calls
@@ -430,16 +438,16 @@ default mode, which echoes what is typed.
 
 | # | Command to run on a terminal | Prompt | Expected from the code | Result |
 |---|---|---|---|---|
-| 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | pending |
-| 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | pending |
-| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
-| 5.3.4 | the same | `Account password: ` | hidden | pending |
-| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | pending e2e VM |
-| 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | pending |
-| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | pending |
-| 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | pending |
-| 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | in this order: `Current master passphrase: ` (once), `New master passphrase: `, `Confirm new master passphrase: ` | all three hidden. Two different entries at the last two prompts: the command exits non-zero with `the two passphrases do not match; nothing was changed, run the command again` before any key file is touched; an empty entry gives `no passphrase entered`. The current passphrase is checked only after the new one is confirmed, so a wrong current passphrase is reported after all three entries. Unit tests (`internal/crypto/passphrase_confirm_test.go`, through the terminal seams, no pty) already cover the labels, their order, the confirmation, the mismatch and empty-entry refusals, that both entries are wiped, and that the typed text is not written to stderr; they also cover that piped stdin, a file, an fd and the environment are never asked twice. Only the terminal run covers: the characters are not shown on screen at any of the three prompts, and the mismatch is rejected on screen with a non-zero exit from the real command | pending e2e VM |
-| 5.3.10 | any of the above, the prompt left unanswered | the prompt text | no command may hang silently: the prompt is on screen before it waits | pending |
+| 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | PASS (6.3) |
+| 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | PASS (6.3) |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0, hidden on main (6.3) |
+| 5.3.4 | the same | `Account password: ` | hidden | PASS (6.3) |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0, PASS on main (6.3) |
+| 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | PASS (6.3) |
+| 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | PASS (6.3) |
+| 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | PASS (6.3) |
+| 5.3.9 | `keyorix-server admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin` on a terminal (every replica stopped) | in this order: `Current master passphrase: ` (once), `New master passphrase: `, `Confirm new master passphrase: ` | all three hidden. Two different entries at the last two prompts: the command exits non-zero with `the two passphrases do not match; nothing was changed, run the command again` before any key file is touched; an empty entry gives `no passphrase entered`. The current passphrase is checked only after the new one is confirmed, so a wrong current passphrase is reported after all three entries. Unit tests (`internal/crypto/passphrase_confirm_test.go`, through the terminal seams, no pty) already cover the labels, their order, the confirmation, the mismatch and empty-entry refusals, that both entries are wiped, and that the typed text is not written to stderr; they also cover that piped stdin, a file, an fd and the environment are never asked twice. Only the terminal run covers: the characters are not shown on screen at any of the three prompts, and the mismatch is rejected on screen with a non-zero exit from the real command | PASS on main (6.3) |
+| 5.3.10 | any of the above, the prompt left unanswered | the prompt text | no command may hang silently: the prompt is on screen before it waits | PASS (6.3) |
 
 Rows 5.3.3 and 5.3.5 (`mfa activate`, `mfa stepup`) read with `promptLine` and echoed the code until
 CLI-PROMPT-ECHO-1: a TOTP code is one-time, a recovery code is a long-lived credential until used. They
@@ -465,7 +473,7 @@ command line, reads the terminal's own echo flag at each prompt, reports a hang)
 session report as `PG-MULTIREPLICA-PROOF-DEC-1-ptyrun.py`; it was written here and could not be run, so
 it is not committed.
 
-Item 3: **NOT RUN** (sandbox: no pty); every row of 5.3 is pending.
+Item 3: run on the e2e VM, see 6.3.
 
 ### 5.4 Lost admin with an SSO-created account
 
@@ -580,6 +588,100 @@ a `backup-restore.sh` drill step with the directory, and the container leg (pend
 
 Item 4b: **PASS** (drill green on PostgreSQL; step 6 not removable, reason verified and now asserted).
 
+## 6. Container install on the e2e VM
+
+Session PG-CONTAINER-DRILL-1, 2026-12-09, on the e2e VM (Debian, kernel 6.12, Docker Engine with the
+Compose plugin, 4 CPUs, a shared disk). Everything ran through `docker compose --profile tls` from a
+clone of the release tag, with the documented commands of [pilot-install.md](pilot-install.md); the
+CLI ran on the host against Caddy's internal CA (`KEYORIX_DOMAIN=localhost`). `audit_durability: strict`,
+`ssl_mode: verify-full` (the bundled PostgreSQL's own certificate), MFA on. Two runs:
+v0.97.0 on the bundled `postgres:15-alpine` (install, backup, upgrade to `main` at `2547cd92b`,
+rollback restore) and v0.97.0 on `postgres:16-alpine` through a one-line `docker-compose.override.yml`
+(install, prompts, posture, backup, restore). Passwords, the TOTP secret, master passphrases and the
+recovery key were generated for the run, kept in 0600 files on the VM and are not shown; the VM
+directory and all volumes were deleted afterwards.
+
+### 6.1 Install, posture, backup, restore
+
+| # | Step (as pilot-install.md writes it) | Expected | Observed | Result |
+|---|---|---|---|---|
+| 6.1.1 | step 2 `init-secrets.sh`, `sudo chown root:<gid> secrets/*`; step 3 `audit_durability: strict` | files written, none printed | as expected | PASS |
+| 6.1.2 | step 4 `up -d` (PG 15, then PG 16) | backend healthy, `Admin bootstrap complete.` | healthy on both; `select version()` on the override run: `PostgreSQL 16.15`, `show ssl`: `on`; backend config `verify-full` | PASS |
+| 6.1.3 | step 5, in a pty (6.3) | MFA enrolled, own password set | exit 0 on each prompt walk | PASS |
+| 6.1.4 | step 7 `admin validate --posture` after step 5 | `No deviations found.` | PG 16: `No deviations found.`, exit 0. (Run before step 5 it listed one deviation, `admin-mfa`: the order of the page matters.) | PASS |
+| 6.1.5 | step 8 backup, `exec -T ... cat` out of the tmpfs | archive, audit anchor | `created backup archive /tmp/backup.tar.gz (80 table(s), 155 row(s), 2 key file(s))`; anchor `exported audit checkpoint (chained_events=17, head_id=17)` | PASS |
+| 6.1.6 | step 8 restore into **wiped** volumes, as documented | restored | **stops on the missing `/app/tls/metrics_token`** (v0.97.0 and `main`, PG 15 and 16) | **FAIL**, issue #5356 |
+| 6.1.7 | the workaround now in pilot-install.md step 8 (`up -d` once, stop backend, restore with `--overwrite-existing --replace-existing-data`, `up -d`) | restored, chain valid | `restored from backup archive ... (format v2)`, `verify-audit on the restored database: VALID`; login with the archive's password and TOTP: exit 0; `keyorix audit verify`: `Audit chain: VALID`, 30 chained events, 0 unchained; `keyorix secret get --show-value` returned the value written before the backup; `keyorix doctor`: `6 passed, 1 warning(s), 0 failed` | PASS (with the workaround) |
+| 6.1.8 | step 10 upgrade v0.97.0 to the `main` image built on the VM from `server/Dockerfile`, then rollback by restoring the pre-upgrade archive with the v0.97.0 images | upgraded stack healthy; rollback restores | `main` came up healthy on the migrated database; rollback restore: `verify-audit ... VALID`, login, secret value and `Audit chain: VALID` (46 chained events) all read back; `doctor` `6 passed, 1 warning(s), 0 failed` | PASS |
+
+The restore into a stack that was not wiped also needs the archive owned by uid 1001 with mode 0600
+(`cp` it, `sudo chown 1001`, `chmod 600`); a stale 1001-owned copy from an earlier run makes a later
+`cp` fail and the old archive gets restored, so remove it first.
+
+### 6.2 What the first pass got wrong, written down
+
+- `mfa activate` has a second prompt (`Account password:`); a driver that answered only the code hung.
+- The CLI refused a CA file with mode 0664 (`config set ca_file` needs 0600).
+- `docker compose pull` fails for an image tag that exists only on the host.
+- A `docker compose run` container killed by a closed terminal is not removed by `--rm`; it keeps the
+  admin-operation advisory lock and the backend then exits with `an admin operation is running against
+  this database` until `docker rm -f` removes it.
+- Each is now in pilot-install.md.
+
+### 6.3 Interactive prompts under a real pty (section 5.3, rows run)
+
+A Python `pty.fork` driver on the VM (the VM has no `expect`): it waits for the prompt text, answers from a
+0600 file, and records whether the terminal echoed the answer. It shows the screen text with the answers
+masked. The CLI and server named in each row are the ones that ran.
+
+| Row | Command, build | Prompt seen | Echo | Result |
+|---|---|---|---|---|
+| 5.3.1 | `keyorix login`, v0.97.0 | `Password:` | hidden | PASS (6.3) |
+| 5.3.2 | the same, MFA account | `Authenticator code (or an unused recovery code):` | hidden | PASS (6.3) |
+| 5.3.3, 5.3.4 | `mfa enroll`, `mfa activate`, v0.97.0 | `Enter TOTP code from your authenticator app:`, then `Account password:` | **TOTP code echoed**, password hidden | **FAIL on v0.97.0** (known, CLI-PROMPT-ECHO-1) |
+| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0, PASS on main (6.3) |
+| 5.3.6 | `change-password`, v0.97.0 | `Current password:`, `New password:`, `Confirm new password:` | hidden | PASS (6.3) |
+| 5.3.7 | `secret create --interactive`, v0.97.0 | `Secret value (hidden):` | hidden | PASS (6.3) |
+| 5.3.8 | `admin audit export-checkpoint-key --passphrase-stdin --output /tmp/k`, `docker compose run`, `main` image | `Master passphrase:` | hidden | PASS (6.3) |
+| 5.3.9 | `admin encryption rotate-kek --confirm --passphrase-stdin --new-passphrase-stdin`, `main` image | `Current master passphrase:`, `New master passphrase:`, `Confirm new master passphrase:` (this order) | hidden | PASS on main (6.3) |
+| 5.3.9b | the same with a different confirmation | the three prompts | hidden | PASS: `Error: the two passphrases do not match; nothing was changed, run the command again`, exit 1 |
+| 5.3.9c | the same command on the **v0.97.0** server image | none | n/a | **FAIL (observed once)**: no prompt and no output at all (`docker logs` empty) for the 11 minutes the container was up, until I removed it. Not root-caused; the labels and the confirmation came with #5065, which `main` has. |
+| 5.3.10 | `keyorix login` and `admin audit export-checkpoint-key`, prompt left unanswered | `Password:` and `Master passphrase:` | n/a | PASS (6.3) |
+
+The `docker compose run` containers got a terminal because the driver's own pty was passed through; a
+cron job has none, which is why the backup lines in pilot-install.md use `exec -T`.
+
+### 6.4 The recovery key and Docker logs
+
+`docker compose stop backend`, then step 6 `docker compose run --rm backend ./keyorix-server admin
+recovery-key rotate`, with the PG 16 stack on the default `json-file` log driver.
+
+| Check | Result |
+|---|---|
+| `rotate` exit code and banner | exit 0, `Recovery key generated` once in the output |
+| the key (69 characters) in `docker compose --profile tls logs` of every service | 0 occurrences |
+| the key in any file under `/var/lib/docker/containers` (`sudo grep -rlF`) | 0 files |
+| the search can find something (a line the backend wrote, `Admin bootstrap complete.`) | 1 file |
+| containers left by `run --rm` | none (`docker ps -a --filter name=pgcd16` lists the five service containers only) |
+| log driver | `json-file` |
+
+PASS. This covers a terminal-less `run --rm`; `compose exec` against the running backend was not tried.
+
+### 6.5 Helm and kind: NOT RUN, and why
+
+| Item | Result |
+|---|---|
+| What the VM has | Docker Engine, `kind` v0.33.0, `helm` v3.22.0, `kubectl` v1.37.1, Go 1.27.2; images `keyorix-server`, `-web`, `-operator`, `-k8s-sync` tagged `k8s-e2e` and `r5339` from earlier runs; no cluster |
+| `helm lint deploy/helm/keyorix --set postgresql.auth.password=<x> --set secureBaseline.enabled=true` | PASS: `1 chart(s) linted, 0 chart(s) failed` (one `icon is recommended` note). A lint is not an install. |
+| `scripts/k8s-e2e/run.sh` (J1 bundled-Postgres install, bootstrap, MFA, CLI round trip; J2 to J6) with its own cluster name and image tag | **NOT RUN**: it exited at its first step, creating the kind cluster |
+| `kind create cluster` (`kindest/node:v1.37.0`), four attempts with 120 s, 600 s, 300 s and 120 s waits | **FAIL** every time: `kubeadm init` stops in `wait-control-plane` (`cannot obtain client without bootstrap`); `journalctl -u kubelet` in the node repeats `Unable to register node` and `Failed to ensure lease exists`; on the last attempt `crictl ps -a` in the node listed **no container at all**, so the kubelet never started an API server or etcd. Cause not found: no error names it, and the node is Debian kernel 6.12 with cgroup v2 and the systemd driver. |
+| `scripts/k8s-e2e/multi-replica-secret.sh` | **NOT RUN**: same `kind create cluster` |
+
+What is missing is a working kind node on this VM, not a chart finding: nothing of the chart was
+exercised beyond the lint, so no chart defect is reported. Next: look at the node's containerd and kubelet
+logs on a host where `kind create cluster` works (or give the VM a kind node image that starts), then
+run `KEYORIX_K8S_E2E_ONLY=j6 scripts/k8s-e2e/run.sh` first, since it needs only the server and web images.
+
 ## Existing drills, run on PostgreSQL in the same session
 
 Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
@@ -593,20 +695,25 @@ Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing i
 | `recover-admin.sh` (j5, with refusals and the confined setup session) | `RECOVER ADMIN DRILL PASSED` |
 | `accept-loss.sh` (deleted row, plan, seal, `rotate-kek` carry-over, resume; at that commit step 6 was `SKIP postgres`, no host witness file; superseded by the nine-step run in 5.5) | `ACCEPT-LOSS DRILL PASSED` |
 
-## Pending e2e VM (not proven here)
+## Still pending (not proven here)
 
-- TLS `verify-full` (or `verify-ca`) to PostgreSQL, and `admin validate --posture` reporting
-  "No deviations found" on a TLS-verified database (1.6 shows the `sslmode=disable` deviation instead).
-- Container (compose) and Helm/Kubernetes variants of the install, backup, restore and rotation, and the
-  Kubernetes Secret-mode multi-replica walk (`scripts/k8s-e2e/multi-replica-secret.sh`).
-- Several replicas: walked natively in 5.1 (two processes, loopback, the key set copied with `cp`); what is
-  pending is a replica on another host and the container/Kubernetes shape (previous item).
+Proven on the e2e VM since the first version of this page, in section 6: TLS `verify-full` to the bundled
+PostgreSQL 15 and 16 with `admin validate --posture` saying `No deviations found.` (6.1.4); the Compose
+install, backup, restore, upgrade and rollback (6.1); the interactive prompts (6.3); the recovery key
+and Docker logs (6.4).
+
+- Helm/Kubernetes variants of the install, backup, restore and rotation, and the Kubernetes Secret-mode
+  multi-replica walk (`scripts/k8s-e2e/multi-replica-secret.sh`): **not run**, `kind create cluster` does not
+  start a control plane on the e2e VM (6.5). A container (Compose) shape of the rotation was not walked
+  either: only `rotate-kek` ran there (6.3).
+- Several replicas: walked natively in 5.1 (two processes, loopback, the key set copied with `cp`); a replica
+  on another host and the Compose/Kubernetes shape are pending (a second Compose backend was not tried).
 - SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
   journey) and PostgreSQL 17.
-- Interactive prompts (`Password:`, `Authenticator code`, `Master passphrase:`, `Current master passphrase:`,
-  `New master passphrase:`, `Confirm new master passphrase:`): **not run**, the sandbox
-  cannot open a pty (5.3 lists each prompt, the command and what to look for). Needs a session that has a
-  terminal; the walks of sections 1 to 4 and 5.1 to 5.4 use the documented environment variables.
+- `mfa activate` on a `main` terminal (6.3 ran it on v0.97.0, where the code is echoed; `mfa stepup` on `main`
+  is hidden, and both read through the same code path).
+- The restore into wiped volumes fails as documented (6.1.6, issue #5356) and `rotate-kek` gave no prompt on
+  the v0.97.0 image (6.3, 5.3.9c); neither is fixed here.
 
 ## Not run, by choice
 
