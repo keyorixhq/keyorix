@@ -8,6 +8,7 @@
 package auditverify
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -47,12 +48,27 @@ type AnchorDir struct {
 // a regular file, is larger than MaxAnchorFileBytes or does not parse is
 // returned with its Problem.
 func ReadAnchorDir(dir string) (*AnchorDir, error) {
+	return ReadAnchorDirContext(context.Background(), dir)
+}
+
+// ReadAnchorDirContext is ReadAnchorDir that stops between entries once ctx
+// is done, with an error (never a partial list: a read cut short must not
+// drop the newest anchor silently). A single blocked system call is not
+// interrupted; the server bounds the whole read from outside
+// (internal/core AuditAnchorIOTimeout).
+func ReadAnchorDirContext(ctx context.Context, dir string) (*AnchorDir, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("anchor directory %s was not read: %w", dir, err)
+	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("anchor directory %s cannot be read: %w", dir, unwrapPathError(err))
 	}
 	out := &AnchorDir{Path: dir}
 	for _, ent := range ents {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("anchor directory %s: the read stopped before %s: %w", dir, ent.Name(), err)
+		}
 		if !strings.HasSuffix(ent.Name(), ".json") {
 			out.Ignored++
 			continue

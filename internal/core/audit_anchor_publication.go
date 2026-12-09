@@ -61,13 +61,14 @@ type auditAnchorPublication struct {
 }
 
 // SetAuditAnchorPublisher turns publication on (server wiring, from
-// audit.anchor_publication.dir). nil leaves it off.
+// audit.anchor_publication.dir). nil leaves it off. Every call into p is
+// bounded by AuditAnchorIOTimeout (audit_anchor_io.go).
 func (c *KeyorixCore) SetAuditAnchorPublisher(p ports.AuditAnchorPublisher) {
 	if p == nil {
 		c.auditAnchors = nil
 		return
 	}
-	c.auditAnchors = &auditAnchorPublication{pub: p}
+	c.auditAnchors = &auditAnchorPublication{pub: newBoundedAnchorPublisher(p)}
 }
 
 // AuditAnchorPublicationEnabled reports whether a publisher is wired.

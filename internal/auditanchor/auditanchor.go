@@ -41,8 +41,8 @@ func (d *Dir) AnchorPublished(_ context.Context, a ports.AuditAnchor) (bool, err
 }
 
 // ReadAuditAnchors implements ports.AuditAnchorPublisher.
-func (d *Dir) ReadAuditAnchors(_ context.Context) ([]ports.AuditAnchorFile, error) {
-	dir, err := auditverify.ReadAnchorDir(d.path)
+func (d *Dir) ReadAuditAnchors(ctx context.Context) ([]ports.AuditAnchorFile, error) {
+	dir, err := auditverify.ReadAnchorDirContext(ctx, d.path)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +64,28 @@ func (d *Dir) ReadAuditAnchors(_ context.Context) ([]ports.AuditAnchorFile, erro
 // unmounted volume must not turn rollback detection off. A directory the
 // server cannot write into is a warning, not a refusal: ADR-127 A1.2 applies
 // fail-closed to reading only, and a write failure must never become an
-// outage. The warning is returned for the caller to log.
-func CheckAtStart(path string) (warning string, err error) {
+// outage. The warning is returned for the caller to log. A check that does
+// not finish by ctx's deadline (a hung mount) is an error too: it refuses
+// the start instead of hanging it.
+func CheckAtStart(ctx context.Context, path string) (warning string, err error) {
+	type result struct {
+		warning string
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		w, err := checkAtStart(ctx, path)
+		done <- result{w, err}
+	}()
+	select {
+	case r := <-done:
+		return r.warning, r.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("audit.anchor_publication.dir %s did not answer the start-up check: %w (a hung or unresponsive mount? the start is refused rather than run without rollback detection)", path, ctx.Err())
+	}
+}
+
+func checkAtStart(ctx context.Context, path string) (warning string, err error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("audit.anchor_publication.dir %s cannot be used: %w (the server never creates it: create it, or mount its volume, and start again)", path, err)
@@ -73,7 +93,7 @@ func CheckAtStart(path string) (warning string, err error) {
 	if !fi.IsDir() {
 		return "", fmt.Errorf("audit.anchor_publication.dir %s is not a directory", path)
 	}
-	if _, err := auditverify.ReadAnchorDir(path); err != nil {
+	if _, err := auditverify.ReadAnchorDirContext(ctx, path); err != nil {
 		return "", fmt.Errorf("audit.anchor_publication.dir: %w (an anchor directory that cannot be read is not treated as empty)", err)
 	}
 	probe, err := os.CreateTemp(path, ".anchor-probe-*.tmp")

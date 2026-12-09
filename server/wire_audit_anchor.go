@@ -8,6 +8,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditanchor"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
 )
 
 // wireAuditAnchorPublication turns on audit.anchor_publication.dir (ADR-127
@@ -22,7 +23,9 @@ func wireAuditAnchorPublication(cw *coreWiring) error {
 	if dir == "" {
 		return nil
 	}
-	warning, err := auditanchor.CheckAtStart(dir)
+	checkCtx, checkCancel := context.WithTimeout(context.Background(), core.AuditAnchorIOTimeout)
+	warning, err := auditanchor.CheckAtStart(checkCtx, dir)
+	checkCancel()
 	if err != nil {
 		return err
 	}
