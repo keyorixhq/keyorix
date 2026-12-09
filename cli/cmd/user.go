@@ -1,13 +1,12 @@
 // user.go ports `keyorix user` (docs/cli-split-inventory.md §2.2, PR 6): user account
 // lifecycle management. Same flags, output, and exit codes as the old CLI's
 // internal/cli/user package's remote-mode branch -- this is a pure transport port (REST
-// only), not a behavior change. `--by` is kept on the five account-lifecycle commands that
-// required it in the old CLI (suspend/reactivate/force-password-reset/revoke-sessions/
-// resend-setup-link/delete) as a deprecated, optional no-op (SUBTRACT-202611; removed after
-// one minor release) for flag-compatibility even though, exactly as in the old CLI's
-// own remote mode, it is not sent to the server: the acting admin in remote mode is always
-// the session identity behind the configured bearer token, never --by (which only had
-// meaning for the old CLI's now-removed local/embedded audit trail).
+// only), not a behavior change. `--by` (the acting admin's email) was removed in 0.98.0
+// (SUBTRACT-REMOVE-1) from create/delete/suspend/reactivate/force-password-reset/
+// revoke-sessions/resend-setup-link: in remote mode the acting admin is always the session
+// identity behind the configured bearer token, never --by (which only had meaning for the
+// old CLI's now-removed local/embedded audit trail). A hidden stub keeps the spelling
+// recognised so a script that still passes it gets an explicit refusal (removedByFlag).
 package cmd
 
 import (
@@ -87,7 +86,6 @@ var (
 	userCreateDisplayName     string
 	userCreateSetupLink       bool
 	userCreateOneTimePassword bool
-	userCreateBy              string
 )
 
 var userCreateCmd = &cobra.Command{
@@ -116,9 +114,25 @@ func init() {
 	userCreateCmd.Flags().StringVar(&userCreateDisplayName, "display-name", "", "Display name (defaults to username)")
 	userCreateCmd.Flags().BoolVar(&userCreateSetupLink, "setup-link", false, "Provision a setup link instead of an admin-set password")
 	userCreateCmd.Flags().BoolVar(&userCreateOneTimePassword, "one-time-password", false, "Generate a one-time password instead of an admin-set password; must be changed on first login")
-	userCreateCmd.Flags().StringVar(&userCreateBy, "by", "", "Acting admin email (unused in this REST-only CLI -- kept for flag compatibility; the session behind your bearer token is always the acting admin)")
-	// Never read (SUBTRACT-202610; Andrei 2026-10-23): remove after one minor release.
-	_ = userCreateCmd.Flags().MarkDeprecated("by", "it has no effect (the acting admin is always your session) and will be removed in the next minor release")
+	removedByFlag(userCreateCmd)
+}
+
+// msgByRemoved is the refusal a script gets when it still passes --by (removed in 0.98.0).
+const msgByRemoved = "--by was removed in 0.98.0: the acting admin is always the session behind your bearer token (run 'keyorix login' as that admin); delete --by from the command"
+
+// removedByFlag registers a hidden --by stub on c and makes c refuse, before doing anything
+// else (no prompt, no server call), when the flag is given. Without the stub a script that
+// still passes --by would get cobra's bare "unknown flag" with no hint what to do.
+func removedByFlag(c *cobra.Command) {
+	c.Flags().String("by", "", "")
+	_ = c.Flags().MarkHidden("by")
+	run := c.RunE
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("by") {
+			return usageErrorf("%s", msgByRemoved)
+		}
+		return run(cmd, args)
+	}
 }
 
 // --password is refused (applySecretFlagPolicy), so the message names the ways in that work.
@@ -422,7 +436,6 @@ func runUserUpdate(_ *cobra.Command, _ []string) error {
 var (
 	userDeleteID    uint
 	userDeleteForce bool
-	userDeleteBy    string
 )
 
 var userDeleteCmd = &cobra.Command{
@@ -434,9 +447,8 @@ var userDeleteCmd = &cobra.Command{
 func init() {
 	userDeleteCmd.Flags().UintVar(&userDeleteID, "id", 0, "User ID (required)")
 	userDeleteCmd.Flags().BoolVar(&userDeleteForce, "force", false, "Skip the confirmation prompt")
-	userDeleteCmd.Flags().StringVar(&userDeleteBy, "by", "", descActingAdminEmail)
 	_ = userDeleteCmd.MarkFlagRequired("id")
-	_ = userDeleteCmd.Flags().MarkDeprecated("by", msgByDeprecated)
+	removedByFlag(userDeleteCmd)
 }
 
 func runUserDelete(_ *cobra.Command, _ []string) error {
@@ -532,19 +544,12 @@ func runUserList(_ *cobra.Command, _ []string) error {
 
 // ── account-lifecycle commands: suspend / reactivate / force-password-reset ──
 
-const (
-	descActingAdminEmail = "Acting admin email (unused in this REST-only CLI -- kept for flag compatibility)"
-	msgByDeprecated      = "it has no effect (the acting admin is always your session) and will be removed in the next minor release"
-	descTargetUserID     = "Target user ID (required)"
-)
+const descTargetUserID = "Target user ID (required)"
 
 var (
 	userSuspendID            uint
-	userSuspendBy            string
 	userReactivateID         uint
-	userReactivateBy         string
 	userForcePasswordResetID uint
-	userForcePasswordResetBy string
 )
 
 var userSuspendCmd = &cobra.Command{
@@ -584,10 +589,7 @@ var userForcePasswordResetCmd = &cobra.Command{
 	},
 }
 
-var (
-	userRevokeSessionsID uint
-	userRevokeSessionsBy string
-)
+var userRevokeSessionsID uint
 
 var userRevokeSessionsCmd = &cobra.Command{
 	Use:   "revoke-sessions",
@@ -631,24 +633,20 @@ var userRevokeSessionsCmd = &cobra.Command{
 
 func init() {
 	userSuspendCmd.Flags().UintVar(&userSuspendID, "id", 0, descTargetUserID)
-	userSuspendCmd.Flags().StringVar(&userSuspendBy, "by", "", descActingAdminEmail)
 	_ = userSuspendCmd.MarkFlagRequired("id")
-	_ = userSuspendCmd.Flags().MarkDeprecated("by", msgByDeprecated)
+	removedByFlag(userSuspendCmd)
 
 	userReactivateCmd.Flags().UintVar(&userReactivateID, "id", 0, descTargetUserID)
-	userReactivateCmd.Flags().StringVar(&userReactivateBy, "by", "", descActingAdminEmail)
 	_ = userReactivateCmd.MarkFlagRequired("id")
-	_ = userReactivateCmd.Flags().MarkDeprecated("by", msgByDeprecated)
+	removedByFlag(userReactivateCmd)
 
 	userForcePasswordResetCmd.Flags().UintVar(&userForcePasswordResetID, "id", 0, descTargetUserID)
-	userForcePasswordResetCmd.Flags().StringVar(&userForcePasswordResetBy, "by", "", descActingAdminEmail)
 	_ = userForcePasswordResetCmd.MarkFlagRequired("id")
-	_ = userForcePasswordResetCmd.Flags().MarkDeprecated("by", msgByDeprecated)
+	removedByFlag(userForcePasswordResetCmd)
 
 	userRevokeSessionsCmd.Flags().UintVar(&userRevokeSessionsID, "id", 0, descTargetUserID)
-	userRevokeSessionsCmd.Flags().StringVar(&userRevokeSessionsBy, "by", "", descActingAdminEmail)
 	_ = userRevokeSessionsCmd.MarkFlagRequired("id")
-	_ = userRevokeSessionsCmd.Flags().MarkDeprecated("by", msgByDeprecated)
+	removedByFlag(userRevokeSessionsCmd)
 }
 
 // runAccountStateChange performs the suspend/reactivate/require-password-reset transition
@@ -698,10 +696,7 @@ func runAccountStateChange(userID uint, action, verbing, pastTense string) error
 
 // ── user resend-setup-link ──────────────────────────────────────────────────
 
-var (
-	userResendSetupLinkID uint
-	userResendSetupLinkBy string
-)
+var userResendSetupLinkID uint
 
 var userResendSetupLinkCmd = &cobra.Command{
 	Use:   "resend-setup-link",
@@ -749,9 +744,8 @@ var userResendSetupLinkCmd = &cobra.Command{
 
 func init() {
 	userResendSetupLinkCmd.Flags().UintVar(&userResendSetupLinkID, "id", 0, "Target user ID (required)")
-	userResendSetupLinkCmd.Flags().StringVar(&userResendSetupLinkBy, "by", "", descActingAdminEmail)
 	_ = userResendSetupLinkCmd.MarkFlagRequired("id")
-	_ = userResendSetupLinkCmd.Flags().MarkDeprecated("by", msgByDeprecated)
+	removedByFlag(userResendSetupLinkCmd)
 }
 
 // ── user reissue-one-time-password ───────────────────────────────────────────
