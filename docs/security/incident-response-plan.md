@@ -24,16 +24,18 @@ arrangement makes Keyorix a processor of personal data, which changes this.
 
 ## 1. Roles
 
-Keyorix is a small team: a founder plus cofounders, no on-call rota, no security
-staff. One person will often hold several roles. What must hold regardless:
+Keyorix is one person today (Andrei): no investors, no payroll, no on-call rota, no
+security staff, no deputy and no outside counsel yet (see "How to read this" in
+[`../operations/incident-response.md`](../operations/incident-response.md)). One person
+holds every role. What must hold regardless:
 
 | Role | Does | Default | Deputy |
 |---|---|---|---|
-| **Incident Commander (IC)** | Declares the incident and severity, owns decisions, keeps the clock | Andrei | [cofounder A] |
-| **Technical lead** | Contains, investigates, fixes; owns evidence handling | Andrei, or whoever knows the affected system | [cofounder B] |
-| **Communications lead** | Writes and sends customer, researcher and regulator messages after IC approval | [cofounder A] | Andrei |
-| **Scribe** | Keeps the timeline (UTC, one line per event or decision) | Anyone who is **not** the technical lead | [cofounder B] |
-| **Counsel** | Confirms notification duties and wording | External counsel `[firm, contact: CONFIRM]` | none |
+| **Incident Commander (IC)** | Declares the incident and severity, owns decisions, keeps the clock | Andrei | none; one person holds all roles |
+| **Technical lead** | Contains, investigates, fixes; owns evidence handling | Andrei | none; one person holds all roles |
+| **Communications lead** | Writes and sends customer, researcher and regulator messages after IC approval | Andrei | none; one person holds all roles |
+| **Scribe** | Keeps the timeline (UTC, one line per event or decision) | Andrei, as a text file | none; one person holds all roles |
+| **Counsel** | Confirms notification duties and wording | none yet | none |
 
 Rules for a team this size:
 
@@ -43,10 +45,11 @@ Rules for a team this size:
    person can be reached within 30 minutes. Otherwise write down that you were alone.
 3. **Two-person rule for irreversible, outward-facing actions:** withdrawing a release,
    publishing an advisory, notifying a regulator, rotating a signing identity. The IC
-   proposes, a second person (a cofounder, or counsel) confirms in writing. If nobody
-   can be reached within the response target, the IC acts and records why.
-4. **Out of reach.** If the IC cannot be reached in 1 hour for a SEV1, the deputy
-   becomes IC. Every role holder keeps the contact sheet (below) offline.
+   proposes, a second person confirms in writing if one exists. If nobody can be reached
+   within the response target (today that is always the case), the IC acts and records
+   why: a single-person incident.
+4. **Out of reach.** There is no deputy. The contact sheet (below) is kept in the private
+   repository and as an offline encrypted copy.
 5. Do not discuss the incident on a channel that the suspected compromise may touch
    (company chat or email, if those are in scope). Use the out-of-band channel named
    in the contact sheet.
