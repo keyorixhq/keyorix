@@ -270,12 +270,19 @@ func (c *KeyorixCore) RemoveSecretDependency(ctx context.Context, actorKind stri
 	if _, err := c.requireSecret(ctx, focalSecretID); err != nil {
 		return err
 	}
+	// #5316: an edge that does not exist and an edge that exists but does not reference
+	// focalSecretID get the one identical answer, so a caller authorized on focalSecretID
+	// cannot use this route to learn which edge IDs exist on other secrets. A read fault
+	// is not a not-found and stays a (retryable) fault.
 	edge, err := c.storage.GetSecretDependency(ctx, edgeID)
 	if err != nil {
+		if errors.Is(err, storage.ErrSecretDependencyNotFound) || isPositiveNotFound(err) {
+			return secretDependencyNotOnSecret(edgeID, focalSecretID)
+		}
 		return err
 	}
 	if edge.DependentSecretID != focalSecretID && edge.DependsOnSecretID != focalSecretID {
-		return storage.NotFound(storage.ErrSecretDependencyNotFound, fmt.Sprintf("%s: dependency %d does not reference secret %d", i18n.T("ErrorNotFound", nil), edgeID, focalSecretID), nil)
+		return secretDependencyNotOnSecret(edgeID, focalSecretID)
 	}
 	peerID := edge.DependentSecretID
 	if peerID == focalSecretID {
@@ -296,6 +303,15 @@ func (c *KeyorixCore) RemoveSecretDependency(ctx context.Context, actorKind stri
 			fmt.Sprintf("removed dependency of secret %d on secret %d", edge.DependentSecretID, edge.DependsOnSecretID))
 		return nil
 	})
+}
+
+// secretDependencyNotOnSecret is RemoveSecretDependency's one answer for "no edge
+// edgeID on secret focalSecretID", whether the edge is absent or references other
+// secrets (#5316): built only from the caller's own inputs, so it says nothing about
+// the edge itself.
+func secretDependencyNotOnSecret(edgeID, focalSecretID uint) error {
+	return storage.NotFound(storage.ErrSecretDependencyNotFound,
+		fmt.Sprintf("%s: dependency %d does not reference secret %d", i18n.T("ErrorNotFound", nil), edgeID, focalSecretID), nil)
 }
 
 // ListSecretDependencies returns a secret's direct dependencies and dependents, with
