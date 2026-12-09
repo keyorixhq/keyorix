@@ -246,8 +246,9 @@ func TestAdminRecoveryKey_OutputAlreadyExists_LeavesOldKeyValid(t *testing.T) {
 }
 
 // TestAdminRecoveryKey_OutputWithoutRecipient_Refused verifies --output
-// alone (no --recipient) is refused outright -- this command must never
-// write the PLAINTEXT key to a file.
+// alone (no --recipient) is refused outright -- --output must never write
+// the PLAINTEXT key to a file (the recovery sheet of the terminal ceremony is
+// the only plaintext file, and only on the operator's request).
 func TestAdminRecoveryKey_OutputWithoutRecipient_Refused(t *testing.T) {
 	bin := buildServerBinary(t)
 	dir := t.TempDir()
