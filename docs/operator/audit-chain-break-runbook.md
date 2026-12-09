@@ -504,8 +504,8 @@ A server older than that release reports the chain broken (`docs/CONFIGURATION.m
 `audit_checkpoints`). Do not downgrade after a purge; upgrade the verifier.
 
 **e. A restored older state.** `admin restore` refuses an archive behind the host's
-`.audit-highwater-witness` file, the destination database, or the newest anchor in a directory
-passed with `--anchor-dir`, unless `--allow-rollback` is given, and then records an
+`.audit-highwater-witness` file, the destination database, or the newest anchor in the configured
+`audit.anchor_publication.dir` or a directory passed with `--anchor-dir`, unless `--allow-rollback` is given, and then records an
 `admin.restore_rollback_override` event naming the newest audit event this host knew of and the archive's own head (audit event ids skip, so the difference is not a count of events). Search the
 trail for that event, and ask who restored what.
 
@@ -599,11 +599,14 @@ after the break is not notarised: decide soon.
 2. **Stand up a clean database from a known-good archive** (`keyorix-server admin restore`, see
    [AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)), keep the broken one offline as the exhibit. The
    restore runs `verify-audit` itself and fails on BROKEN. Expect `--allow-rollback` and the
-   revocation caveat in section 5. If you keep `export-checkpoint` files in a directory, pass it
-   with `--anchor-dir` (repeatable, one per replica's directory copied to this host): the restore
+   revocation caveat in section 5. The restore reads the configured `audit.anchor_publication.dir`
+   with or without a flag; any other directory of `export-checkpoint` files is passed with
+   `--anchor-dir` (repeatable, one per replica's directory copied to this host): the restore
    authenticates each anchor with the archive's checkpoint key, prints `anchors read from:`, and
    refuses an archive behind the newest one, naming the file. A missing or unreadable directory,
-   or one the restore writes into (the database's or a key file's directory), refuses; files
+   one the restore writes into (the database's or a key file's directory), an empty
+   `--anchor-dir`, or an empty configured directory while the archive's trail records
+   `system.audit_anchor_publication_enabled`, refuses; files
    under another key version or that do not parse are listed and not counted. With
    `--allow-rollback` the restore never moves or deletes an anchor: the newer anchors stay, and
    the warning says `the anchors in <dir> certify N events beyond this archive: after the
@@ -682,9 +685,12 @@ after the break is not notarised: decide soon.
      A witness signed under a seal list the database does not hold (more seals, or another list
      of the same length) is refused as a rollback of the database, seal record included
      (section 8).
-   - On every backend, and the only witness on PostgreSQL: pass the directory your scheduled
-     `admin audit export-checkpoint --output <dir>/<new name>.json` runs fill with `--anchor-dir
-     <dir>` (repeat it for each replica's directory, copied to this host). The newest file that
+   - On every backend, and the only witness on PostgreSQL: the configured
+     `audit.anchor_publication.dir` is read whether or not a flag is given (empty while the trail
+     records `system.audit_anchor_publication_enabled`, or unreadable: refused); pass any other
+     directory your scheduled `admin audit export-checkpoint --output <dir>/<new name>.json` runs
+     fill with `--anchor-dir <dir>` (repeat it for each replica's directory, copied to this
+     host). The newest file that
      authenticates under the current key and seal list counts in "certified before the loss" as
      the witness does; if its head is gone, the plan refuses until you name it and says which
      file certifies it. The plan prints `anchors read from:` and, per directory, how many files
@@ -861,7 +867,7 @@ after the break is not notarised: decide soon.
   no server runs, `audit verify`, `audit verify --full` and `admin verify-audit` read `VALID`
   unless `audit.anchor_publication.dir` is set (the server reads the newest anchor at start) or
   `admin verify-audit --anchor-dir` is given.
-  `accept-loss` reads the anchor directories you pass with `--anchor-dir` (step 6 of
+  `accept-loss` reads the configured directory and those you pass with `--anchor-dir` (step 6 of
   `scripts/drills/accept-loss.sh` runs this on PostgreSQL), and so does `admin restore` (section
   7, option 2). See [known-limitations.md](known-limitations.md), "PostgreSQL has no audit
   high-water witness". Publication by the server and its read at start
