@@ -222,9 +222,10 @@ encryption path that writes undecryptable data, a key-handling bug.
 
 **Current state, checked on `origin/main`:**
 
-- Published binaries embed no update or licence key; the custody, generation and rotation
-  decision is open in issue
-  [#4889](https://github.com/keyorixhq/keyorix/issues/4889). Until then nobody can use
+- Published binaries embed no update or licence key yet. Custody was decided on 2026-12-01
+  ([trust-key-custody.md](trust-key-custody.md), issue
+  [#4889](https://github.com/keyorixhq/keyorix/issues/4889)); the first release with the
+  public halves committed in `deploy/trust/` embeds them. Until then nobody can use
   offline bundles or licence tokens from a release, and there is no production key to
   lose. Interim custody, decided by Andrei on 2026-12-01 in #4889: until 1.0 the update
   and licence private keys are generated with `keyorix trust keygen` and kept on the
@@ -254,12 +255,11 @@ encryption path that writes undecryptable data, a key-handling bug.
    id) in the private `keyorixhq/keyorix-private` repository, owned by Andrei, created
    when the first token is issued, with an offline encrypted copy kept like the contact
    sheet so a GitHub compromise does not reach the only record.
-5. Custody record (to be written once #4889 is decided; link it here): where each private
-   half is stored, who can use it, how it is backed up, how it is destroyed.
-   Interim custody is stated above. The encrypted backup is on an offline medium kept
-   away from the laptop, and its location is recorded in the private contact sheet.
-   Andrei is the only signer until a second maintainer exists. Open: hardware-token or
-   HSM custody and a second signer, decided in #4889 before 1.0.
+5. Custody record: [trust-key-custody.md](trust-key-custody.md) (where each private half is
+   stored and who can use it). Interim custody is stated above. The encrypted backup is on
+   an offline medium kept away from the laptop, and its location is recorded in the private
+   contact sheet. Andrei is the only signer until a second maintainer exists. Open:
+   hardware-token or HSM custody and a second signer, decided in #4889 before 1.0.
 6. A check that the key list embedded in a built binary equals the published production
    fingerprint, failing the release when it differs, does not exist today. Written as a
    CI need, not done here: needs a change under `.github/workflows` and the release

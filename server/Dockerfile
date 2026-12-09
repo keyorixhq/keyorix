@@ -73,12 +73,27 @@ ARG BUILD_TAGS=
 # published -airgap image did not deliver.
 RUN rm -rf server/webui/dist
 COPY --from=webui /web/dist/ ./server/webui/dist/
-RUN set -- \
+# The release trust anchors (#4889, ADR-062): this build never goes through `make`, so it
+# reads deploy/trust/update.pub and license.pub itself, with the same script as the
+# Makefile, and embeds them as pkg/trust.updateKeysB64 / licenseKeysB64. Without them the
+# published image trusts no key and refuses every update bundle and license token.
+# A release tag (VERSION v<digit>..., what docker-publish passes for a v* tag) runs the
+# `make release` gate first and FAILS the build when either file is missing, empty or
+# malformed; any other VERSION (the nightly main image, a local build) stays a dev build
+# that trusts no key, as before.
+RUN upd="$(sh scripts/release/trust-keys.sh spec deploy/trust/update.pub)" && \
+    lic="$(sh scripts/release/trust-keys.sh spec deploy/trust/license.pub)" && \
+    case "${VERSION}" in \
+        v[0-9]*) sh scripts/release/trust-keys.sh check "$upd" deploy/trust/update.pub "$lic" deploy/trust/license.pub ;; \
+    esac && \
+    set -- \
     "-s -w" \
     "-X github.com/keyorixhq/keyorix/internal/cli.version=${VERSION}" \
     "-X github.com/keyorixhq/keyorix/internal/version.Version=${VERSION}" \
     "-X github.com/keyorixhq/keyorix/internal/version.Commit=${GIT_COMMIT}" \
-    "-X github.com/keyorixhq/keyorix/internal/version.BuildDate=${BUILD_DATE}" && \
+    "-X github.com/keyorixhq/keyorix/internal/version.BuildDate=${BUILD_DATE}" \
+    "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=$upd" \
+    "-X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=$lic" && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -tags "${BUILD_TAGS}" -ldflags "$*" \
     -o bin/keyorix-server ./server
 

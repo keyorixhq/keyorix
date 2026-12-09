@@ -455,6 +455,12 @@ func TestAssignGroupRoleWithExpiry_RoleNotFound(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
 	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil).Maybe() // the acting user is active (#5293)
+	// The acting user holds the route gate (users.read + roles.assign, global, #4161),
+	// so the refusal under test is the missing role, not the gate.
+	ms.On("GetUserRoleIDsAt", mock.Anything, uint(1), Scope{}).Return([]uint{10}, nil)
+	ms.On("GetUserGroupRoleIDsAt", mock.Anything, uint(1), Scope{}).Return([]uint{}, nil)
+	ms.On("RoleSetBypassesPermissionChecks", mock.Anything, []uint{10}).Return(false, nil)
+	ms.On("RoleSetHasPermission", mock.Anything, []uint{10}, mock.Anything).Return(true, nil)
 	ms.On("GetRole", mock.Anything, uint(99)).Return(nil, errors.New("not found"))
 	c := NewKeyorixCore(ms)
 	err := c.AssignGroupRoleWithExpiry(context.Background(), 1, 2, 99, Scope{}, time.Now().Add(time.Hour), false)

@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 
 	"filippo.io/age"
 	"filippo.io/age/agessh"
@@ -110,9 +111,11 @@ func encryptRecoveryKeyForRecipient(rawKey string, recipient age.Recipient) ([]b
 // not discovered only after the OLD key has already been invalidated (F8
 // coordinator follow-up). O_EXCL-creating now, rather than a separate
 // exists-check followed by a later open, also closes the TOCTOU gap a
-// two-step check-then-open would leave.
+// two-step check-then-open would leave. O_NOFOLLOW adds nothing to O_EXCL
+// (which already refuses any existing name, a symlink included) except saying
+// so at the call.
 func reserveRecoveryKeyOutputFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- operator-supplied output path
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- operator-supplied output path
 	if err != nil {
 		if os.IsExist(err) {
 			return nil, fmt.Errorf("output file %q already exists -- refusing to overwrite", path)
