@@ -144,6 +144,10 @@ var readBackRecoverySheet = func(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 1<<20))
 }
 
+// writeRecoveryKeyFile writes a recovery sheet or an encrypted key into its
+// file. A variable so a test can inject a failed write (a full disk).
+var writeRecoveryKeyFile = func(f *os.File, content []byte) (int, error) { return f.Write(content) }
+
 // writeRecoverySheet writes content to path under the rules above and returns
 // the absolute path it wrote. On any error nothing is left behind: a file this
 // call created is removed before it returns.
@@ -190,7 +194,7 @@ func writeRecoverySheet(path string, dataDirs []sheetDataDir, content []byte) (s
 			return fail(fmt.Errorf("set mode 0600 on %s: %w", target, err))
 		}
 	}
-	if _, err := f.Write(content); err != nil {
+	if _, err := writeRecoveryKeyFile(f, content); err != nil {
 		return fail(fmt.Errorf("write %s: %w", target, err))
 	}
 	if err := f.Sync(); err != nil {

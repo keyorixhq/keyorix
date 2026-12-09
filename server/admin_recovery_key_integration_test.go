@@ -35,28 +35,26 @@ func TestAdminRecoveryKey_GenerateThenRotate_SQLite(t *testing.T) {
 	}
 
 	// First run: no key exists yet — must report "generated", generation 1.
-	firstOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	firstOut, firstKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("first recovery-key rotate failed: %v\n%s", err, firstOut)
 	}
-	if !strings.Contains(firstOut, "Recovery key generated (generation 1)") {
+	if !strings.Contains(firstOut, "generation 1). Recovery sheet: ") {
 		t.Errorf("expected first run to report generation, got:\n%s", firstOut)
 	}
-	firstKey := groupedRecoveryKeyForm.FindString(firstOut)
 	if firstKey == "" {
 		t.Fatalf("expected a grouped recovery key in the output, got:\n%s", firstOut)
 	}
 
 	// Second run: a key already exists — must report "rotated", generation 2,
 	// and print a DIFFERENT key than the first run.
-	secondOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	secondOut, secondKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("second recovery-key rotate failed: %v\n%s", err, secondOut)
 	}
-	if !strings.Contains(secondOut, "Recovery key rotated (generation 2)") {
+	if !strings.Contains(secondOut, "generation 2). Recovery sheet: ") {
 		t.Errorf("expected second run to report rotation to generation 2, got:\n%s", secondOut)
 	}
-	secondKey := groupedRecoveryKeyForm.FindString(secondOut)
 	if secondKey == "" {
 		t.Fatalf("expected a grouped recovery key in the second run's output, got:\n%s", secondOut)
 	}
@@ -66,11 +64,11 @@ func TestAdminRecoveryKey_GenerateThenRotate_SQLite(t *testing.T) {
 
 	// A third run must again report generation 3 — the counter keeps
 	// advancing, not resetting or staying pinned at 2.
-	thirdOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	thirdOut, _, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("third recovery-key rotate failed: %v\n%s", err, thirdOut)
 	}
-	if !strings.Contains(thirdOut, "Recovery key rotated (generation 3)") {
+	if !strings.Contains(thirdOut, "generation 3). Recovery sheet: ") {
 		t.Errorf("expected third run to report rotation to generation 3, got:\n%s", thirdOut)
 	}
 }
@@ -103,7 +101,7 @@ func TestAdminRecoveryKey_RotateWithRecipient_EncryptedOutputOnly(t *testing.T) 
 	if err != nil {
 		t.Fatalf("recovery-key rotate --recipient --output failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "Recovery key generated (generation 1)") {
+	if !strings.Contains(out, "generation 1). Age-encrypted key: ") {
 		t.Errorf("expected the generation line, got:\n%s", out)
 	}
 	if groupedRecoveryKeyForm.FindString(out) != "" {
@@ -154,11 +152,11 @@ func TestAdminRecoveryKey_RotateWithRecipient_EncryptedOutputOnly(t *testing.T) 
 
 	// Confirm the failed attempt actually left generation 1 untouched: a
 	// plain rotate now must report generation 2, not 3.
-	out3, err3 := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	out3, _, err3 := rotateToSheet(t, bin, dir, env)
 	if err3 != nil {
 		t.Fatalf("third recovery-key rotate failed: %v\n%s", err3, out3)
 	}
-	if !strings.Contains(out3, "Recovery key rotated (generation 2)") {
+	if !strings.Contains(out3, "generation 2). Recovery sheet: ") {
 		t.Fatalf("expected the failed --output re-run to have made no persisted change (still generation 1, so this rotates to generation 2), got:\n%s", out3)
 	}
 }
@@ -182,14 +180,13 @@ func TestAdminRecoveryKey_OutputAlreadyExists_LeavesOldKeyValid(t *testing.T) {
 	}
 
 	// First rotate: no --output, establishes generation 1 and its key.
-	firstOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	firstOut, firstKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("first recovery-key rotate failed: %v\n%s", err, firstOut)
 	}
-	if !strings.Contains(firstOut, "Recovery key generated (generation 1)") {
+	if !strings.Contains(firstOut, "generation 1). Recovery sheet: ") {
 		t.Fatalf("expected first run to report generation 1, got:\n%s", firstOut)
 	}
-	firstKey := groupedRecoveryKeyForm.FindString(firstOut)
 	if firstKey == "" {
 		t.Fatalf("expected a grouped recovery key in the output, got:\n%s", firstOut)
 	}
@@ -229,14 +226,13 @@ func TestAdminRecoveryKey_OutputAlreadyExists_LeavesOldKeyValid(t *testing.T) {
 	// The OLD key must still be valid: a THIRD (plain) rotate must report
 	// generation 2 -- proving the failed --output attempt never advanced the
 	// generation counter (never touched storage at all).
-	thirdOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	thirdOut, thirdKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("third recovery-key rotate failed: %v\n%s", err, thirdOut)
 	}
-	if !strings.Contains(thirdOut, "Recovery key rotated (generation 2)") {
+	if !strings.Contains(thirdOut, "generation 2). Recovery sheet: ") {
 		t.Fatalf("expected the failed --output attempt to have left the key at generation 1 (so this rotates to generation 2), got:\n%s", thirdOut)
 	}
-	thirdKey := groupedRecoveryKeyForm.FindString(thirdOut)
 	if thirdKey == "" {
 		t.Fatalf("expected a grouped recovery key in the third run's output, got:\n%s", thirdOut)
 	}
@@ -293,14 +289,13 @@ func TestAdminRecoveryKey_InvalidRecipient_LeavesOldKeyValid(t *testing.T) {
 	}
 
 	// First rotate: no --recipient, establishes generation 1 and its key.
-	firstOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	firstOut, firstKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("first recovery-key rotate failed: %v\n%s", err, firstOut)
 	}
-	if !strings.Contains(firstOut, "Recovery key generated (generation 1)") {
+	if !strings.Contains(firstOut, "generation 1). Recovery sheet: ") {
 		t.Fatalf("expected first run to report generation 1, got:\n%s", firstOut)
 	}
-	firstKey := groupedRecoveryKeyForm.FindString(firstOut)
 	if firstKey == "" {
 		t.Fatalf("expected a grouped recovery key in the output, got:\n%s", firstOut)
 	}
@@ -334,14 +329,13 @@ func TestAdminRecoveryKey_InvalidRecipient_LeavesOldKeyValid(t *testing.T) {
 	// The OLD key must still be valid: a THIRD (plain) rotate must report
 	// generation 2 -- proving neither failed --recipient attempt above ever
 	// advanced the generation counter (never touched storage at all).
-	thirdOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	thirdOut, thirdKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("third recovery-key rotate failed: %v\n%s", err, thirdOut)
 	}
-	if !strings.Contains(thirdOut, "Recovery key rotated (generation 2)") {
+	if !strings.Contains(thirdOut, "generation 2). Recovery sheet: ") {
 		t.Fatalf("expected both failed --recipient attempts to have left the key at generation 1 (so this rotates to generation 2), got:\n%s", thirdOut)
 	}
-	thirdKey := groupedRecoveryKeyForm.FindString(thirdOut)
 	if thirdKey == "" {
 		t.Fatalf("expected a grouped recovery key in the third run's output, got:\n%s", thirdOut)
 	}
@@ -382,7 +376,7 @@ func TestAdminRecoveryKey_ConcurrentRotateRefusesWhileLockHeld(t *testing.T) {
 	}
 	defer releaseOnce()
 
-	out, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	out, _, err := rotateToSheet(t, bin, dir, env)
 	if err == nil {
 		t.Fatalf("expected recovery-key rotate to refuse while another admin command holds the exclusive lock, got success:\n%s", out)
 	}
@@ -394,11 +388,11 @@ func TestAdminRecoveryKey_ConcurrentRotateRefusesWhileLockHeld(t *testing.T) {
 	// rotate for real — this must be treated as the FIRST generation, not a
 	// second one, proving the refused attempt above never touched storage.
 	releaseOnce()
-	realOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	realOut, _, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("recovery-key rotate after lock release failed: %v\n%s", err, realOut)
 	}
-	if !strings.Contains(realOut, "Recovery key generated (generation 1)") {
+	if !strings.Contains(realOut, "generation 1). Recovery sheet: ") {
 		t.Errorf("expected the refused attempt to have made no persisted change (still generation 1), got:\n%s", realOut)
 	}
 }
@@ -445,26 +439,24 @@ server:
 		t.Fatalf("admin migrate failed: %v\n%s", err, out)
 	}
 
-	firstOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	firstOut, firstKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("first recovery-key rotate failed: %v\n%s", err, firstOut)
 	}
-	if !strings.Contains(firstOut, "Recovery key generated (generation 1)") {
+	if !strings.Contains(firstOut, "generation 1). Recovery sheet: ") {
 		t.Errorf("expected first run to report generation, got:\n%s", firstOut)
 	}
-	firstKey := groupedRecoveryKeyForm.FindString(firstOut)
 	if firstKey == "" {
 		t.Fatalf("expected a grouped recovery key in the output, got:\n%s", firstOut)
 	}
 
-	secondOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	secondOut, secondKey, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("second recovery-key rotate failed: %v\n%s", err, secondOut)
 	}
-	if !strings.Contains(secondOut, "Recovery key rotated (generation 2)") {
+	if !strings.Contains(secondOut, "generation 2). Recovery sheet: ") {
 		t.Errorf("expected second run to report rotation to generation 2, got:\n%s", secondOut)
 	}
-	secondKey := groupedRecoveryKeyForm.FindString(secondOut)
 	if secondKey == "" {
 		t.Fatalf("expected a grouped recovery key in the second run's output, got:\n%s", secondOut)
 	}

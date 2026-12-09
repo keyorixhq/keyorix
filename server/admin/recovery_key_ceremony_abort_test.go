@@ -38,10 +38,12 @@ func newCeremonyEnv(t *testing.T) *ceremonyEnv {
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Setenv("KEYORIX_MASTER_PASSWORD", "test-passphrase-1234")
 	origCfg, origRecipient, origOutput, origTTY := configPathFlag, rotateRecoveryKeyRecipient, rotateRecoveryKeyOutput, stdinIsTerminal
+	origFile := rotateRecoveryKeyFile
 	t.Cleanup(func() {
 		configPathFlag, rotateRecoveryKeyRecipient, rotateRecoveryKeyOutput, stdinIsTerminal = origCfg, origRecipient, origOutput, origTTY
+		rotateRecoveryKeyFile = origFile
 	})
-	rotateRecoveryKeyRecipient, rotateRecoveryKeyOutput = "", ""
+	rotateRecoveryKeyRecipient, rotateRecoveryKeyOutput, rotateRecoveryKeyFile = "", "", ""
 	stdinIsTerminal = func() bool { return true }
 
 	dir := t.TempDir()
