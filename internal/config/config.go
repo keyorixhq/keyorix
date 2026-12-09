@@ -425,6 +425,11 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file %q: %w", path, err)
 	}
 
+	// Keys deleted in 0.98.0 are refused by name before anything else reads the file.
+	if err := rejectRemovedSettings(data); err != nil {
+		return nil, fmt.Errorf("config file %q: %w", path, err)
+	}
+
 	// ADR-112 opt-out rule: translate any deprecated old key (a renamed
 	// insecure_ setting) to its current name BEFORE the strict KnownFields(true)
 	// decode below, which would otherwise reject it outright as unrecognized.
