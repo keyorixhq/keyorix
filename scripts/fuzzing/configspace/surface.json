@@ -737,25 +737,7 @@
   "type": "bool"
  },
  {
-  "path": "secrets.chunking.enabled",
-  "type": "bool"
- },
- {
-  "path": "secrets.chunking.max_chunk_size_kb",
-  "type": "int"
- },
- {
-  "path": "secrets.chunking.max_chunks_per_secret",
-  "type": "int",
-  "secret": true
- },
- {
   "path": "secrets.limits.max_secret_size",
-  "type": "int",
-  "secret": true
- },
- {
-  "path": "secrets.limits.max_secrets_per_user",
   "type": "int",
   "secret": true
  },
