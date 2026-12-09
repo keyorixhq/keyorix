@@ -68,6 +68,7 @@ DeleteAlertEscalationPolicy
 DeleteConnectRefGrant
 DeleteNotificationChannel
 DeleteOIDCBinding
+DeleteRole
 DeleteRotationPolicy
 DeleteSecret
 DeleteSecretSchedule

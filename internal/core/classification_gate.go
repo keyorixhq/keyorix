@@ -481,7 +481,7 @@ func (c *KeyorixCore) RejectSecretAccessRequest(ctx context.Context, requestID, 
 	if req.State != AccessRequestPending {
 		return nil, fmt.Errorf("only a pending request can be rejected (state is %s)", req.State)
 	}
-	return c.RejectAccessRequest(ctx, req.ProjectID, requestID, approverID, approverMachineID, reason)
+	return c.rejectAccessRequest(ctx, req.ProjectID, requestID, approverID, approverMachineID, reason, true)
 }
 
 // ListSecretAccessRequestsForUser splits every secret-scoped access request

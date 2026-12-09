@@ -21,7 +21,9 @@
   config create (with its insecure-transport row) / classify / enable and lease renew,
   membership invite and every transition except to revoked, Connect ref-grant create (the
   connector's first one too: it opens ADR-082 delegation to non-owners, #5067) and the
-  delete of a connector's LAST grant (it unscopes the connector), since AUDIT-CONNECT-FAILCLOSED-1 a
+  delete of a connector's LAST grant (it unscopes the connector), and since T02 a role delete
+  whose ref-grant cascade removes a connector's last grant (it takes `connectRefGrantLockKey` of
+  every connector it touches, in ascending ID order), since AUDIT-CONNECT-FAILCLOSED-1 a
   tagged secret access schedule REPLACEMENT (it may widen the read window) and DELETE (it removes
   the read window), break-glass review,
   access-review attest, anomaly acknowledge, an anomaly marked alerted with its
@@ -79,7 +81,10 @@
   `TestGovernanceRetentionAuditRows_ChangeCommitsWithItsRowOrNothing` (SQLite always,
   PostgreSQL pg-gated), `TestSetSecretSchedule_FirstScheduleOwed_ReplacementFailsClosed` and
   `TestSetSecretSchedule_ConcurrentFirstSet_RetriesAsReplacement` (the schedule's direction),
-  `TestDeleteSecretSchedule_FailsClosed` (the schedule delete), and the static guard `internal/core/guards`
+  `TestDeleteSecretSchedule_FailsClosed` (the schedule delete),
+  `TestDeleteRole_RefGrantCascadeThatUnscopesAConnectorFailsClosed` and (pg-gated)
+  `TestDeleteRole_RefGrantCascadeConcurrentWithLastGrantDelete_ExactlyOneWidens_Postgres` (T02, the
+  role delete's ref-grant cascade), and the static guard `internal/core/guards`
   `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt` (a committed change that discards
   its post-commit audit writer's result; exemptions in `docs/audit-discard-exempt.d/`).
   Since AUDIT-FAILCLOSED-LOGIN-1 (#4718): a login completed by TOTP / recovery code /

@@ -570,6 +570,7 @@ func TestStaleInvitations_SomeStale(t *testing.T) {
 func TestRejectAccessRequest_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "approver", IsActive: true, AccountState: AccountActive}, nil) // requireActorActive (#5307)
 	// A positive no-such-row, as LocalStorage reports it (see storage_read_class.go).
 	ms.On("GetAccessRequest", mock.Anything, uint(99)).Return(nil, gorm.ErrRecordNotFound)
 	c := NewKeyorixCore(ms)
@@ -581,6 +582,7 @@ func TestRejectAccessRequest_NotFound(t *testing.T) {
 func TestRejectAccessRequest_WrongProject(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "approver", IsActive: true, AccountState: AccountActive}, nil) // requireActorActive (#5307)
 	ms.On("GetAccessRequest", mock.Anything, uint(5)).Return(&models.AccessRequest{ID: 5, ProjectID: 2, State: AccessRequestPending}, nil)
 	c := NewKeyorixCore(ms)
 	_, err := c.RejectAccessRequest(context.Background(), 1, 5, 1, 0, "no")
@@ -591,6 +593,7 @@ func TestRejectAccessRequest_WrongProject(t *testing.T) {
 func TestRejectAccessRequest_NotPending(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "approver", IsActive: true, AccountState: AccountActive}, nil) // requireActorActive (#5307)
 	ms.On("GetAccessRequest", mock.Anything, uint(5)).Return(&models.AccessRequest{ID: 5, ProjectID: 1, State: AccessRequestApproved}, nil)
 	c := NewKeyorixCore(ms)
 	_, err := c.RejectAccessRequest(context.Background(), 1, 5, 1, 0, "no")
@@ -601,6 +604,7 @@ func TestRejectAccessRequest_NotPending(t *testing.T) {
 func TestRejectAccessRequest_Success(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "approver", IsActive: true, AccountState: AccountActive}, nil) // requireActorActive (#5307)
 	req := &models.AccessRequest{ID: 5, ProjectID: 1, UserID: 2, State: AccessRequestPending}
 	ms.On("GetAccessRequest", mock.Anything, uint(5)).Return(req, nil)
 	ms.On("UpdateAccessRequest", mock.Anything, mock.Anything).Return(true, nil)
@@ -618,6 +622,7 @@ func TestRejectAccessRequest_Success(t *testing.T) {
 func TestRejectAccessRequest_ConcurrentUpdate(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, Username: "approver", IsActive: true, AccountState: AccountActive}, nil) // requireActorActive (#5307)
 	req := &models.AccessRequest{ID: 5, ProjectID: 1, UserID: 2, State: AccessRequestPending}
 	ms.On("GetAccessRequest", mock.Anything, uint(5)).Return(req, nil)
 	// ok=false: concurrent resolution

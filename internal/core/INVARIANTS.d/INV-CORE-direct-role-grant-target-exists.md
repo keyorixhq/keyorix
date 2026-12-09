@@ -11,10 +11,17 @@
   learns nothing about which ids exist (OWNERSHIP-ORACLE-1). A fault reading the target is
   `ErrStorageReadUnavailable`, never "user not found". Why: `user_roles` has no foreign key and
   `lockUserRowsOn` ignores a missing row, so the grant used to commit, with its audit row, for
-  nobody. Guard: `TestAssignRole_AbsentTargetUser` (server/http/handlers),
-  `TestSetUserRoles_MissingTargetIsNotFoundAndWritesNothing` and
-  `TestProjectMemberGrants_MissingTargetIsNotFoundAndWritesNothing` (internal/core). **Not
-  covered**: access-request approval was not checked here; the existence check runs before the
-  grant's transaction, so a user deleted between the check and the write can still receive the
-  row; how the gRPC `AssignRole` answers the new refusal was not checked here
+  nobody. For the two direct-grant methods the check also holds at commit, not only before the
+  transaction (NOV-3 P03): `grantTargetExistsFence` row-locks the target (`LockUserForUpdate`) as
+  the first statement of the grant's transaction and refuses the same way when the row is gone,
+  so a `DeleteUser` (which locks and soft-deletes that row in its own transaction) committing
+  after the early check leaves no grant. Guard: `TestAssignRole_AbsentTargetUser`
+  (server/http/handlers), `TestSetUserRoles_MissingTargetIsNotFoundAndWritesNothing`,
+  `TestProjectMemberGrants_MissingTargetIsNotFoundAndWritesNothing` and
+  `TestDirectRoleGrant_TargetDeletedAfterCheck_WritesNothing_Postgres` (internal/core, pg-gated).
+  **Not covered**: access-request approval was not checked here; `replaceUserRoleSet` and
+  `addProjectMember` (so `AddProjectMember`, `SetUserRoles`, `SetProjectMemberRole` and
+  membership activation) run the existence check before the grant's transaction only, so a user
+  deleted between the check and the write can still receive the row there (`lockUserRowsOn`
+  skips a missing user); how the gRPC `AssignRole` answers the new refusal was not checked here
   (ERRMAP-GRPC-NOV-3 owns the gRPC mapping).
