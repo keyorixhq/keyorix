@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/keyorixhq/keyorix/internal/auditanchor"
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -267,6 +268,11 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	if !acceptLossConfirm {
 		return fmt.Errorf("nothing was written: re-run with --confirm to accept this loss")
 	}
+	// The new checkpoint is published like a server's (L7): wired after the
+	// plan, so the plan reads exactly the --anchor-dir directories it names.
+	if dir := cfg.Audit.AnchorPublication.Dir; dir != "" {
+		c.SetAuditAnchorPublisher(auditanchor.New(dir))
+	}
 	fmt.Fprintln(os.Stderr, "Writing the seal record, the audit event, a fresh checkpoint and the verification state...")
 	res, err := c.AcceptAuditLoss(ctx, plan)
 	if err != nil {
@@ -277,7 +283,20 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	fmt.Println("Next: start the server. The status reads not_proven until a full verification completes, then sealed;")
 	fmt.Println("'keyorix-server admin verify-audit --checkpoint-key-file <key>' now exits 4 (SEALED). Export a fresh")
 	fmt.Println("anchor with 'keyorix-server admin audit export-checkpoint' and keep it with the evidence.")
+	published := ""
+	switch dir := cfg.Audit.AnchorPublication.Dir; {
+	case res.AnchorPath != "":
+		published = filepath.Clean(dir)
+		fmt.Printf("Published the new checkpoint to %s (audit.anchor_publication.dir).\n", res.AnchorPath)
+	case res.AnchorProblem != "":
+		fmt.Printf("WARNING: the new checkpoint was NOT published to %s (audit.anchor_publication.dir): %s.\n", dir, res.AnchorProblem)
+		fmt.Printf("  Until an anchor of it is there, a restore or rollback to before this seal is not detected from that directory: fix the directory and run\n")
+		fmt.Printf("  keyorix-server admin audit export-checkpoint --output %s\n", filepath.Join(dir, fmt.Sprintf("anchor-seal-%d-%d.json", res.Seq, res.Checkpoint.ChainedEvents)))
+	}
 	for _, d := range req.AnchorDirs {
+		if filepath.Clean(d.Path) == published {
+			continue
+		}
 		fmt.Printf("Then export a fresh anchor into %s now: until you do, the newest anchor there is from before this seal\n", d.Path)
 		fmt.Printf("  (keyorix-server admin audit export-checkpoint --output %s)\n", filepath.Join(d.Path, fmt.Sprintf("anchor-seal-%d-%d.json", res.Seq, res.Checkpoint.ChainedEvents)))
 	}
