@@ -48,7 +48,7 @@ func TestSetUserRoles_MissingTargetIsNotFoundAndWritesNothing(t *testing.T) {
 			require.NoError(t, db.Delete(&models.User{}, deleted).Error)
 
 			for _, target := range []uint{missing, deleted} {
-				for _, want := range [][]uint{{other}, nil} {
+				for _, want := range [][]uint{nil, {other}} { // the empty set first: it would remove what {other} wrote
 					err := f.c.SetUserRoles(ctx, f.actor, target, want, scope, false)
 					assert.ErrorIs(t, err, storage.ErrUserNotFound, "user %d, roles %v", target, want)
 					assert.NotErrorIs(t, err, ErrPermissionDenied, "user %d, roles %v", target, want)
