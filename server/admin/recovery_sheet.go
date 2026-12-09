@@ -17,6 +17,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/securefiles"
 )
 
 // recoverySheetDataDirs are the directories a recovery sheet may not be
@@ -27,9 +28,19 @@ import (
 // files resolve against) and the working directory (what the TLS files
 // resolve against). The server has no configured log or backup directory:
 // its log goes to stderr, and a backup goes where `admin backup --output` says.
-func recoverySheetDataDirs(cfg *config.Config) []string {
+// sheetDataDir is one refused directory and how a refusal names it.
+type sheetDataDir struct {
+	path string
+	name string
+}
+
+// secretFileDirName names a directory taken from a *_FILE secret's path: a
+// relative X_FILE value may be the secret itself, so it is never echoed.
+const secretFileDirName = "(the directory of a *_FILE secret)"
+
+func recoverySheetDataDirs(cfg *config.Config) []sheetDataDir {
 	cfgDir := filepath.Dir(config.ResolvedPath(configPathFlag))
-	dirs := []string{cfgDir}
+	dirs := []sheetDataDir{{cfgDir, cfgDir}}
 	enc := cfg.Storage.Encryption
 	files := []string{
 		cfg.Storage.Database.Path, enc.DEKPath, enc.EffectiveSaltPath(),
@@ -38,24 +49,35 @@ func recoverySheetDataDirs(cfg *config.Config) []string {
 		cfg.Server.GRPC.TLS.CertFile, cfg.Server.GRPC.TLS.KeyFile,
 		cfg.Server.Certificates.BYO.CertFile, cfg.Server.Certificates.BYO.KeyFile,
 	}
-	files = append(files, cfg.SecretFilePaths()...)
-	add := func(dir string) {
+	add := func(dir string, secret bool) {
+		name := func(p string) string {
+			if secret {
+				return secretFileDirName
+			}
+			return p
+		}
 		if filepath.IsAbs(dir) {
-			dirs = append(dirs, dir)
+			dirs = append(dirs, sheetDataDir{dir, name(dir)})
 			return
 		}
-		dirs = append(dirs, filepath.Join(cfgDir, dir))
+		joined := filepath.Join(cfgDir, dir)
+		dirs = append(dirs, sheetDataDir{joined, name(joined)})
 		if abs, err := filepath.Abs(dir); err == nil {
-			dirs = append(dirs, abs)
+			dirs = append(dirs, sheetDataDir{abs, name(abs)})
 		}
 	}
 	for _, f := range files {
 		if f != "" && f != ":memory:" {
-			add(filepath.Dir(f))
+			add(filepath.Dir(f), false)
+		}
+	}
+	for _, f := range cfg.SecretFilePaths() {
+		if f != "" {
+			add(filepath.Dir(f), true)
 		}
 	}
 	if d := cfg.Server.HTTP.TLS.CertCacheDir; d != "" {
-		add(d)
+		add(d, false)
 	}
 	return dirs
 }
@@ -65,8 +87,9 @@ func recoverySheetDataDirs(cfg *config.Config) []string {
 // directory is compared after resolving its own symlinks, and every ancestor of
 // dir is also compared by identity (os.SameFile), so a bind mount or another
 // case spelling on a case-insensitive filesystem is caught too.
-func refuseSheetInsideDataDirs(dir string, dataDirs []string) error {
-	for _, d := range dataDirs {
+func refuseSheetInsideDataDirs(dir string, dataDirs []sheetDataDir) error {
+	for _, dd := range dataDirs {
+		d := dd.path
 		rd, err := filepath.EvalSymlinks(d)
 		if err != nil {
 			if rd, err = filepath.Abs(d); err != nil {
@@ -74,11 +97,11 @@ func refuseSheetInsideDataDirs(dir string, dataDirs []string) error {
 			}
 		}
 		if rel, err := filepath.Rel(rd, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("%s is inside the server's data directory %s: save the sheet on other media (for example a USB stick)", dir, d)
+			return fmt.Errorf("%s is inside the server's data directory %s: save the sheet on other media (for example a USB stick)", dir, dd.name)
 		}
 		for a := dir; ; a = filepath.Dir(a) {
 			if sameDir(a, rd) {
-				return fmt.Errorf("%s is inside the server's data directory %s: save the sheet on other media (for example a USB stick)", dir, d)
+				return fmt.Errorf("%s is inside the server's data directory %s: save the sheet on other media (for example a USB stick)", dir, dd.name)
 			}
 			if filepath.Dir(a) == a {
 				break
@@ -102,7 +125,7 @@ var readBackRecoverySheet = func(path string) ([]byte, error) {
 // writeRecoverySheet writes content to path under the rules above and returns
 // the absolute path it wrote. On any error nothing is left behind: a file this
 // call created is removed before it returns.
-func writeRecoverySheet(path string, dataDirs []string, content []byte) (string, error) {
+func writeRecoverySheet(path string, dataDirs []sheetDataDir, content []byte) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", errors.New("no path given")
 	}
@@ -154,10 +177,7 @@ func writeRecoverySheet(path string, dataDirs []string, content []byte) (string,
 	if err := f.Close(); err != nil {
 		return fail(fmt.Errorf("close %s: %w", target, err))
 	}
-	if d, err := os.Open(parent); err == nil { // #nosec G304 -- the directory just written to
-		_ = d.Sync()
-		_ = d.Close()
-	}
+	_ = securefiles.SyncDir(parent)
 	back, err := readBackRecoverySheet(target)
 	same := err == nil && bytes.Equal(back, content)
 	clear(back)

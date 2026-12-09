@@ -90,7 +90,7 @@ type keyCeremony struct {
 	key        []byte // the normalised symbols; wiped by the caller
 	keyID      string
 	generation int
-	dataDirs   []string
+	dataDirs   []sheetDataDir
 	sheet      recoverySheetMeta
 	localKEK   bool
 	sheets     []string // written in this run, deleted unless the key is stored
@@ -302,7 +302,7 @@ func (c *keyCeremony) run() error {
 // reported and the menu returns. Only a prompt error ends the ceremony.
 func (c *keyCeremony) save() error {
 	suggested := "keyorix-recovery-" + c.keyID + ".txt"
-	path, err := c.prompt(fmt.Sprintf("Save the recovery sheet to (not inside %s) [%s]: ", c.dataDirs[0], suggested))
+	path, err := c.prompt(fmt.Sprintf("Save the recovery sheet to (not inside %s) [%s]: ", c.dataDirs[0].name, suggested))
 	if err != nil {
 		return err
 	}
