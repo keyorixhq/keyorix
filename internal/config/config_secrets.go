@@ -4,22 +4,13 @@ import (
 	"fmt"
 )
 
+// secrets.chunking and secrets.limits.max_secrets_per_user were removed in 0.98.0: Load
+// refuses a file that sets either (removedSettings).
 type SecretsConfig struct {
-	// Deprecated: never read; setting it warns at start-up (ignoredSettingPaths).
-	// Delete with LimitsConfig.MaxSecretsPerUser after one minor release.
-	Chunking ChunkingConfig `yaml:"chunking"`
-	Limits   LimitsConfig   `yaml:"limits"`
-}
-
-type ChunkingConfig struct {
-	Enabled            bool `yaml:"enabled"`
-	MaxChunkSizeKB     int  `yaml:"max_chunk_size_kb"`
-	MaxChunksPerSecret int  `yaml:"max_chunks_per_secret"`
+	Limits LimitsConfig `yaml:"limits"`
 }
 
 type LimitsConfig struct {
-	// Deprecated: never read; setting it warns at start-up (ignoredSettingPaths).
-	MaxSecretsPerUser int `yaml:"max_secrets_per_user"`
 	// MaxSecretSize caps a secret value's size in bytes, enforced on create/update/
 	// rotate (never on read/delete — a secret already stored above the cap, e.g. from
 	// before this was introduced or before an operator lowered it, stays fully
