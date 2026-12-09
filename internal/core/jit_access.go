@@ -92,6 +92,12 @@ func (c *KeyorixCore) AssignGroupRoleWithExpiry(ctx context.Context, actorID, gr
 	if err := c.requireActorActive(ctx, humanActorID(actorID, actorIsMachine)); err != nil { // #4159, #5293
 		return err
 	}
+	// #4161: the same route as AssignRoleToGroup (POST /groups/{id}/roles with
+	// expires_at), so the same route gate, decided here as well: users.read and
+	// roles.assign at the GLOBAL scope, before the granter ceiling below.
+	if err := c.requireScopedGates(ctx, actorID, scopedGate{permUsersRead, Scope{}}, scopedGate{permRolesAssign, Scope{}}); err != nil {
+		return err
+	}
 	if _, err := c.storage.GetRole(ctx, roleID); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorRoleNotFound", nil), err)
 	}
