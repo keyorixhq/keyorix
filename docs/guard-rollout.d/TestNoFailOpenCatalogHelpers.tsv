@@ -1,1 +1,0 @@
-TestNoFailOpenCatalogHelpers	internal/storage/tableprobe	#5111	new guard: gorm's HasColumn/HasIndex outside a twelve-file exempt list, the catalog helpers of internal/storage returning a lone bool, and bare tableExists/columnExists inside the schema-epoch check and the role-grant PK rebuild; green on main once this PR moves those callers to tableprobe
