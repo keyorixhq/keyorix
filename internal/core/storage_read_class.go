@@ -61,7 +61,8 @@ func isPositiveNotFound(err error) bool {
 		errors.Is(err, storage.ErrSecretTemplateNotFound) ||
 		errors.Is(err, storage.ErrShareNotFound) ||
 		errors.Is(err, storage.ErrMachineCredentialNotFound) ||
-		errors.Is(err, storage.ErrOIDCBindingNotFound)
+		errors.Is(err, storage.ErrOIDCBindingNotFound) ||
+		errors.Is(err, storage.ErrPersonalAccessTokenNotFound)
 }
 
 // ReadFault is for transports that read through a pass-through core getter which
