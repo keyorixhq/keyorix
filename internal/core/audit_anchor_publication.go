@@ -61,13 +61,14 @@ type auditAnchorPublication struct {
 }
 
 // SetAuditAnchorPublisher turns publication on (server wiring, from
-// audit.anchor_publication.dir). nil leaves it off.
+// audit.anchor_publication.dir). nil leaves it off. Every call into p is
+// bounded by AuditAnchorIOTimeout (audit_anchor_io.go).
 func (c *KeyorixCore) SetAuditAnchorPublisher(p ports.AuditAnchorPublisher) {
 	if p == nil {
 		c.auditAnchors = nil
 		return
 	}
-	c.auditAnchors = &auditAnchorPublication{pub: p}
+	c.auditAnchors = &auditAnchorPublication{pub: newBoundedAnchorPublisher(p)}
 }
 
 // AuditAnchorPublicationEnabled reports whether a publisher is wired.
@@ -86,9 +87,16 @@ func auditAnchorOf(cp *models.AuditCheckpoint) ports.AuditAnchor {
 // it is logged, counted and reported as not_proven until a publication
 // succeeds.
 func (c *KeyorixCore) publishAuditAnchor(ctx context.Context, cp *models.AuditCheckpoint) {
+	_, _ = c.publishAuditAnchorResult(ctx, cp)
+}
+
+// publishAuditAnchorResult is publishAuditAnchor returning the anchor's path,
+// or why it was not published (already logged and counted), for a caller
+// that tells an operator (accept-loss).
+func (c *KeyorixCore) publishAuditAnchorResult(ctx context.Context, cp *models.AuditCheckpoint) (string, error) {
 	ap := c.auditAnchors
 	if ap == nil || cp == nil {
-		return
+		return "", nil
 	}
 	ap.mu.Lock()
 	broken := ap.broken
@@ -98,7 +106,7 @@ func (c *KeyorixCore) publishAuditAnchor(ctx context.Context, cp *models.AuditCh
 		// the evidence, also when the database was rolled back with it.
 		log.Printf("SECURITY: audit anchor for checkpoint #%d not published to %s while it reads BROKEN (%s); after checking the trail offline, copy an off-host anchor or an `admin audit export-checkpoint` file into it",
 			cp.ID, ap.pub.Dir(), broken)
-		return
+		return "", fmt.Errorf("not published while the directory reads BROKEN (%s)", broken)
 	}
 	path, err := ap.pub.PublishAuditAnchor(ctx, auditAnchorOf(cp))
 	ap.mu.Lock()
@@ -111,13 +119,36 @@ func (c *KeyorixCore) publishAuditAnchor(ctx context.Context, cp *models.AuditCh
 		ap.lastErr = err.Error()
 		log.Printf("SECURITY: audit anchor for checkpoint #%d (%d events) was not published to %s: %v (the checkpoint stands and audit writes continue; audit verify reports not_proven until a publication succeeds)",
 			cp.ID, cp.ChainedEvents, ap.pub.Dir(), err)
-		return
+		return "", err
 	}
 	if !ap.failedSince.IsZero() {
 		log.Printf("audit anchor: publication to %s works again (%s)", ap.pub.Dir(), path)
 	}
 	ap.failedSince, ap.lastErr = time.Time{}, ""
 	ap.published = true
+	return path, nil
+}
+
+// publishSealedAuditAnchor publishes the checkpoint AcceptAuditLoss just
+// wrote, the way a server publishes its own (ADR-127 A1.2: after the commit
+// and the mark, inside the checkpoint lock). accept-loss runs without a
+// server, so nothing has read the directory in this process: it is read
+// first, under the new seal list, and an emptied directory behind the marker
+// event or an anchor under a seal list this database does not hold (BROKEN)
+// is left as it is, as a server leaves it. Anchors from before the seal are
+// not evidence against it. A failure never undoes the acceptance; it is
+// returned for the command to print (problem), with the anchor's path on
+// success.
+func (c *KeyorixCore) publishSealedAuditAnchor(ctx context.Context, cp *models.AuditCheckpoint) (path, problem string) {
+	if c.auditAnchors == nil || cp == nil {
+		return "", ""
+	}
+	c.readAuditAnchorDir(ctx)
+	path, err := c.publishAuditAnchorResult(ctx, cp)
+	if err != nil {
+		return "", err.Error()
+	}
+	return path, ""
 }
 
 // auditAnchorVerdict is what publication adds to an audit verify report:

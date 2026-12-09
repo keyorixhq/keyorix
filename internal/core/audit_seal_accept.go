@@ -1078,6 +1078,10 @@ type AuditLossResult struct {
 	Checkpoint *models.AuditCheckpoint
 	// HighWater is the new signed high-water value (for the witness file).
 	HighWater string
+	// AnchorPath is where Checkpoint was published (audit.anchor_publication.dir
+	// wired with SetAuditAnchorPublisher); AnchorProblem says why it was not.
+	// Both are empty when publication is off.
+	AnchorPath, AnchorProblem string
 }
 
 // AcceptAuditLoss writes plan (from PlanAuditLossAcceptance in the same
@@ -1155,7 +1159,11 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 		if err := c.sealHook("high-water"); err != nil {
 			return err
 		}
-		return c.saveSealedAuditVerifyState(ctx, last.Seq, plan.Accepted, cp)
+		if err := c.saveSealedAuditVerifyState(ctx, last.Seq, plan.Accepted, cp); err != nil {
+			return err
+		}
+		res.AnchorPath, res.AnchorProblem = c.publishSealedAuditAnchor(ctx, cp)
+		return nil
 	})
 	if err != nil {
 		return nil, err
