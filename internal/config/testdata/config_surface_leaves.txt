@@ -183,11 +183,7 @@ secret_value_policy.enabled
 secret_value_policy.extra_denylist
 secret_value_policy.min_length
 secret_value_policy.reject_common
-secrets.chunking.enabled
-secrets.chunking.max_chunk_size_kb
-secrets.chunking.max_chunks_per_secret
 secrets.limits.max_secret_size
-secrets.limits.max_secrets_per_user
 security.auth_rate_limit_fallback.replicas
 security.auto_fix_file_permissions
 security.enable_file_permission_check
