@@ -78,9 +78,10 @@ Russian.
 We follow coordinated disclosure: we'll agree a disclosure timeline with you,
 credit you in the advisory unless you prefer otherwise, and publish a fix and
 advisory together. As an EU vendor we operate under the EU Cyber Resilience Act
-reporting regime for actively exploited vulnerabilities. <!-- CONFIRM WITH COUNSEL:
-whether pre-1.0 development tags are in scope of CRA Art. 14 reporting; SUPPORT.md says
-they are not placed on the EU market. Keep or soften this sentence accordingly. -->
+reporting regime (Article 14, applicable since 11 September 2026): we report actively
+exploited vulnerabilities and severe incidents for every public release that can be
+downloaded in the EU, pre-1.0 tags included, through the ENISA Single Reporting
+Platform. This is the vendor's working position and has had no legal review.
 
 ### Scope
 
