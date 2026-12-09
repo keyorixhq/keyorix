@@ -350,8 +350,9 @@ func (f *diffFixture) verifyWithAnchor(b *auditverify.ExternalAnchorBundle, key 
 }
 
 // With a key, a chain with no signed checkpoint (never written, or erased
-// together with the mark and the state row) verifies VALID; the report must
-// not then claim a DB-only actor could not have cut its tail.
+// together with the mark and the state row) is INDETERMINATE (SEC-1: the two
+// cannot be told apart); the report must not then claim a DB-only actor could
+// not have cut its tail.
 func TestReviewAV_NoCheckpointIsStatedNotProven(t *testing.T) {
 	t.Parallel()
 	f := newDiffFixture(t)
@@ -363,8 +364,10 @@ func TestReviewAV_NoCheckpointIsStatedNotProven(t *testing.T) {
 	f.exec("DELETE FROM audit_events WHERE id > 5")
 	f.eraseLocalCheckpointState()
 	r := f.verifyWith(fixedCheckpointKey)
-	require.Equal(t, auditverify.VerdictValid, r.Verdict, r.Reason)
+	require.Equal(t, auditverify.VerdictIndeterminate, r.Verdict, r.Reason)
+	assert.Equal(t, auditverify.ReasonCodeNoSignedTrace, r.ReasonCode)
 	assert.Contains(t, strings.Join(r.NotProven, "\n"), "no signed checkpoint was found")
+	assert.NotContains(t, strings.Join(r.NotProven, "\n"), "could not have tampered undetectably")
 }
 
 // The same over Postgres (the row count is the dialect-rebound query): a row

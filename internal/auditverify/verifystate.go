@@ -129,6 +129,7 @@ func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result)
 				"(garbled, replaced, or signed under another key epoch)")
 		return nil
 	}
+	result.stateAuthenticated = true
 	if d := row.Discontinuity; d != nil {
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"the server recorded an audit verification state discontinuity (%s): %s", d.Kind, d.Reason))
