@@ -509,7 +509,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		CompletedEvent: fmt.Sprintf("restored from backup archive %s (created %s, format v2)",
 			restoreInput, manifest.CreatedAt.Format(time.RFC3339)),
 	}
-	if rollbackCheck.archiveEncoded != "" {
+	if rollbackCheck.archiveEncoded != "" || rollbackCheck.overrodeRollback {
 		witnessPath, werr := filepath.Abs(auditverify.WitnessPath(identityPath))
 		if werr != nil {
 			return fmt.Errorf("resolve the rollback-protection witness path: %w", werr)

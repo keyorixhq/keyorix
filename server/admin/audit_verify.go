@@ -215,6 +215,7 @@ func runVerifyAudit(cmd *cobra.Command, args []string) error {
 		}
 	}()
 	verifyAuditBeforeVerifyHook()
+	opts.WitnessPath = verifyAuditWitnessPath(cs.cfg)
 
 	result, err := auditverify.Verify(context.Background(), db, opts)
 	if err != nil {
@@ -471,6 +472,26 @@ func openVerifyAuditTarget(cfg *config.Config, cfgErr error) (*auditverify.DB, *
 		}
 		return db, lock, nil
 	}
+}
+
+// verifyAuditWitnessPath is the host's high-water witness file of the
+// database this run verifies, or "" when there is none to compare: only the
+// configured SQLite database has one (wire_audit.go). A --db copy is not the
+// deployment's database, so the deployment's witness proves nothing about it;
+// Postgres keeps no witness.
+func verifyAuditWitnessPath(cfg *config.Config) string {
+	if verifyAuditDBPath != "" || verifyAuditPGDSN != "" || cfg == nil {
+		return ""
+	}
+	switch cfg.Storage.Type {
+	case "local", "sqlite": // as wire_audit.go sets the server's witness path
+		dbPath := cfg.Storage.Database.Path
+		if dbPath == "" {
+			dbPath = "./secrets.db"
+		}
+		return auditverify.WitnessPath(dbPath)
+	}
+	return ""
 }
 
 // printVerifyAuditReport prints the human report (design §6) or, with

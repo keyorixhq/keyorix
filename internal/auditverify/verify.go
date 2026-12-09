@@ -277,6 +277,10 @@ type Options struct {
 	// current seal list becomes ExternalAnchor; none is INDETERMINATE at best.
 	// Ignored when ExternalAnchor is set (the caller refuses both).
 	AnchorDirs []*AnchorDir
+	// WitnessPath is the host's high-water witness file of the database
+	// verified (SQLite only; WitnessPath()), or "" for none: checkWitness
+	// compares the database with the mark the file certifies.
+	WitnessPath string
 	// BatchSize overrides DefaultBatchSize for the keyset-paginated walk.
 	BatchSize int
 	// Now overrides time.Now for Result.GeneratedAt (tests only).
@@ -386,6 +390,9 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 			return nil, err
 		}
 		if err := checkVerifyState(ctx, db, opts, result); err != nil {
+			return nil, err
+		}
+		if err := checkWitness(ctx, db, opts, result); err != nil {
 			return nil, err
 		}
 	} else {

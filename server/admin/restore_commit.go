@@ -383,7 +383,15 @@ func recordRestoreEvents(cfg *config.Config, journalPath string, j restorejourna
 	if err := auditAdminAction(cfg, "admin.restore_completed", j.CompletedEvent); err != nil {
 		return restoreAuditError(journalPath, err)
 	}
-	if j.WitnessValue != "" {
+	switch {
+	case j.RollbackOverrideEvent != "" && j.WitnessPath != "":
+		if aside, werr := resetWitnessAfterOverride(j); werr != nil {
+			fmt.Printf("WARNING: could not reset the rollback-protection witness file to the restored database: %v -- "+
+				"the server will report this restore as a rollback until the file is replaced\n", werr)
+		} else if aside != "" {
+			fmt.Printf("note: the rollback-protection witness from before this restore is kept as %s\n", aside)
+		}
+	case j.WitnessValue != "":
 		if _, werr := auditverify.WriteWitnessIfHigher(j.WitnessPath, j.WitnessValue); werr != nil {
 			fmt.Printf("note: could not update the rollback-protection witness file: %v\n", werr)
 		}
@@ -394,6 +402,35 @@ func recordRestoreEvents(cfg *config.Config, journalPath string, j restorejourna
 		}
 	}
 	return nil
+}
+
+// resetWitnessAfterOverride makes the witness certify the database a
+// sanctioned rollback (--allow-rollback) restored: the running server never
+// lowers the witness (internal/core.mirrorAuditWitness), so one left above the
+// restored database would read as a rollback on every checkpoint. The higher
+// witness is evidence of what the restore undid, so it is moved aside to
+// <path>.pre-restore-<ts> like the database, never deleted. An archive without
+// a mark leaves no witness; the server's next checkpoint writes it. A re-run
+// (--recover) finds the witness already reset and moves nothing.
+func resetWitnessAfterOverride(j restorejournal.Journal) (aside string, err error) {
+	cur, err := os.ReadFile(j.WitnessPath)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return "", err
+	case string(cur) != j.WitnessValue:
+		aside = j.WitnessPath + ".pre-restore-" + j.Timestamp
+		if _, serr := os.Lstat(aside); serr == nil {
+			return "", fmt.Errorf("%s already exists: not overwriting the witness kept there", aside)
+		}
+		if err := os.Rename(j.WitnessPath, aside); err != nil {
+			return "", err
+		}
+	}
+	if j.WitnessValue == "" {
+		return aside, nil
+	}
+	return aside, auditverify.ReplaceWitness(j.WitnessPath, j.WitnessValue)
 }
 
 // restoreAuditError is what a failed audit write after the commit point returns.
