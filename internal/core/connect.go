@@ -503,10 +503,11 @@ func (c *KeyorixCore) CreateConnectRefGrant(ctx context.Context, actorID, roleID
 	return g, nil
 }
 
-// errConnectRefGrantDirectionChanged: DeleteConnectRefGrant classified the delete
-// from a read outside its transaction and the transaction found the other answer
-// (a concurrent create or delete on the same connector). The transaction rolled
-// back; the call is retried once with the direction it found.
+// errConnectRefGrantDirectionChanged: DeleteConnectRefGrant (or DeleteRole, for
+// its ref-grant cascade) classified the delete from a read outside its transaction
+// and the transaction found the other answer (a concurrent create or delete on the
+// same connector). The transaction rolled back; the call is retried once with the
+// direction it found.
 var errConnectRefGrantDirectionChanged = errors.New("connect ref-grant set changed concurrently")
 
 // DeleteConnectRefGrant removes a per-reference grant by id. Audited.
