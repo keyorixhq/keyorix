@@ -27,11 +27,12 @@ func newRBACAuditCore(t *testing.T) (*core.KeyorixCore, *gorm.DB) {
 		&models.RolePermission{}, &models.SystemMetadata{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
 		&models.Project{}, &models.Environment{}, &models.SoDPolicy{},
 		// A grant transaction row-locks its user first (NAMEDLOCK-OVERLAP-2
-		// fence), and AssignUserRole refuses a target with no row (ERRMAP-TAILS-NOV-4):
-		// users 10 and 11 below are the grant targets of these tests.
+		// fence), and AssignUserRole refuses a target with no row (ERRMAP-TAILS-NOV-4),
+		// as SetUserRoles does (OCT-2 P03): users 10, 11 and 20 below are the grant
+		// targets of these tests.
 		&models.User{},
 	))
-	for _, id := range []uint{10, 11} {
+	for _, id := range []uint{10, 11, 20} {
 		name := fmt.Sprintf("audit-target-%d", id)
 		require.NoError(t, db.Create(&models.User{ID: id, Username: name, UsernameFolded: name, Email: name + "@example.test", EmailFolded: name + "@example.test", AccountState: "active"}).Error)
 	}
