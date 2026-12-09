@@ -55,6 +55,17 @@ func auditAnchorNewer(a, b *ports.AuditAnchor) bool {
 	return a.HeadID > b.HeadID
 }
 
+// AuditAnchorPublicationMarkerEvent is the marker's event type, for the admin
+// commands that read the configured directory offline (ADR-129 §5.6).
+const AuditAnchorPublicationMarkerEvent = auditAnchorPublicationMarkerEvent
+
+// AuditAnchorPublicationMarkerID is the id of the publication marker event in
+// the trail, 0 for none (offline admin commands: an empty configured
+// directory is evidence once the trail holds it).
+func (c *KeyorixCore) AuditAnchorPublicationMarkerID(ctx context.Context) (uint, error) {
+	return c.auditAnchorMarkerID(ctx)
+}
+
 // auditAnchorMarkerID is the id of a marker event in the trail, 0 for none.
 func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
 	ev := auditAnchorPublicationMarkerEvent

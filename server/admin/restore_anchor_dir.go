@@ -1,5 +1,6 @@
-// restore_anchor_dir.go: `admin restore --anchor-dir` (ADR-129 §5.3, §5.4,
-// §5.5). Each directory of export-checkpoint files is read with the shared
+// restore_anchor_dir.go: `admin restore --anchor-dir` (ADR-129 §5.1, §5.3,
+// §5.4, §5.5). The configured audit.anchor_publication.dir is read whether or
+// not the flag is given (anchorDirSources). Each directory of export-checkpoint files is read with the shared
 // reader (auditverify.ReadAnchorDir); every anchor is authenticated with the
 // archive's own checkpoint key under each seal list the archive holds. The
 // newest anchor under the archive's full seal list joins the witness file
@@ -19,6 +20,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 )
@@ -27,7 +29,7 @@ var restoreAnchorDirs []string
 
 func init() {
 	restoreCmd.Flags().StringArrayVar(&restoreAnchorDirs, "anchor-dir", nil,
-		"A directory of 'export-checkpoint' files kept outside the database: its newest anchor under this archive's key and seal list is a rollback reference (repeatable, one per replica's directory)")
+		"A directory of 'export-checkpoint' files kept outside the database: its newest anchor under this archive's key and seal list is a rollback reference (repeatable, one per replica's directory; audit.anchor_publication.dir is read as well)")
 }
 
 // restoreAnchorFile is one authenticated anchor: the checkpoint it certifies
@@ -71,15 +73,17 @@ func restoreWriteDirsFor(cfg *config.Config, isPG bool, dbPath string, targetKey
 	return writeDirs, nil
 }
 
-// refuseRestoreIntoAnchorDirs refuses --anchor-dir naming a directory restore
-// writes into. It runs before the database server lock is taken: the lock file
-// lives beside the database, so taking it first would already write into the
-// anchor directory the refusal is there to protect. It only derives paths
-// from cfg (no file is created or read beyond stat), and with no --anchor-dir
-// it does nothing.
+// refuseRestoreIntoAnchorDirs refuses an anchor directory (configured or
+// --anchor-dir) that is a directory restore writes into, and an empty
+// --anchor-dir. It runs before the database server lock is taken: the lock
+// file lives beside the database, so taking it first would already write into
+// the anchor directory the refusal is there to protect. It only derives paths
+// from cfg (no file is created or read beyond stat), and with no anchor
+// directory it does nothing.
 func refuseRestoreIntoAnchorDirs(cfg *config.Config) error {
-	if len(restoreAnchorDirs) == 0 {
-		return nil
+	srcs, err := anchorDirSources(cfg.Audit.AnchorPublication.Dir, restoreAnchorDirs)
+	if err != nil || len(srcs) == 0 {
+		return err
 	}
 	isPG := isPostgresStorage(cfg)
 	dbPath := cfg.Storage.Database.Path
@@ -94,62 +98,61 @@ func refuseRestoreIntoAnchorDirs(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return refuseWriteDirsAsAnchorDirs(restoreAnchorDirs, writeDirs)
+	return refuseWriteDirsAsAnchorDirs(srcs, writeDirs)
 }
 
-// readRestoreAnchorDirsFor reads --anchor-dir for a restore into cfg (see
-// restoreWriteDirsFor for the directories restore writes into).
-func readRestoreAnchorDirsFor(cfg *config.Config, isPG bool, dbPath string, targetKeyPaths []string) ([]*auditverify.AnchorDir, error) {
-	if len(restoreAnchorDirs) == 0 {
-		return nil, nil
+// readRestoreAnchorDirsFor reads the anchor directories of a restore into cfg
+// (anchorDirSources; see restoreWriteDirsFor for the directories restore
+// writes into). configured is the configured directory as read, nil when none
+// is set.
+func readRestoreAnchorDirsFor(cfg *config.Config, isPG bool, dbPath string, targetKeyPaths []string) (dirs []*auditverify.AnchorDir, configured *auditverify.AnchorDir, err error) {
+	srcs, err := anchorDirSources(cfg.Audit.AnchorPublication.Dir, restoreAnchorDirs)
+	if err != nil || len(srcs) == 0 {
+		return nil, nil, err
 	}
 	writeDirs, err := restoreWriteDirsFor(cfg, isPG, dbPath, targetKeyPaths)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return readRestoreAnchorDirs(restoreAnchorDirs, writeDirs)
+	return readRestoreAnchorDirs(srcs, writeDirs)
 }
 
-// refuseWriteDirsAsAnchorDirs refuses a path in paths that is one of
-// writeDirs (the database's, a key file's or the journal's directory),
+// refuseWriteDirsAsAnchorDirs refuses an anchor directory in srcs that is one
+// of writeDirs (the database's, a key file's or the journal's directory),
 // because restore must never write in an anchor directory.
-func refuseWriteDirsAsAnchorDirs(paths, writeDirs []string) error {
-	for _, p := range paths {
-		p = filepath.Clean(p)
+func refuseWriteDirsAsAnchorDirs(srcs []anchorDirSource, writeDirs []string) error {
+	for _, s := range srcs {
 		for _, w := range writeDirs {
-			if sameDir(p, w) {
-				return fmt.Errorf("--anchor-dir %s is a directory this restore writes into (database, key files or restore journal): "+
-					"keep the anchors in a directory of their own, outside the database's and key files' directories", p)
+			if sameDir(s.path, w) {
+				return fmt.Errorf("%s %s is a directory this restore writes into (database, key files or restore journal): "+
+					"keep the anchors in a directory of their own, outside the database's and key files' directories", s.label, s.path)
 			}
 		}
 	}
 	return nil
 }
 
-// readRestoreAnchorDirs reads each --anchor-dir once (repeats of the same
-// cleaned path are read once). A directory that is missing or unreadable, or
-// an anchor file in it that cannot be read, refuses naming the path; so does
-// a directory restore writes into (refuseWriteDirsAsAnchorDirs).
-func readRestoreAnchorDirs(paths, writeDirs []string) ([]*auditverify.AnchorDir, error) {
-	if err := refuseWriteDirsAsAnchorDirs(paths, writeDirs); err != nil {
-		return nil, err
+// readRestoreAnchorDirs reads each anchor directory once (anchorDirSources
+// has removed repeats). A directory that is missing or unreadable, or an
+// anchor file in it that cannot be read, refuses naming the path and where it
+// was named; so does a directory restore writes into
+// (refuseWriteDirsAsAnchorDirs).
+func readRestoreAnchorDirs(srcs []anchorDirSource, writeDirs []string) (dirs []*auditverify.AnchorDir, configured *auditverify.AnchorDir, err error) {
+	if err := refuseWriteDirsAsAnchorDirs(srcs, writeDirs); err != nil {
+		return nil, nil, err
 	}
-	var out []*auditverify.AnchorDir
-	seen := map[string]bool{}
-	for _, p := range paths {
-		p = filepath.Clean(p)
-		if seen[p] {
-			continue
-		}
-		seen[p] = true
-		fmt.Fprintf(os.Stderr, "Reading anchor directory %s...\n", p)
-		d, err := auditverify.ReadAnchorDir(p)
+	for _, s := range srcs {
+		fmt.Fprintf(os.Stderr, "Reading anchor directory %s (%s)...\n", s.path, s.label)
+		d, err := auditverify.ReadAnchorDir(s.path)
 		if err != nil {
-			return nil, fmt.Errorf("--anchor-dir: %w (an anchor directory that cannot be read is not treated as empty)", err)
+			return nil, nil, fmt.Errorf("%s: %w (an anchor directory that cannot be read is not treated as empty)", s.label, err)
 		}
-		out = append(out, d)
+		dirs = append(dirs, d)
+		if s.configured {
+			configured = d
+		}
 	}
-	return out, nil
+	return dirs, configured, nil
 }
 
 // absOrSame is p made absolute for a message, or p if that fails.
@@ -223,6 +226,66 @@ func archiveSealRecords(stagingDir string, manifest backupfmt.Manifest) ([]*audi
 		return nil, fmt.Errorf("read staged system_metadata file: %w", err)
 	}
 	return nil, nil
+}
+
+// refuseEmptyConfiguredAnchorDir refuses a restore whose configured anchor
+// directory holds no anchor file while the archive's audit trail carries the
+// publication marker: the trail was published, so an empty directory is
+// evidence (the anchors were removed, or the wrong directory is mounted), not
+// a fresh install (ADR-129 §5.3, §5.6; the server reads the same state BROKEN
+// at start). A configured directory that is not set, or that holds files, is
+// classified as usual.
+func refuseEmptyConfiguredAnchorDir(configured *auditverify.AnchorDir, stagingDir string, manifest backupfmt.Manifest) error {
+	if configured == nil || len(configured.Files) > 0 {
+		return nil
+	}
+	marked, err := archiveHasAuditEvent(stagingDir, manifest, core.AuditAnchorPublicationMarkerEvent)
+	if err != nil {
+		return fmt.Errorf("search the archive's audit trail for %s: %w", core.AuditAnchorPublicationMarkerEvent, err)
+	}
+	if marked {
+		return emptyConfiguredAnchorDirError(configured.Path, "this archive's audit trail")
+	}
+	return nil
+}
+
+// archiveHasAuditEvent reports whether the archive's staged audit_events rows
+// hold an event of eventType (the staged file is checksum-verified by
+// ExtractArchive and covered by the manifest signature the caller checked).
+func archiveHasAuditEvent(stagingDir string, manifest backupfmt.Manifest, eventType string) (bool, error) {
+	var tarName string
+	for _, te := range manifest.Tables {
+		if te.Name == "audit_events" {
+			tarName = te.TarName
+			break
+		}
+	}
+	if tarName == "" {
+		return false, nil
+	}
+	f, err := secretenv.OpenRegularNamed("staged audit_events file", filepath.Join(stagingDir, tarName))
+	if err != nil {
+		return false, fmt.Errorf("open staged audit_events file: %w", err)
+	}
+	defer f.Close() //nolint:errcheck
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<30)
+	for sc.Scan() {
+		if len(sc.Bytes()) == 0 {
+			continue
+		}
+		var row struct{ EventType string }
+		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
+			return false, fmt.Errorf("decode staged audit_events row: %w", err)
+		}
+		if row.EventType == eventType {
+			return true, nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return false, fmt.Errorf("read staged audit_events file: %w", err)
+	}
+	return false, nil
 }
 
 // auditSealsMetadataKey is the system_metadata key of the seal records

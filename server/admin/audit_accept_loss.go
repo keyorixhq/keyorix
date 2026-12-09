@@ -91,12 +91,15 @@ authenticated with the checkpoint key); --anchor-sha256 records only the digest 
 one kept elsewhere ('verify-audit --anchor <file>' compares the file with it later).
 
 --anchor-dir (repeatable) reads every *.json 'export-checkpoint' file in a directory
-kept outside the database (ADR-129): the newest one that authenticates under the
+kept outside the database (ADR-129); the configured audit.anchor_publication.dir is
+read the same way whether or not --anchor-dir is given, and a flag never replaces it: the newest one that authenticates under the
 current key and seal list counts in "certified before the loss", as the SQLite host
 witness file does, so a cut tail it certifies must be named. Files signed under
 another key version, from before an earlier accepted loss, or that do not parse are
 listed, never trusted and never a refusal. A directory that is missing or unreadable,
-or an anchor file in it that cannot be read, refuses; so does an anchor signed under
+or an anchor file in it that cannot be read, refuses; so does a configured directory
+that holds no anchor while the trail records that publication was on
+(system.audit_anchor_publication_enabled), and an anchor signed under
 the current key but under a seal list this database does not hold (a rollback of the
 database, or an altered file). With one directory per replica, copy each to this host
 and pass each. The command never writes, renames or removes a file there: after the
@@ -115,7 +118,7 @@ func init() {
 	f.StringVar(&acceptLossAnchorFile, "anchor", "", "An 'export-checkpoint' file taken after the lost rows existed: authenticated, must cover the lost range, measures the loss")
 	f.StringVar(&acceptLossAnchorSHA256, "anchor-sha256", "", "SHA-256 of an anchor file kept elsewhere (recorded only; verify-audit --anchor <file> checks it later)")
 	f.BoolVar(&acceptLossConfirm, "confirm", false, "Write the seal (without it, only print what would be accepted)")
-	f.StringArrayVar(&acceptLossAnchorDirs, "anchor-dir", nil, "A directory of 'export-checkpoint' files kept outside the database: its newest authenticated anchor is a witness (repeatable, one per replica's directory)")
+	f.StringArrayVar(&acceptLossAnchorDirs, "anchor-dir", nil, "A directory of 'export-checkpoint' files kept outside the database: its newest authenticated anchor is a witness (repeatable, one per replica's directory; audit.anchor_publication.dir is read as well)")
 	f.StringVar(&acceptLossResumeSeal, "resume-seal", "", "Complete an unfinished acceptance: the record digest its plan prints (required for a resume, even with --confirm)")
 	registerPassphraseFlags(acceptLossCmd, &acceptLossPassphrase)
 	auditCmd.AddCommand(acceptLossCmd)
@@ -187,7 +190,11 @@ func acceptLossRequest() (core.AuditLossRequest, error) {
 		req.Anchor = &core.AuditLossAnchor{Digest: hex.EncodeToString(sum[:]), ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID),
 			HeadHash: b.HeadHash, KeyVersion: b.KeyVersion, Signature: b.Signature}
 	}
-	dirs, err := readAcceptLossAnchorDirs(acceptLossAnchorDirs)
+	srcs, err := anchorDirSources("", acceptLossAnchorDirs)
+	if err != nil {
+		return req, err
+	}
+	dirs, err := readAcceptLossAnchorDirs(srcs)
 	if err != nil {
 		return req, err
 	}
@@ -195,22 +202,57 @@ func acceptLossRequest() (core.AuditLossRequest, error) {
 	return req, nil
 }
 
-// readAcceptLossAnchorDirs reads each --anchor-dir once (repeats of the same
-// cleaned path are read once). A missing or unreadable directory, or an
-// anchor file that cannot be read, refuses, naming the path.
-func readAcceptLossAnchorDirs(paths []string) ([]core.AuditAnchorDir, error) {
-	var out []core.AuditAnchorDir
-	seen := map[string]bool{}
-	for _, p := range paths {
-		p = filepath.Clean(p)
-		if seen[p] {
-			continue
+// withConfiguredAnchorDir puts the configured audit.anchor_publication.dir in
+// front of the --anchor-dir directories (ADR-129 §5.1: read whether or not
+// the flag is given; a flag naming it is not read twice). A configured
+// directory that cannot be read refuses (readAcceptLossAnchorDirs); one that
+// holds no anchor file refuses when the trail carries the publication marker
+// (an empty directory is then evidence, as the server reads it at start).
+func withConfiguredAnchorDir(ctx context.Context, cfg *config.Config, c *core.KeyorixCore, dirs []core.AuditAnchorDir) ([]core.AuditAnchorDir, error) {
+	configured := cfg.Audit.AnchorPublication.Dir
+	if configured == "" {
+		return dirs, nil
+	}
+	configured = filepath.Clean(configured)
+	var cd *core.AuditAnchorDir
+	for i := range dirs {
+		if dirs[i].Path == configured || sameDir(dirs[i].Path, configured) {
+			cd = &dirs[i]
+			break
 		}
-		seen[p] = true
-		fmt.Fprintf(os.Stderr, "Reading anchor directory %s...\n", p)
-		d, err := auditverify.ReadAnchorDir(p)
+	}
+	if cd == nil {
+		read, err := readAcceptLossAnchorDirs([]anchorDirSource{{path: configured, label: config.AuditAnchorPublicationSettingName, configured: true}})
 		if err != nil {
-			return nil, fmt.Errorf("--anchor-dir: %w (a configured witness that cannot be read is not treated as empty)", err)
+			return nil, err
+		}
+		dirs = append(read, dirs...)
+		cd = &dirs[0]
+	}
+	if len(cd.Files) > 0 {
+		return dirs, nil
+	}
+	marker, err := c.AuditAnchorPublicationMarkerID(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the anchor directory %s (%s) holds no anchor and the audit trail could not be searched for %s: %w",
+			cd.Path, config.AuditAnchorPublicationSettingName, core.AuditAnchorPublicationMarkerEvent, err)
+	}
+	if marker != 0 {
+		return nil, emptyConfiguredAnchorDirError(cd.Path, fmt.Sprintf("the audit trail (event #%d)", marker))
+	}
+	return dirs, nil
+}
+
+// readAcceptLossAnchorDirs reads each anchor directory once (anchorDirSources
+// has removed repeats). A missing or unreadable directory, or an anchor file
+// that cannot be read, refuses, naming the path and where it was named.
+func readAcceptLossAnchorDirs(srcs []anchorDirSource) ([]core.AuditAnchorDir, error) {
+	var out []core.AuditAnchorDir
+	for _, s := range srcs {
+		fmt.Fprintf(os.Stderr, "Reading anchor directory %s (%s)...\n", s.path, s.label)
+		d, err := auditverify.ReadAnchorDir(s.path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w (a configured witness that cannot be read is not treated as empty)", s.label, err)
 		}
 		cd := core.AuditAnchorDir{Path: d.Path, Ignored: d.Ignored}
 		for _, f := range d.Files {
@@ -250,6 +292,11 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 		}
 		c.SetAuditHighWaterWitnessPath(auditverify.WitnessPath(dbPath))
 	}
+	dirs, err := withConfiguredAnchorDir(ctx, cfg, c, req.AnchorDirs)
+	if err != nil {
+		return err
+	}
+	req.AnchorDirs = dirs
 	fmt.Fprintln(os.Stderr, "Verifying the audit chain under the checkpoint key (this walks every row)...")
 	plan, err := c.PlanAuditLossAcceptance(ctx, req)
 	if err != nil {
@@ -260,7 +307,7 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	}
 	if len(req.AnchorDirs) == 0 && isPostgresStorage(cfg) {
 		fmt.Println("  no anchor directory read: on this backend nothing outside the database certifies the trail, so a cut of the newest rows")
-		fmt.Println("  together with their checkpoints is not measured; pass --anchor-dir with the directory your export-checkpoint runs fill")
+		fmt.Println("  together with their checkpoints is not measured; set audit.anchor_publication.dir, or pass --anchor-dir with the directory your export-checkpoint runs fill")
 	}
 	if plan.Resume && req.ResumeSeal == "" {
 		return fmt.Errorf("nothing was written: this completes the unfinished seal #%d; read the plan above and, only if you started that acceptance, re-run with --resume-seal %s --confirm", plan.Seq, plan.ResumeDigest)
@@ -269,7 +316,7 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 		return fmt.Errorf("nothing was written: re-run with --confirm to accept this loss")
 	}
 	// The new checkpoint is published like a server's (L7): wired after the
-	// plan, so the plan reads exactly the --anchor-dir directories it names.
+	// plan, so the plan reads exactly the anchor directories it names.
 	if dir := cfg.Audit.AnchorPublication.Dir; dir != "" {
 		c.SetAuditAnchorPublisher(auditanchor.New(dir))
 	}
