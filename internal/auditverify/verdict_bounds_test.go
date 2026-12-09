@@ -95,11 +95,13 @@ func (f *gapFixture) dbAt(t *testing.T, drop ...uint64) (*DB, string) {
 }
 
 // survivorSignedState writes the signed verification state row a server with
-// the key saves on its first tick, at audit head head: the signed trace the
-// no-signed-trace rule asks for (SEC-1), without pinning any row.
-func survivorSignedState(t *testing.T, path string, head uint64) {
+// the key saves on a tick, pinning head: the signed trace the no-signed-trace
+// rule asks for (SEC-1). Only a pinned head that still matches counts (an
+// unpinned row certifies no row, REVFIX-5381-1 F2).
+func survivorSignedState(t *testing.T, path string, head *AuditEventRow) {
 	t.Helper()
-	payload := fmt.Appendf(nil, `{"audit_head":%d,"placed":true}`, head)
+	payload := fmt.Appendf(nil, `{"audit_head":%d,"placed":true,"pin":{"head_id":%d,"head_hash":%q}}`,
+		head.ID, head.ID, head.EntryHash)
 	mac := hmac.New(sha256.New, survivorKey)
 	mac.Write([]byte(auditVerifyStateDomain))
 	mac.Write(payload)
@@ -110,7 +112,7 @@ func survivorSignedState(t *testing.T, path string, head uint64) {
 func TestVerify_SealedGapAcceptedLossIsSealed(t *testing.T) {
 	f := newGapFixture(t, true, nil)
 	db, path := f.dbAt(t, 3)
-	survivorSignedState(t, path, 6)
+	survivorSignedState(t, path, f.rows[len(f.rows)-1])
 	r := verifyWithKey(t, db, Options{CheckpointKey: survivorKey})
 	require.Equal(t, VerdictSealed, r.Verdict, r.Reason)
 	assert.True(t, r.Seal.Present)
@@ -280,7 +282,7 @@ func TestVerify_SealedGapResumeRowIsTheFirstRowAfterASanctionedPurge(t *testing.
 	sig := SignRetentionAnchorV2(head.ID, head.PrevHash, head.EntryHash, 3, "v1", survivorKey)
 	survivorSetMetadata(t, path, auditRetentionAnchorKey,
 		strings.Join([]string{"v2", "4", head.PrevHash, head.EntryHash, "3", "v1", sig}, "\x1f"))
-	survivorSignedState(t, path, 6)
+	survivorSignedState(t, path, f.rows[len(f.rows)-1])
 
 	r := verifyWithKey(t, db, Options{CheckpointKey: survivorKey})
 	assert.Equal(t, VerdictSealed, r.Verdict, r.Reason)

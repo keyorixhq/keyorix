@@ -189,7 +189,8 @@ type Result struct {
 	// authenticated under the checkpoint key; 0 otherwise.
 	retentionAnchorRowID uint64
 	// highWaterAuthenticated / stateAuthenticated: the high-water mark / the
-	// verification state row authenticated under the checkpoint key.
+	// verification state row authenticated under the checkpoint key and its
+	// signed head is still bound to the chain (a signed trace, checkSignedTrace).
 	highWaterAuthenticated bool
 	stateAuthenticated     bool
 	// activeTransition is the authenticated record for the current key epoch,
@@ -707,6 +708,7 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 		return err
 	}
 	markAuthenticated := false
+	var markCP *Checkpoint
 	if hwFound {
 		if hwCP, hwSig, parsed := ParseHighWater(hwVal); parsed {
 			if hwCP.Seals != result.seals.N || hwCP.SealDigest != result.seals.Digest {
@@ -715,6 +717,7 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 						"(the mark or the seal record was replaced)", hwCP.Seals, result.seals.N))
 			} else if HighWaterSigMatches(hwCP, hwSig, opts.CheckpointKey) {
 				markAuthenticated = true
+				markCP = hwCP
 				floor = hwCP.ChainedEvents
 			} else {
 				reason := fmt.Sprintf("audit high-water mark fails its signature under the supplied checkpoint key (claims key "+
@@ -735,7 +738,16 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 		}
 		// A malformed mark is treated as absent, matching internal/core.
 	}
-	result.highWaterAuthenticated = markAuthenticated
+	if markAuthenticated {
+		// The mark is a floor either way; it is a signed trace only when the
+		// head it signs is still bound to the chain (REVFIX-5381-1 F1). A kept
+		// mark whose head was rewritten and re-chained proves a count, not rows.
+		bound, err := highWaterHeadBound(ctx, db, markCP, result)
+		if err != nil {
+			return err
+		}
+		result.highWaterAuthenticated = bound
+	}
 	if !markAuthenticated && result.Verdict != VerdictBroken && cp != nil {
 		result.escalate(VerdictBroken,
 			"audit high-water mark is missing or malformed although a signed checkpoint exists — "+
@@ -802,9 +814,32 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 	return nil
 }
 
+// highWaterHeadBound reports whether the authenticated high-water mark's signed
+// head is still in the chain with the hash it signs, or lies below the
+// authenticated retention anchor (purged, not truncated: the exception the
+// checkpoint head check makes). A mark with no head (HeadID 0), or whose head
+// row is missing or rewritten, is only a count: a database writer who rewrites
+// a row, keeps the mark and regrows the count past its floor re-walks cleanly.
+// Not bound is not BROKEN here (core parity, see differential_test.go); it only
+// means the mark is not a signed trace for checkSignedTrace.
+func highWaterHeadBound(ctx context.Context, db *DB, mark *Checkpoint, result *Result) (bool, error) {
+	if mark.HeadID == 0 {
+		return false, nil
+	}
+	hash, found, err := db.AuditEntryHashByID(ctx, mark.HeadID)
+	if err != nil {
+		return false, err
+	}
+	if found {
+		return hash == mark.HeadHash, nil
+	}
+	return result.retentionAnchorRowID != 0 && mark.HeadID < result.retentionAnchorRowID, nil
+}
+
 // signedTraceAuthenticated reports whether this run authenticated anything
 // signed that certifies earlier rows: the latest checkpoint, the high-water
-// mark, the verification state row, or an external anchor.
+// mark or the verification state row whose signed head still matches the
+// chain, or an external anchor.
 func signedTraceAuthenticated(result *Result) bool {
 	return result.Checkpoint.Authenticated || result.highWaterAuthenticated || result.stateAuthenticated ||
 		result.ExternalAnchor.Authenticated

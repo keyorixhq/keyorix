@@ -215,3 +215,54 @@ func TestNoSignedTrace_UnauthenticatedHighWaterIsNotATrace(t *testing.T) {
 		require.NotEqual(t, auditverify.VerdictValid, r.Verdict, r.Reason)
 	})
 }
+
+// REVFIX-5381-1 F1: the forger keeps the genuine high-water mark (a signed
+// count, its head now rewritten), erases the checkpoints, state row and marker,
+// rewrites a certified row, regrows the count past the floor and recomputes the
+// chain. A mark whose signed head no longer matches is a floor, not a trace.
+func TestNoSignedTrace_HighWaterKeptRewriteNotValid(t *testing.T) {
+	t.Parallel()
+	onEachBackend(t, func(t *testing.T, e *truncEnv) {
+		e.incrementalChain()
+		anchor := e.anchorBundle()
+		e.exec("UPDATE audit_events SET description = ? WHERE id = 3", "rewritten")
+		e.eraseAllCheckpoints()
+		e.eraseStateRow()
+		e.exec("DELETE FROM audit_events WHERE event_type = ?", "system.audit_verification_state_initialized")
+		e.log(2, 0) // keep the count at or above the high-water floor
+		rechainFrom(t, e.db, 1)
+
+		requireNoSignedTrace(t, e.verify(fixedCheckpointKey, nil))
+		e.requireAnchorsCatch(anchor)
+	})
+}
+
+// REVFIX-5381-1 F2: the forger puts back the authentic state row the server
+// wrote on the empty trail (it pins no head), erases the checkpoints and the
+// high-water mark, rewrites a certified row and recomputes the chain. A state
+// row that certifies no head is not a trace.
+func TestNoSignedTrace_ReplayedUnpinnedStateRowNotValid(t *testing.T) {
+	t.Parallel()
+	onEachBackend(t, func(t *testing.T, e *truncEnv) {
+		e.core.SetAuditIncrementalVerification(time.Minute, 4)
+		_, err := e.core.RunAuditVerificationTick(e.ctx)
+		require.NoError(t, err)
+		var early string
+		require.NoError(t, e.db.Raw("SELECT value FROM system_metadata WHERE key = 'audit_verification_state'").Scan(&early).Error)
+		require.NotEmpty(t, early, "no state row on the empty trail")
+		for range 2 {
+			e.log(10, time.Hour)
+			_, err = e.core.RunAuditVerificationTick(e.ctx)
+			require.NoError(t, err)
+		}
+		anchor := e.anchorBundle()
+		e.exec("UPDATE audit_events SET description = ? WHERE id = 3", "rewritten")
+		e.eraseAllCheckpoints()
+		e.eraseHighWater()
+		e.exec("UPDATE system_metadata SET value = ? WHERE key = 'audit_verification_state'", early)
+		rechainFrom(t, e.db, 1)
+
+		requireNoSignedTrace(t, e.verify(fixedCheckpointKey, nil))
+		e.requireAnchorsCatch(anchor)
+	})
+}
