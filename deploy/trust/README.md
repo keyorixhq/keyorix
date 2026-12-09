@@ -19,7 +19,7 @@ update-2026=<base64>
 ```
 
 **Nothing secret belongs here.** The `*.private.pem` file `keygen` writes next to the public one
-stays offline with its custodian.
+stays offline with its custodian (a `.gitignore` here keeps `*.pem` and `*.private.*` out of git).
 
 Behaviour:
 
@@ -28,6 +28,12 @@ Behaviour:
 - `make release` runs `make trust-keys-check` first and stops, naming the file, unless both files
   hold well-formed keys with separate key-ids and separate public keys
   (`scripts/release/trust-keys.sh`). There is no placeholder that passes.
+- `server/Dockerfile` (the published `ghcr.io/keyorixhq/keyorix-server` image) reads the same two
+  files and runs the same check for a `v<digit>...` `VERSION` build argument, so a tag image
+  cannot be built without the keys either. Other versions are dev builds. `.dockerignore`
+  re-includes these two files and the script; `deploy/dockerfile_trust_keys_test.go` keeps it so.
+- A line with a character outside `[A-Za-z0-9._+/=-]` (shell syntax, a comma) is dropped with a
+  warning, never passed on to the build.
 - `TRUST_UPDATE_KEYS=...` / `TRUST_LICENSE_KEYS=...` on the make command line or in the
   environment replace the file (tests, one-off builds); the check applies to them the same way.
 - Several lines = several trusted keys (rotation overlap). Removing a line revokes the key for

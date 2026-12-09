@@ -311,3 +311,36 @@ func TestTrustKeysCheck(t *testing.T) {
 		})
 	}
 }
+
+// TestTrustKeysSpecDropsShellSyntax: `spec` output lands inside shell and make recipes
+// (-ldflags "..."), so a key file line carrying shell syntax must be dropped with a warning on
+// stderr that does not repeat it, while valid lines before and after it still come through.
+func TestTrustKeysSpecDropsShellSyntax(t *testing.T) {
+	const (
+		upd  = "upd-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM="
+		upd2 = "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk="
+	)
+	for i, bad := range []string{"evil=$(touch pwned)", "evil=`touch pwned`", `evil="x"; touch pwned`, "a=b,c=d", "x=y|z"} {
+		// The case name is the index: the subtest name would end up in the temp path that
+		// the warning prints, and the "not repeated" check below must not match the path.
+		t.Run("case"+string(rune('0'+i)), func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "update.pub")
+			writeKeyFile(t, file, upd, bad, upd2)
+			cmd := exec.Command("sh", filepath.Join(repoRoot, "scripts/release/trust-keys.sh"), "spec", file) // #nosec G204 -- fixed script, test-controlled path
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("spec: %v\n%s", err, stderr.String())
+			}
+			if got, want := strings.TrimSpace(stdout.String()), upd+","+upd2; got != want {
+				t.Fatalf("spec = %q, want %q (the unsafe line must be dropped, the valid ones kept)", got, want)
+			}
+			if !strings.Contains(stderr.String(), "WARNING") || !strings.Contains(stderr.String(), "line 3 ignored") {
+				t.Fatalf("spec must warn about the dropped line (line 3, after the header comment and the first key):\n%s", stderr.String())
+			}
+			if strings.Contains(stderr.String(), "touch") || strings.Contains(stderr.String(), "evil") {
+				t.Fatalf("the warning must not repeat the dropped line:\n%s", stderr.String())
+			}
+		})
+	}
+}

@@ -12,9 +12,10 @@ instead of repeating it. What it means in practice:
   embeds a test key: [`docs/operations/airgap-proof.md`](../operations/airgap-proof.md).
 - Only a build that embeds keys verifies. The airgap proof used a test key for this. Custody
   was decided on 2026-12-01 and the build now embeds the keys committed in `deploy/trust/`;
-  `make release` refuses to build without them
+  `make release` (the CLI and server tarballs) and the `v*` tag build of `server/Dockerfile`
+  (the `ghcr.io/keyorixhq/keyorix-server` image) both refuse to build without them
   ([trust-key-custody.md](../operations/trust-key-custody.md)). The caveat holds until a
-  release is tagged with the production public keys committed.
+  release is tagged with the production public keys committed, for the tarballs and the image.
 
 ## Removing it (the release that embeds keys)
 

@@ -9,7 +9,8 @@
 #        "keyID=base64" list pkg/trust expects, for the Makefile's TRUST_UPDATE_KEYS /
 #        TRUST_LICENSE_KEYS. One key per line; "#" starts a comment; blank lines are skipped. A
 #        missing or empty FILE prints nothing (a dev build then trusts no key and every verify
-#        fails closed, as before). Silent: it runs on every make invocation.
+#        fails closed, as before). Quiet: it runs on every make invocation, so it only warns on
+#        stderr about a line it drops for characters that are not shell-safe (see below).
 # check  the release gate (`make trust-keys-check`, a prerequisite of `make release`). Fails
 #        unless BOTH specs are non-empty and every entry is a well-formed key: a key-id of
 #        [A-Za-z0-9._-], "=", and the canonical standard base64 of a 32-byte Ed25519 public key,
@@ -70,7 +71,15 @@ case "${1:-}" in
 spec)
 	[ $# -eq 2 ] || usage
 	[ -f "$2" ] || exit 0
-	awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, "") } $0 != "" { printf "%s%s", sep, $0; sep = "," } END { if (sep != "") print "" }' "$2"
+	# A line with a character outside [A-Za-z0-9._+/=-] (a quote, "$", a backtick, ";", ",") is
+	# dropped with a warning that does not repeat it: the spec lands inside shell and make
+	# recipes (-ldflags "..."), so it must never carry shell syntax. A malformed but shell-safe
+	# line is kept for `check` to name.
+	awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, "") }
+		$0 == "" { next }
+		$0 !~ /^[A-Za-z0-9._+\/=-]+$/ { printf "trust-keys: WARNING: %s line %d ignored: characters outside [A-Za-z0-9._+/=-]\n", FILENAME, FNR > "/dev/stderr"; next }
+		{ printf "%s%s", sep, $0; sep = "," }
+		END { if (sep != "") print "" }' "$2"
 	;;
 check)
 	[ $# -eq 5 ] || usage
