@@ -251,16 +251,16 @@ in `release`). Then, from an empty directory with the release assets downloaded:
 sha256sum --check --ignore-missing checksums.txt
 cosign verify-blob \
   --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/release\.yml@.*' \
+  --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 gh attestation verify keyorix-server_linux_amd64 --owner keyorixhq
 cosign verify \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/docker-publish\.yml@.*' \
+  --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/docker-publish.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/keyorixhq/keyorix-server:X.Y.Z
 helm show chart oci://ghcr.io/keyorixhq/charts/keyorix --version X.Y.Z
-curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh && keyorix --version
+curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh -s -- --version vX.Y.Z --require-signature && keyorix --version
 ```
 
 The `cosign verify` line (images, charts) needs cosign >= 3; with cosign 2.x it prints

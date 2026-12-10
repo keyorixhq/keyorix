@@ -223,19 +223,31 @@ commit. `checksums.txt` and every container image are keylessly signed with
 long-lived signing key exists to leak. Verify with `cosign` installed:
 
 ```bash
+# TAG is the release tag you verify, for example v0.97.0 (the image tag is the same without the v).
+# The identity names that exact tag: a signature from a run of the workflow on any other
+# branch or tag does not match, so do not loosen it to a pattern.
+TAG=v0.97.0
+ID=https://github.com/keyorixhq/keyorix/.github/workflows
+
 # checksums.txt (release binaries)
 cosign verify-blob \
   --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/release\.yml@.*' \
+  --certificate-identity "$ID/release.yml@refs/tags/$TAG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 
 # container images (also carries an SBOM + SLSA build provenance attestation)
 cosign verify \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/docker-publish\.yml@.*' \
+  --certificate-identity "$ID/docker-publish.yml@refs/tags/$TAG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/keyorixhq/keyorix-server:<tag>
+  "ghcr.io/keyorixhq/keyorix-server:${TAG#v}"
 ```
+
+`install.sh` runs the same exact-identity check on `checksums.txt` when `cosign` is
+installed. Pin the release and make the signature check mandatory with
+`curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh -s -- --version v0.97.0 --require-signature`:
+without `--require-signature` a missing `cosign` only prints a warning, and without
+`--version` the installer takes the latest release.
 
 Every release binary and container image (both `keyorix-server` variants and
 every other published image) also carries a **SLSA build provenance
