@@ -46,6 +46,10 @@ const (
 	EventSSOJITProvision = "auth.sso_jit_provisioned"
 	EventSSOGroupsSynced = "auth.sso_groups_synced"
 	EventSSORolesSynced  = "auth.sso_roles_synced"
+	// EventSSOLinked is written when an SSO login binds its IdP identity to an
+	// existing, never-federated local account by verified email (resolveSSOUser),
+	// in the same transaction as the binding (FIX-AUDIT-OUTAGE-SSO-GRANTS-1, G4).
+	EventSSOLinked = "auth.sso_linked"
 	// EventSSOReconcileRefused is written whenever a group/role reconcile did not
 	// fully apply and the login is refused over it (#2903): it names every step
 	// that failed (which group or role, add or remove) and what had already been
@@ -281,7 +285,7 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
 		return nil, nil, "", err
 	}
 
-	resolved, err := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified)
+	resolved, err := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified, ip)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -449,7 +453,7 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 	// low-trust SAML IdP claim an EXISTING account (up to a native admin) merely
 	// by asserting its address (#89). Gate on the provider's explicit opt-in
 	// instead; see SSOProvider.TrustAssertedEmail.
-	user, err := c.resolveSSOUser(ctx, p.Name, info.Subject, info.Email, p.TrustAssertedEmail)
+	user, err := c.resolveSSOUser(ctx, p.Name, info.Subject, info.Email, p.TrustAssertedEmail, ip)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -614,7 +618,7 @@ func ssoBoundToOtherProvider(externalID, provider string) bool {
 // fast-path externalID lookup above, so a later assertion from the SAME provider that
 // does carry a subject still falls through to this email path and re-resolves here —
 // that's fine, since ssoBoundToOtherProvider still passes for the owning provider.
-func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email string, emailVerified bool) (*models.User, error) {
+func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email string, emailVerified bool, ip string) (*models.User, error) {
 	if sub != "" {
 		if u, err := c.storage.GetUserByExternalID(ctx, ssoExternalID(provider, sub)); err == nil {
 			return u, nil
@@ -641,8 +645,7 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 		// doesn't — e.g. a SAML assertion with no Subject) so a later provider can't
 		// re-link it by asserting the same email. A subject-less claim still fully
 		// closes the cross-provider vector: ssoBoundToOtherProvider only cares which
-		// provider owns the scoped id, not whether a subject is present. Best-effort:
-		// a failed claim just means we re-link on the next login.
+		// provider owns the scoped id, not whether a subject is present.
 		//
 		// #2699: a column-scoped write of external_id alone, onto a row that is
 		// still live and still unfederated. It used to be the generic full-row
@@ -652,14 +655,34 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 		// window also reverted a concurrent suspension, password change, MFA
 		// enable or lockout. The user controls the timing: they fire the first
 		// SSO login, and can fire several in parallel.
-		// The claimed flag is deliberately discarded: claiming is best-effort
-		// (that predates this change — "a failed claim just means we re-link on
-		// the next login"), and either way what the caller must act on is the
-		// re-read below, not this statement's own verdict. A no-match means
-		// another replica federated the account first or the row is gone; the
-		// re-read distinguishes those and handles both correctly.
-		if _, cerr := c.storage.ClaimUserExternalIDIfUnset(ctx, u.ID, ssoExternalID(provider, sub), c.now()); cerr != nil {
-			return nil, cerr
+		// What the caller acts on is the re-read below, not the claim's own
+		// verdict. A no-match means another replica federated the account first
+		// or the row is gone; the re-read distinguishes those and handles both.
+		//
+		// FIX-AUDIT-OUTAGE-SSO-GRANTS-1 (G4): binding an IdP identity to a local
+		// account is a new way to authenticate as it, so the claim commits with
+		// its auth.sso_linked row or not at all (ADR-112 Amendment 9 rule 1). A
+		// refused row rolls the claim back and refuses the login with
+		// ErrMutationAuditUnavailable; external_id stays empty. A no-match
+		// writes no row: nothing was linked, and withAuditedMutation's "no row"
+		// check is not reached because the closure returns errSSOLinkNotClaimed.
+		err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			claimed, cerr := tx.ClaimUserExternalIDIfUnset(ctx, u.ID, ssoExternalID(provider, sub), c.now())
+			if cerr != nil {
+				return cerr
+			}
+			if !claimed {
+				return errSSOLinkNotClaimed
+			}
+			// The row names the account and the provider only: never the email
+			// it was matched on, nor the subject (a SAML NameID is often the
+			// email address).
+			c.writeAuditEventFullOn(ctx, tgt, EventSSOLinked, actorPtr(u.ID), nil, nil, ip,
+				fmt.Sprintf("SSO identity of provider %s linked to existing user %d by its verified email (first federation)", provider, u.ID))
+			return nil
+		})
+		if err != nil && !errors.Is(err, errSSOLinkNotClaimed) {
+			return nil, err
 		}
 		// Re-read regardless of whether the claim landed, and return the COMMITTED
 		// row rather than the snapshot read before it. Fixing only the write would
@@ -687,6 +710,10 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 	}
 	return u, nil
 }
+
+// errSSOLinkNotClaimed ends resolveSSOUser's link transaction without a row when
+// the conditional claim matched nothing; the re-read decides what that means.
+var errSSOLinkNotClaimed = errors.New("sso link: external_id already set or account gone")
 
 // ensureSSOUser returns the resolved user if one exists; otherwise JIT-provisions one
 // via provisionSSOUser when p.AutoProvision is enabled. Extracted from CompleteSSO to
@@ -779,7 +806,7 @@ func (c *KeyorixCore) provisionSSOUser(ctx context.Context, p *SSOProvider, sub,
 	// email match ONLY when the email is verified, and never when it is bound to a
 	// different provider's federated identity. Re-running the SAME gated resolution
 	// means the race path cannot bypass either check.
-	if existing, ferr := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified); ferr != nil {
+	if existing, ferr := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified, ip); ferr != nil {
 		return nil, ferr
 	} else if existing != nil {
 		return existing, nil

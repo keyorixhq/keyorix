@@ -62,7 +62,9 @@ func identityBoundaryStore(t *testing.T) *store.LocalStorage {
 	dsn := "file:" + filepath.Join(t.TempDir(), "idb.db") + "?_busy_timeout=10000&_journal_mode=WAL"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.User{}))
+	// AuditEvent: the email link writes auth.sso_linked in the claim's
+	// transaction and fails closed without the table.
+	require.NoError(t, db.AutoMigrate(&models.User{}, &models.AuditEvent{}))
 	require.NoError(t, db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS uniq_users_email_folded_active "+
 		"ON users (email_folded) WHERE deleted_at IS NULL AND email <> ''").Error)
 	require.NoError(t, db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS uniq_users_username_folded_active "+
@@ -201,7 +203,7 @@ func TestIdentityBoundary_ResolveSSOUser_EmailLinkGate(t *testing.T) {
 	t.Run("unverified email cannot claim an existing native account", func(t *testing.T) {
 		c, ls := newCore(t)
 		victim := seedIdentityUser(t, ls, "admin", "admin@corp.example", "")
-		got, err := c.resolveSSOUser(ctx, provider, "att|sub", "admin@corp.example", false)
+		got, err := c.resolveSSOUser(ctx, provider, "att|sub", "admin@corp.example", false, "")
 		require.NoError(t, err)
 		require.Nil(t, got, "an unverified IdP email must not resolve to the existing account (it would JIT a new one)")
 		fresh, gerr := ls.GetUser(ctx, victim.ID)
@@ -214,7 +216,7 @@ func TestIdentityBoundary_ResolveSSOUser_EmailLinkGate(t *testing.T) {
 		victim := seedIdentityUser(t, ls, "admin", "admin@corp.example", "")
 		// Cyrillic 'a' (U+0430) homograph of ASCII 'a': verified at the IdP, yet NFC
 		// keeps it a DIFFERENT address than the victim's -- no takeover.
-		got, err := c.resolveSSOUser(ctx, provider, "att|sub", cyrillicAdminEmail, true)
+		got, err := c.resolveSSOUser(ctx, provider, "att|sub", cyrillicAdminEmail, true, "")
 		require.NoError(t, err)
 		require.Nil(t, got, "a verified confusable email must not resolve to the victim (NFC keeps it distinct)")
 		fresh, gerr := ls.GetUser(ctx, victim.ID)
@@ -225,7 +227,7 @@ func TestIdentityBoundary_ResolveSSOUser_EmailLinkGate(t *testing.T) {
 	t.Run("verified exact email links to the existing account (intended)", func(t *testing.T) {
 		c, ls := newCore(t)
 		victim := seedIdentityUser(t, ls, "admin", "admin@corp.example", "")
-		got, err := c.resolveSSOUser(ctx, provider, "real|sub", "admin@corp.example", true)
+		got, err := c.resolveSSOUser(ctx, provider, "real|sub", "admin@corp.example", true, "")
 		require.NoError(t, err)
 		require.NotNil(t, got, "a verified exact email is the trusted-IdP link path and must resolve")
 		require.Equal(t, victim.ID, got.ID)
@@ -235,7 +237,7 @@ func TestIdentityBoundary_ResolveSSOUser_EmailLinkGate(t *testing.T) {
 		c, ls := newCore(t)
 		// Victim email carries precomposed e-acute (U+00E9); the IdP asserts the NFD form.
 		victim := seedIdentityUser(t, ls, "jose", joseNFC, "")
-		got, err := c.resolveSSOUser(ctx, provider, "real|sub", joseNFD, true)
+		got, err := c.resolveSSOUser(ctx, provider, "real|sub", joseNFD, true, "")
 		require.NoError(t, err)
 		require.NotNil(t, got, "NFD form of the same verified email must resolve")
 		require.Equal(t, victim.ID, got.ID, "one human, one IdP email, NFC vs NFD -> one principal (no split)")
@@ -245,7 +247,7 @@ func TestIdentityBoundary_ResolveSSOUser_EmailLinkGate(t *testing.T) {
 		c, ls := newCore(t)
 		seedIdentityUser(t, ls, "admin", "admin@corp.example", "")
 		for _, probe := range []string{"admin+tag@corp.example", "ad.min@corp.example"} {
-			got, err := c.resolveSSOUser(ctx, provider, "x|sub", probe, true)
+			got, err := c.resolveSSOUser(ctx, provider, "x|sub", probe, true, "")
 			require.NoError(t, err)
 			require.Nil(t, got, "Keyorix does not Gmail-canonicalize; %q must not link to admin@corp.example", probe)
 		}

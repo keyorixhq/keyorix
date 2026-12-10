@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,10 @@ import (
 )
 
 const ssoRowsGroupID = 10
+
+// ssoLinkedEventType is EventSSOLinked spelled out, so this file also compiles
+// against the tree before the fix and its red run is behavioural.
+const ssoLinkedEventType = "auth.sso_linked"
 
 // ssoRowsWorld is newSAMLOutageWorld over a chosen database and login path: a
 // JIT-provisioning provider "corp" with group sync ("engineers" -> group 10) and
@@ -182,3 +187,62 @@ func TestSSOReconcile_GroupAddRowRefused_NoMembershipAndLoginRefused(t *testing.
 	})
 }
 
+// G4 healthy: the first SSO login for the email of a never-federated local
+// account links it with exactly one auth.sso_linked row, which names neither the
+// email nor the IdP subject. A later login takes the external-id fast path and
+// writes no second row.
+func TestSSOLink_ByVerifiedEmail_WritesOneLinkedRow(t *testing.T) {
+	ssoRowsBackends(t, func(t *testing.T, w *ssoRowsWorld) {
+		local := &models.User{Username: "local-jit", UsernameFolded: "local-jit", Email: jitMintEmail, EmailFolded: jitMintEmail, DisplayName: "Local", IsActive: true, AccountState: "active"}
+		require.NoError(t, w.db.Create(local).Error)
+
+		session, err := w.login()
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		require.Equal(t, ssoExternalID("corp", jitMintSubject), w.userByEmail().ExternalID)
+		linked := w.events(ssoLinkedEventType)
+		require.Len(t, linked, 1)
+		require.NotNil(t, linked[0].UserID)
+		require.Equal(t, local.ID, *linked[0].UserID)
+		require.True(t, linked[0].Success == nil || *linked[0].Success)
+		for _, leak := range []string{jitMintEmail, strings.SplitN(jitMintEmail, "@", 2)[0], jitMintSubject} {
+			require.NotContains(t, linked[0].Description, leak, "the link row must not carry the matched email or the subject")
+		}
+		require.Empty(t, w.events(EventSSOJITProvision), "the existing account is linked, not a new one provisioned")
+
+		_, err = w.login()
+		require.NoError(t, err)
+		require.Len(t, w.events(ssoLinkedEventType), 1, "an already-linked identity is not linked again")
+	})
+}
+
+// G4 outage: the audit log refuses auth.sso_linked. The login is refused with the
+// audit-unavailable error, external_id stays empty, no account is provisioned in
+// its place, and no session exists. The retry links it.
+func TestSSOLink_RowRefused_ExternalIDStaysEmpty(t *testing.T) {
+	ssoRowsBackends(t, func(t *testing.T, w *ssoRowsWorld) {
+		local := &models.User{Username: "local-jit", UsernameFolded: "local-jit", Email: jitMintEmail, EmailFolded: jitMintEmail, DisplayName: "Local", IsActive: true, AccountState: "active"}
+		require.NoError(t, w.db.Create(local).Error)
+
+		w.o.arm(ssoLinkedEventType)
+		session, err := w.login()
+		require.Positive(t, w.o.fired(), "the link never appended %s", ssoLinkedEventType)
+		require.ErrorIs(t, err, ErrMutationAuditUnavailable)
+		require.Nil(t, session)
+		require.Zero(t, w.sessions())
+		require.Empty(t, w.userByEmail().ExternalID, "the binding rolls back with its refused row")
+		require.Empty(t, w.users(), "no account carries the IdP identity")
+		var n int64
+		require.NoError(t, w.db.Model(&models.User{}).Count(&n).Error)
+		require.EqualValues(t, 1, n, "the refusal must not fall through to JIT provisioning")
+		require.Empty(t, w.events(ssoLinkedEventType))
+		require.Zero(t, w.memberships(local.ID), "the login stopped before any reconcile")
+
+		w.o.arm("")
+		session, err = w.login()
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		require.Equal(t, ssoExternalID("corp", jitMintSubject), w.userByEmail().ExternalID)
+		require.Len(t, w.events(ssoLinkedEventType), 1)
+	})
+}

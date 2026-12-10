@@ -18,10 +18,10 @@ import "testing"
 // deleted or suspended account logs in even once the row itself is correctly
 // left alone. A guard on the write shape alone would certify half a fix.
 //
-// Hops checked: resolveSSOUser -> c.storage.ClaimUserExternalIDIfUnset -> its
+// Hops checked: resolveSSOUser -> tx.ClaimUserExternalIDIfUnset (inside its audited link transaction) -> its
 // LocalStorage body; resolveSSOUser -> c.storage.GetUser.
 func TestResolveSSOUser_ClaimIsColumnScopedAndReReads(t *testing.T) {
 	assertColumnScopedStorageWrite(t, "../../storage/store/local_users.go", "ClaimUserExternalIDIfUnset")
-	assertCoreWritesOnlyVia(t, "../sso.go", "resolveSSOUser", "storage", "ClaimUserExternalIDIfUnset", "Save", "UpdateUser")
+	assertCoreWritesOnlyVia(t, "../sso.go", "resolveSSOUser", "tx", "ClaimUserExternalIDIfUnset", "Save", "UpdateUser")
 	assertCoreWritesOnlyVia(t, "../sso.go", "resolveSSOUser", "storage", "GetUser", "Save", "UpdateUser")
 }
