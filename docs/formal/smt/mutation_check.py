@@ -117,6 +117,7 @@ def main():
         try:
             suite = unittest.TestSuite([loader.loadTestsFromTestCase(test_vaultsmt.EncodingDifferentialTest),
                                         loader.loadTestsFromTestCase(test_vaultsmt.RealCasesTest),
+                                        loader.loadTestsFromTestCase(test_vaultsmt.GrantCarryingModelsTest),
                                         loader.loadTestsFromTestCase(test_vaultsmt.SplitEquivalenceTest)])
             res = unittest.TextTestRunner(stream=open(os.devnull, "w"), verbosity=0).run(suite)
         finally:
