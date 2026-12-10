@@ -5,9 +5,13 @@
 // When a schedule exists, reads outside the window are rejected with
 // ErrAccessOutsideSchedule (HTTP 403 at the handler layer).
 //
-// Intentional fail-open rule: an unrecognised timezone name is treated as "no
-// restriction" rather than blanket denial, so a misconfigured timezone does not
-// permanently lock out every operator. The mismatch is logged by the caller.
+// Fail-closed rule: a stored row the check cannot interpret (a timezone that
+// cannot be loaded, a malformed or out-of-range AllowedDays entry) denies the read
+// with ErrScheduleUnenforceable. SetSecretSchedule validates both fields, so such
+// a row means tampering or a write that bypassed validation; treating it as "no
+// restriction" would open the secret to exactly the window it was meant to close.
+// The server binary embeds the zone database (time/tzdata), so a minimal image
+// without /usr/share/zoneinfo still loads every valid zone.
 package core
 
 import (
@@ -25,6 +29,13 @@ import (
 // ErrAccessOutsideSchedule is returned when a permission-checked secret read
 // occurs outside the secret's configured temporal access window.
 var ErrAccessOutsideSchedule = errors.New("secret access is not permitted outside the configured time window")
+
+// ErrScheduleUnenforceable is the refusal for a stored schedule that cannot be
+// evaluated (see the file comment). It wraps ErrAccessOutsideSchedule, so every
+// existing classification of that refusal (403, read-denial mapping) applies, and
+// callers that need to tell the two apart can match this one. Its text names no
+// stored value.
+var ErrScheduleUnenforceable = fmt.Errorf("the secret's access schedule cannot be evaluated, so access is denied: %w", ErrAccessOutsideSchedule)
 
 // checkSecretAccessSchedule returns ErrAccessOutsideSchedule when the secret
 // has a schedule and the current time falls outside the allowed window.
@@ -52,8 +63,7 @@ func checkSecretAccessScheduleWith(ctx context.Context, secretNodeID uint, load 
 func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
 	loc, err := time.LoadLocation(sched.Timezone)
 	if err != nil {
-		// Misconfigured timezone — fail open rather than locking out all access.
-		return nil
+		return ErrScheduleUnenforceable
 	}
 	local := now.In(loc)
 
@@ -66,11 +76,15 @@ func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
 			isoDay = 7
 		}
 		allowed := false
+		// Every entry is parsed before the verdict, so a bad entry beside a
+		// matching one still refuses.
 		for part := range strings.SplitSeq(sched.AllowedDays, ",") {
-			d, _ := strconv.Atoi(strings.TrimSpace(part))
+			d, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || d < 1 || d > 7 {
+				return ErrScheduleUnenforceable
+			}
 			if d == isoDay {
 				allowed = true
-				break
 			}
 		}
 		if !allowed {
