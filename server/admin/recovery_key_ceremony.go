@@ -102,6 +102,13 @@ const containerSheetHint = "mount a host directory, for example a USB stick, and
 	"docker compose run --rm -v /media/usb/keyorix:/recovery backend ./keyorix-server admin recovery-key rotate, " +
 	"then save to /recovery/<file name>"
 
+// containerSheetRefusal is the operator message for a sheet path that
+// containerSheetPathAllowed refused, the same in the ceremony and in the
+// unattended rotate.
+func containerSheetRefusal(err error) string {
+	return fmt.Sprintf("Not saved: %v. To save it, %s.", err, containerSheetHint)
+}
+
 // recoveryKeyStorageRules are the three storage rules under "Keep it:" on the
 // key screen and the recovery sheet. docs/SELF_HOSTING.md, QUICK_START.md and
 // docs/operator/j5-lost-admin.md carry the same lines.
@@ -387,7 +394,7 @@ func (c *keyCeremony) save() error {
 	}
 	if c.container {
 		if err := containerSheetPathAllowed(path); err != nil {
-			_, _ = fmt.Fprintf(c.out, "Not saved: %v. To save it, %s.\n", err, containerSheetHint)
+			_, _ = fmt.Fprintln(c.out, containerSheetRefusal(err))
 			return nil
 		}
 	}
