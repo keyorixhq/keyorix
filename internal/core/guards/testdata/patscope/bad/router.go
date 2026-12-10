@@ -6,7 +6,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const TokensPath = "/auth/tokens"
+const TokensPath = "/auth/tokens" // #nosec G101 -- API path constant in a guard fixture, not a credential
 
 func NewRouter(r chi.Router, h http.HandlerFunc) {
 	r.Route("/api/v1", func(r chi.Router) {
