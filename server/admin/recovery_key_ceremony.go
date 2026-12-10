@@ -70,6 +70,8 @@ var (
 	// sheetDirOutlivesContainer returns why a sheet in dir (symlinks resolved)
 	// would not survive the container, or nil.
 	sheetDirOutlivesContainer = containerSheetDirCheck
+	// beforeCeremonyStore runs right before the ceremony stores the verifier.
+	beforeCeremonyStore = func() {}
 )
 
 // containerSheetDirCheck refuses a directory on the container's own
@@ -203,8 +205,13 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		return c.abort(err)
 	}
 
+	// The check passed and the sheet is saved: from here a signal must not leave
+	// a stored record without its sheet or the reverse, so the write no longer
+	// listens to ctx.
+	storeCtx := context.WithoutCancel(ctx)
+	beforeCeremonyStore()
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		existing, f, err := store.GetRecoveryKeyRecord(ctx)
+		existing, f, err := store.GetRecoveryKeyRecord(storeCtx)
 		if err != nil {
 			return err
 		}
@@ -216,7 +223,7 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		if found {
 			record.RotatedAt = &now
 		}
-		return store.SetRecoveryKeyRecord(ctx, record)
+		return store.SetRecoveryKeyRecord(storeCtx, record)
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "NOT stored: the key you saved is not valid. Destroy it.")
