@@ -4073,6 +4073,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/groups/{id}/shared-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List secrets shared with a group
+         * @description The live secrets currently shared with a group (the "what can this group reach" view), as opposed to GET /groups/{id}/shares' share grants. Requires secrets.read (global or at the group's shares' scope).
+         */
+        get: operations["listGroupSharedSecrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/roles": {
         parameters: {
             query?: never;
@@ -11643,6 +11663,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             /** @description Retryable refusal with a `Retry-After` header (seconds); the body's `error` says which. `audit_unavailable`: the audit row of an enable, a change of the spec or a backend bind could not be recorded, so nothing was changed (see the AuditUnavailable response). Clearing an existing backend binding is never refused for this reason: it is applied and its audit row is owed. `storage_unavailable`: a read the request needed failed. Branch on `error`, not on `message`. */
             503: {
@@ -13875,7 +13896,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope `{data, message}`. `data.shares` is the share records array. */
+            /** @description Envelope `{data, message}`. `data.shares` is the share records array. `data.truncated` is present (true) only when the group has more shares than one storage fetch returns: the list is then incomplete. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13884,6 +13905,39 @@ export interface operations {
                     "application/json": {
                         data?: {
                             shares?: components["schemas"]["Share"][];
+                            /** @description Present (true) only when the list was cut at the server's cap; absent otherwise. */
+                            truncated?: boolean;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listGroupSharedSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `{data, message}`. `data.secrets` is the shared secret nodes array. `data.truncated` is present (true) only when the group has more shares than one storage fetch returns: the list is then incomplete. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: {
+                            secrets?: components["schemas"]["Secret"][];
+                            /** @description Present (true) only when the list was cut at the server's cap; absent otherwise. */
+                            truncated?: boolean;
                         };
                     };
                 };
