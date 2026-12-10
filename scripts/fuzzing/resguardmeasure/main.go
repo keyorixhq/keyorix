@@ -40,9 +40,32 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
 )
+
+// resguard is test-only (INV-RES-test-only: TestResguardImportedOnlyFromTests), so this
+// command cannot import it. The wire contract is mirrored here and pinned to the real
+// types by TestWireMatchesResguard in main_test.go.
+const (
+	costLogPrefix  = "RESGUARDCOST "
+	costLogEnv     = "RESGUARD_COSTLOG"
+	sampleEveryEnv = "RESGUARD_SAMPLE_EVERY"
+)
+
+type meterCost struct {
+	Value    float64 `json:"v"`
+	Ceiling  float64 `json:"ceil"`
+	Absolute bool    `json:"abs,omitempty"`
+	Advisory bool    `json:"advisory,omitempty"`
+}
+
+type costRecord struct {
+	Target       string               `json:"target"`
+	InputLen     int                  `json:"input_len"`
+	Sampled      bool                 `json:"sampled"`
+	AllocSampled bool                 `json:"alloc_sampled"`
+	WindowShared bool                 `json:"window_shared,omitempty"`
+	Meters       map[string]meterCost `json:"meters"`
+}
 
 const (
 	flagColdOverCeiling = 0.70 // cold cost above this share of the ceiling is flagged
@@ -67,7 +90,7 @@ type budgetFile struct {
 type sample struct {
 	Test string // FuzzX/seed#0
 	Pass int    // 1-based: how many times this test had started when the line was printed
-	resguard.CostRecord
+	costRecord
 }
 
 // parsed is the structured form of one test-binary run.
@@ -110,12 +133,12 @@ func parse(out []byte) parsed {
 			p.Status[fmt.Sprintf("%s#%d", m[2], finished[m[2]])] = m[1]
 			continue
 		}
-		if rest, ok := strings.CutPrefix(line, resguard.CostLogPrefix); ok {
-			var rec resguard.CostRecord
+		if rest, ok := strings.CutPrefix(line, costLogPrefix); ok {
+			var rec costRecord
 			if err := json.Unmarshal([]byte(rest), &rec); err != nil {
 				continue
 			}
-			p.Samples = append(p.Samples, sample{Test: cur, Pass: max(started[cur], 1), CostRecord: rec})
+			p.Samples = append(p.Samples, sample{Test: cur, Pass: max(started[cur], 1), costRecord: rec})
 			continue
 		}
 		if cur != "" && strings.Contains(line, "RESGUARD ") {
@@ -234,7 +257,7 @@ func main() {
 }
 
 func measureFunc(res *result, raw *os.File, out, bin, dir, pkg, fn string, warmCount int, timeout time.Duration) {
-	env := []string{resguard.CostLogEnv + "=1", resguard.SampleEveryEnv + "=1"}
+	env := []string{costLogEnv + "=1", sampleEveryEnv + "=1"}
 	runArgs := func(pattern string, count int) []string {
 		return []string{"-test.run", pattern, "-test.v", fmt.Sprintf("-test.count=%d", count), "-test.timeout", timeout.String()}
 	}

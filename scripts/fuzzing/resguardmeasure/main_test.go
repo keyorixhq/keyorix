@@ -1,9 +1,55 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
 )
+
+// The command mirrors resguard's wire types because resguard is test-only; this test is
+// what keeps the mirror honest (a test file may import resguard). It fails if a field
+// is added, renamed or retagged on either side, or a constant drifts.
+func TestWireMatchesResguard(t *testing.T) {
+	if costLogPrefix != resguard.CostLogPrefix || costLogEnv != resguard.CostLogEnv || sampleEveryEnv != resguard.SampleEveryEnv {
+		t.Fatalf("constants drifted: %q %q %q vs %q %q %q", costLogPrefix, costLogEnv, sampleEveryEnv,
+			resguard.CostLogPrefix, resguard.CostLogEnv, resguard.SampleEveryEnv)
+	}
+	pairs := [][2]reflect.Type{
+		{reflect.TypeFor[resguard.CostRecord](), reflect.TypeFor[costRecord]()},
+		{reflect.TypeFor[resguard.MeterCost](), reflect.TypeFor[meterCost]()},
+	}
+	for _, p := range pairs {
+		if p[0].NumField() != p[1].NumField() {
+			t.Fatalf("%s has %d fields, mirror %s has %d", p[0], p[0].NumField(), p[1], p[1].NumField())
+		}
+		for i := range p[0].NumField() {
+			a, b := p[0].Field(i), p[1].Field(i)
+			if a.Name != b.Name || a.Tag.Get("json") != b.Tag.Get("json") {
+				t.Fatalf("field %d: %s `%s` vs %s `%s`", i, a.Name, a.Tag, b.Name, b.Tag)
+			}
+		}
+	}
+	// and a populated record survives the round trip strictly
+	in := resguard.CostRecord{Target: "t", InputLen: 3, Sampled: true, AllocSampled: true, WindowShared: true,
+		Meters: map[string]resguard.MeterCost{"alloc_bytes": {Value: 1, Ceiling: 2, Absolute: true, Advisory: true}}}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var out costRecord
+	if err := dec.Decode(&out); err != nil {
+		t.Fatalf("mirror cannot decode resguard's record: %v", err)
+	}
+	if out.Meters["alloc_bytes"] != (meterCost{Value: 1, Ceiling: 2, Absolute: true, Advisory: true}) || !out.WindowShared || out.Target != "t" {
+		t.Fatalf("round trip = %+v", out)
+	}
+}
 
 // The shape below is what `go test -v` prints for a fuzz function replayed with
 // RESGUARD_COSTLOG=1: stdout and stderr on one pipe, each seed subtest preceded by
