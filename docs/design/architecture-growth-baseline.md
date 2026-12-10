@@ -70,6 +70,33 @@ choice, so it is raised as a recommendation in the PR, not built here.
 Raise a ceiling only in the PR that causes the growth, with the reason added to
 this file. Prefer splitting the package.
 
+### Recalibration 2026-12-10 (#5300)
+
+`scripts/ci/check-growth-guards.sh` exited 1 on main (f2ab03a6c) because five packages
+had outgrown the 2026-10-27 ceilings. Decision: raise to the measured maximum plus 5%
+(rounded up), no package split in this change. The script has two global ceilings, so
+the five packages move two numbers: files 260 -> 291 (277 x 1.05) and dependents
+44 -> 58 (55 x 1.05). A ceiling still only constrains the package that sets it; the
+per-package ratchet recommended above stays open. Reasons, one per package
+(measured with `python3 scripts/ci/growth_measure.py --table dependents`, direct
+importers counted from `go list -f '{{.Imports}}'`):
+
+- `internal/core`: 277 non-test files (226 on 2026-10-27, +51): sets the files ceiling
+  (291). New code went into the package instead of a sub-package; accepted here
+  because the brief for this change is "raise, do not split".
+- `internal/secretenv`: 55 transitive dependents: 3 files, 17 direct importers. A small
+  leaf imported by many packages, so the count measures where it sits in the import
+  graph, not its size. Sets the dependents ceiling (58).
+- `internal/core/dsn`: 53 transitive dependents: 5 files, 5 direct importers
+  (`internal/core`, `internal/core/ports`, `internal/dynamic`, `server/grpc/services`,
+  `server/http/handlers`); the last four are hubs themselves, which carries the count.
+  Within 58.
+- `internal/core/ports`: 52 transitive dependents (38 on 2026-10-27): 6 files, 14 direct
+  importers; the interface package the core services share. Within 58.
+- `internal/securefiles`: 48 transitive dependents: 1 file, 9 direct importers including
+  `internal/config`, `internal/core`, `internal/crypto`, `internal/encryption`,
+  `internal/startup` and `server`. Within 58.
+
 ## Append-only ledger check: threshold evidence
 
 `scripts/ci/check-no-new-ledger.sh` warns (never fails) when a PR gains more
