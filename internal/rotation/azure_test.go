@@ -84,55 +84,55 @@ func TestAzure_TypeAndName(t *testing.T) {
 }
 
 func TestAzure_RotateNotSupported(t *testing.T) {
-	err := azureWith(&fakeAzure{}, "app-").Rotate(context.Background(), "app-123", "v")
+	err := azureWith(&fakeAzure{}, "11111111-").Rotate(context.Background(), "11111111-2222-3333-4444-555555555555", "v")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GenerateUpstream")
 }
 
 func TestAzure_GenerateUpstream_NoPriorSecrets(t *testing.T) {
 	fake := &fakeAzure{newSecret: "n3w-secret"}
-	v, err := azureWith(fake, "app-").GenerateUpstream(context.Background(), "app-123")
+	v, err := azureWith(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.NoError(t, err)
 	assert.Equal(t, "n3w-secret", v)
-	assert.Equal(t, "app-123", fake.addedFor)
+	assert.Equal(t, "11111111-2222-3333-4444-555555555555", fake.addedFor)
 	assert.Empty(t, fake.removed)
 }
 
 func TestAzure_GenerateUpstream_RemovesPriorSecrets(t *testing.T) {
 	fake := &fakeAzure{existing: []string{"kid1", "kid2"}, newSecret: "n3w"}
-	_, err := azureWith(fake, "app-").GenerateUpstream(context.Background(), "app-123")
+	_, err := azureWith(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"kid1", "kid2"}, fake.removed, "all prior secrets removed")
 }
 
 func TestAzure_GenerateUpstream_Errors(t *testing.T) {
 	t.Run("empty ref", func(t *testing.T) {
-		_, err := azureWith(&fakeAzure{}, "app-").GenerateUpstream(context.Background(), "")
+		_, err := azureWith(&fakeAzure{}, "11111111-").GenerateUpstream(context.Background(), "")
 		require.Error(t, err)
 	})
 	t.Run("ref with path metacharacters rejected", func(t *testing.T) {
 		fake := &fakeAzure{newSecret: "x"}
 		// would otherwise path-traverse to a different app despite the allowed prefix
-		_, err := azureWith(fake, "app-").GenerateUpstream(context.Background(), "app-1/../victim-2")
+		_, err := azureWith(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555/../victim-2")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "invalid application object id")
 		assert.Empty(t, fake.addedFor, "a path-shaped ref never reaches Azure")
 	})
 	t.Run("fail-closed without allowed_refs", func(t *testing.T) {
-		_, err := azureWith(&fakeAzure{}).GenerateUpstream(context.Background(), "app-123")
+		_, err := azureWith(&fakeAzure{}).GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no allowed_refs")
 	})
 	t.Run("guardrail", func(t *testing.T) {
 		fake := &fakeAzure{newSecret: "x"}
-		_, err := azureWith(fake, "app-").GenerateUpstream(context.Background(), "other-999")
+		_, err := azureWith(fake, "11111111-").GenerateUpstream(context.Background(), "99999999-2222-3333-4444-555555555555")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not permitted")
 		assert.Empty(t, fake.addedFor, "a disallowed ref never reaches Azure")
 	})
 	t.Run("add error propagates", func(t *testing.T) {
 		fake := &fakeAzure{addErr: errors.New("Forbidden")}
-		_, err := azureWith(fake, "app-").GenerateUpstream(context.Background(), "app-123")
+		_, err := azureWith(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "Forbidden")
 	})

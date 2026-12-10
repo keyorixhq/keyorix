@@ -40,8 +40,10 @@ func (w *govWorld) verifyChain() {
 	require.True(w.t, v.Valid, "the audit chain must verify: %s", v.Reason)
 }
 
-// A login whose session insert committed and then panicked deletes the undelivered
-// row even while the audit log refuses its auth.undelivered_session_revoked row.
+// A sign-in whose session insert committed and then panicked deletes the undelivered
+// row even while the audit log refuses its auth.undelivered_session_revoked row. The
+// non-transactional insert is mintLoginSession's (the invitation accept's automatic
+// sign-in); the password login commits with its row since LOGIN-OUTAGE-SALVAGE-1.
 func TestRevokeUndeliveredSession_DeleteTakesEffectAndRowIsOwedWhenAuditRefuses(t *testing.T) {
 	runSessionAuditRows(t, func(t *testing.T, w *govWorld) {
 		u := w.f.user("undelivered-owed", "")
@@ -49,7 +51,7 @@ func TestRevokeUndeliveredSession_DeleteTakesEffectAndRowIsOwedWhenAuditRefuses(
 		w.c.storage = createSessionThenFail(base, true)
 		pendingBefore := w.pending(EventUndeliveredSessionRevoked)
 		w.outage.arm(EventUndeliveredSessionRevoked)
-		_, _, err := w.c.Login(w.ctx, &LoginRequest{Username: u.Username, Password: "UserPass123!xyz-long-enough"})
+		_, err := w.c.mintLoginSession(w.ctx, u.ID, "ua", "198.51.100.9", false)
 		fired := w.outage.fired()
 		w.outage.arm("")
 		w.c.storage = base

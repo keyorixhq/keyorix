@@ -1,0 +1,1 @@
+FIX-AUDIT-OUTAGE-CONNECT-READ-1-G10-GRPC	./server/grpc/services	TestSecretService_GetSecretValue_AuditRowRefusedIsUnavailable	default-ci	pending-merge	-	gRPC GetSecretValue answered a refused secret.read row with codes.Internal. It now answers Unavailable with ErrorInfo reason audit_unavailable and the read's own message, no value (G10).

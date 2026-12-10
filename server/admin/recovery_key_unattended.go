@@ -31,6 +31,25 @@ type recoveryKeyDelivery struct {
 	outputPath string
 }
 
+// refuseContainerLocalDestination applies the ceremony's container rule to the
+// file an unattended rotate writes the key to (--recovery-key-file, or --output
+// with --recipient): in a container or pod it must be an absolute path in a
+// directory that outlives the container. It runs before the config is read and
+// before a key is generated, so a refusal changes nothing.
+func refuseContainerLocalDestination(sheetFile, outputFile string) error {
+	flag, path := "--recovery-key-file", sheetFile
+	if path == "" {
+		flag, path = "--output", outputFile
+	}
+	if path == "" || !ceremonyInContainer() {
+		return nil
+	}
+	if err := containerSheetPathAllowed(path); err != nil {
+		return fmt.Errorf("recovery-key rotate %s: %s (nothing was changed: no key was generated)", flag, containerSheetRefusal(err))
+	}
+	return nil
+}
+
 // groupedRecoveryKey is key in the form an operator types it: groups of
 // recoverykey.GroupSize symbols joined by dashes. The caller wipes the result.
 func groupedRecoveryKey(key []byte) []byte {
