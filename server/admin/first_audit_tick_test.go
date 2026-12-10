@@ -21,6 +21,10 @@ import (
 // FIX-AUDIT-VERIFY-1 verify-audit with the key reads such a trail as
 // INDETERMINATE (no_signed_trace), not VALID. The key is derived as the
 // restore's automatic verify-audit derives it (KEYORIX_MASTER_PASSWORD).
+//
+// The tick runs after the admin.init event a real install records, so its
+// checkpoint pins a head: a checkpoint signed on an empty trail pins nothing
+// and is not a signed trace (#5385).
 func serveFirstAuditTick(t testing.TB, cfg *config.Config) {
 	t.Helper()
 	serveFirstAuditTickWith(t, cfg, passphraseFrom(crypto.PassphraseSource{}))
@@ -33,6 +37,7 @@ func serveFirstAuditTickWith(t testing.TB, cfg *config.Config, passphrase master
 	key, keyID, err := deriveCheckpointKeyWith(cfg, passphrase)
 	require.NoError(t, err, "test bug: the fixture has no checkpoint key to sign its trail with")
 	defer crypto.WipeBytes(key)
+	require.NoError(t, auditAdminAction(cfg, "admin.init", "ran `keyorix-server admin init` (test fixture)"))
 
 	st, err := storage.NewStorageFactory().CreateStorage(cfg)
 	require.NoError(t, err)

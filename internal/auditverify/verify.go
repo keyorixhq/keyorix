@@ -193,6 +193,10 @@ type Result struct {
 	// signed head is still bound to the chain (a signed trace, checkSignedTrace).
 	highWaterAuthenticated bool
 	stateAuthenticated     bool
+	// checkpointHeadBound: the latest checkpoint authenticated, pins a head
+	// (HeadID != 0) and that head passed the head check (#5385). A checkpoint
+	// signed on an empty trail certifies no row and is not a signed trace.
+	checkpointHeadBound bool
 	// activeTransition is the authenticated record for the current key epoch,
 	// set by checkKeyTransitions; nil when there is none.
 	activeTransition *KeyTransition
@@ -805,6 +809,9 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 				cp.HeadID, cp.ID))
 			return nil
 		}
+		// The head is there with the signed hash, or was purged below the
+		// authenticated retention anchor (the highWaterHeadBound rule).
+		result.checkpointHeadBound = true
 	}
 
 	if result.Anchor.Present && opts.TSARoots != nil {
@@ -846,9 +853,11 @@ func highWaterHeadBound(ctx context.Context, db *DB, mark *Checkpoint, result *R
 // signedTraceAuthenticated reports whether this run authenticated anything
 // signed that certifies earlier rows: the latest checkpoint, the high-water
 // mark or the verification state row whose signed head still matches the
-// chain, or an external anchor.
+// chain, or an external anchor. Checkpoint.Authenticated alone (signature
+// valid) is not enough: a checkpoint signed on an empty trail pins no head,
+// and a kept copy of it survives a rewrite and re-chain (#5385).
 func signedTraceAuthenticated(result *Result) bool {
-	return result.Checkpoint.Authenticated || result.highWaterAuthenticated || result.stateAuthenticated ||
+	return result.checkpointHeadBound || result.highWaterAuthenticated || result.stateAuthenticated ||
 		result.ExternalAnchor.Authenticated
 }
 
