@@ -175,8 +175,19 @@ Keyorix server runs **entirely within your perimeter**:
   is a first-class deployment model, not a degraded mode.
 - All secret values encrypted at rest with AES-256-GCM (authenticated encryption,
   AAD-bound to secret identity). Envelope encryption: the data key is wrapped by a
-  key derived from an operator passphrase (PBKDF2-SHA256, 600k iterations); no
-  plaintext key material is ever written to disk.
+  key derived from an operator passphrase (PBKDF2-SHA256, 600k iterations). The
+  server's own key files (KEK salt, wrapped data key, rotation `.pending` copies,
+  TPM/KMS wrapped-key blobs) hold only wrapped or non-secret values, mode 0600, and
+  the master passphrase is never stored by Keyorix. Plaintext key material reaches
+  disk only where an operator asks for it, always on a new file that is never
+  overwritten: `admin encryption shamir-split --out-dir` writes the key shares
+  `share-N.hex` (0600; the `commitment.hex` beside them, 0644, is not secret);
+  `admin recovery-key rotate --recovery-key-file` writes the recovery sheet with the
+  plaintext recovery key (0600, refused inside the data directories; use
+  `--recipient` to get an age-encrypted key instead); `admin audit
+  export-checkpoint-key` writes the KEK-derived audit-checkpoint HMAC key (0600).
+  The `file` key provider reads a plaintext KEK that you supply and manage, and
+  refuses it when it is readable by group or others.
 - Session tokens, personal access tokens and machine tokens are stored only as
   SHA-256 hashes, never in plaintext, and API client secrets are stored hashed
   too. TOTP shared secrets cannot be hashed and are encrypted at rest.
