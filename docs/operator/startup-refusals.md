@@ -59,27 +59,25 @@ prefix names (see "How to read an entry"):
 | Exit | What refused | Log line starts with |
 |---|---|---|
 | 78 | Configuration that cannot be read or is refused | `Failed to load configuration:`, `Configuration is invalid:` |
-| 78 | Key, secret-file, SCIM-token and file-permission refusals; the master passphrase missing or wrong; a key consistency check; a KMS that answered "no" | `startup validation:`, `transport security:`, the refusal's own name, `failed to initialize core service:` |
+| 78 | Key, secret-file, SCIM-token and file-permission refusals; a relative key path used from another directory than the config's; the master passphrase missing or wrong; a key consistency check; a KMS that answered "no" | `startup validation:`, `transport security:`, `Refusing to start: storage.encryption.dek_path ... is relative`, the refusal's own name, `failed to initialize core service:` |
 | 78 | A database login the database refused; an undeclared transaction-mode pooler; a PostgreSQL `session_replication_role` other than `origin`; two live projects whose names fold to the same value (the `projects.name_folded` backfill) | the driver's error, `failed to initialize core service: failed to initialize storage:` |
 | 78 | A `KEYORIX_BOOTSTRAP_TOKEN` shorter than 32 characters | `failed to initialize core service: bootstrap token:` |
 | 75 | A KMS, its sign-in endpoint or a remote database that did not answer, or answered 5xx or throttling | `failed to connect to postgres:`, `connect to postgres for server-presence check:`, `startup validation:`, `failed to initialize core service:` |
 | 75 | The DEK lock is held by another process (a second server, or a rotation) | `failed to initialize core service: ... another process already holds the DEK lock` |
-| 1 | Everything else: a relative key path used from another directory than the config's, the FIPS self-test, logging or memory-hardening setup, a listener port in use, a Postgres connection that fails the TLS check or is closed during login, the server-presence lock held by an admin command, `single_writer` refusals, a lock lost while running | `Refusing to start:`, `Failed to set up logging`, `HTTP server error:`, `single_writer:` |
+| 1 | Everything else: the FIPS self-test, logging or memory-hardening setup, a listener port in use, a Postgres connection that fails the TLS check or is closed during login, the server-presence lock held by an admin command, `single_writer` refusals, a lock lost while running | `Refusing to start:`, `Failed to set up logging`, `HTTP server error:`, `single_writer:` |
 
-Three refusals do not follow their class, so check them before you automate on the status.
+Two refusals do not follow their class, so check them before you automate on the status.
 The DEK lock refusal is 75 although the hint line under it talks about a KMS or database:
 restarting after the other process exits is the right action, and under systemd the unit
-retries it. The relative key path refusal (`Refusing to start: storage.encryption.dek_path
-... is relative ...`) and the FIPS 140-only self-test refusal (`Refusing to start: fips140
-self-test failed on ...`) are operator fixes that exit 1 today, because `server/main.go` ends
-both with `log.Fatalf` and not with `bootFatal(operatorFix(...))`. A unit that stops on 78
-therefore keeps retrying them every `RestartSec` until the working directory or the paths are
-fixed (relative key path), or until the build or the `GODEBUG` setting is changed (FIPS).
+retries it. The FIPS 140-only self-test refusal (`Refusing to start: fips140 self-test failed
+on ...`) is an operator fix that exits 1 today, because `server/main.go` ends it with
+`log.Fatalf` and not with `bootFatal(operatorFix(...))`. A unit that stops on 78 therefore keeps
+retrying it every `RestartSec` until the build or the `GODEBUG` setting is changed.
 
-**Open decision (not made yet):** whether those two should exit 78 like the other
+**Open decision (not made yet):** whether the FIPS refusal should exit 78 like the other
 operator-fix refusals. This page describes what the code does now; if the decision is yes, the
-exit codes change in a separate code change and this paragraph and the matching entries in the
-status-1 row above are removed with it. Until then treat both as exit 1.
+exit code changes in a separate code change and this paragraph and the matching entry in the
+status-1 row above are removed with it. Until then treat it as exit 1.
 
 `keyorix-server admin <command>` exits 1 for a failure unless its entry says otherwise. The
 exceptions: the `session_replication_role` refusal exits 78 there as it does at boot (`admin

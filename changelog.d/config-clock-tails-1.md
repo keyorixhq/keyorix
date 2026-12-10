@@ -3,3 +3,6 @@
 
 ### Testing
 - **Secret expiry and access-schedule checks use the core clock.** `unexpiredSecret` and `checkSecretAccessScheduleWith` read `c.now()` instead of the wall clock, so the fake clock reaches them. `TestInjectedClockDecidesSecretExpiry` and `TestInjectedClockDecidesSecretSchedule` replace the two `TestSeamGap_*` tests and fail when either check reads the wall clock.
+
+### Documentation
+- **The startup-refusals pages say the relative-key-path refusal exits 78.** The server has exited 78 for a start from another directory than the config's since #5297, which the pages still listed under exit 1. Proven by `TestBootExitCodes_OperatorFixIs78` (case "started from another directory than the config's").
