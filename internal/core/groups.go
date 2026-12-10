@@ -470,6 +470,39 @@ func (c *KeyorixCore) AddUserToGroupGlobal(ctx context.Context, actorID uint, ac
 	return c.AddUserToGroup(ctx, actorID, actorIsMachine, userID, groupID, 0)
 }
 
+// addUserToGroupSSOGrant is the group-membership twin of
+// assignUserRoleSystemGrant (rbac_management.go): the global membership SSO
+// group reconciliation adds (reconcileSSOGroupAdditions, sso.go), committed with
+// its group.member_added row or not at all (FIX-AUDIT-OUTAGE-SSO-GRANTS-1, G3;
+// ADR-112 Amendment 9 rule 1). The authorization root is the admin-configured
+// group-name match and the IdP's verified assertion, not the logging-in user's
+// roles.assign authority, so AddUserToGroup's route gates and granter ceiling
+// do not apply; the caller has already refused an admin-conferring group.
+// actorID is the logging-in user, as for the mapped role grants. It takes the
+// same locks as AddUserToGroup's write (the user's named lock, the group's key,
+// the user's row) so a concurrent grant to the group serializes with it.
+//
+// Not changed here: like the direct storage write it replaces, it applies
+// neither the separation-of-duties set check nor the membership domain
+// allowlist that AddUserToGroup runs for an authenticated actor.
+func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupID uint) error {
+	return c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
+		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			if err := lockNamedKeysInTxOn(ctx, tx, sodGrantLockKey("group", groupID)); err != nil {
+				return err
+			}
+			if err := lockUserRowsOn(ctx, tx, userID); err != nil {
+				return err
+			}
+			if err := tx.AddUserToGroup(ctx, userID, groupID, 0); err != nil {
+				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			}
+			c.logGroupMemberAddedOn(ctx, tgt, userID, userID, groupID)
+			return nil
+		})
+	})
+}
+
 // RemoveUserFromGroup removes a user from a group at the given projectID scope.
 // See AddUserToGroup for actorID semantics. It refuses to remove a user whose
 // global admin-tier authority comes solely from this group's role grant when no
