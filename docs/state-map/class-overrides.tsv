@@ -51,7 +51,7 @@ cli	keyorix machine reactivate	D	machine_lifecycle.go:49-65: two read helpers th
 cli	keyorix machine suspend	D	machine_lifecycle.go:49-65: same shape, exactly one mutating call.
 cli	keyorix rbac assign-role	D	rbac.go:251-308: four read helpers build one request body; exactly one mutating call, AssignUserRoleWithResponse.
 cli	keyorix rbac assign-role-to-group	D	rbac_group_roles.go:87-144: read helpers build one body; exactly one mutating call, AssignRoleToGroupWithResponse.
-cli	keyorix recovery-key rotate	C	recovery_key.go:76-240: primary write store.SetRecoveryKeyRecord commits first, with --recipient/--output validated/reserved beforehand so failures there leave the OLD key valid; notifyAllAdmins and recordAdminAction afterward are explicitly-commented best-effort trailing side effects whose errors are only logged.
+cli	keyorix recovery-key rotate	C	recovery_key.go runRotateRecoveryKey: the new key is delivered first (terminal ceremony in recovery_key_ceremony.go; --recovery-key-file sheet or --recipient ciphertext in recovery_key_unattended.go, written, synced and read back) and store.SetRecoveryKeyRecord is the one primary write, made only after the delivery, so a failed or interrupted delivery leaves the OLD key valid and a failed write removes the file this run wrote; notifyAllAdmins and recordAdminAction afterward are explicitly-commented best-effort trailing side effects whose errors are only logged.
 cli	keyorix risk add	D	risk.go:92-136 makes exactly one mutating call.
 cli	keyorix risk approve	D	risk.go:140-167 makes exactly one mutating call.
 cli	keyorix risk list	D	risk.go:47-86 is fully read-only.

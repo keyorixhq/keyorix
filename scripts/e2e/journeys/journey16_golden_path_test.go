@@ -30,7 +30,9 @@ package journeys
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -177,11 +179,7 @@ func TestJourney_GoldenPath(t *testing.T) {
 	// workaround of stopping the server first, same as a real runbook would).
 	s.Close()
 
-	keyOut, err := harness.RunAdminCmd(serverBin, s.Dir, s.Env, "recovery-key", "rotate", "--config", s.ConfigPath)
-	if err != nil {
-		t.Fatalf("admin recovery-key rotate: %v\n%s", err, keyOut)
-	}
-	recoveryKey := parseRecoveryKey(t, keyOut)
+	recoveryKey := rotateRecoveryKey(t, serverBin, s)
 
 	recoverOut, err := runAdminRecoverAdmin(serverBin, s.Dir, s.Env, s.ConfigPath, n16AdminEmail, recoveryKey)
 	if err != nil {
@@ -206,20 +204,31 @@ func TestJourney_GoldenPath(t *testing.T) {
 }
 
 var (
-	recoveryKeyRe     = regexp.MustCompile(`(?m)^\s*([A-Z0-9]{3,}(?:-[A-Z0-9]{2,}){4,})\s*$`)
-	oneTimePasswordRe = regexp.MustCompile(`(?s)One-time password[^\n]*\n\s*(\S+)\n`)
+	recoverySheetKeyRe = regexp.MustCompile(`Recovery key:\n\s+(\S+)\n\s+(\S+)\n`)
+	oneTimePasswordRe  = regexp.MustCompile(`(?s)One-time password[^\n]*\n\s*(\S+)\n`)
 )
 
-// parseRecoveryKey extracts the dash-grouped recovery key from `admin
-// recovery-key rotate`'s stdout -- shown exactly once, same shape as a
-// machine token (ADR text, "shown once and cannot be recovered later").
-func parseRecoveryKey(t *testing.T, out string) string {
+// rotateRecoveryKey runs `admin recovery-key rotate --recovery-key-file` and
+// returns the new key as one line, read back from the recovery sheet. A
+// journey has no terminal, where rotate prints no key and refuses to run
+// without a destination for it. The sheet is written outside the server's
+// directory (rotate refuses its data directories).
+func rotateRecoveryKey(t *testing.T, serverBin string, s *harness.Server) string {
 	t.Helper()
-	m := recoveryKeyRe.FindStringSubmatch(out)
-	if m == nil {
-		t.Fatalf("could not find a dash-grouped recovery key in `admin recovery-key rotate` output:\n%s", out)
+	sheet := filepath.Join(t.TempDir(), "recovery-sheet.txt")
+	out, err := harness.RunAdminCmd(serverBin, s.Dir, s.Env, "recovery-key", "rotate", "--config", s.ConfigPath, "--recovery-key-file", sheet)
+	if err != nil {
+		t.Fatalf("admin recovery-key rotate --recovery-key-file: %v\n%s", err, out)
 	}
-	return m[1]
+	body, err := os.ReadFile(sheet) // #nosec G304 -- this test's own temp file
+	if err != nil {
+		t.Fatalf("read the recovery sheet: %v", err)
+	}
+	m := recoverySheetKeyRe.FindSubmatch(body)
+	if m == nil {
+		t.Fatal("no recovery key in the recovery sheet")
+	}
+	return string(m[1]) + string(m[2])
 }
 
 // parseOneTimePassword extracts the one-time password from `admin

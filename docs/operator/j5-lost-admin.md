@@ -42,24 +42,28 @@ still works, but the command prints a `WARNING` on stderr and carries on. A malf
 refused before anything changes, so the old key stays valid. Decrypt with `age -d -i <identity file> <output>`
 (age 1.3 or newer for hybrid identities).
 
+On a terminal the command shows the key with its key id, offers to save a printable recovery
+sheet, clears the screen and asks for one group of the key back from the copy you stored. The
+key is stored only after that check; ending the command any other way changes nothing.
+
+**Without a terminal** (a script, a pipe, CI, `ssh host <command>` without `-t`) the command never
+prints the key and refuses unless you say where the key goes:
+
+```bash
+keyorix-server admin recovery-key rotate --config ./keyorix.yaml --recovery-key-file /mnt/usb/keyorix-recovery-sheet.txt
+```
+
 Expected:
 
 ```
-Recovery key generated (generation 1).
-
-=====================================================================
-  RECORD THIS KEY NOW -- it is shown exactly once and cannot be
-  recovered later. Store it offline (password manager, sealed
-  envelope) -- NOT in this terminal's scrollback or a log file.
-
-  XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XX
-=====================================================================
-
-On a local-KEK-file install (storage.encryption.key_provider.type: file or unset), this key does not protect your secrets from host root -- it protects your admin account from anyone who is not you.
+Recovery key stored (key id RK-1A2B3C4D, generation 1). Recovery sheet: /mnt/usb/keyorix-recovery-sheet.txt
 ```
 
-(`XXXXX-...` stands for the real key: eleven groups, the last one two characters long.) The
-final line is the command's own wording. Running this command again
+The sheet is a new file with mode 0600 (an existing path is refused, and so is a path inside one
+of the server's data directories); the key is on the two lines after `Recovery key:`. Print it
+or move it to offline storage and delete the file. `--recipient` works without a terminal too,
+and cannot be combined with `--recovery-key-file`. If the sheet or the encrypted key cannot be
+written, nothing is stored and the previous key still works. Running this command again
 replaces the key; the old one stops working immediately.
 
 **SSO-managed administrators.** If every administrator is provisioned by an identity

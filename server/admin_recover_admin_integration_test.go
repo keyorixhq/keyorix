@@ -118,11 +118,10 @@ func TestAdminRecoverAdmin_FullFlow_SQLite(t *testing.T) {
 
 	bootstrapAdminViaHTTP(t, bin, dir, env, pinFreeHTTPPort(t, dir), "recoveryadmin", "recover-admin-e2e@example.com", "InitialPassw0rd!")
 
-	keyOut, err := runAdmin(t, bin, dir, env, "recovery-key", "rotate", "--config", "./keyorix.yaml")
+	keyOut, key, err := rotateToSheet(t, bin, dir, env)
 	if err != nil {
 		t.Fatalf("recovery-key rotate failed: %v\n%s", keyOut, err)
 	}
-	key := groupedRecoveryKeyForm.FindString(keyOut)
 	if key == "" {
 		t.Fatalf("expected a grouped recovery key in rotate output, got:\n%s", keyOut)
 	}
