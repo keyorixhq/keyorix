@@ -24,9 +24,9 @@
 // NOT covered (stated, not implied): fields read in components or hooks rather than in the
 // service function named in a SOURCES entry; reads through destructuring or an alias of the
 // root (the extractor asserts the reads it must find, so a refactor cannot make it vacuous);
-// string formats / enums / nullability / optionality; GET /projects/{id}/members
-// (see UNGUARDED, with the reason); request bodies other than the
-// include_value query parameter.
+// string formats / enums / nullability / optionality; request bodies other than the
+// include_value query parameter. UNGUARDED lists reads the guard skips, with the
+// reason; it is currently empty.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
