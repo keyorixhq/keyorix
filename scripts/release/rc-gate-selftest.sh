@@ -15,8 +15,13 @@
 #      skips a sub-leg is PASS with the SKIP in the detail;
 #   4. the REAL verify-release.sh on a fixture directory missing assets fails the gate;
 #   5. fetch_asset and pick_previous on their own (reuse, --refresh, partial file, bad name);
-#   6. --check-result accepts the green TSV and refuses a FAIL, a SKIP, a missing leg, another
-#      candidate and a file that is not a gate result.
+#   6. --check-result accepts the green TSV (with its hooks line rewritten to "none": this selftest
+#      can only run through hooks, a real run has none) and refuses a FAIL, a SKIP, a missing leg,
+#      another candidate and a file that is not a gate result;
+#   7. a result that cannot lie (F-09/F-10): every hook that was set is recorded with its value, the
+#      candidate's checksums.txt SHA-256 is recorded, --check-result refuses a result made through
+#      any hook, one with no hooks line or no well-formed checksum line, and (--checksums FILE) one
+#      whose recorded checksum differs from the published checksums.txt.
 #
 # Usage: scripts/release/rc-gate-selftest.sh   (exit 0 = all cases green)
 set -euo pipefail
@@ -302,23 +307,31 @@ rc=0
 check "pick_previous: a final candidate gets the next lower release, the oldest has none (exit $rc)" "$rc"
 
 # --- 6. --check-result -------------------------------------------------------------------------------
-GREEN="$WORK/dir-green/rc-gate-result.tsv"
-chk() { # [--allow-skip] FILE [CANDIDATE]
+HOOKED="$WORK/dir-green/rc-gate-result.tsv" # made through the fixture hooks, as every selftest run is
+# clean_of FILE OUT: what a real run (no test hook set) would have written, so the accept/refuse
+# cases below test --check-result alone; the hooks line is the only thing that differs
+clean_of() { awk -F'\t' 'BEGIN { OFS = "\t" } /^# hooks/ { print "# hooks", "none"; next } { print }' "$1" >"$2"; }
+GREEN="$WORK/green-clean.tsv"
+clean_of "$HOOKED" "$GREEN"
+chk() { # [--allow-skip] [--checksums FILE] FILE [CANDIDATE]
     local -a pre=()
     if [ "$1" = "--allow-skip" ]; then pre=(--allow-skip); shift; fi
-    "$GATE" ${pre[@]+"${pre[@]}"} --check-result "$@" >/dev/null 2>&1
+    if [ "$1" = "--checksums" ]; then pre+=(--checksums "$2"); shift 2; fi
+    "$GATE" ${pre[@]+"${pre[@]}"} --check-result "$@" >"$WORK/chk.out" 2>"$WORK/chk.err"
 }
 rc=0
-chk "$GREEN" "$CAND" || rc=1
-check "--check-result accepts the green result for its candidate" "$rc"
+chk "$GREEN" "$CAND" || { cat "$WORK/chk.err"; rc=1; }
+check "--check-result accepts a result made without test hooks for its candidate" "$rc"
 
 rc=0
-chk "$WORK/dir-red-drill/rc-gate-result.tsv" "$CAND" && rc=1
+clean_of "$WORK/dir-red-drill/rc-gate-result.tsv" "$WORK/red-clean.tsv"
+chk "$WORK/red-clean.tsv" "$CAND" && rc=1
 check "--check-result refuses a result with a FAIL" "$rc"
 
 rc=0
-chk "$WORK/dir-skip-pg/rc-gate-result.tsv" "$CAND" && rc=1
-chk --allow-skip "$WORK/dir-skip-pg/rc-gate-result.tsv" "$CAND" || rc=1
+clean_of "$WORK/dir-skip-pg/rc-gate-result.tsv" "$WORK/skip-clean.tsv"
+chk "$WORK/skip-clean.tsv" "$CAND" && rc=1
+chk --allow-skip "$WORK/skip-clean.tsv" "$CAND" || rc=1
 check "--check-result refuses a SKIP unless --allow-skip" "$rc"
 
 rc=0
@@ -329,6 +342,52 @@ check "--check-result refuses a result that lacks a leg" "$rc"
 rc=0
 chk "$GREEN" v9.9.9 && rc=1
 check "--check-result refuses a result made for another candidate" "$rc"
+
+# F-09/F-10: a result must say what it was produced with, and refuse what it cannot vouch for
+rc=0
+chk "$HOOKED" "$CAND" && { echo "  the hooked result was accepted"; rc=1; }
+grep -q 'RC_GATE_ASSET_BASE' "$WORK/chk.err" || { echo "  refusal does not name the hook"; rc=1; }
+check "--check-result refuses a result made through test hooks (F-10: ASSET_BASE + VERIFY_SCRIPT redirect)" "$rc"
+
+rc=0
+hl=$(grep '^# hooks' "$HOOKED" || true)
+for h in RC_GATE_ASSET_BASE RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_RELEASES_JSON; do
+    case $hl in *"$h="*) ;; *) echo "  $h not in: $hl"; rc=1 ;; esac
+done
+gate hook-args RC_GATE_VERIFY_ARGS=--skip-images -- "$CAND" "$PREV"
+grep '^# hooks' "$TSV" | grep -q 'RC_GATE_VERIFY_ARGS=--skip-images' || { echo "  VERIFY_ARGS not recorded"; rc=1; }
+check "the result records every hook that was set, with its value" "$rc"
+
+rc=0
+for h in RC_GATE_API_BASE RC_GATE_REPO; do
+    gate "hook-$h" "$h=other/repo" -- "$CAND" "$PREV"
+    grep '^# hooks' "$TSV" | grep -q "$h=" || { echo "  $h not recorded"; rc=1; }
+done
+check "the result records RC_GATE_API_BASE and a non-default RC_GATE_REPO too" "$rc"
+
+rc=0
+sed '/^# hooks/d' "$GREEN" >"$WORK/no-hooks-line.tsv"
+chk "$WORK/no-hooks-line.tsv" "$CAND" && rc=1
+check "--check-result refuses a result with no hooks line (fail closed: an old or edited file)" "$rc"
+
+rc=0
+want=$(sha256_of "$WORK/assets/$CAND/checksums.txt")
+grep -q "^# checksums-sha256	$want\$" "$HOOKED" || { echo "  recorded: $(grep '^# checksums-sha256' "$HOOKED")"; rc=1; }
+check "the result records the SHA-256 of the candidate's checksums.txt" "$rc"
+
+rc=0
+chk --checksums "$WORK/assets/$CAND/checksums.txt" "$GREEN" "$CAND" || { cat "$WORK/chk.err"; rc=1; }
+{ cat "$WORK/assets/$CAND/checksums.txt"; echo "0000  extra"; } >"$WORK/other-checksums.txt"
+chk --checksums "$WORK/other-checksums.txt" "$GREEN" "$CAND" && { echo "  another checksums.txt was accepted"; rc=1; }
+chk --checksums "$WORK/no-such-file" "$GREEN" "$CAND" && { echo "  a missing checksums file was accepted"; rc=1; }
+check "--check-result --checksums FILE accepts the same checksums.txt, refuses another or a missing one" "$rc"
+
+rc=0
+sed '/^# checksums-sha256/d' "$GREEN" >"$WORK/no-sum.tsv"
+chk "$WORK/no-sum.tsv" "$CAND" && rc=1
+awk -F'\t' 'BEGIN { OFS = "\t" } /^# checksums-sha256/ { $2 = "nothex" } { print }' "$GREEN" >"$WORK/bad-sum.tsv"
+chk "$WORK/bad-sum.tsv" "$CAND" && rc=1
+check "--check-result refuses a result without a (well-formed) candidate checksum" "$rc"
 
 rc=0
 printf 'leg\tstatus\tdetail\nupgrade.sqlite\tPASS\tx\n' >"$WORK/not-a-result.tsv"
