@@ -194,6 +194,18 @@ cd dist && sha256sum --check --quiet checksums.txt && cd ..   # macOS: shasum -a
 ./dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) --version  # version, commit, build date (commit date), go
 ```
 
+**Read the claims back from the binaries** (F-17). Each SBOM's module set must equal what its
+binary links, and the trust keys embedded in the binaries must equal `deploy/trust`:
+
+```sh
+scripts/release/binary-readback.sh keys dist/keyorix-server_$(go env GOOS)_$(go env GOARCH)
+scripts/release/binary-readback.sh sbom dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) dist/keyorix-server_$(go env GOOS)_$(go env GOARCH)_sbom.cdx.json
+```
+
+Run `sbom` once per binary that runs on the build host (cross-compiled binaries report their
+modules too: `go version -m` reads any Go binary). `scripts/release/binary-readback.sh
+--self-test` calibrates both comparisons against a native build.
+
 The server takes `--version` (there is no `version` subcommand). The CLI prints the
 version only: commit and date are not stamped into it (by design, see the Makefile
 `CLI_VERSION_LDFLAGS` comment).
