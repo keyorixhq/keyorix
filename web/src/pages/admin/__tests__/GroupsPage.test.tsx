@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within, act } from '../../../test/test-utils';
 import { GroupsPage } from '../GroupsPage';
+import { GROUP_SHARED_SECRETS_CAP } from '../../../services/rbac';
 
 const mocks = vi.hoisted(() => ({
     createMutate: vi.fn(),
@@ -682,7 +683,7 @@ describe('GroupsPage — shared secrets', () => {
         const dialog = screen.getByRole('dialog');
         expect(within(dialog).getByText('db-password')).toBeInTheDocument();
         expect(within(dialog).getByRole('alert')).toHaveTextContent(
-            'Showing the secrets behind the first 10000 shares; this group has more.'
+            `Showing the secrets behind the first ${GROUP_SHARED_SECRETS_CAP} shares; this group has more.`
         );
     });
 
