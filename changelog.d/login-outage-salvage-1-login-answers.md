@@ -33,3 +33,6 @@
   `TestConnectRead_AuditRowRefused_WithholdsTheValue` and
   `TestConnectRead_AuditUp_ReturnsTheValueWithOneRow`; the faultops sweep now drives
   `REST POST /api/v1/connect/{name}/secret:read` (`ops_connect_read_test.go`).
+- `TestVerifyMFA_RecoveryRowRefusedIsIdenticalToAWrongCode`: the recovery-code leg of the #5098
+  byte-identical answer (a correct recovery code whose `mfa.recovery_used` row is refused answers
+  like a wrong code and leaves no session).
