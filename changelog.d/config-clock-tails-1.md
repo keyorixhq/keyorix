@@ -4,6 +4,8 @@
 ### Testing
 - **Secret expiry and access-schedule checks use the core clock.** `unexpiredSecret` and `checkSecretAccessScheduleWith` read `c.now()` instead of the wall clock, so the fake clock reaches them. `TestInjectedClockDecidesSecretExpiry` and `TestInjectedClockDecidesSecretSchedule` replace the two `TestSeamGap_*` tests and fail when either check reads the wall clock.
 
+- **`Load` refuses an unsafe config file path.** `Load` already reads the file through the guarded open (`securefiles.SafeReadFile`); `TestLoadRefusesUnsafeConfigFile` pins it: a FIFO is refused without blocking and a symlinked config is refused.
+
 ### Fixed
 - **A risk exception's `created_at` is stored in UTC.** On a host whose clock carries a non-UTC zone the SQLite text was written with the host offset, unlike every other timestamp column. The core clock is unchanged; the write converts. Guarded by `TestCreateRiskExceptionStoresCreatedAtAsUTC` (run in a `TZ=Asia/Tokyo` subprocess).
 
