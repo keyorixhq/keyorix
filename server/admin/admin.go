@@ -124,6 +124,20 @@ func adminExitCode(err error) int {
 // block deployment shape the plain server boots against; a CLI command
 // reached through a *different* binary is not this caller.
 func loadConfig() (*config.Config, error) {
+	return loadConfigOpts(false)
+}
+
+// loadConfigForRestore is loadConfig for `admin restore`, which tolerates a
+// metrics_token_file that does not exist yet. The documented Compose restore
+// runs on a wiped host as a one-off container, which skips the entrypoint's
+// secure-files init, so the token file the shipped config names has not been
+// generated; restore never serves /metrics. A file that exists still has to pass
+// the permission check.
+func loadConfigForRestore() (*config.Config, error) {
+	return loadConfigOpts(true)
+}
+
+func loadConfigOpts(tolerateAbsentMetricsToken bool) (*config.Config, error) {
 	cfg, err := config.Load(configPathFlag)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
@@ -133,7 +147,11 @@ func loadConfig() (*config.Config, error) {
 	}
 	// The same *_FILE permission policy the server applies at boot, so an admin
 	// command fails early on a file the server would refuse to start with.
-	if _, err := cfg.EnforceSecretFilePermissions(); err != nil {
+	enforce := cfg.EnforceSecretFilePermissions
+	if tolerateAbsentMetricsToken {
+		enforce = func() (bool, error) { return enforceSkippingAbsentMetricsToken(cfg) }
+	}
+	if _, err := enforce(); err != nil {
 		return nil, fmt.Errorf("secret file security: %w", err)
 	}
 	// server/main.go's boot path always calls this before touching storage;
@@ -147,6 +165,25 @@ func loadConfig() (*config.Config, error) {
 		return nil, fmt.Errorf("failed to initialize i18n: %w", err)
 	}
 	return cfg, nil
+}
+
+// enforceSkippingAbsentMetricsToken runs cfg.EnforceSecretFilePermissions with
+// each metrics_token_file that does not exist left out of the check, then puts
+// the configured path back unchanged. Only absence is tolerated: a token file
+// that exists is judged by the normal owner + mode rule, and every other secret
+// file is checked as before.
+func enforceSkippingAbsentMetricsToken(cfg *config.Config) (bool, error) {
+	for _, inst := range []*config.ServerInstanceConfig{&cfg.Server.HTTP, &cfg.Server.GRPC} {
+		path := inst.MetricsTokenFile
+		if path == "" {
+			continue
+		}
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			inst.MetricsTokenFile = ""
+			defer func() { inst.MetricsTokenFile = path }()
+		}
+	}
+	return cfg.EnforceSecretFilePermissions()
 }
 
 // keyDirLockEmergencySQL lists the backends holding the server-presence lock

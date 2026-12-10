@@ -169,7 +169,7 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// #4249: before any check opens a key file through a relative key path, refuse
 	// a start from another directory than the config's (the path would name other files).
 	if err := cfg.Storage.Encryption.CheckRelativeKeyPathBase("."); err != nil {
-		log.Fatalf("Refusing to start: %v", err)
+		bootFatal(operatorFixWith("Refusing to start", err))
 	}
 
 	// Run the file-permission / encryption-key / database-reachability checks that were
