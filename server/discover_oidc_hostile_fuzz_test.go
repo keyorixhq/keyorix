@@ -39,7 +39,9 @@ func discoveryOracle(issuer string, status int, d *oidcDiscovery) string {
 		return "accepted a discovery response with HTTP status " + http.StatusText(status)
 	case d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "":
 		return "accepted a discovery document with a missing endpoint"
-	case d.Issuer != "" && strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/"):
+	case d.Issuer == "":
+		return "accepted a discovery document with no issuer"
+	case strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/"):
 		return "accepted a discovery document for issuer " + d.Issuer
 	}
 	jwks, err := url.Parse(d.JWKSURI)
@@ -175,6 +177,7 @@ func TestDiscoveryOracle_RedProof(t *testing.T) {
 		"error status":        {500, func(d oidcDiscovery) oidcDiscovery { return d }},
 		"missing endpoint":    {200, func(d oidcDiscovery) oidcDiscovery { d.TokenEndpoint = ""; return d }},
 		"other issuer":        {200, func(d oidcDiscovery) oidcDiscovery { d.Issuer = "https://evil.test"; return d }},
+		"no issuer":           {200, func(d oidcDiscovery) oidcDiscovery { d.Issuer = ""; return d }},
 		"jwks other host":     {200, func(d oidcDiscovery) oidcDiscovery { d.JWKSURI = "http://evil.test/jwks"; return d }},
 		"jwks userinfo trick": {200, func(d oidcDiscovery) oidcDiscovery { d.JWKSURI = "http://127.0.0.1:9@evil.test/jwks"; return d }},
 		"jwks lookalike":      {200, func(d oidcDiscovery) oidcDiscovery { d.JWKSURI = "http://127.0.0.1.evil.test/jwks"; return d }},
