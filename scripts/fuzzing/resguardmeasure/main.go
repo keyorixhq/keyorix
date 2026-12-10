@@ -328,7 +328,7 @@ func discover(root string) ([]*budgetFile, error) {
 		if filepath.Base(filepath.Dir(path)) != "testdata" || !strings.HasPrefix(d.Name(), "resguard") || !strings.HasSuffix(d.Name(), ".json") {
 			return nil
 		}
-		data, err := os.ReadFile(path) // #nosec G304 -- walking the repository's own testdata
+		data, err := os.ReadFile(path) // #nosec G304 G122 -- walking the repository's own testdata with a hand-run dev tool; nothing races it
 		if err != nil {
 			return err
 		}
@@ -371,7 +371,7 @@ func listFuzz(bin, dir string) []string {
 func runBin(bin, dir string, env, args []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- a binary this command just compiled
+	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- a binary this command just compiled // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- bin is the test binary this hand-run measurement tool just built; no remote input reaches it
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	var buf bytes.Buffer
