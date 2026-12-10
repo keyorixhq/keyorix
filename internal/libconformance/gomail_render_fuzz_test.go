@@ -7,11 +7,12 @@ import (
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
-	"regexp"
 	"strings"
 	"testing"
 
 	gomail "github.com/wneessen/go-mail"
+
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/quirks"
 )
 
 // FuzzGoMailRenderRoundTrip pins what keyorix relies on when wneessen/go-mail renders a
@@ -30,7 +31,7 @@ import (
 //   - O3 SUBJECT: the Subject header decodes (RFC 2047) back to the subject, up to
 //     folding whitespace (runs of space/tab compare as one space, ends trimmed).
 //     Plain-ASCII subjects that themselves look like encoded words are a named
-//     exception (xmailEncodedWordLookalike): mime.WordEncoder leaves them unencoded,
+//     exception (quirks.EncodedWordLookalike): mime.WordEncoder leaves them unencoded,
 //     so a reader decodes them. That is a display-spoofing limit, not an injection.
 //   - O4 BODY: the quoted-printable body decodes back to the body, with every line
 //     break as CRLF.
@@ -83,35 +84,9 @@ var newGoMailMsg = func(rcpt, subject, body string) (*gomail.Msg, error) {
 
 type goMailBuilder func(rcpt, subject, body string) (*gomail.Msg, error)
 
-// xmailEncodedWordLookalike matches any string that looks like an RFC 2047 encoded word
-// (=?charset?encoding?encoded-text?=). The encoded-text field may contain spaces
-// (a malformed encoded word); mime.WordDecoder will attempt to parse it and may fail
-// (e.g. "mime: unhandled charset """). That failure is not an injection — the oracle
-// comment explicitly says "which may decode it or, for an unknown charset, fail to.
-// Neither is an injection, so O3 does not judge it." The encoded-text field is `.*?` (not
-// `[^?]*`): mime.WordDecoder ends the word at the first "?=", so '?' inside the text is
-// legal and malformed variants like `=??q? ?=` and `=??q???=` are skipped too
-// (fuzz-corpus#198, same fix as the setup-link MIME oracle, keyorix#4746).
-var xmailEncodedWordLookalike = regexp.MustCompile(`=\?[^?]*\?[bBqQ]\?.*?\?=`)
-
-var foldingWS = regexp.MustCompile(`[ \t]+`)
-
-func normFolding(s string) string { return strings.TrimSpace(foldingWS.ReplaceAllString(s, " ")) }
-
-// xmailStdlibCannotRoundTripAddress reports whether the To header is exactly what net/mail
-// formats for want and net/mail itself cannot parse that text back (golang/go#80592). It is
-// false for any header the standard library can read, and for any header that differs from
-// the library's own rendering.
-func xmailStdlibCannotRoundTripAddress(want *mail.Address, header string) bool {
-	if want == nil || !strings.Contains(want.Name, `\`) {
-		return false
-	}
-	if header != want.String() {
-		return false
-	}
-	_, err := mail.ParseAddress(header)
-	return err != nil
-}
+// The known library quirks this oracle accepts (encoded-word lookalikes, the net/mail
+// backslash display name, go-mail folding, the quoted-printable stale CR) are the shared
+// table internal/fuzzutil/quirks; add or retire one there, not here.
 
 func checkGoMailRender(t *testing.T, rcpt, subject, body string, build goMailBuilder) {
 	t.Helper()
@@ -152,7 +127,7 @@ func checkGoMailRender(t *testing.T, rcpt, subject, body string, build goMailBui
 		if len(line) == 0 {
 			inHeader = false
 		}
-		if len(line) > 998 && !(inHeader && unbreakableHeaderLine(line)) {
+		if len(line) > 998 && !(inHeader && quirks.UnbreakableHeaderLine(line)) {
 			t.Fatalf("O5 FRAMING: %d-octet line (limit 998)\n rcpt=%q subject=%q body=%q\n line=%.120q...", len(line), rcpt, subject, body, line)
 		}
 	}
@@ -168,20 +143,28 @@ func checkGoMailRender(t *testing.T, rcpt, subject, body string, build goMailBui
 
 	// O2 address.
 	tos, err := msg.Header.AddressList("To")
-	if err != nil && xmailStdlibCannotRoundTripAddress(wantRcpt, msg.Header.Get("To")) {
-		// golang/go#80592: net/mail.Address.String Q-encodes a display name holding a
-		// backslash with the backslash left raw, which AddressList then rejects. The header
-		// is exactly what the standard library itself formats, so this is its defect, not
-		// go-mail's. Only this exact shape is waived; O1 still pins the header set. Same
-		// waiver as stdlibCannotRoundTripAddress in internal/delivery/setup_link_mime_fuzz_test.go
-		// (keep the two in step).
+	if err != nil && quirks.StdlibCannotRoundTripAddress(wantRcpt, msg.Header.Get("To")) {
+		// STDLIB-ADDRESS-BACKSLASH (golang/go#80592): net/mail.Address.String Q-encodes a
+		// display name holding a backslash with the backslash left raw, which AddressList
+		// then rejects. The header is exactly what the standard library itself formats, so
+		// this is its defect, not go-mail's. Only this exact shape is waived; O1 still pins
+		// the header set.
 		tos, err = []*mail.Address{wantRcpt}, nil
 	}
-	// The display name is compared up to folding whitespace, like the Subject in O3: go-mail folds a
-	// long header at a space and a run of spaces at the fold point comes back one shorter (a long display
-	// name with three spaces in a row reads back with two). Cosmetic, not structure; the addr-spec and
-	// the header set stay exact.
-	if err != nil || len(tos) != 1 || tos[0].Address != wantRcpt.Address || normFolding(tos[0].Name) != normFolding(wantRcpt.Name) {
+	if err == nil && len(tos) == 1 && tos[0].Address != wantRcpt.Address &&
+		quirks.StdlibCollapsesFoldedAddress(wantRcpt, tos[0], raw) {
+		// TEXTPROTO-FOLDED-ADDRESS-COLLAPSE (go-mail#670, KFZ-2026-194): go-mail folds a
+		// quoted local part holding runs of spaces and net/textproto joins the fold with one
+		// space. The header is RFC-correct (unfolded the RFC way it parses to exactly the
+		// recipient, which the predicate checks); the reader loses whitespace. Only that
+		// shape is waived, and the envelope check below still pins the addr-spec.
+		tos = []*mail.Address{wantRcpt}
+	}
+	// The display name is compared up to folding whitespace, like the Subject in O3
+	// (GOMAIL-FOLD-WHITESPACE-RUN): go-mail folds a long header at a space and a run of spaces at
+	// the fold point comes back one shorter (a long display name with three spaces in a row reads
+	// back with two). Cosmetic, not structure; the addr-spec and the header set stay exact.
+	if err != nil || len(tos) != 1 || tos[0].Address != wantRcpt.Address || quirks.NormFolding(tos[0].Name) != quirks.NormFolding(wantRcpt.Name) {
 		t.Fatalf("O2 ADDRESS: To header %q parses to %v (err %v), want exactly %#v", msg.Header.Get("To"), tos, err, *wantRcpt)
 	}
 	rcpts, err := m.GetRecipients()
@@ -196,15 +179,15 @@ func checkGoMailRender(t *testing.T, rcpt, subject, body string, build goMailBui
 	}
 
 	// O3 subject.
-	// A plain subject that itself contains an encoded-word shape is the named exception:
-	// it reaches the reader verbatim, which may decode it or, for an unknown charset,
-	// fail to. Neither is an injection, so O3 does not judge it.
-	if !xmailEncodedWordLookalike.MatchString(subject) {
+	// A plain subject that itself contains an encoded-word shape is the named exception
+	// (ENCODED-WORD-LOOKALIKE): it reaches the reader verbatim, which may decode it or, for
+	// an unknown charset, fail to. Neither is an injection, so O3 does not judge it.
+	if !quirks.EncodedWordLookalike(subject) {
 		gotSubj, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
 		if err != nil {
 			t.Fatalf("O3 SUBJECT: Subject header %q does not decode: %v", msg.Header.Get("Subject"), err)
 		}
-		if normFolding(gotSubj) != normFolding(subject) {
+		if quirks.NormFolding(gotSubj) != quirks.NormFolding(subject) {
 			t.Fatalf("O3 SUBJECT: subject %q renders as %q and decodes to %q", subject, msg.Header.Get("Subject"), gotSubj)
 		}
 	}
@@ -217,7 +200,7 @@ func checkGoMailRender(t *testing.T, rcpt, subject, body string, build goMailBui
 	if err != nil {
 		t.Fatalf("O4 BODY: quoted-printable body does not decode: %v\n msg=%q", err, raw)
 	}
-	if want := crlfLineBreaks(body); string(gotBody) != want && string(gotBody) != qpStaleCRLineBreaks(body) {
+	if want := crlfLineBreaks(body); string(gotBody) != want && string(gotBody) != quirks.QPStaleCRLineBreaks(body) {
 		t.Fatalf("O4 BODY: body %q decodes back as %q, want %q", body, gotBody, want)
 	}
 }
@@ -239,29 +222,6 @@ func renderGoMail(t *testing.T, build goMailBuilder, rcpt, subject, body string)
 	return msg
 }
 
-var headerNamePrefix = regexp.MustCompile(`^[!-9;-~]+: `)
-
-// unbreakableHeaderLine models finding LF1-GOMAIL-long-header-word: go-mail folds
-// header values only at spaces (never at a tab), so one word longer than the line limit
-// (a long ASCII subject token, a long addr-spec, or tab-joined pieces with no space) is
-// written as one over-long line. A line is that known case when, after the leading fold
-// whitespace or the "Name: " prefix, it holds no space: go-mail had no fold point to use.
-// A tab inside the line does not make it a new defect (fuzz-corpus#232). A long line that
-// still contains a space, or any long body line, is a new defect.
-// TestGoMailFindingLongHeaderWord and TestGoMailFindingLongHeaderWordWithTabs go red when
-// go-mail starts breaking such words.
-func unbreakableHeaderLine(line []byte) bool {
-	rest := bytes.TrimLeft(line, " \t")
-	if len(rest) == len(line) {
-		loc := headerNamePrefix.FindIndex(line)
-		if loc == nil {
-			return false
-		}
-		rest = line[loc[1]:]
-	}
-	return !bytes.Contains(rest, []byte(" "))
-}
-
 // headerShape counts each header field name.
 func headerShape(h mail.Header) map[string]int {
 	out := map[string]int{}
@@ -269,35 +229,6 @@ func headerShape(h mail.Header) map[string]int {
 		out[k] = len(v)
 	}
 	return out
-}
-
-// qpStaleCRLineBreaks models finding LF1-QP-stale-cr (Go standard library,
-// mime/quotedprintable.Writer, seen on go1.27.3): Write sets a pending-CR flag on '\r'
-// so that a following '\n' is not doubled, and clears it on every byte copied
-// literally, but not on a byte it has to escape as =XX. So "\r", an escaped byte
-// (control, '=', non-ASCII), then "\n" loses that "\n": "a\r=\nb" decodes as
-// "a\r\n=b". This returns the body as that writer actually carries it; O4 accepts it
-// only as this exact output, so any other body change still fails.
-// TestQPFindingStaleCR goes red when the standard library is fixed.
-func qpStaleCRLineBreaks(s string) string {
-	var sb strings.Builder
-	cr := false
-	for i := range len(s) {
-		b := s[i]
-		switch {
-		case b == '\n' && cr:
-			cr = false
-		case b == '\r' || b == '\n':
-			sb.WriteString("\r\n")
-			cr = b == '\r'
-		case (b >= '!' && b <= '~' && b != '=') || b == ' ' || b == '\t':
-			sb.WriteByte(b)
-			cr = false
-		default:
-			sb.WriteByte(b) // escaped as =XX; the pending CR survives
-		}
-	}
-	return sb.String()
 }
 
 // crlfLineBreaks rewrites every line break (CRLF, lone LF, lone CR) as CRLF, which is
