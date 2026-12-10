@@ -37,6 +37,7 @@
 #   --self-test  prove the gh / kgh / neither selection and the -f list reader.
 # Exit: 0 every target green, 1 the guard fails somewhere, 2 usage/setup error.
 set -euo pipefail
+GOFLAGS=${GOFLAGS-} # unset is legal; the go test line below expands it under set -u
 
 
 # list_open_prs: write the open PR numbers (one per line) to $work/prs.txt.
