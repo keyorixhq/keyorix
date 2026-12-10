@@ -120,7 +120,20 @@ func (b *limitedBuffer) grow(n int) {
 	if len(b.buf)+n < cap(b.buf) {
 		return
 	}
-	nb := make([]byte, len(b.buf), min(max(2*cap(b.buf), len(b.buf)+n+1, limitedBufferMinGrow), b.max+1))
+	// The new capacity is bounded by limit (one past the cap) at every step, so
+	// no operand of the allocation size can overflow.
+	limit := b.max + 1
+	newCap := limitedBufferMinGrow
+	if c := cap(b.buf); c >= limit/2 {
+		newCap = limit
+	} else if 2*c > newCap {
+		newCap = 2 * c
+	}
+	if need := len(b.buf) + min(n, limit) + 1; need > newCap {
+		newCap = need
+	}
+	newCap = min(newCap, limit)
+	nb := make([]byte, len(b.buf), newCap)
 	copy(nb, b.buf)
 	b.wipe()
 	b.buf = nb
