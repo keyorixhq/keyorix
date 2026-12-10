@@ -178,7 +178,7 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 	restorePassphrase = &passphraseOnce{src: restorePassphraseSource}
 	defer restorePassphrase.wipe()
 
-	cfg, err := loadConfig()
+	cfg, err := loadConfigForRestore()
 	if err != nil {
 		return err
 	}
@@ -532,7 +532,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		if err := restorejournal.Write(journalPath, journal); err != nil {
 			return err
 		}
-		if committed, err = loadPostgresRestore(cfg, manifest, stagingDir, journal.Token); err != nil {
+		if committed, err = loadPostgresRestore(cfg, manifest, stagingDir, journal.Token, rollbackCheck.auditIDFloor); err != nil {
 			if !committed {
 				if rerr := restorejournal.Remove(journalPath); rerr != nil {
 					return fmt.Errorf("%w (and removing the restore journal failed: %v -- run `keyorix-server admin restore --recover`)", err, rerr)
@@ -547,7 +547,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		}
 		stagedDB := fmt.Sprintf("%s.restoring-%s", absDB, restoreTS)
 		entries = append(entries, restorejournal.Entry{Path: absDB, Staged: stagedDB, SQLiteDB: true})
-		if err := buildStagedSQLiteRestore(cfg, stagedDB, manifest, stagingDir); err != nil {
+		if err := buildStagedSQLiteRestore(cfg, stagedDB, manifest, stagingDir, rollbackCheck.auditIDFloor); err != nil {
 			return err
 		}
 		if entries[len(entries)-1].SHA256, err = restorejournal.HashFile(stagedDB); err != nil {
@@ -593,11 +593,12 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 
 // loadPostgresRestore is the PostgreSQL commit point: migrations, then ONE
 // transaction that clears the target (--overwrite-existing), loads the
-// archive, resyncs sequences and writes token. committed reports whether that
+// archive, resyncs sequences (audit_events past auditIDFloor, see
+// restore_audit_id_floor.go) and writes token. committed reports whether that
 // transaction committed; when its COMMIT fails ambiguously the token is read
 // back, and an unreadable outcome keeps the journal (committed stays true so
 // the caller does not discard what --recover may still need).
-func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagingDir, token string) (committed bool, err error) {
+func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagingDir, token string, auditIDFloor int64) (committed bool, err error) {
 	if err := restoreStepHook("journal-written"); err != nil {
 		return false, err
 	}
@@ -632,6 +633,9 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 		if err := resyncPostgresSequences(tx); err != nil {
 			return fmt.Errorf("resync Postgres sequences after restore: %w", err)
 		}
+		if err := raisePostgresAuditIDFloor(tx, auditIDFloor); err != nil {
+			return err
+		}
 		if err := writePostgresRestoreToken(tx, token); err != nil {
 			return fmt.Errorf("record the restore's commit token: %w", err)
 		}
@@ -653,9 +657,10 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 }
 
 // buildStagedSQLiteRestore creates, migrates and loads the restored database
-// at stagedDB (next to the live one, which stays untouched), then closes it
-// and folds any WAL into the file so a single rename can install it.
-func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest backupfmt.Manifest, stagingDir string) (err error) {
+// at stagedDB (next to the live one, which stays untouched), moves its
+// audit_events id past auditIDFloor, then closes it and folds any WAL into
+// the file so a single rename can install it.
+func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest backupfmt.Manifest, stagingDir string, auditIDFloor int64) (err error) {
 	defer func() {
 		if err != nil {
 			_ = os.Remove(stagedDB)
@@ -681,7 +686,10 @@ func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest back
 		if err := backupfmt.LoadArchiveWithProgress(tx, manifest, stagingDir, newStderrRestoreProgress().callback()); err != nil {
 			return err
 		}
-		return backfillOTPExpiryForOlderArchive(tx, manifest)
+		if err := backfillOTPExpiryForOlderArchive(tx, manifest); err != nil {
+			return err
+		}
+		return raiseSQLiteAuditIDFloor(tx, auditIDFloor)
 	})
 	if loadErr == nil {
 		loadErr = targetDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error
@@ -926,6 +934,11 @@ type rollbackCheckOutcome struct {
 	archiveHead    int64
 	knownHead      int64
 	archiveEncoded string
+	// auditIDFloor is, on an override, the highest audit head id the
+	// archive, the witness, the anchors or the destination know: the
+	// restored audit_events id is moved past it (restore_audit_id_floor.go)
+	// so the lost ids stay vacant and accept-loss can seal exactly them.
+	auditIDFloor int64
 }
 
 // checkRollbackProtection implements design-b3-backup-v2.md §6.3: compares
@@ -1037,7 +1050,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. The anchor file %s was exported after an audit loss acceptance this backup predates. "+
 			"Recording this override to the audit trail.\n", u.path)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded, auditIDFloor: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors))}, nil
 	}
 	// Sealed marks (admin audit accept-loss): a mark written under more seals
 	// is newer whatever its count, because an accepted loss lowers the count.
@@ -1056,7 +1069,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. This backup was taken before audit loss acceptance #%d recorded "+
 			"on this host. Recording this override to the audit trail.\n", archiveCP.Seals+1)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded, auditIDFloor: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors))}, nil
 	case found && witnessCP.Seals < archiveCP.Seals:
 		// The archive is newer by seal order; only the raw comparison applies.
 	case found && witnessCP.ChainedEvents > archiveSigned && witnessCP.ChainedEvents-archiveSigned > gap:
@@ -1086,7 +1099,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		"user/credential access revoked since this backup was taken. Recording this override to the audit trail.\n",
 		archiveEvents, gap, reference, source)
 	printAnchorHints()
-	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveHead: archiveHead, knownHead: max(knownHead, archiveHead), archiveEncoded: highWaterEncoded}, nil
+	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveHead: archiveHead, knownHead: max(knownHead, archiveHead), archiveEncoded: highWaterEncoded, auditIDFloor: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors))}, nil
 }
 
 // rollbackOverrideEventText is the admin.restore_rollback_override audit event

@@ -175,8 +175,19 @@ Keyorix server runs **entirely within your perimeter**:
   is a first-class deployment model, not a degraded mode.
 - All secret values encrypted at rest with AES-256-GCM (authenticated encryption,
   AAD-bound to secret identity). Envelope encryption: the data key is wrapped by a
-  key derived from an operator passphrase (PBKDF2-SHA256, 600k iterations); no
-  plaintext key material is ever written to disk.
+  key derived from an operator passphrase (PBKDF2-SHA256, 600k iterations). The
+  server's own key files (KEK salt, wrapped data key, rotation `.pending` copies,
+  TPM/KMS wrapped-key blobs) hold only wrapped or non-secret values, mode 0600, and
+  the master passphrase is never stored by Keyorix. Plaintext key material reaches
+  disk only where an operator asks for it, always on a new file that is never
+  overwritten: `admin encryption shamir-split --out-dir` writes the key shares
+  `share-N.hex` (0600; the `commitment.hex` beside them, 0644, is not secret);
+  `admin recovery-key rotate --recovery-key-file` writes the recovery sheet with the
+  plaintext recovery key (0600, refused inside the data directories; use
+  `--recipient` to get an age-encrypted key instead); `admin audit
+  export-checkpoint-key` writes the KEK-derived audit-checkpoint HMAC key (0600).
+  The `file` key provider reads a plaintext KEK that you supply and manage, and
+  refuses it when it is readable by group or others.
 - Session tokens, personal access tokens and machine tokens are stored only as
   SHA-256 hashes, never in plaintext, and API client secrets are stored hashed
   too. TOTP shared secrets cannot be hashed and are encrypted at rest.
@@ -223,19 +234,31 @@ commit. `checksums.txt` and every container image are keylessly signed with
 long-lived signing key exists to leak. Verify with `cosign` installed:
 
 ```bash
+# TAG is the release tag you verify, for example v0.97.0 (the image tag is the same without the v).
+# The identity names that exact tag: a signature from a run of the workflow on any other
+# branch or tag does not match, so do not loosen it to a pattern.
+TAG=v0.97.0
+ID=https://github.com/keyorixhq/keyorix/.github/workflows
+
 # checksums.txt (release binaries)
 cosign verify-blob \
   --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/release\.yml@.*' \
+  --certificate-identity "$ID/release.yml@refs/tags/$TAG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 
 # container images (also carries an SBOM + SLSA build provenance attestation)
 cosign verify \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/docker-publish\.yml@.*' \
+  --certificate-identity "$ID/docker-publish.yml@refs/tags/$TAG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/keyorixhq/keyorix-server:<tag>
+  "ghcr.io/keyorixhq/keyorix-server:${TAG#v}"
 ```
+
+`install.sh` runs the same exact-identity check on `checksums.txt` when `cosign` is
+installed. Pin the release and make the signature check mandatory with
+`curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh -s -- --version v0.97.0 --require-signature`:
+without `--require-signature` a missing `cosign` only prints a warning, and without
+`--version` the installer takes the latest release.
 
 Every release binary and container image (both `keyorix-server` variants and
 every other published image) also carries a **SLSA build provenance

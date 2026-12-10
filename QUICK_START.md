@@ -143,8 +143,17 @@ Run it on a terminal. It shows the 256-bit key once, lets you save a
 printable recovery sheet (`s`, for example to a USB stick) or show a QR code
 for your password manager (`q`), then clears the screen and asks you to type
 one group of the key from your stored copy (`c`). Only then is the key stored;
-stopping before that stores nothing. Without a terminal it still prints the key
-to standard output. In a container the key is never shown: see
+stopping before that stores nothing. Without a terminal (a script, CI) it
+refuses before changing anything and never prints the key to standard output:
+
+```text
+Error: recovery-key rotate: no terminal, so the key would land in a log or a pipe. Run it on a terminal, or add --recovery-key-file <path> (a 0600 file outside the data directory) or --recipient <age1pq1...>.
+```
+
+Add `--recovery-key-file <path>` to write the recovery sheet to a new file (mode
+0600, outside `keys/` and the database directory, never over an existing file;
+move it to offline storage and delete it from this host), or `--recipient` to
+get the key age-encrypted only. In a container the key is never shown: see
 [SELF_HOSTING.md](docs/SELF_HOSTING.md). Keep it:
 
 - offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
@@ -156,8 +165,8 @@ recovered: run the command again to replace it (the old key stops working
 immediately). It needs the database to itself and refuses while the server is
 running — to rotate the key later, stop the server, run it, then start the
 server again. `--recipient <age1...>`
-prints it age-encrypted instead of in plaintext; see
-`docs/design-b2-recover-admin.md` for the design.
+delivers it age-encrypted only (`--output <file>` writes that to a 0600 file
+instead of stdout); see `docs/design-b2-recover-admin.md` for the design.
 
 ## Start the server and bootstrap the admin account
 

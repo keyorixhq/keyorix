@@ -1,0 +1,1 @@
+internal/docsdrift/audit_purge_claim_test.go	SECURITY.md,README.md,QUICK_START.md,docs/**/*.md,!docs/adr-*.md,server/http/router.go,!**	DOCS-CLAIMS-TRUTH-1 item 2: reads SECURITY.md, README.md, QUICK_START.md and docs/ Markdown except ADRs for "no audit purge job" wording while router.go registers purge-audit-logs; other Markdown is not read

@@ -181,6 +181,14 @@ Expect 14 binaries, 14 SBOMs, `keyorix-server_frontend_sbom.cdx.json` and `check
 30 files in `dist/`, 29 lines in `checksums.txt`. The "29 files" that RELEASING.md and
 SECURITY.md quote is the number `checksums.txt` covers, so it **excludes `checksums.txt`
 itself** (counted on this tree with `make release VERSION=v0.97.0`, 2026-11-17).
+`scripts/release/check-release-numbers.sh` fails when the SBOM counts and the schema epoch
+quoted in this file, SECURITY.md, ADR-073 and `docs/operator/upgrade-rollback.md` differ from the
+Makefile and the code; run it before you tag.
+
+Release notes: for every `v0.x` tag `scripts/release/release-notes.sh` starts the GitHub Release
+body with the ADR-067 pre-1.0 notice (no support period declared, development tag, no Declaration
+of Conformity, CE marking or signed update bundle). It does so for a hand-written
+`docs/releases/vX.Y.Z.md` too, so do not paste the notice into that file.
 
 **In a sandboxed `kclone` clone:** run `git repack -a -d` once before `make release`.
 `cyclonedx-gomod` needs the clone's objects packed (found in the sandbox; the build above
@@ -193,6 +201,18 @@ cd dist && sha256sum --check --quiet checksums.txt && cd ..   # macOS: shasum -a
 ./dist/keyorix_$(go env GOOS)_$(go env GOARCH) --version       # keyorix version vX.Y.Z
 ./dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) --version  # version, commit, build date (commit date), go
 ```
+
+**Read the claims back from the binaries** (F-17). Each SBOM's module set must equal what its
+binary links, and the trust keys embedded in the binaries must equal `deploy/trust`:
+
+```sh
+scripts/release/binary-readback.sh keys dist/keyorix-server_$(go env GOOS)_$(go env GOARCH)
+scripts/release/binary-readback.sh sbom dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) dist/keyorix-server_$(go env GOOS)_$(go env GOARCH)_sbom.cdx.json
+```
+
+Run `sbom` once per binary that runs on the build host (cross-compiled binaries report their
+modules too: `go version -m` reads any Go binary). `scripts/release/binary-readback.sh
+--self-test` calibrates both comparisons against a native build.
 
 The server takes `--version` (there is no `version` subcommand). The CLI prints the
 version only: commit and date are not stamped into it (by design, see the Makefile
@@ -221,11 +241,21 @@ cosign verify-blob --key scratch-key.pub --signature checksums.txt.sig \
 **Release gate first (hard step).** `scripts/release/check-release-blockers.sh` must print
 `release gate: PASS`: it fails while any issue labelled `release-blocker` is open and lists
 them (RELEASING.md step 4). Exit 3 or 4 (list not obtainable, no token) is a stop too.
+**RC gate second (hard step).** The final tag needs a green RC gate result for the commit
+it tags: `rc-gate.sh --check-result` refuses a result with a `FAIL` or `SKIP`, one made
+through any test hook, and one whose recorded `checksums.txt` SHA-256 is not that of the
+published candidate (`gh release download` fetches it afresh, so the check does not trust
+the copy the gate itself downloaded). `vX.Y.Z-rc.N` is the candidate the result was made
+for; the last `test` refuses a final tag on any other commit than the candidate's. The
+gate and the sign-off steps are in [Release-candidate sign-off](#release-candidate-sign-off-hard-step).
 The block is one `&&` chain, so a gate that does not pass stops it before `git tag`:
 
 ```sh
 scripts/release/check-release-blockers.sh &&
+  gh release download vX.Y.Z-rc.N --repo keyorixhq/keyorix --pattern checksums.txt --dir OUT/published --clobber &&
+  scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv --checksums OUT/published/checksums.txt vX.Y.Z-rc.N &&
   git switch main && git pull &&
+  test "$(git rev-parse 'vX.Y.Z-rc.N^{commit}')" = "$(git rev-parse HEAD)" &&
   git tag vX.Y.Z &&
   git push origin vX.Y.Z      # fires release.yml, docker-publish.yml
 ```
@@ -241,16 +271,16 @@ in `release`). Then, from an empty directory with the release assets downloaded:
 sha256sum --check --ignore-missing checksums.txt
 cosign verify-blob \
   --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/release\.yml@.*' \
+  --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 gh attestation verify keyorix-server_linux_amd64 --owner keyorixhq
 cosign verify \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/docker-publish\.yml@.*' \
+  --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/docker-publish.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/keyorixhq/keyorix-server:X.Y.Z
 helm show chart oci://ghcr.io/keyorixhq/charts/keyorix --version X.Y.Z
-curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh && keyorix --version
+curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh -s -- --version vX.Y.Z --require-signature && keyorix --version
 ```
 
 The `cosign verify` line (images, charts) needs cosign >= 3; with cosign 2.x it prints
@@ -280,6 +310,15 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
   RC_GATE_PG_DSN_DIR=/path/to/dsn-dir scripts/release/rc-gate.sh --dir OUT vX.Y.Z-rc.N PREV
   scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv vX.Y.Z-rc.N
   ```
+
+  The result file also records its own provenance: a `# hooks` line (`none` for a real
+  run; otherwise every test hook that was set, with its value: `RC_GATE_ASSET_BASE`,
+  `RC_GATE_API_BASE`, `RC_GATE_RELEASES_JSON`, `RC_GATE_VERIFY_SCRIPT`, `RC_GATE_DRILLS_DIR`,
+  `RC_GATE_VERIFY_ARGS`, a non-default `RC_GATE_REPO`) and a `# checksums-sha256` line (the
+  SHA-256 of the candidate's `checksums.txt`). `--check-result` refuses a result with any
+  hook, with either line missing, or (`--checksums FILE`, as in the tag chain in step 3)
+  with a recorded checksum that differs from the published file. A rehearsal run through
+  a local asset directory is therefore never eligible for sign-off.
 
   The first command writes `OUT/rc-gate-result.tsv` (one line per leg: `upgrade.sqlite`,
   `upgrade.postgres`, `backup-restore.sqlite`, `backup-restore.postgres`, plus the

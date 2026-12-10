@@ -103,7 +103,8 @@ the open `release-blocker` issues (separate steps above and in [RELEASING.md](..
 | Release | Schema epoch | Floor it records | Runs on a database last migrated by |
 |---|---|---|---|
 | v0.96.0, v0.96.1, v0.96.3 | 2 | 2 | any v0.96.x |
-| `main` / v0.97.0 | 10 | 3 | v0.96.x or newer; once it has started, **no** v0.96.x binary starts on that database again |
+| v0.97.0 | 10 | 3 | v0.96.x or newer; once it has started, **no** v0.96.x binary starts on that database again |
+| `main` | 12 | 3 | v0.96.x or newer; same one-way rule. The number is `currentSchemaEpoch` in `internal/storage/factory_schema_epoch.go`; `scripts/release/check-release-numbers.sh` fails when this row differs from it |
 
 The schema epoch and the floor are stored in `system_metadata`. A server
 refuses to start when the floor recorded there is above its own epoch. Between v0.96.1
