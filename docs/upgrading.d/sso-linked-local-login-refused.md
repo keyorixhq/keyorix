@@ -10,7 +10,7 @@ TOTP or passkey it had) kept working after the IdP disabled the user. That was t
 part of SCIM-7 in `docs/security/threat-models/scim-and-sso-accounts.md`.
 
 The refusal is the `401` that path already sends for a failed attempt (`Invalid credentials`
-for a password, `Invalid or expired code` for TOTP, `Assertion failed or challenge expired` /
+for a password, `Code not accepted.` for TOTP, `Assertion failed or challenge expired` /
 `Passwordless login failed` for passkeys), so it reveals neither whether the credential was
 right nor that the account is SSO-linked. On the password path a right password is counted
 toward the account lockout exactly like a wrong one; the TOTP and passkey refusals happen

@@ -83,6 +83,12 @@ func ParseJWK(k JWK) (any, error) { // NOSONAR -- cognitive complexity 17, suppr
 		if e.Int64() > MaxRSAPublicExponent {
 			return nil, fmt.Errorf("rsa exponent %d exceeds allowed maximum %d", e.Int64(), int64(MaxRSAPublicExponent))
 		}
+		// A usable RSA public exponent is odd and at least 3 (gcd(e, phi(n)) = 1
+		// forces it odd). e=1 makes "encryption" the identity and an even e can
+		// never be valid; crypto/rsa would only refuse them later, at verify time.
+		if e.Int64() < 3 || e.Int64()%2 == 0 {
+			return nil, fmt.Errorf("rsa exponent %d is not a valid public exponent (must be odd and at least 3)", e.Int64())
+		}
 		return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
 	case "EC":
 		var curve elliptic.Curve
