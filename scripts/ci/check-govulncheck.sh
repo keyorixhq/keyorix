@@ -132,11 +132,11 @@ if [ -n "$reachable_ids" ]; then
 		if grep -qxF "$id" "$allow_file" 2>/dev/null; then
 			allowed_seen="$allowed_seen $id"
 			echo "check-govulncheck: ALLOWED $id (docs/govulncheck-exceptions.d/$id.tsv) --" >&2
-			awk -F'\t' -v id="$id" '$1==id {printf "  module %s@%s, fixed_version=%s\n  %s\n", $2, $3, $4, $5}' "$work/reachable.tsv" | head -2 >&2
+			awk -F'\t' -v id="$id" '$1==id && !shown++ {printf "  module %s@%s, fixed_version=%s\n  %s\n", $2, $3, $4, $5}' "$work/reachable.tsv" >&2
 		else
 			blocking=1
 			echo "check-govulncheck: BLOCKING $id -- reachable, no row in docs/govulncheck-exceptions.d/ (see https://pkg.go.dev/vuln/$id)" >&2
-			awk -F'\t' -v id="$id" '$1==id {printf "  module %s@%s, fixed_version=%s\n  %s\n", $2, $3, $4, $5}' "$work/reachable.tsv" | head -2 >&2
+			awk -F'\t' -v id="$id" '$1==id && !shown++ {printf "  module %s@%s, fixed_version=%s\n  %s\n", $2, $3, $4, $5}' "$work/reachable.tsv" >&2
 		fi
 	done <<<"$reachable_ids"
 fi
