@@ -29,7 +29,9 @@ func TestEnforceSchedule_TamperedRowIsRefused(t *testing.T) {
 		"valid day beside a typo": {AllowedDays: "3;4", StartHour: 0, EndHour: 24, Timezone: "UTC"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.ErrorIs(t, enforceSchedule(sched, wed14), ErrAccessOutsideSchedule)
+			err := enforceSchedule(sched, wed14)
+			assert.ErrorIs(t, err, ErrScheduleUnenforceable) // not just a window denial
+			assert.ErrorIs(t, err, ErrAccessOutsideSchedule) // and still the 403 family
 		})
 	}
 }
@@ -47,7 +49,7 @@ func TestCheckSecretAccessSchedule_TamperedRowIsRefused(t *testing.T) {
 		require.NoError(t, db.Create(s).Error)
 		row.SecretNodeID = s.ID
 		require.NoError(t, db.Create(&row).Error)
-		assert.ErrorIs(t, c.checkSecretAccessSchedule(context.Background(), s.ID), ErrAccessOutsideSchedule, name)
+		assert.ErrorIs(t, c.checkSecretAccessSchedule(context.Background(), s.ID), ErrScheduleUnenforceable, name)
 	}
 }
 
