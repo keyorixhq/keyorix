@@ -25,8 +25,7 @@
 // service function named in a SOURCES entry; reads through destructuring or an alias of the
 // root (the extractor asserts the reads it must find, so a refactor cannot make it vacuous);
 // string formats / enums / nullability / optionality; request bodies other than the
-// include_value query parameter. UNGUARDED lists reads the guard skips, with the
-// reason; it is currently empty.
+// include_value query parameter. UNGUARDED is empty: every guarded read has a spec 200 body.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';

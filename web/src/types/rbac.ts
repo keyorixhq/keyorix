@@ -58,14 +58,8 @@ export interface GroupSharedSecret {
     type: string;
 }
 
-// The server's row cap on a group's share fetch. The API sends only `truncated`, not
-// the number, so it is kept here, once. Mirrors maxUnboundedListRows in
-// internal/storage/store/entry.go (see also maxShareViewBatchSize in
-// internal/core/sharing_query.go); change them together.
-export const GROUP_SHARES_FETCH_CAP = 10000;
-
 // The shared-secrets view of a group. truncated is true when the server's share
-// fetch reached its row cap (GROUP_SHARES_FETCH_CAP), so the list may be missing secrets.
+// fetch reached its row cap (GROUP_SHARED_SECRETS_CAP), so the list may be missing secrets.
 export interface GroupSharedSecrets {
     secrets: GroupSharedSecret[];
     truncated: boolean;
