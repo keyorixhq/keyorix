@@ -100,6 +100,10 @@ LogAuditLogExported
 LogComplianceEvidenceExported
 LogCryptoInventoryRead
 LogSecretReadWithProject
+Login
+LoginPending
+LoginWithIdentity
+LoginWithIdentityPending
 MigrateAuditChainEncoding
 MigrateUserToMachine
 MoveSecret
@@ -111,6 +115,7 @@ PruneLoginAttempts
 PurgeExpiredComplianceRecords
 PurgeExpiredSoftDeletes
 ReactivateUser
+ReadFederatedSecret
 ReassignOwnedSecrets
 ReconcileAlertsWriteRole
 ReconcileRBACPermissions

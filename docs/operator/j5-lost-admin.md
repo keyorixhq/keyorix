@@ -225,7 +225,7 @@ No secrets found.
 password, no echo) and `Authenticator code (or an unused recovery code):`; those prompts were not
 captured. Without a terminal there is nothing to prompt on, and `keyorix login` stops with an error naming the flag to use for the code; prefer a terminal for a recovery.) The one-time password no
 longer works (`401`). A code that was just used (for example by `mfa activate` in the same 30-second
-window) is refused: `Error: second-factor verification failed: Invalid or expired code (HTTP 401)`,
+window) is refused: `Error: second-factor verification failed: Code not accepted. 4 attempts left before sign-in to this account is locked for 1 minute. (HTTP 401)` (the count and the lock length follow `security.login_lockout`),
 and the audit trail records each refusal as `mfa.failed`. Wait for the next code. The audit trail
 shows the whole recovery (`keyorix audit logs --limit 12`; the two `mfa.failed` rows are such refused
 codes, and `auth.login` rows appear once per login):

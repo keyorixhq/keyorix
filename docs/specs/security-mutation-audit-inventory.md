@@ -237,12 +237,12 @@ its `user.updated` row to the owed record and adds
   (not in #4718's login rows; invitation accept moved with AUDIT-FAILCLOSED-LOGIN-1,
   below).
 - **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
-  the transport writes `auth.login` after delivery, as for the password login.
+  the transport writes `auth.login` after delivery.
 - **`ChangePassword`, MFA and WebAuthn credential enrolment and removal, step-up
-  grants, re-auth, the password login's `auth.login`**: MFA/WebAuthn credential
-  lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's; the password login has no core
-  row (the transport writes `auth.login` after delivery). The login completions,
-  sessions, impersonation and SSO moved with AUDIT-FAILCLOSED-LOGIN-1 (below).
+  grants, re-auth**: MFA/WebAuthn credential lifecycle and step-up are
+  AUDIT-FAILCLOSED-MFA-1's. The login completions, sessions, impersonation and SSO
+  moved with AUDIT-FAILCLOSED-LOGIN-1 (below); the password-only login's `auth.login`
+  moved with AUDIT-OUTAGE-FOLLOWUP-1 item 3 (it commits with its session).
 - **Bulk access request approve/reject summaries**
   (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): a summary
   record of per-request operations that are each audited in their own transaction
@@ -273,6 +273,7 @@ its `user.updated` row to the owed record and adds
 | Lease renew | `RenewLease` | `dynamic_lease.renewed` | fail closed; the target is renewed back on refusal |
 | Membership invite / transition / failed-activation revert | `inviteMemberWithMode`, `TransitionMembership`, `revertFailedActivation` | `membership.*` | fail closed; to revoked and the revert owed |
 | Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; delete owed unless it removes the connector's last grant |
+| Connect federated read (LOGIN-OUTAGE-SALVAGE-1) | `ReadFederatedSecret` | `connect.secret_read` | audit before disclosure: a refused row withholds the value (`503 audit_unavailable`) |
 | Passkey removal (#5099, AUTH-OUTAGE-DEC-1) | `DeleteWebAuthnCredential` | `webauthn.credential_removed` | owed unless it removes the account's last passkey (WebAuthn off), which stays fail closed |
 | Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
 | Audit chain re-encoding | `MigrateAuditChainEncoding` | `audit.chain_migrated` | fail closed (migration nested in the transaction) |

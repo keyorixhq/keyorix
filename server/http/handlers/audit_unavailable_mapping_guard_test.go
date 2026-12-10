@@ -57,6 +57,10 @@ var auditUnavailableMappers = map[string]bool{"sendAuditUnavailable": true, "wri
 var auditUnavailableMappingExempt = map[string]string{
 	"auth.go:ConsumeSetup": "unauthenticated setup-link endpoint: every refusal is the same generic 400 by design " +
 		"(no internal-error oracle); setup handlers are owned by FIX-3277",
+	"auth.go:Login": "password login: core reaches the outage only from the session mint, after the password matched, " +
+		"and always wraps it in ErrLoginPostVerdict (mintPasswordLogin), which sendAuditUnavailable skips: the " +
+		"answer is a wrong password's 401 by design, never a 503 that confirms it " +
+		"(TestLogin_PasswordOnlyLoginRowRefusedIsIdenticalToAWrongPassword, LOGIN-OUTAGE-SALVAGE-1)",
 	"auth.go:UpdateProfile": "auth.go is owned by FIX-3277 while it is in flight; map it there (LEFTOVERS)",
 	"auth.go:PasswordReset": "RequestPasswordReset always returns nil (enumeration-safe): the reachable IssueSetupToken " +
 		"runs in a detached goroutine whose error is discarded, so the outage never reaches this handler " +
