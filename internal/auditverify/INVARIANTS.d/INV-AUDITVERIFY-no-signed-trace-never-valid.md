@@ -6,8 +6,10 @@
   rewritten, and a state row that pins no head, are not a trace. Otherwise the verdict is at most
   INDETERMINATE with reason code `no_signed_trace` (exit 2), the reason names the missing
   evidence and `--anchor-dir` / `--anchor`, and the "a DB-only actor could not have tampered
-  undetectably" claim is not printed. An empty trail and a keyed server's trail (its first
-  tick runs at startup and signs even an empty trail) stay VALID. Why: a DB-write actor
+  undetectably" claim is not printed. An empty trail and a keyed server's trail stay VALID (its
+  first tick runs at startup and signs the checkpoint, mark and state row over the rows
+  `admin init`/`migrate` logged; a state row saved on an empty trail pins no head and
+  counts only once a later tick pins one). Why: a DB-write actor
   can delete all in-DB signed evidence and re-chain the unkeyed hash chain (attack matrix
   A26, S7, S4, S6). Guard: `TestNoSignedTrace_A26_TruncatedAndRechained`,
   `TestNoSignedTrace_S7_CertifiedRowRewrittenAndRechained`,
