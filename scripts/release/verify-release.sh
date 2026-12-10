@@ -1749,6 +1749,11 @@ self_test() {
   nb_run nb-list
   st_expect "$ST_OUT" FAIL release.checksums.listing
 
+  log "self-test 19b: #5327: --cosign-args as the last argument is a usage error (exit 2 with the usage text), not a hang or an unbound variable"
+  st_run cosign-args-novalue 2 "${base[@]}" v9.9.9 --cosign-args
+  st_count "$WORK/st/cosign-args-novalue.err" '^verify-release: --cosign-args needs a value$' 1
+  st_count "$WORK/st/cosign-args-novalue.err" 'unbound variable' 0
+
   log "self-test 20/20: the 32 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
   # Offline and derived, not asserted: the binary and SBOM names are the -o/-output targets of the
   # dry-run recipe (the same recipe the release job runs), checksums.txt is the recipe's own
@@ -1793,7 +1798,10 @@ while [ $# -gt 0 ]; do
     --skip-binaries) SKIP_BINARIES=1; shift ;;
     --skip-images) SKIP_IMAGES=1; shift ;;
     --skip-charts) SKIP_CHARTS=1; shift ;;
-    --cosign-args) COSIGN_ARGS=${2-}; shift 2 ;;
+    --cosign-args)
+      # as the last argument `shift 2` fails without shifting and the loop never ends
+      [ $# -ge 2 ] || { usage >&2; printf 'verify-release: --cosign-args needs a value\n' >&2; exit 2; }
+      COSIGN_ARGS=$2; shift 2 ;;
     --no-cosign) NO_COSIGN=1; shift ;;
     --no-gh) NO_GH=1; shift ;;
     --check-blockers) CHECK_BLOCKERS=1; shift ;;
