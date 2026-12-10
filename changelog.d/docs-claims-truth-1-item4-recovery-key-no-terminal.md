@@ -1,0 +1,2 @@
+### Documentation
+- **The quickstart pages and the lost-TOTP runbook now describe `admin recovery-key rotate` without a terminal as it behaves.** QUICK_START.md, docs/SELF_HOSTING.md, docs/operations/quickstart-60s.md and docs/operator/lost-totp-runbook.md said `rotate` still prints the key to standard output when there is no terminal. It refuses before changing anything, unless `--recovery-key-file <path>` (a new 0600 sheet) or `--recipient` (age-encrypted only) says where the key goes.
