@@ -1,0 +1,3 @@
+### Fixed
+- **Saving a user's install-wide roles no longer grants a role they hold only in a project.** The Roles editor in Admin pre-checked every role the user held at any scope, so saving it sent a role held only in a project as an install-wide grant. A role that can be granted either way and is held in a project is now shown read-only with a hint to manage it from the project, and is left out of the install-wide save. If the user's project memberships cannot be loaded, the editor shows an error and disables Save instead of guessing.
+- **The Groups page share-cap notice takes its number from one shared constant** (`GROUP_SHARES_FETCH_CAP`) instead of a literal in the text.
