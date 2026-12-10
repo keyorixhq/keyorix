@@ -1,0 +1,9 @@
+### Security
+- **The running server never lowers the rollback witness (SQLite).** Before writing the host's `.audit-highwater-witness`, the checkpoint write and the accept-loss re-seal read it. If it certifies more seals or events than the database, or its head row now holds another event, the witness is left in place. The checkpoint is then recorded as a verification failure (source `witness`, with a `system.audit_chain_verification_failed` event), so the status reads BROKEN. Before, putting an older copy of the database file back made the server overwrite the witness with the copy's lower mark, and the rollback left no trace once the chain grew past the old count (129-C11).
+- **`verify-audit` compares the configured SQLite database with the host witness.** A witness above the database, or one whose head row has another hash, makes it BROKEN ("older copy"). If the witness does not authenticate under the checkpoint key, the result is INDETERMINATE. A `--db` / `--pg-dsn` run is not compared.
+
+### Changed
+- **`admin restore --allow-rollback` resets the witness to the restored archive.** The higher witness is kept as `<witness>.pre-restore-<ts>`, never deleted. Without this reset, the server would report every sanctioned rollback as a rollback forever. An archive with no recorded mark leaves no witness, and the server's next checkpoint writes one.
+
+### Testing
+- Red/green: the file-copy rollback tests in `internal/core` fail at the base commit (the witness went from 14 to 12 events) and pass with the fix. The restore reset tests in `server/admin` also fail at base and pass with the fix. The tests cover normal growth, a missing or garbled witness, a crashed temp write, a database error, and the re-seal re-check. There is no crash-injection seam in `writeFileAtomic0600`, so the partial write is covered by a stale temp file plus the atomic rename.

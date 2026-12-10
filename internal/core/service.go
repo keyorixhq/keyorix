@@ -122,6 +122,11 @@ type KeyorixCore struct {
 	// test core with no on-disk database at all. Set from config at startup via
 	// SetAuditHighWaterWitnessPath, to auditverify.WitnessPath(dbPath).
 	auditHighWaterWitnessPath string
+	// auditWitnessRefused is why the last checkpoint write left the witness
+	// file in place because it certifies more than the database
+	// (audit_witness_monotonic.go); the checkpoint callers record it as a
+	// verification failure once they hold the state. nil = nothing refused.
+	auditWitnessRefused atomic.Pointer[string]
 	// auditAnchors publishes each checkpoint to audit.anchor_publication.dir
 	// (ADR-127, audit_anchor_publication.go); nil = off.
 	auditAnchors   *auditAnchorPublication

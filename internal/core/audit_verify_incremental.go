@@ -552,6 +552,13 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 		rejected = rej
 		cp, ferr, werr := c.writeIncrementalCheckpointLocked(ctx, st)
 		newCP = cp
+		// The checkpoint was written, but the witness file certifies more than
+		// the database (mirrorAuditWitness): a rollback of the database file.
+		if why := c.takeAuditWitnessRefusal(); why != "" {
+			if nf := recordAuditVerifyFailure(st, c.now(), auditWitnessSource, nil, why); ferr == nil {
+				ferr = nf
+			}
+		}
 		if serr := c.saveAuditVerifyState(ctx, st); serr != nil {
 			if werr == nil {
 				werr = fmt.Errorf("failed to save audit verification state: %w", serr)

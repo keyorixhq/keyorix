@@ -123,8 +123,10 @@ The status of every runbook gap, with the command or test that proves it, is in
   still in the database; they do not detect the restore of the whole database to an earlier
   consistent point (a snapshot, an older dump, point-in-time recovery) made while no server runs:
   the events written after that point are gone without trace, and the next checkpoint certifies
-  the shorter trail. On SQLite the witness file is read only by `admin restore` and `accept-loss`,
-  so `audit verify` has the same blind spot there. The host witness file (`.audit-highwater-witness`) that the server keeps up to date
+  the shorter trail. On SQLite the server's next checkpoint reads the witness file and, when it
+  certifies more than the database (an older copy of the file put back), leaves it in place and
+  records a verification failure, so the status and `keyorix-server admin verify-audit` on the
+  configured database read `BROKEN`; a `--db` copy is not compared with it. The host witness file (`.audit-highwater-witness`) that the server keeps up to date
   exists only for SQLite installs (`wireAuditHighWaterWitness` sets it for `storage.type` `local`
   or `sqlite`, next to the database file). On PostgreSQL, `admin restore` anchors a witness at the
   directory of the first key file, but only a restore writes it: the running server never advances
