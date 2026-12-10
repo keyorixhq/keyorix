@@ -7,13 +7,12 @@ package mysqlhostile
 // races against.
 //
 // The helper mirrors the oracle's verdict rule (a row of statement B that is not the sentinel)
-// and its server shape (the first COM_QUERY on ANY connection gets the hostile reply A, every
-// later one gets the sentinel). It is a copy, not a call into the fuzz target, because the
-// fuzz target builds its server inside the f.Fuzz closure. FuzzMySQLResponseMixing itself is
-// not changed.
+// and runs the oracle's own server (mixingFixture, which answers by statement text); the
+// options only add the stall, the split writes and the planted driver fault around it. It is a
+// copy of the client side, not a call into the fuzz target, because the fuzz target builds its
+// server inside the f.Fuzz closure.
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
@@ -70,9 +69,9 @@ type mixOpts struct {
 	// bGetsA: the server answers B with the bytes it prepared for A (it can answer any
 	// statement with any bytes; this is the capability a hostile server always has).
 	bGetsA bool
-	// byText: the proposed fixture rule. The reply is chosen by the statement text on the
-	// wire, not by arrival order, so a statement can only ever get the reply made for it.
-	byText bool
+	// arrivalOrder: the old fixture rule (the first COM_QUERY on any connection is A). Only the
+	// mutation check uses it, to prove the stalled-connect test notices that rule.
+	arrivalOrder bool
 	// wrapDriver routes the driver through a pass-through wrapper; plantWrongRow also makes
 	// the wrapper hand statement B the last row of statement A (a driver fault the server
 	// never caused).
@@ -86,59 +85,46 @@ type mixResult struct {
 	bErr      error
 	conns     int32
 	bAnswered int32
+	aReached  int32
 }
 
 // runMixing plays the oracle's two queries against a server shaped by o.
 func runMixing(t *testing.T, in []byte, o mixOpts) mixResult {
 	t.Helper()
 	respA, _ := buildResultSet(&cursor{b: in})
-	respB := sentinelResultSet()
-	var answeredA atomic.Bool
-	var conns, bAnswered, handlers atomic.Int32
+	var handlers atomic.Int32
 	aReturned := make(chan struct{}) // closed once statement A returned to the caller
 
+	fx := &mixingFixture{respA: respA, respB: sentinelResultSet()}
+	if o.arrivalOrder {
+		var answeredA atomic.Bool
+		fx.isA = func([]byte) bool { return answeredA.CompareAndSwap(false, true) }
+	}
+	switch {
+	case o.splitAt > 0:
+		fx.writeA = func(c net.Conn) {
+			_, _ = c.Write(respA[:o.splitAt])
+			<-aReturned
+			_, _ = c.Write(respA[o.splitAt:])
+		}
+	case o.lateTrailer != nil:
+		fx.writeA = func(c net.Conn) {
+			_, _ = c.Write(respA)
+			<-aReturned
+			_, _ = c.Write(o.lateTrailer)
+		}
+	case o.trailer != nil:
+		fx.writeA = func(c net.Conn) { _, _ = c.Write(append(append([]byte{}, respA...), o.trailer...)) }
+	}
+	if o.bGetsA {
+		fx.writeB = func(c net.Conn) { _, _ = c.Write(respA) }
+	}
 	srv := hostile.NewServer(t, func(c net.Conn) {
-		first := handlers.Add(1) == 1
-		r := bufio.NewReader(c)
-		if o.stallFirstConn && first {
+		if o.stallFirstConn && handlers.Add(1) == 1 {
 			<-aReturned // greeting is withheld until A has already failed client-side
 			return
 		}
-		if err := completeHandshake(c, r); err != nil {
-			return
-		}
-		conns.Add(1)
-		for {
-			_, q, err := readOnePacket(r, capBytes)
-			if err != nil {
-				return
-			}
-			isA := answeredA.CompareAndSwap(false, true)
-			if o.byText {
-				isA = bytes.Contains(q, []byte("FROM a"))
-			}
-			if !isA {
-				bAnswered.Add(1)
-				if o.bGetsA {
-					_, _ = c.Write(respA)
-				} else {
-					_, _ = c.Write(respB)
-				}
-				continue
-			}
-			switch {
-			case o.splitAt > 0:
-				_, _ = c.Write(respA[:o.splitAt])
-				<-aReturned
-				_, _ = c.Write(respA[o.splitAt:])
-			case o.lateTrailer != nil:
-				_, _ = c.Write(respA)
-				<-aReturned
-				_, _ = c.Write(o.lateTrailer)
-			default:
-				_, _ = c.Write(append(append([]byte{}, respA...), o.trailer...))
-			}
-		}
+		fx.handle(c)
 	})
 	var db *sql.DB
 	if o.wrapDriver || o.plantWrongRow {
@@ -154,7 +140,7 @@ func runMixing(t *testing.T, in []byte, o mixOpts) mixResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	rowsA, err := db.QueryContext(ctx, "SELECT c FROM a")
+	rowsA, err := db.QueryContext(ctx, mixingQueryA)
 	res.aErr = err
 	if err == nil {
 		for rowsA.Next() {
@@ -167,7 +153,7 @@ func runMixing(t *testing.T, in []byte, o mixOpts) mixResult {
 		time.Sleep(50 * time.Millisecond) // let the loopback delivery land before B is issued
 	}
 
-	rowsB, err := db.QueryContext(ctx, "SELECT c FROM b")
+	rowsB, err := db.QueryContext(ctx, mixingQueryB)
 	res.bErr = err
 	if err == nil {
 		defer func() { _ = rowsB.Close() }()
@@ -181,33 +167,52 @@ func runMixing(t *testing.T, in []byte, o mixOpts) mixResult {
 			}
 		}
 	}
-	res.conns, res.bAnswered = conns.Load(), bAnswered.Load()
+	res.conns, res.bAnswered, res.aReached = fx.conns.Load(), fx.bAnswered.Load(), fx.aReached.Load()
 	return res
 }
 
-// TestMixingStalledConnectDeterministic: the first connection is accepted but never greets, so
-// statement A fails client-side and never reaches the server; B opens a second connection and
-// its COM_QUERY is the first one the fixture sees, so the fixture answers B with A's hostile
-// reply. The oracle's rule reports that as REAL-MIXING although the driver decoded exactly
-// the bytes the server sent for B. The control (no stall) and the pure split/trailer cases
-// below must stay clean.
-func TestMixingStalledConnectDeterministic(t *testing.T) {
+// TestMixingStalledConnectSilent: the first connection is accepted but never greets, so
+// statement A fails client-side and never reaches the server; B opens a second connection. The
+// oracle's server answers B by its statement text, so B gets the sentinel and nothing is
+// reported, and the aReached sensor shows that A never arrived.
+func TestMixingStalledConnectSilent(t *testing.T) {
 	n := mixingRepeats()
 	for _, name := range mixingInputs {
 		in := loadMixingInput(t, name)
-		hits := 0
+		silent := 0
 		for range n {
 			r := runMixing(t, in, mixOpts{stallFirstConn: true})
 			if r.aErr == nil {
 				t.Fatalf("%s: statement A did not fail, so the stall did not happen", name)
 			}
+			if len(r.bad) == 0 && r.aReached == 0 && r.bAnswered == 1 {
+				silent++
+			}
+		}
+		t.Logf("%s: stalled first connect: silent with aReached=0 bAnswered=1 in %d of %d runs", name, silent, n)
+		if silent != n {
+			t.Errorf("%s: %d of %d runs silent, want all", name, silent, n)
+		}
+	}
+}
+
+// TestMixingArrivalOrderRuleIsCaught is the mutation check for TestMixingStalledConnectSilent:
+// with the old arrival-order rule put back (test seam, not a live exemption) the same stalled
+// connect is reported in every run, so the silent test above fails if the fixture regresses.
+func TestMixingArrivalOrderRuleIsCaught(t *testing.T) {
+	n := mixingRepeats()
+	for _, name := range mixingInputs {
+		in := loadMixingInput(t, name)
+		hits := 0
+		for range n {
+			r := runMixing(t, in, mixOpts{stallFirstConn: true, arrivalOrder: true})
 			if len(r.bad) > 0 && r.conns == 1 && r.bAnswered == 0 {
 				hits++
 			}
 		}
-		t.Logf("%s: stalled first connect: oracle rule reports mixing with conns=1 bAnswered=0 in %d of %d runs", name, hits, n)
+		t.Logf("%s: arrival-order rule: reported in %d of %d runs", name, hits, n)
 		if hits != n {
-			t.Errorf("%s: %d of %d runs reported mixing, want all", name, hits, n)
+			t.Errorf("%s: arrival-order rule reported in %d of %d runs, want all", name, hits, n)
 		}
 	}
 }
@@ -241,29 +246,6 @@ func TestMixingControlsClean(t *testing.T) {
 					t.Errorf("%s/%s: B returned %d non-sentinel rows (conns=%d bAnswered=%d aErr=%v)",
 						name, c.label, len(r.bad), r.conns, r.bAnswered, r.aErr)
 				}
-			}
-		}
-	}
-}
-
-// TestMixingStalledConnectStillReproduces is the canary for the fixture's arrival-order
-// assumption: while the first COM_QUERY the fixture sees on any connection gets the hostile
-// reply, a stalled first connect makes the oracle's rule report mixing for a driver that
-// decoded exactly what the server sent. It passes while that is true. When it fails, the
-// scenario is gone (the fixture or the pinned driver changed) and any exemption or tolerance
-// that was added for it must be deleted. It is not a statement that the report is acceptable:
-// the fix is the by-statement-text rule exercised in TestMixingProposedRule.
-func TestMixingStalledConnectStillReproduces(t *testing.T) {
-	for _, name := range mixingInputs {
-		in := loadMixingInput(t, name)
-		r := runMixing(t, in, mixOpts{stallFirstConn: true})
-		if len(r.bad) == 0 {
-			t.Fatalf("%s: a stalled first connect no longer makes the oracle report mixing: delete the exemption "+
-				"(aErr=%v bErr=%v conns=%d bAnswered=%d)", name, r.aErr, r.bErr, r.conns, r.bAnswered)
-		}
-		for _, got := range r.bad {
-			if !bytes.Contains(r.respA, []byte(got)) {
-				t.Errorf("%s: B value %q is not a slice of the reply written for A", name, got)
 			}
 		}
 	}
@@ -357,25 +339,20 @@ func TestMixingHostileServerCanAnswerBWithAnything(t *testing.T) {
 	}
 }
 
-// TestMixingProposedRule: with the reply chosen by statement text (proposed fixture rule),
-// (1) a stalled first connect no longer produces a report, (2) a pass-through wrapper is clean,
-// (3) a planted driver fault, B receiving A's last value while the server sent the sentinel,
-// is still reported.
-func TestMixingProposedRule(t *testing.T) {
+// TestMixingPlantedFault: (1) a pass-through wrapper is clean, (2) a planted driver fault, B
+// receiving A's last value while the server sent the sentinel, is still reported.
+func TestMixingPlantedFault(t *testing.T) {
 	n := mixingRepeats()
 	for _, name := range mixingInputs {
 		in := loadMixingInput(t, name)
 		for range n {
-			if r := runMixing(t, in, mixOpts{byText: true, stallFirstConn: true}); len(r.bad) > 0 {
-				t.Fatalf("%s: stalled first connect still reported under the by-text rule: %q", name, r.bad)
+			if r := runMixing(t, in, mixOpts{wrapDriver: true}); len(r.bad) > 0 {
+				t.Fatalf("%s: pass-through wrapper reported: %q", name, r.bad)
 			}
-			if r := runMixing(t, in, mixOpts{byText: true, wrapDriver: true}); len(r.bad) > 0 {
-				t.Fatalf("%s: pass-through wrapper reported under the by-text rule: %q", name, r.bad)
-			}
-			r := runMixing(t, in, mixOpts{byText: true, plantWrongRow: true})
-			if len(r.bad) == 0 || r.bAnswered != 1 || r.conns != 1 {
-				t.Fatalf("%s: planted driver fault not reported by the by-text rule: bad=%q conns=%d bAnswered=%d bErr=%v",
-					name, r.bad, r.conns, r.bAnswered, r.bErr)
+			r := runMixing(t, in, mixOpts{plantWrongRow: true})
+			if len(r.bad) == 0 || r.bAnswered != 1 || r.conns != 1 || r.aReached != 1 {
+				t.Fatalf("%s: planted driver fault not reported: bad=%q conns=%d bAnswered=%d aReached=%d bErr=%v",
+					name, r.bad, r.conns, r.bAnswered, r.aReached, r.bErr)
 			}
 			if !bytes.Contains(r.respA, []byte(r.bad[0])) {
 				t.Fatalf("%s: planted value %q is not a slice of A's reply", name, r.bad[0])
