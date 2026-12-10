@@ -178,7 +178,7 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 	restorePassphrase = &passphraseOnce{src: restorePassphraseSource}
 	defer restorePassphrase.wipe()
 
-	cfg, err := loadConfig()
+	cfg, err := loadConfigForRestore()
 	if err != nil {
 		return err
 	}
