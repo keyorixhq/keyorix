@@ -1601,6 +1601,7 @@ target. **In place:** no. [drill-backup-restore.md](drill-backup-restore.md).
 | `restore refuses a partial/mismatched key-file set` | the archive holds a different number of key files than this config's encryption settings expect; restore with the config the backup was taken with |
 | `restore refuses a mismatched key-file set` | a key file in the archive is for another path than this config's `dek_path`/`salt_path` |
 | `backup archive's manifest signature is invalid` | the archive is corrupted or was altered; use another copy |
+| `the backup archive's database` | the archive was taken from a deployment whose servers run a newer DEK rotation protocol than this binary (or its marker does not parse); restoring it with this binary could leave keys and rows the newer servers refuse. Restore with the same Keyorix version as the servers that wrote it; nothing was changed |
 | `restore refuses unlisted entries` | the archive contains a file its own manifest does not list; do not use it |
 | `restore refuses non-regular entries` | the archive contains a link or device entry; do not use it |
 | `refusing to generate a TLS certificate` | `admin init --secure-files` found the system clock implausible (a device with no RTC and no NTP reads a date long before this build); a certificate made now would expire when the clock is corrected. Set the clock, or place your own certificate and key at the paths the message names |

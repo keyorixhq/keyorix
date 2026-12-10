@@ -420,6 +420,12 @@ func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive
 		return fmt.Errorf("backup archive's manifest signature is invalid -- the archive may be corrupted or " +
 			"tampered with; restore refuses")
 	}
+	// The archive's own recorded DEK rotation protocol, read from its signed
+	// system_metadata (#5295): the target's is checked above, before extraction.
+	refusal = restoreRefusalRotationProtocol
+	if err := refuseNewerRotationProtocolInArchive(stagingDir, manifest); err != nil {
+		return err
+	}
 	refusal = restoreRefusalRollback
 
 	// Rollback protection (§6.3) -- BEFORE any write to the real target,
