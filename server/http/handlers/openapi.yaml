@@ -6462,7 +6462,10 @@ paths:
         - {name: id, in: path, required: true, schema: {type: integer}}
       responses:
         '200':
-          description: Envelope `{data, message}`. `data.shares` is the share records array.
+          description: >-
+            Envelope `{data, message}`. `data.shares` is the share records array.
+            `data.truncated` is present (true) only when the group has more shares
+            than one storage fetch returns: the list is then incomplete.
           content:
             application/json:
               schema:
@@ -6472,6 +6475,43 @@ paths:
                     type: object
                     properties:
                       shares: {type: array, items: {$ref: '#/components/schemas/Share'}}
+                      truncated:
+                        type: boolean
+                        description: Present (true) only when the list was cut at the server's cap; absent otherwise.
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+
+  /api/v1/groups/{id}/shared-secrets:
+    get:
+      tags: [Groups, Shares]
+      summary: List secrets shared with a group
+      description: >-
+        The live secrets currently shared with a group (the "what can this
+        group reach" view), as opposed to GET /groups/{id}/shares' share
+        grants. Requires secrets.read (global or at the group's shares' scope).
+      operationId: listGroupSharedSecrets
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: >-
+            Envelope `{data, message}`. `data.secrets` is the shared secret nodes
+            array. `data.truncated` is present (true) only when the group has
+            more shares than one storage fetch returns: the list is then incomplete.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      secrets: {type: array, items: {$ref: '#/components/schemas/Secret'}}
+                      truncated:
+                        type: boolean
+                        description: Present (true) only when the list was cut at the server's cap; absent otherwise.
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
