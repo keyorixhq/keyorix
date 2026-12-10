@@ -304,3 +304,19 @@ wrong factor (401, same body; `ErrLoginPostVerdict`), and a TOTP step goes back.
 | Setup-link expiry / spend | `expireSetupToken`, `consumeInspectedToken` | `setup_token.expired` / `.consumed` | owed / fail closed |
 | Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted` | fail closed per step; a refused step is undone like a failed one |
 | Setup-link password consume (AUDIT-FAILCLOSED-ACCOUNTS-1, ask `4718-setup-consume-split` (a)) | `completePasswordSetup` | `user.credentials_revoked`, then `setup_token.consumed` + `account.setup_completed` | split (INV-CORE-mixed-request-split): every PAT and session ended, owed; then the link spend, password, PAT/session re-sweep and session or MFA challenge, fail closed. A failed second commit leaves only the revocation and is answered like a dead link |
+
+## Secret value reads: the answer of a refused row (FIX-AUDIT-OUTAGE-CONNECT-READ-1)
+
+A secret value read writes its `secret.read` row before the value leaves the server
+(audit before disclosure, ADR-112 rule 8). Since G10 of the ADR-112 audit sweep, a
+refused row is answered like every other audit refusal, not as an internal error:
+REST `503 audit_unavailable` with `Retry-After`, gRPC `Unavailable` with ErrorInfo
+reason `audit_unavailable`, message "could not record the read in the audit log; the
+value was not returned, retry". The value is withheld either way; only the answer
+changed (it was `500 InternalError` / gRPC `Internal`). The federated Connect read
+(`ReadFederatedSecret`, G2) is closed separately.
+
+| Read | Function | Row(s) | Shape |
+|---|---|---|---|
+| Secret value read: `GET /secrets/{id}?include_value=true`, `GET /secrets/value`, gRPC `GetSecretValue` (G10) | `LogSecretReadWithProject` | `secret.read` + access-log `read` | audit before disclosure: a refused row withholds the value (`ErrValueReadUnrecorded` + `ErrMutationAuditUnavailable`, `503 audit_unavailable`) |
+| Template render, secret copy (reach the same row) | `RenderSecretTemplate`, `CopySecret` | `secret.read` | as above, through their own handlers' audit-unavailable mapping |

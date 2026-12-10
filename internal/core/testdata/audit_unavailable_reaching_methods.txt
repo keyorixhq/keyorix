@@ -99,6 +99,7 @@ LockedCreateSecretDependencyExclusive
 LogAuditLogExported
 LogComplianceEvidenceExported
 LogCryptoInventoryRead
+LogSecretReadWithProject
 MigrateAuditChainEncoding
 MigrateUserToMachine
 MoveSecret
@@ -118,6 +119,7 @@ ReconcileUserBaselineRoles
 RegenerateMFARecoveryCodes
 ReissueOneTimePassword
 RemoveSecretDependency
+RenderSecretTemplate
 RenewLease
 ReplaceSCIMGroup
 RequestMFAReset
