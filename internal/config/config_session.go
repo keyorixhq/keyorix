@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"time"
 )
 
@@ -23,6 +24,24 @@ type SessionConfig struct {
 // historic hard-coded 24h so an install that does not configure a session block
 // keeps exactly the old behaviour (no un-refreshing client is logged out).
 const DefaultAccessTTLString = "24h"
+
+// validateSessionSection refuses a session.access_ttl or session.absolute_ttl that
+// GetAccessTTL / GetAbsoluteTTL would silently replace with a default: an
+// unparsable value, a negative one, and for access_ttl zero. Unset values are fine,
+// and absolute_ttl "0" stays valid: it is the documented spelling of "no ceiling".
+func validateSessionSection(c *Config) error {
+	if raw := c.Session.AccessTTL; raw != "" {
+		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
+			return fmt.Errorf("session.access_ttl %q is not a positive duration such as \"30m\" or \"24h\"; unset it for the default (%s)", raw, DefaultAccessTTLString)
+		}
+	}
+	if raw := c.Session.AbsoluteTTL; raw != "" {
+		if d, err := time.ParseDuration(raw); err != nil || d < 0 {
+			return fmt.Errorf("session.absolute_ttl %q is not a duration such as \"12h\" (or \"0\" for no ceiling); unset it for no ceiling", raw)
+		}
+	}
+	return nil
+}
 
 // GetAccessTTL parses AccessTTL, falling back to 24h when empty or invalid.
 func (c *SessionConfig) GetAccessTTL() time.Duration {

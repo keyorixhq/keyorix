@@ -539,6 +539,10 @@ func (h *UserHandler) UnlockUser(w http.ResponseWriter, r *http.Request) {
 			sendError(w, "NotFound", errUserNotFound, http.StatusNotFound, nil)
 			return
 		}
+		if errors.Is(err, core.ErrValidation) {
+			sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)
+			return
+		}
 		sendError(w, "InternalError", "Failed to unlock user", http.StatusInternalServerError, nil)
 		return
 	}
