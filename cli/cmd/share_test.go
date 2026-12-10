@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -356,6 +357,84 @@ func TestRunGroupShares_MatchesOldCLIRemoteOutputShape(t *testing.T) {
 	}
 	if !containsAll(out, "42", "5", "1", "3", "read", "2026-01-02") {
 		t.Fatalf("row missing expected fields, got: %q", out)
+	}
+}
+
+// TestRunGroupShares_TruncatedPrintsMarkerOnStderr: the server marks a list it cut at its
+// cap with data.truncated=true; the table alone would read as the group's complete share
+// list, so the CLI says so on stderr (stdout stays the clean table).
+func TestRunGroupShares_TruncatedPrintsMarkerOnStderr(t *testing.T) {
+	resetShareFlags()
+	defer resetShareFlags()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"data":{"shares":[{"id":42,"secret_id":5,"owner_id":1,"recipient_id":3,"permission":"read","created_at":"2026-01-02T00:00:00Z"}],"truncated":true}}`)
+	}))
+	defer srv.Close()
+	setPATCreds(t, srv)
+	groupSharesGroupID = 3
+
+	stdout, stderr := captureStdoutAndStderr(t, func() {
+		if err := runGroupShares(groupSharesCmd, nil); err != nil {
+			t.Fatalf("runGroupShares: %v", err)
+		}
+	})
+	if !strings.Contains(stderr, "truncated") || !strings.Contains(stderr, "incomplete") {
+		t.Fatalf("stderr must say the list is cut, got: %q", stderr)
+	}
+	if strings.Contains(stdout, "truncated") {
+		t.Fatalf("the marker belongs on stderr, stdout was: %q", stdout)
+	}
+	if !containsAll(stdout, "42", "read") {
+		t.Fatalf("the shares still print, got: %q", stdout)
+	}
+}
+
+// TestRunGroupShares_TruncatedEmptyListStillWarns: a cut list can resolve to no rows to show.
+func TestRunGroupShares_TruncatedEmptyListStillWarns(t *testing.T) {
+	resetShareFlags()
+	defer resetShareFlags()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"data":{"shares":[],"truncated":true}}`)
+	}))
+	defer srv.Close()
+	setPATCreds(t, srv)
+	groupSharesGroupID = 3
+
+	_, stderr := captureStdoutAndStderr(t, func() {
+		if err := runGroupShares(groupSharesCmd, nil); err != nil {
+			t.Fatalf("runGroupShares: %v", err)
+		}
+	})
+	if !strings.Contains(stderr, "truncated") {
+		t.Fatalf("stderr must say the list is cut, got: %q", stderr)
+	}
+}
+
+// TestRunGroupShares_NotTruncatedPrintsNoMarker: absent or false means complete: no noise.
+func TestRunGroupShares_NotTruncatedPrintsNoMarker(t *testing.T) {
+	for _, body := range []string{
+		`{"data":{"shares":[{"id":42,"secret_id":5,"owner_id":1,"recipient_id":3,"permission":"read"}]}}`,
+		`{"data":{"shares":[{"id":42,"secret_id":5,"owner_id":1,"recipient_id":3,"permission":"read"}],"truncated":false}}`,
+	} {
+		resetShareFlags()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, body)
+		}))
+		setPATCreds(t, srv)
+		groupSharesGroupID = 3
+		_, stderr := captureStdoutAndStderr(t, func() {
+			if err := runGroupShares(groupSharesCmd, nil); err != nil {
+				t.Fatalf("runGroupShares: %v", err)
+			}
+		})
+		srv.Close()
+		resetShareFlags()
+		if strings.Contains(stderr, "truncated") {
+			t.Fatalf("no marker expected for %s, stderr: %q", body, stderr)
+		}
 	}
 }
 

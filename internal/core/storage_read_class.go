@@ -21,6 +21,10 @@ import (
 // concluded the principal was already gone while the revoke had never been applied
 // (STORAGE-ERR-CLASS-1; SQLITE-TIME-TAILS-1 hit the same thing with a scan error).
 //
+// commitOutcomeUnknown also returns it for a security change whose transaction
+// failed after asking to commit: there the change may have landed, and the text
+// (which does not say "nothing was changed") is why it can be reused.
+//
 // Match with errors.Is / IsStorageReadUnavailable, never by message text.
 var ErrStorageReadUnavailable = errors.New("storage temporarily unavailable, please retry")
 
