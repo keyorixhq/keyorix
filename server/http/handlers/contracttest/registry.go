@@ -352,6 +352,8 @@ var exercisingTests = map[string][]string{
 	"listSharedSecrets":        {"TestContractPR9_ListSharedSecrets"},
 	"listSharedSecretsForUser": {"TestContractPR9_ListSharedSecretsForUser"},
 	"listGroupShares":          {"TestContractPR9_ListGroupShares"},
+	// GROUP-SHARE-SURFACES-1 -- openapi_contract_groupsharedsecrets_test.go.
+	"listGroupSharedSecrets": {"TestContractGroupSharedSecrets_ListGroupSharedSecrets"},
 	// docs/cli-split-inventory.md §7 PR 5 (secret bulk/rotation/export/import/scan/
 	// hygiene) -- openapi_contract_pr5_test.go.
 	"listExpiringSecrets":             {"TestContractPR5_ListExpiringSecrets"},

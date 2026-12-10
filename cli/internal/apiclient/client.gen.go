@@ -19139,6 +19139,9 @@ type ListGroupSharesResponse struct {
 	JSON200      *struct {
 		Data *struct {
 			Shares *[]Share `json:"shares,omitempty"`
+
+			// Truncated Present (true) only when the list was cut at the server's cap; absent otherwise.
+			Truncated *bool `json:"truncated,omitempty"`
 		} `json:"data,omitempty"`
 	}
 	JSON401 *Error
@@ -30211,6 +30214,9 @@ func ParseListGroupSharesResponse(rsp *http.Response) (*ListGroupSharesResponse,
 		var dest struct {
 			Data *struct {
 				Shares *[]Share `json:"shares,omitempty"`
+
+				// Truncated Present (true) only when the list was cut at the server's cap; absent otherwise.
+				Truncated *bool `json:"truncated,omitempty"`
 			} `json:"data,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {

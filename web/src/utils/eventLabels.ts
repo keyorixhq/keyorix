@@ -237,6 +237,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'system.audit_verification_state_initialized': 'Audit verification state initialized',
     'system.audit_verification_state_discontinuity': 'Audit verification history broken',
     'system.audit_purge': 'Audit records purged',
+    'system.audit_anchor_publication_enabled': 'Audit anchor publication enabled',
     'admin.audit_checkpoint_exported': 'Audit checkpoint exported',
     'admin.audit_checkpoint_key_exported': 'Audit checkpoint key exported',
     'admin.audit_reads_skipped_at_startup': 'Audit read checks disabled at startup',
