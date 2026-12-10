@@ -1,6 +1,7 @@
 package quote
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -21,8 +22,16 @@ import (
 // Invariants: (a) never panics/hangs; (b) any ref containing a path/query metacharacter
 // ("/?#%") is always rejected with a non-nil error, regardless of allowedRefs content —
 // the same property FuzzAzureGenerateUpstreamRef checks at the GenerateUpstream level,
-// checked here at the pure-validation level instead.
+// checked here at the pure-validation level instead; (c) a ref is accepted only if it is
+// a bare GUID (8-4-4-4-12 hex), checked against an independent regexp.
 func FuzzAzureRefValidation(f *testing.F) {
+	bareGUID := regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	f.Add(guidA, "11111111-")
+	f.Add(guidA, guidA)
+	f.Add(guidB, "11111111-")
+	f.Add(guidA+"/../"+guidB, "11111111-")
+	f.Add(guidA+" ", "11111111-")
+	f.Add(guidA+"\n", "11111111-")
 	f.Add("app-123", "app-")
 	f.Add("app-1/../victim-2", "app-")
 	f.Add("app-1/../../etc/passwd", "app-")
@@ -56,13 +65,13 @@ func FuzzAzureRefValidation(f *testing.F) {
 		}
 
 		// Independent verdict, in both directions. A ref is accepted exactly when it is
-		// non-empty, free of metacharacters, the allowlist is not empty, and some
+		// non-empty, a bare GUID, the allowlist is not empty, and some
 		// non-empty entry equals it or is a prefix of it that ends at a boundary: the
 		// entry's own last byte, or the ref's next byte, is an ASCII non-alphanumeric.
 		alnum := func(b byte) bool {
 			return b >= 0x80 || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 		}
-		want := ref != "" && !strings.ContainsAny(ref, "/?#%") && len(allowedRefs) > 0
+		want := ref != "" && bareGUID.MatchString(ref) && len(allowedRefs) > 0
 		if want {
 			ok := false
 			for _, p := range allowedRefs {

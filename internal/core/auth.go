@@ -307,9 +307,19 @@ func (c *KeyorixCore) mintPasswordLogin(ctx context.Context, req *LoginRequest, 
 	lc := c.newLoginCompletion(user)
 	// #3024: an account that owes both setup steps (restricted AND no second factor
 	// under security.require_mfa) gets a setup-only session: short-lived, confined to
-	// the setup steps, revoked once they are done (account_setup.go). A panic in
-	// the insert is denied here like its error (#3277, mintLoginSession).
-	created, err := c.mintLoginSession(ctx, user.ID, req.UserAgent, req.IPAddress, c.needsSetupSession(user))
+	// the setup steps, revoked once they are done (account_setup.go).
+	//
+	// The session commits with its auth.login row (AUDIT-OUTAGE-FOLLOWUP-1 item 3, as
+	// the second-factor and SSO logins since #4718): a login widens access, so a row
+	// the audit log refuses leaves no session. That refusal is NOT special-cased: the
+	// password matched, so a distinct answer would confirm it; it takes the
+	// post-verdict path below like any other mint failure, counted and answered with
+	// the wrong-password 401 (auth.login_error). A panic in the insert is denied the
+	// same way (#3277, mintAuditedLoginSession).
+	uid, ip := user.ID, req.IPAddress
+	created, err := c.mintAuditedLoginSessionFor(ctx, user.ID, req.UserAgent, ip, c.needsSetupSession(user), func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, "auth.login", &uid, nil, nil, ip, fmt.Sprintf("User %s logged in", user.Username))
+	})
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, user, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
@@ -385,7 +395,14 @@ func (c *KeyorixCore) enforceSessionLimitBestEffort(ctx context.Context, userID 
 // error wraps ErrMutationAuditUnavailable: no session exists and none is delivered.
 // A panic rolls the transaction back and is denied like mintLoginSession's
 // (ErrLoginWritePanicked), with nothing to revoke.
-func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (session *models.Session, err error) {
+func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (*models.Session, error) {
+	return c.mintAuditedLoginSessionFor(ctx, userID, userAgent, ip, false, audit)
+}
+
+// mintAuditedLoginSessionFor is mintAuditedLoginSession with the session's
+// setup-only flag (#3024) chosen by the caller: the password login, the one login
+// that can mint a setup-only session.
+func (c *KeyorixCore) mintAuditedLoginSessionFor(ctx context.Context, userID uint, userAgent, ip string, setupOnly bool, audit func(tgt auditTarget)) (session *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: login session write for user %d panicked after the credential matched; "+
@@ -393,7 +410,7 @@ func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, 
 			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, r)
 		}
 	}()
-	row, err := c.newSessionRow(userID, userAgent, ip, false)
+	row, err := c.newSessionRow(userID, userAgent, ip, setupOnly)
 	if err != nil {
 		return nil, err
 	}

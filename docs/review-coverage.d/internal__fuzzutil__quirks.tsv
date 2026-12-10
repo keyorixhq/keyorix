@@ -1,0 +1,1 @@
+internal/fuzzutil/quirks	none	-	test-only table of known third-party library quirks (predicates plus expiry tests) imported only by round-trip fuzz oracles in internal/delivery and internal/libconformance; not linked into any shipped binary	test-helper

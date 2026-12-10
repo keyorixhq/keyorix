@@ -349,8 +349,8 @@ Enrol once, right after the first login:
 
 An authenticator code works once, and `mfa activate` spends the one you typed. **Wait for the
 app to show the next code (a new one appears every 30 seconds) before your first `login`**: a
-`login` with the code you just activated with is refused with `Invalid or expired code`, the
-same answer a wrong code gets.
+`login` with the code you just activated with is refused with `Code not accepted.`, the
+same answer a wrong code gets (followed by how many attempts are left before sign-in is locked).
 
 In a script, `mfa activate` reads the code and then the password from stdin one read at a
 time, so two lines piped in at once lose the second (`Error: password is required`, with or
