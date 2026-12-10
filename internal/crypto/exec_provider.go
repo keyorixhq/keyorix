@@ -68,6 +68,11 @@ type limitedBuffer struct {
 // fits, so a legitimate resolver's output never makes the buffer move.
 const limitedBufferMinGrow = 512
 
+// limitedBufferTiers are the capacities the buffer grows through (the last
+// step is the cap itself). Constants, so no allocation size is computed from
+// a length.
+var limitedBufferTiers = [...]int{limitedBufferMinGrow, 4 << 10, 32 << 10, 256 << 10}
+
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
 	if b.exceeded {
@@ -89,21 +94,21 @@ func (b *limitedBuffer) ReadFrom(r io.Reader) (int64, error) {
 	defer WipeBytes(discard[:])
 	var total int64
 	for {
+		// A full buffer still reads, into discard: a byte arriving there is what
+		// tells output of exactly max bytes from an overflow.
+		full := b.exceeded || len(b.buf) >= b.max
 		dst := discard[:]
-		if !b.exceeded {
+		if !full {
 			b.grow(1)
-			// One byte past the cap is read so that output of exactly max
-			// bytes is not mistaken for an overflow.
-			dst = b.buf[len(b.buf):min(cap(b.buf), b.max+1)]
+			dst = b.buf[len(b.buf):cap(b.buf)]
 		}
 		n, err := r.Read(dst)
 		total += int64(n)
-		if !b.exceeded {
+		switch {
+		case full && n > 0:
+			b.exceeded = true
+		case !full:
 			b.buf = b.buf[:len(b.buf)+n]
-			if len(b.buf) > b.max {
-				b.buf = b.buf[:b.max]
-				b.exceeded = true
-			}
 		}
 		if err == io.EOF {
 			return total, nil
@@ -114,25 +119,22 @@ func (b *limitedBuffer) ReadFrom(r io.Reader) (int64, error) {
 	}
 }
 
-// grow makes room for n more bytes (and one past the cap, for ReadFrom),
-// wiping the backing array it leaves.
+// grow makes room for n more bytes, wiping the backing array it leaves. The
+// callers keep len(b.buf)+n <= b.max, so the cap always has room for them.
 func (b *limitedBuffer) grow(n int) {
-	if len(b.buf)+n < cap(b.buf) {
+	if n <= cap(b.buf)-len(b.buf) {
 		return
 	}
-	// The new capacity is bounded by limit (one past the cap) at every step, so
-	// no operand of the allocation size can overflow.
-	limit := b.max + 1
-	newCap := limitedBufferMinGrow
-	if c := cap(b.buf); c >= limit/2 {
-		newCap = limit
-	} else if 2*c > newCap {
-		newCap = 2 * c
+	// The new capacity is the first tier with room, else the cap itself: a
+	// constant or b.max, never a sum of lengths (CodeQL go/allocation-size-overflow
+	// flagged that arithmetic).
+	newCap := b.max
+	for _, t := range limitedBufferTiers {
+		if t < b.max && n <= t-len(b.buf) {
+			newCap = t
+			break
+		}
 	}
-	if need := len(b.buf) + min(n, limit) + 1; need > newCap {
-		newCap = need
-	}
-	newCap = min(newCap, limit)
 	nb := make([]byte, len(b.buf), newCap)
 	copy(nb, b.buf)
 	b.wipe()
