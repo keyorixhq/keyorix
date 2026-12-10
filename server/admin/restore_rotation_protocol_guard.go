@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -121,7 +120,10 @@ func stagedSystemMetadataValue(stagingDir string, manifest backupfmt.Manifest, k
 	if tarName == "" {
 		return "", false, nil
 	}
-	path := filepath.Join(stagingDir, tarName)
+	path, err := backupfmt.StagedPath(stagingDir, tarName)
+	if err != nil {
+		return "", false, err
+	}
 	f, err := secretenv.OpenRegularNamed("staged system_metadata file", path)
 	if err != nil {
 		return "", false, fmt.Errorf("open staged system_metadata file: %w", err)

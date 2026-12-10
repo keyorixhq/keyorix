@@ -505,7 +505,11 @@ func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive
 	restoreTS := time.Now().UTC().Format("20060102T150405Z")
 	keyFileData := make([][]byte, len(keyFiles))
 	for i, entry := range keyFiles {
-		data, rerr := os.ReadFile(filepath.Join(stagingDir, entry.TarName)) // #nosec G304 -- our own staged file, already checksum-verified by ExtractArchive
+		path, rerr := backupfmt.StagedPath(stagingDir, entry.TarName)
+		if rerr != nil {
+			return rerr
+		}
+		data, rerr := os.ReadFile(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; checksum-verified by ExtractArchive
 		if rerr != nil {
 			return fmt.Errorf("read staged key file %q: %w", entry.TarName, rerr)
 		}
@@ -809,7 +813,11 @@ func stageKeyFilesForKEKUnwrap(cfg *config.Config, stagingDir string, keyFileEnt
 		return nil, "", fmt.Errorf("internal error: %d expected key-file paths but %d archive key files", len(targetKeyPaths), len(keyFileEntries))
 	}
 	for i, entry := range keyFileEntries {
-		data, err := os.ReadFile(filepath.Join(stagingDir, entry.TarName)) // #nosec G304 -- our own staged file, already checksum-verified by ExtractArchive
+		path, err := backupfmt.StagedPath(stagingDir, entry.TarName)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := os.ReadFile(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; checksum-verified by ExtractArchive
 		if err != nil {
 			return nil, "", fmt.Errorf("read staged key file %q: %w", entry.TarName, err)
 		}
@@ -912,7 +920,11 @@ func archiveHeadFromStagedAuditEvents(stagingDir string, manifest backupfmt.Mani
 	if tarName == "" {
 		return 0, nil
 	}
-	f, err := os.Open(filepath.Join(stagingDir, tarName)) // #nosec G304 -- our own staged file, already checksum-verified by ExtractArchive
+	path, err := backupfmt.StagedPath(stagingDir, tarName)
+	if err != nil {
+		return 0, err
+	}
+	f, err := os.Open(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; checksum-verified by ExtractArchive
 	if err != nil {
 		return 0, fmt.Errorf("open staged audit_events file: %w", err)
 	}
