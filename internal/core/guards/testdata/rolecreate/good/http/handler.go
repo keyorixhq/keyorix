@@ -28,10 +28,10 @@ func (h *H) resolveAndAuthorize(ctx context.Context, actor uint) {
 }
 
 // Unrelated four-argument CreateRole (storage shape) is not a creator.
-type store interface {
+type Store interface {
 	CreateRole(ctx context.Context, name, desc string) error
 }
 
-func (h *H) storageShape(ctx context.Context, s store) error {
+func (h *H) StorageShape(ctx context.Context, s Store) error {
 	return s.CreateRole(ctx, "r", "d")
 }

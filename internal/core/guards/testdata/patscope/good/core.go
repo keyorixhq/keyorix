@@ -30,6 +30,6 @@ func (c *KeyorixCore) RevokeOwnPAT(ctx context.Context, id uint) error {
 
 // unrelated assigns a field called Scopes on something that is not a PAT
 // function: not reported.
-type oauthClient struct{ Scopes []string }
+type OAuthClient struct{ Scopes []string }
 
-func configure(o *oauthClient) { o.Scopes = []string{"openid"} }
+func Configure(o *OAuthClient) { o.Scopes = []string{"openid"} }
