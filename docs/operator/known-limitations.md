@@ -175,8 +175,12 @@ The status of every runbook gap, with the command or test that proves it, is in
     [#5249](https://github.com/keyorixhq/keyorix/issues/5249) also the configuration key
     `audit.anchor_publication.dir`, publication by the server (ADR-127 step 2), the server's read at
     start and on full verification (step 3), `admin verify-audit --anchor-dir` (step 4) and the
-    Amendment 1 A1.4 enable marker. **Not built:** a Helm chart value that puts the directory on a
-    persistent volume ([#5255](https://github.com/keyorixhq/keyorix/issues/5255)).
+    Amendment 1 A1.4 enable marker. **Helm:** the chart value `audit.anchorPublication.enabled`
+    (default `false`) renders a dedicated PersistentVolumeClaim `<release>-keyorix-server-anchors`
+    (or uses `audit.anchorPublication.existingClaim`), mounts it at `audit.anchorPublication.mountPath`
+    (default `/app/anchors`) and sets `audit.anchor_publication.dir` to it; the render fails when the
+    claim would be the database's or the keys volume
+    ([#5255](https://github.com/keyorixhq/keyorix/issues/5255), `deploy/helm/keyorix/values.yaml`).
   - Today: on PostgreSQL `accept-loss` reads the configured `audit.anchor_publication.dir` whether
     or not `--anchor-dir` is given, the directories you pass with `--anchor-dir` (a flag adds a
     directory, it never replaces the configured one; fill them with scheduled `admin audit
@@ -213,8 +217,9 @@ The status of every runbook gap, with the command or test that proves it, is in
     events written after the newest checkpoint; a snapshot that rolls back the directory together
     with the database (same volume or whole host, A1.3 row 1); with a local directory per replica,
     a rollback to a point between two replicas' newest anchors is caught only by the replica that
-    holds the newer one (A1.3 row 2); a pod-local directory is lost with the pod (A1.3 row 3,
-    #5255); with the key unset, `admin validate --posture` says "audit anchor publication is off".
+    holds the newer one (A1.3 row 2); a pod-local directory is lost with the pod (A1.3 row 3;
+    on Helm, `audit.anchorPublication.enabled=true` gives the directory its own claim, which is off
+    by default); with the key unset, `admin validate --posture` says "audit anchor publication is off".
   - Several replicas (ADR-127 Amendment 1 A1.3, ADR-129 §5.5): the admin commands run on one host
     with every server stopped and do not fetch other hosts' files. With one shared directory (NFS,
     RWX volume, or a sync job into one place) that host sees every anchor. With a local directory
