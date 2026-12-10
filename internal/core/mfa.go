@@ -544,6 +544,10 @@ func (c *KeyorixCore) CreateMFAChallengeHoldingLoginSlot(ctx context.Context, us
 // The fourth result is the login-budget slot the consumed challenge holds
 // (CreateMFAChallengeHoldingLoginSlot), for VerifyMFALoginPending to hand to
 // its LoginCompletion (#2936 item 4); nil whenever the error is non-nil.
+//
+// On an error the user is returned when the refusal was reached past the lockout
+// gate (locked, wrong code, or a correct code whose anti-replay write failed), nil
+// otherwise: the transport shows that account's lockout status.
 func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code string) (*models.User, bool, *int64, *uint, error) { // NOSONAR -- cognitive complexity 18, suppress go:S3776
 	ch, err := c.storage.ConsumeMFAChallenge(ctx, sha256Hex(challenge), c.now())
 	if err != nil {
@@ -605,8 +609,11 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	// throttle on TOTP/recovery-code guessing — binding failures to the account (keyed
 	// by ch.UserID, which the attacker does not control) makes second-factor brute force
 	// cost the same lockout as password brute force.
+	// The user goes back with every refusal from here on (AUDIT-OUTAGE-FOLLOWUP-1
+	// item 2): the password was verified to reach this step, so the transport may
+	// show the lockout status (LoginLockoutStatusFor) without enumerating accounts.
 	if c.loginLocked(user) {
-		return nil, false, nil, nil, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
+		return user, false, nil, nil, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
 	}
 	// storageErr tracks a genuine storage-read/write failure on either path below,
 	// as distinct from a CONFIRMED negative result (wrong code / non-matching
@@ -696,11 +703,11 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			// channel confirming correctness even though the returned error and
 			// the HTTP response are already identical either way.
 			c.recordFailedLogin(ctx, user)
-			return nil, false, nil, nil, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), storageErr)
+			return user, false, nil, nil, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), storageErr)
 		}
 		c.auditMFAFailed(ctx, ch.UserID, "login")
 		c.recordFailedLogin(ctx, user) // count the failed second factor toward the lockout
-		return nil, false, nil, nil, fmt.Errorf("invalid code")
+		return user, false, nil, nil, fmt.Errorf("invalid code")
 	}
 	// Cleared the second factor — but a concurrent burst of failed second-factor
 	// attempts against this account may have tripped the lock since the
@@ -795,12 +802,10 @@ func (c *KeyorixCore) VerifyMFALogin(ctx context.Context, challenge, code, userA
 func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code, userAgent, ip string) (*models.Session, *models.User, UserIdentity, *LoginCompletion, error) {
 	user, usedRecovery, consumedTOTPStep, heldSlot, err := c.VerifyMFACredentials(ctx, challenge, code)
 	if err != nil {
-		if errors.Is(err, ErrLoginPostVerdict) {
-			// The code matched and the lock recheck faulted: name the account so
-			// the transport can audit auth.login_error (#2894 review).
-			return nil, user, UserIdentity{}, nil, err
-		}
-		return nil, nil, UserIdentity{}, nil, err
+		// user is non-nil for a post-verdict fault (the transport audits
+		// auth.login_error, #2894 review) and for every counted or locked refusal
+		// (the transport shows LoginLockoutStatusFor, AUDIT-OUTAGE-FOLLOWUP-1 item 2).
+		return nil, user, UserIdentity{}, nil, err
 	}
 	// Apply the same password-expiry hard gate as the non-MFA login path (ADR-025).
 	// Idempotent: the gate is a no-op when the state is already password_reset_required

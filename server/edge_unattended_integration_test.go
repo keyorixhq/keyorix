@@ -555,11 +555,13 @@ func TestEdgeUnattended_DiskFullThenFreed(t *testing.T) {
 		case code == http.StatusOK && strings.Contains(string(data), `"value"`):
 			disclosed[id]++
 			refusedInARow = 0
-		case code == http.StatusInternalServerError:
+		// A refused read row is an audit outage: 503 audit_unavailable, no value
+		// (G10, FIX-AUDIT-OUTAGE-CONNECT-READ-1; it was a bare 500).
+		case code == http.StatusServiceUnavailable && !strings.Contains(string(data), `"value"`):
 			refused++
 			refusedInARow++
 		default:
-			t.Fatalf("value read %d of secret %d while full: HTTP %d %s, want 200 with the value (audited) or 500 (audit write failed)", i, id, code, data)
+			t.Fatalf("value read %d of secret %d while full: HTTP %d %s, want 200 with the value (audited) or 503 audit_unavailable (audit write failed)", i, id, code, data)
 		}
 	}
 	total := 0

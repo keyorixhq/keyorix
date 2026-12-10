@@ -269,10 +269,10 @@ func TestAzure_S22_GenerateUpstream_PartialDeletion(t *testing.T) {
 		},
 		failKeys: map[string]bool{"kid-fail": true},
 	}
-	e := NewAzureAppSecretExecutor("azure-s22-partial", []string{"app-"})
+	e := NewAzureAppSecretExecutor("azure-s22-partial", []string{"11111111-"})
 	e.newClient = func(context.Context) (azureGraphAPI, error) { return fake, nil }
 
-	v, err := e.GenerateUpstream(context.Background(), "app-guid")
+	v, err := e.GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	var partial *PartialRotationError
 	require.ErrorAs(t, err, &partial, "mixed deletion must produce PartialRotationError")
@@ -412,8 +412,8 @@ func TestAWSIAM_S22_GenerateUpstream_CredentialJSON(t *testing.T) {
 // generate-upstream Azure executor returns an instructive error directing
 // the caller to use GenerateUpstream.
 func TestAzure_S22_RotateAlwaysErrors(t *testing.T) {
-	e := NewAzureAppSecretExecutor("azure-s22-rotate", []string{"app-"})
-	err := e.Rotate(context.Background(), "app-guid", "some-value")
+	e := NewAzureAppSecretExecutor("azure-s22-rotate", []string{"11111111-"})
+	err := e.Rotate(context.Background(), "11111111-2222-3333-4444-555555555555", "some-value")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GenerateUpstream")
 }
