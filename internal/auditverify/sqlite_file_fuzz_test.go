@@ -130,14 +130,36 @@ func independentChainBroken(path string) (string, error) {
 			ts                               time.Time
 			impersonation                    bool
 		)
-		if err := rows.Scan(&id, &typ, &uid, &sid, &pid, &ip, &desc, &succ, &ts, &diff, &imp, &act, &impersonation, &actor, &p, &e); err != nil {
+		// Every text, time and bool column is read as nullable: a hostile file may
+		// hold NULL anywhere, and a NULL on a legacy row is not a run error.
+		var (
+			nTyp, nIP, nDesc, nDiff, nActor, nP, nE sql.NullString
+			nImpersonation                          sql.NullBool
+			nTS                                     sql.NullTime
+		)
+		if err := rows.Scan(&id, &nTyp, &uid, &sid, &pid, &nIP, &nDesc, &succ, &nTS, &nDiff, &imp, &act, &nImpersonation, &nActor, &nP, &nE); err != nil {
 			return "", err
 		}
-		if e == "" {
+		typ, ip, desc, diff, actor, p, e = nTyp.String, nIP.String, nDesc.String, nDiff.String, nActor.String, nP.String, nE.String
+		ts, impersonation = nTS.Time, nImpersonation.Bool
+		if e == "" { // NULL or empty
 			if chained {
 				return fmt.Sprintf("row %d has no entry_hash inside the chained region", id), nil
 			}
 			continue // legacy row before the chain starts
+		}
+		// The server never writes NULL into these columns of a chained row.
+		for _, c := range []struct {
+			name  string
+			valid bool
+		}{
+			{"event_type", nTyp.Valid}, {"ip_address", nIP.Valid}, {"description", nDesc.Valid},
+			{"event_time", nTS.Valid}, {"diff", nDiff.Valid}, {"impersonation", nImpersonation.Valid},
+			{"actor_type", nActor.Valid}, {"prev_hash", nP.Valid},
+		} {
+			if !c.valid {
+				return fmt.Sprintf("row %d holds NULL in %s inside the chained region", id, c.name), nil
+			}
 		}
 		if !chained {
 			chained = true
@@ -235,6 +257,7 @@ func FuzzAuditVerifyHostileSQLiteFile(f *testing.F) {
 		_, _ = db.Exec(`UPDATE audit_events SET user_id=-1 WHERE id=2`)
 		_, _ = db.Exec(`UPDATE audit_events SET success=NULL WHERE id=4`)
 	}))
+	f.Add(buildNullLegacyPrefixDB(f, 4)) // all-NULL legacy rows before the chain starts
 	wal := append([]byte{}, valid...)
 	wal[18], wal[19] = 2, 2 // header says WAL: verified from a private copy, nothing beside the file (#4350)
 	f.Add(wal)
