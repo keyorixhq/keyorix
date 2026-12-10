@@ -364,10 +364,13 @@ GET /api/v1/shares
 Authorization: Bearer <token>
 ```
 
-**Query Parameters:**
-- `secret_id` (int): Filter by secret ID
-- `recipient_id` (int): Filter by recipient ID
-- `is_group` (bool): Filter by group shares
+**Query Parameters** (camelCase; a value the handler cannot use is ignored, not rejected):
+- `secretId` (int): Filter by secret ID
+- `recipientType` (`user` or `group`): Filter by the kind of recipient
+- `page` (int, default 1) and `pageSize` (int, default 20, 1 to 200; anything else gives 20)
+
+There is no filter by recipient ID. The response is the paginated shape
+`{"data": [...], "total", "page", "pageSize", "totalPages"}`.
 
 ### Update Share
 ```http
