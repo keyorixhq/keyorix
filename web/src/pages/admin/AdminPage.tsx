@@ -961,21 +961,25 @@ const isProjectTierRole = (role: { assignable_scope?: string } | undefined): boo
     role?.assignable_scope === 'project';
 
 // GET /users/{id}/roles lists a user's roles at every scope and says nothing about
-// which, so an any-scope role the user holds in a project looks the same as one held
-// install-wide. Saving it from this global editor would grant it install-wide (#5309).
-// The user's project memberships name the roles held in a project; an any-scope role
-// found there is read-only here. A role held both ways cannot be told apart and is
-// treated as project-held (never widened; manage it from the project).
-const isProjectHeldAnyRole = (
+// which, so a role the user holds in a project looks the same as one held install-wide.
+// Saving it from this global editor would grant it install-wide (#5309). That covers
+// any-scope roles and also global-scope ones (legacy built-ins such as admin that were
+// granted per project before #3605, or a custom role later changed to global).
+// The user's project memberships name the roles held in a project; a non-project-tier
+// role found there is read-only here. A role held both ways cannot be told apart and is
+// treated as project-held (never widened; manage it from the project), so saving also
+// drops its install-wide grant.
+const isProjectHeldWideRole = (
     role: { name?: string; assignable_scope?: string } | undefined,
     projectHeldNames: ReadonlySet<string>
-): boolean => role?.assignable_scope === 'any' && !!role.name && projectHeldNames.has(role.name);
+): boolean => role?.assignable_scope !== 'project' && !!role?.name && projectHeldNames.has(role.name);
 
 interface RolesModalProps {
     activeModal: ActiveModal;
     formError: string;
     rolesLoading: boolean;
     membershipsError: boolean;
+    allRolesError: boolean;
     allRoles: any;
     projectHeldNames: ReadonlySet<string>;
     selectedRoleIds: Set<number>;
@@ -990,6 +994,7 @@ const RolesModal: React.FC<RolesModalProps> = ({
     formError,
     rolesLoading,
     membershipsError,
+    allRolesError,
     allRoles,
     projectHeldNames,
     selectedRoleIds,
@@ -1007,6 +1012,12 @@ const RolesModal: React.FC<RolesModalProps> = ({
                     message="Could not load this user's project memberships, so roles held in a project cannot be told apart from install-wide ones. Close and reopen to retry."
                 />
             )}
+            {allRolesError && (
+                <Alert
+                    type="error"
+                    message="Could not load the roles list, so roles held in a project cannot be told apart from install-wide ones. Close and reopen to retry."
+                />
+            )}
             {activeModal?.type === 'roles' && (
                 <p className="text-sm text-base-muted">
                     Roles for <span className="font-medium text-base-secondary">@{activeModal.user.username}</span>
@@ -1018,7 +1029,7 @@ const RolesModal: React.FC<RolesModalProps> = ({
                 <div className="space-y-2">
                     {((allRoles as any[]) ?? []).map((role: any) => {
                         const projectTier = isProjectTierRole(role);
-                        const projectHeld = isProjectHeldAnyRole(role, projectHeldNames);
+                        const projectHeld = isProjectHeldWideRole(role, projectHeldNames);
                         const readOnly = projectTier || projectHeld;
                         return (
                             <label
@@ -1063,7 +1074,11 @@ const RolesModal: React.FC<RolesModalProps> = ({
                 <Button variant="ghost" onClick={onClose} disabled={isPending}>
                     Cancel
                 </Button>
-                <Button variant="default" onClick={onSave} disabled={isPending || rolesLoading || membershipsError}>
+                <Button
+                    variant="default"
+                    onClick={onSave}
+                    disabled={isPending || rolesLoading || membershipsError || allRolesError || !allRoles}
+                >
                     {isPending ? 'Saving…' : 'Save Roles'}
                 </Button>
             </div>
@@ -1136,7 +1151,7 @@ export const AdminPage: React.FC = () => {
     const updateMutation = useAdminUpdateUser();
     const deleteMutation = useAdminDeleteUser();
     const restoreMutation = useAdminRestoreUser();
-    const { data: allRoles } = useAdminRoles();
+    const { data: allRoles, isLoading: allRolesLoading, isError: allRolesError } = useAdminRoles();
     const { data: userRolesData, isLoading: rolesLoading } = useUserRoles(rolesUserId);
     const {
         data: membershipsData,
@@ -1188,15 +1203,16 @@ export const AdminPage: React.FC = () => {
     }
 
     React.useEffect(() => {
-        // Wait for the memberships: pre-checking before they arrive would pre-check a
-        // role held only in a project, and the global save would then grant it (#5309).
-        if (userRolesData && membershipsData && activeModal?.type === 'roles') {
+        // Wait for the memberships and the roles catalogue (it carries each role's scope):
+        // pre-checking before they arrive would pre-check a role held only in a project,
+        // and the global save would then grant it (#5309).
+        if (userRolesData && membershipsData && allRoles && activeModal?.type === 'roles') {
             const rolesById = new Map(((allRoles as any[]) ?? []).map((r) => [r.id as number, r]));
             setSelectedRoleIds(
                 new Set(
                     userRolesData
                         .map((r: { id: number }) => r.id)
-                        .filter((id: number) => !isProjectHeldAnyRole(rolesById.get(id), projectHeldNames))
+                        .filter((id: number) => !isProjectHeldWideRole(rolesById.get(id), projectHeldNames))
                 )
             );
         }
@@ -1212,13 +1228,14 @@ export const AdminPage: React.FC = () => {
     }
 
     function handleSaveRoles() {
-        if (activeModal?.type !== 'roles') return;
+        // Without the catalogue the scope of each role is unknown: never send a guess.
+        if (activeModal?.type !== 'roles' || !allRoles) return;
         // Roles the user holds in a project are not part of this global replacement:
         // project-tier ones are left out so the save cannot be refused on them, and
-        // any-scope ones so the save cannot grant them install-wide (#5309).
+        // any- or global-scope ones so the save cannot grant them install-wide (#5309).
         const projectOnlyIds = new Set(
             ((allRoles as any[]) ?? [])
-                .filter((r) => isProjectTierRole(r) || isProjectHeldAnyRole(r, projectHeldNames))
+                .filter((r) => isProjectTierRole(r) || isProjectHeldWideRole(r, projectHeldNames))
                 .map((r) => r.id as number)
         );
         const roleIds = Array.from(selectedRoleIds).filter((id) => !projectOnlyIds.has(id));
@@ -1593,8 +1610,9 @@ export const AdminPage: React.FC = () => {
             <RolesModal
                 activeModal={activeModal}
                 formError={formError}
-                rolesLoading={rolesLoading || membershipsLoading}
+                rolesLoading={rolesLoading || membershipsLoading || allRolesLoading}
                 membershipsError={membershipsError}
+                allRolesError={allRolesError}
                 allRoles={allRoles}
                 projectHeldNames={projectHeldNames}
                 selectedRoleIds={selectedRoleIds}

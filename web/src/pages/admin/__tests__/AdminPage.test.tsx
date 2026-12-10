@@ -1027,7 +1027,7 @@ describe('AdminPage — roles', () => {
     // project used to be pre-checked and then saved by this global PUT, granting it
     // install-wide. A role with assignable_scope 'any' is valid at both scopes, so only
     // the user's project memberships tell the two apart.
-    describe('any-scope roles held in a project', () => {
+    describe('roles held in a project', () => {
         const anyRole = { id: 9, name: 'ops-all', description: 'Ops, any scope', assignable_scope: 'any' };
         const membership = (roles: string[]) => ({
             project_id: 3,
@@ -1099,6 +1099,56 @@ describe('AdminPage — roles', () => {
             expect(await screen.findByText(/could not load this user's project memberships/i)).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Save Roles' })).toBeDisabled();
             expect(updateRolesMutate).not.toHaveBeenCalled();
+        });
+
+        it('refuses to save when the roles catalogue cannot be read', async () => {
+            useAdminRoles.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+            useUserRoles.mockReturnValue({ data: [{ id: 1 }, { id: 9 }], isLoading: false });
+            useUserMemberships.mockReturnValue({ data: [membership(['ops-all'])], isLoading: false, isError: false });
+            render(<AdminPage />);
+            fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+            expect(await screen.findByText(/could not load the roles list/i)).toBeInTheDocument();
+            const save = screen.getByRole('button', { name: 'Save Roles' });
+            expect(save).toBeDisabled();
+            fireEvent.click(save);
+            expect(updateRolesMutate).not.toHaveBeenCalled();
+        });
+
+        it('does not save while the roles catalogue is still loading', async () => {
+            useAdminRoles.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+            useUserRoles.mockReturnValue({ data: [{ id: 1 }, { id: 9 }], isLoading: false });
+            useUserMemberships.mockReturnValue({ data: [membership(['ops-all'])], isLoading: false, isError: false });
+            render(<AdminPage />);
+            fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+            expect(await screen.findByRole('button', { name: 'Save Roles' })).toBeDisabled();
+            expect(updateRolesMutate).not.toHaveBeenCalled();
+        });
+
+        // Legacy built-in roles (granted per project before #3605) and custom roles whose
+        // scope was later changed to global can be held at a project too.
+        it('leaves a global-scope role out of the save when the user holds it in a project', async () => {
+            useAdminRoles.mockReturnValue({
+                data: [
+                    { id: 1, name: 'viewer', description: 'Read only', assignable_scope: 'global' },
+                    { id: 2, name: 'admin', description: 'Full access', assignable_scope: 'global' },
+                ],
+            });
+            useUserRoles.mockReturnValue({ data: [{ id: 1 }, { id: 2 }], isLoading: false });
+            useUserMemberships.mockReturnValue({ data: [membership(['admin'])], isLoading: false, isError: false });
+            render(<AdminPage />);
+            fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+            const box = await screen.findByRole('checkbox', { name: /admin/i });
+            expect(box).not.toBeChecked();
+            expect(box).toBeDisabled();
+            expect(screen.getByText(/held in a project/i)).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+            await waitFor(() =>
+                expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [1] }, expect.anything())
+            );
         });
     });
 
