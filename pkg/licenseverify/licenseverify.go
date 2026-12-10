@@ -229,8 +229,10 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
 
 func enc(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// dec is strict: non-zero trailing bits are refused, so a token has exactly one
-// valid spelling and two different strings cannot verify as the same licence.
+// dec is strict: non-zero trailing bits and padding are refused, so the encoded
+// characters of a token have one valid spelling. It is not a canonical-string
+// check: surrounding whitespace is trimmed and the decoder skips '\r'/'\n'
+// anywhere, so callers must compare decoded bytes, never token strings.
 func dec(s string) ([]byte, error) {
 	return base64.RawURLEncoding.Strict().DecodeString(strings.TrimSpace(s))
 }
