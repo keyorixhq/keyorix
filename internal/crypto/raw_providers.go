@@ -107,12 +107,18 @@ func (p *FileKeyProvider) KEK() ([]byte, error) {
 	if len(data) != KEKSize {
 		data = bytes.TrimRight(data, "\r\n")
 	}
-	kek, err := decodeKeyMaterial(data, "file")
-	// A raw KEK is data itself and goes to the caller, who wipes it. Otherwise
-	// (encoded, or refused) data holds the encoded text, which nothing reads
-	// again: wipe io.ReadAll's whole buffer (#4498).
-	if err != nil || len(data) != KEKSize {
-		WipeBytes(data[:cap(data)])
+	return decodeOwnedKeyMaterial(data, data, "file")
+}
+
+// decodeOwnedKeyMaterial is decodeKeyMaterial for key material in buf, a buffer
+// the provider made and nothing else reads (material is a prefix of buf). A raw
+// KEK is material itself and goes to the caller, who wipes it. Otherwise
+// (encoded, or refused) buf holds the encoded text: wipe all of it, up to its
+// capacity (#4498; KEY-HYGIENE-1 F11 for the env and exec providers).
+func decodeOwnedKeyMaterial(buf, material []byte, providerName string) ([]byte, error) {
+	kek, err := decodeKeyMaterial(material, providerName)
+	if err != nil || len(material) != KEKSize {
+		WipeBytes(buf[:cap(buf)])
 	}
 	return kek, err
 }
@@ -139,5 +145,7 @@ func (p *EnvKeyProvider) KEK() ([]byte, error) {
 	if !found {
 		return nil, fmt.Errorf("env key provider: %s is not set or empty (or set %s%s to a file holding it)", p.envVar, p.envVar, secretenv.FileSuffix)
 	}
-	return decodeKeyMaterial([]byte(val), "env")
+	// val itself is a string and cannot be wiped; the []byte copy can.
+	b := []byte(val)
+	return decodeOwnedKeyMaterial(b, b, "env")
 }
