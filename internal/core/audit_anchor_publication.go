@@ -151,6 +151,45 @@ func (c *KeyorixCore) publishSealedAuditAnchor(ctx context.Context, cp *models.A
 	return path, ""
 }
 
+// PublishAuditAnchorAfterKeyChange is ADR-127 §5.5's re-publication: once
+// rotate-kek or migrate-provider has committed the new key and the key
+// transition has signed a fresh checkpoint under it, that checkpoint is
+// published, so a server on the new key can use the directory straight away
+// (the files already there are of the old key epoch: checkable offline, never
+// counted online). Like publishSealedAuditAnchor, nothing has read the
+// directory in this process: it is read first, under the new key, and a
+// BROKEN one is left as found. A failure never undoes the key change; it is
+// returned for the command to print (problem), with the anchor's path on
+// success (also when the file was already there). Both are "" when
+// publication is off or there is no checkpoint.
+func (c *KeyorixCore) PublishAuditAnchorAfterKeyChange(ctx context.Context) (path, problem string) {
+	if c.auditAnchors == nil || !c.AuditCheckpointsAvailable() {
+		return "", ""
+	}
+	c.readAuditAnchorDir(ctx)
+	err := c.storage.WithAuditCheckpointLock(ctx, func(ctx context.Context) error {
+		if _, err := c.loadAuditSeals(ctx); err != nil {
+			return fmt.Errorf("read the audit seal record: %w", err)
+		}
+		cp, err := c.storage.LatestAuditCheckpoint(ctx)
+		if err != nil {
+			return fmt.Errorf("read the latest audit checkpoint: %w", err)
+		}
+		if cp == nil {
+			return nil
+		}
+		if cp.KeyVersion != c.auditCkptKeyVersion || !c.checkpointSigMatchesUnder(cp, c.sealBinding(), cp.Signature) {
+			return fmt.Errorf("the latest checkpoint #%d is not signed under the new key (the audit key transition did not write one); the server publishes after its next checkpoint", cp.ID)
+		}
+		path, err = c.publishAuditAnchorResult(ctx, cp)
+		return err
+	})
+	if err != nil {
+		return "", err.Error()
+	}
+	return path, ""
+}
+
 // auditAnchorVerdict is what publication adds to an audit verify report:
 // broken when the anchor directory proves the trail was rolled back or its
 // anchors were removed, otherwise the not_proven reasons ("" for none).

@@ -193,11 +193,11 @@ The status of every runbook gap, with the command or test that proves it, is in
     as an empty path, and a configured directory with no anchor while the trail (for `restore`, the
     archive's) carries `system.audit_anchor_publication_enabled`. After `admin restore
     --allow-rollback` behind the anchors, the server reads `BROKEN` and `accept-loss
-    --first-broken-id <the anchor's head id>` seals the loss, as long as fewer rows have been
-    written since the restore than the anchor certified beyond the archive: once a new row takes
-    the anchor's head id, every reader says "certified head was rewritten" and `accept-loss`
-    refuses it (fail-closed, never `VALID`;
-    `TestRollbackRestore_AnchorHeadIDReused_ReadsBrokenAndAcceptLossRefuses`). Without
+    --first-broken-id <the anchor's head id>` seals exactly the events the anchor certified
+    beyond the archive, however many rows were written since the restore: the restore moves the
+    `audit_events` id past the highest head the archive, the witness, the anchors or the replaced
+    database know, so the lost ids stay vacant and no new row takes the anchor's head id
+    (`TestRollbackRestore_AnchorHeadIDKeptVacant_AcceptLossSealsExactLoss`). Without
     `audit.anchor_publication.dir`, `audit verify` sees a rollback only through a running server,
     and `admin verify-audit` only through `--anchor` or `--anchor-dir`. Events written after the
     newest export are not covered.
