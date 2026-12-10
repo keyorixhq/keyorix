@@ -296,7 +296,11 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	// own is the DEK and KEK these key files open to, checked against the
 	// database's DEK epoch (refuseBackupDEKBehindDatabase, #4104) and KEK epoch
 	// (refuseBackupKEKBehindDatabase, #4992) below.
-	manifestKey, own, err := unwrapManifestKeyAndDEK(cfg, ".", passphraseFrom(backupPassphraseSource), func() error {
+	// One read of the source serves the plain attempt and the live path's staged
+	// unwrap below: a piped or fd source is drained by the first read (#5315).
+	passphrase := &passphraseOnce{src: backupPassphraseSource}
+	defer passphrase.wipe()
+	manifestKey, own, err := unwrapManifestKeyAndDEK(cfg, ".", passphrase.resolve, func() error {
 		var kerr error
 		keyEntries, keyBlobs, kerr = readKeyFilesForBackup(cfg)
 		return kerr
@@ -316,7 +320,7 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		// Held until every read below -- the key files AND the database
 		// snapshot -- is done; see liveKeyMaterial's doc comment.
 		defer release()
-		keyEntries, keyBlobs, manifestKey, own, err = liveKeyMaterial(cfg, backupPassphraseSource)
+		keyEntries, keyBlobs, manifestKey, own, err = liveKeyMaterial(cfg, passphrase.resolve)
 		liveServer = err == nil
 	}
 	if err != nil {
@@ -822,7 +826,7 @@ func readAuditHighWater(gdb *gorm.DB) (string, error) {
 // fingerprint (unwrapManifestKeyAndDEK), the same bytes as the live one's. A live server itself never rewrites
 // key files after startup; verifyKeyFilesUnchanged re-checks the set after
 // the database read for any writer that does not take that lock.
-func liveKeyMaterial(cfg *config.Config, src crypto.PassphraseSource) ([]backupfmt.KeyFileEntry, [][]byte, []byte, keyDirEpochs, error) {
+func liveKeyMaterial(cfg *config.Config, resolve masterPassphrase) ([]backupfmt.KeyFileEntry, [][]byte, []byte, keyDirEpochs, error) {
 	entries, blobs, err := readKeyFilesForBackup(cfg)
 	if err != nil {
 		return nil, nil, nil, keyDirEpochs{}, err
@@ -843,7 +847,7 @@ func liveKeyMaterial(cfg *config.Config, src crypto.PassphraseSource) ([]backupf
 			return nil, nil, nil, keyDirEpochs{}, fmt.Errorf("stage key file %q: %w", e.OriginalPath, err)
 		}
 	}
-	key, own, err := unwrapManifestKeyAndDEK(&stagedCfg, stagingDir, passphraseFrom(src), nil)
+	key, own, err := unwrapManifestKeyAndDEK(&stagedCfg, stagingDir, resolve, nil)
 	if err != nil {
 		return nil, nil, nil, keyDirEpochs{}, err
 	}
