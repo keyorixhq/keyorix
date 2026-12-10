@@ -31,9 +31,9 @@ import (
 // handlers, not operations. The group rows put the account in a natively created
 // group: group member removal and member rendering act on SCIM-managed members only
 // (#5370, #5363), whatever group they are in. Group rename (PUT/PATCH displayName),
-// DeleteGroup and listing native groups are NOT ownership-gated (groups carry no
-// ownership marker yet, #5370) and are named in the exemptions and the invariant's
-// "Not covered" note.
+// DeleteGroup and listing or reading native groups themselves are NOT ownership-gated
+// (groups carry no ownership marker yet, #5370): DeleteGroup is an exemption, and all
+// of them are in the invariant's "Not covered" note.
 //
 // Account kinds:
 //   - native: a local account (no external id).
@@ -80,8 +80,6 @@ func TestSCIM_OwnershipMatrix(t *testing.T) {
 // list must be in the matrix; the exemptions say why each one is not.
 var scimOwnershipExempt = map[string]string{
 	"GetServiceProviderConfig": "static capability document; no account input or output",
-	"ListGroups":               "group read; takes no user id. NOT ownership-gated: it renders every member's id and email, native members included (#5363)",
-	"GetGroup":                 "group read; takes no user id. NOT ownership-gated: same member rendering as ListGroups (#5363)",
 	"DeleteGroup":              "deletes any group, native groups included, and its members lose the group's roles; only the last-admin guard (SCIM-5) applies; NOT ownership-gated: groups carry no ownership marker yet (#5370)",
 }
 
@@ -346,6 +344,18 @@ func scimOwnershipOps() []scimOwnershipOp {
 		assert.Equal(t, int64(1), e.snapshot(a.id).Groups, "a SCIM-managed member named in the member set is kept")
 		assert.Contains(t, w.Body.String(), `"display":"`+a.email+`"`, "the response renders the kept SCIM-managed member")
 	}
+	// groupRendersMember / groupHidesMember check a group read (#5363): a SCIM-managed
+	// member is rendered with its id and email; any other member is left out entirely.
+	groupRendersMember := func(t *testing.T, _ *ownershipEnv, a ownershipAccount, w *httptest.ResponseRecorder) {
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), `"value":"`+idStr(a.id)+`"`)
+		assert.Contains(t, w.Body.String(), `"display":"`+a.email+`"`)
+	}
+	groupHidesMember := func(t *testing.T, _ *ownershipEnv, a ownershipAccount, w *httptest.ResponseRecorder) {
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.NotContains(t, w.Body.String(), `"value":"`+idStr(a.id)+`"`, "a member SCIM does not own must not be rendered (#5363)")
+		assert.NotContains(t, w.Body.String(), a.email, "a member SCIM does not own must not leak its email (#5363)")
+	}
 	groupPatchReplace := func(e *ownershipEnv, id string) *httptest.ResponseRecorder {
 		gid := e.makeGroup()
 		body := `{"Operations":[{"op":"replace","path":"members","value":[{"value":"` + id + `"}]}]}`
@@ -536,6 +546,25 @@ func scimOwnershipOps() []scimOwnershipOp {
 			},
 			assertAllowed: groupMemberKeptAndRendered,
 			refusedCheck:  groupRefused(groupPatchReplace),
+		},
+		{
+			// #5363: a group read renders only the SCIM-managed members.
+			name: "groupGetRendersMember", handler: "GetGroup", allowed: onlySCIM,
+			prepare: inNativeGroup,
+			run: func(e *ownershipEnv, _ ownershipAccount) *httptest.ResponseRecorder {
+				return e.do(http.MethodGet, "/scim/v2/Groups/"+e.gid, e.gid, "", e.h.GetGroup)
+			},
+			assertAllowed: groupRendersMember,
+			refusedCheck:  groupHidesMember,
+		},
+		{
+			name: "groupListRendersMember", handler: "ListGroups", allowed: onlySCIM,
+			prepare: inNativeGroup,
+			run: func(e *ownershipEnv, _ ownershipAccount) *httptest.ResponseRecorder {
+				return e.do(http.MethodGet, "/scim/v2/Groups", "", "", e.h.ListGroups)
+			},
+			assertAllowed: groupRendersMember,
+			refusedCheck:  groupHidesMember,
 		},
 	}
 }
