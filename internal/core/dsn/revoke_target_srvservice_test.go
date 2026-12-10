@@ -30,6 +30,8 @@ func TestRevokeTarget_MongoSRVServiceName(t *testing.T) {
 	same := map[string][2]string{
 		"explicit default equals absent":        {base + "?srvServiceName=mongodb", base},
 		"key is case-insensitive":               {base + "?SRVSERVICENAME=other", base + "?srvServiceName=other"},
+		"escaped key is unescaped (mid)":        {base + "?srvService%4Eame=other", base + "?srvServiceName=other"},
+		"escaped key is unescaped (first)":      {base + "?%73rvServiceName=other", base + "?srvServiceName=other"},
 		"other options are not part of it":      {base + "?authSource=admin&srvServiceName=other", base + "?srvServiceName=other"},
 		"semicolon separates options":           {base + "?authSource=admin;srvServiceName=other", base + "?srvServiceName=other"},
 		"escaped value is unescaped":            {base + "?srvServiceName=%6Fther", base + "?srvServiceName=other"},
@@ -42,6 +44,14 @@ func TestRevokeTarget_MongoSRVServiceName(t *testing.T) {
 		}
 	}
 
+	// The driver unescapes option keys, so an escaped srvServiceName key must not
+	// fall back to the default service.
+	for _, dsn := range []string{base + "?srvService%4Eame=other", base + "?%73rvServiceName=other"} {
+		if target(t, dsn) == def {
+			t.Errorf("%q shares the default-service target", dsn)
+		}
+	}
+
 	// A repeated option keeps every value, so it never collapses onto a single one.
 	if target(t, base+"?srvServiceName=a&srvServiceName=b") == target(t, base+"?srvServiceName=b") {
 		t.Error("a repeated srvServiceName collapsed onto its last value")
@@ -51,6 +61,7 @@ func TestRevokeTarget_MongoSRVServiceName(t *testing.T) {
 	for _, dsn := range []string{
 		base + "?srvServiceName=%zz",
 		base + "?srvServiceName=",
+		base + "?srvService%zzName=x",
 	} {
 		if got, ok := RevokeTarget("mongodb", dsn); ok {
 			t.Errorf("RevokeTarget(%q) = %q, want unreadable", dsn, got)

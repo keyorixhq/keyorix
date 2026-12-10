@@ -293,20 +293,25 @@ func mongoRevokeAddrs(s string) ([]string, bool) {
 const mongoDefaultSRVService = "mongodb"
 
 // mongoSRVServiceName returns the srvServiceName a mongodb+srv URI selects, read
-// from the part after the host list ("db?opt=v&opt=v"). The key is matched
-// case-insensitively and options split on '&' or ';', as the driver's connstring
-// does. A repeated option keeps every value in order (so two DSNs only compare
-// equal when they agree on all of them); an option that cannot be unescaped is
-// unreadable, so the caller fails closed.
+// from the part after the host list ("db?opt=v&opt=v"). Options split on '&' or
+// ';', and both key and value are unescaped before use, the key then matched
+// case-insensitively, as the driver's connstring does (so "srvService%4Eame" is
+// srvServiceName). A repeated option keeps every value in order (so two DSNs
+// only compare equal when they agree on all of them); a key or value that cannot
+// be unescaped is unreadable, so the caller fails closed.
 func mongoSRVServiceName(tail string) (string, bool) {
 	_, query, _ := strings.Cut(tail, "?")
 	var values []string
 	for opt := range strings.FieldsFuncSeq(query, func(r rune) bool { return r == '&' || r == ';' }) {
-		k, v, _ := strings.Cut(opt, "=")
+		rawK, v, _ := strings.Cut(opt, "=")
+		k, err := url.QueryUnescape(rawK)
+		if err != nil {
+			return "", false
+		}
 		if !strings.EqualFold(k, "srvServiceName") {
 			continue
 		}
-		v, err := url.QueryUnescape(v)
+		v, err = url.QueryUnescape(v)
 		if err != nil || v == "" {
 			return "", false
 		}
