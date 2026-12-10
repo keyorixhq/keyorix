@@ -76,7 +76,7 @@ func TestAuthEncryption_ClientSecret(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Encrypt client secret
-			encryptedData, metadata, err := authEnc.EncryptClientSecret(tt.clientSecret)
+			encryptedData, metadata, err := authEnc.EncryptClientSecret(tt.clientSecret, "test-client")
 			require.NoError(t, err)
 			assert.NotEmpty(t, encryptedData)
 
@@ -86,7 +86,7 @@ func TestAuthEncryption_ClientSecret(t *testing.T) {
 			}
 
 			// Decrypt client secret
-			decryptedSecret, err := authEnc.DecryptClientSecret(encryptedData, metadata)
+			decryptedSecret, err := authEnc.DecryptClientSecret(encryptedData, metadata, "test-client")
 			require.NoError(t, err)
 			assert.Equal(t, tt.clientSecret, decryptedSecret)
 		})
@@ -164,13 +164,13 @@ func TestAuthEncryption_DisabledEncryption(t *testing.T) {
 	clientSecret := "plaintext-client-secret"
 
 	// Encrypt client secret (should return plaintext)
-	encryptedData, metadata, err := authEnc.EncryptClientSecret(clientSecret)
+	encryptedData, metadata, err := authEnc.EncryptClientSecret(clientSecret, "test-client")
 	require.NoError(t, err)
 	assert.Equal(t, []byte(clientSecret), encryptedData)
 	assert.Nil(t, metadata)
 
 	// Decrypt client secret (should return as-is)
-	decryptedSecret, err := authEnc.DecryptClientSecret(encryptedData, metadata)
+	decryptedSecret, err := authEnc.DecryptClientSecret(encryptedData, metadata, "test-client")
 	require.NoError(t, err)
 	assert.Equal(t, clientSecret, decryptedSecret)
 }
@@ -203,7 +203,7 @@ func TestAuthEncryption_KeyRotation(t *testing.T) {
 	// sweepAPIClients re-encrypting a legacy-shaped encrypted_client_secret row
 	// during rotation, the scenario those columns are kept for.
 	clientSecret := "secret-for-rotation"
-	encryptedSecret, metadata, err := authEnc.EncryptClientSecret(clientSecret)
+	encryptedSecret, metadata, err := authEnc.EncryptClientSecret(clientSecret, "test-client-rotation")
 	require.NoError(t, err)
 	client := &models.APIClient{
 		Name:                  "Test Client",
@@ -219,7 +219,7 @@ func TestAuthEncryption_KeyRotation(t *testing.T) {
 	retrieveSecret := func() string {
 		var stored models.APIClient
 		require.NoError(t, db.Where("client_id = ?", "test-client-rotation").First(&stored).Error)
-		plain, err := authEnc.DecryptClientSecret(stored.EncryptedClientSecret, []byte(stored.ClientSecretMetadata))
+		plain, err := authEnc.DecryptClientSecret(stored.EncryptedClientSecret, []byte(stored.ClientSecretMetadata), stored.ClientID)
 		require.NoError(t, err)
 		return plain
 	}
@@ -264,7 +264,7 @@ func BenchmarkAuthEncryption_EncryptClientSecret(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _, err := authEnc.EncryptClientSecret(clientSecret)
+		_, _, err := authEnc.EncryptClientSecret(clientSecret, "test-client")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -276,14 +276,14 @@ func BenchmarkAuthEncryption_DecryptClientSecret(b *testing.B) {
 	defer cleanup()
 
 	clientSecret := "benchmark-client-secret-123456789"
-	encryptedData, metadata, err := authEnc.EncryptClientSecret(clientSecret)
+	encryptedData, metadata, err := authEnc.EncryptClientSecret(clientSecret, "test-client")
 	if err != nil {
 		b.Fatal(err)
 	}
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := authEnc.DecryptClientSecret(encryptedData, metadata)
+		_, err := authEnc.DecryptClientSecret(encryptedData, metadata, "test-client")
 		if err != nil {
 			b.Fatal(err)
 		}

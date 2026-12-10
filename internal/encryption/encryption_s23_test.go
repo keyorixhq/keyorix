@@ -430,7 +430,7 @@ func TestSweepAPIClients_DryRun_DoesNotPersist(t *testing.T) {
 	}
 	require.NoError(t, db.Create(row).Error)
 
-	swept, err := sweepAPIClients(db, es, es, "v2", true)
+	swept, _, err := sweepAPIClients(db, es, es, "v2", true)
 	require.NoError(t, err)
 	assert.Equal(t, 1, swept)
 
@@ -578,7 +578,7 @@ func TestSweepAPIClients_SkipsEmptySecret(t *testing.T) {
 	row := &models.APIClient{Name: "no-enc", ClientID: "cid-skip", ClientSecret: "h"}
 	require.NoError(t, db.Create(row).Error)
 
-	swept, err := sweepAPIClients(db, es, es, "v1", false)
+	swept, _, err := sweepAPIClients(db, es, es, "v1", false)
 	require.NoError(t, err)
 	assert.Equal(t, 0, swept)
 }
@@ -745,7 +745,7 @@ func TestSweepAPIClients_CorruptJSON_FailsDeserialize(t *testing.T) {
 	}
 	require.NoError(t, db.Create(row).Error)
 
-	_, err := sweepAPIClients(db, es, es, "v1", false)
+	_, _, err := sweepAPIClients(db, es, es, "v1", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "deserialize")
 }
@@ -836,7 +836,7 @@ func TestSweepAPIClients_DecryptError(t *testing.T) {
 	}
 	require.NoError(t, db.Create(row).Error)
 
-	_, err = sweepAPIClients(db, es, es, "v1", false)
+	_, _, err = sweepAPIClients(db, es, es, "v1", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to decrypt api_client")
 }
