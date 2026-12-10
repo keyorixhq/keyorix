@@ -456,6 +456,12 @@ func (c *Cluster) restTok(t *testing.T, s *harness.Server, token, method, path s
 	return env
 }
 
+// restClient is the client of every REST call in this package. http.DefaultClient has
+// no timeout, so a replica that died or wedged mid-request (a kill under -fuzz) hung the
+// whole run instead of surfacing as the transport error the burst goroutines already
+// tolerate. 60s is far above a healthy call; it only has to turn a hang into an error.
+var restClient = &http.Client{Timeout: 60 * time.Second}
+
 // restTokErr is the non-fatal form used in the concurrent fuzz bursts, where a
 // transport error on one goroutine must not kill the whole test.
 func (c *Cluster) restTokErr(s *harness.Server, token, method, path string, body any) (restEnvelope, error) {
@@ -477,7 +483,7 @@ func (c *Cluster) restTokErr(s *harness.Server, token, method, path string, body
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := restClient.Do(req)
 	if err != nil {
 		return restEnvelope{}, err
 	}
