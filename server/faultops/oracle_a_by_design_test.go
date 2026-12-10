@@ -188,7 +188,7 @@ var oracleAByDesignErrors = []oracleAByDesignError{}
 // re-derives both from real wrong-credential runs.
 const (
 	wrongPasswordResponse = "HTTP 401: {\"code\":401,\"error\":\"Unauthorized\",\"message\":\"Invalid credentials\",\"success\":false}\n"
-	wrongTOTPCodeResponse = "HTTP 401: {\"code\":401,\"error\":\"Unauthorized\",\"message\":\"Invalid or expired code\",\"success\":false}\n"
+	wrongTOTPCodeResponse = "HTTP 401: {\"code\":401,\"error\":\"Unauthorized\",\"message\":\"Code not accepted.\",\"success\":false}\n"
 )
 
 const (
