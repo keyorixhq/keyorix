@@ -124,6 +124,7 @@ func TestLogin_ExpiredPassword(t *testing.T) {
 	ms.On("SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed).Return(nil)
 	sessionRow := &models.Session{ID: 1, UserID: 7, SessionToken: "tok"}
 	ms.On("CreateSession", ctx, mock.AnythingOfType("*models.Session")).Return(sessionRow, nil)
+	ms.On("LogAuditEvent", ctx, mock.MatchedBy(isAuthLoginEvent)).Return(nil) // committed with the session (LOGIN-OUTAGE-SALVAGE-1)
 
 	c := NewKeyorixCore(ms)
 	c.now = func() time.Time { return expiryFixed }
@@ -184,6 +185,7 @@ func TestLogin_NotExpired_NoStateChange(t *testing.T) {
 	ms.On("GetUserByUsername", ctx, "freshuser").Return(user, nil)
 	sessionRow := &models.Session{ID: 2, UserID: 8, SessionToken: "tok2"}
 	ms.On("CreateSession", ctx, mock.AnythingOfType("*models.Session")).Return(sessionRow, nil)
+	ms.On("LogAuditEvent", ctx, mock.MatchedBy(isAuthLoginEvent)).Return(nil) // committed with the session (LOGIN-OUTAGE-SALVAGE-1)
 
 	c := NewKeyorixCore(ms)
 	c.now = func() time.Time { return expiryFixed }
@@ -194,3 +196,5 @@ func TestLogin_NotExpired_NoStateChange(t *testing.T) {
 	assert.Equal(t, AccountActive, returnedUser.AccountState)
 	ms.AssertNotCalled(t, "SetAccountState", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
+
+func isAuthLoginEvent(e *models.AuditEvent) bool { return e.EventType == "auth.login" }

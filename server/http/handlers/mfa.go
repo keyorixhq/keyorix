@@ -249,7 +249,7 @@ func (h *AuthHandler) VerifyMFA(w http.ResponseWriter, r *http.Request) {
 		// and answered with the SAME 401 a wrong code gets — not the 500
 		// completeLogin used to send, which would confirm the code was right
 		// (#2888). The attempt reservation stays counted (#2880).
-		sendError(w, "Unauthorized", "Invalid or expired code", http.StatusUnauthorized, nil)
+		h.sendCodeNotAccepted(w, user)
 		return
 	}
 	resp := h.completeLoginWithIdentity(w, r, session, user, identity, lc)
@@ -302,7 +302,7 @@ func (h *AuthHandler) verifyMFALoginReleasingOnPanic(ctx context.Context, challe
 // errMFAVerificationUnavailable is returned (with http.StatusServiceUnavailable)
 // when a storage error kept an MFA verification from reaching a verdict on the
 // code at all (core.ErrMFAVerificationStorageFailure) — deliberately distinct
-// from "Invalid or expired code" (#2548, FIX-1): the caller's credential was
+// from "Code not accepted." (#2548, FIX-1): the caller's credential was
 // never actually checked, so telling them it was wrong would be misleading, and
 // retrying immediately is the correct client behavior for a transient failure.
 const errMFAVerificationUnavailable = "A temporary error occurred while verifying your code. Please try again."
