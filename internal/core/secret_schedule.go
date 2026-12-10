@@ -41,7 +41,7 @@ var ErrScheduleUnenforceable = fmt.Errorf("the secret's access schedule cannot b
 // has a schedule and the current time falls outside the allowed window.
 // Returns nil if no schedule is configured or the current time is within it.
 func (c *KeyorixCore) checkSecretAccessSchedule(ctx context.Context, secretNodeID uint) error {
-	return checkSecretAccessScheduleWith(ctx, secretNodeID, c.storage.GetSecretAccessSchedule)
+	return checkSecretAccessScheduleWith(ctx, secretNodeID, c.storage.GetSecretAccessSchedule, c.now())
 }
 
 // scheduleLoader reads a secret's access schedule: storage.GetSecretAccessSchedule,
@@ -50,13 +50,14 @@ func (c *KeyorixCore) checkSecretAccessSchedule(ctx context.Context, secretNodeI
 type scheduleLoader func(ctx context.Context, secretNodeID uint) (*models.SecretAccessSchedule, error)
 
 // checkSecretAccessScheduleWith is checkSecretAccessSchedule with the schedule
-// read supplied by the caller; the decision is the same.
-func checkSecretAccessScheduleWith(ctx context.Context, secretNodeID uint, load scheduleLoader) error {
+// read supplied by the caller; the decision is the same. now is the core's clock
+// reading (c.now()), never the wall clock, so an injected clock decides the window.
+func checkSecretAccessScheduleWith(ctx context.Context, secretNodeID uint, load scheduleLoader, now time.Time) error {
 	sched, err := load(ctx, secretNodeID)
 	if err != nil || sched == nil {
 		return err // nil schedule = no restriction
 	}
-	return enforceSchedule(sched, time.Now())
+	return enforceSchedule(sched, now)
 }
 
 // enforceSchedule is the pure time-check logic (separated for unit testing).

@@ -1,2 +1,5 @@
 ### Security
 - **A secret access schedule the server cannot evaluate now denies the read.** A stored row with a timezone that cannot be loaded, or with an `allowed_days` entry that is not an integer 1–7, used to be treated as "no restriction" (the day parse error was ignored). It now refuses with `ErrScheduleUnenforceable` (a 403, same as a read outside the window). The server binary embeds the zone database (`time/tzdata`), so a minimal image without `/usr/share/zoneinfo` still loads every valid zone. Guarded by `TestEnforceSchedule_TamperedRowIsRefused` and `TestCheckSecretAccessSchedule_TamperedRowIsRefused`.
+
+### Testing
+- **Secret expiry and access-schedule checks use the core clock.** `unexpiredSecret` and `checkSecretAccessScheduleWith` read `c.now()` instead of the wall clock, so the fake clock reaches them. `TestInjectedClockDecidesSecretExpiry` and `TestInjectedClockDecidesSecretSchedule` replace the two `TestSeamGap_*` tests and fail when either check reads the wall clock.
