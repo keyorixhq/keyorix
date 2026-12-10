@@ -45,6 +45,8 @@ type PasswordKeyProvider struct {
 	passphrase string
 	baseDir    string
 	saltPath   string
+	// store is the salt's durable-write path; tests swap it to inject faults.
+	store keyFileStore
 	// iterations overrides PBKDF2Iterations when non-zero. Only ever set by
 	// NewPasswordKeyProviderWithIterations, which only a _test.go file may call —
 	// see that constructor's doc comment and
@@ -98,8 +100,11 @@ func (p *PasswordKeyProvider) ensureSalt() ([]byte, error) {
 		if _, err := io.ReadFull(rand.Reader, salt); err != nil {
 			return nil, fmt.Errorf("failed to generate salt: %w", err)
 		}
-		if err := securefiles.SecureWriteFileSync(p.baseDir, p.saltPath, salt, 0600); err != nil {
-			return nil, fmt.Errorf("failed to write salt: %w", err)
+		// Staged and renamed into place (ADR-041): a crash or a full disk never
+		// leaves a short salt the next start refuses as "invalid salt size". The
+		// staging name is not kek.salt.pending, which is rotate-kek's.
+		if step, err := writeKeyFileAtomic(p.store, p.baseDir, p.saltPath, p.saltPath+".init", salt); err != nil {
+			return nil, fmt.Errorf("failed to write salt (%s): %w", step, err)
 		}
 		return salt, nil
 	}
