@@ -52,6 +52,10 @@ func auditUnavailableStatus(err error) (out error, ok bool) {
 	if errors.Is(err, core.ErrCredentialDisplayUnrecorded) {
 		msg = core.CredentialDisplayUnrecordedMessage
 	}
+	// A value read whose row was refused (G10): the value was withheld.
+	if errors.Is(err, core.ErrValueReadUnrecorded) {
+		msg = core.ValueReadUnrecordedMessage
+	}
 	st := status.New(codes.Unavailable, msg)
 	if withInfo, derr := st.WithDetails(&errdetails.ErrorInfo{
 		Reason: auditUnavailableReason, Domain: partialMutationErrorDomain,
