@@ -615,7 +615,7 @@ func (c *KeyorixCore) writeIncrementalCheckpointLocked(ctx context.Context, st *
 		// head. (No failure is recorded: the refusal above.)
 		st.LastFull = &auditFullResult{StartedAt: started, CompletedAt: c.now(), ThroughID: cp.HeadID,
 			Source: auditFullSourceCheckpoint, Valid: true}
-		clearAuditVerifyMarkers(st, st.Gen, cp.HeadID, true)
+		clearAuditVerifyMarkers(st, st.Gen, cp.HeadID, true, false)
 		st.Cycle = nil
 		st.LastCheck = &auditTailCheck{At: c.now(), Valid: true, CheckpointID: cp.ID, ThroughID: cp.HeadID,
 			HeadHash: cp.HeadHash, CertifiedEvents: cp.ChainedEvents, ChainedEvents: cp.ChainedEvents, Checkpointed: true}
@@ -797,7 +797,7 @@ func (c *KeyorixCore) advanceAuditRollingCycle(ctx context.Context, res *AuditVe
 			st.LastFull = completed
 			// Only a failure recorded before this cycle started, at a row it
 			// covered, is cleared; a refusal (no row) needs a full job.
-			clearAuditVerifyMarkers(st, cyc.StartedGen, cyc.TargetID, true)
+			clearAuditVerifyMarkers(st, cyc.StartedGen, cyc.TargetID, true, false)
 			res.CycleCompleted = true
 		default:
 			st.Cycle = cyc
@@ -909,8 +909,10 @@ func (c *KeyorixCore) runAuditFullVerification(parent context.Context, id string
 	if err == nil && !ran {
 		err = errors.New("another replica started a full audit verification at the same time")
 	}
+	witnessAgrees := false
 	if err == nil {
 		rep = c.withAuditAnchor(fullAuditVerifyReport(v))
+		witnessAgrees = c.auditWitnessAgrees(ctx)
 	}
 	finished := c.now()
 	uerr := c.updateAuditVerifyState(ctx, func(st *auditVerifyState) *auditVerifyFailure {
@@ -937,7 +939,7 @@ func (c *KeyorixCore) runAuditFullVerification(parent context.Context, id string
 			Source: auditFullSourceJob, Valid: v.Valid, FirstBrokenID: v.FirstBrokenID, Reason: v.Reason,
 			UnchainedEvents: v.UnchainedEvents}
 		if v.Valid {
-			clearAuditVerifyMarkers(st, startedGen, v.HeadID, false)
+			clearAuditVerifyMarkers(st, startedGen, v.HeadID, false, witnessAgrees)
 			return nil
 		}
 		return recordAuditVerifyFailure(st, finished, auditFullSourceJob, v.FirstBrokenID, v.Reason)

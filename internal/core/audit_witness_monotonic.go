@@ -65,6 +65,33 @@ func (c *KeyorixCore) auditWitnessAboveDatabase(ctx context.Context, cp *models.
 	return "", nil
 }
 
+// auditWitnessAgrees reports whether the host's witness file no longer
+// certifies more than the database: auditWitnessAboveDatabase finds nothing
+// against the latest checkpoint under the current seal list. Only then may a
+// passing full verification clear a witness failure (clearAuditVerifyMarkers):
+// a clean walk proves the rows, not that the database is the newest copy. A
+// missing witness agrees, as the checkpoint write treats it (it is replaced).
+// A database error, or a witness with no checkpoint to compare, does not.
+func (c *KeyorixCore) auditWitnessAgrees(ctx context.Context) bool {
+	if _, _, _, found, err := c.readAuditWitness(); err != nil || !found {
+		return err == nil
+	}
+	if _, err := c.loadAuditSeals(ctx); err != nil {
+		log.Printf("audit witness: read the seal record to compare the witness file: %v", err)
+		return false
+	}
+	cp, err := c.storage.LatestAuditCheckpoint(ctx)
+	if err != nil || cp == nil {
+		return false
+	}
+	why, err := c.auditWitnessAboveDatabase(ctx, cp, c.sealBinding())
+	if err != nil {
+		log.Printf("audit witness: compare the witness file with the database: %v", err)
+		return false
+	}
+	return why == ""
+}
+
 // mirrorAuditWitness writes val, the mark cp under b that the database now
 // holds, to the witness file unless auditWitnessAboveDatabase refuses. A
 // refusal is kept in auditWitnessRefused for the checkpoint caller to record
