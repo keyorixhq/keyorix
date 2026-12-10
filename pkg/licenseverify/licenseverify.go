@@ -228,8 +228,11 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
 // --- helpers ---
 
 func enc(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// dec is strict: non-zero trailing bits are refused, so a token has exactly one
+// valid spelling and two different strings cannot verify as the same licence.
 func dec(s string) ([]byte, error) {
-	return base64.RawURLEncoding.DecodeString(strings.TrimSpace(s))
+	return base64.RawURLEncoding.Strict().DecodeString(strings.TrimSpace(s))
 }
 
 // ParsePrivateKeyPEM decodes a PKCS#8 PEM (as written by `keyorix trust keygen`) into an
