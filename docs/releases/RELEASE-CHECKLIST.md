@@ -181,6 +181,14 @@ Expect 14 binaries, 14 SBOMs, `keyorix-server_frontend_sbom.cdx.json` and `check
 30 files in `dist/`, 29 lines in `checksums.txt`. The "29 files" that RELEASING.md and
 SECURITY.md quote is the number `checksums.txt` covers, so it **excludes `checksums.txt`
 itself** (counted on this tree with `make release VERSION=v0.97.0`, 2026-11-17).
+`scripts/release/check-release-numbers.sh` fails when the SBOM counts and the schema epoch
+quoted in this file, SECURITY.md, ADR-073 and `docs/operator/upgrade-rollback.md` differ from the
+Makefile and the code; run it before you tag.
+
+Release notes: for every `v0.x` tag `scripts/release/release-notes.sh` starts the GitHub Release
+body with the ADR-067 pre-1.0 notice (no support period declared, development tag, no Declaration
+of Conformity, CE marking or signed update bundle). It does so for a hand-written
+`docs/releases/vX.Y.Z.md` too, so do not paste the notice into that file.
 
 **In a sandboxed `kclone` clone:** run `git repack -a -d` once before `make release`.
 `cyclonedx-gomod` needs the clone's objects packed (found in the sandbox; the build above
