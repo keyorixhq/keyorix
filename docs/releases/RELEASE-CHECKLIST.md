@@ -221,11 +221,21 @@ cosign verify-blob --key scratch-key.pub --signature checksums.txt.sig \
 **Release gate first (hard step).** `scripts/release/check-release-blockers.sh` must print
 `release gate: PASS`: it fails while any issue labelled `release-blocker` is open and lists
 them (RELEASING.md step 4). Exit 3 or 4 (list not obtainable, no token) is a stop too.
+**RC gate second (hard step).** The final tag needs a green RC gate result for the commit
+it tags: `rc-gate.sh --check-result` refuses a result with a `FAIL` or `SKIP`, one made
+through any test hook, and one whose recorded `checksums.txt` SHA-256 is not that of the
+published candidate (`gh release download` fetches it afresh, so the check does not trust
+the copy the gate itself downloaded). `vX.Y.Z-rc.N` is the candidate the result was made
+for; the last `test` refuses a final tag on any other commit than the candidate's. The
+gate and the sign-off steps are in [Release-candidate sign-off](#release-candidate-sign-off-hard-step).
 The block is one `&&` chain, so a gate that does not pass stops it before `git tag`:
 
 ```sh
 scripts/release/check-release-blockers.sh &&
+  gh release download vX.Y.Z-rc.N --repo keyorixhq/keyorix --pattern checksums.txt --dir OUT/published --clobber &&
+  scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv --checksums OUT/published/checksums.txt vX.Y.Z-rc.N &&
   git switch main && git pull &&
+  test "$(git rev-parse 'vX.Y.Z-rc.N^{commit}')" = "$(git rev-parse HEAD)" &&
   git tag vX.Y.Z &&
   git push origin vX.Y.Z      # fires release.yml, docker-publish.yml
 ```
@@ -280,6 +290,15 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
   RC_GATE_PG_DSN_DIR=/path/to/dsn-dir scripts/release/rc-gate.sh --dir OUT vX.Y.Z-rc.N PREV
   scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv vX.Y.Z-rc.N
   ```
+
+  The result file also records its own provenance: a `# hooks` line (`none` for a real
+  run; otherwise every test hook that was set, with its value: `RC_GATE_ASSET_BASE`,
+  `RC_GATE_API_BASE`, `RC_GATE_RELEASES_JSON`, `RC_GATE_VERIFY_SCRIPT`, `RC_GATE_DRILLS_DIR`,
+  `RC_GATE_VERIFY_ARGS`, a non-default `RC_GATE_REPO`) and a `# checksums-sha256` line (the
+  SHA-256 of the candidate's `checksums.txt`). `--check-result` refuses a result with any
+  hook, with either line missing, or (`--checksums FILE`, as in the tag chain in step 3)
+  with a recorded checksum that differs from the published file. A rehearsal run through
+  a local asset directory is therefore never eligible for sign-off.
 
   The first command writes `OUT/rc-gate-result.tsv` (one line per leg: `upgrade.sqlite`,
   `upgrade.postgres`, `backup-restore.sqlite`, `backup-restore.postgres`, plus the
