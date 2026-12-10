@@ -54,3 +54,49 @@ func FuzzThing(f *testing.F) {
 
 Each oracle's limits are documented in its doc comment: what it measures, and
 what it does NOT.
+
+## Budgets must hold for a cold process
+
+A budget is judged on the first input of a fresh process just as much as on the
+thousandth, so two rules apply to every target:
+
+1. **A budget must hold for a cold process.** Package init, lazily built tables, pools
+and caches are charged to the first measured input (`Probe.Measure` always samples
+the first one). Warm them up unmetered before `Calibrate`, or calibrate cold; a
+ceiling derived from warm samples fails on the first replay of a fresh run.
+2. **Calibration must reach every branch.** A length-prefixed or size-claiming protocol
+costs by the length it claims, not by the bytes it sent, and a branch missing from the
+corpus (an accepted-TLS reply, a large claim) gets a ceiling that was never measured.
+Put a large-claim seed in the corpus and use `UseBoundedAbsolute`, or exempt the known
+amplification explicitly with an expiry test.
+
+### Measuring it: `scripts/fuzzing/resguardmeasure`
+
+A budget JSON only says what the ceiling is; the tool says how close each seed is to it
+in a fresh process. It is a command and not a Go test because the measurement needs one
+OS process per seed, which a test cannot give itself without re-executing its own binary.
+
+```
+go run ./scripts/fuzzing/resguardmeasure [-only REGEXP] [-out DIR] [-warm-count N]
+```
+
+For every `testdata/resguard*.json` it builds the package test binary once and replays
+every `f.Add` seed and every committed `testdata/fuzz` seed of every fuzz function:
+**cold** = one process per seed, **warm** = one process per function running the whole
+seed set `-warm-count` times (the last pass counts). `RESGUARD_COSTLOG=1` makes
+`Budget.Check` print one `RESGUARDCOST` line per measured meter (value, ceiling, whether
+the ceiling is absolute), and `RESGUARD_SAMPLE_EVERY=1` makes every seed exactly measured
+instead of one in 32/64. Both are off by default and do not change a verdict.
+
+Output in `-out` (default `.scratch/resguardmeasure`): `results.tsv` (per seed and meter:
+cold, warm, ceiling, cold/ceiling, cold/warm), `targets.tsv` (per-target rollup),
+`nosample.tsv` (seeds that produced no sample, never silently dropped), `raw.jsonl`.
+A seed is flagged when cold is above 70% of its ceiling, cold/warm is above 1.5 (only
+once cold is at least 5% of the ceiling) or it fails its own budget cold.
+
+Limits: the probe counts process-wide, so allocation by an in-process hostile server
+goroutine cannot be separated from the code under test; the tool replays seeds, not the
+calibration corpus itself (`Calibrate` input), so a branch missing from calibration is
+found by reading the corpus, not by this tool.
+
+The current audit (every budget, cold cost, flagged targets) is `STATE-AUDIT.md`.

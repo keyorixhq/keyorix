@@ -538,6 +538,12 @@ func actorNounForDescription(ctx context.Context) string {
 // writes, unchanged), this is the one audit-logging call in this file a
 // caller is required to wait on and check — because it is the only one that
 // gates a value disclosure the client hasn't seen yet when this runs.
+//
+// A refused row is an audit outage (G10 of the ADR-112 audit sweep): the error
+// wraps ErrValueReadUnrecorded and ErrMutationAuditUnavailable, so a transport
+// answers it like every other audit refusal (REST 503 audit_unavailable, gRPC
+// Unavailable) with ValueReadUnrecordedMessage, not a 500. The storage cause is
+// kept as text only, so no storage classification answers it first.
 func (c *KeyorixCore) LogSecretReadWithProject(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua string) error { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
 	uid, sid, pid := userID, secretID, projectID
 	t := true
@@ -566,8 +572,23 @@ func (c *KeyorixCore) LogSecretReadWithProject(ctx context.Context, userID uint,
 		IPAddress:    ip,
 		UserAgent:    ua,
 	}
-	return c.emitAuditWithAccessLog(ctx, event, accessLog)
+	if err := c.emitAuditWithAccessLog(ctx, event, accessLog); err != nil {
+		return fmt.Errorf("%w: %w: audit event %q was not recorded: %v",
+			ErrValueReadUnrecorded, ErrMutationAuditUnavailable, event.EventType, err)
+	}
+	return nil
 }
+
+// ValueReadUnrecordedMessage is the fixed client text of a value read refused
+// because its audit row could not be recorded. Nothing changed, but "nothing was
+// changed" would not tell the reader what happened to the value.
+const ValueReadUnrecordedMessage = "could not record the read in the audit log; the value was not returned, retry"
+
+// ErrValueReadUnrecorded: a secret value read whose audit row could not be
+// recorded, so the value was withheld. It is returned together with
+// ErrMutationAuditUnavailable, so a transport answers it as an audit outage, with
+// ValueReadUnrecordedMessage instead of "nothing was changed".
+var ErrValueReadUnrecorded = errors.New(ValueReadUnrecordedMessage)
 
 // EventSecretVersionsListed is the audit event for listing a secret's version
 // history (GET /secrets/{id}/versions, gRPC GetSecretVersions). The listing

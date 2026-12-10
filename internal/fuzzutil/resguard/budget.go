@@ -295,6 +295,9 @@ func LoadBudget(path string) (Budget, error) {
 func (b Budget) Check(fatalf func(format string, args ...any), c Cost) bool {
 	var fatal, context []string
 
+	if costLogOn {
+		b.logCost(c) // measurement seam, off by default: costlog.go
+	}
 	if c.NonLoopbackDials > 0 {
 		fatal = append(fatal, fmt.Sprintf("non_loopback_dials=%d (air-gap: any non-loopback dial fails)", c.NonLoopbackDials))
 	}
