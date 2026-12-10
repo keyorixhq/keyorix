@@ -291,7 +291,7 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 		c.writeAuditEventFullOn(ctx, tgt, "mfa.activated", &uid, nil, nil, "", fmt.Sprintf("user %s activated MFA", user.Username))
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, commitOutcomeUnknown(err)
 	}
 	// Committed: evict the purged sessions from the auth cache, so they stop
 	// authenticating on the next request rather than after the cache TTL.
@@ -379,7 +379,7 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 			return err
 		}
 		if err := c.withAuditedMutation(ctx, disable("")); err != nil {
-			return err
+			return commitOutcomeUnknown(err)
 		}
 	}
 	// Committed: evict the purged sessions from the auth cache.
@@ -448,7 +448,7 @@ func (c *KeyorixCore) RegenerateMFARecoveryCodes(ctx context.Context, userID uin
 			return nil, err
 		}
 		if err := c.withAuditedMutation(ctx, replace("")); err != nil {
-			return nil, fmt.Errorf("failed to store recovery codes: %w", err)
+			return nil, fmt.Errorf("failed to store recovery codes: %w", commitOutcomeUnknown(err))
 		}
 	}
 	return codes, nil

@@ -24,8 +24,8 @@
 // NOT covered (stated, not implied): fields read in components or hooks rather than in the
 // service function named in a SOURCES entry; reads through destructuring or an alias of the
 // root (the extractor asserts the reads it must find, so a refactor cannot make it vacuous);
-// string formats / enums / nullability / optionality; GET /groups/{id}/shared-secrets and
-// GET /projects/{id}/members (see UNGUARDED, with the reason); request bodies other than the
+// string formats / enums / nullability / optionality; GET /projects/{id}/members
+// (see UNGUARDED, with the reason); request bodies other than the
 // include_value query parameter.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -187,6 +187,18 @@ const SOURCES: ReadSource[] = [
         tier: 'schema',
     },
     {
+        id: 'rbacApi.getGroupSharedSecrets',
+        file: RBAC_TS,
+        scope: { container: 'rbacApi', method: 'getGroupSharedSecrets' },
+        groups: [
+            { root: 's', at: 'secrets[]', expect: ['id', 'name', 'type'] },
+            { root: 'res.data.data', expect: ['secrets', 'truncated'] },
+        ],
+        op: { path: '/api/v1/groups/{id}/shared-secrets', method: GET },
+        dataAt: ['data'],
+        tier: 'schema',
+    },
+    {
         id: 'secretsApi.getValue (include_value=true)',
         file: SECRETS_TS,
         scope: { container: 'secretsApi', method: 'getValue' },
@@ -281,13 +293,7 @@ const TYPED: TypedSource[] = [
 ];
 
 /** Readers the guard cannot compare, with why. Each is asserted still true so it cannot rot. */
-const UNGUARDED: Record<string, { path: string; method: string; reason: string }> = {
-    'rbacApi.getGroupSharedSecrets': {
-        path: '/api/v1/groups/{id}/shared-secrets',
-        method: GET,
-        reason: 'the route exists (router.go) but openapi.yaml does not document it, so there is nothing to compare against',
-    },
-};
+const UNGUARDED: Record<string, { path: string; method: string; reason: string }> = {};
 
 /**
  * Known drift: finding -> why it is accepted and when to remove it. Every entry must still
