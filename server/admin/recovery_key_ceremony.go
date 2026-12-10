@@ -64,9 +64,12 @@ var (
 	// working directory is deleted with the container (ADR-108 Amendment 1).
 	// runningInContainer leaves pods out for its compose hint; the kubelet sets
 	// KUBERNETES_SERVICE_HOST in every pod, which counts them here.
+	// A runtime without /.dockerenv (containerd, CRI-O, ECS) is recognised from
+	// /proc, read through readProcFile.
 	ceremonyInContainer = func() bool {
-		return runningInContainer() || os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+		return runningInContainer() || os.Getenv("KUBERNETES_SERVICE_HOST") != "" || containerFromProc(readProcFile)
 	}
+	readProcFile = os.ReadFile
 	// sheetDirOutlivesContainer returns why a sheet in dir (symlinks resolved)
 	// would not survive the container, or nil.
 	sheetDirOutlivesContainer = containerSheetDirCheck
@@ -97,6 +100,55 @@ func containerSheetDirCheck(dir string) error {
 		return fmt.Errorf("%s is in memory (tmpfs) and is gone with the container", dir)
 	}
 	return nil
+}
+
+// containerCgroupMarkers are path fragments in /proc/1/cgroup (cgroup v1, or v2
+// without a private cgroup namespace) that only a container runtime's cgroup
+// has: Docker, containerd under the kubelet, CRI-O, Podman, ECS. A host's PID 1
+// sits in init.scope.
+var containerCgroupMarkers = []string{"/docker/", "/docker-", "/kubepods", "cri-containerd-", "crio-", "/libpod-", "/ecs/"}
+
+// containerMountRootMarkers are fragments of the ROOT field (4th) of a
+// /proc/self/mountinfo line: the files a runtime bind-mounts into every
+// container (resolv.conf, hostname, /etc/hosts, the termination log) come from
+// these directories. Only the root field is read: a host that runs containers
+// lists the same directories as mount POINTS, which must not count.
+var containerMountRootMarkers = []string{
+	"/docker/containers/", "/containers/storage/overlay-containers/", "/kubelet/pods/", "/io.containerd.grpc.v1.cri/sandboxes/",
+}
+
+// containerFromProc reports a container runtime from /proc, for the runtimes
+// that leave no /.dockerenv. A file it cannot read counts as no marker: the
+// other signals still apply.
+func containerFromProc(read func(path string) ([]byte, error)) bool {
+	if b, err := read("/proc/1/cgroup"); err == nil {
+		for line := range strings.SplitSeq(string(b), "\n") {
+			// hierarchy-id:controllers:path; the path is the last field and may hold ':'.
+			parts := strings.SplitN(line, ":", 3)
+			if len(parts) != 3 {
+				continue
+			}
+			for _, m := range containerCgroupMarkers {
+				if strings.Contains(parts[2], m) {
+					return true
+				}
+			}
+		}
+	}
+	if b, err := read("/proc/self/mountinfo"); err == nil {
+		for line := range strings.SplitSeq(string(b), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 5 {
+				continue
+			}
+			for _, m := range containerMountRootMarkers {
+				if strings.Contains(fields[3], m) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // containerSheetHint says what to do instead, with the documented command.
