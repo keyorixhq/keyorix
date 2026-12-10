@@ -3873,6 +3873,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/jobs/purge-audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Purge audit events older than a retention window
+         * @description Deletes audit events older than retention_days days (cutoff = now minus retention_days, UTC) and writes a `system.audit_purge` audit event naming the caller. When the purge reaches into the hash-chained region it records a re-anchor in the same transaction. retention_days must be at least 7; a smaller value (or a missing one) is a 400 whose message is the generic "an internal error occurred" text, not the reason. A body that is not valid JSON for the request schema is a 400 "invalid request body". A deployment-wide legal hold makes the purge refuse; that refusal, like any storage failure, is a 500 with the same generic message (the detail is only in the server log). Requires system.write (deletes audit data, so it is not on the alerts.write gate the notification jobs use).
+         */
+        post: operations["purgeAuditLogs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/impersonate": {
         parameters: {
             query?: never;
@@ -13509,6 +13529,51 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    purgeAuditLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Keep events newer than this many days; must be >= 7. */
+                    retention_days: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Purge completed (deleted_count is 0 when nothing was old enough). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                        data: {
+                            /**
+                             * Format: int64
+                             * @description Number of audit events deleted.
+                             */
+                            deleted_count: number;
+                            /**
+                             * Format: date-time
+                             * @description Events older than this instant were eligible for deletion.
+                             */
+                            cutoff_time: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            500: components["responses"]["Error"];
         };
     };
     startImpersonation: {
