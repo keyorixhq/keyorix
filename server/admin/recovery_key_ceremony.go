@@ -64,12 +64,17 @@ var (
 	// working directory is deleted with the container (ADR-108 Amendment 1).
 	// runningInContainer leaves pods out for its compose hint; the kubelet sets
 	// KUBERNETES_SERVICE_HOST in every pod, which counts them here.
+	// A runtime without /.dockerenv (containerd, CRI-O, ECS) is recognised from
+	// /proc, read through readProcFile.
 	ceremonyInContainer = func() bool {
-		return runningInContainer() || os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+		return runningInContainer() || os.Getenv("KUBERNETES_SERVICE_HOST") != "" || containerFromProc(readProcFile)
 	}
+	readProcFile = os.ReadFile
 	// sheetDirOutlivesContainer returns why a sheet in dir (symlinks resolved)
 	// would not survive the container, or nil.
 	sheetDirOutlivesContainer = containerSheetDirCheck
+	// beforeCeremonyStore runs right before the ceremony stores the verifier.
+	beforeCeremonyStore = func() {}
 )
 
 // containerSheetDirCheck refuses a directory on the container's own
@@ -97,10 +102,66 @@ func containerSheetDirCheck(dir string) error {
 	return nil
 }
 
+// containerCgroupMarkers are path fragments in /proc/1/cgroup (cgroup v1, or v2
+// without a private cgroup namespace) that only a container runtime's cgroup
+// has: Docker, containerd under the kubelet, CRI-O, Podman, ECS. A host's PID 1
+// sits in init.scope.
+var containerCgroupMarkers = []string{"/docker/", "/docker-", "/kubepods", "cri-containerd-", "crio-", "/libpod-", "/ecs/"}
+
+// containerMountRootMarkers are fragments of the ROOT field (4th) of a
+// /proc/self/mountinfo line: the files a runtime bind-mounts into every
+// container (resolv.conf, hostname, /etc/hosts, the termination log) come from
+// these directories. Only the root field is read: a host that runs containers
+// lists the same directories as mount POINTS, which must not count.
+var containerMountRootMarkers = []string{
+	"/docker/containers/", "/containers/storage/overlay-containers/", "/kubelet/pods/", "/io.containerd.grpc.v1.cri/sandboxes/",
+}
+
+// containerFromProc reports a container runtime from /proc, for the runtimes
+// that leave no /.dockerenv. A file it cannot read counts as no marker: the
+// other signals still apply.
+func containerFromProc(read func(path string) ([]byte, error)) bool {
+	if b, err := read("/proc/1/cgroup"); err == nil {
+		for line := range strings.SplitSeq(string(b), "\n") {
+			// hierarchy-id:controllers:path; the path is the last field and may hold ':'.
+			parts := strings.SplitN(line, ":", 3)
+			if len(parts) != 3 {
+				continue
+			}
+			for _, m := range containerCgroupMarkers {
+				if strings.Contains(parts[2], m) {
+					return true
+				}
+			}
+		}
+	}
+	if b, err := read("/proc/self/mountinfo"); err == nil {
+		for line := range strings.SplitSeq(string(b), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 5 {
+				continue
+			}
+			for _, m := range containerMountRootMarkers {
+				if strings.Contains(fields[3], m) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // containerSheetHint says what to do instead, with the documented command.
 const containerSheetHint = "mount a host directory, for example a USB stick, and save the sheet there: " +
 	"docker compose run --rm -v /media/usb/keyorix:/recovery backend ./keyorix-server admin recovery-key rotate, " +
 	"then save to /recovery/<file name>"
+
+// containerSheetRefusal is the operator message for a sheet path that
+// containerSheetPathAllowed refused, the same in the ceremony and in the
+// unattended rotate.
+func containerSheetRefusal(err error) string {
+	return fmt.Sprintf("Not saved: %v. To save it, %s.", err, containerSheetHint)
+}
 
 // recoveryKeyStorageRules are the three storage rules under "Keep it:" on the
 // key screen and the recovery sheet. docs/SELF_HOSTING.md, QUICK_START.md and
@@ -196,8 +257,13 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		return c.abort(err)
 	}
 
+	// The check passed and the sheet is saved: from here a signal must not leave
+	// a stored record without its sheet or the reverse, so the write no longer
+	// listens to ctx.
+	storeCtx := context.WithoutCancel(ctx)
+	beforeCeremonyStore()
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		existing, f, err := store.GetRecoveryKeyRecord(ctx)
+		existing, f, err := store.GetRecoveryKeyRecord(storeCtx)
 		if err != nil {
 			return err
 		}
@@ -209,7 +275,7 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 		if found {
 			record.RotatedAt = &now
 		}
-		return store.SetRecoveryKeyRecord(ctx, record)
+		return store.SetRecoveryKeyRecord(storeCtx, record)
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "NOT stored: the key you saved is not valid. Destroy it.")
@@ -387,7 +453,7 @@ func (c *keyCeremony) save() error {
 	}
 	if c.container {
 		if err := containerSheetPathAllowed(path); err != nil {
-			_, _ = fmt.Fprintf(c.out, "Not saved: %v. To save it, %s.\n", err, containerSheetHint)
+			_, _ = fmt.Fprintln(c.out, containerSheetRefusal(err))
 			return nil
 		}
 	}

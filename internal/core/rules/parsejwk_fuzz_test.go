@@ -55,7 +55,7 @@ func FuzzParseJWK(f *testing.F) {
 	for _, bits := range []int{MinRSABits - 1, MinRSABits, MaxRSABits, MaxRSABits + 1} {
 		f.Add(rsaSeed(bits, big.NewInt(65537)))
 	}
-	for _, e := range []*big.Int{big.NewInt(0), big.NewInt(1), big.NewInt(MaxRSAPublicExponent), big.NewInt(MaxRSAPublicExponent + 1)} {
+	for _, e := range []*big.Int{big.NewInt(0), big.NewInt(1), big.NewInt(2), big.NewInt(3), big.NewInt(MaxRSAPublicExponent - 1), big.NewInt(MaxRSAPublicExponent), big.NewInt(MaxRSAPublicExponent + 1)} {
 		f.Add(rsaSeed(MinRSABits, e))
 	}
 	if ek, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err == nil {
@@ -94,7 +94,7 @@ func FuzzParseJWK(f *testing.F) {
 			if e1 == nil && e2 == nil {
 				bits := new(big.Int).SetBytes(nb).BitLen()
 				e := new(big.Int).SetBytes(eb)
-				wantRSAOK = bits >= MinRSABits && bits <= MaxRSABits && e.IsInt64() && e.Int64() > 0 && e.Int64() <= MaxRSAPublicExponent
+				wantRSAOK = bits >= MinRSABits && bits <= MaxRSABits && e.IsInt64() && e.Int64() >= 3 && e.Int64()%2 == 1 && e.Int64() <= MaxRSAPublicExponent
 			}
 		}
 		fuzzutil.Guard(t.Fatalf, "rules.ParseJWK", func() {
@@ -114,8 +114,8 @@ func FuzzParseJWK(f *testing.F) {
 			if bits := pk.N.BitLen(); bits < MinRSABits || bits > MaxRSABits {
 				t.Fatalf("ParseJWK accepted an RSA modulus of %d bits, outside [%d,%d]", bits, MinRSABits, MaxRSABits)
 			}
-			if pk.E <= 0 || int64(pk.E) > int64(MaxRSAPublicExponent) {
-				t.Fatalf("ParseJWK accepted an RSA exponent %d outside (0,%d]", pk.E, int64(MaxRSAPublicExponent))
+			if pk.E < 3 || pk.E%2 == 0 || int64(pk.E) > int64(MaxRSAPublicExponent) {
+				t.Fatalf("ParseJWK accepted an RSA exponent %d: want odd, in [3,%d]", pk.E, int64(MaxRSAPublicExponent))
 			}
 		case *ecdsa.PublicKey:
 			if pk.Curve == nil {

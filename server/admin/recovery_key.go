@@ -110,6 +110,11 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 		return errors.New("--output requires --recipient: --output never writes the plaintext key to a file; " +
 			"for a plaintext recovery sheet use --recovery-key-file <path>")
 	}
+	// In a container the file the operator names must outlive it, on a TTY too:
+	// the key is delivered only there (#5384).
+	if err := refuseContainerLocalDestination(rotateRecoveryKeyFile, rotateRecoveryKeyOutput); err != nil {
+		return err
+	}
 	// Without a terminal on both stdin and stdout nobody can read the key off
 	// the screen and type part of it back, so the key goes only where the
 	// operator said: a sheet file or an age recipient (ADR-108 Amendment 1).

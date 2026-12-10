@@ -212,7 +212,7 @@ func newForwarder(cfg Config, baseBackoff time.Duration) (*Forwarder, error) {
 	guard := netutil.Guard{AllowInsecureTransport: cfg.AllowInsecureTransport, InsecureTransportKey: "audit.siem.insecure_allow_plaintext_siem_transport"}
 	if u, perr := url.Parse(cfg.Endpoint); perr == nil {
 		tlsSatisfied := u.Scheme == "https" || isLoopbackHost(u.Hostname())
-		if err := guard.RequireTLS(tlsSatisfied, "siem endpoint", cfg.Endpoint); err != nil {
+		if err := guard.RequireTLS(tlsSatisfied, "siem endpoint", netutil.RedactURLHost(cfg.Endpoint)); err != nil {
 			return nil, err
 		}
 	}
@@ -223,7 +223,7 @@ func newForwarder(cfg Config, baseBackoff time.Duration) (*Forwarder, error) {
 		transport.DialContext = guard.Dial.DialContext
 	}
 	if cfg.InsecureSkipVerify {
-		log.Printf("WARNING: SIEM forwarder %q has TLS verification disabled (insecure_skip_verify); do not use in production", cfg.Endpoint)
+		log.Printf("WARNING: SIEM forwarder %q has TLS verification disabled (insecure_skip_verify); do not use in production", netutil.RedactURLHost(cfg.Endpoint))
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // #nosec G402 -- NOSONAR go:S4830 go:S5527: InsecureSkipVerify is an explicit operator opt-in, guarded by config flag and WARNING log
 	}
 	f := &Forwarder{
@@ -447,17 +447,26 @@ func (f *Forwarder) buildRequest(ctx context.Context, e *models.AuditEvent) (*ht
 	return req, nil
 }
 
+// redactEndpointErr strips the endpoint URL out of a request-build or transport
+// error. net/http's *url.Error embeds the full URL (query token and fragment
+// included; only the password is masked), and url.Parse errors quote fragments of
+// it. The result names the destination by scheme+host and still unwraps to the
+// underlying failure.
+func (f *Forwarder) redactEndpointErr(err error) error {
+	return fmt.Errorf("siem endpoint %s: %w", netutil.RedactURLHost(f.cfg.Endpoint), netutil.RedactErrorURLs(err))
+}
+
 // send forwards the event once. retryable reports whether a non-nil err is transient
 // (a 5xx, 429, or transport/timeout error) and worth retrying; a 4xx or a payload-build
 // error is permanent.
 func (f *Forwarder) send(ctx context.Context, e *models.AuditEvent) (retryable bool, err error) {
 	req, err := f.buildRequest(ctx, e)
 	if err != nil {
-		return false, err
+		return false, f.redactEndpointErr(err)
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return true, err // transport / timeout — transient
+		return true, f.redactEndpointErr(err) // transport / timeout — transient
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {

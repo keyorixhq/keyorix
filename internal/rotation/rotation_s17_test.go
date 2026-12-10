@@ -179,18 +179,18 @@ func azureS17With(fake azureGraphAPI, allowed ...string) *AzureAppSecretExecutor
 }
 
 func TestAzureS17_GenerateUpstream_ClientError(t *testing.T) {
-	e := NewAzureAppSecretExecutor("azure-err", []string{"app-"})
+	e := NewAzureAppSecretExecutor("azure-err", []string{"11111111-"})
 	e.newClient = func(context.Context) (azureGraphAPI, error) {
 		return nil, errors.New("credential error")
 	}
-	_, err := e.GenerateUpstream(context.Background(), "app-guid")
+	_, err := e.GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "credential error")
 }
 
 func TestAzureS17_GenerateUpstream_ListError(t *testing.T) {
 	fake := &fakeAzure{listErr: errors.New("graph list failed")}
-	_, err := azureS17With(fake, "app-").GenerateUpstream(context.Background(), "app-guid")
+	_, err := azureS17With(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list secrets")
 }
@@ -198,7 +198,7 @@ func TestAzureS17_GenerateUpstream_ListError(t *testing.T) {
 func TestAzureS17_GenerateUpstream_EmptySecretText(t *testing.T) {
 	// fakeAzure with empty newSecret — AddPassword returns "" so the nil-secret guard fires.
 	fake := &fakeAzure{newSecret: ""}
-	_, err := azureS17With(fake, "app-").GenerateUpstream(context.Background(), "app-guid")
+	_, err := azureS17With(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "returned no secret text")
 }
@@ -211,7 +211,7 @@ func TestAzureS17_GenerateUpstream_PartialRotationOnDeleteFailure(t *testing.T) 
 		},
 		removeErr: errors.New("permission denied"),
 	}
-	v, err := azureS17With(fake, "app-").GenerateUpstream(context.Background(), "app-guid")
+	v, err := azureS17With(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	var partial *PartialRotationError
 	require.ErrorAs(t, err, &partial)

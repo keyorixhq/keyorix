@@ -141,14 +141,15 @@ func refuseAzureGraphRedirect(req *http.Request, via []*http.Request) error {
 // GenerateUpstream rotates application `ref` (its object id): mint a fresh client secret
 // and delete the app's prior secrets, returning the new secret text.
 func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) {
-	// ref is interpolated into the Graph URL path; an app object id is a GUID, so reject
-	// any path/query metacharacter. Without this, a crafted ref that begins with an
-	// allowed prefix (e.g. "<allowed-guid>/../<victim-guid>") could path-traverse to a
-	// different application and defeat allowed_refs. This is layer TWO of defense in
+	// ref is interpolated into the Graph URL path; an app object id is a GUID, so accept
+	// only the bare 8-4-4-4-12 hex GUID shape. Without this, a crafted ref that begins
+	// with an allowed prefix (e.g. "<allowed-guid>/../<victim-guid>") could path-traverse
+	// to a different application and defeat allowed_refs. This is layer TWO of defense in
 	// depth: layer ONE is core.validateRotationRef (internal/core/rotation_executor.go),
-	// which already rejects this same "/?#%" class (plus SQL metacharacters and control
-	// characters) at configuration time, before the ref is ever persisted. Keep both —
-	// this check must not be removed just because the earlier layer also covers it.
+	// which rejects the "/?#%" class (plus SQL metacharacters and control characters) at
+	// configuration time, before the ref is ever persisted, but does not enforce the GUID
+	// shape: a non-GUID ref that passes it is refused here, at the first rotation. Keep
+	// both — this check must not be removed just because the earlier layer also covers part of it.
 	//
 	// quote.ValidateAzureRef (internal/rotation/quote) holds this validation — moved there
 	// so it can be fuzzed cheaply as a pure leaf-package function (FuzzAzureRefValidation)
