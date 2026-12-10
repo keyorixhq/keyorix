@@ -6207,6 +6207,59 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '500': {$ref: '#/components/responses/Error'}
 
+  /api/v1/license/status:
+    get:
+      tags: [System]
+      summary: Evaluated license status
+      description: >-
+        The freshly evaluated entitlement. Never fails on license state: an absent or
+        degraded license reports the community baseline. Requires system.read.
+      operationId: getLicenseStatus
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: "Envelope `data` is {state, licensee, plan, features (array, empty when none), grants (boolean), expires_at, max_seats, reason}; licensee, plan, expires_at, max_seats and reason are omitted when empty."}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+
+  /api/v1/compliance/snapshots:
+    get:
+      tags: [Dashboard]
+      summary: List compliance posture snapshots
+      description: >-
+        Daily compliance posture snapshots, newest snapshot_date first. limit caps the
+        number returned (0 or absent means the default; the server clamps it to its
+        page-size maximum). Requires audit.read.
+      operationId: listComplianceSnapshots
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
+          description: "Maximum number of snapshots to return; a negative or non-numeric value is a 400."
+      responses:
+        '200': {description: "Envelope `data` is an array of snapshots: {ID, total_controls, passed_controls, failed_controls, degraded_controls, snapshot_date (UTC midnight), created_at}."}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+
+  /api/v1/admin/scheduler-metrics:
+    get:
+      tags: [System]
+      summary: Scheduler and audit-verification metrics (authenticated)
+      description: >-
+        Prometheus text exposition of the scheduler timing gauges and the other
+        authenticated-only metrics (audit-verification timestamps and failure flags),
+        kept off the unauthenticated /metrics endpoint. The body is not a JSON
+        envelope. Requires system.write.
+      operationId: getSchedulerMetrics
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: "Prometheus text exposition format (not a JSON envelope)."}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+
   /api/v1/admin/impersonate:
     post:
       tags: [Users]
