@@ -59,7 +59,7 @@ export interface GroupSharedSecret {
 }
 
 // The shared-secrets view of a group. truncated is true when the server's share
-// fetch reached its row cap (10000), so the list may be missing secrets.
+// fetch reached its row cap (GROUP_SHARED_SECRETS_CAP), so the list may be missing secrets.
 export interface GroupSharedSecrets {
     secrets: GroupSharedSecret[];
     truncated: boolean;

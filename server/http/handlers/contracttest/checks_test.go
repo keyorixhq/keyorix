@@ -160,6 +160,7 @@ func TestEnforcedSetMatchesADR074(t *testing.T) {
 		"listSharedSecretsForUser":      true,
 		"listGroupShares":               true,
 		"listGroupSharedSecrets":        true,
+		"purgeAuditLogs":                true,
 		// The 18 secret bulk/rotation/hygiene operations below were added by ADR-108
 		// PR 5 (docs/cli-split-inventory.md §7): 2 (rotateSecret, getSecretRisk)
 		// backfilled schemas for previously-schema-less existing routes; the other 16

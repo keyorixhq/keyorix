@@ -15,7 +15,7 @@ import {
 } from '../../features/admin';
 import type { Group, Role } from '../../types/rbac';
 import { useProjects, useProjectEnvironments } from '../../features/projects/api';
-import { roleScopeRefusal, type RoleGrantScope } from '../../services/rbac';
+import { GROUP_SHARED_SECRETS_CAP, roleScopeRefusal, type RoleGrantScope } from '../../services/rbac';
 import { EXPIRY_OPTIONS, expiresAtFromPreset, formatRemaining } from '../../lib/expiry';
 
 interface GroupFormData {
@@ -644,7 +644,8 @@ export const GroupsPage: React.FC = () => {
                                 className="text-sm mb-2 rounded-md px-3 py-2"
                                 style={{ color: 'var(--text-primary)', backgroundColor: 'var(--bg-subtle)' }}
                             >
-                                Showing the secrets behind the first 10000 shares; this group has more.
+                                Showing the secrets behind the first {GROUP_SHARED_SECRETS_CAP} shares; this group has
+                                more.
                             </p>
                         ) : null;
                         if (secretsList.length === 0) {
