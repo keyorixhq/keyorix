@@ -41,18 +41,19 @@ func registerFinishOp(t *testing.T) operation {
 	return operation{}
 }
 
-func registerFinishCounts(t *testing.T, w *faultWorld) (creds, registered, usedSessions int64) {
+func registerFinishCounts(t *testing.T, w *faultWorld) (creds, registered, usedSessions, enabled int64) {
 	t.Helper()
 	for q, dst := range map[string]*int64{
 		"SELECT count(*) FROM web_authn_credentials":                                 &creds,
 		"SELECT count(*) FROM audit_events WHERE event_type = 'webauthn.registered'": &registered,
 		"SELECT count(*) FROM web_authn_sessions WHERE used_at IS NOT NULL":          &usedSessions,
+		"SELECT count(*) FROM users WHERE web_authn_enabled":                         &enabled,
 	} {
 		if err := w.db.Raw(q).Scan(dst).Error; err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	return creds, registered, usedSessions
+	return creds, registered, usedSessions, enabled
 }
 
 // registerFinishMaxOrdinal bounds the sweep; the op reaches 24 statements on
@@ -63,6 +64,7 @@ type registerFinishSweep struct {
 	violations      []string
 	reauthKinds     map[ioFaultKind]bool
 	lostPasskeyAcks int
+	lostAckAnswers  []string // label and answer of each committed passkey the client was not told about
 }
 
 func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep {
@@ -102,15 +104,16 @@ func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep
 			}
 			drainAllBackgroundGoroutines()
 			label := fmt.Sprintf("%s@%d attributed=%s#%d", k, at, attr.method, attr.nth)
-			creds, registered, used := registerFinishCounts(t, w)
-			if (creds > 0) != (registered > 0) {
-				res.violations = append(res.violations, fmt.Sprintf("%s: %d passkey(s) but %d webauthn.registered row(s)", label, creds, registered))
+			creds, registered, used, enabled := registerFinishCounts(t, w)
+			if (creds > 0) != (registered > 0) || (creds > 0) != (enabled > 0) {
+				res.violations = append(res.violations, fmt.Sprintf("%s: %d passkey(s) but %d webauthn.registered row(s) and %d user(s) with WebAuthn enabled", label, creds, registered, enabled))
 			}
 			if ex.res.Success && creds == 0 {
 				res.violations = append(res.violations, label+": reported success without a passkey")
 			}
 			if !ex.res.Success && creds > 0 {
 				res.lostPasskeyAcks++
+				res.lostAckAnswers = append(res.lostAckAnswers, label+": "+ex.res.Detail)
 			}
 			if attr.method != "LogAuditEvent" || attr.nth != 1 {
 				continue
@@ -123,7 +126,7 @@ func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep
 			}
 			again := execIOGuarded(ctx, w, op, state)
 			drainAllBackgroundGoroutines()
-			creds, registered, _ = registerFinishCounts(t, w)
+			creds, registered, _, _ = registerFinishCounts(t, w)
 			if again.err != nil || !again.res.Success || creds != 1 || registered != 1 {
 				res.violations = append(res.violations, fmt.Sprintf("%s: the retry with the same session did not register the passkey: %q (passkeys=%d, rows=%d)",
 					label, again.res.Detail, creds, registered))
@@ -145,6 +148,24 @@ func TestWebAuthnRegisterFinish_IOFaults_NoPasskeyWithoutItsAuditRow(t *testing.
 	}
 	if res.lostPasskeyAcks == 0 {
 		t.Error("the sweep never lost the acknowledgement of a committed passkey: the ambiguous-commit case is not exercised")
+	}
+}
+
+// COMMIT-OUTCOME-503-1: a committed passkey whose acknowledgement was lost is an
+// unknown outcome to the client, answered like any storage outage: a retryable 503
+// with the storage_unavailable code and its fixed text, never the 400 "internal
+// error" of a refused request (a retry then meets a purged bearer session, 401).
+// The state is already consistent (the sweep above), so only the answer is judged.
+func TestWebAuthnRegisterFinish_IOFaults_LostCommitAckAnswers503(t *testing.T) {
+	res := sweepRegisterFinishIOFaults(t, false)
+	if len(res.lostAckAnswers) == 0 {
+		t.Fatal("the sweep never lost the acknowledgement of a committed passkey: the check is vacuous")
+	}
+	const want503 = "HTTP 503: {\"code\":503,\"error\":\"storage_unavailable\",\"message\":\"storage temporarily unavailable, please retry\""
+	for _, a := range res.lostAckAnswers {
+		if !strings.Contains(a, want503) {
+			t.Errorf("%s: want a retryable 503 storage_unavailable answer", a)
+		}
 	}
 }
 

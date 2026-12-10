@@ -347,7 +347,8 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 			fmt.Sprintf("user %s registered passkey %q", wu.user.Username, name))
 		return nil
 	}); err != nil {
-		return nil, err
+		// The passkey may have committed with the acknowledgement lost: retry, not 400.
+		return nil, commitOutcomeUnknown(err)
 	}
 	if firstEnrol {
 		// Committed: evict the purged sessions from the auth cache, so they stop
@@ -444,7 +445,7 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 			continue
 		}
 		if err != nil {
-			return err
+			return commitOutcomeUnknown(err)
 		}
 		break
 	}
