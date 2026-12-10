@@ -50,6 +50,14 @@ switches audit to `strict` while a UPS reports battery. It adds no speed beyond
 `standard`; it closes `standard`'s loss window on a signalled power failure. See
 "Amendment 8" below.
 
+Amendment 9 (2026-12-09; **decided by Andrei 2026-12-05, partly implemented**):
+one policy for every operation when the audit log is unavailable. A change that
+widens access or creates a credential commits with its audit row or not at all; a
+change that only narrows access commits and owes its row; no answer to a
+credential depends on whether the credential was right. It states the existing
+rule once, closes the places where two earlier decisions met, and lists which
+parts are on `main`. See "Amendment 9" below.
+
 Amendment 2 (2026-10-10, **proposed, pending Andrei's OK**, #2908): the
 `enable_file_permission_check` upgrade grace period is a reported state:
 a start-up warning, a settings-diff value and a posture deviation.
@@ -989,6 +997,139 @@ Decision 2 (not implemented; to write with it):
 4. Whether a UPS-assisted site may advertise a stronger posture line than plain
    `standard`, and in what words.
 
+## Amendment 9 (2026-12-09): one policy for every operation when the audit log is unavailable
+
+Decided by Andrei on 2026-12-05 (the four questions of the audit-outage policy
+review, all answered with the recommended option). This amendment is policy.
+Which code carries which part is in "What is on main" at the end of it.
+
+### Context
+
+Amendments 1 to 8 and the two core invariants
+(`INV-CORE-security-mutation-audit-same-tx`, `INV-CORE-revocation-audit-owed`)
+decided the case of an unavailable audit log one operation at a time. Four
+issues (#5067, #5098, #5099, #4718) showed places where two of those decisions
+met and neither applied: a login whose factor was right answered differently from
+one whose factor was wrong, a pure revocation was refused by a re-authentication
+that could not record itself, a connector's first grant was both a narrowing and a
+widening, and some committed changes discarded the result of their own audit
+write. This amendment states the policy once, as ten rules. It changes
+behaviour only where a rule says "Changed". "The audit log is unavailable" means
+the row cannot be appended: an error, a panic, or the chain lock not coming
+within the write path's bound.
+
+### Decision
+
+1. **Widening fails closed.** A grant, a new credential or session, a re-enable,
+   a restore, an unlock, and the removal or weakening of a preventive control
+   (second factor off, the last passkey removed, a separation-of-duties,
+   rotation or notification policy deleted, a legal hold lifted, a connector's
+   last grant deleted) commit together with their audit rows or not at all. The
+   caller is told that the audit log is unavailable and that nothing changed.
+   The reason: someone who can stall the audit log must not gain access that
+   leaves no record.
+
+2. **Narrowing is never blocked.** A revoke, removal, suspension, lock, expiry,
+   deletion, deactivation or logout commits, and its audit row is owed: a durable
+   `pending_audit_events` record in the same transaction, appended later by any
+   replica and marked as written late. This is Andrei's rule of 2026-10-14
+   (revocation is never blocked by the audit log) and is unchanged for every
+   operation it already covers. Changed: the revoke of a session family on
+   refresh-token reuse, logout, and a user's own password change are owed (their
+   rows were written after the commit and the result discarded). Changed:
+   removing a passkey while another passkey remains is owed; removing the last
+   one stays under rule 1. Changed: placing a legal hold is owed (it only stops
+   purges); lifting one stays fail closed.
+
+3. **A request that does both is split, narrowing first.** The narrowing part
+   commits owed, the widening part fails closed. Where one row change carries
+   both directions and cannot be split, it fails closed. A connector's first
+   Connect ref-grant is such a change (#5067): it narrows the connector for its
+   owners and opens delegation to non-owners. It stays fail closed.
+
+4. **The direction is decided on state read inside the transaction, under a lock,
+   and re-checked before the write.** If it changed, the operation retries once
+   in the other mode. Otherwise two concurrent removals of the last two items
+   would both take the owed path and together remove a control with no
+   fail-closed check.
+
+5. **The audit log is never a credential oracle.** When the audit row of a
+   verified factor that can be guessed (password, TOTP code, recovery code)
+   cannot be written, the answer is the wrong-credential answer in status, body
+   and lockout count, and the proof that was consumed stays consumed. TOTP and
+   recovery code have no exception. A verified assertion that cannot be guessed
+   (passkey, identity-provider assertion) may answer that the audit log is
+   unavailable; the decision keeps that answer for them. Changed: a TOTP or
+   recovery-code login refused for its audit row no longer answers 503 and no
+   longer gives the TOTP step back. A recovery code that was spent keeps its row
+   owed, not rolled back. The cost is accepted: during an outage a legitimate
+   user whose login is refused is counted like a wrong guess and can lock the
+   account for the configured cooldown (see "Consequences").
+
+6. **A proof whose effect follows in the same request writes its audit row in the
+   effect's transaction and takes the effect's class.** The re-authentication
+   before a factor change is such a proof. A stand-alone grant (the step-up
+   grant, the WebAuthn re-authentication grant) fails closed and is answered per
+   rule 5. Changed: the re-authentication row is no longer a separate write that
+   refuses on its own and charges the caller a failed attempt. Without this an
+   owed effect (rule 2, passkey removal) cannot be reached in a real outage.
+
+7. **Every session is a credential: it commits with its login row.** The
+   password-only login is included, and a row the audit log refuses answers like
+   a wrong password. Degraded break-glass (Amendment 6) is the only way in while
+   the audit log is unavailable. Changed: the password-only login, which today
+   succeeds with its row written afterwards and its result discarded, while every
+   other login is already refused.
+
+8. **Nothing is disclosed before its audit row is committed.** This restates the
+   audit-before-disclosure baseline for secret values and exports and extends it
+   to a value fetched through a Connect connector.
+
+9. **Automatic narrowing actions follow rule 2.** Expiry, the failed-login lock,
+   reuse detection and a cascade revoke have no caller to tell, so their only safe
+   outcome is a durable owed record. A summary row over items that each carry
+   their own row may be best effort, under a named exemption.
+
+10. **No audit result is discarded without a named exemption, and the check also
+    sees commits made inside helpers.**
+
+### Consequences
+
+While the audit log is unavailable: an administrator cannot grant, create,
+restore or unlock anything; anyone can still revoke, remove, suspend and lock;
+nobody can log in except through degraded break-glass; a user who retries a TOTP
+login is counted and can lock the account for the configured cooldown, and an
+administrator cannot lift that lock until the audit log is back (unlock is a
+widening, rule 1). A deployment with several replicas where one cannot write the
+audit log answers fail-closed operations with 503 on that replica only; owed
+operations commit there and any healthy replica appends their rows. The lockout
+count and the consumed TOTP step are shared, so a login that lands on the faulty
+replica counts against the user everywhere until the next code.
+
+Rejected alternatives. Keeping 503 for a right TOTP or recovery code (the
+status would confirm a code to whoever holds the password). Answering 401 for a passkey too (no security gain, since an assertion
+cannot be guessed, and it hides the real cause from an operator). Making the
+password-only login owed (it creates a credential, so it is a widening).
+
+Not decided here: the audit-log retention purge, which commits with a signed
+re-anchor that counts it and may lose its own summary row; a legal hold is what
+stops it.
+
+### What is on main (re-verified 2026-12-09 against `origin/main` e699119)
+
+| Rule | State |
+|---|---|
+| 1, 3, 4 | In force. The connector's first grant is fail closed (commit a52c6dbc2, `TestCreateConnectRefGrant_FirstGrantOpensDelegation_FailsClosed`). |
+| 2 | In force for every operation it already covered, and for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`). Not yet: session-family revoke on reuse, logout, own password change, placing a legal hold. |
+| 5 | A TOTP or recovery-code login refused for its row answers and counts like a wrong code (#5210, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`). Not yet as decided: the TOTP step is given back instead of staying consumed, and a spent recovery code's row is rolled back instead of owed. The passkey, SSO and SAML logins refuse with the audit-unavailable answer (503, nothing counted toward the lockout), as decided (`FinishWebAuthnLogin`, `FinishWebAuthnPasswordlessLogin`, `sendAuditUnavailable`). |
+| 6 | Not yet: the re-authentication still writes its own row and refuses on it. |
+| 7 | Not yet: the password-only login still writes its row after delivery. No PR is open for it at the time of writing. |
+| 8, 9, 10 | Not yet: the Connect read, the summary-row exemptions and the helper scope of `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt`. |
+
+Each "Not yet" row is a follow-up with its own test-first change; none of them
+weakens a rule that is in force. The table is the only part of this amendment
+that goes stale, and the review that changes a row updates it.
+
 ## Decisions recorded (2026-10-15)
 
 - Audit durability is two baseline levels, `storage.database.audit_durability:
@@ -1028,6 +1169,17 @@ Decision 2 (not implemented; to write with it):
   `-wal` file, so both backends state a loss window at `standard` (PostgreSQL
   ~600 ms, SQLite about the interval). Repeated sync failure fails closed to
   `strict` until restart. Decision 2 (power-state signal) is not implemented.
+
+## Decisions recorded (2026-12-05)
+
+- Amendment 9 (Andrei; the four questions of the audit-outage policy review, each
+  answered with its recommended option): a TOTP or recovery-code login whose row is
+  refused answers like a wrong code, counted, with the proof staying consumed, while
+  passkey and SSO logins keep the audit-unavailable answer; passkey removal is owed
+  when another passkey remains and the last one stays fail closed, with its
+  re-authentication row in the same transaction; the password-only login commits
+  with its login row; placing a legal hold is owed and lifting one stays fail
+  closed.
 
 ## Definition of done
 
