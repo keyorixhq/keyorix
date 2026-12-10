@@ -496,6 +496,10 @@ func TestSyncSSOGroups(t *testing.T) {
 		store.On("GetRoleByName", mock.Anything, "admin").Return(nil, assert.AnError)
 		store.On("GetRoleByName", mock.Anything, "system_admin").Return(nil, assert.AnError)
 		store.On("ListGroupRoleAssignments", mock.Anything, uint(3)).Return(nil, nil)
+		// The SSO group join row-locks the user (lockUserRowsOn), which the mock
+		// serves from GetUser: user 7 must read back. Registered first so it wins
+		// over the catch-all below.
+		store.On("GetUser", mock.Anything, uint(7)).Return(&models.User{ID: 7}, nil).Maybe()
 		// The membership audit events now name the user and group (audit_refs.go);
 		// an unreadable name degrades to the bare id, which is all this test needs.
 		store.On("GetUser", mock.Anything, mock.Anything).Return(nil, assert.AnError).Maybe()

@@ -1149,7 +1149,7 @@ func (c *KeyorixCore) reconcileSSOGroupAdditions(ctx context.Context, userID uin
 			r.blocked++
 			continue
 		}
-		if aerr := c.storage.AddUserToGroup(ctx, userID, id, 0); aerr != nil {
+		if aerr := c.addUserToGroupSSOGrant(ctx, userID, id); aerr != nil {
 			r.fail(fmt.Sprintf("add group %d %q", id, names[id]), false, aerr)
 			continue
 		}
