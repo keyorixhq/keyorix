@@ -294,9 +294,12 @@ const mongoDefaultSRVService = "mongodb"
 
 // mongoSRVServiceName returns the srvServiceName a mongodb+srv URI selects, read
 // from the part after the host list ("db?opt=v&opt=v"). Options split on '&' or
-// ';', and both key and value are unescaped before use, the key then matched
-// case-insensitively, as the driver's connstring does (so "srvService%4Eame" is
-// srvServiceName). A repeated option keeps every value in order (so two DSNs
+// ';', and both key and value are unescaped before use, the key then
+// lower-cased with strings.ToLower and compared exactly, as the driver's
+// connstring does (so "srvService%4Eame" is srvServiceName). The key is not
+// Unicode case-folded: the driver reads a key spelled with U+017F (long s) for
+// the first "s" as an unknown option and resolves the default service, and so
+// does this. A repeated option keeps every value in order (so two DSNs
 // only compare equal when they agree on all of them); a key or value that cannot
 // be unescaped is unreadable, so the caller fails closed.
 func mongoSRVServiceName(tail string) (string, bool) {
@@ -308,7 +311,7 @@ func mongoSRVServiceName(tail string) (string, bool) {
 		if err != nil {
 			return "", false
 		}
-		if !strings.EqualFold(k, "srvServiceName") {
+		if strings.ToLower(k) != "srvservicename" {
 			continue
 		}
 		v, err = url.QueryUnescape(v)

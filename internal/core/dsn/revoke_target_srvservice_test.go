@@ -52,6 +52,19 @@ func TestRevokeTarget_MongoSRVServiceName(t *testing.T) {
 		}
 	}
 
+	// The driver lower-cases the key with strings.ToLower, it does not Unicode
+	// case-fold it: a key spelled with U+017F (long s) is an unknown option there
+	// and the default service is resolved, so it must share the default target.
+	for _, dsn := range []string{base + "?\u017frvServiceName=other", base + "?%C5%BFrvServiceName=other"} {
+		got := target(t, dsn)
+		if got != def {
+			t.Errorf("%q: target %q, want the default-service target %q", dsn, got, def)
+		}
+		if got == other {
+			t.Errorf("%q shares the srvServiceName=other target", dsn)
+		}
+	}
+
 	// A repeated option keeps every value, so it never collapses onto a single one.
 	if target(t, base+"?srvServiceName=a&srvServiceName=b") == target(t, base+"?srvServiceName=b") {
 		t.Error("a repeated srvServiceName collapsed onto its last value")
