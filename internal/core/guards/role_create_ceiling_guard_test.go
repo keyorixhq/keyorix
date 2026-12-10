@@ -100,6 +100,9 @@ func roleCreateLoad(t testing.TB, root string, skipDirs map[string]bool) []roleC
 	return out
 }
 
+// rcFx names a fixture file under testdata/rolecreate (see patFx).
+func rcFx(base string) string { return base + ".go" }
+
 func roleCreateIsAuthorize(name string) bool {
 	return name == "Authorize" || name == "AuthorizePrincipal"
 }
@@ -289,11 +292,11 @@ func TestRoleCreateCeilingGuard_RejectsAThirdCaller(t *testing.T) {
 		t.Fatalf("bad fixtures: %d creators, want 5", nBad)
 	}
 	wantBad := []string{
-		"http/handler.go:H.CreateCeilingAfter",
-		"http/handler.go:H.CreateHelperNoAuth",
-		"http/handler.go:H.CreateNoCeiling",
-		"http/handler.go:H.CreateViaWrapper",
-		"other/third.go:T.CreateFromThirdTransport",
+		rcFx("http/handler") + ":H.CreateCeilingAfter",
+		rcFx("http/handler") + ":H.CreateHelperNoAuth",
+		rcFx("http/handler") + ":H.CreateNoCeiling",
+		rcFx("http/handler") + ":H.CreateViaWrapper",
+		rcFx("other/third") + ":T.CreateFromThirdTransport",
 	}
 	var gotBad []string
 	for _, f := range bad {

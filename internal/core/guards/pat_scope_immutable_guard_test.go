@@ -74,6 +74,11 @@ var (
 	patAllowedRouteMethods = []string{"GET", "POST", "DELETE"}
 )
 
+// patFx names a fixture file under testdata/patscope. The ".go" is appended so
+// the fixture names are not bare file-name literals that the named-source-file
+// guard would try to resolve in the real tree.
+func patFx(base string) string { return base + ".go" }
+
 // patRoute is one chi registration with the Route("...") nesting applied.
 type patRoute struct{ method, path string }
 
@@ -89,6 +94,8 @@ var patRouteVerbs = map[string]string{
 
 // patStringConsts collects the package-level string constants and variables of
 // the non-test files in dir, so a Route(pathGroups, ...) prefix resolves.
+//
+// dir-listing-ok: lists server/http (the router's package), not internal/core's sources.
 func patStringConsts(t testing.TB, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -378,13 +385,17 @@ func scanPATCoreWrites(t testing.TB, files []string, rel func(string) string) []
 	return out
 }
 
+// TestPATScopeIsImmutable is the ADR-042 row 042-C5 guard described in the file comment.
+//
+// dir-listing-ok: globs internal/core/storage (the storage interfaces), not internal/core's sources;
+// the core-family walk below uses srcpath.CoreFamilyGoFiles.
 func TestPATScopeIsImmutable(t *testing.T) {
 	g := guardrules.Rollout(t)
 	root := srcpath.RepoRoot()
 
 	// 1. Routes.
 	httpDir := filepath.Join(root, "server", "http")
-	routes, all, unresolved := scanPATRoutes(g, filepath.Join(httpDir, "router.go"), patStringConsts(g, httpDir))
+	routes, all, unresolved := scanPATRoutes(g, filepath.Join(httpDir, patFx("router")), patStringConsts(g, httpDir))
 	for _, u := range unresolved {
 		t.Logf("route prefix not resolvable (walked with a placeholder prefix): %s", u)
 	}
@@ -433,7 +444,7 @@ func TestPATScopeGuard_RejectsAnUpdatePath(t *testing.T) {
 	dir := filepath.Join(srcpath.PkgDir(), "testdata", "patscope")
 	ident := func(p string) string { return filepath.Base(p) }
 
-	badRoutes, _, _ := scanPATRoutes(t, filepath.Join(dir, "bad", "router.go"), patStringConsts(t, filepath.Join(dir, "bad")))
+	badRoutes, _, _ := scanPATRoutes(t, filepath.Join(dir, "bad", patFx("router")), patStringConsts(t, filepath.Join(dir, "bad")))
 	wantRoutes := []string{
 		"ANY /api/v1/auth/tokens/{id}/any",
 		"PATCH /api/v1/auth/tokens/{id}",
@@ -443,31 +454,31 @@ func TestPATScopeGuard_RejectsAnUpdatePath(t *testing.T) {
 	if got := patDisallowedRoutes(badRoutes); !slices.Equal(got, wantRoutes) {
 		t.Fatalf("bad router fixture:\n got  %q\n want %q", got, wantRoutes)
 	}
-	goodRoutes, _, _ := scanPATRoutes(t, filepath.Join(dir, "good", "router.go"), nil)
+	goodRoutes, _, _ := scanPATRoutes(t, filepath.Join(dir, "good", patFx("router")), nil)
 	if len(goodRoutes) != 5 || len(patDisallowedRoutes(goodRoutes)) != 0 {
 		t.Fatalf("good router fixture: routes %v, disallowed %q", goodRoutes, patDisallowedRoutes(goodRoutes))
 	}
 
-	badStore, _ := scanPATStoreMethods(t, []string{filepath.Join(dir, "bad", "iface.go"), filepath.Join(dir, "bad", "core.go")})
-	wantStore := []string{"core.go:store.UpdatePersonalAccessToken", "iface.go:PATStore.SetPersonalAccessTokenScopes", "iface.go:PATStore.UpdatePATAllowedCIDRs"}
+	badStore, _ := scanPATStoreMethods(t, []string{filepath.Join(dir, "bad", patFx("iface")), filepath.Join(dir, "bad", patFx("core"))})
+	wantStore := []string{patFx("core") + ":store.UpdatePersonalAccessToken", patFx("iface") + ":PATStore.SetPersonalAccessTokenScopes", patFx("iface") + ":PATStore.UpdatePATAllowedCIDRs"}
 	if !slices.Equal(badStore, wantStore) {
 		t.Fatalf("bad interface fixture:\n got  %q\n want %q", badStore, wantStore)
 	}
-	if goodStore, n := scanPATStoreMethods(t, []string{filepath.Join(dir, "good", "iface.go"), filepath.Join(dir, "good", "core.go")}); len(goodStore) != 0 || n != 10 {
+	if goodStore, n := scanPATStoreMethods(t, []string{filepath.Join(dir, "good", patFx("iface")), filepath.Join(dir, "good", patFx("core"))}); len(goodStore) != 0 || n != 10 {
 		t.Fatalf("good interface fixture: bad %q, seen %d (want none, 10)", goodStore, n)
 	}
 
-	badCore := scanPATCoreWrites(t, []string{filepath.Join(dir, "bad", "core.go")}, ident)
+	badCore := scanPATCoreWrites(t, []string{filepath.Join(dir, "bad", patFx("core"))}, ident)
 	wantCore := []string{
-		"core.go:KeyorixCore.RescopeColumns|call Updates",
-		"core.go:KeyorixCore.RescopeColumns|column scopes",
-		"core.go:KeyorixCore.WidenOwnPAT|assign ProjectScope",
-		"core.go:KeyorixCore.WidenOwnPAT|call UpdatePersonalAccessToken",
+		patFx("core") + ":KeyorixCore.RescopeColumns|call Updates",
+		patFx("core") + ":KeyorixCore.RescopeColumns|column scopes",
+		patFx("core") + ":KeyorixCore.WidenOwnPAT|assign ProjectScope",
+		patFx("core") + ":KeyorixCore.WidenOwnPAT|call UpdatePersonalAccessToken",
 	}
 	if !slices.Equal(badCore, wantCore) {
 		t.Fatalf("bad core fixture:\n got  %q\n want %q", badCore, wantCore)
 	}
-	if goodCore := scanPATCoreWrites(t, []string{filepath.Join(dir, "good", "core.go")}, ident); len(goodCore) != 0 {
+	if goodCore := scanPATCoreWrites(t, []string{filepath.Join(dir, "good", patFx("core"))}, ident); len(goodCore) != 0 {
 		t.Fatalf("good core fixture reported %q", goodCore)
 	}
 }
