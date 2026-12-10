@@ -114,6 +114,7 @@ PruneLoginAttempts
 PurgeExpiredComplianceRecords
 PurgeExpiredSoftDeletes
 ReactivateUser
+ReadFederatedSecret
 ReassignOwnedSecrets
 ReconcileAlertsWriteRole
 ReconcileRBACPermissions

@@ -8,6 +8,11 @@
   **Risk:** with this, no new interactive login completes during an audit outage. Sessions
   opened before it keep working, but an operator with no open session cannot sign in until the
   audit log recovers; degraded break-glass (ADR-112 Amendment 6) needs a signed-in user.
+- **A Connect read returns its value only once the read is recorded.**
+  `POST /api/v1/connect/{name}/secret:read` and gRPC `ConnectService.ReadSecret` now fail with
+  `503 audit_unavailable` (gRPC `Unavailable`) and no value when the audit log refuses the
+  `connect.secret_read` row, as a native secret read already does. Before, the federated value
+  was returned with no audit row.
 
 ### Changed
 - **A refused second-factor code says how many attempts are left.** `POST /auth/mfa/verify`
@@ -24,3 +29,7 @@
   `TestLogin_PasswordOnlyLoginWritesOneLoginRow` and
   `TestPasswordLoginCreateSessionEffectThenError_RollsBackLikeTheError` (faultops: the
   `/auth/login` `CreateSession` effect-then-error tuple now rolls back like its error).
+- `TestReadFederatedSecret_SuccessRowIsPartOfTheDisclosure` (SQLite and PostgreSQL),
+  `TestConnectRead_AuditRowRefused_WithholdsTheValue` and
+  `TestConnectRead_AuditUp_ReturnsTheValueWithOneRow`; the faultops sweep now drives
+  `REST POST /api/v1/connect/{name}/secret:read` (`ops_connect_read_test.go`).
