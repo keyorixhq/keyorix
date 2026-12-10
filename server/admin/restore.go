@@ -19,8 +19,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -217,22 +219,26 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 
 	version, err := peekFormatVersion(restoreInput)
 	if err != nil {
-		return fmt.Errorf("read backup archive %q: %w", restoreInput, err)
+		err = fmt.Errorf("read backup archive %q: %w", restoreInput, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return err // no archive was opened: nothing to record
+		}
+		return recordRestoreRefusal(cfg, restoreRefusalArchiveUnreadable, err)
 	}
 	switch version {
 	case retiredFormatVersion: // 1
 		// v1 carried no manifest signature, and this dispatch trusts the archive's own format_version:
 		// a signed v2 archive whose database was edited and relabelled 1 would otherwise skip the
 		// signature check altogether (KFZ-2026-186). The v1 reader was removed; there is no opt-in.
-		return fmt.Errorf("backup archive %q is in the retired v1 format, which this binary no longer reads: it carries no "+
+		return recordRestoreRefusal(cfg, restoreRefusalFormatVersion, fmt.Errorf("backup archive %q is in the retired v1 format, which this binary no longer reads: it carries no "+
 			"manifest signature, so nothing proves its database file is the one that was backed up. Restore it with a "+
 			"release that still reads v1 into an intermediate SQLite database, then take a v2 backup (docs/UPGRADING.md, section 4)",
-			restoreInput)
+			restoreInput))
 	case backupfmt.FormatVersion: // 2
 		return runAdminRestoreV2(cfg)
 	default:
-		return fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
-			version, backupfmt.FormatVersion)
+		return recordRestoreRefusal(cfg, restoreRefusalFormatVersion, fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
+			version, backupfmt.FormatVersion))
 	}
 }
 
@@ -292,8 +298,19 @@ func saturatingQuadruple(n int64) int64 {
 }
 
 // runAdminRestoreV2 is the current (design-b3-backup-v2.md) restore path.
-func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
+func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
 	isPG := isPostgresStorage(cfg)
+	// refusal names the check running now while it is one that refuses the
+	// archive (restore_refusal_audit.go): from the free-space preflight to the
+	// rollback protection. The target checks before it stay unrecorded, since
+	// they promise a byte-identical target; the steps after it are failures of
+	// an accepted restore, which the journal covers.
+	refusal := ""
+	defer func() {
+		if err != nil && refusal != "" {
+			err = recordRestoreRefusal(cfg, refusal, err)
+		}
+	}()
 
 	dbPath := cfg.Storage.Database.Path
 	if dbPath == "" {
@@ -333,6 +350,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	if err != nil {
 		return fmt.Errorf("stat %q: %w", restoreInput, err)
 	}
+	refusal = restoreRefusalPreflight
 	stagingDir, err := os.MkdirTemp("", "keyorix-admin-restore-*")
 	if err != nil {
 		return fmt.Errorf("create staging directory: %w", err)
@@ -348,6 +366,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		return fmt.Errorf("preflight free-space check for the staging directory %s (set TMPDIR to a larger filesystem): %w", stagingDir, err)
 	}
 
+	refusal = restoreRefusalArchiveUnreadable
 	archiveFile, err := secretenv.OpenRegularNamed("backup archive", restoreInput) // operator-supplied input path; a FIFO is refused, not waited on
 	if err != nil {
 		return fmt.Errorf("open %q: %w", restoreInput, err)
@@ -358,6 +377,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		return fmt.Errorf("extract backup archive %q: %w", restoreInput, err)
 	}
 
+	refusal = restoreRefusalPreflight
 	if manifest.Backend != backupfmt.Backend {
 		return fmt.Errorf("backup archive is format %q, this binary writes/expects %q -- restore refuses to mix formats",
 			manifest.Backend, backupfmt.Backend)
@@ -383,6 +403,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	// relative paths cfg.Storage.Encryption expects, so the exact same
 	// internal/encryption code path `admin diagnose`/`admin backup` use
 	// works unmodified, just pointed elsewhere.
+	refusal = restoreRefusalKeyUnwrap
 	stagedCfg, kekStagingDir, err := stageKeyFilesForKEKUnwrap(cfg, stagingDir, keyFiles, targetKeyPaths)
 	if err != nil {
 		return err
@@ -394,10 +415,12 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	defer crypto.WipeBytes(manifestKey)
 	defer crypto.WipeBytes(ckptKey.key)
 
+	refusal = restoreRefusalSignature
 	if !backupfmt.VerifyManifestSignature(manifest, manifestKey) {
 		return fmt.Errorf("backup archive's manifest signature is invalid -- the archive may be corrupted or " +
 			"tampered with; restore refuses")
 	}
+	refusal = restoreRefusalRollback
 
 	// Rollback protection (§6.3) -- BEFORE any write to the real target,
 	// reusing checkRollbackProtection UNCHANGED (the same function #2233
@@ -469,6 +492,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	if err != nil {
 		return err
 	}
+	refusal = ""
 
 	// Only past every check above: stage the key files, load the data, and
 	// install both only once the load has committed (restore_commit.go).
@@ -1172,9 +1196,9 @@ func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnes
 // no checkpoint-interval delay, since it is read immediately before this
 // exact database would be overwritten.
 // rollbackBookkeepingEventTypes are audit events the admin tool itself writes
-// around a backup; they never represent a revocation or any access change,
+// around a backup or a refused restore; they never represent a revocation or any access change,
 // so they do not make a destination "newer" than an archive.
-var rollbackBookkeepingEventTypes = []string{"admin.backup_created"}
+var rollbackBookkeepingEventTypes = []string{"admin.backup_created", restoreRefusedEvent}
 
 // destinationEventsNewerThan counts audit events in the existing destination
 // database with id > archiveHead, excluding rollbackBookkeepingEventTypes.
