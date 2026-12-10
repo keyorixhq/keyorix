@@ -231,13 +231,14 @@ func TestExportCheckpoint_TruncationAfterExportDetected(t *testing.T) {
 
 	// Confirms the premise: with BOTH local mechanisms gone, a bare re-walk
 	// (even with the checkpoint key available) has nothing to compare
-	// against and reports VALID -- the truncation is invisible without the
-	// externally-held anchor.
+	// against. It must not report VALID (nothing signed authenticates the
+	// remaining rows), and it cannot say BROKEN either: INDETERMINATE (exit
+	// 2), pointing at an externally-held anchor as the way to settle it.
 	baseOut, baseCode := verifyAuditExitCode(t, bin, dir, env, "--config", "./keyorix.yaml", "--checkpoint-key-file", keyFile)
-	if baseCode != 0 {
-		t.Fatalf("expected exit 0 with the local checkpoint/high-water record also erased (nothing left to "+
-			"compare against locally) -- got %d, meaning some OTHER mechanism caught this and the anchor test "+
-			"below wouldn't isolate what it claims to:\n%s", baseCode, baseOut)
+	if baseCode != 2 || !strings.Contains(baseOut, "INDETERMINATE") {
+		t.Fatalf("expected exit 2 (INDETERMINATE) with the local checkpoint/high-water record also erased "+
+			"(nothing signed left to compare against locally) -- got %d, meaning some OTHER mechanism caught "+
+			"this and the anchor test below wouldn't isolate what it claims to:\n%s", baseCode, baseOut)
 	}
 
 	out, code := verifyAuditExitCode(t, bin, dir, env, "--config", "./keyorix.yaml",

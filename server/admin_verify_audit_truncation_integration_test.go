@@ -5,8 +5,8 @@ package main
 // internal/auditverify/truncation_proof_test.go proves the verdicts through the
 // real writer; this file pins what the BINARY exits with and prints for the cases
 // where the attacker also deletes the newest checkpoint (case 2), every checkpoint
-// row (case 3), or every signed trace (case 4: VALID, a stated limit, closed by an
-// off-host --anchor). SQLite always; Postgres when KEYORIX_TEST_PG_DSN is set.
+// row (case 3), or every signed trace (case 4: INDETERMINATE since FIX-AUDIT-VERIFY-1,
+// BROKEN with an off-host --anchor). SQLite always; Postgres when KEYORIX_TEST_PG_DSN is set.
 // The exit code and a message class are both asserted so a rewording cannot turn
 // "detected" into exit 0.
 
@@ -165,9 +165,11 @@ func TestVerifyAudit_Truncation_Case3_AllCheckpointsAlsoDeleted_ExitOne(t *testi
 // Case 4: rows, every checkpoint row AND the high-water mark deleted, on a chain
 // whose writer left no verification-state row (this fixture is seeded by SQL, like
 // a deployment that predates incremental verification). Nothing signed is left on
-// the box: exit 0, VALID, and the report must say it cannot rule truncation out.
-// The off-host anchor exported before the cut turns the same database into exit 1.
-func TestVerifyAudit_Truncation_Case4_AllSignedStateDeleted_ValidLimit_AnchorCatches(t *testing.T) {
+// the box: exit 2, INDETERMINATE (no_signed_trace; until FIX-AUDIT-VERIFY-1 this was
+// exit 0, VALID), the reason points at --anchor-dir / --anchor and the report says it
+// cannot rule truncation out. The off-host anchor exported before the cut turns the
+// same database into exit 1.
+func TestVerifyAudit_Truncation_Case4_AllSignedStateDeleted_Indeterminate_AnchorCatches(t *testing.T) {
 	forEachTruncDB(t, func(t *testing.T, d *truncDB) {
 		keyFile, key, chained, headID, headHash := d.twoCheckpoints()
 
@@ -189,9 +191,11 @@ func TestVerifyAudit_Truncation_Case4_AllSignedStateDeleted_ValidLimit_AnchorCat
 		d.exec("DELETE FROM system_metadata WHERE key = 'audit_checkpoint_highwater'")
 
 		out, code := d.verify("--checkpoint-key-file", keyFile)
-		requireExitAndClass(t, out, code, 0, truncClassAllStateGone)
-		if !strings.Contains(out, "Verdict: VALID") {
-			t.Errorf("characterisation of a documented limit changed (expected Verdict: VALID), got:\n%s", out)
+		requireExitAndClass(t, out, code, 2, truncClassAllStateGone)
+		for _, want := range []string{"Verdict: INDETERMINATE", "nothing signed in this database authenticates", "--anchor-dir"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("expected the report to contain %q, got:\n%s", want, out)
+			}
 		}
 
 		out, code = d.verify("--checkpoint-key-file", keyFile, "--anchor", anchorPath)

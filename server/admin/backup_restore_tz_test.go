@@ -147,8 +147,9 @@ func dumpAllTables(t *testing.T, db *gorm.DB) map[string][]string {
 var restoreRewrittenTables = map[string]bool{"system_metadata": true}
 
 // seededAuditRows is how many audit rows seedAuditEventsForTZ logs. Rows after
-// that (the backup's own admin.backup_created event, the restore's events) are
-// written outside the archive's snapshot and are not part of the comparison.
+// that (the first audit tick's state marker, the backup's own
+// admin.backup_created event, the restore's events) are not part of the
+// comparison.
 const seededAuditRows = 4
 
 func auditRowWithID(rows []string, marker string) string {
@@ -162,7 +163,8 @@ func auditRowWithID(rows []string, marker string) string {
 
 func requireSameRows(t *testing.T, src, dst map[string][]string) {
 	t.Helper()
-	require.Len(t, src["audit_events"], seededAuditRows+1, "expected the seeded rows plus the backup's own event in the source")
+	require.Len(t, src["audit_events"], seededAuditRows+2,
+		"expected the seeded rows, the first tick's state marker and the backup's own event in the source")
 	for table, srcRows := range src {
 		if restoreRewrittenTables[table] {
 			continue
@@ -207,6 +209,7 @@ func sqliteRoundTripOnThisHost(t *testing.T) {
 	st, err := createStorageClosedAtCleanup(t, srcCfg)
 	require.NoError(t, err)
 	seedAuditEventsForTZ(t, st)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "backup.tar.gz")
 	backupOutput = archivePath
@@ -262,6 +265,7 @@ func postgresRoundTripOnThisHost(t *testing.T, base string) {
 	st, err := createStorageClosedAtCleanup(t, srcCfg)
 	require.NoError(t, err)
 	seedAuditEventsForTZ(t, st)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "pg-backup.tar.gz")
 	backupOutput = archivePath

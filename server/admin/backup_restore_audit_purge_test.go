@@ -100,6 +100,7 @@ func TestAdminRestore_PurgedAuditChain_ReportsValid_SQLite(t *testing.T) {
 	st, err := createStorageClosedAtCleanup(t, srcCfg)
 	require.NoError(t, err)
 	seedPurgedAuditChain(t, st, svc)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "backup.tar.gz")
 	backupOutput = archivePath
@@ -139,6 +140,7 @@ func TestAdminRestore_PurgedAuditChain_ReportsValid_Postgres(t *testing.T) {
 	st, err := createStorageClosedAtCleanup(t, srcCfg)
 	require.NoError(t, err)
 	seedPurgedAuditChain(t, st, svc)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "pg-backup.tar.gz")
 	backupOutput = archivePath

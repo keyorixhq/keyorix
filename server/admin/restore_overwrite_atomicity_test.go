@@ -122,6 +122,7 @@ func newOverwriteFixture(t *testing.T, backend string, danglingRef bool) *overwr
 			require.NoError(t, db.Create(&models.Environment{ProjectID: 999, Name: "orphan"}).Error)
 		}
 	})
+	serveFirstAuditTick(t, cfg)
 
 	f.archive = filepath.Join(t.TempDir(), "backup.tar.gz")
 	backupOutput = f.archive

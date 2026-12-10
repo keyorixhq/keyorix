@@ -166,6 +166,11 @@ func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result)
 // Ids are never reused, so after the tail was cut and regrown past the claimed
 // head, or rows below it were rewritten and re-chained, this is what still
 // shows the gap.
+//
+// Only a head verified here makes the row a signed trace (stateAuthenticated,
+// REVFIX-5381-1 F2): an authentic row that pins nothing (the one a keyed server
+// writes on an empty trail) certifies no row, so a replayed copy of it must
+// not let a rewritten, re-chained trail read VALID.
 func checkVerifyStateHead(ctx context.Context, db *DB, row *verifyStateRow, result *Result) error {
 	var id uint64
 	var hash string
@@ -182,12 +187,14 @@ func checkVerifyStateHead(ctx context.Context, db *DB, row *verifyStateRow, resu
 	case err != nil:
 		return err
 	case found && got == hash:
+		result.stateAuthenticated = true
 		return nil
 	case found:
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"audit event #%d, the head the server's authentic audit verification state certified, was rewritten", id))
 		return nil
 	case id < result.retentionAnchorRowID:
+		result.stateAuthenticated = true
 		return nil // removed by a sanctioned (authenticated) retention purge
 	}
 	result.escalate(VerdictBroken, fmt.Sprintf(

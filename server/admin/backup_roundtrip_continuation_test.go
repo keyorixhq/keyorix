@@ -109,6 +109,7 @@ func runContinuation(t *testing.T, backend string) {
 	require.NoError(t, err)
 	storeS, err := createStorageClosedAtCleanup(t, cfg)
 	require.NoError(t, err)
+	serveFirstAuditTick(t, cfg)
 	gdbS, err := storage.OpenGormDB(cfg)
 	require.NoError(t, err)
 	coreS := core.NewKeyorixCore(storeS)

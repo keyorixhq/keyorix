@@ -73,6 +73,12 @@ func newGapFixture(t *testing.T, withEvent bool, mutate func(*Seal)) *gapFixture
 // db opens a database holding the rows except those named in drop, and the seal row.
 func (f *gapFixture) db(t *testing.T, drop ...uint64) *DB {
 	t.Helper()
+	db, _ := f.dbAt(t, drop...)
+	return db
+}
+
+func (f *gapFixture) dbAt(t *testing.T, drop ...uint64) (*DB, string) {
+	t.Helper()
 	var keep []*AuditEventRow
 	for _, r := range f.rows {
 		skip := false
@@ -85,12 +91,29 @@ func (f *gapFixture) db(t *testing.T, drop ...uint64) *DB {
 	}
 	db, path := survivorDB(t, keep...)
 	survivorSetMetadata(t, path, auditSealsKey, f.sealRow)
-	return db
+	return db, path
+}
+
+// survivorSignedState writes the signed verification state row a server with
+// the key saves on a tick, pinning head: the signed trace the no-signed-trace
+// rule asks for (SEC-1). Only a pinned head that still matches counts (an
+// unpinned row certifies no row, REVFIX-5381-1 F2).
+func survivorSignedState(t *testing.T, path string, head *AuditEventRow) {
+	t.Helper()
+	payload := fmt.Appendf(nil, `{"audit_head":%d,"placed":true,"pin":{"head_id":%d,"head_hash":%q}}`,
+		head.ID, head.ID, head.EntryHash)
+	mac := hmac.New(sha256.New, survivorKey)
+	mac.Write([]byte(auditVerifyStateDomain))
+	mac.Write(payload)
+	survivorSetMetadata(t, path, auditVerifyStateKey,
+		"avs-v1\x1f"+base64.RawURLEncoding.EncodeToString(payload)+"\x1f"+hex.EncodeToString(mac.Sum(nil)))
 }
 
 func TestVerify_SealedGapAcceptedLossIsSealed(t *testing.T) {
 	f := newGapFixture(t, true, nil)
-	r := verifyWithKey(t, f.db(t, 3), Options{CheckpointKey: survivorKey})
+	db, path := f.dbAt(t, 3)
+	survivorSignedState(t, path, f.rows[len(f.rows)-1])
+	r := verifyWithKey(t, db, Options{CheckpointKey: survivorKey})
 	require.Equal(t, VerdictSealed, r.Verdict, r.Reason)
 	assert.True(t, r.Seal.Present)
 	assert.True(t, r.Seal.Authenticated)
@@ -259,8 +282,13 @@ func TestVerify_SealedGapResumeRowIsTheFirstRowAfterASanctionedPurge(t *testing.
 	sig := SignRetentionAnchorV2(head.ID, head.PrevHash, head.EntryHash, 3, "v1", survivorKey)
 	survivorSetMetadata(t, path, auditRetentionAnchorKey,
 		strings.Join([]string{"v2", "4", head.PrevHash, head.EntryHash, "3", "v1", sig}, "\x1f"))
+	survivorSignedState(t, path, f.rows[len(f.rows)-1])
 
 	r := verifyWithKey(t, db, Options{CheckpointKey: survivorKey})
 	assert.Equal(t, VerdictSealed, r.Verdict, r.Reason)
 	assert.True(t, r.RetentionGap.Sanctioned)
+}
+
+func TestReasonCodeNoSignedTrace_IsStable(t *testing.T) {
+	assert.Equal(t, "no_signed_trace", ReasonCodeNoSignedTrace, "a machine-readable code; scripts match on it")
 }

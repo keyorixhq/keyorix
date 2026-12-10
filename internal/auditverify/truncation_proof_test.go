@@ -262,10 +262,10 @@ func TestTruncationProof_Case3_TailRowsAndAllCheckpoints_Detected(t *testing.T) 
 }
 
 // Case 4 (plain writer, no incremental state): the attacker also deletes the
-// high-water mark. Nothing signed is left to compare, so the cut chain verifies
-// VALID. This is the limit the verifier prints ("looks exactly like a deployment
-// that never wrote a checkpoint"); it is asserted so the limit cannot silently
-// widen or narrow, and so the off-host --anchor remedy stays proven.
+// high-water mark. Nothing signed is left to compare, so the cut cannot be shown
+// on the box; with the key it is INDETERMINATE (no_signed_trace, SEC-1), never
+// VALID, since it "looks exactly like a deployment that never wrote a
+// checkpoint". The off-host --anchor remedy stays proven.
 func TestTruncationProof_Case4_AllSignedStateErased_PlainWriter_LimitAndAnchor(t *testing.T) {
 	t.Parallel()
 	onEachBackend(t, func(t *testing.T, e *truncEnv) {
@@ -276,7 +276,8 @@ func TestTruncationProof_Case4_AllSignedStateErased_PlainWriter_LimitAndAnchor(t
 		e.eraseHighWater()
 
 		r := e.verify(fixedCheckpointKey, nil)
-		require.Equal(t, auditverify.VerdictValid, r.Verdict, "characterisation of a documented limit changed; reason: %s", r.Reason)
+		require.Equal(t, auditverify.VerdictIndeterminate, r.Verdict, "reason: %s", r.Reason)
+		require.Equal(t, auditverify.ReasonCodeNoSignedTrace, r.ReasonCode)
 		requireNotProven(t, r, classAllSignedStateGone)
 
 		requireBroken(t, e.verify(fixedCheckpointKey, anchor), classExternalAnchor)
@@ -320,9 +321,10 @@ func TestTruncationProof_Case5_StateRowAlsoErased_MarkerCatches(t *testing.T) {
 
 // Case 6: the attacker cuts back PAST the marker event (so the marker is gone too)
 // and erases every signed trace. Nothing on the box can tell this from an install
-// that never checkpointed: VALID, online and offline. An --anchor held off the host
-// still catches it. This is the residual limit; it is the reason the docs say
-// "caught on the box" only while the signed state survives.
+// that never checkpointed: the offline verifier with the key says INDETERMINATE
+// (no_signed_trace, SEC-1) rather than VALID; the server's own status cannot see it.
+// An --anchor held off the host still catches it. This is the residual limit; it is
+// the reason the docs say "caught on the box" only while the signed state survives.
 func TestTruncationProof_Case6_CutBelowMarkerAndAllSignedStateErased_LimitAndAnchor(t *testing.T) {
 	t.Parallel()
 	onEachBackend(t, func(t *testing.T, e *truncEnv) {
@@ -334,7 +336,8 @@ func TestTruncationProof_Case6_CutBelowMarkerAndAllSignedStateErased_LimitAndAnc
 		e.eraseStateRow()
 
 		r := e.verify(fixedCheckpointKey, nil)
-		require.Equal(t, auditverify.VerdictValid, r.Verdict, "characterisation of a documented limit changed; reason: %s", r.Reason)
+		require.Equal(t, auditverify.VerdictIndeterminate, r.Verdict, "reason: %s", r.Reason)
+		require.Equal(t, auditverify.ReasonCodeNoSignedTrace, r.ReasonCode)
 		require.Equal(t, int64(10), r.ChainedEvents)
 		requireNotProven(t, r, classAllSignedStateGone)
 		st := e.serverStatus()

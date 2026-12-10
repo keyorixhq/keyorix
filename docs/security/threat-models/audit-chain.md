@@ -88,9 +88,13 @@ PR replaces the cited test with the one that proves the mitigation
   These stay BROKEN after a server restart; the next checkpoint does not
   re-baseline them away. What is **not** caught on the box: cutting the
   chain back to before that marker event while erasing every checkpoint row,
-  the high-water mark and the verification-state row. Nothing signed is
-  left to compare, the chain verifies VALID, and the next checkpoint the
-  server writes certifies the shorter chain. Rows appended after the newest
+  the high-water mark and the verification-state row, and recomputing the
+  chain from genesis (which also covers a full-length rewrite of a
+  certified row). Nothing signed is left to compare: `admin verify-audit
+  --checkpoint-key-file` reads INDETERMINATE (`no_signed_trace`, exit 2), not
+  VALID, because it cannot be told from an install that never checkpointed;
+  the running server does not see it, and the next checkpoint the server
+  writes certifies the rewritten chain. Rows appended after the newest
   checkpoint (or verification tick) are not certified yet either. What such
   an actor can never do is forge a checkpoint that makes a truncated chain
   verify as valid. Detection of the uncaught case reverts to an off-box
