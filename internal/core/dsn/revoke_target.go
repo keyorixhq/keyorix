@@ -246,9 +246,16 @@ func mongoRevokeAddrs(s string) ([]string, bool) {
 	if scheme != "mongodb" && scheme != "mongodb+srv" {
 		return nil, false
 	}
-	hosts, _, slash := strings.Cut(rest, "/")
+	hosts, tail, slash := strings.Cut(rest, "/")
 	if !slash && strings.Contains(rest, "?") {
 		return nil, false // the driver refuses a query without a '/' before it
+	}
+	srvService := ""
+	if scheme == "mongodb+srv" {
+		var ok bool
+		if srvService, ok = mongoSRVServiceName(tail); !ok {
+			return nil, false
+		}
 	}
 	if at := strings.LastIndexByte(hosts, '@'); at >= 0 {
 		hosts = hosts[at+1:]
@@ -263,7 +270,9 @@ func mongoRevokeAddrs(s string) ([]string, bool) {
 			if strings.Contains(hosts, ",") || strings.Contains(h, ":") {
 				return nil, false
 			}
-			out = append(out, "srv:"+h)
+			// srvServiceName picks which SRV record (_<service>._tcp.<host>) is
+			// resolved, so the same host with another service is another server set.
+			out = append(out, "srv:"+h+" service="+srvService)
 			continue
 		}
 		host, port, err := net.SplitHostPort(h)
@@ -277,6 +286,36 @@ func mongoRevokeAddrs(s string) ([]string, bool) {
 		out = append(out, a)
 	}
 	return out, true
+}
+
+// mongoDefaultSRVService is the service name the driver resolves when a
+// mongodb+srv URI carries no srvServiceName option.
+const mongoDefaultSRVService = "mongodb"
+
+// mongoSRVServiceName returns the srvServiceName a mongodb+srv URI selects, read
+// from the part after the host list ("db?opt=v&opt=v"). The key is matched
+// case-insensitively and options split on '&' or ';', as the driver's connstring
+// does. A repeated option keeps every value in order (so two DSNs only compare
+// equal when they agree on all of them); an option that cannot be unescaped is
+// unreadable, so the caller fails closed.
+func mongoSRVServiceName(tail string) (string, bool) {
+	_, query, _ := strings.Cut(tail, "?")
+	var values []string
+	for opt := range strings.FieldsFuncSeq(query, func(r rune) bool { return r == '&' || r == ';' }) {
+		k, v, _ := strings.Cut(opt, "=")
+		if !strings.EqualFold(k, "srvServiceName") {
+			continue
+		}
+		v, err := url.QueryUnescape(v)
+		if err != nil || v == "" {
+			return "", false
+		}
+		values = append(values, v)
+	}
+	if len(values) == 0 {
+		return mongoDefaultSRVService, true
+	}
+	return strings.Join(values, "|"), true
 }
 
 // redisRevokeAddrs reads a redis:// or rediss:// URL as go-redis's ParseURL
