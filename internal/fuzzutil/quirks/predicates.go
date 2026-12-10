@@ -15,11 +15,11 @@ import (
 // pattern that excludes whitespace misses that shape. The encoded text may hold
 // "?" too: the decoder ends the word at the first "?=" after the encoding, so
 // "=??q???=" (empty charset, text "?") is an encoded word as well, and the text
-// part is therefore lazy. The text part must span CR and LF too, so the pattern
-// runs in (?s) mode. (mime.WordEncoder encodes any value holding a control byte,
-// so such a value never reaches a header verbatim today; this keeps the pattern
-// from depending on that.)
-var encodedWordLookalike = regexp.MustCompile(`(?s)=\?[^?]*\?[bBqQ]\?.*?\?=`)
+// part is therefore lazy. The word does not cross a line break: mime.WordEncoder
+// encodes any value holding a control byte, so a lookalike spanning CR or LF
+// never reaches a header verbatim, and exempting it would switch off the
+// subject check for exactly the CRLF / header-injection input class.
+var encodedWordLookalike = regexp.MustCompile(`=\?[^?\r\n]*\?[bBqQ]\?[^\r\n]*?\?=`)
 
 // EncodedWordLookalike reports whether s contains something mime.WordDecoder
 // takes for an RFC 2047 encoded word. Entry ENCODED-WORD-LOOKALIKE.

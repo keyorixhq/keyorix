@@ -156,9 +156,10 @@ func checkGoMailRender(t *testing.T, rcpt, subject, body string, build goMailBui
 		// TEXTPROTO-FOLDED-ADDRESS-COLLAPSE (go-mail#670, KFZ-2026-194): go-mail folds a
 		// quoted local part holding runs of spaces and net/textproto joins the fold with one
 		// space. The header is RFC-correct (unfolded the RFC way it parses to exactly the
-		// recipient, which the predicate checks); the reader loses whitespace. Only that
-		// shape is waived, and the envelope check below still pins the addr-spec.
-		tos = []*mail.Address{wantRcpt}
+		// recipient, which the predicate checks); the reader loses whitespace. Only the
+		// addr-spec is waived: the display name stays as parsed, so the O2 name check
+		// below still judges it, and the envelope check pins the addr-spec.
+		tos = []*mail.Address{{Name: tos[0].Name, Address: wantRcpt.Address}}
 	}
 	// The display name is compared up to folding whitespace, like the Subject in O3
 	// (GOMAIL-FOLD-WHITESPACE-RUN): go-mail folds a long header at a space and a run of spaces at

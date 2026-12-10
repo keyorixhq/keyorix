@@ -21,8 +21,6 @@ func TestEncodedWordLookalike_FixturesRedOldGreenNew(t *testing.T) {
 		legacyNoWhitespace = regexp.MustCompile(`=\?[^?\s]*\?[bBqQ]\?[^?\s]*\?=`)
 		// before KFZ-2026-177 and 180: "?" excluded from the text
 		legacyNoQuestionMark = regexp.MustCompile(`=\?[^?]*\?[bBqQ]\?[^?]*\?=`)
-		// the libconformance copy until this table: lazy text, but no (?s)
-		legacyNoDotAll = regexp.MustCompile(`=\?[^?]*\?[bBqQ]\?.*?\?=`)
 	)
 	for _, tc := range []struct {
 		name   string
@@ -33,7 +31,6 @@ func TestEncodedWordLookalike_FixturesRedOldGreenNew(t *testing.T) {
 		{"whitespace in charset and text", "KFZ-2026-175", "=?" + " " + "?B??=", legacyNoWhitespace},
 		{"empty charset, question mark as text", "KFZ-2026-177", "=?" + "?q?" + "??" + "?=", legacyNoQuestionMark},
 		{"empty charset, question marks, Subject copy", "KFZ-2026-180", "=?" + "?q?" + "???" + "?=", legacyNoQuestionMark},
-		{"line break inside the text", "KFZ-2026-180 sweep note", "=?x?q?a" + "\r\n" + "b?=", legacyNoDotAll},
 	} {
 		assert.False(t, tc.legacy.MatchString(tc.shape), "%s (%s): the old pattern must miss this shape, else the fixture proves nothing", tc.name, tc.record)
 		assert.True(t, EncodedWordLookalike(tc.shape), "%s (%s): the shared predicate must match", tc.name, tc.record)
@@ -47,6 +44,18 @@ func TestEncodedWordLookalike_Negatives(t *testing.T) {
 		"", "plain subject", "=?utf-8?x?abc?=", "=?utf-8?q?unterminated", "?q?abc?=", "=?utf-8?b", "a ? b ?= c",
 	} {
 		assert.False(t, EncodedWordLookalike(s), "%q is not encoded-word shaped", s)
+	}
+}
+
+// A lookalike that spans a line break is not exempt: go-mail never writes one
+// verbatim (it encodes any value holding a control byte), so the oracle must
+// keep judging it.
+func TestEncodedWordLookalike_LineBreakIsNotExempt(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{
+		"=?x?q?a\r\nb?=", "=?x?q?a\nBcc: x@y.z\nb?=", "=?x?q?a\rb?=", "=?x\n?q?ab?=", "=?x?q\r?ab?=",
+	} {
+		assert.False(t, EncodedWordLookalike(s), "%q spans a line break", s)
 	}
 }
 
