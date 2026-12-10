@@ -699,7 +699,7 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 		result.Checkpoint.ChainedEventsCertified = cp.ChainedEvents
 		if len(cp.AnchorToken) > 0 {
 			result.Anchor.Present = true
-			result.Anchor.Provider = cp.AnchorProvider
+			result.Anchor.Provider = notary.RedactProvider(cp.AnchorProvider)
 			if cp.AnchoredAt != nil {
 				result.Anchor.AnchoredAt = *cp.AnchoredAt
 			}
