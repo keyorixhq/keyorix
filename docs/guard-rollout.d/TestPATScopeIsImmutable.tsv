@@ -1,0 +1,1 @@
+TestPATScopeIsImmutable	internal/core/guards	#5389	new repo-wide scan (server/http/router.go routes, internal/core/storage PAT methods, core-family functions that name PersonalAccessToken): ADR-042 PAT scope is immutable (TEST-GUARDS-AUTHZ-1); report-only until its first green nightly on main
