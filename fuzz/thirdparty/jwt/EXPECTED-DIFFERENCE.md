@@ -27,7 +27,12 @@ Each row is keyed by the reason code in `hostile_jwt_test.go`.
   gap (golang-jwt base64-decodes the signature segment, which the reference decoder
   initially skipped) — fixed in the reference decoder, recorded as ARTIFACT, seed
   `testdata/fuzz/FuzzJWTDifferential/dba2a91d89fa98ed`. A genuine such case would be
-  a real finding.
+  a real finding. A second instance, also the harness's own gap (ARTIFACT): Go's
+  base64 decoder skips CR and LF even under `Strict()`, so the reference decoder
+  accepted a segment containing them while the parser (v5.4.0, which rejects line
+  breaks in every segment) did not. The reference now rejects CR/LF as
+  `b64-invalid`; pinned by `TestStrictDecode_RejectsLineBreaksInAnySegment` and
+  three hand-built seeds in `seedJWTCorpus`.
 - **golang-jwt ACCEPTED, strict rejected on an agreement-level reason**
   (`segments`, `b64-invalid`, `header-json`, `payload-json`) — would mean the two
   disagree on a check they are supposed to share. None found.
