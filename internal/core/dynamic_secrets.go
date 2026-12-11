@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"net"
 	"strings"
 	"time"
 
@@ -49,16 +48,6 @@ const maxDynamicTTLSeconds = 100 * 365 * 24 * 3600
 // exceed math.MaxInt32 anyway, so the clamp changes no verdict there; on 64-bit
 // targets it is the bound itself.
 const maxDynamicTTLSecondsAsInt = min(maxDynamicTTLSeconds, math.MaxInt)
-
-// isPrivateIP reports whether ip is disallowed as an admin-DSN target — the
-// canonical private/loopback/link-local/IMDS/CGNAT check, shared (via
-// netutil.IsPrivateOrLinkLocal) with every other backend-infrastructure dial
-// site in this codebase (currently also azurekms's kms_key_id), so there is
-// exactly one definition of "private" for these strictly-backend-service
-// targets rather than a per-package reimplementation.
-func isPrivateIP(ip net.IP) bool {
-	return netutil.IsPrivateOrLinkLocal(ip)
-}
 
 // parseDSNHost extracts the FIRST host (without port) from an admin DSN in any
 // of the supported formats -- see parseDSNHosts, which this delegates to. Kept
