@@ -163,6 +163,15 @@ func validateAdminDSNHost(adminDSN string) error {
 	return nil
 }
 
+// emptyAdminDSNHost reports whether host, as dsn.ParseDSNHosts returns it, is
+// empty once an optional port, brackets and spaces are removed.
+func emptyAdminDSNHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.Trim(host, "[] \t") == ""
+}
+
 // validateAdminDSNSingleHost applies validateAdminDSNHost's check to one
 // already-extracted host. Literal IPs are checked directly; hostnames are
 // resolved and each returned address is checked. If the hostname cannot be
@@ -170,6 +179,12 @@ func validateAdminDSNHost(adminDSN string) error {
 // Keyorix at config-register time), the check is skipped for THIS host only —
 // the connection will fail at issue time regardless.
 func validateAdminDSNSingleHost(host string) error {
+	// An empty host ("[]:3306", ":3306", "[]") names no target: the drivers fill in
+	// the local host and netutil.Dialer refuses to dial it (NOV-3 P04). Refuse it
+	// here too, instead of skipping it as unresolvable.
+	if emptyAdminDSNHost(host) {
+		return &DynamicSecretTargetRefusedError{Host: host}
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if isPrivateIP(ip) {
 			return &DynamicSecretTargetRefusedError{Host: host}
