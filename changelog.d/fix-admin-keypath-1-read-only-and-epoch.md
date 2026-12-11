@@ -1,5 +1,5 @@
 ### Security
-- **Admin commands run with core dumps disabled.** `keyorix-server admin` applies the server's memory hardening (RLIMIT_CORE=0, non-dumpable on Linux) before any subcommand runs; before this, rotate, rotate-kek, migrate-provider, backup and restore could crash into a core file holding the passphrase, the KEK and the DEK. Guarded by `TestAdminExecute_DisablesCoreDumps`.
+- **Admin commands run with core dumps disabled.** `keyorix-server admin` applies the server's memory hardening (RLIMIT_CORE=0, non-dumpable on Linux) before any subcommand runs; before this, rotate, rotate-kek, migrate-provider, backup and restore could crash into a core file holding the passphrase, the KEK and the DEK. Guarded by `TestAdminExecute_AppliesMemoryHardeningBeforeTheCommand` and `TestAdminExecute_HardeningSeamIsTheServerHelper`.
 - **A committed DEK rotation shreds the migrate-provider backups of the old DEK.** `<dek_path>.migrate-backup.*` (the superseded DEK under an older KEK or provider) is removed with `securefiles.SecureDeleteFile` after `admin encryption rotate` and after boot recovery of a committed rotation; a failed rotation keeps them.
 
 ### Fixed
