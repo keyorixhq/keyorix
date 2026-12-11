@@ -425,13 +425,26 @@ func restoreInto(t *testing.T, backend, pgBaseDSN, archivePath string) (string, 
 	return dstDir, out, err
 }
 
+// restoreFlagUsageErrors are the texts of runAdminRestore's flag-usage errors
+// (restore.go, restore_populated_guard.go). The round trip never accepts one as
+// a refusal.
+var restoreFlagUsageErrors = []string{
+	"--input is required",
+	"only applies together with",
+}
+
 // restoreIntoDir is restoreInto with a caller-chosen empty target directory.
 func restoreIntoDir(t *testing.T, backend, pgBaseDSN, dstDir, archivePath string) (string, error) {
 	t.Helper()
 	chdirTest(t, dstDir)
 	configPathFlag = bkConfigureBackend(t, backend, dstDir, pgBaseDSN)
 	restoreInput = archivePath
+	// Every restore flag, not only the ones this helper needs: oracle 7 sets
+	// the overwrite flags, and both backends share one t (resetBackupRestoreFlags
+	// restores them only at cleanup).
 	restoreOverwriteExisting = false
+	restoreReplaceExistingData = false
+	restoreAllowRollback = false
 	restoreMaxEntryBytes = 0
 	restoreMaxTotalBytes = 0
 	return captureStdout(t, func() error { return runAdminRestore(nil, nil) })
@@ -548,6 +561,13 @@ func runMetamorphicRoundTrip(t *testing.T, backend string, program []byte) {
 	if rerr != nil {
 		t.Logf("[%s] EXPECTED-REFUSAL restore: %v (stdout: %s)", backend, rerr, restoreOut)
 		require.Error(t, rerr)
+		// A flag-usage error is a harness bug (a restore flag leaked from an
+		// earlier step), not a refusal of the archive: accepting it would end
+		// the round trip before oracles 1-4 and 7 ever run.
+		for _, usage := range restoreFlagUsageErrors {
+			require.NotContains(t, rerr.Error(), usage,
+				"[%s] test bug: the round-trip restore failed on a flag-usage error, not on the archive", backend)
+		}
 		return
 	}
 

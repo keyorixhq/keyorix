@@ -100,6 +100,10 @@ func oracleRolledBackRestore(t *testing.T, w *roundTripWorld, pgBaseDSN string, 
 	require.Error(t, err, "[%s] rolled-back restore accepted over a host that holds the newer chain: %s", w.backend, out)
 	require.ErrorContains(t, err, "refusing to restore: this backup's audit trail (", "[%s] refused, but not as a rollback", w.backend)
 	require.ErrorContains(t, err, "BEHIND this host's own last known state", "[%s] refused, but not as a rollback", w.backend)
+	// The witness written by the restore of B would refuse A on its own; only
+	// this source text shows the database comparison ran and set the reference.
+	require.ErrorContains(t, err, "set by the destination database's own audit trail",
+		"[%s] refused, but not by the host's database (was its comparison skipped?)", w.backend)
 
 	// (b) the database is lost; the witness file beside the keys survives.
 	if w.backend == "postgres" {
@@ -134,4 +138,5 @@ func oracleRolledBackRestore(t *testing.T, w *roundTripWorld, pgBaseDSN string, 
 	// Control: the newer archive restores over the very same target.
 	out, err = restoreOverHost(t, hostDir, hostCfgPath, archiveB)
 	require.NoError(t, err, "[%s] the newer archive must still restore over this host: %s", w.backend, out)
+	t.Logf("[%s] oracle 7 ran: rolled-back restore refused by the database and by the witness; control restored", w.backend)
 }
