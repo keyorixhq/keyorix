@@ -51,7 +51,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       - name: Fresh-install API smoke (PostgreSQL)
         run: make e2e-smoke-postgres
 
@@ -65,7 +65,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       # Downloads the previous release's public server binary over HTTPS.
       - name: Upgrade path (previous release -> HEAD, same database)
         run: make e2e-smoke-upgrade
@@ -80,7 +80,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11
@@ -112,7 +112,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       - name: Customer journeys (containers tier)
         run: make e2e-journeys-containers
 
@@ -147,7 +147,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       # Journey 15 takes ~90s (waits out the anomaly scheduler's deferred first pass).
       - name: Postgres journeys (15 HA two replicas, 17 live backup)
         run: go test -tags e2e ./scripts/e2e/journeys/... -run 'TestJourney_(HATwoReplicas|LivePostgresBackup)$' -v -timeout 900s
