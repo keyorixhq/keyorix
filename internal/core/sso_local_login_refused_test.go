@@ -109,7 +109,7 @@ func localLoginPaths() []localLoginPath {
 // writes external_id = sso:okta:<sub>, leaving its password and factors.
 func claimBySSO(t *testing.T, c *KeyorixCore, db *gorm.DB) {
 	t.Helper()
-	u, err := c.resolveSSOUser(context.Background(), "okta", "okta|alice", "a@b.com", true)
+	u, err := c.resolveSSOUser(context.Background(), "okta", "okta|alice", "a@b.com", true, "")
 	require.NoError(t, err)
 	require.NotNil(t, u)
 	require.Equal(t, uint(1), u.ID, "the claim resolves the existing native account")

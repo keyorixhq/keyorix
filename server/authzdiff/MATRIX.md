@@ -153,7 +153,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `ListSecretACLs` | Y |  | none |  | — | keyorix.v1.SecretService.GrantSecretACL | no REST |
 | `LogAuthError` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthFailure` | Y |  | none |  | POST /auth/login | — | no gRPC |
-| `LogAuthLogin` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
+| `LogAuthLogin` | Y |  | none |  | POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthLogout` | Y |  | none |  | POST /auth/logout | — | no gRPC |
 | `LogAuthNotEvaluated` | Y |  | none |  | POST /auth/login<br>POST /auth/setup/consume<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogComplianceEvidenceVerified` | Y |  | none |  | POST /api/v1/compliance/evidence/verify | — | no gRPC |
@@ -167,6 +167,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `LogSecretVersionCommentDeleted` | Y |  | none |  | DELETE /api/v1/secrets/{id}/versions/{versionId}/comments/{commentId} | — | no gRPC |
 | `LogSetupConsumeError` | Y |  | none |  | POST /auth/setup/consume | — | no gRPC |
 | `LogSetupConsumeFailure` | Y |  | none |  | POST /auth/setup/consume | — | no gRPC |
+| `LoginLockoutStatusFor` | Y |  | none |  | POST /auth/mfa/verify | — | no gRPC |
 | `LoginWithIdentityPending` | Y |  | none |  | POST /auth/login | — | no gRPC |
 | `Logout` | Y |  | none |  | POST /auth/logout | — | no gRPC |
 | `LookupSessionUser` | Y |  | none |  | POST /auth/logout | — | no gRPC |

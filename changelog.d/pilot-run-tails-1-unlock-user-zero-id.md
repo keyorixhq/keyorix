@@ -1,0 +1,2 @@
+### Fixed
+- **`POST /api/v1/users/0/unlock` now answers 400 instead of 500 (#5296).** User id 0 never exists; the unlock returned an untyped error that the handler could only report as `Failed to unlock user` (500), unlike the delete and restore endpoints, which answer 400 `ValidationError` for it. It is now the same typed validation refusal, so the response is 400 `ValidationError` with `user ID is required`. An unknown non-zero id still answers 404. Guarded by `TestUnlockUser_ZeroIDIsValidationRefusal`.

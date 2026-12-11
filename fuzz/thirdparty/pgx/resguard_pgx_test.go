@@ -38,7 +38,6 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
-	"github.com/keyorixhq/keyorix/internal/pgxlimits"
 )
 
 const (
@@ -176,10 +175,13 @@ func calibratePgx(t testing.TB, name string, corpus [][]byte, drive func(*testin
 	}
 	if lengthPrefixed {
 		// A server-claimed message length sizes one read buffer before the body
-		// arrives, bounded by what production enforces (pgxlimits). The per-byte
-		// slope is the wrong model for that; see
-		// INV-RES-bounded-absolute-from-product-cap.
-		b.UseBoundedAbsolute("alloc_bytes", pgxlimits.MaxProtocolMessageBodyLen)
+		// arrives, bounded by what production enforces (pgxlimits); a claimed
+		// element count sizes a slice, bounded by the wire format. The per-byte
+		// slope is the wrong model for both; see
+		// INV-RES-bounded-absolute-from-product-cap and resguard_pgx_claims_test.go.
+		// The claimed-size seeds are checked against the result below, not folded
+		// into the floor, so factor x floor stays a benign-corpus number.
+		b.UseBoundedAbsolute("alloc_bytes", pgxClaimedBound())
 	}
 	return b
 }
@@ -212,6 +214,14 @@ func TestResguardPgxCalibrate(t *testing.T) {
 		b := calibratePgx(t, tgt.name, tgt.corpus, tgt.drive, tgt.absolute, tgt.lengthPrefixed)
 		if len(b.Meters) == 0 {
 			t.Fatalf("%s: no memory meter calibrated; %s", tgt.name, b.Summary())
+		}
+		if tgt.lengthPrefixed {
+			// The corpus must reach every branch: a regenerated budget the
+			// claimed-size seeds fail is not written.
+			pgxVerifyClaimsFit(t, b, tgt.name, tgt.drive)
+			if t.Failed() {
+				t.Fatalf("%s: claimed-size seeds exceed the calibrated budget; not writing it", tgt.name)
+			}
 		}
 		if os.Getenv("RESGUARD_CALIBRATE") == "1" {
 			if err := os.MkdirAll("testdata", 0o755); err != nil {

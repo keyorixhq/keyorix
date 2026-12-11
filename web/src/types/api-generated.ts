@@ -3873,6 +3873,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/jobs/purge-audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Purge audit events older than a retention window
+         * @description Deletes audit events older than retention_days days (cutoff = now minus retention_days, UTC) and writes a `system.audit_purge` audit event naming the caller. When the purge reaches into the hash-chained region it records a re-anchor in the same transaction. retention_days must be at least 7; a smaller value (or a missing one) is a 400 whose message is the generic "an internal error occurred" text, not the reason. A body that is not valid JSON for the request schema is a 400 "invalid request body". A deployment-wide legal hold makes the purge refuse; that refusal, like any storage failure, is a 500 with the same generic message (the detail is only in the server log). Requires system.write (deletes audit data, so it is not on the alerts.write gate the notification jobs use).
+         */
+        post: operations["purgeAuditLogs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/license/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Evaluated license status
+         * @description The freshly evaluated entitlement. Never fails on license state: an absent or degraded license reports the community baseline. Requires system.read.
+         */
+        get: operations["getLicenseStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compliance/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List compliance posture snapshots
+         * @description Daily compliance posture snapshots, newest snapshot_date first. limit caps the number returned (0 or absent means the default; the server clamps it to its page-size maximum). Requires audit.read.
+         */
+        get: operations["listComplianceSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduler-metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scheduler and audit-verification metrics (authenticated)
+         * @description Prometheus text exposition of the scheduler timing gauges and the other authenticated-only metrics (audit-verification timestamps and failure flags), kept off the unauthenticated /metrics endpoint. The body is not a JSON envelope. Requires system.write.
+         */
+        get: operations["getSchedulerMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/impersonate": {
         parameters: {
             query?: never;
@@ -13507,6 +13587,116 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    purgeAuditLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Keep events newer than this many days; must be >= 7. */
+                    retention_days: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Purge completed (deleted_count is 0 when nothing was old enough). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                        data: {
+                            /**
+                             * Format: int64
+                             * @description Number of audit events deleted.
+                             */
+                            deleted_count: number;
+                            /**
+                             * Format: date-time
+                             * @description Events older than this instant were eligible for deletion.
+                             */
+                            cutoff_time: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+        };
+    };
+    getLicenseStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `data` is {state, licensee, plan, features (array, empty when none), grants (boolean), expires_at, max_seats, reason}; licensee, plan, expires_at, max_seats and reason are omitted when empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    listComplianceSnapshots: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of snapshots to return; a negative or non-numeric value is a 400. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `data` is an array of snapshots: {ID, total_controls, passed_controls, failed_controls, degraded_controls, snapshot_date (UTC midnight), created_at}. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+        };
+    };
+    getSchedulerMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Prometheus text exposition format (not a JSON envelope). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };

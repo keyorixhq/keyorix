@@ -106,6 +106,10 @@ func (h *ConnectHandler) ReadSecret(w http.ResponseWriter, r *http.Request) {
 		if sendStorageUnavailable(w, err) {
 			return
 		}
+		// The success row was refused: the value was withheld (audit before disclosure).
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		if isPermissionRefusal(err) {
 			sendError(w, "PermissionDenied", err.Error(), http.StatusForbidden, nil)
 			return

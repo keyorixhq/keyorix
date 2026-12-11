@@ -54,6 +54,10 @@ func sendAuditUnavailable(w http.ResponseWriter, err error) bool {
 	if errors.Is(err, core.ErrCredentialDisplayUnrecorded) {
 		msg = core.CredentialDisplayUnrecordedMessage
 	}
+	// A value read whose row was refused (G10): the value was withheld.
+	if errors.Is(err, core.ErrValueReadUnrecorded) {
+		msg = core.ValueReadUnrecordedMessage
+	}
 	sendError(w, auditUnavailableCode, msg, http.StatusServiceUnavailable, nil)
 	return true
 }

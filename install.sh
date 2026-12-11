@@ -1,13 +1,27 @@
 #!/bin/sh
 # Keyorix CLI installer
 # Usage: curl -L https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh
+#        curl -L https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh -s -- --version v0.97.0 --require-signature
+#
+# Options:
+#   --version TAG        install this release (for example v0.97.0) instead of the latest one
+#   --require-signature  abort unless cosign is installed and the checksums.txt signature verifies
+#                        (without it a missing cosign only prints a warning)
+#   -h, --help           show this text
+# Environment: KEYORIX_INSTALL_DIR (default /usr/local/bin).
+#
+# This script is fetched from the main branch: to be sure which installer you run, download it from
+# a release tag, or install by hand per SECURITY.md.
 
 set -e
 
 REPO="keyorixhq/keyorix"
 BINARY="keyorix"
-INSTALL_DIR="/usr/local/bin"
+INSTALL_DIR="${KEYORIX_INSTALL_DIR:-/usr/local/bin}"
 HTTPS_PROTO="=https"
+VERSION=""
+VERSION_GIVEN=0
+REQUIRE_SIGNATURE=0
 
 # Colors
 RED='\033[0;31m'
@@ -15,9 +29,43 @@ GREEN='\033[0;32m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-info()    { local msg="$1"; printf "${BLUE}→${NC} %s\n" "$msg"; }
-success() { local msg="$1"; printf "${GREEN}✓${NC} %s\n" "$msg"; }
-error()   { local msg="$1"; printf "${RED}✗${NC} %s\n" "$msg" >&2; exit 1; }
+info()    { printf "%b→%b %s\n" "$BLUE" "$NC" "$1"; }
+success() { printf "%b✓%b %s\n" "$GREEN" "$NC" "$1"; }
+error()   { printf "%b✗%b %s\n" "$RED" "$NC" "$1" >&2; exit 1; }
+
+usage() {
+    cat <<'USAGE'
+Keyorix CLI installer
+
+Usage: install.sh [--version TAG] [--require-signature]
+  curl -L https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh -s -- --version v0.97.0
+
+  --version TAG        install this release (for example v0.97.0) instead of the latest one
+  --require-signature  abort unless cosign is installed and the checksums.txt signature verifies
+  -h, --help           show this text
+
+Environment: KEYORIX_INSTALL_DIR (default /usr/local/bin).
+USAGE
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --version)
+            [ $# -ge 2 ] || error "--version needs a release tag, for example: --version v0.97.0"
+            VERSION="$2"; VERSION_GIVEN=1; shift 2 ;;
+        --version=*) VERSION="${1#--version=}"; VERSION_GIVEN=1; shift ;;
+        --require-signature) REQUIRE_SIGNATURE=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) error "Unknown option: $1 (see --help)" ;;
+    esac
+done
+
+if [ "$VERSION_GIVEN" = 1 ]; then
+    case "$VERSION" in v*) ;; *) VERSION="v${VERSION}" ;; esac
+    # The tag becomes part of a URL and of the exact cosign identity: accept nothing but a release tag.
+    printf '%s\n' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+        || error "Invalid --version '${VERSION}': expected a release tag like v0.97.0 or v0.97.0-rc.1"
+fi
 
 # Detect OS
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -38,11 +86,15 @@ esac
 
 info "Detected platform: ${OS}/${ARCH}"
 
-# Get latest version from GitHub
-info "Fetching latest release..."
-if command -v curl >/dev/null 2>&1; then
+# Get the version to install: the one asked for, else the latest release from GitHub
+if [ "$VERSION_GIVEN" = 1 ]; then
+    LATEST="$VERSION"
+    info "Requested version: ${LATEST}"
+elif command -v curl >/dev/null 2>&1; then
+    info "Fetching latest release..."
     LATEST=$(curl --proto "$HTTPS_PROTO" --tlsv1.2 -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/') # NOSONAR -- bash:S6506 false positive: --proto "$HTTPS_PROTO" --tlsv1.2 enforces HTTPS; redirect-following is required for GitHub API
 elif command -v wget >/dev/null 2>&1; then
+    info "Fetching latest release..."
     LATEST=$(wget -qO- "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/') # NOSONAR -- wget lacks --https-only on BusyBox; URL is already https://
 else
     error "curl or wget is required to install Keyorix."
@@ -52,7 +104,7 @@ if [ -z "$LATEST" ]; then
     error "Could not determine latest version. Check https://github.com/${REPO}/releases"
 fi
 
-info "Latest version: ${LATEST}"
+info "Installing version: ${LATEST}"
 
 # Download URL — release assets are named with underscores (keyorix_linux_amd64).
 BINARY_NAME="${BINARY}_${OS}_${ARCH}"
@@ -89,7 +141,9 @@ fi
 # mandatory and hard-fail on any error — a download failure must NOT be silently
 # treated as "not published" since an attacker can force failures while serving a
 # tampered checksums.txt, downgrading verification without cosign exiting non-zero.
-COSIGN_IDENTITY_REGEXP="https://github.com/${REPO}/\\.github/workflows/release\\.yml@.*"
+# The exact identity of the release workflow run for THIS tag (not a regexp): a signature made by a
+# run of release.yml from any other branch or tag must not satisfy the check.
+COSIGN_IDENTITY="https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${LATEST}"
 if command -v cosign >/dev/null 2>&1; then
     if command -v curl >/dev/null 2>&1; then
         curl --proto "$HTTPS_PROTO" --tlsv1.2 -fsSL "${CHECKSUMS_BASE}/checksums.txt.pem" -o "$TMP_CHECKSUMS_PEM" \
@@ -103,14 +157,16 @@ if command -v cosign >/dev/null 2>&1; then
     cosign verify-blob \
         --certificate "$TMP_CHECKSUMS_PEM" \
         --signature   "$TMP_CHECKSUMS_SIG" \
-        --certificate-identity-regexp "$COSIGN_IDENTITY_REGEXP" \
+        --certificate-identity "$COSIGN_IDENTITY" \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
         "$TMP_CHECKSUMS" || error "cosign: checksums.txt signature verification FAILED — aborting (supply-chain integrity check)"
     success "checksums.txt cosign signature verified"
+elif [ "$REQUIRE_SIGNATURE" = 1 ]; then
+    error "--require-signature: cosign is not installed, so the checksums.txt signature cannot be verified — aborting. Install cosign (https://docs.sigstore.dev/) and re-run."
 else
-    printf "${RED}WARNING:${NC} cosign is not installed — checksums.txt signature not verified.\n" >&2
+    printf "%bWARNING:%b cosign is not installed — checksums.txt signature not verified.\n" "$RED" "$NC" >&2
     printf "  To verify supply-chain integrity, install cosign (https://docs.sigstore.dev/)\n" >&2
-    printf "  and re-run, or verify manually per SECURITY.md.\n" >&2
+    printf "  and re-run (add --require-signature to make this an error), or verify manually per SECURITY.md.\n" >&2
 fi
 
 # Verify SHA-256 checksum of the downloaded binary against the (now-verified) checksums.txt.

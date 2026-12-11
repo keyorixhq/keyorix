@@ -246,9 +246,16 @@ func mongoRevokeAddrs(s string) ([]string, bool) {
 	if scheme != "mongodb" && scheme != "mongodb+srv" {
 		return nil, false
 	}
-	hosts, _, slash := strings.Cut(rest, "/")
+	hosts, tail, slash := strings.Cut(rest, "/")
 	if !slash && strings.Contains(rest, "?") {
 		return nil, false // the driver refuses a query without a '/' before it
+	}
+	srvService := ""
+	if scheme == "mongodb+srv" {
+		var ok bool
+		if srvService, ok = mongoSRVServiceName(tail); !ok {
+			return nil, false
+		}
 	}
 	if at := strings.LastIndexByte(hosts, '@'); at >= 0 {
 		hosts = hosts[at+1:]
@@ -263,7 +270,9 @@ func mongoRevokeAddrs(s string) ([]string, bool) {
 			if strings.Contains(hosts, ",") || strings.Contains(h, ":") {
 				return nil, false
 			}
-			out = append(out, "srv:"+h)
+			// srvServiceName picks which SRV record (_<service>._tcp.<host>) is
+			// resolved, so the same host with another service is another server set.
+			out = append(out, "srv:"+h+" service="+srvService)
 			continue
 		}
 		host, port, err := net.SplitHostPort(h)
@@ -277,6 +286,44 @@ func mongoRevokeAddrs(s string) ([]string, bool) {
 		out = append(out, a)
 	}
 	return out, true
+}
+
+// mongoDefaultSRVService is the service name the driver resolves when a
+// mongodb+srv URI carries no srvServiceName option.
+const mongoDefaultSRVService = "mongodb"
+
+// mongoSRVServiceName returns the srvServiceName a mongodb+srv URI selects, read
+// from the part after the host list ("db?opt=v&opt=v"). Options split on '&' or
+// ';', and both key and value are unescaped before use, the key then
+// lower-cased with strings.ToLower and compared exactly, as the driver's
+// connstring does (so "srvService%4Eame" is srvServiceName). The key is not
+// Unicode case-folded: the driver reads a key spelled with U+017F (long s) for
+// the first "s" as an unknown option and resolves the default service, and so
+// does this. A repeated option keeps every value in order (so two DSNs
+// only compare equal when they agree on all of them); a key or value that cannot
+// be unescaped is unreadable, so the caller fails closed.
+func mongoSRVServiceName(tail string) (string, bool) {
+	_, query, _ := strings.Cut(tail, "?")
+	var values []string
+	for opt := range strings.FieldsFuncSeq(query, func(r rune) bool { return r == '&' || r == ';' }) {
+		rawK, v, _ := strings.Cut(opt, "=")
+		k, err := url.QueryUnescape(rawK)
+		if err != nil {
+			return "", false
+		}
+		if strings.ToLower(k) != "srvservicename" {
+			continue
+		}
+		v, err = url.QueryUnescape(v)
+		if err != nil || v == "" {
+			return "", false
+		}
+		values = append(values, v)
+	}
+	if len(values) == 0 {
+		return mongoDefaultSRVService, true
+	}
+	return strings.Join(values, "|"), true
 }
 
 // redisRevokeAddrs reads a redis:// or rediss:// URL as go-redis's ParseURL

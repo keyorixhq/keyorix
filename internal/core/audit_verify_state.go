@@ -1106,9 +1106,15 @@ func recordAuditVerifyFailure(st *auditVerifyState, now time.Time, source string
 // A failure is cleared only when it was recorded before the walk began and
 // names a row the walk covered (a failure without a row id — a refusal — needs
 // a full job: requireRowForFailure); a rejection only when it predates the walk.
-func clearAuditVerifyMarkers(st *auditVerifyState, startedGen uint64, throughID uint, requireRowForFailure bool) {
+// A witness failure (auditWitnessSource) is not about the rows: a database put
+// back from an older copy walks clean. It is cleared only when witnessAgrees,
+// the witness file no longer certifying more than the database
+// (auditWitnessAgrees); otherwise a clean walk would clear it and the next
+// checkpoint would record it again, flapping between broken and valid.
+func clearAuditVerifyMarkers(st *auditVerifyState, startedGen uint64, throughID uint, requireRowForFailure, witnessAgrees bool) {
 	if f := st.Failure; f != nil && f.Gen <= startedGen {
 		switch {
+		case f.Source == auditWitnessSource && !witnessAgrees:
 		case f.FirstBrokenID != nil && *f.FirstBrokenID <= throughID:
 			st.Failure = nil
 		case f.FirstBrokenID == nil && !requireRowForFailure:

@@ -11,6 +11,9 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -18,9 +21,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/auditanchor"
+	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 // startDst opens the restored target the way a server starts on it: the
@@ -126,16 +131,18 @@ func TestRollbackRestore_ServerReadsBrokenUntilAcceptLoss(t *testing.T) {
 	})
 }
 
-// The edge of §5.4 measured on this tree (LEFTOVER, not a fix here): when
-// the rows written after the restore reach the anchor's head id, the head is
-// occupied by another row, every reader says "certified head was rewritten"
-// (never VALID), and accept-loss refuses. The state is
-// fail-closed; this test pins it so a change to it is seen.
-func TestRollbackRestore_AnchorHeadIDReused_ReadsBrokenAndAcceptLossRefuses(t *testing.T) {
+// ADR-129 §5.4 when the restore and the server start write more rows than
+// the anchor certifies beyond the archive (3 here; the restore alone writes
+// 2): `--allow-rollback` moves the audit_events id past the anchor's head,
+// so the lost ids #11..#13 stay vacant, no later row takes #13, and
+// accept-loss seals exactly the 3 lost events. Before the fix the restore's
+// own rows took #11 and #12 and the server start took #13: every reader then
+// said "certified head was rewritten" and accept-loss refused.
+func TestRollbackRestore_AnchorHeadIDKeptVacant_AcceptLossSealsExactLoss(t *testing.T) {
 	raRun(t, func(t *testing.T, e *raEnv) {
 		ctx := context.Background()
 		dir := t.TempDir()
-		archive, _ := e.archiveTenThenAnchorThirteen(t, dir)
+		archive, anchor := e.archiveTenThenAnchorThirteen(t, dir)
 		keyVersion := e.keyVersion(t)
 		configureAnchorDir(t, e.dstCfgPath, dir)
 		restoreAllowRollback = true
@@ -146,20 +153,49 @@ func TestRollbackRestore_AnchorHeadIDReused_ReadsBrokenAndAcceptLossRefuses(t *t
 		cfg, err := config.Load(e.dstCfgPath)
 		require.NoError(t, err)
 		c, st := e.startDst(t, cfg, keyVersion)
+		ok := true
+		for range 3 { // with the restore's 2 rows, more than the 3 lost ids: without the floor one would take #13
+			require.NoError(t, st.LogAuditEvent(ctx, &models.AuditEvent{EventType: "secret.read",
+				Description: "written after the rollback restore", Success: &ok, EventTime: time.Now().UTC()}))
+		}
+		head := anchorHeadID(t, anchor)
+		var inLostRange int64
+		require.NoError(t, e.rawDB(t, e.dstCfgPath).Raw("SELECT COUNT(*) FROM audit_events WHERE id BETWEEN ? AND ?", head-2, head).Scan(&inLostRange).Error)
+		require.Zero(t, inLostRange, "audit events #%d..#%d are the lost range and must stay vacant after --allow-rollback", head-2, head)
 		full := fullAuditVerification(t, c)
 		require.Equal(t, core.AuditVerifyStatusBroken, full.Status, "%s %s", full.Reason, full.NotProvenReason)
-		require.Contains(t, full.Reason, "certified head was rewritten")
+		require.NotContains(t, full.Reason, "certified head was rewritten")
+		require.Contains(t, full.Reason, "is missing")
 		closeTestStorage(st)
 
 		resetAcceptLossFlags(t)
-		acceptLossFlags(13)
+		acceptLossFlags(head)
 		acceptLossConfirm = true
 		chdirTest(t, e.dstDir)
 		st2, err := createStorageClosedAtCleanup(t, cfg)
 		require.NoError(t, err)
 		req, err := acceptLossRequest()
 		require.NoError(t, err)
-		_, err = captureStdout(t, func() error { return acceptLoss(ctx, cfg, st2, e.ckptKey, keyVersion, req) })
-		require.ErrorIs(t, err, core.ErrAuditLossRefused, "the head id is held by another row: refused (SQLite: a modified row; PostgreSQL: not the head the anchor certified)")
+		out, err = captureStdout(t, func() error { return acceptLoss(ctx, cfg, st2, e.ckptKey, keyVersion, req) })
+		require.NoError(t, err, "accept-loss naming the anchor's head; output:\n%s", out)
+		assert.Regexp(t, fmt.Sprintf(`accepts 3 event\(s\) after audit event #\d+ \(certified through #%d\)`, head), out,
+			"exactly the 3 events the anchor certifies beyond the archive (PostgreSQL ids may skip, so the surviving head is not named)")
+		assert.Contains(t, out, "(anchor file "+anchor+")")
+		assert.Contains(t, out, "Accepted: seal #1")
+		closeTestStorage(st2)
+
+		c, _ = e.startDst(t, cfg, keyVersion)
+		full = fullAuditVerification(t, c)
+		require.Equal(t, core.AuditVerifyStatusSealed, full.Status, "after the accepted loss: %s %s", full.Reason, full.NotProvenReason)
 	})
+}
+
+// anchorHeadID reads the head id an export-checkpoint file certifies.
+func anchorHeadID(t *testing.T, path string) uint {
+	t.Helper()
+	raw, err := os.ReadFile(path) // #nosec G304 -- a file this test wrote
+	require.NoError(t, err)
+	var b auditverify.ExternalAnchorBundle
+	require.NoError(t, json.Unmarshal(raw, &b))
+	return uint(b.HeadID)
 }

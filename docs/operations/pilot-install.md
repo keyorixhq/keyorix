@@ -205,7 +205,9 @@ docker compose run --rm backend ./keyorix-server admin recovery-key rotate
 docker compose start backend
 ```
 
-The key is printed once. Store it offline, away from this host. It does not stay behind in
+On a terminal outside a container the key is printed once; in a container it is never printed
+and is saved to a recovery sheet instead (next paragraph). Store it offline, away from this
+host. It does not stay behind in
 Docker: with the default `json-file` log driver the key was in no container log and no
 file under `/var/lib/docker/containers`, and `run --rm` leaves no container
 ([pg-pilot-proof.md §6.4](pg-pilot-proof.md#64-the-recovery-key-and-docker-logs)).
@@ -214,6 +216,18 @@ and keeps the database lock: `docker ps -a`, then `docker rm -f` it, before the 
 will start.
 [SELF_HOSTING.md §2](../SELF_HOSTING.md#2-quick-start),
 [operator/j5-lost-admin.md](../operator/j5-lost-admin.md).
+
+**Where the sheet goes in a container.** The recovery sheet is the only copy of the key, so
+it must be written to storage that outlives the container: in Compose, a directory mounted
+from the host (`docker compose run --rm -v /media/usb/keyorix:/recovery backend ...`, then
+save to `/recovery/<file name>`); in Kubernetes, a path on a mounted volume or PVC, in a
+directory of its own, not the data PVC's keys directory. Never `/tmp` (a tmpfs in the shipped
+`docker-compose.yml`) or a relative path. The same rule holds without a terminal: with
+`--recovery-key-file <path>`, or `--output <path>` with `--recipient`, the command now
+refuses a container-local path (`Not saved: ... is on the container's own filesystem` or
+`... is in memory (tmpfs)`, followed by the mount hint), before it generates a key, so the
+previous key stays valid. Run in a container that Keyorix does not recognise as one, the check
+is not applied: mount the sheet directory anyway.
 
 ## 7. Prove the posture
 

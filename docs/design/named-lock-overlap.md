@@ -129,6 +129,7 @@ the lock-key expression exactly as written at the call site.
 | internal/core/jit_access.go | AssignUserRoleWithExpiry | sodGrantLockKey("user", userID) | as above (JIT grant) | as above (break-glass, which skips the check by design, gets no fence) | fixed (-2) |
 | internal/core/invitations.go | finalizeAccessRequestApproval | sodGrantLockKey("user", req.UserID) | as above (access-request grant) | as above; the request update is also conditional | fixed (-2) |
 | internal/core/groups.go | AddUserToGroup | sodGrantLockKey("user", userID) | no SoD violation through the joined group's roles, including a role granted to the group meanwhile | the group key (`LockNamedKeyInTx`, which every grant to the group also takes), the user's row, then `requireGroupJoinNoSoDViolationOn(tx)` on the grants tx reads (when the check ran) | fixed (-2, FENCE-1) |
+| internal/core/groups.go | addUserToGroupSSOGrant | sodGrantLockKey("user", userID) | the SSO-reconcile join and its `group.member_added` row commit together (no SoD check by design, see below) | the group key, then the user's row, in the same order as `AddUserToGroup`, so a concurrent grant's re-check sees the join | safe |
 | internal/core/role_set_replace.go | replaceUserRoleSet | sodGrantLockKey("user", r.userID) | no SoD violation for the new set | the user's row, then `applyRoleSetOn`'s own in-tx re-check | fixed (-2) |
 | internal/core/role_set_replace.go | swapUserRoleSet | sodGrantLockKey("user", r.userID) | as above | the project key and last-admin re-check, the user's row, then the in-tx re-check | fixed (-2) |
 | internal/core/rbac_management.go | withOrderedUserSoDLocks | sodGrantLockKey("user", ids[0]) | every member's SoD for a group grant (helper) | `sodGroupGrantFence`: the members re-listed through tx under the group key, every active member's row in ascending order, then the group check through tx | fixed (-2, FENCE-1) |
@@ -245,8 +246,10 @@ second re-reads the other's commit (the join: the group's grants; the grant: its
 members) and is refused. The join takes the key even when its own check is skipped
 (actor 0), so a grant's re-check always sees it.
 
-Not covered, by design: SCIM group writes and SSO group reconcile add members with
-`tx.AddUserToGroup` / `storage.AddUserToGroup` directly and run no
+Not covered, by design: SCIM group writes add members with
+`tx.AddUserToGroup` directly, and SSO group reconcile through
+`addUserToGroupSSOGrant` (which takes the same group key and user row as
+`AddUserToGroup`); neither runs a
 separation-of-duties check at all (the identity provider is authoritative for
 membership; admin-conferring groups are refused separately). A grant's re-check
 still sees any such member committed before its transaction took the group key.

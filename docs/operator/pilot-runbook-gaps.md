@@ -43,5 +43,5 @@ ADR-129 and the two drafts below are Proposed and wait for the owner's decision;
   [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md) (both readers are built).
   With the key set, the server publishes every checkpoint into the directory and reads the newest
   anchor at start, so the next start reads such a rollback `BROKEN`, and `admin verify-audit
-  --anchor-dir` reads it offline. Not built: the Helm chart's persistent volume for the directory
-  (#5255).
+  --anchor-dir` reads it offline. On Helm, `audit.anchorPublication.enabled=true` (default `false`)
+  adds the persistent volume for the directory (#5255).
