@@ -68,7 +68,8 @@ defect too, found in #2764/#2767's own CI and fixed there (`4b31a9d6`, `34495c0d
   stored timestamp's *resolution*, and `storeNextSecretVersion`'s retry loop re-entered fast
   enough to tie — it re-read its own stale cached answer and burned all 20 attempts against
   the unique index. Fixed by deriving the stamp from the version rows themselves:
-  `(count, max(version_number), sum(read_count))`, no clock in it.
+  `(count, max(version_number), sum(read_count), sum(cache_epoch))`, no clock in it (the
+  fourth term arrived later with DEK-SWEEP-CACHE-1, see section 1.1.1).
 - `role_permissions`' stamp was `time.Now().UnixNano()` plus a random suffix: correct for
   invalidation, but *nondeterministic*, which broke `FuzzStorageFaultOperations`' state
   oracles (they compare `system_metadata` between a fault-free reference run and a faulted
@@ -218,7 +219,7 @@ all. **These are the four types as they exist in the code**, not an illustration
 ```go
 type nodeGeneration struct{ cacheEpoch int64 } // secret_nodes — the trigger counter, §1.1.1
 
-type versionsGeneration struct{ count, maxVersionNumber, sumReadCount int64 } // secret_versions
+type versionsGeneration struct{ count, maxVersionNumber, sumReadCount, sumCacheEpoch int64 } // secret_versions
 
 type scheduleGeneration struct { // secret_access_schedules — updated_at AND the whole policy
 	updatedAtUnixNano int64
@@ -312,7 +313,7 @@ produce.
 | Method | Variant | Key | Generation | Data |
 |---|---|---|---|---|
 | `GetSecret` | `cachedReadSameRow` | secret id | `secret_nodes.cache_epoch` (trigger-maintained, §1.1.1) | the `secret_nodes` row |
-| `GetLatestSecretVersion` | `cachedRead` | secret id | `(count, max(version_number), sum(read_count))` over `secret_versions` | newest `secret_versions` row |
+| `GetLatestSecretVersion` | `cachedRead` | secret id | `(count, max(version_number), sum(read_count), sum(cache_epoch))` over `secret_versions` | newest `secret_versions` row |
 | `GetSecretAccessSchedule` | `cachedReadSameRow` | secret node id | `secret_access_schedules.updated_at` **plus the whole access policy** | the schedule row |
 | `RoleSetHasPermission` | `cachedRead` | `(sorted(roleIDs), permission)` | `system_metadata['role_permissions_generation']`, a monotonic integer the database increments in one `UPDATE` | the `role_permissions` join |
 
