@@ -52,7 +52,8 @@ func (d *Dir) ReadAuditAnchors(ctx context.Context) ([]ports.AuditAnchorFile, er
 		pf := ports.AuditAnchorFile{Path: f.Path, Problem: f.Problem}
 		if b := f.Bundle; b != nil {
 			pf.Anchor = &ports.AuditAnchor{ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID), HeadHash: b.HeadHash,
-				KeyVersion: b.KeyVersion, Signature: b.Signature, AnchorToken: b.AnchorToken, AnchorProvider: b.AnchorProvider}
+				KeyVersion: b.KeyVersion, Signature: b.Signature, AnchorToken: b.AnchorToken, AnchorProvider: b.AnchorProvider,
+				DeploymentID: b.DeploymentID}
 		}
 		out = append(out, pf)
 	}
@@ -151,5 +152,6 @@ func checkAtStart(ctx context.Context, path string, read func(context.Context, s
 
 func bundleOf(a ports.AuditAnchor) *auditverify.ExternalAnchorBundle {
 	return &auditverify.ExternalAnchorBundle{ChainedEvents: a.ChainedEvents, HeadID: uint64(a.HeadID), HeadHash: a.HeadHash,
-		KeyVersion: a.KeyVersion, Signature: a.Signature, AnchorToken: a.AnchorToken, AnchorProvider: a.AnchorProvider}
+		KeyVersion: a.KeyVersion, Signature: a.Signature, AnchorToken: a.AnchorToken, AnchorProvider: a.AnchorProvider,
+		DeploymentID: a.DeploymentID}
 }

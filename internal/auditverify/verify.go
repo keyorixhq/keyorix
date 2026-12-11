@@ -199,6 +199,9 @@ type Result struct {
 	deploymentMarker   string
 	// deploymentNotProven are bindDeployment's lines for NotProven.
 	deploymentNotProven []string
+	// externalAnchorPreBinding: the authenticated external anchor carries no
+	// deployment id although the trail is bound; not a signed trace.
+	externalAnchorPreBinding bool
 	// highWaterAuthenticated / stateAuthenticated: the high-water mark / the
 	// verification state row authenticated under the checkpoint key and its
 	// signed head is still bound to the chain (a signed trace, checkSignedTrace).
@@ -892,7 +895,7 @@ func highWaterHeadBound(ctx context.Context, db *DB, mark *Checkpoint, result *R
 // and a kept copy of it survives a rewrite and re-chain (#5385).
 func signedTraceAuthenticated(result *Result) bool {
 	return result.checkpointHeadBound || result.highWaterAuthenticated || result.stateAuthenticated ||
-		result.ExternalAnchor.Authenticated
+		(result.ExternalAnchor.Authenticated && !result.externalAnchorPreBinding)
 }
 
 // checkSignedTrace makes a run with the checkpoint key INDETERMINATE when the
