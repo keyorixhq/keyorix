@@ -123,6 +123,26 @@ if [ -d "$exceptions_dir" ]; then
 	done
 fi
 
+# print_modules ID: one "module M@V, fixed_version=F" line per distinct module
+# of the ID (first-seen order), each followed by that module's shortest chain.
+# A finding can reach several modules (e.g. stdlib and x/net); printing only the
+# first would hide the second.
+print_modules() {
+	awk -F'\t' -v id="$1" '
+		$1 == id {
+			key = $2 "@" $3
+			n = split($5, parts, " -> ")
+			if (!(key in best)) { order[++k] = key }
+			if (!(key in best) || n < best[key]) {
+				best[key] = n
+				head[key] = sprintf("  module %s@%s, fixed_version=%s", $2, $3, $4)
+				chain[key] = "  " $5
+			}
+		}
+		END { for (i = 1; i <= k; i++) { print head[order[i]]; print chain[order[i]] } }
+	' "$work/reachable.tsv" >&2
+}
+
 reachable_ids=$(cut -f1 "$work/reachable.tsv" | sort -u)
 blocking=0
 allowed_seen=""
@@ -132,11 +152,11 @@ if [ -n "$reachable_ids" ]; then
 		if grep -qxF "$id" "$allow_file" 2>/dev/null; then
 			allowed_seen="$allowed_seen $id"
 			echo "check-govulncheck: ALLOWED $id (docs/govulncheck-exceptions.d/$id.tsv) --" >&2
-			awk -F'\t' -v id="$id" '$1==id && !shown++ {printf "  module %s@%s, fixed_version=%s\n  %s\n", $2, $3, $4, $5}' "$work/reachable.tsv" >&2
+			print_modules "$id"
 		else
 			blocking=1
 			echo "check-govulncheck: BLOCKING $id -- reachable, no row in docs/govulncheck-exceptions.d/ (see https://pkg.go.dev/vuln/$id)" >&2
-			awk -F'\t' -v id="$id" '$1==id && !shown++ {printf "  module %s@%s, fixed_version=%s\n  %s\n", $2, $3, $4, $5}' "$work/reachable.tsv" >&2
+			print_modules "$id"
 		fi
 	done <<<"$reachable_ids"
 fi
