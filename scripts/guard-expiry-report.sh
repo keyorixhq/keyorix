@@ -26,6 +26,7 @@ set -euo pipefail
 # set -e (a missing file, an unwritable --out, a crashed tool) would otherwise
 # read as "something is due" or "expired" to the caller, so it becomes exit 3.
 verdict=0 work=""
+# shellcheck disable=SC2329 # invoked by the EXIT trap
 finish() {
 	local rc=$?
 	[ -z "$work" ] || rm -rf "$work"
