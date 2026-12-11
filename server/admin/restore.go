@@ -566,7 +566,7 @@ func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive
 		if err := restorejournal.Write(journalPath, journal); err != nil {
 			return err
 		}
-		if committed, err = loadPostgresRestore(cfg, manifest, stagingDir, journal.Token, rollbackCheck.auditIDFloor); err != nil {
+		if committed, err = loadPostgresRestore(cfg, manifest, stagingDir, journal.Token, rollbackCheck.auditIDFloor, ckptKey.key); err != nil {
 			if !committed {
 				if rerr := restorejournal.Remove(journalPath); rerr != nil {
 					return fmt.Errorf("%w (and removing the restore journal failed: %v -- run `keyorix-server admin restore --recover`)", err, rerr)
@@ -581,7 +581,7 @@ func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive
 		}
 		stagedDB := fmt.Sprintf("%s.restoring-%s", absDB, restoreTS)
 		entries = append(entries, restorejournal.Entry{Path: absDB, Staged: stagedDB, SQLiteDB: true})
-		if err := buildStagedSQLiteRestore(cfg, stagedDB, manifest, stagingDir, rollbackCheck.auditIDFloor); err != nil {
+		if err := buildStagedSQLiteRestore(cfg, stagedDB, manifest, stagingDir, rollbackCheck.auditIDFloor, ckptKey.key); err != nil {
 			return err
 		}
 		if entries[len(entries)-1].SHA256, err = restorejournal.HashFile(stagedDB); err != nil {
@@ -627,12 +627,12 @@ func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive
 
 // loadPostgresRestore is the PostgreSQL commit point: migrations, then ONE
 // transaction that clears the target (--overwrite-existing), loads the
-// archive, resyncs sequences (audit_events past auditIDFloor, see
-// restore_audit_id_floor.go) and writes token. committed reports whether that
+// archive, resyncs sequences (audit_events past auditIDFloor and the restored
+// retention anchor signed with ckptKey, see restore_audit_id_floor.go) and writes token. committed reports whether that
 // transaction committed; when its COMMIT fails ambiguously the token is read
 // back, and an unreadable outcome keeps the journal (committed stays true so
 // the caller does not discard what --recover may still need).
-func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagingDir, token string, auditIDFloor int64) (committed bool, err error) {
+func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagingDir, token string, auditIDFloor int64, ckptKey []byte) (committed bool, err error) {
 	if err := restoreStepHook("journal-written"); err != nil {
 		return false, err
 	}
@@ -667,7 +667,11 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 		if err := resyncPostgresSequences(tx); err != nil {
 			return fmt.Errorf("resync Postgres sequences after restore: %w", err)
 		}
-		if err := raisePostgresAuditIDFloor(tx, auditIDFloor); err != nil {
+		floor, err := restoredAuditIDFloor(tx, auditIDFloor, ckptKey)
+		if err != nil {
+			return err
+		}
+		if err := raisePostgresAuditIDFloor(tx, floor); err != nil {
 			return err
 		}
 		if err := writePostgresRestoreToken(tx, token); err != nil {
@@ -692,9 +696,10 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 
 // buildStagedSQLiteRestore creates, migrates and loads the restored database
 // at stagedDB (next to the live one, which stays untouched), moves its
-// audit_events id past auditIDFloor, then closes it and folds any WAL into
+// audit_events id past auditIDFloor and the restored retention anchor signed
+// with ckptKey, then closes it and folds any WAL into
 // the file so a single rename can install it.
-func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest backupfmt.Manifest, stagingDir string, auditIDFloor int64) (err error) {
+func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest backupfmt.Manifest, stagingDir string, auditIDFloor int64, ckptKey []byte) (err error) {
 	defer func() {
 		if err != nil {
 			_ = os.Remove(stagedDB)
@@ -723,7 +728,11 @@ func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest back
 		if err := backfillOTPExpiryForOlderArchive(tx, manifest); err != nil {
 			return err
 		}
-		return raiseSQLiteAuditIDFloor(tx, auditIDFloor)
+		floor, err := restoredAuditIDFloor(tx, auditIDFloor, ckptKey)
+		if err != nil {
+			return err
+		}
+		return raiseSQLiteAuditIDFloor(tx, floor)
 	})
 	if loadErr == nil {
 		loadErr = targetDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error

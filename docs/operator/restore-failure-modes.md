@@ -239,6 +239,10 @@ installed. Do not delete the journal and start the server on the files as they a
   fails the command but does not undo the restore: the restored data is in place, and
   the archive is the thing to investigate
   ([audit-chain-break-runbook.md](audit-chain-break-runbook.md)).
+- Every restore moves the restored `audit_events` id past the archive's retention anchor
+  (to its RowID-1 at least), with or without `--allow-rollback`. An archive whose audit
+  table a purge emptied holds the anchor but no row; without the floor the restore's own
+  events started again at #1, below the anchor, and read `BROKEN`.
 
 ## SQLite and PostgreSQL compared
 
