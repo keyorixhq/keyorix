@@ -100,10 +100,12 @@ contributors.
 by one person, Andrei Beshkov, using Claude Code AI coding sessions under
 his direct, same-day supervision — he reviews and signs off on what merges;
 there is no separate human reviewer today. This is verifiable, not asserted:
-of the last 1000 commits on `main`, 939 are authored by Andrei Beshkov and
-61 by `dependabot[bot]` (`git log --format='%an' -1000 | sort | uniq -c`) —
-every human-authored commit in that window is his; there is no second
-human account in the history to review against. `CODEOWNERS` names him as the designated reviewer for every
+on 2026-12-11, of the last 1000 commits on `main`, 999 are authored by
+Andrei Beshkov (998 under that name, 1 under `Andrei`) and 1 by
+`dependabot[bot]` (`git log origin/main --format='%an' -1000 | sort | uniq -c`;
+the counts move with every merge, run the command for today's) — every
+human-authored commit in that window is his; there is no second human
+account in the history to review against. `CODEOWNERS` names him as the designated reviewer for every
 security-sensitive path listed above.
 
 **A human second reviewer for crypto/auth/audit changes is a stated goal,
@@ -130,8 +132,10 @@ documents drifting out of sync on the same list.
 
 **In place.** Per-PR/weekly bounded fuzzing plus a continuous-discovery rig
 on dedicated infrastructure; harness quality gates (reach/coverage-delta,
-rediscovery); 93 declared `FuzzXxx` targets as of `testing.md`'s writing,
-bidirectionally checked against `scripts/fuzzing/targets.d/` by CI. Full
+rediscovery); 462 target files in `scripts/fuzzing/targets.d/` and 471
+`func Fuzz` declarations on 2026-12-11 (the count grows; `testing.md` §2 and
+the staleness check own the list), bidirectionally checked against
+`scripts/fuzzing/targets.d/` by CI. Full
 detail: [`testing.md`](testing.md) §2.
 
 **Embargo handling (in place).** Per `testing.md`'s own positioning note:
