@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -88,14 +87,10 @@ func oracleRolledBackRestore(t *testing.T, w *roundTripWorld, pgBaseDSN string, 
 	_, _, outB, err := backupTables(t, archiveB)
 	require.NoError(t, err, "[%s] backup of archive B: %s", w.backend, outB)
 
-	// Not t.TempDir(): during seed replay its path holds a '#' ("seed#0"),
-	// which the restore's read-only open of the destination database reads as a
-	// URI fragment, silently skipping check (a)
-	// (docs/findings/2026-12-11-FINDING-restore-guards-skip-hash-db-path.md).
-	hostDir, err := os.MkdirTemp("", "rollback-host-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(hostDir) })
-	require.False(t, strings.ContainsAny(hostDir, "#?%"), "test premise: TMPDIR must not hold URI metacharacters: %s", hostDir)
+	// During seed replay this path holds a '#' ("seed#0"). This oracle does not
+	// guard the handling of such a path (the witness file refuses (a) even when
+	// the destination database is misread); restore_uri_metachar_path_test.go does.
+	hostDir := t.TempDir()
 	out, err := restoreIntoDir(t, w.backend, pgBaseDSN, hostDir, archiveB)
 	require.NoError(t, err, "[%s] restore of archive B onto a new host: %s", w.backend, out)
 	hostCfgPath := configPathFlag
