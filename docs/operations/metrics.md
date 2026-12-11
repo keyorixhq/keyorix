@@ -28,6 +28,7 @@ Served at: server `GET /metrics` (unauthenticated; keep inside your perimeter)
 | `keyorix_breakglass_degraded_activations_total` | counter | - | Count of break-glass activations committed while the audit log refused their rows (recorded as owed, short expiry, review mandatory). |
 | `keyorix_db_pool_connections` | gauge | `pool`, `state` | Open database connections in a pool, by pool and state (in_use\|idle). in_use close to keyorix_db_pool_max_connections means callers are queueing for a connection. |
 | `keyorix_db_pool_max_connections` | gauge | `pool` | Configured maximum open connections of a pool (0 = unlimited). |
+| `keyorix_db_pool_too_many_clients_total` | counter | - | Connection attempts PostgreSQL refused with SQLSTATE 53300 (too many clients): the replicas' pools together exceed max_connections minus superuser_reserved_connections. Any increase means requests that needed a new connection are failing; see docs/SIZING.md, PostgreSQL connection budget for multiple replicas. |
 | `keyorix_db_pool_wait_seconds_total` | counter | `pool` | Total time callers spent waiting for a free connection in a pool; rate() of it is the average number of goroutines blocked on the pool. |
 | `keyorix_db_pool_wait_total` | counter | `pool` | Number of times a caller had to wait for a free connection in a pool. |
 | `keyorix_grpc_request_duration_seconds_total` | counter | - | Cumulative gRPC unary handler time in seconds; divide its rate by the request rate for average latency. |

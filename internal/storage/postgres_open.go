@@ -51,7 +51,7 @@ func openPostgresSQLDB(d *config.DatabaseConfig) (*sql.DB, *pgx.ConnConfig, erro
 	if afterConnect := postgresAfterConnect(cc); afterConnect != nil {
 		opts = append(opts, stdlib.OptionAfterConnect(afterConnect))
 	}
-	return stdlib.OpenDB(*cc, opts...), cc, nil
+	return openClassifiedSQLDB(*cc, opts...), cc, nil
 }
 
 // postgresAfterConnect is the per-connection setup every pool opened from cc

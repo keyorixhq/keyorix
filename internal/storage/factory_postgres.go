@@ -258,7 +258,13 @@ func warnPostgresPoolHeadroom(db *gorm.DB, dbCfg *config.DatabaseConfig, replica
 	if err := db.Raw("SELECT current_setting('superuser_reserved_connections')::int").Scan(&reserved).Error; err != nil {
 		return
 	}
-	if msg := postgresPoolHeadroomWarning(effectiveMaxOpenConns(db, dbCfg), dbCfg.NativeReadPoolMax, replicas, maxConn, reserved); msg != "" {
+	maxOpen := effectiveMaxOpenConns(db, dbCfg)
+	currentPoolBudget.Store(&poolBudget{
+		perReplica: maxOpen + extraPoolsSize(maxOpen, dbCfg.NativeReadPoolMax),
+		replicas:   max(replicas, 1),
+		usable:     maxConn - reserved,
+	})
+	if msg := postgresPoolHeadroomWarning(maxOpen, dbCfg.NativeReadPoolMax, replicas, maxConn, reserved); msg != "" {
 		log.Print(msg)
 	}
 }
@@ -286,11 +292,28 @@ func postgresPoolHeadroomWarning(maxOpen, nativeReadPoolMax, replicas, maxConnec
 }
 
 // poolBudgetFixes is the remedy text shared by the startup warning and the runtime
-// 53300 log line, so the two never give different advice.
+// 53300 log line, so the two never give different advice. usable is the server's
+// usable slots, 0 when they are not known.
 func poolBudgetFixes(usable int) string {
-	return fmt.Sprintf("Fix it one of two ways: lower storage.database.max_open_conns (and native_read_pool_max) so that "+
-		"(replicas x per-replica connections) plus headroom for admin, psql and backup sessions stays at or below the "+
-		"server's usable slots (%d here), or raise max_connections on the Postgres server.", usable)
+	slots := "the server's usable slots (max_connections minus superuser_reserved_connections)"
+	if usable > 0 {
+		slots = fmt.Sprintf("the server's usable slots (%d here)", usable)
+	}
+	return "Fix it one of two ways: lower storage.database.max_open_conns (and native_read_pool_max) so that " +
+		"(replicas x per-replica connections) plus headroom for admin, psql and backup sessions stays at or below " +
+		slots + ", or raise max_connections on the Postgres server. See docs/SIZING.md, \"PostgreSQL connection " +
+		"budget for multiple replicas\"."
+}
+
+// budgetSummary names the three numbers of the budget: connections per replica,
+// declared replicas and the server's usable slots (0: not known).
+func budgetSummary(perReplica, replicas, usable int) string {
+	s := fmt.Sprintf("This replica's pools open up to %d connections, with %d replica(s) declared (security."+
+		"auth_rate_limit_fallback.replicas) that is %d in total", perReplica, replicas, perReplica*replicas)
+	if usable > 0 {
+		return s + fmt.Sprintf(", against %d usable server slots.", usable)
+	}
+	return s + "."
 }
 
 // extraPoolsSize is the most connections the pools beside the request pool open
