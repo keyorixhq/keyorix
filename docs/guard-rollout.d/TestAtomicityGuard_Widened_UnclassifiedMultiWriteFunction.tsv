@@ -1,0 +1,1 @@
+TestAtomicityGuard_Widened_UnclassifiedMultiWriteFunction	internal/core/guards	#5334	new scan root (any receiver type, helper-followed writes, internal/core subpackages, server/admin); report-only until its first green nightly on main
