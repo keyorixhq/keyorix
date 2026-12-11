@@ -8,6 +8,13 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
+func (hs *HookStore) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
+	if hk := hs.h.GetUserByEmail; hk != nil {
+		return hk(hs.Storage, ctx, email)
+	}
+	return hs.Storage.GetUserByEmail(ctx, email)
+}
+
 func (hs *HookStore) GetUser(ctx context.Context, id uint) (*models.User, error) {
 	if hk := hs.h.GetUser; hk != nil {
 		return hk(hs.Storage, ctx, id)
@@ -34,6 +41,13 @@ func (hs *HookStore) LockUserForUpdate(ctx context.Context, id uint) (*models.Us
 		return hk(hs.Storage, ctx, id)
 	}
 	return hs.Storage.LockUserForUpdate(ctx, id)
+}
+
+func (hs *HookStore) SetAccountStateIfMatches(ctx context.Context, id uint, fromState string, toState string, updatedAt time.Time) (bool, error) {
+	if hk := hs.h.SetAccountStateIfMatches; hk != nil {
+		return hk(hs.Storage, ctx, id, fromState, toState, updatedAt)
+	}
+	return hs.Storage.SetAccountStateIfMatches(ctx, id, fromState, toState, updatedAt)
 }
 
 func (hs *HookStore) SetAccountState(ctx context.Context, id uint, state string, updatedAt time.Time) error {

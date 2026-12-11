@@ -4,7 +4,9 @@
 // session is confined to change-password, which needs a current password nobody
 // knows (#3655). The clear is scoped to accounts whose credential the IdP owns:
 // a local-password account keeps the restriction, and a suspended, deprovisioned
-// or locked account stays blocked.
+// or locked account stays blocked. The clear is a conditional write: a state that
+// moved meanwhile decides (CAS miss), and it commits with its audit row or not at
+// all (ADR-112 Amendment 9).
 package core
 
 import (
@@ -14,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,9 +102,81 @@ func countAuditEvents(t *testing.T, c *KeyorixCore, eventType string) int {
 	return len(events)
 }
 
+// firstLoginFaults are the suite's injected faults: an audit outage for one
+// event type, and a one-shot step that runs right after the login's email lookup
+// returned (resolveSSOUser), i.e. between the read the login gates judge and the
+// conditional clear, committed outside any transaction like a concurrent admin
+// write. casMisses counts conditional writes that matched nothing.
+type firstLoginFaults struct {
+	outage auditOutage
+
+	mu             sync.Mutex
+	afterEmailRead func(ctx context.Context, next storage.Storage, u *models.User)
+	misses         int
+}
+
+func (f *firstLoginFaults) onEmailRead(step func(ctx context.Context, next storage.Storage, u *models.User)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.afterEmailRead = step
+}
+
+func (f *firstLoginFaults) casMisses() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.misses
+}
+
+func (f *firstLoginFaults) wrap(inner storage.Storage) storage.Storage {
+	return hooked(inner, &storeHooks{
+		WrapTx: true,
+		LogAuditEvent: func(next storage.Storage, ctx context.Context, e *models.AuditEvent) error {
+			if f.outage.refuse(e) {
+				return fmt.Errorf("fault-injected: %s audit write failed", e.EventType)
+			}
+			return next.LogAuditEvent(ctx, e)
+		},
+		LogAuditEventWithAccessLog: func(next storage.Storage, ctx context.Context, e *models.AuditEvent, l *models.SecretAccessLog) error {
+			if f.outage.refuse(e) {
+				return fmt.Errorf("fault-injected: %s audit write failed", e.EventType)
+			}
+			return next.LogAuditEventWithAccessLog(ctx, e, l)
+		},
+		GetUserByEmail: func(next storage.Storage, ctx context.Context, email string) (*models.User, error) {
+			u, err := next.GetUserByEmail(ctx, email)
+			f.mu.Lock()
+			step := f.afterEmailRead
+			f.afterEmailRead = nil
+			f.mu.Unlock()
+			if err == nil && step != nil {
+				step(ctx, next, u)
+			}
+			return u, err
+		},
+		SetAccountStateIfMatches: func(next storage.Storage, ctx context.Context, id uint, from, to string, at time.Time) (bool, error) {
+			matched, err := next.SetAccountStateIfMatches(ctx, id, from, to, at)
+			if err == nil && !matched {
+				f.mu.Lock()
+				f.misses++
+				f.mu.Unlock()
+			}
+			return matched, err
+		},
+	})
+}
+
+func sessionsOf(t *testing.T, c *KeyorixCore, id uint) int {
+	t.Helper()
+	ss, err := c.storage.ListSessionsByUser(context.Background(), id)
+	require.NoError(t, err)
+	return len(ss)
+}
+
 // runSCIMSSOFirstLoginSuite is the backend-independent body, run on SQLite and
-// on PostgreSQL.
-func runSCIMSSOFirstLoginSuite(t *testing.T, c *KeyorixCore) {
+// on PostgreSQL, over inner wrapped with the suite's faults.
+func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
+	f := &firstLoginFaults{}
+	c := NewKeyorixCore(f.wrap(inner))
 	seedDefaultCatalog(t, c)
 	ctx := context.Background()
 	h := newSCIMSSOHarness(t, c)
@@ -164,11 +239,103 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, c *KeyorixCore) {
 		assert.Nil(t, session)
 		assert.Equal(t, AccountDeprovisioned, accountStateOf(t, c, u.ID))
 	})
+
+	t.Run("scim user first SAML login clears pending_first_login", func(t *testing.T) {
+		u, err := c.ProvisionSCIMUser(ctx, 0, "saml-ada", "Ada", "saml-ada@x.io", "ext-saml-ada", true)
+		require.NoError(t, err)
+		require.Equal(t, AccountPendingFirstLogin, accountStateOf(t, c, u.ID))
+		before := countAuditEvents(t, c, EventSCIMFirstLoginCompleted)
+
+		session, user, err := h.samlLogin("corp|saml-ada", "saml-ada@x.io", "203.0.113.7")
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, u.ID, user.ID)
+		assert.Equal(t, AccountActive, accountStateOf(t, c, u.ID))
+		assert.False(t, AccountRestricted(user.AccountState))
+		assert.Equal(t, before+1, countAuditEvents(t, c, EventSCIMFirstLoginCompleted))
+	})
+
+	t.Run("CAS miss: account suspended after the login read it is refused", func(t *testing.T) {
+		u, err := c.ProvisionSCIMUser(ctx, 0, "cas-sus", "Cas", "cas-sus@x.io", "ext-cas-sus", true)
+		require.NoError(t, err)
+		before, missesBefore := countAuditEvents(t, c, EventSCIMFirstLoginCompleted), f.casMisses()
+		f.onEmailRead(func(ctx context.Context, next storage.Storage, got *models.User) {
+			require.Equal(t, u.ID, got.ID)
+			require.NoError(t, next.SetAccountState(ctx, got.ID, AccountSuspended, time.Now()))
+		})
+
+		session, _, err := h.login("okta|cas-sus", "cas-sus@x.io")
+		require.Error(t, err)
+		assert.Nil(t, session)
+		assert.Equal(t, missesBefore+1, f.casMisses(), "premise: the gates passed on the stale read and the conditional clear missed")
+		assert.Equal(t, AccountSuspended, accountStateOf(t, c, u.ID), "the fresh state decides; the clear must not overwrite it")
+		assert.Equal(t, before, countAuditEvents(t, c, EventSCIMFirstLoginCompleted), "nothing changed, so no row")
+		assert.Zero(t, sessionsOf(t, c, u.ID))
+	})
+
+	t.Run("CAS miss: account activated meanwhile logs in without a first-login row", func(t *testing.T) {
+		u, err := c.ProvisionSCIMUser(ctx, 0, "cas-act", "Cas", "cas-act@x.io", "ext-cas-act", true)
+		require.NoError(t, err)
+		before, missesBefore := countAuditEvents(t, c, EventSCIMFirstLoginCompleted), f.casMisses()
+		f.onEmailRead(func(ctx context.Context, next storage.Storage, got *models.User) {
+			require.NoError(t, next.SetAccountState(ctx, got.ID, AccountActive, time.Now()))
+		})
+
+		session, user, err := h.login("okta|cas-act", "cas-act@x.io")
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, missesBefore+1, f.casMisses(), "premise: the conditional clear missed")
+		assert.Equal(t, AccountActive, user.AccountState, "the returned user carries the fresh state")
+		assert.Equal(t, AccountActive, accountStateOf(t, c, u.ID))
+		assert.Equal(t, before, countAuditEvents(t, c, EventSCIMFirstLoginCompleted), "the login changed no state, so no first-login row")
+	})
+
+	t.Run("audit log unavailable: no state change without its row, retry applies it", func(t *testing.T) {
+		u, err := c.ProvisionSCIMUser(ctx, 0, "outage", "Out", "outage@x.io", "ext-outage", true)
+		require.NoError(t, err)
+		before := countAuditEvents(t, c, EventSCIMFirstLoginCompleted)
+		f.outage.arm(EventSCIMFirstLoginCompleted)
+
+		session, _, err := h.login("okta|outage", "outage@x.io")
+		require.Positive(t, f.outage.fired(), "premise: the login tried to write %s", EventSCIMFirstLoginCompleted)
+		require.ErrorIs(t, err, ErrMutationAuditUnavailable, "ADR-112 Amendment 9: a grant whose row is refused is refused")
+		assert.Nil(t, session)
+		assert.Equal(t, AccountPendingFirstLogin, accountStateOf(t, c, u.ID), "the state change rolls back with its refused row")
+		assert.Equal(t, before, countAuditEvents(t, c, EventSCIMFirstLoginCompleted))
+		assert.Zero(t, sessionsOf(t, c, u.ID))
+
+		f.outage.arm("")
+		session, _, err = h.login("okta|outage", "outage@x.io")
+		require.NoError(t, err, "the retry applies the change once the audit log accepts the row")
+		require.NotNil(t, session)
+		assert.Equal(t, AccountActive, accountStateOf(t, c, u.ID))
+		assert.Equal(t, before+1, countAuditEvents(t, c, EventSCIMFirstLoginCompleted))
+	})
+
+	t.Run("locked scim user stays blocked and pending", func(t *testing.T) {
+		c.SetLoginLockoutPolicy(LoginLockoutPolicy{Enabled: true, MaxAttempts: 3, Window: 15 * time.Minute, BaseCooldown: 5 * time.Minute, MaxCooldown: time.Hour})
+		t.Cleanup(func() { c.SetLoginLockoutPolicy(LoginLockoutPolicy{}) })
+		u, err := c.ProvisionSCIMUser(ctx, 0, "locked", "Lock", "locked@x.io", "ext-locked", true)
+		require.NoError(t, err)
+		for range 3 {
+			_, _, lerr := c.Login(ctx, &LoginRequest{Username: u.Username, Password: "Wr0ng-Password-Guess!", UserAgent: "ua", IPAddress: "1.2.3.4"})
+			require.Error(t, lerr)
+		}
+		require.True(t, c.loginLocked(mustGetUser(t, c, u.ID)), "premise: the failed local logins locked the account")
+		before := countAuditEvents(t, c, EventSCIMFirstLoginCompleted)
+
+		session, _, err := h.login("okta|locked", "locked@x.io")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "locked")
+		assert.Nil(t, session)
+		assert.Equal(t, AccountPendingFirstLogin, accountStateOf(t, c, u.ID), "a locked account must not be cleared by an IdP login")
+		assert.Equal(t, before, countAuditEvents(t, c, EventSCIMFirstLoginCompleted))
+		assert.Zero(t, sessionsOf(t, c, u.ID))
+	})
 }
 
 func TestSCIMUserFirstSSOLogin_ClearsPendingFirstLogin(t *testing.T) {
-	c := newPreFixOrderingCore(t)
-	runSCIMSSOFirstLoginSuite(t, c)
+	runSCIMSSOFirstLoginSuite(t, newPreFixOrderingCore(t).storage)
 }
 
 func TestSCIMUserFirstSSOLogin_ClearsPendingFirstLogin_Postgres(t *testing.T) {
@@ -177,5 +344,5 @@ func TestSCIMUserFirstSSOLogin_ClearsPendingFirstLogin_Postgres(t *testing.T) {
 	require.NoError(t, i18n.Initialize(&config.Config{
 		Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"},
 	}))
-	runSCIMSSOFirstLoginSuite(t, NewKeyorixCore(store.NewLocalStorage(db)))
+	runSCIMSSOFirstLoginSuite(t, store.NewLocalStorage(db))
 }
