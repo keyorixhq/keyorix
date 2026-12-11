@@ -170,12 +170,15 @@ incident; incident response.
   signed checkpoint, and no off-host anchor by default).
 - **SIEM forwarding** — Splunk HEC, Datadog, generic webhook push connectors,
   plus a cursor-paginated pull export, so an operator's own detection tooling
-  receives events in near-real-time rather than relying on Keyorix's own UI.
+  can receive events outside Keyorix's own UI. Push is best effort: a bounded
+  queue can drop events when full (`audit.siem.spool_dir` keeps them on disk),
+  so alert on `keyorix_siem_forwards_total{outcome=~"failed|dropped"}`
+  ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)).
 - **A published, timed remediation commitment for vulnerabilities Keyorix
   itself introduces** — acknowledge within 48 hours, initial assessment within
   7 days, a fix within 90 days for all severities, with a 1-week advance
-  notice and a same-day advisory for High/Critical findings (ADR-104; see
-  [`../SECURITY.md`](../SECURITY.md) once updated to carry this table).
+  notice and a same-day advisory for High/Critical findings (ADR-104; the
+  table is in [`../../SECURITY.md`](../../SECURITY.md)).
 
 **Status:** Shipped.
 
@@ -192,10 +195,13 @@ substitute for the *customer's own* change-management process for how they
 deploy and upgrade Keyorix in their environment.
 
 **Keyorix provides (as vendor-side evidence):**
-- 11 required CI status checks gating every merge — `govulncheck`, `gosec`,
-  `golangci-lint`, `go test -race`, `go vet`, `gitleaks`, `CodeQL`, `checkov`,
-  `go-licenses`, fuzz-target-staleness, DCO sign-off (full list and hardening
-  log: [`SECURITY-VERIFICATION.md`](./SECURITY-VERIFICATION.md)).
+- 18 required status-check contexts in the `main` ruleset, as
+  [`../security/SDLC.md`](../security/SDLC.md#branch-protection) lists them
+  (the ruleset itself is read from GitHub, not from this repository); the
+  tools behind them include `govulncheck`, `gosec`, `golangci-lint`,
+  `go test -race`, `go vet`, `gitleaks`, `go-licenses`, fuzz-target
+  staleness and DCO sign-off (tool list and hardening log:
+  [`SECURITY-VERIFICATION.md`](./SECURITY-VERIFICATION.md)).
 - **CODEOWNERS** designates the required reviewer for cryptography,
   auth/authz/RBAC core, HTTP/gRPC middleware, database migrations, and the
   CI/CD pipeline itself. **Not currently enforced as a GitHub branch-
