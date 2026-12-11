@@ -21,17 +21,9 @@
   `TestSCIMListAndFind_ExcludeSSOClaimedAccounts`);
   `scim_provision_reserved_externalid_test.go:TestProvisionSCIMUser_RejectsReservedSSOExternalID`;
   `scim_sso_link_keeps_scim_external_id_test.go:TestSCIM_SCIMCreatedThenSSOLinkedStaysManaged`.
-  **Not covered** (SCIM group writes other than member adds, and group responses, are NOT
-  ownership-gated): group member removal (PATCH remove, PUT with a member set that leaves an
-  account out) and group rename apply to any member and any group, native included, with
-  only the last-admin guard (SCIM-5); `DeleteGroup` deletes any group, native included, and
-  its members lose the group's roles (matrix rows `groupPatchRemoveMember` and
-  `groupReplaceDropsMember` pin the removals as allowed for every kind; `DeleteGroup` is
-  exempted; open follow-up #5370). The group reads (`ListGroups`, `GetGroup`) render every
-  member's id and email, native members included (`toSCIMGroup`; reads exempted in the
-  matrix, open follow-up #5363). The PATCH response, and the PUT response (and a PATCH
-  `replace members`, which goes through `ReplaceSCIMGroup`), render every member they
-  leave, native members included: a PUT keeps an existing native member it names, because
-  only adds are filtered (matrix rows `groupReplaceKeepsMemberRendersIt` and
-  `groupPatchReplaceKeepsMemberRendersIt` pin this for every kind, #5363). POST responses
-  carry only SCIM-managed members (a new group from filtered adds).
+  **Not covered** (group-level ownership; groups carry no SCIM-origin marker yet, #5370):
+  group rename (PUT/PATCH `displayName`) applies to any group, native included; `DeleteGroup`
+  deletes any group, native included, and its members lose the group's roles (exempted in
+  the matrix); `ListGroups`/`GetGroup` still list and read native groups themselves, and a
+  SCIM-managed account can be added to a native group. Only the last-admin guard (SCIM-5)
+  applies to those. Group MEMBERS are gated: INV-CORE-scim-group-members-ownership-gated.

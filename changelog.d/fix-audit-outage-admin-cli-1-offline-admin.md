@@ -1,0 +1,9 @@
+### Security
+- **`keyorix-server admin recover-admin` recovers an admin only with its audit record.** `admin.recover_admin` is now written in the reset's own transaction, as `reset-mfa` already did. If the audit log refuses it, nothing is reset and no one-time password is printed. Before, the reset committed first and the row was written afterwards, best effort.
+- **`keyorix-server admin recovery-key rotate` stores a new key only with its audit record.** The new verifier and `admin.recovery_key.generated`/`rotated` commit in one transaction. If the row is refused, the previous recovery key stays valid, the new key's sheet or file is destroyed, and the command fails.
+- **`keyorix-server admin backup` keeps an archive only with its audit record.** `admin.backup_created` is now strict. It is still written right after the snapshot, so an archive never contains its own event. If it is refused, the archive is removed and the command fails, instead of printing a note.
+- **`keyorix-server admin audit export-checkpoint-key` writes the key file only after its audit record.** If `admin.audit_checkpoint_key_exported` is refused, no file is written.
+- **The first-admin bootstrap (`POST /system/init`) creates the admin only with its audit records.** `user.created` and `project.created` are the last writes of the bootstrap transaction. If either is refused, there is no admin, project or `system_initialized` marker, the bootstrap token stays usable, and the API answers 503 `audit_unavailable`.
+
+### Testing
+- New audit-outage tests run on SQLite, with PostgreSQL twins under `KEYORIX_TEST_PG_DSN`: `TestPerformRecoverAdmin_AuditOutage_GrantsNothing`, `TestRotateRecoveryKey_AuditOutage_StoresNothing`, `TestAdminBackup_AuditOutage_NoArchive`, `TestExportCheckpointKey_AuditOutage_WritesNoFile` and `TestBootstrapSystem_AuditOutage_InitializesNothing`. The bootstrap fixtures that had no `audit_events` table now create one.

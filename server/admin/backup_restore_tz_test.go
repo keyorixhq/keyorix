@@ -163,8 +163,8 @@ func auditRowWithID(rows []string, marker string) string {
 
 func requireSameRows(t *testing.T, src, dst map[string][]string) {
 	t.Helper()
-	require.Len(t, src["audit_events"], seededAuditRows+2,
-		"expected the seeded rows, the first tick's state marker and the backup's own event in the source")
+	require.Len(t, src["audit_events"], seededAuditRows+3,
+		"expected the seeded rows, the fixture's admin.init event, the first tick's state marker and the backup's own event in the source")
 	for table, srcRows := range src {
 		if restoreRewrittenTables[table] {
 			continue

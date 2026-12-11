@@ -130,11 +130,36 @@ func (c *KeyorixCore) PlaceLegalHold(ctx context.Context, actorID uint, reason s
 }
 
 // legalHoldLockKey is the in-transaction named lock ordering a hold's placement
-// against the audit-log retention purge (PurgeAuditLogs): each takes it first in its
-// transaction, so on PostgreSQL the purge's hold check cannot run between a
-// placement's insert and its commit. On SQLite every write transaction is already
-// serialized (BEGIN IMMEDIATE), and the lock is a no-op there.
+// against every hard-delete that checks the hold inside its own transaction
+// (refuseUnderLegalHoldInTx): each takes it first in its transaction, so on
+// PostgreSQL a purge's hold check cannot run between a placement's insert and its
+// commit. On SQLite every write transaction is already serialized (BEGIN
+// IMMEDIATE), and the lock is a no-op there.
 const legalHoldLockKey = "legal-hold"
+
+// refuseUnderLegalHoldInTx is the authoritative hold check of a hard-delete that
+// runs in tx: it takes legalHoldLockKey, then reads the hold through tx, and
+// refuses when a hold is active or its status cannot be confirmed (fail SAFE).
+// Call it as the first statement of the transaction, before any delete.
+// PlaceLegalHold takes the same lock before its insert, so on PostgreSQL (READ
+// COMMITTED) a placement either committed before the read below (which sees it)
+// or waits until this transaction has committed: no hold can commit between this
+// check and the deletes that follow it in tx. Callers: PurgeAuditLogs,
+// PurgeExpiredSoftDeletes, PurgeExpiredComplianceRecords, RemoveExpiredRoleGrants,
+// RemoveExpiredShares (INV-CORE-legal-hold-place-ordered-against-audit-purge).
+func refuseUnderLegalHoldInTx(ctx context.Context, tx storage.Storage) error {
+	if err := lockNamedKeysInTxOn(ctx, tx, legalHoldLockKey); err != nil {
+		return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
+	}
+	hold, err := tx.GetActiveLegalHold(ctx)
+	if err != nil {
+		return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
+	}
+	if hold != nil {
+		return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+	}
+	return nil
+}
 
 // LiftLegalHold releases the active hold so the purge jobs resume. Refuses if no
 // hold is active. actorID is the lifting admin.
