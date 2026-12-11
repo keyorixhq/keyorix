@@ -1207,7 +1207,7 @@ export const AdminPage: React.FC = () => {
         // pre-checking before they arrive would pre-check a role held only in a project,
         // and the global save would then grant it (#5309).
         if (userRolesData && membershipsData && allRoles && activeModal?.type === 'roles') {
-            const rolesById = new Map(((allRoles as any[]) ?? []).map((r) => [r.id as number, r]));
+            const rolesById = new Map((allRoles as any[]).map((r) => [r.id as number, r]));
             setSelectedRoleIds(
                 new Set(
                     userRolesData
@@ -1234,7 +1234,7 @@ export const AdminPage: React.FC = () => {
         // project-tier ones are left out so the save cannot be refused on them, and
         // any- or global-scope ones so the save cannot grant them install-wide (#5309).
         const projectOnlyIds = new Set(
-            ((allRoles as any[]) ?? [])
+            (allRoles as any[])
                 .filter((r) => isProjectTierRole(r) || isProjectHeldWideRole(r, projectHeldNames))
                 .map((r) => r.id as number)
         );
