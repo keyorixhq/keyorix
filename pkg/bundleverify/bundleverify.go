@@ -31,12 +31,12 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/keyorixhq/keyorix/pkg/releasever"
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
@@ -841,47 +841,15 @@ func readNamedEntry(tr *tar.Reader, want string) ([]byte, error) {
 	return b, nil
 }
 
-// parseVersion accepts a "vX.Y.Z" (or "X.Y.Z") release version, ignoring any pre-release
-// or build metadata, and returns its numeric components.
-func parseVersion(v string) ([3]int, error) {
-	var out [3]int
-	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if i := strings.IndexAny(s, "-+"); i >= 0 {
-		s = s[:i]
-	}
-	parts := strings.Split(s, ".")
-	if len(parts) != 3 {
-		return out, fmt.Errorf("not a vMAJOR.MINOR.PATCH version")
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, fmt.Errorf("invalid version component %q", p)
-		}
-		out[i] = n
-	}
-	return out, nil
+// parseVersion accepts a "vX.Y.Z[-PRERELEASE][+BUILD]" (or unprefixed) release version.
+func parseVersion(v string) (releasever.Version, error) {
+	return releasever.Parse(v)
 }
 
-// compareVersions returns -1, 0, or 1 for a<b, a==b, a>b over vX.Y.Z versions.
+// compareVersions returns -1, 0, or 1 for a<b, a==b, a>b by SemVer 2.0.0 precedence, so a
+// pre-release orders below the final release of the same number (releasever.Compare).
 func compareVersions(a, b string) (int, error) {
-	pa, err := parseVersion(a)
-	if err != nil {
-		return 0, err
-	}
-	pb, err := parseVersion(b)
-	if err != nil {
-		return 0, err
-	}
-	for i := range 3 {
-		if pa[i] != pb[i] {
-			if pa[i] < pb[i] {
-				return -1, nil
-			}
-			return 1, nil
-		}
-	}
-	return 0, nil
+	return releasever.CompareStrings(a, b)
 }
 
 // --- minimal local file-safety helpers ---
