@@ -99,3 +99,17 @@ func TestUnescape(t *testing.T) {
 	assert.Equal(t, `/end\04`, unescape(`/end\04`), "a truncated escape is kept")
 	assert.Equal(t, "/plain", unescape("/plain"))
 }
+
+// A relative dir cannot be matched against mount points: it is refused, not
+// answered as persistent because only "/" is a prefix of it.
+func TestCheck_RelativeDirFailsClosed(t *testing.T) {
+	for _, dir := range []string{"anchors", "./tmp", "", "../tmp/keys"} {
+		t.Run(dir, func(t *testing.T) {
+			f := Check([]byte(rootLine+emptyDirLine+pvcLine), dir)
+			require.NotNil(t, f)
+			assert.Equal(t, NotAbsolute, f.Kind)
+			assert.Equal(t, dir, f.MountPoint)
+			assert.Contains(t, f.What(), "not absolute")
+		})
+	}
+}

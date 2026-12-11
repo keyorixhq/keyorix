@@ -27,6 +27,9 @@ const (
 	// container under --rm or `docker rm -v`, and not carried over when the
 	// container is recreated.
 	AnonymousVolume
+	// NotAbsolute is a dir that is not an absolute path: no mount point can be
+	// matched against it, so it is refused rather than answered as persistent.
+	NotAbsolute
 )
 
 // Finding is the mount that holds a directory and why it is not persistent.
@@ -38,8 +41,11 @@ type Finding struct {
 
 // What names the kind of volume for an operator message.
 func (f *Finding) What() string {
-	if f.Kind == EmptyDir {
+	switch f.Kind {
+	case EmptyDir:
 		return "a Kubernetes emptyDir volume"
+	case NotAbsolute:
+		return "a path that is not absolute, so the volume that holds it cannot be determined and it is treated as one"
 	}
 	return "an anonymous container volume"
 }
@@ -60,8 +66,13 @@ type mountEntry struct {
 // Check returns the finding for dir (an absolute path, symlinks resolved by the
 // caller) or nil when the mount that holds it shows neither signature. The
 // mount that holds dir is the one with the longest mount point that is a path
-// prefix of dir; of several on the same point the last listed is on top.
+// prefix of dir; of several on the same point the last listed is on top. A dir
+// that is not absolute fails closed: a NotAbsolute finding with dir as its
+// MountPoint.
 func Check(mountinfo []byte, dir string) *Finding {
+	if !strings.HasPrefix(dir, "/") {
+		return &Finding{Kind: NotAbsolute, MountPoint: dir}
+	}
 	var best *mountEntry
 	for line := range strings.SplitSeq(string(mountinfo), "\n") {
 		f := strings.Fields(line)

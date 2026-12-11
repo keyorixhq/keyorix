@@ -26,3 +26,11 @@ func SetMountinfoForTest(t interface{ Cleanup(func()) }, read func() ([]byte, er
 	readMountinfo = read
 	t.Cleanup(func() { readMountinfo = prev })
 }
+
+// SetEvalSymlinksForTest replaces the symlink resolution of the mount check
+// until the test ends.
+func SetEvalSymlinksForTest(t interface{ Cleanup(func()) }, fn func(string) (string, error)) {
+	prev := evalSymlinks
+	evalSymlinks = fn
+	t.Cleanup(func() { evalSymlinks = prev })
+}
