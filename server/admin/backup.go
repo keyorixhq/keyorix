@@ -388,6 +388,11 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	}
 	// Before the archive file exists: a refusal must leave nothing behind.
 	// Read through the same snapshot as the rows the archive will hold.
+	// An archive holds only the tables this binary knows (F1): a database a
+	// newer binary migrated may hold more, which a restore would then lack.
+	if err := storage.RefuseSchemaNewerThanBinary(readDB, "admin backup"); err != nil {
+		return fmt.Errorf("%w; no archive was written", err)
+	}
 	if err := refuseBackupDEKBehindDatabase(readDB, own.dek); err != nil {
 		return err
 	}
