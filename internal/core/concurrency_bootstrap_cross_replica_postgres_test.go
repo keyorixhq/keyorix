@@ -48,7 +48,7 @@ func TestConcurrency_BootstrapSystem_CrossReplicaPostgres_ExactlyOneAdmin(t *tes
 		require.NoError(t, db.AutoMigrate(
 			&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
 			&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-			&models.Project{}, &models.Environment{}, &models.SystemMetadata{},
+			&models.Project{}, &models.Environment{}, &models.SystemMetadata{}, &models.AuditEvent{},
 		))
 		ls := localstore.NewLocalStorage(db)
 		c := NewKeyorixCore(ls)
