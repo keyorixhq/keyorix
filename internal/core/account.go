@@ -271,7 +271,7 @@ func (c *KeyorixCore) clearCachedTokens(hashes ...string) {
 func (c *KeyorixCore) evictUserSessionCache(ctx context.Context, userID uint) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: evictUserSessionCache panicked for user %d (best-effort, primary operation already succeeded): %v", userID, r)
+			log.Printf("SECURITY: evictUserSessionCache panicked for user %d (best-effort, primary operation already succeeded): %v", userID, panicText(r))
 		}
 	}()
 	// A listing failure (after one retry) evicts every cache entry of the user instead
@@ -351,7 +351,7 @@ func (c *KeyorixCore) resolveKeepSession(ctx context.Context, userID uint, keepS
 func (c *KeyorixCore) getKeepSession(ctx context.Context, token string) (s *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s, err = nil, fmt.Errorf("session lookup panicked: %v", r)
+			s, err = nil, fmt.Errorf("session lookup panicked: %v", panicText(r))
 		}
 	}()
 	return c.storage.GetSession(ctx, token)
@@ -372,7 +372,7 @@ func (c *KeyorixCore) deleteSessionsForUserAndEvict(ctx context.Context, userID,
 		if r := recover(); r != nil {
 			c.writeAuditEventFailedFull(ctx, EventSessionRevocationPanicked, &userID, nil, nil, "",
 				fmt.Sprintf("panic revoking sessions for user %d — sessions may not have been fully revoked, review manually", userID))
-			log.Printf("SECURITY: deleteSessionsForUserAndEvict panicked for user %d (best-effort, primary operation already succeeded): %v\n%s", userID, r, debug.Stack())
+			log.Printf("SECURITY: deleteSessionsForUserAndEvict panicked for user %d (best-effort, primary operation already succeeded): %v\n%s", userID, panicText(r), debug.Stack())
 			err = nil
 		}
 	}()
@@ -590,7 +590,7 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 func (c *KeyorixCore) revokePATsAfterPasswordChange(ctx context.Context, userID uint) (hashes []string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			hashes, err = nil, fmt.Errorf("PAT revocation panicked: %v", r)
+			hashes, err = nil, fmt.Errorf("PAT revocation panicked: %v", panicText(r))
 		}
 	}()
 	return c.storage.RevokeAllPersonalAccessTokensForUser(ctx, userID)
@@ -690,8 +690,8 @@ func (c *KeyorixCore) setPasswordResetRequiredAfterMatch(ctx context.Context, us
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: password-expiry gate write for user %d panicked after the credential matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			err = fmt.Errorf("%w: password-expiry state write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			err = fmt.Errorf("%w: password-expiry state write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
 	return c.storage.SetAccountState(ctx, userID, AccountPasswordResetRequired, now)

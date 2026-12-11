@@ -635,7 +635,7 @@ func (c *KeyorixCore) notifyMFAResetAdmins(ctx context.Context, title, msg strin
 	ids, err := func() (ids []uint, err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = fmt.Errorf("panic: %v", r)
+				err = fmt.Errorf("panic: %v", panicText(r))
 			}
 		}()
 		return c.globalAdminIDs(ctx)

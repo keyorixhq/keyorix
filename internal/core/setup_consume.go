@@ -153,8 +153,8 @@ func (c *KeyorixCore) completeValidSetupToken(ctx context.Context, tok *models.S
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: setup token %d completion panicked after the token was validated; "+
-				"refusing it like its error: %v\n%s", tok.ID, r, debug.Stack())
-			result, err = nil, refuseSetup(errSetupRefusedInternal, fmt.Errorf("%s: setup completion panicked: %v", i18n.T("ErrorStorageFailed", nil), r))
+				"refusing it like its error: %v\n%s", tok.ID, panicText(r), debug.Stack())
+			result, err = nil, refuseSetup(errSetupRefusedInternal, fmt.Errorf("%s: setup completion panicked: %v", i18n.T("ErrorStorageFailed", nil), panicText(r)))
 		}
 	}()
 	switch tok.Purpose {
@@ -210,8 +210,8 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 	// path's post-verdict error, answered like a dead token.
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: setup token %d consume panicked after the token was validated; refusing it like a dead token: %v\n%s", tok.ID, r, debug.Stack())
-			result, err = nil, fmt.Errorf("%w: %s: panicked: %v", ErrSetupPostVerdict, i18n.T("ErrorStorageFailed", nil), r)
+			log.Printf("SECURITY: setup token %d consume panicked after the token was validated; refusing it like a dead token: %v\n%s", tok.ID, panicText(r), debug.Stack())
+			result, err = nil, fmt.Errorf("%w: %s: panicked: %v", ErrSetupPostVerdict, i18n.T("ErrorStorageFailed", nil), panicText(r))
 		}
 	}()
 	if tok.SubjectUserID == nil {
@@ -731,8 +731,8 @@ func runInvitationAcceptStep(step string, fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: invitation accept: %s panicked after the account was created; undoing the accept: %v\n%s",
-				step, r, debug.Stack())
-			err = fmt.Errorf("%s: %s panicked: %v", i18n.T("ErrorStorageFailed", nil), step, r)
+				step, panicText(r), debug.Stack())
+			err = fmt.Errorf("%s: %s panicked: %v", i18n.T("ErrorStorageFailed", nil), step, panicText(r))
 		}
 	}()
 	return fn()
@@ -766,7 +766,7 @@ func (c *KeyorixCore) invitationAcceptLanded(ctx context.Context, invitationID u
 func (c *KeyorixCore) revertInvitationAcceptGrants(ctx context.Context, inv *models.ProjectInvitation, userID uint) (complete bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: invitation %d: reverting the grants of user %d panicked: %v\n%s", inv.ID, userID, r, debug.Stack())
+			log.Printf("SECURITY: invitation %d: reverting the grants of user %d panicked: %v\n%s", inv.ID, userID, panicText(r), debug.Stack())
 			c.auditProjectScopedFailed(ctx, eventInvitationRaceRevokeFailed, userID, inv.ProjectID,
 				fmt.Sprintf("reverting the grants made to user %d by invitation %d panicked — MANUAL CLEANUP REQUIRED", userID, inv.ID))
 			complete = false

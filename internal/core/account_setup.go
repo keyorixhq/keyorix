@@ -124,7 +124,7 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 	// with a re-authentication answer by both transports, so it gains nothing.
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: EndSetupSessionIfComplete: user %d: panicked (%v); the setup session was not ended", userID, r)
+			log.Printf("SECURITY: EndSetupSessionIfComplete: user %d: panicked (%v); the setup session was not ended", userID, panicText(r))
 			ended = false
 		}
 	}()

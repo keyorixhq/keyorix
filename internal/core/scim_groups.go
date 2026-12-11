@@ -161,8 +161,8 @@ func (c *KeyorixCore) readSCIMGroupState(ctx context.Context, tx storage.Storage
 func readBackAfterRevocation(read func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SCIM group read-back panicked after a member removal committed (the removal stands): %v\n%s", r, debug.Stack())
-			err = fmt.Errorf("%w: the read-back panicked: %v", ErrSCIMGroupStateUnavailable, r)
+			log.Printf("SCIM group read-back panicked after a member removal committed (the removal stands): %v\n%s", panicText(r), debug.Stack())
+			err = fmt.Errorf("%w: the read-back panicked: %v", ErrSCIMGroupStateUnavailable, panicText(r))
 		}
 	}()
 	if rerr := read(); rerr != nil {
