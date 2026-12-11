@@ -146,18 +146,25 @@ scripts/preflight.sh
    F2, F3). On main after v0.97.0 the pins are 8 lines in 6 files: `README.md` (the `git clone
    --branch` line), `QUICK_START.md` and `INSTALL-WITH-AI.md` (`V=`; the latter also a clone
    line), `docs/SELF_HOSTING.md` (clone line), `docs/operations/quickstart-60s.md` (`V=`) and
-   the two image lines of `docker-compose.yml`. Let the script find them:
+   the two image lines of `docker-compose.yml`. Move them with the script, then let the
+   checker confirm:
 
    ```sh
+   scripts/release/bump-pins.sh vX.Y.Z            # rewrites exactly the pins the checker checks, then runs it
    scripts/release/check-docs-version.sh vX.Y.Z   # every install-doc pin must equal the tag; lists each file:line that does not
    ```
-   It covers README, QUICK_START, INSTALL-WITH-AI, `docs/SELF_HOSTING.md`,
+   `bump-pins.sh` takes only `vMAJOR.MINOR.PATCH` (it refuses `0.98.0`, `v0.98` and `v0.98.0-rc1`
+   and touches nothing), rewrites only the version number inside a pin (the `v` prefix and the
+   `-airgap` image suffix stay; prose such as "checked in v0.97.0" is not a pin and is left
+   alone), is idempotent, works on macOS and Linux (perl, no `sed -i`) and exits non-zero if
+   the checker still finds a stale pin afterwards. Review `git diff` once: the intended result
+   is the 8 lines listed above. `scripts/release/bump-pins-selftest.sh` proves it on a copy of
+   the real docs (the checker fails for a new tag before the script and passes after).
+   The checker covers README, QUICK_START, INSTALL-WITH-AI, `docs/SELF_HOSTING.md`,
    `docs/operations/quickstart-60s.md` and the compose files; intentional exceptions go in
-   `scripts/release/docs-version-exceptions.txt` with a reason. Rehearsed on a scratch branch
-   (v0.97.0 to v0.98.0): it reports all 8 pins before the bump, 0 after bumping those 6
-   files; on macOS use `sed -i '' -E`, there is no bump script. It
-   checks versions only: also read the install commands in README and `QUICK_START.md` once
-   as a new user would.
+   `scripts/release/docs-version-exceptions.txt` with a reason (the script leaves those lines
+   alone too). It checks versions only: also read the install commands in README and
+   `QUICK_START.md` once as a new user would.
 4. **Refresh `server/default.pgo`** (`docs/pgo.md`, `scripts/pgo/refresh.sh`). Needs a
    load run: not done in the dry run (pending the bench host).
 5. Move the finished draft to `docs/releases/vX.Y.Z.md` (or whatever the notes become)
@@ -195,6 +202,22 @@ of Conformity, CE marking or signed update bundle). It does so for a hand-writte
 was run after the repack, so the failure itself was not reproduced here). Also put `node_modules/.bin` (cdxgen) and `$HOME/go/bin` on `PATH` for the
 `make` call itself (the command above does): without cdxgen the build compiles all 14
 binaries, then stops at the frontend SBOM with `could not find "cdxgen"`.
+
+**Native rehearsal (v0.98.0, macOS arm64, RELEASE-REHEARSAL-098-1).** `make release VERSION=v0.98.0`
+ran end to end on a Mac with no Docker and exited 0: 30 files in `dist/`, 29 lines in
+`checksums.txt`, all verified (`shasum -a 256 --check --quiet` from inside `dist/`),
+`keyorix --version` printing `v0.98.0`, `check-release-numbers.sh` OK and
+`binary-readback.sh sbom` OK on the server, airgap, CLI and migrate binaries (native and
+cross-compiled). Versions that worked: Go 1.27.4, Node 22.24.0, pnpm 11.19.0 (the `packageManager`
+pin in `web/package.json`; a newer pnpm on the Mac was not used), `cyclonedx-gomod` v1.10.0,
+cdxgen 12.9.3 from `npm ci --ignore-scripts`, with `node_modules/.bin` and the `cyclonedx-gomod`
+directory first on `PATH`. `deploy/trust/` holds no keys yet, so the run used a throwaway pair
+from `keyorix trust keygen`, kept outside the repo, passed as
+`TRUST_UPDATE_KEYS_FILE=... TRUST_LICENSE_KEYS_FILE=...`, and
+`binary-readback.sh keys BINARY THAT_DIR` confirmed the binary embeds exactly those keys. The
+rehearsal found one defect, fixed in `binary-readback.sh`: the CLI SBOM names the locally replaced
+root module by a git pseudo version, which the readback now compares by path only. Not covered
+natively (pending e2e VM): container images, cosign signing, kind.
 
 ```sh
 cd dist && sha256sum --check --quiet checksums.txt && cd ..   # macOS: shasum -a 256 --check --quiet

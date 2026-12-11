@@ -344,7 +344,8 @@ func TestStartAuditListIndexBuild_Postgres_CloseCancelsAndNextStartRebuilds(t *t
 	closed := make(chan error, 1)
 	go func() { closed <- ls.Close() }()
 	select {
-	case <-closed:
+	case err := <-closed:
+		require.NoError(t, err, "Close")
 	case <-time.After(20 * time.Second):
 		t.Fatal("Close did not cancel the background index build")
 	}

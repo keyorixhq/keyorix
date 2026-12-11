@@ -110,6 +110,11 @@
   with setup_token.consumed and account.setup_completed, after its owed credential
   revocation (INV-CORE-mixed-request-split;
   `TestCompletePasswordSetup_GrantRowRefused_LinkLiveAndNothingGranted`).
+  Since FIX-AUDIT-OUTAGE-ADMIN-CLI-1 item 3 (G9) the first-admin bootstrap
+  (`BootstrapSystem`) writes `user.created` and `project.created` as the last writes of its
+  transaction: a refused row leaves no admin, no default project and no `system_initialized`
+  marker, the bootstrap token stays armed, and the REST `InitSystem` handler answers 503 `audit_unavailable`
+  (`TestBootstrapSystem_AuditOutage_InitializesNothing`, SQLite and the Postgres twin).
   **Not covered**: the rows the inventory's "Remaining" section lists with a
   reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
   whole, MFA/WebAuthn credential lifecycle and step-up); a new grant path that does not use
