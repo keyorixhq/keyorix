@@ -323,3 +323,14 @@ changed (it was `500 InternalError` / gRPC `Internal`). The federated Connect re
 |---|---|---|---|
 | Secret value read: `GET /secrets/{id}?include_value=true`, `GET /secrets/value`, gRPC `GetSecretValue` (G10) | `LogSecretReadWithProject` | `secret.read` + access-log `read` | audit before disclosure: a refused row withholds the value (`ErrValueReadUnrecorded` + `ErrMutationAuditUnavailable`, `503 audit_unavailable`) |
 | Template render, secret copy (reach the same row) | `RenderSecretTemplate`, `CopySecret` | `secret.read` | as above, through their own handlers' audit-unavailable mapping |
+
+## Offline admin commands and bootstrap (FIX-AUDIT-OUTAGE-ADMIN-CLI-1)
+
+Host-side `keyorix-server admin` commands and the first-boot bootstrap (G6, G7 and G9
+of the ADR-112 audit sweep). A grant or a disclosure is refused when its row cannot be
+written (ADR-112 Amendment 9 rules 1 and 8): the command exits non-zero with nothing
+granted or handed out.
+
+| Change | Function | Row(s) | Shape |
+|---|---|---|---|
+| Admin recovery (G6) | `performRecoverAdminOpts` → `recordRecoveryAuditEvent` | `admin.recover_admin` | in the reset transaction (as `admin reset-mfa`): a refused row resets nothing and prints no one-time password (`TestPerformRecoverAdmin_AuditOutage_GrantsNothing`) |
