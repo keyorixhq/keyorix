@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/digitorus/timestamp"
@@ -60,6 +61,28 @@ func refuseRedirect(req *http.Request, _ []*http.Request) error {
 // audit_checkpoints.anchor_provider and served by the audit APIs and export,
 // and the configured URL can carry userinfo, a path token or a ?key= query.
 func (r *RFC3161) Provider() string { return "rfc3161:" + netutil.RedactURLHost(r.url) }
+
+// RedactProvider renders a stored anchor provider for output. Checkpoints
+// anchored before Provider redacted the URL (#3762) can hold the full TSA URL
+// ("rfc3161:https://user:pass@tsa/path?key=..."), so every reader that serves
+// audit_checkpoints.anchor_provider passes it through here (#5310): a URL is
+// cut to scheme://host, a value that is not a URL but carries '@', '?', '#' or
+// '/' is replaced, and a plain label ("fake", "rfc3161:https://tsa") is kept.
+func RedactProvider(p string) string {
+	kind, rest, ok := strings.Cut(p, ":")
+	if !ok {
+		return p
+	}
+	switch {
+	case strings.HasPrefix(rest, "//"): // the whole value is a URL
+		return netutil.RedactURLHost(p)
+	case strings.Contains(rest, "://"):
+		return kind + ":" + netutil.RedactURLHost(rest)
+	case strings.ContainsAny(rest, "@?#/"):
+		return kind + ":[redacted-url]"
+	}
+	return p
+}
 
 // validateTSAURL checks that the configured TSA URL is a well-formed absolute
 // URL using https. Plaintext http is accepted ONLY to a loopback host

@@ -5,8 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -79,25 +77,23 @@ func certificatesFromPEM(data []byte, limit int) ([]CertInfo, error) {
 // (the leaf a listener serves).
 func DescribeCertificate(c *x509.Certificate) CertInfo { return certInfo(c) }
 
-// signatureAlgorithmName names the algorithm c was signed with. For a signature OID
-// crypto/x509 does not know (UnknownSignatureAlgorithm, whose String() is the number
-// "0") it names the OID the certificate declares, so the inventory and the CBOM's
-// signatureAlgorithmRef keep describing what the certificate says instead of a bogus
-// "0" (or, were the name empty, dropping the reference). An outer structure that does
-// not parse as a certificate (not reachable for a parsed certificate) is "unknown".
+// signatureAlgorithmName is the certificate's signature algorithm, or "" when Go
+// does not recognise its OID: x509.UnknownSignatureAlgorithm stringifies as "0",
+// which would otherwise be reported (and referenced in the CBOM) as an algorithm.
 func signatureAlgorithmName(c *x509.Certificate) string {
-	if c.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
-		return c.SignatureAlgorithm.String()
+	if c.SignatureAlgorithm == x509.UnknownSignatureAlgorithm {
+		return ""
 	}
-	var outer struct {
-		TBS    asn1.RawValue
-		SigAlg pkix.AlgorithmIdentifier
-		Sig    asn1.BitString
+	return c.SignatureAlgorithm.String()
+}
+
+// signedWithNote is the asset note naming the signature algorithm; an empty
+// algorithm (unrecognised OID) says so instead of ending in "signed with ".
+func signedWithNote(alg string) string {
+	if alg == "" {
+		return "signature algorithm not recognised"
 	}
-	if _, err := asn1.Unmarshal(c.Raw, &outer); err != nil || len(outer.SigAlg.Algorithm) == 0 {
-		return "unknown"
-	}
-	return "unknown (OID " + outer.SigAlg.Algorithm.String() + ")"
+	return "signed with " + alg
 }
 
 func certInfo(c *x509.Certificate) CertInfo {
