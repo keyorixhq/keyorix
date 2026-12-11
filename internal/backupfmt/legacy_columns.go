@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"gorm.io/gorm"
@@ -73,7 +72,11 @@ func carryLegacyColumns(db *gorm.DB, modelName string, entry TableEntry, staging
 }
 
 func carryLegacyColumn(db *gorm.DB, lc legacyColumn, entry TableEntry, stagingDir string) error {
-	f, err := os.Open(filepath.Join(stagingDir, entry.TarName)) // #nosec G304 -- this package's own generated name, matched against the manifest by ExtractArchive
+	path, err := StagedPath(stagingDir, entry.TarName)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; matched against the manifest by ExtractArchive
 	if err != nil {
 		return err
 	}
