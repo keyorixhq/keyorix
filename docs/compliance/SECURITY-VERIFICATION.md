@@ -116,7 +116,7 @@ each strengthens:
 
 ## Standing CI security gates
 
-11 required status checks gate every pull request and merge to `main` —
+18 required status-check contexts gate every pull request ([`../security/SDLC.md`](../security/SDLC.md) lists them) and merge to `main` —
 branch protection enforces this via a GitHub ruleset routing merges through
 a squash-only merge queue, with force-pushing and deletion of `main` blocked
 outright. **Correction (2026-10-05):** this used to say "no bypass,
