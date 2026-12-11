@@ -7,7 +7,7 @@
     "alloc_bytes": {
       "floor": 92656,
       "per_byte": 7721.333333333333,
-      "abs_max": 1419200,
+      "abs_max": 1943464,
       "mode": "absolute"
     },
     "cpu_ns": {

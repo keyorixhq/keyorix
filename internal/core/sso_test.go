@@ -201,7 +201,7 @@ func TestResolveSSOUser(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
 		// The subject is looked up under this provider's scoped external_id.
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return(&models.User{ID: 7}, nil)
-		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 		require.NoError(t, err)
 		assert.Equal(t, uint(7), u.ID)
 		store.AssertNotCalled(t, "GetUserByEmail", mock.Anything, mock.Anything)
@@ -217,12 +217,15 @@ func TestResolveSSOUser(t *testing.T) {
 		// alone, and the caller then re-reads so its login gate acts on the
 		// COMMITTED row rather than the snapshot read above.
 		store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:okta:okta|123", mock.Anything).Return(true, nil)
+		// The link writes auth.sso_linked in the claim's transaction (fail closed).
+		store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool { return e.EventType == EventSSOLinked })).Return(nil).Once()
 		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:okta:okta|123", IsActive: true, AccountState: AccountActive}, nil)
-		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 		require.NoError(t, err)
 		assert.Equal(t, uint(9), u.ID)
 		assert.Equal(t, "sso:okta:okta|123", u.ExternalID, "the re-read row, not the pre-claim snapshot, is what comes back")
 		store.AssertCalled(t, "ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		store.AssertExpectations(t)
 		store.AssertNotCalled(t, "UpdateUserIfActiveStateMatches", mock.Anything, mock.Anything, mock.Anything)
 	})
 
@@ -231,7 +234,7 @@ func TestResolveSSOUser(t *testing.T) {
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		// emailVerified=false: the email fallback is skipped entirely — an IdP that merely
 		// asserts (or omits email_verified for) an address can't claim an existing account.
-		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", false)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", false, "")
 		require.NoError(t, err)
 		assert.Nil(t, u)
 		store.AssertNotCalled(t, "GetUserByEmail", mock.Anything, mock.Anything)
@@ -244,7 +247,7 @@ func TestResolveSSOUser(t *testing.T) {
 		// assertion must NOT be able to claim it — that is the takeover this guards.
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").
 			Return(&models.User{ID: 99, ExternalID: "sso:azure:abc"}, nil)
-		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "different SSO provider")
 		assert.Nil(t, u)
@@ -255,7 +258,7 @@ func TestResolveSSOUser(t *testing.T) {
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").
 			Return(&models.User{ID: 11, ExternalID: "sso:okta:other-sub"}, nil)
-		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 		require.NoError(t, err)
 		assert.Equal(t, uint(11), u.ID)
 	})
@@ -264,7 +267,7 @@ func TestResolveSSOUser(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return((*models.User)(nil), notFound())
-		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 		require.NoError(t, err)
 		assert.Nil(t, u)
 	})
@@ -278,12 +281,15 @@ func TestResolveSSOUser(t *testing.T) {
 		// sub=="" so the externalId fast-path lookup must not even run.
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
 		store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:okta:", mock.Anything).Return(true, nil)
+		// The link writes auth.sso_linked in the claim's transaction (fail closed).
+		store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool { return e.EventType == EventSSOLinked })).Return(nil).Once()
 		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:okta:", IsActive: true, AccountState: AccountActive}, nil)
-		u, err := c.resolveSSOUser(context.Background(), "okta", "", "ada@x.io", true)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "", "ada@x.io", true, "")
 		require.NoError(t, err)
 		require.NotNil(t, u)
 		assert.Equal(t, uint(9), u.ID)
 		store.AssertCalled(t, "ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		store.AssertExpectations(t)
 		store.AssertNotCalled(t, "UpdateUserIfActiveStateMatches", mock.Anything, mock.Anything, mock.Anything)
 		store.AssertNotCalled(t, "GetUserByExternalID", mock.Anything, mock.Anything)
 	})
@@ -295,7 +301,7 @@ func TestResolveSSOUser(t *testing.T) {
 		store.On("GetUserByExternalID", mock.Anything, "sso:azure:azure|1").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").
 			Return(&models.User{ID: 9, ExternalID: "sso:okta:"}, nil)
-		u, err := c.resolveSSOUser(context.Background(), "azure", "azure|1", "ada@x.io", true)
+		u, err := c.resolveSSOUser(context.Background(), "azure", "azure|1", "ada@x.io", true, "")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "different SSO provider")
 		assert.Nil(t, u)
@@ -496,6 +502,10 @@ func TestSyncSSOGroups(t *testing.T) {
 		store.On("GetRoleByName", mock.Anything, "admin").Return(nil, assert.AnError)
 		store.On("GetRoleByName", mock.Anything, "system_admin").Return(nil, assert.AnError)
 		store.On("ListGroupRoleAssignments", mock.Anything, uint(3)).Return(nil, nil)
+		// The SSO group join row-locks the user (lockUserRowsOn), which the mock
+		// serves from GetUser: user 7 must read back. Registered first so it wins
+		// over the catch-all below.
+		store.On("GetUser", mock.Anything, uint(7)).Return(&models.User{ID: 7}, nil).Maybe()
 		// The membership audit events now name the user and group (audit_refs.go);
 		// an unreadable name degrades to the bare id, which is all this test needs.
 		store.On("GetUser", mock.Anything, mock.Anything).Return(nil, assert.AnError).Maybe()
@@ -917,7 +927,7 @@ func TestResolveSSOUser_LostClaimToOtherProviderIsRefused(t *testing.T) {
 	store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
 	store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:okta:okta|123", mock.Anything).Return(false, nil)
 	store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:azure:azure|999", IsActive: true, AccountState: AccountActive}, nil)
-	u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true)
+	u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 	require.Error(t, err)
 	assert.Nil(t, u)
 }

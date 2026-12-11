@@ -102,6 +102,8 @@ from core, as before, so there are no duplicates.
 |---|---|---|---|---|
 | Direct role grant | `AssignUserRole` → `grantUserRoleAudited` | `role.assigned` | after commit | in tx (AUDIT-TX-2) |
 | SSO group-mapped grant | `assignUserRoleSystemGrant` | `role.assigned` | after commit | in tx |
+| SSO group membership add (reconcile) | `reconcileSSOGroupAdditions` → `addUserToGroupSSOGrant` | `group.member_added` | none | in tx; a refused row refuses the IdP login (503) (FIX-AUDIT-OUTAGE-SSO-GRANTS-1) |
+| SSO link by verified email (first federation) | `resolveSSOUser` → `ClaimUserExternalIDIfUnset` | `auth.sso_linked` (user id and provider; no email, no subject) | none | in tx; a refused row leaves `external_id` empty and refuses the IdP login (503) (FIX-AUDIT-OUTAGE-SSO-GRANTS-1) |
 | Baseline role backfill | `grantBaselineRoleBackfill` | `role.assigned` (backfill) | after commit | in tx |
 | JIT user grant | `AssignUserRoleWithExpiry` | `role.assigned` | after commit | in tx |
 | Group role grant (permanent, JIT) | `AssignRoleToGroup`, `AssignGroupRoleWithExpiry` → `grantGroupRoleAudited` | `role.group_assigned` | after commit | in tx |
