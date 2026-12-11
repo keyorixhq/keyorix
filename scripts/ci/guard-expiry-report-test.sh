@@ -116,5 +116,30 @@ run_case panic-and-expired 3 GO_STUB_RC=2 "GO_STUB_ROW=$expired_row" 'GO_STUB_LO
 run_case build-and-expired 3 GO_STUB_RC=1 "GO_STUB_ROW=$expired_row" 'GO_STUB_LOG=FAIL\texample.com/pkg/a [build failed]' -- "${T[@]}" &&
 	has build-and-expired.md 'check itself failed'
 
+# --- item 2: invalid input is exit 3 with a message naming the value ----------
+run_case bad-today 3 -- --today 2026-13-45 && {
+	has bad-today.err '2026-13-45'
+	[ "$(wc -l <"$work/bad-today.err")" -eq 1 ] || bad "[bad-today] want a one-line message, got: $(cat "$work/bad-today.err")"
+	lacks bad-today.err 'Traceback'
+}
+run_case bad-added-calendar 3 'FIXTURE_EXCLUSIONS=pkg/a$|TEMPORARY|reason|#1|2026-02-30' -- "${T[@]}" && {
+	has bad-added-calendar.err '2026-02-30'
+	lacks bad-added-calendar.err 'Traceback'
+}
+run_case bad-added-text 3 'FIXTURE_FLOOR=pkg/a$|TEMPORARY|reason|#1|not-a-date' -- "${T[@]}" && {
+	has bad-added-text.err 'not-a-date'
+	lacks bad-added-text.err 'Traceback'
+}
+# A PERMANENT row's date is never read, so junk there is not an error; a good
+# stale TEMPORARY row still reports as expired (exit 2).
+run_case perm-junk-ok 0 'FIXTURE_EXCLUSIONS=pkg/a$|PERMANENT|reason|#1|not-a-date' -- "${T[@]}"
+run_case temp-expired 2 'FIXTURE_EXCLUSIONS=pkg/a$|TEMPORARY|reason|#1|2026-01-01' -- "${T[@]}" && has temp-expired.md '^\| expired \|'
+# Any other crash before the verdict is not "something is due" either: the legs
+# file is missing, and the --out file cannot be written.
+mv "$tree/scripts/ci-test-legs.sh" "$tree/scripts/ci-test-legs.sh.off"
+run_case legs-missing 3 -- "${T[@]}"
+mv "$tree/scripts/ci-test-legs.sh.off" "$tree/scripts/ci-test-legs.sh"
+run_case out-unwritable 3 -- "${T[@]}" --out /nonexistent-dir/report.md
+
 echo "guard-expiry-report-test: $n cases, $fail failed"
 [ "$fail" -eq 0 ]

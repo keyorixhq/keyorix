@@ -22,6 +22,20 @@
 #       first), or invalid input.
 set -euo pipefail
 
+# Only the verdict lines at the bottom may exit 1 or 2. Any other abort under
+# set -e (a missing file, an unwritable --out, a crashed tool) would otherwise
+# read as "something is due" or "expired" to the caller, so it becomes exit 3.
+verdict=0 work=""
+finish() {
+	local rc=$?
+	[ -z "$work" ] || rm -rf "$work"
+	if [ "$verdict" -eq 0 ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+		echo "guard-expiry-report: internal failure (exit $rc before a verdict); reporting it as a failed check, not a due or expired row" >&2
+		exit 3
+	fi
+}
+trap finish EXIT
+
 today="" out=""
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -33,8 +47,11 @@ done
 [ -n "$today" ] || today=$(date -u +%Y-%m-%d)
 [[ "$today" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "guard-expiry-report: --today must be YYYY-MM-DD, got '$today'" >&2; exit 3; }
 
+command -v python3 >/dev/null 2>&1 || { echo "guard-expiry-report: python3 not found (needed to read dates)" >&2; exit 3; }
+python3 -I -c 'import datetime, sys; datetime.date(*map(int, sys.argv[1].split("-")))' "$today" 2>/dev/null ||
+	{ echo "guard-expiry-report: --today '$today' is not a real calendar date" >&2; exit 3; }
+
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 tsv="$work/rows.tsv"
 : >"$tsv"
 
@@ -82,20 +99,37 @@ fi
 echo "guard-expiry-report: checking TEMPORARY rows in scripts/ci-test-legs.sh (30-day budget)" >&2
 # shellcheck source=scripts/ci-test-legs.sh
 source scripts/ci-test-legs.sh
+# A row whose added date is not a real YYYY-MM-DD day is invalid input (exit 3,
+# one line per row naming the value), never a crash that reads as "due".
+rows_rc=0
 { exclusion_entries | sed 's/^/exclusion_entries|/'; coverage_floor_exclusions | sed 's/^/coverage_floor_exclusions|/'; } |
-	python3 -c '
-import sys, datetime
+	python3 -I -c '
+import sys, re, datetime
 today = datetime.date.fromisoformat(sys.argv[1])
+bad = 0
 for line in sys.stdin:
     src, pattern, kind, reason, issue, added = (line.rstrip("\n").split("|") + [""] * 6)[:6]
     if kind != "TEMPORARY":
         continue
-    exp = datetime.date.fromisoformat(added) + datetime.timedelta(days=30)
+    try:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", added):
+            raise ValueError(added)
+        exp = datetime.date(*map(int, added.split("-"))) + datetime.timedelta(days=30)
+    except ValueError:
+        print("guard-expiry-report: scripts/ci-test-legs.sh " + src + " row " + repr(pattern) + ": added date " + repr(added) + " is not a real YYYY-MM-DD day", file=sys.stderr)
+        bad = 1
+        continue
     days = (exp - today).days
     state = "expired" if days < 0 else "due" if days <= 7 else ""
     if state:
         print("\t".join([state, str(days), exp.isoformat(), "scripts/ci-test-legs.sh " + src, pattern, (reason + " " + issue).strip(), "exclusion-freshness"]))
-' "$today" >>"$tsv"
+sys.exit(3 if bad else 0)
+' "$today" >>"$tsv" || rows_rc=$?
+case "$rows_rc" in
+0) ;;
+3) exit 3 ;;
+*) echo "guard-expiry-report: reading the TEMPORARY rows failed (exit $rows_rc)" >&2; exit 3 ;;
+esac
 
 due=$(grep -c '^due' "$tsv" || true)
 expired=$(grep -c '^expired' "$tsv" || true)
@@ -124,6 +158,7 @@ report() {
 if [ -n "$out" ]; then report >"$out"; else report; fi
 echo "guard-expiry-report: $due due, $expired expired" >&2
 
+verdict=1
 [ "$check_failed" -eq 0 ] || exit 3
 [ "$expired" -eq 0 ] || exit 2
 [ "$due" -eq 0 ] || exit 1
