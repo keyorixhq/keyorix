@@ -17,7 +17,9 @@
 #   --out writes the Markdown report (for the nightly issue) to FILE;
 #   progress goes to stderr either way.
 # Exit: 0 nothing due, 1 something due (warn), 2 something expired,
-#       3 the check itself failed (a test failed for another reason).
+#       3 the check itself failed (a test failed for a reason an expired row does
+#       not explain; this wins over 1 and 2 and the report lists the failure
+#       first), or invalid input.
 set -euo pipefail
 
 today="" out=""
@@ -50,6 +52,33 @@ KEYORIX_GUARD_EXPIRY_TODAY="$today" KEYORIX_GUARD_EXPIRY_REPORT="$tsv" \
 ran=$(grep -cE '^(ok|FAIL|---)' "$work/go.log" || true)
 echo "guard-expiry-report: go test exit $go_rc ($ran result lines)" >&2
 
+# CheckExpiry fails its own test (t.Errorf) on an expired row, so a failing go
+# test is normal when a row expired. The check itself failed only when the log
+# shows something an expired row does not explain: a panic, a build or setup
+# failure, an error line other than the expiry's own, no failing test at all, or
+# a failing test without an expired row (a subtest's row also explains its parent).
+check_failed=0
+if [ "$go_rc" -ne 0 ]; then
+	awk -F'\t' '$1 == "expired" { print $7 }' "$tsv" >"$work/expired.names"
+	grep -E '^[[:space:]]*--- FAIL: ' "$work/go.log" | sed -E 's/^[[:space:]]*--- FAIL: ([^ ]+).*/\1/' >"$work/failed.names" || true
+	grep -E '^[[:space:]]+[^[:space:]]+\.go:[0-9]+:' "$work/go.log" | grep -vE ' expired on |WARNING:' >"$work/other-errors.txt" || true
+	if grep -qE '^panic:|\[(build|setup) failed\]' "$work/go.log" || [ -s "$work/other-errors.txt" ] || [ ! -s "$work/failed.names" ]; then
+		check_failed=1
+	fi
+	while IFS= read -r name; do
+		explained=0
+		while IFS= read -r exp; do
+			case "$exp" in "$name" | "$name"/*) explained=1 ;; esac
+		done <"$work/expired.names"
+		[ "$explained" -eq 1 ] || check_failed=1
+	done <"$work/failed.names"
+	if [ "$check_failed" -eq 1 ]; then
+		grep -E -- '--- FAIL|^FAIL|panic:|cannot|undefined|\.go:[0-9]+:' "$work/go.log" | head -20 >"$work/failure.txt" || true
+		[ -s "$work/failure.txt" ] || tail -n 20 "$work/go.log" >"$work/failure.txt"
+		echo "guard-expiry-report: check failed: go test exit $go_rc is not explained by an expired row (it wins over any due or expired row; see the report)" >&2
+	fi
+fi
+
 echo "guard-expiry-report: checking TEMPORARY rows in scripts/ci-test-legs.sh (30-day budget)" >&2
 # shellcheck source=scripts/ci-test-legs.sh
 source scripts/ci-test-legs.sh
@@ -73,27 +102,29 @@ expired=$(grep -c '^expired' "$tsv" || true)
 report() {
 	echo "Guard expiry check for **$today** (warns 7 days ahead; see docs/guard-rollout-contract.md)."
 	echo
+	if [ "$check_failed" -eq 1 ]; then
+		echo "**The check itself failed** (go test exit $go_rc, not explained by an expired row); this verdict wins over the rows below:"
+		echo '```'
+		cat "$work/failure.txt"
+		echo '```'
+		echo
+	fi
 	if [ "$((due + expired))" -gt 0 ]; then
 		echo "| state | days left | expires | where | what | note |"
 		echo "|---|---|---|---|---|---|"
 		sort -t$'\t' -k2,2n "$tsv" | awk -F'\t' '{ printf "| %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6 }'
 		echo
 		echo "Resolve each row (delete it once its fix merged) or renew it with a stated reason. PR checks never read these dates, so nothing is blocked; this issue is the only signal."
+	elif [ "$check_failed" -eq 1 ]; then
+		echo "No due or expired row was reported, but the check failed, so the list may be incomplete."
 	else
 		echo "No dated exemption expires within 7 days."
-	fi
-	if [ "$go_rc" -ne 0 ] && [ "$expired" -eq 0 ]; then
-		echo
-		echo "**The check itself failed** (go test exit $go_rc with no expired row):"
-		echo '```'
-		grep -E -- '--- FAIL|^FAIL|panic:|cannot|undefined' "$work/go.log" | head -20
-		echo '```'
 	fi
 }
 if [ -n "$out" ]; then report >"$out"; else report; fi
 echo "guard-expiry-report: $due due, $expired expired" >&2
 
-[ "$go_rc" -eq 0 ] || [ "$expired" -gt 0 ] || exit 3
+[ "$check_failed" -eq 0 ] || exit 3
 [ "$expired" -eq 0 ] || exit 2
 [ "$due" -eq 0 ] || exit 1
 exit 0
