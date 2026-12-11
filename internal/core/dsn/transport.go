@@ -16,7 +16,7 @@ const StoredSQLTransportGrace = true
 // whose connection does not verify the server certificate.
 const TransportPolicyKey = "dynamic_secrets.insecure_allow_plaintext_dynamic_secret_transport"
 
-// TransportWeakness says that a postgres or mysql admin_dsn connects without
+// TransportWeakness says that a postgres, mysql, redis or mongodb admin_dsn connects without
 // verifying the server certificate (or without TLS). The engine decides it from
 // the parsed driver config (internal/dynamic, sql_transport.go); this package only
 // holds the vocabulary, so it stays a stdlib-only leaf. Option names the setting
@@ -29,6 +29,10 @@ type TransportWeakness struct {
 	// Plaintext is true when some connection attempt is without TLS.
 	Plaintext bool
 }
+
+// SQL reports whether the weakness is a postgres or mysql one: only those have
+// the StoredSQLTransportGrace soft period.
+func (w *TransportWeakness) SQL() bool { return w.Backend == "postgres" || w.Backend == "mysql" }
 
 // Refusal is the error for an admin_dsn the policy refuses.
 func (w *TransportWeakness) Refusal() *ForbiddenOptionError {
@@ -48,11 +52,16 @@ func (w *TransportWeakness) fix() string {
 	if w.Plaintext {
 		what = "it can connect without TLS"
 	}
-	use := "sslmode=verify-full (verify-ca only with a root certificate installed on the Keyorix server)"
-	if w.Backend == "mysql" {
-		use = "tls=true"
+	use := "use sslmode=verify-full (verify-ca only with a root certificate installed on the Keyorix server)"
+	switch w.Backend {
+	case "mysql":
+		use = "use tls=true"
+	case "redis":
+		use = "remove skip_verify=true"
+	case "mongodb":
+		use = "remove tlsInsecure=true (or sslInsecure=true)"
 	}
-	return fmt.Sprintf("%s; use %s, or the operator can set %s", what, use, TransportPolicyKey)
+	return fmt.Sprintf("%s; %s, or the operator can set %s", what, use, TransportPolicyKey)
 }
 
 // Warning is the log line for an admin_dsn the policy lets through: allowed says
