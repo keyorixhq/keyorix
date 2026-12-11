@@ -5,3 +5,9 @@
   `group.member_added` row and count the group in the SSO reconcile's
   `+N native group memberships`, although nothing changed. The repeated add still
   succeeds; it now writes no row and is not counted (#5425).
+
+### Documentation
+- **SSO audit-outage refusal described as it is answered.** The upgrade note for
+  audited SSO group joins and email links said such a login is refused with
+  `503 audit_unavailable`; the OIDC callback and the SAML ACS answer a `302` redirect
+  whose fragment carries the audit-unavailable sentence (#5425).
