@@ -23,6 +23,7 @@ AuditTLSACMECertificateObtained
 AuditTLSCACreated
 AuditTLSLeafIssued
 BeginMFAEnrollment
+BootstrapSystem
 BulkApproveAccessRequests
 BulkDeleteSecrets
 BulkRenameSecrets
