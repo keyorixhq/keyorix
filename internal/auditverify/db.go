@@ -102,11 +102,11 @@ var sqliteURIPath = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
 func OpenPostgres(dsn string) (*DB, error) {
 	sqlDB, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open postgres: %w", err)
+		return nil, fmt.Errorf("open postgres: %w", redactPostgresOpenError(err))
 	}
 	if err := sqlDB.Ping(); err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("open postgres: %w", err)
+		return nil, fmt.Errorf("open postgres: %w", redactPostgresOpenError(err))
 	}
 	return &DB{sql: sqlDB, backend: BackendPostgres}, nil
 }
@@ -118,7 +118,7 @@ func OpenPostgresConfig(cc *pgx.ConnConfig) (*DB, error) {
 	sqlDB := stdlib.OpenDB(*cc)
 	if err := sqlDB.Ping(); err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("open postgres: %w", err)
+		return nil, fmt.Errorf("open postgres: %w", redactPostgresOpenError(err))
 	}
 	return &DB{sql: sqlDB, backend: BackendPostgres}, nil
 }
