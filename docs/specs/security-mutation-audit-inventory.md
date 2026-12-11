@@ -224,7 +224,11 @@ the commit with no record: a refused append or a crash lost the row for good.
 | JIT expiry sweep (roles) | `RemoveExpiredRoleGrants` | `role.expired` |
 | Invitation revoke, access request withdraw and reject (a narrowing decision is never blocked, ask 3482-reject-access-request-direction) | `RevokeInvitation`, `WithdrawAccessRequest`, `RejectAccessRequest` | `invitation.revoked`, `access_request.withdrawn`, `access_request.rejected` |
 | Risk exception revoke | `RevokeRiskException` | `risk.exception_revoked` |
-| Access review revoke decision | `DecideAccessReviewItem` | `access_review.revoked`: already in tx (#2676) with a best-effort sink, still never blocked; unchanged |
+| Access review revoke decision (FIX-AUDIT-OUTAGE-NARROWING-1 G16) | `DecideAccessReviewItem` | `role.removed` + `access_review.revoked` (in tx since #2676; owed since G16, the sink used to be best effort) |
+| Access review grant revoke (G17) | `RevokeAccessReviewGrant` | `role.removed` + `access_review.revoked` (the decision row used to be appended best effort after the commit) |
+| Dynamic lease revoke, revoke-all (G18) | `RevokeLease`, `RevokeLeasesForConfig` | `dynamic_lease.revoked`: the lease's revocation columns and the record commit together; a target drop whose lease row vanished owes its row from a transaction of its own. Before, #2406 failed the call on a refused row, after the target credential was dropped |
+| Password-expiry gate (G19) | `setPasswordResetRequiredAfterMatch` (from `Login`) | `account.password_reset_required` (system actor; there was no row at all) |
+| Setup-only session end (G20) | `EndSetupSessionIfComplete` | `account.setup_completed` with the purge of every session of the account (appended best effort after the purge before) |
 
 The `UpdateUser` deactivation branch used to write its failure audit from inside its
 own transaction, which could deadlock on SQLite (DEADLOCK-SHAPE-1: the
@@ -256,10 +260,9 @@ its `user.updated` row to the owed record and adds
   `security.posture_setting_changed` records a change between starts, and since #4718
   the snapshot it diffs against is saved in the same transaction as those events, so a
   refused event is reported again at the next start.
-- **Lease revoke**: audited by the dynamic secrets engine in its own transaction
-  family (`dynamic_secrets.go`, #2406), outside this inventory's scope. Config
-  create / classify / enable / disable and lease renew moved into fail-closed or owed
-  transactions with #4718 (below).
+- **Lease revoke**: owed since FIX-AUDIT-OUTAGE-NARROWING-1 G18 (Revocations, above).
+  Config create / classify / enable / disable and lease renew moved into fail-closed
+  or owed transactions with #4718 (below).
 - **`user.deactivation_cleanup_failed`**: a diagnostic failure record written after
   the deactivation commits; losing it loses no security-relevant fact (the
   deactivation row itself is owed).
@@ -277,7 +280,7 @@ its `user.updated` row to the owed record and adds
 | Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; delete owed unless it removes the connector's last grant |
 | Connect federated read (LOGIN-OUTAGE-SALVAGE-1) | `ReadFederatedSecret` | `connect.secret_read` | audit before disclosure: a refused row withholds the value (`503 audit_unavailable`) |
 | Passkey removal (#5099, AUTH-OUTAGE-DEC-1) | `DeleteWebAuthnCredential` | `webauthn.credential_removed` | owed unless it removes the account's last passkey (WebAuthn off), which stays fail closed |
-| Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
+| Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AttestAccessReviewGrant` (FIX-AUDIT-OUTAGE-NARROWING-1 G17), `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
 | Audit chain re-encoding | `MigrateAuditChainEncoding` | `audit.chain_migrated` | fail closed (migration nested in the transaction) |
 | Retention purges | `PurgeExpiredSoftDeletes`, `PurgeExpiredComplianceRecords`, `PruneLoginAttempts` | `data.purged`, `data.retention_purged`, `data.login_attempts_pruned` | fail closed |
 | Security posture snapshot | `ReconcileSecurityPostureSnapshot` | `security.posture_*` | events and snapshot in one transaction |
