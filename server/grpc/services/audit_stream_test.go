@@ -257,7 +257,8 @@ func TestAuditService_StreamAuditLogs_MaxConcurrentPerPrincipal(t *testing.T) {
 		// (e.g. auditStreamFallbackInterval) when the next test mutates it, racing.
 		for _, d := range dones {
 			select {
-			case <-d:
+			case err := <-d:
+				assert.ErrorIs(t, err, context.Canceled)
 			case <-time.After(time.Second):
 			}
 		}
