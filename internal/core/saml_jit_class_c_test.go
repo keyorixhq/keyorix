@@ -212,6 +212,7 @@ func TestCompleteSAML_ReconcileRemovesAsWellAsAdds(t *testing.T) {
 	store.On("ListAdminBypassRoleIDs", mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("ListGroupRoleAssignments", mock.Anything, mock.Anything).Return([]storage.RoleAssignment{}, nil).Maybe()
 	store.On("ListGroupRoles", mock.Anything, mock.Anything).Return([]*models.Role{}, nil).Maybe()
+	store.On("ListUserLiveGroupMemberships", mock.Anything, uint(7)).Return([]storage.UserGroupMembershipAt{{GroupID: 42}}, nil)
 	store.On("AddUserToGroup", mock.Anything, uint(7), uint(41), uint(0)).Return(nil)
 	store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(42), uint(0)).Return(nil)
 	store.On("CreateSession", mock.Anything, mock.Anything).Return(&models.Session{ID: 1, UserID: 7, SessionToken: "tok"}, nil)
@@ -244,6 +245,7 @@ func TestCompleteSAML_RolesDerivedOnlyFromTheValidatedAssertion(t *testing.T) {
 	store.On("GetUserGroups", mock.Anything, uint(7)).Return([]*models.Group{{ID: 42, Name: "contractors"}}, nil)
 	store.On("ListAdminBypassRoleIDs", mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("ListGroupRoleAssignments", mock.Anything, mock.Anything).Return([]storage.RoleAssignment{}, nil).Maybe()
+	store.On("ListUserLiveGroupMemberships", mock.Anything, uint(7)).Return([]storage.UserGroupMembershipAt{{GroupID: 42}}, nil)
 	store.On("AddUserToGroup", mock.Anything, uint(7), uint(41), uint(0)).Return(nil)
 	store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(42), uint(0)).Return(nil)
 	// The user currently holds neither mapped role, so nothing is revoked and

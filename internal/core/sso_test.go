@@ -490,6 +490,7 @@ func TestSyncSSOGroups(t *testing.T) {
 		// Native groups: admins(1), devs(2), ops(3). User currently in devs(2), ops(3).
 		store.On("ListGroups", mock.Anything).Return([]*models.Group{{ID: 1, Name: "admins"}, {ID: 2, Name: "devs"}, {ID: 3, Name: "ops"}}, nil)
 		store.On("GetUserGroups", mock.Anything, uint(7)).Return([]*models.Group{{ID: 2, Name: "devs"}, {ID: 3, Name: "ops"}}, nil)
+		store.On("ListUserLiveGroupMemberships", mock.Anything, uint(7)).Return([]storage.UserGroupMembershipAt{{GroupID: 2}, {GroupID: 3}}, nil)
 		store.On("AddUserToGroup", mock.Anything, uint(7), uint(1), uint(0)).Return(nil)      // admins: asserted, not current → add (global)
 		store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(3), uint(0)).Return(nil) // ops: current, not asserted → remove (global)
 		store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)

@@ -7,6 +7,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -429,7 +430,7 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 		}
 		// AUDIT-TX-2: a membership confers every role the group holds, so it
 		// commits with its group.member_added row or not at all.
-		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			// NAMEDLOCK-OVERLAP-2 (txFence): the user's row, then the same
 			// separation-of-duties check validateGroupJoinRoles ran, through tx.
 			// NAMEDLOCK-FENCE-1: the group's key first. A grant to the group
@@ -454,12 +455,16 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 					return err
 				}
 			}
-			if err := tx.AddUserToGroup(ctx, userID, groupID, projectID); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			if err := addUserToGroupIfAbsentOn(ctx, tx, userID, groupID, projectID); err != nil {
+				return err
 			}
 			c.logGroupMemberAddedOn(ctx, tgt, actorID, userID, groupID)
 			return nil
 		})
+		if errors.Is(err, errGroupMembershipHeld) {
+			return nil // already a member at this scope: nothing changed, nothing to record
+		}
+		return err
 	})
 }
 
@@ -482,11 +487,15 @@ func (c *KeyorixCore) AddUserToGroupGlobal(ctx context.Context, actorID uint, ac
 // same locks as AddUserToGroup's write (the user's named lock, the group's key,
 // the user's row) so a concurrent grant to the group serializes with it.
 //
+// inserted reports whether this call stored the membership: false when the
+// user already held it (a concurrent login of the same user added it after the
+// caller's snapshot), and then no row is written (AUDIT-ROWS-TAILS-1, #5425).
+//
 // Not changed here: like the direct storage write it replaces, it applies
 // neither the separation-of-duties set check nor the membership domain
 // allowlist that AddUserToGroup runs for an authenticated actor.
-func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupID uint) error {
-	return c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
+func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupID uint) (inserted bool, err error) {
+	err = c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
 		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			if err := lockNamedKeysInTxOn(ctx, tx, sodGrantLockKey("group", groupID)); err != nil {
 				return err
@@ -494,13 +503,51 @@ func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupI
 			if err := lockUserRowsOn(ctx, tx, userID); err != nil {
 				return err
 			}
-			if err := tx.AddUserToGroup(ctx, userID, groupID, 0); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			if err := addUserToGroupIfAbsentOn(ctx, tx, userID, groupID, 0); err != nil {
+				return err
 			}
 			c.logGroupMemberAddedOn(ctx, tgt, userID, userID, groupID)
 			return nil
 		})
 	})
+	if errors.Is(err, errGroupMembershipHeld) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// errGroupMembershipHeld is addUserToGroupIfAbsentOn's answer when the
+// membership already exists. Returned from a withAuditedMutation fn it rolls
+// back the empty transaction (which would otherwise fail as wrote-no-row); the
+// caller then reports success with nothing changed.
+var errGroupMembershipHeld = errors.New("group membership already held")
+
+// addUserToGroupIfAbsentOn stores the (userID, groupID, projectID) membership
+// through tx, or returns errGroupMembershipHeld when the user already holds it.
+// storage.AddUserToGroup is idempotent: an existing membership is a silent
+// no-op, so a caller that wrote its group.member_added row on every nil return
+// recorded a membership that was never added (AUDIT-ROWS-TAILS-1, #5425). The
+// caller holds the user's row lock in tx, so a concurrent add of the same
+// membership has either committed (and is read here) or waits for this
+// transaction. A membership in a deleted group is not listed; the write then
+// refuses the deleted group.
+func addUserToGroupIfAbsentOn(ctx context.Context, tx storage.Storage, userID, groupID, projectID uint) error {
+	held, err := tx.ListUserLiveGroupMemberships(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	for _, m := range held {
+		if m.GroupID == groupID && m.ProjectID == projectID {
+			return errGroupMembershipHeld
+		}
+	}
+	if err := tx.AddUserToGroup(ctx, userID, groupID, projectID); err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+	}
+	return nil
 }
 
 // RemoveUserFromGroup removes a user from a group at the given projectID scope.
