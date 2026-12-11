@@ -470,6 +470,13 @@ func openAuthKeyWriter(cfg *config.Config, db *gorm.DB, passphrase, what string)
 	if err := authEnc.AcquireExclusiveKeyLock(); err != nil {
 		return nil, fmt.Errorf("refusing to %s: %w", what, withLockContentionHint(err, "stop the running server before running it"))
 	}
+	// The key-set manifest step (#2900) as in openKeyWriter: finish an
+	// interrupted rotate-kek the manifest proves finishable, refuse a partial or
+	// mixed set, before the crash recovery and Initialize read the files.
+	if err := authEnc.ReconcileKeySet(); err != nil {
+		authEnc.Shutdown()
+		return nil, fmt.Errorf("refusing to %s: %w", what, err)
+	}
 	if err := authEnc.RecoverInterruptedRotation(); err != nil {
 		authEnc.Shutdown()
 		return nil, fmt.Errorf("DEK-rotation crash recovery failed: %w", err)
