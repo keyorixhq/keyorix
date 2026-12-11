@@ -25,15 +25,21 @@ set -euo pipefail
 # Only the verdict lines at the bottom may exit 1 or 2. Any other abort under
 # set -e (a missing file, an unwritable --out, a crashed tool) would otherwise
 # read as "something is due" or "expired" to the caller, so it becomes exit 3.
-verdict=0 work=""
+verdict=0 work="" out=""
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 finish() {
 	local rc=$?
 	[ -z "$work" ] || rm -rf "$work"
 	if [ "$verdict" -eq 0 ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
 		echo "guard-expiry-report: internal failure (exit $rc before a verdict); reporting it as a failed check, not a due or expired row" >&2
-		exit 3
+		rc=3
 	fi
+	# Invalid input exits before the report is written; leave a one-line reason so
+	# the nightly issue does not read "no report" with the cause only in the job log.
+	if [ "$verdict" -eq 0 ] && [ "$rc" -eq 3 ] && [ -n "$out" ] && [ ! -s "$out" ]; then
+		echo "guard-expiry-report: the check itself failed before a report was written (exit 3); see the job log for the reason" >"$out" 2>/dev/null || true
+	fi
+	exit "$rc"
 }
 trap finish EXIT
 
@@ -73,14 +79,17 @@ echo "guard-expiry-report: go test exit $go_rc ($ran result lines)" >&2
 # CheckExpiry fails its own test (t.Errorf) on an expired row, so a failing go
 # test is normal when a row expired. The check itself failed only when the log
 # shows something an expired row does not explain: a panic, a build or setup
-# failure, an error line other than the expiry's own, no failing test at all, or
-# a failing test without an expired row (a subtest's row also explains its parent).
+# failure, a crashed test binary (go prints "exit status N" for os.Exit and
+# "signal: killed" for an OOM kill, with no "--- FAIL" line; an ordinary t.Errorf
+# failure prints neither), an error line other than the expiry's own, no failing
+# test at all, or a failing test without an expired row (a subtest's row also
+# explains its parent).
 check_failed=0
 if [ "$go_rc" -ne 0 ]; then
 	awk -F'\t' '$1 == "expired" { print $7 }' "$tsv" >"$work/expired.names"
 	grep -E '^[[:space:]]*--- FAIL: ' "$work/go.log" | sed -E 's/^[[:space:]]*--- FAIL: ([^ ]+).*/\1/' >"$work/failed.names" || true
 	grep -E '^[[:space:]]+[^[:space:]]+\.go:[0-9]+:' "$work/go.log" | grep -vE ' expired on |WARNING:' >"$work/other-errors.txt" || true
-	if grep -qE '^panic:|\[(build|setup) failed\]' "$work/go.log" || [ -s "$work/other-errors.txt" ] || [ ! -s "$work/failed.names" ]; then
+	if grep -qE '^panic:|\[(build|setup) failed\]|^exit status [0-9]+$|^signal: ' "$work/go.log" || [ -s "$work/other-errors.txt" ] || [ ! -s "$work/failed.names" ]; then
 		check_failed=1
 	fi
 	while IFS= read -r name; do

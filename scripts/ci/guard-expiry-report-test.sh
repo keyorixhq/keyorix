@@ -115,10 +115,17 @@ run_case panic-and-expired 3 GO_STUB_RC=2 "GO_STUB_ROW=$expired_row" 'GO_STUB_LO
 	has panic-and-expired.md 'check itself failed'
 run_case build-and-expired 3 GO_STUB_RC=1 "GO_STUB_ROW=$expired_row" 'GO_STUB_LOG=FAIL\texample.com/pkg/a [build failed]' -- "${T[@]}" &&
 	has build-and-expired.md 'check itself failed'
+run_case crash-and-expired 3 GO_STUB_RC=1 "GO_STUB_ROW=$expired_row" \
+	"GO_STUB_LOG=$expired_log\nexit status 1\nFAIL\texample.com/pkg/b\t0.014s" -- "${T[@]}" &&
+	has crash-and-expired.md 'check itself failed'
+run_case killed-and-expired 3 GO_STUB_RC=1 "GO_STUB_ROW=$expired_row" \
+	"GO_STUB_LOG=$expired_log\nsignal: killed\nFAIL\texample.com/pkg/b\t9.0s" -- "${T[@]}" &&
+	has killed-and-expired.md 'check itself failed'
 
 # --- item 2: invalid input is exit 3 with a message naming the value ----------
 run_case bad-today 3 -- --today 2026-13-45 && {
 	has bad-today.err '2026-13-45'
+	has bad-today.md 'check itself failed'
 	[ "$(wc -l <"$work/bad-today.err")" -eq 1 ] || bad "[bad-today] want a one-line message, got: $(cat "$work/bad-today.err")"
 	lacks bad-today.err 'Traceback'
 }
