@@ -1,8 +1,10 @@
 package auditverify
 
 import (
+	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -58,9 +60,21 @@ func TestOpenPostgres_ErrorNeverRepeatsDSNParts(t *testing.T) {
 		if dsn == "" {
 			t.Skip("KEYORIX_TEST_PG_DSN not set")
 		}
-		u, err := url.Parse(dsn)
+		// CI sets the DSN in keyword form ("host=... user=..."), which url.Parse
+		// does not understand: rebuild a URL from the parsed settings.
+		base, err := pgx.ParseConfig(dsn)
 		require.NoError(t, err)
-		u.User = url.UserPassword(u.User.Username(), pass)
+		sslmode := "disable"
+		if base.TLSConfig != nil {
+			sslmode = "require"
+		}
+		u := &url.URL{
+			Scheme:   "postgres",
+			User:     url.UserPassword(base.User, pass),
+			Host:     net.JoinHostPort(base.Host, strconv.Itoa(int(base.Port))),
+			Path:     "/" + base.Database,
+			RawQuery: "sslmode=" + sslmode,
+		}
 		db, err := OpenPostgres(u.String())
 		require.Nil(t, db)
 		requireRedacted(t, err, "rejected the credentials", u.User.Username(), pass, u.Hostname())
