@@ -137,6 +137,10 @@ func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result)
 			"the server recorded an audit verification state discontinuity (%s): %s", d.Kind, d.Reason))
 		return nil
 	}
+	if row.DeploymentID != result.seals.DeploymentID {
+		result.escalate(VerdictBroken, deploymentMismatch("the server's audit verification state row", row.DeploymentID, result))
+		return nil
+	}
 	// The head is read after the row, as the server does: ids only grow, so a
 	// row a live server saved during this run cannot look past it.
 	_, head, _, _, _, err := db.EventRange(ctx)

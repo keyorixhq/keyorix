@@ -172,6 +172,8 @@ type Result struct {
 	// both the database and the checkpoint signing key (design §2). A
 	// compliance tool that omits this is overstating what it proves.
 	NotProven []string `json:"not_proven"`
+	// Deployment is the trail's deployment binding (#5291).
+	Deployment DeploymentStatus `json:"deployment"`
 
 	GeneratedAt     time.Time `json:"generated_at"`
 	VerifierVersion string    `json:"verifier_version"`
@@ -188,6 +190,15 @@ type Result struct {
 	// retentionAnchorRowID is the retention anchor's RowID when the anchor
 	// authenticated under the checkpoint key; 0 otherwise.
 	retentionAnchorRowID uint64
+	// retentionAnchorDeployment is the deployment an authenticated v3
+	// retention anchor is bound to.
+	retentionAnchorDeployment string
+	// deploymentMarkerID is the newest deployment binding marker event and
+	// deploymentMarker the id it names ("" when unreadable).
+	deploymentMarkerID uint64
+	deploymentMarker   string
+	// deploymentNotProven are bindDeployment's lines for NotProven.
+	deploymentNotProven []string
 	// highWaterAuthenticated / stateAuthenticated: the high-water mark / the
 	// verification state row authenticated under the checkpoint key and its
 	// signed head is still bound to the chain (a signed trace, checkSignedTrace).
@@ -297,6 +308,10 @@ type Options struct {
 	// verified (SQLite only; WitnessPath()), or "" for none: checkWitness
 	// compares the database with the mark the file certifies.
 	WitnessPath string
+	// DeploymentID, if set, pins the deployment the trail must be bound to
+	// (#5291); otherwise the audit_deployment_id row of the database under
+	// test is expected ("unpinned").
+	DeploymentID string
 	// BatchSize overrides DefaultBatchSize for the keyset-paginated walk.
 	BatchSize int
 	// Now overrides time.Now for Result.GeneratedAt (tests only).
@@ -308,6 +323,9 @@ type Options struct {
 func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	if err := checkCheckpointKeyLens(opts); err != nil {
 		return nil, err
+	}
+	if opts.DeploymentID != "" && !ValidDeploymentID(opts.DeploymentID) {
+		return nil, fmt.Errorf("deployment id: want 1 to %d characters of [A-Za-z0-9._-]", deploymentIDMaxLen)
 	}
 	batchSize := opts.BatchSize
 	if batchSize <= 0 {
@@ -341,6 +359,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 				anchor = &RetentionAnchor{RowID: a.RowID, PrevHash: a.PrevHash, EntryHash: a.EntryHash, PurgedEvents: a.PurgedEvents}
 				anchorAuthenticated = true
 				result.retentionAnchorRowID = a.RowID
+				result.retentionAnchorDeployment = a.DeploymentID
 				// Only an authenticated count is ever credited (#3257).
 				result.PurgedEvents = a.PurgedEvents
 			}
@@ -393,6 +412,10 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 				return nil, err
 			}
 		}
+	}
+
+	if err := bindDeployment(ctx, db, opts, result); err != nil {
+		return nil, err
 	}
 
 	// A genuine content/linkage break (or an authenticated-but-mismatched
@@ -630,6 +653,9 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 					se.digest = m[1]
 				}
 				result.sealEvents = append(result.sealEvents, se)
+			case deploymentBoundEvent:
+				result.deploymentMarkerID = e.ID
+				result.deploymentMarker, _ = deploymentFromMarker(e.Description)
 			case auditVerifyStateMarkerEvent:
 				result.stateEventID = e.ID
 			case auditVerifyStateDiscontinuityEvent:
@@ -722,7 +748,9 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 	var markCP *Checkpoint
 	if hwFound {
 		if hwCP, hwSig, parsed := ParseHighWater(hwVal); parsed {
-			if hwCP.Seals != result.seals.N || hwCP.SealDigest != result.seals.Digest {
+			if hwCP.DeploymentID != result.seals.DeploymentID {
+				result.escalate(VerdictBroken, deploymentMismatch("the audit high-water mark", hwCP.DeploymentID, result))
+			} else if hwCP.Seals != result.seals.N || hwCP.SealDigest != result.seals.Digest {
 				result.escalate(VerdictBroken, fmt.Sprintf(
 					"audit high-water mark was written under %d accepted audit loss(es), but the authenticated seal record holds %d "+
 						"(the mark or the seal record was replaced)", hwCP.Seals, result.seals.N))
@@ -775,6 +803,12 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 	}
 
 	if !CheckpointSignatureValid(cp.bound(result.seals), opts.CheckpointKey) {
+		if pre := result.seals; pre.DeploymentID != "" {
+			if pre.DeploymentID = ""; CheckpointSignatureValid(cp.bound(pre), opts.CheckpointKey) {
+				result.escalate(VerdictBroken, deploymentMismatch(fmt.Sprintf("audit checkpoint #%d", cp.ID), "", result))
+				return nil
+			}
+		}
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"audit checkpoint #%d does not verify under the supplied checkpoint key — it fails its signature "+
 				"(tampered, or the wrong key was supplied)", cp.ID))
@@ -915,7 +949,7 @@ func buildNotProven(opts Options, result *Result) []string {
 		hostAdmin += "; this verification proves only that a DB-only actor (without that key) could not have " +
 			"tampered undetectably"
 	}
-	notProven := []string{hostAdmin}
+	notProven := append([]string{hostAdmin}, result.deploymentNotProven...)
 	if len(opts.CheckpointKey) == 0 {
 		notProven = append(notProven,
 			"no checkpoint signing key was supplied: tail-truncation and genesis re-seed are not detected by a "+
