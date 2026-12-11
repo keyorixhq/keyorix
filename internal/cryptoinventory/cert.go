@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -77,11 +79,32 @@ func certificatesFromPEM(data []byte, limit int) ([]CertInfo, error) {
 // (the leaf a listener serves).
 func DescribeCertificate(c *x509.Certificate) CertInfo { return certInfo(c) }
 
+// signatureAlgorithmName names the algorithm c was signed with. For a signature OID
+// crypto/x509 does not know (UnknownSignatureAlgorithm, whose String() is the number
+// "0") it names the OID the certificate declares, so the inventory and the CBOM's
+// signatureAlgorithmRef keep describing what the certificate says instead of a bogus
+// "0" (or, were the name empty, dropping the reference). An outer structure that does
+// not parse as a certificate (not reachable for a parsed certificate) is "unknown".
+func signatureAlgorithmName(c *x509.Certificate) string {
+	if c.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
+		return c.SignatureAlgorithm.String()
+	}
+	var outer struct {
+		TBS    asn1.RawValue
+		SigAlg pkix.AlgorithmIdentifier
+		Sig    asn1.BitString
+	}
+	if _, err := asn1.Unmarshal(c.Raw, &outer); err != nil || len(outer.SigAlg.Algorithm) == 0 {
+		return "unknown"
+	}
+	return "unknown (OID " + outer.SigAlg.Algorithm.String() + ")"
+}
+
 func certInfo(c *x509.Certificate) CertInfo {
 	ci := CertInfo{
 		SubjectName:        c.Subject.String(),
 		IssuerName:         c.Issuer.String(),
-		SignatureAlgorithm: c.SignatureAlgorithm.String(),
+		SignatureAlgorithm: signatureAlgorithmName(c),
 		NotBefore:          c.NotBefore.UTC(),
 		NotAfter:           c.NotAfter.UTC(),
 	}
