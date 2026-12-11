@@ -34,7 +34,7 @@ selected via `key_provider.type`:
 | `env` | An env var's value (hex or base64) |
 | `exec` | stdout of an operator-supplied command (e.g. `op read`, `sops -d`) |
 | `shamir` | K-of-N Shamir reconstruction from `shamir_share_files`/`shamir_share_env`, verified against an HMAC-SHA256 commitment (`shamir_commitment`) to defeat the threshold-1-forges-one-more-share attack a bare magic-byte check couldn't (`internal/crypto`, `#429`) |
-| `tpm` | Sealed to a host TPM 2.0 device |
+| `tpm` | Sealed to a host TPM 2.0 device (bound to that chip, not to a boot state) |
 | `aws-kms` / `gcp-kms` / `azure-kms` | Envelope-wrapped by a cloud KMS/HSM key; optional `kms_encryption_context` binds the wrapped blob to this specific install (AWS EncryptionContext / GCP AAD — not supported by Azure's RSA wrap, a hard startup error rather than a silent downgrade if attempted) |
 
 **Fallback-downgrade protection:** a `Fallbacks` chain from a hardware/HSM/
