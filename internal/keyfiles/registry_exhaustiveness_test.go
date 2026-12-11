@@ -41,10 +41,15 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }
 
-var constructorFuncRe = regexp.MustCompile(`(?m)^func (New\w+)\(`)
+var (
+	constructorFuncRe = regexp.MustCompile(`(?m)^func (New\w+)\(`)
+	topLevelFuncRe    = regexp.MustCompile(`(?m)^func (\w+)\(`)
+)
 
 // writerConstructors scans every non-test .go file directly under
-// internal/crypto for a call to SecureWriteFileSync/SecureWriteFile, and
+// internal/crypto for a call to SecureWriteFileSync/SecureWriteFile, or to a
+// top-level helper func defined in a file that calls one of them directly (one
+// level: writeKeyFileAtomic, which TPM, KMS and password share), and
 // returns the set of "New*" constructor function names DEFINED IN THAT SAME
 // FILE (internal/crypto's one-constructor-per-provider-file layout makes this
 // a reliable proxy for "this provider's constructor returns a value that
@@ -56,7 +61,7 @@ func writerConstructors(t *testing.T, dir string) map[string]bool {
 		t.Fatalf("read %s: %v", dir, err)
 	}
 
-	result := make(map[string]bool)
+	srcs := make(map[string]string)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -66,8 +71,35 @@ func writerConstructors(t *testing.T, dir string) map[string]bool {
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
-		src := string(data)
-		if !strings.Contains(src, "SecureWriteFileSync(") && !strings.Contains(src, "SecureWriteFile(") {
+		srcs[name] = string(data)
+	}
+
+	// A file that calls SecureWriteFileSync/SecureWriteFile directly may hold a
+	// shared write helper (writeKeyFileAtomic in key_file_write.go) rather than a
+	// provider; every non-constructor top-level func it defines is such a helper,
+	// and a file calling one of them writes key material just the same.
+	writes := func(src string) bool {
+		return strings.Contains(src, "SecureWriteFileSync(") || strings.Contains(src, "SecureWriteFile(")
+	}
+	var helpers []string
+	for _, src := range srcs {
+		if !writes(src) {
+			continue
+		}
+		for _, m := range topLevelFuncRe.FindAllStringSubmatch(src, -1) {
+			if !strings.HasPrefix(m[1], "New") {
+				helpers = append(helpers, regexp.QuoteMeta(m[1]))
+			}
+		}
+	}
+	var helperCallRe *regexp.Regexp
+	if len(helpers) > 0 {
+		helperCallRe = regexp.MustCompile(`\b(?:` + strings.Join(helpers, "|") + `)\(`)
+	}
+
+	result := make(map[string]bool)
+	for _, src := range srcs {
+		if !writes(src) && (helperCallRe == nil || !helperCallRe.MatchString(src)) {
 			continue
 		}
 		for _, m := range constructorFuncRe.FindAllStringSubmatch(src, -1) {
@@ -124,6 +156,31 @@ func (p *ShouldNotAppearProvider) Save() error {
 	return SecureWriteFileSync(p.path, nil, 0600)
 }
 `
+	// A shared write helper: its file calls SecureWriteFileSync but defines no
+	// constructor; NewBazProvider's file writes only through the helper and
+	// must still be reported.
+	const helperSrc = `package crypto
+
+func writeKeyAtomic(path string, data []byte) error {
+	return SecureWriteFileSync(path, data, 0600)
+}
+`
+	const helperCallerSrc = `package crypto
+
+func NewBazProvider(path string) *BazProvider {
+	return &BazProvider{path: path}
+}
+
+func (p *BazProvider) Save() error {
+	return writeKeyAtomic(p.path, nil)
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "key_write.go"), []byte(helperSrc), 0o600); err != nil {
+		t.Fatalf("writing the synthetic helper fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "baz_provider.go"), []byte(helperCallerSrc), 0o600); err != nil {
+		t.Fatalf("writing the synthetic helper-caller fixture: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "writer_provider.go"), []byte(writerSrc), 0o600); err != nil {
 		t.Fatalf("writing the synthetic writer fixture: %v", err)
 	}
@@ -148,8 +205,12 @@ func (p *ShouldNotAppearProvider) Save() error {
 		t.Errorf("writerConstructors picked up a constructor from a _test.go file — it must only scan "+
 			"non-test files, got %v", writers)
 	}
-	if len(writers) != 1 {
-		t.Errorf("expected exactly 1 writer constructor, got %d: %v", len(writers), writers)
+	if !writers["NewBazProvider"] {
+		t.Errorf("writerConstructors must find NewBazProvider — its file writes through writeKeyAtomic, "+
+			"a helper whose file calls SecureWriteFileSync; got %v", writers)
+	}
+	if len(writers) != 2 {
+		t.Errorf("expected exactly 2 writer constructors, got %d: %v", len(writers), writers)
 	}
 }
 
