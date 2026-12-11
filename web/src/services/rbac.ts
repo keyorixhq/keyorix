@@ -16,6 +16,13 @@ export interface RoleGrantScope {
     environmentId?: number;
 }
 
+/**
+ * Row cap of the server's share fetch behind GET /groups/{id}/shared-secrets: the list is flagged
+ * `truncated` once the group has this many shares. Mirrors maxUnboundedListRows in
+ * internal/storage/store/entry.go (pinned by rbac.test.ts, which reads that file).
+ */
+export const GROUP_SHARED_SECRETS_CAP = 10000;
+
 const ASSIGNABLE_SCOPES: readonly RoleAssignableScope[] = ['global', 'project', 'any'];
 
 /** An unknown or missing value is read as 'project', the most restrictive for a global grant. */

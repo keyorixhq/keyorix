@@ -423,7 +423,12 @@ docker compose up -d
 
 `run` starts `postgres` for you and `restore` migrates and loads the empty
 database and the (also empty) `keyorix_keys` volume, then runs `verify-audit`
-(`verify-audit on the restored database: VALID`). Restore into the wiped volumes
+(`verify-audit on the restored database: VALID`). A one-off `run` skips the
+entrypoint's first-boot file generation, so on a wiped host the TLS files and
+`/app/tls/metrics_token` do not exist yet: restore does not need them (it ignores a
+`metrics_token_file` that is not there; one that exists must still be `0600`/`0400`),
+and the `up -d` that follows generates them. If you kept your own copies of the
+`secrets/` files, put them back before `up -d`. Restore into the wiped volumes
 before the first `up -d`, as above (a stack that has already booted holds a non-empty database and keys,
 which restore refuses without `--overwrite-existing --replace-existing-data`).
 

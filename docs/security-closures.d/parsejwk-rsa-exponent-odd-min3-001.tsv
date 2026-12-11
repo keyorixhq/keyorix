@@ -1,0 +1,1 @@
+parsejwk-rsa-exponent-odd-min3-001	./internal/core/rules	TestParseJWK_RSAExponentMustBeOddAndAtLeastThree	default-ci	-	5311	ParseJWK accepted an RSA public exponent below 3 or even. Now e<3 and even e are refused after the existing maximum check; 3, 17 and 65537 still parse

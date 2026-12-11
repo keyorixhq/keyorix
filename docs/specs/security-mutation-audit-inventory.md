@@ -102,6 +102,8 @@ from core, as before, so there are no duplicates.
 |---|---|---|---|---|
 | Direct role grant | `AssignUserRole` → `grantUserRoleAudited` | `role.assigned` | after commit | in tx (AUDIT-TX-2) |
 | SSO group-mapped grant | `assignUserRoleSystemGrant` | `role.assigned` | after commit | in tx |
+| SSO group membership add (reconcile) | `reconcileSSOGroupAdditions` → `addUserToGroupSSOGrant` | `group.member_added` | none | in tx; a refused row refuses the IdP login (503) (FIX-AUDIT-OUTAGE-SSO-GRANTS-1) |
+| SSO link by verified email (first federation) | `resolveSSOUser` → `ClaimUserExternalIDIfUnset` | `auth.sso_linked` (user id and provider; no email, no subject) | none | in tx; a refused row leaves `external_id` empty and refuses the IdP login (503) (FIX-AUDIT-OUTAGE-SSO-GRANTS-1) |
 | Baseline role backfill | `grantBaselineRoleBackfill` | `role.assigned` (backfill) | after commit | in tx |
 | JIT user grant | `AssignUserRoleWithExpiry` | `role.assigned` | after commit | in tx |
 | Group role grant (permanent, JIT) | `AssignRoleToGroup`, `AssignGroupRoleWithExpiry` → `grantGroupRoleAudited` | `role.group_assigned` | after commit | in tx |
@@ -237,12 +239,12 @@ its `user.updated` row to the owed record and adds
   (not in #4718's login rows; invitation accept moved with AUDIT-FAILCLOSED-LOGIN-1,
   below).
 - **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
-  the transport writes `auth.login` after delivery, as for the password login.
+  the transport writes `auth.login` after delivery.
 - **`ChangePassword`, MFA and WebAuthn credential enrolment and removal, step-up
-  grants, re-auth, the password login's `auth.login`**: MFA/WebAuthn credential
-  lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's; the password login has no core
-  row (the transport writes `auth.login` after delivery). The login completions,
-  sessions, impersonation and SSO moved with AUDIT-FAILCLOSED-LOGIN-1 (below).
+  grants, re-auth**: MFA/WebAuthn credential lifecycle and step-up are
+  AUDIT-FAILCLOSED-MFA-1's. The login completions, sessions, impersonation and SSO
+  moved with AUDIT-FAILCLOSED-LOGIN-1 (below); the password-only login's `auth.login`
+  moved with AUDIT-OUTAGE-FOLLOWUP-1 item 3 (it commits with its session).
 - **Bulk access request approve/reject summaries**
   (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): a summary
   record of per-request operations that are each audited in their own transaction
@@ -273,6 +275,7 @@ its `user.updated` row to the owed record and adds
 | Lease renew | `RenewLease` | `dynamic_lease.renewed` | fail closed; the target is renewed back on refusal |
 | Membership invite / transition / failed-activation revert | `inviteMemberWithMode`, `TransitionMembership`, `revertFailedActivation` | `membership.*` | fail closed; to revoked and the revert owed |
 | Connect ref-grant create / delete | `CreateConnectRefGrant`, `DeleteConnectRefGrant` | `connect.ref_grant_*` | fail closed; delete owed unless it removes the connector's last grant |
+| Connect federated read (LOGIN-OUTAGE-SALVAGE-1) | `ReadFederatedSecret` | `connect.secret_read` | audit before disclosure: a refused row withholds the value (`503 audit_unavailable`) |
 | Passkey removal (#5099, AUTH-OUTAGE-DEC-1) | `DeleteWebAuthnCredential` | `webauthn.credential_removed` | owed unless it removes the account's last passkey (WebAuthn off), which stays fail closed |
 | Break-glass review, access-review attest, anomaly acknowledge | `ReviewBreakGlass`, `DecideAccessReviewItem`, `AcknowledgeAnomalyAlert` | `break_glass.reviewed`, `access_review.attested`, `security.anomaly_acknowledged` | fail closed |
 | Audit chain re-encoding | `MigrateAuditChainEncoding` | `audit.chain_migrated` | fail closed (migration nested in the transaction) |
@@ -304,3 +307,19 @@ wrong factor (401, same body; `ErrLoginPostVerdict`), and a TOTP step goes back.
 | Setup-link expiry / spend | `expireSetupToken`, `consumeInspectedToken` | `setup_token.expired` / `.consumed` | owed / fail closed |
 | Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted` | fail closed per step; a refused step is undone like a failed one |
 | Setup-link password consume (AUDIT-FAILCLOSED-ACCOUNTS-1, ask `4718-setup-consume-split` (a)) | `completePasswordSetup` | `user.credentials_revoked`, then `setup_token.consumed` + `account.setup_completed` | split (INV-CORE-mixed-request-split): every PAT and session ended, owed; then the link spend, password, PAT/session re-sweep and session or MFA challenge, fail closed. A failed second commit leaves only the revocation and is answered like a dead link |
+
+## Secret value reads: the answer of a refused row (FIX-AUDIT-OUTAGE-CONNECT-READ-1)
+
+A secret value read writes its `secret.read` row before the value leaves the server
+(audit before disclosure, ADR-112 rule 8). Since G10 of the ADR-112 audit sweep, a
+refused row is answered like every other audit refusal, not as an internal error:
+REST `503 audit_unavailable` with `Retry-After`, gRPC `Unavailable` with ErrorInfo
+reason `audit_unavailable`, message "could not record the read in the audit log; the
+value was not returned, retry". The value is withheld either way; only the answer
+changed (it was `500 InternalError` / gRPC `Internal`). The federated Connect read
+(`ReadFederatedSecret`, G2) is closed separately.
+
+| Read | Function | Row(s) | Shape |
+|---|---|---|---|
+| Secret value read: `GET /secrets/{id}?include_value=true`, `GET /secrets/value`, gRPC `GetSecretValue` (G10) | `LogSecretReadWithProject` | `secret.read` + access-log `read` | audit before disclosure: a refused row withholds the value (`ErrValueReadUnrecorded` + `ErrMutationAuditUnavailable`, `503 audit_unavailable`) |
+| Template render, secret copy (reach the same row) | `RenderSecretTemplate`, `CopySecret` | `secret.read` | as above, through their own handlers' audit-unavailable mapping |

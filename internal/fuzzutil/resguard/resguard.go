@@ -253,6 +253,9 @@ func New(tb testing.TB, opts Options) *Probe {
 	if opts.SampleEvery <= 0 {
 		opts.SampleEvery = defaultSampleEvery
 	}
+	if sampleEveryOverride > 0 { // measurement seam, off by default: costlog.go
+		opts.SampleEvery = sampleEveryOverride
+	}
 	if opts.SlowWall <= 0 {
 		opts.SlowWall = defaultSlowWall
 	}

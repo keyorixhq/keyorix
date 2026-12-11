@@ -76,7 +76,6 @@ const KNOWN_VIOLATIONS = {
     'connect.ts GET /api/v1/connect/ref-grants': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
     'connect.ts POST /api/v1/connect/ref-grants': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
     'connect.ts DELETE /api/v1/connect/ref-grants/{dyn}': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
-    'license.ts GET /api/v1/license/status': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
     'machineIdentities.ts PATCH /api/v1/projects/{dyn}/machine-identities/{dyn}/classification': {
         issue: 'ADR-074',
         reason: SPEC_GAP_REASON,

@@ -1,0 +1,1 @@
+internal/core/guards/role_create_ceiling_guard_test.go	operator/**/*.go,!web/**,!docs/**	walks every non-test Go file of the repository (except web, docs, testdata) for CreateRoleWithScope callers, so a change in any of them, the operator module included, must rerun it

@@ -11,7 +11,9 @@ vi.mock('../client', () => ({
 }));
 
 import { apiClient } from '../client';
-import { rbacApi, roleScopeRefusal } from '../rbac';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { GROUP_SHARED_SECRETS_CAP, rbacApi, roleScopeRefusal } from '../rbac';
 
 const mocked = apiClient as unknown as {
     get: ReturnType<typeof vi.fn>;
@@ -121,6 +123,13 @@ describe('rbacApi.getGroupSharedSecrets', () => {
         expect((await rbacApi.getGroupSharedSecrets(7)).truncated).toBe(false);
         mocked.get.mockResolvedValue({ data: { data: { secrets: [], truncated: false } } });
         expect((await rbacApi.getGroupSharedSecrets(7)).truncated).toBe(false);
+    });
+
+    it('GROUP_SHARED_SECRETS_CAP equals the server row cap (maxUnboundedListRows)', () => {
+        const goFile = resolve(import.meta.dirname, '../../../../internal/storage/store/entry.go');
+        const m = /const maxUnboundedListRows = (\d+)/.exec(readFileSync(goFile, 'utf8'));
+        expect(m, 'maxUnboundedListRows not found in entry.go').not.toBeNull();
+        expect(GROUP_SHARED_SECRETS_CAP).toBe(Number(m![1]));
     });
 });
 
