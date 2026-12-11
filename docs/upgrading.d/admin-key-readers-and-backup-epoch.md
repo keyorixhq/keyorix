@@ -4,7 +4,8 @@
 
 - **Commands that only read the keys no longer generate missing ones.** On an empty or partial key
   directory, `admin backup`, `admin audit export-checkpoint-key` (and `accept-loss`, `repair-row`),
-  `admin encryption status`, `validate`, `rotate --dry-run`, `key-secret export` and the TLS
+  `admin encryption status`, `validate`, `rotate --dry-run`, `key-secret export`,
+  `auth-encryption status`, `auth-encryption validate` and the TLS
   step-up used to write a new salt, DEK or wrapped KEK. Now they fail, name each missing file and
   point at `admin encryption init`. A script that relied on one of them to create keys must call
   `admin encryption init` instead.

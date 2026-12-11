@@ -5,10 +5,13 @@
   `backup` (before the locks, and again under the key lock in `unwrapManifestKeyFingerprint`), every
   `unlockEncryptionService` caller (`audit export-checkpoint-key`, `accept-loss`, `repair-row`, the
   restore notification-URL step), and the `encryptionops.InitLocalKeyOpService(createKeys=false)`
-  readers (`encryption status`, `validate`, `rotate --dry-run`, `key-secret export`, the TLS step-up).
+  readers (`encryption status`, `validate`, `rotate --dry-run`, `key-secret export`, the TLS step-up),
+  and `encryption auth-encryption status` and `validate` (`encryptionops.requireAuthReaderKeys`).
   Key writers keep the DEK-only check (`openKeyWriter`); server boot generates keys by design. Why:
   keys audit F2 (`admin backup` on an empty data dir generated a salt and a DEK; `encryption status`
   with the salt missing wrote a new salt). Guard:
   `server/admin/readonly_commands_no_keygen_test.go`
   (`TestReadOnlyAdminCommands_EmptyOrPartialKeyDir_RefuseAndCreateNothing`, every command through
-  `Execute`, empty dir and DEK-without-salt), `server/admin/diagnose_readonly_test.go`.
+  `Execute`, empty dir and DEK-without-salt), `server/admin/diagnose_readonly_test.go`, and
+  `TestEveryAdminCommandIsClassifiedForKeyCreation` (`server/admin/readonly_commands_classified_test.go`:
+  every runnable admin command is in that list or classified as writer, shared-helper reader or keyless).

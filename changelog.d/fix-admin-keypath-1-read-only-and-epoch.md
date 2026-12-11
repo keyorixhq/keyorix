@@ -3,7 +3,7 @@
 - **A committed DEK rotation shreds the migrate-provider backups of the old DEK.** `<dek_path>.migrate-backup.*` (the superseded DEK under an older KEK or provider) is removed with `securefiles.SecureDeleteFile` after `admin encryption rotate` and after boot recovery of a committed rotation; a failed rotation keeps them.
 
 ### Fixed
-- **Read-only admin commands no longer create key files.** `admin backup`, `admin audit export-checkpoint-key` (and accept-loss, repair-row), `admin encryption status`, `validate`, `rotate --dry-run`, `key-secret export` and the TLS step-up fail on a missing salt, DEK or wrapped KEK, naming each file, instead of generating it. Upgrade note: `docs/upgrading.d/admin-key-readers-and-backup-epoch.md`.
+- **Read-only admin commands no longer create key files.** `admin backup`, `admin audit export-checkpoint-key` (and accept-loss, repair-row), `admin encryption status`, `validate`, `rotate --dry-run`, `key-secret export`, `auth-encryption status`, `auth-encryption validate` and the TLS step-up fail on a missing salt, DEK or wrapped KEK, naming each file, instead of generating it. Upgrade note: `docs/upgrading.d/admin-key-readers-and-backup-epoch.md`.
 - **`admin backup` refuses a database migrated by a newer binary.** A recorded `schema_epoch` above the binary's is refused before the archive exists; the archive would have lacked the newer tables and restored "successfully".
 
 ### Testing
