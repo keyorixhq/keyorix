@@ -27,9 +27,9 @@ func TestNamedLockOverlap_SoDGroupJoinVsGroupGrant_ConcurrentWriteTransactions_P
 	t.Parallel()
 	// B starts at A's membership write, after A's fence.
 	hookJoin := func(start func()) *storagetest.StoreHooks {
-		return &storagetest.StoreHooks{AddUserToGroup: func(next storage.Storage, ctx context.Context, userID, groupID, projectID uint) error {
+		return &storagetest.StoreHooks{AddUserToGroupIfAbsent: func(next storage.Storage, ctx context.Context, userID, groupID, projectID uint) (bool, error) {
 			start()
-			return next.AddUserToGroup(ctx, userID, groupID, projectID)
+			return next.AddUserToGroupIfAbsent(ctx, userID, groupID, projectID)
 		}}
 	}
 	// B starts at A's group grant write, after A's fence.

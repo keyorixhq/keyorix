@@ -7,6 +7,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -418,7 +419,7 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 	// and the membership write below must be treated as one step, serialized
 	// across every replica of an HA deployment -- see WithNamedLock's doc comment
 	// (AssignUserRole has the identical race).
-	return c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
+	err := c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
 		if actorID != 0 || actorIsMachine {
 			if err := c.validateGroupJoinRoles(ctx, actorID, actorIsMachine, userID, groupID); err != nil {
 				return err
@@ -454,14 +455,29 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 					return err
 				}
 			}
-			if err := tx.AddUserToGroup(ctx, userID, groupID, projectID); err != nil {
+			added, err := tx.AddUserToGroupIfAbsent(ctx, userID, groupID, projectID)
+			if err != nil {
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			}
+			if !added {
+				return errGroupMembershipExisted
 			}
 			c.logGroupMemberAddedOn(ctx, tgt, actorID, userID, groupID)
 			return nil
 		})
 	})
+	if errors.Is(err, errGroupMembershipExisted) {
+		return nil // already a member at this scope: nothing changed, so no row (#5425)
+	}
+	return err
 }
+
+// errGroupMembershipExisted ends a membership-add transaction without a
+// group.member_added row when the membership row already existed: the add
+// changed nothing, so it has nothing to audit (#5425). withAuditedMutation
+// refuses a nil return that wrote no row, so the no-op leaves through this
+// sentinel, which the caller maps back to success (as errSSOLinkNotClaimed).
+var errGroupMembershipExisted = errors.New("group membership already exists")
 
 // AddUserToGroupGlobal is a convenience wrapper that adds a global membership
 // (projectID=0). Callers that do not need project-scoped membership (e.g. SSO
@@ -485,8 +501,11 @@ func (c *KeyorixCore) AddUserToGroupGlobal(ctx context.Context, actorID uint, ac
 // Not changed here: like the direct storage write it replaces, it applies
 // neither the separation-of-duties set check nor the membership domain
 // allowlist that AddUserToGroup runs for an authenticated actor.
-func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupID uint) error {
-	return c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
+//
+// added reports whether the membership row was inserted; an existing membership
+// is a no-op without a row and is not counted as an addition (#5425).
+func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupID uint) (added bool, err error) {
+	err = c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
 		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			if err := lockNamedKeysInTxOn(ctx, tx, sodGrantLockKey("group", groupID)); err != nil {
 				return err
@@ -494,13 +513,21 @@ func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupI
 			if err := lockUserRowsOn(ctx, tx, userID); err != nil {
 				return err
 			}
-			if err := tx.AddUserToGroup(ctx, userID, groupID, 0); err != nil {
+			inserted, err := tx.AddUserToGroupIfAbsent(ctx, userID, groupID, 0)
+			if err != nil {
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			}
+			if !inserted {
+				return errGroupMembershipExisted
 			}
 			c.logGroupMemberAddedOn(ctx, tgt, userID, userID, groupID)
 			return nil
 		})
 	})
+	if errors.Is(err, errGroupMembershipExisted) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // RemoveUserFromGroup removes a user from a group at the given projectID scope.

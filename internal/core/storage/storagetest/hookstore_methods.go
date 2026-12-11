@@ -21,6 +21,7 @@ type StoreHooks struct {
 	WrapTx                                    bool
 	ActivateMFASecret                         func(next storage.Storage, ctx context.Context, userID uint, secretEnc []byte) (bool, error)
 	AddUserToGroup                            func(next storage.Storage, ctx context.Context, userID uint, groupID uint, projectID uint) error
+	AddUserToGroupIfAbsent                    func(next storage.Storage, ctx context.Context, userID uint, groupID uint, projectID uint) (bool, error)
 	AdvanceWebAuthnCredentialCounter          func(next storage.Storage, ctx context.Context, credentialID []byte, userID uint, newBlob []byte, newSignCount uint32, lastUsedAt time.Time) (bool, error)
 	AssignPermissionToRole                    func(next storage.Storage, ctx context.Context, roleID uint, permissionID uint) error
 	AssignRole                                func(next storage.Storage, ctx context.Context, userID uint, roleID uint, scope storage.Scope) error

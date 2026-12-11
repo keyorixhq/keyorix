@@ -1205,11 +1205,14 @@ func (c *KeyorixCore) reconcileSSOGroupAdditions(ctx context.Context, userID uin
 			r.blocked++
 			continue
 		}
-		if aerr := c.addUserToGroupSSOGrant(ctx, userID, id); aerr != nil {
+		added, aerr := c.addUserToGroupSSOGrant(ctx, userID, id)
+		if aerr != nil {
 			r.fail(fmt.Sprintf("add group %d %q", id, names[id]), false, aerr)
 			continue
 		}
-		r.added++
+		if added { // #5425: an existing membership is not an addition
+			r.added++
+		}
 	}
 }
 

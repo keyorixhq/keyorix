@@ -57,6 +57,10 @@ type GroupStore interface {
 	// means global (the user is a member in every project context), non-zero
 	// restricts it to that project only. The authorisation path unions both.
 	AddUserToGroup(ctx context.Context, userID, groupID, projectID uint) error
+	// AddUserToGroupIfAbsent is AddUserToGroup reporting whether the membership
+	// row was inserted: added is false when it already existed. A caller that
+	// audits the grant writes its row only when added (#5425).
+	AddUserToGroupIfAbsent(ctx context.Context, userID, groupID, projectID uint) (added bool, err error)
 	// RemoveUserFromGroup removes the (userID, groupID, projectID) membership row.
 	// projectID must match the value used when the membership was created.
 	RemoveUserFromGroup(ctx context.Context, userID, groupID, projectID uint) error

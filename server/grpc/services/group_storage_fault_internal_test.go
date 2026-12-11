@@ -46,7 +46,7 @@ func TestGroupRPCs_StorageFaultAnswer(t *testing.T) {
 		"DeleteGroup": {"GetGroup", codes.Internal, func() error { _, err := svc.DeleteGroup(groupCtx(), &pb.DeleteGroupRequest{Id: gid}); return err }},
 		// AddUserToGroup's own GetGroup is only an audit-name lookup whose error is
 		// dropped by design (audit_refs.go), so fault the membership write itself.
-		"AddGroupMember": {"AddUserToGroup", codes.Internal, func() error {
+		"AddGroupMember": {"AddUserToGroupIfAbsent", codes.Internal, func() error {
 			_, err := svc.AddGroupMember(groupCtx(), &pb.GroupMemberRequest{GroupId: gid, UserId: 2})
 			return err
 		}},

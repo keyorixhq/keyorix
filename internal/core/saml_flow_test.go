@@ -270,7 +270,7 @@ func TestCompleteSAML_LockedAccountSkipsGroupRoleSync(t *testing.T) {
 	store.AssertNotCalled(t, "ListGroups", mock.Anything)
 	store.AssertNotCalled(t, "GetUserGroups", mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "GetUserRoles", mock.Anything, mock.Anything)
-	store.AssertNotCalled(t, "AddUserToGroup", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	store.AssertNotCalled(t, "AddUserToGroupIfAbsent", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "AssignRole", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "LogAuditEvent", mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "CreateSession", mock.Anything, mock.Anything)

@@ -13,6 +13,13 @@ func (hs *HookStore) AddUserToGroup(ctx context.Context, userID uint, groupID ui
 	return hs.Storage.AddUserToGroup(ctx, userID, groupID, projectID)
 }
 
+func (hs *HookStore) AddUserToGroupIfAbsent(ctx context.Context, userID uint, groupID uint, projectID uint) (bool, error) {
+	if hk := hs.h.AddUserToGroupIfAbsent; hk != nil {
+		return hk(hs.Storage, ctx, userID, groupID, projectID)
+	}
+	return hs.Storage.AddUserToGroupIfAbsent(ctx, userID, groupID, projectID)
+}
+
 func (hs *HookStore) DeleteGroup(ctx context.Context, id uint) error {
 	if hk := hs.h.DeleteGroup; hk != nil {
 		return hk(hs.Storage, ctx, id)

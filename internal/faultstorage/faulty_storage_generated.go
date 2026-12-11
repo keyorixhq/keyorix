@@ -77,6 +77,23 @@ func (w *FaultyStorage) AddUserToGroup(ctx context.Context, userID uint, groupID
 	return w.real.AddUserToGroup(ctx, userID, groupID, projectID)
 }
 
+func (w *FaultyStorage) AddUserToGroupIfAbsent(ctx context.Context, userID uint, groupID uint, projectID uint) (bool, error) {
+	fire, kind, injected := w.check("AddUserToGroupIfAbsent")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 bool
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.AddUserToGroupIfAbsent(ctx, userID, groupID, projectID)
+			return rv1, injected
+		}
+	}
+	return w.real.AddUserToGroupIfAbsent(ctx, userID, groupID, projectID)
+}
+
 func (w *FaultyStorage) AdvanceWebAuthnCredentialCounter(ctx context.Context, credentialID []byte, userID uint, newBlob []byte, newSignCount uint32, lastUsedAt time.Time) (bool, error) {
 	fire, kind, injected := w.check("AdvanceWebAuthnCredentialCounter")
 	if fire {
