@@ -7,8 +7,8 @@
   login gate (suspended/deprovisioned, lockout, group/role reconcile, password expiry) and before
   `mintSession`; it is a conditional `SetAccountStateIfMatches` (pending -> active) committed with
   its `scim.first_login_completed` audit row (access granted, so fail closed), and a state that
-  moved meanwhile is re-read and a blocked account refused. Session, MFA and expiry rules are not
-  touched. Why: #3655 (a SCIM user's first SSO login was stuck in a change-password-only session
+  moved meanwhile is re-read and a blocked account refused. Session and MFA rules are not
+  touched; the IdP login's expiry gate is INV-CORE-idp-login-password-expiry-exempt. Why: #3655 (a SCIM user's first SSO login was stuck in a change-password-only session
   that needed a password nobody knew). Guard:
   `scim_sso_first_login_test.go:TestSCIMUserFirstSSOLogin_ClearsPendingFirstLogin` (SQLite, plus
   `_Postgres` pg-gated): clears for SCIM, keeps for a claimed local account, blocks suspended and

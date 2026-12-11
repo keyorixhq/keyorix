@@ -659,6 +659,9 @@ func (c *KeyorixCore) PasswordExpired(user *models.User) bool {
 // restricted, suspended, deprovisioned) are left unchanged. Fails closed: a
 // storage error is returned so an expired password cannot bypass the gate due
 // to a transient write failure.
+//
+// The SSO and SAML logins call it through enforceIdPLoginPasswordExpiryGate
+// (sso.go), which skips an account whose credential lives at the IdP (#5325).
 func (c *KeyorixCore) enforcePasswordExpiryGate(ctx context.Context, user *models.User) error {
 	if !c.PasswordExpired(user) {
 		return nil
