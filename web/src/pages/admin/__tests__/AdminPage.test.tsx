@@ -1152,6 +1152,48 @@ describe('AdminPage — roles', () => {
         });
     });
 
+    // Unchecking an install-wide role must drop only that one from the global PUT: the
+    // project-held role stays out of the body (it is managed from the project) and the
+    // other install-wide role is still sent.
+    it('removes only the unchecked global role from the save when another role is held in a project', async () => {
+        useAdminRoles.mockReturnValue({
+            data: [
+                { id: 1, name: 'viewer', description: 'Read only', assignable_scope: 'global' },
+                { id: 2, name: 'admin', description: 'Full access', assignable_scope: 'global' },
+                { id: 9, name: 'ops-all', description: 'Ops, any scope', assignable_scope: 'any' },
+            ],
+        });
+        useUserRoles.mockReturnValue({ data: [{ id: 1 }, { id: 2 }, { id: 9 }], isLoading: false });
+        useUserMemberships.mockReturnValue({
+            data: [
+                {
+                    project_id: 3,
+                    project_name: 'payments',
+                    role: 'ops-all',
+                    roles: ['ops-all'],
+                    state: 'active',
+                    via_group: false,
+                    project_deleted: false,
+                },
+            ],
+            isLoading: false,
+            isError: false,
+        });
+        render(<AdminPage />);
+        fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+        const admin = await screen.findByRole('checkbox', { name: /admin/i });
+        expect(admin).toBeChecked();
+        expect(screen.getByRole('checkbox', { name: /viewer/i })).toBeChecked();
+        expect(screen.getByRole('checkbox', { name: /ops-all/i })).not.toBeChecked();
+        fireEvent.click(admin);
+        fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+        await waitFor(() =>
+            expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [1] }, expect.anything())
+        );
+    });
+
     it('closes the modal once the save succeeds', async () => {
         useUserRoles.mockReturnValue({ data: [], isLoading: false });
         updateRolesMutate.mockImplementation((_vars, opts) => opts.onSuccess());
