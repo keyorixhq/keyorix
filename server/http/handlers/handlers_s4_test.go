@@ -1410,6 +1410,7 @@ func TestListUsers_NilHandler(t *testing.T) {
 }
 
 func TestCreateUser_NilHandler(t *testing.T) {
+	require.NoError(t, i18n.InitializeForTesting())
 	saved := defaultUserHandler
 	defaultUserHandler = nil
 	defer func() { defaultUserHandler = saved }()
