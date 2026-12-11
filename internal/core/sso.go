@@ -770,8 +770,9 @@ func (c *KeyorixCore) enforceIdPLoginPasswordExpiryGate(ctx context.Context, use
 // the state still being pending_first_login (INV-STORE-21): if it moved meanwhile, the
 // fresh row decides, and a blocked account is refused. A failure refuses the login,
 // so the account is never left half-way. Session and MFA rules are unchanged.
-// ip is the login's client address (the handler's clientIP(r), as on the
-// auth.sso_login row), written on the scim.first_login_completed row (#5294).
+//
+// ip is the login's client address (the same one its session and auth.sso_login row
+// get), recorded on the scim.first_login_completed row (#5294).
 func (c *KeyorixCore) completeIdPFirstLogin(ctx context.Context, user *models.User, ip string) error {
 	if NormalizeAccountState(user.AccountState) != AccountPendingFirstLogin || !scimOwned(user) {
 		return nil

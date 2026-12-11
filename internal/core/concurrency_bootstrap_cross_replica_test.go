@@ -47,7 +47,7 @@ func sharedBootstrapStorage(t *testing.T) storage.Storage {
 	require.NoError(t, db.AutoMigrate(
 		&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
 		&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-		&models.Project{}, &models.Environment{}, &models.SystemMetadata{},
+		&models.Project{}, &models.Environment{}, &models.SystemMetadata{}, &models.AuditEvent{},
 	))
 	return store.NewLocalStorage(db)
 }

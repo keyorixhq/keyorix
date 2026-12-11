@@ -80,6 +80,59 @@ func TestHelmResources_EveryContainerIsBounded(t *testing.T) {
 	}
 }
 
+// Kubernetes computes a pod's QoS class over ALL its containers, init containers
+// included: one init container with requests != limits makes the whole server pod
+// Burstable, and Burstable is the only class NodeSwap lets swap (ADR-100). So in
+// the default render and in the maximal one (Secret mode adds prepare-keys) every
+// container and init container of the server pod must have requests == limits for
+// cpu and memory. ephemeral-storage is not part of QoS and the server container
+// deliberately requests less than it may use, so it is held equal only on the
+// init containers, which are chart-owned fixed-size copy steps.
+//
+// Not covered: pods other than the server's (web, bundled PostgreSQL and the helm
+// test pod make no Guaranteed claim), and the QoS class the kubelet assigns (that
+// needs a cluster: `kubectl get pod -o jsonpath='{.status.qosClass}'`).
+func TestHelmResources_ServerPodIsGuaranteedAcrossAllContainers(t *testing.T) {
+	requireHelm(t)
+	chart := chartWithValues(t, "")
+	for _, tc := range []struct {
+		name         string
+		sets         []string
+		wantInitList []string
+	}{
+		{"default", nil, []string{"prepare-files"}},
+		{"maximal", append(append([]string{}, keysSecretSets...), "server.replicas=2"), []string{"prepare-files", "prepare-keys"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := podSpec(t, helmTemplateDocs(t, chart, tc.sets...))
+			inits, _ := spec["initContainers"].([]any)
+			var gotInit []string
+			for _, ic := range inits {
+				gotInit = append(gotInit, fmt.Sprint(ic.(map[string]any)["name"]))
+			}
+			if !reflect.DeepEqual(gotInit, tc.wantInitList) {
+				t.Fatalf("init containers %v, want %v -- the guard would not cover what it claims", gotInit, tc.wantInitList)
+			}
+			for _, key := range []string{"initContainers", "containers"} {
+				list, _ := spec[key].([]any)
+				for _, c := range list {
+					cm, _ := c.(map[string]any)
+					resources := []string{"cpu", "memory"}
+					if key == "initContainers" {
+						resources = append(resources, "ephemeral-storage")
+					}
+					for _, res := range resources {
+						rq, lim := resourceQty(cm, "requests", res), resourceQty(cm, "limits", res)
+						if rq == "<nil>" || rq != lim {
+							t.Errorf("%s %s: %s requests (%s) != limits (%s): the pod is not Guaranteed QoS", key, cm["name"], res, rq, lim)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 // With server.resources / web.resources removed (`null`, or a values file reused
 // from a release that never had them) the templates fall back to built-in
 // defaults. Those must equal values.yaml's, GOMEMLIMIT included, or the same chart
