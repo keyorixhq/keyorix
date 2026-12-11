@@ -498,6 +498,11 @@ type KeyorixCore struct {
 	auditSealBind auditSealBinding
 	auditSealSeen int
 	auditSealRecs []*auditSeal
+	// auditDeploymentID binds checkpoints, high-water marks, retention
+	// anchors and the verification state to this deployment (the v3 forms,
+	// audit_deployment_binding.go). Guarded by auditSealMu; empty until
+	// DEPLOYBIND-2 mints an id, which keeps every artifact v1/v2.
+	auditDeploymentID string
 	// auditSealHook, when set (tests only), runs after each write step of
 	// AcceptAuditLoss; an error stops it there, as a crash would.
 	auditSealHook func(step string) error

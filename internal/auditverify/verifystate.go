@@ -52,6 +52,9 @@ type verifyStateRow struct {
 		Kind   string `json:"kind"`
 		Reason string `json:"reason"`
 	} `json:"discontinuity"`
+	// DeploymentID is the deployment that saved the row
+	// (internal/core.auditVerifyState.DeploymentID); empty before binding.
+	DeploymentID string `json:"deployment_id"`
 }
 
 // claimedThrough is the highest audit event id the row says existed, as

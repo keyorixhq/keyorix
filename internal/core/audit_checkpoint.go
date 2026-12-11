@@ -609,7 +609,22 @@ func auditHighWaterValue(cp *models.AuditCheckpoint, sig string) string {
 // and newest seal digest ahead of the v1 fields. The signature already covers
 // the binding (checkpointCanonicalSealed); the stored copy lets `admin restore`
 // order a witness and an archive across a seal (auditverify.WriteWitnessIfHigher).
+// A binding with a deployment id stores the 9-part "v3" layout: the id, then
+// the v2 fields (seal count 0 and an empty digest before any seal).
 func auditHighWaterValueSealed(cp *models.AuditCheckpoint, b auditSealBinding, sig string) string {
+	if b.DeploymentID != "" {
+		return strings.Join([]string{
+			"v3",
+			b.DeploymentID,
+			strconv.Itoa(b.N),
+			b.Digest,
+			strconv.FormatInt(cp.ChainedEvents, 10),
+			strconv.FormatUint(uint64(cp.HeadID), 10),
+			cp.HeadHash,
+			cp.KeyVersion,
+			sig,
+		}, auditHighWaterSep)
+	}
 	if b.N > 0 {
 		return strings.Join([]string{
 			"v2",
@@ -655,11 +670,19 @@ func (c *KeyorixCore) parseAuditHighWaterBound(val string) (cp *models.AuditChec
 	return cp, sig, ok
 }
 
-// parseAuditHighWaterSealed parses a v1 or v2 (sealed) mark with its stored
-// seal binding (zero for v1).
+// parseAuditHighWaterSealed parses a v1, v2 (sealed) or v3 (deployment-bound)
+// mark with its stored seal binding (zero for v1). A v3 mark needs a valid
+// deployment id, and a digest exactly when it names seals.
 func parseAuditHighWaterSealed(val string) (cp *models.AuditCheckpoint, b auditSealBinding, sig string, ok bool) {
 	parts := strings.Split(val, auditHighWaterSep)
-	if len(parts) == 8 && parts[0] == "v2" {
+	if len(parts) == 9 && parts[0] == "v3" {
+		n, err := strconv.Atoi(parts[2])
+		if err != nil || n < 0 || (n == 0) != (parts[3] == "") || !validAuditDeploymentID(parts[1]) {
+			return nil, b, "", false
+		}
+		b = auditSealBinding{N: n, Digest: parts[3], DeploymentID: parts[1]}
+		parts = append([]string{"v1"}, parts[4:]...)
+	} else if len(parts) == 8 && parts[0] == "v2" {
 		n, err := strconv.Atoi(parts[1])
 		if err != nil || n < 1 || parts[2] == "" {
 			return nil, b, "", false
