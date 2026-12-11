@@ -109,6 +109,17 @@ func (c *KeyorixCore) AssignGroupRoleWithExpiry(ctx context.Context, actorID, gr
 	// grant to one of this group's members — see withGroupMemberSoDLocks
 	// (rbac_management.go).
 	return c.storage.WithNamedLock(ctx, sodGrantLockKey("group", groupID), func(ctx context.Context) error {
+		// F-GRANT-1: the storage write does not check the group, so without this a
+		// grant (and its audit row) is stored for a group id that does not exist or
+		// is soft-deleted, and a group later created or restored with that id
+		// inherits it. AssignRoleToGroup has the same check; here it runs under the
+		// group lock, so a RestoreGroup in flight is waited for, not refused.
+		if _, err := c.storage.GetGroup(ctx, groupID); err != nil {
+			if fault := ReadFault(err); fault != nil {
+				return fault
+			}
+			return fmt.Errorf("group not found: %w", err)
+		}
 		write := func(ctx context.Context, fence txFence) error {
 			return c.grantGroupRoleAudited(ctx, fence, actorID, groupID, roleID, scope, &expiresAt)
 		}
