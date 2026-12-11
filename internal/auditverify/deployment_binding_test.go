@@ -14,6 +14,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -286,5 +288,27 @@ func TestDeploymentBinding_StateRow(t *testing.T) {
 		requireDepBroken(t, e.verify(auditverify.Options{}), "verification state row is bound to deployment")
 		e.setMeta("audit_verification_state", state(""))
 		requireDepBroken(t, e.verify(auditverify.Options{}), "verification state row is not bound to a deployment")
+	})
+}
+
+// The host's witness file of another deployment, or of a bound one beside an
+// unbound database, reads BROKEN.
+func TestDeploymentBinding_WitnessOfAnotherDeployment(t *testing.T) {
+	onBothBackends(t, func(t *testing.T, e depEnv) {
+		a := e.bound(depA)
+		witness := func(dep string) string {
+			cp := &auditverify.Checkpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: "v1", DeploymentID: dep}
+			p := filepath.Join(t.TempDir(), "witness")
+			require.NoError(t, os.WriteFile(p, []byte(auditverify.EncodeHighWater(cp, auditverify.SignCheckpoint(cp, fixedCheckpointKey))), 0o600))
+			return p
+		}
+		r := e.verify(auditverify.Options{WitnessPath: witness(depA)})
+		require.Equal(t, auditverify.VerdictValid, r.Verdict, r.Reason)
+		requireDepBroken(t, e.verify(auditverify.Options{WitnessPath: witness(depB)}), "the database to sha256:")
+
+		u := e.other()
+		u.events(6)
+		u.checkpoint("")
+		requireDepBroken(t, u.verify(auditverify.Options{WitnessPath: witness(depA)}), "the database to none")
 	})
 }
