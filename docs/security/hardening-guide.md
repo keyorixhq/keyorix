@@ -95,7 +95,7 @@ examples: [CONFIGURATION.md](../CONFIGURATION.md) ("Which side verifies what").
 
 | Decision | Key | Recommendation |
 |---|---|---|
-| KEK source | `storage.encryption.key_provider.type` | For production, prefer `aws-kms` / `gcp-kms` / `azure-kms` / `tpm` over `password` (the default). This is the single highest-leverage decision in this guide — with a file/password-derived KEK, host root already has everything (see `threat-model.md` §5.1); with a KMS/HSM-backed KEK, host compromise alone is insufficient. |
+| KEK source | `storage.encryption.key_provider.type` | For production, prefer `aws-kms` / `gcp-kms` / `azure-kms` over `password` (the default). This is the single highest-leverage decision in this guide — with a file/password-derived KEK, host root already has everything (see `threat-model.md` §5.1); with a KMS-backed KEK, a copy of the disk or of the data directory does not carry the KEK, but code running on the host with the host's cloud credentials can still ask the KMS to unwrap it, so scope the credentials and watch the KMS's own audit log. `tpm` binds the KEK to one TPM chip: a copy of the disk or the data directory does not open on another machine (verified against a reference TPM; hardware validation is pending). Today the seal is not bound to the boot state, so anyone who can run code on that machine can ask the TPM for the key; it is not a protection against host compromise (`threat-models/tpm-sealed-kek.md`). |
 | KMS install binding | `storage.encryption.key_provider.kms_encryption_context` | Set to a value unique to this install (e.g. `{keyorix-install: <id>}`) if multiple Keyorix installs share one cloud CMK — prevents a different install's wrapped KEK from being planted and decrypting under this install's identity. Not supported for `azure-kms` (hard startup error if attempted, not a silent no-op). |
 | Fallback chain | `storage.encryption.key_provider.fallbacks`, `.insecure_allow_weaker_kek_fallback` (deprecated alias: `allow_weaker_fallback`) | Do not set `insecure_allow_weaker_kek_fallback: true` in production unless actively migrating — it is what allows a transient KMS/TPM outage to silently downgrade the deployment's real security floor. |
 | Key-material file ownership | `KEYORIX_MASTER_PASSWORD_FILE`, `key_provider.env_var` + `_FILE`, `shamir_share_env` + `_FILE`, `--passphrase-file`, `key_provider.file_path`, `storage.encryption.dek_path` / `salt_path`, `server.*.tls.key_file` | Own every secret and key file by root or by the server's user, never by another account: whoever owns the file can replace the KEK, master password, wrapped DEK or TLS key, so the server refuses any other owner at boot and names the uid (#3393, #3410). The passphrase and KEK files are refused outright; the DEK, salt and TLS key follow `security.enable_file_permission_check` (refuse when it is on, warn in the ADR-112 upgrade grace or when it is off). |
@@ -147,7 +147,7 @@ actually kept separately:
 | SIEM forwarding | `audit.siem.{enabled,provider,endpoint,token or KEYORIX_SIEM_TOKEN,spool_dir}` | Enable for any regulated deployment — `spool_dir` gives a durable on-disk backlog so a SIEM outage doesn't silently lose the off-box audit copy. Use `KEYORIX_SIEM_TOKEN` rather than the inline `token` key so the credential isn't checked into a config file. |
 | SIEM endpoint transport | `audit.siem.{insecure_allow_private_network_siem_target,insecure_allow_plaintext_siem_transport}` (deprecated aliases: `allow_private_network_target`, `allow_insecure_transport`) | Leave both `false` (the default) unless the SIEM collector is genuinely on a private network / self-signed — each opt-out is independently logged; don't flip one to work around the other's check. |
 | What to monitor | anomaly-detection alerts, `GET /api/v1/audit/retention` | Watch built-in brute-force/unusual-access alerts, and periodically check `meets_nis2_12_month` / `coverage_days` on the retention endpoint as a durable evidence figure for an auditor, not just an internal metric. |
-| Audit commit durability | `storage.database.audit_durability` (`strict` \| `standard`) | PostgreSQL defaults to `standard`; SQLite is always `strict`. Set `strict` if every disclosed secret must have an audit record that survives power loss. See §5a. |
+| Audit commit durability | `storage.database.audit_durability` (`strict` \| `standard`) | PostgreSQL defaults to `standard`; SQLite defaults to `strict` and accepts `standard` only when set explicitly (`internal/config/config_storage.go:378-388`). Set `strict` if every disclosed secret must have an audit record that survives power loss. See §5a. |
 | Secret-read auditing | `storage.database.insecure_audit_skip_reads` | Leave `false` (the default). `true` stops auditing successful secret reads entirely. See §5b. |
 
 ### 5a. Audit durability levels
@@ -167,6 +167,10 @@ a failed audit write fails the request.
 | OS crash, power loss, PostgreSQL crash | loses nothing | PostgreSQL: up to ~600 ms (3 × `wal_writer_delay`) of audit entries, as a tail. SQLite: up to about `audit_sync_interval` (default 500 ms) of read-audit rows, as a tail | up to ~30 s of audit entries on Linux defaults (dirty page writeback) |
 | Hash chain after a crash | intact | intact: a lost tail, never a gap or a fork | no hash chain |
 | Backends | PostgreSQL, SQLite (the SQLite default) | PostgreSQL (default); SQLite opt-in, read audits only (below) | — |
+
+The Vault / OpenBao column describes those products' file audit device as their
+documentation and source describe it; it was not run or measured for this
+guide.
 
 Non-audit writes (secret writes, revocations, rotations) commit durably at both
 levels: `standard` relaxes only the audit transaction's own commit
@@ -512,8 +516,10 @@ option there, but it does not bundle the key-material files.
   provenance) with the steps in
   [verifying-releases.md](../operator/verifying-releases.md). The release
   v0.97.0 binaries carry **no** update-signing public key
-  (issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889): the release
-  signing keys do not exist yet), so that guide, not a signed bundle, is how you
+  (issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889), closed on
+  `main` by a build change: `make release` now refuses to build without key
+  files in `deploy/trust/`, and none is committed there yet, so no release
+  carries the keys today), so that guide, not a signed bundle, is how you
   establish what you downloaded.
 - **For air-gapped installs, verify update bundles**
   (`keyorix bundle verify`) before `import` — this is the offline equivalent
