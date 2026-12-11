@@ -1157,6 +1157,13 @@ st_expect() { # OUTFILE STATUS ID -> 0 if "STATUS  ID " line exists
   fi
 }
 
+st_expect_err() { # NAME FIXED-TEXT -> 0 if the run's stderr contains the text
+  if grep -Fq -- "$2" "$WORK/st/$1.err"; then ST_OK=$((ST_OK + 1)); else
+    ST_BAD=$((ST_BAD + 1))
+    printf '  SELF-TEST MISMATCH: expected "%s" on stderr of %s\n' "$2" "$1" >&2
+  fi
+}
+
 st_count() { # OUTFILE REGEX EXPECTED-COUNT
   local got
   got=$(grep -Ec "$2" "$1")
@@ -1172,7 +1179,12 @@ st_run() { # NAME EXPECTED-EXIT [args...]  (world in $WORK/st/$NAME)
   local name=$1 want=$2 got
   shift 2
   ST_OUT="$WORK/st/$name.out"
-  bash "$SELF" "$@" >"$ST_OUT" 2>"$WORK/st/$name.err"
+  # a hang (exit 124) is a mismatch, not a stuck self-test, where timeout exists
+  if have timeout; then
+    timeout 120 bash "$SELF" "$@" >"$ST_OUT" 2>"$WORK/st/$name.err"
+  else
+    bash "$SELF" "$@" >"$ST_OUT" 2>"$WORK/st/$name.err"
+  fi
   got=$?
   if [ "$got" = "$want" ]; then ST_OK=$((ST_OK + 1)); else
     ST_BAD=$((ST_BAD + 1))
@@ -1590,6 +1602,9 @@ self_test() {
   st_run commit-newline 3 "${base[@]}" --commit $'0123456789abcdef0123456789abcdef01234567\nx' --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_run tag-newline 3 "${base[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" $'v9.9.9\n../../x'
   st_run repo-newline 3 --repo $'selftest/keyorix\n../x' --registry registry.test/keyorix --no-gh --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  # --cosign-args as the last argument has no value: a usage error (3) naming the option, never a hang (#5327)
+  st_run cosign-args-novalue 3 --cosign-args
+  st_expect_err cosign-args-novalue '--cosign-args needs a value'
   # a mirror serves other bytes (still valid JSON) for an attestation manifest the index names by digest
   st_world "$WORK/st/attdig"
   awk -F'\t' '$1 ~ /\/keyorix-server\/manifests\/sha256:/ { print $2 }' "$WORK/st/attdig/fx/index.tsv" >"$WORK/st/attdig/files"
@@ -1793,7 +1808,10 @@ while [ $# -gt 0 ]; do
     --skip-binaries) SKIP_BINARIES=1; shift ;;
     --skip-images) SKIP_IMAGES=1; shift ;;
     --skip-charts) SKIP_CHARTS=1; shift ;;
-    --cosign-args) COSIGN_ARGS=${2-}; shift 2 ;;
+    --cosign-args)
+      # no set -e here: a bare "shift 2" with one argument left fails silently and the loop never ends
+      [ $# -ge 2 ] || { usage >&2; die "--cosign-args needs a value (pass \"\" for none)"; }
+      COSIGN_ARGS=$2; shift 2 ;;
     --no-cosign) NO_COSIGN=1; shift ;;
     --no-gh) NO_GH=1; shift ;;
     --check-blockers) CHECK_BLOCKERS=1; shift ;;
