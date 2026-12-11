@@ -130,6 +130,10 @@ func CheckLocalFileOptions(backendType, adminDSN string) error {
 				return &ForbiddenOptionError{Backend: backendType, Option: ambientCredentialMechanisms[backendType].key + "=" + m[1]}
 			}
 		}
+		// Also refuse guardedConnectionOptions (guarded_options.go).
+		if fe := guardedConnectionOption(backendType, f); fe != nil {
+			return fe
+		}
 	}
 	return nil
 }
@@ -137,9 +141,9 @@ func CheckLocalFileOptions(backendType, adminDSN string) error {
 // RefusedLocalFileOptions returns every option CheckLocalFileOptions refuses in
 // adminDSN, as the lower-case names CheckLocalFileOptions reports them
 // (authMechanism with its value: "authmechanism=mongodb-aws"), each once, in
-// first-seen order. Every name comes from localFileOptions or
-// ambientCredentialMechanisms, never from the rest of the DSN. nil when
-// CheckLocalFileOptions would accept the DSN.
+// first-seen order. Every name comes from localFileOptions,
+// ambientCredentialMechanisms or guardedConnectionOptions, never from the rest of
+// the DSN. nil when CheckLocalFileOptions would accept the DSN.
 func RefusedLocalFileOptions(backendType, adminDSN string) []string {
 	re, ok := localFileOptionRE[backendType]
 	if !ok {
@@ -159,6 +163,9 @@ func RefusedLocalFileOptions(backendType, adminDSN string) []string {
 			for _, m := range are.FindAllStringSubmatch(f, -1) {
 				add(ambientCredentialMechanisms[backendType].key + "=" + m[1])
 			}
+		}
+		if fe := guardedConnectionOption(backendType, f); fe != nil {
+			add(fe.Option)
 		}
 	}
 	return out
