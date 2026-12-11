@@ -33,7 +33,6 @@ import (
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/mountguard"
 	"github.com/keyorixhq/keyorix/internal/recoverykey"
-	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 // outputIsTerminal reports whether w, the command's output, is a terminal.
@@ -296,21 +295,8 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 	// listens to ctx.
 	storeCtx := context.WithoutCancel(ctx)
 	beforeCeremonyStore()
-	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		existing, f, err := store.GetRecoveryKeyRecord(storeCtx)
-		if err != nil {
-			return err
-		}
-		if f != found || (f && (existing.KeyVersion != oldVersion || existing.KeyHash != oldHash)) {
-			return errors.New("the stored recovery key changed while the ceremony ran")
-		}
-		now := time.Now().UTC()
-		record := &models.RecoveryKeyRecord{KeyHash: verifier, KeyVersion: c.generation, CreatedAt: now}
-		if found {
-			record.RotatedAt = &now
-		}
-		return store.SetRecoveryKeyRecord(storeCtx, record)
-	})
+	action, description, err := storeRecoveryKeyRecord(storeCtx, cfg, found, oldVersion, oldHash, verifier,
+		errors.New("the stored recovery key changed while the ceremony ran"))
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "NOT stored: the key you saved is not valid. Destroy it.")
 		c.deleteSheets()
@@ -321,11 +307,7 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 	if c.localKEK {
 		_, _ = fmt.Fprintln(out, recoveryKeyLocalKEKLine)
 	}
-	action := "rotated"
-	if !found {
-		action = "generated"
-	}
-	announceRecoveryKey(cfg, action, c.generation)
+	announceRecoveryKey(cfg, action, description, c.generation)
 	return nil
 }
 

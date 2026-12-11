@@ -77,11 +77,30 @@ func certificatesFromPEM(data []byte, limit int) ([]CertInfo, error) {
 // (the leaf a listener serves).
 func DescribeCertificate(c *x509.Certificate) CertInfo { return certInfo(c) }
 
+// signatureAlgorithmName is the certificate's signature algorithm, or "" when Go
+// does not recognise its OID: x509.UnknownSignatureAlgorithm stringifies as "0",
+// which would otherwise be reported (and referenced in the CBOM) as an algorithm.
+func signatureAlgorithmName(c *x509.Certificate) string {
+	if c.SignatureAlgorithm == x509.UnknownSignatureAlgorithm {
+		return ""
+	}
+	return c.SignatureAlgorithm.String()
+}
+
+// signedWithNote is the asset note naming the signature algorithm; an empty
+// algorithm (unrecognised OID) says so instead of ending in "signed with ".
+func signedWithNote(alg string) string {
+	if alg == "" {
+		return "signature algorithm not recognised"
+	}
+	return "signed with " + alg
+}
+
 func certInfo(c *x509.Certificate) CertInfo {
 	ci := CertInfo{
 		SubjectName:        c.Subject.String(),
 		IssuerName:         c.Issuer.String(),
-		SignatureAlgorithm: c.SignatureAlgorithm.String(),
+		SignatureAlgorithm: signatureAlgorithmName(c),
 		NotBefore:          c.NotBefore.UTC(),
 		NotAfter:           c.NotAfter.UTC(),
 	}

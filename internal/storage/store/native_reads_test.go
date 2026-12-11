@@ -154,7 +154,7 @@ func TestNativeReads_CredentialLookupMatchesDatabaseSQL(t *testing.T) {
 func requireNativePrefetchMatches(t *testing.T, ls *LocalStorage, c prefetchScanCase, wantRows int) {
 	t.Helper()
 	ctx := context.Background()
-	q := readPathPrefetchSQL(nodeTriggerExistsExpr(ls.db), rolePermGenerationExpr(ls.db, "gen"), c.want)
+	q := readPathPrefetchSQL(nodeTriggerExistsExpr(ls.db), rolePermGenerationExpr(ls.db, "gen"), versionsGenerationSQL(ls.db), c.want)
 	type answer struct {
 		rows []readPathPrefetchRow
 		err  error
@@ -324,7 +324,7 @@ func TestNativeSQL_NumbersEveryPlaceholder(t *testing.T) {
 	genExpr := rolePermGenerationExpr(db, "gen")
 	require.Contains(t, expr, "pg_trigger", "precondition: the Postgres trigger proof")
 	for _, want := range []bool{true, false} {
-		for _, q := range []string{readPathPrefetchSQL(expr, genExpr, want), foldedCredentialSQL(expr, genExpr, want)} {
+		for _, q := range []string{readPathPrefetchSQL(expr, genExpr, versionsGenerationSQL(db), want), foldedCredentialSQL(expr, genExpr, versionsGenerationSQL(db), want)} {
 			n := strings.Count(q, "?")
 			args := make([]any, n)
 			for i := range args {
