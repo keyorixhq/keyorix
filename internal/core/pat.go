@@ -122,6 +122,9 @@ func (c *KeyorixCore) CreateOwnPAT(ctx context.Context, userID uint, name string
 		if created, err = tx.CreatePersonalAccessToken(ctx, pat); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
+		if err := c.requireLivePATParentInTx(ctx, tx, created); err != nil {
+			return err
+		}
 		// Description never carries the raw token or its hash — only the id/name,
 		// same discipline as every other credential-creation audit event.
 		c.writeAuditEventFullOn(ctx, tgt, EventPATCreated, actorPtr(userID), nil, nil, "",
@@ -227,6 +230,36 @@ func (c *KeyorixCore) patParentFor(ctx context.Context, userID uint, expiresAt *
 		expiresAt = &capped
 	}
 	return &parent.ID, expiresAt, nil
+}
+
+// requireLivePATParentInTx re-reads child's parent on tx, after the child
+// insert, and refuses the mint if the parent is no longer live (F-042-1,
+// REVIEW-5444 MEDIUM-1). patParentFor's read runs before the transaction: a
+// RevokeOwnPAT that commits between that read and this insert sweeps the
+// parent's children without seeing this one, which would leave a live child of
+// a revoked parent. The read takes FOR SHARE on Postgres
+// (LockPersonalAccessTokenForShare), so a concurrent revocation either commits
+// first and is seen here, or waits for this commit and its sweep sees the child.
+func (c *KeyorixCore) requireLivePATParentInTx(ctx context.Context, tx storage.Storage, child *models.PersonalAccessToken) error {
+	if child.ParentPATID == nil {
+		return nil
+	}
+	parent, err := tx.LockPersonalAccessTokenForShare(ctx, *child.ParentPATID)
+	if err != nil {
+		if isPositiveNotFound(err) {
+			return validationError(ErrPATParentNotLive)
+		}
+		return &storageReadFault{cause: err}
+	}
+	if parent.UserID != child.UserID || parent.Revoked || (parent.ExpiresAt != nil && !parent.ExpiresAt.After(c.now())) {
+		return validationError(ErrPATParentNotLive)
+	}
+	// The cap was computed from the pre-transaction read; a parent whose expiry
+	// moved earlier since then refuses rather than minting a child that outlives it.
+	if parent.ExpiresAt != nil && (child.ExpiresAt == nil || child.ExpiresAt.After(*parent.ExpiresAt)) {
+		return validationError(ErrPATParentNotLive)
+	}
+	return nil
 }
 
 // revokePATDescendantsOn revokes, on tx, every unrevoked PAT of userID that

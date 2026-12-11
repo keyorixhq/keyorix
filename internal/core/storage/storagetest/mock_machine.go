@@ -243,3 +243,9 @@ func (m *MockStorage) ListExpiringMachineCredentials(ctx context.Context, cutoff
 	}
 	return args.Get(0).([]models.MachineIdentityCredential), args.Error(1)
 }
+
+func (m *MockStorage) LockMachineIdentityCredentialForShare(ctx context.Context, id uint) (*models.MachineIdentityCredential, error) {
+	a := m.Called(ctx, id)
+	v, _ := a.Get(0).(*models.MachineIdentityCredential)
+	return v, a.Error(1)
+}

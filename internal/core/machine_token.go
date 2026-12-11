@@ -279,6 +279,9 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 			if lerr := requireLiveMachineProjectInTx(ctx, tx, m.ProjectID, "issue machine tokens in it"); lerr != nil {
 				return lerr
 			}
+			if ierr := c.requireLiveMachineIssuerInTx(ctx, tx, created); ierr != nil {
+				return ierr
+			}
 			c.logMachineEventOn(ctx, tgt, "machine_identity.token_issued", m, actorID)
 			return nil
 		}); err != nil {
@@ -331,12 +334,58 @@ func (c *KeyorixCore) rotateMachineToken(ctx context.Context, projectID uint, m 
 		if lerr := requireLiveMachineProjectInTx(ctx, tx, m.ProjectID, "issue machine tokens in it"); lerr != nil {
 			return lerr
 		}
+		if ierr := c.requireLiveMachineIssuerInTx(ctx, tx, created); ierr != nil {
+			return ierr
+		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.token_rotated", m, actorID)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
 	return &IssueMachineTokenResult{Credential: created, PlainToken: raw, ReplacedTokenHash: oldHash}, nil
+}
+
+// requireLiveMachineIssuerInTx re-reads, on tx and after the child insert, the
+// credential that issued child and its machine identity, and refuses the issue
+// if either is no longer live (F-042-1, REVIEW-5444 MEDIUM-1).
+// requireMachineCallerMayIssue reads them before the transaction: a
+// RevokeMachineToken (or a revoke of the issuing identity) that commits between
+// that read and this insert sweeps the issued tokens without seeing this one,
+// which would leave a live token of a revoked issuer. Both reads lock the row
+// on Postgres (FOR SHARE on the credential, FOR UPDATE on the identity), and
+// both revocations UPDATE that row before their sweep, so either the revocation
+// commits first and is seen here, or it waits for this commit and its sweep
+// sees the child. A child with no issuer (a user-issued token) is not checked.
+func (c *KeyorixCore) requireLiveMachineIssuerInTx(ctx context.Context, tx storage.Storage, child *models.MachineIdentityCredential) error {
+	if child.IssuedByCredentialID == nil {
+		return nil
+	}
+	issuer, err := tx.LockMachineIdentityCredentialForShare(ctx, *child.IssuedByCredentialID)
+	if err != nil {
+		if isPositiveNotFound(err) {
+			return fmt.Errorf("%w: the calling machine credential no longer exists", ErrMachinePrivilegeCeilingDenied)
+		}
+		return fmt.Errorf("failed to re-check the calling machine credential: %w", err)
+	}
+	if issuer.Revoked || (issuer.ExpiresAt != nil && !c.authEffectiveNow().Before(*issuer.ExpiresAt)) {
+		return fmt.Errorf("%w: the calling machine credential was revoked or expired while the token was being issued", ErrMachinePrivilegeCeilingDenied)
+	}
+	// The cap was computed from the pre-transaction read; refuse rather than
+	// mint a token that outlives an issuer whose expiry moved earlier since.
+	if issuer.ExpiresAt != nil && (child.ExpiresAt == nil || child.ExpiresAt.After(*issuer.ExpiresAt)) {
+		return fmt.Errorf("%w: the calling machine credential's expiry changed while the token was being issued", ErrMachinePrivilegeCeilingDenied)
+	}
+	im, err := tx.LockMachineIdentityForUpdate(ctx, issuer.MachineIdentityID)
+	if err != nil {
+		if isPositiveNotFound(err) {
+			return fmt.Errorf("%w: the calling machine identity no longer exists", ErrMachinePrivilegeCeilingDenied)
+		}
+		return fmt.Errorf("failed to re-check the calling machine identity: %w", err)
+	}
+	if im.State != MachineActive {
+		return fmt.Errorf("%w: the calling machine identity is no longer active", ErrMachinePrivilegeCeilingDenied)
+	}
+	return nil
 }
 
 // ListMachineTokens returns a machine's credentials (hashes are never exposed by

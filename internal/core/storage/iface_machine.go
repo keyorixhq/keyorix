@@ -62,6 +62,14 @@ type MachineStore interface {
 	// Machine-token credentials (ADR-030) — opaque bearer tokens, hashed at rest.
 	CreateMachineIdentityCredential(ctx context.Context, c *models.MachineIdentityCredential) (*models.MachineIdentityCredential, error)
 	GetMachineIdentityCredentialByHash(ctx context.Context, hash string) (*models.MachineIdentityCredential, error)
+	// LockMachineIdentityCredentialForShare re-reads credential id inside a
+	// transaction. On Postgres it takes SELECT ... FOR SHARE on the row, so it
+	// serializes against RevokeMachineIdentityCredential, which UPDATEs the row
+	// before the issued-token sweep runs. It is the issuer re-check of a machine
+	// token issue (F-042-1), called AFTER the child insert on the
+	// transaction-scoped Storage (the LockLiveProject write-then-check contract).
+	// A missing row is ErrMachineCredentialNotFound.
+	LockMachineIdentityCredentialForShare(ctx context.Context, id uint) (*models.MachineIdentityCredential, error)
 	// GetMachineIdentityCredentialWithIdentityStateByHash is
 	// GetMachineIdentityCredentialByHash plus the owning MachineIdentity's State,
 	// fetched in ONE query (a JOIN) instead of the two sequential round trips

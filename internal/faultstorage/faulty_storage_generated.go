@@ -5899,6 +5899,23 @@ func (w *FaultyStorage) LockLiveProject(ctx context.Context, projectID uint) (bo
 	return w.real.LockLiveProject(ctx, projectID)
 }
 
+func (w *FaultyStorage) LockMachineIdentityCredentialForShare(ctx context.Context, id uint) (*models.MachineIdentityCredential, error) {
+	fire, kind, injected := w.check("LockMachineIdentityCredentialForShare")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 *models.MachineIdentityCredential
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.LockMachineIdentityCredentialForShare(ctx, id)
+			return rv1, injected
+		}
+	}
+	return w.real.LockMachineIdentityCredentialForShare(ctx, id)
+}
+
 func (w *FaultyStorage) LockMachineIdentityForUpdate(ctx context.Context, id uint) (*models.MachineIdentity, error) {
 	fire, kind, injected := w.check("LockMachineIdentityForUpdate")
 	if fire {
@@ -5930,6 +5947,23 @@ func (w *FaultyStorage) LockNamedKeyInTx(ctx context.Context, lockKey string) er
 		}
 	}
 	return w.real.LockNamedKeyInTx(ctx, lockKey)
+}
+
+func (w *FaultyStorage) LockPersonalAccessTokenForShare(ctx context.Context, id uint) (*models.PersonalAccessToken, error) {
+	fire, kind, injected := w.check("LockPersonalAccessTokenForShare")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 *models.PersonalAccessToken
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.LockPersonalAccessTokenForShare(ctx, id)
+			return rv1, injected
+		}
+	}
+	return w.real.LockPersonalAccessTokenForShare(ctx, id)
 }
 
 func (w *FaultyStorage) LockRoleForUpdate(ctx context.Context, id uint) (*models.Role, error) {

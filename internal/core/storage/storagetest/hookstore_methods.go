@@ -131,6 +131,8 @@ type StoreHooks struct {
 	ListUsers                                 func(next storage.Storage, ctx context.Context, filter *storage.UserFilter) ([]*models.User, int64, error)
 	ListWebAuthnCredentials                   func(next storage.Storage, ctx context.Context, userID uint) ([]*models.WebAuthnCredential, error)
 	LockMachineIdentityForUpdate              func(next storage.Storage, ctx context.Context, id uint) (*models.MachineIdentity, error)
+	GetPersonalAccessTokenByID                func(next storage.Storage, ctx context.Context, id uint) (*models.PersonalAccessToken, error)
+	GetMachineIdentityCredentialByHash        func(next storage.Storage, ctx context.Context, hash string) (*models.MachineIdentityCredential, error)
 	LockNamedKeyInTx                          func(next storage.Storage, ctx context.Context, lockKey string) error
 	LockUserForUpdate                         func(next storage.Storage, ctx context.Context, id uint) (*models.User, error)
 	LogAuditEvent                             func(next storage.Storage, ctx context.Context, event *models.AuditEvent) error
