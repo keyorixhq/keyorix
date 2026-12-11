@@ -48,6 +48,8 @@ func newDynamicTestCore(t *testing.T) (*KeyorixCore, *gorm.DB, *dynamictest.Fake
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&models.DynamicSecretConfig{}, &models.DynamicSecretLease{}, &models.AuditEvent{},
+		// A lease revoke owes its row through pending_audit_events (FIX-AUDIT-OUTAGE-NARROWING-1).
+		&models.PendingAuditEvent{},
 		&models.Role{}, &models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
 		&models.Project{}, &models.Environment{},
 	))
