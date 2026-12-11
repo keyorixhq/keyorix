@@ -24,6 +24,23 @@ byte-identical, and users, roles, shares, MFA, break-glass history, machine toke
 dynamic-secret configs work on the other side. The container and Helm variants of this move are
 pending a run on the e2e VM.
 
+## Audit chain check before a backup
+
+`admin backup` runs the `verify-audit` walk over the source database, with the checkpoint key
+of the KEK it has just unlocked and `audit.offline_anchor_path` when set, before it writes the
+archive. On a large database this walk reads every audit row once more, so it adds time to
+every backup.
+
+- Default: the verdict is printed (`verify-audit on the source database: ...`). A `BROKEN`
+  chain is a `WARNING` on stderr and the backup is still taken (exit 0); that archive restores
+  into a database whose chain is `BROKEN`.
+- `--require-valid-chain`: the backup is refused (exit 1, no archive written) unless the verdict
+  is `VALID`. `INDETERMINATE` (for example, a database no keyed server has checkpointed yet)
+  is refused too.
+
+On PostgreSQL the walk uses its own connection, not the backup's snapshot; a live server may
+append events in between, which only lengthens the chain the archive holds.
+
 ## Memory
 
 `admin backup`, `admin restore` and `admin verify-audit` read and write tables row by row (or in

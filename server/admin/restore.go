@@ -1337,16 +1337,8 @@ func verifyRestoredAudit(cfg *config.Config, dbPath string) error {
 // regardless of which one it is).
 func runVerifyRestoredAudit(cfg *config.Config, db *auditverify.DB) error {
 	var opts auditverify.Options
-	if cfg.Audit.OfflineAnchorPath != "" {
-		data, err := secretenv.ReadRegularFile("audit anchor", cfg.Audit.OfflineAnchorPath) // operator-configured path (audit.offline_anchor_path); a FIFO is refused, not waited on
-		if err != nil {
-			return fmt.Errorf("automatic verify-audit: read configured offline anchor %q: %w", cfg.Audit.OfflineAnchorPath, err)
-		}
-		bundle, err := auditverify.ParseExternalAnchorBundle(data)
-		if err != nil {
-			return fmt.Errorf("automatic verify-audit: parse configured offline anchor %q: %w", cfg.Audit.OfflineAnchorPath, err)
-		}
-		opts.ExternalAnchor = bundle
+	if err := useConfiguredOfflineAnchor(cfg, &opts); err != nil {
+		return err
 	}
 
 	// The restored key files are in place by now: derive the same KEK-derived
@@ -1378,6 +1370,24 @@ func runVerifyRestoredAudit(cfg *config.Config, db *auditverify.DB) error {
 			"the restored database failed automatic audit-chain verification (%s) -- do not trust this restore; "+
 				"run 'keyorix-server admin verify-audit' directly for the full report", result.Verdict))
 	}
+	return nil
+}
+
+// useConfiguredOfflineAnchor loads audit.offline_anchor_path, when set, into
+// opts for the automatic verify-audit runs (restore, and backup's source check).
+func useConfiguredOfflineAnchor(cfg *config.Config, opts *auditverify.Options) error {
+	if cfg.Audit.OfflineAnchorPath == "" {
+		return nil
+	}
+	data, err := secretenv.ReadRegularFile("audit anchor", cfg.Audit.OfflineAnchorPath) // operator-configured path (audit.offline_anchor_path); a FIFO is refused, not waited on
+	if err != nil {
+		return fmt.Errorf("automatic verify-audit: read configured offline anchor %q: %w", cfg.Audit.OfflineAnchorPath, err)
+	}
+	bundle, err := auditverify.ParseExternalAnchorBundle(data)
+	if err != nil {
+		return fmt.Errorf("automatic verify-audit: parse configured offline anchor %q: %w", cfg.Audit.OfflineAnchorPath, err)
+	}
+	opts.ExternalAnchor = bundle
 	return nil
 }
 

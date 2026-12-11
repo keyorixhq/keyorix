@@ -110,6 +110,12 @@ Start the server once so boot recovery completes the rotation, then back up.
 artifact. Store it OFF this host -- a backup that never leaves the machine
 it was taken on protects against nothing.
 
+Before the archive is written the source database's audit chain is verified
+(the walk 'admin verify-audit' does, with this KEK's checkpoint key). A
+BROKEN chain is a warning on stderr and the backup is still taken (exit 0):
+the archive then restores into a BROKEN database. --require-valid-chain
+refuses instead (exit 1, no archive written) unless the verdict is VALID.
+
 Restore with: keyorix-server admin restore --input <archive>`,
 	RunE: runAdminBackup,
 }
@@ -120,6 +126,9 @@ func init() {
 		"Postgres only: hold this database's exclusive advisory lock for the whole backup, on top of the default "+
 			"REPEATABLE READ snapshot -- v1's stronger (but HA-availability-costing) guarantee, for e.g. a maintenance-"+
 			"window backup before a major upgrade. No effect on SQLite, which already always holds this lock.")
+	backupCmd.Flags().BoolVar(&backupRequireValidChain, "require-valid-chain", false,
+		"Refuse the backup (exit 1, no archive written) unless verify-audit on the source database says VALID. "+
+			"Without it a BROKEN chain is a warning on stderr and the backup is taken (exit 0).")
 	registerPassphraseFlags(backupCmd, &backupPassphraseSource)
 	rootCmd.AddCommand(backupCmd)
 }
@@ -300,11 +309,15 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	// unwrap below: a piped or fd source is drained by the first read (#5315).
 	passphrase := &passphraseOnce{src: backupPassphraseSource}
 	defer passphrase.wipe()
-	manifestKey, own, err := unwrapManifestKeyAndDEK(cfg, ".", passphrase.resolve, func() error {
+	// ckpt is the audit checkpoint key of the same KEK: the source chain is
+	// verified with it before the archive is written (backup_chain_check.go).
+	var ckpt auditCheckpointKey
+	defer func() { crypto.WipeBytes(ckpt.key) }()
+	manifestKey, own, err := unwrapManifestKeyFingerprint(cfg, ".", passphrase.resolve, func() error {
 		var kerr error
 		keyEntries, keyBlobs, kerr = readKeyFilesForBackup(cfg)
 		return kerr
-	})
+	}, true, &ckpt)
 	// #2602: a live server holds dek.lock exclusively for its whole lifetime,
 	// so on Postgres -- where the database side needs no lock (the REPEATABLE
 	// READ snapshot below) -- the key side switches to the live path instead
@@ -320,7 +333,7 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		// Held until every read below -- the key files AND the database
 		// snapshot -- is done; see liveKeyMaterial's doc comment.
 		defer release()
-		keyEntries, keyBlobs, manifestKey, own, err = liveKeyMaterial(cfg, passphrase.resolve)
+		keyEntries, keyBlobs, manifestKey, own, err = liveKeyMaterial(cfg, passphrase.resolve, &ckpt)
 		liveServer = err == nil
 	}
 	if err != nil {
@@ -387,6 +400,9 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := refuseUnmigratedLegacyNotificationURLs(readDB); err != nil {
+		return err
+	}
+	if err := checkBackupSourceChain(cfg, ckpt.key); err != nil {
 		return err
 	}
 
@@ -571,12 +587,6 @@ func unwrapManifestAndCheckpointKeys(cfg *config.Config, baseDir string, resolve
 type keyDirEpochs struct {
 	dek string
 	kek string
-}
-
-// unwrapManifestKeyAndDEK is unwrapManifestKeyWith that also returns the
-// epochs of the DEK and KEK the key files open to.
-func unwrapManifestKeyAndDEK(cfg *config.Config, baseDir string, resolve masterPassphrase, onLocked func() error) ([]byte, keyDirEpochs, error) {
-	return unwrapManifestKeyFingerprint(cfg, baseDir, resolve, onLocked, true, nil)
 }
 
 func unwrapManifestKeyFingerprint(cfg *config.Config, baseDir string, resolve masterPassphrase, onLocked func() error, fingerprint bool, ckpt *auditCheckpointKey) ([]byte, keyDirEpochs, error) {
@@ -835,7 +845,7 @@ func readAuditHighWater(gdb *gorm.DB) (string, error) {
 // fingerprint (unwrapManifestKeyAndDEK), the same bytes as the live one's. A live server itself never rewrites
 // key files after startup; verifyKeyFilesUnchanged re-checks the set after
 // the database read for any writer that does not take that lock.
-func liveKeyMaterial(cfg *config.Config, resolve masterPassphrase) ([]backupfmt.KeyFileEntry, [][]byte, []byte, keyDirEpochs, error) {
+func liveKeyMaterial(cfg *config.Config, resolve masterPassphrase, ckpt *auditCheckpointKey) ([]backupfmt.KeyFileEntry, [][]byte, []byte, keyDirEpochs, error) {
 	entries, blobs, err := readKeyFilesForBackup(cfg)
 	if err != nil {
 		return nil, nil, nil, keyDirEpochs{}, err
@@ -856,7 +866,7 @@ func liveKeyMaterial(cfg *config.Config, resolve masterPassphrase) ([]backupfmt.
 			return nil, nil, nil, keyDirEpochs{}, fmt.Errorf("stage key file %q: %w", e.OriginalPath, err)
 		}
 	}
-	key, own, err := unwrapManifestKeyAndDEK(&stagedCfg, stagingDir, resolve, nil)
+	key, own, err := unwrapManifestKeyFingerprint(&stagedCfg, stagingDir, resolve, nil, true, ckpt)
 	if err != nil {
 		return nil, nil, nil, keyDirEpochs{}, err
 	}
