@@ -439,7 +439,12 @@ func restoreIntoDir(t *testing.T, backend, pgBaseDSN, dstDir, archivePath string
 	chdirTest(t, dstDir)
 	configPathFlag = bkConfigureBackend(t, backend, dstDir, pgBaseDSN)
 	restoreInput = archivePath
+	// Every restore flag, not only the ones this helper needs: oracle 7 sets
+	// the overwrite flags, and both backends share one t (resetBackupRestoreFlags
+	// restores them only at cleanup).
 	restoreOverwriteExisting = false
+	restoreReplaceExistingData = false
+	restoreAllowRollback = false
 	restoreMaxEntryBytes = 0
 	restoreMaxTotalBytes = 0
 	return captureStdout(t, func() error { return runAdminRestore(nil, nil) })
