@@ -1440,6 +1440,14 @@ type Session struct {
 	// mint (or on refresh of a session whose account is in that state), carried
 	// through every refresh, never cleared.
 	SetupOnly bool `gorm:"not null;default:false"`
+
+	// SecondFactor is true when this session was minted by a login that verified a
+	// second factor on it (TOTP, a recovery code or a WebAuthn assertion). SSO,
+	// impersonation, setup and legacy sessions carry false. The per-project MFA
+	// gate (ADR-037) reads this, not the account's enrolment, so a session that
+	// never did a second factor cannot reach a project that requires one. Set once
+	// at mint, carried through every refresh (F-037-1).
+	SecondFactor bool `gorm:"not null;default:false"`
 }
 
 // BeforeSave normalises ExpiresAt to UTC so SQLite string comparisons are

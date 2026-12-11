@@ -399,6 +399,21 @@ func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, 
 	return c.mintAuditedLoginSessionFor(ctx, userID, userAgent, ip, false, audit)
 }
 
+// mintAuditedSecondFactorSession is mintAuditedLoginSession for a login that
+// verified a second factor (TOTP, recovery code, WebAuthn): the session is marked
+// SecondFactor, which the per-project MFA gate (ADR-037) requires (F-037-1).
+func (c *KeyorixCore) mintAuditedSecondFactorSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (*models.Session, error) {
+	return c.mintAuditedLoginSessionFor(withSecondFactorLogin(ctx), userID, userAgent, ip, false, audit)
+}
+
+type secondFactorLoginKey struct{}
+
+// withSecondFactorLogin tags ctx so mintAuditedLoginSessionFor marks the
+// session it mints SecondFactor. Only mintAuditedSecondFactorSession sets it.
+func withSecondFactorLogin(ctx context.Context) context.Context {
+	return context.WithValue(ctx, secondFactorLoginKey{}, true)
+}
+
 // mintAuditedLoginSessionFor is mintAuditedLoginSession with the session's
 // setup-only flag (#3024) chosen by the caller: the password login, the one login
 // that can mint a setup-only session.
@@ -414,6 +429,7 @@ func (c *KeyorixCore) mintAuditedLoginSessionFor(ctx context.Context, userID uin
 	if err != nil {
 		return nil, err
 	}
+	row.SecondFactor, _ = ctx.Value(secondFactorLoginKey{}).(bool)
 	session, err = c.insertAuditedSession(ctx, row, ip, "login", audit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create session: %w", err)
@@ -732,6 +748,9 @@ func (c *KeyorixCore) RefreshSession(ctx context.Context, token string) (*models
 		// while it was live) becomes one here, capped from now — the setup gate sends
 		// such a session through refresh/re-login instead of serving it.
 		SetupOnly: old.SetupOnly || c.needsSetupSession(user),
+		// F-037-1: a refresh re-verifies no factor, so the rotated session has done
+		// a second factor exactly when its predecessor had.
+		SecondFactor: old.SecondFactor,
 	}
 	if session.SetupOnly && !old.SetupOnly {
 		capSetupSession(session, now)
@@ -1193,6 +1212,9 @@ type SessionAuthFacts struct {
 	SetupOnly       bool
 	ImpersonatedBy  *uint
 	EffectiveExpiry *time.Time
+	// SecondFactor: the login that minted this session verified a second factor
+	// on it (F-037-1). The per-project MFA gate requires it.
+	SecondFactor bool
 }
 
 // EventSessionFactsUnavailable audits a request refused because its session row
@@ -1233,7 +1255,7 @@ func (c *KeyorixCore) ResolveSessionAuthFacts(ctx context.Context, userID uint, 
 			fmt.Sprintf("a %s request by user %d was refused: its session could not be re-read after the token validated (%s), so its restrictions could not be applied", transport, userID, sessionFactsCause(err)))
 		return nil, ErrSessionFactsUnavailable
 	}
-	facts := &SessionAuthFacts{SessionID: session.ID, SetupOnly: session.SetupOnly, ImpersonatedBy: session.ImpersonatedBy}
+	facts := &SessionAuthFacts{SessionID: session.ID, SetupOnly: session.SetupOnly, ImpersonatedBy: session.ImpersonatedBy, SecondFactor: session.SecondFactor}
 	for _, t := range []*time.Time{session.ExpiresAt, session.AbsoluteExpiresAt} {
 		if t != nil && (facts.EffectiveExpiry == nil || t.Before(*facts.EffectiveExpiry)) {
 			facts.EffectiveExpiry = t

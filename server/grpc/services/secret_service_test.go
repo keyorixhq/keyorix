@@ -140,7 +140,7 @@ func sessionCtx(userID uint, username string, mfaEnabled bool, perms ...string) 
 	return context.WithValue(context.Background(), interceptors.GetUserContextKey(),
 		&interceptors.UserContext{
 			UserID: userID, Username: username, Permissions: perms,
-			SessionAuth: true, MFAEnabled: mfaEnabled,
+			SessionAuth: true, MFAEnabled: mfaEnabled, SessionSecondFactor: mfaEnabled,
 		})
 }
 

@@ -833,7 +833,7 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 	// refuses leaves no session. A panic in the insert is denied like its error
 	// (#3277, mintAuditedLoginSession).
 	uid := user.ID
-	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+	session, err := c.mintAuditedSecondFactorSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
 		if usedRecovery {
 			c.writeAuditEventFullOn(ctx, tgt, "mfa.recovery_used", &uid, nil, nil, ip, fmt.Sprintf("user %s used a recovery code", user.Username))
 		}

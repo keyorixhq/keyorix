@@ -88,7 +88,7 @@ func uintPtr(v uint) *uint { return &v }
 // as the auth middleware would populate it after validating a session token.
 func sessionReq(userID uint, mfaEnabled bool) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	uc := &middleware.UserContext{UserID: userID, Username: "auditor", SessionAuth: true, MFAEnabled: mfaEnabled}
+	uc := &middleware.UserContext{UserID: userID, Username: "auditor", SessionAuth: true, MFAEnabled: mfaEnabled, SessionSecondFactor: mfaEnabled}
 	return r.WithContext(context.WithValue(r.Context(), middleware.GetUserContextKey(), uc))
 }
 

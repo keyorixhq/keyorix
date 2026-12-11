@@ -49,7 +49,7 @@ func TestProjectMFABlocked(t *testing.T) {
 	})
 
 	t.Run("interactive WITH MFA: allowed even on MFA-required project", func(t *testing.T) {
-		withMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: true}
+		withMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: true, SessionSecondFactor: true}
 		assert.False(t, ProjectMFABlocked(reqWithUser(withMFA), cs, 1))
 	})
 
@@ -134,7 +134,7 @@ func TestProjectsMFABlocked(t *testing.T) {
 	})
 
 	t.Run("session WITH MFA: allowed even when a project requires it", func(t *testing.T) {
-		withMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: true}
+		withMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: true, SessionSecondFactor: true}
 		assert.False(t, ProjectsMFABlocked(reqWithUser(withMFA), cs, []uint{1, 2}))
 	})
 }
