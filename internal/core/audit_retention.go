@@ -52,17 +52,11 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		// between the check and the delete went unseen. PlaceLegalHold takes the same
 		// lock before its insert: either it commits first and the read below sees the
 		// hold, or it waits until this purge has committed.
-		if err := lockNamedKeysInTxOn(ctx, tx, legalHoldLockKey); err != nil {
-			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
-		}
-		hold, err := tx.GetActiveLegalHold(ctx)
-		if err != nil {
-			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
-		}
-		if hold != nil {
-			return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
 		}
 		var anchor *storage.AuditChainAnchor
+		var err error
 		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, cutoff)
 		if err != nil {
 			return fmt.Errorf("failed to purge audit logs: %w", err)

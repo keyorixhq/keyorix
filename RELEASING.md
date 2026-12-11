@@ -61,9 +61,15 @@ checks is [docs/releases/RELEASE-CHECKLIST.md](docs/releases/RELEASE-CHECKLIST.m
    exists only on its own tag: use `scripts/release/check-docs-version.sh vX.Y.Z` before
    tagging.
 4. **Release gate (hard step, do not tag around it).** Run
-   `scripts/release/check-release-blockers.sh` (needs `gh` with `GITHUB_TOKEN`/`GH_TOKEN` or
-   a `gh auth login`; in a sandboxed session run it outside the sandbox or feed `kgh issue
-   list ... --json number,title,url` through `KRB_LISTER`). It lists the open issues labelled
+   `scripts/release/check-release-blockers.sh` (it lists issues with `gh` and needs
+   `GITHUB_TOKEN`/`GH_TOKEN` or a `gh auth login`; where `kgh` is installed and
+   `GITHUB_ACTIONS` is unset it uses `kgh` instead, and `kgh` refuses to run inside a sandboxed
+   session, which ends as exit 3). In a sandboxed session run the script outside the sandbox,
+   or save the list first with a standalone `kgh issue list -R keyorixhq/keyorix --label
+   release-blocker --state open --limit 100 --json number,title,url` into a file and run the
+   script with `KRB_LISTER='cat <that file>'`: `KRB_LISTER` is a command the script runs
+   itself (`bash -c`) that must print that JSON array on stdout, it is not a place to put
+   `kgh`. It lists the open issues labelled
    `release-blocker`, prints every one and exits 1 while any is open; exit 3 (list not
    obtainable) and 4 (no token) also mean stop: unknown is not a pass. The only ways past it
    are to fix the issue or for the maintainer to remove the label with a written reason on the
