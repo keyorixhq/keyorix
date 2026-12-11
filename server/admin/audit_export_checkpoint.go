@@ -26,6 +26,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/notary"
 	"github.com/spf13/cobra"
 )
 
@@ -94,7 +95,7 @@ func runExportCheckpoint(cmd *cobra.Command, args []string) error {
 			KeyVersion:     cp.KeyVersion,
 			Signature:      cp.Signature,
 			AnchorToken:    cp.AnchorToken,
-			AnchorProvider: cp.AnchorProvider,
+			AnchorProvider: notary.RedactProvider(cp.AnchorProvider),
 		}
 		return nil
 	})

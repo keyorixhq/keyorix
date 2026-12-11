@@ -136,11 +136,13 @@ Get all shares for a specific secret.
         "created_at": "2025-07-22T10:30:00Z",
         "updated_at": "2025-07-22T10:30:00Z"
       }
-    ],
-    "total": 1
+    ]
   }
 }
 ```
+
+`expires_at` is added to a share that has an expiry. The response has no `total`
+and no paging; the list is owner-only.
 
 **Example:**
 ```bash
@@ -223,62 +225,74 @@ curl -X DELETE "https://api.keyorix.com/api/v1/shares/456" \
 
 ### 5. List User Shares
 
-Get all shares created by the current user.
+Get the shares the current user is part of: shares they received and shares they
+own. Needs `secrets.read` at the global scope; a caller without it uses
+[`GET /shares/owned`](#10-list-shares-you-created-owner-scoped).
 
 **Endpoint:** `GET /shares`
 
-**Query Parameters:**
-- `page` (integer, optional): Page number (default: 1)
-- `page_size` (integer, optional): Items per page (default: 20, max: 100)
-- `secret_id` (integer, optional): Filter by secret ID
-- `permission` (string, optional): Filter by permission level
+**Query Parameters** (these four are the only ones the server reads; any other
+parameter is ignored, and there is no filter by recipient ID or by permission):
+- `secretId` (integer, optional): only shares of this secret. A value that is not
+  a number is ignored.
+- `recipientType` (string, optional): `user` or `group`. Any other value is ignored.
+- `page` (integer, optional): page number (default: 1; a value below 1 is read as 1)
+- `pageSize` (integer, optional): items per page (default: 20; accepted 1 to 200,
+  any other value is read as 20)
 
 **Response (200 OK):**
 ```json
 {
   "success": true,
   "data": {
-    "shares": [
+    "data": [
       {
         "id": 456,
-        "secret_id": 123,
-        "secret_name": "Database Password",
-        "owner_id": 1,
-        "recipient_id": 789,
-        "recipient_name": "john.doe",
-        "is_group": false,
+        "secretId": 123,
+        "recipientType": "user",
+        "recipientId": 789,
+        "recipientName": "john.doe",
         "permission": "read",
-        "created_at": "2025-07-22T10:30:00Z",
-        "updated_at": "2025-07-22T10:30:00Z"
+        "expiresAt": "2026-12-31T23:59:59Z",
+        "createdAt": "2026-10-10T10:30:00Z",
+        "createdBy": "olga",
+        "secretName": "Database Password",
+        "projectId": 1,
+        "projectName": "payments"
       }
     ],
     "total": 1,
     "page": 1,
-    "page_size": 20,
-    "total_pages": 1
+    "pageSize": 20,
+    "totalPages": 1
   }
 }
 ```
 
+`expiresAt` is absent for a permanent share. `secretName`, `projectId` and
+`projectName` are present only when the caller may read the secret. `total` counts
+every match before paging. A list over 10000 shares is refused with `422`
+`ShareListOverCap`, never truncated.
+
 **Example:**
 ```bash
-curl -X GET "https://api.keyorix.com/api/v1/shares?page=1&page_size=10" \
+curl -X GET "https://api.keyorix.com/api/v1/shares?recipientType=group&page=1&pageSize=10" \
   -H "Authorization: Bearer your-token"
 ```
 
 ### 6. List Shared Secrets
 
-Get all secrets shared with the current user.
+Get all secrets shared with the current user. Needs `secrets.read` at the global scope.
 
 **Endpoint:** `GET /shared-secrets`
 
-**Query Parameters:**
-- `page` (integer, optional): Page number (default: 1)
-- `page_size` (integer, optional): Items per page (default: 20, max: 100)
-- `permission` (string, optional): Filter by permission level
-- `owner_id` (integer, optional): Filter by owner ID
+**Query Parameters:** none. The handler reads no query parameter: there is no
+paging and no filter by permission or owner, and the whole list comes back in one
+response.
 
-**Response (200 OK):**
+**Response (200 OK):** `data.secrets` is an array of secret records (the same
+fields as a secret in `GET /secrets`; the value is never included). There are no
+`total` or paging fields.
 ```json
 {
   "success": true,
@@ -286,28 +300,26 @@ Get all secrets shared with the current user.
     "secrets": [
       {
         "id": 123,
-        "name": "Database Password",
-        "type": "password",
-        "owner_id": 1,
-        "owner_name": "admin",
-        "permission": "read",
-        "share_id": 456,
-        "shared_at": "2025-07-22T10:30:00Z",
         "project_id": 1,
-        "environment": "prod"
+        "environment_id": 2,
+        "name": "Database Password",
+        "is_secret": true,
+        "type": "password",
+        "status": "active",
+        "created_by": "admin",
+        "owner_id": 1,
+        "is_shared": true,
+        "created_at": "2025-07-22T10:30:00Z",
+        "updated_at": "2025-07-22T10:30:00Z"
       }
-    ],
-    "total": 1,
-    "page": 1,
-    "page_size": 20,
-    "total_pages": 1
+    ]
   }
 }
 ```
 
 **Example:**
 ```bash
-curl -X GET "https://api.keyorix.com/api/v1/shared-secrets?permission=write" \
+curl -X GET "https://api.keyorix.com/api/v1/shared-secrets" \
   -H "Authorization: Bearer your-token"
 ```
 
