@@ -160,9 +160,10 @@ every other column of every secret_versions row, ciphertext included, is identic
 ```
 
 So #4923 reproduces on main: the restore leaves `cache_epoch` at 0 where the DEK rotation sweep had
-raised it to 1. **#4940 is still open and unmerged** (checked 2026-12-02), so main's `migratecheck`
-reports this table. A `migratecheck` built with the one-line change of #4940
-(`secret_versions.cache_epoch` added to `deliberateColumns`) on the same two databases says
+raised it to 1. **#4940 was unmerged on 2026-12-02 and merged on 2026-12-03** (`bdc0435c9`), and `main`'s
+`migratecheck` now lists `secret_versions.cache_epoch` in `deliberateColumns`
+(`scripts/migrate/migratecheck/main.go:83`). The run above was made before that, so it reported this
+table. A `migratecheck` built with the one-line change of #4940 on the same two databases said
 `all 80 tables equal`: with #4940 the comparison is clean, without it a PG to PG restore after a DEK
 rotation reads as a difference in exactly that column. No data differs. `cache_epoch` was not
 compared for the pre-rotation archive restored in place (3.14 to 3.16); the check there is that every
@@ -543,7 +544,7 @@ What this does **not** show: the drill run predates
 [#5249](https://github.com/keyorixhq/keyorix/issues/5249) and does not set `audit.anchor_publication.dir`,
 so its directory holds only what the drill's exports put there, and no server reads it. Since #5249 a
 server with that key publishes every checkpoint into the directory and reads the newest anchor back
-(ADR-127 steps 1-4 and A1.4; the rows below the table). Tracked in #5016.
+(ADR-127 steps 1-4 and A1.4; the rows below the table). The design issue #5016 is closed.
 
 What the PostgreSQL witness is, in one place (every row names its proof; a row without one is not claimed):
 
