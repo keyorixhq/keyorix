@@ -10,7 +10,8 @@
 // (1) logical-state equality, (2) per-version plaintext decrypt under the
 // restored key files, (3) the restore's own verify-audit reports VALID,
 // (4) idempotence, (6) a refusal is an explicit error, never silent
-// corruption. Oracle 5 (continuation) and completed DEK/KEK-rotation and
+// corruption, (7) an older archive restored over a newer host is refused as a
+// rollback (backup_roundtrip_rollback_oracle_test.go). Oracle 5 (continuation) and completed DEK/KEK-rotation and
 // passphrase-change ops are documented limitations -- see op 9 and the report.
 //
 // It reuses this package's existing property-test harness verbatim:
@@ -51,6 +52,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage"
@@ -238,6 +240,7 @@ type roundTripWorld struct {
 	cfg     *config.Config
 	enc     *encryption.Service
 	core    *core.KeyorixCore
+	store   corestorage.Storage
 	gdb     *gorm.DB
 	model   *roundTripModel
 }
@@ -269,7 +272,7 @@ func setupSource(t *testing.T, backend, pgBaseDSN string, program []byte) *round
 	c.SetSecretValueEncryptor(enc)
 	require.True(t, c.SecretValueEncryptionActive(), "secret value encryption must be wired for backend %s", backend)
 
-	w := &roundTripWorld{backend: backend, dir: dir, cfgPath: cfgPath, cfg: cfg, enc: enc, core: c, gdb: gdb}
+	w := &roundTripWorld{backend: backend, dir: dir, cfgPath: cfgPath, cfg: cfg, enc: enc, core: c, store: store, gdb: gdb}
 
 	// A real actor user, so every audit event an operation writes references an
 	// existing users.id. Without this, operations pass a non-existent actor id
@@ -418,14 +421,20 @@ func stripExcludedFields(rows []map[string]any) []map[string]any {
 func restoreInto(t *testing.T, backend, pgBaseDSN, archivePath string) (string, string, error) {
 	t.Helper()
 	dstDir := t.TempDir()
+	out, err := restoreIntoDir(t, backend, pgBaseDSN, dstDir, archivePath)
+	return dstDir, out, err
+}
+
+// restoreIntoDir is restoreInto with a caller-chosen empty target directory.
+func restoreIntoDir(t *testing.T, backend, pgBaseDSN, dstDir, archivePath string) (string, error) {
+	t.Helper()
 	chdirTest(t, dstDir)
 	configPathFlag = bkConfigureBackend(t, backend, dstDir, pgBaseDSN)
 	restoreInput = archivePath
 	restoreOverwriteExisting = false
 	restoreMaxEntryBytes = 0
 	restoreMaxTotalBytes = 0
-	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
-	return dstDir, out, err
+	return captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 }
 
 // oracleDecrypt (oracle 2) opens the restored store at dstDir, re-initializes
@@ -571,6 +580,9 @@ func runMetamorphicRoundTrip(t *testing.T, backend string, program []byte) {
 	_, tables3, _, err := backupTables(t, archive3)
 	require.NoError(t, err, "[%s] third backup (idempotence)", backend)
 	assertLogicalEqual(t, tables2, tables3, fmt.Sprintf("[%s] oracle4 idempotence", backend))
+
+	// Oracle 7 (rollback): an older archive is refused over a newer host.
+	oracleRolledBackRestore(t, src, pgBaseDSN, len(program)%5)
 }
 
 // bkPgBaseDSN returns the base Postgres DSN for the bk_ fuzzer, or skips.
