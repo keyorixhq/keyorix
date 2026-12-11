@@ -165,6 +165,21 @@ func (f *firstLoginFaults) wrap(inner storage.Storage) storage.Storage {
 	})
 }
 
+// firstLoginRowIP is the client IP on userID's scim.first_login_completed row.
+func firstLoginRowIP(t *testing.T, c *KeyorixCore, userID uint) string {
+	t.Helper()
+	eventType := EventSCIMFirstLoginCompleted
+	events, _, err := c.storage.GetAuditLogs(context.Background(), &storage.AuditFilter{Action: &eventType, Page: 1, PageSize: 100})
+	require.NoError(t, err)
+	for _, e := range events {
+		if e.UserID != nil && *e.UserID == userID {
+			return e.IPAddress
+		}
+	}
+	require.Failf(t, "no row", "no %s row for user %d", eventType, userID)
+	return ""
+}
+
 func sessionsOf(t *testing.T, c *KeyorixCore, id uint) int {
 	t.Helper()
 	ss, err := c.storage.ListSessionsByUser(context.Background(), id)
@@ -193,6 +208,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		assert.Equal(t, AccountActive, accountStateOf(t, c, u.ID), "no reactivate workaround needed")
 		assert.False(t, AccountRestricted(user.AccountState), "the returned user must not drive a restricted session")
 		assert.Equal(t, 1, countAuditEvents(t, c, EventSCIMFirstLoginCompleted), "the state change is audited")
+		assert.Equal(t, "1.2.3.4", firstLoginRowIP(t, c, u.ID), "the row names the login's client address (#5294)")
 	})
 
 	t.Run("second SSO login is a no-op for the state and writes no second event", func(t *testing.T) {
@@ -253,6 +269,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		assert.Equal(t, AccountActive, accountStateOf(t, c, u.ID))
 		assert.False(t, AccountRestricted(user.AccountState))
 		assert.Equal(t, before+1, countAuditEvents(t, c, EventSCIMFirstLoginCompleted))
+		assert.Equal(t, "203.0.113.7", firstLoginRowIP(t, c, u.ID), "the row names the ACS client address (#5294)")
 	})
 
 	t.Run("CAS miss: account suspended after the login read it is refused", func(t *testing.T) {

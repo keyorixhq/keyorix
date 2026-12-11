@@ -340,7 +340,7 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
 	if err := c.enforceIdPLoginPasswordExpiryGate(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
-	if err := c.completeIdPFirstLogin(ctx, user); err != nil {
+	if err := c.completeIdPFirstLogin(ctx, user, ip); err != nil {
 		return nil, nil, "", err
 	}
 	// The session and its sso.login row commit together (#4718,
@@ -544,7 +544,7 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 	if err := c.enforceIdPLoginPasswordExpiryGate(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
-	if err := c.completeIdPFirstLogin(ctx, user); err != nil {
+	if err := c.completeIdPFirstLogin(ctx, user, ip); err != nil {
 		return nil, nil, "", err
 	}
 	// The session and its sso.login row commit together (#4718), as in CompleteSSO.
@@ -770,7 +770,9 @@ func (c *KeyorixCore) enforceIdPLoginPasswordExpiryGate(ctx context.Context, use
 // the state still being pending_first_login (INV-STORE-21): if it moved meanwhile, the
 // fresh row decides, and a blocked account is refused. A failure refuses the login,
 // so the account is never left half-way. Session and MFA rules are unchanged.
-func (c *KeyorixCore) completeIdPFirstLogin(ctx context.Context, user *models.User) error {
+// ip is the login's client address (the handler's clientIP(r), as on the
+// auth.sso_login row), written on the scim.first_login_completed row (#5294).
+func (c *KeyorixCore) completeIdPFirstLogin(ctx context.Context, user *models.User, ip string) error {
 	if NormalizeAccountState(user.AccountState) != AccountPendingFirstLogin || !scimOwned(user) {
 		return nil
 	}
@@ -783,7 +785,7 @@ func (c *KeyorixCore) completeIdPFirstLogin(ctx context.Context, user *models.Us
 			return ErrUserAccountStateConflict
 		}
 		// Granting access (restricted -> active), so the row commits with the change.
-		c.writeAuditEventFullOn(ctx, tgt, EventSCIMFirstLoginCompleted, actorPtr(user.ID), nil, nil, "",
+		c.writeAuditEventFullOn(ctx, tgt, EventSCIMFirstLoginCompleted, actorPtr(user.ID), nil, nil, ip,
 			fmt.Sprintf("SCIM-provisioned user %d completed first login via the IdP; account state pending_first_login -> active", user.ID))
 		return nil
 	})
