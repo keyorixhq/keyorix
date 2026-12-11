@@ -16,11 +16,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"filippo.io/age"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/spf13/cobra"
 )
 
@@ -184,13 +186,64 @@ func outputDiscards(w io.Writer) bool {
 	return info.Mode()&os.ModeDevice != 0 && !outputIsTerminal(w)
 }
 
-// announceRecoveryKey notifies every admin and writes the audit event after a
-// new key was stored. "Fires the same admin-notification path as a recovery
-// event" (design §2): a key rotation is exactly the kind of event every admin
-// should see, not just recovery itself. Best-effort: opened separately from the
-// key-storage transaction, same convention recordAdminAction uses for its own
-// post-action storage open.
-func announceRecoveryKey(cfg *config.Config, action string, version int) {
+// storeRecoveryKeyRecord stores the new verifier and writes its
+// admin.recovery_key.<action> audit event in one transaction, after checking
+// that the stored record is still the one (found, oldVersion, oldHash) the run
+// started from; changed is the error when it is not. A refused audit row stores
+// nothing, so the previous key stays valid and the caller destroys the new one
+// (ADR-112 Amendment 9 rule 1, FIX-AUDIT-OUTAGE-ADMIN-CLI-1 G7). It returns the
+// action ("generated" or "rotated") and the event's description.
+func storeRecoveryKeyRecord(ctx context.Context, cfg *config.Config, found bool, oldVersion int, oldHash, verifier string, changed error) (action, description string, err error) {
+	generation := oldVersion + 1
+	action = "rotated"
+	if !found {
+		action = "generated"
+	}
+	description = fmt.Sprintf("%s the recovery key (now generation %d)", action, generation)
+	eventType := "admin.recovery_key." + action
+	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
+		return store.WithTransaction(ctx, func(tx corestorage.Storage) error {
+			existing, f, err := tx.GetRecoveryKeyRecord(ctx)
+			if err != nil {
+				return err
+			}
+			if f != found || (f && (existing.KeyVersion != oldVersion || existing.KeyHash != oldHash)) {
+				return changed
+			}
+			now := time.Now().UTC()
+			record := &models.RecoveryKeyRecord{KeyHash: verifier, KeyVersion: generation, CreatedAt: now}
+			if found {
+				record.RotatedAt = &now
+			}
+			if err := tx.SetRecoveryKeyRecord(ctx, record); err != nil {
+				return err
+			}
+			ok := true
+			// audit-direct-ok: hardcodes ActorType adminActorType ("admin_cli") and never sets UserID --
+			// host-side `keyorix-server admin recovery-key rotate`, no network listener (ADR-108 §B), so
+			// never machine-identity-typed. Written through the transaction that stores the verifier.
+			if err := tx.LogAuditEvent(ctx, &models.AuditEvent{
+				EventType:   eventType,
+				Description: withLockBypassNote(description),
+				Success:     &ok,
+				ActorType:   adminActorType,
+				EventTime:   now,
+			}); err != nil {
+				return fmt.Errorf("could not write the %s audit event: %w", eventType, err)
+			}
+			return nil
+		})
+	})
+	return action, description, err
+}
+
+// announceRecoveryKey prints what was done and notifies every admin after a new
+// key was stored with its audit event (storeRecoveryKeyRecord). "Fires the same
+// admin-notification path as a recovery event" (design §2): a key rotation is
+// exactly the kind of event every admin should see, not just recovery itself.
+// Best-effort: the key is already stored and recorded.
+func announceRecoveryKey(cfg *config.Config, action, description string, version int) {
+	fmt.Println(description)
 	notifyErr := withUsableStorage(cfg, func(store corestorage.Storage) error {
 		notifyAllAdmins(store, "Recovery key "+action,
 			fmt.Sprintf("The local admin recovery key was %s on this host (now generation %d). "+
@@ -200,7 +253,4 @@ func announceRecoveryKey(cfg *config.Config, action string, version int) {
 	if notifyErr != nil {
 		fmt.Printf("note: could not notify admins (%v)\n", notifyErr)
 	}
-
-	recordAdminAction(cfg, "admin.recovery_key."+action,
-		fmt.Sprintf("%s the recovery key (now generation %d)", action, version), true)
 }
