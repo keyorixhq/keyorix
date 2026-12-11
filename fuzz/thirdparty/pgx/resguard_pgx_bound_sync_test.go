@@ -25,10 +25,11 @@ func TestCommittedBudgetsCarryTheCurrentProductBound(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no alloc_bytes meter", path)
 		}
-		want := m.Floor*b.Factor + float64(pgxlimits.MaxProtocolMessageBodyLen)
+		want := m.Floor*b.Factor + pgxClaimedBound()
 		if m.Mode != resguard.ModeAbsolute || math.Abs(m.AbsMax-want) > 1 {
-			t.Errorf("%s: alloc_bytes abs_max=%v mode=%q, want %v in absolute mode (floor %v * factor %v + bound %d): "+
-				"recalibrate with RESGUARD_CALIBRATE=1", path, m.AbsMax, m.Mode, want, m.Floor, b.Factor, pgxlimits.MaxProtocolMessageBodyLen)
+			t.Errorf("%s: alloc_bytes abs_max=%v mode=%q, want %v in absolute mode (floor %v * factor %v + bound %.0f, "+
+				"product cap %d): recalibrate with RESGUARD_CALIBRATE=1", path, m.AbsMax, m.Mode, want, m.Floor, b.Factor,
+				pgxClaimedBound(), pgxlimits.MaxProtocolMessageBodyLen)
 		}
 	}
 }

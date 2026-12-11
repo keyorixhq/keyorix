@@ -50,7 +50,7 @@ func TestCTAReview_ResolveSSOUser_vs_DeleteUser_CrossReplicaPostgres(t *testing.
 		delErr = f.coreB.DeleteUser(f.ctx, f.adminID, u.ID)
 	})
 
-	resolved, rerr := f.coreA.resolveSSOUser(f.ctx, "okta", "sub-2699", "ssolink2699@example.com", true)
+	resolved, rerr := f.coreA.resolveSSOUser(f.ctx, "okta", "sub-2699", "ssolink2699@example.com", true, "")
 
 	require.True(t, fired(), "replica A never reached its users UPDATE — the interleaving under test never happened")
 	require.NoError(t, delErr, "replica B's delete must report success; the whole point is that it did")

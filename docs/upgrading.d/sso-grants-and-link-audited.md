@@ -1,0 +1,3 @@
+## SSO group joins and first email links are audited and fail closed
+
+An SSO login that adds the user to an IdP-mapped group now writes `group.member_added`, and the first login that links an IdP identity to an existing local account by verified email writes the new event `auth.sso_linked`. Each row commits with the change it records. While the audit log is unavailable, such a login is refused with 503 `audit_unavailable` and nothing is changed; a later login, once the audit log is writable again, applies it. Logins that add no group and link no account are not affected. If you filter or alert on audit event types, add `auth.sso_linked`.

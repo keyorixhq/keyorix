@@ -67,8 +67,17 @@ func newConfig(tb testing.TB, addr string) *pgx.ConnConfig {
 	}
 	// Fuzz the configuration that ships: the same per-message bound the production dial path sets.
 	pgxlimits.Apply(cfg)
+	if pgxBodyLenOverride != nil {
+		// Mutation tests only (TestResguardPgxCapMutationFiresBudget): stand in for a
+		// product change of the per-message bound without editing pgxlimits.
+		cfg.MaxProtocolMessageBodyLen = *pgxBodyLenOverride
+	}
 	return cfg
 }
+
+// pgxBodyLenOverride is nil in every fuzz and calibration run. A test that sets it
+// must restore it and must not run in parallel with another test of this package.
+var pgxBodyLenOverride *int
 
 // runWithOracles runs fn (a driver call sequence) under the no-panic + bounded-time
 // oracles. Returns normally; fails the fuzz test on violation.
@@ -121,6 +130,7 @@ func FuzzPgxHandshake(f *testing.F) {
 	f.Add([]byte{'R', 0, 0, 0, 12, 0, 0, 0, 5, 1, 2, 3, 4})                               // md5 req
 	f.Add([]byte{'E', 0, 0, 0, 11, 'S', 'E', 'R', 'R', 0, 0})                             // ErrorResponse
 	f.Add([]byte{'R', 0, 0, 0, 23, 0, 0, 0, 10, 'S', 'C', 'R', 'A', 'M', '-', 'X', 0, 0}) // SASL
+	addPgxHostileClaims(f)
 	probe, budget, haveBudget := pgxResguardProbe(f, pgxBudgetHandshake)
 	f.Fuzz(func(t *testing.T, server []byte) {
 		measurePgx(t, probe, budget, haveBudget, server, drivePgxHandshake)
@@ -158,6 +168,7 @@ func FuzzPgxSimpleQueryResponse(f *testing.F) {
 	f.Add([]byte{'C', 0, 0, 0, 11, 'C', 'R', 'E', 'A', 'T', 'E', 0, 'Z', 0, 0, 0, 5, 'I'}) // CommandComplete+RFQ
 	f.Add([]byte{'E', 0, 0, 0, 11, 'S', 'E', 'R', 'R', 0, 0})                              // ErrorResponse
 	f.Add([]byte{'T', 0, 0, 0, 6, 0, 1, 'D', 0, 0, 0, 10, 0, 1, 0, 0, 0, 2, 'h', 'i'})     // RowDescription+DataRow
+	addPgxHostileClaims(f)
 	probe, budget, haveBudget := pgxResguardProbe(f, pgxBudgetSimpleQuery)
 	f.Fuzz(func(t *testing.T, server []byte) {
 		measurePgx(t, probe, budget, haveBudget, server, drivePgxSimpleQuery)
@@ -199,6 +210,7 @@ func drivePgxExtended(t *testing.T, server []byte) {
 func FuzzPgxExtendedResponse(f *testing.F) {
 	f.Add([]byte{'1', 0, 0, 0, 4, '2', 0, 0, 0, 4, 'C', 0, 0, 0, 5, 0, 'Z', 0, 0, 0, 5, 'I'}) // Parse/BindComplete/CC/RFQ
 	f.Add([]byte{'t', 0, 0, 0, 6, 0, 0, 'n', 0, 0, 0, 4})                                     // ParameterDescription/NoData
+	addPgxHostileClaims(f)
 	probe, budget, haveBudget := pgxResguardProbe(f, pgxBudgetExtended)
 	f.Fuzz(func(t *testing.T, server []byte) {
 		measurePgx(t, probe, budget, haveBudget, server, drivePgxExtended)
