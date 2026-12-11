@@ -647,7 +647,19 @@ func TestGuardInputsCoverSkippedPaths(t *testing.T) {
 			t.Errorf("ci.yml: docs-guards does not run on every %s change; it must, or the guards below lose their only runner", ev)
 		}
 	}
-	var missing int
+	problems := unmappedReads(rs, byFile, cov)
+	for _, p := range problems {
+		t.Error(p)
+	}
+	t.Logf("%d test files read %d distinct repo paths (simulated in %d classes); %d files unmapped", len(rs), len(all), len(cov.goJobs), len(problems))
+}
+
+// unmappedReads is the decision of TestGuardInputsCoverSkippedPaths, one
+// message per guard file that reads a path its map row does not cover while the
+// Go jobs skip that path. It is a function so the calibration test can feed it
+// a planted reader.
+func unmappedReads(rs []*reader, byFile map[string]Row, cov coverage) []string {
+	var out []string
 	for _, r := range rs {
 		row, mapped := byFile[r.file]
 		var bad, badPaths []string
@@ -668,17 +680,83 @@ func TestGuardInputsCoverSkippedPaths(t *testing.T) {
 		if len(bad) == 0 {
 			continue
 		}
-		missing++
 		sort.Strings(bad)
 		more := ""
 		if len(bad) > 5 {
 			more = fmt.Sprintf("\n      ... and %d more", len(bad)-5)
 			bad = bad[:5]
 		}
-		t.Errorf("%s (%s) reads paths whose change alone runs none of its tests:\n      %s%s\n    %s Covering globs: %s",
-			r.file, strings.Join(r.tests, ","), strings.Join(bad, "\n      "), more, fixHint(r.file, mapped, row), strings.Join(suggestGlobs(badPaths), ","))
+		out = append(out, fmt.Sprintf("%s (%s) reads paths whose change alone runs none of its tests:\n      %s%s\n    %s Covering globs: %s",
+			r.file, strings.Join(r.tests, ","), strings.Join(bad, "\n      "), more, fixHint(r.file, mapped, row), strings.Join(suggestGlobs(badPaths), ",")))
 	}
-	t.Logf("%d test files read %d distinct repo paths (simulated in %d classes); %d files unmapped", len(rs), len(all), len(cov.goJobs), missing)
+	return out
+}
+
+// TestGuardInputsCoverSkippedPaths_Calibration plants a guard that reads a path
+// the Go jobs skip and checks the coverage decision goes red for it: unmapped,
+// mapped by a row that lists other inputs only (the drill-disaster.md shape: a
+// row that names scripts/drills/** but not the doc the guard also reads), then
+// green once the row names the path or lists it as a reviewed non-input. The
+// skipped path is found by simulation, not hard-coded, so the test follows
+// ci.yml instead of restating it.
+func TestGuardInputsCoverSkippedPaths_Calibration(t *testing.T) {
+	root := repoRoot(t)
+	tracked := trackedFiles(t, root)
+	// A few path classes from each tree ci.yml has a skip rule for (docs, web,
+	// the operator module); at least one of them must be skipped by the Go jobs.
+	var cand []string
+	seen := map[string]bool{}
+	perTree := map[string]int{}
+	for _, f := range tracked {
+		tree, _, _ := strings.Cut(f, "/")
+		if tree != "docs" && tree != "web" && tree != "operator" {
+			continue
+		}
+		if k := classKey(f); !seen[k] && perTree[tree] < 6 {
+			seen[k] = true
+			perTree[tree]++
+			cand = append(cand, f)
+		}
+	}
+	cov := computeCoverage(t, loadWorkflow(t, root), cand)
+	skipped := ""
+	for _, p := range cand {
+		for _, ev := range events {
+			if !cov.goJobs[classKey(p)][ev] {
+				skipped = p
+			}
+		}
+		if skipped != "" {
+			break
+		}
+	}
+	if skipped == "" {
+		t.Fatalf("none of %v is skipped by the Go jobs: the calibration needs a path class that is, pick another candidate set", cand)
+	}
+	t.Logf("planted read: %s", skipped)
+	planted := func() []*reader {
+		return []*reader{{
+			file:  "internal/planted/planted_guard_test.go",
+			tests: []string{"TestPlantedGuard"},
+			reads: map[string]string{skipped: fmt.Sprintf("literal %q", skipped)},
+		}}
+	}
+	const file = "internal/planted/planted_guard_test.go"
+	if got := unmappedReads(planted(), map[string]Row{}, cov); len(got) != 1 || !strings.Contains(got[0], skipped) {
+		t.Fatalf("a guard reading %s with no row must be reported once, got %q", skipped, got)
+	}
+	other := map[string]Row{file: {File: file, Inputs: []string{"scripts/drills/**/*.md"}}}
+	if got := unmappedReads(planted(), other, cov); len(got) != 1 {
+		t.Fatalf("a row that lists other inputs only must still be reported, got %q", got)
+	}
+	covered := map[string]Row{file: {File: file, Inputs: []string{skipped}}}
+	if got := unmappedReads(planted(), covered, cov); len(got) != 0 {
+		t.Fatalf("a row naming the path must silence the report, got %q", got)
+	}
+	nonInput := map[string]Row{file: {File: file, NotRead: []string{skipped}}}
+	if got := unmappedReads(planted(), nonInput, cov); len(got) != 0 {
+		t.Fatalf("a reviewed non-input must silence the report, got %q", got)
+	}
 }
 
 // fixHint tells the author how to cover a guard: a guard with no row gets ONE
