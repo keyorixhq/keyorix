@@ -174,6 +174,21 @@ func TestOpenPostgres_UnreachableServerIsAnError(t *testing.T) {
 	assert.Contains(t, err.Error(), "open postgres")
 }
 
+func TestOpenPostgres_MalformedDSNFailsInPingNotOpen(t *testing.T) {
+	const dsn = "postgres://nobody@127.0.0.1:notaport/nodb"
+	// The pgx stdlib driver defers the DSN parse to Connect, so sql.Open succeeds on a
+	// malformed DSN and the error comes from the Ping (the db.go:104 branch stays
+	// unreachable; see mutation_equivalents_test.go).
+	sqlDB, oerr := sql.Open("pgx", dsn)
+	require.NoError(t, oerr)
+	require.NoError(t, sqlDB.Close())
+
+	db, err := OpenPostgres(dsn)
+	require.Error(t, err)
+	assert.Nil(t, db)
+	assert.Contains(t, err.Error(), "open postgres")
+}
+
 // --- hash.go ---
 
 func TestEntryHashMatchesAnyKnownEncoding_BothEncodingsAndNeither(t *testing.T) {
