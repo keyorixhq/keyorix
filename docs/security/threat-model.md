@@ -34,7 +34,7 @@ never as closed.
 | **Secret values** (plaintext) | Transient: process heap, between decryption and response/wipe | The product's core promise: only an authorized, authenticated caller ever sees one. |
 | **Secret ciphertext** | `secret_nodes` and related tables, AES-256-GCM under the current DEK | Confidentiality rests on the DEK never leaking and AAD binding preventing ciphertext substitution. |
 | **DEK (Data Encryption Key)** | Wrapped by the KEK, stored alongside the encrypted data | Compromise = compromise of every secret value in the install. |
-| **KEK (Key Encryption Key)** | File, KMS/HSM, or TPM-backed (`internal/config/config.go` `KeyProvider`) | Compromise of the KEK, plus the wrapped DEK, is total compromise. Where the KEK IS the threat boundary is exactly where "host root" stops mattering — see §5.1. |
+| **KEK (Key Encryption Key)** | File, KMS/HSM, or TPM-backed (`internal/config/config.go` `KeyProvider`) | Compromise of the KEK, plus the wrapped DEK, is total compromise. With a KMS/HSM-held KEK the KEK is not on the host's disk; a TPM seal binds it to one chip but not to a boot state — see §5.1. |
 | **Audit chain hash-chain key material** (checkpoint HMAC key) | HKDF-derived from the KEK, held only in server process memory (ADR-029, `#502` correction) | Lets a DB-only actor tamper with history undetectably; never persisted to the database itself. |
 | **Recovery key** | SHA-256 verifier only, `internal/recoverykey`, `internal/storage/store/local_recovery_key.go` | The one credential that can restore admin access when every admin account is locked out — see §5.1. |
 | **Session / PAT / machine / setup / reset tokens** | SHA-256-hashed at rest (session tokens are 256-bit random opaque values looked up directly — `SECURITY-VERIFICATION.md` "Known, accepted residual risks") | Each is a distinct blast radius: session (time-bounded), PAT (until revoked, now scopeable per ADR-042), machine identity (service-to-service), setup/reset (single-use, short-TTL). |
@@ -213,11 +213,17 @@ lives**:
   (`docs/design-b2-recover-admin.md` §1: *"this recovery key does not protect
   your secrets from root — it protects your admin account from anyone who is
   not you"*).
-- **KEK in a KMS/HSM/TPM** (`aws-kms`/`gcp-kms`/`azure-kms`/`tpm`) — host root
-  can read ciphertext but cannot unwrap secrets without also compromising the
-  external KMS/HSM boundary. Here, application-layer controls (the recovery
-  key, MFA, session revocation) are doing real, additional work against a
-  host-compromise actor, not just against a stolen-credential actor.
+- **KEK in a KMS** (`aws-kms`/`gcp-kms`/`azure-kms`) — a copy of the disk or
+  the data directory holds no KEK, so it cannot be unwrapped without the
+  external KMS boundary. Code running on the host with the host's cloud
+  credentials can still ask the KMS to unwrap, so the credentials' scope and the
+  KMS's own audit log are the controls against a host-compromise actor.
+- **KEK sealed to a TPM** (`tpm`) — the seal binds the KEK to one TPM chip: a
+  copy of the disk or the data directory does not open on another machine
+  (verified against a reference TPM; hardware validation is pending). Today the
+  seal is not bound to the boot state, so anyone who can run code on that machine
+  can ask the TPM for the key. A PCR policy that would refuse a changed boot
+  state is designed in ADR-117 (Proposed) and is not built.
 
 **Break-glass admin recovery** (`keyorix-server admin recover-admin`,
 `internal/recoverykey`, `server/admin/recover_admin.go`) is the concrete
