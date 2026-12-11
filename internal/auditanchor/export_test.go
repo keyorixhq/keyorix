@@ -18,3 +18,11 @@ func SetReadAnchorDirForTest(t interface{ Cleanup(func()) }, fn func(ctx context
 	}
 	t.Cleanup(func() { readAnchorDir = prev })
 }
+
+// SetMountinfoForTest replaces the /proc/self/mountinfo CheckAtStart reads
+// until the test ends.
+func SetMountinfoForTest(t interface{ Cleanup(func()) }, read func() ([]byte, error)) {
+	prev := readMountinfo
+	readMountinfo = read
+	t.Cleanup(func() { readMountinfo = prev })
+}

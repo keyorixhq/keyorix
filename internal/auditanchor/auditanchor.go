@@ -9,12 +9,16 @@ package auditanchor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/mountguard"
 )
 
 // Dir is one anchor directory.
@@ -74,7 +78,49 @@ var readAnchorDir = auditverify.ReadAnchorDirProgress
 // come back) or does not finish by ctx's deadline (a directory too large to
 // read in that time) is an error too: it refuses the start instead of
 // hanging it. A large directory that is still being read is not a stall.
+//
+// A directory on a Kubernetes emptyDir or an anonymous Docker volume is
+// refused as well (ADR-127 A1.3 row 3, #5423): it is empty and readable, so
+// the checks above pass, and the anchors go with the pod or container. The
+// mount is read from /proc/self/mountinfo; where that cannot be read (not
+// Linux) the check says nothing, and any other read error becomes a warning.
 func CheckAtStart(ctx context.Context, path string, stall time.Duration) (warning string, err error) {
+	mountWarning, err := checkPersistentMount(path)
+	if err != nil {
+		return "", err
+	}
+	warning, err = checkAtStartBounded(ctx, path, stall)
+	if err == nil && mountWarning != "" {
+		warning = strings.TrimSpace(mountWarning + " " + warning)
+	}
+	return warning, err
+}
+
+// readMountinfo is /proc/self/mountinfo; tests replace it (export_test.go).
+var readMountinfo = func() ([]byte, error) { return os.ReadFile("/proc/self/mountinfo") }
+
+// checkPersistentMount refuses a path on a mount that does not outlive its
+// pod or container (internal/mountguard).
+func checkPersistentMount(path string) (warning string, err error) {
+	b, rerr := readMountinfo()
+	if rerr != nil {
+		if errors.Is(rerr, os.ErrNotExist) {
+			return "", nil
+		}
+		return fmt.Sprintf("audit.anchor_publication.dir %s: cannot read /proc/self/mountinfo (%v), so it is not checked that the directory outlives the pod or container", path, rerr), nil
+	}
+	resolved := path
+	if r, serr := filepath.EvalSymlinks(path); serr == nil {
+		resolved = r
+	}
+	if f := mountguard.Check(b, resolved); f != nil {
+		return "", fmt.Errorf("audit.anchor_publication.dir %s is on the mount %s, %s that is deleted with the pod or container: the anchors would go with it and a rollback of the whole audit trail after a restart would not be detected (ADR-127 A1.3); use a persistent volume (a PersistentVolumeClaim) or a host bind mount for it",
+			path, f.MountPoint, f.What())
+	}
+	return "", nil
+}
+
+func checkAtStartBounded(ctx context.Context, path string, stall time.Duration) (warning string, err error) {
 	type result struct {
 		warning string
 		err     error
