@@ -247,8 +247,18 @@ func diagnoseConfigParse() (*config.Config, error) {
 // (permission denied, say) is left to the KEK check below, which reads the file
 // and fails with that error. This differs from keyfiles.InspectKeySet (the
 // first-boot gate), which counts any stat error as missing.
-func requireKeyFilesPresent(enc *config.EncryptionConfig) error {
-	paths, err := keyfiles.RequiredKeyFilePaths(enc, ".")
+//
+// Every admin command that only reads the keys runs it before the key lock
+// and Initialize, both of which create files (Initialize generates a salt, a
+// DEK or a KMS-wrapped KEK that is missing); what names the command.
+func requireKeyFilesPresent(enc *config.EncryptionConfig, what string) error {
+	return requireKeyFilesPresentIn(enc, ".", what)
+}
+
+// requireKeyFilesPresentIn is requireKeyFilesPresent with relative key paths
+// resolved against baseDir.
+func requireKeyFilesPresentIn(enc *config.EncryptionConfig, baseDir, what string) error {
+	paths, err := keyfiles.RequiredKeyFilePaths(enc, baseDir)
 	if err != nil {
 		return fmt.Errorf("encryption key paths: %w", err)
 	}
@@ -264,9 +274,9 @@ func requireKeyFilesPresent(enc *config.EncryptionConfig) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s. diagnose is read-only and does not create keys; "+
+	return fmt.Errorf("%s. %s is read-only on the keys and does not create them; "+
 		"`keyorix-server admin encryption init` creates the keys of a new install (relative key paths are resolved against the current directory)",
-		strings.Join(missing, "; "))
+		strings.Join(missing, "; "), what)
 }
 
 // diagnoseEncryption attempts a REAL KEK derivation (not just a file-exists
@@ -289,7 +299,7 @@ func diagnoseEncryption(cfg *config.Config) error {
 	// Before anything that can write: the lock file below and Initialize (which
 	// generates a salt and a DEK when none exist) both create files, and a
 	// diagnose command must not.
-	if err := requireKeyFilesPresent(&cfg.Storage.Encryption); err != nil {
+	if err := requireKeyFilesPresent(&cfg.Storage.Encryption, "diagnose"); err != nil {
 		return err
 	}
 

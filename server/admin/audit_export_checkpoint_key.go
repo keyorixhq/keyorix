@@ -140,6 +140,11 @@ func deriveCheckpointKeyWith(cfg *config.Config, passphrase masterPassphrase) ([
 // only), takes the exclusive key lock and derives the KEK from cfg's key
 // files. The caller must Shutdown the returned service (releases the lock).
 func unlockEncryptionService(cfg *config.Config, resolve masterPassphrase) (*encryption.Service, error) {
+	// Before the passphrase, the lock file and Initialize, which both create
+	// files: this only opens the existing keys. Checked again under the lock.
+	if err := requireKeyFilesPresent(&cfg.Storage.Encryption, "this command"); err != nil {
+		return nil, err
+	}
 	var passphrase string
 	if t := cfg.Storage.Encryption.KeyProvider.Type; t == "" || t == "password" {
 		pb, err := resolve()
@@ -155,6 +160,10 @@ func unlockEncryptionService(cfg *config.Config, resolve masterPassphrase) (*enc
 	svc := encryption.NewService(&cfg.Storage.Encryption, ".")
 	if err := svc.AcquireExclusiveKeyLock(); err != nil {
 		return nil, fmt.Errorf("failed to acquire the encryption key lock: %w", encryption.WithLockContentionHint(err, "stop the server first"))
+	}
+	if err := requireKeyFilesPresent(&cfg.Storage.Encryption, "this command"); err != nil {
+		svc.Shutdown()
+		return nil, err
 	}
 	if err := svc.Initialize(passphrase); err != nil {
 		svc.Shutdown()
