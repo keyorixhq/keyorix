@@ -143,34 +143,35 @@ func WithMachineCallerCredential(ctx context.Context, presented string) context.
 //     refused, fail closed. The allowlist is read from storage, not from the
 //     cached request identity, so a restriction added since login applies.
 //
-// Not checked: the calling credential's ExpiresAt. An unrestricted opaque
-// credential that expires may still issue a non-expiring token for a peer (a
-// peer the caller fully covers, see requireMachineActorHoldsTargetPermissions);
-// "confined" here means CIDR-restricted or federated only.
+// It returns the calling credential: the issued token is its child (F-042-1),
+// capped at its expiry and revoked with it (IssueMachineToken, RevokeMachineToken).
 //
 // Every refusal wraps ErrMachinePrivilegeCeilingDenied (403 / PermissionDenied).
-func (c *KeyorixCore) requireMachineCallerMayIssue(ctx context.Context, callerID, targetID uint) error {
+func (c *KeyorixCore) requireMachineCallerMayIssue(ctx context.Context, callerID, targetID uint) (*models.MachineIdentityCredential, error) {
 	if callerID == targetID {
-		return fmt.Errorf("%w: a machine identity cannot issue a token for itself", ErrMachinePrivilegeCeilingDenied)
+		return nil, fmt.Errorf("%w: a machine identity cannot issue a token for itself", ErrMachinePrivilegeCeilingDenied)
 	}
 	ref, ok := ctx.Value(machineCallerCredentialCtxKey{}).(machineCallerCredential)
 	if !ok || !ref.opaque {
-		return fmt.Errorf("%w: a federated or unidentified machine credential cannot issue machine tokens", ErrMachinePrivilegeCeilingDenied)
+		return nil, fmt.Errorf("%w: a federated or unidentified machine credential cannot issue machine tokens", ErrMachinePrivilegeCeilingDenied)
 	}
 	cred, err := c.storage.GetMachineIdentityCredentialByHash(ctx, ref.hash)
 	if err != nil {
 		if credentialRowGone(err) {
-			return fmt.Errorf("%w: the calling machine credential no longer exists", ErrMachinePrivilegeCeilingDenied)
+			return nil, fmt.Errorf("%w: the calling machine credential no longer exists", ErrMachinePrivilegeCeilingDenied)
 		}
-		return fmt.Errorf("failed to resolve the calling machine credential: %w", err)
+		return nil, fmt.Errorf("failed to resolve the calling machine credential: %w", err)
 	}
 	if cred.MachineIdentityID != callerID || cred.Revoked {
-		return fmt.Errorf("%w: the calling machine credential does not belong to the caller", ErrMachinePrivilegeCeilingDenied)
+		return nil, fmt.Errorf("%w: the calling machine credential does not belong to the caller", ErrMachinePrivilegeCeilingDenied)
 	}
 	if machineRestrictionFrom(cred) != nil {
-		return fmt.Errorf("%w: a network-restricted machine credential cannot issue machine tokens", ErrMachinePrivilegeCeilingDenied)
+		return nil, fmt.Errorf("%w: a network-restricted machine credential cannot issue machine tokens", ErrMachinePrivilegeCeilingDenied)
 	}
-	return nil
+	if cred.ExpiresAt != nil && !c.authEffectiveNow().Before(*cred.ExpiresAt) {
+		return nil, fmt.Errorf("%w: the calling machine credential has expired", ErrMachinePrivilegeCeilingDenied)
+	}
+	return cred, nil
 }
 
 // IssueMachineToken mints an opaque bearer token for an active machine identity.
@@ -198,8 +199,9 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 	// handlers set (WithSelfMachineGranter); a system-proxy relay tag is not that
 	// machine acting as itself and is not honoured here.
 	ceilingType, ceilingID := ActorTypeUser, actorID
+	var issuer *models.MachineIdentityCredential
 	if callerID, tagged := selfMachineGranterFromContext(ctx); tagged && !isSystemProxyRelayGrant(ctx) {
-		if err := c.requireMachineCallerMayIssue(ctx, callerID, machineID); err != nil {
+		if issuer, err = c.requireMachineCallerMayIssue(ctx, callerID, machineID); err != nil {
 			return nil, err
 		}
 		ceilingType, ceilingID = ActorTypeMachine, callerID
@@ -256,6 +258,15 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 		Classification:    classification,
 		CreatedAt:         c.now().UTC(),
 	}
+	// F-042-1: a token a machine issues for a peer is the issuing credential's
+	// child: capped at its expiry, revoked with it (RevokeMachineToken).
+	if issuer != nil {
+		cred.IssuedByCredentialID = &issuer.ID
+		if issuer.ExpiresAt != nil && (cred.ExpiresAt == nil || cred.ExpiresAt.After(*issuer.ExpiresAt)) {
+			capped := issuer.ExpiresAt.UTC()
+			cred.ExpiresAt = &capped
+		}
+	}
 	// AUDIT-TX-2: the token_issued row is the last statement of the transaction that
 	// creates the credential, so a credential never commits unaudited.
 	if params.ReplaceCredentialID == 0 {
@@ -296,17 +307,20 @@ func (c *KeyorixCore) rotateMachineToken(ctx context.Context, projectID uint, m 
 	if err := requireLiveMachineProjectInTx(ctx, c.storage, m.ProjectID, "issue machine tokens in it"); err != nil {
 		return nil, err
 	}
+	var issuedHashes []string
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if rerr := tx.RevokeMachineIdentityCredential(ctx, projectID, replaceID); rerr != nil {
 			return fmt.Errorf("failed to revoke old credential %d: %w", replaceID, rerr)
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.token_revoked", m, actorID)
-		return nil
+		var ierr error
+		issuedHashes, ierr = c.revokeIssuedMachineTokensOn(ctx, tx, tgt, actorID, replaceID)
+		return ierr
 	})
 	if err != nil {
 		return nil, err
 	}
-	c.clearCachedTokens(oldHash)
+	c.clearCachedTokens(append([]string{oldHash}, issuedHashes...)...)
 	settle()
 	var created *models.MachineIdentityCredential
 	if err := c.commitSplitRemainder(ctx, "old credential revoke", "new token issue", true, func(tx storage.Storage, tgt auditTarget) error {
@@ -352,21 +366,55 @@ func (c *KeyorixCore) RevokeMachineToken(ctx context.Context, projectID, machine
 		return "", notFoundAs(ErrMachineIdentityNotFound, "token not found")
 	}
 	// AUDIT-TX-3: a revocation: never blocked by the audit log, row owed.
+	var issuedHashes []string
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.RevokeMachineIdentityCredential(ctx, projectID, credentialID); err != nil {
 			return err
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.token_revoked", m, actorID)
-		return nil
+		var ierr error
+		issuedHashes, ierr = c.revokeIssuedMachineTokensOn(ctx, tx, tgt, actorID, credentialID)
+		return ierr
 	})
 	if err != nil {
 		return "", err
 	}
 	// Evict before the owed row is appended: a slow or refusing audit log (up to
 	// owedAuditWait) must not delay the revoked token being refused here.
-	c.clearCachedTokens(cred.TokenHash)
+	c.clearCachedTokens(append([]string{cred.TokenHash}, issuedHashes...)...)
 	settle()
 	return cred.TokenHash, nil
+}
+
+// revokeIssuedMachineTokensOn revokes, on tx, every token issuerID issued for a
+// peer and, in turn, every token those issued (F-042-1), writes one
+// machine_identity.token_revoked row naming them, and returns their hashes for
+// cache eviction.
+func (c *KeyorixCore) revokeIssuedMachineTokensOn(ctx context.Context, tx storage.Storage, tgt auditTarget, actorID, issuerID uint) ([]string, error) {
+	var hashes []string
+	var ids []uint
+	seen := map[uint]bool{issuerID: true}
+	for queue := []uint{issuerID}; len(queue) > 0; queue = queue[1:] {
+		rows, err := tx.RevokeMachineIdentityCredentialsIssuedBy(ctx, queue[0])
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			if seen[r.ID] {
+				continue
+			}
+			seen[r.ID] = true
+			queue = append(queue, r.ID)
+			hashes = append(hashes, r.TokenHash)
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) > 0 {
+		aid := actorID
+		c.writeAuditEventFullOn(ctx, tgt, "machine_identity.token_revoked", &aid, nil, nil, "",
+			fmt.Sprintf("revoking machine credential %d also revoked the machine tokens it issued: %v", issuerID, ids))
+	}
+	return hashes, nil
 }
 
 // MachineTokenHashes returns the hashes of all of a machine identity's credentials,

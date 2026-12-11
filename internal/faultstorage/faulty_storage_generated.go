@@ -6881,6 +6881,23 @@ func (w *FaultyStorage) RevokeMachineIdentityCredential(ctx context.Context, pro
 	return w.real.RevokeMachineIdentityCredential(ctx, projectID, credentialID)
 }
 
+func (w *FaultyStorage) RevokeMachineIdentityCredentialsIssuedBy(ctx context.Context, issuerID uint) ([]*models.MachineIdentityCredential, error) {
+	fire, kind, injected := w.check("RevokeMachineIdentityCredentialsIssuedBy")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 []*models.MachineIdentityCredential
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.RevokeMachineIdentityCredentialsIssuedBy(ctx, issuerID)
+			return rv1, injected
+		}
+	}
+	return w.real.RevokeMachineIdentityCredentialsIssuedBy(ctx, issuerID)
+}
+
 func (w *FaultyStorage) RevokePersonalAccessToken(ctx context.Context, id uint) error {
 	fire, kind, injected := w.check("RevokePersonalAccessToken")
 	if fire {

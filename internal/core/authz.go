@@ -71,6 +71,21 @@ func patRestrictionFromContext(ctx context.Context) *PATRestriction {
 	return r
 }
 
+type callingPATCtxKey struct{}
+
+// WithCallingPAT records the row id of the PAT that authenticated this request.
+// The HTTP auth middleware sets it for PAT-authenticated requests; CreateOwnPAT
+// reads it to link a minted PAT to its parent (F-042-1).
+func WithCallingPAT(ctx context.Context, patID uint) context.Context {
+	return context.WithValue(ctx, callingPATCtxKey{}, patID)
+}
+
+// callingPATFromContext returns the authenticating PAT's id, or 0 if none.
+func callingPATFromContext(ctx context.Context) uint {
+	id, _ := ctx.Value(callingPATCtxKey{}).(uint)
+	return id
+}
+
 // sessionAuthCtxKey is the unexported context key carrying whether the request
 // authenticated via a genuine interactive session token.
 type sessionAuthCtxKey struct{}

@@ -1761,6 +1761,10 @@ func buildRequestContext(parent context.Context, userCtx *UserContext, coreServi
 	if userCtx != nil && userCtx.PATRestriction != nil {
 		ctx = core.WithPATRestriction(ctx, userCtx.PATRestriction)
 	}
+	// F-042-1: a PAT this request mints is a child of the authenticating PAT.
+	if userCtx != nil && userCtx.patID != 0 {
+		ctx = core.WithCallingPAT(ctx, userCtx.patID)
+	}
 	// #G07: tag whether this is a genuine interactive session — StartImpersonation
 	// needs this distinction directly, since an unrestricted PAT is indistinguishable
 	// from a session by PATRestriction alone (both carry nil).

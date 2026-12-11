@@ -117,6 +117,11 @@ type MachineStore interface {
 	// non-existent row and a row a caller wasn't allowed to see already read
 	// the same "not found" elsewhere in this codebase.
 	RevokeMachineIdentityCredential(ctx context.Context, projectID, credentialID uint) error
+	// RevokeMachineIdentityCredentialsIssuedBy revokes every unrevoked credential
+	// whose IssuedByCredentialID is issuerID (a token a machine issued for a peer,
+	// F-042-1) and returns the rows it revoked, so the caller can evict their
+	// hashes and follow the chain. No match is not an error.
+	RevokeMachineIdentityCredentialsIssuedBy(ctx context.Context, issuerID uint) ([]*models.MachineIdentityCredential, error)
 	// CountMachineIdentityCredentialsByClassification returns install-wide counts
 	// keyed by classification label ("" = unclassified) for the compliance posture.
 	CountMachineIdentityCredentialsByClassification(ctx context.Context) (map[string]int, error)

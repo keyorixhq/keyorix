@@ -76,6 +76,16 @@ func createMachineIdentityCredentials(db *gorm.DB, exec func(string) error, mach
 		if err := exec("CREATE INDEX IF NOT EXISTS idx_machine_identity_credentials_classification ON machine_identity_credentials (classification)"); err != nil {
 			return err
 		}
+		// F-042-1: the issuing machine credential of a peer-issued token; NULL on
+		// existing rows = issued by a user.
+		if !columnExists(db, "machine_identity_credentials", "issued_by_credential_id") {
+			if err := exec("ALTER TABLE machine_identity_credentials ADD COLUMN issued_by_credential_id INTEGER"); err != nil {
+				return err
+			}
+		}
+		if err := exec("CREATE INDEX IF NOT EXISTS idx_machine_identity_credentials_issued_by_credential_id ON machine_identity_credentials (issued_by_credential_id)"); err != nil {
+			return err
+		}
 	}
 	return nil
 }
