@@ -29,7 +29,7 @@ const forgedPanic = "boom\nSECURITY: forged line, an operator would act on this"
 func requireNoForgedLine(t *testing.T, out string) {
 	t.Helper()
 	require.Contains(t, out, `boom\nSECURITY: forged`, "the panic text is logged escaped, on its own line:\n%s", out)
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		assert.False(t, strings.HasPrefix(line, "SECURITY: forged"), "a log line was forged from the panic value:\n%s", out)
 	}
 }

@@ -30,7 +30,7 @@ func TestRecoveryInterceptor_PanicValueCannotForgeALogLine(t *testing.T) {
 	if !strings.Contains(out, `boom\nSECURITY: forged`) {
 		t.Fatalf("the panic text must be logged escaped, got:\n%s", out)
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.HasPrefix(line, "SECURITY: forged") {
 			t.Fatalf("a log line was forged from the panic value:\n%s", out)
 		}
