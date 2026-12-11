@@ -970,7 +970,7 @@ func (c *KeyorixCore) oweRowOfExternalEffect(ctx context.Context, event *models.
 		}
 	}()
 	if err := c.commitOwingAudit(ctx, func(storage.Storage) error { return nil }, event); err != nil {
-		log.Printf("SECURITY: owing audit event %q after its external effect failed: %v (%s)", event.EventType, err, event.Description)
+		log.Printf("SECURITY: owing audit event %q after its external effect failed: %s (%s)", event.EventType, ports.SanitizeErrorMessage(err), event.Description)
 	}
 }
 
