@@ -18,5 +18,8 @@
   sibling) and `internal/core` `sso_account_events_client_ip_test.go`
   (`TestCompleteSAML_JITAndReconcileEventsNameTheClientIP`,
   `TestCompleteSAML_ReconcileRefusalEventsNameTheClientIP`,
-  `TestCompleteSSO_ReconcileEventsNameTheClientIP`). **Not covered**: the OIDC JIT event is
+  `TestCompleteSSO_ReconcileEventsNameTheClientIP`). The `scim.first_login_completed` event a
+  SCIM-provisioned account's first IdP login writes carries the same address (#5294; it was written
+  with an empty IP): `TestCompleteSSO_SCIMFirstLoginEventNamesTheClientIP` (`internal/core`
+  `sso_first_login_client_ip_test.go`, OIDC; the SAML path passes the same `ip`). **Not covered**: the OIDC JIT event is
   pinned only through the handler; no core-level test drives an OIDC login that provisions.

@@ -41,8 +41,10 @@ func newOverlapTwoAdminGroupsFixture(t *testing.T, projectID uint) *gorm.DB {
 		require.NoError(t, db.Create(&models.RolePermission{RoleID: 10, PermissionID: 1}).Error)
 	}
 	seedActiveActors(t, db, 99) // the acting admin must be an active account (#4159)
+	// The two holders are SCIM-provisioned (an external id): the SCIM rows remove them,
+	// and SCIM group removals act only on SCIM-managed members (#5370).
 	for _, id := range []uint{1, 2} {
-		require.NoError(t, db.Create(&models.User{ID: id, Username: []string{"", "a", "b"}[id], IsActive: true, AccountState: core.AccountActive}).Error)
+		require.NoError(t, db.Create(&models.User{ID: id, Username: []string{"", "a", "b"}[id], ExternalID: []string{"", "00u-a", "00u-b"}[id], IsActive: true, AccountState: core.AccountActive}).Error)
 		gid := id * 10
 		require.NoError(t, db.Create(&models.Group{ID: gid, Name: []string{"", "group-a", "group-b"}[id]}).Error)
 		require.NoError(t, db.Create(&models.GroupRole{GroupID: gid, RoleID: 10, ProjectID: projectID}).Error)
