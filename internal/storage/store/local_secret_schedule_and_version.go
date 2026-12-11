@@ -5,7 +5,7 @@
 // statements on the same secret after its guards: GetSecretAccessSchedule (the
 // schedule row, or its generation probe on a warm entry) and
 // GetLatestSecretVersion's versions-generation probe (liveVersionsGeneration).
-// This reads both in ONE statement: the versions aggregate as a one-row derived
+// This reads both in ONE statement: the versions generation as a one-row derived
 // table, LEFT JOIN the schedule row (secret_node_id is unique on that table).
 // The version row itself is still read only when the version cache misses,
 // after the generation, exactly as GetLatestSecretVersion does.
@@ -17,8 +17,8 @@
 //     row is published under its own generation (read in the same statement)
 //     unless an entry with that generation is already there, a missing row
 //     evicts, and nothing is published from a transaction-scoped store.
-//   - latest version: validated against the (count, max, sum) generation from
-//     the combined statement, the same signal liveVersionsGeneration reads;
+//   - latest version: validated against the newest-row generation from the
+//     combined statement, the same signal liveVersionsGeneration reads;
 //     a miss reads the row and publishes under that generation
 //     (readLatestSecretVersionRow, shared with GetLatestSecretVersion).
 package store
@@ -37,20 +37,19 @@ import (
 // scheduleAndVersionsSQL is the combined statement. The derived table always
 // yields exactly one row (an aggregate without GROUP BY), so the LEFT JOIN
 // yields exactly one row too: schedule columns NULL when there is no schedule.
-// The aggregate expressions are liveVersionsGeneration's, verbatim.
-const scheduleAndVersionsSQL = `SELECT v.cnt AS cnt, v.max_ver AS max_ver, v.sum_rc AS sum_rc, v.sum_ce AS sum_ce,
+// The generation statement is liveVersionsGeneration's, verbatim.
+const scheduleAndVersionsSQL = `SELECT v.latest_id AS latest_id, v.max_ver AS max_ver, v.latest_rc AS latest_rc, v.latest_ce AS latest_ce,
  s.id AS sched_id, s.secret_node_id AS sched_secret_node_id, s.allowed_days AS sched_allowed_days,
  s.start_hour AS sched_start_hour, s.end_hour AS sched_end_hour, s.timezone AS sched_timezone,
  s.created_at AS sched_created_at, s.updated_at AS sched_updated_at
-FROM (SELECT ` + versionsAggregateSQL + `
- FROM secret_versions WHERE secret_node_id = ?) v
+FROM (` + versionsGenerationSQL + `) v
 LEFT JOIN secret_access_schedules s ON s.secret_node_id = ?`
 
 type scheduleAndVersionsRow struct {
-	Cnt               int64
+	LatestID          int64
 	MaxVer            int64
-	SumRc             int64
-	SumCe             int64
+	LatestRc          int64
+	LatestCe          int64
 	SchedID           *uint
 	SchedSecretNodeID *uint
 	SchedAllowedDays  *string
@@ -80,7 +79,7 @@ func readScheduleAndVersionsGeneration(ctx context.Context, db *gorm.DB, secretN
 
 // scheduleAndVersionsFromRow decodes one scheduleAndVersionsSQL-shaped row.
 func scheduleAndVersionsFromRow(row scheduleAndVersionsRow) (*models.SecretAccessSchedule, versionsGeneration) {
-	gen := versionsGeneration{count: row.Cnt, maxVersionNumber: row.MaxVer, sumReadCount: row.SumRc, sumCacheEpoch: row.SumCe}
+	gen := versionsGeneration{latestID: row.LatestID, versionNumber: row.MaxVer, readCount: row.LatestRc, cacheEpoch: row.LatestCe}
 	if row.SchedID == nil {
 		return nil, gen
 	}

@@ -33,18 +33,26 @@
 //     bare-AutoMigrate test schema) the stamp would be frozen, so the node
 //     cache is disabled outright rather than trusted — see
 //     SecretNodeCacheEpochTriggerPresent.
-//   - secret_versions, for GetLatestSecretVersion: (count, max(version_number),
-//     sum(read_count), sum(cache_epoch)) over the secret's own versions —
-//     content-derived, no clock. A new version moves count and max immediately, a purge moves
-//     count, and a read_count increment moves the sum. Deliberately NOT a
-//     second trigger: this table has no residual tie risk that a trigger would
-//     close, except the one named below, and a second column+trigger doubles
-//     the migration surface for it. (An earlier attempt borrowed
-//     secret_nodes.updated_at and had CreateSecretVersion bump it; that was
-//     reverted because it put a second UPDATE inside rotation's transaction and
-//     made invalidation depend on timestamp RESOLUTION, which
-//     storeNextSecretVersion's retry loop re-entered fast enough to tie —
-//     TestConcurrency_RotateSecret_NoDuplicateVersionNumbers, red in CI.)
+//   - secret_versions, for GetLatestSecretVersion: (id, version_number,
+//     read_count, cache_epoch) of the secret's newest version row — the row
+//     the entry caches, content-derived, no clock. A new version moves
+//     version_number and id immediately, a purge or a deleted newest row moves
+//     id (and drops to the zero generation once no row is left), and a
+//     read_count increment of the cached row moves read_count. Only the newest
+//     row is read because only the newest row is cached: a write to an older
+//     version changes nothing this entry serves. It is one backward step on
+//     uniq_secret_versions_node_version (secret_node_id, version_number) and one
+//     row, so the hit costs the same at 1 version or 1,000 (PERF-READPATH-
+//     VERSIONS-1: the earlier (count, max, sum, sum) aggregate visited every
+//     version row on every hit). Deliberately NOT a second trigger: this table
+//     has no residual tie risk that a trigger would close, except the one named
+//     below, and a second column+trigger doubles the migration surface for it.
+//     (An earlier attempt borrowed secret_nodes.updated_at and had
+//     CreateSecretVersion bump it; that was reverted because it put a second
+//     UPDATE inside rotation's transaction and made invalidation depend on
+//     timestamp RESOLUTION, which storeNextSecretVersion's retry loop re-entered
+//     fast enough to tie — TestConcurrency_RotateSecret_NoDuplicateVersionNumbers,
+//     red in CI.)
 //   - secret_access_schedules: the schedule row's own (updated_at + the whole
 //     access policy), read in the SAME query as the row. Also deliberately not
 //     a trigger: the row is tiny, so covering every policy column costs nothing
@@ -52,13 +60,13 @@
 //     same policy, and serving the cached one is correct.
 //
 // The DEK-rotation sweep (internal/encryption/sweep.go) is the one writer that
-// rewrites secret_versions.encrypted_value IN PLACE, which moves none of count,
-// max(version_number) or sum(read_count). It therefore raises
-// secret_versions.cache_epoch in the same UPDATE, and the generation sums it
-// (versionsGeneration.sumCacheEpoch; secret_version_cache_epoch.go): a warm entry
+// rewrites secret_versions.encrypted_value IN PLACE, which moves none of id,
+// version_number or read_count. It therefore raises
+// secret_versions.cache_epoch in the same UPDATE, and the generation reads it
+// (versionsGeneration.cacheEpoch; secret_version_cache_epoch.go): a warm entry
 // misses on its next hit, on this replica and on every other one, because the
 // signal is read from the database like the other terms — no cross-process
-// message and no extra statement, the term rides in the aggregate the hit
+// message and no extra statement, the term rides in the row read the hit
 // already issues. This closes the gap named here since #2764 (DEK-SWEEP-CACHE-1):
 // before it a warm entry kept serving the pre-sweep ciphertext for up to
 // secretMetaCacheTTL, harmless while the process still held the old DEK (same
@@ -87,6 +95,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -154,28 +163,41 @@ func scheduleGenerationOf(s *models.SecretAccessSchedule) scheduleGeneration {
 }
 
 // versionsGeneration is the generation signal for a cached "latest version of
-// secret N": derived from the version rows themselves, with no timestamp in
-// it, because secret_versions has no updated_at column and because a
-// timestamp's resolution is not a safe invalidation boundary for a table
-// written in a tight retry loop (see this file's header). Plain `==`
-// comparable by construction.
+// secret N": derived from that version row itself, with no timestamp in it,
+// because secret_versions has no updated_at column and because a timestamp's
+// resolution is not a safe invalidation boundary for a table written in a
+// tight retry loop (see this file's header). Plain `==` comparable by
+// construction. The zero value is "no version row".
+//
+// Every term is a column of the newest row (highest version_number; unique per
+// secret by uniq_secret_versions_node_version, so the row is the one
+// readLatestSecretVersionRow returns), because the entry caches exactly that
+// row: id and versionNumber move when a newer version is written or the newest
+// is removed (ids are never reused: a Postgres sequence, SQLite AUTOINCREMENT),
+// readCount moves with TryIncrementSecretReadCount/IncrementSecretReadCount on
+// it, and cacheEpoch with the DEK sweep's in-place rewrite of its ciphertext.
 type versionsGeneration struct {
-	count            int64
-	maxVersionNumber int64
-	sumReadCount     int64
-	// sumCacheEpoch is SUM(secret_versions.cache_epoch): raised by the DEK
-	// rotation sweep when it rewrites a version's ciphertext in place, which moves
-	// none of the other three terms (secret_version_cache_epoch.go).
-	sumCacheEpoch int64
+	latestID      int64
+	versionNumber int64
+	readCount     int64
+	// cacheEpoch is secret_versions.cache_epoch of the newest row: raised by the
+	// DEK rotation sweep when it rewrites the row's ciphertext in place, which
+	// moves none of the other three terms (secret_version_cache_epoch.go).
+	cacheEpoch int64
 }
 
-// versionsAggregateSQL is the select list that produces a versionsGeneration,
-// over `FROM secret_versions WHERE secret_node_id = ?`. One definition for every
-// statement that reads the generation (liveVersionsGeneration,
-// scheduleAndVersionsSQL, the read-path prefetch statements), so they cannot
-// disagree about which terms exist.
-const versionsAggregateSQL = "COUNT(*) AS cnt, COALESCE(MAX(version_number), 0) AS max_ver, " +
-	"COALESCE(SUM(read_count), 0) AS sum_rc, COALESCE(SUM(cache_epoch), 0) AS sum_ce"
+// versionsGenerationSQL produces a versionsGeneration for the secret bound to
+// its one `?`. One definition for every statement that reads the generation
+// (liveVersionsGeneration, scheduleAndVersionsSQL, the read-path prefetch
+// statements), so they cannot disagree about which terms exist. The inner
+// LIMIT 1 is a backward step on uniq_secret_versions_node_version, so the cost
+// does not grow with the number of versions; the outer aggregate over at most
+// one row always yields exactly one row, zeros when the secret has no version
+// (the zero generation).
+const versionsGenerationSQL = "SELECT COALESCE(MAX(lv.id), 0) AS latest_id, COALESCE(MAX(lv.version_number), 0) AS max_ver, " +
+	"COALESCE(MAX(lv.read_count), 0) AS latest_rc, COALESCE(MAX(lv.cache_epoch), 0) AS latest_ce " +
+	"FROM (SELECT id, version_number, read_count, cache_epoch FROM secret_versions " +
+	"WHERE secret_node_id = ? ORDER BY version_number DESC LIMIT 1) lv"
 
 type secretNodeCacheEntry struct {
 	generation nodeGeneration
@@ -397,28 +419,31 @@ func (c *secretMetadataCache) evictSchedule(secretNodeID uint) {
 	delete(c.schedules, secretNodeID)
 }
 
-// liveVersionsGeneration reads the aggregate generation of secretNodeID's
-// version rows in one indexed query (secret_versions is indexed on
-// secret_node_id). Unlike the node and schedule signals it has no "found"
-// notion: a secret with no versions legitimately aggregates to the zero
-// generation, and that zero is itself a valid stamp — GetLatestSecretVersion
-// caches the "no version exists" answer under it, and the first
-// CreateSecretVersion moves count and max(version_number) off zero. An error
-// is still fail-closed: the caller treats it as a miss and caches nothing.
+// liveVersionsGeneration reads the generation of secretNodeID's newest version
+// row in one indexed query (versionsGenerationSQL). Unlike the node and
+// schedule signals it has no "found" notion: a secret with no versions
+// legitimately reads as the zero generation, and that zero is itself a valid
+// stamp — GetLatestSecretVersion caches the "no version exists" answer under
+// it, and the first CreateSecretVersion moves id and version_number off zero.
+// An error is still fail-closed: the caller treats it as a miss and caches
+// nothing.
 func liveVersionsGeneration(ctx context.Context, db *gorm.DB, secretNodeID uint) (versionsGeneration, error) {
 	var row struct {
-		Cnt    int64
-		MaxVer int64
-		SumRc  int64
-		SumCe  int64
+		LatestID int64
+		MaxVer   int64
+		LatestRc int64
+		LatestCe int64
 	}
-	err := db.WithContext(ctx).Model(&models.SecretVersion{}).
-		Select(versionsAggregateSQL).
-		Where(sqlWhereSecretNodeID, secretNodeID).Take(&row).Error
-	if err != nil {
-		return versionsGeneration{}, err
+	res := db.WithContext(ctx).Raw(versionsGenerationSQL, secretNodeID).Scan(&row)
+	if res.Error != nil {
+		return versionsGeneration{}, res.Error
 	}
-	return versionsGeneration{count: row.Cnt, maxVersionNumber: row.MaxVer, sumReadCount: row.SumRc, sumCacheEpoch: row.SumCe}, nil
+	if res.RowsAffected != 1 {
+		// Cannot happen for an aggregate without GROUP BY; fail closed rather
+		// than read the zero generation out of nothing.
+		return versionsGeneration{}, fmt.Errorf("versions generation returned %d rows", res.RowsAffected)
+	}
+	return versionsGeneration{latestID: row.LatestID, versionNumber: row.MaxVer, readCount: row.LatestRc, cacheEpoch: row.LatestCe}, nil
 }
 
 // liveScheduleGeneration is the schedule table's stamp-only read, used ONLY to

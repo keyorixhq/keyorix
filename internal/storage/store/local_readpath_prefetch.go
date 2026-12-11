@@ -49,10 +49,10 @@ type readPathPrefetchRow struct {
 	Generation     *string
 	// The scheduleAndVersionsRow columns, flat (gorm does not scan into an
 	// embedded unexported type reliably); only selected when asked for.
-	Cnt               int64
+	LatestID          int64
 	MaxVer            int64
-	SumRc             int64
-	SumCe             int64
+	LatestRc          int64
+	LatestCe          int64
 	SchedID           *uint
 	SchedSecretNodeID *uint
 	SchedAllowedDays  *string
@@ -65,7 +65,7 @@ type readPathPrefetchRow struct {
 
 func (r readPathPrefetchRow) scheduleAndVersions() scheduleAndVersionsRow {
 	return scheduleAndVersionsRow{
-		Cnt: r.Cnt, MaxVer: r.MaxVer, SumRc: r.SumRc, SumCe: r.SumCe,
+		LatestID: r.LatestID, MaxVer: r.MaxVer, LatestRc: r.LatestRc, LatestCe: r.LatestCe,
 		SchedID: r.SchedID, SchedSecretNodeID: r.SchedSecretNodeID, SchedAllowedDays: r.SchedAllowedDays,
 		SchedStartHour: r.SchedStartHour, SchedEndHour: r.SchedEndHour, SchedTimezone: r.SchedTimezone,
 		SchedCreatedAt: r.SchedCreatedAt, SchedUpdatedAt: r.SchedUpdatedAt,
@@ -104,8 +104,7 @@ func readPathPrefetchPartsFor(triggerExpr, genExpr string, wantScheduleVersion b
 		") ids ON 1 = 1\n" +
 		"LEFT JOIN system_metadata gen ON gen.key = ?"
 	if wantScheduleVersion {
-		joins += "\nLEFT JOIN (SELECT " + versionsAggregateSQL +
-			" FROM secret_versions WHERE secret_node_id = ?) v ON 1 = 1\n" +
+		joins += "\nLEFT JOIN (" + versionsGenerationSQL + ") v ON 1 = 1\n" +
 			"LEFT JOIN secret_access_schedules s ON s.secret_node_id = n.id"
 	}
 	return readPathPrefetchParts{cols: cols, joins: joins}
@@ -171,7 +170,7 @@ type readPathPrefetchTail struct {
 func (t *readPathPrefetchTail) dest(dst []any, r *readPathPrefetchRow, wantScheduleVersion bool) []any {
 	dst = append(dst, &r.RoleID, &r.Generation)
 	if wantScheduleVersion {
-		dst = append(dst, &r.Cnt, &r.MaxVer, &r.SumRc, &r.SumCe,
+		dst = append(dst, &r.LatestID, &r.MaxVer, &r.LatestRc, &r.LatestCe,
 			&r.SchedID, &r.SchedSecretNodeID, &r.SchedAllowedDays,
 			&r.SchedStartHour, &r.SchedEndHour, &r.SchedTimezone,
 			&t.createdAt, &t.updatedAt)
