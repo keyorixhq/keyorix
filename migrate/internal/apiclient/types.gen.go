@@ -174,10 +174,15 @@ type Role struct {
 // RoleAssignableScope Where the role may be granted (#3546): global = no project only, project = a project (optionally an environment of it) only, any = either.
 type RoleAssignableScope string
 
-// RoleRef A minimal role reference (id, name only) -- GET /api/v1/users/{id}/roles's shape.
+// RoleRef A minimal role reference -- GET /api/v1/users/{id}/roles's shape. That route also sets project_id and environment_id (one entry per grant); other routes returning RoleRef leave them out.
 type RoleRef struct {
-	Id   *int    `json:"id,omitempty"`
-	Name *string `json:"name,omitempty"`
+	// EnvironmentId GET /users/{id}/roles only: environment the grant applies to; 0 = not environment-scoped.
+	EnvironmentId *int    `json:"environment_id,omitempty"`
+	Id            *int    `json:"id,omitempty"`
+	Name          *string `json:"name,omitempty"`
+
+	// ProjectId GET /users/{id}/roles only: project the grant applies to; 0 = not project-scoped (global when environment_id is also 0).
+	ProjectId *int `json:"project_id,omitempty"`
 }
 
 // RoleWithPermissions A role with its assigned permissions (internal/core.RoleWithPermissions, embeds models.Role), via the handler-level roleWithPermissionsWire type (server/http/handlers/rbac_wire.go) -- fixed from the previous bare-Go-field-name leak (the embedded Role's fields promoted under their own untagged names) as part of the API-hygiene casing campaign.

@@ -5995,12 +5995,15 @@ paths:
     get:
       tags: [Users]
       summary: Get user roles
-      description: Return all roles assigned to the specified user.
+      description: >-
+        Return the roles directly assigned to the specified user, one entry per
+        (role, scope) grant: a role held globally and in a project is listed twice,
+        with different project_id.
       operationId: getUserRolesForUser
       security: [{bearerAuth: []}]
       responses:
         '200':
-          description: "Envelope `data.roles[]` with id, name."
+          description: "Envelope `data.roles[]` with id, name, project_id, environment_id (0 = global)."
           content:
             application/json:
               schema:
@@ -9405,10 +9408,14 @@ components:
         expires_at: {type: string, format: date-time, description: "Omitted (never null) for a permanent grant."}
     RoleRef:
       type: object
-      description: A minimal role reference (id, name only) -- GET /api/v1/users/{id}/roles's shape.
+      description: >-
+        A minimal role reference -- GET /api/v1/users/{id}/roles's shape. That route also sets
+        project_id and environment_id (one entry per grant); other routes returning RoleRef leave them out.
       properties:
         id: {type: integer}
         name: {type: string}
+        project_id: {type: integer, description: "GET /users/{id}/roles only: project the grant applies to; 0 = not project-scoped (global when environment_id is also 0)."}
+        environment_id: {type: integer, description: "GET /users/{id}/roles only: environment the grant applies to; 0 = not environment-scoped."}
     Role:
       type: object
       description: >-
