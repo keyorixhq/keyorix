@@ -10,10 +10,11 @@ The server reads these facts from the host it runs on. A host that is
 compromised below the server (a replaced kernel, a patched `/sys`, a modified
 binary) can make every line say `ok`. The lines tell an operator what the host
 reports; they do not convince anyone else. Proof needs a verifier outside the
-host that checks a hardware-signed quote: TPM remote attestation
-([ADR-117](../adr-117-tpm-sealed-kek-pcr-policy-recovery.md),
-[ADR-119](../adr-119-attestation-gated-secret-release.md), and the
-[TPM-sealed KEK threat model](threat-models/tpm-sealed-kek.md)).
+host that checks a hardware-signed quote: TPM remote attestation. Keyorix does
+not do that today: [ADR-117](../adr-117-tpm-sealed-kek-pcr-policy-recovery.md)
+and [ADR-119](../adr-119-attestation-gated-secret-release.md) are designs, not
+built, and the [TPM-sealed KEK threat model](threat-models/tpm-sealed-kek.md)
+states what the seal covers today.
 
 These lines are informational. They are not deviations from the ADR-112 secure
 baseline, are not counted toward the exit code, and are not read by `/health`,
@@ -82,5 +83,5 @@ tier 3 (a release manifest next to the binary does not: its signature is not
 verified here). Loading an IMA policy with `appraise` rules (the measured-boot image
 ships one) adds tier 4. Setting `storage.encryption.key_provider.type: tpm`
 and no weaker fallback adds tier 5, and running a Keylime agent tier 6. The tier is a label for what
-the host reports; moving up it does not make the report evidence. For evidence,
-use TPM attestation as above.
+the host reports; moving up it does not make the report evidence. Evidence would
+need TPM attestation, which is not built (see the top of this page).
