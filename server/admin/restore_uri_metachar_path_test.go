@@ -81,13 +81,31 @@ func TestAdminRestore_SQLite_URIMetacharPath_PopulatedTargetRefused(t *testing.T
 	}
 }
 
+// auditEventCountsAt counts the audit events in the database file at dbPath,
+// split into the refusal records `admin restore` itself appends
+// (restore_refusal_audit.go) and every other event.
+func auditEventCountsAt(t *testing.T, dbPath string) (refusals, others int) {
+	t.Helper()
+	db, err := openExistingSQLiteReadOnly(dbPath)
+	require.NoError(t, err)
+	defer db.Close() //nolint:errcheck
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE event_type = ?", restoreRefusedEvent).Scan(&refusals))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE event_type <> ?", restoreRefusedEvent).Scan(&others))
+	return refusals, others
+}
+
+// A rollback refusal is recorded in the destination's own audit chain, so the
+// file is not byte-identical afterwards. What must hold is that the refusal was
+// decided against, and recorded in, the file at the configured path: exactly one
+// refusal row, every other event untouched, and no database at the path the
+// server's own open would have cut at the metacharacter.
 func TestAdminRestore_SQLite_URIMetacharPath_BehindDestinationAuditTrailRefused(t *testing.T) {
 	for _, name := range restoreURIMetacharDirs {
 		t.Run(name, func(t *testing.T) {
 			resetBackupRestoreFlags(t)
 			require.NoError(t, i18n.InitializeForTesting())
 			t.Setenv("KEYORIX_MASTER_PASSWORD", populatedTargetPassphrase)
-			archive, _, dbPath := populatedRestoreTargetAt(t, name, func(cfg *config.Config) {
+			archive, tgt, dbPath := populatedRestoreTargetAt(t, name, func(cfg *config.Config) {
 				db, err := storage.OpenGormDB(cfg)
 				require.NoError(t, err)
 				defer closeGormDB(db)
@@ -96,7 +114,8 @@ func TestAdminRestore_SQLite_URIMetacharPath_BehindDestinationAuditTrailRefused(
 					require.NoError(t, db.Create(&models.AuditEvent{EventType: "secret.read", Success: &success, EventTime: time.Now().UTC()}).Error)
 				}
 			})
-			sum := fileSHA256(t, dbPath)
+			refusalsBefore, othersBefore := auditEventCountsAt(t, dbPath)
+			require.Zero(t, refusalsBefore, "test premise: no refusal recorded yet")
 
 			restoreInput = archive
 			restoreOverwriteExisting = true
@@ -107,7 +126,10 @@ func TestAdminRestore_SQLite_URIMetacharPath_BehindDestinationAuditTrailRefused(
 			require.Error(t, err, "an archive behind the destination's audit trail must be refused; output was:\n%s", out)
 			require.Contains(t, err.Error(), "BEHIND this host's own last known state")
 			require.Contains(t, err.Error(), "destination database's own audit trail")
-			require.Equal(t, sum, fileSHA256(t, dbPath), "a refused restore must leave the database byte-identical")
+			refusalsAfter, othersAfter := auditEventCountsAt(t, dbPath)
+			require.Equal(t, 1, refusalsAfter, "the refusal must be recorded once, in the database at the configured path")
+			require.Equal(t, othersBefore, othersAfter, "a refused restore must not change any other audit event")
+			require.NoFileExists(t, filepath.Join(tgt.dir, "data"), "a check created a database at the path cut at the metacharacter")
 		})
 	}
 }
