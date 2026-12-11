@@ -198,10 +198,21 @@ func enforceSkippingAbsentMetricsToken(cfg *config.Config) (bool, error) {
 	return cfg.EnforceSecretFilePermissions()
 }
 
-// keyDirLockEmergencySQL lists the backends holding the server-presence lock
-// (internal/serverguard, key 872342) so an operator can tell live replicas from a
-// stuck connection before terminating one.
-const keyDirLockEmergencySQL = "SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' AND objid = 872342; " +
+// keyDirLockHoldersSQL lists the backends holding or waiting for the
+// server-presence lock (internal/serverguard, the single bigint key 872342)
+// on this database only. A bigint advisory key shows in pg_locks as classid
+// (high 32 bits, 0), objid (low 32 bits) and objsubid 1; matching objid alone
+// also listed an unrelated two-int key (x, 872342) (objsubid 2) and the same
+// key taken in another database of the cluster, either of which an operator
+// could then terminate (#5328).
+const keyDirLockHoldersSQL = "SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' " +
+	"AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) " +
+	"AND classid = 0 AND objid = 872342 AND objsubid = 1"
+
+// keyDirLockEmergencySQL is keyDirLockHoldersSQL plus the step an operator
+// takes with its result, so they can tell live replicas from a stuck
+// connection before terminating one.
+const keyDirLockEmergencySQL = keyDirLockHoldersSQL + "; " +
 	"then, only for a connection that is not a live replica, SELECT pg_terminate_backend(<pid>)"
 
 // keyDirLockRecordedDatabase reports whether the database records a replica
