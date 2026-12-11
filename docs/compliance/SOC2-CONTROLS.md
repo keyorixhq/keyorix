@@ -192,15 +192,19 @@ substitute for the *customer's own* change-management process for how they
 deploy and upgrade Keyorix in their environment.
 
 **Keyorix provides (as vendor-side evidence):**
-- 11 required CI status checks gating every merge — `govulncheck`, `gosec`,
+- 11 required CI status checks gating every merge
+  `[verified by Andrei on <date> (GitHub settings): PENDING]` (the count
+  differs from the 18 contexts [`../security/SDLC.md`](../security/SDLC.md#branch-protection)
+  lists; the settings page decides which is current) — `govulncheck`, `gosec`,
   `golangci-lint`, `go test -race`, `go vet`, `gitleaks`, `CodeQL`, `checkov`,
   `go-licenses`, fuzz-target-staleness, DCO sign-off (full list and hardening
   log: [`SECURITY-VERIFICATION.md`](./SECURITY-VERIFICATION.md)).
 - **CODEOWNERS** designates the required reviewer for cryptography,
   auth/authz/RBAC core, HTTP/gRPC middleware, database migrations, and the
   CI/CD pipeline itself. **Not currently enforced as a GitHub branch-
-  protection gate** — verified via `gh api` that `main`'s ruleset has no
-  required-reviewer rule; see
+  protection gate** — read via `gh api` that `main`'s ruleset has no
+  required-reviewer rule
+  `[verified by Andrei on <date> (GitHub settings): PENDING]`; see
   [`SECURITY-VERIFICATION.md`](./SECURITY-VERIFICATION.md#process-controls)
   and [`../security/SDLC.md`](../security/SDLC.md#branch-protection).
 - **Schema-epoch downgrade guard** (ADR-097) — a binary older than the
