@@ -25,6 +25,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -37,19 +38,36 @@ import (
 // scheduleAndVersionsSQL is the combined statement. The derived table always
 // yields exactly one row (an aggregate without GROUP BY), so the LEFT JOIN
 // yields exactly one row too: schedule columns NULL when there is no schedule.
-// The generation statement is liveVersionsGeneration's, verbatim.
-const scheduleAndVersionsSQL = `SELECT v.latest_id AS latest_id, v.max_ver AS max_ver, v.latest_rc AS latest_rc, v.latest_ce AS latest_ce,
+// The generation statement is liveVersionsGeneration's, verbatim, for the
+// connection's dialect.
+func scheduleAndVersionsSQL(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return scheduleAndVersionsPostgresSQL
+	}
+	return scheduleAndVersionsSQLiteSQL
+}
+
+const scheduleAndVersionsSelect = `SELECT v.latest_id AS latest_id, v.max_ver AS max_ver, v.latest_rc AS latest_rc, v.latest_ce AS latest_ce,
  s.id AS sched_id, s.secret_node_id AS sched_secret_node_id, s.allowed_days AS sched_allowed_days,
  s.start_hour AS sched_start_hour, s.end_hour AS sched_end_hour, s.timezone AS sched_timezone,
  s.created_at AS sched_created_at, s.updated_at AS sched_updated_at
-FROM (` + versionsGenerationSQL + `) v
+FROM (`
+
+const scheduleAndVersionsJoin = `) v
 LEFT JOIN secret_access_schedules s ON s.secret_node_id = ?`
 
+const (
+	scheduleAndVersionsPostgresSQL = scheduleAndVersionsSelect + versionsGenerationPostgresSQL + scheduleAndVersionsJoin
+	scheduleAndVersionsSQLiteSQL   = scheduleAndVersionsSelect + versionsGenerationSQLiteSQL + scheduleAndVersionsJoin
+)
+
+// The four generation columns are NULL on SQLite for a secret with no version
+// (versionsGenerationSQLiteSQL); NULL reads as zero, the zero generation.
 type scheduleAndVersionsRow struct {
-	LatestID          int64
-	MaxVer            int64
-	LatestRc          int64
-	LatestCe          int64
+	LatestID          sql.NullInt64
+	MaxVer            sql.NullInt64
+	LatestRc          sql.NullInt64
+	LatestCe          sql.NullInt64
 	SchedID           *uint
 	SchedSecretNodeID *uint
 	SchedAllowedDays  *string
@@ -64,7 +82,7 @@ type scheduleAndVersionsRow struct {
 // nil when the secret has no schedule row.
 func readScheduleAndVersionsGeneration(ctx context.Context, db *gorm.DB, secretNodeID uint) (*models.SecretAccessSchedule, versionsGeneration, error) {
 	var row scheduleAndVersionsRow
-	res := db.WithContext(ctx).Raw(scheduleAndVersionsSQL, secretNodeID, secretNodeID).Scan(&row)
+	res := db.WithContext(ctx).Raw(scheduleAndVersionsSQL(db), secretNodeID, secretNodeID).Scan(&row)
 	if res.Error != nil {
 		return nil, versionsGeneration{}, res.Error
 	}
@@ -79,7 +97,7 @@ func readScheduleAndVersionsGeneration(ctx context.Context, db *gorm.DB, secretN
 
 // scheduleAndVersionsFromRow decodes one scheduleAndVersionsSQL-shaped row.
 func scheduleAndVersionsFromRow(row scheduleAndVersionsRow) (*models.SecretAccessSchedule, versionsGeneration) {
-	gen := versionsGeneration{latestID: row.LatestID, versionNumber: row.MaxVer, readCount: row.LatestRc, cacheEpoch: row.LatestCe}
+	gen := versionsGeneration{latestID: row.LatestID.Int64, versionNumber: row.MaxVer.Int64, readCount: row.LatestRc.Int64, cacheEpoch: row.LatestCe.Int64}
 	if row.SchedID == nil {
 		return nil, gen
 	}

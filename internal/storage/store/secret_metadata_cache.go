@@ -94,6 +94,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sync"
@@ -186,18 +187,39 @@ type versionsGeneration struct {
 	cacheEpoch int64
 }
 
-// versionsGenerationSQL produces a versionsGeneration for the secret bound to
-// its one `?`. One definition for every statement that reads the generation
-// (liveVersionsGeneration, scheduleAndVersionsSQL, the read-path prefetch
-// statements), so they cannot disagree about which terms exist. The inner
-// LIMIT 1 is a backward step on uniq_secret_versions_node_version, so the cost
-// does not grow with the number of versions; the outer aggregate over at most
-// one row always yields exactly one row, zeros when the secret has no version
-// (the zero generation).
-const versionsGenerationSQL = "SELECT COALESCE(MAX(lv.id), 0) AS latest_id, COALESCE(MAX(lv.version_number), 0) AS max_ver, " +
+// versionsGenerationSQL returns the statement that produces a versionsGeneration
+// for the secret bound to its one `?`. One definition per dialect for every
+// statement that reads the generation (liveVersionsGeneration,
+// scheduleAndVersionsSQL, the read-path prefetch statements), so they cannot
+// disagree about which terms exist. Both forms read one entry of
+// uniq_secret_versions_node_version, so the cost does not grow with the number
+// of versions, and both always yield exactly one row, zeros when the secret has
+// no version (the zero generation; NULLs on SQLite, which the scan sites read
+// as zero).
+func versionsGenerationSQL(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return versionsGenerationPostgresSQL
+	}
+	return versionsGenerationSQLiteSQL
+}
+
+// versionsGenerationPostgresSQL: the inner LIMIT 1 is a backward step on the
+// unique index; the outer aggregate over at most one row makes it one row.
+const versionsGenerationPostgresSQL = "SELECT COALESCE(MAX(lv.id), 0) AS latest_id, COALESCE(MAX(lv.version_number), 0) AS max_ver, " +
 	"COALESCE(MAX(lv.read_count), 0) AS latest_rc, COALESCE(MAX(lv.cache_epoch), 0) AS latest_ce " +
 	"FROM (SELECT id, version_number, read_count, cache_epoch FROM secret_versions " +
 	"WHERE secret_node_id = ? ORDER BY version_number DESC LIMIT 1) lv"
+
+// versionsGenerationSQLiteSQL: in a query with exactly one max() aggregate,
+// SQLite takes the bare columns from the row that holds the maximum, and finds
+// that row with one step on the unique index (the min/max optimisation); with
+// no row it yields one row of NULLs. Every call is planned afresh (no prepared
+// statements), and the derived-table form above, or COALESCE around the
+// columns, costs SQLite more to plan than the whole-history aggregate it
+// replaces, so this form is bare.
+const versionsGenerationSQLiteSQL = "SELECT id AS latest_id, MAX(version_number) AS max_ver, " +
+	"read_count AS latest_rc, cache_epoch AS latest_ce " +
+	"FROM secret_versions WHERE secret_node_id = ?"
 
 type secretNodeCacheEntry struct {
 	generation nodeGeneration
@@ -428,13 +450,14 @@ func (c *secretMetadataCache) evictSchedule(secretNodeID uint) {
 // An error is still fail-closed: the caller treats it as a miss and caches
 // nothing.
 func liveVersionsGeneration(ctx context.Context, db *gorm.DB, secretNodeID uint) (versionsGeneration, error) {
+	// NULL (SQLite, no version) reads as zero: the zero generation.
 	var row struct {
-		LatestID int64
-		MaxVer   int64
-		LatestRc int64
-		LatestCe int64
+		LatestID sql.NullInt64
+		MaxVer   sql.NullInt64
+		LatestRc sql.NullInt64
+		LatestCe sql.NullInt64
 	}
-	res := db.WithContext(ctx).Raw(versionsGenerationSQL, secretNodeID).Scan(&row)
+	res := db.WithContext(ctx).Raw(versionsGenerationSQL(db), secretNodeID).Scan(&row)
 	if res.Error != nil {
 		return versionsGeneration{}, res.Error
 	}
@@ -443,7 +466,7 @@ func liveVersionsGeneration(ctx context.Context, db *gorm.DB, secretNodeID uint)
 		// than read the zero generation out of nothing.
 		return versionsGeneration{}, fmt.Errorf("versions generation returned %d rows", res.RowsAffected)
 	}
-	return versionsGeneration{latestID: row.LatestID, versionNumber: row.MaxVer, readCount: row.LatestRc, cacheEpoch: row.LatestCe}, nil
+	return versionsGeneration{latestID: row.LatestID.Int64, versionNumber: row.MaxVer.Int64, readCount: row.LatestRc.Int64, cacheEpoch: row.LatestCe.Int64}, nil
 }
 
 // liveScheduleGeneration is the schedule table's stamp-only read, used ONLY to

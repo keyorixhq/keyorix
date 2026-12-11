@@ -49,10 +49,10 @@ type readPathPrefetchRow struct {
 	Generation     *string
 	// The scheduleAndVersionsRow columns, flat (gorm does not scan into an
 	// embedded unexported type reliably); only selected when asked for.
-	LatestID          int64
-	MaxVer            int64
-	LatestRc          int64
-	LatestCe          int64
+	LatestID          sql.NullInt64
+	MaxVer            sql.NullInt64
+	LatestRc          sql.NullInt64
+	LatestCe          sql.NullInt64
 	SchedID           *uint
 	SchedSecretNodeID *uint
 	SchedAllowedDays  *string
@@ -85,11 +85,11 @@ type readPathPrefetchParts struct {
 	joins string
 }
 
-func readPathPrefetchPartsFor(triggerExpr, genExpr string, wantScheduleVersion bool) readPathPrefetchParts {
+func readPathPrefetchPartsFor(triggerExpr, genExpr, versionsSQL string, wantScheduleVersion bool) readPathPrefetchParts {
 	cols := "n.cache_epoch AS cache_epoch, " + triggerExpr + " AS trigger_present,\n" +
 		" ids.role_id AS role_id, " + genExpr + " AS generation"
 	if wantScheduleVersion {
-		cols += ",\n v.cnt AS cnt, v.max_ver AS max_ver, v.sum_rc AS sum_rc, v.sum_ce AS sum_ce," +
+		cols += ",\n v.latest_id AS latest_id, v.max_ver AS max_ver, v.latest_rc AS latest_rc, v.latest_ce AS latest_ce," +
 			" s.id AS sched_id, s.secret_node_id AS sched_secret_node_id, s.allowed_days AS sched_allowed_days," +
 			" s.start_hour AS sched_start_hour, s.end_hour AS sched_end_hour, s.timezone AS sched_timezone," +
 			" s.created_at AS sched_created_at, s.updated_at AS sched_updated_at"
@@ -104,7 +104,7 @@ func readPathPrefetchPartsFor(triggerExpr, genExpr string, wantScheduleVersion b
 		") ids ON 1 = 1\n" +
 		"LEFT JOIN system_metadata gen ON gen.key = ?"
 	if wantScheduleVersion {
-		joins += "\nLEFT JOIN (" + versionsGenerationSQL + ") v ON 1 = 1\n" +
+		joins += "\nLEFT JOIN (" + versionsSQL + ") v ON 1 = 1\n" +
 			"LEFT JOIN secret_access_schedules s ON s.secret_node_id = n.id"
 	}
 	return readPathPrefetchParts{cols: cols, joins: joins}
@@ -121,12 +121,13 @@ func readPathPrefetchJoinArgs(args []any, pf *storage.ReadPathPrefetch, id uint,
 
 // readPathPrefetchSQLKey selects one of the read-path statements' texts: they
 // depend only on the statement (node-stamp or folded credential), the dialect
-// (the trigger proof expression) and whether the schedule/version columns are
-// asked for.
+// (the trigger proof expression and the versions generation statement) and
+// whether the schedule/version columns are asked for.
 type readPathPrefetchSQLKey struct {
 	folded              bool
 	triggerExpr         string
 	genExpr             string
+	versionsSQL         string
 	wantScheduleVersion bool
 }
 
@@ -138,7 +139,7 @@ func cachedReadPathSQL(key readPathPrefetchSQLKey, build func(readPathPrefetchPa
 	if q, ok := readPathPrefetchSQLs.Load(key); ok {
 		return q.(string)
 	}
-	q := build(readPathPrefetchPartsFor(key.triggerExpr, key.genExpr, key.wantScheduleVersion))
+	q := build(readPathPrefetchPartsFor(key.triggerExpr, key.genExpr, key.versionsSQL, key.wantScheduleVersion))
 	readPathPrefetchSQLs.Store(key, q)
 	return q
 }
@@ -146,8 +147,8 @@ func cachedReadPathSQL(key readPathPrefetchSQLKey, build func(readPathPrefetchPa
 // readPathPrefetchSQL returns the node-stamp statement. Its bind order is: the
 // trigger name, the machine id, the node's project and environment, the
 // generation key, the secret id (schedule/version only) and the secret id.
-func readPathPrefetchSQL(triggerExpr, genExpr string, wantScheduleVersion bool) string {
-	key := readPathPrefetchSQLKey{triggerExpr: triggerExpr, genExpr: genExpr, wantScheduleVersion: wantScheduleVersion}
+func readPathPrefetchSQL(triggerExpr, genExpr, versionsSQL string, wantScheduleVersion bool) string {
+	key := readPathPrefetchSQLKey{triggerExpr: triggerExpr, genExpr: genExpr, versionsSQL: versionsSQL, wantScheduleVersion: wantScheduleVersion}
 	return cachedReadPathSQL(key, func(p readPathPrefetchParts) string {
 		return "SELECT " + p.cols + "\nFROM secret_nodes n\n" + p.joins + "\nWHERE n.id = ? AND n.deleted_at IS NULL"
 	})
@@ -210,7 +211,7 @@ func scanReadPathPrefetchRows(rows rowScanner, wantScheduleVersion bool) ([]read
 // readNodeStampPrefetching is readLiveNodeStamp widened per the file header. It
 // returns the stamp and the rows to park (nil when nothing may be parked).
 func (ls *LocalStorage) readNodeStampPrefetching(ctx context.Context, pf *storage.ReadPathPrefetch, id uint, node *models.SecretNode) (nodeStampRead, *storage.PrefetchedPermission, *storage.PrefetchedScheduleVersion, bool) {
-	q := readPathPrefetchSQL(nodeTriggerExistsExpr(ls.db), rolePermGenerationExpr(ls.db, "gen"), pf.WantScheduleVersion)
+	q := readPathPrefetchSQL(nodeTriggerExistsExpr(ls.db), rolePermGenerationExpr(ls.db, "gen"), versionsGenerationSQL(ls.db), pf.WantScheduleVersion)
 	rows, err := ls.readPathPrefetchRows(ctx, q, readPathPrefetchArgs(pf, id, node), pf.WantScheduleVersion)
 	if err != nil {
 		return nodeStampRead{}, nil, nil, false
