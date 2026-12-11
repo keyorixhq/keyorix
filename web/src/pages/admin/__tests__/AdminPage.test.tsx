@@ -1150,6 +1150,103 @@ describe('AdminPage — roles', () => {
                 expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [1] }, expect.anything())
             );
         });
+
+        // ROLES-SCOPE-READ-1: GET /users/{id}/roles now carries project_id/environment_id per
+        // grant, so a role held both install-wide and in a project keeps its global grant.
+        describe('with scoped grants (project_id / environment_id on each entry)', () => {
+            const roles = [
+                { id: 1, name: 'viewer', description: 'Read only', assignable_scope: 'global' },
+                { id: 2, name: 'admin', description: 'Full access', assignable_scope: 'global' },
+            ];
+
+            it('keeps a role held globally and in a project editable, checked and in the global save', async () => {
+                useAdminRoles.mockReturnValue({ data: roles });
+                useUserRoles.mockReturnValue({
+                    data: [
+                        { id: 1, project_id: 0, environment_id: 0 },
+                        { id: 2, project_id: 0, environment_id: 0 },
+                        { id: 2, project_id: 3, environment_id: 0 },
+                    ],
+                    isLoading: false,
+                });
+                useUserMemberships.mockReturnValue({ data: [membership(['admin'])], isLoading: false, isError: false });
+                render(<AdminPage />);
+                fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+                const box = await screen.findByRole('checkbox', { name: /admin/i });
+                expect(box).toBeChecked();
+                expect(box).toBeEnabled();
+                expect(screen.getByText(/also held in a project/i)).toBeInTheDocument();
+                fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+                await waitFor(() =>
+                    expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [1, 2] }, expect.anything())
+                );
+            });
+
+            it('drops the global grant of that role only when the admin unchecks it', async () => {
+                useAdminRoles.mockReturnValue({ data: roles });
+                useUserRoles.mockReturnValue({
+                    data: [
+                        { id: 1, project_id: 0, environment_id: 0 },
+                        { id: 2, project_id: 0, environment_id: 0 },
+                        { id: 2, project_id: 3, environment_id: 0 },
+                    ],
+                    isLoading: false,
+                });
+                useUserMemberships.mockReturnValue({ data: [membership(['admin'])], isLoading: false, isError: false });
+                render(<AdminPage />);
+                fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+                fireEvent.click(await screen.findByRole('checkbox', { name: /admin/i }));
+                fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+                await waitFor(() =>
+                    expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [1] }, expect.anything())
+                );
+            });
+
+            it('still treats a role held only in a project as read-only and out of the save', async () => {
+                useAdminRoles.mockReturnValue({ data: roles });
+                useUserRoles.mockReturnValue({
+                    data: [
+                        { id: 1, project_id: 0, environment_id: 0 },
+                        { id: 2, project_id: 3, environment_id: 0 },
+                    ],
+                    isLoading: false,
+                });
+                useUserMemberships.mockReturnValue({ data: [membership(['admin'])], isLoading: false, isError: false });
+                render(<AdminPage />);
+                fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+                const box = await screen.findByRole('checkbox', { name: /admin/i });
+                expect(box).not.toBeChecked();
+                expect(box).toBeDisabled();
+                fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+                await waitFor(() =>
+                    expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [1] }, expect.anything())
+                );
+            });
+
+            it('does not count an environment-scoped grant as a global one', async () => {
+                useAdminRoles.mockReturnValue({ data: roles });
+                useUserRoles.mockReturnValue({
+                    data: [
+                        { id: 1, project_id: 0, environment_id: 0 },
+                        { id: 2, project_id: 0, environment_id: 5 },
+                    ],
+                    isLoading: false,
+                });
+                useUserMemberships.mockReturnValue({ data: [membership(['admin'])], isLoading: false, isError: false });
+                render(<AdminPage />);
+                fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+                const box = await screen.findByRole('checkbox', { name: /admin/i });
+                expect(box).not.toBeChecked();
+                expect(box).toBeDisabled();
+            });
+        });
     });
 
     // Unchecking an install-wide role must drop only that one from the global PUT: the
