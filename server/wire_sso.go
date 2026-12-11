@@ -97,8 +97,14 @@ func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery, 
 	if d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "" {
 		return nil, fmt.Errorf("discovery document is missing required endpoints")
 	}
-	if d.Issuer != "" && strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/") {
-		return nil, fmt.Errorf("discovery issuer %q does not match configured issuer %q", d.Issuer, issuer)
+	// OIDC Discovery 4.3: the issuer is required and must match exactly. A document
+	// that omits it is refused, not waved through. Neither value is echoed: the
+	// configured issuer is operator input and the document's is attacker-controlled.
+	if strings.TrimSpace(d.Issuer) == "" {
+		return nil, fmt.Errorf("discovery document has no issuer (required by OIDC Discovery 4.3)")
+	}
+	if strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/") {
+		return nil, fmt.Errorf("discovery document issuer does not match the configured sso issuer")
 	}
 	jwksURL, err := url.Parse(d.JWKSURI)
 	if err != nil || jwksURL.Host == "" {

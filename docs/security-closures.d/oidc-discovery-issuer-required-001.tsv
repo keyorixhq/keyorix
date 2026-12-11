@@ -1,0 +1,1 @@
+oidc-discovery-issuer-required-001	./server	TestDiscoverOIDC_IssuerRequiredAndExact	default-ci	-	5299	A discovery document with a missing, empty or blank issuer was accepted. Now a missing/blank issuer or one that differs from the configured issuer (trailing slash tolerated) is refused, and neither error echoes a value

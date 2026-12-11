@@ -93,7 +93,14 @@
   (`mintAuditedLoginSession`), as do SSO JIT provisioning, impersonation start, the
   setup-link spend, and the invitation accept's account and accept steps; a second-factor
   or passkey login whose row is refused is a post-verdict denial answered and counted like a
-  wrong factor, never 503 (#5098, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`) (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
+  wrong factor, never 503 (#5098, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`).
+  Since AUDIT-OUTAGE-FOLLOWUP-1 item 3 the password-only login does the same: its session
+  commits with its `auth.login` row (`mintAuditedLoginSessionFor`, setup-only sessions
+  included), the transport writes no second row, and a refused row is a post-verdict
+  denial byte-identical to a wrong password (`TestPasswordLogin_SessionCommitsWithItsLoginRow`,
+  `TestLogin_PasswordOnlyLoginRowRefusedIsIdenticalToAWrongPassword`). With it, no
+  new interactive login completes during an audit outage; degraded break-glass (ADR-112
+  Amendment 6) needs a signed-in user, so it is not a way in (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
   `TestCompleteSAML_LoginRowRefused_NoSession`,
   `TestProvisionSSOUser_JITRowRefused_NoAccountAndNoSession`,
   `TestStartImpersonation_RefusedWhenItsRowIsRefused`,

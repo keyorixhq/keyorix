@@ -22,7 +22,7 @@ func TestSCIM_SCIMCreatedThenSSOLinkedStaysManaged(t *testing.T) {
 	created, err := c.ProvisionSCIMUser(ctx, 0, "dana@x.io", "Dana", "dana@x.io", "00u-dana", true)
 	require.NoError(t, err)
 
-	linked, err := c.resolveSSOUser(ctx, "okta", "sub-dana", "dana@x.io", true)
+	linked, err := c.resolveSSOUser(ctx, "okta", "sub-dana", "dana@x.io", true, "")
 	require.NoError(t, err)
 	require.NotNil(t, linked)
 	require.Equal(t, created.ID, linked.ID)

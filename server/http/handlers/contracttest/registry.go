@@ -47,6 +47,7 @@ var pendingRegistry = map[string]string{ // #nosec G101 -- operationId keys, not
 	"getDashboardStats":                  reasonSchemaNotYetWritten, // get /api/v1/dashboard/stats
 	"getEncryptionConfig":                reasonSchemaNotYetWritten, // get /api/v1/system/encryption-config
 	"getLegalHold":                       reasonSchemaNotYetWritten, // get /api/v1/legal-hold
+	"getLicenseStatus":                   reasonSchemaNotYetWritten, // get /api/v1/license/status
 	"getMostAccessedSecrets":             reasonSchemaNotYetWritten, // get /api/v1/secrets/usage/most-accessed
 	"getProjectAccessReview":             reasonSchemaNotYetWritten, // get /api/v1/projects/{id}/access-review
 	"getProjectDrift":                    reasonSchemaNotYetWritten, // get /api/v1/projects/{id}/drift
@@ -67,6 +68,7 @@ var pendingRegistry = map[string]string{ // #nosec G101 -- operationId keys, not
 	"listAccessReviewCampaigns":          reasonSchemaNotYetWritten, // get /api/v1/projects/{id}/access-review/campaigns
 	"listAnomalyAlerts":                  reasonSchemaNotYetWritten, // get /api/v1/audit/anomalies
 	"listAuditLogs":                      reasonSchemaNotYetWritten, // get /api/v1/audit/logs
+	"listComplianceSnapshots":            reasonSchemaNotYetWritten, // get /api/v1/compliance/snapshots
 	"listNotifications":                  reasonSchemaNotYetWritten, // get /api/v1/notifications
 	"listProjectMembers":                 reasonSchemaNotYetWritten, // get /api/v1/projects/{id}/members
 	"listProjectMemberships":             reasonSchemaNotYetWritten, // get /api/v1/projects/{id}/memberships
@@ -191,6 +193,8 @@ var outOfScopeRegistry = map[string]string{ // #nosec G101 -- operationId keys, 
 	"removeSecretDependency":     reason204NoContent, // delete /api/v1/secrets/{id}/dependencies/{depId}
 
 	"prometheusMetrics": "promhttp.Handler, third-party code, no generated client will ever read Prometheus exposition format", // get /metrics
+
+	"getSchedulerMetrics": "promhttp.HandlerFor, third-party code, Prometheus exposition format like prometheusMetrics, not JSON", // get /api/v1/admin/scheduler-metrics
 }
 
 // schemaExemptOperations is the explicit, narrow allowlist of operationIds
@@ -354,6 +358,8 @@ var exercisingTests = map[string][]string{
 	"listGroupShares":          {"TestContractPR9_ListGroupShares"},
 	// GROUP-SHARE-SURFACES-1 -- openapi_contract_groupsharedsecrets_test.go.
 	"listGroupSharedSecrets": {"TestContractGroupSharedSecrets_ListGroupSharedSecrets"},
+	// OPENAPI-TRUTH-1 -- openapi_contract_purgeauditlogs_test.go.
+	"purgeAuditLogs": {"TestContractPurgeAuditLogs_Success", "TestContractPurgeAuditLogs_BadRequest"},
 	// docs/cli-split-inventory.md §7 PR 5 (secret bulk/rotation/export/import/scan/
 	// hygiene) -- openapi_contract_pr5_test.go.
 	"listExpiringSecrets":             {"TestContractPR5_ListExpiringSecrets"},

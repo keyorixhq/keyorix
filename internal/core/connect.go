@@ -433,8 +433,14 @@ func (c *KeyorixCore) ReadFederatedSecret(ctx context.Context, actorType string,
 			fmt.Sprintf("federated read FAILED via connector %q (%s) ref %q: an internal error occurred; see server logs reason=%s", connectorName, conn.Type(), ref, connectDenyReasonBackendError))
 		return "", err
 	}
-	c.writeAuditEventFull(ctx, EventConnectSecretRead, &uid, nil, projectID, "",
-		fmt.Sprintf("federated read via connector %q (%s) ref %q reason=%s", connectorName, conn.Type(), ref, allowReason))
+	// The success row is part of the disclosure (ADR-112, Secrets and audit): a value
+	// whose connect.secret_read row was not recorded is never returned, as a native
+	// read's value is not (LogSecretReadWithProject). The upstream fetch above has
+	// happened, so the row's reason stays accurate; the value is dropped here.
+	if !c.writeAuditEventFull(ctx, EventConnectSecretRead, &uid, nil, projectID, "",
+		fmt.Sprintf("federated read via connector %q (%s) ref %q reason=%s", connectorName, conn.Type(), ref, allowReason)) {
+		return "", fmt.Errorf("%w: audit event %q was not recorded; the federated value was not returned", ErrMutationAuditUnavailable, EventConnectSecretRead)
+	}
 	return value, nil
 }
 

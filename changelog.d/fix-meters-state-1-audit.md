@@ -1,0 +1,2 @@
+### Testing
+- **resguard budgets audited for cold-process state.** New `scripts/fuzzing/resguardmeasure` replays every budgeted target's seeds one fresh process per seed (cold) and as a full set (warm) and reports cost per meter against the ceiling; `RESGUARD_COSTLOG` / `RESGUARD_SAMPLE_EVERY` expose the cost line behind it (off by default, no verdict change). Audit and the rule "a budget must hold for a cold process; calibration must reach every branch" in `internal/fuzzutil/resguard/STATE-AUDIT.md` and `README.md`. No budget number changed.

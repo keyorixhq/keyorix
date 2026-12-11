@@ -392,6 +392,9 @@ func (h *SecretHandler) GetSecret(w http.ResponseWriter, r *http.Request) { // N
 		auditCtx := core.DetachedAuditContext(r.Context())
 		if auditErr := h.coreService.LogSecretReadWithProject(auditCtx, uid, sID, secret.ProjectID, uname, sname, ip, ua); auditErr != nil {
 			log.Printf("SECURITY: audit write failed for secret read (secret=%d): %v -- failing closed, value NOT returned", sID, auditErr)
+			if sendAuditUnavailable(w, auditErr) {
+				return
+			}
 			h.sendError(w, "InternalError", "Failed to record audit trail", http.StatusInternalServerError, nil)
 			return
 		}
@@ -588,6 +591,9 @@ func (h *SecretHandler) GetSecretValueByRef(w http.ResponseWriter, r *http.Reque
 	auditCtx := core.DetachedAuditContext(r.Context())
 	if auditErr := h.coreService.LogSecretReadWithProject(auditCtx, uid, sID, secret.ProjectID, uname, sname, ip, ua); auditErr != nil {
 		log.Printf("SECURITY: audit write failed for secret read by ref (secret=%d): %v -- failing closed, value NOT returned", sID, auditErr)
+		if sendAuditUnavailable(w, auditErr) {
+			return
+		}
 		h.sendError(w, "InternalError", "Failed to record audit trail", http.StatusInternalServerError, nil)
 		return
 	}
