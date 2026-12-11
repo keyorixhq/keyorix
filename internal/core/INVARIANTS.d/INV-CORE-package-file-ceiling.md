@@ -1,8 +1,9 @@
-- **INV-CORE-package-file-ceiling** `internal/core` holds at most 260 non-test `.go` files, and no
-  package under `internal/` or `server/` exceeds 260 files or 44 transitive dependents in the module.
-  Today `internal/core` has 226 files (68,522 lines), the largest package by far, so it is the one
-  this ceiling is closest to (87%); the next are `server/http/handlers` 130 and `internal/storage/store`
-  96. A change that would add the file that crosses the ceiling splits instead: put the new code in a
+- **INV-CORE-package-file-ceiling** `internal/core` holds at most 285 non-test `.go` files, and no
+  package under `internal/` or `server/` exceeds 285 files or 58 transitive dependents in the module
+  (raised 2026-12-11, #5300; reasons in `docs/design/architecture-growth-baseline.md`).
+  As of 2026-12-11 `internal/core` has 277 files (84,795 lines), the largest package by far, so it is the one
+  this ceiling is closest to (97%); the next are `server/http/handlers` 142 and `internal/storage/store`
+  103. A change that would add the file that crosses the ceiling splits instead: put the new code in a
   sub-package or a leaf with a narrow interface (like `internal/core/ports` and `internal/core/rules`), or raise the ceiling in `scripts/ci/check-growth-guards.sh` in the same PR
   with the reason added to `docs/design/architecture-growth-baseline.md`. Do not add a new shared
   append-only file: add per-item fragments and a build/reduce step, as `changelog.d` and

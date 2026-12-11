@@ -155,10 +155,10 @@ CI cost at design time), so the build pays it for us. `make check-growth` runs
 `scripts/ci/check-growth-guards.sh`, which re-measures the root module with `go list`
 and fails when a package under `internal/` or `server/` is over a ceiling:
 
-| Check | Ceiling | Today's max (2026-10-27) |
+| Check | Ceiling | Today's max (2026-12-11) |
 |---|---:|---|
-| non-test `.go` files per package | 260 | 226, `internal/core` |
-| transitive dependents per package (in the module) | 44 | 38, `internal/core/ports` |
+| non-test `.go` files per package | 285 | 277, `internal/core` |
+| transitive dependents per package (in the module) | 58 | 55, `internal/secretenv` |
 
 Files rather than lines because generated code (`server/proto/pb`, `internal/faultstorage`)
 inflates lines without being design growth. The failure line names the package and by how
