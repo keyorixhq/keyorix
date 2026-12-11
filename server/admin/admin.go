@@ -441,10 +441,11 @@ func lockBypassNote() string {
 // action and prints what it did. Best-effort on the audit write: a failure only
 // downgrades to a printed note, never a hard failure. State-changing commands
 // whose record must not be lost use admin_audit_failclosed.go instead (#4720:
-// restore, the encryption commands, admin init and migrate). What still uses
-// this, and why:
-//   - the commands that print or write key material or credentials (backup,
-//     recovery-key, audit checkpoint exports), tracked separately.
+// restore, the encryption commands, admin init and migrate; backup, recovery-key
+// and the checkpoint-key export since FIX-AUDIT-OUTAGE-ADMIN-CLI-1). What still
+// uses this, and why:
+//   - `admin audit export-checkpoint` (a signed chain head, no key material):
+//     not moved yet, a follow-up of FIX-AUDIT-OUTAGE-ADMIN-CLI-1.
 func recordAdminAction(cfg *config.Config, eventType, description string, success bool) {
 	fmt.Println(description)
 	if err := writeAdminAuditEvent(cfg, eventType, description, success); err != nil {

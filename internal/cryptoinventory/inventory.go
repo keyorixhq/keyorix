@@ -333,7 +333,7 @@ func tlsAsset(t TLSInput) (Asset, string) {
 	nb, na := info.NotBefore, info.NotAfter
 	a.CreatedAt, a.ExpiresAt = &nb, &na
 	a.Certificate = &info
-	a.Notes = "signed with " + info.SignatureAlgorithm
+	a.Notes = signedWithNote(info.SignatureAlgorithm)
 	return a, ""
 }
 
@@ -360,7 +360,7 @@ func transportAsset(t TransportInput) (*Asset, string, string) {
 	nb, na := t.Leaf.NotBefore, t.Leaf.NotAfter
 	a.CreatedAt, a.ExpiresAt = &nb, &na
 	a.Certificate = t.Leaf
-	a.Notes = "signed with " + t.Leaf.SignatureAlgorithm + "; read from the live certificate source"
+	a.Notes = signedWithNote(t.Leaf.SignatureAlgorithm) + "; read from the live certificate source"
 	return &a, "", ""
 }
 
@@ -385,7 +385,7 @@ func certAsset(id, name string, class Class, ci CertInfo) Asset {
 	nb, na := ci.NotBefore, ci.NotAfter
 	return Asset{ID: id, Name: name, Class: class, Primitive: "signature", Asymmetric: true,
 		Algorithm: ci.KeyAlgorithm, KeySizeBits: ci.KeySizeBits, CreatedAt: &nb, ExpiresAt: &na,
-		Certificate: &ci, Notes: "signed with " + ci.SignatureAlgorithm}
+		Certificate: &ci, Notes: signedWithNote(ci.SignatureAlgorithm)}
 }
 
 // unreadableCertAsset records a certificate that could not be inspected. It is

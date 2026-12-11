@@ -360,17 +360,21 @@ Details: [SECRET_SHARING_API.md](SECRET_SHARING_API.md#10-list-shares-you-create
 
 ### List Shares
 ```http
-GET /api/v1/shares
+GET /api/v1/shares?secretId=123&recipientType=user&page=1&pageSize=20
 Authorization: Bearer <token>
 ```
+The shares the caller received and owns. Needs `secrets.read` at the global scope.
 
-**Query Parameters** (camelCase; a value the handler cannot use is ignored, not rejected):
+**Query Parameters** (the only four the server reads; there is no filter by recipient ID):
 - `secretId` (int): Filter by secret ID
-- `recipientType` (`user` or `group`): Filter by the kind of recipient
-- `page` (int, default 1) and `pageSize` (int, default 20, 1 to 200; anything else gives 20)
+- `recipientType` (string): `user` or `group`
+- `page` (int): default 1
+- `pageSize` (int): default 20, accepted 1 to 200 (anything else is read as 20)
 
-There is no filter by recipient ID. The response is the paginated shape
-`{"data": [...], "total", "page", "pageSize", "totalPages"}`.
+The response is `data: {data, total, page, pageSize, totalPages}`; each share has
+`id`, `secretId`, `recipientType`, `recipientId`, `recipientName`, `permission`,
+`createdAt`, `createdBy`, and when set `expiresAt`, `secretName`, `projectId`,
+`projectName`. Details: [SECRET_SHARING_API.md](SECRET_SHARING_API.md#5-list-user-shares).
 
 ### Update Share
 ```http
