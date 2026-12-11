@@ -87,6 +87,9 @@ var (
 	ErrNotUpgrade = errors.New("bundle: version is not an upgrade over the installed version")
 	// ErrUpgradeSkipped means the installed version is older than the bundle's min_upgrade_from.
 	ErrUpgradeSkipped = errors.New("bundle: installed version is below the bundle's minimum upgrade-from")
+	// ErrPrereleaseOverFinal means a pre-release bundle was offered over an installed final
+	// release. It wraps ErrNotUpgrade.
+	ErrPrereleaseOverFinal = fmt.Errorf("%w: a pre-release bundle never replaces an installed final release; import a final release bundle instead", ErrNotUpgrade)
 	// ErrEntryTooLarge means a tar entry declared a size exceeding the configured cap.
 	ErrEntryTooLarge = errors.New("bundle: tar entry declares a size exceeding the maximum allowed")
 	// ErrTooManyEntries means the archive contained more tar entries than the configured cap.
@@ -809,6 +812,9 @@ func (m *Manifest) CheckUpgrade(installed string) error {
 	if cmp <= 0 {
 		return fmt.Errorf("%w: bundle %s <= installed %s", ErrNotUpgrade, m.Version, installed)
 	}
+	if err := refusePrereleaseOverFinal(m.Version, installed); err != nil {
+		return err
+	}
 	if m.MinUpgradeFrom != "" {
 		floor, err := compareVersions(installed, m.MinUpgradeFrom)
 		if err != nil {
@@ -817,6 +823,24 @@ func (m *Manifest) CheckUpgrade(installed string) error {
 		if floor < 0 {
 			return fmt.Errorf("%w: installed %s < required %s", ErrUpgradeSkipped, installed, m.MinUpgradeFrom)
 		}
+	}
+	return nil
+}
+
+// refusePrereleaseOverFinal keeps a stable install on final releases: a pre-release
+// bundle never replaces an installed final release, even of a higher number. A fresh
+// install, or a host already running a pre-release, may take a pre-release.
+func refusePrereleaseOverFinal(bundle, installed string) error {
+	b, err := parseVersion(bundle)
+	if err != nil {
+		return err
+	}
+	in, err := parseVersion(installed)
+	if err != nil {
+		return err
+	}
+	if b.IsPrerelease() && !in.IsPrerelease() {
+		return fmt.Errorf("%w: bundle %s, installed %s", ErrPrereleaseOverFinal, bundle, installed)
 	}
 	return nil
 }
