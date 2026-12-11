@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/notary"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
@@ -565,7 +566,7 @@ func auditVerifyResponse(v *core.AuditVerifyReport) map[string]any {
 	// TSA out-of-band, without having to trust this server's own verification (#182).
 	if len(v.AnchorToken) > 0 {
 		resp["anchor_token"] = base64.StdEncoding.EncodeToString(v.AnchorToken)
-		resp["anchor_provider"] = v.AnchorProvider
+		resp["anchor_provider"] = notary.RedactProvider(v.AnchorProvider)
 		if v.AnchoredAt != nil {
 			resp["anchored_at"] = v.AnchoredAt.UTC()
 		}
@@ -670,7 +671,7 @@ func (h *AuditHandler) WriteAuditCheckpoint(w http.ResponseWriter, r *http.Reque
 	// just the asserted time/provider strings).
 	if cp.AnchoredAt != nil {
 		resp["anchored_at"] = cp.AnchoredAt.UTC()
-		resp["anchor_provider"] = cp.AnchorProvider
+		resp["anchor_provider"] = notary.RedactProvider(cp.AnchorProvider)
 		resp["anchor_token"] = base64.StdEncoding.EncodeToString(cp.AnchorToken)
 		// See VerifyAuditChain's anchor_trust_root_configured for what this means: a
 		// token was recorded either way, but without a trust root this server cannot
