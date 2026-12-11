@@ -10,8 +10,11 @@
 //  3. internal/audit/siem's isDisallowedIP (exported here for fuzzing as
 //     DialDisallowed) — the SIEM-forwarder dial-time policy (loopback
 //     PERMITTED).
-//  4. internal/core's own isChannelDisallowedIP — the notification-channel
-//     webhook dial-time policy (loopback REFUSED, unlike #3).
+//  4. internal/core's isChannelDisallowedIP — the notification-channel webhook
+//     dial-time policy (loopback REFUSED, unlike #3). It is unexported and is
+//     netutil.IsPrivateOrLinkLocal itself, so this harness (moved to netutil with
+//     the admin-DSN guard, SEP S-g1-05) covers it through #1; internal/core
+//     TestChannelDisallowedIPIsPrivateOrLinkLocal pins that identity.
 //  5. internal/connect/hardened_client.go's connectGuardedDialer and
 //     internal/oidcverify/oidc_jwks.go's jwksEgressTransport: both are UNEXPORTED,
 //     but both are, verified directly against the current tree
@@ -27,7 +30,8 @@
 //     stop being covered by this citation — grep hardened_client.go and
 //     oidc_jwks.go for `netutil.Dialer{` if this file's assertions ever look
 //     suspiciously irrelevant.
-//  6. internal/core's validateAdminDSNHost (dynamic_secrets.go) — the
+//  6. the admin-DSN host guard, internal/core's validateAdminDSNHost: hosts from
+//     dsn.ParseDSNHosts checked by netutil.ValidateAdminDSNHosts — the
 //     admin-DSN SSRF guard, exercised through literal-IP-only DSNs (both
 //     PostgreSQL multi-host forms: URL h1:port,h2:port and key-value
 //     host=h1,h2) so no real DNS lookup ever fires (see below).
@@ -49,8 +53,8 @@
 // legitimate IPv6-only egress). A native (non-embedding) IPv6 link-local
 // literal (fe80::.../10) is checked separately: it must be refused by every
 // link-local-sensitive policy regardless of its low bits, AND a zone-ID
-// suffix on it (fe80::1%eth0) must still be caught by validateAdminDSNHost's
-// explicit zone-strip path (dynamic_secrets.go:240-254) — a regression guard
+// suffix on it (fe80::1%eth0) must still be caught by ValidateAdminDSNSingleHost's
+// explicit zone-strip path (admindsn_host.go) — a regression guard
 // for the exact bypass that path's own doc comment describes.
 //
 // Deliberately OUT of scope, to keep this harness fast (60s local run budget)
@@ -64,8 +68,8 @@
 // guards on whether they're "literal" (the only property a fuzzer running
 // with no network can safely assert here). Actually exercising that
 // fallthrough would require a live or faked DNS resolver per guard;
-// validateAdminDSNHost's own fallthrough (net.LookupHost, dynamic_secrets.go:
-// 255) is a REAL DNS call with no injectable seam, so feeding it a
+// ValidateAdminDSNSingleHost's own fallthrough (net.LookupHost, admindsn_host.go)
+// is a REAL DNS call with no injectable seam, so feeding it a
 // non-literal host from a fuzz iteration would make this harness's runtime
 // depend on live network resolution — unacceptable for a fast, offline fuzz
 // target. This is a documented scope decision, not a silent gap: the
@@ -80,7 +84,7 @@
 // matchesCIDRsWithEmbedded); commenting out either forwarder.go's or
 // notification_channels.go's own `if v4 := netutil.EmbeddedIPv4(ip); ...`
 // branch does the same for policies #3/#4 specifically.
-package core
+package netutil_test
 
 import (
 	"context"
@@ -90,8 +94,15 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/audit/siem"
+	"github.com/keyorixhq/keyorix/internal/core/dsn"
 	"github.com/keyorixhq/keyorix/internal/netutil"
 )
+
+// validateAdminDSN is internal/core's validateAdminDSNHost: the hosts
+// dsn.ParseDSNHosts extracts, checked by netutil.ValidateAdminDSNHosts.
+func validateAdminDSN(adminDSN string) error {
+	return netutil.ValidateAdminDSNHosts(dsn.ParseDSNHosts(adminDSN))
+}
 
 // ssrfEncKindCount is the number of distinct address shapes buildSSRFLiteral
 // knows how to build: encodings 0-6 all embed the SAME fuzzed IPv4 octets
@@ -154,7 +165,7 @@ func jwksAndConnectGuardedDialer() netutil.Dialer {
 func FuzzSSRFGuardDifferential(f *testing.F) {
 	// Known regression shapes: cloud IMDS and loopback via every embedding,
 	// plus a multi-host admin DSN where only the SECOND host is the private
-	// one (the exact gap validateAdminDSNHost's own #FuzzAdminDSNHostSSRFGuard
+	// one (the exact gap the admin-DSN guard's own #FuzzAdminDSNHostSSRFGuard
 	// sibling test disclaims as "documented follow-up").
 	f.Add(byte(169), byte(254), byte(169), byte(254), byte(0), byte(8), byte(8), byte(8), byte(8), false) // IMDS, raw
 	f.Add(byte(169), byte(254), byte(169), byte(254), byte(2), byte(8), byte(8), byte(8), byte(8), false) // IMDS via NAT64 well-known
@@ -200,24 +211,21 @@ func FuzzSSRFGuardDifferential(f *testing.F) {
 			if !siem.DialDisallowed(enc) {
 				t.Fatalf("GAP: native link-local literal %s not recognised by siem.isDisallowedIP", encStr)
 			}
-			if !isChannelDisallowedIP(enc) {
-				t.Fatalf("GAP: native link-local literal %s not recognised by isChannelDisallowedIP", encStr)
-			}
 			if err := dialer.ValidateHost(ctx, encStr); err == nil {
 				t.Fatalf("SSRF BYPASS: netutil.Dialer{Disallow: IsLinkLocal} (connect/jwks wiring) accepted native link-local literal %s", encStr)
 			}
-			if err := validateAdminDSNHost("host=" + encStr + " port=5432 user=u dbname=d"); err == nil {
-				t.Fatalf("SSRF BYPASS: validateAdminDSNHost accepted native link-local literal %s", encStr)
+			if err := validateAdminDSN("host=" + encStr + " port=5432 user=u dbname=d"); err == nil {
+				t.Fatalf("SSRF BYPASS: the admin-DSN guard accepted native link-local literal %s", encStr)
 			}
-			// Zone-ID regression guard (dynamic_secrets.go:240-254): a
+			// Zone-ID regression guard (admindsn_host.go): a
 			// zone-qualified form of this exact address must still be
 			// caught, not silently fall through to net.LookupHost (which
 			// errors on a zone-qualified name and, per that function's own
 			// "unresolvable at register time" contract, would otherwise
 			// skip validation entirely).
 			zoned := encStr + "%eth0"
-			if err := validateAdminDSNHost("host=" + zoned + " port=5432 user=u dbname=d"); err == nil {
-				t.Fatalf("SSRF BYPASS: validateAdminDSNHost accepted zone-qualified link-local literal %q (zone-strip regression)", zoned)
+			if err := validateAdminDSN("host=" + zoned + " port=5432 user=u dbname=d"); err == nil {
+				t.Fatalf("SSRF BYPASS: the admin-DSN guard accepted zone-qualified link-local literal %q (zone-strip regression)", zoned)
 			}
 			return
 		}
@@ -242,11 +250,6 @@ func FuzzSSRFGuardDifferential(f *testing.F) {
 			t.Fatalf("ENCODING PARITY (siem.isDisallowedIP): raw %d.%d.%d.%d=%v but %s(%s)=%v", a, b, c, d, wantSiem, encStr, enc, got)
 		}
 
-		wantChannel := isChannelDisallowedIP(rawV4)
-		if got := isChannelDisallowedIP(enc); got != wantChannel {
-			t.Fatalf("ENCODING PARITY (isChannelDisallowedIP): raw %d.%d.%d.%d=%v but %s(%s)=%v", a, b, c, d, wantChannel, encStr, enc, got)
-		}
-
 		// #5: connect/jwks wiring, via the literal-IP fast path (no DNS).
 		rawAllowed := dialer.ValidateHost(ctx, rawV4.String()) == nil
 		if encAllowed := dialer.ValidateHost(ctx, encStr) == nil; encAllowed != rawAllowed {
@@ -254,26 +257,26 @@ func FuzzSSRFGuardDifferential(f *testing.F) {
 		}
 
 		// #6: admin-DSN guard, literal-IP-only (net.LookupHost never fires
-		// for a literal IP -- see validateAdminDSNSingleHost's own
+		// for a literal IP -- see ValidateAdminDSNSingleHost's own
 		// net.ParseIP branch) -- single host in both DSN forms, plus a
 		// multi-host DSN (both PostgreSQL forms) putting the SAME encoded
 		// literal as either the first or the second failover host, paired
 		// with an independent second address (a2,b2,c2,d2) as the other
 		// host so a private target hiding behind a public first host is
 		// still caught.
-		wantAdmin := isPrivateIP(rawV4) // validateAdminDSNHost's own private/link-local definition
+		wantAdmin := netutil.IsPrivateOrLinkLocal(rawV4) // the admin-DSN guard's own private/link-local definition
 		singleURL := "postgres://user:pass@" + bracketIfIPv6(encStr) + ":5432/db"
 		singleKV := "host=" + encStr + " port=5432 user=u dbname=d"
-		if (validateAdminDSNHost(singleURL) == nil) != !wantAdmin {
-			t.Fatalf("ENCODING PARITY (validateAdminDSNHost, URL single-host): raw %d.%d.%d.%d wantPrivate=%v but dsn=%q err=%v", a, b, c, d, wantAdmin, singleURL, validateAdminDSNHost(singleURL))
+		if (validateAdminDSN(singleURL) == nil) != !wantAdmin {
+			t.Fatalf("ENCODING PARITY (the admin-DSN guard, URL single-host): raw %d.%d.%d.%d wantPrivate=%v but dsn=%q err=%v", a, b, c, d, wantAdmin, singleURL, validateAdminDSN(singleURL))
 		}
-		if (validateAdminDSNHost(singleKV) == nil) != !wantAdmin {
-			t.Fatalf("ENCODING PARITY (validateAdminDSNHost, key-value single-host): raw %d.%d.%d.%d wantPrivate=%v but dsn=%q err=%v", a, b, c, d, wantAdmin, singleKV, validateAdminDSNHost(singleKV))
+		if (validateAdminDSN(singleKV) == nil) != !wantAdmin {
+			t.Fatalf("ENCODING PARITY (the admin-DSN guard, key-value single-host): raw %d.%d.%d.%d wantPrivate=%v but dsn=%q err=%v", a, b, c, d, wantAdmin, singleKV, validateAdminDSN(singleKV))
 		}
 
 		other := fmt.Sprintf("%d.%d.%d.%d", a2, b2, c2, d2)
 		otherIP := net.ParseIP(other)
-		wantOtherPrivate := otherIP != nil && isPrivateIP(otherIP)
+		wantOtherPrivate := otherIP != nil && netutil.IsPrivateOrLinkLocal(otherIP)
 		wantMultiPrivate := wantAdmin || wantOtherPrivate
 
 		bracketedEnc, bracketedOther := bracketIfIPv6(encStr), bracketIfIPv6(other)
@@ -288,11 +291,11 @@ func FuzzSSRFGuardDifferential(f *testing.F) {
 			multiURL = "postgres://user@" + bracketedOther + ":5432," + bracketedEnc + ":5432/db"
 			multiKV = "host=" + other + "," + encStr + " port=5432,5432 user=u dbname=d"
 		}
-		if (validateAdminDSNHost(multiURL) == nil) != !wantMultiPrivate {
-			t.Fatalf("MULTI-HOST SSRF BYPASS (validateAdminDSNHost, URL multi-host): wantPrivate=%v (self=%v other=%v) but dsn=%q err=%v", wantMultiPrivate, wantAdmin, wantOtherPrivate, multiURL, validateAdminDSNHost(multiURL))
+		if (validateAdminDSN(multiURL) == nil) != !wantMultiPrivate {
+			t.Fatalf("MULTI-HOST SSRF BYPASS (the admin-DSN guard, URL multi-host): wantPrivate=%v (self=%v other=%v) but dsn=%q err=%v", wantMultiPrivate, wantAdmin, wantOtherPrivate, multiURL, validateAdminDSN(multiURL))
 		}
-		if (validateAdminDSNHost(multiKV) == nil) != !wantMultiPrivate {
-			t.Fatalf("MULTI-HOST SSRF BYPASS (validateAdminDSNHost, key-value multi-host): wantPrivate=%v (self=%v other=%v) but dsn=%q err=%v", wantMultiPrivate, wantAdmin, wantOtherPrivate, multiKV, validateAdminDSNHost(multiKV))
+		if (validateAdminDSN(multiKV) == nil) != !wantMultiPrivate {
+			t.Fatalf("MULTI-HOST SSRF BYPASS (the admin-DSN guard, key-value multi-host): wantPrivate=%v (self=%v other=%v) but dsn=%q err=%v", wantMultiPrivate, wantAdmin, wantOtherPrivate, multiKV, validateAdminDSN(multiKV))
 		}
 	})
 }

@@ -159,7 +159,7 @@ Each row: **Threat → Mitigation → Evidence → Residual risk.**
 
 - **Server-side request forgery (SSRF)** → Link-local/NAT64 address guards on
   outbound connector/dynamic-secret calls → `internal/netutil`,
-  `internal/core/dynamic_secrets_ssrf_test.go`, `internal/core/admin_dsn_ssrf_fuzz_test.go`
+  `internal/core/dynamic_secrets_ssrf_test.go`, `internal/netutil/admindsn_host_fuzz_test.go`
   → Residual: none identified in the reviewed surfaces; this is an
   actively-fuzzed boundary (`FuzzAzureGenerateUpstreamRef`, `FuzzPostgresQuoting`,
   `FuzzMySQLQuoteString` — the exact class that already produced one real,
