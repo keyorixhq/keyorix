@@ -31,6 +31,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/mountguard"
 	"github.com/keyorixhq/keyorix/internal/recoverykey"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -79,9 +80,24 @@ var (
 
 // containerSheetDirCheck refuses a directory on the container's own
 // filesystem (the same device as "/", its writable layer) or in memory
-// (tmpfs): both are gone with the container. A volume or bind mount from the
-// host is another device. A directory it cannot inspect is refused.
+// (tmpfs): both are gone with the container. So are a Kubernetes emptyDir and
+// an anonymous Docker volume, which are other devices than "/" and not tmpfs:
+// they are told apart by the mount's root in /proc/self/mountinfo. A persistent
+// volume, a hostPath or a bind mount from the host passes. A directory it
+// cannot inspect, or a mountinfo it cannot read, is refused.
 func containerSheetDirCheck(dir string) error {
+	if err := sheetDirDeviceCheck(dir); err != nil {
+		return err
+	}
+	return sheetDirMountCheck(dir, readProcFile)
+}
+
+// sheetDirDeviceCheck is the device and filesystem-type half of
+// containerSheetDirCheck; a var so a test can reach the mountinfo half on a
+// machine whose temp directories sit on "/" or on tmpfs.
+var sheetDirDeviceCheck = containerSheetDirDevices
+
+func containerSheetDirDevices(dir string) error {
 	var st, root syscall.Stat_t
 	if err := syscall.Stat(dir, &st); err != nil {
 		return fmt.Errorf("directory %s: %w", dir, err)
@@ -100,6 +116,24 @@ func containerSheetDirCheck(dir string) error {
 		return fmt.Errorf("%s is in memory (tmpfs) and is gone with the container", dir)
 	}
 	return nil
+}
+
+// sheetDirMountCheck refuses dir when the mount that holds it is a Kubernetes
+// emptyDir or an anonymous Docker volume (internal/mountguard). It fails
+// closed: without a readable /proc/self/mountinfo it cannot tell, and the sheet
+// is the only copy of the key.
+func sheetDirMountCheck(dir string, read func(path string) ([]byte, error)) error {
+	b, err := read("/proc/self/mountinfo")
+	if err != nil {
+		return fmt.Errorf("cannot tell whether %s outlives the container: %w", dir, err)
+	}
+	f := mountguard.Check(b, dir)
+	if f == nil {
+		return nil
+	}
+	return fmt.Errorf("%s is on the mount %s, %s that is deleted with the pod or container; "+
+		"use a persistent volume (a PersistentVolumeClaim), a host bind mount, or stdout (--recipient with an age key, no --output)",
+		dir, f.MountPoint, f.What())
 }
 
 // containerCgroupMarkers are path fragments in /proc/1/cgroup (cgroup v1, or v2
