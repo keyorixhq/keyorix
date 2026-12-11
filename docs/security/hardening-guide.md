@@ -421,7 +421,9 @@ option there, but it does not bundle the key-material files.
   (Kubernetes' default already does this) — this is now the durable control
   against decrypted secret memory surviving in swap, replacing the removed
   in-process `mlockall` (ADR-100). Skipping this leaves the exact gap
-  `mlockall` originally existed to close.
+  `mlockall` originally existed to close. On a systemd install, swap off or
+  encrypted swap, and how to check it with `swapon --show`:
+  [`../SECURITY.md`](../SECURITY.md#host-swap-control).
 - **Core dump suppression is automatic and unconditional** (`RLIMIT_CORE=0`,
   ADR-098) — no configuration needed, and no way to disable it from
   application config. An external supervisor that explicitly raises
