@@ -47,7 +47,7 @@ flowchart TB
 
 | Actor | Local file-KEK install | KMS/HSM/TPM-backed install |
 |---|---|---|
-| Host root | **Has everything** — ciphertext, wrapped DEK, and KEK-derivation material are all local. No application-layer control changes this. | Can read ciphertext but **cannot unwrap secrets** without also compromising the external KMS/HSM boundary |
+| Host root | **Has everything** — ciphertext, wrapped DEK, and KEK-derivation material are all local. No application-layer control changes this. | KMS/HSM: a copy of the disk cannot unwrap without the external boundary, but code on the host with the host's cloud credentials can ask the KMS to unwrap. TPM: the seal binds the KEK to one chip, not to a boot state, so code running on that machine can ask the TPM for the key ([`tpm-sealed-kek.md`](tpm-sealed-kek.md)) |
 | DB-only actor (no host access) | Has ciphertext and the wrapped DEK, not the KEK-derivation material (e.g. the master passphrase) — cannot decrypt alone | Same |
 | Network attacker (no credentials, no host access) | Cannot reach key material at all — there is no network path to the KEK | Same |
 
