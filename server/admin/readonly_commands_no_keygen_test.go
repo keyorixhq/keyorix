@@ -36,6 +36,8 @@ var readOnlyKeyCommands = []struct {
 	{"encryption validate", []string{"encryption", "validate"}},
 	{"encryption rotate --dry-run", []string{"encryption", "rotate", "--dry-run"}},
 	{"encryption key-secret export", []string{"encryption", "key-secret", "export", "--name", "keys", "--out", "keys.yaml"}},
+	{"encryption auth-encryption status", []string{"encryption", "auth-encryption", "status"}},
+	{"encryption auth-encryption validate", []string{"encryption", "auth-encryption", "validate"}},
 }
 
 // resetReadOnlyCommandFlags restores the package-level flag variables these
