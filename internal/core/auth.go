@@ -486,10 +486,12 @@ func (c *KeyorixCore) newSessionRow(userID uint, userAgent, ip string, setupOnly
 	}
 	if c.sessionAbsoluteTTL > 0 {
 		absolute := now.Add(c.sessionAbsoluteTTL)
-		// A ceiling shorter than one access window is meaningless — never let the
-		// first window already overrun the ceiling.
+		// The configured ceiling is the one enforced (F-SESS-1): a ceiling shorter
+		// than one access window cuts that window down to it, the way RefreshSession
+		// already clamps every later window. It used to raise the ceiling to the
+		// window instead, so the generated config's 12h ceiling was 24h in practice.
 		if absolute.Before(expiresAt) {
-			absolute = expiresAt
+			expiresAt = absolute
 		}
 		session.AbsoluteExpiresAt = &absolute
 	}

@@ -82,8 +82,8 @@ func TestMintSession_WithAbsoluteCeiling(t *testing.T) {
 	require.Equal(t, sessionTestNow.Add(12*time.Hour), *captured.AbsoluteExpiresAt)
 }
 
-// A ceiling shorter than one access window is clamped so the first window never
-// already overruns the ceiling.
+// A ceiling shorter than one access window clamps the access window down to the
+// ceiling (F-SESS-1): the first token never outlives the configured ceiling.
 func TestMintSession_CeilingShorterThanAccessClamped(t *testing.T) {
 	t.Parallel()
 	store := new(MockStorage)
@@ -93,8 +93,10 @@ func TestMintSession_CeilingShorterThanAccessClamped(t *testing.T) {
 	_, err := c.mintSession(context.Background(), 1, "ua", "ip")
 	require.NoError(t, err)
 
-	require.Equal(t, *captured.ExpiresAt, *captured.AbsoluteExpiresAt,
-		"ceiling pulled up to the access window")
+	require.Equal(t, sessionTestNow.Add(10*time.Minute), *captured.AbsoluteExpiresAt,
+		"the configured ceiling is enforced, not pulled up to the access window")
+	require.Equal(t, *captured.AbsoluteExpiresAt, *captured.ExpiresAt,
+		"the access window is clamped down to the ceiling")
 }
 
 // An unset access TTL falls back to the historic 24h default.
