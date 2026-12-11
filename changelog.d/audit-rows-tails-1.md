@@ -5,6 +5,10 @@
   `group.member_added` row and count the group in the SSO reconcile's
   `+N native group memberships`, although nothing changed. The repeated add still
   succeeds; it now writes no row and is not counted (#5425).
+- **`group.member_removed` is written only for a membership that was removed.**
+  Removing a user from a group they do not belong to at that scope (a repeated
+  removal, or a user who was never a member) used to write a `group.member_removed`
+  row although nothing was deleted. The removal still succeeds; it now writes no row.
 
 ### Documentation
 - **SSO audit-outage refusal described as it is answered.** The upgrade note for

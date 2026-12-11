@@ -510,6 +510,9 @@ func TestSyncSSOGroups(t *testing.T) {
 		// The membership audit events now name the user and group (audit_refs.go);
 		// an unreadable name degrades to the bare id, which is all this test needs.
 		store.On("GetUser", mock.Anything, mock.Anything).Return(nil, assert.AnError).Maybe()
+		// The removal reads group 3 through its transaction to find the membership it
+		// deletes (groupMembershipAbsentOn); registered first so it wins over the catch-all.
+		store.On("GetGroup", mock.Anything, uint(3)).Return(&models.Group{ID: 3, Name: "ops"}, nil)
 		store.On("GetGroup", mock.Anything, mock.Anything).Return(nil, assert.AnError).Maybe()
 
 		require.NoError(t, c.syncSSOGroups(context.Background(), p, 7, raw, ""))

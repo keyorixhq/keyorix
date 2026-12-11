@@ -550,6 +550,31 @@ func addUserToGroupIfAbsentOn(ctx context.Context, tx storage.Storage, userID, g
 	return nil
 }
 
+// groupMembershipAbsentOn reports whether tx holds no (user, group, project)
+// membership of a live group. storage.RemoveUserFromGroup ignores RowsAffected,
+// so a caller that owed its group.member_removed row on every nil return
+// recorded a removal that deleted nothing (AUDIT-ROWS-TAILS-1). A soft-deleted
+// group's memberships are not listed but are still stored (a restore brings them
+// back), so for such a group it answers false and the removal keeps its row.
+func groupMembershipAbsentOn(ctx context.Context, tx storage.Storage, userID, groupID, projectID uint) (bool, error) {
+	if _, err := tx.GetGroup(ctx, groupID); err != nil {
+		if errors.Is(err, storage.ErrGroupNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	held, err := tx.ListUserLiveGroupMemberships(ctx, userID)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	for _, m := range held {
+		if m.GroupID == groupID && m.ProjectID == projectID {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // RemoveUserFromGroup removes a user from a group at the given projectID scope.
 // See AddUserToGroup for actorID semantics. It refuses to remove a user whose
 // global admin-tier authority comes solely from this group's role grant when no
@@ -582,6 +607,13 @@ func (c *KeyorixCore) RemoveUserFromGroup(ctx context.Context, actorID, userID, 
 		settle, merr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			if err := fence(ctx, tx); err != nil {
 				return err
+			}
+			absent, err := groupMembershipAbsentOn(ctx, tx, userID, groupID, projectID)
+			if err != nil {
+				return err
+			}
+			if absent {
+				return nil // not a member at this scope: nothing to remove, nothing to record
 			}
 			if err := tx.RemoveUserFromGroup(ctx, userID, groupID, projectID); err != nil {
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
