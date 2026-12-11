@@ -1179,11 +1179,14 @@ func (c *KeyorixCore) reconcileSSOGroupAdditions(ctx context.Context, userID uin
 			r.blocked++
 			continue
 		}
-		if aerr := c.addUserToGroupSSOGrant(ctx, userID, id); aerr != nil {
+		inserted, aerr := c.addUserToGroupSSOGrant(ctx, userID, id)
+		if aerr != nil {
 			r.fail(fmt.Sprintf("add group %d %q", id, names[id]), false, aerr)
 			continue
 		}
-		r.added++
+		if inserted { // false: a concurrent login of this user added it after the snapshot
+			r.added++
+		}
 	}
 }
 
