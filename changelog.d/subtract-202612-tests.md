@@ -1,2 +1,0 @@
-### Testing
-- **Removed a duplicate gRPC audit test and an orphaned fuzz corpus.** `TestGetAuditLogs_PermissionDenied_S22` repeated `TestAuditService_GetAuditLogs_PermissionDenied` line for line in the same package. The 11 seed files under `internal/auditverify/testdata/fuzz/FuzzParseExternalAnchorBundle` were left behind when the fuzz target moved to `internal/auditverify/anchorbundle` (#2274), so Go never read them; they match the target's `f.Add` seeds byte for byte.

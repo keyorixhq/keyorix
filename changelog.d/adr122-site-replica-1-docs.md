@@ -1,2 +1,0 @@
-### Documentation
-- **ADR-122 (Proposed) amended with the site-replica design.** Adds the trust statement, eight decisions (one centre signing key, no default offline lease, no key escrow, no lease override, no human users on a site, head-anchor-only audit) and the site-mode rules, and replaces the open design points. Status stays Proposed; no code and no behaviour change. ADR-112, ADR-117, ADR-039 and ADR-035 each get a "Pending amendment from ADR-122" note; their text is unchanged.

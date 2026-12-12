@@ -1,2 +1,0 @@
-### Testing
-- **Mutation floors restored with tests, not by lowering them.** `internal/netutil` (the #4133 hostile-server guards), `internal/identity`, `internal/core/rules`, `internal/solewriter` and `internal/auditverify` gained tests that pin every bound and refusal path gremlins found unpinned; the survivors that remain are equivalent mutants, each listed with its reason in the package's `mutation_equivalents_test.go`. The `internal/core/rules` runner floor rises from 98.06 to 98.19.

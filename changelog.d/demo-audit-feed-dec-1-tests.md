@@ -1,2 +1,0 @@
-### Testing
-- **Audit feed, anomaly and tag fixes now have their remaining regression tests.** `audit verify` is pinned to count the scheduler heartbeat rows that `GET /audit/logs` hides by default (#4807). `CreateSecret` has a call-site test that a failed best-effort tag write logs only the sanitised line, never the storage error or the secret name (#5066). Template `default_tags` such as `prod<TAB>,db<CRLF>` are pinned to be trimmed on create and update, with an interior control character still refused (#5066).

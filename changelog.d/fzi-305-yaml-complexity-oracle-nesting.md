@@ -1,2 +1,0 @@
-### Testing
-- **`FuzzYAMLParseComplexity` no longer reports deep flow nesting as amplification.** The yaml v4 cost oracle's slope is raised from 512 to 2048 B/byte (floor unchanged at 2 MiB): nested flow collections cost up to about 960 B/byte until the parser's 10000-level depth cap, so 512 failed on a 3.7 KB `[{{{...` input. Duplicate-key O(n^2) amplification (12,800 B/byte and rising) still fires. Three hand-built depth seeds pin the shapes closest to the slope.

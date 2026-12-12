@@ -1,2 +1,0 @@
-### Testing
-- **The demo presenter's UI path now has a Playwright walk spec.** `web/e2e/walk/demo-walk.spec.ts` logs in with the seeded admin and TOTP, checks that Recent Activity lists a named actor, follows "View all" to the audit log, checks the Machine and actor filters, and checks that the Compliance audit-chain tile reads "Yes". It runs only with `--config=playwright.config.walk.ts` against a seeded demo server and is excluded from the default config and CI (#5234).

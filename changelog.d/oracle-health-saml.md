@@ -1,2 +1,0 @@
-### Testing
-- **Oracle-health planted-defect entries for the SAML provider; `FuzzParseResponse` now seeds a signed response with bytes after its root.** New entries plant a response epilogue that is accepted, groups read from any attribute, and metadata whose unmarshal error is ignored. The epilogue one was first missed: the existing "trailing garbage" seed is appended to the base64 text, so it never reached the epilogue check (only a unit test did). Three seeds now append a comment, an element and text to the signed XML. No product code changed.

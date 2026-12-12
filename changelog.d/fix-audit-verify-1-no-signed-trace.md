@@ -1,8 +1,0 @@
-### Security
-- **`admin verify-audit` no longer reads VALID with nothing signed to check against.** With the checkpoint key supplied, a non-empty trail that no authenticated checkpoint, external anchor, or authenticated high-water mark or verification state whose signed head still matches the chain covers is now INDETERMINATE (`no_signed_trace`, exit 2), and the message names the missing evidence and `--anchor-dir` / `--anchor`. Before, a database-write actor who deleted that evidence and re-chained (truncated, rewrote or laundered) the trail got VALID. A keyed server signs its trail on its first audit tick at startup, so a served database and a young install stay VALID; `--anchor` and `--anchor-dir` still read such a rewrite BROKEN. The restore's automatic verify-audit prints INDETERMINATE (non-fatal) for an archive of a database no keyed server ever served, until the first server start signs it. Guarded by `TestNoSignedTrace_*` (SQLite and PostgreSQL).
-
-### Fixed
-- **A NULL in a text column of a chained audit row is BROKEN, not a run error.** `verify-audit` used to stop with a scan error (exit 3) that hid the verdict; it now reports BROKEN (exit 1) naming the row id. Rows before the chain began keep their legacy NULLs and stay VALID. Guarded by `TestNullTextColumn_ChainedRowIsBroken`.
-
-### Testing
-- **Red tests build the A26/S7/S4/S6 forged stores in code** (VALID before the fix, INDETERMINATE after; BROKEN with `--anchor` / `--anchor-dir`; fresh and healthy installs VALID) on SQLite and PostgreSQL. Backup/restore fixtures in `server/admin` and `scripts/release-qa/scalegen` now run the keyed server's first audit tick before backing up, as a served database would have.
