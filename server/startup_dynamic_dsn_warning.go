@@ -19,7 +19,9 @@ const refusedDSNCheckTimeout = 30 * time.Second
 // whose stored admin_dsn names an option refused since #3952 (#3980): issue from
 // them fails, and their live leases revoke with the option removed, except
 // postgres service/servicefile and mongodb ambient authMechanism, which stay
-// revoke_failed until the role is dropped by hand. Read-only and bounded, so it
+// revoke_failed until the role is dropped by hand. It also lists the stored DSNs the
+// save guard now refuses: no TLS for redis/mongodb (as SECURITY lines, with the
+// transport options) and no host for postgres/mysql (DSN-SAVE-TAILS-2). Read-only and bounded, so it
 // cannot hold up startup; a failure is logged, never fatal.
 func warnRefusedDynamicAdminDSNs(ctx context.Context, coreService *core.KeyorixCore) {
 	defer besteffort.RunRecover("dynamic_secrets.refused_admin_dsn_warning")()
@@ -27,6 +29,11 @@ func warnRefusedDynamicAdminDSNs(ctx context.Context, coreService *core.KeyorixC
 	defer cancel()
 	if _, err := coreService.LogStoredAdminDSNRefusals(ctx); err != nil {
 		log.Printf("WARNING: dynamic secrets: could not scan stored admin_dsn values for refused options: %v", err)
+	}
+	// A postgres/mysql admin_dsn with no host is refused when saved (DSN-SAVE-TAILS-2);
+	// a stored one can never issue. Listed, never fatal.
+	if _, err := coreService.LogStoredHostlessAdminDSNs(ctx, refusedDSNLogLimit); err != nil {
+		log.Printf("WARNING: dynamic secrets: could not scan stored admin_dsn values for a missing host: %v", err)
 	}
 	rep, err := coreService.ListConfigsWithRefusedAdminDSN(ctx)
 	if err != nil {
