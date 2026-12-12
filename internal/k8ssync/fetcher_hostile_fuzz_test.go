@@ -100,7 +100,7 @@ func fetcherHostileRoutes(o *fetchObs) []hostile.Route {
 			o.lookupEnvID = append(o.lookupEnvID, r.URL.Query().Get("environment_id"))
 			o.mu.Unlock()
 			if r.URL.Query().Get("name") != "db-pass" || r.URL.Query().Get("project_id") != hostileFetchProject {
-				return hostile.Resp{Status: 404, CT: "application/json", Body: []byte(`{"error":"NotFound","message":"Secret not found","code":404}`)}
+				return hostile.Resp{Status: 404, CT: "application/json", Body: []byte(goneNotFoundBody)}
 			}
 			return js(`{"data":{"id":42,"name":"db-pass","project_id":7,"environment_id":3,"is_secret":true}}`)
 		}},
@@ -219,6 +219,8 @@ func FuzzKeyorixFetcherHostileServer(f *testing.F) {
 		{Route: 1, Ops: []hostile.Op{{Code: 3, A: 8, B: 0x81}}},      // duplicate key
 		{Route: 1, Ops: []hostile.Op{{Code: 6, A: 7, B: 14}}},        // field -> canary string
 		{Route: 1, Status: 13}, {Route: 1, Status: 14}, {Route: 1, Status: 18}, // 404, 409, 503 on by-name
+		{Route: 1, Status: 13, Ops: []hostile.Op{{Code: 1, A: 5}}}, // 404 on by-name, body mutated
+		{Route: 2, Status: 13}, {Route: 2, Status: 13, Ops: []hostile.Op{{Code: 1, A: 5}}}, // 404 on the value read
 		{Route: 1, Redir: 1}, {Route: 1, Redir: 3}, {Route: 1, Frame: 3}, {Route: 1, Fault: 2}, {Route: 1, Trunc: 20},
 		{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 14}}}, // env ID -> canary
 		{Route: 2, Redir: 3}, {Route: 2, Redir: 1}, {Route: 2, Frame: 3},
@@ -306,6 +308,9 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 	if p.Pristine() && (err != nil || string(val) != hostileFetchValue) {
 		h.Violate("O6 LIVENESS: pristine fetch returned %q, %v [cause: %s] (unmatched: %v)", val, err, errCauses(err), h.Unmatched())
 	}
+	if err != nil && errors.Is(err, ErrUpstreamGone) && !goneJustified(h) {
+		h.Violate("O5/gone-without-server-reason: the fetch error wraps ErrUpstreamGone but no served exchange justifies it (no 403, no 404 whose body carries details.reason=secret_not_found, no delivered environment list without the environment) [cause: %s]", errCauses(err))
+	}
 	if err == nil {
 		// The strict by-name and value decoders need the scope the earlier
 		// responses establish: the environment id from the delivered environment
@@ -381,6 +386,39 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 		}
 	}
 	return h
+}
+
+// goneJustified reports whether a served exchange can legitimately make the fetcher
+// answer ErrUpstreamGone: a 403 (revoked, unchanged by INV-KSYNC-gone-only-on-server-reason),
+// a 404 whose delivered body is a JSON object with details.reason == "secret_not_found"
+// (decoded here by an independent strict decoder, not the fetcher's), or a delivered 200
+// environment list that does not contain the environment. A 404 with any other body is not
+// a justification: that is the oracle. It does not judge a 403 or the environment case.
+func goneJustified(h *hostile.Harness) bool {
+	for _, r := range []string{"envs", "byname", "value"} {
+		for _, rec := range h.Served(r) {
+			switch rec.Status {
+			case 403:
+				return true
+			case 404:
+				var d struct {
+					Details struct {
+						Reason string `json:"reason"`
+					} `json:"details"`
+				}
+				if json.Unmarshal(rec.Seen, &d) == nil && d.Details.Reason == "secret_not_found" {
+					return true
+				}
+			case 200:
+				if r == "envs" {
+					if _, ok := strictFetchEnv(rec.Seen, "prod"); !ok {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 func byNameHasDup(h *hostile.Harness) bool {
