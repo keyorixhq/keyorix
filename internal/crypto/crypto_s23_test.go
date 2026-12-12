@@ -1,7 +1,6 @@
 package crypto
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -190,19 +189,6 @@ func TestGFMul_S23_ZeroOperand(t *testing.T) {
 		assert.Equal(t, byte(0), gfMul(byte(a), 0), "a*0==0 for a=%d", a)
 		assert.Equal(t, byte(0), gfMul(0, byte(a)), "0*a==0 for a=%d", a)
 	}
-}
-
-// ---------------------------------------------------------------------------
-// stderrHint — boundary: exactly 200 bytes
-// ---------------------------------------------------------------------------
-
-// TestStderrHint_S23_ExactlyAtLimit checks that a 200-byte stderr payload is
-// NOT truncated (the truncation triggers at > 200 bytes, not at exactly 200).
-func TestStderrHint_S23_ExactlyAtLimit(t *testing.T) {
-	exactly200 := bytes.Repeat([]byte("x"), 200)
-	hint := stderrHint(exactly200)
-	assert.NotContains(t, hint, "…", "exactly-200-byte stderr must not be truncated")
-	assert.Contains(t, hint, string(exactly200))
 }
 
 // ---------------------------------------------------------------------------

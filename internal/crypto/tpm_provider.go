@@ -88,7 +88,7 @@ type TPMKeyProvider struct {
 	// missing; a nil probe, an error or true all refuse to generate a KEK.
 	hasData func() (bool, error)
 	// store is the blob's durable-write path; tests swap it to inject faults.
-	store tpmBlobStore
+	store keyFileStore
 }
 
 // NewTPMKeyProvider builds a TPM provider. blobPath is resolved under baseDir; an
@@ -101,7 +101,7 @@ func NewTPMKeyProvider(devicePath, baseDir, blobPath string) *TPMKeyProvider {
 	if devicePath == "" {
 		devicePath = DefaultTPMDevice
 	}
-	p := &TPMKeyProvider{devicePath: devicePath, baseDir: baseDir, blobPath: blobPath, store: osBlobStore{}}
+	p := &TPMKeyProvider{devicePath: devicePath, baseDir: baseDir, blobPath: blobPath, store: osKeyFileStore{}}
 	// transport.OpenTPM is the cross-platform device opener; the suggested
 	// replacements (linuxtpm/windowstpm) are build-tagged per-OS and would force
 	// platform-split files for no behavioural gain here.
@@ -192,22 +192,6 @@ func (p *TPMKeyProvider) generateAndSeal() ([]byte, error) {
 	return kek, nil
 }
 
-// tpmBlobStore is the sealed blob's durable-write path. Production uses
-// osBlobStore; tests substitute one that fails or "crashes" at a chosen step.
-type tpmBlobStore interface {
-	writeSync(baseDir, rel string, data []byte) error
-	rename(oldFull, newFull string) error
-	syncDir(dir string) error
-}
-
-type osBlobStore struct{}
-
-func (osBlobStore) writeSync(baseDir, rel string, data []byte) error {
-	return securefiles.SecureWriteFileSync(baseDir, rel, data, 0600)
-}
-func (osBlobStore) rename(oldFull, newFull string) error { return os.Rename(oldFull, newFull) }
-func (osBlobStore) syncDir(dir string) error             { return securefiles.SyncDir(dir) }
-
 // persistBlob commits a newly sealed blob the way the wrapped DEK is committed
 // (keymanager_lifecycle.go ensureWrappedDEKExists): write <blob>.pending and
 // fsync it, rename it over the final path, fsync the directory. A crash or a
@@ -217,25 +201,16 @@ func (osBlobStore) syncDir(dir string) error             { return securefiles.Sy
 // rename the blob is complete; a failed directory sync is still reported, and
 // the next start unseals the committed blob.
 func (p *TPMKeyProvider) persistBlob(data []byte) error {
-	store := p.store
-	if store == nil {
-		store = osBlobStore{}
-	}
 	pendingRel := p.blobPath + ".pending"
-	pendingFull := filepath.Join(p.baseDir, pendingRel)
-	full := filepath.Join(p.baseDir, p.blobPath)
-	if err := store.writeSync(p.baseDir, pendingRel, data); err != nil {
-		_ = os.Remove(pendingFull)
+	step, err := writeKeyFileAtomic(p.store, p.baseDir, p.blobPath, pendingRel, data)
+	switch step {
+	case "":
+		return nil
+	case keyFileStepWrite:
 		return tpmErr(TPMClassBlobWriteFailed, "persist sealed blob: write", pendingRel, err)
+	default:
+		return tpmErr(TPMClassBlobWriteFailed, "persist sealed blob: "+step, p.blobPath, err)
 	}
-	if err := store.rename(pendingFull, full); err != nil {
-		_ = os.Remove(pendingFull)
-		return tpmErr(TPMClassBlobWriteFailed, "persist sealed blob: rename", p.blobPath, err)
-	}
-	if err := store.syncDir(filepath.Dir(full)); err != nil {
-		return tpmErr(TPMClassBlobWriteFailed, "persist sealed blob: sync key directory", p.blobPath, err)
-	}
-	return nil
 }
 
 // primaryTemplate is the storage-root primary used as the sealing parent. It is the

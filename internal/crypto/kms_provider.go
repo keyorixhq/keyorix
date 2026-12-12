@@ -57,6 +57,8 @@ type KMSKeyProvider struct {
 	baseDir        string
 	wrappedKeyPath string
 	name           string
+	// store is the wrapped KEK's durable-write path; tests swap it to inject faults.
+	store keyFileStore
 }
 
 // NewKMSKeyProvider builds a KMS-backed provider. name identifies the backend
@@ -128,8 +130,11 @@ func (p *KMSKeyProvider) generateAndWrap(ctx context.Context) ([]byte, error) {
 	// Durably persist the wrapped KEK before returning it: the caller will wrap
 	// the DEK under this KEK, and the wrapped-KEK blob is the only way to recover
 	// it on restart. A non-durable write lost to a crash would orphan the DEK.
-	if err := securefiles.SecureWriteFileSync(p.baseDir, p.wrappedKeyPath, wrapped, 0600); err != nil {
-		return nil, fmt.Errorf("%s key provider: persist wrapped KEK: %w", p.name, err)
+	// Staged and renamed into place (ADR-041), so a crash or a full disk never
+	// leaves a torn blob at wrapped_key_path for the next start to trip over.
+	if step, err := writeKeyFileAtomic(p.store, p.baseDir, p.wrappedKeyPath, p.wrappedKeyPath+".init", wrapped); err != nil {
+		WipeBytes(kek)
+		return nil, fmt.Errorf("%s key provider: persist wrapped KEK (%s): %w", p.name, step, err)
 	}
 	return kek, nil
 }
