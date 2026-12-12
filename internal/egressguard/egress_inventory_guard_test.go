@@ -124,6 +124,7 @@ var clientImports = []string{
 	"net/smtp",
 	"net/rpc",
 	"golang.org/x/oauth2", // Exchange/token fetch fall back to http.DefaultClient inside the library
+	"github.com/sigstore/sigstore-go/pkg/tuf", // fetches Sigstore TUF metadata (trusted root) over HTTPS
 	"golang.org/x/net/websocket",
 	"github.com/gorilla/websocket",
 	"nhooyr.io/websocket",
@@ -907,6 +908,7 @@ var dependencyKinds = map[string]string{
 	"github.com/russellhaering/goxmldsig":                               "local: XML signatures",
 	"github.com/santhosh-tekuri/jsonschema/v6":                          "local: JSON schema validation",
 	"github.com/shirou/gopsutil/v4":                                     "local: reads local CPU and disk statistics",
+	"github.com/sigstore/sigstore-go":                                   "client", // pkg/tuf is in clientImports; imported only by the test module cli/internal/sigverify/crosscheck, offline
 	"github.com/spf13/cobra":                                            "local: CLI framework",
 	"github.com/spf13/pflag":                                            "local: flag parsing",
 	"github.com/stretchr/testify":                                       "local: test assertions",

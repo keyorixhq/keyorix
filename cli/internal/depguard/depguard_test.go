@@ -41,6 +41,10 @@ var forbiddenPrefixes = []string{
 	"github.com/Azure/azure-sdk-for-go",
 	"cloud.google.com/go",
 	"github.com/hashicorp/vault/api",
+	// The release-signature verifier (internal/sigverify) is standard library only:
+	// sigstore-go alone adds ~12 MB to the binary (VERIFY-RELEASE-SIGSTORE-1). It is a
+	// test dependency of the separate crosscheck module, never of this one.
+	"github.com/sigstore/",
 }
 
 func TestNoServerOrCloudSDKDependencies(t *testing.T) {
