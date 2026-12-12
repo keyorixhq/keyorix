@@ -1,6 +1,6 @@
 - **INV-ADMIN-otp-delivered-before-stored** `keyorix-server admin recover-admin` and `admin
   reset-mfa` write the one-time password they generate to the output, every write checked,
-  BEFORE its hash is stored (`server/admin/otp_delivery.go`, `performRecoverAdminDelivering`,
+  BEFORE its hash is stored (`server/admin/otp_delivery.go`, `performRecoverAdminOpts`,
   `performResetMFADelivering`). A failed write stores nothing: the account keeps its password,
   state, second factors and sessions, and no `admin.recover_admin` / `admin.reset_mfa` row is
   written. An output that discards what is written (the null device, which a closed stdout

@@ -139,7 +139,7 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 
 	var summary *recoverAdminSummary
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		s, err := performRecoverAdminDelivering(context.Background(), store, recoverAdminUser, string(key), keyless,
+		s, err := performRecoverAdminOpts(context.Background(), store, recoverAdminUser, string(key), keyless,
 			cfg.Security.GetRecoveryOneTimePasswordExpiry(), recoverAdminForceUnsuspend,
 			oneTimePasswordWriter(out, "After that, login with it is refused like a wrong password; run recover-admin again for a new one."))
 		summary = s

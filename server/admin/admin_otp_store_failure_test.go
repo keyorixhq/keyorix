@@ -37,7 +37,7 @@ func otpStoreCases() []otpStoreCase {
 				return store, u.ID, seedRecoveryKey(t, ctx, store)
 			},
 			run: func(ctx context.Context, store storage.Storage, ref, key string, deliver otpDelivery) error {
-				_, err := performRecoverAdminDelivering(ctx, store, ref, key, false, 0, false, deliver)
+				_, err := performRecoverAdminOpts(ctx, store, ref, key, false, 0, false, deliver)
 				return err
 			},
 		},

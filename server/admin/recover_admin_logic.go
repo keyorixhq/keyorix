@@ -69,7 +69,7 @@ func performRecoverAdmin(ctx context.Context, store corestorage.Storage, userIde
 // OTP-EXPIRY-1). A non-positive otpTTL means the default: the password always
 // gets an expiry.
 func performRecoverAdminWithTTL(ctx context.Context, store corestorage.Storage, userIdentifier, rawRecoveryKey string, keyless bool, otpTTL time.Duration) (*recoverAdminSummary, error) {
-	return performRecoverAdminOpts(ctx, store, userIdentifier, rawRecoveryKey, keyless, otpTTL, false)
+	return performRecoverAdminOpts(ctx, store, userIdentifier, rawRecoveryKey, keyless, otpTTL, false, nil)
 }
 
 // performRecoverAdminOpts is performRecoverAdminWithTTL with forceUnsuspend. A
@@ -80,17 +80,14 @@ func performRecoverAdminWithTTL(ctx context.Context, store corestorage.Storage, 
 // state is checked on the first read and again on the row lock inside the reset
 // transaction. With forceUnsuspend the recovery proceeds and the audit event
 // names the state that was lifted.
-func performRecoverAdminOpts(ctx context.Context, store corestorage.Storage, userIdentifier, rawRecoveryKey string, keyless bool, otpTTL time.Duration, forceUnsuspend bool) (*recoverAdminSummary, error) {
-	return performRecoverAdminDelivering(ctx, store, userIdentifier, rawRecoveryKey, keyless, otpTTL, forceUnsuspend, nil)
-}
-
-// performRecoverAdminDelivering is performRecoverAdminOpts that hands the
-// one-time password to deliver BEFORE its hash is stored (ADMIN-OTP-DELIVERY-1):
-// a password that cannot reach the operator is never set, so a closed or broken
-// output can no longer leave the account locked behind a password nobody saw.
-// A deliver error stores nothing. A nil deliver stores first and only returns
-// the password in the summary (the tests that call performRecoverAdmin*).
-func performRecoverAdminDelivering(ctx context.Context, store corestorage.Storage, userIdentifier, rawRecoveryKey string, keyless bool, otpTTL time.Duration, forceUnsuspend bool, deliver otpDelivery) (*recoverAdminSummary, error) {
+//
+// It hands the one-time password to deliver BEFORE its hash is stored
+// (ADMIN-OTP-DELIVERY-1): a password that cannot reach the operator is never
+// set, so a closed or broken output can no longer leave the account locked
+// behind a password nobody saw. A deliver error stores nothing. A nil deliver
+// stores first and only returns the password in the summary (the tests that
+// call performRecoverAdmin*).
+func performRecoverAdminOpts(ctx context.Context, store corestorage.Storage, userIdentifier, rawRecoveryKey string, keyless bool, otpTTL time.Duration, forceUnsuspend bool, deliver otpDelivery) (*recoverAdminSummary, error) {
 	if otpTTL <= 0 {
 		otpTTL = core.DefaultRecoveryOneTimePasswordExpiry
 	}

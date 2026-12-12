@@ -52,7 +52,7 @@ func performResetMFA(ctx context.Context, store corestorage.Storage, ref, rawRec
 
 // performResetMFADelivering is performResetMFA that hands the one-time password
 // to deliver BEFORE its hash is stored, as recover-admin does
-// (performRecoverAdminDelivering): a deliver error resets nothing.
+// (performRecoverAdminOpts): a deliver error resets nothing.
 func performResetMFADelivering(ctx context.Context, store corestorage.Storage, ref, rawRecoveryKey string, keyless bool, otpTTL time.Duration, deliver otpDelivery) (*resetMFASummary, error) {
 	if otpTTL <= 0 {
 		otpTTL = core.DefaultRecoveryOneTimePasswordExpiry
