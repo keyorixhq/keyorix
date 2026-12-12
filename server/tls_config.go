@@ -13,11 +13,8 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 )
 
-func createTLSConfig(cfg *config.Config) (*tls.Config, error) {
-	return createHTTPTLSConfig(cfg, servercert.Events{})
-}
-
-// createHTTPTLSConfig is createTLSConfig with the byo reload events (audit).
+// createHTTPTLSConfig builds the HTTPS listener's tls.Config; ev carries the byo
+// reload events (audit).
 func createHTTPTLSConfig(cfg *config.Config, ev servercert.Events) (*tls.Config, error) {
 	if cfg.Server.HTTP.TLS.AutoCert && cfg.Server.Certificates.Source != config.CertSourceBYO {
 		// AutoCert mode builds its tls.Config separately, from the autocert.Manager
