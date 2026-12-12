@@ -211,27 +211,43 @@ func pgxCalTargets() []pgxCalTarget {
 // RESGUARD_CALIBRATE=1; otherwise it asserts each target produced a memory budget.
 func TestResguardPgxCalibrate(t *testing.T) {
 	for _, tgt := range pgxCalTargets() {
-		b := calibratePgx(t, tgt.name, tgt.corpus, tgt.drive, tgt.absolute, tgt.lengthPrefixed)
-		if len(b.Meters) == 0 {
-			t.Fatalf("%s: no memory meter calibrated; %s", tgt.name, b.Summary())
-		}
-		if tgt.lengthPrefixed {
-			// The corpus must reach every branch: a regenerated budget the
-			// claimed-size seeds fail is not written.
-			pgxVerifyClaimsFit(t, b, tgt.name, tgt.drive)
+		// Subtests so scripts/fuzzing/calgap can run the corpus calibration ALONE
+		// (".../corpus") and the claimed-size verification (".../claims") apart:
+		// coverage of the claim checks must not be credited to the calibration corpus.
+		t.Run(tgt.name, func(t *testing.T) {
+			var b resguard.Budget
+			t.Run("corpus", func(t *testing.T) {
+				b = calibratePgx(t, tgt.name, tgt.corpus, tgt.drive, tgt.absolute, tgt.lengthPrefixed)
+				if len(b.Meters) == 0 {
+					t.Fatalf("%s: no memory meter calibrated; %s", tgt.name, b.Summary())
+				}
+			})
 			if t.Failed() {
-				t.Fatalf("%s: claimed-size seeds exceed the calibrated budget; not writing it", tgt.name)
+				return
 			}
-		}
-		if os.Getenv("RESGUARD_CALIBRATE") == "1" {
-			if err := os.MkdirAll("testdata", 0o755); err != nil {
-				t.Fatal(err)
+			if tgt.lengthPrefixed {
+				t.Run("claims", func(t *testing.T) {
+					// The corpus must reach every branch: a regenerated budget the
+					// claimed-size seeds fail is not written.
+					pgxVerifyClaimsFit(t, b, tgt.name, tgt.drive)
+					if t.Failed() {
+						t.Fatalf("%s: claimed-size seeds exceed the calibrated budget; not writing it", tgt.name)
+					}
+				})
+				if t.Failed() {
+					return
+				}
 			}
-			if err := b.WriteJSON(tgt.path); err != nil {
-				t.Fatalf("%s: write budget: %v", tgt.name, err)
+			if os.Getenv("RESGUARD_CALIBRATE") == "1" {
+				if err := os.MkdirAll("testdata", 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := b.WriteJSON(tgt.path); err != nil {
+					t.Fatalf("%s: write budget: %v", tgt.name, err)
+				}
+				t.Logf("wrote %s: %s", tgt.path, b.Summary())
 			}
-			t.Logf("wrote %s: %s", tgt.path, b.Summary())
-		}
+		})
 	}
 }
 
