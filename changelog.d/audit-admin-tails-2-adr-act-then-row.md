@@ -1,0 +1,2 @@
+### Documentation
+- ADR-112 Amendment 9 now names the act-then-row exemption under rule 10. It covers `admin init`, `admin migrate`, the restore commit, and any audited admin command run before an audit chain exists: their audit row can only follow the action, a refused row still fails the command, and the restore journal keeps the server refused until the row is written. Rules 1 and 8 refer to it.
