@@ -96,6 +96,9 @@ var (
 	ErrTooManyEntries = errors.New("bundle: archive contains more tar entries than allowed")
 	// ErrDuplicateComponent means a component entry appeared more than once in the archive.
 	ErrDuplicateComponent = errors.New("bundle: duplicate component entry")
+	// ErrBelowReplayFloor means the bundle's version is older than the import's replay floor
+	// (the version of the running binary), so it may be a replayed old release.
+	ErrBelowReplayFloor = errors.New("bundle: version is older than the version of this binary (possible replay of an old release)")
 )
 
 // Component pins one file in the bundle by its digest and size. Path is a clean,
@@ -330,7 +333,7 @@ func Verify(r io.Reader, reg *trust.KeyRegistry) (*Manifest, error) {
 // the archive tail verified, so a refusal at any point (digest mismatch, unlisted or missing
 // component, damaged tail) leaves destDir exactly as it was. installedVersion enforces
 // no-downgrade / min_upgrade_from *before* any component is written. Re-running it
-// overwrites identical verified content, so import is idempotent.
+// overwrites identical verified content, so import is idempotent. It applies no replay floor; see Import.
 func Extract(r io.Reader, reg *trust.KeyRegistry, destDir, installedVersion string) (*Manifest, error) {
 	return process(r, reg, &extractOpts{destDir: destDir, installedVersion: installedVersion})
 }
@@ -350,6 +353,11 @@ type extractOpts struct {
 	destDir           string
 	installedVersion  string
 	resetAcknowledged bool
+	// replayFloor and allowBelowFloor carry ImportOptions.ReplayFloor/AllowBelowReplayFloor.
+	replayFloor     string
+	allowBelowFloor bool
+	// result, when non-nil, receives what the import did beyond staging (see ImportResult).
+	result *ImportResult
 }
 
 // process is the single streaming pass shared by Verify and Extract. It reads the manifest
@@ -484,6 +492,20 @@ func validateAndPrepareExtract(opts *extractOpts, m *Manifest) error {
 	}
 	if strings.TrimSpace(opts.destDir) == "" {
 		return fmt.Errorf("bundle: extract destination is required")
+	}
+	// The replay floor does not depend on any install state, so resetting that state
+	// (--reset-install-state, KEYORIX_BUNDLE_STATE_DIR=-, a new destDir) cannot bypass it.
+	below, err := m.BelowReplayFloor(opts.replayFloor)
+	if err != nil {
+		return err
+	}
+	if below {
+		if !opts.allowBelowFloor {
+			return fmt.Errorf("%w: bundle %s < %s", ErrBelowReplayFloor, m.Version, opts.replayFloor)
+		}
+		if opts.result != nil {
+			opts.result.ReplayFloorOverridden = true
+		}
 	}
 	installed, idempotent, err := resolveIdempotentInstall(opts, m)
 	if err != nil {
