@@ -46,7 +46,7 @@ func TestHelmNotesAdminStep(t *testing.T) {
 		return after
 	}
 	const falseClaim = "No admin password was set"
-	const adminPw = "zq9-unrelated-long-value-77"
+	const adminPw = "Zq9-unrelated-long-value-77"
 
 	t.Run("password in values: log in", func(t *testing.T) {
 		n := notes(t, "--set", "auth.masterPassword=x", "--set", "auth.adminPassword="+adminPw)

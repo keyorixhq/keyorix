@@ -286,10 +286,12 @@ func isLowerSHA256Hex(s string) bool {
 }
 
 // sealBinding is what checkpoints written after the seals are bound to
-// (internal/core.auditSealBinding): N = 0 is the v1 canonical form.
+// (internal/core.auditSealBinding): N = 0 is the v1 canonical form. A
+// DeploymentID moves it to the v3 form.
 type sealBinding struct {
-	N      int
-	Digest string
+	N            int
+	Digest       string
+	DeploymentID string
 }
 
 func sealBindingOf(recs []*Seal) sealBinding {

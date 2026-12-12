@@ -311,7 +311,7 @@ func (ls *LocalStorage) UpdateShareRecord(ctx context.Context, share *models.Sha
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), res.Error)
 	}
 	if res.RowsAffected != 1 {
-		return nil, fmt.Errorf("%s", i18n.T("ErrorShareNotFound", nil))
+		return nil, storage.NotFound(storage.ErrShareNotFound, i18n.T("ErrorShareNotFound", nil), nil)
 	}
 	return existing, nil
 }

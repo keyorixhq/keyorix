@@ -94,7 +94,7 @@ func TestPgBouncer_AuditIndexBuild_LockFollowsThePooler(t *testing.T) {
 
 	require.NoError(t, holder.Commit().Error)
 	next := openBuild()
-	t.Cleanup(func() { _ = next.Close() })
+	t.Cleanup(func() { require.NoError(t, next.Close(), "Close") })
 	require.NoError(t, store.BuildAuditListIndexesPostgres(context.Background(), next, xact, t.Logf), "the next start")
 	requireNothingPending(t, direct)
 }

@@ -27,6 +27,7 @@ import (
 	csaml "github.com/crewjam/saml"
 	xrv "github.com/mattermost/xml-roundtrip-validator"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 )
 
@@ -288,7 +289,7 @@ func (p *Provider) parseResponseRecovered(r *http.Request, possibleRequestIDs []
 	defer func() {
 		if rec := recover(); rec != nil {
 			assertion = nil
-			err = fmt.Errorf("saml: panic while validating response: %v", rec)
+			err = fmt.Errorf("saml: panic while validating response: %v", besteffort.OneLine(rec))
 		}
 	}()
 	return p.sp.ParseResponse(r, possibleRequestIDs)
