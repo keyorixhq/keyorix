@@ -76,7 +76,7 @@ func writeBackupRefusalEvent(cfg *config.Config, r *pendingRotationRefusal) erro
 	return withUsableStorage(cfg, func(st corestorage.Storage) error {
 		ok := false
 		// audit-direct-ok: hardcodes ActorType adminActorType ("admin_cli") and never sets UserID, as
-		// recordAdminAction does: a host-side `keyorix-server admin` CLI action with no request context.
+		// writeAdminAuditEvent does: a host-side `keyorix-server admin` CLI action with no request context.
 		return st.LogAuditEvent(context.Background(), &models.AuditEvent{
 			EventType:   backupRefusedEventType,
 			Description: withLockBypassNote(description),

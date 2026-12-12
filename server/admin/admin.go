@@ -437,22 +437,6 @@ func lockBypassNote() string {
 	return lockBypassKind
 }
 
-// recordAdminAction writes an audit-chain event for an admin command after its
-// action and prints what it did. Best-effort on the audit write: a failure only
-// downgrades to a printed note, never a hard failure. State-changing commands
-// whose record must not be lost use admin_audit_failclosed.go instead (#4720:
-// restore, the encryption commands, admin init and migrate; backup, recovery-key
-// and the checkpoint-key export since FIX-AUDIT-OUTAGE-ADMIN-CLI-1). What still
-// uses this, and why:
-//   - `admin audit export-checkpoint` (a signed chain head, no key material):
-//     not moved yet, a follow-up of FIX-AUDIT-OUTAGE-ADMIN-CLI-1.
-func recordAdminAction(cfg *config.Config, eventType, description string, success bool) {
-	fmt.Println(description)
-	if err := writeAdminAuditEvent(cfg, eventType, description, success); err != nil {
-		fmt.Printf("note: could not record this action to the audit chain (%v)\n", err)
-	}
-}
-
 // closeGormDB closes a raw *gorm.DB opened via storage.OpenGormDB. Best
 // effort: a close failure on a short-lived CLI-style process is not worth
 // failing an otherwise-successful command over.

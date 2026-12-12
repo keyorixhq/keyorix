@@ -105,7 +105,7 @@ func TestAdminRestore_SQLite_OverwriteExisting_EmptyMigratedTarget_NotPopulated(
 
 	// An admin command run on the fresh host (here: what a rolled-back
 	// restore --recover records) is bookkeeping, not data.
-	recordAdminAction(cfg, "admin.restore_recovered", "rolled back an interrupted restore", true)
+	require.NoError(t, writeAdminAuditEvent(cfg, "admin.restore_recovered", "rolled back an interrupted restore", true))
 	tables, err = restoreTargetTablesWithRows(cfg, dbPath)
 	require.NoError(t, err)
 	require.Empty(t, tables, "admin_cli audit events are not deployment data")
