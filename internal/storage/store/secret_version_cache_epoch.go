@@ -3,17 +3,17 @@
 //
 // The sweep (internal/encryption/sweep.go) rewrites encrypted_value and
 // encryption_metadata in place. Every other term of versionsGeneration is
-// content-derived from columns the sweep leaves alone (count, max(version_number),
-// sum(read_count)), so without this column a warm entry keeps serving the
-// pre-sweep ciphertext. The sweep raises cache_epoch in the same UPDATE; the
-// generation sums it, so the entry misses on the next hit — on this replica and
+// content-derived from columns the sweep leaves alone (the newest row's id,
+// version_number and read_count), so without this column a warm entry keeps
+// serving the pre-sweep ciphertext. The sweep raises cache_epoch in the same
+// UPDATE; the generation reads it, so the entry misses on the next hit — on this replica and
 // on every other one, since the signal is read from the database.
 //
 // Deliberately a plain column set by its one writer, not a trigger like
 // secret_nodes.cache_epoch: no other code path rewrites a version's ciphertext
 // (TestSecretVersionCiphertextWriters_AreOnlyTheSweep fails if one appears), a
 // trigger would add a second migration object per dialect, and a column that is
-// missing never yields a stale hit: the aggregate errors, GetLatestSecretVersion
+// missing never yields a stale hit: the generation read errors, GetLatestSecretVersion
 // treats that as a miss and caches nothing, and the combined schedule+version
 // statement fails the read (the same dependency the node cache has on
 // secret_nodes.cache_epoch), so a schema without the column is loud, not stale.

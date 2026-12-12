@@ -1685,6 +1685,7 @@ paths:
           description: "Envelope {data=null, message='Member role updated'}."
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Members]
@@ -6033,6 +6034,7 @@ paths:
           description: "Envelope `data.roles[]` with id, name (post-replacement)."
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
