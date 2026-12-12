@@ -71,7 +71,9 @@ done < <(grep -rlE 'guardrules\.CheckExpiry\(' --include='*_test.go' --exclude-d
 
 echo "guard-expiry-report: today=$today; running Test*NotExpired in ${#pkgs[@]} package(s): ${pkgs[*]}" >&2
 go_rc=0
-KEYORIX_GUARD_EXPIRY_TODAY="$today" KEYORIX_GUARD_EXPIRY_REPORT="$tsv" \
+# -trimpath (a machine-wide GOFLAGS) breaks source-locating tests; unset is legal under set -u (#5326).
+goflags=${GOFLAGS:-}
+KEYORIX_GUARD_EXPIRY_TODAY="$today" KEYORIX_GUARD_EXPIRY_REPORT="$tsv" GOFLAGS="${goflags//-trimpath/}" \
 	go test -count=1 -run 'NotExpired$' "${pkgs[@]}" >"$work/go.log" 2>&1 || go_rc=$?
 ran=$(grep -cE '^(ok|FAIL|---)' "$work/go.log" || true)
 echo "guard-expiry-report: go test exit $go_rc ($ran result lines)" >&2

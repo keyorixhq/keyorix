@@ -719,6 +719,10 @@ func (c *KeyorixCore) revokeOrRecordOrphan(ctx context.Context, cfg *models.Dyna
 	}
 }
 
+// errLeaseRowGone is RevokeLease's revocation write matching no lease row: the row
+// was deleted concurrently, after the target drop.
+var errLeaseRowGone = errors.New("no lease row remained to record the revocation")
+
 // RevokeLease revokes a lease on the target and marks it revoked (or
 // revoke_failed if the target drop fails, surfacing it to an operator).
 func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID uint, reason string) error {
@@ -812,42 +816,74 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 		msg = fmt.Sprintf("marked dynamic lease %s revoked locally (reason=%s); the %s credential cannot be invalidated early and remains live until its provider-enforced expiry at %s",
 			lease.LeaseID, reason, cfg.BackendType, lease.ExpiresAt.UTC().Format(time.RFC3339))
 	}
-	// #2406: the target credential IS already dropped (engine.Revoke above
-	// succeeded) -- that cannot be undone, and must not be. But a failed audit
-	// write for a security action this sensitive is itself a gap that must
-	// not be swallowed the way a merely-incidental audit write would be
-	// (emitAudit's normal best-effort contract, unchanged for every other
-	// caller). Record the gap on the lease itself (the same RevokeError field
-	// the target-revoke-failure branch above uses, so it surfaces through the
-	// same existing API/UI path) and return an error, so RevokeLeasesForConfig
-	// -- and the REST/gRPC bulk-revoke response, which already propagates a
-	// non-nil error as a non-2xx/non-OK response -- cannot report a clean,
-	// unconditional success while this lease's audit trail has a hole in it.
-	auditOK := c.writeAuditEventFull(ctx, "dynamic_lease.revoked", uidPtr, nil, &pid, "", msg)
-	if !auditOK {
-		lease.RevokeError = "revoked on target, but the audit record failed to persist — verify manually (see server log)"
+	// The target credential IS already dropped (engine.Revoke above succeeded):
+	// that cannot be undone, and must not be. FIX-AUDIT-OUTAGE-NARROWING-1 (G18,
+	// ADR-112 Amendment 9 rules 2 and 9): a revocation is never failed by the audit
+	// log, so the lease's revocation columns (#2698: those only) and a pending record
+	// of its dynamic_lease.revoked row commit together (commitOwingAudit), and the
+	// row is then appended or left for the backfill. Before, a refused row was
+	// stamped on the lease as an audit gap and failed the call (#2406), which made
+	// RevokeLeasesForConfig and the bulk-revoke handlers report a revocation that
+	// had happened as failed, with no record left to complete the trail.
+	revokedEvent := func() *models.AuditEvent {
+		return buildAuditEvent(ctx, "dynamic_lease.revoked", uidPtr, nil, &pid, "", msg, "")
 	}
-	// #2698: see the revoke-failed branch above — revocation columns only.
-	//
-	// #2836 review: `matched` is checked and fails closed, for the same reason
-	// the !auditOK branch below does. A no-match means the lease row was deleted
-	// concurrently, so this revocation was never recorded anywhere. The target
-	// credential IS dead (engine.Revoke succeeded above), so this is a bookkeeping
-	// hole rather than a live credential — but RevokeLeasesForConfig and the
-	// REST/gRPC bulk-revoke response both turn a nil return into an unconditional
-	// success, and a success report that no stored row corroborates is exactly
-	// what the !auditOK branch exists to prevent.
-	matched, rerr := c.storage.RecordDynamicSecretLeaseRevocation(ctx, lease.LeaseID, lease.Status, lease.RevokeReason, lease.RevokeError, lease.RevokedAt)
-	if rerr != nil {
-		return rerr
+	record := func(st storage.Storage) error {
+		matched, err := st.RecordDynamicSecretLeaseRevocation(ctx, lease.LeaseID, lease.Status, lease.RevokeReason, lease.RevokeError, lease.RevokedAt)
+		if err == nil && !matched {
+			return errLeaseRowGone
+		}
+		return err
 	}
-	if !matched {
-		return fmt.Errorf("lease %s was revoked on target, but no lease row remained to record it (deleted concurrently) — treat as unconfirmed", lease.LeaseID)
-	}
-	if !auditOK {
-		return fmt.Errorf("lease %s revoked on target, but failed to record the audit event — treat as unconfirmed", lease.LeaseID)
+	if err := c.commitOwingAudit(ctx, record, revokedEvent()); err != nil {
+		// A commit whose acknowledgement was lost reports an error although the
+		// revocation and its pending record are durable: read the row back, and owe
+		// nothing more when it records this revocation (a second record would make
+		// the backfill write the row twice).
+		if !errors.Is(err, errLeaseRowGone) && c.leaseRecordsRevocation(ctx, lease) {
+			return nil
+		}
+		// The lease row could not record the revocation, but the target drop above
+		// happened: its row is owed all the same (an effect-free owed write). When the
+		// read-back above failed too, a lost acknowledgement cannot be ruled out, and
+		// the row may then be written twice: a duplicate, never a lost row.
+		c.oweRowOfExternalEffect(ctx, revokedEvent())
+		// #2836 review: a no-match means the lease row was deleted concurrently, so
+		// no lease row records this revocation. RevokeLeasesForConfig and the
+		// REST/gRPC bulk-revoke response turn a nil return into an unconditional
+		// success, so the caller is told.
+		if errors.Is(err, errLeaseRowGone) {
+			return fmt.Errorf("lease %s was revoked on target, but no lease row remained to record it (deleted concurrently) — treat as unconfirmed", lease.LeaseID)
+		}
+		return err
 	}
 	return nil
+}
+
+// oweRowOfExternalEffect owes event for an effect that has already happened outside
+// any transaction of ours (a target credential drop): its pending record commits on
+// its own and the row is appended or left for the backfill. It never fails or panics
+// the caller, whose effect cannot be undone.
+func (c *KeyorixCore) oweRowOfExternalEffect(ctx context.Context, event *models.AuditEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("SECURITY: owing audit event %q after its external effect panicked: %v (%s)", event.EventType, r, event.Description)
+		}
+	}()
+	if err := c.commitOwingAudit(ctx, func(storage.Storage) error { return nil }, event); err != nil {
+		log.Printf("SECURITY: owing audit event %q after its external effect failed: %s (%s)", event.EventType, ports.SanitizeErrorMessage(err), event.Description)
+	}
+}
+
+// leaseRecordsRevocation reports whether the stored lease row already holds the
+// revocation RevokeLease just tried to record (same status, reason and time).
+func (c *KeyorixCore) leaseRecordsRevocation(ctx context.Context, want *models.DynamicSecretLease) bool {
+	got, err := c.storage.GetDynamicSecretLease(context.WithoutCancel(ctx), want.LeaseID)
+	if err != nil || got == nil || got.RevokedAt == nil || want.RevokedAt == nil {
+		return false
+	}
+	return got.Status == want.Status && got.RevokeReason == want.RevokeReason && got.RevokeError == want.RevokeError &&
+		got.RevokedAt.Sub(*want.RevokedAt).Abs() < time.Millisecond
 }
 
 // leaseClockRegressionTolerance bounds how far now may read EARLIER than
@@ -976,11 +1012,12 @@ func (c *KeyorixCore) RevokeLeasesForConfig(ctx context.Context, configID, userI
 	// RevokeAllLeases handler, dynamic_secret_service.go's gRPC sibling), so
 	// an incident responder's bulk kill-switch call reported a clean 200/OK
 	// even when some leases weren't fully revoked (target drop failed) or
-	// weren't fully CONFIRMED revoked (the target drop succeeded, but its
-	// audit record didn't -- see RevokeLease's own #2406 doc comment).
+	// weren't fully CONFIRMED revoked (the target drop succeeded, but no lease
+	// row remained to record it). A refused audit row no longer counts here:
+	// the row is owed (RevokeLease, FIX-AUDIT-OUTAGE-NARROWING-1 G18).
 	// Mirrors RevokeExpiredLeases' own identical fix above in this same file.
 	if failed > 0 {
-		return revoked, failed, fmt.Errorf("bulk-revoke for config %d: %d of %d attempted lease(s) did not fully complete (target revoke and/or its audit record) — see server log for which", configID, failed, revoked+failed)
+		return revoked, failed, fmt.Errorf("bulk-revoke for config %d: %d of %d attempted lease(s) did not fully complete — see server log for which", configID, failed, revoked+failed)
 	}
 	return revoked, failed, nil
 }
