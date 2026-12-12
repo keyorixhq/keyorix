@@ -38,7 +38,10 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 	// where PlaceLegalHold could commit in between (irreversible spoliation,
 	// ISO A.5.34). SQLite's single-writer model means this transaction holds an
 	// exclusive write lock for its whole duration, so a concurrent
-	// PlaceLegalHold's INSERT cannot land partway through.
+	// PlaceLegalHold's INSERT cannot land partway through. On PostgreSQL (READ
+	// COMMITTED) the transaction alone orders nothing: a hold committed after the
+	// check went unseen and the deletes ran (LEGALHOLD-PURGE-LOCK-1), so the check
+	// takes legalHoldLockKey first, as PlaceLegalHold does (refuseUnderLegalHoldInTx).
 	//
 	// Partial success: every Purge*Before step runs in its OWN nested
 	// transaction (tx.WithTransaction: a SAVEPOINT inside this one), so a step
@@ -60,12 +63,8 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 	var stepErrs []error
 	txErr := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		res, stepErrs = &PurgeResult{}, nil
-		hold, err := tx.GetActiveLegalHold(ctx)
-		if err != nil {
-			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
-		}
-		if hold != nil {
-			return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
 		}
 		step := func(name string, purge func(storage.Storage) (int64, error)) int64 {
 			var n int64

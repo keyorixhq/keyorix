@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"net"
 	"strings"
 	"time"
 
@@ -49,16 +48,6 @@ const maxDynamicTTLSeconds = 100 * 365 * 24 * 3600
 // exceed math.MaxInt32 anyway, so the clamp changes no verdict there; on 64-bit
 // targets it is the bound itself.
 const maxDynamicTTLSecondsAsInt = min(maxDynamicTTLSeconds, math.MaxInt)
-
-// isPrivateIP reports whether ip is disallowed as an admin-DSN target — the
-// canonical private/loopback/link-local/IMDS/CGNAT check, shared (via
-// netutil.IsPrivateOrLinkLocal) with every other backend-infrastructure dial
-// site in this codebase (currently also azurekms's kms_key_id), so there is
-// exactly one definition of "private" for these strictly-backend-service
-// targets rather than a per-package reimplementation.
-func isPrivateIP(ip net.IP) bool {
-	return netutil.IsPrivateOrLinkLocal(ip)
-}
 
 // parseDSNHost extracts the FIRST host (without port) from an admin DSN in any
 // of the supported formats -- see parseDSNHosts, which this delegates to. Kept
@@ -99,108 +88,16 @@ func parseDSNHost(dsn string) string {
 // logic can be fuzzed cheaply as a leaf package — see that package's doc.go.
 func parseDSNHosts(dsnStr string) []string { return dsn.ParseDSNHosts(dsnStr) }
 
-// dynamicSecretPrivateTargetSetting is the server setting that allows private-network
-// dynamic-secret targets. It is named in the refusal so the operator knows what to change.
-const dynamicSecretPrivateTargetSetting = "dynamic_secrets.insecure_allow_private_network_dynamic_secret_targets"
-
 // DynamicSecretTargetRefusedError is the egress/private-network policy refusing a
-// dynamic-secret admin_dsn host. It is a deliberate, client-safe outcome (the API shows
-// ClientMessage), unlike the driver or storage errors that share the create path, which
-// stay masked.
-type DynamicSecretTargetRefusedError struct {
-	Host       string // the host as written in the caller's own DSN
-	ResolvedTo string // the private address a hostname resolved to; server log only
-}
+// dynamic-secret admin_dsn host (netutil.AdminDSNHostRefusedError; the guard moved
+// to internal/netutil/admindsn_host.go, SEP S-g1-05). The API shows ClientMessage.
+type DynamicSecretTargetRefusedError = netutil.AdminDSNHostRefusedError
 
-// Error is the full text for the server log, including the resolved address.
-func (e *DynamicSecretTargetRefusedError) Error() string {
-	if e.ResolvedTo != "" {
-		return fmt.Sprintf("admin_dsn host %q resolves to private or link-local address %s; "+
-			"set %s: true to allow private-network backends", e.Host, e.ResolvedTo, dynamicSecretPrivateTargetSetting)
-	}
-	return fmt.Sprintf("admin_dsn host %q is a private or link-local address; "+
-		"set %s: true to allow private-network backends", e.Host, dynamicSecretPrivateTargetSetting)
-}
-
-// ClientMessage is what the API caller sees: what was refused and which setting allows it.
-// It names only the host the caller wrote themselves; it never carries the address the
-// server's resolver returned (a hostname probe must not map the internal network) or
-// anything else from the DSN (userinfo, password, database name).
-func (e *DynamicSecretTargetRefusedError) ClientMessage() string {
-	host := e.Host
-	if len(host) > 100 {
-		host = host[:100] + "..."
-	}
-	what := "is a private or link-local address"
-	if e.ResolvedTo != "" {
-		what = "resolves to a private or link-local address"
-	}
-	return fmt.Sprintf("the admin_dsn host %q %s, which the server's egress policy refuses. "+
-		"A server operator can allow private-network dynamic-secret targets by setting %s: true",
-		host, what, dynamicSecretPrivateTargetSetting)
-}
-
-// validateAdminDSNHost rejects an admin DSN whose host is a private or
-// link-local address. This prevents an internal operator from using Keyorix
-// as an SSRF proxy against other services on the same private network
-// (including the cloud IMDS endpoint).
-//
-// PostgreSQL's multi-host DSN syntax (host=h1,h2,h3 in key-value form, or
-// h1:5432,h2:5432,h3:5432 in URL form) names several failover hosts, any of
-// which pgconn may actually dial (internal/dynamic/postgres.go's
-// dialPostgres); every one of them is checked here via parseDSNHosts, not
-// just the first.
+// validateAdminDSNHost rejects an admin DSN naming a private or link-local host:
+// every host parseDSNHosts extracts goes through netutil.ValidateAdminDSNHosts
+// (internal/netutil/admindsn_host.go).
 func validateAdminDSNHost(adminDSN string) error {
-	hosts := parseDSNHosts(adminDSN)
-	if len(hosts) == 0 {
-		return nil // unrecognised format — can't extract host
-	}
-	for _, host := range hosts {
-		if err := validateAdminDSNSingleHost(host); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// validateAdminDSNSingleHost applies validateAdminDSNHost's check to one
-// already-extracted host. Literal IPs are checked directly; hostnames are
-// resolved and each returned address is checked. If the hostname cannot be
-// resolved (e.g. the target is in a network segment not reachable from
-// Keyorix at config-register time), the check is skipped for THIS host only —
-// the connection will fail at issue time regardless.
-func validateAdminDSNSingleHost(host string) error {
-	if ip := net.ParseIP(host); ip != nil {
-		if isPrivateIP(ip) {
-			return &DynamicSecretTargetRefusedError{Host: host}
-		}
-		return nil
-	}
-	// net.ParseIP does not accept RFC 4007 zone-ID syntax (e.g. "fe80::1%eth0"), so a
-	// zone-qualified link-local IPv6 literal isn't recognised as a literal IP above and
-	// would otherwise fall straight through to net.LookupHost — which errors on a
-	// zone-qualified address (it isn't a valid DNS query), landing in the "unresolvable,
-	// skip validation" branch below and silently bypassing the blocklist for exactly the
-	// fe80::/10 addresses it names. Strip the zone and retry as a literal IP first.
-	if zoneHost, _, hasZone := strings.Cut(host, "%"); hasZone {
-		if ip := net.ParseIP(zoneHost); ip != nil {
-			if isPrivateIP(ip) {
-				return fmt.Errorf("admin_dsn host %q is a private or link-local address; "+
-					"set dynamic_secrets.insecure_allow_private_network_dynamic_secret_targets: true to allow private-network backends", host)
-			}
-			return nil
-		}
-	}
-	addrs, err := net.LookupHost(host)
-	if err != nil {
-		return nil // unresolvable at register time — actual connection fails at issue time
-	}
-	for _, addr := range addrs {
-		if ip := net.ParseIP(addr); ip != nil && isPrivateIP(ip) {
-			return &DynamicSecretTargetRefusedError{Host: host, ResolvedTo: addr}
-		}
-	}
-	return nil
+	return netutil.ValidateAdminDSNHosts(parseDSNHosts(adminDSN))
 }
 
 // CreateDynamicSecretConfigRequest registers a dynamic-secrets target.
@@ -818,6 +715,10 @@ func (c *KeyorixCore) revokeOrRecordOrphan(ctx context.Context, cfg *models.Dyna
 	}
 }
 
+// errLeaseRowGone is RevokeLease's revocation write matching no lease row: the row
+// was deleted concurrently, after the target drop.
+var errLeaseRowGone = errors.New("no lease row remained to record the revocation")
+
 // RevokeLease revokes a lease on the target and marks it revoked (or
 // revoke_failed if the target drop fails, surfacing it to an operator).
 func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID uint, reason string) error {
@@ -911,42 +812,74 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 		msg = fmt.Sprintf("marked dynamic lease %s revoked locally (reason=%s); the %s credential cannot be invalidated early and remains live until its provider-enforced expiry at %s",
 			lease.LeaseID, reason, cfg.BackendType, lease.ExpiresAt.UTC().Format(time.RFC3339))
 	}
-	// #2406: the target credential IS already dropped (engine.Revoke above
-	// succeeded) -- that cannot be undone, and must not be. But a failed audit
-	// write for a security action this sensitive is itself a gap that must
-	// not be swallowed the way a merely-incidental audit write would be
-	// (emitAudit's normal best-effort contract, unchanged for every other
-	// caller). Record the gap on the lease itself (the same RevokeError field
-	// the target-revoke-failure branch above uses, so it surfaces through the
-	// same existing API/UI path) and return an error, so RevokeLeasesForConfig
-	// -- and the REST/gRPC bulk-revoke response, which already propagates a
-	// non-nil error as a non-2xx/non-OK response -- cannot report a clean,
-	// unconditional success while this lease's audit trail has a hole in it.
-	auditOK := c.writeAuditEventFull(ctx, "dynamic_lease.revoked", uidPtr, nil, &pid, "", msg)
-	if !auditOK {
-		lease.RevokeError = "revoked on target, but the audit record failed to persist — verify manually (see server log)"
+	// The target credential IS already dropped (engine.Revoke above succeeded):
+	// that cannot be undone, and must not be. FIX-AUDIT-OUTAGE-NARROWING-1 (G18,
+	// ADR-112 Amendment 9 rules 2 and 9): a revocation is never failed by the audit
+	// log, so the lease's revocation columns (#2698: those only) and a pending record
+	// of its dynamic_lease.revoked row commit together (commitOwingAudit), and the
+	// row is then appended or left for the backfill. Before, a refused row was
+	// stamped on the lease as an audit gap and failed the call (#2406), which made
+	// RevokeLeasesForConfig and the bulk-revoke handlers report a revocation that
+	// had happened as failed, with no record left to complete the trail.
+	revokedEvent := func() *models.AuditEvent {
+		return buildAuditEvent(ctx, "dynamic_lease.revoked", uidPtr, nil, &pid, "", msg, "")
 	}
-	// #2698: see the revoke-failed branch above — revocation columns only.
-	//
-	// #2836 review: `matched` is checked and fails closed, for the same reason
-	// the !auditOK branch below does. A no-match means the lease row was deleted
-	// concurrently, so this revocation was never recorded anywhere. The target
-	// credential IS dead (engine.Revoke succeeded above), so this is a bookkeeping
-	// hole rather than a live credential — but RevokeLeasesForConfig and the
-	// REST/gRPC bulk-revoke response both turn a nil return into an unconditional
-	// success, and a success report that no stored row corroborates is exactly
-	// what the !auditOK branch exists to prevent.
-	matched, rerr := c.storage.RecordDynamicSecretLeaseRevocation(ctx, lease.LeaseID, lease.Status, lease.RevokeReason, lease.RevokeError, lease.RevokedAt)
-	if rerr != nil {
-		return rerr
+	record := func(st storage.Storage) error {
+		matched, err := st.RecordDynamicSecretLeaseRevocation(ctx, lease.LeaseID, lease.Status, lease.RevokeReason, lease.RevokeError, lease.RevokedAt)
+		if err == nil && !matched {
+			return errLeaseRowGone
+		}
+		return err
 	}
-	if !matched {
-		return fmt.Errorf("lease %s was revoked on target, but no lease row remained to record it (deleted concurrently) — treat as unconfirmed", lease.LeaseID)
-	}
-	if !auditOK {
-		return fmt.Errorf("lease %s revoked on target, but failed to record the audit event — treat as unconfirmed", lease.LeaseID)
+	if err := c.commitOwingAudit(ctx, record, revokedEvent()); err != nil {
+		// A commit whose acknowledgement was lost reports an error although the
+		// revocation and its pending record are durable: read the row back, and owe
+		// nothing more when it records this revocation (a second record would make
+		// the backfill write the row twice).
+		if !errors.Is(err, errLeaseRowGone) && c.leaseRecordsRevocation(ctx, lease) {
+			return nil
+		}
+		// The lease row could not record the revocation, but the target drop above
+		// happened: its row is owed all the same (an effect-free owed write). When the
+		// read-back above failed too, a lost acknowledgement cannot be ruled out, and
+		// the row may then be written twice: a duplicate, never a lost row.
+		c.oweRowOfExternalEffect(ctx, revokedEvent())
+		// #2836 review: a no-match means the lease row was deleted concurrently, so
+		// no lease row records this revocation. RevokeLeasesForConfig and the
+		// REST/gRPC bulk-revoke response turn a nil return into an unconditional
+		// success, so the caller is told.
+		if errors.Is(err, errLeaseRowGone) {
+			return fmt.Errorf("lease %s was revoked on target, but no lease row remained to record it (deleted concurrently) — treat as unconfirmed", lease.LeaseID)
+		}
+		return err
 	}
 	return nil
+}
+
+// oweRowOfExternalEffect owes event for an effect that has already happened outside
+// any transaction of ours (a target credential drop): its pending record commits on
+// its own and the row is appended or left for the backfill. It never fails or panics
+// the caller, whose effect cannot be undone.
+func (c *KeyorixCore) oweRowOfExternalEffect(ctx context.Context, event *models.AuditEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("SECURITY: owing audit event %q after its external effect panicked: %v (%s)", event.EventType, r, event.Description)
+		}
+	}()
+	if err := c.commitOwingAudit(ctx, func(storage.Storage) error { return nil }, event); err != nil {
+		log.Printf("SECURITY: owing audit event %q after its external effect failed: %s (%s)", event.EventType, ports.SanitizeErrorMessage(err), event.Description)
+	}
+}
+
+// leaseRecordsRevocation reports whether the stored lease row already holds the
+// revocation RevokeLease just tried to record (same status, reason and time).
+func (c *KeyorixCore) leaseRecordsRevocation(ctx context.Context, want *models.DynamicSecretLease) bool {
+	got, err := c.storage.GetDynamicSecretLease(context.WithoutCancel(ctx), want.LeaseID)
+	if err != nil || got == nil || got.RevokedAt == nil || want.RevokedAt == nil {
+		return false
+	}
+	return got.Status == want.Status && got.RevokeReason == want.RevokeReason && got.RevokeError == want.RevokeError &&
+		got.RevokedAt.Sub(*want.RevokedAt).Abs() < time.Millisecond
 }
 
 // leaseClockRegressionTolerance bounds how far now may read EARLIER than
@@ -1075,11 +1008,12 @@ func (c *KeyorixCore) RevokeLeasesForConfig(ctx context.Context, configID, userI
 	// RevokeAllLeases handler, dynamic_secret_service.go's gRPC sibling), so
 	// an incident responder's bulk kill-switch call reported a clean 200/OK
 	// even when some leases weren't fully revoked (target drop failed) or
-	// weren't fully CONFIRMED revoked (the target drop succeeded, but its
-	// audit record didn't -- see RevokeLease's own #2406 doc comment).
+	// weren't fully CONFIRMED revoked (the target drop succeeded, but no lease
+	// row remained to record it). A refused audit row no longer counts here:
+	// the row is owed (RevokeLease, FIX-AUDIT-OUTAGE-NARROWING-1 G18).
 	// Mirrors RevokeExpiredLeases' own identical fix above in this same file.
 	if failed > 0 {
-		return revoked, failed, fmt.Errorf("bulk-revoke for config %d: %d of %d attempted lease(s) did not fully complete (target revoke and/or its audit record) — see server log for which", configID, failed, revoked+failed)
+		return revoked, failed, fmt.Errorf("bulk-revoke for config %d: %d of %d attempted lease(s) did not fully complete — see server log for which", configID, failed, revoked+failed)
 	}
 	return revoked, failed, nil
 }

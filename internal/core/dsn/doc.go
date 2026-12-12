@@ -2,9 +2,10 @@
 // secrets): given an admin_dsn string in any of the formats core recognizes
 // (URL, MySQL tcp()/() wrapper, PostgreSQL key-value, Kubernetes JSON blob),
 // extract every host it names. None of it performs I/O — it operates
-// entirely on the caller-supplied string. validateAdminDSNHost
-// (internal/core/dynamic_secrets.go) stays in package core: it calls
-// net.LookupHost for a non-literal host, genuine DNS I/O this package
+// entirely on the caller-supplied string. The host check itself,
+// netutil.ValidateAdminDSNHosts (internal/netutil/admindsn_host.go, called by
+// core's validateAdminDSNHost with ParseDSNHosts' result), stays outside: it
+// calls net.LookupHost for a non-literal host, genuine DNS I/O this package
 // deliberately does not perform.
 //
 // It exists so ParseDSNHosts and its callers can be fuzzed cheaply. Go's

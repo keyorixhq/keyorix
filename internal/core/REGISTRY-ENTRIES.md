@@ -10,6 +10,7 @@ Full explanation: `registry_entries_test.go`.
 | `mfaStepUpPurposeAllowlist` | `guards/mfa_stepup_purpose_allow_entry_<slug>_test.go` (in `internal/core/guards`, next to the guard that reads it) | `registerMFAStepUpPurposeAllow` |
 | `g4FuzzSeedPrograms` (FuzzCrossReplicaInvariants seeds) | `cross_replica_seed_entry_<issue>_test.go` | `registerG4FuzzSeed` |
 | `bestEffortCallAllowlist` (INV-CORE-34 call-site guard) | `guards/besteffort_callsite_allow_entry_<slug>_test.go` (in `internal/core/guards`, next to the guard that reads it) | `registerBestEffortCallAllow` |
+| `legalHoldExemptDeleters` (INV-CORE-legal-hold-place-ordered-against-audit-purge bulk-delete guard) | `guards/legal_hold_exempt_deleter_entry_<slug>_test.go` (in `internal/core/guards`, next to the guard that reads it) | `registerLegalHoldExemptDeleter` |
 | `secretNodesRawSQLAllowlist` (INV-CORE-30 sweep) | `secret_nodes_allow_entry_<slug>_test.go` | `registerSecretNodesRawSQLAllow` |
 | `pendingSeedFix` | `pending_seed_fix_entry_<issue>_test.go` | `registerPendingSeedFix` |
 | `moreRevKinds` (owed kinds of TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost) | `revocation_owed_audit_entry_<slug>_test.go` | `registerRevKind` |

@@ -164,8 +164,8 @@ func (c *KeyorixCore) writeSecretFieldsAudited(ctx context.Context, id uint, fie
 func (c *KeyorixCore) writeMutationAuditTx(ctx context.Context, tx storage.Storage, sink *auditForwardSink, row mutationAuditRow) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: audit event %q for secret %d panicked inside its mutation's transaction: %v -- failing closed, mutation rolled back", row.eventType, row.secretID, r)
-			err = fmt.Errorf("%w: audit write panicked: %v", ErrSecretMutationAuditUnavailable, r)
+			log.Printf("SECURITY: audit event %q for secret %d panicked inside its mutation's transaction: %v -- failing closed, mutation rolled back", row.eventType, row.secretID, panicText(r))
+			err = fmt.Errorf("%w: audit write panicked: %v", ErrSecretMutationAuditUnavailable, panicText(r))
 		}
 	}()
 	t := true

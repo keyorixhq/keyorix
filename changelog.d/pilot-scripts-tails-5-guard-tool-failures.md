@@ -1,0 +1,6 @@
+### Fixed
+- **`scripts/guard-expiry-report.sh` no longer hides a failed check behind an expired row, and no longer reads a crash as "due" (#5326).** A `go test` failure that an expired row does not explain (panic, build or setup failure, an unrelated error line, a failing test without an expired row) now exits 3 and the report lists the failure before the rows. A calendar-invalid `--today` or a malformed `added` date exits 3 with one line naming the value, and any other abort before the verdict exits 3 instead of 1.
+- **Guard scripts no longer read a tool failure as their verdict.** `scripts/ci/check-growth-guards.sh` and `scripts/airgap-dependency-guard.sh` exit 2 with a tool-error message when the measurement or `go list` fails, instead of reporting an outgrown ceiling or a forbidden package. `scripts/cgo-dependency-guard.sh` fails when `git ls-files` fails instead of skipping the Dockerfile lint, and `scripts/ci/check-no-attribution.sh --message-file` refuses an unreadable file instead of reporting it clean.
+
+### Testing
+- New harnesses `scripts/ci/guard-expiry-report-test.sh` and `scripts/ci/tool-failure-verdict-test.sh`, run by `TestGuardExpiryReportScript` and `TestGuardScriptsDoNotReadToolFailureAsVerdict`; `check-no-attribution-test.sh` gains an unreadable-file case.

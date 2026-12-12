@@ -928,8 +928,7 @@ func (c *KeyorixCore) DeprovisionSCIMUser(ctx context.Context, actorID, id uint)
 			}
 			// #2855: revoke the user's PATs too. This path swept sessions only,
 			// unlike every other deprovisioning path (setAccountState's
-			// blocked-state branch, DeleteUser, RevokeUserCredentialsForDeactivation),
-			// all of which revoke both. A surviving PAT is inert while the account
+			// blocked-state branch, DeleteUser), all of which revoke both. A surviving PAT is inert while the account
 			// is deprovisioned — ValidatePATToken re-checks is_active and the
 			// account state — but nothing on the way back revokes it:
 			// ReactivateUser and RestoreUser deliberately revoke nothing, on the

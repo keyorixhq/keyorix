@@ -141,16 +141,24 @@ class EncodingDifferentialTest(unittest.TestCase):
 
 EXPECTED = {
     # case name -> (verdict, set of operations that MUST appear among counterexamples)
+    #
+    # The four "subset" verdicts marked (#3658) used to be "widens". Since #3658 a policy whose
+    # path is narrower than any project/environment scope is no longer migrated as a scope-wide
+    # grant: the regenerated model (c46e01b9d) has "grants": [] and lists the policy under
+    # "unmappable" (path-narrower-than-scope). The widening grant is gone from the model, so the
+    # subset verdict is vacuous (test_subset_cases_are_not_vacuous asserts that); it is not a
+    # solver result that hides a counterexample. PROPOSED (below) re-runs each vacuous case with
+    # a proposed grant, so the solver decides those verdicts too.
     "testbed-approle-migrator": ("widens", {"list", "read_metadata"}),
     "testbed-glob-plus-deny": ("subset", set()),
     "testbed-templated": ("subset", set()),
-    "demo-ci-payments-reader": ("widens", {"read", "list", "read_metadata"}),
+    "demo-ci-payments-reader": ("subset", set()),  # (#3658) was widens
     "demo-finance-batch-job": ("subset", set()),
-    "demo-k8s-deployer": ("widens", {"read", "create", "update"}),
+    "demo-k8s-deployer": ("subset", set()),  # (#3658) was widens
     "journey4-n4-readonly": ("widens", {"list", "read_metadata"}),
     "healthscan-scanner": ("subset", set()),
-    "constructed-exact-path": ("widens", {"read"}),
-    "constructed-metadata-list-only": ("widens", {"read"}),
+    "constructed-exact-path": ("subset", set()),  # (#3658) was widens
+    "constructed-metadata-list-only": ("subset", set()),  # (#3658) was widens
 }
 
 
@@ -186,6 +194,111 @@ class RealCasesTest(unittest.TestCase):
                 model = json.load(f)
             res = vs.check_case(model)
             self.assertEqual(res.vacuous, len(model["grants"]) == 0, name)
+
+
+def _grant(perms, env=11, project=1):
+    return {"permissions": perms, "project_id": project, "environment_id": env,
+            "source_ref": "proposed-by-test"}
+
+
+# The off-scope grant: environment 12 is not the import's environment (11) and not the
+# project-wide 0, so it covers no request. Split mode filters such a grant out in Python
+# (emit_part -> _keyorix_allows_in_scope) and asks the solver nothing, so these variants run
+# in monolithic mode, where the scope logic is in the SMT text and the solver has to prove it.
+OFF_SCOPE =[_grant(["secrets.read", "secrets.write", "secrets.delete"], env=12)]
+
+# Vacuous real cases (no grants since #3658) -> proposed grants that make the verdict depend
+# on the solver. case -> {variant: (import path_prefix override or None, grants, verdict, ops)}.
+# "widens" variants must show the listed ops among the counterexamples.
+PROPOSED = {
+    "constructed-exact-path": {
+        # Vault allows one exact path; a read grant on the whole import reaches every other name.
+        "sat": (None, [_grant(["secrets.read"])], "widens", {"read", "list", "read_metadata"}),
+        "unsat": (None, OFF_SCOPE, "subset", set()),
+    },
+    "constructed-metadata-list-only": {
+        # list is allowed on metadata/team-a/*, read and read_metadata are not.
+        "sat": (None, [_grant(["secrets.read"])], "widens", {"read", "read_metadata"}),
+        "unsat": (None, OFF_SCOPE, "subset", set()),
+    },
+    "demo-ci-payments-reader": {
+        # read on data/payments/* only: everything outside payments/ is out of reach.
+        "sat": (None, [_grant(["secrets.read"])], "widens", {"read"}),
+        "unsat": (None, OFF_SCOPE, "subset", set()),
+    },
+    "demo-finance-batch-job": {
+        # import narrowed to payments/: the read widening left is payments/db, which the
+        # same-path deny rule closes in Vault (and list/read_metadata, which have no rule).
+        "sat": ("payments/", [_grant(["secrets.read"])], "widens", {"read", "list", "read_metadata"}),
+        "unsat": (None, OFF_SCOPE, "subset", set()),
+    },
+    "demo-k8s-deployer": {
+        # Vault gives create and update (not delete) on data/mobile-app/*; with the import
+        # narrowed to mobile-app/ a write grant is covered, a delete grant is not.
+        "sat": ("mobile-app/", [_grant(["secrets.delete"])], "widens", {"delete"}),
+        "unsat": ("mobile-app/", [_grant(["secrets.write"])], "subset", set()),
+    },
+    "healthscan-scanner": {
+        # The scanner's rules are read-only health endpoints: a write grant widens.
+        "sat": (None, [_grant(["secrets.write"])], "widens", {"create", "update"}),
+        "unsat": (None, OFF_SCOPE, "subset", set()),
+    },
+    "testbed-glob-plus-deny": {
+        # secret/data/* read, but the deny on secret/data/org/team-a/* is its own selected rule.
+        "sat": (None, [_grant(["secrets.read"])], "widens", {"read"}),
+        "unsat": (None, OFF_SCOPE, "subset", set()),
+    },
+    "testbed-templated": {
+        # The templated path never matches a literal request: any grant widens.
+        "sat": (None, [_grant(["secrets.read"])], "widens", {"read", "list", "read_metadata"}),
+        "unsat": (None, OFF_SCOPE, "subset", set()),
+    },
+}
+
+
+@unittest.skipIf(shutil.which("z3") is None, "z3 CLI not on PATH")
+class ProposedGrantsTest(unittest.TestCase):
+    """Each vacuous real case, re-run with a proposed grant (sat: widens, unsat: subset).
+
+    The real models stay as generated; only the derived copy gets grants, so EXPECTED keeps
+    describing what the migrator really emits while these cases exercise the solver."""
+
+    @staticmethod
+    def _load(name):
+        with open(os.path.join(CASES, name + ".model.json")) as f:
+            return json.load(f)
+
+    def test_every_vacuous_case_has_both_variants(self):
+        vacuous = sorted(n for n in EXPECTED if not self._load(n)["grants"])
+        self.assertEqual(vacuous, sorted(PROPOSED))
+        for name, variants in PROPOSED.items():
+            self.assertEqual({"sat", "unsat"}, set(variants), name)
+            self.assertEqual("widens", variants["sat"][2], name)
+            self.assertEqual("subset", variants["unsat"][2], name)
+
+    def test_proposed_grants_decide_the_verdict(self):
+        for name, variants in sorted(PROPOSED.items()):
+            for variant, (prefix, grants, verdict, must_ops) in sorted(variants.items()):
+                with self.subTest(case=name, variant=variant):
+                    model = self._load(name)
+                    if prefix is not None:
+                        self.assertEqual(1, len(model["imports"]), name)
+                        model["imports"][0]["path_prefix"] = prefix
+                    model["grants"] = grants
+                    res = vs.check_case(model, mode="monolithic" if grants is OFF_SCOPE else "split")
+                    self.assertFalse(res.vacuous, "a proposed grant must make the case non-vacuous")
+                    # vacuous only counts grants; this is what shows the solver was asked.
+                    self.assertGreater(res.queries, 0, "verdict must come from the solver")
+                    self.assertEqual([], res.unknown_parts, "undecided parts")
+                    self.assertEqual(verdict, res.verdict)
+                    ops = {cx["op"] for cx in res.counterexamples}
+                    self.assertTrue(must_ops <= ops, "missing %s in %s" % (must_ops - ops, ops))
+                    if verdict == "subset":
+                        self.assertEqual([], res.counterexamples)
+                    for cx in res.counterexamples:
+                        self.assertFalse(vs.vault_allows(vs.merge_rules(model["vault_rules"]),
+                                                         cx["vault_path"], cx["capability"]), cx)
+                        self.assertTrue(vs.keyorix_allows(model, cx["op"], cx["mount"], cx["name"]), cx)
 
 
 @unittest.skipIf(shutil.which("z3") is None, "z3 CLI not on PATH")
