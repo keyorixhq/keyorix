@@ -34,7 +34,7 @@ excluded from the counts table, which tracks production packages only.
 | `internal/auditverify` | [internal/auditverify/INVARIANTS.md (fragments 66920613)](../internal/auditverify/INVARIANTS.md) | 33 | 33 | 0 |
 | `internal/backupfmt` | [internal/backupfmt/INVARIANTS.md (fragments d1e932da)](../internal/backupfmt/INVARIANTS.md) | 3 | 3 | 0 |
 | `internal/connect` | [internal/connect/INVARIANTS.md (fragments 7c5196f5)](../internal/connect/INVARIANTS.md) | 3 | 3 | 0 |
-| `internal/core` | [internal/core/INVARIANTS.md (fragments 5c3e6324)](../internal/core/INVARIANTS.md) | 221 | 221 | 0 |
+| `internal/core` | [internal/core/INVARIANTS.md (fragments 8a26631e)](../internal/core/INVARIANTS.md) | 223 | 223 | 0 |
 | `internal/delivery` | [internal/delivery/INVARIANTS.md (fragments c66a2457)](../internal/delivery/INVARIANTS.md) | 1 | 1 | 0 |
 | `internal/encryption` | [internal/encryption/INVARIANTS.md (fragments 1f16f3d5)](../internal/encryption/INVARIANTS.md) | 65 | 65 | 0 |
 | `internal/evidencesink` | [internal/evidencesink/INVARIANTS.md (fragments 785a8f1e)](../internal/evidencesink/INVARIANTS.md) | 1 | 1 | 0 |
