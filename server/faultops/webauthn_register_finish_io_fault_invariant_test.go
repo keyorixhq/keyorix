@@ -65,6 +65,7 @@ type registerFinishSweep struct {
 	reauthKinds     map[ioFaultKind]bool
 	lostPasskeyAcks int
 	lostAckAnswers  []string // label and answer of each committed passkey the client was not told about
+	postgres        bool
 }
 
 func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep {
@@ -76,7 +77,7 @@ func sweepRegisterFinishIOFaults(t *testing.T, swallow bool) registerFinishSweep
 	pool := installIOFaultPool(t, w)
 	op := registerFinishOp(t)
 	ctx := context.Background()
-	res := registerFinishSweep{reauthKinds: map[ioFaultKind]bool{}}
+	res := registerFinishSweep{reauthKinds: map[ioFaultKind]bool{}, postgres: w.db.Dialector.Name() == "postgres"}
 	for k := range numIOFaultKinds {
 		for at := 1; ; at++ {
 			// The op issues more statements on Postgres than on SQLite (the re-auth
@@ -171,8 +172,27 @@ func TestWebAuthnRegisterFinish_IOFaults_LostCommitAckAnswers503(t *testing.T) {
 
 // The pool's planted defect reports a refused write as done: a passkey then
 // commits while its webauthn.registered INSERT never ran.
+//
+// On Postgres that INSERT reads its row back (INSERT ... RETURNING through
+// QueryRow, PERF-AUDIT-LOCK-1), so the swallowed audit INSERT fails the append
+// and the passkey rolls back with it: the plant can no longer commit a passkey
+// without its row there, and must not. The first check must still fire against
+// the plant (a swallowed passkey INSERT next to a committed row).
 func TestWebAuthnRegisterFinish_IOFaults_PlantedAuditSwallowIsCaught(t *testing.T) {
 	res := sweepRegisterFinishIOFaults(t, true)
+	if res.postgres {
+		fired := false
+		for _, v := range res.violations {
+			if strings.Contains(v, "passkey(s) but 0 webauthn.registered") {
+				t.Errorf("Postgres: a swallowed webauthn.registered INSERT committed the passkey without its row: %s", v)
+			}
+			fired = fired || strings.Contains(v, "webauthn.registered row(s) and")
+		}
+		if !fired {
+			t.Fatalf("the first check never fired against the planted swallow; violations: %v", res.violations)
+		}
+		return
+	}
 	for _, v := range res.violations {
 		if strings.Contains(v, "passkey(s) but 0 webauthn.registered") {
 			return

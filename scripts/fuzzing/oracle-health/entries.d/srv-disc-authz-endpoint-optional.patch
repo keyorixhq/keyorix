@@ -1,5 +1,5 @@
 diff --git a/server/wire_sso.go b/server/wire_sso.go
-index 3484831c62..3531a36692 100644
+index 1b5274514..92b210907 100644
 --- a/server/wire_sso.go
 +++ b/server/wire_sso.go
 @@ -94,7 +94,7 @@ func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery,
@@ -10,4 +10,4 @@ index 3484831c62..3531a36692 100644
 +	if d.TokenEndpoint == "" || d.JWKSURI == "" {
  		return nil, fmt.Errorf("discovery document is missing required endpoints")
  	}
- 	if d.Issuer != "" && strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/") {
+ 	// OIDC Discovery 4.3: the issuer is required and must match exactly. A document
