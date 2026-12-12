@@ -107,21 +107,36 @@ func runExportCheckpoint(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("encode checkpoint export: %w", err)
 	}
-	// O_EXCL: each export is a distinct artifact; silently overwriting a
-	// prior export on write-once media would defeat the whole point (and on
-	// GENUINELY write-once media, the OS-level open would fail here anyway
-	// -- this makes that refusal explicit and immediate rather than an
-	// opaque I/O error).
-	f, err := os.OpenFile(exportCheckpointOutput, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- operator-supplied output path, the whole point of this flag
-	if err != nil {
-		if os.IsExist(err) {
-			return fmt.Errorf("--output %q already exists -- each export is a distinct artifact, pick a new path (e.g. include a timestamp)", exportCheckpointOutput)
-		}
-		return fmt.Errorf("create %q: %w", exportCheckpointOutput, err)
+	// Refuse before writing an audit row if the path is taken, so a reused path
+	// leaves no row for an export that never happened; O_EXCL in
+	// writeCheckpointExportFile is the authoritative check.
+	if _, statErr := os.Lstat(exportCheckpointOutput); statErr == nil {
+		return fmt.Errorf("--output %q already exists -- each export is a distinct artifact, pick a new path (e.g. include a timestamp)", exportCheckpointOutput)
 	}
-	defer f.Close() //nolint:errcheck
-	if _, err := f.Write(data); err != nil {
-		return fmt.Errorf("write %q: %w", exportCheckpointOutput, err)
+
+	// The signed chain head leaves the database only once its audit row is
+	// committed (ADR-112 Amendment 9 rule 8), as in the checkpoint-key export:
+	// the row is written first, and a refused row writes no file. Where the row
+	// can only follow the write (no audit chain yet), a refused row removes the
+	// file again.
+	written := false
+	err = runAuditedAdminAction(cfg, "admin.audit_checkpoint_exported",
+		fmt.Sprintf("exported audit checkpoint (chained_events=%d, head_id=%d) to %s", bundle.ChainedEvents, bundle.HeadID, exportCheckpointOutput),
+		func() error {
+			if err := writeCheckpointExportFile(exportCheckpointOutput, data); err != nil {
+				return err
+			}
+			written = true
+			return nil
+		})
+	if err != nil {
+		if written {
+			if rerr := os.Remove(exportCheckpointOutput); rerr != nil && !os.IsNotExist(rerr) {
+				return fmt.Errorf("export-checkpoint: %w; %s could not be removed (%v): delete it, it is an unrecorded export", err, exportCheckpointOutput, rerr)
+			}
+			return fmt.Errorf("export-checkpoint: %w; %s was removed", err, exportCheckpointOutput)
+		}
+		return fmt.Errorf("export-checkpoint: %w", err)
 	}
 
 	fmt.Printf("Exported checkpoint (chained_events=%d, head_id=%d, key_version=%s) to %s\n",
@@ -129,9 +144,31 @@ func runExportCheckpoint(cmd *cobra.Command, args []string) error {
 	fmt.Println("Copy this file to write-once/removable media held OUTSIDE this host, then verify with:")
 	fmt.Printf("  keyorix-server admin verify-audit --anchor %s --checkpoint-key-file <key>\n"+
 		"  (produce <key> with: keyorix-server admin audit export-checkpoint-key --output <key>)\n", exportCheckpointOutput)
+	return nil
+}
 
-	recordAdminAction(cfg, "admin.audit_checkpoint_exported",
-		fmt.Sprintf("exported audit checkpoint (chained_events=%d, head_id=%d) to %s", bundle.ChainedEvents, bundle.HeadID, exportCheckpointOutput), true)
-
+// writeCheckpointExportFile writes data to a new 0600 file at path; on an
+// error nothing is left behind. O_EXCL: each export is a distinct artifact;
+// silently overwriting a prior export on write-once media would defeat the
+// whole point (and on GENUINELY write-once media, the OS-level open would fail
+// here anyway -- this makes that refusal explicit and immediate rather than an
+// opaque I/O error).
+func writeCheckpointExportFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- operator-supplied output path, the whole point of this flag
+	if err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("--output %q already exists -- each export is a distinct artifact, pick a new path (e.g. include a timestamp)", path)
+		}
+		return fmt.Errorf("create %q: %w", path, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("write %q: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("close %q: %w", path, err)
+	}
 	return nil
 }
