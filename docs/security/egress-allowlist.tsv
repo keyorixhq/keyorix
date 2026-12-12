@@ -20,7 +20,6 @@ internal/connect/gcpsm.go	E10	GCP Secret Manager connector (build tag !nogcp)
 internal/connect/hardened_client.go	E10	Shared hardened transport for the Vault and Azure connectors
 internal/connect/vault.go	E10	HashiCorp Vault connector (build tag !novault)
 internal/core/alert_escalation.go	E03	Webhook/Slack POST of an escalated anomaly alert to an admin-created notification channel
-internal/core/dynamic_secrets.go	E13	DNS lookup of an admin-supplied dynamic-secret target host to refuse private addresses
 internal/core/sso.go	E08	OAuth2 code exchange with the configured SSO identity provider; runs on the provider's HTTPClient, the guarded discovery client built in server/wire_sso.go (ssoIdPHTTPClient), and is refused when a provider has none (#4738)
 internal/crypto/awskms/awskms.go	E11	AWS KMS wrap/unwrap of the KEK, key_provider.type aws-kms (build tag !noaws)
 internal/crypto/azurekms/azurekms.go	E11	Azure Key Vault wrap/unwrap of the KEK, key_provider.type azure-kms (build tag !noazure)
@@ -32,6 +31,7 @@ internal/dynamic/gcp.go	E13	GCP IAM credentials dynamic-secret backend (build ta
 internal/dynamic/kubernetes.go	E13	Kubernetes API dynamic-secret backend (build tag !nok8s); explicit api_server dialled through the netutil private-tier guard
 internal/dynamic/mongodb.go	E13	MongoDB dynamic-secret backend
 internal/dynamic/mysql.go	E13	MySQL dynamic-secret backend
+internal/dynamic/nosql_transport.go	E13	Transport policy for the redis and mongodb dynamic-secret engines: parses the admin_dsn (redis.ParseURL for redis, net/url for mongodb, no I/O) to report an option that turns certificate verification off; the engines (redis.go, mongodb.go) open the connection
 internal/dynamic/postgres.go	E13	PostgreSQL dynamic-secret backend
 internal/dynamic/redis.go	E13	Redis dynamic-secret backend
 internal/dynamic/revoke_dsn.go	E13	Revoke-only rewrite of a stored admin_dsn before connecting to the dynamic-secret target
@@ -43,6 +43,7 @@ internal/fuzzutil/resguard/	DEV	Fuzz resource-measurement layer: the air-gap Net
 internal/k8ssync/keyorix_fetcher.go	E14	keyorix-k8s-sync reads secrets from the configured Keyorix server
 internal/k8ssync/rest_sink.go	E14	keyorix-k8s-sync writes Kubernetes Secrets through the in-cluster API server
 internal/mcp/keyorix.go	E17	keyorix-mcp calls the configured Keyorix server
+internal/netutil/admindsn_host.go	E13	DNS lookup of an admin-supplied dynamic-secret target host to refuse private addresses (called from internal/core/dynamic_secrets.go at save)
 internal/netutil/dialer.go	E19	Egress-guarded dialer: resolves and checks a destination configured for E02-E06 before connecting
 internal/netutil/egress.go	E19	Egress-guarded http.Client builder used by the webhook-style sinks
 internal/netutil/mysqlguard.go	E19	Wraps the connection a MySQL dial returns to bound the announced column count; dials through the dialer the caller passes, or a plain net.Dialer when it passes none: internal/dynamic passes the egress-guarded dialer when private networks are disallowed, internal/rotation passes none and so dials without the egress guard (as it did before this wrapper)
