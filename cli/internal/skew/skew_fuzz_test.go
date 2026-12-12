@@ -11,7 +11,10 @@ import (
 // strictSemver matches plain [v]MAJOR.MINOR.PATCH with nothing after it: for such inputs
 // the expected refuse decision is derived below without releasever, so a defect in the
 // comparison cannot hide behind the oracle using the same code.
-var strictSemver = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)$`)
+//
+// SemVer 2.0.0 forbids leading zeros in the numeric parts, so "01.2.3" is not a version:
+// it is garbage and Check fails open on it, exactly like "dev".
+var strictSemver = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // preSemver matches [v]MAJOR.MINOR.PATCH-PRE with a pre-release made of dot-separated
 // non-empty [0-9A-Za-z-] identifiers (no build metadata, no leading-zero numeric parts, so
@@ -22,6 +25,10 @@ var preSemver = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)-((?:0|[1-9][
 // pre-release part; ok is false when s is not of that shape or a numeric part has a
 // leading zero (which releasever rejects).
 func preTriple(s string) (triple [3]int, pre bool, ok bool) {
+	// releasever refuses inputs longer than 256 bytes (garbage, so Check fails open).
+	if len(s) > 256 {
+		return [3]int{}, false, false
+	}
 	m := preSemver.FindStringSubmatch(s)
 	if m == nil {
 		return [3]int{}, false, false

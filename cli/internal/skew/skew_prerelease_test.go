@@ -26,6 +26,7 @@ func TestCheckPrereleaseFloor(t *testing.T) {
 		{"rc CLI on a different major line than the floor: refuse", "0.98.0-rc.1", "1.0.0", true},
 		{"garbage CLI version fails open", "0.98.0-", "0.98.0", false},
 		{"garbage floor fails open", "0.98.0-rc.1", "not-a-version", false},
+		{"leading-zero floor is not a SemVer version and fails open", "0.0.0", "00.0.1", false},
 		{"dev CLI vs rc floor fails open", "dev", "0.98.0-rc.1", false},
 	}
 	for _, tt := range tests {
