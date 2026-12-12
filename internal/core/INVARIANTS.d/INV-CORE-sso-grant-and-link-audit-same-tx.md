@@ -6,7 +6,9 @@
   Amendment 9 rule 1: a widening fails closed). A refused row commits neither: the
   membership is not added and the step fails the reconcile, or `external_id` stays
   empty and the login does not fall through to JIT; either way the login is refused
-  with an error wrapping `ErrMutationAuditUnavailable` (503, rule 5). The link row names
+  with an error wrapping `ErrMutationAuditUnavailable` (rule 5; the OIDC callback and
+  the SAML ACS answer it with a 302 whose fragment carries
+  `MutationAuditUnavailableMessage`, never a 503). The link row names
   the user id and the provider, never the email address or the IdP subject. An
   already-linked identity writes no second link row. Why: the join was a bare
   `storage.AddUserToGroup` and the claim a bare best-effort write; both granted or bound

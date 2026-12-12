@@ -25,6 +25,9 @@ func warnRefusedDynamicAdminDSNs(ctx context.Context, coreService *core.KeyorixC
 	defer besteffort.RunRecover("dynamic_secrets.refused_admin_dsn_warning")()
 	ctx, cancel := context.WithTimeout(ctx, refusedDSNCheckTimeout)
 	defer cancel()
+	if _, err := coreService.LogStoredAdminDSNRefusals(ctx); err != nil {
+		log.Printf("WARNING: dynamic secrets: could not scan stored admin_dsn values for refused options: %v", err)
+	}
 	rep, err := coreService.ListConfigsWithRefusedAdminDSN(ctx)
 	if err != nil {
 		log.Printf("WARNING: dynamic secrets: could not check stored admin_dsn values for refused options: %v", err)
