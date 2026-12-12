@@ -1,0 +1,1 @@
+internal/core/guards/atomicity_guard_widened_test.go	docs/atomicity-exempt.tsv,docs/atomicity-wide-exempt.d/*.tsv,server/admin/*.go,internal/core/**/*.go,!operator/**/*.go	widened atomicity scan: internal/core and its subpackages, the core family dirs, server/admin, both exemption ledgers; operator/ is not walked

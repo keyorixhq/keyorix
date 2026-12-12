@@ -41,6 +41,9 @@ var owedAuditExpectedOwedTypes = map[string]map[string]int{
 	"REST PUT /scim/v2/Users/{id}":    {"scim.user_updated": 1},
 	"REST PATCH /scim/v2/Users/{id}":  {"scim.user_updated": 1},
 	"REST DELETE /scim/v2/Users/{id}": {"scim.user_deprovisioned": 1},
+	// TEST-TAILS-DEC-2 (#5335): a recipient removing itself from a share owes its
+	// share_self_removed row.
+	"REST DELETE /api/v1/secrets/{id}/self-share": {"share_self_removed": 1},
 
 	"REST DELETE /api/v1/user-roles/":                                                   {"role.removed": 1},
 	"REST DELETE /api/v1/environments/{id}":                                             {"environment.deleted": 1},

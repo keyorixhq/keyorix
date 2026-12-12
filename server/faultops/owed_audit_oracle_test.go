@@ -138,6 +138,8 @@ var owedAuditMoreOps = []string{
 	"REST PUT /scim/v2/Users/{id}",
 	"REST PATCH /scim/v2/Users/{id}",
 	"REST DELETE /scim/v2/Users/{id}",
+	// TEST-TAILS-DEC-2 (#5335): a recipient removing itself from a share narrows access.
+	"REST DELETE /api/v1/secrets/{id}/self-share",
 }
 
 // owedAuditScopedOps is the rule's op scope, the single list the rule and its sweep read.

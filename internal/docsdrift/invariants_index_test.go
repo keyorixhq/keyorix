@@ -543,6 +543,60 @@ func TestInvariantsIndexGenerator_Calibration(t *testing.T) {
 	}
 }
 
+// TestInvariantsIndexGenerator_ConcurrentFragmentAddsDoNotMergeCleanly is the
+// #5397 calibration. Two PRs that each add ONE fragment to the same package
+// both regenerate that row from N to N+1; the two edits are byte-identical, so
+// git merges them without a conflict and the merged tree (N+2 fragments) fails
+// TestInvariantsIndexBlockIsGenerated in the merge queue. The row must
+// therefore differ between the two PRs (so the second one gets a textual
+// conflict, resolved by "take main's file, rerun the script"), while editing a
+// fragment's text must not change it (that would add conflicts between PRs that
+// merge fine today). It does not run git: it asserts the property the merge
+// relies on, that the two generated rows are different lines.
+func TestInvariantsIndexGenerator_ConcurrentFragmentAddsDoNotMergeCleanly(t *testing.T) {
+	const frag = "- **INV-A-%s** Guarded. Guard: `TestA`.\n"
+	gen := func(adds map[string]string) string {
+		root := t.TempDir()
+		writeInvFixture(t, root, "docs/INVARIANTS.md", "# Index\n"+invIndexBeginMark+"\n"+invIndexEndMark+"\n")
+		writeInvFixture(t, root, "a/INVARIANTS.md", "# a\n")
+		writeInvFixture(t, root, "a/INVARIANTS.d/INV-A-base.md", fmt.Sprintf(frag, "base"))
+		for name, content := range adds {
+			writeInvFixture(t, root, "a/INVARIANTS.d/INV-A-"+name+".md", content)
+		}
+		if out, code := runInvIndexGen(t, root, nil); code != 0 {
+			t.Fatalf("generate: exit %d: %s", code, out)
+		}
+		for line := range strings.SplitSeq(readInvFixture(t, root, "docs/INVARIANTS.md"), "\n") {
+			if strings.HasPrefix(line, "| `a`") {
+				return line
+			}
+		}
+		t.Fatal("no row for package a")
+		return ""
+	}
+
+	base := gen(nil)
+	prA := gen(map[string]string{"x": fmt.Sprintf(frag, "x")})
+	prB := gen(map[string]string{"y": fmt.Sprintf(frag, "y")})
+
+	if prA == base || prB == base {
+		t.Fatalf("adding a fragment must change the row:\n base %s\n A    %s\n B    %s", base, prA, prB)
+	}
+	if prA == prB {
+		t.Errorf("two PRs adding different fragments wrote the identical row, so git merges them cleanly and the merged tree is stale (#5397):\n%s", prA)
+	}
+	// Same counts, so the only thing separating the rows is the fingerprint:
+	// this is exactly the pre-fix situation.
+	if m := invIndexRowRE.FindStringSubmatch(prA); m == nil || m[2] != "2" {
+		t.Errorf("fixture: PR A row should count 2 invariants: %s", prA)
+	}
+	// Editing a fragment's text keeps the set, so the row must not change.
+	edited := gen(map[string]string{"x": fmt.Sprintf(frag, "x") + "  more words\n"})
+	if edited != prA {
+		t.Errorf("editing a fragment's text changed the row (new conflicts between PRs that merge fine today):\n%s\n%s", prA, edited)
+	}
+}
+
 // TestInvariantsIndexGenerator_RefusesBrokenMarkers: with a missing, duplicated
 // or reversed marker pair the replacement would be ambiguous, so the script
 // exits 2 and leaves the file alone, in both modes.
