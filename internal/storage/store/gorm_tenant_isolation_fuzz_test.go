@@ -26,9 +26,11 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -106,13 +108,18 @@ func (e *isoLeakErr) Error() string {
 
 // pgDivergenceExcused classifies a sqlite/pg error-class divergence on a list call
 // whose free-text filter carries payload. The named EXPECTED-DIFFERENCE class
-// "pg-text-encoding-reject" (KFZ-2026-179) is excused only when PG refused AND the
-// payload itself is invalid for a PG text column (invalid UTF-8 or NUL), judged
-// from the payload by sinkspec.PostgresText, never from PG's error text: a valid
-// payload that PG rejects, or an invalid one that PG accepted, still fails.
+// "pg-text-encoding-reject" (KFZ-2026-179) is excused only when PG refused with a
+// structured *pgconn.PgError of SQLSTATE 22021 (never matched on message text) AND
+// the payload itself is invalid for a PG text column (invalid UTF-8 or NUL), judged
+// from the payload by sinkspec.PostgresText: a valid payload that PG rejects, an
+// invalid one that PG accepted, or an invalid one that drew any other PG error
+// (connection reset, syntax error, timeout) still fails.
 // Only the divergence direction "sqlite accepted, pg refused" is excusable.
 func pgDivergenceExcused(payload string, sErr, pErr error) bool {
 	if sErr != nil || pErr == nil {
+		return false
+	}
+	if pe, ok := errors.AsType[*pgconn.PgError](pErr); !ok || pe.Code != "22021" {
 		return false
 	}
 	o, _ := sinkspec.PostgresText().Classify(sinkspec.Input{Name: payload}, true)
@@ -230,11 +237,13 @@ func FuzzGormListTenantIsolation(f *testing.F) {
 			// a UTF8-encoded PostgreSQL server rejects a bound string that carries an
 			// invalid byte sequence OR an embedded NUL (0x00) with SQLSTATE 22021,
 			// while SQLite tolerates arbitrary bytes and returns a normal (empty)
-			// result. NUL is itself valid UTF-8; the exclusion is judged from the payload
-			// by sinkspec.PostgresText, not from PG's error text. PG
+			// result. NUL is itself valid UTF-8; the exclusion needs BOTH a payload that
+			// sinkspec.PostgresText calls invalid AND a structured *pgconn.PgError with
+			// SQLSTATE 22021 (never PG's error text). PG
 			// fails CLOSED (errors, returns no rows), so tenant isolation is
 			// unaffected — assertOnlyProject ran unconditionally on both backends
-			// above. Any OTHER error-class divergence still fails. See
+			// above. Any OTHER error-class divergence still fails, including an
+			// invalid payload that drew a different PG error. See
 			// gorm_identifier_EXPECTED_DIFFERENCE.md.
 			if (sErr == nil) != (pErr == nil) && !pgDivergenceExcused(payload, sErr, pErr) {
 				t.Fatalf("DIFF: NEW error-class divergence listing project %d with payload=%q: sqliteErr=%v pgErr=%v",
