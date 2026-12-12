@@ -66,11 +66,15 @@ func pgxResguardProbe(f *testing.F, budgetPath string) (*resguard.Probe, resguar
 // the warm-calibrated budgets never saw: FuzzPgxSSLNegotiation failed on its
 // 1-byte seed at 241 KB against a 77 KB budget. Calibration warms the same way, so
 // the budget and the measurement agree on what "one input's cost" includes.
+// The first 'S' input also pays crypto/tls one-time initialisation (~35 KB), so the
+// warm-up drives a TLS-starting seed too: in a cold fuzz worker seed#2
+// ("S\x16\x03\x03\x00\x00") was the first TLS input and failed at 322 KB against 287 KB.
 var pgxWarmOnce sync.Once
 
 func pgxWarm(t *testing.T) {
 	pgxWarmOnce.Do(func() {
 		drivePgxSSL(t, pgxBenignSSL[0])
+		drivePgxSSL(t, pgxBenignSSL[3])
 		drivePgxHandshake(t, pgxBenignHandshake[0])
 	})
 }
