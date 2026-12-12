@@ -6,7 +6,6 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/dsn"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
-	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -42,18 +41,20 @@ func (c *KeyorixCore) checkAdminDSNTransportOnSave(backendType, adminDSN string)
 		return nil, nil
 	}
 	if !c.dynamicAllowInsecureTransport {
-		return nil, transportRefusal(w)
+		return nil, transportRefusal(w, ErrValidation)
 	}
 	return w, nil
 }
 
-// transportRefusal is the error for an admin_dsn the policy refuses. A DSN with no
-// TLS at all gets netutil.Guard.RequireTLS's text, exactly what connect says, typed
-// as a validation error so the API client sees it (HTTP 400); anything else is the
-// ForbiddenOptionError.
-func transportRefusal(w *dsn.TransportWeakness) error {
+// transportRefusal is the error for an admin_dsn the policy refuses: the
+// ForbiddenOptionError, which names the option and the fix but no host, so the API
+// client sees it. A DSN with no TLS at all (redis://, mongodb:// without tls=true)
+// is also typed by kind, which the other weaknesses never were: ErrValidation at
+// save (HTTP 400), ErrDynamicSecretPrecondition at issue, where the stored config
+// is at fault and only its admin can replace it (HTTP 409).
+func transportRefusal(w *dsn.TransportWeakness, kind error) error {
 	if w.NoTLS {
-		return validationError(netutil.Guard{InsecureTransportKey: dsn.TransportPolicyKey}.RequireTLS(false, w.Context, w.Target))
+		return refuseAs(kind, w.Refusal())
 	}
 	return w.Refusal()
 }
@@ -88,7 +89,7 @@ func (c *KeyorixCore) checkAdminDSNTransportOnIssue(ctx context.Context, engine 
 	}
 	grace := c.storedTransportGrace(w)
 	if !c.dynamicAllowInsecureTransport && !grace {
-		return transportRefusal(w)
+		return transportRefusal(w, ErrDynamicSecretPrecondition)
 	}
 	why := "allowed by " + dsn.TransportPolicyKey
 	if !c.dynamicAllowInsecureTransport {

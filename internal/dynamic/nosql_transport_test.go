@@ -43,20 +43,22 @@ func TestNoSQLTransportWeakness_Plaintext(t *testing.T) {
 		e interface {
 			AdminDSNTransportWeakness(string) *dsn.TransportWeakness
 		}
-		dsn, backend, ctx, host string
+		dsn, backend string
 	}{
-		{&RedisEngine{}, "redis://u:pw@203.0.113.10:6379/0", "redis", "redis admin_dsn", "203.0.113.10:6379"},
-		{&MongoEngine{}, "mongodb://u:pw@db.example.com:27017/admin", "mongodb", "mongodb admin_dsn", "db.example.com"},
-		{&MongoEngine{}, "mongodb://u:pw@db.example.com/?tls=false", "mongodb", "mongodb admin_dsn", "db.example.com"},
-		{&MongoEngine{}, "mongodb+srv://u:pw@cluster.example.com/?ssl=false", "mongodb", "mongodb admin_dsn", "cluster.example.com"},
+		{&RedisEngine{}, "redis://u:pw@203.0.113.10:6379/0", "redis"},
+		{&MongoEngine{}, "mongodb://u:pw@db.example.com:27017/admin", "mongodb"},
+		{&MongoEngine{}, "mongodb://u:pw@db.example.com/?tls=false", "mongodb"},
+		{&MongoEngine{}, "mongodb+srv://u:pw@cluster.example.com/?ssl=false", "mongodb"},
 	} {
 		w := tc.e.AdminDSNTransportWeakness(tc.dsn)
 		require.NotNil(t, w, tc.dsn)
 		assert.True(t, w.NoTLS && w.Plaintext, tc.dsn)
 		assert.Equal(t, tc.backend, w.Backend)
-		assert.Equal(t, tc.ctx, w.Context)
-		assert.Equal(t, tc.host, w.Target)
-		assert.NotContains(t, w.Option+w.Context+w.Target, "pw")
+		refusal := w.Refusal().Error()
+		assert.Contains(t, refusal, "without TLS")
+		for _, leak := range []string{"pw", "203.0.113.10", "example.com"} {
+			assert.NotContains(t, refusal, leak, "the refusal names no credential or host")
+		}
 	}
 	for _, tc := range []struct {
 		e interface {

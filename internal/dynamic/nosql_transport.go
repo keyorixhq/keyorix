@@ -16,9 +16,9 @@ import (
 // through ports.DynamicAdminDSNTransportInspector lets core refuse it when the
 // admin_dsn is saved (DSN-EGRESS-TAILS-1, N1-T04 / C4-T05), instead of storing a
 // config that can never issue. Neither check does any I/O. A DSN without TLS at
-// all (redis://, mongodb:// without tls=true) is reported too, with the strings
-// netutil.Guard.RequireTLS names at connect (DSN-SAVE-TAILS-2), so a save is
-// refused with the connect path's own text.
+// all (redis://, mongodb:// without tls=true) is reported too (NoTLS), so a save
+// is refused where connect would refuse it with netutil.Guard.RequireTLS
+// (DSN-SAVE-TAILS-2).
 
 // AdminDSNTransportWeakness implements ports.DynamicAdminDSNTransportInspector for
 // redis. It parses adminDSN with redis.ParseURL as connectRedisTracked does and
@@ -29,8 +29,7 @@ func (e *RedisEngine) AdminDSNTransportWeakness(adminDSN string) *dsn.TransportW
 		return nil
 	}
 	if opts.TLSConfig == nil {
-		return &dsn.TransportWeakness{Backend: "redis", Option: "no TLS (redis://)", Plaintext: true,
-			NoTLS: true, Context: "redis admin_dsn", Target: opts.Addr}
+		return &dsn.TransportWeakness{Backend: "redis", Option: "no TLS (redis://)", Plaintext: true, NoTLS: true}
 	}
 	if !opts.TLSConfig.InsecureSkipVerify {
 		return nil
@@ -64,8 +63,7 @@ func (e *MongoEngine) AdminDSNTransportWeakness(adminDSN string) *dsn.TransportW
 	// No TLS at all: connectMongoTracked refuses it with RequireTLS, on this same
 	// reading of the URI (mongoTLSEnabled).
 	if u, err := url.Parse(adminDSN); err == nil && !mongoTLSEnabled(u) {
-		return &dsn.TransportWeakness{Backend: "mongodb", Option: "no TLS (tls=true missing)", Plaintext: true,
-			NoTLS: true, Context: "mongodb admin_dsn", Target: u.Hostname()}
+		return &dsn.TransportWeakness{Backend: "mongodb", Option: "no TLS (tls=true missing)", Plaintext: true, NoTLS: true}
 	}
 	return nil
 }
