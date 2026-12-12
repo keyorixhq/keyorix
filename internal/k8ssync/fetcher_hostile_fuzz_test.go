@@ -71,9 +71,9 @@ func errCauses(err error) string {
 }
 
 type fetchObs struct {
-	mu        sync.Mutex
+	mu          sync.Mutex
 	lookupEnvID []string
-	valueIDs  []string
+	valueIDs    []string
 }
 
 func fetcherHostileRoutes(o *fetchObs) []hostile.Route {
@@ -209,7 +209,7 @@ func FuzzKeyorixFetcherHostileServer(f *testing.F) {
 		{Route: 1, Ops: []hostile.Op{{Code: 6, A: 7, B: 14}}},        // field -> canary string
 		{Route: 1, Status: 13}, {Route: 1, Status: 14}, {Route: 1, Status: 18}, // 404, 409, 503 on by-name
 		{Route: 1, Redir: 1}, {Route: 1, Redir: 3}, {Route: 1, Frame: 3}, {Route: 1, Fault: 2}, {Route: 1, Trunc: 20},
-		{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 14}}},        // env ID -> canary
+		{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 14}}}, // env ID -> canary
 		{Route: 2, Redir: 3}, {Route: 2, Redir: 1}, {Route: 2, Frame: 3},
 		{Route: 2, Fault: 2}, {Route: 2, Enc: 2}, {Route: 2, Trunc: 20}, {Route: 1, Status: 16},
 	} {
