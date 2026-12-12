@@ -37,17 +37,22 @@ type firstRunKeyFile struct {
 	mk   func(dir string, store keyFileStore) KeyProvider
 }
 
-var firstRunKeyFiles = []firstRunKeyFile{
-	{"kms", "kek.kms", func(dir string, store keyFileStore) KeyProvider {
-		p := NewKMSKeyProvider(&fakeKMS{tag: "cmk-A"}, "aws-kms", dir, "kek.kms")
-		p.store = store
-		return p
-	}},
-	{"password", "kek.salt", func(dir string, store keyFileStore) KeyProvider {
-		p := NewPasswordKeyProviderWithIterations("first-run-passphrase", dir, "kek.salt", 1000)
-		p.store = store
-		return p
-	}},
+// A function, not a package-level var: a var initializer runs in every test of
+// the package, and the MQ testreach lever then treats the file-touching
+// constructors below as reaching every changed input.
+func firstRunKeyFiles() []firstRunKeyFile {
+	return []firstRunKeyFile{
+		{"kms", "kek.kms", func(dir string, store keyFileStore) KeyProvider {
+			p := NewKMSKeyProvider(&fakeKMS{tag: "cmk-A"}, "aws-kms", dir, "kek.kms")
+			p.store = store
+			return p
+		}},
+		{"password", "kek.salt", func(dir string, store keyFileStore) KeyProvider {
+			p := NewPasswordKeyProviderWithIterations("first-run-passphrase", dir, "kek.salt", 1000)
+			p.store = store
+			return p
+		}},
+	}
 }
 
 // runFirstKEK runs one first-start KEK() against store and reports whether it
@@ -71,7 +76,7 @@ func runFirstKEK(p KeyProvider) (kek []byte, err error, died bool) {
 // never a torn one; the next start comes up with no operator step and every
 // later start derives the same KEK; no staging file is left behind.
 func TestFirstRunKeyFile_FaultLeavesNoTornFile(t *testing.T) {
-	for _, kf := range firstRunKeyFiles {
+	for _, kf := range firstRunKeyFiles() {
 		for _, f := range keyFileFaults {
 			t.Run(kf.name+"/"+keyFileFaultName(f), func(t *testing.T) {
 				dir := t.TempDir()

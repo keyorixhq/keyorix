@@ -20,16 +20,23 @@ const (
 	envFsizeChildKind = "KEYORIX_TEST_FSIZE_CHILD_KIND"
 )
 
-var tornWriteProviders = map[string]struct {
+// A function, not a package-level var (see firstRunKeyFiles): a var initializer
+// runs in every test of the package and defeats the MQ testreach narrowing.
+func tornWriteProviders() map[string]struct {
 	file string
 	mk   func(dir string) KeyProvider
-}{
-	"kms": {"kek.kms", func(dir string) KeyProvider {
-		return NewKMSKeyProvider(&fakeKMS{tag: "cmk-A"}, "aws-kms", dir, "kek.kms")
-	}},
-	"password": {"kek.salt", func(dir string) KeyProvider {
-		return NewPasswordKeyProviderWithIterations("first-run-passphrase", dir, "kek.salt", 1000)
-	}},
+} {
+	return map[string]struct {
+		file string
+		mk   func(dir string) KeyProvider
+	}{
+		"kms": {"kek.kms", func(dir string) KeyProvider {
+			return NewKMSKeyProvider(&fakeKMS{tag: "cmk-A"}, "aws-kms", dir, "kek.kms")
+		}},
+		"password": {"kek.salt", func(dir string) KeyProvider {
+			return NewPasswordKeyProviderWithIterations("first-run-passphrase", dir, "kek.salt", 1000)
+		}},
+	}
 }
 
 // TestFirstRunKeyFile_TornWriteNextStartRecovers (KEY-HYGIENE-1 F10): the
@@ -45,7 +52,7 @@ func TestFirstRunKeyFile_TornWriteNextStartRecovers(t *testing.T) {
 	}
 	for _, kind := range []string{"kms", "password"} {
 		t.Run(kind, func(t *testing.T) {
-			kf := tornWriteProviders[kind]
+			kf := tornWriteProviders()[kind]
 			dir := t.TempDir()
 			cmd := exec.Command(os.Args[0], "-test.run=^TestFirstRunKeyFile_TornWriteNextStartRecovers$", "-test.count=1", "-test.v")
 			cmd.Env = append(os.Environ(), envFsizeChildDir+"="+dir, envFsizeChildKind+"="+kind)
@@ -77,7 +84,7 @@ func tornFirstWriteChild(t *testing.T, dir, kind string) {
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 7, Max: old.Max}); err != nil {
 		t.Fatalf("setrlimit: %v", err)
 	}
-	_, err := tornWriteProviders[kind].mk(dir).KEK()
+	_, err := tornWriteProviders()[kind].mk(dir).KEK()
 	if rerr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); rerr != nil {
 		t.Fatalf("restore rlimit: %v", rerr)
 	}
