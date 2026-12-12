@@ -171,6 +171,7 @@ func TestAssignGroupRoleWithExpiry_Success(t *testing.T) {
 	ms := new(MockStorage)
 	role := &models.Role{ID: 2, Name: "viewer"} // actorID 0, actorIsMachine false → trusted system pseudo-actor, ceiling skipped
 	ms.On("GetRole", mock.Anything, uint(2)).Return(role, nil)
+	ms.On("GetGroup", mock.Anything, uint(1)).Return(&models.Group{ID: 1, Name: "g"}, nil) // F-GRANT-1 existence check
 	// requireGroupGrantNoSoDViolation: ListSoDPolicies stub returns nil → OK
 	ms.On("GetRole", mock.Anything, uint(2)).Return(&models.Role{ID: 2, Name: "test-role-2", AssignableScope: models.RoleAssignableAny}, nil).Maybe() // #3546 role-scope check
 	ms.On("AssignRoleToGroupWithExpiry", mock.Anything, uint(1), uint(2), mock.AnythingOfType("rules.Scope"), mock.AnythingOfType("time.Time")).Return(nil)

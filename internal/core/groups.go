@@ -151,26 +151,34 @@ func (c *KeyorixCore) deleteGroupGuarded(ctx context.Context, id uint, audit fun
 		return guardLastProjectAdminGroupDeleteOn(ctx, st, id)
 	}
 	err := c.withGroupProjectAdminGuardLocks(ctx, id, guard, func(ctx context.Context, fence txFence) error {
-		var gerr error
-		group, gerr = c.storage.GetGroup(ctx, id)
-		if gerr != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), gerr)
-		}
-		if err := guard(ctx, c.storage); err != nil {
-			return err
-		}
-		var merr error
-		settle, merr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-			if err := fence(ctx, tx); err != nil {
+		// GRANT-GROUP-LOCK-1: the group's sod-grant key, innermost (it ranks after
+		// the guard keys in storage.NamedLockOrder). A group grant holds it while
+		// it reads the group and writes (grantGroupRoleAudited), so a delete
+		// either commits before that read, which then refuses, or waits until the
+		// grant has committed. Without it the delete ran between a grant's check
+		// and its write.
+		return c.storage.WithNamedLock(ctx, sodGrantLockKey("group", id), func(ctx context.Context) error {
+			var gerr error
+			group, gerr = c.storage.GetGroup(ctx, id)
+			if gerr != nil {
+				return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), gerr)
+			}
+			if err := guard(ctx, c.storage); err != nil {
 				return err
 			}
-			if err := tx.DeleteGroup(ctx, id); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
-			}
-			audit(tgt, group)
-			return nil
+			var merr error
+			settle, merr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+				if err := fence(ctx, tx); err != nil {
+					return err
+				}
+				if err := tx.DeleteGroup(ctx, id); err != nil {
+					return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+				}
+				audit(tgt, group)
+				return nil
+			})
+			return merr
 		})
-		return merr
 	})
 	// settle is set only once the delete has committed; the guard locks are released.
 	if settle != nil {

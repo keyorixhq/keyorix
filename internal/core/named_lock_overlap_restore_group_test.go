@@ -9,9 +9,15 @@
 //
 // Holder A (actor 98, roles.assign but no admin role) restores soft-deleted
 // group 40, which holds no role; its lock is lost after its ceiling check
-// passed, holder B (another replica, actor 99, an administrator) grants group
-// 40 the admin role with an expiry (the storage write does not check the
-// group's soft-delete state) and commits, then A restores. A must be refused.
+// passed, holder B (another replica) grants group 40 the admin role with an
+// expiry and commits, then A restores. A must be refused.
+//
+// Since F-GRANT-1 core refuses a grant to a soft-deleted group, so a current
+// replica cannot be holder B. B writes through storage directly instead (the
+// storage write does not check the group's soft-delete state): an older replica
+// during a rolling upgrade, or any future grant path without the check. A's
+// in-transaction ceiling re-check is what this test guards, and it must still
+// refuse.
 package core_test
 
 import (
@@ -48,9 +54,9 @@ func TestNamedLockOverlap_RestoreGroup_CeilingSeesConcurrentAdminGrant(t *testin
 	require.NoError(t, db.Create(&group).Error)
 	require.NoError(t, db.Delete(&group).Error) // soft delete
 
-	replicaB := core.NewKeyorixCore(store.NewLocalStorage(db))
+	replicaB := store.NewLocalStorage(db)
 	overlap := newLockLossOverlap(t, "sod-grant:group:40", func(ctx context.Context) error {
-		return replicaB.AssignGroupRoleWithExpiry(ctx, 99, 40, 9, core.Scope{}, time.Now().Add(time.Hour), false)
+		return replicaB.AssignRoleToGroupWithExpiry(ctx, 40, 9, core.Scope{}, time.Now().Add(time.Hour))
 	})
 	replicaA := core.NewKeyorixCore(overlap.store(store.NewLocalStorage(db)))
 
@@ -58,7 +64,7 @@ func TestNamedLockOverlap_RestoreGroup_CeilingSeesConcurrentAdminGrant(t *testin
 	t.Logf("holder A: %v; holder B: %v", errA, overlap.secondErr)
 	overlap.requireFired()
 
-	require.NoError(t, overlap.secondErr, "holder B, an administrator, may grant the admin role")
+	require.NoError(t, overlap.secondErr, "holder B's storage write of the admin role must commit")
 	var live int64
 	require.NoError(t, db.Model(&models.Group{}).Where("id = 40").Count(&live).Error)
 	require.Zero(t, live,
