@@ -74,9 +74,12 @@ func (c *KeyorixCore) SetAuditAnchorPublisher(p ports.AuditAnchorPublisher) {
 // AuditAnchorPublicationEnabled reports whether a publisher is wired.
 func (c *KeyorixCore) AuditAnchorPublicationEnabled() bool { return c.auditAnchors != nil }
 
-func auditAnchorOf(cp *models.AuditCheckpoint) ports.AuditAnchor {
+// auditAnchorOf is the published form of cp, a checkpoint signed under this
+// process's binding (and so its deployment id).
+func (c *KeyorixCore) auditAnchorOf(cp *models.AuditCheckpoint) ports.AuditAnchor {
 	return ports.AuditAnchor{ChainedEvents: cp.ChainedEvents, HeadID: cp.HeadID, HeadHash: cp.HeadHash,
-		KeyVersion: cp.KeyVersion, Signature: cp.Signature, AnchorToken: cp.AnchorToken, AnchorProvider: cp.AnchorProvider}
+		KeyVersion: cp.KeyVersion, Signature: cp.Signature, AnchorToken: cp.AnchorToken, AnchorProvider: cp.AnchorProvider,
+		DeploymentID: c.sealBinding().DeploymentID}
 }
 
 // publishAuditAnchor publishes cp, a checkpoint this process just committed.
@@ -108,7 +111,7 @@ func (c *KeyorixCore) publishAuditAnchorResult(ctx context.Context, cp *models.A
 			cp.ID, ap.pub.Dir(), broken)
 		return "", fmt.Errorf("not published while the directory reads BROKEN (%s)", broken)
 	}
-	path, err := ap.pub.PublishAuditAnchor(ctx, auditAnchorOf(cp))
+	path, err := ap.pub.PublishAuditAnchor(ctx, c.auditAnchorOf(cp))
 	ap.mu.Lock()
 	defer ap.mu.Unlock()
 	if err != nil {
@@ -284,7 +287,7 @@ func (c *KeyorixCore) PublishAuditAnchorCatchUp(ctx context.Context) (*models.Au
 			log.Printf("audit anchor: catch-up skipped: the latest checkpoint #%d does not authenticate under the current key and seal list (the next checkpoint write publishes)", latest.ID)
 			return nil
 		}
-		exists, err := ap.pub.AnchorPublished(ctx, auditAnchorOf(latest))
+		exists, err := ap.pub.AnchorPublished(ctx, c.auditAnchorOf(latest))
 		if err != nil {
 			return fmt.Errorf("look for the anchor of checkpoint #%d in %s: %w", latest.ID, ap.pub.Dir(), err)
 		}
