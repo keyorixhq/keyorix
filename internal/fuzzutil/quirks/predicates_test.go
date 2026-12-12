@@ -148,3 +148,66 @@ func TestQPStaleCRLineBreaks_Fixtures(t *testing.T) {
 	assert.Equal(t, "a\r\nb", QPStaleCRLineBreaks("a\rb"), "a lone CR is a line break")
 	assert.Equal(t, "a\r\n\r\nb", QPStaleCRLineBreaks("a\n\nb"), "LF alone is a line break")
 }
+
+// TestJWTSignatureSpareBitsRespelling_Positive: KFZ-2026-174 shape, built from
+// parts: the same header and payload and a signature whose last character differs
+// in its spare bits only.
+func TestJWTSignatureSpareBitsRespelling_Positive(t *testing.T) {
+	t.Parallel()
+	hp := "aGVhZGVy" + "." + "cGF5bG9hZA"
+	sig := strings.Repeat("A", 85) // 85 characters carry 510 bits of 512: 86 would be the ES256 length
+	want := hp + "." + strings.Repeat("A", 85) + "A"
+	got := hp + "." + strings.Repeat("A", 85) + "B" // low spare bit set
+	assert.NotEqual(t, want, got)
+	assert.True(t, JWTSignatureSpareBitsRespelling(got, want), "a spare-bit respelling of the same signature bytes")
+	assert.True(t, JWTSignatureSpareBitsRespelling(want, want), "identical tokens")
+	_ = sig
+}
+
+func TestJWTSignatureSpareBitsRespelling_Negatives(t *testing.T) {
+	t.Parallel()
+	hp := "aGVhZGVy" + "." + "cGF5bG9hZA"
+	base := strings.Repeat("A", 85)
+	want := hp + "." + base + "A"
+	for name, got := range map[string]string{
+		"a real bit of the signature changed":    hp + "." + base[:40] + "B" + base[41:] + "A",
+		"the last character carries a real bit":  hp + "." + strings.Repeat("A", 85) + "g",
+		"payload changed":                        "aGVhZGVy.cGF5bG9hZB." + base + "A",
+		"header changed":                         "aGVhZGVz.cGF5bG9hZA." + base + "A",
+		"signature one character longer":         hp + "." + base + "AA",
+		"signature one character shorter":        hp + "." + base[:84] + "A",
+		"line break inside the signature":        hp + "." + base[:40] + "\n" + base[41:] + "A",
+		"line break replaces the last character": hp + "." + base + "\n",
+		"two segments only":                      "aGVhZGVy.cGF5bG9hZA",
+		"not base64url":                          hp + "." + base[:84] + "!A",
+		"empty":                                  "",
+		"whole-group length has no spare bits":   hp + "." + strings.Repeat("A", 84) + "." + "x",
+	} {
+		assert.False(t, JWTSignatureSpareBitsRespelling(got, want), "%s must not be waived", name)
+	}
+	// 84 characters = 21 whole groups: no spare bits, so a last-character change is a real change.
+	w84, g84 := hp+"."+strings.Repeat("A", 84), hp+"."+strings.Repeat("A", 83)+"B"
+	assert.False(t, JWTSignatureSpareBitsRespelling(g84, w84), "a signature of whole 4-character groups has no spare bits")
+}
+
+// TestStdlibURLReparseDrift_Positive: KFZ-2026-212 shape from parts.
+func TestStdlibURLReparseDrift_Positive(t *testing.T) {
+	t.Parallel()
+	assert.True(t, StdlibURLReparseDrift("/"+"%2F"+" 0"), "slash pair, escaped slash, raw space: the serialisation reads as an (invalid) authority")
+}
+
+func TestStdlibURLReparseDrift_Negatives(t *testing.T) {
+	t.Parallel()
+	for name, s := range map[string]string{
+		"empty":                              "",
+		"plain relative path":                "/a/b",
+		"escaped slash without a raw space":  "/" + "%2F" + "0",
+		"otpauth URL with the same path":     "otpauth://totp//%2F 0?secret=JBSWY3DPEHPK3PXP",
+		"otpauth URL":                        "otpauth://totp/Keyorix:alice?secret=JBSWY3DPEHPK3PXP",
+		"scheme and host with the raw space": "https://example.test//%2F 0",
+		"unparseable":                        "%zz",
+		"single slash, raw space":            "/a b",
+	} {
+		assert.False(t, StdlibURLReparseDrift(s), "%s must not be waived", name)
+	}
+}
