@@ -1,10 +1,10 @@
 diff --git a/internal/auditverify/checkpoint.go b/internal/auditverify/checkpoint.go
-index 1cc6ed4f8..be0ca4075 100644
+index a697cd1cf..501c9b19e 100644
 --- a/internal/auditverify/checkpoint.go
 +++ b/internal/auditverify/checkpoint.go
-@@ -114,7 +114,7 @@ func ParseHighWater(val string) (cp *Checkpoint, sig string, ok bool) {
- 	seals, digest := 0, ""
- 	if len(parts) == 8 && parts[0] == "v2" {
+@@ -144,7 +144,7 @@ func ParseHighWater(val string) (cp *Checkpoint, sig string, ok bool) {
+ 		parts = append([]string{"v1"}, parts[4:]...)
+ 	} else if len(parts) == 8 && parts[0] == "v2" {
  		n, err := strconv.Atoi(parts[1])
 -		if err != nil || n < 1 || parts[2] == "" {
 +		if err != nil || n < 0 || parts[2] == "" {
