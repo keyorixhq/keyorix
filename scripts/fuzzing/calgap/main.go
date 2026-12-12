@@ -265,7 +265,7 @@ func stageCorpus(pkgDir, fn, src string) (func(), error) {
 		}
 		name := filepath.Join(dst, "calgap-"+d.Name())
 		staged = append(staged, name)
-		return os.WriteFile(name, b, 0o600)
+		return os.WriteFile(name, b, 0o600) // #nosec G703 -- d.Name() is a base name joined under the harness's own testdata dir
 	})
 	if err != nil {
 		cleanup()
