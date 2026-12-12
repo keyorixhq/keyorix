@@ -12,7 +12,7 @@ import (
 // V7 egress parity F2: the notification-channel guard used a hand-rolled stdlib
 // check that did not cover RFC-6598 CGNAT 100.64.0.0/10 (Alibaba Cloud IMDS
 // 100.100.100.200). isChannelDisallowedIP now delegates to
-// netutil.IsPrivateOrLinkLocal. FuzzSSRFGuardDifferential only checks that
+// netutil.IsPrivateOrLinkLocal. FuzzSSRFGuardDifferential (internal/netutil) only checks that
 // encodings agree with the raw form, so it stays green on a revert; this test
 // pins the refusal itself, at the classifier and at validateWebhookURL (literal
 // and resolved hostname).
