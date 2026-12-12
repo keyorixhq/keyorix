@@ -65,7 +65,9 @@ func TestFirstRunKeyFile_TornWriteNextStartRecovers(t *testing.T) {
 
 // tornFirstWriteChild runs the first start with RLIMIT_FSIZE at 7 bytes.
 // SIGXFSZ is ignored (its default action kills the process), so the write
-// returns EFBIG instead.
+// returns EFBIG instead. The old limit is restored before the child returns:
+// the child still writes files at exit (the coverage meta and counter files
+// of a -cover run), and those must not hit the 7-byte limit.
 func tornFirstWriteChild(t *testing.T, dir, kind string) {
 	signal.Ignore(syscall.SIGXFSZ)
 	var old syscall.Rlimit
@@ -76,6 +78,9 @@ func tornFirstWriteChild(t *testing.T, dir, kind string) {
 		t.Fatalf("setrlimit: %v", err)
 	}
 	_, err := tornWriteProviders[kind].mk(dir).KEK()
+	if rerr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); rerr != nil {
+		t.Fatalf("restore rlimit: %v", rerr)
+	}
 	if err == nil {
 		t.Fatal("the first start did not report the torn write")
 	}
