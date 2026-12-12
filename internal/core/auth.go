@@ -809,7 +809,7 @@ func ensureFamilyID(existing string) (string, error) {
 
 // EventSessionReuseFamilyRevokeFailed fires when handleSessionReuse's
 // DeleteSessionsByFamily call itself fails: unlike the deactivation-cleanup
-// case (RevokeUserCredentialsForDeactivation, UpdateUser), there is no
+// case (UpdateUser), there is no
 // independent gate protecting a live sibling session here — the account is
 // still active, this function exists specifically because reuse of an
 // already-rotated token was detected (a suspected-compromise signal) — so a

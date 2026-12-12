@@ -24,6 +24,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -143,18 +144,58 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 	}
 	// Every session, the caller's included (keepID 0): the setup session must not
 	// survive, and no other session of this account predates the setup.
-	outcome := "every session was revoked and the next login requires the second factor"
-	// post-commit-purge: no state change rides on it, and a survivor is setup-only, refused on every endpoint
-	if err := c.deleteSessionsForUserAndEvict(ctx, userID, 0, ""); err != nil {
-		// deleteSessionsForUserAndEvict has logged and audited the failure
-		// (EventSessionRevocationFailed). The surviving session is still
-		// setup-only and owes nothing, which both transports refuse with a
-		// re-authentication answer (HTTP EnforceAccountSetup, gRPC
-		// enforceGRPCAccessPolicy), so it never gains full access; report true
-		// so the client is told to sign in again.
-		outcome = "its sessions could not be revoked; the setup-only session is refused on every endpoint until it expires"
+	//
+	// Ending the sessions narrows access, so it is never blocked by the audit log and
+	// its account.setup_completed row is owed (ADR-112 Amendment 9, rules 2 and 9):
+	// the deletion and a pending record of the row commit together, the auth cache is
+	// evicted, and settle then appends the row or leaves it for the backfill. It used
+	// to be appended best effort after the deletion, and lost when the audit log
+	// refused it (FIX-AUDIT-OUTAGE-NARROWING-1 G20).
+	ev := c.listSessionHashesForEviction(ctx, userID)
+	settle, derr := c.endSetupSessionsOwingRow(ctx, userID, fmt.Sprintf(
+		"user %d finished account setup in a setup-only session (%s); every session was revoked and the next login requires the second factor", userID, reason))
+	if derr != nil {
+		// Nothing was deleted, so nothing narrowed and no row is owed. The surviving
+		// session is still setup-only and owes nothing, which both transports refuse
+		// with a re-authentication answer (HTTP EnforceAccountSetup, gRPC
+		// enforceGRPCAccessPolicy), so it never gains full access; report true so the
+		// client is told to sign in again.
+		log.Printf("SECURITY: EndSetupSessionIfComplete: failed to purge sessions for user %d: %v", userID, derr)
+		c.writeAuditEventFailedFull(ctx, EventSessionRevocationFailed, &userID, nil, nil, "",
+			fmt.Sprintf("failed to purge sessions for user %d — sessions may not have been fully revoked, review manually", userID))
+		c.writeAuditEventFull(ctx, EventAccountSetupCompleted, &userID, nil, nil, "",
+			fmt.Sprintf("user %d finished account setup in a setup-only session (%s); its sessions could not be revoked; the setup-only session is refused on every endpoint until it expires", userID, reason))
+		return true
 	}
-	c.writeAuditEventFull(ctx, EventAccountSetupCompleted, &userID, nil, nil, "",
-		fmt.Sprintf("user %d finished account setup in a setup-only session (%s); %s", userID, reason, outcome))
+	// The deletion has committed; the eviction only makes it immediate.
+	if ev.ListErr != nil {
+		c.evictSessionsAndAudit(ctx, userID, ev, evictTombstone, "EndSetupSessionIfComplete")
+	} else {
+		for _, h := range ev.Hashes {
+			if h != "" {
+				c.invalidateTokenCache(h)
+			}
+		}
+	}
+	settle()
 	return true
+}
+
+// endSetupSessionsOwingRow deletes every session of userID and owes the
+// account.setup_completed row described by desc from the same transaction. settle
+// appends the row; call it after the auth cache is evicted. A panic in the deletion
+// comes back as an error: nothing was committed.
+func (c *KeyorixCore) endSetupSessionsOwingRow(ctx context.Context, userID uint, desc string) (settle func(), err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			settle, err = nil, fmt.Errorf("session purge panicked: %v", r)
+		}
+	}()
+	return c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.DeleteSessionsForUserExcept(ctx, userID, 0); err != nil {
+			return err
+		}
+		c.writeAuditEventFullOn(ctx, tgt, EventAccountSetupCompleted, &userID, nil, nil, "", desc)
+		return nil
+	})
 }

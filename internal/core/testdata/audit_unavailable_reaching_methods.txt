@@ -18,6 +18,7 @@ AssignRoleToUser
 AssignUserRole
 AssignUserRoleScoped
 AssignUserRoleWithExpiry
+AttestAccessReviewGrant
 AuditTLSACMECertificateObtained
 AuditTLSCACreated
 AuditTLSLeafIssued

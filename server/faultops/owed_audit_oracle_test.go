@@ -694,6 +694,13 @@ var owedAuditRerunSerialColumns = map[string][]string{
 // reference for the reason given at owedAuditRerunSerialColumns.
 var legalHoldIDInText = regexp.MustCompile(`^legal hold \d+ placed: `)
 
+// leaseIDInText matches a lease id in the description of a dynamic_lease.* row
+// ("issued dynamic credential (lease=<id>, ...)", "revoked dynamic lease <id> ...").
+// IssueLease draws the id at random (64 hex characters), so each world's lease has its
+// own; the lease revokes became owing ops in FIX-AUDIT-OUTAGE-NARROWING-1 (G18) and the
+// sweep now compares their rows. The rest of the description is still compared.
+var leaseIDInText = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
+
 // lateSuffix is the text BackfillPendingAuditEvents appends to a backfilled row's
 // description (audit_owed.go); it embeds the time the operation happened.
 var lateSuffix = regexp.MustCompile(` \(recorded late: it happened at \S+, when the audit log refused the write\)$`)
@@ -749,9 +756,13 @@ func owedAuditCanon(row map[string]any, stripLate bool) (string, error) {
 			row[col] = embeddedTime.ReplaceAllString(d, "<time>")
 		}
 	}
-	if et, _ := row["EventType"].(string); et == "data.legal_hold_placed" {
-		if d, ok := row["Description"].(string); ok {
+	et, _ := row["EventType"].(string)
+	if d, ok := row["Description"].(string); ok {
+		switch {
+		case et == "data.legal_hold_placed":
 			row["Description"] = legalHoldIDInText.ReplaceAllString(d, "legal hold <id> placed: ")
+		case strings.HasPrefix(et, "dynamic_lease."):
+			row["Description"] = leaseIDInText.ReplaceAllString(d, "<lease-id>")
 		}
 	}
 	b, err := json.Marshal(row) // map keys are sorted: stable
