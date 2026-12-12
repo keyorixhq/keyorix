@@ -236,17 +236,14 @@ func instanceCoerces(instanceBytes []byte) bool {
 	})
 }
 
-// hugeExponent reports whether tok is a JSON number whose decimal exponent exceeds 1e6.
+// hugeExponent reports whether tok is a JSON number that big.Rat cannot represent because its
+// effective decimal exponent (the literal exponent adjusted by the fraction digits) is beyond
+// math/big's limit. It is derived from big.Rat itself rather than from a copy of the limit: a
+// literal exponent compare is off by the fraction digits (`1.0e-1000000` is rejected by
+// big.Rat, `1e-1000000` is not).
 func hugeExponent(tok string) bool {
-	i := strings.IndexAny(tok, "eE")
-	if i < 0 {
-		return false
-	}
-	e, err := strconv.ParseInt(strings.TrimPrefix(tok[i+1:], "+"), 10, 64)
-	if err != nil {
-		return errors.Is(err, strconv.ErrRange) // exponent beyond int64 is huge by definition
-	}
-	return e > 1_000_000 || e < -1_000_000
+	_, ok := new(big.Rat).SetString(tok)
+	return !ok
 }
 
 // panicShape is what classifyJSPanic needs to decide whether a jsonschema panic is the
