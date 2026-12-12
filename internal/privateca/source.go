@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/localca"
 )
 
@@ -193,7 +194,7 @@ func (s *Source) renew(ctx context.Context) (err error) {
 	// running. Nothing was swapped, the swap is the last statement.
 	defer func() {
 		if r := recover(); r != nil {
-			err = &stepError{step: "panic", err: fmt.Errorf("%v", r)}
+			err = &stepError{step: "panic", err: fmt.Errorf("%v", besteffort.OneLine(r))}
 		}
 	}()
 	leaf, err := s.issuer.IssueLeaf(localca.LeafParams{Lifetime: s.leafLife, Clock: s.now, BuildDate: s.buildDate})
