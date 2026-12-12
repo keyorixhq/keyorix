@@ -50,7 +50,7 @@
 | 5,000 | 52 / 51 | 335,360 | 3 / 2 | 225 |
 | 100,000 | 1,002 / 1,001 | 6,929,816 | 3 / 2 | 229 |
 
-A server claiming millions of list pages: 1,002 requests before (the cap), 3 now (the list route is not called).
+A server claiming millions of list pages: 1,001 requests before, then an error (the cap; by code, the test failure line shows the error), 3 now (the list route is not called).
 
 ## Consequences
 
