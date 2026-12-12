@@ -67,8 +67,9 @@ defect too, found in #2764/#2767's own CI and fixed there (`4b31a9d6`, `34495c0d
   it; the mitigation (bump it from `CreateSecretVersion`) made invalidation depend on the
   stored timestamp's *resolution*, and `storeNextSecretVersion`'s retry loop re-entered fast
   enough to tie — it re-read its own stale cached answer and burned all 20 attempts against
-  the unique index. Fixed by deriving the stamp from the version rows themselves:
-  `(count, max(version_number), sum(read_count))`, no clock in it.
+  the unique index. Fixed by deriving the stamp from the version rows themselves, with no clock
+  in it: first an aggregate over every version, now (PERF-READPATH-VERSIONS-1) the columns of
+  the newest row, `(id, version_number, read_count, cache_epoch)`.
 - `role_permissions`' stamp was `time.Now().UnixNano()` plus a random suffix: correct for
   invalidation, but *nondeterministic*, which broke `FuzzStorageFaultOperations`' state
   oracles (they compare `system_metadata` between a fault-free reference run and a faulted
@@ -143,17 +144,22 @@ costs a column, a trigger pair, an upgrade path and a fail-closed probe per tabl
 - `secret_access_schedules` — the row is small enough that the stamp covers the *whole* policy
   (`allowed_days`, `start_hour`, `end_hour`, `timezone`) at no cost, leaving no residual gap: a
   tie implies an identical policy, so serving the cached one is correct.
-- `secret_versions` — the aggregate `(count, max(version_number), sum(read_count),
-  sum(cache_epoch))` has no clock in it. The one writer that rewrites `encrypted_value` in place,
-  the DEK-rotation sweep, moves none of the first three terms, so it raises `cache_epoch` on every
-  row it rewrites, in its own transaction (DEK-SWEEP-CACHE-1; STORAGE-2 had decided the gap safe
+- `secret_versions` — the columns of the newest row, `(id, version_number, read_count,
+  cache_epoch)`, have no clock in them. They are read with one step on
+  `uniq_secret_versions_node_version` (`ORDER BY version_number DESC LIMIT 1`), so the cost does
+  not grow with the number of versions; the entry caches only that row, so a new version or the
+  removal of the newest moves `id`/`version_number` (ids are never reused), a read-count
+  increment moves `read_count`, and a write to an older version moves nothing and changes nothing
+  the entry serves (INV-STORE-version-generation-reads-one-row). The one writer that rewrites
+  `encrypted_value` in place, the DEK-rotation sweep, moves none of the first three terms, so it
+  raises `cache_epoch` on every row it rewrites, in its own transaction (DEK-SWEEP-CACHE-1; STORAGE-2 had decided the gap safe
   and pinned it, which this replaces). A plain column set by its one writer, not a trigger:
   nothing else rewrites the ciphertext, and
   `TestSecretVersionCiphertextWriters_AreOnlyTheSweep` fails if something starts to. The term
-  rides in the aggregate the hit already issues, so the read path gains no statement, and the
+  rides in the generation statement the hit already issues, so the read path gains no statement, and the
   ordering rule of section 1 is untouched (generation first, then the row). Another replica learns
   of the rewrap the same way it learns of a new version: its next hit reads the changed
-  aggregate. Pinned by `TestDEKSweepCache_*` and `TestSingleWriter_DEKSweepVsLatestVersionCache`.
+  generation. Pinned by `TestDEKSweepCache_*` and `TestSingleWriter_DEKSweepVsLatestVersionCache`.
 
 The test: **is the row wide enough that reading a content stamp approaches reading the row?** If
 yes, trigger. If no, derive from content and state the residual gap.
@@ -218,7 +224,7 @@ all. **These are the four types as they exist in the code**, not an illustration
 ```go
 type nodeGeneration struct{ cacheEpoch int64 } // secret_nodes — the trigger counter, §1.1.1
 
-type versionsGeneration struct{ count, maxVersionNumber, sumReadCount int64 } // secret_versions
+type versionsGeneration struct{ latestID, versionNumber, readCount, cacheEpoch int64 } // secret_versions, newest row
 
 type scheduleGeneration struct { // secret_access_schedules — updated_at AND the whole policy
 	updatedAtUnixNano int64
@@ -278,12 +284,12 @@ otherwise read as forbidding exactly that negative. The two are independent:
 
 | | `gen` returns | `load` returns | result |
 |---|---|---|---|
-| secret has no versions | `found == true`, the zero aggregate | `nil`, no error | **cached negative** |
+| secret has no versions | `found == true`, the zero generation | `nil`, no error | **cached negative** |
 | secret row is gone / soft-deleted | `found == false` | not reached | **miss, nothing stored** |
 
 `liveVersionsGeneration` has no not-found notion at all: a secret with no version rows
-legitimately aggregates to `(0, 0, 0)`, and that zero is a perfectly good stamp — the first
-`CreateSecretVersion` moves `count` and `max(version_number)` off it. So steps 2 and 4 never
+legitimately reads as the zero generation (all four terms 0), and that zero is a perfectly good stamp — the first
+`CreateSecretVersion` moves `id` and `version_number` off it. So steps 2 and 4 never
 fire for the empty-versions case, and the cached negative is stored under a real stamp like any
 other value. `found == false` is reserved for signals that genuinely have a row to miss
 (`readLiveNodeStamp`, `liveScheduleGeneration`), where it means the thing being stamped no
@@ -312,7 +318,7 @@ produce.
 | Method | Variant | Key | Generation | Data |
 |---|---|---|---|---|
 | `GetSecret` | `cachedReadSameRow` | secret id | `secret_nodes.cache_epoch` (trigger-maintained, §1.1.1) | the `secret_nodes` row |
-| `GetLatestSecretVersion` | `cachedRead` | secret id | `(count, max(version_number), sum(read_count))` over `secret_versions` | newest `secret_versions` row |
+| `GetLatestSecretVersion` | `cachedRead` | secret id | `(id, version_number, read_count, cache_epoch)` of the newest `secret_versions` row | newest `secret_versions` row |
 | `GetSecretAccessSchedule` | `cachedReadSameRow` | secret node id | `secret_access_schedules.updated_at` **plus the whole access policy** | the schedule row |
 | `RoleSetHasPermission` | `cachedRead` | `(sorted(roleIDs), permission)` | `system_metadata['role_permissions_generation']`, a monotonic integer the database increments in one `UPDATE` | the `role_permissions` join |
 
@@ -508,7 +514,7 @@ the record:
   `cache_epoch` addresses a stale **read** of it. Neither fix addresses the other.
 - `local_purge.go` deletes `secret_versions` rows for soft-deleted secrets. **Answered by the
   version stamp's shape rather than by the transaction boundary**: deleting version rows moves
-  `count` and `max(version_number)`, so the aggregate changes and the cached entry fails its
+  `id` and `version_number` (or reads as zero when none is left), so the generation changes and the cached entry fails its
   check on the next read whether or not the node row went in the same transaction. The node
   cache is covered independently — a soft-delete is an UPDATE, so the trigger bumps
   `cache_epoch`, and `readLiveNodeStamp` scopes `deleted_at IS NULL` so the stamp read reports
