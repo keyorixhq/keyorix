@@ -5592,26 +5592,41 @@ User ID (required)
 \fB\-\-username\fR \fIstring\fR
 New username
 .SS keyorix verify\-release
-Check a downloaded release directory against its checksums.txt, offline
+Check a downloaded release directory against its checksums.txt and signature, offline
 .PP
 verify\-release hashes every file in <dir> (SHA\-256) and compares it, in constant time, with the digest checksums.txt lists. It needs no network and no login.
 .PP
 It fails (exit 1, nothing is reported as verified) when a file's digest differs, a listed file is missing, the directory holds a file checksums.txt does not list, a name in checksums.txt is repeated, absolute or leaves the directory, or a file or checksums.txt is a symlink. checksums.txt.sig, .pem, .sigstore.json and .bundle may sit in the directory unlisted.
 .PP
-What it does NOT check: who produced checksums.txt. This build has no Sigstore verifier, so the signature of checksums.txt is not verified and the output says so; \-\-trusted\-root is refused rather than ignored. Verify the signature separately (docs/operator/verifying\-releases.md).
+Without \-\-trusted\-root it does NOT check who produced checksums.txt and says SIGNATURE NOT VERIFIED.
 .PP
-Usage: \fBkeyorix verify\-release <dir> [\-\-trusted\-root file] [flags]\fR
+With \-\-trusted\-root <file> (a Sigstore trusted root copied from a connected host) it first verifies the Sigstore bundle over checksums.txt, offline: \-\-bundle, or else checksums.txt.sigstore.json or checksums.txt.bundle in <dir>. The signing certificate must chain to a Fulcio CA in the trusted root at the time Rekor logged the signature, be a code\-signing certificate, carry an SCT from a CT log in the trusted root, and name the required identity and OIDC issuer exactly; the bundle must hold a Rekor entry of a log in the trusted root, with a valid signed entry timestamp, inclusion proof and signed checkpoint. The identity defaults to the keyorix release workflow for \-\-tag (.../.github/workflows/release.yml@refs/tags/<tag>) and the issuer to GitHub Actions; \-\-certificate\-identity and \-\-certificate\-oidc\-issuer override them. Any failure exits 1 with one line naming the reason, and SIGNATURE VERIFIED is printed only when the signature and every file checked out. See docs/operator/verifying\-releases.md.
+.PP
+Usage: \fBkeyorix verify\-release <dir> [\-\-trusted\-root file \-\-tag vX.Y.Z] [flags]\fR
 .PP
 Examples:
 .PP
 .nf
 keyorix verify\-release ./keyorix\-v1.2.3
+keyorix verify\-release ./keyorix\-v1.2.3 \-\-trusted\-root trusted_root.json \-\-tag v1.2.3
 .fi
 .PP
 Flags:
 .TP
+\fB\-\-bundle\fR \fIstring\fR
+Sigstore bundle over checksums.txt (default: checksums.txt.sigstore.json, else checksums.txt.bundle, in <dir>); needs \-\-trusted\-root
+.TP
+\fB\-\-certificate\-identity\fR \fIstring\fR
+required signing identity (certificate SAN), matched exactly; overrides the one \-\-tag implies; needs \-\-trusted\-root
+.TP
+\fB\-\-certificate\-oidc\-issuer\fR \fIstring\fR
+required OIDC issuer of the signing certificate, matched exactly (default https://token.actions.githubusercontent.com); needs \-\-trusted\-root
+.TP
+\fB\-\-tag\fR \fIstring\fR
+release tag the files claim to be (vX.Y.Z); the signer must be the keyorix release workflow for this tag; needs \-\-trusted\-root
+.TP
 \fB\-\-trusted\-root\fR \fIstring\fR
-Sigstore trusted root JSON to verify the checksums.txt signature bundle with (not available in this build: the command refuses it instead of skipping the check)
+Sigstore trusted root JSON (copied from a connected host) to verify the checksums.txt signature bundle against, offline
 .SS keyorix version
 Print the CLI version and the API version it targets
 .PP

@@ -211,11 +211,12 @@ Checking ./release against checksums.txt ...
   ok        keyorix_darwin_arm64
   ok        keyorix_darwin_arm64.sbom.cdx.json
 CHECKSUMS OK: 3 files match checksums.txt.
-SIGNATURE NOT VERIFIED: the signature of checksums.txt (this build has no Sigstore verifier). The files are the ones checksums.txt lists; that proves nothing about who made checksums.txt.
+SIGNATURE NOT VERIFIED: the signature of checksums.txt (no --trusted-root given). The files are the ones checksums.txt lists; that proves nothing about who made checksums.txt.
 ```
 
 (Real output, shortened to three files: a real release lists 29.) Exit code 0 means every
-file matched. On a directory where a file was changed, one was removed and one was added:
+file matched; add `--trusted-root` and `--tag` to check the signature too (see
+[Signature, offline](#signature-offline)). On a directory where a file was changed, one was removed and one was added:
 
 ```text
 Checking ./release-tampered against checksums.txt ...
@@ -246,31 +247,96 @@ verdict on your terminal.
 
 **What it does not prove.**
 
-- **Who made `checksums.txt`.** This build of `keyorix` has no Sigstore verifier, so it
-  does not check the signature of `checksums.txt`; it says `SIGNATURE NOT VERIFIED` on
-  every successful run. An attacker who can replace the files can replace `checksums.txt`
-  with it. Checksums alone only catch corruption and tampering with the files after
-  `checksums.txt` was obtained from a place you trust. `--trusted-root <file>` (a Sigstore
-  trusted root, to verify a `checksums.txt` signature bundle) is accepted by the parser
-  but refused: the command exits 1 with "nothing was checked" instead of skipping the
-  check. Verify the signature with cosign as described above, on a connected host, and
-  keep that output. Offline signature checking also needs the release pipeline to publish
-  a `.sigstore.json` bundle, which it does not yet.
+- **Who made `checksums.txt`**, unless you give `--trusted-root` (next section). Without
+  it the command says `SIGNATURE NOT VERIFIED` on every successful run: an attacker who
+  can replace the files can replace `checksums.txt` with them, so checksums alone only
+  catch corruption and tampering after `checksums.txt` was obtained from a place you
+  trust.
 - **Reproducibility.** A matching digest says the files are the ones listed, not that
   they can be rebuilt from the source.
 - **A SLSA level or build provenance.** Provenance is a separate GitHub attestation; this
   command does not read it.
-- **That the release is the one you meant to install.** It checks the directory against
-  its own `checksums.txt`, not against an expected version or file set. The script
+- **That the release holds every file it should.** It checks the directory against its
+  own `checksums.txt`, not against an expected file set. The script
   `scripts/release/verify-release.sh` additionally requires exactly the 29 files a
-  release has.
+  release has. With `--tag`, the signature does pin the version: a `checksums.txt` signed
+  for another tag is refused.
 
-**Trusted root and staleness (applies once signature checking exists).** A Sigstore
-trusted root is a snapshot of the keys and certificate authorities Sigstore uses. It is
-exported on a connected host and carried across; a root exported long ago can lack keys
-that Sigstore rotated in, and then a valid, recent release will fail to verify; it can
-equally keep trusting a key Sigstore has since retired. Re-export it before each
-verification on an isolated host. Nothing in this build reads a trusted root today.
+### Signature, offline
+
+With `--trusted-root <file>` the command also verifies who signed `checksums.txt`, still
+with no network access, using a verifier built into `keyorix` (Go standard library only).
+It needs three things in addition to the files:
+
+- **A Sigstore bundle over `checksums.txt`**: `checksums.txt.sigstore.json` (or
+  `checksums.txt.bundle`) in the directory, or any path given with `--bundle`. Releases
+  publish this file only once the release workflow signs with `cosign sign-blob --bundle`;
+  a release that ships only `checksums.txt.sig` and `.pem` cannot be verified offline, and
+  the command says so (`bundle-missing`) instead of skipping the check. Verify such a
+  release with cosign on a connected host as described above.
+- **A Sigstore trusted root** (see below).
+- **The tag you downloaded**, `--tag vX.Y.Z`. The signer must then be exactly
+  `https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z`
+  with the OIDC issuer `https://token.actions.githubusercontent.com`.
+  `--certificate-identity` and `--certificate-oidc-issuer` override the two; both are
+  matched exactly (no prefix, pattern or case folding).
+
+```sh
+keyorix verify-release ./release --trusted-root trusted_root.json --tag v1.2.3
+```
+
+```text
+Verifying the signature of checksums.txt with release/checksums.txt.sigstore.json against trusted root trusted_root.json (offline) ...
+  signed by https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/v1.2.3 (issuer https://token.actions.githubusercontent.com), logged in Rekor at 2026-06-01T12:01:00Z (entry 1005)
+Checking ./release against checksums.txt ...
+  ok        keyorix_linux_amd64
+  ok        keyorix_linux_amd64.sbom.cdx.json
+CHECKSUMS OK: 2 files match checksums.txt.
+SIGNATURE VERIFIED: checksums.txt was signed by https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/v1.2.3 and recorded in the transparency log; the files are the ones it lists.
+```
+
+(Real output on the test suite's signing fixture, not a published release.) With the
+wrong tag, the signature is refused before any file is looked at, and the exit code is 1:
+
+```text
+Error: NOT VERIFIED: signature (wrong-identity): signed by "https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/v1.2.3", not by the required identity "https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/v1.2.4". Do not install these files
+```
+
+**What the signature check verifies.** All of these must hold, or the run fails with one
+reason in parentheses:
+
+| Check | Reason on failure |
+|-------|-------------------|
+| The bundle is a v0.3 Sigstore bundle with a Fulcio certificate and a message signature (not a key, not a DSSE attestation) | `bundle-invalid`, `bundle-missing` |
+| Its digest is the SHA-256 of this `checksums.txt`, and the ECDSA P-256 signature over the file verifies with the certificate key | `artifact-mismatch`, `bad-signature` |
+| The certificate chains to a Fulcio CA in the trusted root, and the chain was valid, and the CA trusted, at the time Rekor logged the entry | `certificate-chain`, `certificate-time`, `trusted-root-stale` |
+| The certificate is a code-signing certificate (EKU) | `wrong-eku` |
+| Its SAN and OIDC issuer equal the required ones exactly; a certificate with more than one SAN is refused | `wrong-identity`, `wrong-issuer` |
+| It carries an embedded SCT from a CT log in the trusted root, verified over the rebuilt precertificate | `sct` |
+| The bundle holds a Rekor entry from a log in the trusted root, whose signed entry timestamp verifies, whose body records this signature, certificate and digest, whose inclusion proof leads to the checkpoint root, and whose checkpoint is signed by that log | `no-tlog-entry`, `bad-set`, `tlog-body-mismatch`, `bad-inclusion-proof`, `bad-checkpoint` |
+
+Then the files are checked against the same `checksums.txt`; if it changed between the
+two checks, the run fails. `SIGNATURE VERIFIED` is printed only when both passed.
+
+**Not supported (refused, never skipped):** bundles whose transparency-log entry has no
+signed entry timestamp (Rekor v2 entries) and keys other than ECDSA P-256. Should the
+release workflow switch to such bundles, this command refuses them until it is updated;
+cosign on a connected host still works.
+
+**Trusted root.** A Sigstore trusted root (`trusted_root.json`) is a snapshot of the
+certificate authorities, CT logs and Rekor keys of the Sigstore public-good instance. Get
+it on a connected host and carry it across with the release:
+
+```sh
+cosign initialize        # cosign >= 3; refreshes the TUF cache from tuf-repo-cdn.sigstore.dev
+cp ~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json .
+```
+
+`cosign initialize` checks the file against Sigstore's TUF metadata; a copy from anywhere
+else is only as trustworthy as where you got it. A root fetched long ago can lack a key
+Sigstore has since rotated in: a recent release then fails with `trusted-root-stale`,
+and the error lists the time windows the root does cover. It can equally keep trusting a
+key Sigstore has since retired. Refresh it before each verification on an isolated host.
 
 ## Air-gapped or mirrored registries
 

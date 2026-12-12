@@ -62,7 +62,7 @@ Exit codes:
 - [`keyorix trust`](#keyorix-trust) — Air-gap signing-key tooling (ed25519 keypairs for update bundles / licenses)
 - [`keyorix usage`](#keyorix-usage) — View usage and activity reports
 - [`keyorix user`](#keyorix-user) — Manage users
-- [`keyorix verify-release`](#keyorix-verify-release) — Check a downloaded release directory against its checksums.txt, offline
+- [`keyorix verify-release`](#keyorix-verify-release) — Check a downloaded release directory against its checksums.txt and signature, offline
 - [`keyorix version`](#keyorix-version) — Print the CLI version and the API version it targets
 
 ## `keyorix access-review`
@@ -6471,7 +6471,7 @@ keyorix user update --id 12 --display-name "Bob Jones"
 
 ## `keyorix verify-release`
 
-Check a downloaded release directory against its checksums.txt, offline
+Check a downloaded release directory against its checksums.txt and signature, offline
 
 verify-release hashes every file in \<dir\> (SHA-256) and compares it, in constant time,
 with the digest checksums.txt lists. It needs no network and no login.
@@ -6482,23 +6482,40 @@ checksums.txt is repeated, absolute or leaves the directory, or a file or checks
 a symlink. checksums.txt.sig, .pem, .sigstore.json and .bundle may sit in the directory
 unlisted.
 
-What it does NOT check: who produced checksums.txt. This build has no Sigstore verifier, so
-the signature of checksums.txt is not verified and the output says so; --trusted-root is
-refused rather than ignored. Verify the signature separately (docs/operator/verifying-releases.md).
+Without --trusted-root it does NOT check who produced checksums.txt and says
+SIGNATURE NOT VERIFIED.
 
-**Usage:** `keyorix verify-release <dir> [--trusted-root file] [flags]`
+With --trusted-root \<file\> (a Sigstore trusted root copied from a connected host) it first
+verifies the Sigstore bundle over checksums.txt, offline: --bundle, or else
+checksums.txt.sigstore.json or checksums.txt.bundle in \<dir\>. The signing certificate must
+chain to a Fulcio CA in the trusted root at the time Rekor logged the signature, be a
+code-signing certificate, carry an SCT from a CT log in the trusted root, and name the
+required identity and OIDC issuer exactly; the bundle must hold a Rekor entry of a log in
+the trusted root, with a valid signed entry timestamp, inclusion proof and signed
+checkpoint. The identity defaults to the keyorix release workflow for --tag
+(.../.github/workflows/release.yml@refs/tags/\<tag\>) and the issuer to GitHub Actions;
+--certificate-identity and --certificate-oidc-issuer override them. Any failure exits 1
+with one line naming the reason, and SIGNATURE VERIFIED is printed only when the signature
+and every file checked out. See docs/operator/verifying-releases.md.
+
+**Usage:** `keyorix verify-release <dir> [--trusted-root file --tag vX.Y.Z] [flags]`
 
 **Examples:**
 
 ```sh
 keyorix verify-release ./keyorix-v1.2.3
+keyorix verify-release ./keyorix-v1.2.3 --trusted-root trusted_root.json --tag v1.2.3
 ```
 
 **Flags:**
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--trusted-root` | `string` | — | Sigstore trusted root JSON to verify the checksums.txt signature bundle with (not available in this build: the command refuses it instead of skipping the check) |
+| `--bundle` | `string` | — | Sigstore bundle over checksums.txt (default: checksums.txt.sigstore.json, else checksums.txt.bundle, in \<dir\>); needs --trusted-root |
+| `--certificate-identity` | `string` | — | required signing identity (certificate SAN), matched exactly; overrides the one --tag implies; needs --trusted-root |
+| `--certificate-oidc-issuer` | `string` | — | required OIDC issuer of the signing certificate, matched exactly (default https://token.actions.githubusercontent.com); needs --trusted-root |
+| `--tag` | `string` | — | release tag the files claim to be (vX.Y.Z); the signer must be the keyorix release workflow for this tag; needs --trusted-root |
+| `--trusted-root` | `string` | — | Sigstore trusted root JSON (copied from a connected host) to verify the checksums.txt signature bundle against, offline |
 
 ## `keyorix version`
 
