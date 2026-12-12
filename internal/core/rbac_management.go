@@ -763,12 +763,13 @@ func (c *KeyorixCore) grantUserRoleAudited(ctx context.Context, fence txFence, a
 // GRANT-GROUP-LOCK-1 (F-GRANT-1, permanent and time-bound paths): the storage
 // write does not check the group, so the group is read through tx after the
 // fence and a missing or soft-deleted group is refused there. Both callers hold
-// sodGrantLockKey("group", groupID), which DeleteGroup and RestoreGroup take
-// too, and the fence takes the same key in tx, so this read is made under the
-// group lock: a DeleteGroup that commits after an earlier check no longer lets
-// the grant (and its audit row) land on the deleted group. This is the only
-// place in core that calls the storage group-grant writes
-// (TestEveryGroupWriteChecksTheGroupUnderItsLock).
+// the named lock sodGrantLockKey("group", groupID), which DeleteGroup and
+// RestoreGroup take too; that named lock is what serializes the two (the
+// fence's in-tx key on the same name is a different Postgres advisory lock and
+// does not exclude a delete). So a DeleteGroup that commits after an earlier
+// check is visible to this read, and the grant (and its audit row) does not
+// land on the deleted group. This is the only place in core that calls the
+// storage group-grant writes (TestEveryGroupWriteChecksTheGroupUnderItsLock).
 func (c *KeyorixCore) grantGroupRoleAudited(ctx context.Context, fence txFence, actorID, groupID, roleID uint, scope Scope, expiresAt *time.Time) error {
 	if err := c.requireScopeValidForRole(ctx, roleID, scope); err != nil {
 		return err

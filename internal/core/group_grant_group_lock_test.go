@@ -116,10 +116,20 @@ func forEachGroupLockLeg(t *testing.T, run func(t *testing.T, w *groupLockWorld)
 	t.Run("postgres", func(t *testing.T) { run(t, pgGroupLockWorld(t)) })
 }
 
-// grantParkedAtGroupLock holds the group's key on the harness side, starts B's
-// AssignRoleToGroup, waits until B has asked for that key, runs during (still
-// holding the key), releases, and returns B's result.
+// grantParkedAtGroupLock is opParkedAtGroupLock for B's AssignRoleToGroup.
 func grantParkedAtGroupLock(t *testing.T, w *groupLockWorld, during func(ctx context.Context) error) error {
+	t.Helper()
+	return opParkedAtGroupLock(t, w, func(ctx context.Context, b *KeyorixCore) error {
+		return b.AssignRoleToGroup(ctx, 0, w.groupID, w.roleID, Scope{}, false)
+	}, during)
+}
+
+// opParkedAtGroupLock holds the group's key on the harness side, starts op on
+// replica B, waits until B has asked for that key, runs during (still holding
+// the key), releases, and returns B's result. An op that never asks for the key
+// (the bug the sibling tests catch) finishes first; during still runs, after
+// it, so the caller's assertions on the outcome decide.
+func opParkedAtGroupLock(t *testing.T, w *groupLockWorld, op func(ctx context.Context, b *KeyorixCore) error, during func(ctx context.Context) error) error {
 	t.Helper()
 	key := sodGrantLockKey("group", w.groupID)
 	reached := make(chan struct{})
@@ -133,21 +143,26 @@ func grantParkedAtGroupLock(t *testing.T, w *groupLockWorld, during func(ctx con
 		},
 	})
 	errB := make(chan error, 1)
+	var early *error
 	require.NoError(t, w.locker.WithNamedLock(context.Background(), key, func(ctx context.Context) error {
 		go func() {
 			bctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			errB <- b.AssignRoleToGroup(bctx, 0, w.groupID, w.roleID, Scope{}, false)
+			errB <- op(bctx, b)
 		}()
 		select {
 		case <-reached:
 		case err := <-errB:
-			return fmt.Errorf("replica B finished before it asked for the group lock: %v", err)
+			t.Logf("replica B finished without asking for the group lock (err=%v)", err)
+			early = &err
 		case <-time.After(30 * time.Second):
-			return errors.New("replica B never asked for the group lock")
+			return errors.New("replica B neither asked for the group lock nor finished")
 		}
 		return during(ctx)
 	}))
+	if early != nil {
+		return *early
+	}
 	select {
 	case err := <-errB:
 		return err

@@ -528,7 +528,7 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 		// commit 2: the rename and the adds, fail closed. A retry of the same PATCH
 		// removes nothing more (the members are gone), so it is fail closed as a whole.
 		settle()
-		if err := c.commitSplitRemainder(ctx, "member removal", "member addition/rename", true, func(tx storage.Storage, tgt auditTarget) error {
+		if err := c.commitSCIMGroupSplitRemainder(ctx, groupID, func(tx storage.Storage, tgt auditTarget) error {
 			if renaming {
 				matched, uerr := tx.UpdateGroupFields(ctx, groupID, newName, &folded, nil, c.now())
 				if uerr != nil {
@@ -553,6 +553,24 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 		}
 	}
 	return state, nil
+}
+
+// commitSCIMGroupSplitRemainder is commit 2 of a split SCIM group PUT/PATCH (the rename
+// and the adds) under sodGrantLockKey("group", groupID). Commit 2 runs after the guard
+// locks are released, and the storage add's group check (it refuses a soft-deleted
+// group) must run under the lock DeleteGroup holds, or a delete committing between that
+// check and the insert leaves a membership in the deleted group, which RestoreGroup
+// brings back (GRANT-GROUP-LOCK-1). A failure to take the lock is reported like any
+// other commit-2 failure: commit 1 has applied.
+func (c *KeyorixCore) commitSCIMGroupSplitRemainder(ctx context.Context, groupID uint, fn func(tx storage.Storage, tgt auditTarget) error) error {
+	const applied, notApplied = "member removal", "member addition/rename"
+	err := c.storage.WithNamedLock(ctx, sodGrantLockKey("group", groupID), func(ctx context.Context) error {
+		return c.commitSplitRemainder(ctx, applied, notApplied, true, fn)
+	})
+	if _, ok := AsPartialMutationError(err); err != nil && !ok {
+		return &PartialMutationError{Applied: applied, NotApplied: notApplied, Err: err}
+	}
+	return err
 }
 
 // scimRemovesAMember reports whether removing ids from groupID removes at least one
@@ -768,7 +786,7 @@ func (c *KeyorixCore) applyGroupMembershipChanges(ctx context.Context, groupID u
 	// After the guard locks (F6: the owed row never settles under them), then commit 2.
 	// A retry of the same PUT removes nothing more, so it is fail closed as a whole.
 	settle()
-	return c.commitSplitRemainder(ctx, "member removal", "member addition/rename", true, func(tx storage.Storage, tgt auditTarget) error {
+	return c.commitSCIMGroupSplitRemainder(ctx, groupID, func(tx storage.Storage, tgt auditTarget) error {
 		if rename != nil {
 			if err := rename(tx); err != nil {
 				return err
