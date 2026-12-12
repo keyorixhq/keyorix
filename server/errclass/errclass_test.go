@@ -126,7 +126,16 @@ var secretReadExempt = map[string]struct {
 	reason string
 	holds  func(t *testing.T, err error)
 }{
-	"ErrAccessOutsideSchedule":   {core.ErrAccessOutsideSchedule, refusalFamilyReason, holdsRefusalFamily},
+	"ErrAccessOutsideSchedule": {core.ErrAccessOutsideSchedule, refusalFamilyReason, holdsRefusalFamily},
+	"ErrScheduleUnenforceable": {core.ErrScheduleUnenforceable,
+		"it wraps ErrAccessOutsideSchedule (a row whose zone or days cannot be evaluated is refused like a read " +
+			"outside the window), so ClassifySecretReadRefusal and SecretReadVerdictFault already treat it as that refusal",
+		func(t *testing.T, err error) {
+			assert.True(t, errors.Is(err, core.ErrAccessOutsideSchedule))
+			r, ok := core.ClassifySecretReadRefusal(fmt.Errorf("x: %w", err))
+			assert.True(t, ok)
+			assert.Equal(t, core.SecretReadRefusalCodeOutsideSchedule, r.Code)
+		}},
 	"ErrSecretSuspended":         {core.ErrSecretSuspended, refusalFamilyReason, holdsRefusalFamily},
 	"ErrSecretMaxReadsExhausted": {core.ErrSecretMaxReadsExhausted, refusalFamilyReason, holdsRefusalFamily},
 	"ErrShareActionNotElevated": {core.ErrShareActionNotElevated,
