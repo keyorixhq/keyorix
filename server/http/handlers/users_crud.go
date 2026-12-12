@@ -599,6 +599,11 @@ func (h *UserHandler) accountStateAction(w http.ResponseWriter, r *http.Request,
 			msg = err.Error()
 		case errors.Is(err, storage.ErrUserNotFound):
 			status = http.StatusNotFound
+		case errors.Is(err, core.ErrValidation):
+			// "user ID is required" (id 0): a refusal of the request, not a fault (was 500),
+			// answered like UnlockUser and DeleteUser.
+			sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)
+			return
 		default:
 			log.Printf("account state transition error for user %d: %v", uint(id), err)
 		}
