@@ -110,17 +110,23 @@ Expected (the first two lines are the prompts, on stderr):
 Recovery key (52 symbols; typing is not shown). Type or paste it as on the sheet, Enter after each line:
 30 of 52 symbols so far; go on with the next line (Ctrl-D ends the input):
 
-Recovered admin account: admin (user id 1).
-Reset: account state, password, MFA enrollment,
-  0 WebAuthn credential(s), login-lockout state, 1 active session(s).
-
 One-time password (shown once — copy it now, it cannot be retrieved again):
   <one-time password: 20 characters>
 Expires: 2026-11-23T01:20:48Z (UTC). After that, login with it is refused like a wrong password; run recover-admin again for a new one.
+
+Recovered admin account: admin (user id 1). The one-time password above is now set.
+Reset: account state, password, MFA enrollment,
+  0 WebAuthn credential(s), login-lockout state, 1 active session(s).
 Log in as "admin" with this password. That session lasts at most 15 minutes and can only set a new
 password (keyorix change-password) and enrol a second factor (keyorix mfa enroll + activate), in either
 order. When both are done it ends; log in again with the new password and a code.
 ```
+
+The password is written before it is stored, so it cannot be lost: if writing it fails,
+nothing is changed. Run with stdout closed (`>&-`) or sent to `/dev/null`, the command stops
+before it reads the key with `Error: recover-admin: stdout is closed or a device that discards
+what is written, so the one-time password would be lost and the account left locked. Nothing
+was changed. ...` (exit 1). Send stdout to a terminal, a file or a pipe instead.
 
 The exit status is 0. The run took the server's presence lock, so with the server still running it
 stops with `Error: a Keyorix server (or another admin command) appears to be using this database

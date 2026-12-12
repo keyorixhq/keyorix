@@ -42,7 +42,7 @@ func TestPerformRecoverAdmin_RechecksBlockedStateOnRowLock(t *testing.T) {
 	}
 
 	_, err = performRecoverAdminOpts(ctx, suspendBeforeTx(store, user.ID, core.AccountSuspended),
-		fmt.Sprintf("%d", user.ID), rawKey, false, 0, false)
+		fmt.Sprintf("%d", user.ID), rawKey, false, 0, false, nil)
 	if err == nil {
 		t.Fatalf("recover-admin lifted a suspension that landed between its read and its transaction")
 	}
@@ -82,7 +82,7 @@ func TestPerformRecoverAdmin_ForceUnsuspendRecordsStateFoundOnRowLock(t *testing
 	rawKey := seedRecoveryKey(t, ctx, store)
 
 	summary, err := performRecoverAdminOpts(ctx, suspendBeforeTx(store, user.ID, core.AccountSuspended),
-		fmt.Sprintf("%d", user.ID), rawKey, false, 0, true)
+		fmt.Sprintf("%d", user.ID), rawKey, false, 0, true, nil)
 	if err != nil {
 		t.Fatalf("performRecoverAdminOpts with force: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestPerformRecoverAdmin_UnrecognisedStateIsNamedAndQuoted(t *testing.T) {
 			t.Fatalf("SetAccountState: %v", err)
 		}
 
-		summary, err := performRecoverAdminOpts(ctx, store, fmt.Sprintf("%d", user.ID), rawKey, false, 0, true)
+		summary, err := performRecoverAdminOpts(ctx, store, fmt.Sprintf("%d", user.ID), rawKey, false, 0, true, nil)
 		if err != nil {
 			t.Fatalf("performRecoverAdminOpts with force: %v", err)
 		}

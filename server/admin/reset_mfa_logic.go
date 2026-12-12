@@ -47,6 +47,13 @@ type resetMFASummary struct {
 // The reset itself (core.ResetMFACredentialsInTx) and its admin.reset_mfa audit
 // row are one transaction: if the row cannot be written, nothing is reset.
 func performResetMFA(ctx context.Context, store corestorage.Storage, ref, rawRecoveryKey string, keyless bool, otpTTL time.Duration) (*resetMFASummary, error) {
+	return performResetMFADelivering(ctx, store, ref, rawRecoveryKey, keyless, otpTTL, nil)
+}
+
+// performResetMFADelivering is performResetMFA that hands the one-time password
+// to deliver BEFORE its hash is stored, as recover-admin does
+// (performRecoverAdminOpts): a deliver error resets nothing.
+func performResetMFADelivering(ctx context.Context, store corestorage.Storage, ref, rawRecoveryKey string, keyless bool, otpTTL time.Duration, deliver otpDelivery) (*resetMFASummary, error) {
 	if otpTTL <= 0 {
 		otpTTL = core.DefaultRecoveryOneTimePasswordExpiry
 	}
@@ -100,6 +107,9 @@ func performResetMFA(ctx context.Context, store corestorage.Storage, ref, rawRec
 	}
 	now := time.Now()
 	expiresAt := now.Add(otpTTL).UTC()
+	if err := deliverBeforeStore(deliver, otp, expiresAt); err != nil {
+		return nil, err
+	}
 
 	err = store.WithTransaction(ctx, func(tx corestorage.Storage) error {
 		// Re-validated on the row lock: the account may have been suspended, linked
@@ -136,7 +146,9 @@ func performResetMFA(ctx context.Context, store corestorage.Storage, ref, rawRec
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		if err := otpStoreOutcome(ctx, store, user.ID, string(otpHash), deliver, err); err != nil {
+			return nil, err
+		}
 	}
 	summary.oneTimePassword = otp
 	summary.oneTimePasswordExpiresAt = expiresAt

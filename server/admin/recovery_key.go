@@ -237,6 +237,34 @@ func storeRecoveryKeyRecord(ctx context.Context, cfg *config.Config, found bool,
 	return action, description, err
 }
 
+// recoveryKeyStoredAfterError re-reads the stored record after
+// storeRecoveryKeyRecord returned an error, before the caller deletes the key it
+// delivered (REVIEW-5378-DEEP-1 LOW-2). A commit whose acknowledgement was lost
+// (the connection dropped during COMMIT) returns an error although the verifier
+// is stored, and deleting the delivered key then destroys the only copy of the
+// key that now works. stored is true when the record holds verifier; readErr is
+// set when the record could not be read, so the outcome is unknown and the
+// delivered key must be kept. A var so a test can fail the read.
+var recoveryKeyStoredAfterError = func(cfg *config.Config, verifier string) (stored bool, readErr error) {
+	readErr = withUsableStorage(cfg, func(store corestorage.Storage) error {
+		rec, found, err := store.GetRecoveryKeyRecord(context.Background())
+		if err != nil {
+			return err
+		}
+		stored = found && rec.KeyHash == verifier
+		return nil
+	})
+	return stored, readErr
+}
+
+// recoveryKeyOutcomeUnknown is the error of a store whose outcome could not be
+// read back: the delivered key (kept, at kept) may be the only working one.
+func recoveryKeyOutcomeUnknown(storeErr, readErr error, kept string) error {
+	return fmt.Errorf("storing the recovery key reported %w, and reading the record back failed (%v), so it is unknown whether the new key "+
+		"was stored: %s was KEPT, it is the only copy of the new key if the store went through. Once the database is reachable, "+
+		"run keyorix-server admin recovery-key rotate again and destroy it after that run succeeds", storeErr, readErr, kept)
+}
+
 // announceRecoveryKey prints what was done and notifies every admin after a new
 // key was stored with its audit event (storeRecoveryKeyRecord). "Fires the same
 // admin-notification path as a recovery event" (design §2): a key rotation is
