@@ -897,12 +897,19 @@ func (c *KeyorixCore) RemoveUserRole(ctx context.Context, actorID, userID, roleI
 // nested same-key acquisition (or a transaction opened within it) stays correct
 // — see WithNamedLock's doc comment on threading the ctx it passes.
 func (c *KeyorixCore) withUserRoleRemovalGuards(ctx context.Context, userID, roleID uint, scope Scope, write func(ctx context.Context, fence txFence) error) error {
-	if scope.ProjectID == 0 || scope.EnvironmentID != 0 {
+	if scope.ProjectID == 0 {
 		// Global scope is handled by RemoveUserRole's own earlier branch
 		// (RemoveGlobalAdminRoleGuarded fuses guard and write into one storage
-		// call, so it has no separable write); an environment-scoped grant never
-		// carries a project's roles.assign authority, so neither guard applies.
+		// call, so it has no separable write).
 		return write(ctx, noTxFence)
+	}
+	if scope.EnvironmentID != 0 {
+		// An environment-scoped grant never carries a project's roles.assign
+		// authority, so no last-admin guard applies. It still takes the project's
+		// key inside the write transaction: RemoveProjectMember lists the member's
+		// grants (any environment) under that key and records each one it then
+		// deletes, so a removal that slipped in between would be recorded twice.
+		return write(ctx, projectKeyFence(scope.ProjectID))
 	}
 	return c.storage.WithNamedLock(ctx, projectAdminGuardLockKey(scope.ProjectID), func(ctx context.Context) error {
 		existing, err := c.storage.GetUserRoleIDsExact(ctx, userID, scope)

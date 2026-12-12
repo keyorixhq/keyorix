@@ -339,6 +339,10 @@ type canaryWorld struct {
 	// fixedCreds holds the one-time PAT/session/MFA credentials -- see fixedCredential.
 	fixedCreds []fixedCredential
 
+	// rejectedPAT (revoked) and rejectedSession (logged out) are the dead
+	// credentials the fuzzer PRESENTS to the server -- see mintRejectedCredentials.
+	rejectedPAT, rejectedSession string
+
 	// dbWatermarks tracks, per table, the highest SQLite rowid scanDBGeneric has
 	// already scanned -- see that function's doc comment for why (bounds per-input
 	// DB-scan cost to rows added since the last scan, not total accumulated rows).
@@ -1431,6 +1435,12 @@ func buildCanaryWorld(tb worldBuilderTB) *canaryWorld {
 		tb.Logf("PAT canary setup skipped (%v)", err)
 	}
 
+	rejectedPAT, rejectedSession := mintRejectedCredentials(ctx, tb, c, principals[1].id, "canary-readerb")
+	fixedCreds = append(fixedCreds,
+		fixedCredential{label: "rejected-pat", variants: fixedValueVariants(rejectedPAT)},
+		fixedCredential{label: "rejected-session", variants: fixedValueVariants(rejectedSession)},
+	)
+
 	// Session token: DB stores only a SHA-256 hash (Session.SessionToken); same
 	// confirmation as PAT, for a completely different subsystem. A dedicated fresh
 	// login (not one of the principals' own already-tracked sessions) so this
@@ -1576,8 +1586,50 @@ func buildCanaryWorld(tb worldBuilderTB) *canaryWorld {
 		refA: "canary-proja/prod/sa", refB: "canary-projb/prod/sb",
 		principals: principals, logBuf: lb,
 		knownCanaries: knownCanaries, fixedCreds: fixedCreds,
+		rejectedPAT: rejectedPAT, rejectedSession: rejectedSession,
 		dbWatermarks: map[string]int64{},
 	}
+}
+
+// mintRejectedCredentials returns a real PAT that has been revoked and a real
+// session that has been logged out. They are what the fuzzer sends when it wants a
+// request refused with 401: because they are unique, system-minted values that are
+// also registered in fixedCreds, an echo of a REJECTED token in the refusal's body,
+// headers or log line is a canary hit (a fixed "garbage" string could not be told
+// apart from ordinary text, so such an echo went unseen). Every failure here is
+// fatal, not a skip: without these the rejected-token requests prove nothing.
+//
+// What this does not see: an echo of only part of the token (the variants are
+// whole-value matches), or an echo of a rejected token of another shape (machine
+// token, JWT, malformed header).
+func mintRejectedCredentials(ctx context.Context, tb worldBuilderTB, c *core.KeyorixCore, userID uint, username string) (pat, session string) {
+	tb.Helper()
+	res, err := c.CreateOwnPAT(ctx, userID, "canary-pat-revoked", nil, []string{"secrets.read"}, 0, 0, nil)
+	if err != nil || res == nil || res.PlainToken == "" {
+		tb.Fatalf("rejected-PAT canary: create: %v", err)
+	}
+	// Revoked at the storage layer on purpose: core.RevokeOwnPAT also writes a
+	// negative tombstone into the auth cache, so for invalidTokenTTL the PAT would be
+	// refused from the cache and never reach the middleware's validation-failure 401.
+	// Without the tombstone the first send takes that path and the next one the
+	// cached refusal. (core.Logout, below, writes no tombstone.)
+	if err := c.Storage().RevokePersonalAccessToken(ctx, res.Token.ID); err != nil {
+		tb.Fatalf("rejected-PAT canary: revoke: %v", err)
+	}
+	if _, _, _, _, err := c.ValidatePATToken(ctx, res.PlainToken); err == nil {
+		tb.Fatalf("rejected-PAT canary: the revoked PAT still validates")
+	}
+	sess, _, err := c.Login(ctx, &core.LoginRequest{Username: username, Password: apiFuzzPrincipalPassword})
+	if err != nil || sess == nil || sess.SessionToken == "" {
+		tb.Fatalf("rejected-session canary: login: %v", err)
+	}
+	if err := c.Logout(ctx, sess.SessionToken); err != nil {
+		tb.Fatalf("rejected-session canary: logout: %v", err)
+	}
+	if _, _, err := c.ValidateSessionToken(ctx, sess.SessionToken); err == nil {
+		tb.Fatalf("rejected-session canary: the logged-out session still validates")
+	}
+	return res.PlainToken, sess.SessionToken
 }
 
 // rebuildWorldEveryExecs bounds how many fuzz executions run against one
@@ -1625,6 +1677,10 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 	f.Add([]byte{3, 2, 0})
 	f.Add([]byte{4, 2, 0})
 	f.Add([]byte{0, 0, 0, 2, 3, 0, 3, 3, 0})
+	// Rejected-token requests with both dead credentials (mode 1; even third byte =
+	// revoked PAT, odd = logged-out session), each sent twice so both the first
+	// refusal and the negative-cache refusal are scanned.
+	f.Add([]byte{5, 1, 0, 5, 1, 0, 5, 1, 1, 5, 1, 1, 4, 1, 0, 4, 1, 1})
 	f.Add([]byte{})
 
 	var probeSeq atomic.Int64
@@ -1712,7 +1768,10 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 			case 0:
 				return "no-token", "", 0
 			case 1:
-				return "garbage-token", "garbage-not-a-real-token", 0
+				if who%2 == 1 {
+					return "rejected-session", w.rejectedSession, 0
+				}
+				return "rejected-pat", w.rejectedPAT, 0
 			case 2:
 				return "admin", w.adminTok, w.adminID
 			case 3:

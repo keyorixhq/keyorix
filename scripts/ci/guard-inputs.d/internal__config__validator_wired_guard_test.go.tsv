@@ -1,0 +1,1 @@
+internal/config/validator_wired_guard_test.go	internal/config/*.go	reads the non-test .go files of internal/config only (parses them for validate*(c *Config) declarations and references)

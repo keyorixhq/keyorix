@@ -282,7 +282,7 @@ func (*setupNotEvaluatedError) Is(target error) bool { return target == ErrSetup
 func (c *KeyorixCore) lookupSetupToken(ctx context.Context, raw string) (tok *models.SetupToken, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			tok, err = nil, fmt.Errorf("setup token lookup panicked: %v", r)
+			tok, err = nil, fmt.Errorf("setup token lookup panicked: %v", panicText(r))
 		}
 	}()
 	return c.storage.GetSetupTokenByHash(ctx, sha256Hex(raw))

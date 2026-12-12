@@ -45,6 +45,13 @@ func checkWitness(ctx context.Context, db *DB, opts Options, result *Result) err
 
 	const rolledBack = "the database was replaced by an older copy of itself (or the witness file was altered)"
 	switch {
+	case w.DeploymentID != "" && w.DeploymentID != result.seals.DeploymentID:
+		// A witness written before the binding is older than the database.
+		result.escalate(VerdictBroken, fmt.Sprintf(
+			"the host's high-water witness file %s is bound to deployment %s, the database to %s: "+
+				"the database is another deployment's, or an older copy from before the binding",
+			opts.WitnessPath, DeploymentFingerprint(w.DeploymentID), DeploymentFingerprint(result.seals.DeploymentID)))
+		return nil
 	case w.Seals > result.seals.N:
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"the host's high-water witness file %s was written after %d accepted audit loss(es), the database holds %d: %s",
