@@ -109,3 +109,8 @@ func recordFailure(step string, err error) {
 // one (TestRun_FailureLogIsOneLine). fmt.Sprint also survives an Error or String
 // method that panics.
 func oneLine(v any) string { return strconv.Quote(fmt.Sprint(v)) }
+
+// OneLine is oneLine for a recovered panic value logged or wrapped outside this package
+// (internal/core's panicText, SEC-LOG-PANIC-1): the one place that turns attacker-influenced
+// text into a single quoted line.
+func OneLine(v any) string { return oneLine(v) }

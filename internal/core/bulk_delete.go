@@ -138,7 +138,7 @@ func (c *KeyorixCore) BulkDeleteSecrets(ctx context.Context, req BulkDeleteReque
 func (c *KeyorixCore) bulkDeleteOneSecret(ctx context.Context, id, projectID uint, deletedBy string, actorID uint, ip, ua string, result *BulkDeleteResult) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: BulkDeleteSecrets panicked processing secret %d (earlier items in this batch, if any, already committed): %v", id, r)
+			log.Printf("SECURITY: BulkDeleteSecrets panicked processing secret %d (earlier items in this batch, if any, already committed): %v", id, panicText(r))
 			result.Failed = append(result.Failed, BulkOpError{SecretID: id, Error: "internal error"})
 		}
 	}()

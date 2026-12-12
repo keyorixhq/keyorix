@@ -89,6 +89,17 @@ func (ae *AuthEncryption) AcquireExclusiveKeyLock() error {
 	return ae.service.AcquireExclusiveKeyLock()
 }
 
+// ReconcileKeySet runs Service.ReconcileKeySet: the key-set manifest step a key
+// writer takes under the exclusive key lock, before RecoverInterruptedRotation
+// and Initialize, so a rotate-kek killed after its DEK rename is finished and a
+// partial or mixed set is refused. A no-op when encryption is disabled.
+func (ae *AuthEncryption) ReconcileKeySet() error {
+	if !ae.service.IsEnabled() {
+		return nil
+	}
+	return ae.service.ReconcileKeySet()
+}
+
 // RecoverInterruptedRotation runs Service.RecoverInterruptedRotation against this
 // handler's database. A command that rotates or writes under the DEK calls it
 // after AcquireExclusiveKeyLock and before Initialize, so a rotation killed

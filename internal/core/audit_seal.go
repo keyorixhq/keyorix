@@ -199,9 +199,12 @@ type sealedGap struct {
 // number of seals and the newest record's digest. The zero value (no seal)
 // keeps the v1 canonical form; N < 0 is a seal list that cannot be trusted,
 // against which nothing is signed or authenticates (checkpointMACUnder).
+// DeploymentID, when set, binds the checkpoint to one deployment as well (the
+// v3 form, audit_deployment_binding.go); empty keeps the v1/v2 forms.
 type auditSealBinding struct {
-	N      int
-	Digest string
+	N            int
+	Digest       string
+	DeploymentID string
 }
 
 var auditSealBindingUntrusted = auditSealBinding{N: -1}
@@ -216,7 +219,12 @@ func sealBindingOf(recs []*auditSeal) auditSealBinding {
 // checkpointCanonicalSealed is the signed byte string of a checkpoint (and
 // high-water mark) under binding b: the v1 form without seals, otherwise
 // "v2" with the seal count and the newest seal digest ahead of the v1 fields.
+// With a deployment id it is "v3" with the id ahead of the v2 fields, the seal
+// count 0 and the digest empty before any seal.
 func checkpointCanonicalSealed(cpEvents int64, headID uint, headHash, keyVersion string, b auditSealBinding) string {
+	if b.DeploymentID != "" {
+		return fmt.Sprintf("v3\x00%s\x00%d\x00%s\x00%d\x00%d\x00%s\x00%s", b.DeploymentID, b.N, b.Digest, cpEvents, headID, headHash, keyVersion)
+	}
 	if b.N == 0 {
 		return fmt.Sprintf("v1\x00%d\x00%d\x00%s\x00%s", cpEvents, headID, headHash, keyVersion)
 	}
@@ -362,11 +370,16 @@ func sealedGaps(recs []*auditSeal, extra []AuditSealGap) []sealedGap {
 // sealBinding is the binding checkpoint signatures are made and checked under:
 // the seal list the last loadAuditSeals in this process authenticated. Seals
 // change only offline (accept-loss runs with the server stopped), and every
-// verification entry point loads them again first.
+// verification entry point loads them again first. It carries this
+// deployment's id (auditDeploymentID) unless the seal list is untrusted.
 func (c *KeyorixCore) sealBinding() auditSealBinding {
 	c.auditSealMu.Lock()
 	defer c.auditSealMu.Unlock()
-	return c.auditSealBind
+	b := c.auditSealBind
+	if b.N >= 0 {
+		b.DeploymentID = c.auditDeploymentID
+	}
+	return b
 }
 
 var auditSealEventDigestRE = regexp.MustCompile(`\(record ([0-9a-f]{64})\)`)
