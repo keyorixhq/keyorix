@@ -57,8 +57,9 @@ const maxManifestBytes = 4 << 20 // 4 MiB
 // finite ceiling rather than "whatever the archive claims."
 const maxComponentBytes = 2 << 30 // 2 GiB
 
-// maxComponentEntries caps the number of tar entries streamBundleComponents will iterate —
-// matched, unlisted, or non-regular — before refusing the archive outright. A real bundle's
+// maxComponentEntries caps the number of tar entries streamBundleComponents will iterate
+// before refusing the archive outright (a non-regular or unlisted entry is refused on sight,
+// so in practice the cap bounds a manifest that pins too many components). A real bundle's
 // entry count is 2 (manifest+sig) plus the pinned component count from its own size-bounded
 // manifest — realistically dozens; 1000 is a generous ceiling above any legitimate release
 // while bounding a pathological archive's total iteration cost.
@@ -96,6 +97,10 @@ var (
 	ErrTooManyEntries = errors.New("bundle: archive contains more tar entries than allowed")
 	// ErrDuplicateComponent means a component entry appeared more than once in the archive.
 	ErrDuplicateComponent = errors.New("bundle: duplicate component entry")
+	// ErrNonRegularEntry means the archive carried an entry that is not a regular file
+	// (a directory, symlink, hardlink, device, FIFO, global header, ...). The signed manifest
+	// pins only regular files, so such an entry is unsigned content and is refused.
+	ErrNonRegularEntry = errors.New("bundle: archive entry is not a regular file listed in the manifest")
 	// ErrBelowReplayFloor means the bundle's version is older than the import's replay floor
 	// (the version of the running binary), so it may be a replayed old release.
 	ErrBelowReplayFloor = errors.New("bundle: version is older than the version of this binary (possible replay of an old release)")
@@ -602,7 +607,7 @@ func streamBundleComponents(tr *tar.Reader, pinned map[string]Component, dest st
 			return fmt.Errorf("%w: more than %d entries", ErrTooManyEntries, maxComponentEntries)
 		}
 		if hdr.Typeflag != tar.TypeReg {
-			continue
+			return fmt.Errorf("%w: %q is a %s entry", ErrNonRegularEntry, hdr.Name, tarEntryKind(hdr.Typeflag))
 		}
 		if hdr.Size > maxComponentBytes {
 			return fmt.Errorf("%w: %s declares %d bytes (max %d)", ErrEntryTooLarge, hdr.Name, hdr.Size, int64(maxComponentBytes))

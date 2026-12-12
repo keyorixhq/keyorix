@@ -1,6 +1,7 @@
 package bundleverify
 
 import (
+	"archive/tar"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -310,4 +311,26 @@ func symlinkedParent(root *os.Root, p string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// tarEntryKind names a tar type flag for ErrNonRegularEntry messages.
+func tarEntryKind(flag byte) string {
+	switch flag {
+	case tar.TypeDir:
+		return "directory"
+	case tar.TypeSymlink:
+		return "symlink"
+	case tar.TypeLink:
+		return "hardlink"
+	case tar.TypeChar:
+		return "character device"
+	case tar.TypeBlock:
+		return "block device"
+	case tar.TypeFifo:
+		return "FIFO"
+	case tar.TypeXGlobalHeader:
+		return "global PAX header"
+	default:
+		return fmt.Sprintf("type %q", flag)
+	}
 }
