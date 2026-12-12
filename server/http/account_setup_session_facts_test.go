@@ -59,6 +59,32 @@ func (f *sessionReadFaultStorage) DeleteSessionsForUserExcept(ctx context.Contex
 	return f.Storage.DeleteSessionsForUserExcept(ctx, userID, exceptID)
 }
 
+// WithTransaction hands fn a handle that fails the purge that ends the setup
+// session: it deletes every session (keep id 0) inside a transaction, with its owed
+// account.setup_completed row, so a fault injected only on the outer handle would
+// never be hit. The password change's own in-transaction purge, which keeps the
+// caller's session, is let through as before.
+func (f *sessionReadFaultStorage) WithTransaction(ctx context.Context, fn func(storage.Storage) error) error {
+	return f.Storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		return fn(&sessionPurgeFaultTx{Storage: tx, f: f})
+	})
+}
+
+type sessionPurgeFaultTx struct {
+	storage.Storage
+	f *sessionReadFaultStorage
+}
+
+func (t *sessionPurgeFaultTx) DeleteSessionsForUserExcept(ctx context.Context, userID, exceptID uint) error {
+	t.f.mu.Lock()
+	fail := t.f.failRevoke && exceptID == 0
+	t.f.mu.Unlock()
+	if fail {
+		return errors.New("injected: session purge failed")
+	}
+	return t.Storage.DeleteSessionsForUserExcept(ctx, userID, exceptID)
+}
+
 func (f *sessionReadFaultStorage) set(fn func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

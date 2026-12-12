@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 )
 
 // FIPSSelfTestError names the boot self-test path that failed. Err is the
@@ -128,7 +129,7 @@ func runFIPSSelfTestPaths(paths []fipsSelfTestPath) error {
 func runFIPSSelfTestPath(p fipsSelfTestPath) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panic: %v", r)
+			err = fmt.Errorf("panic: %v", besteffort.OneLine(r))
 		}
 	}()
 	return p.run()

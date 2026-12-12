@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -356,6 +357,10 @@ func resolveChildEnvVars(secretsByName map[string]string, varMappings []string, 
 
 var sensitiveEnvSuffixes = []string{"_TOKEN", "_PASSWORD", "_SECRET", "_API_KEY", "_DSN", "_KEK"}
 
+// sensitiveEnvNames are credentials whose name carries no sensitive suffix. They are matched
+// by exact name: a "_CODE" suffix rule would also drop unrelated names such as an exit code.
+var sensitiveEnvNames = []string{"KEYORIX_MFA_CODE"}
+
 func filterSensitiveEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
@@ -371,6 +376,9 @@ func filterSensitiveEnv(env []string) []string {
 func isSensitiveKeyorixEnv(key string) bool {
 	if !strings.HasPrefix(key, "KEYORIX_") {
 		return false
+	}
+	if slices.Contains(sensitiveEnvNames, key) {
+		return true
 	}
 	for _, suf := range sensitiveEnvSuffixes {
 		if strings.HasSuffix(key, suf) {

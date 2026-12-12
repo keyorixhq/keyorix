@@ -292,7 +292,7 @@ func (h *CatalogHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("Error creating project: %v", err)
 		switch {
-		case strings.Contains(err.Error(), "already exists"):
+		case errors.Is(err, storage.ErrDuplicateProjectName):
 			sendError(w, "ConflictError", "A project with that name already exists", http.StatusConflict, nil)
 		case errors.Is(err, core.ErrValidation):
 			sendError(w, "ValidationError", err.Error(), http.StatusBadRequest, nil)

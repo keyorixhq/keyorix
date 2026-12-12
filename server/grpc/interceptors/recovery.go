@@ -8,6 +8,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 )
 
 // RecoveryInterceptor returns a unary server interceptor for panic recovery
@@ -16,7 +18,7 @@ func RecoveryInterceptor() grpc.UnaryServerInterceptor {
 		defer func() {
 			if r := recover(); r != nil {
 				// Log the panic with stack trace
-				log.Printf("gRPC PANIC in %s: %v\n%s", info.FullMethod, r, debug.Stack())
+				log.Printf("gRPC PANIC in %s: %v\n%s", info.FullMethod, besteffort.OneLine(r), debug.Stack())
 
 				// Return internal server error
 				err = status.Errorf(codes.Internal, "Internal server error")
@@ -33,7 +35,7 @@ func StreamRecoveryInterceptor() grpc.StreamServerInterceptor {
 		defer func() {
 			if r := recover(); r != nil {
 				// Log the panic with stack trace
-				log.Printf("gRPC STREAM PANIC in %s: %v\n%s", info.FullMethod, r, debug.Stack())
+				log.Printf("gRPC STREAM PANIC in %s: %v\n%s", info.FullMethod, besteffort.OneLine(r), debug.Stack())
 
 				// Return internal server error
 				err = status.Errorf(codes.Internal, "Internal server error")

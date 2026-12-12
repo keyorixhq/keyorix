@@ -186,8 +186,8 @@ func (c *KeyorixCore) readSCIMGroupState(ctx context.Context, tx storage.Storage
 func readBackAfterRevocation(read func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SCIM group read-back panicked after a member removal committed (the removal stands): %v\n%s", r, debug.Stack())
-			err = fmt.Errorf("%w: the read-back panicked: %v", ErrSCIMGroupStateUnavailable, r)
+			log.Printf("SCIM group read-back panicked after a member removal committed (the removal stands): %v\n%s", panicText(r), debug.Stack())
+			err = fmt.Errorf("%w: the read-back panicked: %v", ErrSCIMGroupStateUnavailable, panicText(r))
 		}
 	}()
 	if rerr := read(); rerr != nil {
@@ -213,6 +213,8 @@ func (c *KeyorixCore) ProvisionSCIMGroup(ctx context.Context, actorID uint, disp
 	if len(rejected) > 0 {
 		return nil, scimMembersRefused(rejected)
 	}
+	// AUDIT-ROWS-TAILS-2: an id named twice is one membership, so the row counts it once.
+	allowed = slices.Compact(slices.Sorted(slices.Values(allowed)))
 	// #1642: SCIM-provisioned group names come from an external IdP and
 	// bypass core.CreateGroup entirely (see the storage-direct note below),
 	// so they need their own fold — mirrors ProvisionSCIMUser's identical
@@ -427,6 +429,7 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 	// guard locks, and the adds/rename follow as their own fail-closed commit.
 	var split bool
 	var settle func()
+	var noChange bool         // the single transaction found nothing to change and wrote no row
 	var state *SCIMGroupState // the group as the last commit left it (readSCIMGroupState)
 	// Check every removal against guardLastGlobalAdminMembership (#G02) BEFORE
 	// applying any of them, so a PATCH that would strip the install's last route
@@ -465,20 +468,43 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 				if err := fence(ctx, tx); err != nil {
 					return err
 				}
-				for _, id := range toRemove {
+				_, removed, err := scimEffectiveMembership(ctx, tx, groupID, nil, toRemove)
+				if err != nil {
+					return err
+				}
+				for _, id := range removed {
 					if err := tx.RemoveUserFromGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
 						return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 					}
 				}
+				if len(removed) == 0 {
+					return nil // the members left since the read above: nothing removed, nothing to record
+				}
 				c.writeAuditEventFullOn(ctx, tgt, EventSCIMGroupUpdated, actorPtr(actorID), nil, nil, "",
-					fmt.Sprintf("SCIM patched group %d (-%d members)", groupID, len(toRemove)))
+					fmt.Sprintf("SCIM patched group %d (-%d members)", groupID, len(removed)))
 				return nil
 			})
 			return rerr
 		}
 		if err := c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
+			noChange = false
 			if err := fence(ctx, tx); err != nil {
 				return err
+			}
+			// AUDIT-ROWS-TAILS-2: the row counts what this transaction inserts and
+			// deletes, read through tx under the fence, not the ids the request named.
+			added, removed, err := scimEffectiveMembership(ctx, tx, groupID, allowedAdds, toRemove)
+			if err != nil {
+				return err
+			}
+			if !renaming && len(added) == 0 && len(removed) == 0 {
+				// Nothing to change, nothing to record. A widening request runs fail
+				// closed, which needs a row, so its empty transaction rolls back.
+				noChange = true
+				if widens {
+					return errSCIMGroupNoChange
+				}
+				return nil
 			}
 			if renaming {
 				matched, uerr := tx.UpdateGroupFields(ctx, groupID, newName, &folded, nil, c.now())
@@ -489,18 +515,18 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 					return fmt.Errorf("%s: %w", i18n.T("ErrorNotFound", nil), storage.ErrGroupNotFound)
 				}
 			}
-			for _, id := range allowedAdds {
+			for _, id := range added {
 				if err := tx.AddUserToGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
 					return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 				}
 			}
-			for _, id := range toRemove {
+			for _, id := range removed {
 				if err := tx.RemoveUserFromGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
 					return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 				}
 			}
 			c.writeAuditEventFullOn(ctx, tgt, EventSCIMGroupUpdated, actorPtr(actorID), nil, nil, "",
-				fmt.Sprintf("SCIM patched group %d (+%d/-%d members)", groupID, len(addIDs), len(toRemove)))
+				fmt.Sprintf("SCIM patched group %d (+%d/-%d members)", groupID, len(added), len(removed)))
 			if !widens {
 				return nil // a revocation: read back after the commit, below
 			}
@@ -508,6 +534,9 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 			state, rerr = c.readSCIMGroupState(ctx, tx, groupID)
 			return rerr
 		}); err != nil {
+			if errors.Is(err, errSCIMGroupNoChange) {
+				return nil // noChange is set: the group is read back below
+			}
 			return err
 		}
 		return nil
@@ -522,6 +551,11 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 			return nil, err
 		}
 		return state, nil
+	}
+	if noChange {
+		// A widening request that changed nothing rolled back: nothing was applied, so a
+		// failed read is a plain error, not ErrSCIMGroupStateUnavailable.
+		return c.readSCIMGroupState(ctx, c.storage, groupID)
 	}
 	if split {
 		// After the guard locks (F6: the owed row never settles under them), then
@@ -538,17 +572,27 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 					return fmt.Errorf("%s: %w", i18n.T("ErrorNotFound", nil), storage.ErrGroupNotFound)
 				}
 			}
-			for _, id := range allowedAdds {
+			added, _, err := scimEffectiveMembership(ctx, tx, groupID, allowedAdds, nil)
+			if err != nil {
+				return err
+			}
+			if !renaming && len(added) == 0 {
+				return errSCIMGroupNoChange // the removals already committed; nothing more to record
+			}
+			for _, id := range added {
 				if err := tx.AddUserToGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
 					return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 				}
 			}
 			c.writeAuditEventFullOn(ctx, tgt, EventSCIMGroupUpdated, actorPtr(actorID), nil, nil, "",
-				fmt.Sprintf("SCIM patched group %d (+%d members)", groupID, len(addIDs)))
+				fmt.Sprintf("SCIM patched group %d (+%d members)", groupID, len(added)))
 			var rerr error
 			state, rerr = c.readSCIMGroupState(ctx, tx, groupID)
 			return rerr
 		}); err != nil {
+			if errors.Is(err, errSCIMGroupNoChange) {
+				return c.readSCIMGroupState(ctx, c.storage, groupID)
+			}
 			return nil, err
 		}
 	}
@@ -697,18 +741,11 @@ func (c *KeyorixCore) applyGroupMembershipChanges(ctx context.Context, groupID u
 	widens := len(toAdd) > 0 || rename != nil
 	var split bool
 	var settle func()
+	var noChange bool // the single transaction found nothing to change and wrote no row
 	guard := scimRemovalsGuard(groupID, removals)
 	if err := c.withGroupProjectAdminGuardLocks(ctx, groupID, guard, func(ctx context.Context, fence txFence) error {
 		if err := guard(ctx, c.storage); err != nil {
 			return err
-		}
-		removeAll := func(tx storage.Storage) error {
-			for _, id := range removals {
-				if err := tx.RemoveUserFromGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
-					return err
-				}
-			}
-			return nil
 		}
 		if widens && len(removals) > 0 {
 			split = c.scimRemovesAMember(ctx, groupID, removals)
@@ -719,10 +756,19 @@ func (c *KeyorixCore) applyGroupMembershipChanges(ctx context.Context, groupID u
 				if err := fence(ctx, tx); err != nil {
 					return err
 				}
-				if err := removeAll(tx); err != nil {
+				// AUDIT-ROWS-TAILS-2: only a member this transaction removes is recorded.
+				_, removed, err := scimEffectiveMembership(ctx, tx, groupID, nil, removals)
+				if err != nil {
 					return err
 				}
-				auditRemovals(tgt)
+				for _, id := range removed {
+					if err := tx.RemoveUserFromGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
+						return err
+					}
+				}
+				if len(removed) > 0 {
+					auditRemovals(tgt)
+				}
 				return nil
 			})
 			return rerr
@@ -730,19 +776,36 @@ func (c *KeyorixCore) applyGroupMembershipChanges(ctx context.Context, groupID u
 		// All add/remove membership writes run in one transaction: a partial apply used
 		// to be best-effort (`_ =`). Both storage calls are idempotent, so this stays
 		// safe under an IdP's own retry of the same PUT.
-		return c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
+		err := c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
+			noChange = false
 			if err := fence(ctx, tx); err != nil {
 				return err
+			}
+			// AUDIT-ROWS-TAILS-2: a row only for a change this transaction makes.
+			added, removed, err := scimEffectiveMembership(ctx, tx, groupID, toAdd, removals)
+			if err != nil {
+				return err
+			}
+			if rename == nil && len(added) == 0 && len(removed) == 0 {
+				// Nothing to change, nothing to record. A widening request runs fail
+				// closed, which needs a row, so its empty transaction rolls back.
+				noChange = true
+				if widens {
+					return errSCIMGroupNoChange
+				}
+				return nil
 			}
 			if rename != nil {
 				if err := rename(tx); err != nil {
 					return err
 				}
 			}
-			if err := removeAll(tx); err != nil {
-				return err
+			for _, id := range removed {
+				if err := tx.RemoveUserFromGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
+					return err
+				}
 			}
-			for _, id := range toAdd {
+			for _, id := range added {
 				if err := tx.AddUserToGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
 					return err
 				}
@@ -753,6 +816,10 @@ func (c *KeyorixCore) applyGroupMembershipChanges(ctx context.Context, groupID u
 			}
 			return readBack(tx)
 		})
+		if errors.Is(err, errSCIMGroupNoChange) {
+			return nil // noChange is set: the group is read back below
+		}
+		return err
 	}); err != nil {
 		return err
 	}
@@ -762,19 +829,29 @@ func (c *KeyorixCore) applyGroupMembershipChanges(ctx context.Context, groupID u
 		// applied (ErrSCIMGroupStateUnavailable).
 		return readBackAfterRevocation(func() error { return readBack(c.storage) })
 	}
+	if noChange {
+		return readBack(c.storage) // a widening request that changed nothing rolled back: a plain read
+	}
 	if !split {
 		return nil
 	}
 	// After the guard locks (F6: the owed row never settles under them), then commit 2.
 	// A retry of the same PUT removes nothing more, so it is fail closed as a whole.
 	settle()
-	return c.commitSplitRemainder(ctx, "member removal", "member addition/rename", true, func(tx storage.Storage, tgt auditTarget) error {
+	err := c.commitSplitRemainder(ctx, "member removal", "member addition/rename", true, func(tx storage.Storage, tgt auditTarget) error {
 		if rename != nil {
 			if err := rename(tx); err != nil {
 				return err
 			}
 		}
-		for _, id := range toAdd {
+		added, _, err := scimEffectiveMembership(ctx, tx, groupID, toAdd, nil)
+		if err != nil {
+			return err
+		}
+		if rename == nil && len(added) == 0 {
+			return errSCIMGroupNoChange // the removals already committed; nothing more to record
+		}
+		for _, id := range added {
 			if err := tx.AddUserToGroup(ctx, id, groupID, 0); err != nil { // SCIM memberships are always global
 				return err
 			}
@@ -782,6 +859,66 @@ func (c *KeyorixCore) applyGroupMembershipChanges(ctx context.Context, groupID u
 		audit(tgt)
 		return readBack(tx)
 	})
+	if errors.Is(err, errSCIMGroupNoChange) {
+		return readBack(c.storage)
+	}
+	return err
+}
+
+// errSCIMGroupNoChange is returned from a fail-closed SCIM membership transaction that
+// found nothing to insert, delete or rename: the audited transaction cannot commit
+// without a row, so it rolls back empty and the caller answers success with the group
+// as it is (AUDIT-ROWS-TAILS-2).
+var errSCIMGroupNoChange = errors.New("SCIM group request changed nothing")
+
+// scimEffectiveMembership reads, through tx, which of adds would really be inserted
+// (not yet a global member of groupID, each id once) and which of removes would really
+// be deleted (a global member, each id once). storage.AddUserToGroup and
+// storage.RemoveUserFromGroup are idempotent and ignore RowsAffected, so a row built
+// from len(adds)/len(removes) reported an add of an existing member as +1 and a removal
+// of a non-member as -1 (AUDIT-ROWS-TAILS-2, the SCIM counterpart of #5446). The caller
+// holds the group-admin guard fence in tx, which every SCIM group write shares. SCIM
+// memberships are always global (project_id 0), so a project-scoped native membership
+// of the same group does not count as held.
+func scimEffectiveMembership(ctx context.Context, tx storage.Storage, groupID uint, adds, removes []uint) (added, removed []uint, err error) {
+	held := make(map[uint]bool, len(adds)+len(removes))
+	isMember := func(id uint) (bool, error) {
+		if v, ok := held[id]; ok {
+			return v, nil
+		}
+		memberships, lerr := tx.ListUserLiveGroupMemberships(ctx, id)
+		if lerr != nil {
+			return false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), lerr)
+		}
+		v := false
+		for _, m := range memberships {
+			if m.GroupID == groupID && m.ProjectID == 0 {
+				v = true
+				break
+			}
+		}
+		held[id] = v
+		return v, nil
+	}
+	for _, id := range adds {
+		member, merr := isMember(id)
+		if merr != nil {
+			return nil, nil, merr
+		}
+		if !member && !slices.Contains(added, id) {
+			added = append(added, id)
+		}
+	}
+	for _, id := range removes {
+		member, merr := isMember(id)
+		if merr != nil {
+			return nil, nil, merr
+		}
+		if member && !slices.Contains(removed, id) {
+			removed = append(removed, id)
+		}
+	}
+	return added, removed, nil
 }
 
 // DeprovisionSCIMGroup handles a SCIM DELETE — removes the group (membership links

@@ -81,7 +81,7 @@ func TestEnforceSchedule_StarDaysAlwaysPass(t *testing.T) {
 	assert.NoError(t, enforceSchedule(sched, now))
 }
 
-func TestEnforceSchedule_UnknownTimezone_FailOpen(t *testing.T) {
+func TestEnforceSchedule_UnknownTimezone_FailClosed(t *testing.T) {
 	t.Parallel()
 	sched := &models.SecretAccessSchedule{
 		AllowedDays: "1,2,3,4,5",
@@ -90,8 +90,12 @@ func TestEnforceSchedule_UnknownTimezone_FailOpen(t *testing.T) {
 		Timezone:    "Galaxy/Andromeda", // invalid IANA name
 	}
 	now := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC) // Saturday, would be denied on UTC schedule
-	// Fail-open: unrecognised timezone returns nil
-	assert.NoError(t, enforceSchedule(sched, now))
+	// Fail-closed: an unloadable timezone is a typed refusal, which is also an
+	// ErrAccessOutsideSchedule for every existing classifier.
+	err := enforceSchedule(sched, now)
+	assert.ErrorIs(t, err, ErrScheduleUnenforceable)
+	assert.ErrorIs(t, err, ErrAccessOutsideSchedule)
+	assert.NotContains(t, err.Error(), "Andromeda")
 }
 
 // ── checkSecretAccessSchedule integration tests ──────────────────────────────

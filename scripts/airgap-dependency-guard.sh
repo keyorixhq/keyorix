@@ -16,6 +16,7 @@
 # Usage: scripts/airgap-dependency-guard.sh
 # Exit 0: clean (no forbidden package outside the allowlist).
 # Exit 1: at least one forbidden package found, printed to stderr.
+# Exit 2: go list failed (no verdict).
 
 set -euo pipefail
 
@@ -31,7 +32,10 @@ ALLOWLIST=(
 
 FORBIDDEN_PATTERN='(^|/)(github\.com/aws/aws-sdk-go-v2|github\.com/Azure/azure-sdk-for-go|cloud\.google\.com/go)(/|$)'
 
-deps="$(GOWORK=off go -C "$repo_root" list -tags "noaws noazure nogcp" -deps ./server)"
+deps="$(GOWORK=off go -C "$repo_root" list -tags "noaws noazure nogcp" -deps ./server)" || {
+	echo "airgap-dependency-guard: go list failed (exit $?); the dependency set is unknown, so no verdict (a tool error, not a forbidden package)" >&2
+	exit 2
+}
 
 forbidden="$(echo "$deps" | grep -E "$FORBIDDEN_PATTERN" || true)"
 

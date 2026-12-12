@@ -9,12 +9,16 @@ package auditanchor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/mountguard"
 	"github.com/keyorixhq/keyorix/internal/notary"
 )
 
@@ -53,7 +57,8 @@ func (d *Dir) ReadAuditAnchors(ctx context.Context) ([]ports.AuditAnchorFile, er
 		pf := ports.AuditAnchorFile{Path: f.Path, Problem: f.Problem}
 		if b := f.Bundle; b != nil {
 			pf.Anchor = &ports.AuditAnchor{ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID), HeadHash: b.HeadHash,
-				KeyVersion: b.KeyVersion, Signature: b.Signature, AnchorToken: b.AnchorToken, AnchorProvider: b.AnchorProvider}
+				KeyVersion: b.KeyVersion, Signature: b.Signature, AnchorToken: b.AnchorToken, AnchorProvider: b.AnchorProvider,
+				DeploymentID: b.DeploymentID}
 		}
 		out = append(out, pf)
 	}
@@ -75,6 +80,12 @@ var readAnchorDir = auditverify.ReadAnchorDirProgress
 // come back) or does not finish by ctx's deadline (a directory too large to
 // read in that time) is an error too: it refuses the start instead of
 // hanging it. A large directory that is still being read is not a stall.
+//
+// A directory on a Kubernetes emptyDir or an anonymous Docker volume is
+// refused as well (ADR-127 A1.3 row 3, #5423): it is empty and readable, so
+// the checks above pass, and the anchors go with the pod or container. The
+// mount is read from /proc/self/mountinfo; where that cannot be read (not
+// Linux) the check says nothing, and any other read error becomes a warning.
 func CheckAtStart(ctx context.Context, path string, stall time.Duration) (warning string, err error) {
 	type result struct {
 		warning string
@@ -87,8 +98,10 @@ func CheckAtStart(ctx context.Context, path string, stall time.Duration) (warnin
 	moved := make(chan struct{}, 1)
 	done := make(chan result, 1)
 	read := readAnchorDir
+	mountinfo, eval := readMountinfo, evalSymlinks
+	mount := func(path string) (string, error) { return checkPersistentMount(path, mountinfo, eval) }
 	go func() {
-		w, err := checkAtStart(ctx, path, read, func() {
+		w, err := checkAtStart(ctx, path, read, mount, func() {
 			select {
 			case moved <- struct{}{}:
 			default:
@@ -123,7 +136,42 @@ func CheckAtStart(ctx context.Context, path string, stall time.Duration) (warnin
 	}
 }
 
-func checkAtStart(ctx context.Context, path string, read func(context.Context, string, func()) (*auditverify.AnchorDir, error), progress func()) (warning string, err error) {
+// readMountinfo is /proc/self/mountinfo; tests replace it (export_test.go).
+var readMountinfo = func() ([]byte, error) { return os.ReadFile("/proc/self/mountinfo") }
+
+// evalSymlinks is filepath.EvalSymlinks; tests replace it with a hung
+// resolution (export_test.go).
+var evalSymlinks = filepath.EvalSymlinks
+
+// checkPersistentMount refuses a path on a mount that does not outlive its
+// pod or container (internal/mountguard). Resolving the path touches the
+// directory's own mount, so it runs inside the stall bound of CheckAtStart.
+func checkPersistentMount(path string, mountinfo func() ([]byte, error), resolve func(string) (string, error)) (warning string, err error) {
+	b, rerr := mountinfo()
+	if rerr != nil {
+		if errors.Is(rerr, os.ErrNotExist) {
+			return "", nil
+		}
+		return fmt.Sprintf("audit.anchor_publication.dir %s: cannot read /proc/self/mountinfo (%v), so it is not checked that the directory outlives the pod or container", path, rerr), nil
+	}
+	// A relative path is resolved against the working directory first: the
+	// mount table only holds absolute mount points.
+	resolved, aerr := filepath.Abs(path)
+	if aerr != nil {
+		return "", fmt.Errorf("audit.anchor_publication.dir %s: cannot make the path absolute to check its mount: %w", path, aerr)
+	}
+	if r, serr := resolve(resolved); serr == nil {
+		resolved = r
+	}
+	if f := mountguard.Check(b, resolved); f != nil {
+		return "", fmt.Errorf("audit.anchor_publication.dir %s is on the mount %s, %s that is deleted with the pod or container: the anchors would go with it and a rollback of the whole audit trail after a restart would not be detected (ADR-127 A1.3); use a persistent volume (a PersistentVolumeClaim) or a host bind mount for it",
+			path, f.MountPoint, f.What())
+	}
+	return "", nil
+}
+
+func checkAtStart(ctx context.Context, path string, read func(context.Context, string, func()) (*auditverify.AnchorDir, error),
+	mount func(string) (string, error), progress func()) (warning string, err error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("audit.anchor_publication.dir %s cannot be used: %w (the server never creates it: create it, or mount its volume, and start again)", path, err)
@@ -131,6 +179,15 @@ func checkAtStart(ctx context.Context, path string, read func(context.Context, s
 	if !fi.IsDir() {
 		return "", fmt.Errorf("audit.anchor_publication.dir %s is not a directory", path)
 	}
+	mountWarning, err := mount(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err == nil && mountWarning != "" {
+			warning = strings.TrimSpace(mountWarning + " " + warning)
+		}
+	}()
 	if _, err := read(ctx, path, progress); err != nil {
 		return "", fmt.Errorf("audit.anchor_publication.dir: %w (an anchor directory that cannot be read is not treated as empty)", err)
 	}
@@ -160,5 +217,6 @@ func checkAtStart(ctx context.Context, path string, read func(context.Context, s
 // not import internal/notary (dependency_guard_test.go).
 func bundleOf(a ports.AuditAnchor) *auditverify.ExternalAnchorBundle {
 	return &auditverify.ExternalAnchorBundle{ChainedEvents: a.ChainedEvents, HeadID: uint64(a.HeadID), HeadHash: a.HeadHash,
-		KeyVersion: a.KeyVersion, Signature: a.Signature, AnchorToken: a.AnchorToken, AnchorProvider: notary.RedactProvider(a.AnchorProvider)}
+		KeyVersion: a.KeyVersion, Signature: a.Signature, AnchorToken: a.AnchorToken, AnchorProvider: notary.RedactProvider(a.AnchorProvider),
+		DeploymentID: a.DeploymentID}
 }

@@ -1,0 +1,4 @@
+### Fixed
+- **The OpenAPI spec now declares the 403 that updateProjectMember and updateUserRoles answer** when the granter is below the role's permission ceiling. The generated web types and CLI client carry the new response.
+- **A user, role or secret-ACL write that matches no row now returns a typed not-found.** Account-state, password-hash, one-time-password, login-lockout and user deletes, DeleteRole, DeleteSecretACL and the "secret vanished mid-write" arms of the share and ACL upserts wrap the storage not-found sentinel, so callers classify them with `errors.Is` instead of translated text. Messages are unchanged.
+- **Group update, delete, restore and create and project create classify storage errors by sentinel, not by error text.** A driver message that happens to contain "unique", "duplicate" or "already exists" no longer reads as a name conflict, and a missing group is matched by `ErrGroupNotFound`.

@@ -339,7 +339,7 @@ func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, 
 func (c *KeyorixCore) evictMachineIdentityCacheOrFlush(ctx context.Context, id uint, to string) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: machine identity %d: eviction after transition to %q panicked (state transition already committed, unaffected): %v — flushing all machine-token cache entries\n%s", id, to, r, debug.Stack())
+			log.Printf("SECURITY: machine identity %d: eviction after transition to %q panicked (state transition already committed, unaffected): %v — flushing all machine-token cache entries\n%s", id, to, panicText(r), debug.Stack())
 			if c.machineTokenCacheFlusher != nil {
 				c.machineTokenCacheFlusher()
 			}
@@ -381,7 +381,7 @@ func (c *KeyorixCore) evictMachineIdentityCacheOrFlush(ctx context.Context, id u
 func (c *KeyorixCore) clearMachineIdentityCachedTokens(ctx context.Context, id uint) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("machine identity %d: clearing cached tokens after re-activation panicked (transition already committed): %v", id, r)
+			log.Printf("machine identity %d: clearing cached tokens after re-activation panicked (transition already committed): %v", id, panicText(r))
 		}
 	}()
 	hashes, err := c.MachineTokenHashes(ctx, id)

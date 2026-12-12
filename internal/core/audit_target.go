@@ -100,7 +100,7 @@ func (s *auditForwardSink) Flush(c *KeyorixCore) {
 				if r := recover(); r != nil {
 					// Flush runs after the commit with no request context to
 					// correlate against; log without a request ID.
-					logAuditEmitPanic(context.Background(), e, r)
+					logAuditEmitPanic(context.Background(), e, panicText(r))
 				}
 			}()
 			c.afterAuditEventPersisted(e)
@@ -148,8 +148,8 @@ func (c *KeyorixCore) emitAuditOn(ctx context.Context, tgt auditTarget, event *m
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			logAuditEmitPanic(ctx, event, r)
-			tgt.sink.fail(event.EventType, fmt.Errorf("audit write panicked: %v", r))
+			logAuditEmitPanic(ctx, event, panicText(r))
+			tgt.sink.fail(event.EventType, fmt.Errorf("audit write panicked: %v", panicText(r)))
 			persisted = false
 		}
 	}()

@@ -71,7 +71,7 @@ func (c *KeyorixCore) auditRefTail(ctx context.Context, st storage.Storage, kind
 func (c *KeyorixCore) auditObjectName(ctx context.Context, st storage.Storage, kind string, id uint) (name string) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: auditObjectName panicked reading %s %d for an audit description (best-effort, name left empty): %v", kind, id, r)
+			log.Printf("SECURITY: auditObjectName panicked reading %s %d for an audit description (best-effort, name left empty): %v", kind, id, panicText(r))
 			name = ""
 		}
 	}()

@@ -9,21 +9,23 @@
 // Why that matters on the success path specifically: the target credential is
 // already dropped by then, so this is a bookkeeping hole rather than a live
 // credential — but RevokeLeasesForConfig and the REST/gRPC bulk-revoke handlers
-// both turn a nil return into an unconditional success report. A success nothing
-// in storage corroborates is the same defect #2406's !auditOK branch exists to
-// prevent, two lines further down the same function.
+// both turn a nil return into an unconditional success report, and a success
+// nothing in storage corroborates is what #2406 set out to prevent. The target
+// drop's audit row is owed all the same (dynamic_secrets_revoke_owed_test.go).
 //
 // The no-match is produced by actually DELETING the lease row — not by a stub
 // returning (false, nil) — so the UPDATE really does affect zero rows, against
 // the real storage, through the real method. The deletion happens inside the
-// decorator, on the call immediately before the one under test, which is the
-// interleaving a concurrent lease purge produces.
+// decorator, after RevokeLease has read the lease (on its config read), which is
+// the interleaving a concurrent lease purge produces. It is not made on the
+// revocation write itself: that runs in the owed-audit transaction
+// (FIX-AUDIT-OUTAGE-NARROWING-1 G18), where a hook does not fire and a delete
+// through another connection would wait on the transaction's lock on SQLite.
 package core
 
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,29 +35,30 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// leaseVanishingStorage deletes the lease row just before the revocation write
-// runs, so RecordDynamicSecretLeaseRevocation matches zero rows. Everything
-// else goes to the real storage underneath.
+// leaseVanishingStorage deletes every lease row on the first config read, after
+// RevokeLease has read its lease and before the target drop, so the later
+// RecordDynamicSecretLeaseRevocation matches zero rows. Everything else goes to
+// the real storage underneath.
 type leaseVanishingStorage struct {
 	inner   storage.Storage
 	db      *gorm.DB
 	deleted bool
 }
 
-func (s *leaseVanishingStorage) RecordDynamicSecretLeaseRevocation(next storage.Storage, ctx context.Context, leaseID, status, revokeReason, revokeError string, revokedAt *time.Time) (bool, error) {
+func (s *leaseVanishingStorage) GetDynamicSecretConfig(next storage.Storage, ctx context.Context, id uint) (*models.DynamicSecretConfig, error) {
 	if !s.deleted {
 		s.deleted = true
-		if err := s.db.Unscoped().Where("lease_id = ?", leaseID).Delete(&models.DynamicSecretLease{}).Error; err != nil {
-			return false, err
+		if err := s.db.Unscoped().Where("1 = 1").Delete(&models.DynamicSecretLease{}).Error; err != nil {
+			return nil, err
 		}
 	}
-	return next.RecordDynamicSecretLeaseRevocation(ctx, leaseID, status, revokeReason, revokeError, revokedAt)
+	return next.GetDynamicSecretConfig(ctx, id)
 }
 
 // wrap returns inner decorated with leaseVanishingStorage's overrides.
 func (s *leaseVanishingStorage) wrap(inner storage.Storage) storage.Storage {
 	return hooked(inner, &storeHooks{
-		RecordDynamicSecretLeaseRevocation: s.RecordDynamicSecretLeaseRevocation,
+		GetDynamicSecretConfig: s.GetDynamicSecretConfig,
 	})
 }
 
