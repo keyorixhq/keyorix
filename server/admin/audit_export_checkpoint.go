@@ -88,7 +88,17 @@ func runExportCheckpoint(cmd *cobra.Command, args []string) error {
 				"interval); wait for the next cycle, or check that storage.encryption is enabled (checkpointing " +
 				"requires a signing key)")
 		}
+		// The checkpoint is signed under the deployment binding (#5291), so
+		// the anchor names the id it needs to authenticate.
+		dep, found, err := store.GetSystemMetadata(context.Background(), auditverify.DeploymentIDKey)
+		if err != nil {
+			return fmt.Errorf("read audit deployment id: %w", err)
+		}
+		if found && !auditverify.ValidDeploymentID(dep) {
+			return fmt.Errorf("the audit_deployment_id row is malformed; refusing to export an anchor that would not authenticate")
+		}
 		bundle = &auditverify.ExternalAnchorBundle{
+			DeploymentID:   dep,
 			ChainedEvents:  cp.ChainedEvents,
 			HeadID:         uint64(cp.HeadID),
 			HeadHash:       cp.HeadHash,

@@ -421,8 +421,8 @@ func (c *KeyorixCore) mintAuditedLoginSessionFor(ctx context.Context, userID uin
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: login session write for user %d panicked after the credential matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
 	row, err := c.newSessionRow(userID, userAgent, ip, setupOnly)
@@ -618,8 +618,8 @@ func refreshStorageCall(method string, fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: session refresh storage call %s panicked; answering it like its error: %v\n%s",
-				method, r, debug.Stack())
-			err = fmt.Errorf("%s panicked: %v", method, r)
+				method, panicText(r), debug.Stack())
+			err = fmt.Errorf("%s panicked: %v", method, panicText(r))
 		}
 	}()
 	return fn()
@@ -830,7 +830,7 @@ func ensureFamilyID(existing string) (string, error) {
 
 // EventSessionReuseFamilyRevokeFailed fires when handleSessionReuse's
 // DeleteSessionsByFamily call itself fails: unlike the deactivation-cleanup
-// case (RevokeUserCredentialsForDeactivation, UpdateUser), there is no
+// case (UpdateUser), there is no
 // independent gate protecting a live sibling session here — the account is
 // still active, this function exists specifically because reuse of an
 // already-rotated token was detected (a suspected-compromise signal) — so a
@@ -1291,7 +1291,7 @@ func sessionFactsCause(err error) string {
 func (c *KeyorixCore) getSessionRecovering(ctx context.Context, token string) (s *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s, err = nil, fmt.Errorf("%w: %v", errSessionFactsPanicked, r)
+			s, err = nil, fmt.Errorf("%w: %v", errSessionFactsPanicked, panicText(r))
 		}
 	}()
 	return c.storage.GetSession(ctx, token)

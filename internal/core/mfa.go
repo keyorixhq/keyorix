@@ -498,8 +498,8 @@ func (c *KeyorixCore) CreateMFAChallengeHoldingLoginSlot(ctx context.Context, us
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: MFA challenge write for user %d panicked after the first factor matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			token, err = "", fmt.Errorf("%w: MFA challenge write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			token, err = "", fmt.Errorf("%w: MFA challenge write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
 	token, err = generateSecureToken()
@@ -739,8 +739,8 @@ func (c *KeyorixCore) consumeRecoveryCodeRecovering(ctx context.Context, st stor
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: recovery-code consume for user %d panicked; answering it like a storage error: %v\n%s",
-				userID, r, debug.Stack())
-			consumed, err = false, fmt.Errorf("recovery-code consume for user %d panicked: %v", userID, r)
+				userID, panicText(r), debug.Stack())
+			consumed, err = false, fmt.Errorf("recovery-code consume for user %d panicked: %v", userID, panicText(r))
 		}
 	}()
 	return st.ConsumeMFARecoveryCode(ctx, userID, sha256Hex(normalizeRecoveryCode(code)), c.now())
@@ -762,8 +762,8 @@ func (c *KeyorixCore) markTOTPStepUsedAfterMatch(ctx context.Context, userID uin
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: TOTP anti-replay write for user %d panicked after the code matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			fresh, err = false, fmt.Errorf("%w: TOTP step write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			fresh, err = false, fmt.Errorf("%w: TOTP step write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
 	return c.storage.MarkTOTPStepUsed(ctx, userID, step)
