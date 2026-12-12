@@ -832,7 +832,7 @@
     "feature_group": "connect",
     "gated": true,
     "gate_fns": [
-      "RequirePermission"
+      "RequireScopedPermission"
     ],
     "router_go_line": 473
   },
@@ -881,7 +881,7 @@
     "feature_group": "connect",
     "gated": true,
     "gate_fns": [
-      "RequirePermission"
+      "RequireScopedPermission"
     ],
     "router_go_line": 474
   },
