@@ -59,6 +59,14 @@ func alterSessionImpersonationColumns(db *gorm.DB, exec func(string) error) erro
 				return err
 			}
 		}
+		// F-037-1: whether the login that minted the session verified a second
+		// factor. false on legacy rows = no second factor on this session (the
+		// per-project MFA gate refuses it until the user logs in again).
+		if !columnExists(db, "sessions", "second_factor") {
+			if err := exec("ALTER TABLE sessions ADD COLUMN second_factor BOOLEAN NOT NULL DEFAULT false"); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

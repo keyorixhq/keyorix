@@ -9,12 +9,12 @@ package auditverify
 // EQUIVALENT (the mutated program behaves identically for every input):
 //
 //   - db.go:104:9  `err != nil` after sql.Open("pgx", ...) in OpenPostgres. sql.Open
-//     never fails for a registered driver (it only validates the name), so the branch
-//     is unreachable; connection errors come from the Ping that follows. This holds for
-//     the pinned pgx stdlib (its OpenConnector defers the DSN parse to Connect), so a
-//     malformed DSN fails in the Ping, not in sql.Open; a pgx that parsed in sql.Open
-//     would make the branch reachable. Pinned by
-//     TestOpenPostgres_MalformedDSNFailsInPingNotOpen.
+//     fails only for an unregistered driver name or, for a driver.DriverContext, when
+//     the driver's OpenConnector fails. The pinned pgx stdlib's OpenConnector never
+//     fails (it stores the DSN and defers the parse to Connect), so the branch is
+//     unreachable: a malformed DSN, like every connection error, fails in the Ping
+//     that follows. A pgx whose OpenConnector parsed the DSN would make the branch
+//     reachable. Pinned by TestOpenPostgres_MalformedDSNFailsInPingNotOpen.
 //   - verify.go:402:44  `len(seals.recs) > 0` -> `>= 0` in `seals.authenticated &&
 //     len(seals.recs) > 0`. authenticated is set only after ParseSeals returned at
 //     least one record (ParseSeals rejects an empty value).
