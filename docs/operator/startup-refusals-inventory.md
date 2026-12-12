@@ -71,9 +71,9 @@ fix it), 75 (a dependency may come back) or 1 (everything else); `server/boot_ex
 source and [startup-refusals.md](startup-refusals.md#exit-statuses) the operator text. The
 status follows the stage that refused, so each section below states one status for its rows
 and lists the rows that differ. Checked by running the native binary (SQLite and a fake
-Postgres endpoint, throwaway directory): an unparseable config, a `verify-full` dsn without a CA
-and a wrong master passphrase exit 78; Postgres not listening and a held DEK lock exit 75; a
-relative key path from another directory, a Postgres certificate the OS does not trust and a
+Postgres endpoint, throwaway directory): an unparseable config, a `verify-full` dsn without a CA,
+a relative key path from another directory and a wrong master passphrase exit 78; Postgres not
+listening and a held DEK lock exit 75; a Postgres certificate the OS does not trust and a
 port in use exit 1; `--passphrase-fd=abc` exits 2 (the `flag` package, before any boot step).
 Rows in the other sections are from the code path (`bootFatal`, `operatorFix`,
 `log.Fatalf` call sites in `server/main.go`), not run. `admin` commands keep their own codes.

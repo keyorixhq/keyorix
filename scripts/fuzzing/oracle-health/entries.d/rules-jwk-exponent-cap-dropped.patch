@@ -1,5 +1,5 @@
 diff --git a/internal/core/rules/jwk.go b/internal/core/rules/jwk.go
-index 09cd40bcc..db3cc730f 100644
+index 416aead8d..bbd9024a0 100644
 --- a/internal/core/rules/jwk.go
 +++ b/internal/core/rules/jwk.go
 @@ -80,7 +80,7 @@ func ParseJWK(k JWK) (any, error) { // NOSONAR -- cognitive complexity 17, suppr
@@ -10,4 +10,4 @@ index 09cd40bcc..db3cc730f 100644
 +		if false {
  			return nil, fmt.Errorf("rsa exponent %d exceeds allowed maximum %d", e.Int64(), int64(MaxRSAPublicExponent))
  		}
- 		return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
+ 		// A usable RSA public exponent is odd and at least 3 (gcd(e, phi(n)) = 1
