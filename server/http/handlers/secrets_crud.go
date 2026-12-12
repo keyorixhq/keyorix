@@ -346,7 +346,7 @@ func (h *SecretHandler) GetSecret(w http.ResponseWriter, r *http.Request) { // N
 			return
 		}
 		if isSecretNotFound(err) {
-			h.sendError(w, "NotFound", errSecretNotFound, http.StatusNotFound, nil)
+			h.sendSecretNotFound(w)
 		} else if isPermissionRefusal(err) {
 			h.sendError(w, "Forbidden", errAccessDenied, http.StatusForbidden, nil)
 		} else {
@@ -502,7 +502,7 @@ func (h *SecretHandler) GetSecretByName(w http.ResponseWriter, r *http.Request) 
 		}
 		log.Printf("Error getting secret by name: %v", err)
 		if isSecretNotFound(err) {
-			h.sendError(w, "NotFound", errSecretNotFound, http.StatusNotFound, nil)
+			h.sendSecretNotFound(w)
 		} else if isPermissionRefusal(err) {
 			h.sendError(w, "Forbidden", errAccessDenied, http.StatusForbidden, nil)
 		} else {
