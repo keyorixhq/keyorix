@@ -92,6 +92,7 @@ type StoreHooks struct {
 	GetSessionByID                            func(next storage.Storage, ctx context.Context, id uint) (*models.Session, error)
 	GetStats                                  func(next storage.Storage, ctx context.Context) (*storage.StorageStats, error)
 	GetUser                                   func(next storage.Storage, ctx context.Context, id uint) (*models.User, error)
+	GetUserByEmail                            func(next storage.Storage, ctx context.Context, email string) (*models.User, error)
 	GetUserByUsername                         func(next storage.Storage, ctx context.Context, username string) (*models.User, error)
 	GetUserGroupRoleIDsAt                     func(next storage.Storage, ctx context.Context, userID uint, scope storage.Scope) ([]uint, error)
 	GetUserGroupsAt                           func(next storage.Storage, ctx context.Context, userID uint, scope storage.Scope) ([]*models.Group, error)
@@ -157,6 +158,7 @@ type StoreHooks struct {
 	RoleSetHasPermission                      func(next storage.Storage, ctx context.Context, roleIDs []uint, permission string) (bool, error)
 	RotateSession                             func(next storage.Storage, ctx context.Context, oldID uint, newSession *models.Session, now time.Time) (*models.Session, bool, error)
 	SetAccountState                           func(next storage.Storage, ctx context.Context, id uint, state string, updatedAt time.Time) error
+	SetAccountStateIfMatches                  func(next storage.Storage, ctx context.Context, id uint, fromState string, toState string, updatedAt time.Time) (bool, error)
 	SetSecretTags                             func(next storage.Storage, ctx context.Context, secretID uint, tagNames []string) error
 	SetSystemMetadata                         func(next storage.Storage, ctx context.Context, key string, value string) error
 	SetUserMFAEnabled                         func(next storage.Storage, ctx context.Context, userID uint, enabled bool) error
