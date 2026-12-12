@@ -56,18 +56,20 @@ func (c *KeyorixCore) UpdateDynamicSecretConfigAdminDSN(ctx context.Context, req
 	if err := dsn.CheckLocalFileOptions(cfg.BackendType, req.AdminDSN); err != nil {
 		return nil, err
 	}
-	// #4374: an edited admin_dsn gets no soft period (dsn.StoredSQLTransportGrace).
-	transportWeakness, err := c.checkAdminDSNTransportOnSave(cfg.BackendType, req.AdminDSN)
-	if err != nil {
-		return nil, err
-	}
 	if err := c.requireSameTargetWhileLeasesLive(ctx, cfg, req.AdminDSN); err != nil {
 		return nil, err
 	}
 	// After the live-lease target check, which already refuses an unreadable target
 	// while leases are live, with its own precondition error (DSN-SAVE-TAILS-2).
+	// Before the transport check, as at create: pgx reads a hostless postgres DSN as
+	// a unix socket, which the transport check would name instead of the real fault.
 	if err := dsn.CheckNamesHost(cfg.BackendType, req.AdminDSN); err != nil {
 		return nil, validationError(err)
+	}
+	// #4374: an edited admin_dsn gets no soft period (dsn.StoredSQLTransportGrace).
+	transportWeakness, err := c.checkAdminDSNTransportOnSave(cfg.BackendType, req.AdminDSN)
+	if err != nil {
+		return nil, err
 	}
 	// The AAD binds the ciphertext to (id, project, environment); none of them is
 	// ever rewritten on a config row, so the identity read above is the one the

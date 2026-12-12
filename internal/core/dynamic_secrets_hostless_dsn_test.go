@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,24 +64,28 @@ func TestDynamicSecrets_CreateConfig_RefusesHostlessDSN(t *testing.T) {
 
 func TestDynamicSecrets_UpdateAdminDSN_RefusesHostlessDSN(t *testing.T) {
 	t.Parallel()
-	for _, tc := range hostlessRefusals {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			c, _ := newSQLTransportCore(t, true)
-			good := hostAccepted[0].dsn
-			if tc.backend == "postgres" {
-				good = hostAccepted[4].dsn
-			}
-			cfg, err := createSQLConfig(c, "edit", tc.backend, good)
-			require.NoError(t, err)
-			_, err = c.UpdateDynamicSecretConfigAdminDSN(context.Background(), &UpdateDynamicSecretConfigAdminDSNRequest{
-				ConfigID: cfg.ID, AdminDSN: tc.dsn, ActorID: testAdminActorID,
+	// Without the operator's flag too: pgx reads a hostless postgres DSN as a unix
+	// socket, and the transport check must not answer first (REVIEW-5476-DEEP-1).
+	for _, allowInsecure := range []bool{true, false} {
+		for _, tc := range hostlessRefusals {
+			t.Run(fmt.Sprintf("%s/allow_insecure=%t", tc.name, allowInsecure), func(t *testing.T) {
+				t.Parallel()
+				c, _ := newSQLTransportCore(t, allowInsecure)
+				good := hostAccepted[0].dsn
+				if tc.backend == "postgres" {
+					good = hostAccepted[4].dsn
+				}
+				cfg, err := createSQLConfig(c, "edit", tc.backend, good)
+				require.NoError(t, err)
+				_, err = c.UpdateDynamicSecretConfigAdminDSN(context.Background(), &UpdateDynamicSecretConfigAdminDSNRequest{
+					ConfigID: cfg.ID, AdminDSN: tc.dsn, ActorID: testAdminActorID,
+				})
+				require.Error(t, err)
+				assert.ErrorIs(t, err, ErrValidation)
+				assert.Contains(t, err.Error(), "names no host")
+				assert.Equal(t, good, storedTransportTestDSN(t, c, cfg), "the stored admin_dsn is unchanged")
 			})
-			require.Error(t, err)
-			assert.ErrorIs(t, err, ErrValidation)
-			assert.Contains(t, err.Error(), "names no host")
-			assert.Equal(t, good, storedTransportTestDSN(t, c, cfg), "the stored admin_dsn is unchanged")
-		})
+		}
 	}
 }
 
