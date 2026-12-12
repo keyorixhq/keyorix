@@ -82,10 +82,12 @@ func TestEnforcePasswordExpiryGate(t *testing.T) {
 		c := newExpiryCore(ms)
 		user := &models.User{ID: 7, AccountState: AccountActive, PasswordChangedAt: &expiryExpired}
 		ms.On("SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed).Return(nil)
+		expectExpiryGateOwedRow(ms)
 		require.NoError(t, c.enforcePasswordExpiryGate(ctx, user))
 		assert.Equal(t, AccountPasswordResetRequired, user.AccountState)
 		assert.Equal(t, expiryFixed, user.UpdatedAt)
 		ms.AssertCalled(t, "SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed)
+		ms.AssertCalled(t, "LogAuditEvent", mock.Anything, mock.MatchedBy(isExpiryGateRow))
 	})
 
 	t.Run("propagates storage error and does not mutate user state", func(t *testing.T) {
@@ -125,6 +127,7 @@ func TestLogin_ExpiredPassword(t *testing.T) {
 	sessionRow := &models.Session{ID: 1, UserID: 7, SessionToken: "tok"}
 	ms.On("CreateSession", ctx, mock.AnythingOfType("*models.Session")).Return(sessionRow, nil)
 	ms.On("LogAuditEvent", ctx, mock.MatchedBy(isAuthLoginEvent)).Return(nil) // committed with the session (LOGIN-OUTAGE-SALVAGE-1)
+	expectExpiryGateOwedRow(ms)
 
 	c := NewKeyorixCore(ms)
 	c.now = func() time.Time { return expiryFixed }
@@ -186,6 +189,7 @@ func TestLogin_NotExpired_NoStateChange(t *testing.T) {
 	sessionRow := &models.Session{ID: 2, UserID: 8, SessionToken: "tok2"}
 	ms.On("CreateSession", ctx, mock.AnythingOfType("*models.Session")).Return(sessionRow, nil)
 	ms.On("LogAuditEvent", ctx, mock.MatchedBy(isAuthLoginEvent)).Return(nil) // committed with the session (LOGIN-OUTAGE-SALVAGE-1)
+	expectExpiryGateOwedRow(ms)
 
 	c := NewKeyorixCore(ms)
 	c.now = func() time.Time { return expiryFixed }
@@ -198,3 +202,20 @@ func TestLogin_NotExpired_NoStateChange(t *testing.T) {
 }
 
 func isAuthLoginEvent(e *models.AuditEvent) bool { return e.EventType == "auth.login" }
+
+// isExpiryGateRow matches the gate's own audit row: account.password_reset_required
+// for the user, attributed to the system (FIX-AUDIT-OUTAGE-NARROWING-1 G19).
+func isExpiryGateRow(e *models.AuditEvent) bool {
+	return e.EventType == "account.password_reset_required" && e.ActorType == ActorTypeSystem &&
+		e.UserID != nil && *e.UserID == 7
+}
+
+// expectExpiryGateOwedRow lets the gate's owed row through: its pending record
+// commits with the state change, then the row is appended and the record claimed.
+func expectExpiryGateOwedRow(ms *MockStorage) {
+	ms.On("CreatePendingAuditEvent", mock.Anything, mock.MatchedBy(func(p *models.PendingAuditEvent) bool {
+		return p.EventType == "account.password_reset_required"
+	})).Return(nil)
+	ms.On("ClaimPendingAuditEvent", mock.Anything, mock.Anything).Return(true, nil)
+	ms.On("LogAuditEvent", mock.Anything, mock.MatchedBy(isExpiryGateRow)).Return(nil)
+}

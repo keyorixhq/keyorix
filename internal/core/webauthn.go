@@ -95,8 +95,8 @@ func (c *KeyorixCore) resolveLoginIdentityBeforeMint(ctx context.Context, userID
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: login identity read for user %d panicked after the credential matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			identity, err = UserIdentity{}, fmt.Errorf("%w: user %d: identity read panicked: %v", ErrLoginIdentityUnavailable, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			identity, err = UserIdentity{}, fmt.Errorf("%w: user %d: identity read panicked: %v", ErrLoginIdentityUnavailable, userID, panicText(r))
 		}
 	}()
 	identity, err = c.GetUserIdentity(ctx, userID)

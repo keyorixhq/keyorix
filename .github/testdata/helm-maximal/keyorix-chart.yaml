@@ -12,7 +12,7 @@ auth:
   adminEmail: admin@example.com
   # Render-only value; must not embed adminUsername/adminEmail's local part or
   # "administrator" (the chart refuses that, #3201).
-  adminPassword: ci-maximal-pw-2026
+  adminPassword: Ci-maximal-pw-2026
 
 server:
   image:

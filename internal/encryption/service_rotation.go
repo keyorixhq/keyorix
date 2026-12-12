@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/crypto"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // dekRotationPromotePendingKey is the system_metadata key of the DEK-sweep rotation redo
@@ -141,11 +143,11 @@ func (s *Service) RotateDEKWithSweep(passphrase string, db *gorm.DB) (*SweepResu
 			if r := recover(); r != nil {
 				if committed {
 					// Rows and marker are under the new DEK: keep its pending file.
-					err = fmt.Errorf("re-encryption sweep panicked after its commit: %v: %w", r, errSweepOutcomeUnknown)
+					err = fmt.Errorf("re-encryption sweep panicked after its commit: %v: %w", besteffort.OneLine(r), errSweepOutcomeUnknown)
 					return
 				}
 				tx.Rollback()
-				err = fmt.Errorf("re-encryption sweep panicked: %v", r)
+				err = fmt.Errorf("re-encryption sweep panicked: %v", besteffort.OneLine(r))
 			}
 		}()
 

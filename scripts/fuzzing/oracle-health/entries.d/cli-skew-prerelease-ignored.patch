@@ -1,0 +1,12 @@
+diff --git a/cli/internal/skew/skew.go b/cli/internal/skew/skew.go
+index b6addb7b4..24a21a172 100644
+--- a/cli/internal/skew/skew.go
++++ b/cli/internal/skew/skew.go
+@@ -54,6 +54,7 @@ func Check(cliVersion string, cliTargetAPI int, serverAPI int, serverMinCLI stri
+ 			}
+ 			// SemVer 2.0.0 precedence: a pre-release sorts below its final release, so an
+ 			// rc CLI does not satisfy a final floor of the same number.
++			cliV.Pre = nil
+ 			if releasever.Compare(cliV, minV) < 0 {
+ 				return Result{
+ 					Refuse: true,
