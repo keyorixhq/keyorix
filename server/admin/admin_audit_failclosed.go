@@ -1,8 +1,9 @@
 package admin
 
 // admin_audit_failclosed.go: the audit writes of state-changing admin commands
-// whose record must not be lost (#4720). recordAdminAction (admin.go) stays best
-// effort only for the commands its doc comment lists.
+// whose record must not be lost (#4720). The best-effort recordAdminAction is
+// gone: its last caller, `admin audit export-checkpoint`, moved to
+// runAuditedAdminAction (AUDIT-EXPORT-WRAP-1).
 
 import (
 	"context"
@@ -19,7 +20,7 @@ import (
 )
 
 // adminAuditStorage wraps the storage every admin_cli audit event of this file
-// and recordAdminAction is written through. Identity in production; tests wrap
+// is written through. Identity in production; tests wrap
 // it in a faultstorage.FaultyStorage to simulate an audit outage.
 var adminAuditStorage = func(st corestorage.Storage) corestorage.Storage { return st }
 
@@ -46,9 +47,9 @@ func writeAdminAuditEvent(cfg *config.Config, eventType, description string, suc
 	})
 }
 
-// auditAdminAction is recordAdminAction for an action that has already
-// happened and whose record must not be lost: the write error is returned (the
-// command exits non-zero) instead of becoming a printed note. The caller keeps
+// auditAdminAction records an action that has already happened and whose
+// record must not be lost: the write error is returned (the command exits
+// non-zero), never downgraded to a printed note. The caller keeps
 // whatever makes the step retryable (the restore journal) until it returns nil.
 // description is printed only once it is recorded.
 func auditAdminAction(cfg *config.Config, eventType, description string) error {

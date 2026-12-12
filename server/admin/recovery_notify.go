@@ -20,8 +20,7 @@ import (
 // notifyAllAdmins writes an in-app Notification row for every currently
 // active global-admin user. Best-effort: a notification failure never fails
 // the caller's own action (the action already happened, or didn't, on its
-// own terms) -- only downgrades to a printed note, matching
-// recordAdminAction's own convention.
+// own terms) -- only downgrades to a printed note.
 func notifyAllAdmins(store corestorage.Storage, title, message string) {
 	ctx := context.Background()
 	adminIDs, err := listGlobalAdminUserIDs(ctx, store)
