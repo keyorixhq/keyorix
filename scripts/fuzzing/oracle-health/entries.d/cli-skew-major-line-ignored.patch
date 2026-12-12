@@ -1,13 +1,13 @@
 diff --git a/cli/internal/skew/skew.go b/cli/internal/skew/skew.go
-index 052e7f4830..2db8117c02 100644
+index b6addb7b4..00a8b6945 100644
 --- a/cli/internal/skew/skew.go
 +++ b/cli/internal/skew/skew.go
-@@ -41,7 +41,7 @@ func Check(cliVersion string, cliTargetAPI int, serverAPI int, serverMinCLI stri
- 		cliV, err1 := parseSemver(cliVersion)
- 		minV, err2 := parseSemver(serverMinCLI)
+@@ -46,7 +46,7 @@ func Check(cliVersion string, cliTargetAPI int, serverAPI int, serverMinCLI stri
+ 		cliV, err1 := releasever.Parse(cliVersion)
+ 		minV, err2 := releasever.Parse(serverMinCLI)
  		if err1 == nil && err2 == nil {
--			if cliV.major != minV.major {
+-			if cliV.Major != minV.Major {
 +			if false {
  				return Result{
  					Refuse: true,
- 					Reason: fmt.Sprintf("this CLI (%s) is on a different major version line than the server requires (minimum %s) -- install a CLI on the %d.x line", cliVersion, serverMinCLI, minV.major),
+ 					Reason: fmt.Sprintf("this CLI (%s) is on a different major version line than the server requires (minimum %s) -- install a CLI on the %d.x line", cliVersion, serverMinCLI, minV.Major),

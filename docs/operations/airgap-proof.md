@@ -87,7 +87,7 @@ Connected side (`scripts/airgap-proof/prepare-connected.sh --with-postgres`; the
 | Step | Result |
 |---|---|
 | Download the 29 assets of v0.97.0 plus `checksums.txt`, `.sig`, `.pem` | all present |
-| `cosign verify-blob` of `checksums.txt` (exact-tag identity, as verifying-releases.md; and the `--certificate-identity-regexp` form of `/SECURITY.md`) | `Verified OK` both |
+| `cosign verify-blob` of `checksums.txt` with the exact-tag `--certificate-identity` (`.../release.yml@refs/tags/<tag>`), the form `scripts/release/verify-release.sh`, verifying-releases.md and `SECURITY.md` use; use it, not a `--certificate-identity-regexp` pattern. The run also tried the regexp form `SECURITY.md` carried then | `Verified OK` both |
 | `sha256sum -c checksums.txt` | 29 of 29 `OK` |
 | Build test-keyed `keyorix` and `keyorix-server-airgap` from the tag | built by hand with the `-X` flags (the release Makefile path did not embed keys then; product defects 1 to 3 below, now closed) |
 | Build bundles (`airgapkit bundle-build`): good `v0.97.1` (min-upgrade-from v0.97.0), older `v0.96.0`, signed by an unembedded key, one with a component byte flipped | built |

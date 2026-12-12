@@ -31,14 +31,21 @@ const auditAnchorPublicationMarkerEvent = "system.audit_anchor_publication_enabl
 // whose binding a, signed with the current key, authenticates: len(recs) for
 // an anchor of this trail as it is, fewer for one exported before a later
 // accepted loss, -1 when it authenticates under no seal list the database
-// holds or is not signed with the current key version.
+// holds or is not signed with the current key version. An anchor of another
+// deployment (#5291) is -1 too; one from before the binding (no id) still
+// authenticates under its own form.
 func (c *KeyorixCore) auditAnchorSeals(a *ports.AuditAnchor, recs []*auditSeal) int {
 	if a == nil || a.KeyVersion != c.auditCkptKeyVersion {
 		return -1
 	}
+	if a.DeploymentID != "" && a.DeploymentID != c.sealBinding().DeploymentID {
+		return -1
+	}
 	cp := &models.AuditCheckpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: a.KeyVersion}
 	for k := len(recs); k >= 0; k-- {
-		if c.checkpointSigMatchesUnder(cp, sealBindingOf(recs[:k]), a.Signature) {
+		b := sealBindingOf(recs[:k])
+		b.DeploymentID = a.DeploymentID
+		if c.checkpointSigMatchesUnder(cp, b, a.Signature) {
 			return k
 		}
 	}

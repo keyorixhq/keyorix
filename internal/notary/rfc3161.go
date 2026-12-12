@@ -14,6 +14,7 @@ import (
 
 	"github.com/digitorus/timestamp"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
@@ -135,7 +136,7 @@ func (r *RFC3161) Anchor(ctx context.Context, message []byte) (_ *Receipt, err e
 	// crash the process anchoring an audit checkpoint.
 	defer func() {
 		if rec := recover(); rec != nil {
-			err = fmt.Errorf("rfc3161: parser panic on malformed TSA response: %v", rec)
+			err = fmt.Errorf("rfc3161: parser panic on malformed TSA response: %v", besteffort.OneLine(rec))
 		}
 	}()
 	// CreateRequest hashes the message (SHA-256) into the MessageImprint and asks
