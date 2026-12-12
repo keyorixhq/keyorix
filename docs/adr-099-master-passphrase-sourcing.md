@@ -116,15 +116,20 @@ Checked directly, not assumed:
   explicit minimal `cmd.Env` (`execAllowedEnv = []string{"PATH", "HOME"}`)
   instead of inheriting the full parent environment — its own comment names
   `KEYORIX_MASTER_PASSWORD` explicitly as the risk this defends against.
-  `internal/cli/run/run.go`'s `filterSensitiveEnv` (`#103`) already strips
-  every `KEYORIX_*` credential-shaped variable — including
-  `KEYORIX_MASTER_PASSWORD` by name — before building a launched child's
-  environment; `TestFilterSensitiveEnv` (`internal/cli/run/run_test.go`)
-  asserts this directly and passes. A repo-wide search for every production
+  `filterSensitiveEnv` in `cli/cmd/run.go` (`#103`) already strips
+  every `KEYORIX_*` variable ending in `_TOKEN`, `_PASSWORD`, `_SECRET`,
+  `_API_KEY`, `_DSN` or `_KEK` — including `KEYORIX_MASTER_PASSWORD` by
+  name — before building a launched child's environment. (Correction: an
+  earlier revision of this ADR cited `TestFilterSensitiveEnv` in
+  `internal/cli/run/run_test.go`; that package and test no longer exist. As
+  of 2026-12-11 no test on `main` asserts the filter directly; a dedicated
+  test, `TestFilterSensitiveEnv` in `cli/cmd/run_sensitive_env_test.go`, is
+  proposed in the open PR #5440 and is not cited as evidence here until it
+  merges.) A repo-wide search for every production
   `exec.Command`/`exec.CommandContext` call site found no other place that
   spawns a child process near key material. Both protections predate this
-  ADR; this pass confirmed they're still correct and still tested, not that
-  they needed fixing.
+  ADR; this pass confirmed by reading the code that they are still correct,
+  not that they needed fixing.
 - **Diagnostic bundles / full-environment dumps.** A repo-wide search for
   `os.Environ()` found exactly one production call site — the same
   already-filtered `run.go` path above. No diagnostic-bundle generator
@@ -151,23 +156,42 @@ Checked directly, not assumed:
   trailing-newline trimming, the file source's permission check (refuses
   group- and world-readable, accepts owner-only) and symlink refusal
   (`O_NOFOLLOW`), and the env fallback's error/trim behavior.
-- End-to-end, through the real production chokepoints (not just
-  `ResolvePassphrase` in isolation): `TestWireSecretEncryption_PassphraseFileSourceIsWhatActuallyDerivesTheKEK`
-  seeds a DEK under a file-sourced passphrase, then proves
-  `KEYORIX_MASTER_PASSWORD` holding a *different* value fails to unwrap that
-  same DEK when the file source is absent — if the env var had been what
-  was actually used the first time, that second call would have succeeded
-  instead of failing. `TestWireSecretEncryption_PassphraseFDSource_ActuallyDerivesTheDEK`
-  (corrected 2026-09-07 — previously named `..._PassphraseFDSource` and only
-  asserted no error on first-time DEK creation, which succeeds under any
-  passphrase and so didn't actually prove precedence; now reopens with the
-  wrong file source afterward and asserts failure, the same shape as the
-  file-source test above) and `TestMasterPassphrase_FDSourceTakesPrecedenceOverEnv`
-  cover the fd source via a real `os.Pipe()`. `TestMasterPassphrase_FileSource`
-  covers `internal/cli/encryption`'s chokepoint directly.
+- Resolution, by source, in `internal/crypto/passphrase_test.go`:
+  `TestResolvePassphrase_FD`, `TestResolvePassphrase_FDPrecedenceOverFileAndStdin`
+  (fd over file and stdin), `TestResolvePassphrase_File`,
+  `TestResolvePassphrase_FilePrecedenceOverStdin`,
+  `TestResolvePassphrase_FileRefusesGroupReadable`,
+  `TestResolvePassphrase_FileRefusesWorldReadable`,
+  `TestResolvePassphrase_FileRefusesSymlink` and
+  `TestResolvePassphrase_EnvVarFallback`.
+- End-to-end, through the production server binary:
+  `TestServer_PassphraseFD_IsHonoured` (`server/passphrase_fd_integration_test.go`)
+  initialises a data directory with the passphrase in the environment, then
+  starts the built `keyorix-server --passphrase-fd=3` with the passphrase
+  only on fd 3 and no `KEYORIX_MASTER_PASSWORD`, and requires `/health` to
+  turn healthy. The same file holds `TestServer_PassphraseFD_RejectsNonNumeric`,
+  and `TestAdminRestore_V0953Archive_PassphraseFDFlag`
+  (`server/admin/restore_v095_passphrase_fd_test.go`) covers the flag on
+  the restore path.
+- Correction (2026-12-11): earlier revisions of this section cited
+  `TestWireSecretEncryption_PassphraseFileSourceIsWhatActuallyDerivesTheKEK`,
+  `TestWireSecretEncryption_PassphraseFDSource_ActuallyDerivesTheDEK`,
+  `TestMasterPassphrase_FDSourceTakesPrecedenceOverEnv` and
+  `TestMasterPassphrase_FileSource`. None of these exists in the tree, and
+  the `internal/cli/encryption` chokepoint they referred to no longer exists
+  (the chokepoint is `MasterPassphrase` in `internal/encryptionops/dek.go`).
+  Two properties therefore have no test today: that a *file-sourced*
+  passphrase is what derives the KEK/DEK (resolution is tested, the
+  derivation from a file source is not), and that the fd source takes
+  precedence over `KEYORIX_MASTER_PASSWORD` (fd precedence is asserted over
+  file and stdin only; the env variable is only the fallback). The
+  `encryptionops` tests that exist for the env path are
+  `TestMasterPassphrase_PasswordProvider_ReadsEnvFallback` and
+  `TestMasterPassphrase_PasswordProvider_MissingEverywhereErrors`.
 - `go build ./...`, `go vet ./...`, `gofmt -l` clean on every touched file.
-- Full `internal/crypto`, `internal/cli/common`, `internal/cli/encryption`,
-  and `server/...` test suites green.
+- Full `internal/crypto`, `internal/encryptionops` and `server/...` test
+  suites green when the ADR landed (historical; the package names were
+  corrected 2026-12-11).
 
 ## Alternatives considered
 

@@ -1,13 +1,13 @@
 diff --git a/internal/core/sso.go b/internal/core/sso.go
-index 1e70228d3..6bfc81d3e 100644
+index 96616e50d..595c582e2 100644
 --- a/internal/core/sso.go
 +++ b/internal/core/sso.go
-@@ -281,7 +281,7 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
+@@ -285,7 +285,7 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
  		return nil, nil, "", err
  	}
  
--	resolved, err := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified)
-+	resolved, err := c.resolveSSOUser(ctx, p.Name, email, email, emailVerified)
+-	resolved, err := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified, ip)
++	resolved, err := c.resolveSSOUser(ctx, p.Name, email, email, emailVerified, ip)
  	if err != nil {
  		return nil, nil, "", err
  	}

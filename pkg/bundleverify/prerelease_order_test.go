@@ -8,11 +8,12 @@ import (
 	"testing"
 )
 
-// importBundle signs a one-file bundle at version and imports it through
-// ExtractAllowingStateReset, the entry point `keyorix bundle import` calls.
+// importBundle signs a one-file bundle at version with the fixed test key and imports it
+// through ExtractAllowingStateReset. One key for every call, so the signed manifest record a
+// previous import left in dest verifies against the registry of the next one.
 func importBundle(t *testing.T, dest, version, content, installedFlag string) error {
 	t.Helper()
-	raw, reg, _ := signedBundle(t, map[string]string{"images/a.tar": content}, version, "update-2026", "")
+	raw, reg := signedBundleWithKey(t, fixedTestKey(), map[string]string{"images/a.tar": content}, version, "update-2026", "")
 	_, err := ExtractAllowingStateReset(bytes.NewReader(raw), reg, dest, installedFlag, false)
 	return err
 }

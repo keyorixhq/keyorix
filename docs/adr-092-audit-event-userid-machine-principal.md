@@ -142,7 +142,10 @@ information was never recorded on `UserID` itself. No production installs
 exist yet; no backfill is possible or implied. Unlike #1623's persisted model
 rows, though, these rows ARE flaggable as suspect without any backfill, and
 better than merely flaggable: **the true actor is recoverable, not just the
-row's badness.** Directly verified (not assumed) against
+row's badness** (recoverable, and tamper-evident for rows at hash version 3
+or later, if the Proposed amendment in ADR-029 is accepted; today
+`machine_identity_id` is outside the audit hash chain, so a database writer can
+change it undetected). Directly verified (not assumed) against
 `server/middleware/auth.go`'s `buildRequestContext`: `WithActorType(ctx,
 ActorTypeMachine)` and `WithMachineActor(ctx, *userCtx.MachineIdentityID)`
 are set together, unconditionally, for every machine-authenticated request —

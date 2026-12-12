@@ -1,0 +1,3 @@
+### Internal
+
+- Oracle health: regenerated the 19 planted-defect patches that no longer applied (hunk-context drift in `auditverify`, `rules/jwk.go`, `server/wire_sso.go`, `grpc/interceptors/recovery.go`, `rotation/quote`; five plants re-modelled after `ValidateAzureRef`, `discoverOIDC` and `CompleteSSO` changed shape). `FuzzAzureRefValidation` gained a seed (valid GUID, no `allowed_refs`) so its seed replay sees "a backend without allowed_refs may rotate" again. `check-patches.sh` now prints, for a stale patch, the file, the first conflicting hunk, whether the planted line is still in the file (drift) or gone (rewrite), and the owning fuzz target. Test tooling only; no product change.
