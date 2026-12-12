@@ -14,7 +14,7 @@ Shared fix: `fuzzworld.PGText` (`internal/testutil/fuzzworld/pgtext.go`), used f
 values the harness writes as its own setup. The alternatives already in the tree,
 for fuzzer strings that are the input under test or that need exact bytes, are a skip
 (`diffValidString`, `like_escape_injection`) or a named expected difference
-(`isPGTextEncodingReject`).
+(`pgDivergenceExcused`: payload invalid for a PG text column and a `*pgconn.PgError` with SQLSTATE 22021).
 
 ## How the list was derived, and what it cannot see
 
@@ -57,7 +57,7 @@ Exposed: **none beyond the one #4754 fixed.** That one now uses the shared helpe
 | `FuzzDEKSweepCrashConsistency` (internal/encryption) | `valPrefix` encrypted into `EncryptedValue` (`[]byte`, bytea); `pass` is a KEK passphrase, never stored | bytea-safe; existing seed `"\x00\x01"`, `"\xff\xfe"` green on Postgres |
 | `FuzzStorageIfaceDifferential`, `FuzzStorageIfaceMetamorphicSQLite`, `FuzzStorageBackendDifferentialV2` (internal/storage/store) | `s1`, `s2` into the name pool | filtered: skip on NUL / invalid UTF-8 / >512 B (`diffValidString`) |
 | `FuzzLikeEscapeInjection` (internal/storage/store) | `s`, `c` | filtered: skip |
-| `FuzzGormListTenantIsolation` (internal/storage/store) | `payload` as a query filter, not seeded | query path; PG refusal classified by `isPGTextEncodingReject` |
+| `FuzzGormListTenantIsolation` (internal/storage/store) | `payload` as a query filter, not seeded | query path; PG refusal classified by `pgDivergenceExcused` |
 | `FuzzGormListSQLShape` (internal/storage/store) | `raw` | DryRun, nothing sent to the server |
 | `FuzzCredentialLookupRaw_MatchesGORM` (internal/storage/store) | `hash` | SQLite only |
 | `FuzzConnectRefScopingGRPC` (server/http) | `ref` as a request value | query path; invalid UTF-8 skipped, NUL probed on Postgres, green |

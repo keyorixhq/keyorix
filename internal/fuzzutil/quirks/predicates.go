@@ -2,6 +2,7 @@ package quirks
 
 import (
 	"bytes"
+	"encoding/base64"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -136,4 +137,33 @@ func QPStaleCRLineBreaks(s string) string {
 		}
 	}
 	return sb.String()
+}
+
+// JWTSignatureSpareBitsRespelling reports whether got is the compact JWT want
+// with only the spare trailing bits of the signature spelled differently: the
+// header and payload segments are byte-identical, the signature segments have the
+// same length and differ in the last character alone, and both are base64url
+// that decodes to the same bytes under the lenient decoder. A base64url segment
+// whose length is not a multiple of 4 ends in a character with unused low bits;
+// golang-jwt's default parser ignores them, so the respelled token verifies.
+//
+// It is false for any other difference: a changed header, payload or signature
+// byte, a different length, a differing character before the last one, and any
+// CR or LF (encoding/base64 skips those, so a line break would otherwise read as
+// "the same bytes"). Entry JWT-BASE64URL-SPARE-BITS.
+func JWTSignatureSpareBitsRespelling(got, want string) bool {
+	g, w := strings.Split(got, "."), strings.Split(want, ".")
+	if len(g) != 3 || len(w) != 3 || g[0] != w[0] || g[1] != w[1] {
+		return false
+	}
+	gs, ws := g[2], w[2]
+	if len(gs) != len(ws) || len(gs) == 0 || len(gs)%4 == 1 || len(gs)%4 == 0 {
+		return false // a whole number of 4-character groups has no spare bits
+	}
+	if strings.ContainsAny(gs, "\r\n") || gs[:len(gs)-1] != ws[:len(ws)-1] {
+		return false
+	}
+	gb, err1 := base64.RawURLEncoding.DecodeString(gs)
+	wb, err2 := base64.RawURLEncoding.DecodeString(ws)
+	return err1 == nil && err2 == nil && bytes.Equal(gb, wb)
 }

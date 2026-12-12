@@ -67,7 +67,7 @@ func TestLimitedBuffer_S21(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 5, n)
 		assert.False(t, b.exceeded)
-		assert.Equal(t, []byte("hello"), b.buf.Bytes())
+		assert.Equal(t, []byte("hello"), b.Bytes())
 	})
 
 	t.Run("write at exact cap does not set exceeded", func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestLimitedBuffer_S21(t *testing.T) {
 		assert.Equal(t, 5, n)
 		assert.True(t, b.exceeded)
 		// Only the bytes that fit were kept.
-		assert.Equal(t, []byte("hel"), b.buf.Bytes())
+		assert.Equal(t, []byte("hel"), b.Bytes())
 	})
 
 	t.Run("subsequent write after exceeded is discarded", func(t *testing.T) {
@@ -99,7 +99,7 @@ func TestLimitedBuffer_S21(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 9, n, "Write must return len(p) even when discarding")
 		// Buffer still only has the original "ab".
-		assert.Equal(t, []byte("ab"), b.buf.Bytes())
+		assert.Equal(t, []byte("ab"), b.Bytes())
 	})
 
 	t.Run("empty write on empty buffer", func(t *testing.T) {

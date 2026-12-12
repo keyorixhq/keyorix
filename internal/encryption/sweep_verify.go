@@ -51,7 +51,7 @@ type sweptCiphertext struct {
 	id    uint
 	what  string // extra ids for the error message ("secret_node_id=3 version=2"); never a value
 	enc   []byte
-	aad   []byte // nil: the column is not AAD-bound (api_clients)
+	aad   []byte // nil: the column is not AAD-bound
 }
 
 // sweptTableReader loads the batch of rows with id > after, in id order, and
@@ -192,7 +192,7 @@ func readSweptAPITokens(tx *gorm.DB, after uint, limit int) ([]sweptCiphertext, 
 
 func readSweptAPIClients(tx *gorm.DB, after uint, limit int) ([]sweptCiphertext, uint, error) {
 	var rows []models.APIClient
-	if err := tx.Select("id, encrypted_client_secret").Where("id > ?", after).Order("id").Limit(limit).Find(&rows).Error; err != nil {
+	if err := tx.Select("id, client_id, encrypted_client_secret").Where("id > ?", after).Order("id").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, 0, fmt.Errorf("read api_clients after id %d: %w", after, err)
 	}
 	out := make([]sweptCiphertext, 0, len(rows))
@@ -202,7 +202,7 @@ func readSweptAPIClients(tx *gorm.DB, after uint, limit int) ([]sweptCiphertext,
 		if len(r.EncryptedClientSecret) == 0 {
 			continue
 		}
-		out = append(out, sweptCiphertext{table: "api_clients", id: r.ID, enc: r.EncryptedClientSecret})
+		out = append(out, sweptCiphertext{table: "api_clients", id: r.ID, enc: r.EncryptedClientSecret, aad: APIClientSecretAAD(r.ClientID)})
 	}
 	return out, last, nil
 }

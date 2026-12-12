@@ -143,6 +143,7 @@ func clonePtr[T any](p *T) *T {
 func cloneCred(c models.MachineIdentityCredential) models.MachineIdentityCredential {
 	c.LastUsedAt = clonePtr(c.LastUsedAt)
 	c.ExpiresAt = clonePtr(c.ExpiresAt)
+	c.IssuedByCredentialID = clonePtr(c.IssuedByCredentialID)
 	return c
 }
 

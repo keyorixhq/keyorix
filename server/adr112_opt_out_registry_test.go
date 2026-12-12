@@ -66,10 +66,12 @@ func TestWarnHTTPOnlySettingsUnderGRPC_LogsEachKey(t *testing.T) {
 	cfg.Server.GRPC.TrustedProxies = []string{"10.0.0.0/8"}
 	cfg.Server.GRPC.HSTSPreload = true
 	logged := captureLogs(func() { warnHTTPOnlySettingsUnderGRPC(cfg) })
-	for _, want := range []string{"WARNING: server.grpc.trusted_proxies", "WARNING: server.grpc.hsts_preload"} {
-		if !strings.Contains(logged, want) {
-			t.Errorf("expected logged output to contain %q, got: %q", want, logged)
-		}
+	if !strings.Contains(logged, "WARNING: server.grpc.hsts_preload") {
+		t.Errorf("expected the hsts_preload warning, got: %q", logged)
+	}
+	// F-066-1: the gRPC server reads trusted_proxies, so it no longer warns.
+	if strings.Contains(logged, "server.grpc.trusted_proxies") {
+		t.Errorf("server.grpc.trusted_proxies is honoured and must not warn, got: %q", logged)
 	}
 
 	logged = captureLogs(func() { warnHTTPOnlySettingsUnderGRPC(&config.Config{}) })

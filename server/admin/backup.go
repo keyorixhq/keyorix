@@ -356,14 +356,14 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		readDB = tx
 	}
 	// Release the snapshot transaction/connection the moment reading is
-	// done, not deferred to function exit: recordAdminAction below opens a
+	// done, not deferred to function exit: the audit write below opens a
 	// SEPARATE storage connection (via withUsableStorage) which, on
 	// Postgres, runs migration DDL that takes an ACCESS EXCLUSIVE lock --
 	// that blocks behind ANY still-open transaction holding even a read
 	// lock on the same table, including this one's own. Found live via
 	// TestAdminBackupRestore_Postgres_RoundTrip: with the transaction held
 	// open until function exit (defer tx.Rollback()), the backup itself
-	// completed but recordAdminAction's internal migration attempt deadlocked
+	// completed but the audit write's internal migration attempt deadlocked
 	// against this process's own still-open REPEATABLE READ transaction and
 	// hung for the full 10-minute test timeout.
 	releaseSnapshotTx := func() {

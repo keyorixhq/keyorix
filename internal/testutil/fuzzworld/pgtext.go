@@ -21,7 +21,7 @@ import "strings"
 // there the PG refusal is a product observable, and the harness must classify
 // it, not hide it (see the NUL-INVALID-UTF8 entry in
 // internal/storage/store/storage_iface_differential_fuzz_test.go and
-// isPGTextEncodingReject in gorm_tenant_isolation_fuzz_test.go). It does not
+// pgDivergenceExcused in gorm_tenant_isolation_fuzz_test.go). It does not
 // bound length (PostgreSQL's btree row limit is a separate refusal) and does not
 // touch bytea or []byte columns, which accept arbitrary bytes.
 func PGText(s string) string {
