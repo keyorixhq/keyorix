@@ -237,5 +237,29 @@ chmod +x "$fake_bin_dir/govulncheck"
 out=$(PATH="$fake_bin_dir:$PATH" expect 1 "govulncheck tool failure" bash "$script")
 echo "$out" | grep -q "simulated build failure" && ok || bad "govulncheck tool failure: expected the real stderr to surface, got: $out"
 
+echo "=== many reachable traces for one ID: exits 1 / 0 with the verdict, not 141 from SIGPIPE ==="
+# 141 = awk killed by `| head` under pipefail + set -e; it needs a trace list long
+# enough that awk is still writing when head exits, hence thousands of rows.
+for n in $(seq 1 3000); do
+	printf '{"finding":{"osv":"%s","trace":[{"module":"example.com/m","version":"v0.0.1","function":"F%s"},{"module":"github.com/keyorixhq/keyorix","function":"C%s"}]}}\n' GO-2099-9999 "$n" "$n"
+done >"$work/many_blocking.json"
+sed 's/GO-2099-9999/GO-2026-6909/' "$work/many_blocking.json" >"$work/many_allowed.json"
+# The exit status is checked here, not through expect(): expect runs in a $(...)
+# subshell, so its bad() never reaches this shell's fail counter.
+rc=0
+out=$(bash "$script" --json-file "$work/many_blocking.json" 2>&1) || rc=$?
+if [ "$rc" -eq 1 ] && echo "$out" | grep -q "BLOCKING GO-2099-9999"; then
+	ok
+else
+	bad "many traces, blocking: want exit 1 and a BLOCKING GO-2099-9999 line, got exit $rc: $out"
+fi
+rc=0
+out=$(bash "$script" --json-file "$work/many_allowed.json" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && echo "$out" | grep -q "ALLOWED GO-2026-6909"; then
+	ok
+else
+	bad "many traces, allowed: want exit 0 and an ALLOWED GO-2026-6909 line, got exit $rc: $out"
+fi
+
 echo "=== $pass passed, $fail failed ==="
 [ "$fail" -eq 0 ]

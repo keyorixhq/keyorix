@@ -69,7 +69,10 @@ checks is [docs/releases/RELEASE-CHECKLIST.md](docs/releases/RELEASE-CHECKLIST.m
    release-blocker --state open --limit 100 --json number,title,url` into a file and run the
    script with `KRB_LISTER='cat <that file>'`: `KRB_LISTER` is a command the script runs
    itself (`bash -c`) that must print that JSON array on stdout, it is not a place to put
-   `kgh`. It lists the open issues labelled
+   `kgh`. With `KRB_LISTER` the script cannot check that the label exists (it prints a NOTE);
+   save `kgh api repos/keyorixhq/keyorix/labels/release-blocker` into a second file and add
+   `KRB_LABEL_CHECKER='grep -q "\"name\": *\"release-blocker\"" <that file>'` (exit 0 label found, 1
+   missing, anything else unknown, all but 0 stop the gate). It lists the open issues labelled
    `release-blocker`, prints every one and exits 1 while any is open; exit 3 (list not
    obtainable) and 4 (no token) also mean stop: unknown is not a pass. The only ways past it
    are to fix the issue or for the maintainer to remove the label with a written reason on the
