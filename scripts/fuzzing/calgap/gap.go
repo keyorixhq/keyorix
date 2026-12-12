@@ -49,11 +49,10 @@ func ParseProfile(r io.Reader) (Profile, error) {
 				continue
 			}
 		}
-		colon := strings.LastIndex(line, ":")
-		if colon < 0 {
+		file, rest, ok := strings.CutLast(line, ":")
+		if !ok {
 			return p, fmt.Errorf("bad profile line %q", line)
 		}
-		file, rest := line[:colon], line[colon+1:]
 		f := strings.Fields(rest)
 		if len(f) != 3 {
 			return p, fmt.Errorf("bad profile line %q", line)

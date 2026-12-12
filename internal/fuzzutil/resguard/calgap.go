@@ -20,6 +20,7 @@ package resguard
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -70,14 +71,7 @@ func MissingClasses(corpus [][]byte, decls []ClassDecl) []string {
 		case d.Match == nil:
 			out = append(out, fmt.Sprintf("%s: no predicate and no NotApplicable reason", c))
 		default:
-			hit := false
-			for _, s := range corpus {
-				if d.Match(s) {
-					hit = true
-					break
-				}
-			}
-			if !hit {
+			if !slices.ContainsFunc(corpus, d.Match) {
 				out = append(out, fmt.Sprintf("%s: no calibration seed matches", c))
 			}
 		}
@@ -104,7 +98,7 @@ func CheckHostileClasses(logf, fatalf func(string, ...any), target string, corpu
 			}
 		}
 		// MissingClasses over one decl reports the other four as undeclared; keep ours.
-		if len(one) == 1 && one[0].Match != nil && !slicesContain(MissingClasses(verified, one), cls+": no calibration seed matches") {
+		if len(one) == 1 && one[0].Match != nil && !slices.Contains(MissingClasses(verified, one), cls+": no calibration seed matches") {
 			logf("CALGAP-CLASS-VERIFIED %s %s (reached only by seeds verified against the budget, not by calibration)", target, m)
 			continue
 		}
@@ -115,13 +109,4 @@ func CheckHostileClasses(logf, fatalf func(string, ...any), target string, corpu
 		fatalf("calibration corpus of %s misses hostile class(es): %s", target, strings.Join(hard, "; "))
 	}
 	return miss
-}
-
-func slicesContain(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

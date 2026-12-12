@@ -229,10 +229,10 @@ func runTarget(root, out, corpusDir string, maxAttr int, tg target, built map[st
 	o, _ := runBin(bin, dir, nil, "-test.run", tg.ClassRun, "-test.v", "-test.count=1")
 	classes := 0
 	for l := range strings.SplitSeq(string(o), "\n") {
-		if i := strings.Index(l, "CALGAP-CLASS-VERIFIED "); i >= 0 {
-			fmt.Fprintf(rep, "- hostile class verified-only (calibration lacks it; checked against the ceiling): %s\n", strings.TrimSpace(l[i+len("CALGAP-CLASS-VERIFIED "):]))
-		} else if i := strings.Index(l, "CALGAP-CLASS "); i >= 0 {
-			fmt.Fprintf(rep, "- hostile class missing: %s\n", strings.TrimSpace(l[i+len("CALGAP-CLASS "):]))
+		if _, after, ok := strings.Cut(l, "CALGAP-CLASS-VERIFIED "); ok {
+			fmt.Fprintf(rep, "- hostile class verified-only (calibration lacks it; checked against the ceiling): %s\n", strings.TrimSpace(after))
+		} else if _, after, ok := strings.Cut(l, "CALGAP-CLASS "); ok {
+			fmt.Fprintf(rep, "- hostile class missing: %s\n", strings.TrimSpace(after))
 			classes++
 		}
 	}
@@ -332,7 +332,7 @@ func goCmd(root string, args ...string) (string, error) {
 func runBin(bin, dir string, env []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- the test binary this tool just built
+	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- the test binary this tool just built // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- bin is the test binary this hand-run tool just built; no remote input reaches it
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	var buf bytes.Buffer
