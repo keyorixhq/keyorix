@@ -226,13 +226,30 @@ func ComputeAuditEntryHash(e *models.AuditEvent, prevHash string) string {
 // the threat model here is "detect tampering," not "resist offline brute-
 // forcing a stored hash." See the `write` closure below.
 func computeAuditEntryHash(e *models.AuditEvent, prevHash string) string {
+	return auditEntryHashOver(prevHash, auditEntryHashTail(e))
+}
+
+// auditEntryHashOver is computeAuditEntryHash given the encoded fields: SHA-256
+// over the length-prefixed prevHash followed by tail (auditEntryHashTail).
+// auditLinkedInsertSQL computes the same bytes in Postgres.
+func auditEntryHashOver(prevHash string, tail []byte) string {
 	h := sha256.New()
 	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(prevHash)))
+	h.Write(lenBuf[:])
+	h.Write([]byte(prevHash))
+	// codeql[go/weak-sensitive-data-hashing]
+	h.Write(tail)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// auditEntryHashTail is the hash input after the prev hash: each hashed field
+// of e as an 8-byte big-endian length and its bytes, in chain order.
+func auditEntryHashTail(e *models.AuditEvent) []byte {
+	b := make([]byte, 0, 256+len(e.Description)+len(e.Diff))
 	write := func(s string) {
-		binary.BigEndian.PutUint64(lenBuf[:], uint64(len(s)))
-		h.Write(lenBuf[:])
-		// codeql[go/weak-sensitive-data-hashing]
-		h.Write([]byte(s))
+		b = binary.BigEndian.AppendUint64(b, uint64(len(s)))
+		b = append(b, s...)
 	}
 	uptr := func(p *uint) string {
 		if p == nil {
@@ -247,7 +264,6 @@ func computeAuditEntryHash(e *models.AuditEvent, prevHash string) string {
 		return strconv.FormatBool(*p)
 	}
 
-	write(prevHash)
 	write(e.EventType)
 	write(uptr(e.UserID))
 	write(uptr(e.SecretNodeID))
@@ -264,7 +280,7 @@ func computeAuditEntryHash(e *models.AuditEvent, prevHash string) string {
 	// MachineIdentityID and RequestID are deliberately not hashed. RequestID is an
 	// advisory correlation field outside the chain (docs/specs/audit-request-id.md
 	// §5); TestAuditEntryHash_IgnoresRequestID pins that.
-	return hex.EncodeToString(h.Sum(nil))
+	return b
 }
 
 // normalizeAuditEventForHash applies the two GORM-default round-trip fixes
@@ -360,6 +376,10 @@ func (ls *LocalStorage) logAuditEventDirect(ctx context.Context, event *models.A
 	ls.auditChainMu.Lock()
 	defer ls.auditChainMu.Unlock()
 
+	if ls.db.Dialector.Name() == "postgres" {
+		return ls.logAuditEventDirectPostgres(ctx, event, accessLog)
+	}
+
 	// #1727: retry a SQLite writer-lock timeout instead of surfacing it straight to
 	// emitAudit, which just logs and drops it. SQLite's own _busy_timeout
 	// (factory.go's sqliteBusyTimeoutMillis, 10s) already retries internally once a
@@ -381,18 +401,7 @@ func (ls *LocalStorage) logAuditEventDirect(ctx context.Context, event *models.A
 	delay := auditBusyRetryBaseDelay
 	for {
 		txErr := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// Cross-process serialization for multi-instance Postgres; no-op on SQLite.
-			if tx.Dialector.Name() == "postgres" {
-				if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", int64(auditAdvisoryLockKey)).Error; err != nil {
-					return err
-				}
-				if err := applyAuditCommitDurability(tx, ls.auditSkipDurableSync); err != nil {
-					return err
-				}
-				// This append moves the head without the flusher (AUDIT-1FLIGHT-1).
-				ls.invalidateAuditChainHead()
-			}
-
+			// SQLite only: Postgres returned above (logAuditEventDirectPostgres).
 			var head struct{ EntryHash string }
 			if err := tx.Model(&models.AuditEvent{}).
 				Select("entry_hash").

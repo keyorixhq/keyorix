@@ -10,6 +10,10 @@
 # would refuse (CONF-ERROR) is reported here as stale instead of being skipped, and a
 # repeated key resolves the same way (last wins). selftest entries have no patch.
 #
+# A stale patch also prints the file, the first conflicting hunk, the first line the plant
+# changes, whether that line is still in the file (context drifted: regenerate) or gone
+# (code changed shape: re-model or remove the plant) and the fuzz target that owns it.
+#
 # Usage: check-patches.sh [--entries DIR]
 # Exit:  0 every patch applies, 1 at least one patch is missing, stale or has a bad
 #        conf, 2 usage or no plant entries at all.
@@ -27,6 +31,45 @@ while [ $# -gt 0 ]; do
 done
 [ -d "$entries" ] || { echo "check-patches: no registry directory $entries" >&2; exit 2; }
 root=$(git -C "$here" rev-parse --show-toplevel) || exit 2
+
+# explain_stale <patch> <git apply error line>: for a "patch failed: FILE:LINE" error, print
+# the file, the first conflicting hunk (the one starting at LINE, else the file's first),
+# the first line the plant changes, and whether that line is still in the file (context
+# drift: regenerate) or gone (code rewritten: re-model or remove the plant). Prints nothing
+# for any other error.
+explain_stale() {
+	local patch=$1 err=$2 loc file line hunk changed text hit
+	case $err in *"patch failed: "*) ;; *) return 0 ;; esac
+	loc=${err#*patch failed: }
+	file=${loc%:*}
+	line=${loc##*:}
+	hunk=$(awk -v f="$file" -v l="$line" '
+		function flush() { if (h != "") { n++; H[n] = h; C[n] = c; S[n] = s } h = ""; c = "" }
+		/^\+\+\+ b\// { flush(); cur = substr($0, 7); next }
+		/^@@ / { flush(); if (cur == f) { h = $0; split($2, a, ","); s = substr(a[1], 2) + 0 } next }
+		h != "" && c == "" && /^[-+]/ { c = $0 }
+		END {
+			flush()
+			for (i = 1; i <= n; i++) if (S[i] == l + 0) { print H[i] "\n" C[i]; exit }
+			if (n > 0) print H[1] "\n" C[1]
+		}' "$patch")
+	[ -n "$hunk" ] || return 0
+	changed=$(printf '%s\n' "$hunk" | sed -n 2p)
+	echo "       file:   $file"
+	echo "       hunk:   $(printf '%s\n' "$hunk" | sed -n 1p | cut -c1-120)"
+	echo "       plant:  $(printf '%s' "$changed" | cut -c1-120)"
+	case $changed in
+	-*)
+		text=${changed#-}
+		if hit=$(grep -nFx -m1 -- "$text" "$root/$file" 2>/dev/null); then
+			echo "       now:    that line is still in the file at line ${hit%%:*}: context drifted, regenerate the patch"
+		else
+			echo "       now:    that line is gone from the file: the code changed shape, re-model or remove the plant"
+		fi
+		;;
+	esac
+	echo "       target: ${OH_TARGET:-$OH_RUN} in ${OH_PKG:-?}"
+}
 
 msgdir=$(mktemp -d) || exit 2
 trap 'rm -rf "$msgdir"' EXIT
@@ -51,7 +94,9 @@ for conf in "$entries"/*.conf; do
 		echo "STALE  $id: patch file $(basename "$patch") is missing"
 		stale=$((stale + 1))
 	elif ! err=$(cd "$root" && git apply --check --whitespace=nowarn "$patch" 2>&1); then
-		echo "STALE  $id: $(printf '%s' "$err" | head -1 | cut -c1-120)"
+		first=$(printf '%s' "$err" | head -1)
+		echo "STALE  $id: $(printf '%s' "$first" | cut -c1-120)"
+		explain_stale "$patch" "$first"
 		stale=$((stale + 1))
 	fi
 done

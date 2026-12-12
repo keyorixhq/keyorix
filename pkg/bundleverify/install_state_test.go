@@ -210,7 +210,11 @@ func TestReconcileInstallState_BackfillsExistingInternalMarker(t *testing.T) {
 	// A subsequent import must both succeed and backfill the external record — verified by
 	// checking that a wipe-then-reimport-older-version is now caught (which would not
 	// happen if the external record was never written).
-	raw, reg, _ := signedBundle(t, map[string]string{"a.bin": "x"}, "v4.1.0", "k-backfill", "")
+	// The import also needs the previous import's signed manifest record (F-15); write one for
+	// v4.0.0 signed by the same key, again bypassing Extract so no external record appears.
+	priv := fixedTestKey()
+	writeTestManifestRecord(t, dest, priv, "v4.0.0", "k-backfill")
+	raw, reg := signedBundleWithKey(t, priv, map[string]string{"a.bin": "x"}, "v4.1.0", "k-backfill", "")
 	_, err = Extract(bytes.NewReader(raw), reg, dest, "v4.0.0")
 	require.NoError(t, err)
 
