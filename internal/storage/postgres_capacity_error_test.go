@@ -175,15 +175,11 @@ func TestTooManyClientsMessage_NamesTheNumbersAndBothFixes(t *testing.T) {
 func TestCapacityConnector_RealServerRefusal(t *testing.T) {
 	base := pgTestDSN(t)
 	dsn := pgIsolatedDatabaseDSN(t, base)
-	name := dsn[strings.LastIndex(dsn, "/")+1:]
-	if i := strings.IndexAny(name, "?"); i >= 0 {
-		name = name[:i]
-	}
-	admin := pgRawOpen(t, base)
-	require.NoError(t, admin.Exec(fmt.Sprintf("ALTER DATABASE %s CONNECTION LIMIT 2", name)).Error)
-
 	cc, err := pgx.ParseConfig(dsn)
 	require.NoError(t, err)
+	admin := pgRawOpen(t, base)
+	require.NoError(t, admin.Exec(fmt.Sprintf("ALTER DATABASE %s CONNECTION LIMIT 2", cc.Database)).Error)
+
 	db := openClassifiedSQLDB(*cc)
 	t.Cleanup(func() { _ = db.Close() })
 
