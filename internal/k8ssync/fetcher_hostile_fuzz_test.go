@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +43,16 @@ const (
 // pristineDialAttempts bounds the retries of a pristine fetch that failed before the
 // server saw a request (see runFetcherHostile).
 const pristineDialAttempts = 6
+
+// execGate spaces the runs of this target. Each run opens a connection to a fresh
+// server, and a closed connection holds its port for tens of seconds. A fetch is
+// three requests (environments, by-name, value) where it used to walk the secret
+// list page by page, so a run is cheap enough to outrun the host's port range: dials
+// then fail ("can't assign requested address") and O6 reports a fetcher that is fine,
+// and retrying cannot help while the range is full. The coordinator starts one worker
+// process per CPU, each with its own gate, so the interval scales with the worker
+// count (capped) to hold the total near 400 runs per second, a rate the range sustained.
+var execGate = time.NewTicker(3 * time.Millisecond * time.Duration(min(runtime.GOMAXPROCS(0), 8)))
 
 // errCauses lists the leaf errors under err. The fetcher's own message is fixed text
 // (#4062), so an O6 failure would otherwise not say why the transport failed.
@@ -262,6 +273,7 @@ func TestFetcherHostileKnownFindingsReproduce(t *testing.T) {
 // runFetcherHostile runs one program against the real fetcher and applies the
 // target's oracles; the caller calls Finish (fuzz) or Evaluate (reproducer).
 func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harness {
+	<-execGate.C
 	obs := &fetchObs{}
 	h := hostile.New(hostile.Config{
 		Routes: fetcherHostileRoutes(obs), Program: p,
