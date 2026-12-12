@@ -2,8 +2,8 @@
 
 **Date:** 2026-12-11
 **Component:** `server/admin` (`restore.go` — `openExistingSQLiteReadOnly`, `destinationEventsNewerThan`)
-**Status:** Open
-**Regression test:** N/A — not fixed yet; the fix should add one (see Proposed fix)
+**Status:** Fixed (branch `fix/restore-guards-hash-db-path`)
+**Regression test:** `TestAdminRestore_SQLite_URIMetacharPath_PopulatedTargetRefused`, `TestAdminRestore_SQLite_URIMetacharPath_BehindDestinationAuditTrailRefused`, `TestAdminRestore_SQLite_URIMetacharPath_NewerRotationProtocolRefused`, `TestAdminRestore_SQLite_QuestionMarkPath_LiveDatabaseUntouched` (`server/admin`)
 **Severity:** Medium (restore safety checks fail open / needs an operator-chosen database path containing `#`)
 
 ## Summary
@@ -46,3 +46,16 @@ Open both through the escaping `internal/auditverify` already has for exactly th
 `internal/sqlitepath` and use it in all three places. Regression test: the two refusals above with
 the database in a directory containing `#`, `?` and `%41`. Once fixed, the host-directory
 workaround in `server/admin/backup_roundtrip_rollback_oracle_test.go` can go.
+
+## Addendum: fix, and what `?` did
+
+The read-only open now percent-escapes the path (`sqliteReadOnlyURI`), and both functions go
+through `openExistingSQLiteReadOnly`.
+
+`?` was worse than `#` and escaping alone does not cover it. The server opens a plain
+`storage.database.path` only up to the first `?`, while restore stats and renames the whole
+string. On a deployment the server created that way, every restore check found no file, and the
+"staged" database, opened through the server's own code, was the live one: `--overwrite-existing`
+alone migrated and loaded into it, then failed with "the live database and key files were never
+touched". `admin restore` now refuses a SQLite path holding a `?` before it takes the lock. Such
+a restore could never complete before (the staged file never appears under its full name).
