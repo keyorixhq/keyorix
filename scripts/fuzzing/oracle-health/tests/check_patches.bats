@@ -116,3 +116,56 @@ check() {
 	check --entries "$T/nope"
 	[ "$status" -eq 2 ]
 }
+
+# drift_patch: the plant's removed line is still in a.go but its context line is not.
+drift_patch() {
+	printf -- '--- a/a.go\n+++ b/a.go\n@@ -1,3 +1,3 @@\n package a\n \n-var Guard = true\n+var Guard = false\n' | sed 's/^ package a$/ package moved/'
+}
+
+@test "check-patches: a stale entry names the file, the first conflicting hunk and the owning target" {
+	add_entry e1 TARGET=FuzzGuard
+	stale_patch >"$E/e1.patch"
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"STALE  e1: error: patch failed: a.go:1"* ]]
+	[[ "$output" == *"file:   a.go"* ]]
+	[[ "$output" == *"hunk:   @@ -1,3 +1,3 @@"* ]]
+	[[ "$output" == *"plant:  -var Guard = nothere"* ]]
+	[[ "$output" == *"target: FuzzGuard in ./."* ]]
+}
+
+@test "check-patches: a plant whose line is gone says the code changed shape" {
+	add_entry e1
+	stale_patch >"$E/e1.patch"
+	check
+	[[ "$output" == *"that line is gone from the file: the code changed shape"* ]]
+}
+
+@test "check-patches: a plant whose line is still there says the context drifted" {
+	add_entry e1
+	drift_patch >"$E/e1.patch"
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"plant:  -var Guard = true"* ]]
+	[[ "$output" == *"still in the file at line 3: context drifted"* ]]
+}
+
+@test "check-patches: with no TARGET key the target line falls back to RUN" {
+	add_entry e1
+	stale_patch >"$E/e1.patch"
+	check
+	[[ "$output" == *"target: ^FuzzX\$ in ./."* ]]
+}
+
+@test "check-patches: the explanation is attached to the failing hunk, not the first one" {
+	add_entry e1
+	printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\n' >"$R/a.go"
+	git -C "$R" add -A
+	git -C "$R" -c user.email=t@t -c user.name=t commit -q -m two-hunks
+	printf -- '--- a/a.go\n+++ b/a.go\n@@ -1,3 +1,3 @@\n l1\n-l2\n+L2\n l3\n@@ -9,3 +9,3 @@\n l9\n-nothere\n+L11\n l11\n' >"$E/e1.patch"
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"patch failed: a.go:9"* ]]
+	[[ "$output" == *"hunk:   @@ -9,3 +9,3 @@"* ]]
+	[[ "$output" == *"plant:  -nothere"* ]]
+}

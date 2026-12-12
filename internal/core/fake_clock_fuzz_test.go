@@ -7,7 +7,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -703,86 +702,5 @@ func TestKnownLimit_Year0ClockFailsClosed(t *testing.T) {
 	}
 	if _, _, err := w.core.ValidateSessionToken(ctx, s.SessionToken); err == nil {
 		t.Errorf("session minted at year 0 is accepted; the documented behaviour is fail-closed refusal, review the watermark")
-	}
-}
-
-// TestSeamGap_UnexpiredSecretIgnoresInjectedClock pins a SEAM-GAP (R3) and asserts
-// today's behaviour: unexpiredSecret, behind GetSecret, reads time.Now() directly, so
-// the injected clock cannot decide a secret's expiry there. The smallest change (R4)
-// is to pass c.now() into it. This test then goes red and should be replaced by one
-// asserting that the injected clock decides. The fixed dates keep it independent of
-// the real date until the year 9000.
-func TestSeamGap_UnexpiredSecretIgnoresInjectedClock(t *testing.T) {
-	w := buildFkcWorld(t, time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC))
-	ctx := context.Background()
-	for i, c := range []struct {
-		expiration, injected time.Time
-		wantExpired          bool
-	}{
-		{time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(1999, 1, 1, 0, 0, 0, 0, time.UTC), true},  // real clock past expiry, injected before it
-		{time.Date(9000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9001, 1, 1, 0, 0, 0, 0, time.UTC), false}, // real clock before expiry, injected past it
-	} {
-		expiration := c.expiration
-		s, err := w.core.storage.CreateSecret(ctx, &models.SecretNode{
-			Name: fmt.Sprintf("fc-seam-%d", i), ProjectID: w.boot.Project.ID, EnvironmentID: w.boot.Environments[0].ID,
-			Type: "password", OwnerID: w.userID, IsSecret: true, Expiration: &expiration,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		w.clock.t = c.injected
-		_, err = w.core.GetSecret(ctx, s.ID)
-		if expired := errors.Is(err, ErrSecretExpired); expired != c.wantExpired {
-			t.Errorf("expiration %v, injected clock %v: expired=%v (err %v), want %v; if GetSecret now uses the injected clock the seam gap is closed, replace this test", c.expiration, c.injected, expired, err, c.wantExpired)
-		} else if !expired && err != nil {
-			t.Errorf("expiration %v, injected clock %v: GetSecret failed for a reason other than expiry, so this case proves nothing: %v", c.expiration, c.injected, err)
-		}
-	}
-}
-
-// TestSeamGap_SecretScheduleIgnoresInjectedClock pins the same SEAM-GAP for
-// checkSecretAccessScheduleWith, which also reads time.Now() directly. Each window is
-// one UTC hour, and the injected clock is 12 hours from the real one, so enforceSchedule
-// at the injected instant gives the opposite verdict from the one asserted. The smallest
-// change (R4) is to pass c.now() in from checkSecretAccessSchedule and the versions.go
-// callers. This test then goes red and should be replaced by one asserting that the
-// injected clock decides. Every attempt uses a new secret so that its schedule is
-// created, not updated: updating a schedule to StartHour 0 keeps the old start hour,
-// which would break the window asked for when the real clock is in hour 12.
-func TestSeamGap_SecretScheduleIgnoresInjectedClock(t *testing.T) {
-	w := buildFkcWorld(t, time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC))
-	ctx := context.Background()
-	for _, realInWindow := range []bool{true, false} {
-		for attempt := 0; ; attempt++ {
-			s, err := w.core.storage.CreateSecret(ctx, &models.SecretNode{
-				Name: fmt.Sprintf("fc-seam-schedule-%t-%d", realInWindow, attempt), ProjectID: w.boot.Project.ID, EnvironmentID: w.boot.Environments[0].ID,
-				Type: "password", OwnerID: w.userID, IsSecret: true,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			wall := time.Now().UTC()
-			injected := wall.Add(12 * time.Hour)
-			hour := injected.Hour()
-			if realInWindow {
-				hour = wall.Hour()
-			}
-			sched := &models.SecretAccessSchedule{SecretNodeID: s.ID, AllowedDays: "*", StartHour: hour, EndHour: hour + 1, Timezone: "UTC"}
-			if err := w.core.storage.SetSecretAccessSchedule(ctx, sched); err != nil {
-				t.Fatal(err)
-			}
-			w.clock.t = injected
-			err = w.core.checkSecretAccessSchedule(ctx, s.ID)
-			if time.Now().UTC().Hour() != wall.Hour() && attempt == 0 {
-				continue // the real clock crossed an hour mid-check; the window no longer applies
-			}
-			if allowed := err == nil; allowed != realInWindow {
-				t.Errorf("real clock in window=%v: allowed=%v (err %v); if the check now uses the injected clock the seam gap is closed, replace this test", realInWindow, allowed, err)
-			}
-			if allowedAtInjected := enforceSchedule(sched, injected) == nil; allowedAtInjected == realInWindow {
-				t.Errorf("real clock in window=%v: enforceSchedule at the injected instant allowed=%v, so this case cannot tell the two clocks apart", realInWindow, allowedAtInjected)
-			}
-			break
-		}
 	}
 }

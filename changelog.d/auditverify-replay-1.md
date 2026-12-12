@@ -1,0 +1,2 @@
+### Documentation
+- **verify-audit design doc: what counts as a signed trace (#5381, #5385).** `docs/design-b4-offline-audit-verify.md` now states that a checkpoint, high-water mark or verification state row counts only while its signed head is still in the chain (or below the authenticated retention anchor); an empty-trail row (`head_id` 0) or a mark whose head was rewritten does not, and such a run is INDETERMINATE `no_signed_trace`. The behaviour shipped in #5395; this documents it.
