@@ -19,7 +19,7 @@
   the archive when the row is refused; `audit export-checkpoint-key` writes its row before the key
   file (`runAuditedAdminAction`) (FIX-AUDIT-OUTAGE-ADMIN-CLI-1 G7), and `audit export-checkpoint`
   writes `admin.audit_checkpoint_exported` before the export file the same way (AUDIT-EXPORT-WRAP-1),
-  so no admin command writes its row best effort any more. The first-boot connector binding commits with its
+  and the best-effort writer `recordAdminAction` is gone. The first-boot connector binding commits with its
   audit event. Why: these commands used to print a note and exit 0 when the write failed. Guard:
   `encryption_audit_failclosed_test.go` (`TestEncryptionCommands_AuditOutage_ChangeNothing`,
   `TestClearStaleSaltPending_AuditOutage_RemovesNothing`), `encryption_audit_refusal_test.go`

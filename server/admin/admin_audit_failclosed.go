@@ -3,8 +3,7 @@ package admin
 // admin_audit_failclosed.go: the audit writes of state-changing admin commands
 // whose record must not be lost (#4720). The best-effort recordAdminAction is
 // gone: its last caller, `admin audit export-checkpoint`, moved to
-// runAuditedAdminAction (AUDIT-EXPORT-WRAP-1), so no admin command reports
-// success with its audit row missing.
+// runAuditedAdminAction (AUDIT-EXPORT-WRAP-1).
 
 import (
 	"context"
