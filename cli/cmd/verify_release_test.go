@@ -8,14 +8,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/releaseverify"
 )
 
 // runVerifyReleaseForTest drives the real command tree and returns exit code, stdout, stderr.
 func runVerifyReleaseForTest(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	isolateCredentials(t)
-	verifyReleaseTrustedRoot = ""
-	t.Cleanup(func() { verifyReleaseTrustedRoot = ""; rootCmd.SetOut(nil) })
+	reset := func() {
+		verifyReleaseTrustedRoot, verifyReleaseBundle, verifyReleaseTag, verifyReleaseIdentity, verifyReleaseIssuer = "", "", "", "", ""
+		rootCmd.SetOut(nil)
+	}
+	reset()
+	t.Cleanup(func() { reset(); verifyReleaseFiles = releaseverify.Verify })
 	var out, errb bytes.Buffer
 	rootCmd.SetOut(&out)
 	code = Run(append([]string{"verify-release"}, args...), &errb)
@@ -123,15 +129,6 @@ func TestVerifyReleaseCommand_ExitCodes(t *testing.T) {
 	t.Run("no directory is a usage error", func(t *testing.T) {
 		if code, _, _ := runVerifyReleaseForTest(t); code != exitUsage {
 			t.Fatalf("exit %d, want %d", code, exitUsage)
-		}
-	})
-	t.Run("--trusted-root is refused, not ignored, and nothing is reported as checked", func(t *testing.T) {
-		code, out, errs := runVerifyReleaseForTest(t, releaseDirForTest(t), "--trusted-root", "root.json")
-		if code != exitFailure || !strings.Contains(errs, "nothing was checked") {
-			t.Fatalf("exit %d, stderr %q", code, errs)
-		}
-		if strings.Contains(out, "CHECKSUMS OK") {
-			t.Errorf("stdout claims a pass:\n%s", out)
 		}
 	})
 }

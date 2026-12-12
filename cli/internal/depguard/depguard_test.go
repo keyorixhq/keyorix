@@ -81,6 +81,47 @@ func TestNoServerOrCloudSDKDependencies(t *testing.T) {
 	}
 }
 
+// TestReleaseVerifierIsStdlibOnlyAndOffline: internal/sigverify (the offline release
+// signature verifier) depends only on the standard library and this module's own
+// internal packages, transitively, and itself
+// imports nothing that dials or runs a process. "net" still appears among its transitive
+// deps (crypto/x509 imports it for IP SANs), so the network rule is on direct imports:
+// it shows the verifier does not reach the network itself, not that no linked package
+// could. See INV-CLI-release-verifier-stdlib-only.
+func TestReleaseVerifierIsStdlibOnlyAndOffline(t *testing.T) {
+	const pkg = "github.com/keyorixhq/keyorix/cli/internal/sigverify"
+	list := func(format string) []string {
+		t.Helper()
+		cmd := exec.Command("go", "list", "-deps", "-f", format, pkg)
+		cmd.Dir = moduleRoot(t)
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		out, err := cmd.Output()
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				t.Fatalf("go list failed: %v\n%s", err, ee.Stderr)
+			}
+			t.Fatalf("go list failed: %v", err)
+		}
+		return strings.Fields(string(out))
+	}
+	for _, d := range list(`{{if not .Standard}}{{.ImportPath}}{{end}}`) {
+		// In-module helpers (regularfile) are allowed; their own deps are in this list too.
+		if !strings.HasPrefix(d, "github.com/keyorixhq/keyorix/cli/internal/") {
+			t.Errorf("sigverify depends on non-standard-library package %s", d)
+		}
+	}
+	direct := list(`{{if eq .ImportPath "` + pkg + `"}}{{join .Imports " "}}{{end}}`)
+	for _, imp := range direct {
+		switch imp {
+		case "net", "net/http", "crypto/tls", "os/exec":
+			t.Errorf("sigverify imports %s; it must verify offline", imp)
+		}
+	}
+	if len(direct) == 0 {
+		t.Fatal("go list reported no imports for sigverify; the check saw nothing")
+	}
+}
+
 // moduleRoot returns this module's root directory (the directory containing cli/go.mod),
 // derived via `go env GOMOD` rather than assumed from the test's own package path -- this
 // test must keep working if depguard ever moves to a different subdirectory.

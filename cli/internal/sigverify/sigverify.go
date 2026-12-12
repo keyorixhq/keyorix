@@ -100,6 +100,7 @@ type Result struct {
 	Issuer   string
 	SignedAt time.Time // Rekor integrated time, trusted through the signed entry timestamp
 	LogIndex int64
+	Digest   [sha256.Size]byte // SHA-256 of the signed file, so a caller can tell it was not swapped afterwards
 }
 
 // Verify verifies the bundle at opts.BundlePath over the file at opts.ArtifactPath against
@@ -140,7 +141,7 @@ func VerifyDigest(digest [sha256.Size]byte, bundleJSON, rootJSON []byte, pol Pol
 	if err := run(st, checks); err != nil {
 		return nil, err
 	}
-	return &Result{Identity: pol.Identity, Issuer: pol.Issuer, SignedAt: st.integratedTime, LogIndex: st.entry.LogIndex}, nil
+	return &Result{Identity: pol.Identity, Issuer: pol.Issuer, SignedAt: st.integratedTime, LogIndex: st.entry.LogIndex, Digest: digest}, nil
 }
 
 func prepare(digest [sha256.Size]byte, bundleJSON, rootJSON []byte, pol Policy) (*state, error) {
