@@ -20,11 +20,13 @@ func TestCTAReview_SuspendMarker_OldBinaryResumeThenPlainSuspend_CrossReplicaPos
 }
 
 // requireSuspendMarkerTrigger installs trg_secret_nodes_suspend_marker the way the
-// storage factory does on start, and checks it is there.
+// storage factory does on start, and checks it is there. The count is scoped to
+// the fixture's schema (secret_nodes resolves through its search_path): another
+// package's fixture on the same database carries the same trigger in its own schema.
 func requireSuspendMarkerTrigger(t *testing.T, f *ctaReview) {
 	t.Helper()
 	require.NoError(t, localstore.EnsureSecretSuspendMarkerTrigger(f.setupDB))
 	var n int64
-	require.NoError(t, f.setupDB.Raw("SELECT count(*) FROM pg_trigger WHERE tgname = ?", localstore.SecretSuspendMarkerTrigger).Scan(&n).Error)
+	require.NoError(t, f.setupDB.Raw("SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid = 'secret_nodes'::regclass AND tgname = ?", localstore.SecretSuspendMarkerTrigger).Scan(&n).Error)
 	require.EqualValues(t, 1, n, "fixture: the suspend-marker trigger is not installed")
 }
