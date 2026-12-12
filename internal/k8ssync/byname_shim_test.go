@@ -43,7 +43,7 @@ func byNameFromList(r *http.Request, listJSON string) (status int, body string) 
 		b, _ := json.Marshal(map[string]any{"data": out})
 		return http.StatusOK, string(b)
 	}
-	return http.StatusNotFound, `{"error":"NotFound","message":"Secret not found","code":404}`
+	return http.StatusNotFound, goneNotFoundBody
 }
 
 // isByName reports whether r is the by-name lookup.

@@ -505,7 +505,7 @@ func TestKeyorixFetcher_S23_FetchValue404(t *testing.T) {
 			return
 		}
 		// Value endpoint returns 404 (deleted between list and fetch).
-		w.WriteHeader(http.StatusNotFound)
+		writeSecretGone404(w)
 	}))
 	defer srv.Close()
 
