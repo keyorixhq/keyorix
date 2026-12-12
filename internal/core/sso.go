@@ -337,7 +337,7 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
 		}
 	}
 
-	if err := c.enforcePasswordExpiryGate(ctx, user); err != nil {
+	if err := c.enforceIdPLoginPasswordExpiryGate(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
 	if err := c.completeIdPFirstLogin(ctx, user, ip); err != nil {
@@ -541,7 +541,7 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 		}
 	}
 
-	if err := c.enforcePasswordExpiryGate(ctx, user); err != nil {
+	if err := c.enforceIdPLoginPasswordExpiryGate(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
 	if err := c.completeIdPFirstLogin(ctx, user, ip); err != nil {
@@ -728,6 +728,33 @@ func (c *KeyorixCore) ensureSSOUser(ctx context.Context, p *SSOProvider, existin
 	return c.provisionSSOUser(ctx, p, sub, email, emailVerified, name, ip)
 }
 
+// idpCredentialed reports whether the account's sign-in credential lives at the
+// IdP rather than in a local password: a non-empty external_id, either a bare SCIM
+// externalId (scimOwned: provisioned with a random, discarded password) or the
+// "sso:" scheme (a JIT account, likewise with a discarded password, or a local
+// account an SSO login claimed by email, which INV-CORE-sso-account-no-local-login
+// takes off every local login path unless it is a global administrator). The row
+// cannot tell a JIT account from a claimed one, so both count.
+func idpCredentialed(user *models.User) bool {
+	return user.ExternalID != ""
+}
+
+// enforceIdPLoginPasswordExpiryGate is the SSO/SAML login's password max-age gate
+// (#5325). The local password's age says nothing about an IdP sign-in, and for an
+// idpCredentialed account the gate would move it to password_reset_required: a
+// change-password-only session for a password nobody knows (SCIM, JIT). Only the
+// IdP login paths skip it; every local path (password, MFA, WebAuthn) still calls
+// enforcePasswordExpiryGate, so a break-glass administrator's local password still
+// expires there. An account with no external_id still meets the gate here as well
+// (resolveSSOUser stamps every account it returns today, so that is defence in
+// depth, not a live path).
+func (c *KeyorixCore) enforceIdPLoginPasswordExpiryGate(ctx context.Context, user *models.User) error {
+	if idpCredentialed(user) {
+		return nil
+	}
+	return c.enforcePasswordExpiryGate(ctx, user)
+}
+
 // completeIdPFirstLogin moves a SCIM-provisioned account out of pending_first_login
 // on its first successful IdP sign-in (#3655). ProvisionSCIMUser creates the account
 // there with a random, discarded password, so a restricted change-password-only
@@ -739,7 +766,7 @@ func (c *KeyorixCore) ensureSSOUser(ctx context.Context, p *SSOProvider, existin
 // which scimOwned refuses; no SSO flow can therefore skip a local first login.
 //
 // Callers run it after every login gate (suspended/deprovisioned, lockout, group and
-// role reconcile, password expiry) and before mintSession. The write is conditional on
+// role reconcile, the IdP-login password-expiry gate) and before mintSession. The write is conditional on
 // the state still being pending_first_login (INV-STORE-21): if it moved meanwhile, the
 // fresh row decides, and a blocked account is refused. A failure refuses the login,
 // so the account is never left half-way. Session and MFA rules are unchanged.

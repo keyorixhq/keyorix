@@ -96,6 +96,8 @@ var notKeyMaterialCallees = map[string]string{
 	"KEKIterations":            "PBKDF2 round count (an int), not key bytes",
 	"ensureSaltExists":         "KEK salt: public by design (stored next to the wrapped DEK)",
 	"wrapKey":                  "wrapped (encrypted) key: ciphertext, safe to persist",
+	"readPendingDEK":           "dek.key.pending: the wrapped (encrypted) DEK, hashed for the rotation redo marker",
+	"parseDEKRotationMarker":   "redo marker value: a key version and a file hash, both public",
 	"GetKeyVersion":            "key version label string",
 	"readDEKEpoch":             "DEK epoch: a DEK fingerprint (HMAC output) stored in the database, not key bytes",
 	"casDEKEpoch":              "DEK epoch compare-and-set: returns whether it applied",

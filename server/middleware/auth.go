@@ -95,6 +95,11 @@ type UserContext struct {
 	// which must not confine non-interactive automation.
 	MFAEnabled  bool `json:"-"`
 	SessionAuth bool `json:"-"`
+	// SessionSecondFactor is true when the login that minted this session verified
+	// a second factor on it (core.SessionAuthFacts.SecondFactor). The per-project
+	// MFA gate reads this, not MFAEnabled: an SSO or impersonation session of an
+	// enrolled account did no second factor (F-037-1).
+	SessionSecondFactor bool `json:"-"`
 	// MFAEnrolmentOwed is core.MFAEnrolmentOwed of the account: an administrator
 	// MFA reset left it owing a new second factor (#3799), so EnforceAccountSetup
 	// confines an interactive session to enrolment even without require_mfa.
@@ -494,6 +499,7 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		userCtx.SessionID = &id
 		userCtx.SetupOnly = facts.SetupOnly
 		userCtx.ImpersonatedBy = facts.ImpersonatedBy
+		userCtx.SessionSecondFactor = facts.SecondFactor
 		// F-TOK-1: clamp the positive cache entry to the session's own expiry. The
 		// session cache-hit branch (serveAuthCacheHit) re-checks only account state
 		// and liveness, NOT the session's ExpiresAt/AbsoluteExpiresAt, so without the
@@ -1755,6 +1761,10 @@ func buildRequestContext(parent context.Context, userCtx *UserContext, coreServi
 	if userCtx != nil && userCtx.PATRestriction != nil {
 		ctx = core.WithPATRestriction(ctx, userCtx.PATRestriction)
 	}
+	// F-042-1: a PAT this request mints is a child of the authenticating PAT.
+	if userCtx != nil && userCtx.patID != 0 {
+		ctx = core.WithCallingPAT(ctx, userCtx.patID)
+	}
 	// #G07: tag whether this is a genuine interactive session — StartImpersonation
 	// needs this distinction directly, since an unrestricted PAT is indistinguishable
 	// from a session by PATRestriction alone (both carry nil).
@@ -2050,7 +2060,8 @@ func forbiddenResponse(w http.ResponseWriter, message string) {
 
 // ProjectMFABlocked reports whether the request must be denied by a project's
 // per-project MFA policy (ADR-037): true only when the caller is an interactive
-// session WITHOUT a second factor and the scoped project requires MFA. The
+// session WITHOUT a second factor on the session itself (F-037-1) and the
+// scoped project requires MFA. The
 // project lookup is skipped unless the caller could actually be subject to the
 // policy, so MFA-backed and non-interactive (PAT / machine / OIDC) callers pay no
 // cost and stay exempt — consistent with EnforceAccountSetup. Handlers that
@@ -2076,7 +2087,9 @@ func ProjectMFABlocked(r *http.Request, cs *core.KeyorixCore, projectID uint) bo
 		return false
 	}
 	userCtx := GetUserFromContext(r.Context())
-	if userCtx == nil || !userCtx.SessionAuth || userCtx.MFAEnabled {
+	// F-037-1: the session's own second factor, not the account's enrolment: an
+	// SSO login or an impersonation session of an enrolled account did none.
+	if userCtx == nil || !userCtx.SessionAuth || userCtx.SessionSecondFactor {
 		return false
 	}
 	req, err := cs.ProjectRequiresMFA(r.Context(), projectID)
@@ -2124,7 +2137,7 @@ func projectMFARequiredResponse(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusForbidden)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error":   "ProjectMFARequired",
-		"message": "This project requires multi-factor authentication. Enrol a second factor to access it.",
+		"message": "This project requires multi-factor authentication. Sign in with a second factor (enrol one first if you have none) to access it.",
 		"code":    http.StatusForbidden,
 	})
 }
