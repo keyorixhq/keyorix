@@ -27,11 +27,13 @@ var scimSweepOps = []string{
 // probes fewer inputs (a reset that changes what Execute calls, a skipped method) fails here
 // instead of passing on less coverage. When an op legitimately changes its storage calls,
 // update the number in the same commit and say why. (Users PUT/PATCH +3, PURGE-TX-NOV-1:
-// the step-up grants are deleted inside the deactivation's transaction, 3 kinds.)
+// the step-up grants are deleted inside the deactivation's transaction, 3 kinds. Groups
+// DELETE +3, GRANT-GROUP-LOCK-1: DeleteGroup also takes the group's named lock, one more
+// storage call, 3 kinds.)
 var scimSweepExpectedInputs = map[string]int{
 	"REST PUT /scim/v2/Groups/{id}":    33,
 	"REST PATCH /scim/v2/Groups/{id}":  36,
-	"REST DELETE /scim/v2/Groups/{id}": 51,
+	"REST DELETE /scim/v2/Groups/{id}": 54,
 	"REST POST /scim/v2/Groups":        21,
 	"REST POST /scim/v2/Users":         24,
 	"REST PUT /scim/v2/Users/{id}":     69,
