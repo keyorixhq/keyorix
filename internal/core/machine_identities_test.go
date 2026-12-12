@@ -236,17 +236,54 @@ func TestTransitionMachineIdentity(t *testing.T) {
 		}), MachineActive).Return(true, nil)
 		ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 		ms.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil)
+		// Called twice: in the transaction by the F-042-1 cascade, then by the
+		// post-commit eviction.
 		ms.On("ListMachineIdentityCredentials", ctx, uint(21)).Return([]*models.MachineIdentityCredential{
 			{ID: 2, TokenHash: "hash-cred-def"},
 		}, nil)
+		// The cascade revokes the peer token credential 2 issued (and finds none below it).
+		ms.On("RevokeMachineIdentityCredentialsIssuedBy", ctx, uint(2)).Return([]*models.MachineIdentityCredential{
+			{ID: 5, TokenHash: "hash-peer-xyz"},
+		}, nil).Once()
+		ms.On("RevokeMachineIdentityCredentialsIssuedBy", ctx, uint(5)).Return([]*models.MachineIdentityCredential(nil), nil).Once()
 
-		var evicted []string
+		var evicted, cleared []string
 		c.SetTokenCacheInvalidator(func(h string) { evicted = append(evicted, h) })
+		c.SetTokenCacheClearer(func(h string) { cleared = append(cleared, h) })
 
 		_, err := c.TransitionMachineIdentity(ctx, 1, 21, MachineRevoked, 9)
 		require.NoError(t, err)
 		assert.Contains(t, evicted, "hash-cred-def", "revoke must evict the machine token from cache")
+		assert.Contains(t, cleared, "hash-peer-xyz", "revoke must evict the peer token the identity issued")
+		ms.AssertNumberOfCalls(t, "ListMachineIdentityCredentials", 2)
 		ms.AssertExpectations(t)
+	})
+
+	// The F-042-1 cascade lists the identity's credentials inside the revoke
+	// transaction. If that read fails, the revoke fails closed: the error is
+	// returned (the transaction rolls back, identity UPDATE included) and nothing
+	// is evicted, rather than committing a revoke that left issued peer tokens live.
+	t.Run("revoke fails when the in-transaction cascade listing fails", func(t *testing.T) {
+		ms := new(MockStorage)
+		c := newMachineCore(ms)
+		ctx := context.Background()
+		ms.On("LockMachineIdentityForUpdate", ctx, uint(23)).Return(&models.MachineIdentity{ID: 23, ProjectID: 1, State: MachineActive}, nil)
+		ms.On("TransitionMachineIdentityState", ctx, mock.MatchedBy(func(m *models.MachineIdentity) bool {
+			return m.State == MachineRevoked
+		}), MachineActive).Return(true, nil)
+		ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
+		ms.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil)
+		ms.On("ListMachineIdentityCredentials", ctx, uint(23)).Return(nil, errors.New("db unavailable"))
+
+		var evicted []string
+		c.SetTokenCacheInvalidator(func(h string) { evicted = append(evicted, h) })
+		c.SetTokenCacheClearer(func(h string) { evicted = append(evicted, h) })
+
+		_, err := c.TransitionMachineIdentity(ctx, 1, 23, MachineRevoked, 9)
+		require.Error(t, err)
+		assert.Empty(t, evicted)
+		ms.AssertNumberOfCalls(t, "ListMachineIdentityCredentials", 1)
+		ms.AssertNotCalled(t, "RevokeMachineIdentityCredentialsIssuedBy", mock.Anything, mock.Anything)
 	})
 
 	// CMI-3: TransitionMachineIdentity is the ONLY eviction path for gRPC-originated
