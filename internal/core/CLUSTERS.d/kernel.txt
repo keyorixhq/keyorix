@@ -47,6 +47,7 @@ migrate_user_to_machine.go
 named_lock_fence.go
 notifications.go
 otp_expiry.go
+panic_text.go
 project_members.go
 project_membership_definition.go
 project_visibility.go
