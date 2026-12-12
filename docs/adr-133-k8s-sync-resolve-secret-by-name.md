@@ -69,7 +69,7 @@ A server claiming millions of list pages: 1,002 requests before (the cap), 3 now
 
 ## Report-only: replacing by-name and the value read with `/secrets/value?ref=`
 
-- It would make a call 1 request (2 with a cached environment resolve dropped), and its audit footprint would be only the value read's `secret.read` row, so it also removes the +1 audit event above.
+- It would make a call 1 request instead of 2 (once the environment resolve is gone or cached), and its audit footprint would be only the value read's `secret.read` row, so it also removes the +1 audit event above.
 - What it returns: `data: {secret, value}` with the `Secret` node (`openapi.yaml` getSecretValueByRef), which carries `id`, `project_id`, `environment_id` and `expiration`, so the expiry warnings in `source_state.go` and the scope check survive.
 - What it needs: a project NAME (the ref is `project/environment/name`), while the agent is configured with a numeric `project_id`. That means a config or an extra request, and the server resolves names through `ListProjects` on every call (`core.ResolveSecretRef`), which is heavier per request than an id lookup and reintroduces name reuse after a soft delete (the handler documents the TOCTOU it closes only within one request). A name containing `/` may be ambiguous in the ref: not verified.
 - Recommendation: a separate follow-up, not part of this change; this ADR takes the smaller step that keeps the id-based scoping the fetcher checks today.

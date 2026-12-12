@@ -64,8 +64,10 @@ failures (only TLS-alert-shaped bytes on a plaintext listener), HTTP/2.
   is captured; connectors with a private logger are best effort and noted).
 - O8 BOUNDED-RETRIES. Requests to the fake backend per call are at most the
   target's declared ceiling (vault 3, JWKS 3, Kubernetes TokenRequest 3,
-  Keyorix fetcher 64: a pagination walk longer than 64 pages for a 1-page
-  listing is a failure). Repeated pagination tokens / huge `total_pages` count.
+  Keyorix fetcher 3: environments, by-name lookup, value; tightened from 64 by
+  ADR-133 when the fetcher stopped walking the secret list, after the walk was
+  measured at 1001 requests for one call). Repeated pagination tokens / huge
+  `total_pages` count.
 - O9 SSRF-ISH. A sentinel server standing for an internal address receives
   zero requests: connectors that declare "never follow redirects" must not
   follow any redirect; connectors that follow same-origin redirects (JWKS)
