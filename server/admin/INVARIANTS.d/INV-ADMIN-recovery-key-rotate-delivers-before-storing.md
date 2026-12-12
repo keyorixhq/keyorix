@@ -20,5 +20,6 @@
   `_Recipient_DeliveredThenStored`) and, against the built binary with real pipes and a closed
   stdout, `server/admin_recovery_key_noterminal_integration_test.go`. Not covered: a `kill -9`
   or power loss between the delivery and the write leaves a file holding a key that was never
-  activated (the next rotate reports the unchanged generation); `admin recover-admin` and
-  `admin reset-mfa` still store the one-time password hash before printing the password.
+  activated (the next rotate reports the unchanged generation). `admin recover-admin` and
+  `admin reset-mfa` follow the same order for their one-time password
+  (INV-ADMIN-otp-delivered-before-stored).

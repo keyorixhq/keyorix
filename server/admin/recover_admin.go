@@ -29,7 +29,6 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -95,6 +94,10 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 	if recoverAdminUser == "" {
 		return fmt.Errorf("--user is required (numeric user ID or email address)")
 	}
+	out := cmd.OutOrStdout()
+	if err := refuseOTPOutputThatDiscards("recover-admin", out); err != nil {
+		return err
+	}
 
 	cfg, err := loadConfig()
 	if err != nil {
@@ -136,8 +139,9 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 
 	var summary *recoverAdminSummary
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		s, err := performRecoverAdminOpts(context.Background(), store, recoverAdminUser, string(key), keyless,
-			cfg.Security.GetRecoveryOneTimePasswordExpiry(), recoverAdminForceUnsuspend)
+		s, err := performRecoverAdminDelivering(context.Background(), store, recoverAdminUser, string(key), keyless,
+			cfg.Security.GetRecoveryOneTimePasswordExpiry(), recoverAdminForceUnsuspend,
+			oneTimePasswordWriter(out, "After that, login with it is refused like a wrong password; run recover-admin again for a new one."))
 		summary = s
 		return err
 	})
@@ -145,26 +149,24 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("recover-admin: %w", err)
 	}
 
-	fmt.Printf("Recovered admin account: %s (user id %d).\n", summary.username, summary.userID)
+	// The one-time password was written above, before it was stored; the status
+	// lines below are best effort (the account is reset either way).
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintf(out, "Recovered admin account: %s (user id %d). The one-time password above is now set.\n", summary.username, summary.userID)
 	if summary.liftedState != "" {
-		fmt.Printf("Lifted the %q state (--force-unsuspend).\n", summary.liftedState)
+		_, _ = fmt.Fprintf(out, "Lifted the %q state (--force-unsuspend).\n", summary.liftedState)
 	}
-	fmt.Println("Reset: account state, password, MFA enrollment,")
-	fmt.Printf("  %d WebAuthn credential(s), login-lockout state, %d active session(s).\n",
+	_, _ = fmt.Fprintln(out, "Reset: account state, password, MFA enrollment,")
+	_, _ = fmt.Fprintf(out, "  %d WebAuthn credential(s), login-lockout state, %d active session(s).\n",
 		summary.webAuthnCredentialsCleared, summary.sessionsRevoked)
-	fmt.Println()
-	fmt.Println("One-time password (shown once — copy it now, it cannot be retrieved again):")
-	printOneTimePassword(summary.oneTimePassword)
-	fmt.Printf("Expires: %s (UTC). After that, login with it is refused like a wrong password; run recover-admin again for a new one.\n",
-		summary.oneTimePasswordExpiresAt.UTC().Format(time.RFC3339))
 	if cfg.Security.RequireMFA {
 		// #3024: the login this password allows is a setup-only session.
-		fmt.Printf("Log in as %q with this password. That session lasts at most %d minutes and can only set a new\n",
+		_, _ = fmt.Fprintf(out, "Log in as %q with this password. That session lasts at most %d minutes and can only set a new\n",
 			summary.username, int(core.SetupSessionTTL.Minutes()))
-		fmt.Println("password (keyorix change-password) and enrol a second factor (keyorix mfa enroll + activate), in either")
-		fmt.Println("order. When both are done it ends; log in again with the new password and a code.")
+		_, _ = fmt.Fprintln(out, "password (keyorix change-password) and enrol a second factor (keyorix mfa enroll + activate), in either")
+		_, _ = fmt.Fprintln(out, "order. When both are done it ends; log in again with the new password and a code.")
 	} else {
-		fmt.Printf("Log in as %q with this password; you will be required to set a new one immediately.\n", summary.username)
+		_, _ = fmt.Fprintf(out, "Log in as %q with this password; you will be required to set a new one immediately.\n", summary.username)
 	}
 	if summary.auditChainBroken {
 		fmt.Fprintf(os.Stderr, "WARNING: the audit chain was already broken before this run (first broken row: %d). "+
@@ -181,7 +183,7 @@ func runRecoverAdmin(cmd *cobra.Command, args []string) error {
 		return nil
 	})
 	if notifyErr != nil {
-		fmt.Printf("note: could not notify admins (%v)\n", notifyErr)
+		_, _ = fmt.Fprintf(out, "note: could not notify admins (%v)\n", notifyErr)
 	}
 
 	return nil
@@ -334,11 +336,12 @@ func resolveTargetUser(ctx context.Context, store corestorage.Storage, identifie
 }
 
 // printOneTimePassword is the single place a host command (recover-admin,
-// reset-mfa) shows a freshly generated one-time password to the operator.
+// reset-mfa) shows a freshly generated one-time password to the operator, and
+// reports a failed write (oneTimePasswordWriter: nothing is stored then).
 // Keeping one sink keeps one reviewed CodeQL dismissal for it: the codeql gate
 // matches by (rule, file), so a second print site in another file would be a
 // new alert.
-func printOneTimePassword(otp string) {
+func printOneTimePassword(w io.Writer, otp string) error {
 	// Intentional one-time display to the operator, same as user create OTP
 	// (cli/cmd/user.go) -- this stdout line is the only channel by which a
 	// freshly generated recovery password can reach the person recovering
@@ -347,5 +350,6 @@ func printOneTimePassword(otp string) {
 	// own end line == alert line - 1; see internal/connect/vault.go for the
 	// same constraint documented at its own suppression site).
 	// codeql[go/clear-text-logging]
-	fmt.Printf("  %s\n", otp)
+	_, err := fmt.Fprintf(w, "  %s\n", otp)
+	return err
 }
