@@ -126,6 +126,34 @@ setup() {
 	[ "$(oh_classify_run 0 "$T/q")" = ERROR ]
 }
 
+# ---- oh_markers_generic (TRIAGE-3 T03) ---------------------------------------
+
+@test "generic markers: a bare --- FAIL (and the other bare banners) is generic" {
+	oh_markers_generic "--- FAIL"
+	oh_markers_generic "FAIL"
+	oh_markers_generic "--- FAIL:"
+	oh_markers_generic "--- FAIL || panic:"
+	oh_markers_generic ""
+	oh_markers_generic "  --- FAIL  "
+}
+
+@test "generic markers: the entry's own target name is a harness name, not a check" {
+	oh_markers_generic "--- FAIL: FuzzSomething" FuzzSomething
+	run oh_markers_generic "--- FAIL: FuzzSomething"
+	[ "$status" -ne 0 ]
+	run oh_markers_generic "--- FAIL: FuzzOther" FuzzSomething
+	[ "$status" -ne 0 ]
+}
+
+@test "generic markers: one specific part makes the whole marker specific" {
+	run oh_markers_generic "--- FAIL || M4 SUBJECT"
+	[ "$status" -ne 0 ]
+	run oh_markers_generic "--- FAIL: TestX/zero_x-coordinate"
+	[ "$status" -ne 0 ]
+	run oh_markers_generic "ORACLE FIRED"
+	[ "$status" -ne 0 ]
+}
+
 # ---- oh_parse_conf ----------------------------------------------------------
 
 @test "conf: parsed without shell evaluation, defaults filled" {
@@ -367,6 +395,16 @@ set_marker() {
 	[ -f "$T/work/e1.control.log" ]
 	grep -qF 'injected FAIL path handled' "$T/work/e1.control.log"
 	[ -f "$T/work/e1.planted.log" ]
+}
+
+@test "runner: a bare --- FAIL marker is warned about; a specific marker is not" {
+	make_repo
+	set_marker "--- FAIL"
+	run env PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work"
+	[[ "$output" == *"e1: WARN MARKERS is a generic failure banner (\"--- FAIL\")"* ]]
+	set_marker "ORACLE FIRED"
+	run env PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work2"
+	[[ "$output" != *"generic failure banner"* ]]
 }
 
 @test "runner: the last element of the PKG path as marker is WRONG-MARKER" {
