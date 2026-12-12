@@ -105,6 +105,13 @@ func oneStart(p startupParams, idleAfter bool) (readyMS, peakKB int64, err error
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	reaped := false
+	// noteExit records how the server ended in its own log: a SIGTERM/SIGKILL exit is
+	// expected here and is not a measurement result, but it is not dropped silently.
+	noteExit := func(werr error) {
+		if werr != nil {
+			_, _ = fmt.Fprintf(logf, "\nsurfacewalk: server ended after stop: %v\n", werr)
+		}
+	}
 	// stop asks the server to exit and waits for it; safe to call once.
 	stop := func() {
 		if reaped {
@@ -113,10 +120,11 @@ func oneStart(p startupParams, idleAfter bool) (readyMS, peakKB int64, err error
 		reaped = true
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
-		case <-exited:
+		case werr := <-exited:
+			noteExit(werr)
 		case <-time.After(10 * time.Second):
 			_ = cmd.Process.Kill()
-			<-exited
+			noteExit(<-exited)
 		}
 	}
 	defer stop()
