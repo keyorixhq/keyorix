@@ -10,6 +10,6 @@
   guards against a server-side filter or lookup bug, not a malicious server that
   controls the whole response and can stamp any scope on its own answer. Why:
   `resolveID` / `fetchValue` (`keyorix_fetcher.go`). Guard:
-  `TestFetcher_ListEntryOutsideScopeFailsClosed`,
+  `TestFetcher_ByNameEntryOutsideScopeFailsClosed`,
   `TestFetcher_ValueOutsideScopeFailsClosed`,
   `TestFetcher_InScopeResponseStillDelivers` (`internal/k8ssync`).
