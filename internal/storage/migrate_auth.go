@@ -23,11 +23,17 @@ func createPersonalAccessTokens(db *gorm.DB, patExists bool) error {
 		}
 	} else {
 		m := db.Migrator()
-		for _, col := range []string{"Scopes", "ProjectScope", "EnvironmentScope"} {
+		// ParentPATID (F-042-1): nil on existing rows = minted by a session.
+		for _, col := range []string{"Scopes", "ProjectScope", "EnvironmentScope", "ParentPATID"} {
 			if !m.HasColumn(&models.PersonalAccessToken{}, col) {
 				if err := m.AddColumn(&models.PersonalAccessToken{}, col); err != nil {
 					return fmt.Errorf("failed to add personal_access_tokens.%s column: %w", col, err)
 				}
+			}
+		}
+		if !m.HasIndex(&models.PersonalAccessToken{}, "ParentPATID") {
+			if err := m.CreateIndex(&models.PersonalAccessToken{}, "ParentPATID"); err != nil {
+				return fmt.Errorf("failed to add personal_access_tokens.parent_pat_id index: %w", err)
 			}
 		}
 	}

@@ -19,3 +19,10 @@ func (hs *HookStore) RevokeAllPersonalAccessTokensForUser(ctx context.Context, u
 	}
 	return hs.Storage.RevokeAllPersonalAccessTokensForUser(ctx, userID)
 }
+
+func (hs *HookStore) GetPersonalAccessTokenByID(ctx context.Context, id uint) (*models.PersonalAccessToken, error) {
+	if hk := hs.h.GetPersonalAccessTokenByID; hk != nil {
+		return hk(hs.Storage, ctx, id)
+	}
+	return hs.Storage.GetPersonalAccessTokenByID(ctx, id)
+}
