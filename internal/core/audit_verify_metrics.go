@@ -41,9 +41,22 @@ var (
 		Help: "1 while the persisted verification state was found untrusted (bad signature, replayed or rolled back) and the status is therefore not_proven; it clears after a passing full verification. NaN until this process has read the state.",
 	})
 
+	// Counts only the refusal by the signed verification state (auditVerifyStateTruncation).
+	// A checkpoint refused for sitting below the high-water mark, or for a failing
+	// checkpoint or mark signature, is a refusal too but is not counted here; those
+	// leave the sticky failure (keyorix_audit_verify_failure_recorded) or the
+	// checkpoint error log.
 	auditCheckpointTruncationRefused = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "keyorix_audit_verify_state_truncation_refused_total",
+		Help: "Checkpoint writes refused because the signed audit verification state, still authentic under the current key, proves the chain was truncated (a relabelled key_version cannot re-baseline it). Does not count refusals for a chain below the high-water mark. Page on any increase.",
+	})
+
+	// Deprecated: the former name of auditCheckpointTruncationRefused, which claimed
+	// every truncation refusal. Incremented together with it for one release so that
+	// an existing dashboard or alert keeps working; remove it in the release after.
+	auditCheckpointTruncationRefusedLegacy = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "keyorix_audit_checkpoint_truncation_refused_total",
-		Help: "Checkpoint writes refused because the signed audit verification state, still authentic under the current key, proves the chain was truncated (a relabelled key_version cannot re-baseline it). Page on any increase.",
+		Help: "Deprecated alias of keyorix_audit_verify_state_truncation_refused_total, removed in the next release. Despite the name it counts only refusals by the signed audit verification state, not every truncation refusal.",
 	})
 
 	auditVerifyStateDiscontinuityRecorded = prometheus.NewGauge(prometheus.GaugeOpts{
@@ -64,7 +77,7 @@ var (
 
 func init() {
 	protectedmetrics.MustRegister(auditVerifyLastSuccess, auditVerifyFailureRecorded, auditVerifyStateRejected, auditCheckpointTruncationRefused,
-		auditVerifyStateDiscontinuityRecorded, auditVerifyStateDiscontinuities, auditVerifySealRecords)
+		auditCheckpointTruncationRefusedLegacy, auditVerifyStateDiscontinuityRecorded, auditVerifyStateDiscontinuities, auditVerifySealRecords)
 	// Unknown until this process has read the persisted state, never a false 0: a
 	// restarted server must not report "no break recorded" before it has looked.
 	auditVerifyFailureRecorded.Set(math.NaN())
@@ -80,6 +93,13 @@ func init() {
 func (c *KeyorixCore) PublishAuditVerifyState(ctx context.Context) error {
 	_, _, err := c.loadAuditVerifyState(ctx)
 	return err
+}
+
+// countAuditStateTruncationRefused counts a refusal by the signed verification state
+// on the current counter and on its deprecated alias.
+func countAuditStateTruncationRefused() {
+	auditCheckpointTruncationRefused.Inc()
+	auditCheckpointTruncationRefusedLegacy.Inc()
 }
 
 func boolGauge(g prometheus.Gauge, v bool) {

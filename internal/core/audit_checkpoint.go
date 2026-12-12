@@ -221,7 +221,7 @@ var errAuditSignedStateTruncation = errors.New("the signed audit verification st
 // refuseAuditStateTruncation is the loud refusal of a checkpoint the signed
 // verification state proves would certify a truncated chain.
 func (c *KeyorixCore) refuseAuditStateTruncation(reason string) error {
-	auditCheckpointTruncationRefused.Inc()
+	countAuditStateTruncationRefused()
 	log.Printf("SECURITY: audit checkpoint refused, the chain was truncated: %s", reason)
 	return fmt.Errorf("%w: %w: %s", ErrAuditCheckpointRefused, errAuditSignedStateTruncation, reason)
 }
