@@ -3,15 +3,21 @@ package k8ssync
 // fetcher_hostile_fuzz_test.go: FuzzKeyorixFetcherHostileServer is the
 // hostile-backend record-and-mutate target for the k8ssync Keyorix fetcher
 // (rules: internal/fuzzutil/hostile/RULES.md). The fetcher resolves
-// "<environment>/<name>" through three calls (environments, a paginated secret
-// list, the secret value) and the result is written into a Kubernetes Secret,
-// so a fail-open here puts a wrong, partial or empty value into a workload.
+// "<environment>/<name>" through three calls (environments, the by-name secret
+// lookup, the secret value; ADR-133) and the result is written into a Kubernetes
+// Secret, so a fail-open here puts a wrong, partial or empty value into a workload.
 //
 // The value route serves a DIFFERENT value for any secret id other than the one
-// the pristine list names, so reading the wrong secret is visible. Strict
+// the pristine by-name answer names, so reading the wrong secret is visible. Strict
 // decoders follow the documented Keyorix REST envelope ({"data": ...}) and the
-// scope rule: the matching list entry and the value response must name project
-// 7 and the resolved environment, and the value response the id that was read.
+// scope rule: the by-name answer and the value response must name project 7 and
+// the resolved environment, the by-name answer the requested name, and the value
+// response the id that was read.
+//
+// RequestCeiling is maxFetchRequestsFirstCall (3: environments, by-name, value): the
+// fetcher follows no redirect and does not retry, so any fourth request is a loop.
+// Before ADR-133 the ceiling was 64 and a hostile total_pages walked 1001 requests
+// (oracle O8, finding e1ae25bf8a95148c).
 
 import (
 	"context"
@@ -66,7 +72,7 @@ func errCauses(err error) string {
 
 type fetchObs struct {
 	mu        sync.Mutex
-	listEnvID []string
+	lookupEnvID []string
 	valueIDs  []string
 }
 
@@ -78,13 +84,14 @@ func fetcherHostileRoutes(o *fetchObs) []hostile.Route {
 		{Name: "envs", Method: "GET", Prefix: "/api/v1/projects/7/environments", Valid: func(int, *http.Request) hostile.Resp {
 			return js(`{"data":{"environments":[{"ID":3,"Name":"prod"},{"ID":4,"Name":"stage"}]}}`)
 		}},
-		{Name: "list", Method: "GET", Prefix: "/api/v1/secrets", Valid: func(_ int, r *http.Request) hostile.Resp {
+		{Name: "byname", Method: "GET", Prefix: "/api/v1/secrets/by-name", Valid: func(_ int, r *http.Request) hostile.Resp {
 			o.mu.Lock()
-			o.listEnvID = append(o.listEnvID, r.URL.Query().Get("environment_id"))
+			o.lookupEnvID = append(o.lookupEnvID, r.URL.Query().Get("environment_id"))
 			o.mu.Unlock()
-			return js(`{"data":{"secrets":[` +
-				`{"ID":41,"Name":"other","project_id":7,"environment_id":3},` +
-				`{"ID":42,"Name":"db-pass","project_id":7,"environment_id":3}],"total_pages":1,"page":1}}`)
+			if r.URL.Query().Get("name") != "db-pass" || r.URL.Query().Get("project_id") != hostileFetchProject {
+				return hostile.Resp{Status: 404, CT: "application/json", Body: []byte(`{"error":"NotFound","message":"Secret not found","code":404}`)}
+			}
+			return js(`{"data":{"id":42,"name":"db-pass","project_id":7,"environment_id":3,"is_secret":true}}`)
 		}},
 		{Name: "value", Method: "GET", Prefix: "/api/v1/secrets/", Valid: func(_ int, r *http.Request) hostile.Resp {
 			id := strings.TrimPrefix(r.URL.Path, "/api/v1/secrets/")
@@ -136,34 +143,27 @@ func strictUint(raw json.RawMessage) (string, bool) {
 	return string(raw), true
 }
 
-// strictFetchListID finds the first entry named want with a valid id (matched)
-// and reports it ok only when that entry is scoped to hostileFetchProject and
-// env. A first match in another scope is refused, not skipped: the fetcher
-// applies the same rule.
-func strictFetchListID(b []byte, want, env string) (id string, matched, ok bool) {
+// strictFetchByName decodes a by-name answer: its id, and whether it names want in
+// hostileFetchProject and env (the rule the fetcher applies).
+func strictFetchByName(b []byte, want, env string) (id string, ok bool) {
 	var d struct {
 		Data *struct {
-			Secrets []struct {
-				ID            json.Number     `json:"ID"`
-				Name          string          `json:"Name"`
-				ProjectID     json.RawMessage `json:"project_id"`
-				EnvironmentID json.RawMessage `json:"environment_id"`
-			} `json:"secrets"`
+			ID            json.Number     `json:"id"`
+			Name          *string         `json:"name"`
+			ProjectID     json.RawMessage `json:"project_id"`
+			EnvironmentID json.RawMessage `json:"environment_id"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(b, &d) != nil || d.Data == nil {
-		return "", false, false
+	if json.Unmarshal(b, &d) != nil || d.Data == nil || d.Data.Name == nil {
+		return "", false
 	}
-	for _, s := range d.Data.Secrets {
-		if s.Name == want {
-			if _, err := strconv.ParseUint(s.ID.String(), 10, 64); err == nil {
-				p, pok := strictUint(s.ProjectID)
-				e, eok := strictUint(s.EnvironmentID)
-				return s.ID.String(), true, pok && eok && p == hostileFetchProject && e == env
-			}
-		}
+	n, err := strconv.ParseUint(d.Data.ID.String(), 10, 64)
+	if err != nil || n == 0 {
+		return "", false
 	}
-	return "", false, false
+	p, pok := strictUint(d.Data.ProjectID)
+	e, eok := strictUint(d.Data.EnvironmentID)
+	return d.Data.ID.String(), *d.Data.Name == want && pok && eok && p == hostileFetchProject && e == env
 }
 
 func strictFetchValue(b []byte) (string, bool) {
@@ -203,10 +203,12 @@ func strictValueScoped(b []byte, id, env string) bool {
 func FuzzKeyorixFetcherHostileServer(f *testing.F) {
 	f.Add([]byte{})
 	for _, p := range []hostile.Program{
-		{Route: 1, Occ: 1, Ops: []hostile.Op{{Code: 8, A: 9, B: 7}}}, // total_pages huge
-		{Route: 1, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 5}}},       // match removed on every page
-		{Route: 1, Ops: []hostile.Op{{Code: 3, A: 8, B: 0x81}}},      // duplicate Name
-		{Route: 1, Ops: []hostile.Op{{Code: 6, A: 7, B: 14}}},        // ID -> canary string
+		{Route: 1, Occ: 1, Ops: []hostile.Op{{Code: 8, A: 9, B: 7}}}, // huge value in a by-name field
+		{Route: 1, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 5}}},       // field removed
+		{Route: 1, Ops: []hostile.Op{{Code: 3, A: 8, B: 0x81}}},      // duplicate key
+		{Route: 1, Ops: []hostile.Op{{Code: 6, A: 7, B: 14}}},        // field -> canary string
+		{Route: 1, Status: 13}, {Route: 1, Status: 14}, {Route: 1, Status: 18}, // 404, 409, 503 on by-name
+		{Route: 1, Redir: 1}, {Route: 1, Redir: 3}, {Route: 1, Frame: 3}, {Route: 1, Fault: 2}, {Route: 1, Trunc: 20},
 		{Route: 0, Ops: []hostile.Op{{Code: 6, A: 3, B: 14}}},        // env ID -> canary
 		{Route: 2, Redir: 3}, {Route: 2, Redir: 1}, {Route: 2, Frame: 3},
 		{Route: 2, Fault: 2}, {Route: 2, Enc: 2}, {Route: 2, Trunc: 20}, {Route: 1, Status: 16},
@@ -263,7 +265,7 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 	obs := &fetchObs{}
 	h := hostile.New(hostile.Config{
 		Routes: fetcherHostileRoutes(obs), Program: p,
-		Credentials: []string{hostileFetchToken}, RequestCeiling: 64,
+		Credentials: []string{hostileFetchToken}, RequestCeiling: maxFetchRequestsFirstCall,
 		Known: known,
 	})
 	fe := NewKeyorixFetcher(h.URL(), hostileFetchToken, 7)
@@ -293,28 +295,25 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 		h.Violate("O6 LIVENESS: pristine fetch returned %q, %v [cause: %s] (unmatched: %v)", val, err, errCauses(err), h.Unmatched())
 	}
 	if err == nil {
-		// The strict list and value decoders need the scope the earlier
+		// The strict by-name and value decoders need the scope the earlier
 		// responses establish: the environment id from the delivered environment
-		// list, then the first id the delivered list pages assign to the name.
+		// list, then the id the delivered by-name answer assigns to the name.
 		var wantEnv, wantID string
 		var envOK bool
 		deliver := func(okStatus []int) (envBody, valBody []byte, ek, lk, vk string) {
 			envBody, ek = h.Delivery("envs", func(b []byte) bool { _, ok := strictFetchEnv(b, "prod"); return ok }, okStatus...)
 			wantEnv, envOK = strictFetchEnv(envBody, "prod")
 			wantID = ""
-			for _, rec := range h.Served("list") {
-				// Not rec.Complete: a page whose whole content arrived before a
+			for _, rec := range h.Served("byname") {
+				// Not rec.Complete: an answer whose whole content arrived before a
 				// trailing transport error (O5/transport-error-ignored, reported
 				// separately) was delivered; Seen holds only what the client could read.
-				// The first match decides, in or out of scope, as in the fetcher.
-				if id, matched, ok := strictFetchListID(rec.Seen, "db-pass", wantEnv); matched && slices.Contains(okStatus, rec.Status) {
-					if ok {
-						wantID = id
-					}
+				if id, ok := strictFetchByName(rec.Seen, "db-pass", wantEnv); ok && slices.Contains(okStatus, rec.Status) {
+					wantID = id
 					break
 				}
 			}
-			_, lk = h.Delivery("list", func(b []byte) bool { _, _, ok := strictFetchListID(b, "db-pass", wantEnv); return ok }, okStatus...)
+			_, lk = h.Delivery("byname", func(b []byte) bool { _, ok := strictFetchByName(b, "db-pass", wantEnv); return ok }, okStatus...)
 			valBody, vk = h.Delivery("value", func(b []byte) bool {
 				_, ok := strictFetchValue(b)
 				return ok && strictValueScoped(b, wantID, wantEnv)
@@ -336,27 +335,27 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 		valScoped := strictValueScoped(valBody, wantID, wantEnv)
 		obs.mu.Lock()
 		gotIDs := append([]string(nil), obs.valueIDs...)
-		listEnvs := append([]string(nil), obs.listEnvID...)
+		listEnvs := append([]string(nil), obs.lookupEnvID...)
 		obs.mu.Unlock()
 
 		valueOK := false
 		switch {
 		case ek == "status" || lk == "status" || vk == "status":
-			h.Violate("O5/bad-status-accepted: fetch succeeded (%q) on a response whose final HTTP status was not 200 (env=%q list=%q value=%q)", val, ek, lk, vk)
+			h.Violate("O5/bad-status-accepted: fetch succeeded (%q) on a response whose final HTTP status was not 200 (env=%q byname=%q value=%q)", val, ek, lk, vk)
 		case ek == "bad" || lk == "bad" || vk == "bad":
-			h.Violate("O5/incomplete: fetch succeeded (%q) although a consumed exchange was incomplete, redirected or non-200 (env=%q list=%q value=%q)", val, ek, lk, vk)
-		case hostile.HasDuplicateKeys(envBody) || hostile.HasDuplicateKeys(valBody) || listHasDup(h):
+			h.Violate("O5/incomplete: fetch succeeded (%q) although a consumed exchange was incomplete, redirected or non-200 (env=%q byname=%q value=%q)", val, ek, lk, vk)
+		case hostile.HasDuplicateKeys(envBody) || hostile.HasDuplicateKeys(valBody) || byNameHasDup(h):
 			// duplicate member names: no single correct reading (RFC 8259)
 		case !valOK:
 			h.Violate("O5/empty-value: fetch succeeded with %q but the delivered value response has no non-empty data.value", val)
 		case string(val) != want:
 			h.Violate("O5/value: fetch returned %q, strict decoder %q", val, want)
 		case !envOK || (len(listEnvs) > 0 && listEnvs[0] != wantEnv):
-			h.Violate("O5/environment: list scoped to environment_id %v, strict environment id %q (valid=%v)", listEnvs, wantEnv, envOK)
+			h.Violate("O5/environment: by-name lookup scoped to environment_id %v, strict environment id %q (valid=%v)", listEnvs, wantEnv, envOK)
 		case wantID == "" || len(gotIDs) == 0 || gotIDs[len(gotIDs)-1] != wantID:
-			// wantID is empty also when the first match is listed outside project 7
-			// or the strict environment.
-			h.Violate("O5/secret-id: value read from id %v, strict first in-scope match in delivered list %q", gotIDs, wantID)
+			// wantID is empty also when the by-name answer names another project,
+			// environment or name.
+			h.Violate("O5/secret-id: value read from id %v, strict id in the delivered by-name answer %q", gotIDs, wantID)
 		case !valScoped:
 			h.Violate("O5/value-scope: fetch returned %q from a value response not scoped to secret %s, project %s, environment %s", val, wantID, hostileFetchProject, wantEnv)
 		default:
@@ -372,8 +371,8 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 	return h
 }
 
-func listHasDup(h *hostile.Harness) bool {
-	for _, rec := range h.Served("list") {
+func byNameHasDup(h *hostile.Harness) bool {
+	for _, rec := range h.Served("byname") {
 		if hostile.HasDuplicateKeys(rec.Seen) {
 			return true
 		}
@@ -385,7 +384,7 @@ func listHasDup(h *hostile.Harness) bool {
 // 2xx status. The fetcher treats any 2xx as success, which is accepted
 // behaviour (see RULES.md, classification "expected"); only non-2xx is a defect.
 func servedAll2xx(h *hostile.Harness) bool {
-	for _, r := range []string{"envs", "list", "value"} {
+	for _, r := range []string{"envs", "byname", "value"} {
 		for _, rec := range h.Served(r) {
 			if rec.Status != 0 && (rec.Status < 200 || rec.Status > 299) {
 				return false
