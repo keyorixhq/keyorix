@@ -15,6 +15,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/notary"
 )
 
 // Dir is one anchor directory.
@@ -149,7 +150,15 @@ func checkAtStart(ctx context.Context, path string, read func(context.Context, s
 	return "", nil
 }
 
+// bundleOf is the anchor as it is written to (and looked up in) the
+// directory. The provider goes through notary.RedactProvider here, at the file
+// boundary, as `admin audit export-checkpoint` does: publication only sees
+// checkpoints whose provider came from the redacted Provider() (#3762), but a
+// row anchored before it holds the full TSA URL with userinfo, a path and a
+// query token, and a later path that publishes such a row must not copy it
+// into a file meant for off-host storage. internal/core cannot do it: it must
+// not import internal/notary (dependency_guard_test.go).
 func bundleOf(a ports.AuditAnchor) *auditverify.ExternalAnchorBundle {
 	return &auditverify.ExternalAnchorBundle{ChainedEvents: a.ChainedEvents, HeadID: uint64(a.HeadID), HeadHash: a.HeadHash,
-		KeyVersion: a.KeyVersion, Signature: a.Signature, AnchorToken: a.AnchorToken, AnchorProvider: a.AnchorProvider}
+		KeyVersion: a.KeyVersion, Signature: a.Signature, AnchorToken: a.AnchorToken, AnchorProvider: notary.RedactProvider(a.AnchorProvider)}
 }
