@@ -24,7 +24,8 @@ import (
 // operation, and logs op's failure server-side. The egress policy's refusal of a
 // private-network target is a deliberate, safe message (what was refused, which setting
 // allows it); core's typed not-found and lease-state refusals (core.ErrDynamicSecretNotFound,
-// core.ErrDynamicSecretPrecondition) carry only core's own text and pass through; anything
+// core.ErrDynamicSecretPrecondition) and the admin_dsn refusals that name no part of the
+// DSN (dsn.ForbiddenOptionError, dsn.ErrNoHost) carry only core's own text and pass through; anything
 // else is masked, because it can carry driver, storage or connection detail (backlog #116).
 // Classified by sentinel, never by the message text (CORE-ERR-FAMILY-7).
 func dynamicSecretClientMessage(err error, op string) string {
@@ -38,6 +39,9 @@ func dynamicSecretClientMessage(err error, op string) string {
 	if forbidden, ok := errors.AsType[*dsn.ForbiddenOptionError](err); ok {
 		log.Printf("%s: %s", op, dynamic.SanitizeErrorMessage(forbidden))
 		return forbidden.Error() // names only the option the caller wrote
+	}
+	if errors.Is(err, dsn.ErrNoHost) {
+		return dsn.ErrNoHost.Error() // a fixed text: never carries the DSN
 	}
 	if errors.Is(err, core.ErrDynamicSecretNotFound) || errors.Is(err, core.ErrDynamicSecretPrecondition) {
 		return err.Error()
