@@ -135,19 +135,29 @@ func mysqlCalTargets() []mysqlCalTarget {
 
 func TestResguardMySQLCalibrate(t *testing.T) {
 	for _, tgt := range mysqlCalTargets() {
-		b := calibrateMySQL(t, tgt.name, tgt.corpus, tgt.drive, tgt.absolute)
-		if len(b.Meters) == 0 {
-			t.Fatalf("%s: no memory meter calibrated; %s", tgt.name, b.Summary())
-		}
-		if os.Getenv("RESGUARD_CALIBRATE") == "1" {
-			if err := os.MkdirAll("testdata", 0o755); err != nil {
-				t.Fatal(err)
+		// The "corpus" subtest is the entry scripts/fuzzing/calgap runs to learn which
+		// code the calibration corpus alone reaches.
+		t.Run(tgt.name, func(t *testing.T) {
+			var b resguard.Budget
+			t.Run("corpus", func(t *testing.T) {
+				b = calibrateMySQL(t, tgt.name, tgt.corpus, tgt.drive, tgt.absolute)
+				if len(b.Meters) == 0 {
+					t.Fatalf("%s: no memory meter calibrated; %s", tgt.name, b.Summary())
+				}
+			})
+			if t.Failed() {
+				return
 			}
-			if err := b.WriteJSON(tgt.path); err != nil {
-				t.Fatalf("%s: write budget: %v", tgt.name, err)
+			if os.Getenv("RESGUARD_CALIBRATE") == "1" {
+				if err := os.MkdirAll("testdata", 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := b.WriteJSON(tgt.path); err != nil {
+					t.Fatalf("%s: write budget: %v", tgt.name, err)
+				}
+				t.Logf("wrote %s: %s", tgt.path, b.Summary())
 			}
-			t.Logf("wrote %s: %s", tgt.path, b.Summary())
-		}
+		})
 	}
 }
 

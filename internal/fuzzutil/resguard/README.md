@@ -99,4 +99,57 @@ goroutine cannot be separated from the code under test; the tool replays seeds, 
 calibration corpus itself (`Calibrate` input), so a branch missing from calibration is
 found by reading the corpus, not by this tool.
 
+### Calibration gap: `scripts/fuzzing/calgap`
+
+Rule 2 above was a note and was broken twice (the pgx DataRow count, the SSL branch).
+`calgap` checks it. For each target in `scripts/fuzzing/calgap/targets.tsv` it builds the
+package test binary once with coverage (`-coverpkg` = the package and the protocol
+libraries it drives) and
+
+1. runs the **calibration corpus alone** (the `.../corpus` subtest of the package's
+   `Test...Calibrate`; the claimed-size checks are a separate `.../claims` subtest so
+   their coverage is not credited to calibration) and records covered blocks;
+2. runs the **fuzz corpus** (`f.Add` seeds plus committed `testdata/fuzz`; `-corpus DIR`
+   adds a corpus kept outside the repo, e.g. a fuzz cache: files are copied into
+   `testdata/fuzz/<Func>/calgap-*` for the run and removed after) and records blocks;
+3. reports blocks covered by the fuzz corpus and not by calibration, **grouped by
+   function**, with the allocation of the first input that reached each group (one cold
+   process, one input, `RESGUARD_COSTLOG=1`). A group whose every block is also reached by
+   a separate verification entry (the pgx claimed-size seeds, checked against the finished
+   ceiling) is marked as such, never hidden;
+4. runs the target's **hostile-class** test (`resguard.CheckHostileClasses`): per class
+   (`len-at-max`, `len-over-cap`, `nested-to-depth`, `repeated-small-units`,
+   `empty-message`) the target declares a predicate that must match a calibration seed, or a
+   reason the class does not apply. Missing classes are reported even when coverage shows
+   nothing. A class only the verified seeds reach is printed as verified-only.
+
+```
+go run ./scripts/fuzzing/calgap [-only REGEXP] [-corpus DIR] [-out DIR] [-max-attrib N] [-enforce]
+```
+
+Output: `calgap-report.md` in `-out` (default `.scratch/calgap`), plus the raw cover profiles.
+**Report-only**: the exit status is 0 unless `-enforce` is given (flag default false; in the
+tests `RESGUARD_CALGAP_ENFORCE=1`). Flipping to enforcing is a deliberate human edit after the
+reports have been reviewed for two weeks (earliest 2026-12-26); nothing flips by date.
+
+The cold measurement uses the contract of the budget itself: the ceiling is
+`factor x (floor + per_byte x N)` (factor 4, `DefaultFactor`), with `AbsMax = floor x factor`
+for absolute meters plus the product-cap bound for `UseBoundedAbsolute`; `calgap` does not
+recompute it, it reads costs through the same `RESGUARDCOST` lines `resguardmeasure` uses. The
+pgx probe's own unmetered warm-up (`pgxWarm`) runs before the measured input, as in the fuzz
+targets.
+
+**What it does NOT verify.**
+- Coverage shows blocks, not cost: a block reached with a small input does not prove the
+  large-input cost was measured. That is why the hostile classes exist, and they are declared
+  predicates over seeds, not a proof the seed's cost is representative or the class list complete.
+- The allocation of a group is that of the first input in corpus order that reached it, not the
+  worst input; it counts the whole process (a hostile in-process server goroutine included).
+- Blocks that depend on timing (connection watcher and cancel paths) can differ between runs; a
+  group that is "not attributed" is such a block or lies beyond `-max-attrib` inputs.
+- Only the entries listed in `targets.tsv` are checked (five pgx, three mysql). Adding a target
+  needs a `.../corpus` calibration subtest and a hostile-class test in its package.
+- Run time was measured only on these eight targets (about 8 s in total, warm build cache); the
+  larger packages in `STATE-AUDIT.md` were not measured.
+
 The current audit (every budget, cold cost, flagged targets) is `STATE-AUDIT.md`.
