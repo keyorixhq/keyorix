@@ -1,5 +1,5 @@
 ### Fixed
-- **Release gates and guards fail closed.** `check-release-blockers.sh` now exits non-zero when the blocker label does not exist or the label query fails (#5317); `verify-release.sh --cosign-args` without a value is a usage error, exit 2, instead of an endless loop (#5327); `guard-meets-open-prs.sh` no longer dies on an unset `GOFLAGS` (#5326). Each has a self-test case.
+- **The release-blocker gate fails closed on a missing label.** `check-release-blockers.sh` now exits 3 when the blocker label does not exist or the label query fails, instead of reading the empty list as PASS (#5317). `--self-test` covers both cases.
 - **`check-govulncheck.sh` reports its verdict on a long trace list.** It piped `awk` into `head -2` under `set -e` and `pipefail`, so a finding with many reachable traces killed the script with exit 141 (SIGPIPE) before it printed BLOCKING or ALLOWED; awk now prints the first trace itself. Self-test cases cover both outcomes.
 
 ### Testing

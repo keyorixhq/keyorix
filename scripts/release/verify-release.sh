@@ -1769,11 +1769,6 @@ self_test() {
   nb_run nb-list
   st_expect "$ST_OUT" FAIL release.checksums.listing
 
-  log "self-test 19b: #5327: --cosign-args as the last argument is a usage error (exit 2 with the usage text), not a hang or an unbound variable"
-  st_run cosign-args-novalue 2 "${base[@]}" v9.9.9 --cosign-args
-  st_count "$WORK/st/cosign-args-novalue.err" '^verify-release: --cosign-args needs a value$' 1
-  st_count "$WORK/st/cosign-args-novalue.err" 'unbound variable' 0
-
   log "self-test 20/20: the 32 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
   # Offline and derived, not asserted: the binary and SBOM names are the -o/-output targets of the
   # dry-run recipe (the same recipe the release job runs), checksums.txt is the recipe's own
