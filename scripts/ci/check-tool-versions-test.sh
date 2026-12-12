@@ -56,7 +56,7 @@ expect() {
 	if [ "$got" -ne "$want" ]; then
 		fail=$((fail + 1))
 		printf 'FAIL: %s: want exit %s, got %s\n%s\n' "$desc" "$want" "$got" "$out" >&2
-	elif [ -n "$rx" ] && ! printf '%s\n' "$out" | grep -qE -- "$rx"; then
+	elif [ -n "$rx" ] && ! grep -E -- "$rx" >/dev/null <<<"$out"; then
 		fail=$((fail + 1))
 		printf 'FAIL: %s: exit %s but no line matching /%s/\n%s\n' "$desc" "$got" "$rx" "$out" >&2
 	else

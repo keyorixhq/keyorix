@@ -13,10 +13,10 @@
 # Calibration (2026-10-27, measured by this same script on origin/main bf93a951c):
 #   files:      today's max is 226 (internal/core), ceiling 260 = 1.15x
 #   dependents: today's max is 38 (internal/core/ports), ceiling 44 = 1.16x
-# Recalibration (2026-12-10, #5300, main f2ab03a6c; the script was red on main):
-#   files:      max 277 (internal/core), ceiling 291 = 1.05x
-#   dependents: max 55 (internal/secretenv), ceiling 58 = 1.05x
-# Reasons per package: docs/design/architecture-growth-baseline.md, "Recalibration".
+# Raised 2026-12-11 (#5300; main had grown past both, measured on origin/main ed0d5f0ea):
+#   files:      max 277 (internal/core), ceiling 285 = 8 files (2.9%) of headroom
+#   dependents: max 55 (internal/secretenv), ceiling 58 = 3 dependents (5.5%) of headroom
+# The per-package reasons are in docs/design/architecture-growth-baseline.md.
 # Files, not LOC, because LOC counts generated code (server/proto/pb is 2 files and
 # 17k lines, internal/faultstorage 3 files and 8k lines) while a file count does
 # not move when a generator runs; the file count does rise when people add yet
@@ -34,7 +34,7 @@
 # cli/ and operator/ are separate Go modules and are not measured.
 set -euo pipefail
 
-MAX_FILES="${GROWTH_MAX_FILES:-291}"
+MAX_FILES="${GROWTH_MAX_FILES:-285}"
 MAX_DEPENDENTS="${GROWTH_MAX_DEPENDENTS:-58}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

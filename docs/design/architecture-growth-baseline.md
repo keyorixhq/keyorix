@@ -61,7 +61,7 @@ into a review that has to consider every dependent.
 Both ceilings sit just above today's worst package, so no existing package
 violates them and nothing needs grandfathering. The consequence to know about:
 a single global ceiling only constrains the package that sets it. `internal/core`
-is held at 260, but `server/http/handlers` (130 files) could still double and
+is held at 260 (raised to 285 on 2026-12-11, see below), but `server/http/handlers` (130 files) could still double and
 `internal/storage/store` (96) could nearly triple before the guard speaks. A
 per-package ratchet (each package capped at its own measured value plus
 headroom, new packages at a small default) would close that; it is a policy
@@ -70,32 +70,41 @@ choice, so it is raised as a recommendation in the PR, not built here.
 Raise a ceiling only in the PR that causes the growth, with the reason added to
 this file. Prefer splitting the package.
 
-### Recalibration 2026-12-10 (#5300)
+## Ceilings raised 2026-12-11 (#5300)
 
-`scripts/ci/check-growth-guards.sh` exited 1 on main (f2ab03a6c) because five packages
-had outgrown the 2026-10-27 ceilings. Decision: raise to the measured maximum plus 5%
-(rounded up), no package split in this change. The script has two global ceilings, so
-the five packages move two numbers: files 260 -> 291 (277 x 1.05) and dependents
-44 -> 58 (55 x 1.05). A ceiling still only constrains the package that sets it; the
-per-package ratchet recommended above stays open. Reasons, one per package
-(measured with `python3 scripts/ci/growth_measure.py --table dependents`, direct
-importers counted from `go list -f '{{.Imports}}'`):
+The ceilings above were set on 2026-10-27 with 15% headroom and were exceeded
+within six weeks: `scripts/ci/check-growth-guards.sh` was red on a clean
+`origin/main` (`ed0d5f0ea`, measured 2026-12-11), failing five packages. It is a
+Makefile target (`make check-growth`), not a CI job, so no merge was blocked, but
+a guard that is always red guards nothing. This is the issue's acceptance route
+2: raise each ceiling to the measured maximum plus small headroom, with the
+per-package reason below. It is not a statement that the growth is good, and
+splitting `internal/core` is a separate project that this change does not start.
 
-- `internal/core`: 277 non-test files (226 on 2026-10-27, +51): sets the files ceiling
-  (291). New code went into the package instead of a sub-package; accepted here
-  because the brief for this change is "raise, do not split".
-- `internal/secretenv`: 55 transitive dependents: 3 files, 17 direct importers. A small
-  leaf imported by many packages, so the count measures where it sits in the import
-  graph, not its size. Sets the dependents ceiling (58).
-- `internal/core/dsn`: 53 transitive dependents: 5 files, 5 direct importers
-  (`internal/core`, `internal/core/ports`, `internal/dynamic`, `server/grpc/services`,
-  `server/http/handlers`); the last four are hubs themselves, which carries the count.
-  Within 58.
-- `internal/core/ports`: 52 transitive dependents (38 on 2026-10-27): 6 files, 14 direct
-  importers; the interface package the core services share. Within 58.
-- `internal/securefiles`: 48 transitive dependents: 1 file, 9 direct importers including
-  `internal/config`, `internal/core`, `internal/crypto`, `internal/encryption`,
-  `internal/startup` and `server`. Within 58.
+| Check | Max measured 2026-12-11 | Set by | New ceiling | Headroom |
+|---|---:|---|---:|---:|
+| files per package | 277 | `internal/core` | 285 | 8 files (2.9%) |
+| dependents per package | 55 | `internal/secretenv` | 58 | 3 dependents (5.5%) |
+
+The headroom is deliberately small (the first calibration's 15% was used up in
+six weeks): the next package to grow past it fails the check and has to say why
+in its own PR. The module also grew from 108 to 152 packages under `internal/`
+and `server/` since the baseline (+41%), which by itself lifts every dependents
+count of a widely imported leaf.
+
+Reasons per package (direct importers counted with `git grep` on non-test files,
+baseline `bf93a951c` against `ed0d5f0ea`):
+
+| Package | 2026-10-27 | 2026-12-11 | Reason |
+|---|---:|---:|---|
+| `internal/core` (files) | 226 | 277 | About 50 files were added to the package's top level and none were deleted. Audit-chain work is the largest block: sealing and accept-loss (`audit_seal*.go`), external anchors (`audit_anchor_*.go`), the legacy-hash path, the witness and the private-CA/ACME/server-TLS audit events. The rest are the MFA reset files, the dynamic-secrets transport/DSN files, the typed-error split (`errors_*.go`), the last-admin and named-lock fences and the session eviction/purge files. The package is still the one place where `KeyorixCore` methods live, so each such feature lands here. |
+| `internal/secretenv` (dependents) | 37 | 55 | The `*_FILE`/secret-from-env convention is the single entry point for reading a configured secret, so every new component that takes a secret adds an importer: direct importing files went from 26 to 39 (new: `acmecert`, `bootchecks`, `cryptoinventory`, `integrity`, `privateca`, `servercert`, `tlsreload`, `cmd/keyorix-mcp`, the crypto-inventory handler, six `server/admin` files). It is a leaf (it imports no other module package), so the wider fan-in costs a rebuild but no cycle risk. |
+| `internal/core/ports` (dependents) | 38 | 52 | Interfaces for the notary, delivery, rotation, dynamic-secrets and notification wiring live here. New importers are the audit-anchor code (`auditanchor`, three `core/audit_anchor_*.go`), the dynamic-secrets engines (`dynamic/contain.go`, `mongodb`, `mysql`, `postgres`, `redis`) and the notification-URL guards in `server/admin`: direct importing files went from 25 to 41. |
+| `internal/core/dsn` (dependents) | not in the top six | 53 | A leaf imported by `internal/core/ports` itself, so it inherits every dependent of `ports` (52) plus the dynamic-secrets and admin-DSN handlers that import it directly. It has no growth of its own: its count follows `ports`. |
+| `internal/securefiles` (dependents) | 34 | 48 | Imported by `config`, `crypto`, `encryption`, `encryptionops`, `keyfiles` and `startup`, which most of the tree depends on; direct importing files went from 24 to 27 (new: `recovery_sheet`, `boot_private_ca`, `encryption_clear_stale_salt`). The rest of the rise is the module growing, not new use of the package. |
+
+Checked 2026-12-11: `scripts/ci/check-growth-guards.sh` exits 0 and
+`--self-test` exits 0 at these ceilings (outputs are in the PR body).
 
 ## Append-only ledger check: threshold evidence
 

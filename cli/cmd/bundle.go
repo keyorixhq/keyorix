@@ -24,6 +24,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/pkg/bundleverify"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
@@ -55,6 +56,13 @@ var (
 	bundleImportLicense    string
 	bundleImportDeployment string
 	bundleImportResetState bool
+	bundleImportAllowOlder bool
+
+	// bundleTrustRegistry loads the keys bundles and licenses are verified against: the ones
+	// embedded at build time. Tests substitute a registry holding their own keys.
+	bundleTrustRegistry = trust.DefaultRegistry
+	// bundleNow is the clock the release-age line is computed against.
+	bundleNow = time.Now
 )
 
 var bundleVerifyCmd = &cobra.Command{
@@ -83,13 +91,18 @@ func init() {
 	bundleImportCmd.Flags().StringVar(&bundleImportInstalled, "installed-version", "",
 		"currently-installed version, to enforce no-downgrade / min-upgrade-from (required on a first import into --dest, unless --force)")
 	bundleImportCmd.Flags().BoolVar(&bundleImportForce, "force", false,
-		"proceed without --installed-version on a first import into --dest (dangerous -- skips the no-downgrade / anti-skip check)")
+		"proceed without --installed-version on a first import into --dest (dangerous -- skips the no-downgrade / anti-skip check; "+
+			"the replay floor still applies, see --allow-older-bundle)")
 	bundleImportCmd.Flags().StringVar(&bundleImportLicense, "license", "", "path to the installed license token (bundle import is a commercial feature)")
 	bundleImportCmd.Flags().StringVar(&bundleImportDeployment, "deployment-id", "", "this deployment's configured license.deployment_id, if the license is deployment-bound")
 	bundleImportCmd.Flags().BoolVar(&bundleImportResetState, "reset-install-state", false,
 		"acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately "+
 			"cleared or recreated): required when the external install-state record disagrees with --dest "+
 			"itself, otherwise refused as a possible downgrade-reset attempt")
+	bundleImportCmd.Flags().BoolVar(&bundleImportAllowOlder, "allow-older-bundle", false,
+		"import a bundle whose version is older than this CLI's own version (refused otherwise as a possible "+
+			"replay of an old signed release); the override is printed in the command output. No other flag, "+
+			"state reset or new --dest lifts this check")
 	_ = bundleImportCmd.MarkFlagRequired("dest")
 
 	bundleCmd.AddCommand(bundleVerifyCmd)
@@ -97,7 +110,7 @@ func init() {
 }
 
 func runBundleVerify(cmd *cobra.Command, args []string) error {
-	reg, err := trust.DefaultRegistry()
+	reg, err := bundleTrustRegistry()
 	if err != nil {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
@@ -122,13 +135,19 @@ func runBundleVerify(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Bundle verified\n")
 	fmt.Printf("  version:    %s\n", m.Version)
 	fmt.Printf("  signed by:  key-id %s (trusted, embedded)\n", m.KeyID)
-	fmt.Printf("  released:   %s\n", m.ReleasedAt.Format(time.RFC3339))
+	printReleaseAge(m, "  released:   ")
 	if m.MinUpgradeFrom != "" {
 		fmt.Printf("  min from:   %s\n", m.MinUpgradeFrom)
 	}
 	fmt.Printf("  components: %d (all digests match)\n", len(m.Components))
 	for _, c := range m.Components {
 		fmt.Printf("    - %s\n", c.Path)
+	}
+	if floor := replayFloor(); floor != "" {
+		if below, ferr := m.BelowReplayFloor(floor); ferr == nil && below {
+			fmt.Fprintf(os.Stderr, "WARNING: bundle %s is older than this CLI (%s): `bundle import` refuses it as a possible "+
+				"replay of an old release unless --allow-older-bundle is given.\n", m.Version, floor)
+		}
 	}
 	return nil
 }
@@ -137,7 +156,7 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 	if bundleImportDest == "" {
 		return usageErrorf("--dest is required")
 	}
-	reg, err := trust.DefaultRegistry()
+	reg, err := bundleTrustRegistry()
 	if err != nil {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
@@ -157,16 +176,47 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = f.Close() }()
 
-	m, err := bundleverify.ExtractAllowingStateReset(f, reg, bundleImportDest, bundleImportInstalled, bundleImportResetState)
+	floor := replayFloor()
+	res, err := bundleverify.Import(f, reg, bundleImportDest, bundleverify.ImportOptions{
+		InstalledVersion:      bundleImportInstalled,
+		AcknowledgeReset:      bundleImportResetState,
+		ReplayFloor:           floor,
+		AllowBelowReplayFloor: bundleImportAllowOlder,
+	})
+	if errors.Is(err, bundleverify.ErrAfterCommit) {
+		printImportAudit(res, floor)
+		rerun := "re-run the same command"
+		if errors.Is(err, bundleverify.ErrExternalRecordWrite) {
+			rerun = "fix the cause, then re-run the same command with --reset-install-state"
+		}
+		return fmt.Errorf("import incomplete: %w. Verified components are already (or partly) in %s; %s "+
+			"to finish the import", err, bundleImportDest, rerun)
+	}
 	if err != nil {
+		if errors.Is(err, bundleverify.ErrBelowReplayFloor) {
+			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. Import a bundle at least as new as this "+
+				"CLI, or, if you really mean to install this older release, re-run with --allow-older-bundle", err)
+		}
+		if errors.Is(err, bundleverify.ErrInstallStateReset) {
+			return fmt.Errorf("import failed (fail-closed, nothing staged): %w. If --dest's install state was "+
+				"intentionally reset, re-run with --reset-install-state to proceed; otherwise treat "+
+				"this as a possible downgrade attempt and investigate before proceeding", err)
+		}
+		if errors.Is(err, bundleverify.ErrPreviousManifest) {
+			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. The files the previous import left "+
+				"cannot be identified safely, so they would not be cleaned up", err)
+		}
 		return fmt.Errorf("import failed (fail-closed, nothing staged on a verify failure): %w", err)
 	}
+	m := res.Manifest
 
 	fmt.Printf("Imported %s -- staged %d verified components under %s\n", m.Version, len(m.Components), bundleImportDest)
 	fmt.Printf("  signed by: key-id %s (trusted, embedded)\n", m.KeyID)
+	printReleaseAge(m, "  released:  ")
 	for _, c := range m.Components {
 		fmt.Printf("    - %s\n", c.Path)
 	}
+	printImportAudit(res, floor)
 	fmt.Printf("\nNext (operator-controlled rollout -- Keyorix never pushes to your registry):\n")
 	fmt.Printf("  1. Load images into your internal registry, e.g.:\n")
 	fmt.Printf("       for img in %s/images/*; do docker load -i \"$img\"; done\n", bundleImportDest)
@@ -174,6 +224,27 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 	fmt.Printf("       kubectl apply -f %s/crds/   # if present\n", bundleImportDest)
 	fmt.Printf("       helm upgrade keyorix %s/charts/keyorix-*.tgz\n", bundleImportDest)
 	return nil
+}
+
+// printImportAudit prints the replay-floor override and the stale-file outcome of an import,
+// on success and when the import failed after its components were committed.
+func printImportAudit(res *bundleverify.ImportResult, floor string) {
+	if res == nil {
+		return
+	}
+	if res.ReplayFloorOverridden {
+		fmt.Printf("  replay floor: OVERRIDDEN by --allow-older-bundle (bundle %s is older than this CLI %s)\n", res.BundleVersion, floor)
+		fmt.Fprintf(os.Stderr, "WARNING: --allow-older-bundle imported %s, which is older than this CLI (%s).\n", res.BundleVersion, floor)
+	}
+	if len(res.StaleRemoved) > 0 {
+		fmt.Printf("  removed %d file(s) the previous import staged and this release no longer ships:\n", len(res.StaleRemoved))
+		for _, p := range res.StaleRemoved {
+			fmt.Printf("    - %s\n", p)
+		}
+	}
+	for _, p := range res.StaleKept {
+		fmt.Fprintf(os.Stderr, "WARNING: left in place, remove it by hand if it is not yours: %s\n", p)
+	}
 }
 
 func requireAirgapUpdates(reg *trust.KeyRegistry) error {
@@ -239,4 +310,38 @@ func requireBundleImportInstalledVersion() error {
 		"-- proceeding with --force means the no-downgrade and anti-skip (min-upgrade-from) checks are "+
 		"SKIPPED for this import.\n", bundleImportDest)
 	return nil
+}
+
+// replayFloor is the oldest bundle version `bundle import` accepts: this CLI's own release
+// version. An unstamped developer build ("dev") has none; that is said on stderr, since the
+// replay check is then skipped.
+func replayFloor() string {
+	v := strings.TrimSpace(cliversion.Version)
+	if bundleverify.ValidVersion(v) {
+		return v
+	}
+	fmt.Fprintf(os.Stderr, "NOTE: this CLI build carries no release version (%q), so the replay floor "+
+		"(refusing bundles older than the CLI) is not applied.\n", v)
+	return ""
+}
+
+// printReleaseAge prints the signed released_at and its age, and warns on stderr when the
+// bundle is older than bundleverify.ReleaseAgeWarnAfter or its age cannot be told.
+func printReleaseAge(m *bundleverify.Manifest, label string) {
+	age, known := m.Age(bundleNow())
+	warnDays := int(bundleverify.ReleaseAgeWarnAfter.Hours() / 24)
+	switch {
+	case !known:
+		fmt.Printf("%sunknown (the manifest carries no released_at)\n", label)
+		fmt.Fprintln(os.Stderr, "WARNING: this bundle carries no release date, so its age cannot be checked.")
+	case age < 0:
+		fmt.Printf("%s%s (in the future: check this host's clock)\n", label, m.ReleasedAt.Format(time.RFC3339))
+	default:
+		days := int(age.Hours() / 24)
+		fmt.Printf("%s%s (%d days ago)\n", label, m.ReleasedAt.Format(time.RFC3339), days)
+		if age > bundleverify.ReleaseAgeWarnAfter {
+			fmt.Fprintf(os.Stderr, "WARNING: this bundle was released %d days ago (more than %d): newer releases "+
+				"probably exist. Check that your update channel still delivers bundles.\n", days, warnDays)
+		}
+	}
 }
