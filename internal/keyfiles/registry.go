@@ -120,8 +120,8 @@ func resolve(baseDir, path string) string {
 //     and already self-protected at write time (copyFile always chmods to
 //     0600 even when reusing an existing destination, internal/cli/
 //     encryption/migrate_provider.go).
-//   - `trust-keygen`'s ed25519 signing keypair (internal/cli/trust/trust.go,
-//     ADR-062) -- the offline key that signs update bundles and licenses.
+//   - `trust-keygen`'s ed25519 signing keypair (the former
+//     internal/cli/trust package, deleted in #2160; ADR-062) -- the offline key that signs update bundles and licenses.
 //     Not config-driven: no *config.EncryptionConfig field names its path
 //     (it's a CLI `--dir`/`--key-id` argument, often on a separate, offline
 //     signing workstation this registry's baseDir has no reach into anyway),
