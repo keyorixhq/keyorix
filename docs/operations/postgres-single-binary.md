@@ -113,6 +113,21 @@ continue as above. Nothing else in the directory depends on it.
 | `postgres authentication failed for user ...` | wrong role or password; the message names the password sources |
 | `1 deviation(s) ... insecure_disable_database_tls` | the connection is not encrypted; fix the database, not the check |
 
+## PostgreSQL in a container: size `/dev/shm`
+
+This applies when the database runs in Docker or Kubernetes, not to Keyorix itself. Docker gives a
+container a 64 MB `/dev/shm` by default. A parallel `VACUUM` (also run by autovacuum and the
+anti-wraparound vacuum) keeps its shared state in dynamic shared memory under `/dev/shm`, and on a
+large table (seen on a ~13 GB `audit_events`) it fails with
+`could not resize shared memory segment ... No space left on device`. Until the vacuum runs, dead
+rows from audit and access-log retention are not reclaimed. Do one of:
+
+- Start the container with a larger segment, for example `docker run --shm-size=1g ...` (Compose:
+  `shm_size: 1gb`; Kubernetes: mount an `emptyDir` with `medium: Memory` at `/dev/shm`). Size it to
+  at least `maintenance_work_mem`, which bounds the shared dead-row store a parallel vacuum allocates.
+- Or turn parallel maintenance off in PostgreSQL: `max_parallel_maintenance_workers = 0`. Vacuum
+  then runs in one process, slower on a large table, with no `/dev/shm` need.
+
 ## Making the database speak TLS
 
 Any PostgreSQL with `ssl = on` works. Keep these in mind:
