@@ -32,6 +32,7 @@ func FuzzConfigCompat(f *testing.F) {
 		f.Fatal("no deprecated-alias pairs from config.DeprecatedSettingAliasPaths()")
 	}
 	defaults := defaultPostureSet()
+	spec := SinkSpec(m)
 
 	seeds := SeedConfigs()
 	if len(seeds) == 0 {
@@ -47,6 +48,8 @@ func FuzzConfigCompat(f *testing.F) {
 	f.Add([]byte("server:\n  http:\n    token: "+Canary+"\n"), uint8(3))
 	// KFZ-2026-166: a spaced key name that starts with the canary
 	f.Add([]byte(Canary+" 000000000: 00\n"), uint8(0))
+	// KFZ-2026-166: an unknown top-level key holding a line break (invalid for the strict loader)
+	f.Add([]byte("\""+Canary+"\\nx\": 1\n"), uint8(0))
 	// several "; "-joined construct errors around a canary value
 	f.Add([]byte("a b: 1\nsecurity:\n  login_lockout:\n    max_attempts: "+Canary+"\nc d: 1\n"), uint8(0))
 
@@ -60,7 +63,7 @@ func FuzzConfigCompat(f *testing.F) {
 		}
 
 		// I1 — robustness on the raw bytes.
-		for _, fnd := range CheckI1Robust(load, data) {
+		for _, fnd := range CheckI1RobustSpec(spec, load, data) {
 			t.Errorf("%s", fnd)
 		}
 		// I1 — named refusal of an unrecognized key derived from the input.

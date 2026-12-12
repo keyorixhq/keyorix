@@ -27,7 +27,6 @@ package store_test
 import (
 	"context"
 	"os"
-	"strings"
 	"testing"
 
 	"gorm.io/driver/postgres"
@@ -36,6 +35,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	storage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/sinkspec"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
@@ -104,16 +104,19 @@ func (e *isoLeakErr) Error() string {
 		itoa(e.got) + ", scope was " + itoa(e.want) + ")"
 }
 
-// isPGTextEncodingReject reports whether err is PostgreSQL's SQLSTATE 22021
-// rejection of a bound string carrying an invalid UTF-8 byte sequence or an
-// embedded NUL — the named "pg-text-encoding-reject" EXPECTED-DIFFERENCE class.
-// It fails closed, so it is not a tenant-isolation concern.
-func isPGTextEncodingReject(err error) bool {
-	if err == nil {
+// pgDivergenceExcused classifies a sqlite/pg error-class divergence on a list call
+// whose free-text filter carries payload. The named EXPECTED-DIFFERENCE class
+// "pg-text-encoding-reject" (KFZ-2026-179) is excused only when PG refused AND the
+// payload itself is invalid for a PG text column (invalid UTF-8 or NUL), judged
+// from the payload by sinkspec.PostgresText, never from PG's error text: a valid
+// payload that PG rejects, or an invalid one that PG accepted, still fails.
+// Only the divergence direction "sqlite accepted, pg refused" is excusable.
+func pgDivergenceExcused(payload string, sErr, pErr error) bool {
+	if sErr != nil || pErr == nil {
 		return false
 	}
-	m := err.Error()
-	return strings.Contains(m, "invalid byte sequence for encoding") || strings.Contains(m, "22021")
+	o, _ := sinkspec.PostgresText().Classify(sinkspec.Input{Name: payload}, true)
+	return o == sinkspec.ExpectedRejection
 }
 
 func itoa(u uint) string {
@@ -227,13 +230,13 @@ func FuzzGormListTenantIsolation(f *testing.F) {
 			// a UTF8-encoded PostgreSQL server rejects a bound string that carries an
 			// invalid byte sequence OR an embedded NUL (0x00) with SQLSTATE 22021,
 			// while SQLite tolerates arbitrary bytes and returns a normal (empty)
-			// result. NUL is itself valid UTF-8, so the exclusion keys on PG's error
-			// class (the 22021 message) rather than guessing from the payload. PG
+			// result. NUL is itself valid UTF-8; the exclusion is judged from the payload
+			// by sinkspec.PostgresText, not from PG's error text. PG
 			// fails CLOSED (errors, returns no rows), so tenant isolation is
 			// unaffected — assertOnlyProject ran unconditionally on both backends
 			// above. Any OTHER error-class divergence still fails. See
 			// gorm_identifier_EXPECTED_DIFFERENCE.md.
-			if (sErr == nil) != (pErr == nil) && !isPGTextEncodingReject(pErr) {
+			if (sErr == nil) != (pErr == nil) && !pgDivergenceExcused(payload, sErr, pErr) {
 				t.Fatalf("DIFF: NEW error-class divergence listing project %d with payload=%q: sqliteErr=%v pgErr=%v",
 					isoProject1, payload, sErr, pErr)
 			}

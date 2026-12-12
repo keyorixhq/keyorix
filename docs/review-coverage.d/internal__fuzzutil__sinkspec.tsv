@@ -1,0 +1,1 @@
+internal/fuzzutil/sinkspec	none	-	PR #5494 (fuzz/seed-sink-validity): test-only sink specification used by fuzz oracles to tell input the sink rightly refuses from a finding; imported only by fuzz and _test.go files; no production import, no auth, storage or network decisions in the product; self-tested by internal/fuzzutil/sinkspec/sinkspec_test.go	test-helper
