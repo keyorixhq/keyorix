@@ -152,13 +152,19 @@ EXPECTED = {
     "testbed-approle-migrator": ("widens", {"list", "read_metadata"}),
     "testbed-glob-plus-deny": ("subset", set()),
     "testbed-templated": ("subset", set()),
-    "demo-ci-payments-reader": ("subset", set()),  # (#3658) was widens
+    # The four verdicts below were "widens" before RD-SMT-FIX-1 (#3658): plan-access used to
+    # turn a policy narrower than a Keyorix scope into a scope-wide grant. It now reports the
+    # policy as unmappable and proposes no grant, so there is nothing to widen: the verdict is
+    # a vacuous "subset" (grants=0; test_subset_cases_are_not_vacuous checks that it says so).
+    # Each reason is the `unmappable` category in cases/<case>.model.json, which
+    # TestSMTModels_MatchAccessplanOnRealPolicies keeps equal to the planner output.
+    "demo-ci-payments-reader": ("subset", set()),  # path-narrower-than-scope: payments/* vs the project scope
     "demo-finance-batch-job": ("subset", set()),
-    "demo-k8s-deployer": ("subset", set()),  # (#3658) was widens
+    "demo-k8s-deployer": ("subset", set()),  # path-narrower-than-scope: mobile-app/* vs the project scope
     "journey4-n4-readonly": ("widens", {"list", "read_metadata"}),
     "healthscan-scanner": ("subset", set()),
-    "constructed-exact-path": ("subset", set()),  # (#3658) was widens
-    "constructed-metadata-list-only": ("subset", set()),  # (#3658) was widens
+    "constructed-exact-path": ("subset", set()),  # path-narrower-than-scope: one exact secret path
+    "constructed-metadata-list-only": ("subset", set()),  # metadata-only: list on secret/metadata/* maps to no grant
 }
 
 
@@ -194,6 +200,46 @@ class RealCasesTest(unittest.TestCase):
                 model = json.load(f)
             res = vs.check_case(model)
             self.assertEqual(res.vacuous, len(model["grants"]) == 0, name)
+
+
+def _grant_model(case, rules_, grant_env, prefix="payments/prod/"):
+    return {"case": case, "kv_mounts": [{"path": "secret/", "kv_version": 2}],
+            "vault_rules": rules_,
+            "imports": [{"mount": "secret/", "path_prefix": prefix, "project_id": 1,
+                         "environment_id": 11}],
+            "grants": [{"permissions": ["secrets.read"], "project_id": 1,
+                        "environment_id": grant_env, "source_ref": case}]}
+
+
+@unittest.skipIf(shutil.which("z3") is None, "z3 CLI not on PATH")
+class GrantCarryingModelsTest(unittest.TestCase):
+    """Models that DO carry a grant. Since #3658 the planner proposes no grant for the four
+    real cases that used to widen (their EXPECTED verdicts are now a vacuous "subset"), so
+    these synthetic models keep the widening and environment-0 paths under test; without
+    them mutation_check.py loses two mutants."""
+
+    EXACT = [{"policy": "p", "path": "secret/data/payments/prod/db-password",
+              "capabilities": ["read"]}]
+
+    def test_scope_wide_grant_over_exact_path_widens(self):
+        res = vs.check_case(_grant_model("exact-wide", self.EXACT, 11))
+        self.assertEqual("widens", res.verdict)
+        self.assertIn("read", {c["op"] for c in res.counterexamples})
+
+    def test_environment_zero_grant_reaches_every_environment(self):
+        # environment_id 0 means "all environments of the project", so it widens too.
+        res = vs.check_case(_grant_model("env-zero", self.EXACT, 0))
+        self.assertEqual("widens", res.verdict)
+        self.assertIn("read", {c["op"] for c in res.counterexamples})
+
+    def test_grant_fully_covered_by_a_broad_rule_is_subset(self):
+        # The broad rule must be kept when slicing rules for the import's part.
+        # secrets.read also maps to list and read_metadata, so cover metadata/ as well.
+        broad = [{"policy": "p", "path": "secret/data/*", "capabilities": ["read"]},
+                 {"policy": "p", "path": "secret/metadata/*", "capabilities": ["read", "list"]}]
+        res = vs.check_case(_grant_model("covered", broad, 11))
+        self.assertEqual("subset", res.verdict)
+        self.assertFalse(res.vacuous)
 
 
 def _grant(perms, env=11, project=1):

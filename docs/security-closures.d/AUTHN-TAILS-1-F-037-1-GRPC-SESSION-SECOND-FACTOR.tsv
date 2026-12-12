@@ -1,0 +1,1 @@
+AUTHN-TAILS-1-F-037-1-GRPC-SESSION-SECOND-FACTOR	./server/grpc/services	TestEnforceProjectMFA_EnrolledAccountWithoutSessionSecondFactor	default-ci	pending-merge	-	gRPC enforceProjectMFA had the same enrolment-only check as HTTP; it now requires the session's second factor (F-037-1, FIX-AUTHN-TAILS-1).
