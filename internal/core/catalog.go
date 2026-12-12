@@ -506,7 +506,7 @@ func (c *KeyorixCore) revokeProjectDynamicSecretLeases(ctx context.Context, proj
 		if r := recover(); r != nil {
 			c.writeAuditEventFailedFull(ctx, "dynamic_secret.project_cascade_failed", nil, nil, &projectID, "",
 				fmt.Sprintf("panic revoking dynamic-secret leases after project %d deletion — revoke them manually", projectID))
-			log.Printf("project %d dynamic-secret lease revocation cascade panicked: %v\n%s", projectID, r, debug.Stack())
+			log.Printf("project %d dynamic-secret lease revocation cascade panicked: %v\n%s", projectID, panicText(r), debug.Stack())
 		}
 	}()
 	configs, err := c.storage.ListDynamicSecretConfigs(ctx, projectID, 0)
@@ -1036,7 +1036,7 @@ func seedProjectEnvironment(ctx context.Context, tx storage.Storage, project *mo
 	defer func() {
 		if r := recover(); r != nil {
 			// the panic value stays in the log: the reason is written to an audit row
-			log.Printf("Warning: project %d (%s) created without its environment %q: seeding panicked: %v", project.ID, project.Name, envName, r)
+			log.Printf("Warning: project %d (%s) created without its environment %q: seeding panicked: %v", project.ID, project.Name, envName, panicText(r))
 			failure = &projectEnvSeedFailure{envName: envName, reason: "seeding panicked"}
 		}
 	}()

@@ -513,7 +513,9 @@ func (c *KeyorixCore) CreateConnectRefGrant(ctx context.Context, actorID, roleID
 			fmt.Sprintf("connect ref-grant: role %d may read ref-prefix %q on connector %q", roleID, refPrefix, connectorName))
 		return nil
 	}); err != nil {
-		return nil, err
+		// A lost commit acknowledgement leaves the grant possibly committed: answer the
+		// retryable unknown-outcome 503, not a 500 that reads as a refusal (COMMIT-OUTCOME-503-1).
+		return nil, commitOutcomeUnknown(err)
 	}
 	return g, nil
 }
@@ -596,7 +598,9 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 			}
 			return fmt.Errorf("connect ref-grants of connector %q are changing concurrently; nothing was deleted, retry: %w", connector, err)
 		}
-		return err
+		// The widening delete fails closed and so can lose its commit acknowledgement
+		// (COMMIT-OUTCOME-503-1); a revocation re-commits owed and never returns it.
+		return commitOutcomeUnknown(err)
 	}
 }
 

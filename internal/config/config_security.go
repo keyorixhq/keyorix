@@ -64,7 +64,7 @@ type SecurityConfig struct {
 	// period actually turns on: ImplicitDefault above AND this is an upgraded,
 	// pre-existing deployment (its database already has users) that has never
 	// yet booted clean under the check. Never set by Load(): only
-	// server/main.go's adr112UpgradeGraceEligible sets it, at boot, from the
+	// server/adr112_grace.go's applyADR112UpgradeGrace sets it, at boot, from the
 	// database itself. A fresh install (no database, or no users yet) and a
 	// deployment that already passed once (the adr112 system_metadata marker)
 	// leave it false and are enforced. False-by-default for the same reason as

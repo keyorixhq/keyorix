@@ -145,8 +145,8 @@ func (c *KeyorixCore) mintLoginSession(ctx context.Context, userID uint, userAge
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: login session write for user %d panicked after the credential matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
 	return c.mintSessionWith(ctx, userID, userAgent, ip, setupOnly)

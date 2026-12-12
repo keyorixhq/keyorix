@@ -174,8 +174,8 @@ func (c *KeyorixCore) createImpersonationSession(ctx context.Context, session *m
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: impersonation session write for user %d panicked; refusing it like its error: %v\n%s",
-				session.UserID, r, debug.Stack())
-			created, err = nil, fmt.Errorf("%w: impersonation session write: %v", ErrLoginWritePanicked, r)
+				session.UserID, panicText(r), debug.Stack())
+			created, err = nil, fmt.Errorf("%w: impersonation session write: %v", ErrLoginWritePanicked, panicText(r))
 		}
 	}()
 	return c.insertAuditedSession(ctx, session, ip, "impersonation start", audit)
@@ -312,11 +312,11 @@ func (c *KeyorixCore) SessionImpersonator(ctx context.Context, token string) *ui
 func (c *KeyorixCore) writeImpersonationEventOn(ctx context.Context, tgt auditTarget, eventType string, adminID, targetID uint, ip, description, diff string) {
 	defer func() {
 		if r := recover(); r != nil {
-			logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeImpersonationEventOn panicked building/emitting audit event %q: %v", eventType, r), "event_type", eventType)
+			logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeImpersonationEventOn panicked building/emitting audit event %q: %v", eventType, panicText(r)), "event_type", eventType)
 			if tgt.sink != nil && tgt.sink.owing {
-				tgt.sink.failOwed(fmt.Errorf("audit write panicked: %v", r))
+				tgt.sink.failOwed(fmt.Errorf("audit write panicked: %v", panicText(r)))
 			} else {
-				tgt.sink.fail(eventType, fmt.Errorf("audit write panicked: %v", r))
+				tgt.sink.fail(eventType, fmt.Errorf("audit write panicked: %v", panicText(r)))
 			}
 		}
 	}()

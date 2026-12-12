@@ -52,6 +52,9 @@ type verifyStateRow struct {
 		Kind   string `json:"kind"`
 		Reason string `json:"reason"`
 	} `json:"discontinuity"`
+	// DeploymentID is the deployment that saved the row
+	// (internal/core.auditVerifyState.DeploymentID); empty before binding.
+	DeploymentID string `json:"deployment_id"`
 }
 
 // claimedThrough is the highest audit event id the row says existed, as
@@ -132,6 +135,10 @@ func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result)
 	if d := row.Discontinuity; d != nil {
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"the server recorded an audit verification state discontinuity (%s): %s", d.Kind, d.Reason))
+		return nil
+	}
+	if row.DeploymentID != result.seals.DeploymentID {
+		result.escalate(VerdictBroken, deploymentMismatch("the server's audit verification state row", row.DeploymentID, result))
 		return nil
 	}
 	// The head is read after the row, as the server does: ids only grow, so a
