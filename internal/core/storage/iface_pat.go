@@ -28,6 +28,14 @@ type PATStore interface {
 	// the deployment-wide view for token-hygiene auditing (stale / expired-but-active).
 	ListActivePersonalAccessTokens(ctx context.Context) ([]*models.PersonalAccessToken, error)
 	GetPersonalAccessTokenByID(ctx context.Context, id uint) (*models.PersonalAccessToken, error)
+	// LockPersonalAccessTokenForShare re-reads PAT id inside a transaction. On
+	// Postgres it takes SELECT ... FOR SHARE on the row, so it serializes against
+	// a revocation, which UPDATEs (and so row-locks) the token before its
+	// descendant sweep runs. It is the parent re-check of a PAT mint (F-042-1),
+	// called AFTER the child insert on the transaction-scoped Storage (the same
+	// write-then-check contract as LockLiveProject). A missing row is
+	// ErrPersonalAccessTokenNotFound.
+	LockPersonalAccessTokenForShare(ctx context.Context, id uint) (*models.PersonalAccessToken, error)
 	GetPersonalAccessTokenByHash(ctx context.Context, hash string) (*models.PersonalAccessToken, error)
 	// GetPersonalAccessTokenWithOwnerByHash is GetPersonalAccessTokenByHash
 	// plus the owning account's state, read in the same statement. It is the

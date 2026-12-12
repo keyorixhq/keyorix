@@ -147,6 +147,12 @@ func (m *MockStorage) RevokeMachineIdentityCredential(ctx context.Context, proje
 	return m.Called(ctx, projectID, id).Error(0)
 }
 
+func (m *MockStorage) RevokeMachineIdentityCredentialsIssuedBy(ctx context.Context, issuerID uint) ([]*models.MachineIdentityCredential, error) {
+	a := m.Called(ctx, issuerID)
+	v, _ := a.Get(0).([]*models.MachineIdentityCredential)
+	return v, a.Error(1)
+}
+
 func (m *MockStorage) TouchMachineIdentityCredential(ctx context.Context, id uint, usedAt time.Time, staleness time.Duration) error {
 	// Best-effort on the auth hot path — tolerate tests that don't set an expectation.
 	for _, c := range m.ExpectedCalls {
@@ -236,4 +242,10 @@ func (m *MockStorage) ListExpiringMachineCredentials(ctx context.Context, cutoff
 		return nil, args.Error(1)
 	}
 	return args.Get(0).([]models.MachineIdentityCredential), args.Error(1)
+}
+
+func (m *MockStorage) LockMachineIdentityCredentialForShare(ctx context.Context, id uint) (*models.MachineIdentityCredential, error) {
+	a := m.Called(ctx, id)
+	v, _ := a.Get(0).(*models.MachineIdentityCredential)
+	return v, a.Error(1)
 }

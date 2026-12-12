@@ -85,6 +85,7 @@ func TestIssueMachineToken_ReplaceCredential_EndToEnd(t *testing.T) {
 	store.On("CreateMachineIdentityCredential", mock.Anything, mock.AnythingOfType("*models.MachineIdentityCredential")).
 		Return(&models.MachineIdentityCredential{ID: 51}, nil)
 	store.On("RevokeMachineIdentityCredential", mock.Anything, uint(2), uint(50)).Return(nil)
+	store.On("RevokeMachineIdentityCredentialsIssuedBy", mock.Anything, mock.Anything).Return([]*models.MachineIdentityCredential(nil), nil)
 	store.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil)
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 

@@ -62,6 +62,14 @@ type MachineStore interface {
 	// Machine-token credentials (ADR-030) — opaque bearer tokens, hashed at rest.
 	CreateMachineIdentityCredential(ctx context.Context, c *models.MachineIdentityCredential) (*models.MachineIdentityCredential, error)
 	GetMachineIdentityCredentialByHash(ctx context.Context, hash string) (*models.MachineIdentityCredential, error)
+	// LockMachineIdentityCredentialForShare re-reads credential id inside a
+	// transaction. On Postgres it takes SELECT ... FOR SHARE on the row, so it
+	// serializes against RevokeMachineIdentityCredential, which UPDATEs the row
+	// before the issued-token sweep runs. It is the issuer re-check of a machine
+	// token issue (F-042-1), called AFTER the child insert on the
+	// transaction-scoped Storage (the LockLiveProject write-then-check contract).
+	// A missing row is ErrMachineCredentialNotFound.
+	LockMachineIdentityCredentialForShare(ctx context.Context, id uint) (*models.MachineIdentityCredential, error)
 	// GetMachineIdentityCredentialWithIdentityStateByHash is
 	// GetMachineIdentityCredentialByHash plus the owning MachineIdentity's State,
 	// fetched in ONE query (a JOIN) instead of the two sequential round trips
@@ -117,6 +125,11 @@ type MachineStore interface {
 	// non-existent row and a row a caller wasn't allowed to see already read
 	// the same "not found" elsewhere in this codebase.
 	RevokeMachineIdentityCredential(ctx context.Context, projectID, credentialID uint) error
+	// RevokeMachineIdentityCredentialsIssuedBy revokes every unrevoked credential
+	// whose IssuedByCredentialID is issuerID (a token a machine issued for a peer,
+	// F-042-1) and returns the rows it revoked, so the caller can evict their
+	// hashes and follow the chain. No match is not an error.
+	RevokeMachineIdentityCredentialsIssuedBy(ctx context.Context, issuerID uint) ([]*models.MachineIdentityCredential, error)
 	// CountMachineIdentityCredentialsByClassification returns install-wide counts
 	// keyed by classification label ("" = unclassified) for the compliance posture.
 	CountMachineIdentityCredentialsByClassification(ctx context.Context) (map[string]int, error)
