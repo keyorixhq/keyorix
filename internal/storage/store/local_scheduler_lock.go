@@ -8,6 +8,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 )
 
 // runProtected runs a scheduler job, converting a panic into an error so a single
@@ -17,7 +19,7 @@ import (
 func runProtected(ctx context.Context, fn func(context.Context) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("scheduler job panicked: %v", r)
+			err = fmt.Errorf("scheduler job panicked: %v", besteffort.OneLine(r))
 		}
 	}()
 	return fn(ctx)
