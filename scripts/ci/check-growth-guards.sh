@@ -74,12 +74,21 @@ case "${1:-}" in
 esac
 
 echo "growth-guards: ceilings files<=$MAX_FILES dependents<=$MAX_DEPENDENTS (measuring, a few seconds)" >&2
-if out="$(run_check "$MAX_FILES" "$MAX_DEPENDENTS")"; then
+rc=0
+out="$(run_check "$MAX_FILES" "$MAX_DEPENDENTS")" || rc=$?
+if [ "$rc" -eq 0 ]; then
   echo "$out"
   echo "growth-guards OK"
   exit 0
 fi
 echo "$out"
+# Exit 1 with a "FAIL <pkg>: ..." line is the ceiling verdict. Anything else
+# (go list failed, python3 missing or crashed) is a tool failure: say so, and do
+# not tell the author their package outgrew a ceiling.
+if [ "$rc" -ne 1 ] || ! grep -q '^FAIL ' <<<"$out"; then
+  echo "growth-guards ERROR: the measurement itself failed (exit $rc, no ceiling verdict); see the error above. This is a tool failure, not a package outgrowing its ceiling." >&2
+  exit 2
+fi
 cat >&2 <<EOF
 
 growth-guards FAILED: a package outgrew its ceiling (lines above say which and by how much).
