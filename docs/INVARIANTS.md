@@ -38,6 +38,22 @@ excluded from the counts table, which tracks production packages only.
 | `internal/delivery` | [internal/delivery/INVARIANTS.md (fragments c66a2457)](../internal/delivery/INVARIANTS.md) | 1 | 1 | 0 |
 | `internal/encryption` | [internal/encryption/INVARIANTS.md (fragments 1f16f3d5)](../internal/encryption/INVARIANTS.md) | 65 | 65 | 0 |
 | `internal/evidencesink` | [internal/evidencesink/INVARIANTS.md (fragments 785a8f1e)](../internal/evidencesink/INVARIANTS.md) | 1 | 1 | 0 |
+| `cli` | [cli/INVARIANTS.md](../cli/INVARIANTS.md) | 20 | 20 | 0 |
+| `fuzz/thirdparty` | [fuzz/thirdparty/INVARIANTS.md](../fuzz/thirdparty/INVARIANTS.md) | 15 | 15 | 0 |
+| `fuzz/thirdparty/compress` | [fuzz/thirdparty/compress/INVARIANTS.md](../fuzz/thirdparty/compress/INVARIANTS.md) | 2 | 1 | 1 |
+| `fuzz/thirdparty/cors` | [fuzz/thirdparty/cors/INVARIANTS.md](../fuzz/thirdparty/cors/INVARIANTS.md) | 4 | 4 | 0 |
+| `fuzz/thirdparty/jwt` | [fuzz/thirdparty/jwt/INVARIANTS.md](../fuzz/thirdparty/jwt/INVARIANTS.md) | 5 | 5 | 0 |
+| `fuzz/thirdparty/kinopenapi` | [fuzz/thirdparty/kinopenapi/INVARIANTS.md](../fuzz/thirdparty/kinopenapi/INVARIANTS.md) | 3 | 3 | 0 |
+| `fuzz/thirdparty/otp` | [fuzz/thirdparty/otp/INVARIANTS.md](../fuzz/thirdparty/otp/INVARIANTS.md) | 5 | 5 | 0 |
+| `fuzz/thirdparty/uuid` | [fuzz/thirdparty/uuid/INVARIANTS.md](../fuzz/thirdparty/uuid/INVARIANTS.md) | 2 | 2 | 0 |
+| `internal/audit/siem` | [internal/audit/siem/INVARIANTS.md](../internal/audit/siem/INVARIANTS.md) | 2 | 2 | 0 |
+| `internal/auditverify` | [internal/auditverify/INVARIANTS.md](../internal/auditverify/INVARIANTS.md) | 32 | 32 | 0 |
+| `internal/backupfmt` | [internal/backupfmt/INVARIANTS.md](../internal/backupfmt/INVARIANTS.md) | 3 | 3 | 0 |
+| `internal/connect` | [internal/connect/INVARIANTS.md](../internal/connect/INVARIANTS.md) | 3 | 3 | 0 |
+| `internal/core` | [internal/core/INVARIANTS.md](../internal/core/INVARIANTS.md) | 220 | 220 | 0 |
+| `internal/delivery` | [internal/delivery/INVARIANTS.md](../internal/delivery/INVARIANTS.md) | 1 | 1 | 0 |
+| `internal/encryption` | [internal/encryption/INVARIANTS.md](../internal/encryption/INVARIANTS.md) | 65 | 65 | 0 |
+| `internal/evidencesink` | [internal/evidencesink/INVARIANTS.md](../internal/evidencesink/INVARIANTS.md) | 1 | 1 | 0 |
 | `internal/faultstorage` | [internal/faultstorage/INVARIANTS.md](../internal/faultstorage/INVARIANTS.md) | 3 | 3 | 0 |
 | `internal/fuzzutil` | [internal/fuzzutil/INVARIANTS.md (fragments 17ab3af8)](../internal/fuzzutil/INVARIANTS.md) | 1 | 1 | 0 |
 | `internal/fuzzutil/boundedwork` | [internal/fuzzutil/boundedwork/INVARIANTS.md (fragments 1261d525)](../internal/fuzzutil/boundedwork/INVARIANTS.md) | 5 | 5 | 0 |

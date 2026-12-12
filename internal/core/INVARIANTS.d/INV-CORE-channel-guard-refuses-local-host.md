@@ -11,8 +11,9 @@
   `https://0.0.0.0:<port>/` and a name resolving to 0.0.0.0 connecting to loopback.
   Guard: `internal/core` `TestPostJSONToURL_UnspecifiedNeverReachesLoopback` (asserts
   no connection reaches a loopback listener), `TestIsChannelDisallowedIP_RefusesUnspecifiedAndThisNetwork`,
-  `TestValidateWebhookURL_RefusesUnspecifiedLiteral`, `FuzzSSRFGuardDifferential`
-  (encoding parity). **Not covered**: `FuzzSSRFGuardDifferential` skips `0.0.0.0/8`
+  `TestValidateWebhookURL_RefusesUnspecifiedLiteral`, `internal/netutil` `FuzzSSRFGuardDifferential`
+  (encoding parity of `IsPrivateOrLinkLocal`, which `TestChannelDisallowedIPIsPrivateOrLinkLocal`
+  pins as this guard's classifier). **Not covered**: `FuzzSSRFGuardDifferential` skips `0.0.0.0/8`
   (its embedding collides with `::`/`::1`), so the unspecified range is pinned by the
   table tests above, not by the fuzzer; the sibling `notifychan`, `evidencesink` and
   SIEM guards permit loopback by design and are out of this invariant's scope.

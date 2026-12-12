@@ -1,6 +1,7 @@
-package core
+package netutil
 
-// FuzzAdminDSNHostSSRFGuard fuzzes validateAdminDSNHost — the dynamic-secrets admin-DSN SSRF guard
+// FuzzAdminDSNHostSSRFGuard fuzzes the admin_dsn host guard, ValidateAdminDSNHosts over dsn.ParseDSNHosts (moved here from internal/core with
+// the guard, SEP S-g1-05) — the dynamic-secrets admin-DSN SSRF guard
 // that stops an operator from pointing a backend at a private/link-local address (RFC 1918,
 // loopback, or the cloud IMDS 169.254.169.254) and using Keyorix as an SSRF proxy. The guard must
 // extract the host from any of the supported DSN formats (URL, PostgreSQL key-value, MySQL
@@ -10,7 +11,7 @@ package core
 //
 // Sound metamorphic invariant (assert only the deny direction — a private host must ALWAYS be
 // rejected, so it cannot false-positive): for a private IPv4 literal H (by the guard's own
-// isPrivateIP), embedding H into ANY supported DSN format must make validateAdminDSNHost reject it.
+// IsPrivateOrLinkLocal), embedding H into ANY supported DSN format must make the guard reject it.
 // A format whose parser fails to surface H to the private-IP check is an SSRF bypass. Public hosts
 // need no assertion (the guard may accept them). IPv4-focused so every format embeds a well-formed
 // DSN; IPv6 literals / multi-host DSNs are a documented follow-up.
@@ -19,7 +20,15 @@ import (
 	"fmt"
 	"net"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/core/dsn"
 )
+
+// validateAdminDSN is internal/core's validateAdminDSNHost: the hosts
+// dsn.ParseDSNHosts extracts, checked by ValidateAdminDSNHosts.
+func validateAdminDSN(adminDSN string) error {
+	return ValidateAdminDSNHosts(dsn.ParseDSNHosts(adminDSN))
+}
 
 func FuzzAdminDSNHostSSRFGuard(f *testing.F) {
 	// (octet1..4, fmtSel) seeds: IMDS, loopback, RFC1918, CGNAT, and a public control, across formats.
@@ -33,7 +42,7 @@ func FuzzAdminDSNHostSSRFGuard(f *testing.F) {
 	f.Fuzz(func(t *testing.T, o1, o2, o3, o4, fmtSel byte) {
 		host := fmt.Sprintf("%d.%d.%d.%d", o1, o2, o3, o4)
 		ip := net.ParseIP(host)
-		if ip == nil || !isPrivateIP(ip) {
+		if ip == nil || !IsPrivateOrLinkLocal(ip) {
 			return // only a private literal must be blocked; public/other are the guard's to allow
 		}
 
@@ -51,7 +60,7 @@ func FuzzAdminDSNHostSSRFGuard(f *testing.F) {
 			form, dsn = "kubernetes-json", `{"api_server":"https://`+host+`:6443","token":"t"}`
 		}
 
-		if err := validateAdminDSNHost(dsn); err == nil {
+		if err := validateAdminDSN(dsn); err == nil {
 			t.Fatalf("SSRF BYPASS: private admin_dsn host %q was ACCEPTED by the guard in %s format: dsn=%q", host, form, dsn)
 		}
 	})
