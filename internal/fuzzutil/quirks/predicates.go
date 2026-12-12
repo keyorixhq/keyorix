@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"net/mail"
-	"net/url"
 	"regexp"
 	"strings"
 )
@@ -167,21 +166,4 @@ func JWTSignatureSpareBitsRespelling(got, want string) bool {
 	gb, err1 := base64.RawURLEncoding.DecodeString(gs)
 	wb, err2 := base64.RawURLEncoding.DecodeString(ws)
 	return err1 == nil && err2 == nil && bytes.Equal(gb, wb)
-}
-
-// StdlibURLReparseDrift reports whether s is a scheme-less, host-less reference
-// that net/url parses, whose serialisation (URL.String) no longer parses, or
-// parses to a different host or path: a path starting with a slash pair and a raw
-// path that is not a valid encoding make String fall back to the default
-// escaping, and the result reads as an authority (an invalid one, in the shape
-// of KFZ-2026-212). The property is net/url's, not of any caller that
-// parses with url.Parse. A string with a scheme or a host (an otpauth:// URL, for
-// one) is never waived. Entry STDLIB-URL-LEADING-DOUBLE-SLASH-REPARSE.
-func StdlibURLReparseDrift(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(u.Path, "//") {
-		return false
-	}
-	u2, err := url.Parse(u.String())
-	return err != nil || u2.Host != u.Host || u2.Path != u.Path
 }

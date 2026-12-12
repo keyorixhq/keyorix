@@ -19,7 +19,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"net/url"
 
 	"github.com/golang-jwt/jwt/v5"
 	gomail "github.com/wneessen/go-mail"
@@ -33,14 +32,13 @@ import (
 // statement that the quirk is acceptable; it says the exemption is no longer
 // needed and a stale exemption hides novel findings.
 var stillTrue = map[string]func(t *testing.T) (expired string){
-	"ENCODED-WORD-LOOKALIKE":                  stillEncodedWordLookalike,
-	"STDLIB-ADDRESS-BACKSLASH":                stillStdlibAddressBackslash,
-	"GOMAIL-FOLD-AT-SPACES-ONLY":              stillGomailFoldAtSpacesOnly,
-	"TEXTPROTO-FOLDED-ADDRESS-COLLAPSE":       stillTextprotoFoldedAddressCollapse,
-	"GOMAIL-FOLD-WHITESPACE-RUN":              stillGomailFoldWhitespaceRun,
-	"STDLIB-QP-STALE-CR":                      stillStdlibQPStaleCR,
-	"JWT-BASE64URL-SPARE-BITS":                stillJWTSpareBits,
-	"STDLIB-URL-LEADING-DOUBLE-SLASH-REPARSE": stillStdlibURLReparseDrift,
+	"ENCODED-WORD-LOOKALIKE":            stillEncodedWordLookalike,
+	"STDLIB-ADDRESS-BACKSLASH":          stillStdlibAddressBackslash,
+	"GOMAIL-FOLD-AT-SPACES-ONLY":        stillGomailFoldAtSpacesOnly,
+	"TEXTPROTO-FOLDED-ADDRESS-COLLAPSE": stillTextprotoFoldedAddressCollapse,
+	"GOMAIL-FOLD-WHITESPACE-RUN":        stillGomailFoldWhitespaceRun,
+	"STDLIB-QP-STALE-CR":                stillStdlibQPStaleCR,
+	"JWT-BASE64URL-SPARE-BITS":          stillJWTSpareBits,
 }
 
 // expiredMessage is what a red TestQuirkStillTrue says. It names the action
@@ -72,14 +70,13 @@ func TestQuirkStillTrue(t *testing.T) {
 type predicateTestNames struct{ Positive, Negative string }
 
 var predicateTests = map[string]predicateTestNames{
-	"ENCODED-WORD-LOOKALIKE":                  {"TestEncodedWordLookalike_FixturesRedOldGreenNew", "TestEncodedWordLookalike_Negatives"},
-	"STDLIB-ADDRESS-BACKSLASH":                {"TestStdlibCannotRoundTripAddress_Fixtures", "TestStdlibCannotRoundTripAddress_Fixtures"},
-	"GOMAIL-FOLD-AT-SPACES-ONLY":              {"TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint", "TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint"},
-	"TEXTPROTO-FOLDED-ADDRESS-COLLAPSE":       {"TestStdlibCollapsesFoldedAddress", "TestStdlibCollapsesFoldedAddress"},
-	"GOMAIL-FOLD-WHITESPACE-RUN":              {"TestNormFolding_Fixtures", "TestNormFolding_Fixtures"},
-	"STDLIB-QP-STALE-CR":                      {"TestQPStaleCRLineBreaks_Fixtures", "TestQPStaleCRLineBreaks_Fixtures"},
-	"JWT-BASE64URL-SPARE-BITS":                {"TestJWTSignatureSpareBitsRespelling_Positive", "TestJWTSignatureSpareBitsRespelling_Negatives"},
-	"STDLIB-URL-LEADING-DOUBLE-SLASH-REPARSE": {"TestStdlibURLReparseDrift_Positive", "TestStdlibURLReparseDrift_Negatives"},
+	"ENCODED-WORD-LOOKALIKE":            {"TestEncodedWordLookalike_FixturesRedOldGreenNew", "TestEncodedWordLookalike_Negatives"},
+	"STDLIB-ADDRESS-BACKSLASH":          {"TestStdlibCannotRoundTripAddress_Fixtures", "TestStdlibCannotRoundTripAddress_Fixtures"},
+	"GOMAIL-FOLD-AT-SPACES-ONLY":        {"TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint", "TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint"},
+	"TEXTPROTO-FOLDED-ADDRESS-COLLAPSE": {"TestStdlibCollapsesFoldedAddress", "TestStdlibCollapsesFoldedAddress"},
+	"GOMAIL-FOLD-WHITESPACE-RUN":        {"TestNormFolding_Fixtures", "TestNormFolding_Fixtures"},
+	"STDLIB-QP-STALE-CR":                {"TestQPStaleCRLineBreaks_Fixtures", "TestQPStaleCRLineBreaks_Fixtures"},
+	"JWT-BASE64URL-SPARE-BITS":          {"TestJWTSignatureSpareBitsRespelling_Positive", "TestJWTSignatureSpareBitsRespelling_Negatives"},
 }
 
 // tableEnv is everything checkEntry measures an entry against. It is a value so
@@ -511,22 +508,4 @@ func TestStillJWTSpareBitsGoesRedWhenLibraryIsStrict(t *testing.T) {
 	if why := jwtSpareBitsReason(t, true); !strings.Contains(why, "no longer refuses") && !strings.Contains(why, "now refuses") {
 		t.Fatalf("a strict parser must expire the quirk, got reason %q", why)
 	}
-}
-
-// stillStdlibURLReparseDrift drives net/url itself with a reference built from
-// parts: a slash pair, an escaped slash, then a raw space (an invalid encoding in
-// the raw path).
-func stillStdlibURLReparseDrift(t *testing.T) string {
-	s := "/" + "%2F" + " 0"
-	u, err := url.Parse(s)
-	if err != nil {
-		return "net/url now rejects the reference"
-	}
-	if u2, err := url.Parse(u.String()); err == nil && u2.Host == u.Host && u2.Path == u.Path {
-		return "net/url now keeps the path through String and Parse"
-	}
-	if !StdlibURLReparseDrift(s) {
-		return "the predicate no longer recognises the drift net/url shows"
-	}
-	return ""
 }

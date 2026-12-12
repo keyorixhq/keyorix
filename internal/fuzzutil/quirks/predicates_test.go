@@ -189,25 +189,3 @@ func TestJWTSignatureSpareBitsRespelling_Negatives(t *testing.T) {
 	w84, g84 := hp+"."+strings.Repeat("A", 84), hp+"."+strings.Repeat("A", 83)+"B"
 	assert.False(t, JWTSignatureSpareBitsRespelling(g84, w84), "a signature of whole 4-character groups has no spare bits")
 }
-
-// TestStdlibURLReparseDrift_Positive: KFZ-2026-212 shape from parts.
-func TestStdlibURLReparseDrift_Positive(t *testing.T) {
-	t.Parallel()
-	assert.True(t, StdlibURLReparseDrift("/"+"%2F"+" 0"), "slash pair, escaped slash, raw space: the serialisation reads as an (invalid) authority")
-}
-
-func TestStdlibURLReparseDrift_Negatives(t *testing.T) {
-	t.Parallel()
-	for name, s := range map[string]string{
-		"empty":                              "",
-		"plain relative path":                "/a/b",
-		"escaped slash without a raw space":  "/" + "%2F" + "0",
-		"otpauth URL with the same path":     "otpauth://totp//%2F 0?secret=JBSWY3DPEHPK3PXP",
-		"otpauth URL":                        "otpauth://totp/Keyorix:alice?secret=JBSWY3DPEHPK3PXP",
-		"scheme and host with the raw space": "https://example.test//%2F 0",
-		"unparseable":                        "%zz",
-		"single slash, raw space":            "/a b",
-	} {
-		assert.False(t, StdlibURLReparseDrift(s), "%s must not be waived", name)
-	}
-}

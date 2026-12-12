@@ -120,13 +120,4 @@ var All = []Entry{
 		KFZ:         []string{"KFZ-2026-174"},
 		Uses:        []string{"JWTSignatureSpareBitsRespelling"},
 	},
-	{
-		ID:          "STDLIB-URL-LEADING-DOUBLE-SLASH-REPARSE",
-		Citation:    "TODO-CITATION",
-		Library:     "net/url (behind github.com/pquerna/otp NewKeyFromURL)",
-		Versions:    "go1.27.x",
-		Description: "A scheme-less, host-less reference whose path starts with a slash pair and whose raw path is not a valid encoding is written by URL.String as a string that parses as an authority, so parse, serialise, parse does not keep the path: a net/url property, not the library's.",
-		KFZ:         []string{"KFZ-2026-212"},
-		Uses:        []string{"StdlibURLReparseDrift"},
-	},
 }
