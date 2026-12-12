@@ -818,7 +818,7 @@ func (c *KeyorixCore) emitAudit(ctx context.Context, event *models.AuditEvent) (
 	// way the existing returned-error handling below already does.
 	defer func() {
 		if r := recover(); r != nil {
-			logAuditEmitPanic(ctx, event, r)
+			logAuditEmitPanic(ctx, event, panicText(r))
 			persisted = false
 		}
 	}()
@@ -846,10 +846,10 @@ func (c *KeyorixCore) emitAudit(ctx context.Context, event *models.AuditEvent) (
 // (audit_target.go, the transaction-scoped variant) cannot report the same
 // condition two different ways — an operator grepping for one of these strings
 // must find every occurrence of the condition, not whichever path happened to be
-// taken.
-func logAuditEmitPanic(ctx context.Context, event *models.AuditEvent, r any) {
+// taken. panicValue is the recovered value already rendered by panicText.
+func logAuditEmitPanic(ctx context.Context, event *models.AuditEvent, panicValue string) {
 	logging.Event(ctx, logging.LevelError,
-		fmt.Sprintf("SECURITY: emitAudit panicked persisting audit event %q (success=%v, best-effort, primary operation already succeeded): %v", event.EventType, event.Success, r),
+		fmt.Sprintf("SECURITY: emitAudit panicked persisting audit event %q (success=%v, best-effort, primary operation already succeeded): %v", event.EventType, event.Success, panicValue),
 		"event_type", event.EventType)
 }
 
@@ -923,8 +923,8 @@ func (c *KeyorixCore) afterAuditEventPersisted(event *models.AuditEvent) {
 func (c *KeyorixCore) emitAuditWithAccessLog(ctx context.Context, event *models.AuditEvent, accessLog *models.SecretAccessLog) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: emitAuditWithAccessLog panicked persisting audit event %q (success=%v): %v -- failing closed", event.EventType, event.Success, r)
-			err = fmt.Errorf("audit write panicked: %v", r)
+			log.Printf("SECURITY: emitAuditWithAccessLog panicked persisting audit event %q (success=%v): %v -- failing closed", event.EventType, event.Success, panicText(r))
+			err = fmt.Errorf("audit write panicked: %v", panicText(r))
 		}
 	}()
 	if c.skipsSuccessfulReadAudit(event) {
