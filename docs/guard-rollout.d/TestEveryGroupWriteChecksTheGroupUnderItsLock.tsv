@@ -1,0 +1,1 @@
+TestEveryGroupWriteChecksTheGroupUnderItsLock	internal/core	#5478	new core-family scan (every storage group writer classified; every widening group write under a lock DeleteGroup holds, a group grant re-reads the group in tx) GRANT-GROUP-LOCK-1; report-only until its first green nightly on main

@@ -13,6 +13,7 @@
   Guard: `TestNamedLockOverlap_SoD_GroupJoinVsGroupGrant_NoToxicPair` (fake lock backend,
   both orders); `TestNamedLockOverlap_SoDGroupJoinVsGroupGrant_ConcurrentWriteTransactions_Postgres`
   (pg-gated, both write transactions open at once). Not covered: SCIM group writes and SSO
-  group reconcile add members without a separation-of-duties check, by design, and take no
-  group key.
+  group reconcile add members without a separation-of-duties check, by design; the group
+  key they take (in tx for the SSO join, named for both since GRANT-GROUP-LOCK-1) serves
+  INV-CORE-group-write-checks-group-under-group-lock, not this invariant.
 <!-- section: Atomicity / transactions -->
