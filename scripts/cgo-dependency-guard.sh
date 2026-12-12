@@ -153,7 +153,7 @@ release_recipe() {
 }
 
 check_build_commands() {
-	local f n=0 env_ok list recipe
+	local f n=0 env_ok list recipe tracked
 	recipe="$(release_recipe "$repo_root/Makefile")"
 	if [ -z "$recipe" ]; then
 		echo "cgo-dependency-guard: Makefile has no 'release:' recipe to lint (renamed? update this guard)" >&2
@@ -161,7 +161,10 @@ check_build_commands() {
 	else
 		printf '%s\n' "$recipe" | lint_stream "Makefile (release recipe)" 0 || n=$((n + $?))
 	fi
-	list="$(cd "$repo_root" && git ls-files | grep -E '(^|/)Dockerfile[^/]*$' | grep -vE '^(web/|scripts/dast/)' || true)"
+	# git ls-files is its own step: with the whole pipeline behind `|| true`, a
+	# failing git left the list empty and no Dockerfile was linted (fail-open).
+	tracked="$(cd "$repo_root" && git ls-files)" || die "git ls-files failed in $repo_root; cannot find the Dockerfiles to lint"
+	list="$(printf '%s\n' "$tracked" | grep -E '(^|/)Dockerfile[^/]*$' | grep -vE '^(web/|scripts/dast/)' || true)"
 	while IFS= read -r f; do
 		[ -z "$f" ] && continue
 		env_ok=0
