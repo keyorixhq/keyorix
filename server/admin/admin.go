@@ -17,6 +17,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/hardening"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/serverguard"
 	"github.com/keyorixhq/keyorix/internal/solewriter"
@@ -68,6 +69,9 @@ func init() {
 	rootCmd.AddCommand(migrateCmd)
 }
 
+// applyMemoryHardening is hardening.ApplyMemoryHardening; a test seam.
+var applyMemoryHardening = hardening.ApplyMemoryHardening
+
 // Execute runs the admin command tree against args (os.Args[2:] -- the
 // portion after "admin") and returns a process exit code.
 //
@@ -84,6 +88,14 @@ func Execute(args []string) int {
 	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
 		fmt.Print(version.Info())
 		return 0
+	}
+	// The server's core-dump disable (ADR-098) before any subcommand runs: these
+	// commands hold the passphrase, the KEK and the DEK (rotate, rotate-kek,
+	// migrate-provider, backup, restore), and main.go dispatches here before its
+	// own call. Fatal, as in the server.
+	if err := applyMemoryHardening(); err != nil {
+		fmt.Fprintln(os.Stderr, "Error: memory hardening:", err)
+		return 1
 	}
 	rootCmd.SetArgs(args)
 	if err := rootCmd.Execute(); err != nil {

@@ -56,6 +56,22 @@ func requireAuthKeysBeforeDB(cfg *config.Config, allowPending bool) error {
 	return missingKeysError(cfg, ".")
 }
 
+// requireAuthReaderKeys is requireAuthKeysBeforeDB for the read-only
+// auth-encryption commands (status, validate): besides the DEK, every file
+// RequiredKeyFilePaths names must exist, because Initialize generates a missing
+// salt and a stray salt beside a live DEK makes the key set unusable (keys audit
+// F2, the same check as the reader branch of initLocalKeyOpService). Writers
+// (enable, rotate, migrate) keep the DEK-only check, as openKeyWriter does.
+func requireAuthReaderKeys(cfg *config.Config) error {
+	if err := requireAuthKeysBeforeDB(cfg, false); err != nil {
+		return err
+	}
+	if !cfg.Storage.Encryption.Enabled {
+		return nil
+	}
+	return requireRequiredKeyFiles(cfg, ".")
+}
+
 func openDatabase(cfg *config.Config) (*gorm.DB, error) {
 	// Honor cfg.Storage.Type via the storage package instead of hardwiring SQLite
 	// (ADR-049). OpenGormDB does not migrate — these auth-encryption operations
@@ -112,7 +128,7 @@ func ShowAuthEncryptionStats(db *gorm.DB, encryptionEnabled bool) error {
 // AuthStatusWithConfig is the testable core of `encryption auth-encryption
 // status`. Read-only.
 func AuthStatusWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
-	if err := requireAuthKeysBeforeDB(cfg, false); err != nil {
+	if err := requireAuthReaderKeys(cfg); err != nil {
 		return err
 	}
 	db, err := openDatabase(cfg)
@@ -384,7 +400,7 @@ func ValidateAuthEncryptionWithConfig(cfg *config.Config, verbose bool, passSrc 
 	if err != nil {
 		return err
 	}
-	if err := requireAuthKeysBeforeDB(cfg, false); err != nil {
+	if err := requireAuthReaderKeys(cfg); err != nil {
 		return err
 	}
 	db, err := openDatabase(cfg)

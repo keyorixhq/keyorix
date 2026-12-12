@@ -529,6 +529,9 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	if err := s.keyManager.PromotePendingDEK(); err != nil {
 		return fmt.Errorf("recover interrupted DEK rotation (promote): %w", err)
 	}
+	// What the live rotation does after its promote: the old DEK's backup and
+	// migrate-backup files are superseded once the sweep committed.
+	s.keyManager.deleteBackupFiles()
 	if err := db.Where("key = ?", dekRotationPromotePendingKey).Delete(&models.SystemMetadata{}).Error; err != nil {
 		return fmt.Errorf("recover interrupted DEK rotation (clear marker): %w", err)
 	}
