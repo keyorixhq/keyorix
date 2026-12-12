@@ -1,2 +1,0 @@
-### Testing
-- **Oracle-health planted-defect patches regenerated for `posture-cleartext-refused`, `posture-cleartext-warning-silent` and `posture-require-tls-ignored`.** `checkTransportTLSPosture` gained a proxy-mode branch, so the three patches no longer applied and `FuzzConfigSecurityPosture` was not being checked against its planted defects. Each patch plants the same defect as before; `oracle-health.sh --only` reports control PASS and planted DETECTED for all three.

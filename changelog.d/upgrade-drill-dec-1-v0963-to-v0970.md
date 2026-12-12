@@ -1,2 +1,0 @@
-### Documentation
-- **Upgrade drill re-run for v0.96.3 -> v0.97.0.** `scripts/drills/upgrade.sh` passed on SQLite and PostgreSQL with both servers built from their tags: in-place upgrade, audit chain VALID and continuous, the old binary refuses the migrated database, and rollback from the pre-upgrade archive restores the data. Commands and outputs are in `docs/operator/drill-upgrade.md`. Container and kind variants stay pending the e2e VM. No code change.

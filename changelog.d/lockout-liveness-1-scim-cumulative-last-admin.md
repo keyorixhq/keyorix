@@ -1,2 +1,0 @@
-### Security
-- **One SCIM group PATCH or PUT can no longer remove every administrator (#5308).** The last-admin guard on SCIM group membership changes checked each removed member on its own, so a single request that removed all members of the last global-admin group (or the last roles.assign group of a project) passed. The removals of one request are now checked together, before the write and again inside the write transaction under the admin-grant row locks, so two such requests on different replicas cannot both commit either.

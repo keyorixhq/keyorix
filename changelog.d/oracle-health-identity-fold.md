@@ -1,2 +1,0 @@
-### Testing
-- **Oracle-health planted-defect entries for the identity fold; two blind spots in the fold oracles closed.** New entries plant a fold that is not NFC, not idempotent, keeps case, or a secret name that gets lower-cased, and a search fold that drops NFC or final sigma. Two of them were first missed, so the oracles gained checks: `FuzzFoldedNameOracles` now requires the stored key to be NFC, and `FuzzSearchFoldOracles` now requires that a decomposed spelling and a final-sigma spelling fold like the stored one. No product code changed.

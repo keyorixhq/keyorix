@@ -1,2 +1,0 @@
-### Fixed
-- **`check-govulncheck.sh` prints every affected module of a finding.** A vulnerability reachable through several modules (for example `stdlib` and `golang.org/x/net` for one GO-ID) used to show only the first module in the `BLOCKING` / `ALLOWED` output. It now prints one `module ...@... fixed_version=...` line per distinct module, each with its shortest call chain. The exit code and the blocked/allowed decision are unchanged; guarded by `scripts/ci/check-govulncheck-test.sh`.
