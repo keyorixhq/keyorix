@@ -1070,7 +1070,7 @@ func TestSweepAPIClients_ReEncryptFailure(t *testing.T) {
 	require.NoError(t, db.Create(row).Error)
 
 	withNewSvcWiped(t, newSvc, func() {
-		_, err := sweepAPIClients(db, oldSvc, newSvc, "v2", false)
+		_, _, err := sweepAPIClients(db, oldSvc, newSvc, "v2", false)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to re-encrypt api_client")
 	})
