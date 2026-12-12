@@ -11,6 +11,6 @@
   loopback) and `TestIsPrivateOrLinkLocalExceptLoopback_IsIsPrivateOrLinkLocalMinusLoopback`
   (equals `IsPrivateOrLinkLocal && !loopback` across an octet × encoding sweep); the
   cross-package parity is pinned by `internal/evidencesink`'s differential harness and
-  `internal/core`'s `FuzzSSRFGuardDifferential`. **Not covered**: textual-spelling IP literals
+  this package's `FuzzSSRFGuardDifferential`. **Not covered**: textual-spelling IP literals
   (decimal/octal/hex/trailing-dot) — `net.ParseIP` rejects all, so they never reach the
   classifier as an IP.
