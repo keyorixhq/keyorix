@@ -66,8 +66,55 @@ What can be said without a measurement:
 | Every CPU, RAM, disk, requests/s and idle-footprint cell | Tiers | **not measured yet** | the UpCloud benchmark, a later task |
 | Audit `strict` against `standard` cost | Audit write cost | no figure on this page; one measurement on one rig is in [specs/fast-audit-mode.md](specs/fast-audit-mode.md) section 8, as evidence for that change, not a sizing figure | n/a |
 
-No figure on this page is an estimate. The two pool defaults are the only numbers, and
-both are defaults chosen from a measurement on a 4 vCPU rig, not a promise about your host.
+No figure on this page is an estimate. The two pool defaults are the only measured numbers, and
+both are defaults chosen from a measurement on a 4 vCPU rig, not a promise about your host. The
+per-replica connection total in the next section is arithmetic on those defaults, not a measurement.
+
+## PostgreSQL connection budget for multiple replicas
+
+Every replica opens its own pools, so the connections add up across replicas, and PostgreSQL
+refuses a connection past `max_connections` minus `superuser_reserved_connections` with SQLSTATE
+53300 ("too many clients"). The rule:
+
+```text
+replicas x connections per replica  +  headroom for admin, psql and backup sessions
+        <=  max_connections - superuser_reserved_connections
+```
+
+**Connections per replica** is `storage.database.max_open_conns` (25 by default on PostgreSQL)
+plus 4 for the scheduler lock pool, 8 for the named lock pool and the native read pool
+(`storage.database.native_read_pool_max`, 8 by default, never more than `max_open_conns`): 45 with
+the defaults. A stock PostgreSQL has `max_connections = 100` and `superuser_reserved_connections = 3`,
+so 97 usable slots: two replicas on the defaults use 90 and fit, three use 135 and do not. Count
+every replica that can run at once, including the extra pods of a rolling update. Leave room for the
+sessions you open yourself (`psql`, `pg_dump`, a monitoring exporter): if the replicas take every
+slot, you cannot connect to fix it either.
+
+**Two ways to fit:**
+
+1. **Lower the pools.** Reduce `storage.database.max_open_conns` and, if needed,
+   `storage.database.native_read_pool_max`, until the rule holds. For example, three replicas and
+   10 slots of headroom on 97 usable slots leave 29 connections per replica: `max_open_conns: 15`
+   with `native_read_pool_max: 2` is 15 + 12 + 2. A smaller pool makes requests wait for a free
+   connection instead of failing them at the server; measure the effect on your own workload (below). The lock pools are
+   not configurable.
+2. **Raise `max_connections`** on the PostgreSQL server (a restart, and more memory per backend),
+   or put a pooler in front; see [postgresql-poolers.md](postgresql-poolers.md) for what each
+   mode requires.
+
+**Declare the replica count.** Set `security.auth_rate_limit_fallback.replicas` to the number of
+replicas you run (it also divides the in-memory rate-limit fallback between them). A server cannot
+see its siblings, so the startup warning multiplies by this number; left unset it counts one
+replica and only checks a single process.
+
+**What the signals mean.** At start-up, a line beginning `WARNING: PostgreSQL connection budget
+exceeded` names the three numbers (connections per replica, replicas, the server's usable slots)
+and both fixes. At run time, `keyorix_db_pool_too_many_clients_total` counts connection attempts
+PostgreSQL refused with 53300; any increase means requests that needed a new connection failed
+(the status each endpoint answers is unchanged by this counter; nothing was applied). The server also logs
+`PostgreSQL refused a connection with SQLSTATE 53300` with the same numbers, at most once a minute
+however many attempts fail, so use the counter, not the log, to see how often. Alert on a non-zero
+rate and apply one of the two fixes above.
 
 ## Measure on your own hardware
 

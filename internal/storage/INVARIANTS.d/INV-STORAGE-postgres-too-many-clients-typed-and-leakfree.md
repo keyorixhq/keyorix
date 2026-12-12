@@ -1,0 +1,20 @@
+- **INV-STORAGE-postgres-too-many-clients-typed-and-leakfree** A connection attempt Postgres
+  refuses with SQLSTATE 53300 (too many clients) surfaces from every Postgres pool of the
+  storage layer (request, scheduler lock, named lock, and the migration and index helpers that
+  open through `openPostgresSQLDB`) as `*PostgresTooManyClientsError`, matched by
+  `errors.Is(err, ErrPostgresTooManyClients)` and still reaching the `*pgconn.PgError` through
+  `errors.As`. The classification sits in `capacityConnector.Connect`, the one place all those
+  pools share, so a refusal is counted in `keyorix_db_pool_too_many_clients_total` once and
+  logged at most once a minute with the per-replica, replica-count and server-slot numbers and
+  both fixes. The error's own text is fixed and never repeats the DSN, host, port, user,
+  database or password that the driver's connect error carries. The HTTP and gRPC mapping is
+  unchanged (the typed error is not an `ErrStorageReadUnavailable`, so only code that already
+  treats connection errors as outages answers 503 for it). Why: PERF-HA-BASELINE-1 F4: three
+  replicas with default pools exceeded `max_connections=100` and the refusals surfaced as
+  anonymous 503s and a locked-out admin. Guard: `postgres_capacity_error_test.go`
+  (`TestClassifyPostgresCapacityError`, `TestCapacityConnector_ThroughDatabaseSQL`,
+  `TestTooManyClientsLog_AtMostOncePerMinute`, `TestCapacityConnector_RealServerRefusal` pg-gated),
+  `pool_budget_replicas_test.go:TestPostgresPoolHeadroomWarning_Replicas` for the startup budget.
+  **Not covered**: the native read pool (`pgxpool`, used only by `store`'s read path) opens its
+  own connections and does not pass through `capacityConnector`; its 53300 refusals are not
+  counted.
