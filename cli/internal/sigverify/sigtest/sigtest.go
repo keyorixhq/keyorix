@@ -455,7 +455,7 @@ func sctList(logKey *ecdsa.PrivateKey, issuer *x509.Certificate, tbs []byte, at 
 	signed = binary.BigEndian.AppendUint64(signed, ts)
 	signed = append(signed, 0, 1)
 	signed = append(signed, ikh[:]...)
-	signed = append(signed, byte(len(tbs)>>16), byte(len(tbs)>>8), byte(len(tbs)))
+	signed = append(signed, byte(len(tbs)>>16), byte(len(tbs)>>8), byte(len(tbs))) // #nosec G115 -- test fixture TBS is a few hundred bytes
 	signed = append(signed, tbs...)
 	signed = append(signed, 0, 0) // no extensions
 	sig, err := signSHA256(logKey, signed)
@@ -466,12 +466,12 @@ func sctList(logKey *ecdsa.PrivateKey, issuer *x509.Certificate, tbs []byte, at 
 	s = append(s, 0)
 	s = append(s, logID...)
 	s = binary.BigEndian.AppendUint64(s, ts)
-	s = append(s, 0, 0, 4, 3) // no extensions; sha256, ecdsa
-	s = binary.BigEndian.AppendUint16(s, uint16(len(sig)))
+	s = append(s, 0, 0, 4, 3)                              // no extensions; sha256, ecdsa
+	s = binary.BigEndian.AppendUint16(s, uint16(len(sig))) // #nosec G115 -- an ECDSA signature is under 100 bytes
 	s = append(s, sig...)
 	var list []byte
-	list = binary.BigEndian.AppendUint16(list, uint16(len(s)+2))
-	list = binary.BigEndian.AppendUint16(list, uint16(len(s)))
+	list = binary.BigEndian.AppendUint16(list, uint16(len(s)+2)) // #nosec G115 -- one fixture SCT, under 200 bytes
+	list = binary.BigEndian.AppendUint16(list, uint16(len(s)))   // #nosec G115 -- one fixture SCT, under 200 bytes
 	list = append(list, s...)
 	return asn1.Marshal(list)
 }

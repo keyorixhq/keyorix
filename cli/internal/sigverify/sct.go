@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -49,6 +50,9 @@ func checkSCT(st *state) *Error {
 	if err != nil {
 		return fail(ReasonSCT, err, "rebuild the precertificate of the signing certificate: %v", err)
 	}
+	if len(tbs) >= 1<<24 { // the SCT signed struct carries the TBS length in 24 bits
+		return fail(ReasonSCT, nil, "the precertificate of the signing certificate is too large to check its SCT")
+	}
 	issuerKeyHash := sha256.Sum256(issuer.RawSubjectPublicKeyInfo)
 	var why []string
 	for _, s := range scts {
@@ -61,7 +65,11 @@ func checkSCT(st *state) *Error {
 			why = append(why, fmt.Sprintf("log %s uses an unsupported key type", describeKey(lk)))
 			continue
 		}
-		at := time.UnixMilli(int64(s.timestamp)).UTC()
+		if s.timestamp > math.MaxInt64 {
+			why = append(why, fmt.Sprintf("log %s: SCT timestamp %d is out of range", lk.baseURL, s.timestamp))
+			continue
+		}
+		at := time.UnixMilli(int64(s.timestamp)).UTC() // #nosec G115 -- bounded by the MaxInt64 check above
 		if !lk.validFor.contains(at) {
 			why = append(why, fmt.Sprintf("log %s is valid %s, not at %s", lk.baseURL, lk.validFor, at.Format(time.RFC3339)))
 			continue
@@ -87,9 +95,10 @@ func sctSignedData(s sct, issuerKeyHash [sha256.Size]byte, tbs []byte) []byte {
 	b = binary.BigEndian.AppendUint64(b, s.timestamp)
 	b = append(b, 0, 1) // entry_type precert_entry
 	b = append(b, issuerKeyHash[:]...)
-	b = append(b, byte(len(tbs)>>16), byte(len(tbs)>>8), byte(len(tbs)))
+	// The caller bounds len(tbs) below 1<<24; s.extensions was read through a 16-bit length prefix.
+	b = append(b, byte(len(tbs)>>16), byte(len(tbs)>>8), byte(len(tbs))) // #nosec G115 -- len(tbs) < 1<<24, checked in checkSCT
 	b = append(b, tbs...)
-	b = binary.BigEndian.AppendUint16(b, uint16(len(s.extensions)))
+	b = binary.BigEndian.AppendUint16(b, uint16(len(s.extensions))) // #nosec G115 -- parsed from a 16-bit length prefix
 	return append(b, s.extensions...)
 }
 
