@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -227,4 +228,26 @@ func TestDynamicSecrets_CreateConfig_SSRFGuardLinkLocal(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "private or link-local")
+}
+
+// NOV-3 P04: an empty host, bare or bracketed, names no target; the drivers fill
+// in the local host and netutil.Dialer refuses to dial it. validateAdminDSNHost
+// used to skip it as unresolvable; it refuses it with the typed error now.
+func TestValidateAdminDSNHost_EmptyHost(t *testing.T) {
+	for _, d := range []string{
+		"admin:pw@tcp([]:3306)/app",
+		"admin:pw@tcp([])/app",
+		"admin:pw@tcp(:3306)/app",
+		"postgres://u:pw@[]:5432/db",
+		"postgres://u:pw@[]/db",
+		"postgres://u:pw@db.example.com:5432,[]:5432/db",
+		"mongodb://u:pw@[]:27017/admin",
+		"rediss://u:pw@[]:6380/0",
+		"host=[] port=5432 user=u",
+	} {
+		err := validateAdminDSNHost(d)
+		_, ok := errors.AsType[*DynamicSecretTargetRefusedError](err)
+		assert.True(t, ok, "%s: want a typed refusal, got %v", d, err)
+	}
+	require.NoError(t, validateAdminDSNHost("admin:pw@tcp([2001:db8::1]:3306)/app"))
 }

@@ -380,3 +380,27 @@ func TestMongoRevokeStillRefusesAmbientCredentialMechanisms(t *testing.T) {
 		t.Fatalf("the engine connected %d time(s) for a refused DSN", n)
 	}
 }
+
+// NOV-3 P04: compress=true is refused at save and the egress guard refuses the
+// compressed protocol, so revoke drops it and connects uncompressed; issue keeps
+// refusing the DSN.
+func TestMySQLRevokeStripsCompress(t *testing.T) {
+	addr, rec := startRecordingMySQL(t)
+	e := &MySQLEngine{allowPrivateNetwork: true, transport: plaintextFakeServer}
+	for i, d := range []string{
+		"admin:pass@tcp(" + addr + ")/testdb?compress=true",
+		"admin:pass@tcp(" + addr + ")/testdb?timeout=5s&compress=1&allowAllFiles=true",
+		"admin:pass@tcp(" + addr + ")/testdb?Compress=true",
+	} {
+		role := fmt.Sprintf("kx_dyn_c%d", i)
+		if err := e.Revoke(revokeCtx(t), d, role); err != nil {
+			t.Fatalf("%q: revoke of an existing lease failed: %v", d, err)
+		}
+		if !rec.contains("DROP USER IF EXISTS '" + role + "'@'%'") {
+			t.Fatalf("%q: revoke returned nil but the target never saw DROP USER %s", d, role)
+		}
+		if _, _, err := e.Issue(revokeCtx(t), d, "", time.Minute); !isRefused(err) {
+			t.Fatalf("Issue %q: want refused, got %v", d, err)
+		}
+	}
+}

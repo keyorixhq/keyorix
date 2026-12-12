@@ -196,7 +196,11 @@ func archiveSealRecords(stagingDir string, manifest backupfmt.Manifest) ([]*audi
 	if tarName == "" {
 		return nil, nil
 	}
-	f, err := secretenv.OpenRegularNamed("staged system_metadata file", filepath.Join(stagingDir, tarName))
+	path, err := backupfmt.StagedPath(stagingDir, tarName)
+	if err != nil {
+		return nil, err
+	}
+	f, err := secretenv.OpenRegularNamed("staged system_metadata file", path)
 	if err != nil {
 		return nil, fmt.Errorf("open staged system_metadata file: %w", err)
 	}
@@ -263,7 +267,11 @@ func archiveHasAuditEvent(stagingDir string, manifest backupfmt.Manifest, eventT
 	if tarName == "" {
 		return false, nil
 	}
-	f, err := secretenv.OpenRegularNamed("staged audit_events file", filepath.Join(stagingDir, tarName))
+	path, err := backupfmt.StagedPath(stagingDir, tarName)
+	if err != nil {
+		return false, err
+	}
+	f, err := secretenv.OpenRegularNamed("staged audit_events file", path)
 	if err != nil {
 		return false, fmt.Errorf("open staged audit_events file: %w", err)
 	}

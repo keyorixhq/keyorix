@@ -3,7 +3,9 @@
   (`system_metadata["dek.rotation_protocol"]`) newer than its own `dekRotationProtocol`, or one
   that does not parse. The record is only ever raised: by every server start, PostgreSQL and
   SQLite (`StartDEKEpochGuard`; on SQLite it records the marker and starts no watcher), and inside
-  every rotation's sweep transaction. So once a database has
+  every rotation's sweep transaction. A recorded value that does not parse is refused at start
+  and kept, never overwritten (#5295: SQLite cast it to 0 and the upsert replaced it;
+  `rotation_protocol_non_integer_test.go`, SQLite and PostgreSQL, pg-gated). So once a database has
   been served by a binary with protocol N, an admin image with protocol < N that reads the
   marker cannot rotate it. Why: an N-1 admin image without the DEK epoch rotated and left
   `dek.epoch` naming the old DEK (DEK-ROTATE-SAFETY-1 item 3, DEK-EPOCH-N1-ROTATION). Guard:
