@@ -1605,6 +1605,11 @@ self_test() {
   # --cosign-args as the last argument has no value: a usage error (3) naming the option, never a hang (#5327)
   st_run cosign-args-novalue 3 --cosign-args
   st_expect_err cosign-args-novalue '--cosign-args needs a value'
+  # the other value options are usage errors (3) too, not a bare ${2:?} exit 1
+  st_run repo-novalue 3 --repo
+  st_expect_err repo-novalue '--repo needs OWNER/NAME'
+  st_run fixtures-novalue 3 --fixtures
+  st_expect_err fixtures-novalue '--fixtures needs DIR'
   # a mirror serves other bytes (still valid JSON) for an attestation manifest the index names by digest
   st_world "$WORK/st/attdig"
   awk -F'\t' '$1 ~ /\/keyorix-server\/manifests\/sha256:/ { print $2 }' "$WORK/st/attdig/fx/index.tsv" >"$WORK/st/attdig/files"
@@ -1799,12 +1804,12 @@ self_test() {
 # ------------------------------------------------------------------ entrypoint
 while [ $# -gt 0 ]; do
   case $1 in
-    --repo) REPO=${2:?--repo needs OWNER/NAME}; shift 2 ;;
-    --registry) REGISTRY=${2:?--registry needs HOST/PATH}; shift 2 ;;
+    --repo) [ -n "${2:-}" ] || { usage >&2; die "--repo needs OWNER/NAME"; }; REPO=$2; shift 2 ;;
+    --registry) [ -n "${2:-}" ] || { usage >&2; die "--registry needs HOST/PATH"; }; REGISTRY=$2; shift 2 ;;
     --plain-http) PLAIN_HTTP=1; SCHEME=http; shift ;;
-    --assets-dir) ASSETS_DIR=${2:?--assets-dir needs DIR}; ASSETS_GIVEN=1; shift 2 ;;
+    --assets-dir) [ -n "${2:-}" ] || { usage >&2; die "--assets-dir needs DIR"; }; ASSETS_DIR=$2; ASSETS_GIVEN=1; shift 2 ;;
     --offline) OFFLINE=1; shift ;;
-    --commit) COMMIT=${2:?--commit needs SHA}; shift 2 ;;
+    --commit) [ -n "${2:-}" ] || { usage >&2; die "--commit needs SHA"; }; COMMIT=$2; shift 2 ;;
     --skip-binaries) SKIP_BINARIES=1; shift ;;
     --skip-images) SKIP_IMAGES=1; shift ;;
     --skip-charts) SKIP_CHARTS=1; shift ;;
@@ -1816,7 +1821,7 @@ while [ $# -gt 0 ]; do
     --no-gh) NO_GH=1; shift ;;
     --check-blockers) CHECK_BLOCKERS=1; shift ;;
     --allow-skip) ALLOW_SKIP=1; shift ;;
-    --fixtures) FIXTURES=${2:?--fixtures needs DIR}; shift 2 ;; # test hook, see --self-test
+    --fixtures) [ -n "${2:-}" ] || { usage >&2; die "--fixtures needs DIR"; }; FIXTURES=$2; shift 2 ;; # test hook, see --self-test
     --self-test) SELF_TEST=1; shift ;;
     -h | --help) usage; exit 0 ;;
     -*) usage >&2; die "unknown option: $1" ;;
