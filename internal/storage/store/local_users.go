@@ -298,7 +298,7 @@ func (ls *LocalStorage) SetAccountState(ctx context.Context, id uint, state stri
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -354,7 +354,7 @@ func (ls *LocalStorage) SetPasswordHash(ctx context.Context, id uint, hash strin
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -371,7 +371,7 @@ func (ls *LocalStorage) SetOneTimePasswordExpiry(ctx context.Context, id uint, e
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -390,7 +390,7 @@ func (ls *LocalStorage) UpdateLoginLockoutState(ctx context.Context, id uint, at
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -439,7 +439,7 @@ func (ls *LocalStorage) DeleteUser(ctx context.Context, id uint) error {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
