@@ -202,9 +202,10 @@ def _grant(perms, env=11, project=1):
 
 
 # The off-scope grant: environment 12 is not the import's environment (11) and not the
-# project-wide 0, so it covers no request. The solver has to prove that (the scope logic is
-# in the SMT text), which a grants == [] short-circuit never asks of it.
-OFF_SCOPE = [_grant(["secrets.read", "secrets.write", "secrets.delete"], env=12)]
+# project-wide 0, so it covers no request. Split mode filters such a grant out in Python
+# (emit_part -> _keyorix_allows_in_scope) and asks the solver nothing, so these variants run
+# in monolithic mode, where the scope logic is in the SMT text and the solver has to prove it.
+OFF_SCOPE =[_grant(["secrets.read", "secrets.write", "secrets.delete"], env=12)]
 
 # Vacuous real cases (no grants since #3658) -> proposed grants that make the verdict depend
 # on the solver. case -> {variant: (import path_prefix override or None, grants, verdict, ops)}.
@@ -284,8 +285,10 @@ class ProposedGrantsTest(unittest.TestCase):
                         self.assertEqual(1, len(model["imports"]), name)
                         model["imports"][0]["path_prefix"] = prefix
                     model["grants"] = grants
-                    res = vs.check_case(model)
+                    res = vs.check_case(model, mode="monolithic" if grants is OFF_SCOPE else "split")
                     self.assertFalse(res.vacuous, "a proposed grant must make the case non-vacuous")
+                    # vacuous only counts grants; this is what shows the solver was asked.
+                    self.assertGreater(res.queries, 0, "verdict must come from the solver")
                     self.assertEqual([], res.unknown_parts, "undecided parts")
                     self.assertEqual(verdict, res.verdict)
                     ops = {cx["op"] for cx in res.counterexamples}
