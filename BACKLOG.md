@@ -186,6 +186,20 @@ section. For architectural rationale see the ADRs (`docs/` and
   per task, modes, decisions the product could take, places work can be lost, errors without a next
   step), then ranked one-PR changes. Same audit for the CLI and DashDiag. See
   [`docs/adr-130-humane-interface-cognitive-load-budget.md`](docs/adr-130-humane-interface-cognitive-load-budget.md).
+- **k8s-sync: cache the resolved secret id between sync passes** — Proposed 2026-12-12 (decision by Andrei:
+  accept the extra audit event for now, record this). After `adr-133` (PR #5497) the agent looks a secret up
+  by name once per mapping per pass, which writes one extra `secret.metadata_read` event: 288 a day per
+  mapping at the default 5 minute interval, doubling the agent's audit volume. Cache the id (per mapping) and
+  look up by name again only when the value read answers 404, or when the value answer names a different
+  secret than requested: the value read must then also compare the returned name, not only id, project and
+  environment, or a renamed or recreated secret would be served under the old ref. Take it up when the
+  activity feed noise or audit volume starts to matter. Needs a red/green test for the rename case.
+- **k8s-sync: evaluate `GET /api/v1/secrets/value?ref=project/environment/name` instead of by-name + value** —
+  Proposed 2026-12-12 (decision by Andrei: record, not now). One request and one audit event instead of two,
+  and the answer carries id, project, environment and expiration, so expiry warnings survive. Open points:
+  the ref takes the project NAME while the agent holds a numeric id, and the server resolves the project per
+  call (heavier, and a name reused by another project between calls is a read of the wrong project). Decide
+  between this and the id cache above before building either; they remove the same audit event.
 - **ADR-020** — project detail page (frontend, `web/`), still Proposed.
 - **Refactor candidates (cyclomatic complexity)** — see
   [`docs/REFACTOR-CANDIDATES.md`](docs/REFACTOR-CANDIDATES.md). 55 functions
