@@ -45,6 +45,7 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -125,8 +126,12 @@ func TestExtract_S27_MarkerWriteFailsZeroComponents(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dest, 0o755) })
 
 	_, err = Extract(bytes.NewReader(buf.Bytes()), reg, dest, "")
-	require.Error(t, err, "writing the installed-version marker into a read-only, otherwise-untouched destination must fail")
-	assert.Contains(t, err.Error(), "installed-version marker", "error should identify the marker write as the failure point")
+	// The signed manifest record is the first write after staging (it precedes the marker so
+	// the next import can verify what this one staged), so it is where a read-only dest fails.
+	require.Error(t, err, "writing the import records into a read-only, otherwise-untouched destination must fail")
+	assert.Contains(t, err.Error(), "write manifest record", "error should identify the record write as the failure point")
+	_, statErr := os.Stat(filepath.Join(dest, installedVersionMarker))
+	assert.True(t, os.IsNotExist(statErr), "the marker must not advance when the record write failed")
 }
 
 // ---------------------------------------------------------------------------

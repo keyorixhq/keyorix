@@ -183,10 +183,28 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 		ReplayFloor:           floor,
 		AllowBelowReplayFloor: bundleImportAllowOlder,
 	})
+	if errors.Is(err, bundleverify.ErrAfterCommit) {
+		printImportAudit(res, floor)
+		rerun := "re-run the same command"
+		if errors.Is(err, bundleverify.ErrExternalRecordWrite) {
+			rerun = "fix the cause, then re-run the same command with --reset-install-state"
+		}
+		return fmt.Errorf("import incomplete: %w. Verified components are already (or partly) in %s; %s "+
+			"to finish the import", err, bundleImportDest, rerun)
+	}
 	if err != nil {
 		if errors.Is(err, bundleverify.ErrBelowReplayFloor) {
 			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. Import a bundle at least as new as this "+
 				"CLI, or, if you really mean to install this older release, re-run with --allow-older-bundle", err)
+		}
+		if errors.Is(err, bundleverify.ErrInstallStateReset) {
+			return fmt.Errorf("import failed (fail-closed, nothing staged): %w. If --dest's install state was "+
+				"intentionally reset, re-run with --reset-install-state to proceed; otherwise treat "+
+				"this as a possible downgrade attempt and investigate before proceeding", err)
+		}
+		if errors.Is(err, bundleverify.ErrPreviousManifest) {
+			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. The files the previous import left "+
+				"cannot be identified safely, so they would not be cleaned up", err)
 		}
 		return fmt.Errorf("import failed (fail-closed, nothing staged on a verify failure): %w", err)
 	}
@@ -195,13 +213,10 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Imported %s -- staged %d verified components under %s\n", m.Version, len(m.Components), bundleImportDest)
 	fmt.Printf("  signed by: key-id %s (trusted, embedded)\n", m.KeyID)
 	printReleaseAge(m, "  released:  ")
-	if res.ReplayFloorOverridden {
-		fmt.Printf("  replay floor: OVERRIDDEN by --allow-older-bundle (bundle %s is older than this CLI %s)\n", m.Version, floor)
-		fmt.Fprintf(os.Stderr, "WARNING: --allow-older-bundle imported %s, which is older than this CLI (%s).\n", m.Version, floor)
-	}
 	for _, c := range m.Components {
 		fmt.Printf("    - %s\n", c.Path)
 	}
+	printImportAudit(res, floor)
 	fmt.Printf("\nNext (operator-controlled rollout -- Keyorix never pushes to your registry):\n")
 	fmt.Printf("  1. Load images into your internal registry, e.g.:\n")
 	fmt.Printf("       for img in %s/images/*; do docker load -i \"$img\"; done\n", bundleImportDest)
@@ -209,6 +224,27 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 	fmt.Printf("       kubectl apply -f %s/crds/   # if present\n", bundleImportDest)
 	fmt.Printf("       helm upgrade keyorix %s/charts/keyorix-*.tgz\n", bundleImportDest)
 	return nil
+}
+
+// printImportAudit prints the replay-floor override and the stale-file outcome of an import,
+// on success and when the import failed after its components were committed.
+func printImportAudit(res *bundleverify.ImportResult, floor string) {
+	if res == nil {
+		return
+	}
+	if res.ReplayFloorOverridden {
+		fmt.Printf("  replay floor: OVERRIDDEN by --allow-older-bundle (bundle %s is older than this CLI %s)\n", res.BundleVersion, floor)
+		fmt.Fprintf(os.Stderr, "WARNING: --allow-older-bundle imported %s, which is older than this CLI (%s).\n", res.BundleVersion, floor)
+	}
+	if len(res.StaleRemoved) > 0 {
+		fmt.Printf("  removed %d file(s) the previous import staged and this release no longer ships:\n", len(res.StaleRemoved))
+		for _, p := range res.StaleRemoved {
+			fmt.Printf("    - %s\n", p)
+		}
+	}
+	for _, p := range res.StaleKept {
+		fmt.Fprintf(os.Stderr, "WARNING: left in place, remove it by hand if it is not yours: %s\n", p)
+	}
 }
 
 func requireAirgapUpdates(reg *trust.KeyRegistry) error {

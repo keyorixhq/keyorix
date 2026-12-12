@@ -99,6 +99,20 @@ var (
 	// ErrBelowReplayFloor means the bundle's version is older than the import's replay floor
 	// (the version of the running binary), so it may be a replayed old release.
 	ErrBelowReplayFloor = errors.New("bundle: version is older than the version of this binary (possible replay of an old release)")
+	// ErrPreviousManifest means destDir holds a previous import whose signed manifest record
+	// is missing, unverifiable or disagrees with the installed-version marker, so the files
+	// that import left behind cannot be identified safely.
+	ErrPreviousManifest = errors.New("bundle: the previous import's signed manifest record at the destination cannot be verified")
+	// ErrAfterCommit means every component was verified and the destination was already
+	// changed when a step failed: moving the components into place (some may have moved),
+	// stale-file removal, the manifest record, the installed-version marker or the external
+	// install record. Re-running the same import completes it; when the error also matches
+	// ErrExternalRecordWrite, the re-run needs the reset acknowledged.
+	ErrAfterCommit = errors.New("bundle: the destination was changed but the import could not be completed")
+	// ErrExternalRecordWrite means the external install-state record could not be written
+	// after the installed-version marker already named the new version. The two now
+	// disagree, so the re-run of the same import must acknowledge the reset.
+	ErrExternalRecordWrite = errors.New("bundle: the external install-state record could not be updated")
 )
 
 // Component pins one file in the bundle by its digest and size. Path is a clean,
@@ -152,7 +166,8 @@ func cleanComponentPath(p string) (string, error) {
 	if isUnsafeCleanComponentPath(clean) {
 		return "", fmt.Errorf("bundle: component path escapes the bundle: %q", p)
 	}
-	if clean == manifestName || clean == sigName || strings.HasPrefix(clean, stageDirPrefix) {
+	if clean == manifestName || clean == sigName || clean == installedVersionMarker ||
+		strings.HasPrefix(clean, manifestRecordName) || strings.HasPrefix(clean, stageDirPrefix) {
 		return "", fmt.Errorf("bundle: component path %q collides with a reserved name", p)
 	}
 	return clean, nil
@@ -333,7 +348,10 @@ func Verify(r io.Reader, reg *trust.KeyRegistry) (*Manifest, error) {
 // the archive tail verified, so a refusal at any point (digest mismatch, unlisted or missing
 // component, damaged tail) leaves destDir exactly as it was. installedVersion enforces
 // no-downgrade / min_upgrade_from *before* any component is written. Re-running it
-// overwrites identical verified content, so import is idempotent. It applies no replay floor; see Import.
+// overwrites identical verified content, so import is idempotent. After the move it removes
+// the files the previous import's signed manifest record listed and this manifest does not
+// (removeStaleFiles), and refuses up front when that record cannot be verified
+// (ErrPreviousManifest). It applies no replay floor; see Import.
 func Extract(r io.Reader, reg *trust.KeyRegistry, destDir, installedVersion string) (*Manifest, error) {
 	return process(r, reg, &extractOpts{destDir: destDir, installedVersion: installedVersion})
 }
@@ -399,6 +417,12 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 	if err := validateAndPrepareExtract(opts, &m); err != nil {
 		return nil, err
 	}
+	// A previous import's signed manifest names the files it staged; it is verified here,
+	// before anything is written, so an unverifiable record refuses the import up front.
+	previous, err := loadPreviousManifest(opts, reg, manifestBytes)
+	if err != nil {
+		return nil, err
+	}
 
 	// Components are written into a private stage directory inside destDir, never into their
 	// final place: destDir only changes once EVERY component, the archive tail and the
@@ -428,13 +452,29 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 	// reality without the operator having to pass --installed-version.
 	if opts != nil {
 		if err := commitStaged(stage, opts.destDir, &m); err != nil {
-			return nil, err
+			// Some components may already have moved; the old marker and record are
+			// untouched, so the same import can simply be run again.
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
+		}
+		// From here the components are in place: a failure is ErrAfterCommit, and re-running
+		// the same import finishes the job. Stale files go before the records advance, so an
+		// interrupted removal leaves the old marker and record to redo it from; a crash between
+		// the record and the marker is recognised by loadPreviousManifest.
+		removed, kept, err := removeStaleFiles(opts.destDir, previous, &m)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
+		}
+		if opts.result != nil {
+			opts.result.StaleRemoved, opts.result.StaleKept = removed, kept
+		}
+		if err := writeManifestRecord(opts.destDir, manifestBytes, sig); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
 		}
 		if err := writeInstalledVersion(opts.destDir, m.Version); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
 		}
 		if err := writeExternalInstallState(opts.destDir, m.Version); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w: %w", ErrAfterCommit, ErrExternalRecordWrite, err)
 		}
 	}
 	return &m, nil
@@ -498,6 +538,9 @@ func validateAndPrepareExtract(opts *extractOpts, m *Manifest) error {
 	below, err := m.BelowReplayFloor(opts.replayFloor)
 	if err != nil {
 		return err
+	}
+	if opts.result != nil {
+		opts.result.BundleVersion = m.Version
 	}
 	if below {
 		if !opts.allowBelowFloor {
