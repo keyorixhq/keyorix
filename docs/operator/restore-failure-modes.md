@@ -18,6 +18,14 @@ journal"). Older releases (v0.96.x and earlier) installed the archive's key file
    differs from the size and SHA-256 its manifest declares or the gzip checksum over the
    stream fails, so a flipped, truncated or appended byte anywhere in the file (a failing
    USB stick, say) is refused, in the current and the legacy v1 format alike.
+   A restore refused here once the archive has been opened (format, an unreadable entry,
+   a preflight, the key unwrap, the signature, a newer rotation protocol in the archive,
+   rollback protection) appends one `admin.restore_refused` event with the reason class
+   and the host to the target's audit chain, if it already has one. A fresh target gets no
+   database for it: the refusal is then the stderr line `admin.restore_refused class=...
+   host=...: not recorded in the audit chain (...)`, so keep the command's output. The
+   checks of the target itself (not empty, populated, newer recorded protocol) record
+   nothing; the target stays byte-identical.
 2. **Stage.** Each archive key file is written and fsynced next to its target as
    `<path>.restoring-<random>`, and so is the key-set manifest that records them
    (`keyset.manifest.json`: their SHA-256 hashes, one generation past the replaced

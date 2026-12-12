@@ -12,14 +12,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
 
 	"filippo.io/age"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/recoverykey"
-	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 // recoveryKeyDelivery is where an unattended rotate puts the new key: the
@@ -64,9 +62,9 @@ func groupedRecoveryKey(key []byte) []byte {
 }
 
 // runRecoveryKeyUnattended generates a key, delivers it as d says, and only
-// then stores the verifier, notifies the admins and writes the audit event.
-// Any failure or signal before the store leaves the stored key as it was and
-// removes the file this run wrote. The caller holds the exclusive admin lock.
+// then stores the verifier with its audit event (one transaction) and notifies
+// the admins. Any failure or signal before the store, a refused audit row
+// included, leaves the stored key as it was and removes the file this run wrote. The caller holds the exclusive admin lock.
 // Not covered: a kill -9 or power loss between the delivery and the store
 // leaves a file holding a key that was never activated.
 func runRecoveryKeyUnattended(ctx context.Context, cfg *config.Config, out io.Writer, d recoveryKeyDelivery) error {
@@ -120,21 +118,8 @@ func runRecoveryKeyUnattended(ctx context.Context, cfg *config.Config, out io.Wr
 	// The key is delivered: from here a signal must not leave it delivered but
 	// unstored, so the write no longer listens to ctx.
 	storeCtx := context.WithoutCancel(ctx)
-	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		existing, f, err := store.GetRecoveryKeyRecord(storeCtx)
-		if err != nil {
-			return err
-		}
-		if f != found || (f && (existing.KeyVersion != oldVersion || existing.KeyHash != oldHash)) {
-			return errors.New("the stored recovery key changed while this command ran")
-		}
-		now := time.Now().UTC()
-		record := &models.RecoveryKeyRecord{KeyHash: verifier, KeyVersion: generation, CreatedAt: now}
-		if found {
-			record.RotatedAt = &now
-		}
-		return store.SetRecoveryKeyRecord(storeCtx, record)
-	})
+	action, description, err := storeRecoveryKeyRecord(storeCtx, cfg, found, oldVersion, oldHash, verifier,
+		errors.New("the stored recovery key changed while this command ran"))
 	if err != nil {
 		return discard(fmt.Errorf("recovery key NOT stored, the previous key, if any, still works: %w", err))
 	}
@@ -151,11 +136,7 @@ func runRecoveryKeyUnattended(ctx context.Context, cfg *config.Config, out io.Wr
 	if d.sheetPath == "" && usesLocalKEKFile(cfg) {
 		_, _ = fmt.Fprintln(out, recoveryKeyLocalKEKLine) // the sheet carries this line itself
 	}
-	action := "rotated"
-	if !found {
-		action = "generated"
-	}
-	announceRecoveryKey(cfg, action, generation)
+	announceRecoveryKey(cfg, action, description, generation)
 	return nil
 }
 

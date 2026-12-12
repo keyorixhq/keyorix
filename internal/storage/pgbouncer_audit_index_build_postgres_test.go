@@ -79,7 +79,8 @@ func TestPgBouncer_AuditIndexBuild_LockFollowsThePooler(t *testing.T) {
 	start := time.Now()
 	go func() { closed <- ls.Close() }()
 	select {
-	case <-closed:
+	case err := <-closed:
+		require.NoError(t, err, "Close")
 	case <-time.After(20 * time.Second):
 		t.Fatal("Close did not return while the background index build waited")
 	}
@@ -93,7 +94,7 @@ func TestPgBouncer_AuditIndexBuild_LockFollowsThePooler(t *testing.T) {
 
 	require.NoError(t, holder.Commit().Error)
 	next := openBuild()
-	t.Cleanup(func() { _ = next.Close() })
+	t.Cleanup(func() { require.NoError(t, next.Close(), "Close") })
 	require.NoError(t, store.BuildAuditListIndexesPostgres(context.Background(), next, xact, t.Logf), "the next start")
 	requireNothingPending(t, direct)
 }

@@ -3,6 +3,7 @@ package anchorbundle
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 )
 
 // ExternalAnchorBundle is a JSON-serializable snapshot of a signed
@@ -22,7 +23,13 @@ type ExternalAnchorBundle struct {
 	Signature      string `json:"signature"`
 	AnchorToken    []byte `json:"anchor_token,omitempty"`
 	AnchorProvider string `json:"anchor_provider,omitempty"`
+	// DeploymentID is the deployment the anchor's checkpoint is bound to
+	// (#5291, the v3 form); absent on an anchor from before the binding.
+	DeploymentID string `json:"deployment_id,omitempty"`
 }
+
+// deploymentIDRE is auditverify.ValidDeploymentID's charset and length.
+var deploymentIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // ParseExternalAnchorBundle parses the JSON bundle design §3's `--anchor`
 // flag takes. All interpretation of this file lives here and in
@@ -36,6 +43,9 @@ func ParseExternalAnchorBundle(data []byte) (*ExternalAnchorBundle, error) {
 	}
 	if b.HeadHash == "" || b.Signature == "" {
 		return nil, fmt.Errorf("anchor bundle is missing required fields (head_hash, signature)")
+	}
+	if b.DeploymentID != "" && !deploymentIDRE.MatchString(b.DeploymentID) {
+		return nil, fmt.Errorf("anchor bundle has a malformed deployment_id")
 	}
 	return &b, nil
 }

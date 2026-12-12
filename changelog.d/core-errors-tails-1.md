@@ -1,0 +1,8 @@
+### Fixed
+- **A user or role that vanishes under a concurrent delete now answers 404 / `NotFound`, not 500 / `Internal`.** The storage writes that touch a single user (account state, password hash, one-time-password expiry, login-lockout state, delete) and `DeleteRole` returned an untyped "not found" when no row matched, so the HTTP and gRPC layers could not tell it from a backend fault. They now return `storage.ErrUserNotFound` / `storage.ErrRoleNotFound` on both SQLite and Postgres (#5312).
+- **`suspend`, `reactivate` and `require-password-reset` on user id 0 answer 400 like `unlock`.** The id-0 refusal was an untyped error the handler mapped to 500; it is now the typed validation error.
+- **Creating a connect ref-grant, or deleting a connector's last one, whose commit acknowledgement is lost now answers the retryable 503 / `Unavailable`.** It answered 500 / `Internal`, which reads as a refusal although the grant may have landed. REST and gRPC, create and delete (#5335).
+
+### Testing
+- **The fault sweep covers the ref-grant routes.** `POST/DELETE /api/v1/connect/ref-grants` and `ConnectService.CreateRefGrant/DeleteRefGrant` are swept for a refused audit row (503 / `Unavailable`, no half-state), an unknown commit outcome, and, for the non-last delete, the owed-audit oracle; they were `StatusPending` (#5335).
+- **The atomicity guard follows package-local helpers one level.** A write moved into a helper called with the core's own storage is counted as a write by the multi-write and audit-before-write scans (#5334). Findings that exist only through a helper are report-only until a green nightly on main (`docs/guard-rollout.d/`).

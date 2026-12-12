@@ -297,7 +297,7 @@ func (ls *LocalStorage) DeleteRole(ctx context.Context, id uint) (storage.RoleDe
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 		}
 		if result.RowsAffected == 0 {
-			return fmt.Errorf("%s", i18n.T("ErrorRoleNotFound", nil))
+			return fmt.Errorf("%s: %w", i18n.T("ErrorRoleNotFound", nil), storage.ErrRoleNotFound)
 		}
 		ur := tx.Where("role_id = ?", id).Delete(&models.UserRole{})
 		if ur.Error != nil {

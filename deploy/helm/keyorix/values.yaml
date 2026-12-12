@@ -178,6 +178,8 @@ server:
   # removed, this is now the ONLY control preventing decrypted secret memory from
   # being swapped to disk on a cluster where a node opts into swap -- a
   # requests==limits mismatch here silently reopens exactly the gap ADR-100 closed.
+  # The pod's init containers (prepare-files, prepare-keys) count too: their
+  # requests equal their limits in templates/server-deployment.yaml.
   # ephemeral-storage is NOT part of QoS classification and is left as before.
   #
   # memory: 512Mi is unchanged from before mlockall removal, but re-derived from

@@ -107,7 +107,10 @@ case "${1:-}" in
     ;;
   --message-file)
     [ -n "${2:-}" ] && [ -f "$2" ] || usage
-    check "commit message" "$(strip_message "$2")"
+    # Its own step: inside "$(...)" as an argument a failing awk would leave an
+    # empty message, which passes.
+    msg=$(strip_message "$2") || { echo "check-no-attribution: cannot read the message file $2; refusing to report it clean" >&2; exit 2; }
+    check "commit message" "$msg"
     report
     exit 0
     ;;

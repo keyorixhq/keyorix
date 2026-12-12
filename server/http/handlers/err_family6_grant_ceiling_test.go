@@ -256,10 +256,21 @@ func TestEveryGrantRouteMapsTheCeilingRefusalTo403(t *testing.T) {
 			return w
 		}},
 	}
+	// API-ERRORS-TRUTH-1 item 2 (#5290): a status the handler answers is a status the
+	// spec declares. These two operations answered the ceiling 403 with no 403 in
+	// openapi.yaml, so a generated client had no typed branch for it.
+	declares403 := map[string]string{
+		"PUT /projects/{id}/members/{userId}": "/api/v1/projects/{id}/members/{userId}",
+		"PUT /users/{id}/roles":               "/api/v1/users/{id}/roles",
+	}
 	for _, rt := range routes {
 		t.Run(rt.name, func(t *testing.T) {
 			w := rt.call()
 			assert.Equal(t, http.StatusForbidden, w.Code, "a role the actor cannot grant is a refusal: %s", w.Body.String())
+			if path, ok := declares403[rt.name]; ok {
+				declared := declaredStatuses(t, http.MethodPut, path)
+				assert.True(t, declared["403"], "%s answers 403 but the spec declares only %v", rt.name, sortedKeys(declared))
+			}
 			if strings.HasSuffix(rt.name, "/restore") {
 				// The reinstate ceiling refused, not the route gate: core's own text.
 				assert.Contains(t, w.Body.String(), "only an administrator can restore a ")

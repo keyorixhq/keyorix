@@ -162,14 +162,15 @@ func AnchorBindings(recs []*Seal) []AnchorBinding {
 // AuthenticateAnchor reports under which key of keys (the current checkpoint
 // key first, then each --previous-checkpoint-key-file) and which binding of
 // bindings b's signature verifies. An export-checkpoint file does not carry
-// its seal binding, so the caller passes every binding it accepts.
+// its seal binding, so the caller passes every binding it accepts; it does
+// carry its deployment id (#5291), which each binding is tried under.
 func AuthenticateAnchor(b *ExternalAnchorBundle, keys [][]byte, bindings []AnchorBinding) (key, binding int, ok bool) {
 	for i, k := range keys {
 		if len(k) == 0 {
 			continue
 		}
 		for j, sb := range bindings {
-			if CheckpointSignatureValid(checkpointFromAnchorBundle(b).bound(sealBinding{N: sb.Seals, Digest: sb.Digest}), k) {
+			if CheckpointSignatureValid(checkpointFromAnchorBundle(b).bound(sealBinding{N: sb.Seals, Digest: sb.Digest, DeploymentID: b.DeploymentID}), k) {
 				return i, j, true
 			}
 		}

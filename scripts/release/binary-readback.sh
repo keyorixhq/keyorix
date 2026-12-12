@@ -65,9 +65,14 @@ cmd_sbom() {
     awk -F'\t' -v mains="$tmp/main.txt" '
         BEGIN { while ((getline m < mains) > 0) main[m] = 1 }
         { v = $2; if (v == "(devel)" || v == "-" || v ~ /^v0\.0\.0-0001/ || ($1 in main)) v = "*" ; print $1 "\t" v }' "$tmp/bin.tsv" | sort -u >"$tmp/bin.n"
-    awk -F'\t' -v mains="$tmp/main.txt" '
-        BEGIN { while ((getline m < mains) > 0) main[m] = 1 }
-        { v = $2; if (v == "(devel)" || v == "-" || v ~ /^v0\.0\.0-0001/ || ($1 in main)) v = "*" ; print $1 "\t" v }' "$tmp/sbom.tsv" | sort -u >"$tmp/sbom.n"
+    # A module the binary links from a local directory (replace => ../, version "*" above) carries no
+    # real version in the binary, while cyclonedx-gomod names it by a pseudo version derived from the
+    # git checkout of that directory (v0.97.1-0.<date>-<sha>, seen in the v0.98.0 rehearsal on the CLI
+    # SBOM): compare those paths by path on the SBOM side too.
+    awk -F'\t' '$2 == "*" { print $1 }' "$tmp/bin.n" >"$tmp/local.txt"
+    awk -F'\t' -v mains="$tmp/main.txt" -v locals="$tmp/local.txt" '
+        BEGIN { while ((getline m < mains) > 0) main[m] = 1; while ((getline m < locals) > 0) loc[m] = 1 }
+        { v = $2; if (v == "(devel)" || v == "-" || v ~ /^v0\.0\.0-0001/ || ($1 in main) || ($1 in loc)) v = "*" ; print $1 "\t" v }' "$tmp/sbom.tsv" | sort -u >"$tmp/sbom.n"
     # A module recorded under two version spellings on one side collapses on path for "*" entries.
     bin=$(wc -l <"$tmp/bin.n" | tr -d ' ')
     sbom=$(wc -l <"$tmp/sbom.n" | tr -d ' ')
@@ -162,7 +167,7 @@ cmd_selftest() {
         [inputs | split("\t") | {type: "library", name: .[0], version: .[1], purl: ("pkg:golang/" + .[0] + "@" + .[1])}] as $deps
         | {bomFormat: "CycloneDX", specVersion: "1.5",
            metadata: {component: {type: "application", name: $main, version: "(devel)"}},
-           components: ([{type: "library", name: "std", version: "go1.27"}, {type: "library", name: "github.com/keyorixhq/keyorix", version: "(devel)"}] + $deps)}' <"$work/deps.tsv" >"$work/good.cdx.json"
+           components: ([{type: "library", name: "std", version: "go1.27"}, {type: "library", name: "github.com/keyorixhq/keyorix", version: "v0.97.1-0.20261125191533-2695b6f52e0d"}] + $deps)}' <"$work/deps.tsv" >"$work/good.cdx.json"
     expect "sbom: an SBOM listing every linked module equals the binary" 0 "$SELF" sbom "$bin" "$work/good.cdx.json"
     jq '.components |= map(select(.name != "github.com/spf13/cobra"))' "$work/good.cdx.json" >"$work/omit.cdx.json"
     expect "sbom: an SBOM that omits a linked module (github.com/spf13/cobra) fails" 1 "$SELF" sbom "$bin" "$work/omit.cdx.json"

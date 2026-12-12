@@ -175,6 +175,43 @@ uses `max()` across replicas.
 **Do.** Add the scrape job (bearer token with `system.write` against
 `/api/v1/admin/scheduler-metrics`), or enable encryption and the checkpoint scheduler.
 
+## KeyorixAuditCheckpointTruncationRefused
+
+**Means.** A checkpoint write was refused because the signed verification state, still authentic
+under the current key, proves the chain was truncated: fewer events remain than it certified, or
+its certified head row is missing or was rewritten. A relabelled `key_version` on the checkpoint or
+the high-water mark does not excuse it. The refusal is recorded as a sticky failure, so
+KeyorixAuditChainBreakRecorded fires too. The counter does not cover a chain found below the
+high-water mark; that refusal is returned as the checkpoint error and does not move this counter.
+**Check.** The server log has a `SECURITY: audit checkpoint refused, the chain was truncated` line
+with the reason. Do not restore yet: first freeze the evidence (copy the database and the host's
+high-water witness file). Exporting the verification key needs the server stopped
+(`keyorix-server admin audit export-checkpoint-key --output <file>`). Verify the copy against an
+anchor held outside the database:
+`keyorix-server admin verify-audit --db <copy> --checkpoint-key-file <file> --anchor-dir <anchor dir>`
+(`--pg-dsn <copy dsn>` for a PostgreSQL copy). Exit 1 is BROKEN, 2 INDETERMINATE. Delete the key file when done.
+**Do.** Treat it as a possible tamper. Follow the [audit-chain break runbook](../../docs/operator/audit-chain-break-runbook.md).
+Restore from a backup that holds the missing rows if they were lost by accident. Only when the loss is
+proven and accepted, `keyorix-server admin audit accept-loss` seals the gap so checkpoints resume; the chain
+then reads sealed, never valid again. Do not re-run checkpoints hoping it clears.
+
+## KeyorixAuditAnchorPublicationFailing
+
+**Means.** The server could not write a checkpoint into `audit.anchor_publication.dir` (full disk,
+a volume unmounted after the start, permissions). The checkpoint stands and audit writes continue.
+Until one publication succeeds `audit verify` reports `not_proven`, and a rollback of the whole
+database made while no server ran cannot be detected.
+**Check.** The log has `audit anchor for checkpoint #N ... was not published to <dir>: <error>`. Check
+the directory on every replica that writes checkpoints: it is mounted, writable by the server user and
+has free space. A directory that reads BROKEN (emptied, or anchors from another trail) is not counted by
+this alert: its log line says `not published ... while it reads BROKEN`.
+**Do.** Fix the mount, space or permissions; the next checkpoint publishes and the log says
+`audit anchor: publication to <dir> works again`. To confirm, run
+`keyorix-server admin verify-audit --checkpoint-key-file <file> --anchor-dir <dir>` against a copy
+(key file from `keyorix-server admin audit export-checkpoint-key --output <file>`, server stopped).
+If the directory reads BROKEN, check the trail offline first, then copy an off-host anchor or a
+`keyorix-server admin audit export-checkpoint --output <file>` file into it.
+
 ## KeyorixDBPoolSaturated
 
 **Means.** A database pool is above 90% in use.

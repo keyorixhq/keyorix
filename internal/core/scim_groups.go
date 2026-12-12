@@ -119,6 +119,31 @@ func (c *KeyorixCore) filterSCIMManaged(ctx context.Context, ids []uint) (allowe
 	return allowed, rejected, nil
 }
 
+// scimRemovableMembers keeps from ids only the live accounts SCIM owns (#5370): SCIM
+// manages only its own members, so a PATCH removal naming a native account, or an id
+// with no live account, is a no-op answered alike. An unresolved id is dropped rather
+// than removed because GetUser cannot tell a soft-deleted native account from a missing
+// one, and RestoreUser reinstates the memberships a deleted account held; a PUT never
+// touches such rows either (ListGroupMembers skips soft-deleted users). A failed
+// lookup is returned: the ownership decision fails closed (a server error the IdP
+// retries).
+func (c *KeyorixCore) scimRemovableMembers(ctx context.Context, ids []uint) ([]uint, error) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- the one caller (PatchSCIMGroup) enforces maxSCIMGroupMembersPerCall on removeIDs first
+	out := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		user, err := c.storage.GetUser(ctx, id)
+		if errors.Is(err, storage.ErrUserNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		}
+		if scimOwned(user) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 // scimMembersRefused is the refusal for member ids the group sync may not add.
 func scimMembersRefused(rejected []uint) error {
 	return fmt.Errorf("%s: %w (rejected member id(s): %v)", i18n.T("ErrorNotAuthorized", nil), ErrSCIMMemberNotManaged, rejected)
@@ -161,8 +186,8 @@ func (c *KeyorixCore) readSCIMGroupState(ctx context.Context, tx storage.Storage
 func readBackAfterRevocation(read func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SCIM group read-back panicked after a member removal committed (the removal stands): %v\n%s", r, debug.Stack())
-			err = fmt.Errorf("%w: the read-back panicked: %v", ErrSCIMGroupStateUnavailable, r)
+			log.Printf("SCIM group read-back panicked after a member removal committed (the removal stands): %v\n%s", panicText(r), debug.Stack())
+			err = fmt.Errorf("%w: the read-back panicked: %v", ErrSCIMGroupStateUnavailable, panicText(r))
 		}
 	}()
 	if rerr := read(); rerr != nil {
@@ -280,10 +305,26 @@ func (c *KeyorixCore) ReplaceSCIMGroup(ctx context.Context, actorID, groupID uin
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 	want, have := buildSCIMMemberMaps(memberIDs, current)
+	wantCount := len(want)
 	toAdd := computeSCIMToAdd(want, have)
+	// #5370/#5363: SCIM manages only the members it owns. A current member SCIM does not
+	// own is outside the replaced set: naming it is refused like an add of a non-managed
+	// or missing id (otherwise 200 against a refusal would tell the token which ids are
+	// native members), and leaving it out keeps it.
+	var namedUnmanaged []uint
+	for _, u := range current {
+		if scimOwned(u) {
+			continue
+		}
+		if want[u.ID] {
+			namedUnmanaged = append(namedUnmanaged, u.ID)
+		}
+		want[u.ID] = true
+	}
 	// SCIM must not be able to grant administrative access by adding members to a group
 	// that carries an admin role. Block the add (de-escalating removals are still fine).
-	if len(toAdd) > 0 {
+	// A named unmanaged member takes the same check, so it answers like a missing id.
+	if len(toAdd) > 0 || len(namedUnmanaged) > 0 {
 		if err := c.refuseAddToAdminGroup(ctx, groupID); err != nil {
 			return nil, err
 		}
@@ -292,7 +333,7 @@ func (c *KeyorixCore) ReplaceSCIMGroup(ctx context.Context, actorID, groupID uin
 	// requested member set is refused outright rather than silently skipped.
 	if _, rejected, ferr := c.filterSCIMManaged(ctx, toAdd); ferr != nil {
 		return nil, ferr
-	} else if len(rejected) > 0 {
+	} else if rejected = append(rejected, namedUnmanaged...); len(rejected) > 0 {
 		return nil, scimMembersRefused(rejected)
 	}
 	var state *SCIMGroupState
@@ -301,7 +342,7 @@ func (c *KeyorixCore) ReplaceSCIMGroup(ctx context.Context, actorID, groupID uin
 			fmt.Sprintf("SCIM replaced group %d: removed the members not in the new set", groupID))
 	}, func(tgt auditTarget) {
 		c.writeAuditEventFullOn(ctx, tgt, EventSCIMGroupUpdated, actorPtr(actorID), nil, nil, "",
-			fmt.Sprintf("SCIM replaced group %d (members=%d)", groupID, len(want)))
+			fmt.Sprintf("SCIM replaced group %d (members=%d)", groupID, wantCount))
 	}, func(tx storage.Storage) (rerr error) {
 		state, rerr = c.readSCIMGroupState(ctx, tx, groupID)
 		return rerr
@@ -372,7 +413,10 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 	// with no lock at all, before the transaction below — two concurrent
 	// membership changes (another SCIM PATCH/PUT, or a native RemoveUserFromGroup)
 	// could each observe "another admin survives" before either commits.
-	toRemove := filterNonZero(removeIDs)
+	toRemove, rerr := c.scimRemovableMembers(ctx, filterNonZero(removeIDs))
+	if rerr != nil {
+		return nil, rerr
+	}
 	// An id in both lists ends removed: the single transaction used to apply the adds
 	// first and the removals last. The split applies the removals first, so such an
 	// add is dropped here; it neither widens nor re-adds the member in commit 2.
@@ -427,7 +471,7 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 					}
 				}
 				c.writeAuditEventFullOn(ctx, tgt, EventSCIMGroupUpdated, actorPtr(actorID), nil, nil, "",
-					fmt.Sprintf("SCIM patched group %d (-%d members)", groupID, len(removeIDs)))
+					fmt.Sprintf("SCIM patched group %d (-%d members)", groupID, len(toRemove)))
 				return nil
 			})
 			return rerr
@@ -456,7 +500,7 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 				}
 			}
 			c.writeAuditEventFullOn(ctx, tgt, EventSCIMGroupUpdated, actorPtr(actorID), nil, nil, "",
-				fmt.Sprintf("SCIM patched group %d (+%d/-%d members)", groupID, len(addIDs), len(removeIDs)))
+				fmt.Sprintf("SCIM patched group %d (+%d/-%d members)", groupID, len(addIDs), len(toRemove)))
 			if !widens {
 				return nil // a revocation: read back after the commit, below
 			}

@@ -29,6 +29,8 @@ import (
 //	                                                         verify-full, no plaintext fallback
 //	postgres  service, servicefile                           refuse (they name the target itself)
 //	mysql     allowAllFiles                                  strip (LOCAL INFILE stays refused)
+//	mysql     compress=true / compress=1                     strip (uncompressed protocol; the egress
+//	                                                         guard refuses compression, NOV-3 P04)
 //	mongodb   tlsCAFile, sslCertificateAuthorityFile         strip, tls=true: system trust store
 //	mongodb   tlsCertificateKeyFile, sslClientCertificate-   strip, tls=true (no client certificate)
 //	          KeyFile, tlsCertificateFile, tlsPrivateKeyFile
@@ -242,8 +244,8 @@ func pgURLQueryStart(s string) int {
 	return base
 }
 
-// parseMySQLRevokeDSN parses a mysql admin DSN for Revoke with allowAllFiles
-// removed. go-sql-driver/mysql's ParseDSN reads no file; the one option
+// parseMySQLRevokeDSN parses a mysql admin DSN for Revoke with allowAllFiles and
+// compress removed. go-sql-driver/mysql's ParseDSN reads no file; the one option
 // localFileOptions lists for mysql is the driver's permission to answer LOCAL
 // INFILE with any path, and without it the driver refuses every such request.
 func parseMySQLRevokeDSN(adminDSN string) (*mysql.Config, []string, error) {
@@ -256,10 +258,19 @@ func parseMySQLRevokeDSN(adminDSN string) (*mysql.Config, []string, error) {
 		removed = append(removed, "allowAllFiles")
 		cfg.AllowAllFiles = false
 	}
+	// compress=true asks for the compressed protocol, which the egress guard
+	// refuses; FormatDSN writes it as compress=true when it is on.
+	if strings.Contains(cfg.FormatDSN(), "compress=true") {
+		if err := cfg.Apply(mysql.EnableCompression(false)); err != nil {
+			return nil, nil, fmt.Errorf("invalid mysql admin DSN: %w", MySQLDSNParseError(err))
+		}
+		removed = append(removed, "compress")
+	}
 	// A misspelt case lands in Params (sent to the server as a session variable);
-	// it reads no file either, drop it so the re-check below accepts the DSN.
+	// it reads no file and turns nothing on either, drop it so the re-check below
+	// accepts the DSN.
 	for k := range cfg.Params {
-		if strings.EqualFold(k, "allowallfiles") {
+		if strings.EqualFold(k, "allowallfiles") || strings.EqualFold(k, "compress") {
 			delete(cfg.Params, k)
 			removed = append(removed, k)
 		}
