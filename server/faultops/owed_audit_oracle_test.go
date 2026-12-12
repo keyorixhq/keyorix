@@ -138,12 +138,7 @@ var owedAuditMoreOps = []string{
 	"REST PUT /scim/v2/Users/{id}",
 	"REST PATCH /scim/v2/Users/{id}",
 	"REST DELETE /scim/v2/Users/{id}",
-	// TEST-TAILS-DEC-2 (#5335): deleting a connect ref-grant while others remain narrows
-	// access, so DeleteConnectRefGrant runs it through withAuditedOrOwedMutation as an
-	// owed revocation (its last grant widens and fails closed instead; the catalog
-	// scenario keeps a second grant).
-	"REST DELETE /api/v1/connect/ref-grants/{id}",
-	"GRPC keyorix.v1.ConnectService.DeleteRefGrant",
+	// TEST-TAILS-DEC-2 (#5335): a recipient removing itself from a share narrows access.
 	"REST DELETE /api/v1/secrets/{id}/self-share",
 }
 

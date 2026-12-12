@@ -41,10 +41,8 @@ var owedAuditExpectedOwedTypes = map[string]map[string]int{
 	"REST PUT /scim/v2/Users/{id}":    {"scim.user_updated": 1},
 	"REST PATCH /scim/v2/Users/{id}":  {"scim.user_updated": 1},
 	"REST DELETE /scim/v2/Users/{id}": {"scim.user_deprovisioned": 1},
-	// TEST-TAILS-DEC-2 (#5335): a connect ref-grant revocation owes its delete row.
-	"REST DELETE /api/v1/connect/ref-grants/{id}":   {"connect.ref_grant_delete": 1},
-	"GRPC keyorix.v1.ConnectService.DeleteRefGrant": {"connect.ref_grant_delete": 1},
-	// ... and a recipient removing itself from a share owes its share_self_removed row.
+	// TEST-TAILS-DEC-2 (#5335): a recipient removing itself from a share owes its
+	// share_self_removed row.
 	"REST DELETE /api/v1/secrets/{id}/self-share": {"share_self_removed": 1},
 
 	"REST DELETE /api/v1/user-roles/":                                                   {"role.removed": 1},

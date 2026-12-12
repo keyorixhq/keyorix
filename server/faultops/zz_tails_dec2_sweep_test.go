@@ -7,7 +7,8 @@ import (
 )
 
 // tailsDec2SweepOps are the ops TEST-TAILS-DEC-2 item 2 (#5335) moved from
-// StatusPending to StatusFuzzed. Like scimSweepOps they are swept on every default
+// StatusPending to StatusFuzzed, plus the four connect ref-grant ops main registers in
+// ops_connect_ref_grants_test.go (same issue). Like scimSweepOps they are swept on every default
 // run: each op is run once unfaulted, then every storage method it called is faulted
 // (call 1..min(count, 5) x every kind) through the fuzzer's own iteration body, so
 // the oracles check "an error response leaves no partial commit, a success changed
