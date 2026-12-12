@@ -76,3 +76,38 @@ func TestOpenAPIPanicKeyTiedToBignum(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenAPIPanicKeyBignumBoundary pins the exponent boundary of the bignum panic key. The
+// shape is hand-built: the key must follow big.Rat's effective exponent (literal exponent
+// adjusted by fraction digits), not the literal exponent compared with 1e6. Before the fix a
+// literal exponent of exactly -1000000 with a fraction digit, and a small literal exponent
+// with many fraction digits, were filed under the generic (non-allowlisted) panic key.
+func TestOpenAPIPanicKeyBignumBoundary(t *testing.T) {
+	allow := openapiDiffAllow()
+	schema := []byte(`{"minimum":0}`)
+
+	for _, inst := range []string{
+		`-10000000000000.0e-1000000`, // literal exponent exactly -1e6, one fraction digit
+		`1.0e-1000000`,
+		`0.1e-1000000`,
+		`1.0000000000e-999995`, // small literal exponent, ten fraction digits
+		`1e-1000001`,
+		`1e1000001`,
+	} {
+		p := panicShape{nilDeref: true, schema: schema, inst: []byte(inst)}
+		if k := classifyJSPanic(p); k != "jsonschema-numeric-bignum-panic" || !allow.allows(k) {
+			t.Fatalf("%s: panic filed under %q (allowlisted=%v)", inst, k, allow.allows(k))
+		}
+		if m := openapiCompare(schema, []byte(inst)); m == nil || m.key != "jsonschema-numeric-bignum-panic" {
+			t.Fatalf("%s: compare must report the documented bignum key, got %+v", inst, m)
+		}
+	}
+
+	// Representable numbers stay generic: the key still needs the mechanism.
+	for _, inst := range []string{`1e-1000000`, `1.0e-999999`, `1.5e1000000`, `1e1000000`, `-10000000000000.0e-999999`} {
+		p := panicShape{nilDeref: true, schema: schema, inst: []byte(inst)}
+		if k := classifyJSPanic(p); k != "jsonschema-panic" || allow.allows(k) {
+			t.Fatalf("%s: representable number filed under %q (allowlisted=%v)", inst, k, allow.allows(k))
+		}
+	}
+}
