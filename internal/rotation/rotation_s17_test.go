@@ -261,7 +261,7 @@ func TestGCP_GenerateUpstream_PartialRotationOnDeleteFailure(t *testing.T) {
 		newJSON:   `{"k":"v"}`,
 		deleteErr: errors.New("permission denied"),
 	}
-	v, err := gcpWithFake(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+	v, err := gcpWithFake(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	var partial *PartialRotationError
 	require.ErrorAs(t, err, &partial)
@@ -275,7 +275,7 @@ func TestGCP_GenerateUpstream_ClientError(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return nil, errors.New("gcp credential error")
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gcp credential error")
 }
@@ -285,7 +285,7 @@ func TestGCP_GenerateUpstream_ListError(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return &listErrGCP{}, nil
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list keys")
 }
@@ -305,7 +305,7 @@ func TestGCP_GenerateUpstream_EmptyKeyJSON(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return &emptyKeyGCP{}, nil
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no key material")
 }
@@ -330,7 +330,7 @@ func TestGCP_GenerateUpstream_FreesSlot_DeleteFails(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return &slotFreeErrGCP{existing: existing}, nil
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "free key slot")
 }
