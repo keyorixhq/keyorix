@@ -8,9 +8,13 @@
 package admin
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
+
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
 // otpDelivery shows the one-time password and its expiry to the operator and
@@ -57,6 +61,28 @@ func deliverBeforeStore(deliver otpDelivery, otp string, expiresAt time.Time) er
 		return fmt.Errorf("could not write the one-time password to the output (%w), so it was not set: nothing was changed", err)
 	}
 	return nil
+}
+
+// otpStoreOutcome is the error of a reset transaction that returned err after
+// the password was delivered, nil when the reset is stored after all. The
+// account is re-read first (REVIEW-5378-DEEP-1 LOW-2): a commit whose
+// acknowledgement was lost returns an error although the reset is stored, and
+// the operator must not be told that a working password is void.
+func otpStoreOutcome(ctx context.Context, store corestorage.Storage, userID uint, otpHash string, deliver otpDelivery, err error) error {
+	if deliver == nil {
+		return err
+	}
+	u, rerr := store.GetUser(ctx, userID)
+	switch {
+	case rerr != nil:
+		return fmt.Errorf("%w; reading the account back failed (%v), so it is unknown whether the one-time password shown above was set: "+
+			"try it, and if login refuses it run the command again", err, rerr)
+	case u.PasswordHash == otpHash:
+		fmt.Fprintf(os.Stderr, "note: the database reported an error (%v), but the account read back holds the new password: "+
+			"the reset is stored and the one-time password shown above works\n", err)
+		return nil
+	}
+	return notStoredAfterDelivery(deliver, err)
 }
 
 // notStoredAfterDelivery is the error of a store that failed after the password

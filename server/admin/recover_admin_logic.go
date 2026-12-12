@@ -242,7 +242,9 @@ func performRecoverAdminDelivering(ctx context.Context, store corestorage.Storag
 		if refusedState != "" {
 			recordRecoveryBlockedRefusal(ctx, store, summary, refusedState)
 		}
-		return nil, notStoredAfterDelivery(deliver, err)
+		if err := otpStoreOutcome(ctx, store, user.ID, string(otpHash), deliver, err); err != nil {
+			return nil, err
+		}
 	}
 	summary.oneTimePassword = otp
 

@@ -264,9 +264,22 @@ func runRecoveryKeyCeremony(ctx context.Context, cfg *config.Config, in io.Reade
 	action, description, err := storeRecoveryKeyRecord(storeCtx, cfg, found, oldVersion, oldHash, verifier,
 		errors.New("the stored recovery key changed while the ceremony ran"))
 	if err != nil {
-		_, _ = fmt.Fprintln(out, "NOT stored: the key you saved is not valid. Destroy it.")
-		c.deleteSheets()
-		return newExitCodeError(1, fmt.Errorf("store recovery key: %w; the previous key, if any, still works", err))
+		// Re-read before deleting the sheets: a lost commit acknowledgement must
+		// not delete the only copy of the key now stored (REVIEW-5378-DEEP-1 LOW-2).
+		stored, readErr := recoveryKeyStoredAfterError(cfg, verifier)
+		switch {
+		case readErr != nil:
+			kept := "the key you saved"
+			if len(c.sheets) > 0 {
+				kept = strings.Join(c.sheets, ", ")
+			}
+			return newExitCodeError(1, recoveryKeyOutcomeUnknown(err, readErr, kept))
+		case !stored:
+			_, _ = fmt.Fprintln(out, "NOT stored: the key you saved is not valid. Destroy it.")
+			c.deleteSheets()
+			return newExitCodeError(1, fmt.Errorf("store recovery key: %w; the previous key, if any, still works", err))
+		}
+		_, _ = fmt.Fprintf(out, "note: storing the recovery key reported an error (%v), but the stored record holds the new key: it is stored.\n", err)
 	}
 
 	_, _ = fmt.Fprintf(out, "Recovery key stored (key id %s, generation %d). recover-admin can now be used on this host.\n", c.keyID, c.generation)

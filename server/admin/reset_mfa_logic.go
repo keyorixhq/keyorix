@@ -146,7 +146,9 @@ func performResetMFADelivering(ctx context.Context, store corestorage.Storage, r
 		return nil
 	})
 	if err != nil {
-		return nil, notStoredAfterDelivery(deliver, err)
+		if err := otpStoreOutcome(ctx, store, user.ID, string(otpHash), deliver, err); err != nil {
+			return nil, err
+		}
 	}
 	summary.oneTimePassword = otp
 	summary.oneTimePasswordExpiresAt = expiresAt

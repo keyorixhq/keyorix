@@ -121,7 +121,21 @@ func runRecoveryKeyUnattended(ctx context.Context, cfg *config.Config, out io.Wr
 	action, description, err := storeRecoveryKeyRecord(storeCtx, cfg, found, oldVersion, oldHash, verifier,
 		errors.New("the stored recovery key changed while this command ran"))
 	if err != nil {
-		return discard(fmt.Errorf("recovery key NOT stored, the previous key, if any, still works: %w", err))
+		// Re-read before discarding: a lost commit acknowledgement must not
+		// delete the only copy of the key now stored (REVIEW-5378-DEEP-1 LOW-2).
+		stored, readErr := recoveryKeyStoredAfterError(cfg, verifier)
+		switch {
+		case readErr != nil:
+			kept := written
+			if kept == "" {
+				kept = "the encrypted key printed above"
+			}
+			return recoveryKeyOutcomeUnknown(err, readErr, kept)
+		case !stored:
+			return discard(fmt.Errorf("recovery key NOT stored, the previous key, if any, still works: %w", err))
+		}
+		// storeRecoveryKeyRecord returns action and description with its error.
+		_, _ = fmt.Fprintf(out, "note: storing the recovery key reported an error (%v), but the stored record holds the new key: it is stored.\n", err)
 	}
 
 	// The key is stored and delivered; a failed status line changes neither.
