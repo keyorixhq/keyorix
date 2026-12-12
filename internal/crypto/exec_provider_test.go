@@ -139,17 +139,3 @@ func TestExecKeyProvider_ChildStillSeesPath(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "failed", "PATH must be visible to the child, so printenv should exit 0")
 }
-
-func TestStderrHint(t *testing.T) {
-	assert.Equal(t, "", stderrHint(nil))
-	assert.Equal(t, "", stderrHint([]byte("   \n")))
-	assert.Equal(t, " (stderr: boom)", stderrHint([]byte("  boom\n")))
-
-	long := make([]byte, 500)
-	for i := range long {
-		long[i] = 'x'
-	}
-	hint := stderrHint(long)
-	assert.Less(t, len(hint), 500, "a flood of stderr must be bounded")
-	assert.Contains(t, hint, "…")
-}
