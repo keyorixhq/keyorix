@@ -8,7 +8,10 @@
   transport policy (`checkAdminDSNTransportOnSave`: a postgres/mysql DSN whose parsed driver
   config does not verify the server certificate, or a redis `skip_verify=true` / mongodb
   `tlsInsecure=true` DSN, is refused unless the operator allowed insecure transport, #4374,
-  N1-T04; no soft period on save; a stored redis/mongodb one gets no soft period at issue either); it stores the DSN only encrypted, bound to the config's
+  N1-T04; no soft period on save; a stored redis/mongodb one gets no soft period at issue either;
+  a redis `redis://` or mongodb DSN without TLS is refused the same way, with `netutil.Guard.RequireTLS`'s
+  own text as a validation error, DSN-SAVE-TAILS-2), a postgres/mysql DSN that names no host
+  (`dsn.CheckNamesHost`: a unix socket path counts as a host, DSN-SAVE-TAILS-2); it stores the DSN only encrypted, bound to the config's
   (id, project, environment), through the column-scoped `SetDynamicSecretConfigAdminDSN`; and
   no audit row, log line or error it produces carries the DSN. The replace commits in one
   transaction with its audit row, and while the config has an active or revoke_failed lease it
@@ -28,11 +31,16 @@
   `TestDynamicSecrets_CreateConfig_RefusesSQLTransportThatDoesNotVerify`,
   `TestDynamicSecrets_UpdateAdminDSN_RefusesSQLTransportThatDoesNotVerify`,
   `TestDynamicSecrets_CreateConfig_RefusesNoSQLSkipVerify`,
-  `TestDynamicSecrets_UpdateAdminDSN_RefusesNoSQLSkipVerify` for the transport policy;
+  `TestDynamicSecrets_UpdateAdminDSN_RefusesNoSQLSkipVerify`,
+  `TestDynamicSecrets_CreateConfig_RefusesPlaintextNoSQL`,
+  `TestDynamicSecrets_UpdateAdminDSN_RefusesPlaintextNoSQL` for the transport policy;
+  `TestDynamicSecrets_CreateConfig_RefusesHostlessDSN`,
+  `TestDynamicSecrets_UpdateAdminDSN_RefusesHostlessDSN` and `_HostNamedDSNAccepted` for the host;
   `TestValidateAdminDSNHost_EmptyHost` and `internal/core/dsn`
   `TestCheckLocalFileOptions_MySQLCompress` for the empty host and mysql compress. Configs
   stored before a check existed are logged once per config at startup
-  (`TestDynamicSecrets_LogStoredAdminDSNRefusals`). The transport check asks the engine (`ports.DynamicAdminDSNTransportInspector`); an
+  (`TestDynamicSecrets_LogStoredAdminDSNRefusals`; plaintext and hostless ones:
+  `TestDynamicSecrets_StartupScan_ListsStoredPlaintextAndHostless`). The transport check asks the engine (`ports.DynamicAdminDSNTransportInspector`); an
   engine that does not implement it is not checked (`TestNew_SQLEnginesCarryTheTransportPolicy`
   in internal/dynamic pins that the real postgres/mysql engines do).
   **Not covered**: a lease issued between the target check and the write; a third writer of
