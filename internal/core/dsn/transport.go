@@ -28,6 +28,14 @@ type TransportWeakness struct {
 	Option  string
 	// Plaintext is true when some connection attempt is without TLS.
 	Plaintext bool
+	// NoTLS is true when the DSN names no TLS at all (redis://, mongodb:// without
+	// tls=true), which the redis and mongodb engines refuse at connect with
+	// netutil.Guard.RequireTLS. Context and Target are the strings that refusal
+	// names (for example "redis admin_dsn" and the host), so a save can refuse with
+	// the connect path's own text. They come from the parsed DSN's host only.
+	NoTLS   bool
+	Context string
+	Target  string
 }
 
 // SQL reports whether the weakness is a postgres or mysql one: only those have
