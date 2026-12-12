@@ -64,6 +64,11 @@ func (c *KeyorixCore) UpdateDynamicSecretConfigAdminDSN(ctx context.Context, req
 	if err := c.requireSameTargetWhileLeasesLive(ctx, cfg, req.AdminDSN); err != nil {
 		return nil, err
 	}
+	// After the live-lease target check, which already refuses an unreadable target
+	// while leases are live, with its own precondition error (DSN-SAVE-TAILS-2).
+	if err := dsn.CheckNamesHost(cfg.BackendType, req.AdminDSN); err != nil {
+		return nil, validationError(err)
+	}
 	// The AAD binds the ciphertext to (id, project, environment); none of them is
 	// ever rewritten on a config row, so the identity read above is the one the
 	// issue/revoke paths decrypt with.
