@@ -198,19 +198,6 @@ func sanitizeServerString(s string) string {
 	return b.String()
 }
 
-// maxServerPageSize is the Keyorix server's maximum accepted page_size for
-// GET /api/v1/secrets (server/http/handlers/secrets_list.go: 1 <= page_size <= 100;
-// anything outside that range is silently ignored and the server falls back to its
-// default of 20). Requesting more than this is not an error — it is silently
-// downgraded — so resolveID must both cap at this value AND paginate rather than
-// assume one page holds every secret (#Bug2).
-const maxServerPageSize = 100
-
-// maxSecretListPages bounds how many pages resolveID reads for one environment (100,000
-// secrets at the page size above). The page count comes from the server, which is not
-// trusted to stop on its own.
-const maxSecretListPages = 1000
-
 // maxResponseBodyBytes caps how much of a Keyorix server response this fetcher will
 // buffer during json.Decode, so a compromised/misbehaving server (or a DNS-rebound
 // response) can't exhaust process memory with an oversized reply.
@@ -334,91 +321,66 @@ func parseRef(ref string) (env, name string, err error) {
 }
 
 // resolveID finds the id of the secret named name in environment env, within this
-// fetcher's project. env is first resolved to its numeric id (resolveEnvironmentID)
-// so the list call below can scope by BOTH project_id and environment_id — the
-// server filters server-side on those, so the result set a same-named secret could
-// hide in is exactly one project's one environment, never a broader, unscoped list
-// (#Bug1). The list is paginated at the server's actual maximum page size, walking
-// every page until the target is found or the set is exhausted, so a secret ranked
-// past position 20 (the server's silent-fallback default) or 100 (page 1's cap) is
-// still found rather than wrongly reported gone (#Bug2). The name match is exact —
-// not case-insensitive — so a differently-cased duplicate created by another
-// principal in the same environment can never shadow the intended secret (#Bug3).
+// fetcher's project, with ONE request (GET /api/v1/secrets/by-name) after the
+// environment name is resolved to its id (resolveEnvironmentID, cached). It used to
+// list the environment page by page and read every page, because a name listed twice
+// has to be refused; the page count came from the server and the walk repeated on
+// every mapping of every sync cycle (docs/adr-133-k8s-sync-resolve-secret-by-name.md).
+// Now the request count of a fetch is a constant (environments, by-name, value) and
+// uniqueness of (project, environment, name) among active secrets is the server's
+// guarantee (partial unique index uniq_secret_nodes_project_env_name_active,
+// internal/storage/factory.go ensureSecretNodeNameIndex).
 //
-// The scoping above is requested, not trusted: the entry that matches name must itself
-// say it belongs to this fetcher's project and to envID, or the lookup fails closed.
-// Without that check a server-side filter or lookup bug would have the agent
-// materialise another environment's secret under this one's name. It is not a defence
-// against a malicious server: one that controls the whole response can stamp the
-// expected scope on anything. It returns the secret id and the environment id it was
-// found under, which fetchValue checks again.
+// The scope is requested, not trusted: the answer must say it is this fetcher's
+// project, envID and exactly the requested name, with a non-zero id, or the lookup
+// fails closed with a plain error (never ErrUpstreamGone: a contradicting answer is
+// a broken answer, not proof the secret was removed, so the synced copy stays). The
+// name is compared exactly: the server trims and NFC-normalises the name it looks up,
+// so a ref the server would rewrite is refused here rather than resolved to a secret
+// the operator did not literally name. It is not a defence against a malicious server:
+// one that controls the whole response can stamp the expected scope on anything. It
+// returns the secret id and the environment id it was found under, which fetchValue
+// checks again.
+//
+// Statuses are mapped by getJSON as for every other call: 404 (no such secret) is
+// ErrUpstreamGone, 403 likewise, 409 SecretExpired/SecretSuspended wrap their
+// sentinels, 5xx is ErrServerError.
 func (f *KeyorixFetcher) resolveID(ctx context.Context, env, name string) (id, envID uint, err error) {
 	envID, err = f.resolveEnvironmentID(ctx, env)
 	if err != nil {
 		return 0, 0, err
 	}
 	if envID == 0 {
-		// Never scope a list to environment 0: the server would not treat it as
+		// Never scope a lookup to environment 0: the server would not treat it as
 		// "this environment".
 		return 0, 0, fmt.Errorf("environment %q: server returned an invalid id", env)
 	}
 
-	var found uint
-	for page := 1; ; page++ {
-		if page > maxSecretListPages {
-			// total_pages is the server's own claim; without a bound a server that keeps
-			// raising it makes this loop, and the requests it sends, unbounded. Not
-			// ErrUpstreamGone: the list is broken, not proof the secret was removed.
-			return 0, 0, fmt.Errorf("list secrets in project %d environment %q: more than %d pages", f.projectID, env, maxSecretListPages)
-		}
-		q := url.Values{}
-		q.Set("project_id", strconv.FormatUint(uint64(f.projectID), 10))
-		q.Set("environment_id", strconv.FormatUint(uint64(envID), 10))
-		q.Set("page_size", strconv.Itoa(maxServerPageSize))
-		q.Set("page", strconv.Itoa(page))
+	q := url.Values{}
+	q.Set("name", name)
+	q.Set("project_id", strconv.FormatUint(uint64(f.projectID), 10))
+	q.Set("environment_id", strconv.FormatUint(uint64(envID), 10))
 
-		var body struct {
-			Secrets []struct {
-				ID            uint   `json:"ID"`
-				Name          string `json:"Name"`
-				ProjectID     uint   `json:"project_id"`
-				EnvironmentID uint   `json:"environment_id"`
-			} `json:"secrets"`
-			TotalPages int `json:"total_pages"`
-		}
-		if err := f.getJSON(ctx, "/api/v1/secrets?"+q.Encode(), &body); err != nil {
-			return 0, 0, fmt.Errorf("list secrets in project %d environment %q (page %d): %w", f.projectID, env, page, err)
-		}
-		for _, s := range body.Secrets {
-			if s.Name != name {
-				continue
-			}
-			if s.ID == 0 {
-				return 0, 0, fmt.Errorf("secret %q in environment %q: server returned an invalid id", name, env)
-			}
-			// Not ErrUpstreamGone: a scope the server contradicts is a broken answer,
-			// not proof the secret was removed, so the synced copy must not be wiped.
-			if s.ProjectID != f.projectID || s.EnvironmentID != envID {
-				return 0, 0, fmt.Errorf("secret %q in environment %q: server listed it under project %d environment %d, expected project %d environment %d",
-					name, env, s.ProjectID, s.EnvironmentID, f.projectID, envID)
-			}
-			// The server keeps (project, environment, name) unique among active secrets,
-			// so a name listed twice, on this page or another, is not an honest answer.
-			// Taking the first would read a secret the operator may not have meant;
-			// refuse instead, which means every page is read before a match is used.
-			if found != 0 {
-				return 0, 0, fmt.Errorf("secret %q in environment %q: listed more than once", name, env)
-			}
-			found = s.ID
-		}
-		if page >= body.TotalPages {
-			break
-		}
+	var body struct {
+		ID            uint   `json:"id"`
+		Name          string `json:"name"`
+		ProjectID     uint   `json:"project_id"`
+		EnvironmentID uint   `json:"environment_id"`
 	}
-	if found != 0 {
-		return found, envID, nil
+	if err := f.getJSON(ctx, "/api/v1/secrets/by-name?"+q.Encode(), &body); err != nil {
+		return 0, 0, fmt.Errorf("look up secret %q in project %d environment %q: %w", name, f.projectID, env, err)
 	}
-	return 0, 0, fmt.Errorf("secret %q not found in environment %q: %w", name, env, ErrUpstreamGone)
+	if body.ID == 0 {
+		return 0, 0, fmt.Errorf("secret %q in environment %q: server returned an invalid id", name, env)
+	}
+	if body.Name != name {
+		return 0, 0, fmt.Errorf("secret %q in environment %q: server answered for a differently named secret", name, env)
+	}
+	if body.ProjectID != f.projectID || body.EnvironmentID != envID {
+		return 0, 0, fmt.Errorf("secret %q in environment %q: server answered with project %d environment %d, expected project %d environment %d",
+			name, env, body.ProjectID, body.EnvironmentID, f.projectID, envID)
+	}
+	return body.ID, envID, nil
 }
 
 // resolveEnvironmentID resolves an environment NAME to its numeric id within this

@@ -29,8 +29,8 @@ func TestKeyorixFetcher_ServerFieldsNeverReachErrorText(t *testing.T) {
 					switch {
 					case strings.HasSuffix(r.URL.Path, "/environments"):
 						_, _ = w.Write([]byte(`{"data":{"environments":[{"ID":3,"Name":"prod"}]}}`))
-					case r.URL.Path == "/api/v1/secrets":
-						_, _ = w.Write([]byte(`{"data":{"secrets":[{"ID":7,"Name":"db","project_id":1,"environment_id":3}],"total_pages":1}}`))
+					case isByName(r):
+						_, _ = w.Write([]byte(`{"data":{"id":7,"name":"db","project_id":1,"environment_id":3}}`))
 					default:
 						_, _ = w.Write([]byte(valueBody))
 					}
