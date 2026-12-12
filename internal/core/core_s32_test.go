@@ -112,6 +112,11 @@ func TestApplyGroupMembershipChanges_RemoveAndAdd(t *testing.T) {
 	// owed (recorded, then appended and claimed), then the add, its row written in
 	// that transaction (fail closed).
 	ms.On("ListGroupMembers", mock.Anything, uint(10)).Return([]*models.User{{ID: 1}, {ID: 2}}, nil)
+	// The rows count the effective changes, read through the transaction per named
+	// user: user 1 is a member of group 10 (the removal deletes), user 3 is not (the
+	// add inserts).
+	ms.On("ListUserLiveGroupMemberships", mock.Anything, uint(1)).Return([]storage.UserGroupMembershipAt{{GroupID: 10}}, nil)
+	ms.On("ListUserLiveGroupMemberships", mock.Anything, uint(3)).Return([]storage.UserGroupMembershipAt{}, nil)
 	ms.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil)
 	ms.On("ClaimPendingAuditEvent", mock.Anything, mock.Anything).Return(true, nil).Maybe() // the mock assigns no pending id
 	ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
