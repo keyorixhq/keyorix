@@ -181,6 +181,7 @@ func TestRevokeOwnPAT(t *testing.T) {
 		c := NewKeyorixCore(ms)
 		ms.On("GetPersonalAccessTokenByID", ctx, uint(3)).Return(&models.PersonalAccessToken{ID: 3, UserID: 1, TokenHash: "hash-3"}, nil)
 		ms.On("RevokePersonalAccessToken", ctx, uint(3)).Return(nil)
+		ms.On("ListPersonalAccessTokensByUser", ctx, uint(1)).Return([]*models.PersonalAccessToken{{ID: 3, UserID: 1}}, nil)
 		hash, rerr := c.RevokeOwnPAT(ctx, 1, 3)
 		require.NoError(t, rerr)
 		assert.Equal(t, "hash-3", hash, "revoke returns the token hash for cache eviction")
