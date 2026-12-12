@@ -65,6 +65,8 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 		// deferred bookkeeping runs on the way out.
 		grpc.ChainUnaryInterceptor(
 			interceptors.RecoveryInterceptor(),
+			// F-066-1: the HTTP client-IP rule, before anything reads PeerIP.
+			interceptors.TrustedProxyInterceptor(cfg.Server.GRPC.TrustedProxies),
 			// Mints the request id every audit row written by the call is stamped with
 			// (docs/specs/audit-request-id.md); outside everything that can write one.
 			interceptors.RequestIDInterceptor(),
@@ -119,6 +121,7 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 		// folded into this reordering.
 		grpc.ChainStreamInterceptor(
 			interceptors.StreamRecoveryInterceptor(),
+			interceptors.StreamTrustedProxyInterceptor(cfg.Server.GRPC.TrustedProxies),
 			interceptors.StreamRequestIDInterceptor(),
 			interceptors.StreamLoggingInterceptor(),
 			interceptors.StreamAuthInterceptor(coreService, cfg.Security.RequireMFA),

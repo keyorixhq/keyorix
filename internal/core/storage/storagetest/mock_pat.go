@@ -93,3 +93,11 @@ func (m *MockStorage) ListExpiringPATs(ctx context.Context, cutoff time.Time) ([
 	}
 	return args.Get(0).([]models.PersonalAccessToken), args.Error(1)
 }
+
+func (m *MockStorage) LockPersonalAccessTokenForShare(ctx context.Context, id uint) (*models.PersonalAccessToken, error) {
+	args := m.Called(ctx, id)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*models.PersonalAccessToken), args.Error(1)
+}

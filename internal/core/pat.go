@@ -77,6 +77,13 @@ func (c *KeyorixCore) CreateOwnPAT(ctx context.Context, userID uint, name string
 	if expiresAt != nil && !expiresAt.After(c.now()) {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorValidation", nil), ErrPATExpiresInPast)
 	}
+	// F-042-1: a PAT minted by a request that a PAT authenticated is that PAT's
+	// child: it never outlives the parent (its expiry is capped at the parent's)
+	// and RevokeOwnPAT revokes it with the parent.
+	parentID, expiresAt, err := c.patParentFor(ctx, userID, expiresAt)
+	if err != nil {
+		return nil, err
+	}
 
 	scopesJSON, err := encodePATScopes(scopes)
 	if err != nil {
@@ -105,6 +112,7 @@ func (c *KeyorixCore) CreateOwnPAT(ctx context.Context, userID uint, name string
 		AllowedCIDRs:     cidrsJSON,
 		ExpiresAt:        expiresAt,
 		CreatedAt:        c.now().UTC(),
+		ParentPATID:      parentID,
 	}
 	// AUDIT-TX-2: the token and its pat.created row commit in ONE transaction,
 	// so a credential is never minted unaudited.
@@ -113,6 +121,9 @@ func (c *KeyorixCore) CreateOwnPAT(ctx context.Context, userID uint, name string
 		var err error
 		if created, err = tx.CreatePersonalAccessToken(ctx, pat); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+		}
+		if err := c.requireLivePATParentInTx(ctx, tx, created); err != nil {
+			return err
 		}
 		// Description never carries the raw token or its hash — only the id/name,
 		// same discipline as every other credential-creation audit event.
@@ -164,13 +175,16 @@ func (c *KeyorixCore) RevokeOwnPAT(ctx context.Context, userID, tokenID uint) (t
 	// AUDIT-TX-3: a revocation: never blocked or delayed by the audit log. Its row is
 	// owed from this transaction, and appended only after the token is evicted from
 	// the auth cache (the caller evicts too; this is idempotent).
+	var childHashes []string
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.RevokePersonalAccessToken(ctx, tokenID); err != nil {
 			return err
 		}
 		c.writeAuditEventFullOn(ctx, tgt, EventPATRevoked, actorPtr(userID), nil, nil, "",
 			fmt.Sprintf("user %d revoked PAT %d (%q)", userID, pat.ID, pat.Name))
-		return nil
+		var cerr error
+		childHashes, cerr = c.revokePATDescendantsOn(ctx, tx, tgt, userID, tokenID)
+		return cerr
 	})
 	if err != nil {
 		if errors.Is(err, storage.ErrPersonalAccessTokenNotFound) {
@@ -182,9 +196,112 @@ func (c *KeyorixCore) RevokeOwnPAT(ctx context.Context, userID, tokenID uint) (t
 		}
 		return "", err
 	}
-	c.invalidateTokenCache(pat.TokenHash)
+	c.invalidateTokenCache(append([]string{pat.TokenHash}, childHashes...)...)
 	settle()
 	return pat.TokenHash, nil
+}
+
+// ErrPATParentNotLive refuses a PAT mint whose authenticating (parent) PAT was
+// revoked or expired between authentication and the mint (F-042-1).
+var ErrPATParentNotLive = errors.New("the personal access token authenticating this request is no longer valid")
+
+// patParentFor resolves the PAT that authenticated ctx (WithCallingPAT) as the
+// parent of a PAT userID is minting: it returns the parent's id and the child's
+// expiry capped at the parent's. A session-authenticated request has no parent
+// and keeps expiresAt. Fails closed: a parent that is gone, revoked, expired or
+// owned by someone else refuses the mint.
+func (c *KeyorixCore) patParentFor(ctx context.Context, userID uint, expiresAt *time.Time) (*uint, *time.Time, error) {
+	pid := callingPATFromContext(ctx)
+	if pid == 0 {
+		return nil, expiresAt, nil
+	}
+	parent, err := c.storage.GetPersonalAccessTokenByID(ctx, pid)
+	if err != nil {
+		if isPositiveNotFound(err) {
+			return nil, nil, validationError(ErrPATParentNotLive)
+		}
+		return nil, nil, &storageReadFault{cause: err}
+	}
+	if parent.UserID != userID || parent.Revoked || (parent.ExpiresAt != nil && !parent.ExpiresAt.After(c.now())) {
+		return nil, nil, validationError(ErrPATParentNotLive)
+	}
+	if parent.ExpiresAt != nil && (expiresAt == nil || expiresAt.After(*parent.ExpiresAt)) {
+		capped := parent.ExpiresAt.UTC()
+		expiresAt = &capped
+	}
+	return &parent.ID, expiresAt, nil
+}
+
+// requireLivePATParentInTx re-reads child's parent on tx, after the child
+// insert, and refuses the mint if the parent is no longer live (F-042-1,
+// REVIEW-5444 MEDIUM-1). patParentFor's read runs before the transaction: a
+// RevokeOwnPAT that commits between that read and this insert sweeps the
+// parent's children without seeing this one, which would leave a live child of
+// a revoked parent. The read takes FOR SHARE on Postgres
+// (LockPersonalAccessTokenForShare), so a concurrent revocation either commits
+// first and is seen here, or waits for this commit and its sweep sees the child.
+func (c *KeyorixCore) requireLivePATParentInTx(ctx context.Context, tx storage.Storage, child *models.PersonalAccessToken) error {
+	if child.ParentPATID == nil {
+		return nil
+	}
+	parent, err := tx.LockPersonalAccessTokenForShare(ctx, *child.ParentPATID)
+	if err != nil {
+		if isPositiveNotFound(err) {
+			return validationError(ErrPATParentNotLive)
+		}
+		return &storageReadFault{cause: err}
+	}
+	if parent.UserID != child.UserID || parent.Revoked || (parent.ExpiresAt != nil && !parent.ExpiresAt.After(c.now())) {
+		return validationError(ErrPATParentNotLive)
+	}
+	// The cap was computed from the pre-transaction read; a parent whose expiry
+	// moved earlier since then refuses rather than minting a child that outlives it.
+	if parent.ExpiresAt != nil && (child.ExpiresAt == nil || child.ExpiresAt.After(*parent.ExpiresAt)) {
+		return validationError(ErrPATParentNotLive)
+	}
+	return nil
+}
+
+// revokePATDescendantsOn revokes, on tx, every unrevoked PAT of userID that
+// descends from rootID through ParentPATID (F-042-1), writes one pat.revoked row
+// naming them, and returns their hashes for cache eviction. A child always has
+// its parent's owner, so the owner's token list holds the whole tree.
+func (c *KeyorixCore) revokePATDescendantsOn(ctx context.Context, tx storage.Storage, tgt auditTarget, userID, rootID uint) ([]string, error) {
+	all, err := tx.ListPersonalAccessTokensByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	children := make(map[uint][]*models.PersonalAccessToken)
+	for _, p := range all {
+		if p.ParentPATID != nil {
+			children[*p.ParentPATID] = append(children[*p.ParentPATID], p)
+		}
+	}
+	var hashes []string
+	var ids []uint
+	seen := map[uint]bool{rootID: true}
+	for queue := []uint{rootID}; len(queue) > 0; queue = queue[1:] {
+		for _, ch := range children[queue[0]] {
+			if seen[ch.ID] {
+				continue
+			}
+			seen[ch.ID] = true
+			queue = append(queue, ch.ID)
+			if ch.Revoked {
+				continue
+			}
+			if err := tx.RevokePersonalAccessToken(ctx, ch.ID); err != nil && !errors.Is(err, storage.ErrPersonalAccessTokenNotFound) {
+				return nil, err
+			}
+			hashes = append(hashes, ch.TokenHash)
+			ids = append(ids, ch.ID)
+		}
+	}
+	if len(ids) > 0 {
+		c.writeAuditEventFullOn(ctx, tgt, EventPATRevoked, actorPtr(userID), nil, nil, "",
+			fmt.Sprintf("user %d revoked PAT %d; the PATs it minted were revoked with it: %v", userID, rootID, ids))
+	}
+	return hashes, nil
 }
 
 // ValidatePATToken resolves a raw PAT to its owning user, role names, any

@@ -281,8 +281,9 @@ session:
   # responses return `absolute_expires_at` when a ceiling is set.
   #
   # This file sets the 12h ceiling by default (#G37; set absolute_ttl to "" to
-  # restore the old unbounded-refresh behaviour) but keeps access_ttl at 24h, so an
-  # issued token stays valid until the ceiling. The recommended short-lived
+  # restore the old unbounded-refresh behaviour) but keeps access_ttl at 24h. An
+  # access window longer than the ceiling is cut to it, so a session ends 12h after
+  # login whatever access_ttl says. The recommended short-lived
   # configuration also shortens the access window:
   #   access_ttl: "30m"
   #   absolute_ttl: "12h"

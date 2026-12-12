@@ -34,3 +34,10 @@ func (hs *HookStore) LockMachineIdentityForUpdate(ctx context.Context, id uint) 
 	}
 	return hs.Storage.LockMachineIdentityForUpdate(ctx, id)
 }
+
+func (hs *HookStore) GetMachineIdentityCredentialByHash(ctx context.Context, hash string) (*models.MachineIdentityCredential, error) {
+	if hk := hs.h.GetMachineIdentityCredentialByHash; hk != nil {
+		return hk(hs.Storage, ctx, hash)
+	}
+	return hs.Storage.GetMachineIdentityCredentialByHash(ctx, hash)
+}

@@ -72,8 +72,8 @@ func miepAuthedRequest(srv *httptest.Server, method, path, token string, body []
 
 // TestTransitionMachineIdentity_EvictionPanicStillRevokesAndFailsClosed is the
 // deterministic regression test for the eviction-panic bug: it arms an
-// internal/faultstorage panic on ListMachineIdentityCredentials's first call (mirroring
-// the fuzz-found crasher exactly, not a synthetic stand-in), triggers a revoke through
+// internal/faultstorage panic on the post-commit ListMachineIdentityCredentials call
+// (mirroring the fuzz-found crasher exactly, not a synthetic stand-in), triggers a revoke through
 // the real HTTP handler, and asserts BOTH halves of the fix:
 //  1. The transition itself must still be reported as successful (200) — the panic
 //     happens strictly after the state-transition transaction has already committed, so
@@ -85,11 +85,14 @@ func miepAuthedRequest(srv *httptest.Server, method, path, token string, body []
 //     that would tell it panicked), so it must flush every machine-token cache entry
 //     rather than silently leaving this one live.
 func TestTransitionMachineIdentity_EvictionPanicStillRevokesAndFailsClosed(t *testing.T) {
+	// Call 1 is the in-transaction listing of the revoke cascade
+	// (revokeTokensIssuedByMachineOn, F-042-1); call 2 is the post-commit eviction
+	// lookup this test is about.
 	t.Run("panic", func(t *testing.T) {
-		miepRunEvictionFailureCase(t, func(faulty *faultstorage.FaultyStorage, _ *miepAlwaysFailCreds) {
+		miepRunEvictionFailureCase(t, false, func(faulty *faultstorage.FaultyStorage, _ *miepAlwaysFailCreds) {
 			faulty.Arm(&faultstorage.FaultSpec{
 				Method:  "ListMachineIdentityCredentials",
-				NthCall: 1,
+				NthCall: 2,
 				Kind:    faultstorage.KindPanic,
 				Err:     errors.New("fault-fuzz injected failure"),
 			})
@@ -98,14 +101,31 @@ func TestTransitionMachineIdentity_EvictionPanicStillRevokesAndFailsClosed(t *te
 	// Both the lookup and its one retry fail with an error (no panic): the
 	// non-recover() branch of evictMachineIdentityCacheOrFlush must flush too.
 	t.Run("persistent_error", func(t *testing.T) {
-		miepRunEvictionFailureCase(t, func(_ *faultstorage.FaultyStorage, creds *miepAlwaysFailCreds) {
+		miepRunEvictionFailureCase(t, false, func(_ *faultstorage.FaultyStorage, creds *miepAlwaysFailCreds) {
 			creds.fail.Store(true)
+		})
+	})
+	// A fault in the cascade's in-transaction listing fails the revoke closed: the
+	// whole transaction rolls back (identity UPDATE included), the caller gets an
+	// error, and nothing is half-revoked. A retry once storage recovers revokes the
+	// identity and its token is refused on the next request.
+	t.Run("in_tx_cascade_listing_error", func(t *testing.T) {
+		miepRunEvictionFailureCase(t, true, func(faulty *faultstorage.FaultyStorage, _ *miepAlwaysFailCreds) {
+			faulty.Arm(&faultstorage.FaultSpec{
+				Method:  "ListMachineIdentityCredentials",
+				NthCall: 1,
+				Kind:    faultstorage.KindError,
+				Err:     errors.New("fault-fuzz injected failure"),
+			})
 		})
 	})
 }
 
 // miepAlwaysFailCreds makes every ListMachineIdentityCredentials call fail once
-// armed, so the eviction lookup AND its retry both error.
+// armed, so the eviction lookup AND its retry both error. It only sees calls made
+// outside the transaction: WithTransaction is the embedded FaultyStorage's, which
+// hands its callback a transaction-scoped child, so the cascade's in-transaction
+// listing never reaches this override and the revoke itself commits.
 type miepAlwaysFailCreds struct {
 	corestorage.Storage
 	fail atomic.Bool
@@ -118,7 +138,10 @@ func (s *miepAlwaysFailCreds) ListMachineIdentityCredentials(ctx context.Context
 	return s.Storage.ListMachineIdentityCredentials(ctx, machineID)
 }
 
-func miepRunEvictionFailureCase(t *testing.T, arm func(*faultstorage.FaultyStorage, *miepAlwaysFailCreds)) {
+// miepRunEvictionFailureCase revokes a machine identity with the fault arm sets.
+// failsInTx says the fault hits inside the revoke transaction (the revoke must
+// fail and roll back) rather than after its commit (the revoke must succeed).
+func miepRunEvictionFailureCase(t *testing.T, failsInTx bool, arm func(*faultstorage.FaultyStorage, *miepAlwaysFailCreds)) {
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Cleanup(i18n.ResetForTesting)
 
@@ -209,6 +232,20 @@ func miepRunEvictionFailureCase(t *testing.T, arm func(*faultstorage.FaultyStora
 
 	revokePath := "/api/v1/projects/" + strconv.FormatUint(uint64(proj.ID), 10) + "/machine-identities/" + strconv.FormatUint(uint64(miID), 10)
 	status := miepAuthedRequest(srv, http.MethodPut, revokePath, adminSess.SessionToken, []byte(`{"action":"revoke"}`))
+
+	if failsInTx {
+		if status != http.StatusInternalServerError {
+			t.Errorf("revoke with a fault in its transaction: want 500, got %d", status)
+		}
+		mi, err := real.GetMachineIdentity(ctx, miID)
+		require.NoError(t, err)
+		require.Equal(t, core.MachineActive, mi.State, "the failed revoke must roll back the identity UPDATE")
+		if got := miepAuthedRequest(srv, http.MethodGet, probePath, token, nil); got != http.StatusOK {
+			t.Errorf("token of the identity whose revoke rolled back: want 200 (still active), got %d", got)
+		}
+		faulty.Arm(nil)
+		status = miepAuthedRequest(srv, http.MethodPut, revokePath, adminSess.SessionToken, []byte(`{"action":"revoke"}`))
+	}
 
 	// Half 1: the already-committed transition must NOT be reported as a failure.
 	if status != http.StatusOK {

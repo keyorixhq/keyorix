@@ -51,6 +51,10 @@ type UserContext struct {
 	// does, so it is not bypassable by switching transport.
 	SessionAuth bool `json:"-"`
 	MFAEnabled  bool `json:"-"`
+	// SessionSecondFactor: the login that minted this session verified a second
+	// factor on it (core.SessionAuthFacts.SecondFactor). enforceProjectMFA reads
+	// this, not MFAEnabled (F-037-1).
+	SessionSecondFactor bool `json:"-"`
 	// SessionID is the authenticating session's row id (nil unless SessionAuth
 	// is true) — a non-sensitive identifier, deliberately NOT the raw token or
 	// its hash, so a long-lived stream's periodic re-authorization (#G18,
@@ -369,6 +373,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 		sessionID      *uint
 		impersonatedBy *uint
 		setupOnly      bool
+		secondFactor   bool
 	)
 	if !viaPAT {
 		facts, err := coreService.ResolveSessionAuthFacts(ctx, user.ID, token, "grpc")
@@ -379,6 +384,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 		sessionID = &id
 		impersonatedBy = facts.ImpersonatedBy
 		setupOnly = facts.SetupOnly
+		secondFactor = facts.SecondFactor
 	}
 
 	viaSession := !viaPAT
@@ -432,6 +438,8 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 		SessionAuth: viaSession,
 		SessionID:   sessionID,
 		MFAEnabled:  user.MFAEnabled || user.WebAuthnEnabled,
+		// F-037-1: the per-project MFA policy reads the session's own second factor.
+		SessionSecondFactor: secondFactor,
 		// Carry the impersonation attribution so the interceptor can tag the request
 		// context (core.WithImpersonation) — audit parity with HTTP.
 		ImpersonatedBy: impersonatedBy,

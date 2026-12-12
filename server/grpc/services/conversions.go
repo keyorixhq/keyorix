@@ -208,7 +208,8 @@ func enforceProjectMFA(ctx context.Context, cs *core.KeyorixCore, actor *interce
 	if projectID == 0 || cs == nil || actor == nil {
 		return nil
 	}
-	if !actor.SessionAuth || actor.MFAEnabled {
+	// F-037-1: the session's own second factor, not the account's enrolment.
+	if !actor.SessionAuth || actor.SessionSecondFactor {
 		return nil
 	}
 	required, err := cs.ProjectRequiresMFA(ctx, projectID)
@@ -222,7 +223,7 @@ func enforceProjectMFA(ctx context.Context, cs *core.KeyorixCore, actor *interce
 	}
 	if required {
 		return status.Error(codes.PermissionDenied,
-			"this project requires multi-factor authentication; enrol a second factor to access it")
+			"this project requires multi-factor authentication; sign in with a second factor (enrol one first if you have none) to access it")
 	}
 	return nil
 }

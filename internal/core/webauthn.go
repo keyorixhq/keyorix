@@ -795,7 +795,7 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	// as a failed assertion, never a distinct 503 (the held slots stay counted). A
 	// panic in the insert is denied like its error (#3277, mintAuditedLoginSession).
 	uid := ch.UserID
-	session, err := c.mintAuditedLoginSession(ctx, ch.UserID, userAgent, ip, func(tgt auditTarget) {
+	session, err := c.mintAuditedSecondFactorSession(ctx, ch.UserID, userAgent, ip, func(tgt auditTarget) {
 		c.writeAuditEventFullOn(ctx, tgt, "webauthn.login_verified", &uid, nil, nil, ip,
 			fmt.Sprintf("user %s passed WebAuthn", wu.user.Username))
 	})
@@ -999,7 +999,7 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 	// mint failure (#5098). A panic in the insert is denied like its error
 	// (#3277, mintAuditedLoginSession).
 	uid := resolved.ID
-	session, err := c.mintAuditedLoginSession(ctx, resolved.ID, userAgent, ip, func(tgt auditTarget) {
+	session, err := c.mintAuditedSecondFactorSession(ctx, resolved.ID, userAgent, ip, func(tgt auditTarget) {
 		c.writeAuditEventFullOn(ctx, tgt, "webauthn.passwordless_login", &uid, nil, nil, ip,
 			fmt.Sprintf("user %s logged in passwordlessly via WebAuthn", resolved.Username))
 	})
