@@ -55,3 +55,20 @@ func serveByNameFromList(w http.ResponseWriter, r *http.Request, listJSON string
 	w.WriteHeader(st)
 	_, _ = w.Write([]byte(b))
 }
+
+// Bodies a 404 can carry. goneNotFoundBody is what the server answers for a secret that
+// does not exist for the caller (details.reason is the stable marker the fetcher
+// requires before it reads a 404 as "the secret is gone"); routerNotFoundBody is the
+// router's generic 404 for a path it has no route for (an older server, a proxy that
+// answers its own 404 in the API's shape).
+const (
+	goneNotFoundBody   = `{"success":false,"error":"NotFound","message":"Secret not found","code":404,"details":{"reason":"secret_not_found"}}`
+	routerNotFoundBody = `{"success":false,"error":"NotFound","message":"not found","code":404}`
+)
+
+// writeSecretGone404 answers the 404 a server sends for a secret that does not exist.
+func writeSecretGone404(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(goneNotFoundBody))
+}
