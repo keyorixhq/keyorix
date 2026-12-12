@@ -9,9 +9,12 @@
   config does not verify the server certificate, or a redis `skip_verify=true` / mongodb
   `tlsInsecure=true` DSN, is refused unless the operator allowed insecure transport, #4374,
   N1-T04; no soft period on save; a stored redis/mongodb one gets no soft period at issue either;
-  a redis `redis://` or mongodb DSN without TLS is refused the same way, with `netutil.Guard.RequireTLS`'s
-  own text as a validation error, DSN-SAVE-TAILS-2), a postgres/mysql DSN that names no host
-  (`dsn.CheckNamesHost`: a unix socket path counts as a host, DSN-SAVE-TAILS-2); it stores the DSN only encrypted, bound to the config's
+  a redis `redis://` or mongodb DSN without TLS is refused the same way, as a validation error
+  whose text names the option and the fix but no host, DSN-SAVE-TAILS-2), a postgres/mysql DSN
+  that names no host (`dsn.CheckNamesHost`, checked before the transport policy: a unix socket
+  path counts as a host, DSN-SAVE-TAILS-2); the API client gets both refusals' own text, HTTP 400
+  (`server/http/handlers` `TestDynamic_CreateConfig_SaveRefusalReachesClient`,
+  `TestDynamic_UpdateAdminDSN_SaveRefusalReachesClient`); it stores the DSN only encrypted, bound to the config's
   (id, project, environment), through the column-scoped `SetDynamicSecretConfigAdminDSN`; and
   no audit row, log line or error it produces carries the DSN. The replace commits in one
   transaction with its audit row, and while the config has an active or revoke_failed lease it

@@ -35,8 +35,8 @@ func TestRedisTransportWeakness(t *testing.T) {
 	}
 }
 
-// DSN-SAVE-TAILS-2: no TLS at all is reported with the strings connect's
-// netutil.Guard.RequireTLS names; rediss and mongodb+srv are not.
+// DSN-SAVE-TAILS-2: no TLS at all is reported (NoTLS), and its refusal names no
+// credential or host; rediss and mongodb+srv are not reported.
 func TestNoSQLTransportWeakness_Plaintext(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
