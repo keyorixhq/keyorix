@@ -43,7 +43,7 @@ func TestGroupRPCs_UntypedStorageTextDoesNotSteerClass(t *testing.T) {
 			_, err := svc.DeleteGroup(groupCtx(), &pb.DeleteGroupRequest{Id: gid})
 			return err
 		}},
-		"AddGroupMember": {"AddUserToGroupIfAbsent", codes.Internal, func() error {
+		"AddGroupMember": {"AddUserToGroup", codes.Internal, func() error {
 			_, err := svc.AddGroupMember(groupCtx(), &pb.GroupMemberRequest{GroupId: gid, UserId: 2})
 			return err
 		}},

@@ -322,7 +322,7 @@ func TestFoldHandlers_Item3_TextMatchFamilies(t *testing.T) {
 			h.AddGroupMember(w, suReq(http.MethodPost, `{"user_id":`+suID(fw.admin.ID)+`}`, map[string]string{"id": groupID}))
 			return w
 		}
-		fw.armFault("AddUserToGroupIfAbsent", 1, errFoldDriver)
+		fw.armFault("AddUserToGroup", 1, errFoldDriver)
 		requireNot404Fault(t, add(suID(g.ID)), false, "AddUserToGroup fault")
 		require.True(t, fw.faulty.Fired())
 		fw.faulty.Arm(nil)

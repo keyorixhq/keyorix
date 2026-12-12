@@ -112,6 +112,8 @@ func TestCompleteSAML_FailedGroupRemovalRefusesTheLogin(t *testing.T) {
 	// the removal reaches storage — where it fails.
 	store.On("ListAdminBypassRoleIDs", mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("ListGroupRoleAssignments", mock.Anything, mock.Anything).Return([]storage.RoleAssignment{}, nil).Maybe()
+	store.On("GetGroup", mock.Anything, uint(42)).Return(&models.Group{ID: 42, Name: "idp-admins"}, nil).Maybe()
+	store.On("ListUserLiveGroupMemberships", mock.Anything, uint(7)).Return([]storage.UserGroupMembershipAt{{GroupID: 41}, {GroupID: 42}}, nil).Maybe()
 	store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(42), uint(0)).Return(errors.New("injected: removal failed"))
 
 	session, err := postACS(t, c)
@@ -212,14 +214,16 @@ func TestCompleteSAML_ReconcileRemovesAsWellAsAdds(t *testing.T) {
 	store.On("ListAdminBypassRoleIDs", mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("ListGroupRoleAssignments", mock.Anything, mock.Anything).Return([]storage.RoleAssignment{}, nil).Maybe()
 	store.On("ListGroupRoles", mock.Anything, mock.Anything).Return([]*models.Role{}, nil).Maybe()
-	store.On("AddUserToGroupIfAbsent", mock.Anything, uint(7), uint(41), uint(0)).Return(true, nil)
+	store.On("ListUserLiveGroupMemberships", mock.Anything, uint(7)).Return([]storage.UserGroupMembershipAt{{GroupID: 42}}, nil)
+	store.On("AddUserToGroup", mock.Anything, uint(7), uint(41), uint(0)).Return(nil)
+	store.On("GetGroup", mock.Anything, uint(42)).Return(&models.Group{ID: 42, Name: "contractors"}, nil)
 	store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(42), uint(0)).Return(nil)
 	store.On("CreateSession", mock.Anything, mock.Anything).Return(&models.Session{ID: 1, UserID: 7, SessionToken: "tok"}, nil)
 
 	_, err := postACS(t, c)
 	require.NoError(t, err)
 
-	store.AssertCalled(t, "AddUserToGroupIfAbsent", mock.Anything, uint(7), uint(41), uint(0))
+	store.AssertCalled(t, "AddUserToGroup", mock.Anything, uint(7), uint(41), uint(0))
 	store.AssertCalled(t, "RemoveUserFromGroup", mock.Anything, uint(7), uint(42), uint(0))
 }
 
@@ -244,7 +248,9 @@ func TestCompleteSAML_RolesDerivedOnlyFromTheValidatedAssertion(t *testing.T) {
 	store.On("GetUserGroups", mock.Anything, uint(7)).Return([]*models.Group{{ID: 42, Name: "contractors"}}, nil)
 	store.On("ListAdminBypassRoleIDs", mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("ListGroupRoleAssignments", mock.Anything, mock.Anything).Return([]storage.RoleAssignment{}, nil).Maybe()
-	store.On("AddUserToGroupIfAbsent", mock.Anything, uint(7), uint(41), uint(0)).Return(true, nil)
+	store.On("ListUserLiveGroupMemberships", mock.Anything, uint(7)).Return([]storage.UserGroupMembershipAt{{GroupID: 42}}, nil)
+	store.On("AddUserToGroup", mock.Anything, uint(7), uint(41), uint(0)).Return(nil)
+	store.On("GetGroup", mock.Anything, uint(42)).Return(&models.Group{ID: 42, Name: "contractors"}, nil)
 	store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(42), uint(0)).Return(nil)
 	// The user currently holds neither mapped role, so nothing is revoked and
 	// only the ASSERTED mapping may be granted.

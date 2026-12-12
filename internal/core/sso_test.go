@@ -490,8 +490,9 @@ func TestSyncSSOGroups(t *testing.T) {
 		// Native groups: admins(1), devs(2), ops(3). User currently in devs(2), ops(3).
 		store.On("ListGroups", mock.Anything).Return([]*models.Group{{ID: 1, Name: "admins"}, {ID: 2, Name: "devs"}, {ID: 3, Name: "ops"}}, nil)
 		store.On("GetUserGroups", mock.Anything, uint(7)).Return([]*models.Group{{ID: 2, Name: "devs"}, {ID: 3, Name: "ops"}}, nil)
-		store.On("AddUserToGroupIfAbsent", mock.Anything, uint(7), uint(1), uint(0)).Return(true, nil) // admins: asserted, not current → add (global)
-		store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(3), uint(0)).Return(nil)          // ops: current, not asserted → remove (global)
+		store.On("ListUserLiveGroupMemberships", mock.Anything, uint(7)).Return([]storage.UserGroupMembershipAt{{GroupID: 2}, {GroupID: 3}}, nil)
+		store.On("AddUserToGroup", mock.Anything, uint(7), uint(1), uint(0)).Return(nil)      // admins: asserted, not current → add (global)
+		store.On("RemoveUserFromGroup", mock.Anything, uint(7), uint(3), uint(0)).Return(nil) // ops: current, not asserted → remove (global)
 		store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 		// FIX-2: removals now route through the guarded RemoveUserFromGroupGlobal
 		// (guardLastGlobalAdminMembership, guardLastProjectAdminGroupMembership)
@@ -509,14 +510,17 @@ func TestSyncSSOGroups(t *testing.T) {
 		// The membership audit events now name the user and group (audit_refs.go);
 		// an unreadable name degrades to the bare id, which is all this test needs.
 		store.On("GetUser", mock.Anything, mock.Anything).Return(nil, assert.AnError).Maybe()
+		// The removal reads group 3 through its transaction to find the membership it
+		// deletes (groupMembershipAbsentOn); registered first so it wins over the catch-all.
+		store.On("GetGroup", mock.Anything, uint(3)).Return(&models.Group{ID: 3, Name: "ops"}, nil)
 		store.On("GetGroup", mock.Anything, mock.Anything).Return(nil, assert.AnError).Maybe()
 
 		require.NoError(t, c.syncSSOGroups(context.Background(), p, 7, raw, ""))
 
-		store.AssertCalled(t, "AddUserToGroupIfAbsent", mock.Anything, uint(7), uint(1), uint(0))
+		store.AssertCalled(t, "AddUserToGroup", mock.Anything, uint(7), uint(1), uint(0))
 		store.AssertCalled(t, "RemoveUserFromGroup", mock.Anything, uint(7), uint(3), uint(0))
 		// devs(2) already a member and still asserted → untouched.
-		store.AssertNotCalled(t, "AddUserToGroupIfAbsent", mock.Anything, uint(7), uint(2), uint(0))
+		store.AssertNotCalled(t, "AddUserToGroup", mock.Anything, uint(7), uint(2), uint(0))
 		store.AssertNotCalled(t, "RemoveUserFromGroup", mock.Anything, uint(7), uint(2), uint(0))
 	})
 
@@ -528,7 +532,7 @@ func TestSyncSSOGroups(t *testing.T) {
 		store.On("GetUserGroups", mock.Anything, uint(7)).Return([]*models.Group{}, nil)
 
 		require.NoError(t, c.syncSSOGroups(context.Background(), p, 7, raw, ""))
-		store.AssertNotCalled(t, "AddUserToGroupIfAbsent", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		store.AssertNotCalled(t, "AddUserToGroup", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("absent groups claim → no-op (never touches memberships)", func(t *testing.T) {
@@ -887,7 +891,7 @@ func TestCompleteSSO_LockedAccountSkipsGroupRoleSync(t *testing.T) {
 	store.AssertNotCalled(t, "ListGroups", mock.Anything)
 	store.AssertNotCalled(t, "GetUserGroups", mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "GetUserRoles", mock.Anything, mock.Anything)
-	store.AssertNotCalled(t, "AddUserToGroupIfAbsent", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	store.AssertNotCalled(t, "AddUserToGroup", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "AssignRole", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "LogAuditEvent", mock.Anything, mock.Anything)
 	store.AssertNotCalled(t, "CreateSession", mock.Anything, mock.Anything)

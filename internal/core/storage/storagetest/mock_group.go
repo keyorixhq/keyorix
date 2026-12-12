@@ -77,11 +77,6 @@ func (m *MockStorage) AddUserToGroup(ctx context.Context, userID, groupID, proje
 	return args.Error(0)
 }
 
-func (m *MockStorage) AddUserToGroupIfAbsent(ctx context.Context, userID, groupID, projectID uint) (bool, error) {
-	args := m.Called(ctx, userID, groupID, projectID)
-	return args.Bool(0), args.Error(1)
-}
-
 func (m *MockStorage) RemoveUserFromGroup(ctx context.Context, userID, groupID, projectID uint) error {
 	return m.Called(ctx, userID, groupID, projectID).Error(0)
 }

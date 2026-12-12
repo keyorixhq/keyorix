@@ -4,7 +4,7 @@
 //
 //	DeleteUser, RestoreUser, ListUsers, GetUserGroups,
 //	CreateGroup, GetGroup, UpdateGroupFields, DeleteGroup, ListGroups,
-//	AddUserToGroup, AddUserToGroupIfAbsent, RemoveUserFromGroup, ListGroupMembers.
+//	AddUserToGroup, RemoveUserFromGroup, ListGroupMembers.
 //
 // All operations use direct GORM queries.
 // For the remote (HTTP) equivalent see remote_users.go.
@@ -298,7 +298,7 @@ func (ls *LocalStorage) SetAccountState(ctx context.Context, id uint, state stri
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -354,7 +354,7 @@ func (ls *LocalStorage) SetPasswordHash(ctx context.Context, id uint, hash strin
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -371,7 +371,7 @@ func (ls *LocalStorage) SetOneTimePasswordExpiry(ctx context.Context, id uint, e
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -390,7 +390,7 @@ func (ls *LocalStorage) UpdateLoginLockoutState(ctx context.Context, id uint, at
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -439,7 +439,7 @@ func (ls *LocalStorage) DeleteUser(ctx context.Context, id uint) error {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorUserNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 	return nil
 }
@@ -684,38 +684,27 @@ func (ls *LocalStorage) ListGroupsPage(ctx context.Context, offset, pageSize int
 // (existing (userID, groupID, projectID) membership is a no-op). projectID=0
 // creates a global membership that applies in every project context.
 func (ls *LocalStorage) AddUserToGroup(ctx context.Context, userID, groupID, projectID uint) error {
-	_, err := ls.AddUserToGroupIfAbsent(ctx, userID, groupID, projectID)
-	return err
-}
-
-// AddUserToGroupIfAbsent is AddUserToGroup reporting whether it inserted the
-// membership row: added is false when the (userID, groupID, projectID) row
-// already existed. The insert is ON CONFLICT DO NOTHING on the primary key, so
-// a concurrent insert of the same row that the existence read missed is
-// reported as not added rather than aborting a Postgres transaction.
-func (ls *LocalStorage) AddUserToGroupIfAbsent(ctx context.Context, userID, groupID, projectID uint) (bool, error) {
 	if _, err := ls.GetUser(ctx, userID); err != nil {
-		return false, err
+		return err
 	}
 	if _, err := ls.GetGroup(ctx, groupID); err != nil {
-		return false, err
+		return err
 	}
 	var existing models.UserGroup
 	err := ls.db.WithContext(ctx).
 		Where("user_id = ? AND group_id = ? AND project_id = ?", userID, groupID, projectID).
 		First(&existing).Error
 	if err == nil {
-		return false, nil // already a member with this scope
+		return nil // already a member with this scope
 	}
 	if err != gorm.ErrRecordNotFound {
-		return false, fmt.Errorf("%s: %w", i18n.T("ErrorInternalServer", nil), err)
+		return fmt.Errorf("%s: %w", i18n.T("ErrorInternalServer", nil), err)
 	}
 	ug := models.UserGroup{UserID: userID, GroupID: groupID, ProjectID: projectID}
-	res := ls.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&ug)
-	if res.Error != nil {
-		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
+	if err := ls.db.WithContext(ctx).Create(&ug).Error; err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
-	return res.RowsAffected == 1, nil
+	return nil
 }
 
 // RemoveUserFromGroup removes the (userID, groupID, projectID) membership row.
