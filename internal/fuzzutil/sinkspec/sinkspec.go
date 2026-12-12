@@ -29,6 +29,7 @@ package sinkspec
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -108,14 +109,7 @@ func (s Spec) Violates(in Input) []Violation {
 		if !declared {
 			continue
 		}
-		ok := false
-		for _, a := range allowed {
-			if a == val {
-				ok = true
-				break
-			}
-		}
-		if !ok {
+		if !slices.Contains(allowed, val) {
 			v = append(v, Violation{"enum", fmt.Sprintf("field %s holds a value outside its %d permitted values", path, len(allowed))})
 		}
 	}

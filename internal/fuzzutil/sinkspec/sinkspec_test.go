@@ -113,18 +113,16 @@ func TestExcuseDependsOnTheDeclaration(t *testing.T) {
 // holds a message. This pins the signature so a later "excuse if the error says X"
 // parameter turns the test red.
 func TestClassifyHasNoErrorTextParameter(t *testing.T) {
-	m, _ := reflect.TypeOf(Spec{}).MethodByName("Classify")
-	if m.Type.NumIn() != 3 || m.Type.In(1) != reflect.TypeOf(Input{}) || m.Type.In(2) != reflect.TypeOf(true) {
+	m, _ := reflect.TypeFor[Spec]().MethodByName("Classify")
+	if m.Type.NumIn() != 3 || m.Type.In(1) != reflect.TypeFor[Input]() || m.Type.In(2) != reflect.TypeFor[bool]() {
 		t.Fatalf("Classify signature changed: %v", m.Type)
 	}
-	errT := reflect.TypeOf((*error)(nil)).Elem()
-	st := reflect.TypeOf(Spec{})
-	for i := 0; i < st.NumField(); i++ {
-		f := st.Field(i)
+	errT := reflect.TypeFor[error]()
+	for f := range reflect.TypeFor[Spec]().Fields() {
 		if f.Type.Kind() == reflect.Func {
 			// the only functions are predicates and the Real validator; none may take an error or return a spec
-			for j := 0; j < f.Type.NumIn(); j++ {
-				if f.Type.In(j).Implements(errT) {
+			for in := range f.Type.Ins() {
+				if in.Implements(errT) {
 					t.Errorf("Spec.%s takes an error", f.Name)
 				}
 			}
