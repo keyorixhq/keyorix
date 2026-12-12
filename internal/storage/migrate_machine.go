@@ -77,10 +77,11 @@ func createMachineIdentityCredentials(db *gorm.DB, exec func(string) error, mach
 			return err
 		}
 		// F-042-1: the issuing machine credential of a peer-issued token; NULL on
-		// existing rows = issued by a user.
-		if !columnExists(db, "machine_identity_credentials", "issued_by_credential_id") {
-			if err := exec("ALTER TABLE machine_identity_credentials ADD COLUMN issued_by_credential_id INTEGER"); err != nil {
-				return err
+		// existing rows = issued by a user. Added from the model so the column type
+		// matches a fresh install (bigint on Postgres, INTEGER on SQLite).
+		if !db.Migrator().HasColumn(&models.MachineIdentityCredential{}, "IssuedByCredentialID") {
+			if err := db.Migrator().AddColumn(&models.MachineIdentityCredential{}, "IssuedByCredentialID"); err != nil {
+				return fmt.Errorf("failed to add machine_identity_credentials.issued_by_credential_id column: %w", err)
 			}
 		}
 		if err := exec("CREATE INDEX IF NOT EXISTS idx_machine_identity_credentials_issued_by_credential_id ON machine_identity_credentials (issued_by_credential_id)"); err != nil {

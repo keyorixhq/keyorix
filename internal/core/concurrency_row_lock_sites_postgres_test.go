@@ -110,7 +110,10 @@ func TestConcurrency_TransitionMachineIdentity_MultiInstancePostgres_RevokedIsTe
 	dsn := pgIsolatedSchemaDSN(t, base)
 
 	setupDB := pgOpen(t, dsn)
-	require.NoError(t, setupDB.AutoMigrate(&models.MachineIdentity{}))
+	// Revoking also sweeps the credentials' issued peer tokens in the same
+	// transaction (F-042-1), so those tables, and the owed-audit queue, must exist.
+	require.NoError(t, setupDB.AutoMigrate(&models.MachineIdentity{}, &models.MachineIdentityCredential{},
+		&models.PersonalAccessToken{}, &models.AuditEvent{}, &models.PendingAuditEvent{}))
 	require.NoError(t, setupDB.Create(&models.MachineIdentity{
 		ID: 1, ProjectID: 1, Name: "ci-runner", State: MachineSuspended,
 	}).Error)
