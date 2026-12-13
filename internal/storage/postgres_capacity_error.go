@@ -80,6 +80,29 @@ func (c capacityConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	return conn, nil
 }
 
+// capacityConnectTracer is the pgxpool counterpart of capacityConnector: pgxpool
+// dials through pgx.ConnectConfig, not a driver.Connector, so the connect-end
+// hook of the config's Tracer is where the native read pool sees the server's
+// 53300. It counts and logs exactly as the database/sql path does; the error
+// still reaches the caller unchanged.
+type capacityConnectTracer struct{}
+
+// ConnConfig.Tracer is typed pgx.QueryTracer and pgx finds the ConnectTracer by
+// type assertion, so the query hooks exist only to satisfy the type and do nothing.
+func (capacityConnectTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (capacityConnectTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (capacityConnectTracer) TraceConnectStart(ctx context.Context, _ pgx.TraceConnectStartData) context.Context {
+	return ctx
+}
+
+func (capacityConnectTracer) TraceConnectEnd(_ context.Context, data pgx.TraceConnectEndData) {
+	_ = classifyPostgresCapacityError(data.Err)
+}
+
 // openClassifiedSQLDB is stdlib.OpenDB with the connector wrapped by
 // capacityConnector.
 func openClassifiedSQLDB(cc pgx.ConnConfig, opts ...stdlib.OptionOpenDB) *sql.DB {
