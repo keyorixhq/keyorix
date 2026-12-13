@@ -1,2 +1,0 @@
-### Testing
-- **Docs can no longer say the audit log has no purge job while the route exists.** `TestNoDocClaimsAuditLogHasNoPurgeWhileRouteExists` (`internal/docsdrift`) fails when SECURITY.md, README.md, QUICK_START.md or a non-ADR page under `docs/` says there is "no purge job" (or a dated or planned audit purge) for the audit log while `POST /api/v1/admin/jobs/purge-audit-logs` is registered. The wording itself was corrected earlier in fba51d3f7 (PILOT-DOCS-HONESTY-1).

@@ -1,6 +1,0 @@
-### Security
-- **The stale-KEK start-up refusal now also says not to roll back the key Secret.** A replica refused because its KEK is not the database's (the KEK epoch fence for a replica that missed `admin encryption rotate-kek`) now adds that on Kubernetes the key Secret and the master passphrase Secret must be updated to the current key set, not rolled back to the pre-rotation ones (a `helm rollback` across a KEK change is refused the same way).
-
-### Testing
-- **`scripts/pg-migration-proof/multireplica.sh` step 5 asserts the KEK epoch refusal.** A replica started on the pre-`rotate-kek` key files and the old passphrase must exit at start with the refusal, before any audit checkpoint or verification state is written, and `audit verify --full` on the rotated replica must stay VALID; either failing now fails the walk (it was a FINDING row before the fence existed, #4992).
-- **`scripts/migrate/sqlite-to-pg-kek-tamper-check.sh` runs the server's own `keyorix audit verify --full` on the PostgreSQL target**, after the move and again after a new write, besides the offline `admin verify-audit`; the server-side check also reads the signed verification state that the rotated KEK's audit key carries over.

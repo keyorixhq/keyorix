@@ -24,6 +24,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -188,6 +189,12 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("admin restore does not support storage type %q", cfg.Storage.Type)
 	}
 
+	if !restoreRecover {
+		if err := refuseQuestionMarkSQLitePath(cfg); err != nil {
+			return err
+		}
+	}
+
 	// Before the lock: the lock file is created beside the database, so an
 	// --anchor-dir equal to the database directory must be refused first.
 	if !restoreRecover {
@@ -240,6 +247,21 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 		return recordRestoreRefusal(cfg, restoreRefusalFormatVersion, fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
 			version, backupfmt.FormatVersion))
 	}
+}
+
+// refuseQuestionMarkSQLitePath refuses a SQLite restore whose configured
+// database path holds a '?'. The server opens a plain path only up to the '?'
+// (the rest is DSN parameters), while restore's checks and renames use the
+// whole string: the checks found no file, and the "staged" database, opened
+// through the server's own code, was the live one.
+func refuseQuestionMarkSQLitePath(cfg *config.Config) error {
+	if isPostgresStorage(cfg) || !strings.Contains(cfg.Storage.Database.Path, "?") {
+		return nil
+	}
+	return fmt.Errorf("admin restore: storage.database.path %q holds a '?': the server reads everything from the '?' on as "+
+		"connection parameters, so restore cannot tell which file it would replace (nothing was changed). Set "+
+		"storage.database.path to the database file's own path (the part before the '?'; move or rename the file first "+
+		"if its real name holds a '?') and run the restore again", cfg.Storage.Database.Path)
 }
 
 // peekFormatVersion reads just enough of the archive (its first tar entry,
@@ -1232,9 +1254,9 @@ func destinationEventsNewerThan(dbPath string, archiveHead int64) (int64, error)
 	if info.Size() == 0 {
 		return 0, nil
 	}
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
+	db, err := openExistingSQLiteReadOnly(dbPath)
 	if err != nil {
-		return 0, fmt.Errorf("open %q read-only: %w", dbPath, err)
+		return 0, err
 	}
 	defer db.Close() //nolint:errcheck
 	var n int64
@@ -1253,10 +1275,24 @@ func destinationEventsNewerThan(dbPath string, archiveHead int64) (int64, error)
 	return n, nil
 }
 
+// sqliteReadOnlyURI is the mode=ro "file:" URI of the file literally at path.
+// The path is percent-escaped: unescaped, "#" or "?" ended it early (and
+// dropped mode=ro, so SQLite created an empty database at the shorter path)
+// and "%41" was decoded, so restore's checks read a different file than the
+// one they were about to replace.
+func sqliteReadOnlyURI(path string) string {
+	escaped := (&url.URL{Path: path}).EscapedPath()
+	if strings.HasPrefix(escaped, "//") {
+		escaped = "//" + escaped // an empty authority, or SQLite reads one from the path
+	}
+	return (&url.URL{Scheme: "file", Opaque: escaped, RawQuery: "mode=ro"}).String()
+}
+
 // openExistingSQLiteReadOnly opens the restore target's existing SQLite
 // database read-only (mode=ro), for the checks restore runs before it writes.
+// Every such check must open through here.
 func openExistingSQLiteReadOnly(dbPath string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
+	db, err := sql.Open("sqlite", sqliteReadOnlyURI(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("open %q read-only: %w", dbPath, err)
 	}

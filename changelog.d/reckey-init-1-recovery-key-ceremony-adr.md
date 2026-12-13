@@ -1,3 +1,0 @@
-### Documentation
-
-- ADR-108 Amendment 1 (proposed): the admin recovery key is created at install on a terminal only, shown once with the storage rules, saved optionally as a printable recovery sheet (0600, outside the data directory, read back), and stored only after the operator types back one group of it; without a terminal it is never printed and goes only to `--recovery-key-file`. The storage rules for the key in `docs/SELF_HOSTING.md`, `QUICK_START.md` and `docs/operator/j5-lost-admin.md` now use the same four lines, and `docs/SELF_HOSTING.md` notes that a container log keeps what `docker compose run` prints.

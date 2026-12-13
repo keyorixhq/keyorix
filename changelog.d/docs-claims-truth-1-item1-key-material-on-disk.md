@@ -1,2 +1,0 @@
-### Documentation
-- **SECURITY.md no longer says "no plaintext key material is ever written to disk".** It now states the exact guarantee (the server's own key files are wrapped or non-secret, mode 0600) and names the operator-requested exceptions with their file modes: `shamir-split --out-dir` shares, the `recovery-key rotate --recovery-key-file` sheet, the `audit export-checkpoint-key` output, and the operator-supplied `file` key provider.

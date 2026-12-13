@@ -1,2 +1,0 @@
-### Deprecated
-- **Four config keys no code reads now warn at start-up** (removed after one minor release): `client.endpoint`, `client.timeout`, `client.auth.type` (the deleted thick CLI's settings; `client.auth.api_key` is still read and stays) and `audit.checkpoint_notary.type` (RFC 3161 is the only kind). A config that sets them still loads. See `docs/upgrading.d/deprecated-client-and-notary-type-keys.md`.
