@@ -123,7 +123,8 @@ func TestListSecrets_LargePageClamped_S38(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// TestListSecrets_FilterParams_S38 exercises all optional query parameters in one request.
+// TestListSecrets_FilterParams_S38 exercises all optional query parameters in one request
+// (include_deleted is not one: it is refused, see TestListSecrets_IncludeDeleted_S13).
 // Note: project_id/environment_id are omitted here to avoid the scope-auth check
 // (user 1 has no role grants); those URL params are covered by TestListSecrets_ScopeFilter_403_S38.
 func TestListSecrets_FilterParams_S38(t *testing.T) {
@@ -131,7 +132,7 @@ func TestListSecrets_FilterParams_S38(t *testing.T) {
 	h, _ := freshListFixtureS38(t)
 	req := withUserCtxS38(
 		httptest.NewRequest(http.MethodGet,
-			"/api/v1/secrets?search=foo&include_deleted=true&show_owned_only=true"+
+			"/api/v1/secrets?search=foo&show_owned_only=true"+
 				"&show_shared_only=true&permission=secrets.read&type=static"+
 				"&classification=internal&tag=env:prod&tag=team:platform"+
 				"&sort_by=name&sort_order=asc",

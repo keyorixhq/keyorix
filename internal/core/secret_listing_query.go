@@ -1076,7 +1076,6 @@ func (c *KeyorixCore) convertToStorageFilter(filter *models.SecretListFilter) *s
 		CreatedBy:      filter.CreatedBy,
 		ProjectID:      filter.ProjectID,
 		EnvironmentID:  filter.EnvironmentID,
-		IncludeDeleted: filter.IncludeDeleted,
 		ParentID:       filter.ParentID,
 		FolderOnly:     filter.FolderOnly,
 	}

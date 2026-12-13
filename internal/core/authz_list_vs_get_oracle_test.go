@@ -14,11 +14,12 @@ import (
 )
 
 // LIST-VS-GET oracle. The contract it checks is INV-CORE-46 corollary (e)
-// (internal/core/INVARIANTS.md; known gaps #5286, #5287, #5288):
+// (internal/core/INVARIANTS.md):
 //
 //  1. Safety: a secret in a user's list is one GET allows them to read. The one named
 //     exception is a secret the user holds a write ACL on (listed so a writer can find
-//     what they may update, though GET refuses to read it).
+//     what they may update, though GET refuses to read it). A soft-deleted secret is
+//     never listed, write ACL or not: the recycle bin is its only list (#5286).
 //  2. Discoverability: a secret GET allows is in the list for a caller with no role
 //     scope (tier 3). For a caller with role scopes (tier 1/2) the documented gap
 //     stays: ownership, shares and ACLs outside the scopes are not listed; a secret
@@ -44,12 +45,20 @@ type lvgObs struct {
 	// coreOnly: core GET allows but the route gate refuses (an owner with no role,
 	// share or ACL grant: the gate has no owner term). Not gettable, so not listed.
 	coreOnly bool
+	// deleted: the secret is soft-deleted. It is listed only by the recycle bin, never
+	// by a listing, whatever grant the user still holds on the row (#5286).
+	deleted bool
+	// listedBeforeDelete: a deleted secret this user listed while it was live, so the
+	// grant that would list it is exercised.
+	listedBeforeDelete bool
 }
 
 func lvgViolations(obs []lvgObs) []string {
 	var out []string
 	for _, o := range obs {
 		switch {
+		case o.listed && o.deleted:
+			out = append(out, fmt.Sprintf("LEAK %s lists %q, a soft-deleted secret (the recycle bin is the only list of those)", o.user, o.secret))
 		case o.listed && !o.gettable && !o.aclWrite:
 			out = append(out, fmt.Sprintf("LEAK %s lists %q but GET refuses", o.user, o.secret))
 		case o.gettable && !o.listed && o.tier3:
@@ -65,13 +74,14 @@ func lvgViolations(obs []lvgObs) []string {
 // lvgCovered reports whether obs exercise what the oracle is about: a world that lists
 // nothing, or only has role-scoped callers, would pass vacuously.
 func lvgCovered(obs []lvgObs) error {
-	var listedOK, tier3, tier3Listed, roleGettable, coreOnly bool
+	var listedOK, tier3, tier3Listed, roleGettable, coreOnly, deletedHeld bool
 	for _, o := range obs {
 		listedOK = listedOK || (o.listed && o.gettable)
 		tier3 = tier3 || o.tier3
 		tier3Listed = tier3Listed || (o.tier3 && o.listed)
 		roleGettable = roleGettable || (!o.tier3 && o.gettable && o.roleAllows)
 		coreOnly = coreOnly || o.coreOnly
+		deletedHeld = deletedHeld || (o.deleted && o.listedBeforeDelete && o.tier3)
 	}
 	switch {
 	case len(obs) < 1000:
@@ -84,6 +94,8 @@ func lvgCovered(obs []lvgObs) error {
 		return fmt.Errorf("no role-scope caller can GET a secret through the role")
 	case !coreOnly:
 		return fmt.Errorf("no owner is refused by the gate while core GET allows: the owner term is not exercised")
+	case !deletedHeld:
+		return fmt.Errorf("no tier-3 caller listed a secret before it was soft-deleted: the deleted case is not exercised")
 	}
 	return nil
 }
@@ -106,6 +118,28 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 	targetByID := map[uint]*models.SecretNode{}
 	for _, s := range sw.targets {
 		targetByID[s.ID] = s
+	}
+	// Soft-delete every fifth secret with its shares, ACLs and owner left in place (a
+	// raw soft delete keeps more grants than DeleteSecret does): no listing may carry
+	// it. What each user listed while it was live is recorded first, so the case is
+	// shown to bite (#5286).
+	deleted := map[uint]bool{}
+	for i, s := range sw.targets {
+		if s.IsSecret && !lvgSyntheticParent(s.Name) && i%5 == 0 {
+			deleted[s.ID] = true
+		}
+	}
+	listedLive := map[uint]map[uint]bool{}
+	for _, u := range sw.users {
+		resp, err := c.ListReadableSecrets(ctx, u.id, u.id, &models.SecretListFilter{Page: 1, PageSize: 5000})
+		require.NoError(t, err, u.label)
+		listedLive[u.id] = map[uint]bool{}
+		for _, s := range resp.Secrets {
+			listedLive[u.id][s.ID] = deleted[s.ID]
+		}
+	}
+	for id := range deleted {
+		require.NoError(t, db.Delete(&models.SecretNode{}, id).Error)
 	}
 
 	var obs []lvgObs
@@ -135,11 +169,17 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 			_, gerr := c.GetSecretWithPermissionCheck(ctx, s.ID, u.id)
 			// HTTP and gRPC GET run the route gate first, then the core read.
 			gate, aerr2 := c.AuthorizeSecret(ctx, u.id, s.ID, permSecretsRead)
+			if deleted[s.ID] {
+				// The gate answers "not found" for a deleted row: a refusal, not a fault.
+				require.Error(t, gerr, "GET reads a soft-deleted secret")
+				gate, aerr2 = false, nil
+			}
 			require.NoError(t, aerr2)
 			roleOK, rerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), u.id, permSecretsRead, Scope{ProjectID: s.ProjectID, EnvironmentID: s.EnvironmentID})
 			require.NoError(t, rerr)
 			o := lvgObs{user: u.label, secret: s.Name, tier3: tier3, listed: listed[s.ID], gettable: gerr == nil && gate,
-				roleAllows: roleOK, coreOnly: gerr == nil && !gate}
+				roleAllows: roleOK, coreOnly: gerr == nil && !gate,
+				deleted: deleted[s.ID], listedBeforeDelete: listedLive[u.id][s.ID]}
 			if o.gettable {
 				if pc, perr := c.CheckSecretPermission(ctx, s.ID, u.id, PermissionRead); perr == nil && pc != nil {
 					o.source = pc.Source
@@ -244,6 +284,12 @@ func TestListVsGet_CheckerPlants(t *testing.T) {
 		{"plant: the write-ACL exception does not cover a miss", func(o []lvgObs) []lvgObs {
 			return append(o, lvgObs{user: "u-tier3", secret: "x", tier3: true, gettable: true, source: "acl", aclWrite: true})
 		}, "MISS"},
+		{"plant: a soft-deleted secret is listed", func(o []lvgObs) []lvgObs {
+			return append(o, lvgObs{user: "u-tier3", secret: "x", tier3: true, listed: true, deleted: true})
+		}, "soft-deleted"},
+		{"plant: a soft-deleted secret is listed even under a write ACL", func(o []lvgObs) []lvgObs {
+			return append(o, lvgObs{user: "u-tier3", secret: "x", tier3: true, listed: true, aclWrite: true, deleted: true})
+		}, "soft-deleted"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

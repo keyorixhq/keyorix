@@ -60,6 +60,15 @@ func (h *SecretHandler) ListSecrets(w http.ResponseWriter, r *http.Request) { //
 		return
 	}
 
+	// Soft-deleted secrets are listed only by the project recycle bin, which has its
+	// own route gate (#5286). include_deleted used to put them on this list under the
+	// live-row read decision; refuse it rather than ignore it, so no caller believes it
+	// got the deleted rows.
+	if v := r.URL.Query().Get("include_deleted"); v != "" && v != "false" {
+		h.sendError(w, "BadRequest", "unsupported filter 'include_deleted' — list deleted secrets with GET /api/v1/projects/{id}/secrets/deleted", http.StatusBadRequest, nil)
+		return
+	}
+
 	page := 1
 	pageSize := 20
 
@@ -95,9 +104,6 @@ func (h *SecretHandler) ListSecrets(w http.ResponseWriter, r *http.Request) { //
 		filter.Search = &search
 	}
 
-	if r.URL.Query().Get("include_deleted") == "true" {
-		filter.IncludeDeleted = true
-	}
 	if r.URL.Query().Get("show_owned_only") == "true" {
 		filter.ShowOwnedOnly = true
 	}
