@@ -723,6 +723,7 @@ func (s *Service) settleUnboundRedoMarker(provider crypto.KeyProvider) error {
 		s.keyManager.deleteBackupFiles()
 		log.Printf("recovered interrupted DEK rotation: the redo marker (key version %s) was written by an older release and names no pending DEK; %s unwraps under this key directory's KEK to a new DEK, so it is that rotation's and was promoted to active", r.version, pendingName)
 	case unboundPendingDiscarded:
+		s.CleanPendingDEK()
 		log.Printf("[WARN] the DEK-rotation redo marker (key version %s) was written by an older release; %s holds the active DEK and was discarded", r.version, pendingName)
 	case unboundPendingMovedAside:
 		log.Printf("SECURITY: the DEK-rotation redo marker (key version %s) was written by an older release and names no pending DEK; %s does not unwrap under this key directory's KEK, so it is not that rotation's DEK but another key change's (rotate-kek or migrate-provider) that did not finish. It was NOT promoted and was moved aside to %s; the server starts on its current DEK. Run that key change again; the moved-aside file can be deleted once the server is healthy", r.version, pendingName, aside)

@@ -281,7 +281,7 @@ type unboundPendingOutcome int
 const (
 	unboundPendingUndecided  unboundPendingOutcome = iota // the active DEK did not unwrap: nothing touched
 	unboundPendingPromoted                                // a DEK rotation's new DEK: promoted
-	unboundPendingDiscarded                               // the active DEK rewrapped under this KEK: removed
+	unboundPendingDiscarded                               // the active DEK rewrapped under this KEK: the caller removes it
 	unboundPendingMovedAside                              // wrapped under another KEK: moved aside
 )
 
@@ -290,8 +290,8 @@ const (
 // pending-DEK hash is. Only a DEK rotation stages a pending file that unwraps
 // under the directory's own KEK to another DEK than the active one: rotate-kek
 // and migrate-provider stage the same DEK under a KEK the directory does not
-// have. So such a file is promoted, a file holding the active DEK is removed,
-// and a file that does not unwrap is moved aside (movePendingDEKAside). When
+// have. So such a file is promoted, a file holding the active DEK is left for
+// the caller to remove (CleanPendingDEK), and a file that does not unwrap is moved aside (movePendingDEKAside). When
 // the active DEK itself does not unwrap (a wrong passphrase gives a wrong KEK,
 // under which every file fails), nothing is touched and Initialize reports the
 // error. aside is the moved-aside path for unboundPendingMovedAside.
@@ -313,8 +313,7 @@ func (km *KeyManager) settleUnboundPendingDEK(kek []byte) (outcome unboundPendin
 	}
 	defer wipeBytes(dek)
 	if subtle.ConstantTimeCompare(dek, active) == 1 {
-		km.CleanPendingDEK()
-		return unboundPendingDiscarded, "", nil
+		return unboundPendingDiscarded, "", nil // the caller removes it (CleanPendingDEK)
 	}
 	if err := km.PromotePendingDEK(); err != nil {
 		return unboundPendingUndecided, "", err
