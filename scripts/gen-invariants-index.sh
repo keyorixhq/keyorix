@@ -3,18 +3,28 @@
 # (between the BEGIN/END GENERATED markers) from the real per-package
 # INVARIANTS.md files and their INVARIANTS.d/ fragments.
 #
-# The table is GENERATED, not hand-maintained. Adding or changing an invariant
-# means editing only the package's own INVARIANTS.md / INVARIANTS.d/ file; the
-# shared index is refreshed by running this script. A PR that touches one
-# package's invariants therefore no longer edits the most-conflicted file in the
-# merge queue, and a new package's first INVARIANTS.md gets its row by itself.
+# The table is GENERATED, not hand-maintained, and it commits NO counts. A
+# per-package count is a function of the whole tree: git merges the file line
+# by line, so two PRs that each add an invariant to the same package made the
+# same one-line edit to the same row and merged cleanly into a count that was
+# stale for both; the merge queue then failed a PR that was green on its own
+# head. The committed block holds only `| package | file link |` rows. The
+# counts are printed on demand by --counts and checked against the tree at test
+# time (internal/docsdrift), so a stale count cannot be in a commit. Adding an
+# invariant to an existing package leaves docs/INVARIANTS.md untouched; a new
+# package's first INVARIANTS.md gets its row by itself.
 #
-# CONFLICT RESOLUTION (one line): if two PRs both regenerated the block, take
-# main's docs/INVARIANTS.md and rerun scripts/gen-invariants-index.sh.
+# CONFLICT RESOLUTION (one line): if two PRs both added a row at the same spot,
+# take main's docs/INVARIANTS.md and rerun scripts/gen-invariants-index.sh.
 #
 # Usage:
 #   scripts/gen-invariants-index.sh          # regenerate the block in place
 #   scripts/gen-invariants-index.sh --check  # exit 1 if the block is stale
+#   scripts/gen-invariants-index.sh --counts # print the per-package counts
+#                                            # computed from the tree: TSV on
+#                                            # stdout, "# " lines are the
+#                                            # header and the total; reads and
+#                                            # writes no document
 #   scripts/gen-invariants-index.sh --root DIR ...  # operate on another tree
 #                                                   # (test fixtures)
 # Exit codes: 0 ok, 1 stale (--check only), 2 usage or a broken marker pair.
@@ -41,38 +51,46 @@ END_MARK='<!-- END GENERATED: package table -->'
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHECK=0
+COUNTS=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --check) CHECK=1 ;;
+        --counts) COUNTS=1 ;;
         --root)
             if [ $# -lt 2 ]; then echo "usage: --root needs a directory" >&2; exit 2; fi
             ROOT="$(cd "$2" && pwd)"
             shift
             ;;
-        *) echo "usage: $0 [--check] [--root DIR]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--check | --counts] [--root DIR]" >&2; exit 2 ;;
     esac
     shift
 done
+if [ "$CHECK" -eq 1 ] && [ "$COUNTS" -eq 1 ]; then
+    echo "usage: --check and --counts are mutually exclusive" >&2
+    exit 2
+fi
 
 DOC="$ROOT/docs/INVARIANTS.md"
-if [ ! -f "$DOC" ]; then
-    echo "FAIL: $DOC not found" >&2
-    exit 2
-fi
+if [ "$COUNTS" -eq 0 ]; then
+    if [ ! -f "$DOC" ]; then
+        echo "FAIL: $DOC not found" >&2
+        exit 2
+    fi
 
-# The marker pair must be present exactly once each, BEGIN before END. Anything
-# else would make the replacement ambiguous, so refuse without touching the file.
-n_begin=$(grep -c -x -F "$BEGIN_MARK" "$DOC" || true)
-n_end=$(grep -c -x -F "$END_MARK" "$DOC" || true)
-if [ "$n_begin" -ne 1 ] || [ "$n_end" -ne 1 ]; then
-    echo "FAIL: $DOC must contain exactly one '$BEGIN_MARK' and one '$END_MARK' line (found $n_begin / $n_end)" >&2
-    exit 2
-fi
-line_begin=$(grep -n -x -F "$BEGIN_MARK" "$DOC" | cut -d: -f1)
-line_end=$(grep -n -x -F "$END_MARK" "$DOC" | cut -d: -f1)
-if [ "$line_begin" -ge "$line_end" ]; then
-    echo "FAIL: $DOC has the END GENERATED marker (line $line_end) before the BEGIN marker (line $line_begin)" >&2
-    exit 2
+    # The marker pair must be present exactly once each, BEGIN before END. Anything
+    # else would make the replacement ambiguous, so refuse without touching the file.
+    n_begin=$(grep -c -x -F "$BEGIN_MARK" "$DOC" || true)
+    n_end=$(grep -c -x -F "$END_MARK" "$DOC" || true)
+    if [ "$n_begin" -ne 1 ] || [ "$n_end" -ne 1 ]; then
+        echo "FAIL: $DOC must contain exactly one '$BEGIN_MARK' and one '$END_MARK' line (found $n_begin / $n_end)" >&2
+        exit 2
+    fi
+    line_begin=$(grep -n -x -F "$BEGIN_MARK" "$DOC" | cut -d: -f1)
+    line_end=$(grep -n -x -F "$END_MARK" "$DOC" | cut -d: -f1)
+    if [ "$line_begin" -ge "$line_end" ]; then
+        echo "FAIL: $DOC has the END GENERATED marker (line $line_end) before the BEGIN marker (line $line_begin)" >&2
+        exit 2
+    fi
 fi
 
 tmp=$(mktemp -d)
@@ -124,6 +142,13 @@ if [ "${#files[@]}" -gt 0 ]; then
     ' "${files[@]}" | sort > "$tmp/counts"
 fi
 
+if [ "$COUNTS" -eq 1 ]; then
+    printf '# package\tinvariants\tguarded\tUNGUARDED\n'
+    awk -F'\t' '{ print $1 "\t" $2 "\t" ($2 - $3) "\t" $3 }' "$tmp/counts"
+    awk -F'\t' '{ i += $2; u += $3 } END { printf "# total\t%d\t%d\t%d\n", i, i - u, u }' "$tmp/counts"
+    exit 0
+fi
+
 # Presentation-only decoration of a few row labels (kept from the hand-written
 # table). Everything else is the bare package directory.
 # The backticks are literal markdown, not command substitution.
@@ -138,15 +163,15 @@ label_suffix() {
 
 {
     echo "$BEGIN_MARK"
-    echo '<!-- Generated by scripts/gen-invariants-index.sh from every <pkg>/INVARIANTS.md and <pkg>/INVARIANTS.d/. Do not edit by hand: on a conflict take main'"'"'s file and rerun the script. -->'
-    echo '| Package | File | Invariants | Guarded | UNGUARDED |'
-    echo '|---|---|---|---|---|'
-    while IFS=$'\t' read -r pkg inv un; do
+    echo '<!-- Generated by scripts/gen-invariants-index.sh from every <pkg>/INVARIANTS.md and <pkg>/INVARIANTS.d/. Do not edit by hand: on a conflict take main'"'"'s file and rerun the script. No counts are committed: scripts/gen-invariants-index.sh --counts prints them. -->'
+    echo '| Package | File |'
+    echo '|---|---|'
+    while IFS=$'\t' read -r pkg _inv _un; do
         [ -n "$pkg" ] || continue
         if [ "$pkg" = "." ]; then file="INVARIANTS.md"; else file="$pkg/INVARIANTS.md"; fi
         # shellcheck disable=SC2016
-        printf '| `%s`%s | [%s](../%s) | %d | %d | %d |\n' \
-            "$pkg" "$(label_suffix "$pkg")" "$file" "$file" "$inv" "$((inv - un))" "$un"
+        printf '| `%s`%s | [%s](../%s) |\n' \
+            "$pkg" "$(label_suffix "$pkg")" "$file" "$file"
     done < "$tmp/counts"
     echo "$END_MARK"
 } > "$tmp/block"
