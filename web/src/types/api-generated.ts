@@ -6763,6 +6763,26 @@ export interface components {
                 };
             };
         };
+        /** @description The secret does not exist (for this caller). Same envelope as `Error` (`error` "NotFound", `message` "Secret not found") plus `details.reason` = `secret_not_found`, the stable marker the k8s-sync agent requires before it reads a 404 as "the secret is gone". Any other 404 (the router's generic "not found", a proxy's, a 404 from the scope check) carries no such reason and means only that the request was not understood or the target could not be resolved. */
+        SecretNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    success?: boolean;
+                    /** @description Always 404. */
+                    code?: number;
+                    /** @description NotFound. */
+                    error?: string;
+                    message?: string;
+                    details?: {
+                        /** @description Always `secret_not_found` when present. */
+                        reason?: string;
+                    };
+                };
+            };
+        };
         /** @description The caller may read this secret, but the secret's own state refuses the value read (ERRMAP-1). `error` is a stable code clients can branch on and `message` a fixed, client-safe sentence: SecretExpired (its expiration has passed; an operator can extend or clear it), SecretSuspended (resume it to allow reads), SecretMaxReadsExhausted (its max_reads budget is spent; an operator can raise it). A SecretSuspended answer whose suspension asked for the synced Kubernetes copies to be cleared also carries `details: {clear_synced_copies: true}`, which the operator and k8s-sync read. A read outside the secret's access schedule is a permission decision and answers 403 with error SecretAccessOutsideSchedule instead. 409, not 410: each state is reversible. Only a caller who may read the secret ever sees these; any other caller gets the same 403/404 as for a secret it cannot see. The gRPC GetSecretValue twin is FailedPrecondition (PermissionDenied for the schedule) with the same message and an ErrorInfo detail (domain keyorix.secrets, reason = the code). */
         SecretReadRefused: {
             headers: {
@@ -10429,7 +10449,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
-            404: components["responses"]["Error"];
+            404: components["responses"]["SecretNotFound"];
             409: components["responses"]["SecretReadRefused"];
             503: components["responses"]["AuthorizeUnavailable"];
         };
@@ -10664,7 +10684,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
-            404: components["responses"]["Error"];
+            404: components["responses"]["SecretNotFound"];
             409: components["responses"]["SecretReadRefused"];
             503: components["responses"]["Error"];
         };
