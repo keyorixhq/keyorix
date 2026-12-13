@@ -57,7 +57,35 @@ func checkSecretAccessScheduleWith(ctx context.Context, secretNodeID uint, load 
 	if err != nil || sched == nil {
 		return err // nil schedule = no restriction
 	}
-	return enforceSchedule(sched, now)
+	err = enforceSchedule(sched, now)
+	if errors.Is(err, ErrScheduleUnenforceable) {
+		noteScheduleUnenforceable(secretNodeID, err, now)
+	}
+	return err
+}
+
+// scheduleUnenforceableError is ErrScheduleUnenforceable with the cause attached for
+// the server's log line. Its text is the sentinel's, so nothing a caller or a response
+// shows changes, and it names no stored value.
+type scheduleUnenforceableError struct {
+	sentinel error
+	cause    string
+}
+
+func (e *scheduleUnenforceableError) Error() string { return e.sentinel.Error() }
+
+func (e *scheduleUnenforceableError) Unwrap() error { return e.sentinel }
+
+func unenforceable(cause string) error {
+	return &scheduleUnenforceableError{sentinel: ErrScheduleUnenforceable, cause: cause}
+}
+
+// scheduleUnenforceableCause is the fixed cause text of err, for the log line.
+func scheduleUnenforceableCause(err error) string {
+	if e, ok := errors.AsType[*scheduleUnenforceableError](err); ok {
+		return e.cause
+	}
+	return "unknown cause"
 }
 
 // enforceSchedule is the pure time-check logic (separated for unit testing).
@@ -66,11 +94,11 @@ func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
 	// row outside it was written around that check, and `hour < start` with a start
 	// of -1 would otherwise read as an all-day grant.
 	if sched.StartHour < 0 || sched.StartHour > 23 || sched.EndHour < 1 || sched.EndHour > 24 || sched.EndHour <= sched.StartHour {
-		return ErrScheduleUnenforceable
+		return unenforceable("start_hour/end_hour outside what the API accepts")
 	}
 	loc, err := time.LoadLocation(sched.Timezone)
 	if err != nil {
-		return ErrScheduleUnenforceable
+		return unenforceable("unknown time zone")
 	}
 	local := now.In(loc)
 
@@ -88,7 +116,7 @@ func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
 		for part := range strings.SplitSeq(sched.AllowedDays, ",") {
 			d, err := strconv.Atoi(strings.TrimSpace(part))
 			if err != nil || d < 1 || d > 7 {
-				return ErrScheduleUnenforceable
+				return unenforceable("malformed allowed_days")
 			}
 			if d == isoDay {
 				allowed = true

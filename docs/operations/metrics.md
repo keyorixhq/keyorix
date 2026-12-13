@@ -43,6 +43,7 @@ Served at: server `GET /metrics` (unauthenticated; keep inside your perimeter)
 | `keyorix_scheduler_run_duration_seconds` | histogram | `scheduler` | Duration of scheduler ticks that actually ran (success or failure), by scheduler name. |
 | `keyorix_scheduler_runs_total` | counter | `scheduler`, `outcome` | Background scheduler ticks, by scheduler name and outcome (success\|failure\|skipped). |
 | `keyorix_secret_node_cache_epoch_tamper_total` | counter | `reason` | Times the secret_nodes cache-epoch trigger was found changed and every replica's secret metadata cache was invalidated. reason: tamper (changed outside a release; restored) or newer_definition (a newer release's definition during a rolling upgrade; left in place). |
+| `keyorix_secret_schedule_unenforceable_total` | counter | - | Secret reads refused because the secret's stored access schedule cannot be evaluated (unknown time zone, malformed allowed_days, or hours outside what the API accepts); access fails closed. Any increase means a schedule to set again or delete; the log line names the secret node id and the cause. |
 | `keyorix_siem_forward_retries_total` | counter | - | SIEM audit-event forwards retried after a transient failure. |
 | `keyorix_siem_forwards_total` | counter | `outcome` | SIEM audit-event forwards by terminal outcome (delivered\|failed\|dropped\|spool_corrupt). |
 | `keyorix_single_writer_enabled` | gauge | - | 1 when storage.database.single_writer is on for this process, else 0. |
