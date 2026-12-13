@@ -5,6 +5,7 @@
 package encryption
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -272,6 +273,53 @@ func (km *KeyManager) movePendingDEKAside() (string, error) {
 		return aside, fmt.Errorf("fsync the key directory after moving the pending DEK aside to %s: %w", aside, err)
 	}
 	return aside, nil
+}
+
+// unboundPendingOutcome is what settleUnboundPendingDEK did with dek.key.pending.
+type unboundPendingOutcome int
+
+const (
+	unboundPendingUndecided  unboundPendingOutcome = iota // the active DEK did not unwrap: nothing touched
+	unboundPendingPromoted                                // a DEK rotation's new DEK: promoted
+	unboundPendingDiscarded                               // the active DEK rewrapped under this KEK: removed
+	unboundPendingMovedAside                              // wrapped under another KEK: moved aside
+)
+
+// settleUnboundPendingDEK decides, under kek (the KEK this key directory's
+// configuration yields), what a dek.key.pending met by a redo marker without a
+// pending-DEK hash is. Only a DEK rotation stages a pending file that unwraps
+// under the directory's own KEK to another DEK than the active one: rotate-kek
+// and migrate-provider stage the same DEK under a KEK the directory does not
+// have. So such a file is promoted, a file holding the active DEK is removed,
+// and a file that does not unwrap is moved aside (movePendingDEKAside). When
+// the active DEK itself does not unwrap (a wrong passphrase gives a wrong KEK,
+// under which every file fails), nothing is touched and Initialize reports the
+// error. aside is the moved-aside path for unboundPendingMovedAside.
+func (km *KeyManager) settleUnboundPendingDEK(kek []byte) (outcome unboundPendingOutcome, aside string, err error) {
+	active, _, err := km.unwrapDEK(kek)
+	if err != nil {
+		return unboundPendingUndecided, "", nil
+	}
+	defer wipeBytes(active)
+	pending, err := securefiles.SafeReadFile(km.baseDir, km.dekPath+".pending")
+	if err != nil {
+		return unboundPendingUndecided, "", fmt.Errorf("read the pending DEK: %w", err)
+	}
+	dek, err := unwrapKey(pending, kek)
+	if err != nil || len(dek) != 32 {
+		wipeBytes(dek)
+		aside, err := km.movePendingDEKAside()
+		return unboundPendingMovedAside, aside, err
+	}
+	defer wipeBytes(dek)
+	if subtle.ConstantTimeCompare(dek, active) == 1 {
+		km.CleanPendingDEK()
+		return unboundPendingDiscarded, "", nil
+	}
+	if err := km.PromotePendingDEK(); err != nil {
+		return unboundPendingUndecided, "", err
+	}
+	return unboundPendingPromoted, "", nil
 }
 
 // CleanPendingDEK removes a leftover dek.key.pending file from a previously

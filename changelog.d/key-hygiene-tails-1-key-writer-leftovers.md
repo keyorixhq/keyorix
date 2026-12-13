@@ -1,11 +1,12 @@
 ### Fixed
 - **A DEK rotation's redo marker from an older binary no longer promotes another key change's
   pending DEK.** A marker without a pending-DEK hash (written before KEY-HYGIENE-1) cannot say
-  which `dek.key.pending` its rotation staged. Start-up recovery now never promotes on such a
-  marker: the pending file is moved aside to `dek.key.unbound-pending-<time>` (kept, not
-  deleted) and a `SECURITY:` log line names it. If that older binary's own rotation had crashed
-  before its rename, the start refuses on the DEK epoch (PostgreSQL) or secrets fail to decrypt
-  (SQLite) until the operator installs the moved-aside file as `dek.key`.
+  which `dek.key.pending` its rotation staged, so start-up now asks the KEK: a pending file that
+  unwraps under the key directory's own KEK to a new DEK is that release's crashed rotation and
+  is promoted as before (an upgrade after such a crash still starts on its own); one that does
+  not unwrap was left by an unfinished `rotate-kek` or `migrate-provider` and is moved aside to
+  `dek.key.unbound-pending-<time>` (kept, not deleted, named by a `SECURITY:` log line) while
+  the server starts on its current DEK.
 - **`keyorix-server admin encryption upgrade-aad` also binds API tokens, API client secrets and
   password-reset tokens.** Rows that `auth-encryption migrate` encrypted without associated data
   (releases up to v0.91.0) are re-sealed to their owner or client ID under the current DEK.

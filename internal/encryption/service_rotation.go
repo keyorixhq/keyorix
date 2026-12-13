@@ -52,8 +52,8 @@ func dekRotationMarkerValue(newKeyVersion string, pending []byte) string {
 }
 
 // parseDEKRotationMarker splits a redo marker's value. pendingHash is "" for a
-// marker written before the hash was added: such a marker never promotes a
-// pending DEK (RecoverInterruptedRotation moves the file aside instead).
+// marker written before the hash was added: for such a marker the KEK decides
+// whether the pending DEK is its rotation's (settleUnboundRedoMarker).
 func parseDEKRotationMarker(value string) (version, pendingHash string) {
 	version, pendingHash, _ = strings.Cut(value, dekRotationPendingHashTag)
 	return version, pendingHash
@@ -645,25 +645,20 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 
 	// A marker without a hash was written by a binary from before KEY-HYGIENE-1
 	// and cannot say which pending DEK its rotation staged: the file here may be
-	// that rotation's, or another key change's (rotate-kek, migrate-provider)
+	// that rotation's (the common case: an older release's rotation crashed
+	// before its rename), or another key change's (rotate-kek, migrate-provider)
 	// after the marker outlived its rotation, and promoting the latter makes
-	// every later start fail to unwrap. Never promote on it. The file is moved
-	// aside, not deleted: if it is the rotation's DEK, the database's rows are
-	// under it (on PostgreSQL the DEK epoch check then refuses the start; on
-	// SQLite the start comes up and those rows fail to decrypt) and the operator
-	// installs it from there. The marker is settled as for a hash mismatch.
+	// every later start fail to unwrap. Only the KEK tells them apart, and the
+	// KEK provider exists from Initialize on: initialize settles the file and
+	// the marker (settleUnboundRedoMarker). Until then both stay as they are,
+	// so a start that stops before Initialize meets the same state again.
 	if pendingHash == "" && s.hasPendingDEK() {
-		aside, err := s.keyManager.movePendingDEKAside()
-		if err != nil {
-			return fmt.Errorf("DEK-rotation redo marker without a pending-DEK hash: %w", err)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.initialized {
+			return fmt.Errorf("DEK-rotation redo marker without a pending-DEK hash: recovery must run before Initialize")
 		}
-		log.Printf("SECURITY: the DEK-rotation redo marker (key version %s) was written by an older release and does not name the pending DEK its rotation staged; %s.pending was NOT promoted and was moved aside to %s. If this start then refuses on a DEK epoch mismatch (PostgreSQL) or secrets fail to decrypt (SQLite), the rows are under that file: stop the server, keep a copy of %s, and install %s as %s", version, s.keyManager.dekPath, aside, s.keyManager.dekPath, aside, s.keyManager.dekPath)
-		if dekEpochApplies(db) {
-			return nil
-		}
-		if err := db.Where("key = ?", dekRotationPromotePendingKey).Delete(&models.SystemMetadata{}).Error; err != nil {
-			return fmt.Errorf("clear a DEK rotation's redo marker without a pending-DEK hash: %w", err)
-		}
+		s.unboundRedo = &unboundRedoMarker{db: db, version: version}
 		return nil
 	}
 
@@ -690,6 +685,55 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 		return fmt.Errorf("recover interrupted DEK rotation (clear marker): %w", err)
 	}
 	log.Printf("recovered interrupted DEK rotation: promoted pending DEK to active (new key version %s)", version)
+	return nil
+}
+
+// unboundRedoMarker is a redo marker without a pending-DEK hash that
+// RecoverInterruptedRotation left for initialize, with the database it is in.
+type unboundRedoMarker struct {
+	db      *gorm.DB
+	version string
+}
+
+// settleUnboundRedoMarker settles s.unboundRedo under the KEK provider's key
+// (KeyManager.settleUnboundPendingDEK): a pending file that unwraps to another
+// DEK is the older release's crashed rotation, promoted as for a matching hash
+// (the marker is cleared, superseded backups shredded); one holding the active
+// DEK is removed; one that does not unwrap is another key change's and is moved
+// aside, and the marker is settled as for a hash mismatch (SQLite clears it,
+// PostgreSQL leaves it to clearCompletedRotationMarker). When the active DEK
+// does not unwrap, nothing changes and Initialize reports that. Called by
+// initialize with s.mu held.
+func (s *Service) settleUnboundRedoMarker(provider crypto.KeyProvider) error {
+	r := s.unboundRedo
+	kek, err := provider.KEK()
+	if err != nil {
+		return fmt.Errorf("DEK-rotation redo marker without a pending-DEK hash: derive the KEK: %w", err)
+	}
+	defer wipeBytes(kek)
+	outcome, aside, err := s.keyManager.settleUnboundPendingDEK(kek)
+	if err != nil {
+		return fmt.Errorf("DEK-rotation redo marker without a pending-DEK hash: %w", err)
+	}
+	pendingName := s.keyManager.dekPath + ".pending"
+	switch outcome {
+	case unboundPendingUndecided:
+		return nil
+	case unboundPendingPromoted:
+		s.keyManager.deleteBackupFiles()
+		log.Printf("recovered interrupted DEK rotation: the redo marker (key version %s) was written by an older release and names no pending DEK; %s unwraps under this key directory's KEK to a new DEK, so it is that rotation's and was promoted to active", r.version, pendingName)
+	case unboundPendingDiscarded:
+		log.Printf("[WARN] the DEK-rotation redo marker (key version %s) was written by an older release; %s holds the active DEK and was discarded", r.version, pendingName)
+	case unboundPendingMovedAside:
+		log.Printf("SECURITY: the DEK-rotation redo marker (key version %s) was written by an older release and names no pending DEK; %s does not unwrap under this key directory's KEK, so it is not that rotation's DEK but another key change's (rotate-kek or migrate-provider) that did not finish. It was NOT promoted and was moved aside to %s; the server starts on its current DEK. Run that key change again; the moved-aside file can be deleted once the server is healthy", r.version, pendingName, aside)
+	}
+	s.unboundRedo = nil
+	if outcome != unboundPendingPromoted && dekEpochApplies(r.db) {
+		return nil
+	}
+	if err := r.db.Where("key = ?", dekRotationPromotePendingKey).Delete(&models.SystemMetadata{}).Error; err != nil {
+		return fmt.Errorf("clear a DEK rotation's redo marker without a pending-DEK hash: %w", err)
+	}
 	return nil
 }
 

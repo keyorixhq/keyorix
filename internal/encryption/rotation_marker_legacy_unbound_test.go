@@ -3,8 +3,10 @@ package encryption
 // rotation_marker_legacy_unbound_test.go (KEY-HYGIENE-TAILS-1 item 2): a DEK
 // rotation's redo marker written by a binary from before KEY-HYGIENE-1 carries
 // no pending-DEK hash, so it cannot say which dek.key.pending its rotation
-// staged. Recovery must never promote a pending file on such a marker: it moves
-// the file aside (kept, not deleted) and logs a SECURITY line naming it.
+// staged. Recovery must never promote another key change's pending file on such
+// a marker (one that does not unwrap under the directory's KEK): it moves the
+// file aside (kept, not deleted) and logs a SECURITY line naming it. The
+// older release's own crashed rotation is rotation_marker_legacy_own_rotation_test.go.
 
 import (
 	"bytes"

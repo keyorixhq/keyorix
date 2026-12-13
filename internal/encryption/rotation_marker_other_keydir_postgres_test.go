@@ -73,7 +73,7 @@ func interruptedRotationIn(t *testing.T, db *gorm.DB, dirA string, a *Service) {
 		t.Fatal(err)
 	}
 	// The marker the rotation committed names its pending DEK by hash; a
-	// marker without one never promotes (KEY-HYGIENE-TAILS-1 item 2).
+	// marker without one leaves the decision to the KEK (KEY-HYGIENE-TAILS-1 item 2).
 	if err := db.Create(&models.SystemMetadata{Key: dekRotationPromotePendingKey, Value: dekRotationMarkerValue("v-interrupted", pending)}).Error; err != nil {
 		t.Fatal(err)
 	}
