@@ -342,10 +342,83 @@ func (s *Service) PreviewRotationSweep(db *gorm.DB) (*SweepResult, error) {
 	return result, nil
 }
 
-// UpgradeAuthAAD re-encrypts every legacy (pre-#94), no-AAD row in the AAD-bound auth
-// tables (mfa_secrets, dynamic_secret_configs, dynamic_secret_leases) UNDER THE
-// CURRENT DEK — no key rotation involved. Rows already AAD-bound are re-encrypted
-// too (a fresh nonce, same AAD), so the sweep is idempotent and safe to re-run.
+// AADUpgradeCount is one table's line of an upgrade-aad run or preview: the
+// encrypted rows it re-encrypts and how many of them are still in the legacy
+// no-AAD form (the rows the run binds).
+type AADUpgradeCount struct {
+	Table  string
+	Rows   int
+	Legacy int
+}
+
+// authAADUpgradeSweeps are the tables upgrade-aad binds, in sweep order.
+// api_tokens, api_clients and password_resets hold rows the
+// `auth-encryption migrate` of v0.1.0-v0.91.0 wrote without AAD
+// (KEY-HYGIENE-TAILS-1 item 3).
+// TestUpgradeAuthAAD_CoversEverySweepThatUpgradesLegacyRows fails when
+// SweepAllTables gains a sweep that upgrades legacy rows and is neither here
+// nor exempted there with the reason.
+var authAADUpgradeSweeps = []struct {
+	table string
+	sweep func(tx *gorm.DB, oldSvc, newSvc *EncryptionService, newKeyVersion string, dryRun bool) (int, int, error)
+}{
+	{"api_tokens", sweepAPITokens},
+	{"api_clients", sweepAPIClients},
+	{"password_resets", sweepPasswordResets},
+	{"mfa_secrets", sweepMFASecrets},
+	{"dynamic_secret_configs", sweepDynamicSecretConfigs},
+	{"dynamic_secret_leases", sweepDynamicSecretLeases},
+}
+
+// sweepAuthAAD runs authAADUpgradeSweeps in tx under one DEK (svc decrypts and
+// re-encrypts). dryRun skips each sweep's write only.
+func sweepAuthAAD(tx *gorm.DB, svc *EncryptionService, keyVersion string, dryRun bool) ([]AADUpgradeCount, error) {
+	counts := make([]AADUpgradeCount, 0, len(authAADUpgradeSweeps))
+	for _, t := range authAADUpgradeSweeps {
+		rows, legacy, err := t.sweep(tx, svc, svc, keyVersion, dryRun)
+		if err != nil {
+			return nil, fmt.Errorf("%s AAD upgrade failed: %w", t.table, err)
+		}
+		counts = append(counts, AADUpgradeCount{Table: t.table, Rows: rows, Legacy: legacy})
+	}
+	return counts, nil
+}
+
+// beginAuthAAD starts the transaction of an upgrade-aad run or preview.
+func (s *Service) beginAuthAAD(db *gorm.DB) (*gorm.DB, *EncryptionService, string, error) {
+	s.mu.RLock()
+	if !s.initialized {
+		s.mu.RUnlock()
+		return nil, nil, "", fmt.Errorf("encryption service not initialized")
+	}
+	svc := s.encryptionService
+	keyVersion := s.keyManager.GetKeyVersion()
+	s.mu.RUnlock()
+	tx := db.Begin()
+	if tx.Error != nil {
+		return nil, nil, "", fmt.Errorf("failed to begin transaction: %w", tx.Error)
+	}
+	return tx, svc, keyVersion, nil
+}
+
+// PreviewAuthAADUpgrade is upgrade-aad's dry run: every read, decrypt and
+// re-encrypt of the real run, per table, and no write (the sweeps skip their
+// updates and the transaction is always rolled back). A row the real run could
+// not decrypt fails the preview the same way.
+func (s *Service) PreviewAuthAADUpgrade(db *gorm.DB) ([]AADUpgradeCount, error) {
+	tx, svc, keyVersion, err := s.beginAuthAAD(db)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return sweepAuthAAD(tx, svc, keyVersion, true)
+}
+
+// UpgradeAuthAAD re-encrypts every legacy, no-AAD row in the AAD-bound auth
+// tables (authAADUpgradeSweeps: api_tokens, api_clients, password_resets,
+// mfa_secrets, dynamic_secret_configs, dynamic_secret_leases) UNDER THE CURRENT DEK — no
+// key rotation involved. Rows already AAD-bound are re-encrypted too (a fresh
+// nonce, same AAD), so the sweep is idempotent and safe to re-run.
 //
 // This exists so closing the #94 AAD-transplant exposure for these tables doesn't
 // require an operator to perform a full, write-locking DEK rotation (RotateDEKWithSweep)
@@ -357,55 +430,43 @@ func (s *Service) PreviewRotationSweep(db *gorm.DB) (*SweepResult, error) {
 // The DB transaction is owned here, matching RotateDEKWithSweep: committed on
 // success, rolled back on any failure.
 func (s *Service) UpgradeAuthAAD(db *gorm.DB) (*SweepResult, error) {
-	s.mu.RLock()
-	if !s.initialized {
-		s.mu.RUnlock()
-		return nil, fmt.Errorf("encryption service not initialized")
-	}
-	svc := s.encryptionService
-	keyVersion := s.keyManager.GetKeyVersion()
-	s.mu.RUnlock()
-
-	tx := db.Begin()
-	if tx.Error != nil {
-		return nil, fmt.Errorf("failed to begin transaction: %w", tx.Error)
+	tx, svc, keyVersion, err := s.beginAuthAAD(db)
+	if err != nil {
+		return nil, err
 	}
 	defer func() {
 		if recover() != nil {
 			tx.Rollback()
 		}
 	}()
-
-	result := &SweepResult{}
-	sweptMFA, legacyMFA, err := sweepMFASecrets(tx, svc, svc, keyVersion, false)
+	counts, err := sweepAuthAAD(tx, svc, keyVersion, false)
 	if err != nil {
 		tx.Rollback()
-		return nil, fmt.Errorf("mfa_secrets AAD upgrade failed: %w", err)
+		return nil, err
 	}
-	result.MFASecretsSwept = sweptMFA
-	result.LegacyAADUpgraded += legacyMFA
-
-	sweptDynConfigs, legacyDynConfigs, err := sweepDynamicSecretConfigs(tx, svc, svc, keyVersion, false)
-	if err != nil {
-		tx.Rollback()
-		return nil, fmt.Errorf("dynamic_secret_configs AAD upgrade failed: %w", err)
-	}
-	result.DynamicSecretConfigsSwept = sweptDynConfigs
-	result.LegacyAADUpgraded += legacyDynConfigs
-
-	sweptDynLeases, legacyDynLeases, err := sweepDynamicSecretLeases(tx, svc, svc, keyVersion, false)
-	if err != nil {
-		tx.Rollback()
-		return nil, fmt.Errorf("dynamic_secret_leases AAD upgrade failed: %w", err)
-	}
-	result.DynamicSecretLeasesSwept = sweptDynLeases
-	result.LegacyAADUpgraded += legacyDynLeases
-
 	if err := tx.Commit().Error; err != nil {
 		return nil, fmt.Errorf("failed to commit AAD upgrade transaction: %w", err)
 	}
-	log.Printf("✅ AAD upgrade committed: %d mfa_secrets, %d dynamic_secret_configs, %d dynamic_secret_leases re-encrypted (%d legacy AAD upgraded)",
-		result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept, result.LegacyAADUpgraded)
+	result := &SweepResult{}
+	for _, c := range counts {
+		switch c.Table {
+		case "api_tokens":
+			result.APITokensSwept = c.Rows
+		case "api_clients":
+			result.APIClientsSwept = c.Rows
+		case "password_resets":
+			result.AccountResetsSwept = c.Rows
+		case "mfa_secrets":
+			result.MFASecretsSwept = c.Rows
+		case "dynamic_secret_configs":
+			result.DynamicSecretConfigsSwept = c.Rows
+		case "dynamic_secret_leases":
+			result.DynamicSecretLeasesSwept = c.Rows
+		}
+		result.LegacyAADUpgraded += c.Legacy
+	}
+	log.Printf("✅ AAD upgrade committed: %d api_tokens, %d api_clients, %d password_resets, %d mfa_secrets, %d dynamic_secret_configs, %d dynamic_secret_leases re-encrypted (%d legacy AAD upgraded)",
+		result.APITokensSwept, result.APIClientsSwept, result.AccountResetsSwept, result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept, result.LegacyAADUpgraded)
 	return result, nil
 }
 

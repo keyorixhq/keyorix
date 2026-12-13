@@ -4,8 +4,8 @@ Current versions never write `api_clients.encrypted_client_secret`: API client c
 only a SHA-256 hash of the secret, and the admin-managed API-client issuance routes were removed.
 The column is filled only on databases from installs that predate that removal. On those, the
 next DEK rotation (`keyorix-server admin encryption rotate` or
-`keyorix-server admin encryption auth-encryption rotate`; not `upgrade-aad`, which re-seals MFA
-and dynamic-secret rows only) re-encrypts each such secret with associated data naming its client ID, as API tokens and
+`keyorix-server admin encryption auth-encryption rotate`), or
+`keyorix-server admin encryption upgrade-aad` without rotating the DEK, re-encrypts each such secret with associated data naming its client ID, as API tokens and
 password-reset tokens already are, so an encrypted secret copied onto another client's row no
 longer decrypts. The rotation summary counts these rows under the legacy AAD upgrades.
 

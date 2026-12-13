@@ -439,8 +439,50 @@ func UpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, o
 	}
 
 	fmt.Println("✅ AAD upgrade complete")
-	fmt.Printf("📋 mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d (legacy rows upgraded: %d)\n",
+	fmt.Printf("📋 api_tokens: %d, api_clients: %d, password_resets: %d, mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d (legacy rows upgraded: %d)\n",
+		result.APITokensSwept, result.APIClientsSwept, result.AccountResetsSwept,
 		result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept, result.LegacyAADUpgraded)
+	return nil
+}
+
+// PreviewUpgradeAADWithConfig is `encryption upgrade-aad --dry-run`: per table,
+// the rows upgrade-aad would re-encrypt and how many are still in the legacy
+// no-AAD form. Like DryRunRotation it writes nothing: no key lock, no crash
+// recovery, a rolled-back transaction.
+func PreviewUpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
+	if !cfg.Storage.Encryption.Enabled {
+		return fmt.Errorf("encryption is disabled in configuration")
+	}
+	if cfg.Storage.Type == "remote" {
+		return fmt.Errorf("AAD upgrade must run on the server host. Current storage type is 'remote' — connect to the server and run this command there")
+	}
+	baseDir, _ := os.Getwd()
+	passphrase, err := MasterPassphrase(cfg, passSrc)
+	if err != nil {
+		return err
+	}
+	service, err := InitLocalKeyOpService(cfg, baseDir, passphrase, false)
+	if err != nil {
+		return err
+	}
+	defer service.Shutdown()
+	db, err := storage.OpenGormDB(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to open database for the AAD upgrade preview: %w", err)
+	}
+	defer closeGormDB(db)
+
+	fmt.Println("🔍 Dry run: previewing what upgrade-aad would re-encrypt — no changes will be made...")
+	counts, err := service.PreviewAuthAADUpgrade(db)
+	if err != nil {
+		return fmt.Errorf("AAD upgrade preview failed: %w", err)
+	}
+	legacy := 0
+	for _, c := range counts {
+		fmt.Printf("📋 %s: %d rows, %d legacy (no AAD)\n", c.Table, c.Rows, c.Legacy)
+		legacy += c.Legacy
+	}
+	fmt.Printf("✅ Dry run complete — no changes were made (%d legacy rows would be bound)\n", legacy)
 	return nil
 }
 
