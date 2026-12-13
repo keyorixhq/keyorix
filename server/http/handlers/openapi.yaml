@@ -5308,14 +5308,24 @@ paths:
   /api/v1/shares:
     get:
       tags: [Shares]
-      summary: List shares created by the caller
-      description: Return all secret shares that were created by the authenticated user.
+      summary: List the shares the caller received and owns
+      description: >-
+        One page of the shares the caller received and the shares the caller owns. Requires
+        secrets.read at the global scope; a caller without it uses GET /api/v1/shares/owned.
+        An unreadable secretId or an unknown recipientType is ignored. A list over 10000
+        shares is refused with 422 ShareListOverCap (never truncated).
       operationId: listShares
       security: [{bearerAuth: []}]
+      parameters:
+        - {name: secretId, in: query, required: false, schema: {type: integer, format: uint32}}
+        - {name: recipientType, in: query, required: false, schema: {type: string, enum: [user, group]}}
+        - {name: page, in: query, required: false, schema: {type: integer, minimum: 1, default: 1}}
+        - {name: pageSize, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 20}}
       responses:
         '200':
-          description: Envelope `{data, message}`. `data.shares` is the share records array.
+          description: Envelope `{success, data}`. `data.data` is one page of shares; `data.total` counts every match.
         '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
   /api/v1/shares/owned:
     get:
