@@ -94,7 +94,8 @@ func TestIssueMachineToken_IssuerRevokedMidMint(t *testing.T) {
 
 // REVIEW-5444 MEDIUM-2: revoking the issuing machine IDENTITY revokes the
 // tokens its credentials issued for peers (and their own issued tokens), as
-// revoking the credential does. Suspension is reversible and does not cascade.
+// revoking the credential does. Suspension cascades too:
+// TestTransitionMachineIdentity_SuspendRevokesIssuedPeerTokens.
 func TestTransitionMachineIdentity_RevokeCascadesIssuedPeerTokens(t *testing.T) {
 	c, st, caller, peer := machineCallerFixture(t, "identity-revoke")
 	ctx := context.Background()
@@ -110,15 +111,9 @@ func TestTransitionMachineIdentity_RevokeCascadesIssuedPeerTokens(t *testing.T) 
 	require.NoError(t, err)
 	peerTokenID := res.Credential.ID
 
-	_, err = c.TransitionMachineIdentity(ctx, 1, caller.ID, MachineSuspended, 1)
-	require.NoError(t, err)
-	got, err := st.GetMachineIdentityCredentialByID(ctx, peerTokenID)
-	require.NoError(t, err)
-	assert.False(t, got.Revoked, "suspending the issuer is reversible and leaves its issued tokens live")
-
 	_, err = c.TransitionMachineIdentity(ctx, 1, caller.ID, MachineRevoked, 1)
 	require.NoError(t, err)
-	got, err = st.GetMachineIdentityCredentialByID(ctx, peerTokenID)
+	got, err := st.GetMachineIdentityCredentialByID(ctx, peerTokenID)
 	require.NoError(t, err)
 	assert.True(t, got.Revoked, "revoking the issuing identity must revoke the peer token its credential issued")
 }
