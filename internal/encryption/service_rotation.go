@@ -6,17 +6,21 @@
 package encryption
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/crypto"
+	"github.com/keyorixhq/keyorix/internal/securefiles"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
@@ -26,8 +30,38 @@ import (
 // atomically with the rows moving to the new DEK) and cleared once the new DEK file is
 // promoted. Its presence at startup means: the sweep committed (rows are under the NEW DEK)
 // but the dek.key.pending → dek.key promotion may not have completed — crash recovery must
-// finish it. Its value is the new key version, for the recovery log line. Not secret.
+// finish it. Its value is the new key version, for the recovery log line, followed by
+// dekRotationPendingHashTag and the SHA-256 of the pending DEK file the rotation staged
+// (dekRotationMarkerValue). Not secret.
 const dekRotationPromotePendingKey = "dek_rotation.promote_pending"
+
+// dekRotationPendingHashTag separates the key version from the pending DEK file's
+// hash in the redo marker's value. The hash binds the marker to the one
+// dek.key.pending its rotation staged: rotate-kek and migrate-provider stage a
+// dek.key.pending too (the same DEK, wrapped under a KEK the key directory does not
+// have yet), and a marker that outlived its rotation (its clear is best-effort, and
+// on PostgreSQL recovery keeps it on purpose in a key directory without a pending
+// DEK) must not make recovery promote that file (KEY-HYGIENE-1 F12).
+const dekRotationPendingHashTag = " pending-sha256="
+
+// dekRotationMarkerValue is the redo marker's value for a rotation to newKeyVersion
+// that staged pending as dek.key.pending.
+func dekRotationMarkerValue(newKeyVersion string, pending []byte) string {
+	sum := sha256.Sum256(pending)
+	return newKeyVersion + dekRotationPendingHashTag + hex.EncodeToString(sum[:])
+}
+
+// parseDEKRotationMarker splits a redo marker's value. pendingHash is "" for a
+// marker written before the hash was added (promoted as before).
+func parseDEKRotationMarker(value string) (version, pendingHash string) {
+	version, pendingHash, _ = strings.Cut(value, dekRotationPendingHashTag)
+	return version, pendingHash
+}
+
+// readPendingDEK reads this key directory's dek.key.pending.
+func (s *Service) readPendingDEK() ([]byte, error) {
+	return securefiles.SafeReadFile(s.keyManager.baseDir, s.keyManager.dekPath+".pending")
+}
 
 // DEKRotationPromotePendingMetadataKey is dekRotationPromotePendingKey for
 // callers outside the package (`admin backup` refuses on it, #4104).
@@ -198,10 +232,16 @@ func (s *Service) RotateDEKWithSweep(passphrase string, db *gorm.DB) (*SweepResu
 		// sees the marker and finishes the promotion instead of discarding the new DEK. The
 		// pending DEK file was already fsync'd (data + dir entry) before this commit, so the
 		// invariant "marker durable ⇒ new DEK durably present" always holds.
+		// The marker names the pending file by its hash (dekRotationPendingHashTag).
+		pending, err := s.readPendingDEK()
+		if err != nil {
+			tx.Rollback()
+			return fmt.Errorf("read the pending DEK for the DEK-rotation redo marker: %w", err)
+		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "key"}},
 			DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
-		}).Create(&models.SystemMetadata{Key: dekRotationPromotePendingKey, Value: newKeyVersion}).Error; err != nil {
+		}).Create(&models.SystemMetadata{Key: dekRotationPromotePendingKey, Value: dekRotationMarkerValue(newKeyVersion, pending)}).Error; err != nil {
 			tx.Rollback()
 			return fmt.Errorf("failed to write DEK-rotation redo marker: %w", err)
 		}
@@ -515,6 +555,32 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 		return fmt.Errorf("read DEK-rotation redo marker: %w", err)
 	}
 
+	version, pendingHash := parseDEKRotationMarker(m.Value)
+	// A marker bound to a pending DEK (dekRotationPendingHashTag) whose hash is not
+	// this directory's dek.key.pending belongs to a rotation that is over: the
+	// pending file is another key change's (rotate-kek, migrate-provider), wrapped
+	// under a KEK this directory does not have. Settle it as with no marker: discard
+	// the file. SQLite (one key directory) also clears the marker; on PostgreSQL it
+	// stays for clearCompletedRotationMarker, which removes it once this directory's
+	// DEK is the database's current one.
+	if pendingHash != "" && s.hasPendingDEK() {
+		pending, err := s.readPendingDEK()
+		if err != nil {
+			return fmt.Errorf("read the pending DEK for the DEK-rotation redo marker: %w", err)
+		}
+		if sum := sha256.Sum256(pending); hex.EncodeToString(sum[:]) != pendingHash {
+			log.Printf("[WARN] the DEK-rotation redo marker (key version %s) is for another pending DEK than %s.pending: that rotation is over, and this file was left by another key change (rotate-kek or migrate-provider) that did not finish; discarding it", version, s.keyManager.dekPath)
+			s.CleanPendingDEK()
+			if dekEpochApplies(db) {
+				return nil
+			}
+			if err := db.Where("key = ?", dekRotationPromotePendingKey).Delete(&models.SystemMetadata{}).Error; err != nil {
+				return fmt.Errorf("clear a completed DEK rotation's redo marker: %w", err)
+			}
+			return nil
+		}
+	}
+
 	// Marker present ⇒ the sweep committed under a new DEK. On PostgreSQL several
 	// key directories can serve one database (key_dir_lock: database, a key
 	// Secret per replica, a key copy per host), and the pending DEK lives only in
@@ -525,7 +591,7 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	// database's current one (DEK epoch), and clears the marker once it is
 	// (clearCompletedRotationMarker).
 	if !s.hasPendingDEK() && dekEpochApplies(db) {
-		log.Printf("[WARN] a DEK rotation committed (new key version %s) but its new DEK is not in this key directory (no %s.pending): leaving the rotation's redo marker for the key directory that holds it. Finish the rotation there (run the admin command again in that directory) and distribute the new key set before starting this server", m.Value, s.keyManager.dekPath)
+		log.Printf("[WARN] a DEK rotation committed (new key version %s) but its new DEK is not in this key directory (no %s.pending): leaving the rotation's redo marker for the key directory that holds it. Finish the rotation there (run the admin command again in that directory) and distribute the new key set before starting this server", version, s.keyManager.dekPath)
 		return nil
 	}
 	if err := s.keyManager.PromotePendingDEK(); err != nil {
@@ -534,7 +600,7 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	if err := db.Where("key = ?", dekRotationPromotePendingKey).Delete(&models.SystemMetadata{}).Error; err != nil {
 		return fmt.Errorf("recover interrupted DEK rotation (clear marker): %w", err)
 	}
-	log.Printf("recovered interrupted DEK rotation: promoted pending DEK to active (new key version %s)", m.Value)
+	log.Printf("recovered interrupted DEK rotation: promoted pending DEK to active (new key version %s)", version)
 	return nil
 }
 

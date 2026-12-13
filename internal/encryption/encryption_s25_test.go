@@ -206,7 +206,7 @@ func TestSweepAPIClients_DeserializeError(t *testing.T) {
 	}
 	require.NoError(t, db.Create(row).Error)
 
-	_, err := sweepAPIClients(db, es, es, "v2", false)
+	_, _, err := sweepAPIClients(db, es, es, "v2", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to deserialize api_client")
 }
@@ -1073,7 +1073,7 @@ func TestSweepAPIClients_UpdatesError(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
 
-	_, err = sweepAPIClients(db, es, es, "v2", false)
+	_, _, err = sweepAPIClients(db, es, es, "v2", false)
 	require.Error(t, err)
 }
 
@@ -1230,7 +1230,7 @@ func TestSweepAPIClients_UpdatesError_ReadOnly(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	_, err = sweepAPIClients(roDB, es, es, "v2", false)
+	_, _, err = sweepAPIClients(roDB, es, es, "v2", false)
 	require.Error(t, err)
 }
 

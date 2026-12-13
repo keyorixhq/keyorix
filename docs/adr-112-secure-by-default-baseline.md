@@ -1119,12 +1119,13 @@ stops it.
 
 | Rule | State |
 |---|---|
-| 1, 3, 4 | In force. The connector's first grant is fail closed (commit a52c6dbc2, `TestCreateConnectRefGrant_FirstGrantOpensDelegation_FailsClosed`). |
+| 1, 3, 4 | In force. The connector's first grant is fail closed (commit a52c6dbc2, `TestCreateConnectRefGrant_FirstGrantOpensDelegation_FailsClosed`). The offline `admin recover-admin` and `admin recovery-key rotate` and the first-admin bootstrap commit with their rows: a refused row grants nothing (#5427, `TestPerformRecoverAdmin_AuditOutage_GrantsNothing`, `TestRotateRecoveryKey_AuditOutage_StoresNothing`, `TestBootstrapSystem_AuditOutage_InitializesNothing`). |
 | 2 | In force for every operation it already covered, and for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`). Not yet: session-family revoke on reuse, logout, own password change, placing a legal hold. |
 | 5 | A TOTP or recovery-code login refused for its row answers and counts like a wrong code (#5210, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`). Not yet as decided: the TOTP step is given back instead of staying consumed, and a spent recovery code's row is rolled back instead of owed. The passkey, SSO and SAML logins refuse with the audit-unavailable answer (503, nothing counted toward the lockout), as decided (`FinishWebAuthnLogin`, `FinishWebAuthnPasswordlessLogin`, `sendAuditUnavailable`). |
 | 6 | Not yet: the re-authentication still writes its own row and refuses on it. |
 | 7 | Not yet: the password-only login still writes its row after delivery. No PR is open for it at the time of writing. |
-| 8, 9, 10 | Not yet: the Connect read, the summary-row exemptions and the helper scope of `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt`. |
+| 8 | In force for the offline admin exports: `admin backup`, `admin audit export-checkpoint-key` (#5427, `TestAdminBackup_AuditOutage_NoArchive`, `TestExportCheckpointKey_AuditOutage_WritesNoFile`) and `admin audit export-checkpoint` (AUDIT-EXPORT-WRAP-1, `TestExportCheckpoint_AuditOutage_WritesNoFile`) hand out nothing when their row is refused. Not yet: the Connect read. |
+| 9, 10 | Not yet: the summary-row exemptions and the helper scope of `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt`. |
 
 Each "Not yet" row is a follow-up with its own test-first change; none of them
 weakens a rule that is in force. The table is the only part of this amendment

@@ -1,0 +1,5 @@
+### Security
+- **A group deleted while a grant or a membership add waited for its lock no longer receives it.** `AssignRoleToGroup` checked the group before taking the group's lock, so a `DeleteGroup` committing in between let the grant (and its audit row) land on the soft-deleted group, and `RestoreGroup` or a recreated id brought the role back. The same gap existed for native and SSO group joins (they held only the user's lock) and for the adds of a SCIM group PUT/PATCH that also removes members. The group grant now re-reads the group inside its write transaction, `DeleteGroup` takes the group's named lock, and every membership add runs under it. Refused writes return the usual group-not-found error.
+
+### Testing
+- **Group-write registry guard.** `TestEveryGroupWriteChecksTheGroupUnderItsLock` derives the group writers from the storage interface and fails on any widening group write in the core family that is not under a lock `DeleteGroup` holds, or on a group grant without the in-transaction check. Race tests with two independent database connections cover the grant, the native, SSO and SCIM membership adds on SQLite and PostgreSQL.
