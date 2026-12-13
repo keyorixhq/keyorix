@@ -160,17 +160,7 @@ func printMachineAuditCSV(report apiclient.MachineAuditReport) error {
 	return cw.Error()
 }
 
-// csvSafe neutralizes a leading =/+/-/@/tab/CR (CSV/Excel formula injection) in
-// attacker-controlled free text before it goes into a CSV cell, matching the old
-// CLI's internal/cli/common.CSVSafe exactly.
-func csvSafe(s string) string {
-	if s == "" {
-		return s
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
-	default:
-		return s
-	}
-}
+// csvSafe neutralizes a leading formula trigger (CSV/Excel formula injection) in
+// attacker-controlled free text before it goes into a CSV cell. It is cliout.CSVSafe
+// so the trigger set lives in one place.
+func csvSafe(s string) string { return cliout.CSVSafe(s) }

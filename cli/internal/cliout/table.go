@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Table accumulates a header and rows, then renders them tab-aligned on Flush.
@@ -46,19 +47,19 @@ func (t *Table) Flush() error {
 	return t.w.Flush()
 }
 
-// CSVSafe prefixes a single quote to any value beginning with =, +, -, @, TAB, or CR so
-// that Excel / LibreOffice / Sheets treat the cell as text rather than executing it as a
-// formula (CWE-1236). Apply it to any user- or server-supplied free-text field written to
-// a CSV export. An empty string is returned unchanged. Mirrors the old CLI's
-// internal/csvsafe.Neutralize exactly -- reimplemented here (not imported) since this
-// module cannot depend on internal/csvsafe (a main-module internal/ package; see
-// internal/depguard's whole reason for existing).
+// CSVSafe prefixes a single quote to any value beginning with =, +, -, @, TAB, CR, LF or
+// the full-width forms of = + - @ (U+FF1D, U+FF0B, U+FF0D, U+FF20) so that Excel /
+// LibreOffice / Sheets treat the cell as text rather than executing it as a formula
+// (CWE-1236). The check is on the first rune, not the first byte: the full-width triggers
+// are multi-byte in UTF-8. Apply it to any user- or server-supplied free-text field written
+// to a CSV export. An empty string is returned unchanged. Extends the old CLI's
+// internal/csvsafe.Neutralize (LF and full-width forms added) -- reimplemented here (not
+// imported) since this module cannot depend on internal/csvsafe (a main-module internal/
+// package; see internal/depguard's whole reason for existing).
 func CSVSafe(s string) string {
-	if s == "" {
-		return s
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
+	r, _ := utf8.DecodeRuneInString(s)
+	switch r {
+	case '=', '+', '-', '@', '\t', '\r', '\n', '\uFF1D', '\uFF0B', '\uFF0D', '\uFF20':
 		return "'" + s
 	}
 	return s

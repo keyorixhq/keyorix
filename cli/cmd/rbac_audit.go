@@ -258,7 +258,7 @@ func writeMatrixTable(out io.Writer, rows []apiclient.PermissionMatrixRow) error
 func matrixRowToCSV(r apiclient.PermissionMatrixRow) []string {
 	return []string{
 		csvSafe(derefStr(r.Username)), csvSafe(derefStr(r.Email)), csvSafe(derefStr(r.RoleName)), csvSafe(derefStr(r.PermissionName)),
-		csvSafe(derefStr(r.Resource)), csvSafe(derefStr(r.Action)), derefMatrixScope(r.Scope), csvSafe(derefStr(r.ProjectName)), csvSafe(derefStr(r.EnvironmentName)), matrixExpiresAt(r.ExpiresAt),
+		csvSafe(derefStr(r.Resource)), csvSafe(derefStr(r.Action)), csvSafe(derefMatrixScope(r.Scope)), csvSafe(derefStr(r.ProjectName)), csvSafe(derefStr(r.EnvironmentName)), matrixExpiresAt(r.ExpiresAt),
 	}
 }
 

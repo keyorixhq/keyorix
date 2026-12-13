@@ -402,7 +402,7 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 					continue
 				}
 				_ = cw.Write([]string{
-					strconv.FormatUint(uint64(row.ID), 10), row.Timestamp, cliout.CSVSafe(row.EventType),
+					strconv.FormatUint(uint64(row.ID), 10), cliout.CSVSafe(row.Timestamp), cliout.CSVSafe(row.EventType),
 					cliout.CSVSafe(row.Actor), cliout.CSVSafe(row.ActorType), uintPtrStr(row.UserID), uintPtrStr(row.ProjectID),
 					uintPtrStr(row.SecretID), cliout.CSVSafe(row.IPAddress), strconv.FormatBool(row.Success), cliout.CSVSafe(row.Description),
 					cliout.CSVSafe(row.RequestID),
