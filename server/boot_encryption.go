@@ -75,8 +75,9 @@ func initializeEncryption(cfg *config.Config, auditSink encryption.AuditSink) (*
 		svc.SetAuditSink(auditSink)
 	}
 	// Acquire the exclusive DEK lock BEFORE Initialize, not after. Initialize
-	// performs first-boot key generation (ensureSaltExists/ensureWrappedDEKExists
-	// in keymanager_lifecycle.go), which is an unlocked check-then-write: two
+	// performs first-boot key generation (the KEK provider's salt, e.g.
+	// PasswordKeyProvider.ensureSalt, and ensureWrappedDEKExists in
+	// keymanager_lifecycle.go), which is an unlocked check-then-write: two
 	// processes racing a shared, fresh key directory (e.g. two HA replicas'
 	// simultaneous first boot) could each pass the not-exists check before
 	// either wrote, silently clobbering or interleaving each other's salt/DEK

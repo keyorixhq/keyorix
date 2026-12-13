@@ -95,7 +95,8 @@ func ValidateStartup(configPath string, forceAutoFix bool) (*ValidationResult, e
 //
 // server/main.go's runStartupValidation is the sole caller: it runs BEFORE
 // initializeCoreService's encryption.Service.Initialize, which performs
-// first-boot key generation (ensureSaltExists/ensureWrappedDEKExists) when
+// first-boot key generation (the password provider's ensureSalt, and
+// ensureWrappedDEKExists) when
 // they're missing — so on an actual fresh install, "missing" here means
 // "about to be generated in a few hundred milliseconds," not "broken."
 // ADR-112 flips security.enable_file_permission_check's default to true,
