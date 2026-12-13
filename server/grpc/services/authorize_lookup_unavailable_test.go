@@ -153,14 +153,16 @@ func TestSecretRPC_AuthorizeLookupFault_IsUnavailableThenRecovers(t *testing.T) 
 }
 
 // TestSecretRPC_PlainDenialStaysPermissionDenied: a caller holding nothing is still
-// PermissionDenied with the unchanged message, on every authorize shape.
+// PermissionDenied with the unchanged message on every per-request authorize shape.
+// ListSecrets has none for a human since #5288: like GET /api/v1/secrets it answers
+// what the caller can read, here nothing.
 func TestSecretRPC_PlainDenialStaysPermissionDenied(t *testing.T) {
 	g := newAuthzOutageRig(t)
 	ctx := authCtx(2, "nobody")
 
-	_, err := g.svc.ListSecrets(ctx, listReq())
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.Equal(t, "insufficient permissions to list secrets", status.Convert(err).Message())
+	resp, err := g.svc.ListSecrets(ctx, listReq())
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetSecrets(), "a caller holding nothing lists nothing")
 
 	_, err = g.svc.CreateSecret(ctx, &pb.CreateSecretRequest{Name: "x", Value: "v", ProjectId: 1, EnvironmentId: 1, Type: "password"})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
@@ -171,14 +173,25 @@ func TestSecretRPC_PlainDenialStaysPermissionDenied(t *testing.T) {
 }
 
 // TestSecretRPC_NonTransientLookupErrorStaysPermissionDenied: an error that is not an
-// outage stays a fail-closed denial.
+// outage stays fail-closed. The machine list is a denial; the human list (no
+// precondition since #5288) grants nothing from the failed lookup, so a caller holding
+// nothing still lists nothing.
 func TestSecretRPC_NonTransientLookupErrorStaysPermissionDenied(t *testing.T) {
 	for _, p := range authzOutagePrincipals() {
 		t.Run(p.name, func(t *testing.T) {
 			g := newAuthzOutageRig(t)
 			g.arm(p.lookup, errors.New("role resolution returned no result"))
-			_, err := g.svc.ListSecrets(p.ctx(g), listReq())
+			ctx := p.ctx(g)
+			if p.name == "user" {
+				ctx = authCtx(2, "nobody")
+			}
+			resp, err := g.svc.ListSecrets(ctx, listReq())
 			require.True(t, g.fs.Fired())
+			if p.name == "user" {
+				require.NoError(t, err)
+				assert.Empty(t, resp.GetSecrets(), "the failed lookup granted nothing")
+				return
+			}
 			assert.Equal(t, codes.PermissionDenied, status.Code(err))
 		})
 	}

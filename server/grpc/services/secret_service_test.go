@@ -641,18 +641,21 @@ func TestSecretService_GetSecretVersions_AuditsListingNotRead(t *testing.T) {
 	assert.Zero(t, count("SELECT COUNT(*) FROM secret_access_logs WHERE secret_node_id = ? AND action = ?", created.GetId(), "read"))
 }
 
-// CORE-ERRMAP-TAILS-5: a user with more shares than the cap gets a typed refusal from
-// ListSecrets, the gRPC counterpart of HTTP's 422 ShareListOverCap, not Internal and
-// never a shortened list (ListUserShares answers the same way).
+// CORE-ERRMAP-TAILS-5: a user with more direct shares than the cap gets a typed
+// refusal from ListSecrets, the gRPC counterpart of HTTP's 422 ShareListOverCap, not
+// Internal and never a shortened list (ListUserShares answers the same way). The
+// recipient holds no role, so the listing is the owned/shared/ACL tier that reads the
+// shares (a reader at global scope lists the scope and never reads them, #5288).
 func TestSecretService_ListSecrets_ShareListOverCapIsFailedPrecondition(t *testing.T) {
 	r := newSecretTestRig(t)
-	ctx := authCtx(1, "writer", "secrets.read")
+	require.NoError(t, r.db.Create(&models.User{ID: 3, Username: "recipient", Email: "recipient@example.com"}).Error)
+	ctx := authCtx(3, "recipient")
 	sec := r.createSecret(t, authCtx(1, "writer", "secrets.write", "secrets.read"), "shared-one", "v")
 
 	const atCap = 10000 // maxShareViewBatchSize, and the storage list cap
 	shares := make([]*models.ShareRecord, atCap)
 	for i := range shares {
-		shares[i] = &models.ShareRecord{SecretID: uint(sec.GetId()), OwnerID: 2, RecipientID: 1, Permission: "read"}
+		shares[i] = &models.ShareRecord{SecretID: uint(sec.GetId()), OwnerID: 1, RecipientID: 3, Permission: "read"}
 	}
 	require.NoError(t, r.db.CreateInBatches(shares, 500).Error)
 

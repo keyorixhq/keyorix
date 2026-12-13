@@ -44,6 +44,19 @@ var ErrRestrictedPATCannotMintPAT = errors.New("a restricted personal access tok
 // ErrPermissionDenied (#4163, authzdiff known-09).
 var ErrRestrictedPATCannotBreakGlass = newPermissionSentinel("a restricted personal access token cannot activate break-glass access")
 
+// PATMayReadSecrets reports whether the request's PAT restriction lets it read any
+// secret at all: its permission allowlist covers secrets.read, at the token's own
+// project/environment. A nil restriction (session, machine, unrestricted PAT) may. A
+// listing can refuse a token for which this is false up front, before any storage
+// read; a token confined to a scope is instead filtered row by row.
+func PATMayReadSecrets(ctx context.Context) bool {
+	r := patRestrictionFromContext(ctx)
+	if r == nil {
+		return true
+	}
+	return r.Allows(permSecretsRead, Scope{ProjectID: r.ProjectID, EnvironmentID: r.EnvironmentID})
+}
+
 // patAllowsSecretRead reports whether the request's PAT restriction permits
 // secrets.read on secret at the secret's own project/environment.
 func patAllowsSecretRead(ctx context.Context, secret *models.SecretNode) bool {

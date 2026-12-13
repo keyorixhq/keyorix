@@ -15,7 +15,9 @@ import (
 	"github.com/keyorixhq/keyorix/server/grpc/interceptors"
 	pb "github.com/keyorixhq/keyorix/server/proto/pb"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -382,18 +384,38 @@ func (s *SecretGRPCService) SetSecretAutoRotate(ctx context.Context, req *pb.Set
 	return &emptypb.Empty{}, nil
 }
 
-// ListSecrets lists secrets visible to the caller with sharing context.
+// listTruncatedHeader carries ListSecrets' truncation reason: ListSecretsResponse has
+// no field for it, and a list shortened by a storage bound must not pass for complete.
+const listTruncatedHeader = "x-keyorix-list-truncated"
+
+// ListSecrets lists secrets visible to the caller with sharing context. A human
+// caller gets exactly the HTTP list (GET /api/v1/secrets): core.ListReadableSecrets,
+// unscoped or narrowed to the requested project/environment, with no scope
+// precondition. It used to require secrets.read at the requested scope (global when
+// none was named) and then list only the caller's owned, shared and ACL-granted
+// secrets, so a caller with a project role saw neither the role's secrets nor
+// anything at all without naming that project, and a caller with only shares or ACLs
+// was refused outright (#5288). A machine caller mirrors the HTTP machine branch
+// (ADR-030): it must name a project and be authorized there.
 func (s *SecretGRPCService) ListSecrets(ctx context.Context, req *pb.ListSecretsRequest) (*pb.ListSecretsResponse, error) {
 	user, err := requireUser(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Authorize at the requested project/environment scope (mirrors the HTTP list
-	// route's ScopeFromQuery); 0/0 means global. ListSecretsWithSharingInfo then
-	// filters the results to what the caller may actually see.
 	listScope := core.Scope{ProjectID: uint(req.GetProjectId()), EnvironmentID: uint(req.GetEnvironmentId())}
-	if allowed, err := s.core.AuthorizePrincipal(ctx, user.ActorKind(), user.PrincipalID(), permSecretsRead, listScope); err != nil || !allowed {
-		return nil, authorizeRefusal(ctx, err, "insufficient permissions to list secrets")
+	isMachine := user.ActorKind() == core.ActorTypeMachine
+	// A token restricted away from secrets.read altogether is refused before any
+	// storage read, as before; one confined to a scope is filtered row by row.
+	if !core.PATMayReadSecrets(ctx) {
+		return nil, status.Error(codes.PermissionDenied, "insufficient permissions to list secrets")
+	}
+	if isMachine {
+		if listScope.ProjectID == 0 {
+			return nil, status.Error(codes.InvalidArgument, "machine tokens must specify project_id")
+		}
+		if allowed, aerr := s.core.AuthorizePrincipal(ctx, user.ActorKind(), user.PrincipalID(), permSecretsRead, listScope); aerr != nil || !allowed {
+			return nil, authorizeRefusal(ctx, aerr, "insufficient permissions to list secrets")
+		}
 	}
 	if err := enforceProjectMFA(ctx, s.core, user, listScope.ProjectID); err != nil {
 		return nil, err
@@ -419,13 +441,31 @@ func (s *SecretGRPCService) ListSecrets(ctx context.Context, req *pb.ListSecrets
 		FolderOnly:     req.GetFolderOnly(),
 	}
 
-	resp, err := s.core.ListSecretsWithSharingInfo(ctx, user.UserID, filter)
+	var resp *models.SecretListResponse
+	switch {
+	case isMachine && (filter.ShowOwnedOnly || filter.ShowSharedOnly):
+		// A machine owns nothing and has nothing shared with it (ADR-030).
+		resp = &models.SecretListResponse{Page: page, PageSize: pageSize, TotalPages: 1}
+	case isMachine:
+		resp, err = s.core.ListSecretsInScope(ctx, filter)
+	default:
+		resp, err = s.core.ListReadableSecrets(ctx, user.UserID, user.PrincipalID(), filter)
+	}
 	if err != nil {
-		if errors.Is(err, core.ErrShareListOverCap) {
+		switch {
+		case errors.Is(err, core.ErrShareListOverCap):
 			// The HTTP list answers this 422 ShareListOverCap (see ShareGRPCService.ListUserShares).
 			return nil, status.Error(codes.FailedPrecondition, "secret list is over the per-request cap; narrow the filter first")
+		case core.IsAuthorizeTransient(ctx, err):
+			return nil, status.Error(codes.Unavailable, authorizeUnavailableMessage)
 		}
+		log.Printf("ListSecrets: %v", err)
 		return nil, status.Error(codes.Internal, "failed to list secrets")
+	}
+	if resp.Truncated {
+		// The response message has no truncation field; say it in a header, as the
+		// HTTP body's truncated/truncated_reason do (INV-CORE-46 (d)).
+		_ = grpc.SetHeader(ctx, metadata.Pairs(listTruncatedHeader, resp.TruncatedReason))
 	}
 
 	secrets := make([]*pb.Secret, 0, len(resp.Secrets))
