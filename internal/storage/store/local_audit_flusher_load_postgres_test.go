@@ -12,7 +12,15 @@
 // KEYORIX_AUDIT_LOAD=1 and KEYORIX_TEST_PG_DSN; KEYORIX_AUDIT_LOAD_CLIENTS
 // (default "1,10,50"), KEYORIX_AUDIT_LOAD_SECONDS (default 5) and
 // KEYORIX_AUDIT_LOAD_STANDARD=1 (the standard durability level instead of
-// strict) shape the run.
+// strict) shape the run. KEYORIX_AUDIT_LOAD_FSYNC_US emulates a slow disk:
+// every transaction that commits audit rows synchronously (strict) spins that
+// many microseconds at COMMIT, once, inside Postgres and under KEYAUDIT, where
+// the WAL flush would wait (a deferred trigger; pg_sleep cannot sleep below a
+// millisecond). KEYORIX_AUDIT_LOAD_WORK_US is the time each client spends
+// between its calls, the rest of a read request. KEYORIX_AUDIT_LOAD_PIPELINE=1
+// lets the flusher pipeline as it does with single_writer on.
+// KEYORIX_AUDIT_LOAD_GATHER_MAX_US and KEYORIX_AUDIT_LOAD_GATHER_MIN_US
+// override auditStrictGatherMax and auditStrictGatherMinCycle.
 package store
 
 import (
@@ -52,17 +60,60 @@ func TestAuditFlusherLoad_Postgres(t *testing.T) {
 		}
 	}
 	standard := os.Getenv("KEYORIX_AUDIT_LOAD_STANDARD") == "1"
+	fsyncUS := auditLoadEnvMicros(t, "KEYORIX_AUDIT_LOAD_FSYNC_US")
+	work := time.Duration(auditLoadEnvMicros(t, "KEYORIX_AUDIT_LOAD_WORK_US")) * time.Microsecond
+	if os.Getenv("KEYORIX_AUDIT_LOAD_PIPELINE") == "1" {
+		enablePipeline(t)
+	}
+	gatherMax, gatherMin := auditStrictGatherMax, auditStrictGatherMinCycle
+	t.Cleanup(func() { auditStrictGatherMax, auditStrictGatherMinCycle = gatherMax, gatherMin })
+	if v := auditLoadEnvMicros(t, "KEYORIX_AUDIT_LOAD_GATHER_MAX_US"); v > 0 {
+		auditStrictGatherMax = time.Duration(v) * time.Microsecond
+	}
+	if v := auditLoadEnvMicros(t, "KEYORIX_AUDIT_LOAD_GATHER_MIN_US"); v > 0 {
+		auditStrictGatherMinCycle = time.Duration(v) * time.Microsecond
+	}
 	for _, c := range clients {
 		t.Run(fmt.Sprintf("c=%d", c), func(t *testing.T) {
 			ls, _ := pipelinePGStore(t)
 			ls.SetAuditSkipDurableSync(standard)
-			r := runAuditFlusherLoad(t, ls, c, time.Duration(seconds)*time.Second)
-			t.Logf("AUDITLOAD level=%s c=%d calls=%d rps=%.0f p50=%s p99=%s p99.9=%s max=%s batches=%d batch_mean=%.2f batch_p50=%d batch_p90=%d batch_p99=%d batch_max=%d",
-				map[bool]string{false: "strict", true: "standard"}[standard], c, r.calls, r.rps,
+			if fsyncUS > 0 {
+				emulateSlowAuditFsync(t, ls, fsyncUS)
+			}
+			r := runAuditFlusherLoad(t, ls, c, time.Duration(seconds)*time.Second, work)
+			t.Logf("AUDITLOAD level=%s fsync_us=%d work_us=%d pipeline=%t gather_max_us=%d gather_min_us=%d c=%d calls=%d rps=%.0f p50=%s p99=%s p99.9=%s max=%s batches=%d batch_mean=%.2f batch_p50=%d batch_p90=%d batch_p99=%d batch_max=%d",
+				map[bool]string{false: "strict", true: "standard"}[standard], fsyncUS, work.Microseconds(), !auditPipelineNeedsSingleWriter, auditStrictGatherMax.Microseconds(), auditStrictGatherMinCycle.Microseconds(), c, r.calls, r.rps,
 				r.lat(0.50), r.lat(0.99), r.lat(0.999), r.lat(1),
 				len(r.batches), r.batchMean(), r.batch(0.50), r.batch(0.90), r.batch(0.99), r.batch(1))
 		})
 	}
+}
+
+func auditLoadEnvMicros(t *testing.T, name string) int {
+	t.Helper()
+	s := os.Getenv(name)
+	if s == "" {
+		return 0
+	}
+	v, err := strconv.Atoi(s)
+	require.NoError(t, err, name)
+	return v
+}
+
+// emulateSlowAuditFsync makes every transaction that inserts audit rows with
+// synchronous_commit on spin for us microseconds at its COMMIT, once.
+func emulateSlowAuditFsync(t *testing.T, ls *LocalStorage, us int) {
+	t.Helper()
+	require.NoError(t, ls.db.Exec(fmt.Sprintf(`CREATE FUNCTION audit_load_slow_fsync() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE until timestamptz := clock_timestamp() + make_interval(secs => %g);
+BEGIN
+	IF current_setting('synchronous_commit') <> 'off' AND coalesce(current_setting('audit_load.synced', true), '') <> 'y' THEN
+		PERFORM set_config('audit_load.synced', 'y', true);
+		WHILE clock_timestamp() < until LOOP END LOOP;
+	END IF;
+	RETURN NULL;
+END$$`, float64(us)/1e6)).Error)
+	require.NoError(t, ls.db.Exec(`CREATE CONSTRAINT TRIGGER audit_load_slow_fsync AFTER INSERT ON audit_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION audit_load_slow_fsync()`).Error)
 }
 
 type auditLoadResult struct {
@@ -89,8 +140,8 @@ func (r auditLoadResult) batchMean() float64 {
 }
 
 // runAuditFlusherLoad runs c clients against ls for d after a short warmup and
-// returns what the measured window saw.
-func runAuditFlusherLoad(t *testing.T, ls *LocalStorage, c int, d time.Duration) auditLoadResult {
+// returns what the measured window saw. Each client waits work between calls.
+func runAuditFlusherLoad(t *testing.T, ls *LocalStorage, c int, d, work time.Duration) auditLoadResult {
 	t.Helper()
 	ctx := context.Background()
 	var seq atomic.Int64
@@ -127,6 +178,9 @@ func runAuditFlusherLoad(t *testing.T, ls *LocalStorage, c int, d time.Duration)
 					}
 					if record {
 						mine = append(mine, time.Since(start))
+					}
+					if work > 0 {
+						time.Sleep(work)
 					}
 				}
 				mu.Lock()
