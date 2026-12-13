@@ -5,7 +5,8 @@
   it. No mlock: the server does none either (ADR-100). Why: keys audit F3 (rotate, rotate-kek,
   migrate-provider, backup and restore hold the passphrase, the KEK and the DEK, and a crash could
   write them to a core file). Guard: `server/admin/memory_hardening_test.go`
-  (`TestAdminExecute_DisablesCoreDumps`; it skips once an earlier test of the process lowered the hard
-  limit), `server/admin/memory_hardening_seam_test.go`
+  (`TestAdminExecute_DisablesCoreDumps`; its body runs in a child process that TestMain starts before
+  any test lowers the hard limit, so it runs in any package order and skips only on an environment
+  hard limit of 0), `server/admin/memory_hardening_seam_test.go`
   (`TestAdminExecute_AppliesMemoryHardeningBeforeTheCommand`,
   `TestAdminExecute_HardeningSeamIsTheServerHelper`).
