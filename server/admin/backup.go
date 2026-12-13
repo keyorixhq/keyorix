@@ -247,6 +247,14 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		}
 		return machineVisibleBackupRefusal(err)
 	}
+	// Before the locks and the passphrase: the key unwrap below would generate
+	// any key file that is missing (F2). unwrapManifestKeyFingerprint checks
+	// again under the key lock.
+	if cfg.Storage.Encryption.Enabled {
+		if err := requireKeyFilesPresent(&cfg.Storage.Encryption, "admin backup"); err != nil {
+			return fmt.Errorf("%w; no archive was written", err)
+		}
+	}
 
 	// design §4: SQLite always holds the exclusive lock (VACUUM INTO's own
 	// precedent, and its only consistency mechanism); Postgres holds it only
@@ -380,6 +388,11 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	}
 	// Before the archive file exists: a refusal must leave nothing behind.
 	// Read through the same snapshot as the rows the archive will hold.
+	// An archive holds only the tables this binary knows (F1): a database a
+	// newer binary migrated may hold more, which a restore would then lack.
+	if err := storage.RefuseSchemaNewerThanBinary(readDB, "admin backup"); err != nil {
+		return fmt.Errorf("%w; no archive was written", err)
+	}
 	if err := refuseBackupDEKBehindDatabase(readDB, own.dek); err != nil {
 		return err
 	}
@@ -599,6 +612,11 @@ func unwrapManifestKeyFingerprint(cfg *config.Config, baseDir string, resolve ma
 	}
 	defer svc.Shutdown()
 
+	// Under the lock, right before Initialize: it would generate a missing key
+	// file, and a reader must open the existing set or refuse.
+	if err := requireKeyFilesPresentIn(&cfg.Storage.Encryption, baseDir, "admin backup"); err != nil {
+		return nil, keyDirEpochs{}, err
+	}
 	if err := svc.Initialize(passphrase); err != nil {
 		return nil, keyDirEpochs{}, fmt.Errorf("failed to derive/verify the KEK: %w", err)
 	}
