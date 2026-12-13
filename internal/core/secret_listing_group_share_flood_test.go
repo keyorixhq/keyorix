@@ -146,14 +146,18 @@ func TestListReadableSecrets_FloodedGroupDoesNotRefuseTheList(t *testing.T) {
 	}
 }
 
-// What still must refuse: more secrets the member CAN read than one list serves.
-func TestListReadableSecrets_RefusesWhenTheReadableSetIsOverTheCap(t *testing.T) {
+// More secrets the member CAN read through a group than one list serves: the list
+// degrades to the first maxShareViewBatchSize of them and says it is partial (#5289).
+// It used to be refused, so one flooded group failed every member's list.
+func TestListReadableSecrets_ReadableSetOverTheCapIsTruncated(t *testing.T) {
 	f := newFloodWorld(t, "sqlite")
 	g := f.w.group()
 	f.join(g)
 	f.groupShares(g, f.secrets("ok", f.p, f.pEnv, maxShareViewBatchSize+1))
 
-	listed, err := f.listed(t)
-	require.ErrorIs(t, err, ErrShareListOverCap)
-	require.Nil(t, listed)
+	resp, err := f.w.core.ListReadableSecrets(context.Background(), f.alice.ID, f.alice.ID, &models.SecretListFilter{Page: 1, PageSize: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, maxShareViewBatchSize, resp.Total)
+	require.True(t, resp.Truncated)
+	require.Contains(t, resp.TruncatedReason, "shared through groups")
 }

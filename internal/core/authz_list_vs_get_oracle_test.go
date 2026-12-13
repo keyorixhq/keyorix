@@ -132,6 +132,26 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 			require.NoError(t, db.Model(&models.SecretNode{}).Where("id = ?", s.ID).Update("owner_id", sw.users[i%len(sw.users)].id).Error)
 		}
 	}
+	// One tier-3 caller owns two more live secrets, so the bounded surface below cuts a
+	// tier-3 list (#5289).
+	for _, u := range sw.users {
+		globalOK, aerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), u.id, permSecretsRead, Scope{})
+		require.NoError(t, aerr)
+		scopes, serr := c.GetReadableScopes(ctx, u.id, permSecretsRead)
+		require.NoError(t, serr)
+		if globalOK || len(scopes) > 0 {
+			continue
+		}
+		handed := 0
+		for i, s := range sw.targets {
+			if handed < 2 && s.IsSecret && !lvgSyntheticParent(s.Name) && i%3 != 0 && i%5 != 0 {
+				require.NoError(t, db.Model(&models.SecretNode{}).Where("id = ?", s.ID).Update("owner_id", u.id).Error)
+				handed++
+			}
+		}
+		require.Equal(t, 2, handed)
+		break
+	}
 	targetByID := map[uint]*models.SecretNode{}
 	for _, s := range sw.targets {
 		targetByID[s.ID] = s
@@ -179,12 +199,15 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 	}
 
 	var obs []lvgObs
+	fullUnscoped := map[uint]map[uint]bool{}
+	tier3Of := map[uint]bool{}
 	for _, u := range sw.users {
 		globalOK, aerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), u.id, permSecretsRead, Scope{})
 		require.NoError(t, aerr)
 		scopes, serr := c.GetReadableScopes(ctx, u.id, permSecretsRead)
 		require.NoError(t, serr)
 		tier3 := !globalOK && len(scopes) == 0
+		tier3Of[u.id] = tier3
 
 		// How GET decides each target for this user, once for every surface.
 		base := map[uint]lvgObs{}
@@ -244,6 +267,7 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 			}
 			if sf.name == "" {
 				unscoped = listed
+				fullUnscoped[u.id] = listed
 			}
 			for _, s := range sw.targets {
 				o, ok := base[s.ID]
@@ -264,6 +288,32 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 		}
 		t.Fatalf("%d list-vs-get violations, first %d:\n%s", len(v), len(show), strings.Join(show, "\n"))
 	}
+
+	// The bounded surface (#5289): a list cut at a bound degrades instead of failing. It
+	// stays safe (a subset of the full list, whose every row the checks above cleared)
+	// and says it is partial whenever a row was cut. The bound is the listing row bound
+	// forced to 1, so every caller who owns or can read more than one row is cut. A
+	// tier-3 caller's cut list must be seen: that is the owned ∪ shared path #5289
+	// changed (tier 1/2 lists were already marked by the per-scope bound).
+	c.listingMaxRowsOverride = 1
+	defer func() { c.listingMaxRowsOverride = 0 }()
+	sawTier3Truncated := false
+	for _, u := range sw.users {
+		resp, err := c.ListReadableSecrets(ctx, u.id, u.id, &models.SecretListFilter{Page: 1, PageSize: 5000})
+		require.NoError(t, err, "%s bounded: a list over a bound degrades, it does not fail", u.label)
+		for _, s := range resp.Secrets {
+			if !fullUnscoped[u.id][s.ID] {
+				t.Errorf("LEAK %s: the bounded list carries %d (%q) that the full list does not", u.label, s.ID, s.Name)
+			}
+		}
+		if len(resp.Secrets) < len(fullUnscoped[u.id]) && !resp.Truncated {
+			t.Errorf("MISS %s: the bounded list drops %d of %d rows without saying it is partial", u.label, len(fullUnscoped[u.id])-len(resp.Secrets), len(fullUnscoped[u.id]))
+		}
+		// Owned rows the gate refuses are dropped after the fetch, so a cut owned fetch
+		// need not shorten the list; the flag is what says the fetch was cut.
+		sawTier3Truncated = sawTier3Truncated || (tier3Of[u.id] && resp.Truncated)
+	}
+	require.True(t, sawTier3Truncated, "no tier-3 caller's list was cut: the bounded surface checks nothing")
 }
 
 // lvgSyntheticParent: secrets whose ancestor chain the world builds by raw row writes

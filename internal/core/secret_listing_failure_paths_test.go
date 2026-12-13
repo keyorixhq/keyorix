@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -29,7 +30,7 @@ func aclListWorld(t *testing.T) (*KeyorixCore, *MockStorage, context.Context) {
 	ms.On("GetUser", ctx, userID).Return(&models.User{ID: userID, Username: "u"}, nil)
 	ms.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
 	ms.On("ListSecrets", ctx, mock.AnythingOfType("*storage.SecretFilter")).Return([]*models.SecretNode(nil), int64(0), nil)
-	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
+	ms.On("ListUserLiveGroupMemberships", mock.Anything, mock.Anything).Return([]storage.UserGroupMembershipAt(nil), nil).Maybe()
 	ms.On("ListSharesByUser", ctx, userID).Return([]*models.ShareRecord(nil), nil)
 	ms.On("ListSecretACLsByUser", ctx, userID).Return([]*models.SecretACL{
 		{SecretID: 5, UserID: userID, Permissions: `["secrets.read"]`},
@@ -142,7 +143,7 @@ func TestGetSharedSecrets_OwnerNameLookupFailureLeavesNameEmpty(t *testing.T) {
 	ms := new(MockStorage)
 	c := &KeyorixCore{storage: ms, now: time.Now}
 	ctx := context.Background()
-	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
+	ms.On("ListUserLiveGroupMemberships", mock.Anything, mock.Anything).Return([]storage.UserGroupMembershipAt(nil), nil).Maybe()
 	ms.On("ListSharesByUser", ctx, uint(1)).Return([]*models.ShareRecord{
 		{ID: 1, SecretID: 2, OwnerID: 7, RecipientID: 1, Permission: "read"},
 	}, nil)
@@ -150,7 +151,7 @@ func TestGetSharedSecrets_OwnerNameLookupFailureLeavesNameEmpty(t *testing.T) {
 	ms.On("ProjectMembershipsAmong", ctx, uint(1), []uint{3}).Return(map[uint]bool{3: true}, nil)
 	ms.On("GetUsernamesByIDs", ctx, []uint{7}).Return(nil, errBatchLookup)
 
-	got, err := c.getSharedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{})
+	got, _, err := c.getSharedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, "s", got[0].Name)
@@ -164,13 +165,13 @@ func TestGetSharedSecrets_MissingSecretIsSkipped(t *testing.T) {
 	ms := new(MockStorage)
 	c := &KeyorixCore{storage: ms, now: time.Now}
 	ctx := context.Background()
-	ms.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
+	ms.On("ListUserLiveGroupMemberships", mock.Anything, mock.Anything).Return([]storage.UserGroupMembershipAt(nil), nil).Maybe()
 	ms.On("ListSharesByUser", ctx, uint(1)).Return([]*models.ShareRecord{
 		{ID: 1, SecretID: 2, OwnerID: 7, RecipientID: 1, Permission: "read"},
 	}, nil)
 	ms.On("GetSecretsByIDs", ctx, []uint{2}).Return([]*models.SecretNode{}, nil)
 
-	got, err := c.getSharedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{})
+	got, _, err := c.getSharedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{})
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
@@ -191,7 +192,7 @@ func TestGetOwnedSecrets_RecipientNameLookupFailureStillListsShares(t *testing.T
 	}, nil)
 	ms.On("GetUsernamesByIDs", ctx, []uint{3}).Return(nil, errBatchLookup)
 
-	got, err := c.getOwnedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{}, true)
+	got, _, err := c.getOwnedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{}, true)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, 1, got[0].ShareCount)
