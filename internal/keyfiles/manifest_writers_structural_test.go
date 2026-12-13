@@ -33,7 +33,7 @@ var manifestWriterPackages = []string{"internal/encryption", "internal/encryptio
 // ensureWrappedDEKExists records what they wrote;
 // TestFirstBoot_ManifestRecordsProviderFiles in internal/encryption checks that.
 var keyWriteForms = []string{
-	"os.WriteFile", "os.Rename", "os.Link",
+	"os.WriteFile", "os.Rename", "os.Link", "unix.Linkat",
 	"securefiles.SecureWriteFileSync", "securefiles.SecureCreateFileSync",
 	"durableWriteSync", "durableRename", // internal/encryption's fault-injectable primitives
 	"CopyFile",           // internal/encryptionops
@@ -100,7 +100,7 @@ var flaggedCreateForms = []string{"os.OpenFile", "securefiles.SecureOpenBeneath"
 // crash leaves the old file or the complete new one, never a torn one.
 // writeKeyFileAtomic (internal/crypto) and commitRestoredFile (server/admin)
 // are the helpers that do both steps.
-var stagedCommitForms = []string{"os.Rename", "os.Link", "durableRename", "writeKeyFileAtomic", "commitRestoredFile"}
+var stagedCommitForms = []string{"os.Rename", "os.Link", "unix.Linkat", "durableRename", "writeKeyFileAtomic", "commitRestoredFile"}
 
 // directWriteExemptions are the functions that write a file in place, with no
 // staged rename in the same function, each with the reason that is safe. Keyed
@@ -132,7 +132,6 @@ var directWriteExemptions = map[string]string{
 	"internal/encryption:openKeyLockFile":    "the dek.lock flock file; nothing is written to it",
 	"internal/encryptionops:CopyFile":        "no non-test caller (migrate-provider backs up with CreateMigrateBackup and restores by rename); its doc comment says it is not for key material",
 	"server/admin:generateAdminConfigFile":   "the config template",
-	"server/admin:createPrivateFile":         "init's password and token files (O_EXCL), not key material",
 	"server/admin:initializeAdminDatabase":   "init's empty database file (O_EXCL)",
 	"server/admin:initializeAdminLogging":    "init's empty log file (O_EXCL)",
 	"server/admin:runAdminBackup":            "the operator's backup archive output (O_EXCL)",

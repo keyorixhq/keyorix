@@ -7,7 +7,8 @@ package admin
 //
 // Only in that run: an existing config is never touched and nothing is
 // generated for it (ADR-112: no silent change for existing installs). A file
-// that already exists at a referenced path is kept, never overwritten. Nothing
+// that already exists at a referenced path is kept, never overwritten (an
+// empty one, which no reader accepts, is replaced: removeEmptyLeftover). Nothing
 // secret is printed: the token and the private key go to 0600 files only.
 
 import (
@@ -34,6 +35,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
 	"github.com/keyorixhq/keyorix/internal/version"
+	"golang.org/x/sys/unix"
 )
 
 // adminNow is the clock ensureSelfSignedCert reads; a variable so a test can
@@ -113,6 +115,13 @@ func fileExists(path string) (bool, error) {
 // One of the two existing without the other is an error: pairing an operator's
 // certificate with a generated key (or the reverse) can never work.
 func ensureSelfSignedCert(certPath, keyPath string, extraDNSNames []string) error {
+	for _, p := range []string{keyPath, certPath} {
+		if removed, err := removeEmptyLeftover(p); err != nil {
+			return err
+		} else if removed {
+			fmt.Printf("TLS certificate: replacing the empty %s an interrupted earlier run left\n", p)
+		}
+	}
 	certExists, err := fileExists(certPath)
 	if err != nil {
 		return fmt.Errorf("check %s: %w", certPath, err)
@@ -206,6 +215,11 @@ func ensureSelfSignedCert(certPath, keyPath string, extraDNSNames []string) erro
 // ensureMetricsToken writes a random /metrics bearer token unless the file
 // exists. The token is never printed.
 func ensureMetricsToken(path string) error {
+	if removed, err := removeEmptyLeftover(path); err != nil {
+		return err
+	} else if removed {
+		fmt.Printf("Metrics token: replacing the empty %s an interrupted earlier run left\n", path)
+	}
 	exists, err := fileExists(path)
 	if err != nil {
 		return fmt.Errorf("check %s: %w", path, err)
@@ -226,16 +240,76 @@ func ensureMetricsToken(path string) error {
 }
 
 // createPrivateFile creates path at 0600 inside a 0700 directory. It never
-// overwrites: O_EXCL plus a per-component no-symlink walk, beneath the working
-// directory for a relative path (every path in the generated config) or
-// beneath the file's own directory for an absolute one (an orchestrator's
-// config, e.g. /app/tls/server.crt).
+// overwrites: a per-component no-symlink walk, beneath the working directory
+// for a relative path (every path in the generated config) or beneath the
+// file's own directory for an absolute one (an orchestrator's config, e.g.
+// /app/tls/server.crt).
+//
+// Atomic (KEY-LOCK-TAILS-1): the content is written and fsynced to a staging
+// file ".<name>.partial" (O_EXCL) beside the target, then linked to the target
+// name, which fails if anything exists there, and the directory is fsynced. A
+// crash or full disk leaves no file at path, or the complete one; never the
+// empty file an in-place O_EXCL write could leave, which a later run kept and
+// the server then refused. A staging file a crash left is never read as the
+// file and is replaced by the next run.
 func createPrivateFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dirPath := filepath.Dir(path)
+	if err := os.MkdirAll(dirPath, 0o700); err != nil {
 		return err
 	}
+	base, dirRel := ".", dirPath
 	if filepath.IsAbs(path) {
-		return securefiles.SecureCreateFileSync(filepath.Dir(path), filepath.Base(path), data, 0o600)
+		base, dirRel = dirPath, "."
 	}
-	return securefiles.SecureCreateFileSync(".", path, data, 0o600)
+	var dir *os.File
+	var err error
+	if dirRel == "." {
+		dir, err = os.Open(base) // #nosec G304 -- the operator's config directory or the working directory
+	} else {
+		dir, err = securefiles.SecureOpenBeneath(base, dirRel, unix.O_DIRECTORY|unix.O_RDONLY, 0)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	dfd := int(dir.Fd())
+	name := filepath.Base(path)
+	stage := "." + name + ".partial"
+	if err := unix.Unlinkat(dfd, stage, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return fmt.Errorf("remove the staging file an interrupted run left: %w", err)
+	}
+	if err := securefiles.SecureCreateFileSync(base, filepath.Join(dirRel, stage), data, 0o600); err != nil {
+		return err
+	}
+	defer func() { _ = unix.Unlinkat(dfd, stage, 0) }()
+	if err := unix.Linkat(dfd, stage, dfd, name, 0); err != nil {
+		return &fs.PathError{Op: "link", Path: path, Err: err}
+	}
+	if err := unix.Unlinkat(dfd, stage, 0); err != nil {
+		return fmt.Errorf("remove the staging file of %s: %w", path, err)
+	}
+	return dir.Sync()
+}
+
+// removeEmptyLeftover removes a zero-length regular file at path and reports
+// whether it did; the caller says so. Before createPrivateFile staged its writes, a power loss
+// right after its O_EXCL create could leave such a file. No reader accepts it
+// (secretenv refuses an empty secret file; an empty PEM or token is refused
+// at start), so nothing can depend on it, and keeping it made every later run
+// report "kept" while the server refused to start. Any other existing file is
+// kept, never overwritten.
+func removeEmptyLeftover(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !info.Mode().IsRegular() || info.Size() != 0:
+		return false, nil
+	}
+	if err := os.Remove(path); err != nil {
+		return false, fmt.Errorf("remove the empty %s an interrupted earlier run left: %w", path, err)
+	}
+	return true, nil
 }
