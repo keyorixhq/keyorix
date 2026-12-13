@@ -193,7 +193,8 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 	// A key writer like init: without keys (or with only a dek.key.pending a
 	// restore staged) Initialize below generates a salt and a DEK, which beside
 	// an unresolved restore would complete a half-installed set with keys that
-	// never wrapped its data. Refused before the passphrase and the database.
+	// never wrapped its data. Refused before the passphrase and the database;
+	// checked again under the exclusive key lock right before Initialize.
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
 	}
@@ -211,28 +212,36 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 	// AuthEncryption is never initialized, so IsInitialized() here could never be
 	// true. Initialize (which verifies the passphrase against the existing DEK) and
 	// the lock still run; only the final message differs.
+	// Without keys Initialize creates them, so this is a key writer like init:
+	// the exclusive key lock comes first, before anything can be written
+	// (KEY-LOCK-TAILS-1; it was a shared lock taken after Initialize, so a
+	// live server or a concurrent key writer only refused it once the keys
+	// were already created).
+	if err := authEnc.AcquireExclusiveKeyLock(); err != nil {
+		return fmt.Errorf("refusing to enable authentication encryption: %w", withLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
+	}
+	defer authEnc.Shutdown()
 	keysExist := authEnc.WrappedDEKExists()
 	alreadyEnabled := keysExist && !force
 	// Without keys, Initialize creates them: the audit write goes first. With
 	// keys, Initialize only loads them and checks the passphrase, a refusal, so
-	// the write follows it and the lock below.
+	// the write follows it.
 	o := collectOptions(opts)
 	if !keysExist {
 		if err := o.beforeFirstWrite(); err != nil {
 			return err
 		}
 	}
+	// The journal check that counts: under the lock and with nothing left
+	// between it and Initialize (the one above ran before the passphrase, the
+	// database and the audit write). A concurrent restore holds the database
+	// lock, which `admin` takes around this command, not the key lock.
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
+	}
 	if err := authEnc.Initialize(passphrase); err != nil {
 		return fmt.Errorf("failed to initialize auth encryption: %w", err)
 	}
-	// #292/G62: take the same cross-process shared DEK lock the sibling DEK
-	// operations (status/validate/fix-perms/upgrade-aad) already require, so this
-	// fails fast instead of racing a concurrent migrate-provider/rotate.
-	if err := authEnc.AcquireSharedKeyLock(); err != nil {
-		authEnc.Shutdown()
-		return withLockContentionHint(err, "a live server or an in-progress rotation/migrate-provider is using this key directory; stop it or wait for it to finish, then retry")
-	}
-	defer authEnc.Shutdown()
 	if err := o.beforeFirstWrite(); err != nil {
 		return err
 	}

@@ -177,6 +177,13 @@ func initLocalKeyOpService(cfg *config.Config, baseDir, passphrase string, creat
 				return nil, err
 			}
 		}
+		// Again under the lock, as the last step before Initialize may create
+		// keys: the check above ran before the lock and the audit write
+		// (KEY-LOCK-TAILS-1).
+		if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+			service.Shutdown()
+			return nil, err
+		}
 	} else {
 		if err := requireExistingKeys(cfg, service, baseDir); err != nil {
 			return nil, err
