@@ -282,16 +282,19 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   `docker compose run --rm -v "$PWD/anchors:/out" backend ./keyorix-server admin audit export-checkpoint --output /out/checkpoint-DATE.json`,
   then `docker compose start backend` (create `anchors/` first, writable by uid 1001).
   [AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md).
-- **Restoring into wiped volumes (`down -v`, a new host) needs one extra step today.** The
-  archive must be owned by uid 1001 with mode 0600 to be read in the container
-  (`sudo chown 1001 archive; chmod 600 archive`), and the restore run does not create
-  `/app/tls/metrics_token` (only the server entrypoint does), so the documented
+- **Restoring into wiped volumes (`down -v`, a new host)** works straight from the empty
+  install. The archive must be owned by uid 1001 with mode 0600 to be read in the container
+  (`sudo chown 1001 archive; chmod 600 archive`). Run
   `docker compose run --rm -v "$PWD/archive.tar.gz:/tmp/backup.tar.gz:ro" backend ./keyorix-server admin restore --input /tmp/backup.tar.gz`
-  stops there on a wiped host (issue #5356). What passed on PostgreSQL 15 and 16: `up -d` once so
-  the entrypoint creates it, `docker compose stop backend`, the same `run` with
-  `--overwrite-existing --replace-existing-data` added, then `up -d`. The restore printed
+  and then `docker compose --profile tls up -d`. The one-off run skips the entrypoint's first-boot file
+  generation, so `/app/tls/metrics_token` does not exist yet; restore ignores a
+  `metrics_token_file` that is absent (one that exists must still be `0600`/`0400`) and the
+  `up -d` generates it (issue #5356; the earlier workaround of `up -d` first and
+  `--overwrite-existing --replace-existing-data` is no longer needed). The restore prints
   `verify-audit on the restored database: VALID`; log in with the password and the MFA
-  device the archive holds (the ones from the backup, not the ones in `secrets/`).
+  device the archive holds (the ones from the backup, not the ones in `secrets/`). The
+  Compose run itself is pending a check on the e2e VM; the config-loading part is covered
+  by `TestLoadConfigForRestore_ShippedComposeConfigOnWipedVolumes`.
 - **Rehearse a restore** on a spare host before the pilot starts and after any upgrade
   (`admin restore` runs `verify-audit` and fails if the chain is broken).
   `scripts/drills/backup-restore.sh` runs the whole cycle on a throwaway instance; it
