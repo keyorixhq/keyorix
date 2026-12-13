@@ -462,6 +462,18 @@ func (s *SecretGRPCService) ListSecrets(ctx context.Context, req *pb.ListSecrets
 		log.Printf("ListSecrets: %v", err)
 		return nil, status.Error(codes.Internal, "failed to list secrets")
 	}
+	// enforceProjectMFA above no-ops for an unscoped or environment-only request, which
+	// now lists rows from every project the caller reads: apply the per-project MFA
+	// policy (ADR-037) over the projects of the rows returned, as ListSharedSecrets does (#G17).
+	rowProjects := make([]uint, 0, len(resp.Secrets))
+	for _, sec := range resp.Secrets {
+		if sec != nil && sec.SecretNode != nil {
+			rowProjects = append(rowProjects, sec.ProjectID)
+		}
+	}
+	if err := enforceProjectMFAForProjects(ctx, s.core, user, rowProjects); err != nil {
+		return nil, err
+	}
 	if resp.Truncated {
 		// The response message has no truncation field; say it in a header, as the
 		// HTTP body's truncated/truncated_reason do (INV-CORE-46 (d)).

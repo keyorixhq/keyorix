@@ -217,3 +217,49 @@ func TestShareService_ListUserShares_MFACheckFailsClosedOnLookupError(t *testing
 	require.Error(t, err, "an unverifiable MFA policy must not let the shares through: %v", resp)
 	assert.Equal(t, codes.Internal, status.Code(err))
 }
+
+// TestSecretService_ListSecrets_DeniesMFAProjectRowsWithoutSecondFactor: the human
+// ListSecrets path has no scope precondition (#5288), so an unscoped or
+// environment-only request reaches core.ListReadableSecrets and returns rows from
+// every project the caller reads. enforceProjectMFA(listScope.ProjectID) no-ops at
+// project 0, so the per-project MFA policy (ADR-037, #G17) must be applied over the
+// returned rows, as ListSharedSecrets and ListUserShares do.
+func TestSecretService_ListSecrets_DeniesMFAProjectRowsWithoutSecondFactor(t *testing.T) {
+	r := newMFAAggregateTestRig(t)
+	// A project-1 member without a read role who holds a share on secret 1, and a
+	// project-1 reader.
+	require.NoError(t, r.db.Create(&models.User{ID: 2, Username: "recipient", Email: "recipient@example.com"}).Error)
+	require.NoError(t, r.db.Create(&models.User{ID: 3, Username: "reader", Email: "reader@example.com"}).Error)
+	require.NoError(t, r.db.Create(&models.ShareRecord{SecretID: 1, OwnerID: 1, RecipientID: 2, IsGroup: false, Permission: "read"}).Error)
+	require.NoError(t, r.db.Create(&models.UserRole{UserID: 3, RoleID: writerRoleID, ProjectID: 1}).Error)
+	// The recipient is a project-1 member through a role that grants no secrets.read.
+	require.NoError(t, r.db.Create(&models.Role{ID: writerRoleID + 1, Name: "member"}).Error)
+	require.NoError(t, r.db.Create(&models.UserRole{UserID: 2, RoleID: writerRoleID + 1, ProjectID: 1}).Error)
+	svc := NewSecretService(core.NewKeyorixCore(store.NewLocalStorage(r.db)))
+
+	callers := []struct {
+		id   uint
+		name string
+	}{{2, "recipient"}, {3, "reader"}}
+	requests := map[string]*pb.ListSecretsRequest{
+		"unscoped": {},
+		"env_only": {EnvironmentId: func() *uint32 { v := uint32(1); return &v }()},
+	}
+	for _, c := range callers {
+		for label, req := range requests {
+			t.Run(fmt.Sprintf("%s/%s", c.name, label), func(t *testing.T) {
+				_, err := svc.ListSecrets(sessionCtx(c.id, c.name, false), req)
+				require.Error(t, err, "a no-second-factor session must not list an MFA-required project's rows")
+				assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+				resp, err := svc.ListSecrets(sessionCtx(c.id, c.name, true), req)
+				require.NoError(t, err, "a session with a second factor is allowed")
+				names := make([]string, 0, len(resp.Secrets))
+				for _, s := range resp.Secrets {
+					names = append(names, s.GetName())
+				}
+				assert.Contains(t, names, "guarded-secret")
+			})
+		}
+	}
+}
