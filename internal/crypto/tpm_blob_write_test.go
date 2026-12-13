@@ -24,7 +24,7 @@ type blobFault struct {
 type crashed struct{ seam string }
 
 type faultyBlobStore struct {
-	osBlobStore
+	osKeyFileStore
 	f blobFault
 }
 
@@ -46,21 +46,21 @@ func (s faultyBlobStore) writeSync(baseDir, rel string, data []byte) error {
 		}
 		return s.stop("write")
 	}
-	return s.osBlobStore.writeSync(baseDir, rel, data)
+	return s.osKeyFileStore.writeSync(baseDir, rel, data)
 }
 
 func (s faultyBlobStore) rename(oldFull, newFull string) error {
 	if err := s.stop("rename"); err != nil {
 		return err
 	}
-	return s.osBlobStore.rename(oldFull, newFull)
+	return s.osKeyFileStore.rename(oldFull, newFull)
 }
 
 func (s faultyBlobStore) syncDir(dir string) error {
 	if err := s.stop("syncdir"); err != nil {
 		return err
 	}
-	return s.osBlobStore.syncDir(dir)
+	return s.osKeyFileStore.syncDir(dir)
 }
 
 // runFirstSeal runs one first-boot KEK() against the faulty store and reports

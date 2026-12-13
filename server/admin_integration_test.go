@@ -482,7 +482,7 @@ func TestAdminDiagnose_UnmigratedDatabase(t *testing.T) {
 
 	adminEncryptionInit(t, bin, dir, env)
 	// Derive the KEK without ever opening storage through the migrating
-	// factory: init's own audit-event recording (recordAdminAction) DOES
+	// factory: init's own audit-event recording (auditAdminAction) DOES
 	// open (and thus migrate) storage as a side effect, so use --config only
 	// through diagnose's encryption check in isolation is not enough to
 	// avoid it. Delete the database file init created and replace it with an

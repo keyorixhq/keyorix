@@ -44,7 +44,9 @@ func FuzzOTPURLRoundTrip(f *testing.F) {
 		// url.Parse("/%2F 0") keeps an unescaped space in RawPath, URL.String falls back to
 		// the default escaping of Path and gives "//%200", which parses as an authority.
 		// Nothing in Keyorix feeds such a string to the library, so scope the oracle to the
-		// shape it is meant for.
+		// shape it is meant for. This is a scope, not a quirks-table exemption: widening it
+		// to non-otpauth strings shows other differences (a scheme-less query holding "+"),
+		// so the net/url claim is pinned by TestOTPScopeNetURLQuirkStillReproduces.
 		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(url)), "otpauth://") {
 			return
 		}
@@ -240,5 +242,24 @@ func TestDigitsOutOfRangeDoesNotPanic(t *testing.T) {
 			}()
 			_, _ = hotp.GenerateCodeCustom(secret, 1, hotp.ValidateOpts{Digits: d, Algorithm: otp.AlgorithmSHA1})
 		}()
+	}
+}
+
+// TestOTPScopeNetURLQuirkStillReproduces pins the claim in FuzzOTPURLRoundTrip's
+// scope note (KFZ-2026-212): for a reference that is not an otpauth URL, a parse,
+// serialise, parse round trip through pquerna/otp does not hold, because net/url
+// writes a string that reads as an authority. The shape is built from parts. If
+// this test goes red, net/url no longer behaves so: delete this test and the
+// otpauth-prefix scope note in the oracle, then run the oracle over its corpus.
+func TestOTPScopeNetURLQuirkStillReproduces(t *testing.T) {
+	k, err := otp.NewKeyFromURL("/" + "%2F" + " 0")
+	if err != nil {
+		t.Fatalf("net/url no longer accepts the reference (%v): delete this scope note and test", err)
+	}
+	if _, err := otp.NewKeyFromURL(k.URL()); err == nil {
+		t.Fatalf("net/url now round-trips the reference (serialised %q): delete this scope note and test", k.URL())
+	}
+	if strings.HasPrefix(k.URL(), "otpauth://") {
+		t.Fatal("harness: the reference must not be an otpauth URL")
 	}
 }

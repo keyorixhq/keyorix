@@ -960,19 +960,25 @@ const RestoreUserModal: React.FC<RestoreUserModalProps> = ({ activeModal, onRest
 const isProjectTierRole = (role: { assignable_scope?: string } | undefined): boolean =>
     role?.assignable_scope === 'project';
 
-// GET /users/{id}/roles lists a user's roles at every scope and says nothing about
-// which, so a role the user holds in a project looks the same as one held install-wide.
-// Saving it from this global editor would grant it install-wide (#5309). That covers
-// any-scope roles and also global-scope ones (legacy built-ins such as admin that were
-// granted per project before #3605, or a custom role later changed to global).
+// GET /users/{id}/roles lists one entry per (role, scope) grant, so a role the user holds
+// in a project is told apart from one held install-wide (project_id/environment_id = 0).
+// Saving a project-only role from this global editor would grant it install-wide (#5309).
+// That covers any-scope roles and also global-scope ones (legacy built-ins such as admin
+// that were granted per project before #3605, or a custom role later changed to global).
 // The user's project memberships name the roles held in a project; a non-project-tier
-// role found there is read-only here. A role held both ways cannot be told apart and is
-// treated as project-held (never widened; manage it from the project), so saving also
-// drops its install-wide grant.
+// role found there is read-only here, unless the user also holds it globally: then the
+// global grant stays editable (the global PUT replaces only the global scope and never
+// touches the project grant). A server that sends no scope (older) leaves globalHeldIds
+// empty, which keeps the old rule: held in a project means read-only.
 const isProjectHeldWideRole = (
-    role: { name?: string; assignable_scope?: string } | undefined,
-    projectHeldNames: ReadonlySet<string>
-): boolean => role?.assignable_scope !== 'project' && !!role?.name && projectHeldNames.has(role.name);
+    role: { id?: number; name?: string; assignable_scope?: string } | undefined,
+    projectHeldNames: ReadonlySet<string>,
+    globalHeldIds: ReadonlySet<number>
+): boolean =>
+    role?.assignable_scope !== 'project' &&
+    !!role?.name &&
+    projectHeldNames.has(role.name) &&
+    !(role.id !== undefined && globalHeldIds.has(role.id));
 
 interface RolesModalProps {
     activeModal: ActiveModal;
@@ -982,6 +988,7 @@ interface RolesModalProps {
     allRolesError: boolean;
     allRoles: any;
     projectHeldNames: ReadonlySet<string>;
+    globalHeldIds: ReadonlySet<number>;
     selectedRoleIds: Set<number>;
     toggleRoleId: (id: number) => void;
     onSave: () => void;
@@ -997,6 +1004,7 @@ const RolesModal: React.FC<RolesModalProps> = ({
     allRolesError,
     allRoles,
     projectHeldNames,
+    globalHeldIds,
     selectedRoleIds,
     toggleRoleId,
     onSave,
@@ -1029,7 +1037,12 @@ const RolesModal: React.FC<RolesModalProps> = ({
                 <div className="space-y-2">
                     {((allRoles as any[]) ?? []).map((role: any) => {
                         const projectTier = isProjectTierRole(role);
-                        const projectHeld = isProjectHeldWideRole(role, projectHeldNames);
+                        const projectHeld = isProjectHeldWideRole(role, projectHeldNames, globalHeldIds);
+                        const alsoProjectHeld =
+                            !projectTier &&
+                            !projectHeld &&
+                            globalHeldIds.has(role.id) &&
+                            projectHeldNames.has(role.name);
                         const readOnly = projectTier || projectHeld;
                         return (
                             <label
@@ -1062,6 +1075,12 @@ const RolesModal: React.FC<RolesModalProps> = ({
                                         <p className="text-xs text-base-muted mt-0.5">
                                             Held in a project: manage it from the project (Members); saving here leaves
                                             it off the install-wide roles.
+                                        </p>
+                                    )}
+                                    {alsoProjectHeld && (
+                                        <p className="text-xs text-base-muted mt-0.5">
+                                            Also held in a project: the project grant is managed from the project
+                                            (Members) and is not changed here.
                                         </p>
                                     )}
                                 </div>
@@ -1162,6 +1181,20 @@ export const AdminPage: React.FC = () => {
         () => new Set((membershipsData ?? []).flatMap((m: { roles?: string[] }) => m.roles ?? [])),
         [membershipsData]
     );
+    // Roles the user holds at the global scope (project and environment both 0). An entry
+    // without scope fields (older server) is not counted: it stays read-only if held in a project.
+    const globalHeldIds = React.useMemo(
+        () =>
+            new Set<number>(
+                (userRolesData ?? [])
+                    .filter(
+                        (r: { project_id?: number; environment_id?: number }) =>
+                            r.project_id === 0 && (r.environment_id ?? 0) === 0
+                    )
+                    .map((r: { id: number }) => r.id)
+            ),
+        [userRolesData]
+    );
     const updateRolesMutation = useUpdateUserRoles();
     const impersonateMutation = useImpersonateUser();
 
@@ -1212,11 +1245,13 @@ export const AdminPage: React.FC = () => {
                 new Set(
                     userRolesData
                         .map((r: { id: number }) => r.id)
-                        .filter((id: number) => !isProjectHeldWideRole(rolesById.get(id), projectHeldNames))
+                        .filter(
+                            (id: number) => !isProjectHeldWideRole(rolesById.get(id), projectHeldNames, globalHeldIds)
+                        )
                 )
             );
         }
-    }, [userRolesData, membershipsData, allRoles, projectHeldNames, activeModal?.type]);
+    }, [userRolesData, membershipsData, allRoles, projectHeldNames, globalHeldIds, activeModal?.type]);
 
     function toggleRoleId(id: number) {
         setSelectedRoleIds((prev) => {
@@ -1235,7 +1270,7 @@ export const AdminPage: React.FC = () => {
         // any- or global-scope ones so the save cannot grant them install-wide (#5309).
         const projectOnlyIds = new Set(
             (allRoles as any[])
-                .filter((r) => isProjectTierRole(r) || isProjectHeldWideRole(r, projectHeldNames))
+                .filter((r) => isProjectTierRole(r) || isProjectHeldWideRole(r, projectHeldNames, globalHeldIds))
                 .map((r) => r.id as number)
         );
         const roleIds = Array.from(selectedRoleIds).filter((id) => !projectOnlyIds.has(id));
@@ -1615,6 +1650,7 @@ export const AdminPage: React.FC = () => {
                 allRolesError={allRolesError}
                 allRoles={allRoles}
                 projectHeldNames={projectHeldNames}
+                globalHeldIds={globalHeldIds}
                 selectedRoleIds={selectedRoleIds}
                 toggleRoleId={toggleRoleId}
                 onSave={handleSaveRoles}

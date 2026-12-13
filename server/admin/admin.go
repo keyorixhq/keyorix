@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"slices"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/hardening"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/serverguard"
 	"github.com/keyorixhq/keyorix/internal/solewriter"
@@ -68,6 +70,9 @@ func init() {
 	rootCmd.AddCommand(migrateCmd)
 }
 
+// applyMemoryHardening is hardening.ApplyMemoryHardening; a test seam.
+var applyMemoryHardening = hardening.ApplyMemoryHardening
+
 // Execute runs the admin command tree against args (os.Args[2:] -- the
 // portion after "admin") and returns a process exit code.
 //
@@ -84,6 +89,22 @@ func Execute(args []string) int {
 	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
 		fmt.Print(version.Info())
 		return 0
+	}
+	// The server's core-dump disable (ADR-098) before any subcommand runs: these
+	// commands hold the passphrase, the KEK and the DEK (rotate, rotate-kek,
+	// migrate-provider, backup, restore), and main.go dispatches here before its
+	// own call. Fatal, as in the server.
+	// ApplyMemoryHardening logs a timestamped status line; an admin command's
+	// stderr is part of its report (verify-audit --json is decoded from it by
+	// callers that merge the streams, and reports are compared byte for byte),
+	// so only a failure is printed, below.
+	logOut := log.Writer()
+	log.SetOutput(io.Discard)
+	err := applyMemoryHardening()
+	log.SetOutput(logOut)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error: memory hardening:", err)
+		return 1
 	}
 	rootCmd.SetArgs(args)
 	if err := rootCmd.Execute(); err != nil {
@@ -435,22 +456,6 @@ func lockBypassNote() string {
 		return "the lock was not held"
 	}
 	return lockBypassKind
-}
-
-// recordAdminAction writes an audit-chain event for an admin command after its
-// action and prints what it did. Best-effort on the audit write: a failure only
-// downgrades to a printed note, never a hard failure. State-changing commands
-// whose record must not be lost use admin_audit_failclosed.go instead (#4720:
-// restore, the encryption commands, admin init and migrate; backup, recovery-key
-// and the checkpoint-key export since FIX-AUDIT-OUTAGE-ADMIN-CLI-1). What still
-// uses this, and why:
-//   - `admin audit export-checkpoint` (a signed chain head, no key material):
-//     not moved yet, a follow-up of FIX-AUDIT-OUTAGE-ADMIN-CLI-1.
-func recordAdminAction(cfg *config.Config, eventType, description string, success bool) {
-	fmt.Println(description)
-	if err := writeAdminAuditEvent(cfg, eventType, description, success); err != nil {
-		fmt.Printf("note: could not record this action to the audit chain (%v)\n", err)
-	}
 }
 
 // closeGormDB closes a raw *gorm.DB opened via storage.OpenGormDB. Best

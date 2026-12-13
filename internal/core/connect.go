@@ -23,6 +23,15 @@ import (
 // ConnectOwnershipReason and the deny-path reason constants below).
 const EventConnectSecretRead = "connect.secret_read"
 
+// ConnectReadDeniedMessage is the refusal text of the connect.read gate on the
+// Connect read routes, REST (router.go) and gRPC (ConnectService). connect.read is
+// checked at global scope and a machine identity can only hold roles in its own
+// project (AssignMachineRole), so Connect is closed to machine identities
+// (F-082-1). The text says so instead of a bare "insufficient permissions". It is
+// one fixed text for every refusal and names no connector or project.
+const ConnectReadDeniedMessage = "Insufficient permissions: Keyorix Connect needs the connect.read permission at global scope. " +
+	"Machine identities hold roles only in their own project, so they cannot use Connect; use a user account or an unrestricted personal access token."
+
 // connectEffectiveNow returns a wall-clock reading that never regresses
 // relative to what this KeyorixCore has already observed for Connect
 // ref-grant resolution (#1653, follow-up to #1632): max(now,

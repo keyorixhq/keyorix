@@ -168,7 +168,12 @@ func (km *KeyManager) RotateDEKWithSweep(passphrase string, sweepFn func(oldSvc,
 	return nil
 }
 
-// deleteBackupFiles removes all dek.key.backup.* files from old RotateDEK() calls.
+// deleteBackupFiles removes all dek.key.backup.* files from old RotateDEK() calls,
+// and shreds the <dek>.migrate-backup.* files rotate-kek and migrate-provider
+// keep: each is the superseded DEK wrapped under an older KEK or provider, so the
+// old passphrase plus that file would still yield it (ADR-010: the old DEK is gone
+// from disk). Once the sweep committed nothing can need them: restoring one would
+// make every swept row undecryptable.
 func (km *KeyManager) deleteBackupFiles() {
 	pattern := filepath.Join(km.baseDir, km.dekPath+".backup.*")
 	matches, err := filepath.Glob(pattern)
@@ -181,6 +186,19 @@ func (km *KeyManager) deleteBackupFiles() {
 			log.Printf("[WARN] failed to delete backup DEK file %s: %v", f, err)
 		} else {
 			log.Printf("[sweep] deleted backup DEK file: %s", f)
+		}
+	}
+	migrateBackups, err := filepath.Glob(filepath.Join(km.baseDir, km.dekPath+".migrate-backup.*"))
+	if err != nil {
+		log.Printf("[WARN] failed to glob migrate-backup DEK files: %v", err)
+		return
+	}
+	for _, f := range migrateBackups {
+		if err := securefiles.SecureDeleteFile(f); err != nil {
+			log.Printf("[WARN] failed to shred migrate-backup DEK file %s (it holds the superseded DEK; "+
+				"run `keyorix-server admin encryption migrate-provider cleanup --confirm`): %v", f, err)
+		} else {
+			log.Printf("[sweep] shredded migrate-backup DEK file (superseded DEK): %s", f)
 		}
 	}
 }

@@ -17,13 +17,17 @@
 package encryptionops
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/crypto"
 	"github.com/keyorixhq/keyorix/internal/encryption"
+	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/storage"
@@ -70,6 +74,35 @@ func requireExistingKeys(cfg *config.Config, service *encryption.Service, baseDi
 		return nil
 	}
 	return missingKeysError(cfg, baseDir)
+}
+
+// requireRequiredKeyFiles refuses when any other key file the configuration
+// requires (keyfiles.RequiredKeyFilePaths: the KEK salt, a KMS-wrapped KEK,
+// Shamir shares) is missing. requireExistingKeys checks the DEK only, and
+// Initialize generates a missing salt or wrapped KEK beside an existing DEK:
+// a read-only command (status, validate, rotate --dry-run, key-secret export)
+// then wrote a key file and failed to unwrap the DEK under the new KEK. Only
+// for those readers: the key writers keep the DEK-only check (openKeyWriter).
+func requireRequiredKeyFiles(cfg *config.Config, baseDir string) error {
+	paths, err := keyfiles.RequiredKeyFilePaths(&cfg.Storage.Encryption, baseDir)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, p := range paths {
+		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+			if abs, aerr := filepath.Abs(p); aerr == nil {
+				p = abs
+			}
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("key file(s) %s do not exist: this command works on existing keys and does not create keys. "+
+		"Run it from the directory the server runs in, or fix the key paths in storage.encryption; "+
+		"`admin encryption init` creates the keys of a new install", strings.Join(missing, ", "))
 }
 
 // pendingDEKExists reports whether "<dek_path>.pending" (a DEK rotation's
@@ -144,8 +177,13 @@ func initLocalKeyOpService(cfg *config.Config, baseDir, passphrase string, creat
 				return nil, err
 			}
 		}
-	} else if err := requireExistingKeys(cfg, service, baseDir); err != nil {
-		return nil, err
+	} else {
+		if err := requireExistingKeys(cfg, service, baseDir); err != nil {
+			return nil, err
+		}
+		if err := requireRequiredKeyFiles(cfg, baseDir); err != nil {
+			return nil, err
+		}
 	}
 	if err := service.Initialize(passphrase); err != nil {
 		service.Shutdown()

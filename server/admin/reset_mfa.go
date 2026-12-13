@@ -15,7 +15,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
@@ -64,6 +63,10 @@ func runResetMFA(cmd *cobra.Command, args []string) error {
 	if resetMFAUser == "" {
 		return fmt.Errorf("--user is required (username, email address or numeric user ID)")
 	}
+	out := cmd.OutOrStdout()
+	if err := refuseOTPOutputThatDiscards("reset-mfa", out); err != nil {
+		return err
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
@@ -95,8 +98,9 @@ func runResetMFA(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(os.Stderr, "Resetting the second factor of %q...\n", resetMFAUser)
 	var summary *resetMFASummary
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		s, err := performResetMFA(context.Background(), store, resetMFAUser, string(key), keyless,
-			cfg.Security.GetRecoveryOneTimePasswordExpiry())
+		s, err := performResetMFADelivering(context.Background(), store, resetMFAUser, string(key), keyless,
+			cfg.Security.GetRecoveryOneTimePasswordExpiry(),
+			oneTimePasswordWriter(out, "Give it to the user out of band, after confirming who they are."))
 		summary = s
 		return err
 	})
@@ -109,16 +113,13 @@ func runResetMFA(cmd *cobra.Command, args []string) error {
 	if e.TOTPCleared {
 		totp = "the TOTP factor"
 	}
-	fmt.Printf("MFA reset for %s (user id %d).\n", summary.username, summary.userID)
-	fmt.Printf("Removed: %s, %d recovery code(s), %d WebAuthn credential(s). Revoked: %d session(s), %d personal access token(s).\n",
+	// The one-time password was written above, before it was stored; the status
+	// lines below are best effort (the reset is committed either way).
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintf(out, "MFA reset for %s (user id %d). The one-time password above is now set.\n", summary.username, summary.userID)
+	_, _ = fmt.Fprintf(out, "Removed: %s, %d recovery code(s), %d WebAuthn credential(s). Revoked: %d session(s), %d personal access token(s).\n",
 		totp, e.RecoveryCodesCleared, e.WebAuthnCredentialsCleared, e.SessionsRevoked, e.PATsRevoked)
-	fmt.Println()
-	fmt.Println("One-time password (shown once — copy it now, it cannot be retrieved again):")
-	// Intentional one-time display to the operator (same contract as recover-admin).
-	printOneTimePassword(summary.oneTimePassword)
-	fmt.Printf("Expires: %s (UTC). Give it to the user out of band, after confirming who they are.\n",
-		summary.oneTimePasswordExpiresAt.UTC().Format(time.RFC3339))
-	fmt.Printf("They sign in as %q with it, set a new password, and must enrol a new second factor.\n", summary.username)
+	_, _ = fmt.Fprintf(out, "They sign in as %q with it, set a new password, and must enrol a new second factor.\n", summary.username)
 	if summary.chainNote != "" {
 		fmt.Fprintf(os.Stderr, "WARNING: %s\n", summary.chainNote[4:])
 	}
@@ -133,7 +134,7 @@ func runResetMFA(cmd *cobra.Command, args []string) error {
 		return nil
 	})
 	if notifyErr != nil {
-		fmt.Printf("note: could not notify (%v)\n", notifyErr)
+		_, _ = fmt.Fprintf(out, "note: could not notify (%v)\n", notifyErr)
 	}
 	return nil
 }

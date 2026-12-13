@@ -207,3 +207,25 @@ func hostOnly(addr string) string {
 	}
 	return addr
 }
+
+// ParseTrustedProxies parses a trusted_proxies list (CIDRs or bare IPs) the way
+// ClientIP does, so the gRPC server applies the same rule (F-066-1).
+func ParseTrustedProxies(entries []string) []*net.IPNet {
+	return parseCIDRs(entries)
+}
+
+// ClientIPForPeer applies the ClientIP rule to a non-HTTP call: peerAddr is the
+// TCP peer ("host:port"), xff and xRealIP the forwarding values the call carried
+// (gRPC metadata x-forwarded-for / x-real-ip). It returns the client IP to
+// attribute the call to, or "" to keep the TCP peer: forwarding values count
+// only when the peer is in trusted.
+func ClientIPForPeer(peerAddr string, xff, xRealIP []string, trusted []*net.IPNet) string {
+	r := &http.Request{RemoteAddr: peerAddr, Header: http.Header{}}
+	for _, v := range xff {
+		r.Header.Add("X-Forwarded-For", v)
+	}
+	for _, v := range xRealIP {
+		r.Header.Add("X-Real-IP", v)
+	}
+	return clientIPFromRequest(r, trusted)
+}

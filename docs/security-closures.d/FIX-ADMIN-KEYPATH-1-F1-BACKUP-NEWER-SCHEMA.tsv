@@ -1,0 +1,1 @@
+FIX-ADMIN-KEYPATH-1-F1-BACKUP-NEWER-SCHEMA	./server/admin	TestAdminBackup_DatabaseSchemaNewerThanBinary_RefusedNoArchive	default-ci	pending-merge	-	admin backup on a database whose schema_epoch is newer than the binary (the ADR-101 floor admits it) wrote an archive missing the newer tables, which restored as success; now refused before the archive exists (keys audit F1).
