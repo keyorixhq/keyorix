@@ -212,6 +212,11 @@ curl -X GET "https://api.keyorix.com/api/v1/shares" \
   -H "Authorization: Bearer your-token"
 ```
 
+This lists the shares you received and the shares you own, 20 per page; add
+`?page=2&pageSize=50` for other pages (up to 200 per page). It needs `secrets.read` at
+the global scope; without it, list the shares you created with
+`GET /api/v1/shares/owned`.
+
 ### Updating Permissions
 
 #### Upgrade Permission (Read → Write)
