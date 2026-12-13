@@ -3794,7 +3794,7 @@ export interface paths {
         };
         /**
          * Get user roles
-         * @description Return all roles assigned to the specified user.
+         * @description Return the roles directly assigned to the specified user, one entry per (role, scope) grant: a role held globally and in a project is listed twice, with different project_id.
          */
         get: operations["getUserRolesForUser"];
         /**
@@ -6203,10 +6203,14 @@ export interface components {
              */
             expires_at?: string;
         };
-        /** @description A minimal role reference (id, name only) -- GET /api/v1/users/{id}/roles's shape. */
+        /** @description A minimal role reference -- GET /api/v1/users/{id}/roles's shape. That route also sets project_id and environment_id (one entry per grant); other routes returning RoleRef leave them out. */
         RoleRef: {
             id?: number;
             name?: string;
+            /** @description GET /users/{id}/roles only: project the grant applies to; 0 = not project-scoped (global when environment_id is also 0). */
+            project_id?: number;
+            /** @description GET /users/{id}/roles only: environment the grant applies to; 0 = not environment-scoped. */
+            environment_id?: number;
         };
         /** @description A role (internal/storage/models.Role), via the handler-level roleWire type (server/http/handlers/rbac_wire.go) -- fixed from the previous bare-Go-field-name leak as part of the API-hygiene casing campaign. */
         Role: {
@@ -13439,7 +13443,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope `data.roles[]` with id, name. */
+            /** @description Envelope `data.roles[]` with id, name, project_id, environment_id (0 = global). */
             200: {
                 headers: {
                     [name: string]: unknown;

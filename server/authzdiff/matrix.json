@@ -5277,7 +5277,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "GetUserRolesByID"
+        "GetUserRoleGrantsByID"
       ]
     },
     {
@@ -9261,7 +9261,7 @@
       "grpc": null,
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 2,
+      "reached_by_all_ops": 1,
       "infra": false,
       "guards": null,
       "core_refusal": "none"

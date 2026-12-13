@@ -4,13 +4,23 @@ import type { UserListResponse } from './users';
 import type { Permission } from '../types/rbac';
 
 // Normalize role object — handles Go-serialized uppercase field names
-function normalizeRole(r: any): { id: number; name: string; description: string; assignable_scope?: string } {
+function normalizeRole(r: any): {
+    id: number;
+    name: string;
+    description: string;
+    assignable_scope?: string;
+    project_id?: number;
+    environment_id?: number;
+} {
     return {
         id: r.id ?? r.ID ?? 0,
         name: r.name ?? r.Name ?? '',
         description: r.description ?? r.Description ?? '',
-        // Only the role list carries it; the user-roles shape (id, name) does not.
+        // Only the role list carries it; the user-roles shape does not.
         ...(r.assignable_scope ? { assignable_scope: r.assignable_scope as string } : {}),
+        // Only the user-roles shape carries these (one entry per grant, 0 = global).
+        ...(typeof r.project_id === 'number' ? { project_id: r.project_id as number } : {}),
+        ...(typeof r.environment_id === 'number' ? { environment_id: r.environment_id as number } : {}),
     };
 }
 
@@ -44,7 +54,11 @@ export const adminApi = {
         return response.data.data;
     },
 
-    async getUserRoles(userId: number): Promise<{ id: number; name: string }[]> {
+    // One entry per (role, scope) grant: a role held globally and in a project is listed
+    // twice. project_id/environment_id are 0 for a global grant, absent from an older server.
+    async getUserRoles(
+        userId: number
+    ): Promise<{ id: number; name: string; project_id?: number; environment_id?: number }[]> {
         const response = await apiClient.get(`/api/v1/users/${userId}/roles`);
         const data = response.data.data;
         const roles = data?.roles ?? data ?? [];
