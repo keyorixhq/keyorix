@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"slices"
 	"time"
@@ -93,7 +94,15 @@ func Execute(args []string) int {
 	// commands hold the passphrase, the KEK and the DEK (rotate, rotate-kek,
 	// migrate-provider, backup, restore), and main.go dispatches here before its
 	// own call. Fatal, as in the server.
-	if err := applyMemoryHardening(); err != nil {
+	// ApplyMemoryHardening logs a timestamped status line; an admin command's
+	// stderr is part of its report (verify-audit --json is decoded from it by
+	// callers that merge the streams, and reports are compared byte for byte),
+	// so only a failure is printed, below.
+	logOut := log.Writer()
+	log.SetOutput(io.Discard)
+	err := applyMemoryHardening()
+	log.SetOutput(logOut)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error: memory hardening:", err)
 		return 1
 	}

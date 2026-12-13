@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"reflect"
 	"testing"
 
@@ -14,6 +16,33 @@ import (
 // server's own helper (the one server/main.go calls), not a local copy.
 func TestAdminExecute_HardeningSeamIsTheServerHelper(t *testing.T) {
 	require.Equal(t, reflect.ValueOf(hardening.ApplyMemoryHardening).Pointer(), reflect.ValueOf(applyMemoryHardening).Pointer())
+}
+
+// TestAdminExecute_HardeningStatusLineNotInCommandOutput: the real helper logs a
+// timestamped status line; it must not reach an admin command's stderr, which
+// callers merge with stdout (verify-audit --json) or compare byte for byte.
+func TestAdminExecute_HardeningStatusLineNotInCommandOutput(t *testing.T) {
+	old := applyMemoryHardening
+	t.Cleanup(func() { applyMemoryHardening = old })
+	applyMemoryHardening = func() error {
+		log.Printf("hardening: core dumps disabled (planted status line)")
+		return nil
+	}
+	var logged bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	stderr := captureStderr(t, func() {
+		_, _ = captureStdout(t, func() error {
+			Execute([]string{"diagnose", "--config", "does-not-exist.yaml"})
+			return nil
+		})
+	})
+	require.NotContains(t, stderr, "hardening:")
+	require.NotContains(t, logged.String(), "hardening:", "the status line is dropped, not redirected")
+	log.Printf("after")
+	require.Contains(t, logged.String(), "after", "the logger output is restored after the call")
 }
 
 // TestAdminExecute_AppliesMemoryHardeningBeforeTheCommand: Execute calls the
