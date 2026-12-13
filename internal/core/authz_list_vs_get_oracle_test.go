@@ -20,6 +20,9 @@ import (
 //     exception is a secret the user holds a write ACL on (listed so a writer can find
 //     what they may update, though GET refuses to read it). A soft-deleted secret is
 //     never listed, write ACL or not: the recycle bin is its only list (#5286).
+//  3. Scoped lists (?project_id/?environment_id, #5287): only rows in the scope, each
+//     one GET reads, and at least what the unscoped list shows in that scope; the
+//     rules above apply to them as to the unscoped list.
 //  2. Discoverability: a secret GET allows is in the list for a caller with no role
 //     scope (tier 3). For a caller with role scopes (tier 1/2) the documented gap
 //     stays: ownership, shares and ACLs outside the scopes are not listed; a secret
@@ -51,6 +54,12 @@ type lvgObs struct {
 	// listedBeforeDelete: a deleted secret this user listed while it was live, so the
 	// grant that would list it is exercised.
 	listedBeforeDelete bool
+	// surface is the scoped listing observed ("p1", "p1/e1a", ...), "" for the
+	// unscoped one. A scoped observation covers only the secrets in its scope.
+	surface string
+	// inUnscoped: the unscoped list carries the secret. A scoped list shows at least
+	// what the unscoped one shows in its scope (#5287).
+	inUnscoped bool
 }
 
 func lvgViolations(obs []lvgObs) []string {
@@ -61,6 +70,8 @@ func lvgViolations(obs []lvgObs) []string {
 			out = append(out, fmt.Sprintf("LEAK %s lists %q, a soft-deleted secret (the recycle bin is the only list of those)", o.user, o.secret))
 		case o.listed && !o.gettable && !o.aclWrite:
 			out = append(out, fmt.Sprintf("LEAK %s lists %q but GET refuses", o.user, o.secret))
+		case o.surface != "" && o.inUnscoped && !o.listed:
+			out = append(out, fmt.Sprintf("MISS %s: the %s list drops %q that the unscoped list shows", o.user, o.surface, o.secret))
 		case o.gettable && !o.listed && o.tier3:
 			out = append(out, fmt.Sprintf("MISS %s (no role scope) cannot find %q that GET allows via %q", o.user, o.secret, o.source))
 		case o.gettable && !o.listed && !o.tier3 && o.roleAllows:
@@ -74,7 +85,7 @@ func lvgViolations(obs []lvgObs) []string {
 // lvgCovered reports whether obs exercise what the oracle is about: a world that lists
 // nothing, or only has role-scoped callers, would pass vacuously.
 func lvgCovered(obs []lvgObs) error {
-	var listedOK, tier3, tier3Listed, roleGettable, coreOnly, deletedHeld bool
+	var listedOK, tier3, tier3Listed, roleGettable, coreOnly, deletedHeld, scopedShare, scopedRole bool
 	for _, o := range obs {
 		listedOK = listedOK || (o.listed && o.gettable)
 		tier3 = tier3 || o.tier3
@@ -82,6 +93,8 @@ func lvgCovered(obs []lvgObs) error {
 		roleGettable = roleGettable || (!o.tier3 && o.gettable && o.roleAllows)
 		coreOnly = coreOnly || o.coreOnly
 		deletedHeld = deletedHeld || (o.deleted && o.listedBeforeDelete && o.tier3)
+		scopedShare = scopedShare || (o.surface != "" && o.tier3 && o.gettable && strings.HasSuffix(o.source, "_share"))
+		scopedRole = scopedRole || (o.surface != "" && !o.tier3 && o.gettable && o.roleAllows)
 	}
 	switch {
 	case len(obs) < 1000:
@@ -96,6 +109,10 @@ func lvgCovered(obs []lvgObs) error {
 		return fmt.Errorf("no owner is refused by the gate while core GET allows: the owner term is not exercised")
 	case !deletedHeld:
 		return fmt.Errorf("no tier-3 caller listed a secret before it was soft-deleted: the deleted case is not exercised")
+	case !scopedShare:
+		return fmt.Errorf("no tier-3 caller can GET a shared secret inside a scoped listing: the scoped share case is not exercised")
+	case !scopedRole:
+		return fmt.Errorf("no role-scope caller can GET a secret through the role inside a scoped listing")
 	}
 	return nil
 }
@@ -142,26 +159,35 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 		require.NoError(t, db.Delete(&models.SecretNode{}, id).Error)
 	}
 
+	// The surfaces: the unscoped list and the scoped project views (#5287). A scoped
+	// list carries only rows in its scope, every one GET reads, and at least what the
+	// unscoped list shows there.
+	type lvgSurface struct {
+		name       string
+		project    uint
+		env        uint
+		hasProject bool
+	}
+	surfaces := []lvgSurface{
+		{name: ""},
+		{name: "p1", project: sw.p1.ID, hasProject: true},
+		{name: "p2", project: sw.p2.ID, hasProject: true},
+		{name: "p1/e1a", project: sw.p1.ID, env: sw.e1a.ID, hasProject: true},
+	}
+	inScope := func(sf lvgSurface, n *models.SecretNode) bool {
+		return !sf.hasProject || (n.ProjectID == sf.project && (sf.env == 0 || n.EnvironmentID == sf.env))
+	}
+
 	var obs []lvgObs
 	for _, u := range sw.users {
-		resp, err := c.ListReadableSecrets(ctx, u.id, u.id, &models.SecretListFilter{Page: 1, PageSize: 5000})
-		require.NoError(t, err, u.label)
-		require.False(t, resp.Truncated, u.label)
-		listed := map[uint]bool{}
-		for _, s := range resp.Secrets {
-			listed[s.ID] = true
-			// Every listed secret row is checked, not only the targets: a secret the
-			// observations do not cover would otherwise escape the safety check. Folders
-			// (a role scope lists the tree it grants) are not secrets and are skipped.
-			if s.IsSecret && targetByID[s.ID] == nil {
-				t.Errorf("LEAK %s lists %d (%q), a secret the world's observations do not cover", u.label, s.ID, s.Name)
-			}
-		}
 		globalOK, aerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), u.id, permSecretsRead, Scope{})
 		require.NoError(t, aerr)
 		scopes, serr := c.GetReadableScopes(ctx, u.id, permSecretsRead)
 		require.NoError(t, serr)
 		tier3 := !globalOK && len(scopes) == 0
+
+		// How GET decides each target for this user, once for every surface.
+		base := map[uint]lvgObs{}
 		for _, s := range sw.targets {
 			if !s.IsSecret || lvgSyntheticParent(s.Name) {
 				continue
@@ -177,7 +203,7 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 			require.NoError(t, aerr2)
 			roleOK, rerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), u.id, permSecretsRead, Scope{ProjectID: s.ProjectID, EnvironmentID: s.EnvironmentID})
 			require.NoError(t, rerr)
-			o := lvgObs{user: u.label, secret: s.Name, tier3: tier3, listed: listed[s.ID], gettable: gerr == nil && gate,
+			o := lvgObs{user: u.label, secret: s.Name, tier3: tier3, gettable: gerr == nil && gate,
 				roleAllows: roleOK, coreOnly: gerr == nil && !gate,
 				deleted: deleted[s.ID], listedBeforeDelete: listedLive[u.id][s.ID]}
 			if o.gettable {
@@ -186,7 +212,48 @@ func TestListVsGet_OracleOverShareBatchWorld(t *testing.T) {
 				}
 			}
 			o.aclWrite = lvgHoldsWriteACL(t, db, u.id, s.ID)
-			obs = append(obs, o)
+			base[s.ID] = o
+		}
+
+		var unscoped map[uint]bool
+		for _, sf := range surfaces {
+			f := &models.SecretListFilter{Page: 1, PageSize: 5000}
+			if sf.hasProject {
+				p := sf.project
+				f.ProjectID = &p
+			}
+			if sf.env != 0 {
+				e := sf.env
+				f.EnvironmentID = &e
+			}
+			resp, err := c.ListReadableSecrets(ctx, u.id, u.id, f)
+			require.NoError(t, err, "%s %s", u.label, sf.name)
+			require.False(t, resp.Truncated, "%s %s", u.label, sf.name)
+			listed := map[uint]bool{}
+			for _, s := range resp.Secrets {
+				listed[s.ID] = true
+				// Every listed secret row is checked, not only the targets: a secret the
+				// observations do not cover would otherwise escape the safety check. Folders
+				// (a role scope lists the tree it grants) are not secrets and are skipped.
+				if s.IsSecret && targetByID[s.ID] == nil {
+					t.Errorf("LEAK %s lists %d (%q), a secret the world's observations do not cover", u.label, s.ID, s.Name)
+				}
+				if !inScope(sf, s.SecretNode) {
+					t.Errorf("LEAK %s: the %s list carries %q from project %d environment %d", u.label, sf.name, s.Name, s.ProjectID, s.EnvironmentID)
+				}
+			}
+			if sf.name == "" {
+				unscoped = listed
+			}
+			for _, s := range sw.targets {
+				o, ok := base[s.ID]
+				if !ok || !inScope(sf, s) {
+					continue
+				}
+				o.listed, o.surface = listed[s.ID], sf.name
+				o.inUnscoped = sf.name != "" && unscoped[s.ID]
+				obs = append(obs, o)
+			}
 		}
 	}
 	require.NoError(t, lvgCovered(obs))
@@ -284,6 +351,15 @@ func TestListVsGet_CheckerPlants(t *testing.T) {
 		{"plant: the write-ACL exception does not cover a miss", func(o []lvgObs) []lvgObs {
 			return append(o, lvgObs{user: "u-tier3", secret: "x", tier3: true, gettable: true, source: "acl", aclWrite: true})
 		}, "MISS"},
+		{"plant: a scoped list drops a secret the unscoped list shows", func(o []lvgObs) []lvgObs {
+			return append(o, lvgObs{user: "u-role", secret: "x", surface: "p1", inUnscoped: true, gettable: true, source: "acl"})
+		}, "unscoped list shows"},
+		{"plant: a tier-3 caller's scoped list misses a share", func(o []lvgObs) []lvgObs {
+			return append(o, lvgObs{user: "u-tier3", secret: "x", tier3: true, surface: "p1", gettable: true, source: "group_share"})
+		}, "MISS"},
+		{"control: a scoped list may show more than the unscoped one (own grants in scope)", func(o []lvgObs) []lvgObs {
+			return append(o, lvgObs{user: "u-role", secret: "x", surface: "p2", listed: true, gettable: true, source: "acl"})
+		}, ""},
 		{"plant: a soft-deleted secret is listed", func(o []lvgObs) []lvgObs {
 			return append(o, lvgObs{user: "u-tier3", secret: "x", tier3: true, listed: true, deleted: true})
 		}, "soft-deleted"},

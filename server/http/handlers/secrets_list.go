@@ -25,22 +25,18 @@ import (
 // they can read across their accessible project/environment scopes rather than
 // a blanket 403.
 //
-// Decision tree:
-//  1. If a specific project_id or environment_id filter is in the query, call
-//     ListSecretsWithSharingInfo directly — it returns owned + ACL-granted
-//     secrets within the requested scope. Users with no project role but
-//     per-secret ACL grants see exactly their granted secrets; users with
-//     neither see an empty list. No 403 is returned for scoped queries.
-//  2. If no scope filter is given, check for a global (Scope{}) grant first.
-//     Global readers proceed normally (original behaviour).
-//  3. If neither check passes, enumerate every scope where the user holds
-//     secrets.read, fetch secrets for each, union them (deduplicated by ID),
-//     and return the merged page. A user with NO role scopes calls
-//     ListSecretsWithSharingInfo without a scope filter so that their owned
-//     and ACL-granted secrets are still surfaced.
-//  4. Machine principals skip steps 2–3 and always use ListSecretsInScope
-//     (machines have no user ownership model and are already gated by their
-//     own role assignments).
+// Decision tree (human callers: core.ListReadableSecrets, which also serves the
+// gRPC ListSecrets and the dashboard count):
+//  1. Global secrets.read: every secret (in the requested scope, if one is given).
+//  2. Role-granted read scopes: their union (narrowed to the requested scope); a
+//     scoped request also lists the caller's own owned/shared/ACL rows in it.
+//  3. No role scope: the owned ∪ shared (direct and group) ∪ ACL-granted set, in the
+//     requested scope if one is given. Never a 403: no grant, empty list.
+//  4. Machine principals must name project_id, are authorized at that scope and use
+//     ListSecretsInScope (ADR-030: no ownership model).
+//
+// include_deleted is refused: deleted secrets are listed only by the recycle bin
+// (#5286).
 func (h *SecretHandler) ListSecrets(w http.ResponseWriter, r *http.Request) { // NOSONAR -- cognitive complexity 41, suppress go:S3776
 	userCtx := middleware.GetUserFromContext(r.Context())
 	if userCtx == nil {
@@ -210,63 +206,15 @@ func (h *SecretHandler) ListSecrets(w http.ResponseWriter, r *http.Request) { //
 		return
 	}
 
-	// Human principal path — authorization is performed here (the route has no
-	// RequireScopedPermission middleware for this endpoint).
-	requestedScope := core.Scope{}
-	if filter.ProjectID != nil {
-		requestedScope.ProjectID = *filter.ProjectID
-	}
-	if filter.EnvironmentID != nil {
-		requestedScope.EnvironmentID = *filter.EnvironmentID
-	}
-
-	scopeRequested := requestedScope.ProjectID != 0 || requestedScope.EnvironmentID != 0
-
-	if scopeRequested {
-		// Scoped listing. Two visibility tiers, no hard 403 in either case (a
-		// blanket 403 here would block an ACL-only principal who holds a
-		// valid per-secret grant in the requested scope but no project role):
-		//
-		//  - Role-authorized for this exact scope: surface every secret the
-		//    ROLE grants visibility to, not just what this user personally
-		//    owns or holds an ACL/share grant for. Matches what per-secret
-		//    GET endpoints already grant via RequireScopedPermission --
-		//    without this, a project-scoped viewer role could read any
-		//    individual secret in their project but never discover it via
-		//    listing.
-		//  - Otherwise: owned secrets + ACL-granted secrets only (unchanged
-		//    prior behavior), so ACL-only users still see their grants and
-		//    users with no access at all see an empty list.
-		scopeOK, aerr := h.coreService.AuthorizePrincipal(
-			r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), permSecretsRead, requestedScope,
-		)
-		if aerr == nil && scopeOK {
-			response, err = h.coreService.ListSecretsInScopeWithSharingInfo(r.Context(), userCtx.UserID, filter)
-		} else {
-			response, err = h.coreService.ListSecretsWithSharingInfo(r.Context(), userCtx.UserID, filter)
-		}
-		if err != nil {
-			h.sendListSecretsError(w, err)
-			return
-		}
-		h.resolveSecretNames(r.Context(), response.Secrets)
-		h.sendSuccess(w, newSecretListResponseWire(response), "")
-		return
-	}
-
-	// No scope filter — steps 2 and 3 of the tree above. That logic now lives in
-	// core.ListReadableSecrets (internal/core/secret_readable_listing.go), unchanged
-	// in behaviour except for two defects it fixes on the way (see that function).
-	//
-	// #2780 is why it moved: the dashboard's TOTAL SECRETS tile is supposed to be
-	// the count OF this list, and it was computing a different thing entirely
-	// (secrets the caller had authored), so a project member who had created nothing
-	// was told they had zero while reading five. Two places deriving "what can this
-	// caller read" independently is exactly how #2781's two-definitions bug
-	// happened; there is now one function, and the dashboard's number is its Total.
+	// Human principal, scoped or not. core.ListReadableSecrets
+	// (internal/core/secret_readable_listing.go) decides both, so the list, the scoped
+	// project view and the dashboard's TOTAL SECRETS tile (#2780) share one definition
+	// of "what can this caller read". The scoped request used to be decided here, and
+	// without shares or a narrower role scope inside the project (#5287); no hard 403
+	// either way: a caller with nothing readable in scope gets an empty list.
 	response, err = h.coreService.ListReadableSecrets(r.Context(), userCtx.UserID, userCtx.PrincipalID(), filter)
 	if err != nil {
-		h.sendListSecretsError(w, err)
+		h.sendListSecretsError(w, r, err)
 		return
 	}
 	h.resolveSecretNames(r.Context(), response.Secrets)
@@ -280,10 +228,17 @@ func (h *SecretHandler) ListSecrets(w http.ResponseWriter, r *http.Request) { //
 // Logged first either way, so an operator can see a user stuck at the cap. The 422
 // body is the sentinel's own fixed text, never err.Error(): a wrap added anywhere in
 // the chain must not reach the response.
-func (h *SecretHandler) sendListSecretsError(w http.ResponseWriter, err error) {
+func (h *SecretHandler) sendListSecretsError(w http.ResponseWriter, r *http.Request, err error) {
 	log.Printf("Error listing secrets: %v", err)
 	if errors.Is(err, core.ErrShareListOverCap) {
 		h.sendError(w, "ShareListOverCap", core.ErrShareListOverCap.Error(), http.StatusUnprocessableEntity, nil)
+		return
+	}
+	if core.IsAuthorizeTransient(r.Context(), err) {
+		// The listing's authorization lookup failed in an outage: retryable, not a
+		// denial and not a shorter list (INV-MW-authorize-lookup-error-is-503).
+		w.Header().Set("Retry-After", authorizeLookupUnavailableRetryAfter)
+		h.sendError(w, "ServiceUnavailable", authorizeLookupUnavailableMessage, http.StatusServiceUnavailable, nil)
 		return
 	}
 	h.sendError(w, "InternalError", errFailedToListSecrets, http.StatusInternalServerError, nil)

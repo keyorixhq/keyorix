@@ -290,14 +290,17 @@ func (c *KeyorixCore) ListSecretsWithSharingInfo(ctx context.Context, userID uin
 		}
 	}
 
-	// Fetch shared secrets (only when not filtering by project — project view shows owned only).
+	// Fetch shared secrets, direct and through groups. A project or environment
+	// filter keeps only the shares in it; it used to drop shares altogether, so a
+	// share GET allowed was missing from the project view (#5287).
 	var sharedSecrets []*models.SecretWithSharingInfo
-	if !filter.ShowOwnedOnly && filter.ProjectID == nil {
+	if !filter.ShowOwnedOnly {
 		var err error
 		sharedSecrets, err = c.getSharedSecretsWithSharingInfo(ctx, userID, filter)
 		if err != nil {
 			return nil, err
 		}
+		sharedSecrets = keepSharedRowsInFilter(sharedSecrets, filter)
 	}
 
 	// Fetch ACL-granted secrets — secrets the user holds a per-secret or per-folder
@@ -520,6 +523,30 @@ func (c *KeyorixCore) filterOwnedByReadDecision(ctx context.Context, userID uint
 		}
 	}
 	return out, nil
+}
+
+// keepSharedRowsInFilter keeps the shared rows the filter's location terms select:
+// project, environment, parent folder and folders-only. The share fetch is by
+// recipient, not by location, so these are applied to its rows here; the owned half
+// gets them from the storage query.
+func keepSharedRowsInFilter(rows []*models.SecretWithSharingInfo, filter *models.SecretListFilter) []*models.SecretWithSharingInfo {
+	if filter.ProjectID == nil && filter.EnvironmentID == nil && filter.ParentID == nil && !filter.FolderOnly {
+		return rows
+	}
+	out := rows[:0]
+	for _, r := range rows {
+		n := r.SecretNode
+		switch {
+		case n == nil,
+			filter.ProjectID != nil && n.ProjectID != *filter.ProjectID,
+			filter.EnvironmentID != nil && n.EnvironmentID != *filter.EnvironmentID,
+			filter.ParentID != nil && (n.ParentID == nil || *n.ParentID != *filter.ParentID),
+			filter.FolderOnly && n.IsSecret:
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // listBatchSize bounds one IN (...) list when a listing resolves its rows' related

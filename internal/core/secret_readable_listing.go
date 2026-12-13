@@ -17,11 +17,9 @@
 // callers go through it; the count is `resp.Total` from literally the same code that
 // produced the list.
 //
-// Scope: the HUMAN, no-scope-filter path only. The handler keeps its own branches
-// for a machine principal (ADR-030: machines must name an explicit project_id and
-// have no ownership model) and for an explicitly scoped request
-// (?project_id/?environment_id), because both of those decisions depend on the
-// request in ways the dashboard has no analogue for. Those branches are unchanged.
+// Scope: the HUMAN path, unscoped and scoped (?project_id/?environment_id, #5287).
+// The handlers keep their own branch for a machine principal (ADR-030: machines must
+// name an explicit project_id and have no ownership model).
 package core
 
 import (
@@ -55,8 +53,9 @@ import (
 // deployment, and narrowing tiers 1/2 back to the tier-3 set is precisely the bug
 // described below.
 //
-// filter must not carry a ProjectID or EnvironmentID; those are the handler's
-// scoped branch, not this one. Page/PageSize are honoured (and defaulted if unset).
+// A filter carrying a ProjectID or EnvironmentID is served by
+// listReadableSecretsScoped: the same tiers restricted to that scope, plus the
+// caller's own grants in it. Page/PageSize are honoured (and defaulted if unset).
 //
 // principalID is the caller's RBAC identity — the machine identity ID for a machine
 // token, otherwise the same as userID. The authorization calls use it;
@@ -98,6 +97,9 @@ func (c *KeyorixCore) ListReadableSecrets(ctx context.Context, userID, principal
 	}
 	if filter.PageSize < 1 {
 		filter.PageSize = 20
+	}
+	if filter.ProjectID != nil || filter.EnvironmentID != nil {
+		return c.listReadableSecretsScoped(ctx, userID, principalID, filter)
 	}
 	actorType := actorTypeFromContext(ctx)
 
@@ -223,6 +225,123 @@ func (c *KeyorixCore) ListReadableSecrets(ctx context.Context, userID, principal
 			c.unionPageSize(), strings.Join(truncatedScopes, "; "))
 	}
 	return out, nil
+}
+
+// listReadableSecretsScoped is ListReadableSecrets for a request naming a project
+// and/or environment. It lists what the unscoped list would show in that scope, plus
+// the caller's own grants there:
+//
+//   - holding secrets.read at the requested scope (or globally): every secret in it;
+//   - otherwise the union of the role-granted scopes that overlap the request,
+//     each narrowed to the request, and the caller's owned, shared (direct and
+//     through groups) and ACL-granted secrets in it.
+//
+// The old scoped branch of the HTTP handler took the second case to be the personal
+// set alone, without shares (ListSecretsWithSharingInfo skipped them under a project
+// filter) and without a narrower role scope inside the request: a secret GET allowed
+// through a share or an environment-scoped role was missing from the project view,
+// while the unscoped list showed it (#5287). Every row is still one GET reads: a role
+// row through the role, a personal row through the term that put it there.
+//
+// A failed authorization lookup that is an outage is returned (the caller maps it to
+// 503/Unavailable), not taken as a denial that would answer a silently shorter list.
+func (c *KeyorixCore) listReadableSecretsScoped(ctx context.Context, userID, principalID uint, filter *models.SecretListFilter) (*models.SecretListResponse, error) {
+	req := Scope{}
+	if filter.ProjectID != nil {
+		req.ProjectID = *filter.ProjectID
+	}
+	if filter.EnvironmentID != nil {
+		req.EnvironmentID = *filter.EnvironmentID
+	}
+	ok, aerr := c.AuthorizePrincipal(ctx, actorTypeFromContext(ctx), principalID, permSecretsRead, req)
+	if aerr != nil && IsAuthorizeTransient(ctx, aerr) {
+		return nil, aerr
+	}
+	if aerr == nil && ok {
+		return c.ListSecretsInScopeWithSharingInfo(ctx, userID, filter)
+	}
+
+	scopes, serr := c.GetReadableScopes(ctx, principalID, permSecretsRead)
+	if serr != nil {
+		return nil, fmt.Errorf("list readable secrets: enumerate readable scopes: %w", serr)
+	}
+	var narrowed []Scope
+	for _, sc := range scopes {
+		if n, overlap := narrowScope(sc, req); overlap {
+			narrowed = append(narrowed, n)
+		}
+	}
+	if len(narrowed) == 0 {
+		// No role reads anything here: the personal set, paged as asked.
+		return c.ListSecretsWithSharingInfo(ctx, userID, filter)
+	}
+
+	seen := make(map[uint]bool)
+	var all []*models.SecretWithSharingInfo
+	add := func(rows []*models.SecretWithSharingInfo) {
+		for _, s := range rows {
+			if s != nil && s.SecretNode != nil && !seen[s.ID] {
+				seen[s.ID] = true
+				all = append(all, s)
+			}
+		}
+	}
+	var truncated []string
+	for _, sc := range narrowed {
+		f := *filter
+		pID := sc.ProjectID
+		f.ProjectID = &pID
+		f.EnvironmentID = nil
+		if sc.EnvironmentID != 0 {
+			eID := sc.EnvironmentID
+			f.EnvironmentID = &eID
+		}
+		f.Page, f.PageSize = 1, c.unionPageSize()
+		resp, rerr := c.ListSecretsInScopeWithSharingInfo(ctx, userID, &f)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if resp.Truncated || resp.Total > int64(len(resp.Secrets)) {
+			truncated = append(truncated, fmt.Sprintf("project %d environment %d (%d secrets)", sc.ProjectID, sc.EnvironmentID, resp.Total))
+		}
+		add(resp.Secrets)
+	}
+	pf := *filter
+	pf.Page, pf.PageSize = 1, c.unionPageSize()
+	personal, perr := c.ListSecretsWithSharingInfo(ctx, userID, &pf)
+	if perr != nil {
+		return nil, perr
+	}
+	if personal.Truncated || personal.Total > int64(len(personal.Secrets)) {
+		truncated = append(truncated, fmt.Sprintf("own and granted secrets (%d)", personal.Total))
+	}
+	add(personal.Secrets)
+
+	c.sortSecrets(all, filter.SortBy, filter.SortOrder)
+	out := pageSecrets(all, filter.Page, filter.PageSize)
+	if len(truncated) > 0 {
+		out.Truncated = true
+		out.TruncatedReason = fmt.Sprintf("listing bounded at %d secrets per source; affected: %s",
+			c.unionPageSize(), strings.Join(truncated, "; "))
+	}
+	return out, nil
+}
+
+// narrowScope intersects a role-granted read scope with the requested one. A role
+// scope at project level covers every environment of the project; one at environment
+// level covers only that environment.
+func narrowScope(role, req Scope) (Scope, bool) {
+	if req.ProjectID != 0 && role.ProjectID != req.ProjectID {
+		return Scope{}, false
+	}
+	if req.EnvironmentID != 0 && role.EnvironmentID != 0 && role.EnvironmentID != req.EnvironmentID {
+		return Scope{}, false
+	}
+	out := role
+	if req.EnvironmentID != 0 {
+		out.EnvironmentID = req.EnvironmentID
+	}
+	return out, true
 }
 
 // maxUnionPageSize is the per-scope page width used while building the union above.
