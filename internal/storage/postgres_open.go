@@ -110,6 +110,9 @@ func openPostgresNativeReadPool(d *config.DatabaseConfig, maxConns int) (*pgxpoo
 	if err != nil {
 		return nil, err
 	}
+	// 53300 on a dial is counted and logged like the database/sql pools'; the
+	// resolved Tracer (the sole-writer tracker) stays chained behind it.
+	cc.Tracer = capacityConnectTracer{next: cc.Tracer}
 	pc.ConnConfig = cc
 	pc.AfterConnect = postgresAfterConnect(cc)
 	pc.MaxConns = int32(maxConns) // #nosec G115 -- at most native_read_pool_max, validated to MaxNativeReadPoolMax (nativeReadPoolSize)
