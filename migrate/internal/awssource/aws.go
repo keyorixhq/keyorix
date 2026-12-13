@@ -7,6 +7,7 @@ package awssource
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,6 +22,11 @@ import (
 	"github.com/keyorixhq/keyorix/migrate/internal/httpsafe"
 	"github.com/keyorixhq/keyorix/migrate/internal/splitjson"
 )
+
+// maxListPages bounds how many ListSecrets pages List follows. The NextToken chain is supplied
+// by the server, so a hostile or broken endpoint could otherwise extend it forever. A page holds
+// up to 100 secrets, so 5000 pages (500,000 secrets) is above any real account's quota.
+const maxListPages = 5000
 
 // Config holds every AWS Secrets Manager setting a Client needs. Credentials always come from
 // the standard AWS chain (env / shared profile / IMDS / IRSA) — never a Keyorix config field or
@@ -89,7 +95,11 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 	var entries []cloudentry.Entry
 	var skipped []cloudentry.Skipped
 	var nextToken *string
-	for {
+	seenTokens := make(map[[sha256.Size]byte]struct{})
+	for page := 1; ; page++ {
+		if page > maxListPages {
+			return nil, nil, fmt.Errorf("aws-secrets-manager: list secrets: more than %d pages of results; refusing to follow the pagination chain further", maxListPages)
+		}
 		out, err := cl.ListSecrets(ctx, &secretsmanager.ListSecretsInput{NextToken: nextToken})
 		if err != nil {
 			return nil, nil, sdkSafeError(ctx, err, "aws-secrets-manager: list secrets")
@@ -125,6 +135,13 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 		if out.NextToken == nil {
 			break
 		}
+		// Only a digest of each token is kept (the chain is bounded, the tokens are not), and the
+		// token is never put into an error.
+		digest := sha256.Sum256([]byte(*out.NextToken))
+		if _, dup := seenTokens[digest]; dup {
+			return nil, nil, errors.New("aws-secrets-manager: list secrets: the server repeated a pagination token; refusing to loop")
+		}
+		seenTokens[digest] = struct{}{}
 		nextToken = out.NextToken
 	}
 	return entries, skipped, nil
