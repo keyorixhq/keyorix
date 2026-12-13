@@ -331,3 +331,23 @@ func TestDeleteFolder_IsSecret_Returns400(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "not a folder")
 }
+
+// TestCreateFolder_ProjectDeletedMidCreate_Returns404_HTTP pins #5502: the project
+// is gone when CreateFolder's write-then-check re-reads it, and the route answers
+// 404, not a 500 the strict OpenAPI fuzz reports as undeclared.
+func TestCreateFolder_ProjectDeletedMidCreate_Returns404_HTTP(t *testing.T) {
+	h, _, db := freshFolderFixture(t)
+	require.NoError(t, db.Delete(&models.Project{}, 1).Error)
+
+	body, _ := json.Marshal(map[string]any{
+		"name":           "orphan",
+		"project_id":     1,
+		"environment_id": 10,
+	})
+	r := withFolderAdminCtx(httptest.NewRequest(http.MethodPost, "/api/v1/folders", bytes.NewReader(body)))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateFolder(w, r)
+
+	assert.Equal(t, http.StatusNotFound, w.Code, "body: %s", w.Body.String())
+}

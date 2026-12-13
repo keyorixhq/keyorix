@@ -928,8 +928,10 @@ func (c *KeyorixCore) CreateEnvironment(ctx context.Context, projectID uint, nam
 			return lerr
 		}
 		if !live {
-			return fmt.Errorf("%s: project %d was deleted while this environment was being created",
-				i18n.T("ErrorNotFound", nil), projectID)
+			// Typed (same text) like CreateSecret: 404, not an untyped 500 (#5502 family).
+			return storage.NotFound(storage.ErrProjectNotFound,
+				fmt.Sprintf("%s: project %d was deleted while this environment was being created",
+					i18n.T("ErrorNotFound", nil), projectID), nil)
 		}
 		if audited {
 			c.logEnvironmentCreatedOn(ctx, tgt, actor, env.ID, projectID, env.Name)
