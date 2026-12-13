@@ -14,5 +14,12 @@
   (every encryptionops key writer, key files byte-identical), the static
   `TestKeyWriters_ReachRestoreJournalRefusal` (in `internal/encryptionops`, an unclassified
   key-directory handle, or a listed key-writing method or secure file write not preceded by a
-  call reaching `RefuseIfPresent`, fails),
-  `server/admin/restore_keyset_journal_interaction_test.go`.
+  call reaching `RefuseIfPresent`, fails), `TestServerAdminKeyWriters_ReachRestoreJournalRefusal`
+  (the same rules over server/admin, where a call into an encryptionops writer counts as reaching
+  the refusal, an exempt helper's callers are checked, and a reader must call
+  `requireKeyFilesPresent(In)` before `Initialize`; KEY-LOCK-TAILS-1 item 4),
+  `TestKeyCreators_RefuseRestoreJournalThatAppearsBeforeKeyCreation` (init and enable re-check the
+  journal under the exclusive key lock right before `Initialize`, KEY-LOCK-TAILS-1 item 1),
+  `server/admin/restore_keyset_journal_interaction_test.go`. `admin encryption
+  migrate-provider-cleanup` is exempt: it shreds only `<dek>.migrate-backup.*`, which the key-file
+  registry that `admin backup` archives excludes, so no restore journal names one.

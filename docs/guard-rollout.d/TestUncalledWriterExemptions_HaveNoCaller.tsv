@@ -1,0 +1,1 @@
+TestUncalledWriterExemptions_HaveNoCaller	internal/keyfiles	#5523	new (KEY-LOCK-TAILS-1 item 4): an uncalled-writer exemption fails on any non-test reference in the repository; report-only until its first green nightly on main
