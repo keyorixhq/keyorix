@@ -21746,7 +21746,7 @@ type GetSecretAccessRequestResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON401      *Error
-	JSON404      *Error
+	JSON404      *SecretNotFound
 }
 
 // Status returns HTTPResponse.Status
@@ -21953,7 +21953,7 @@ type GetSecretByNameResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON403 *Error
-	JSON404 *Error
+	JSON404 *SecretNotFound
 	JSON409 *SecretReadRefused
 	JSON503 *Error
 }
@@ -34816,7 +34816,7 @@ func ParseGetSecretAccessRequestResponse(rsp *http.Response) (*GetSecretAccessRe
 		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest Error
+		var dest SecretNotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -35195,7 +35195,7 @@ func ParseGetSecretByNameResponse(rsp *http.Response) (*GetSecretByNameResponse,
 		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest Error
+		var dest SecretNotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

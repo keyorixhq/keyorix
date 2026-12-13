@@ -8568,7 +8568,7 @@ components:
               details:
                 type: object
                 properties:
-                  reason: {type: string, enum: [secret_not_found]}
+                  reason: {type: string, description: 'Always `secret_not_found` when present.'}
     SecretReadRefused:
       description: >-
         The caller may read this secret, but the secret's own state refuses the value
