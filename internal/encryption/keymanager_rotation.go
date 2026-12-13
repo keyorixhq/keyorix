@@ -5,6 +5,7 @@
 package encryption
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -245,6 +246,79 @@ func (km *KeyManager) PromotePendingDEK() error {
 	}
 	km.commitKeySet(keyfiles.OpRotateDEK, newFiles)
 	return nil
+}
+
+// unboundPendingDEKInfix joins the DEK file's name and a UTC timestamp in the
+// name of a pending DEK moved aside by movePendingDEKAside. It does not start
+// with ".pending", so nothing that looks for the pending DEK finds it.
+const unboundPendingDEKInfix = ".unbound-pending-"
+
+// movePendingDEKAside renames dek.key.pending to
+// "<dek>.unbound-pending-<UTC timestamp>" beside it and fsyncs the directory,
+// keeping the file for an operator to inspect instead of deleting it. It
+// returns the new path. An existing file of that name is never replaced.
+func (km *KeyManager) movePendingDEKAside() (string, error) {
+	km.mu.Lock()
+	defer km.mu.Unlock()
+	pendingPath := filepath.Join(km.baseDir, km.dekPath+".pending")
+	stamp := time.Now().UTC().Format("20060102T150405.000000000Z")
+	aside := filepath.Join(km.baseDir, km.dekPath+unboundPendingDEKInfix+stamp)
+	if _, err := os.Lstat(aside); !os.IsNotExist(err) {
+		return "", fmt.Errorf("move the pending DEK aside: %s already exists (lstat: %v)", aside, err)
+	}
+	if err := os.Rename(pendingPath, aside); err != nil {
+		return "", fmt.Errorf("move the pending DEK aside: %w", err)
+	}
+	if err := securefiles.SyncDir(filepath.Dir(aside)); err != nil {
+		return aside, fmt.Errorf("fsync the key directory after moving the pending DEK aside to %s: %w", aside, err)
+	}
+	return aside, nil
+}
+
+// unboundPendingOutcome is what settleUnboundPendingDEK did with dek.key.pending.
+type unboundPendingOutcome int
+
+const (
+	unboundPendingUndecided  unboundPendingOutcome = iota // the active DEK did not unwrap: nothing touched
+	unboundPendingPromoted                                // a DEK rotation's new DEK: promoted
+	unboundPendingDiscarded                               // the active DEK rewrapped under this KEK: the caller removes it
+	unboundPendingMovedAside                              // wrapped under another KEK: moved aside
+)
+
+// settleUnboundPendingDEK decides, under kek (the KEK this key directory's
+// configuration yields), what a dek.key.pending met by a redo marker without a
+// pending-DEK hash is. Only a DEK rotation stages a pending file that unwraps
+// under the directory's own KEK to another DEK than the active one: rotate-kek
+// and migrate-provider stage the same DEK under a KEK the directory does not
+// have. So such a file is promoted, a file holding the active DEK is left for
+// the caller to remove (CleanPendingDEK), and a file that does not unwrap is moved aside (movePendingDEKAside). When
+// the active DEK itself does not unwrap (a wrong passphrase gives a wrong KEK,
+// under which every file fails), nothing is touched and Initialize reports the
+// error. aside is the moved-aside path for unboundPendingMovedAside.
+func (km *KeyManager) settleUnboundPendingDEK(kek []byte) (outcome unboundPendingOutcome, aside string, err error) {
+	active, _, err := km.unwrapDEK(kek)
+	if err != nil {
+		return unboundPendingUndecided, "", nil
+	}
+	defer wipeBytes(active)
+	pending, err := securefiles.SafeReadFile(km.baseDir, km.dekPath+".pending")
+	if err != nil {
+		return unboundPendingUndecided, "", fmt.Errorf("read the pending DEK: %w", err)
+	}
+	dek, err := unwrapKey(pending, kek)
+	if err != nil || len(dek) != 32 {
+		wipeBytes(dek)
+		aside, err := km.movePendingDEKAside()
+		return unboundPendingMovedAside, aside, err
+	}
+	defer wipeBytes(dek)
+	if subtle.ConstantTimeCompare(dek, active) == 1 {
+		return unboundPendingDiscarded, "", nil // the caller removes it (CleanPendingDEK)
+	}
+	if err := km.PromotePendingDEK(); err != nil {
+		return unboundPendingUndecided, "", err
+	}
+	return unboundPendingPromoted, "", nil
 }
 
 // CleanPendingDEK removes a leftover dek.key.pending file from a previously

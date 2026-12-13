@@ -466,7 +466,7 @@ func TestService_EncryptLargeSecret_MultiChunk(t *testing.T) {
 	assert.Equal(t, plain, got)
 }
 
-// ─── ensureSaltExists: wrong-size salt → error ───────────────────────────────
+// ─── deriveKEK (no provider): wrong-size salt → error ────────────────────────
 
 func TestEnsureSaltExists_WrongSizeReturnsError(t *testing.T) {
 	dir := t.TempDir()
@@ -476,7 +476,7 @@ func TestEnsureSaltExists_WrongSizeReturnsError(t *testing.T) {
 	require.NoError(t, os.WriteFile(saltFullPath, make([]byte, 16), 0600))
 
 	km := NewKeyManager(dir, "dek.key", saltPath)
-	_, err := km.ensureSaltExists()
+	_, err := km.deriveKEK("salt-test-passphrase")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid salt size")
 }
@@ -911,7 +911,7 @@ func TestKeyManager_DeleteBackupFiles_RemoveError(t *testing.T) {
 	assert.NoError(t, err, "non-empty directory should NOT have been removed")
 }
 
-// ─── ensureSaltExists: unreadable salt file → SafeReadFile error ─────────────
+// ─── deriveKEK (no provider): unreadable salt file → SafeReadFile error ─────
 
 func TestEnsureSaltExists_UnreadableSaltFile_Error(t *testing.T) {
 	if os.Getuid() == 0 {
@@ -927,7 +927,7 @@ func TestEnsureSaltExists_UnreadableSaltFile_Error(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(saltFullPath, 0600) })
 
 	km := NewKeyManager(dir, "dek.key", saltPath)
-	_, err := km.ensureSaltExists()
+	_, err := km.deriveKEK("salt-test-passphrase")
 	require.Error(t, err)
 	// Either "failed to read salt" or a permission-denied wrapped error.
 	assert.Contains(t, err.Error(), "failed to read salt")
