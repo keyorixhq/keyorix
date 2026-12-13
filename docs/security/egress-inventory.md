@@ -45,7 +45,8 @@ file's own import names (an aliased import is followed):
    libraries, `go-mail`, the AWS SDK `config`/`service`/`feature` packages, the Azure
    `azidentity`/`security`/`resourcemanager`/`storage` packages, `cloud.google.com/go/...`,
    `google.golang.org/api/...`, Vault's API client, `lib/pq`, the MySQL driver, `go-redis`,
-   the MongoDB driver, the AWS credential providers, the Keyorix client SDKs, OTLP
+   the MongoDB driver, the AWS credential providers, the Keyorix client SDKs, sigstore-go's
+   `pkg/tuf` (fetches the Sigstore trusted root), OTLP
    exporters, Sentry, the Prometheus push gateway client, `client-go`,
    `controller-runtime`. Packages whose last path element is `types` or `bson`, and
    `google.golang.org/api/option` and `iterator`, carry data types only and are not sites.
