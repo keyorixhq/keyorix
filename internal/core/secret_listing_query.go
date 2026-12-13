@@ -503,9 +503,7 @@ func (c *KeyorixCore) filterOwnedByReadDecision(ctx context.Context, userID uint
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 		}
-		for id, ok := range got {
-			allowed[id] = ok
-		}
+		maps.Copy(allowed, got)
 	}
 	c.writeShareListElevationSummary(ctx, userID, secretListElevationAction, permSecretsRead, rec)
 	out := make([]*models.SecretNode, 0, len(secrets))

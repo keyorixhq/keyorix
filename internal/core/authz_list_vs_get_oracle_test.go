@@ -261,7 +261,7 @@ func TestListVsGet_CoverageGuardRejectsAVacuousWorld(t *testing.T) {
 	require.Error(t, lvgCovered(nil))
 	require.Error(t, lvgCovered(make([]lvgObs, 2000)), "observations that list nothing")
 	var noTier3 []lvgObs
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		noTier3 = append(noTier3, lvgObs{listed: true, gettable: true})
 	}
 	require.Error(t, lvgCovered(noTier3), "no tier-3 caller")
