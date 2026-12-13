@@ -1184,6 +1184,29 @@ describe('AdminPage — roles', () => {
                 );
             });
 
+            it('keeps the global grant of a dual-held role in the PUT when another role is edited', async () => {
+                useAdminRoles.mockReturnValue({
+                    data: [...roles, { id: 3, name: 'auditor', description: 'Audit', assignable_scope: 'global' }],
+                });
+                useUserRoles.mockReturnValue({
+                    data: [
+                        { id: 2, project_id: 0, environment_id: 0 },
+                        { id: 2, project_id: 3, environment_id: 0 },
+                    ],
+                    isLoading: false,
+                });
+                useUserMemberships.mockReturnValue({ data: [membership(['admin'])], isLoading: false, isError: false });
+                render(<AdminPage />);
+                fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+                fireEvent.click(await screen.findByRole('checkbox', { name: /auditor/i }));
+                fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+                await waitFor(() =>
+                    expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [2, 3] }, expect.anything())
+                );
+            });
+
             it('drops the global grant of that role only when the admin unchecks it', async () => {
                 useAdminRoles.mockReturnValue({ data: roles });
                 useUserRoles.mockReturnValue({

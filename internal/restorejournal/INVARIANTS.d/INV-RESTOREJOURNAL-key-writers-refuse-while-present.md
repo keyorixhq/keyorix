@@ -1,10 +1,18 @@
 - **INV-RESTOREJOURNAL-key-writers-refuse-while-present** Every admin command that writes a key
   file or promotes `dek.key.pending` refuses with `RefuseIfPresent`'s operator message (naming
-  `admin restore --recover`) while an interrupted-restore journal exists, under its exclusive
-  key lock and before any DEK-rotation crash recovery: `openKeyWriter` and
-  `initLocalKeyOpService` (`internal/encryptionops/dek.go`), and since #5306 `openAuthKeyWriter`
-  (`encryption auth-encryption rotate` and `migrate`). Why: a restore stages the archive's
+  `admin restore --recover`) while an interrupted-restore journal exists, before any DEK-rotation
+  crash recovery or key generation: `openKeyWriter` and `openAuthKeyWriter` (`encryption
+  auth-encryption rotate` and `migrate`, since #5306) under their exclusive key lock, through
+  their one shared start `lockKeyDirForWrite`; `initLocalKeyOpService` with createKeys
+  (`internal/encryptionops/dek.go`) and `encryption auth-encryption enable`
+  (KEY-RESTORE-JOURNAL-1) before they may generate keys. Why: a restore stages the archive's
   `dek.key.pending`; the crash recovery would promote it into the DEK and the command would then
-  write under keys `--recover` is about to replace or undo. Guard:
+  write under keys `--recover` is about to replace or undo, and a generated salt and DEK would
+  complete a half-installed set with keys that never wrapped its data. Guard:
   `internal/encryptionops/auth_key_writer_restore_journal_test.go` (rotate and migrate, with the
-  key files present and with only `dek.key.pending`), `server/admin/restore_keyset_journal_interaction_test.go`.
+  key files present and with only `dek.key.pending`), `TestKeyWriters_RefuseBesideRestoreJournal`
+  (every encryptionops key writer, key files byte-identical), the static
+  `TestKeyWriters_ReachRestoreJournalRefusal` (in `internal/encryptionops`, an unclassified
+  key-directory handle, or a listed key-writing method or secure file write not preceded by a
+  call reaching `RefuseIfPresent`, fails),
+  `server/admin/restore_keyset_journal_interaction_test.go`.

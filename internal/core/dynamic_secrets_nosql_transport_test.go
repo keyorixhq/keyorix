@@ -125,6 +125,9 @@ func noSQLGoodOrSQL(backend string) string {
 	if d, ok := noSQLGood[backend]; ok {
 		return d
 	}
+	if backend == "mysql" {
+		return "admin:s3cret@tcp(127.0.0.1:3306)/app?tls=true"
+	}
 	return "postgres://admin:s3cret@127.0.0.1:5432/app?sslmode=verify-full"
 }
 

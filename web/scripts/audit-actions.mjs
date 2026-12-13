@@ -16,10 +16,9 @@
 //   2. a struct field  EventType: "area.name"  or  EventType: someIdent
 //   3. an argument of a writer call: a call whose name contains "audit" or
 //      "Audit" (writeAuditEventFull, auditProjectScopedOn, ...), or one of the
-//      named writers whose names lack it: recordAdminAction (server/admin),
-//      setAccountState*, logMachineEvent*, logMachineCascadeEvent and
-//      logMembershipEvent (internal/core; each forwards its event argument to
-//      writeAuditEvent*). The first string
+//      named writers whose names lack it: setAccountState*, logMachineEvent*,
+//      logMachineCascadeEvent and logMembershipEvent (internal/core; each
+//      forwards its event argument to writeAuditEvent*). The first string
 //      literal among its arguments counts when it is not the first argument
 //      (the first is ctx/cfg); every identifier before that literal counts too.
 // An identifier (form 2 or 3) is resolved against every `ident = "area.name"`
@@ -68,7 +67,7 @@ const PREFIX = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*[._]$/;
 const DECLARATION = /\b(\w*[Ee]vent\w*)(?:\s+[\w.]+)?\s*:?=\s*"([a-z][a-z0-9_.]*)"(?:\s*\+\s*(\w+))?/g;
 const STRUCT_FIELD = /\bEventType:\s*(?:"([a-z][a-z0-9_.]*)"(?:\s*\+\s*(\w+))?|([A-Za-z_]\w*))/g;
 const WRITER_CALL =
-    /\b(?:\w*[Aa]udit\w*|recordAdminAction|setAccountState\w*|logMachineEvent\w*|logMachineCascadeEvent|logMembershipEvent)\(([^")]*)(?:"([a-z][a-z0-9_.]*)"(?:\s*\+\s*(\w+))?)?/g;
+    /\b(?:\w*[Aa]udit\w*|setAccountState\w*|logMachineEvent\w*|logMachineCascadeEvent|logMembershipEvent)\(([^")]*)(?:"([a-z][a-z0-9_.]*)"(?:\s*\+\s*(\w+))?)?/g;
 const IDENT = /\b[A-Za-z_]\w*\b/g;
 // `const name = ` / `var name = `: the keyword is not the name.
 const SHAPED_ASSIGN = /\b(?!const\b|var\b)([A-Za-z_]\w*)(?:\s+[\w.]+)?\s*:?=\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g;
@@ -76,7 +75,7 @@ const WORD_ASSIGN = /\b(\w+)\s*:?=\s*"([a-z0-9_]+)"/g;
 // Form 4: a writer call whose argument is `ident + "_suffix"` (the same writer
 // names as WRITER_CALL), and a Go function declaration with its parameter list.
 const SUFFIXED_WRITE =
-    /\b(?:\w*[Aa]udit\w*|recordAdminAction|setAccountState\w*|logMachineEvent\w*|logMachineCascadeEvent|logMembershipEvent)\([^")]*?\b([A-Za-z_]\w*)\s*\+\s*"(_[a-z0-9_]+)"/g;
+    /\b(?:\w*[Aa]udit\w*|setAccountState\w*|logMachineEvent\w*|logMachineCascadeEvent|logMembershipEvent)\([^")]*?\b([A-Za-z_]\w*)\s*\+\s*"(_[a-z0-9_]+)"/g;
 const FUNC_DECL = /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/gm;
 const CALL = /\b([A-Za-z_]\w*)\(/g;
 const BLOCK_COMMENT = /(^|\s)\/\*[\s\S]*?\*\//g;
