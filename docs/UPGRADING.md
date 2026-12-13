@@ -1276,8 +1276,11 @@ None of these needs a configuration change; check clients that depend on them.
   and CSRF cookies get `Secure`, and HSTS is sent, when the request comes from a
   peer listed in `server.http.trusted_proxies` with `X-Forwarded-Proto: https`.
   If your load balancer talks to the server directly, list it there (Helm:
-  `server.trustedProxies`). `server.grpc.trusted_proxies` and
-  `server.grpc.hsts_preload` are HTTP-only and now log a start-up warning.
+  `server.trustedProxies`). `server.grpc.hsts_preload` is HTTP-only and logs a
+  start-up warning. `server.grpc.trusted_proxies` logged the same warning in this
+  release and was ignored; a later release reads it for the gRPC client address
+  (see the note "Sessions end at the configured ceiling; MFA-required projects
+  need a second-factor session", which also covers the session re-login).
 - **Files that must be regular (#3178, #3182, #3186, #3187, #3195).** A FIFO or
   other non-regular file at a key, CA, license, metadata, backup, witness or CLI
   input path is refused instead of hanging the start-up.

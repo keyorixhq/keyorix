@@ -624,22 +624,26 @@ X-RateLimit-Reset: 1642694400
 
 ## Pagination
 
-List endpoints support pagination:
+`GET /shares` and `GET /shares/owned` page with `page` and `pageSize` (camelCase).
+`GET /shared-secrets` takes no paging parameter and returns the whole list. The
+recipient search (`share-recipients`) has its own `page` and `page_size`, described
+with it.
 
 **Request:**
 ```
-GET /api/v1/shares?page=2&page_size=10
+GET /api/v1/shares?page=2&pageSize=10
 ```
 
 **Response:**
 ```json
 {
+  "success": true,
   "data": {
-    "shares": [...],
+    "data": [...],
     "total": 45,
     "page": 2,
-    "page_size": 10,
-    "total_pages": 5
+    "pageSize": 10,
+    "totalPages": 5
   }
 }
 ```
@@ -648,30 +652,17 @@ GET /api/v1/shares?page=2&page_size=10
 
 ### Supported Filters
 
-**Shares endpoint (`/shares`):**
-- `secret_id`: Filter by secret ID
-- `permission`: Filter by permission level
-- `recipient_type`: Filter by recipient type ("user" or "group")
+**Shares endpoints (`/shares`, `/shares/owned`):**
+- `secretId`: only shares of this secret
+- `recipientType`: `user` or `group`
 
-**Shared secrets endpoint (`/shared-secrets`):**
-- `permission`: Filter by permission level
-- `owner_id`: Filter by owner ID
-- `project_id`: Filter by project
-- `type`: Filter by secret type
+No other endpoint filters, and `/shares` does not filter by permission. A parameter the
+server does not read, including the snake_case forms `secret_id` and `recipient_type`,
+is ignored and does not narrow the list.
 
 ### Sorting
 
-Add `sort` parameter with field name:
-```
-GET /api/v1/shares?sort=created_at&order=desc
-```
-
-Supported sort fields:
-- `created_at`
-- `updated_at`
-- `secret_name`
-- `recipient_name`
-- `permission`
+There is no sort parameter: shares come back in the server's order.
 
 ## Webhooks
 
@@ -718,11 +709,8 @@ const share = await client.shares.create({
   permission: 'read'
 });
 
-// List shared secrets
-const sharedSecrets = await client.sharedSecrets.list({
-  page: 1,
-  pageSize: 10
-});
+// List shared secrets (no paging: the whole list comes back)
+const sharedSecrets = await client.sharedSecrets.list();
 
 // Update share permission
 await client.shares.update(share.id, {
@@ -749,11 +737,8 @@ share = client.shares.create(
     permission='read'
 )
 
-# List shared secrets
-shared_secrets = client.shared_secrets.list(
-    page=1,
-    page_size=10
-)
+# List shared secrets (no paging: the whole list comes back)
+shared_secrets = client.shared_secrets.list()
 
 # Update share permission
 client.shares.update(share['id'], permission='write')
