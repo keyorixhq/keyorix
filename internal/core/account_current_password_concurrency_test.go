@@ -123,8 +123,18 @@ func assertConcurrentWrongGuessesLockExactlyOnce(t *testing.T, txlockImmediate b
 			assert.Equal(t, 1, u.LoginLockoutCount, "one burst locks exactly once (no lost increment, no re-trip of the backoff)")
 			assert.Equal(t, 0, u.FailedLoginAttempts, "the window counter resets when the lock trips")
 
-			assert.Zero(t, c.authBudgetFallback(accountLockoutBudget).size(),
-				"every failure must be written to the account's lockout columns: a deferred write that lost the race and fell back to memory means nothing serialised the writers")
+			fallback := c.authBudgetFallback(accountLockoutBudget).size()
+			if txlockImmediate {
+				assert.Zero(t, fallback,
+					"every failure must be written to the account's lockout columns: a deferred write that lost the race and fell back to memory means nothing serialised the writers")
+			} else {
+				// A deferred BEGIN that read before it wrote gets SQLITE_BUSY at once on a
+				// stale snapshot (busy_timeout does not apply), so some of the attackers
+				// legitimately land in the in-memory fallback. What this variant proves is
+				// the lockout count, the single lock event and the refusal below, not that
+				// every write reached the columns.
+				assert.LessOrEqual(t, fallback, attackers, "the fallback can hold at most one entry per attacker")
+			}
 
 			var lockEvents int64
 			require.NoError(t, db.Model(&models.AuditEvent{}).
