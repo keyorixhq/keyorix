@@ -2,10 +2,14 @@ package admin
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"gorm.io/gorm"
+
+	"github.com/keyorixhq/keyorix/internal/auditverify"
 )
 
 // A rollback restore (--allow-rollback) loads an archive whose audit trail
@@ -20,7 +24,42 @@ import (
 // head, in the same transaction that loads the archive, so the lost ids stay
 // vacant and accept-loss seals exactly them (ADR-129 §5.4).
 //
-// floor <= 0 (no override) changes nothing. The id never moves backwards.
+// Every restore, override or not, also floors the id at the restored
+// retention anchor's RowID-1 when the anchor is signed with the archive's
+// checkpoint key (restoredAuditIDFloor, #5292): a restart anchor
+// says no row below its RowID exists, and an archive taken after a purge that
+// emptied the table (the purge committed, its own system.audit_purge event was
+// never written) holds no row to resync the sequence from, so the restore's
+// own events would start again at #1 and every verifier would read BROKEN.
+//
+// floor <= 0 changes nothing. The id never moves backwards.
+
+// restoredAuditIDFloor is the audit_events id floor for the load in tx: the
+// rollback override's floor (0 without --allow-rollback) or the restored
+// retention anchor's RowID-1, whichever is higher. Only an anchor signed with
+// ckptKey counts, as only such an anchor makes a verifier read a row below it
+// as BROKEN: an unsigned or forged one (a row planted in the source database
+// by someone without the KEK) must not move the id, since a RowID near the
+// top of the id space would leave no id for any later audit write.
+func restoredAuditIDFloor(tx *gorm.DB, overrideFloor int64, ckptKey []byte) (int64, error) {
+	var val string
+	err := tx.Raw("SELECT value FROM system_metadata WHERE key = ?", auditRetentionAnchorMetadataKey).Row().Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return overrideFloor, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read the restored audit retention anchor: %w", err)
+	}
+	a, ok := auditverify.ParseRetentionAnchorValue(val)
+	if !ok || a.RowID > math.MaxInt64 || len(ckptKey) == 0 || !a.SigMatches(ckptKey) {
+		return overrideFloor, nil
+	}
+	return max(overrideFloor, int64(a.RowID)-1), nil
+}
+
+// auditRetentionAnchorMetadataKey is the system_metadata key of the retention
+// anchor (internal/core.auditRetentionAnchorKey).
+const auditRetentionAnchorMetadataKey = "audit_retention_anchor" // #nosec G101 -- metadata key name, not a credential
 
 // raiseSQLiteAuditIDFloor sets the AUTOINCREMENT counter of audit_events in
 // the staged SQLite database to at least floor. It fails closed when the
@@ -35,8 +74,8 @@ func raiseSQLiteAuditIDFloor(tx *gorm.DB, floor int64) error {
 		return fmt.Errorf("read the restored audit_events table definition: %w", err)
 	}
 	if !strings.Contains(strings.ToUpper(ddl), "AUTOINCREMENT") {
-		return fmt.Errorf("the restored audit_events table has no AUTOINCREMENT id, so the ids of the events this rollback loses "+
-			"(through #%d) cannot be kept vacant -- refusing rather than let new rows take them", floor)
+		return fmt.Errorf("the restored audit_events table has no AUTOINCREMENT id, so ids through #%d (the events this rollback "+
+			"loses, or the ids below the restored retention anchor) cannot be kept vacant -- refusing rather than let new rows take them", floor)
 	}
 	res := tx.Exec("UPDATE sqlite_sequence SET seq = ? WHERE name = 'audit_events' AND seq < ?", floor, floor)
 	if res.Error != nil {
@@ -66,8 +105,8 @@ func raisePostgresAuditIDFloor(tx *gorm.DB, floor int64) error {
 		return fmt.Errorf("find the audit_events id sequence: %w", err)
 	}
 	if !seq.Valid {
-		return fmt.Errorf("the restored audit_events table has no id sequence, so the ids of the events this rollback loses "+
-			"(through #%d) cannot be kept vacant -- refusing rather than let new rows take them", floor)
+		return fmt.Errorf("the restored audit_events table has no id sequence, so ids through #%d (the events this rollback "+
+			"loses, or the ids below the restored retention anchor) cannot be kept vacant -- refusing rather than let new rows take them", floor)
 	}
 	var last int64
 	var called bool
