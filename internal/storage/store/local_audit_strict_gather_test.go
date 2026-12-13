@@ -12,13 +12,21 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// gatherWindow sets the gather window for one test. A long window turns any
-// wait that should not happen into a hang the test deadline reports, so the
-// tests assert no wall-clock bound (CI-PARITY).
+// gatherWindow sets the gather window for the flushers one test starts; set
+// it before the store, since a flusher copies it when its run starts. A long
+// window turns any wait that should not happen into a hang the test deadline
+// reports, so the tests assert no wall-clock bound (CI-PARITY).
 func gatherWindow(t *testing.T, d time.Duration) {
 	t.Helper()
 	auditStrictGatherWindowForTest = d
 	t.Cleanup(func() { auditStrictGatherWindowForTest = 0 })
+}
+
+// testGather is a flusher's gather state with the production tunables and
+// window (0 = computed from the cycle). Unit tests set the window here, not
+// through the global a live flusher may be reading.
+func testGather(depth int, window time.Duration) *auditStrictGather {
+	return &auditStrictGather{depth: depth, maxWait: auditStrictGatherMax, minCycle: auditStrictGatherMinCycle, testWindow: window}
 }
 
 func gatherItems(n int) []*auditBatchItem {
@@ -31,8 +39,7 @@ func gatherItems(n int) []*auditBatchItem {
 
 // A lone caller never waits: its batch holds the target of one at once.
 func TestAuditStrictGather_LoneCallerDoesNotWait(t *testing.T) {
-	gatherWindow(t, time.Hour)
-	g := &auditStrictGather{depth: 1}
+	g := testGather(1, time.Hour)
 	g.sending(1)
 	g.idle(0)
 	require.Equal(t, 1, g.target)
@@ -44,18 +51,18 @@ func TestAuditStrictGather_LoneCallerDoesNotWait(t *testing.T) {
 func TestAuditStrictGather_NoWaitAfterDeadline(t *testing.T) {
 	queue := make(chan *auditBatchItem)
 
-	fresh := &auditStrictGather{depth: 1}
+	fresh := testGather(1, 0)
 	require.Len(t, fresh.collect(queue, gatherItems(1)), 1)
 
-	paused := &auditStrictGather{depth: 1, target: 50, deadline: time.Now().Add(-time.Millisecond)}
+	paused := testGather(1, 0)
+	paused.target, paused.deadline = 50, time.Now().Add(-time.Millisecond)
 	require.Len(t, paused.collect(queue, gatherItems(1)), 1)
 }
 
 // Released callers that come back before the deadline join one batch, and the
 // batch closes as soon as it holds the target, not at the deadline.
 func TestAuditStrictGather_ReturnersJoinOneBatch(t *testing.T) {
-	gatherWindow(t, time.Hour)
-	g := &auditStrictGather{depth: 1}
+	g := testGather(1, time.Hour)
 	g.sending(9)
 	g.idle(1) // one item queued during the commit, nine callers released
 	require.Equal(t, 10, g.target)
@@ -77,7 +84,7 @@ func TestAuditStrictGather_ReturnersJoinOneBatch(t *testing.T) {
 // The deadline is never later than auditStrictGatherMax after the release, and
 // a batch that never reaches its target closes there with what it has.
 func TestAuditStrictGather_WaitIsBounded(t *testing.T) {
-	g := &auditStrictGather{depth: 1}
+	g := testGather(1, 0)
 	g.sending(10)
 	g.sentAt = time.Now().Add(-time.Hour) // a commit cycle far longer than the cap
 	g.idle(0)
@@ -90,7 +97,7 @@ func TestAuditStrictGather_WaitIsBounded(t *testing.T) {
 // The window is never longer than the commit cycle that released the callers
 // (it is three quarters of it, capped).
 func TestAuditStrictGather_WindowNotLongerThanCommitCycle(t *testing.T) {
-	g := &auditStrictGather{depth: 1}
+	g := testGather(1, 0)
 	g.sending(4)
 	cycleStart := g.sentAt
 	g.idle(0)
@@ -104,14 +111,14 @@ func TestAuditStrictGather_WindowNotLongerThanCommitCycle(t *testing.T) {
 // caller released by an older batch is already back, so a run that sends
 // batch after batch never sets a target its callers cannot reach.
 func TestAuditStrictGather_TargetCountsOnlyOutstandingBatches(t *testing.T) {
-	serial := &auditStrictGather{depth: 1}
+	serial := testGather(1, 0)
 	for range 5 {
 		serial.sending(4)
 	}
 	serial.idle(1)
 	require.Equal(t, 5, serial.target)
 
-	pipelined := &auditStrictGather{depth: auditPipelineDepth}
+	pipelined := testGather(auditPipelineDepth, 0)
 	for range 5 {
 		pipelined.sending(4)
 	}
@@ -127,7 +134,7 @@ func TestAuditStrictGather_TargetCountsOnlyOutstandingBatches(t *testing.T) {
 // A commit cycle shorter than auditStrictGatherMinCycle opens no window: on
 // fast storage the flusher commits whatever is queued, as before.
 func TestAuditStrictGather_FastCommitsNeverWait(t *testing.T) {
-	g := &auditStrictGather{depth: 1}
+	g := testGather(1, 0)
 	g.sending(10)
 	g.sentAt = time.Now() // a commit cycle far shorter than the minimum
 	g.idle(0)
@@ -139,7 +146,7 @@ func TestAuditStrictGather_FastCommitsNeverWait(t *testing.T) {
 // smoothed cycle, so a scheduling hiccup on fast storage does not make the
 // next batch wait.
 func TestAuditStrictGather_OneSlowCycleOpensNoWindow(t *testing.T) {
-	g := &auditStrictGather{depth: 1}
+	g := testGather(1, 0)
 	for range 8 {
 		g.sending(10)
 		g.sentAt = time.Now() // fast cycles
@@ -154,11 +161,12 @@ func TestAuditStrictGather_OneSlowCycleOpensNoWindow(t *testing.T) {
 // A wait that runs to its deadline turns waiting off for the next
 // auditStrictGatherBackoff cycles, then waiting resumes.
 func TestAuditStrictGather_MissedWaitBacksOff(t *testing.T) {
-	g := &auditStrictGather{depth: 1, target: 5, deadline: time.Now().Add(time.Millisecond)}
+	g := testGather(1, 0)
+	g.target, g.deadline = 5, time.Now().Add(time.Millisecond)
 	require.Len(t, g.collect(make(chan *auditBatchItem), gatherItems(1)), 1)
 	require.Equal(t, auditStrictGatherBackoff, g.skip)
 
-	gatherWindow(t, time.Hour)
+	g.testWindow = time.Hour
 	for range auditStrictGatherBackoff {
 		g.sending(5)
 		g.idle(0)
@@ -172,7 +180,7 @@ func TestAuditStrictGather_MissedWaitBacksOff(t *testing.T) {
 // idle without a batch sent since the last call keeps the earlier deadline:
 // the flusher's idle re-check loop cannot reopen a window for a later caller.
 func TestAuditStrictGather_IdleWithoutSendKeepsDeadline(t *testing.T) {
-	g := &auditStrictGather{depth: 1}
+	g := testGather(1, 0)
 	g.sending(5)
 	g.idle(0)
 	deadline := g.deadline

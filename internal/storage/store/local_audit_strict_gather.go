@@ -63,6 +63,11 @@ const auditStrictGatherBackoff = 64
 // window so a test does not depend on how long a commit took.
 var auditStrictGatherWindowForTest time.Duration
 
+// The gather tunables above are read once per flusher run, in
+// newAuditStrictGather, and copied into the state: idle reads only the copies,
+// so a test that sets or restores a tunable while an earlier flusher is still
+// alive does not race with it.
+
 // auditStrictGather is the flusher goroutine's gather state; only that
 // goroutine uses it. nil when the store does not gather.
 type auditStrictGather struct {
@@ -74,6 +79,10 @@ type auditStrictGather struct {
 	deadline time.Time               // the next batch waits no later than this
 	skip     int                     // commit cycles left without a wait after a missed one
 	cycle    time.Duration           // smoothed commit cycle (1/8 of each new one)
+
+	maxWait    time.Duration // auditStrictGatherMax at run start
+	minCycle   time.Duration // auditStrictGatherMinCycle at run start
+	testWindow time.Duration // auditStrictGatherWindowForTest at run start
 }
 
 // newAuditStrictGather returns the gather state for one flusher run, or nil
@@ -84,7 +93,12 @@ func (ls *LocalStorage) newAuditStrictGather(pipelined bool) *auditStrictGather 
 	if ls.db == nil || ls.db.Dialector.Name() != "postgres" || ls.auditSkipDurableSync || ls.auditFlusherLingerWindow > 0 {
 		return nil
 	}
-	g := &auditStrictGather{depth: 1}
+	g := &auditStrictGather{
+		depth:      1,
+		maxWait:    auditStrictGatherMax,
+		minCycle:   auditStrictGatherMinCycle,
+		testWindow: auditStrictGatherWindowForTest,
+	}
 	if pipelined {
 		g.depth = auditPipelineDepth
 	}
@@ -122,12 +136,12 @@ func (g *auditStrictGather) idle(queued int) {
 		g.cycle += (cycle - g.cycle) / 8
 	}
 	// Smoothed, so one slow commit on fast storage does not open a window.
-	window := min(auditStrictGatherMax, g.cycle*3/4)
-	if g.cycle < auditStrictGatherMinCycle {
+	window := min(g.maxWait, g.cycle*3/4)
+	if g.cycle < g.minCycle {
 		window = 0
 	}
-	if auditStrictGatherWindowForTest > 0 {
-		window = auditStrictGatherWindowForTest
+	if g.testWindow > 0 {
+		window = g.testWindow
 	}
 	if g.skip > 0 {
 		window = 0
