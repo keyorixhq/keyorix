@@ -99,6 +99,10 @@ func FuzzAWSSourceHostileEndpoint(f *testing.F) {
 	for node := range 8 {
 		f.Add(hostile.Encode(hostile.Program{Occ: 2, Ops: []hostile.Op{{Code: 6, A: byte(node), B: 0}}}))
 	}
+	// 5000-entry SecretList on the first request only: List legitimately issues one
+	// GetSecretValue per listed secret, so thousands of requests are expected work (O8 must
+	// not call that a retry storm; see the RequestCeiling comment below).
+	f.Add(hostile.Encode(hostile.Program{Occ: 0, Ops: []hostile.Op{{Code: 7, A: 1, B: 1}}}))
 	for _, p := range []hostile.Program{
 		{Occ: 1, Ops: []hostile.Op{{Code: 1, A: 1}}},       // delete a field
 		{Occ: 1, Ops: []hostile.Op{{Code: 4, A: 2, B: 2}}}, // huge string value
@@ -120,7 +124,13 @@ func FuzzAWSSourceHostileEndpoint(f *testing.F) {
 			// also covers hostile.Canary field-echo) is suppressed for this target via
 			// KX_HOSTILE_ALLOW=O7; the real credential/value leak signals are the explicit,
 			// distinctly-tagged checks below.
-			RequestCeiling: 2000,
+			// SDK retries are off (RetryMaxAttempts=1) and the pristine ListSecrets carries no
+			// NextToken, so the only source of many requests is the one-GetSecretValue-per-listed-
+			// secret pattern: 1 ListSecrets + N GetSecretValue, N = secrets in the list response.
+			// The oversized-list mutation yields up to listSizes[2]=60,000 of them, so the ceiling
+			// is the same 65,000 azuresource uses: a runaway backstop, not a work limit. O2 (hang)
+			// bounds the wall clock for large N.
+			RequestCeiling: 65000,
 			Retries:        true,
 		})
 		defer h.Close()
