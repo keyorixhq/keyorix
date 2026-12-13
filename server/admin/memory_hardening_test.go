@@ -8,7 +8,6 @@ package admin
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,6 +25,10 @@ import (
 const (
 	coreDumpTestName = "TestAdminExecute_DisablesCoreDumps"
 	coreDumpChildEnv = "KEYORIX_TEST_ADMIN_CORE_DUMP_CHILD"
+
+	// coreDumpChildTimeout bounds the wait for the child (a hang detector, not a
+	// speed limit); it counts from the test's wait, not from TestMain.
+	coreDumpChildTimeout = 2 * time.Minute
 )
 
 // coreDumpChild is the process that runs TestAdminExecute_DisablesCoreDumps's
@@ -37,7 +40,6 @@ const (
 // (startCoreDumpChild), with the limits the test binary was started with.
 var coreDumpChild struct {
 	cmd      *exec.Cmd
-	cancel   context.CancelFunc
 	out      bytes.Buffer
 	late     bool // started from the test, after other tests may have run Execute
 	waited   bool
@@ -53,9 +55,11 @@ func startCoreDumpChild() {
 		return
 	}
 	c := &coreDumpChild
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	c.cancel = cancel
-	c.cmd = exec.CommandContext(ctx, os.Args[0], "-test.run=^"+coreDumpTestName+"$", "-test.count=1", "-test.v") // #nosec G204 -- re-runs this test binary
+	// No CommandContext deadline here: it would start counting in TestMain, and a
+	// package run can take many minutes before the test waits. Once the deadline
+	// had passed, Wait returned context.DeadlineExceeded for a child that had
+	// already exited 0. The timeout is applied in waitCoreDumpChild instead.
+	c.cmd = exec.Command(os.Args[0], "-test.run=^"+coreDumpTestName+"$", "-test.count=1", "-test.v") // #nosec G204 -- re-runs this test binary
 	c.cmd.Env = append(os.Environ(), coreDumpChildEnv+"=1")
 	c.cmd.Stdout = &c.out
 	c.cmd.Stderr = &c.out
@@ -70,8 +74,15 @@ func waitCoreDumpChild() (string, error) {
 	}
 	if !c.waited {
 		c.waited = true
-		c.waitErr = c.cmd.Wait()
-		c.cancel()
+		done := make(chan error, 1)
+		go func() { done <- c.cmd.Wait() }()
+		select {
+		case c.waitErr = <-done:
+		case <-time.After(coreDumpChildTimeout):
+			_ = c.cmd.Process.Kill()
+			<-done
+			c.waitErr = fmt.Errorf("the child did not finish within %s", coreDumpChildTimeout)
+		}
 	}
 	return c.out.String(), c.waitErr
 }
