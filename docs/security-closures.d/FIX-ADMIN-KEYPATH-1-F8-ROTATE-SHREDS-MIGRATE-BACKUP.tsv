@@ -1,0 +1,1 @@
+FIX-ADMIN-KEYPATH-1-F8-ROTATE-SHREDS-MIGRATE-BACKUP	./internal/encryption	TestRotateDEKWithSweep_Committed_ShredsMigrateBackups	default-ci	pending-merge	-	a committed DEK rotation left <dek_path>.migrate-backup.* (the superseded DEK under an older KEK, unwrappable with the old passphrase); it is now shredded after the live promote and after boot recovery promote (keys audit F8).

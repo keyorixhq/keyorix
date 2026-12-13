@@ -28,6 +28,11 @@ type TransportWeakness struct {
 	Option  string
 	// Plaintext is true when some connection attempt is without TLS.
 	Plaintext bool
+	// NoTLS is true when the DSN names no TLS at all (redis://, mongodb:// without
+	// tls=true), which the redis and mongodb engines refuse at connect with
+	// netutil.Guard.RequireTLS. Refusal then names no host: a save or issue refusal
+	// is shown to the API caller, and the issuer may not be allowed to read the config.
+	NoTLS bool
 }
 
 // SQL reports whether the weakness is a postgres or mysql one: only those have
@@ -53,12 +58,16 @@ func (w *TransportWeakness) fix() string {
 		what = "it can connect without TLS"
 	}
 	use := "use sslmode=verify-full (verify-ca only with a root certificate installed on the Keyorix server)"
-	switch w.Backend {
-	case "mysql":
+	switch {
+	case w.NoTLS && w.Backend == "redis":
+		use = "use rediss://"
+	case w.NoTLS && w.Backend == "mongodb":
+		use = "set tls=true"
+	case w.Backend == "mysql":
 		use = "use tls=true"
-	case "redis":
+	case w.Backend == "redis":
 		use = "remove skip_verify=true"
-	case "mongodb":
+	case w.Backend == "mongodb":
 		use = "remove tlsInsecure=true (or sslInsecure=true)"
 	}
 	return fmt.Sprintf("%s; %s, or the operator can set %s", what, use, TransportPolicyKey)

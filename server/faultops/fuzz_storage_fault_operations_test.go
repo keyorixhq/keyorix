@@ -348,26 +348,12 @@ func opScopedAcceptableByDesignRun(op, method string, nth int, diff []string, ex
 // oracle (d) reports nothing for it without the row (the best-effort history seed no
 // longer diverges in the driven case), so the row was stale.
 //
-// #2410/#2406: the four GRPC/REST revoke-lease routes under
-// fault=LogAuditEvent#1/effect-then-error use `columns`, not `tables` --
-// found live, CI input cf013c0032 on GRPC RevokeAllLeases: ORACLE (d)
-// VIOLATION, differing tables vs before AND vs reference: [AuditEvent
-// DynamicSecretLease]. AuditEvent is already excluded by outcomeLogTables.
-// Unlike CreateUserWithRoleGrants's PasswordHistory above, DynamicSecretLease
-// is NOT fully divergent -- core.RevokeLease (dynamic_secrets.go) always marks
-// the lease `revoked` (the external credential drop already happened and is
-// irreversible), and ONLY when the follow-on audit write then fails does it
-// additionally stamp DynamicSecretLease.RevokeError with that failure's own
-// message, in the SAME row update -- see RevokeLease's own #2406 doc comment.
-// The reference (fault-free) run never sets RevokeError, so that is the ONE
-// column that legitimately differs; every other DynamicSecretLease column
-// (Revoked, RevokedAt, LeaseID, ...) must still match both the pre-fault AND
-// reference state exactly. A whole-table exclusion here (the `tables` field)
-// would also hide a lease left "active" when it should be "revoked" -- the
-// exact mixed-state bug oracle (d) exists to catch -- so this must be
-// column-scoped. See TestEffectThenErrorColumnExclusion_RedOnOtherColumnChange
-// in this file's own test for the direct proof that a change to any OTHER
-// DynamicSecretLease column is still caught.
+// #2410/#2406: the four GRPC/REST revoke-lease routes once carried column-scoped
+// rows here (DynamicSecretLease.RevokeError, stamped when the revoke's audit row
+// failed and the call returned an error). FIX-AUDIT-OUTAGE-NARROWING-1 (G18) made
+// that row owed: the revoke commits with a pending record and no error, so the rows
+// were deleted (owed_audit_entry_dynamic_lease_revoke_test.go). The `columns` form
+// stays for future rows that need a column-scoped exclusion.
 //
 // Rows live one per file (effect_then_error_exclusion_entry_<slug>_test.go, see
 // registry_entries_test.go); this declaration is empty on purpose.

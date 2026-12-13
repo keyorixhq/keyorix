@@ -15,4 +15,8 @@
   `migrate_cleanup_lock_test.go`. **Not covered**: a kill between the re-wrap and the
   verification still leaves `dek.key` under the target provider for a human to resolve;
   boot names the newest backup in its unwrap error (`unwrap_hints.go`) and the runbook gives
-  the recovery.
+  the recovery. A committed DEK rotation (`deleteBackupFiles`, after the live promote and after boot
+  recovery's promote) shreds them (`securefiles.SecureDeleteFile`): each holds the superseded DEK, no
+  migration can still need one (a key writer's `ReconcileKeySet` finishes or refuses an interrupted
+  one first), and restoring one would leave every swept row undecryptable. Guard:
+  `rotation_shreds_migrate_backup_test.go` (keys audit F8).

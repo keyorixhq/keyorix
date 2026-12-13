@@ -277,6 +277,7 @@ func requireLiveMachineProjectInTx(ctx context.Context, tx storage.Storage, proj
 func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, id uint, to string, actorID uint) (*models.MachineIdentity, error) {
 	now := c.now()
 	var result *models.MachineIdentity
+	var issuedHashes []string
 	// AUDIT-TX-3: suspend and revoke are revocations, so never blocked by the audit
 	// log, their row owed from this transaction; re-activating restores a credential
 	// holder's access, so that one is grant-shaped and fails closed.
@@ -286,11 +287,17 @@ func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, 
 			return err
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity."+machineVerb(to), result, actorID)
-		return nil
+		if to == MachineRevoked {
+			issuedHashes, err = c.revokeTokensIssuedByMachineOn(ctx, tx, tgt, actorID, id)
+		}
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	// The peer tokens the revoked identity's credentials issued are evicted with
+	// the identity's own, before the owed row is appended.
+	c.clearCachedTokens(issuedHashes...)
 	// Suspend or revoke must evict every credential from the auth cache
 	// immediately so the identity stops authenticating on the next HTTP request
 	// rather than after validTokenTTL (30s). The HTTP handler also calls
@@ -305,6 +312,31 @@ func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, 
 	}
 	settle() // after the eviction: the audit log never delays a revocation taking effect
 	return result, nil
+}
+
+// revokeTokensIssuedByMachineOn revokes, on tx, every token a credential of
+// machine identity id issued for a peer, transitively (F-042-1, REVIEW-5444
+// MEDIUM-2). Revoking the identity is the usual response to a compromised
+// machine; without this its credentials stop working but the peer tokens they
+// issued stay live. It runs after transitionMachineInTx has row-locked and
+// updated the identity, so an issue racing it either commits first and is
+// swept here, or sees the identity revoked (requireLiveMachineIssuerInTx).
+// Suspension is reversible and does not cascade: a suspended identity's issued
+// tokens keep working (docs/upgrading.d note), and it cannot issue new ones.
+func (c *KeyorixCore) revokeTokensIssuedByMachineOn(ctx context.Context, tx storage.Storage, tgt auditTarget, actorID, id uint) ([]string, error) {
+	creds, err := tx.ListMachineIdentityCredentials(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var hashes []string
+	for _, cr := range creds {
+		h, err := c.revokeIssuedMachineTokensOn(ctx, tx, tgt, actorID, cr.ID)
+		if err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, h...)
+	}
+	return hashes, nil
 }
 
 // evictMachineIdentityCacheOrFlush evicts machine identity id's credentials from the HTTP
@@ -339,7 +371,7 @@ func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, 
 func (c *KeyorixCore) evictMachineIdentityCacheOrFlush(ctx context.Context, id uint, to string) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: machine identity %d: eviction after transition to %q panicked (state transition already committed, unaffected): %v — flushing all machine-token cache entries\n%s", id, to, r, debug.Stack())
+			log.Printf("SECURITY: machine identity %d: eviction after transition to %q panicked (state transition already committed, unaffected): %v — flushing all machine-token cache entries\n%s", id, to, panicText(r), debug.Stack())
 			if c.machineTokenCacheFlusher != nil {
 				c.machineTokenCacheFlusher()
 			}
@@ -381,7 +413,7 @@ func (c *KeyorixCore) evictMachineIdentityCacheOrFlush(ctx context.Context, id u
 func (c *KeyorixCore) clearMachineIdentityCachedTokens(ctx context.Context, id uint) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("machine identity %d: clearing cached tokens after re-activation panicked (transition already committed): %v", id, r)
+			log.Printf("machine identity %d: clearing cached tokens after re-activation panicked (transition already committed): %v", id, panicText(r))
 		}
 	}()
 	hashes, err := c.MachineTokenHashes(ctx, id)

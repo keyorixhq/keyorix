@@ -253,6 +253,9 @@ type auditVerifyState struct {
 	LastCheck *auditTailCheck     `json:"last_check,omitempty"`
 	Failure   *auditVerifyFailure `json:"failure,omitempty"`
 	Job       *auditVerifyJob     `json:"job,omitempty"`
+	// DeploymentID is the deployment the row was saved by (#5291); empty
+	// before an id is minted, which keeps the payload byte-identical.
+	DeploymentID string `json:"deployment_id,omitempty"`
 
 	// detected is a discontinuity found by the load this state came from; a
 	// writer reports it (event, log, counter) after saving. needMarker: the save
@@ -669,6 +672,9 @@ func (c *KeyorixCore) loadAuditVerifyStateUnobserved(ctx context.Context) (st *a
 	untrusted := func(why string) (*auditVerifyState, string, error) {
 		return restarted("the persisted verification state " + why + " (a replayed or rolled-back row) and was ignored")
 	}
+	if dep := c.sealBinding().DeploymentID; s.DeploymentID != dep {
+		return untrusted(fmt.Sprintf("is bound to deployment %s, this server to %s", fingerprintOrNone(s.DeploymentID), fingerprintOrNone(dep)))
+	}
 	if s.Gen < seen {
 		return untrusted(fmt.Sprintf("is generation %d, older than generation %d this server already read", s.Gen, seen))
 	}
@@ -996,6 +1002,7 @@ func (c *KeyorixCore) saveAuditVerifyState(ctx context.Context, st *auditVerifyS
 	st.Bind = bind
 	st.AuditHead = head
 	st.Placed = true
+	st.DeploymentID = c.sealBinding().DeploymentID
 	payload, err := json.Marshal(st)
 	if err != nil {
 		return err

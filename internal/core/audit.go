@@ -377,15 +377,15 @@ func (c *KeyorixCore) writeAuditEventOutcomeOn(ctx context.Context, tgt auditTar
 	defer func() {
 		if r := recover(); r != nil {
 			if tgt.sink != nil && tgt.sink.failClosed {
-				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q inside its mutation's transaction: %v -- failing closed, mutation rolled back", eventType, r), "event_type", eventType)
+				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q inside its mutation's transaction: %v -- failing closed, mutation rolled back", eventType, panicText(r)), "event_type", eventType)
 			} else {
-				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q (best-effort, primary operation already succeeded): %v", eventType, r), "event_type", eventType)
+				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q (best-effort, primary operation already succeeded): %v", eventType, panicText(r)), "event_type", eventType)
 			}
 			if tgt.sink != nil && tgt.sink.owing {
 				// An owing sink ignores fail(): without this the owed row would be lost silently.
-				tgt.sink.failOwed(fmt.Errorf("audit write panicked: %v", r))
+				tgt.sink.failOwed(fmt.Errorf("audit write panicked: %v", panicText(r)))
 			} else {
-				tgt.sink.fail(eventType, fmt.Errorf("audit write panicked: %v", r))
+				tgt.sink.fail(eventType, fmt.Errorf("audit write panicked: %v", panicText(r)))
 			}
 			persisted = false
 		}
@@ -493,7 +493,7 @@ func (c *KeyorixCore) writeAccessLog(ctx context.Context, secretID uint, accesse
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAccessLog panicked persisting secret access log (secret=%d action=%q accessedBy=%q, best-effort, primary operation already succeeded): %v",
-				secretID, action, accessedBy, r))
+				secretID, action, accessedBy, panicText(r)))
 		}
 	}()
 	entry := &models.SecretAccessLog{

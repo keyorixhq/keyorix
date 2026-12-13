@@ -1,0 +1,2 @@
+### Fixed
+- **A recovered panic value can no longer forge log lines.** About sixty places in the core, plus the gRPC and HTTP recovery handlers, the scheduler tick, SAML and RFC 3161 parsing, the private CA, the DEK sweep and the FIPS self-test, logged or wrapped a recovered panic value as it was. A newline in it started a log line of its own, including a fake `SECURITY:` line. The value is now written as one quoted, escaped line (stack traces stay on their own lines), and a source scan in `internal/core` fails any new raw use.

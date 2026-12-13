@@ -11,6 +11,7 @@ import (
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/logging"
 )
 
@@ -52,7 +53,7 @@ func Recovery() func(next http.Handler) http.Handler { // NOSONAR -- cognitive c
 					if logging.JSONMode() {
 						logging.Event(lctx, logging.LevelError, "PANIC", "panic", fmt.Sprint(err), "stack", string(debug.Stack()))
 					} else {
-						log.Printf("PANIC: %v\n%s", err, debug.Stack())
+						log.Printf("PANIC: %v\n%s", besteffort.OneLine(err), debug.Stack())
 					}
 
 					// Get request context for logging

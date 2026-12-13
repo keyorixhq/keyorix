@@ -157,7 +157,8 @@ func (c *KeyorixCore) RevokeAccessReviewGrant(ctx context.Context, actorID, proj
 	}
 	// NAMEDLOCK-OVERLAP-2: the removal runs in a transaction so the guard's fence
 	// can run first in it (txFence). A revocation, so never blocked by the audit
-	// log: its row is owed from the same transaction (runOwedAuditMutation, as
+	// log: its rows (the removal's and access_review.revoked, FIX-AUDIT-OUTAGE-
+	// NARROWING-1 G17) are owed from the same transaction (runOwedAuditMutation, as
 	// RemoveUserRole/RemoveRoleFromGroup do) and appended after the lock.
 	var settle func()
 	err = plan.guarded(ctx, func(lockCtx context.Context, fence txFence) error {
@@ -166,12 +167,15 @@ func (c *KeyorixCore) RevokeAccessReviewGrant(ctx context.Context, actorID, proj
 			if err := fence(lockCtx, tx); err != nil {
 				return err
 			}
-			return plan.write(lockCtx, tx, tgt)
+			if err := plan.write(lockCtx, tx, tgt); err != nil {
+				return err
+			}
+			c.logAccessReviewDecisionOn(lockCtx, tgt, EventAccessReviewRevoked, "revoked", actorID, projectID, d)
+			return nil
 		})
 		if werr != nil {
 			return werr
 		}
-		c.logAccessReviewDecisionOn(lockCtx, c.auditNow(), EventAccessReviewRevoked, "revoked", actorID, projectID, d)
 		if plan.afterCommit != nil {
 			plan.afterCommit(lockCtx)
 		}
@@ -202,8 +206,14 @@ func (c *KeyorixCore) AttestAccessReviewGrant(ctx context.Context, actorID, proj
 	if err := c.checkAccessReviewAttestation(ctx, actorID, projectID, d); err != nil {
 		return err
 	}
-	c.logAccessReviewDecision(ctx, EventAccessReviewAttested, "attested", actorID, projectID, d)
-	return nil
+	// FIX-AUDIT-OUTAGE-NARROWING-1 (G17): the access_review.attested row IS the
+	// attestation (it changes no grant), so it is written fail closed, as the
+	// campaign's attest is (#4718): a refused row answers ErrMutationAuditUnavailable
+	// instead of reporting an attestation that left no evidence.
+	return c.withAuditedMutation(ctx, func(_ storage.Storage, tgt auditTarget) error {
+		c.logAccessReviewDecisionOn(ctx, tgt, EventAccessReviewAttested, "attested", actorID, projectID, d)
+		return nil
+	})
 }
 
 // checkAccessReviewAttestation runs every check an attestation must pass —
@@ -320,18 +330,12 @@ func (c *KeyorixCore) verifyAccessReviewGrantExists(ctx context.Context, project
 	}
 }
 
-// logAccessReviewDecision writes the recertification audit event (actor as UserID,
-// the secret as SecretNodeID when the grant is per-secret, project as ProjectID,
-// and the full decision in the structured diff).
-func (c *KeyorixCore) logAccessReviewDecision(ctx context.Context, eventType, verb string, actorID, projectID uint, d AccessReviewDecision) {
-	c.logAccessReviewDecisionOn(ctx, c.auditNow(), eventType, verb, actorID, projectID, d)
-}
-
-// logAccessReviewDecisionOn is logAccessReviewDecision against an explicit audit
-// target (audit_target.go). The campaign revoke path writes this event inside
-// the same transaction as the claim and the grant removal, so the recertification
-// evidence and the state it certifies cannot disagree (#2676). ONE body, two
-// entry points.
+// logAccessReviewDecisionOn writes the recertification audit event (actor as
+// UserID, the secret as SecretNodeID when the grant is per-secret, project as
+// ProjectID, and the full decision in the structured diff) through tgt
+// (audit_target.go). Every caller writes it inside the transaction of the change
+// it certifies, so the evidence and the state cannot disagree (#2676): owed on a
+// revoke, fail closed on an attest (FIX-AUDIT-OUTAGE-NARROWING-1 G16/G17).
 func (c *KeyorixCore) logAccessReviewDecisionOn(ctx context.Context, tgt auditTarget, eventType, verb string, actorID, projectID uint, d AccessReviewDecision) {
 	encoded, _ := json.Marshal(accessReviewAuditDetail(d))
 	var actor *uint

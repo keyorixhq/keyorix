@@ -259,8 +259,10 @@ func parseMySQLRevokeDSN(adminDSN string) (*mysql.Config, []string, error) {
 		cfg.AllowAllFiles = false
 	}
 	// compress=true asks for the compressed protocol, which the egress guard
-	// refuses; FormatDSN writes it as compress=true when it is on.
-	if strings.Contains(cfg.FormatDSN(), "compress=true") {
+	// refuses; FormatDSN writes it as compress=true when it is on. Read from the
+	// options alone: the user, password and database name are caller text that may
+	// contain "compress=true" without it being an option.
+	if strings.Contains(mysqlOptionsOnlyDSN(cfg), "compress=true") {
 		if err := cfg.Apply(mysql.EnableCompression(false)); err != nil {
 			return nil, nil, fmt.Errorf("invalid mysql admin DSN: %w", MySQLDSNParseError(err))
 		}
@@ -275,10 +277,25 @@ func parseMySQLRevokeDSN(adminDSN string) (*mysql.Config, []string, error) {
 			removed = append(removed, k)
 		}
 	}
-	if err := dsn.CheckLocalFileOptions("mysql", cfg.FormatDSN()); err != nil {
+	if err := dsn.CheckLocalFileOptions("mysql", mysqlOptionsOnlyDSN(cfg)); err != nil {
 		return nil, nil, err
 	}
 	return cfg, removed, nil
+}
+
+// mysqlOptionsOnlyDSN formats cfg as a DSN with the caller's free text left out: no
+// user, password or database name, and the extra Params keys kept with empty values.
+// What remains is the address and the options the driver itself decided are set, so
+// a textual option check on it cannot match a password such as "xcompress=truex"
+// (DSN-SAVE-TAILS-2). The returned string is for checking only, never for connecting.
+func mysqlOptionsOnlyDSN(cfg *mysql.Config) string {
+	c := cfg.Clone()
+	c.User, c.Passwd, c.DBName = "", "", ""
+	c.Params = make(map[string]string, len(cfg.Params))
+	for k := range cfg.Params {
+		c.Params[k] = ""
+	}
+	return c.FormatDSN()
 }
 
 // mongoRevokeStrip lists the mongodb options (lower case) a revoke removes;

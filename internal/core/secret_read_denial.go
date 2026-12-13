@@ -356,7 +356,7 @@ func (c *KeyorixCore) recordSecretReadDenialInCore(ctx context.Context, d secret
 func (c *KeyorixCore) recordSecretReadDenial(ctx context.Context, d secretReadDenial) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: recording a refused secret read panicked (reason=%s path=%s, the read stays refused): %v", d.reason, d.path, r)
+			log.Printf("SECURITY: recording a refused secret read panicked (reason=%s path=%s, the read stays refused): %v", d.reason, d.path, panicText(r))
 		}
 	}()
 	d.actorType = actorTypeFromContext(ctx)

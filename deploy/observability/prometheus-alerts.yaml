@@ -186,6 +186,24 @@ groups:
           description: "No tail check has passed in 2 days of scraping. Either the checkpoint scheduler is off, there is no checkpoint signing key, or the keyorix-protected scrape job is missing."
           runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixauditverifyneverpassed"
 
+      - alert: KeyorixAuditCheckpointTruncationRefused
+        expr: sum(increase(keyorix_audit_verify_state_truncation_refused_total[1h])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Keyorix refused an audit checkpoint because the chain was truncated"
+          description: "A checkpoint write was refused: the signed audit verification state, still authentic under the current key, proves audit rows were cut from the end of the chain or its certified head was rewritten. The refusal is also recorded as a sticky verification failure (KeyorixAuditChainBreakRecorded). It does not count a chain found below the high-water mark. Treat as a possible truncation."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixauditcheckpointtruncationrefused"
+
+      - alert: KeyorixAuditAnchorPublicationFailing
+        expr: sum(increase(keyorix_audit_anchor_publication_failures_total[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keyorix could not publish an audit checkpoint to audit.anchor_publication.dir"
+          description: "{{ $value }} checkpoint publications failed in the last hour (full disk, a volume unmounted after the start, permissions). The checkpoint stands and audit writes continue, but audit verify reports not_proven and a whole-database rollback is not detectable until a publication succeeds."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixauditanchorpublicationfailing"
+
   - name: keyorix-database
     rules:
       - alert: KeyorixDBPoolSaturated

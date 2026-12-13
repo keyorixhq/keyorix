@@ -67,11 +67,12 @@ func SweepAllTables(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionSe
 	result.APITokensSwept = sweptAPITokens
 	result.LegacyAADUpgraded += legacyAPITokens
 
-	sweptClients, err := sweepAPIClients(tx, oldSvc, newSvc, newKeyVersion, dryRun)
+	sweptClients, legacyClients, err := sweepAPIClients(tx, oldSvc, newSvc, newKeyVersion, dryRun)
 	if err != nil {
 		return nil, fmt.Errorf("api_clients sweep failed: %w", err)
 	}
 	result.APIClientsSwept = sweptClients
+	result.LegacyAADUpgraded += legacyClients
 
 	sweptResets, legacyResets, err := sweepPasswordResets(tx, oldSvc, newSvc, newKeyVersion, dryRun)
 	if err != nil {

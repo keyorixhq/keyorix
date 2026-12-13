@@ -156,8 +156,8 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: MFA step-up grant write for user %d panicked after the code matched; "+
-				"denying it as a post-verdict fault: %v\n%s", grant.UserID, r, debug.Stack())
-			err = fmt.Errorf("%w: step-up grant write for user %d: %v", ErrLoginWritePanicked, grant.UserID, r)
+				"denying it as a post-verdict fault: %v\n%s", grant.UserID, panicText(r), debug.Stack())
+			err = fmt.Errorf("%w: step-up grant write for user %d: %v", ErrLoginWritePanicked, grant.UserID, panicText(r))
 		}
 		if err != nil {
 			c.revokeUndeliveredStepUpGrant(ctx, grant, started)

@@ -329,7 +329,7 @@ func TestGCP_S22_GenerateUpstream_PartialDeletion(t *testing.T) {
 	e := NewGCPServiceAccountKeyExecutor("gcp-s22-partial", []string{"svc-"})
 	e.newClient = func(context.Context) (gcpKeyAPI, error) { return fake, nil }
 
-	v, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	v, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	var partial *PartialRotationError
 	require.ErrorAs(t, err, &partial, "mixed deletion must produce PartialRotationError")
@@ -426,7 +426,7 @@ func TestAzure_S22_RotateAlwaysErrors(t *testing.T) {
 // generate-upstream GCP executor returns an instructive error.
 func TestGCP_S22_RotateAlwaysErrors(t *testing.T) {
 	e := NewGCPServiceAccountKeyExecutor("gcp-s22-rotate", []string{"svc-"})
-	err := e.Rotate(context.Background(), "svc-app@p.iam", "some-value")
+	err := e.Rotate(context.Background(), "svc-app@p.iam.gserviceaccount.com", "some-value")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GenerateUpstream")
 }

@@ -77,6 +77,42 @@ func (e *GCPServiceAccountKeyExecutor) client(ctx context.Context) (gcpKeyAPI, e
 	return &gcpIAMClient{svc: svc}, nil
 }
 
+// isServiceAccountEmail reports whether ref has the shape of a GCP service-account
+// email: one "@", a local part of [A-Za-z0-9._-], and a domain of non-empty
+// [A-Za-z0-9-] labels ending in ".gserviceaccount.com" (user-managed accounts are
+// name@project.iam.gserviceaccount.com; the default compute and App Engine accounts
+// are name@developer. / project@appspot.gserviceaccount.com). Shape only: whether the
+// account exists, and whether this backend may rotate it, is decided elsewhere
+// (allowed_refs, GCP).
+func isServiceAccountEmail(ref string) bool {
+	local, domain, ok := strings.Cut(ref, "@")
+	if !ok || local == "" || !allBytesIn(local, ".-_") {
+		return false
+	}
+	project, ok := strings.CutSuffix(domain, ".gserviceaccount.com")
+	if !ok || project == "" {
+		return false
+	}
+	for label := range strings.SplitSeq(project, ".") {
+		if label == "" || !allBytesIn(label, "-") {
+			return false
+		}
+	}
+	return true
+}
+
+// allBytesIn reports whether s consists only of ASCII letters, digits and the bytes in extra.
+func allBytesIn(s, extra string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strings.IndexByte(extra, c) >= 0 {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // GenerateUpstream rotates service account `ref` (its email): free a slot if at the
 // key limit, mint a fresh user-managed key, delete the prior user-managed keys, and
 // return the new key file JSON.
@@ -94,6 +130,9 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 	// earlier layer also covers it.
 	if strings.ContainsAny(ref, "/?#%") {
 		return "", fmt.Errorf("gcp-service-account: ref %q must be a service-account email, not a resource path", ref)
+	}
+	if !isServiceAccountEmail(ref) {
+		return "", fmt.Errorf("gcp-service-account: ref %q must be a service-account email (name@project.iam.gserviceaccount.com)", ref)
 	}
 	if len(e.allowedRefs) == 0 {
 		return "", fmt.Errorf("gcp-service-account: backend %q has no allowed_refs configured — refusing to rotate (fail-closed)", e.name)
