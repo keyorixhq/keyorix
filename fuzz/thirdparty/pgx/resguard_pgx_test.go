@@ -38,7 +38,6 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
-	"github.com/keyorixhq/keyorix/internal/pgxlimits"
 )
 
 const (
@@ -67,11 +66,15 @@ func pgxResguardProbe(f *testing.F, budgetPath string) (*resguard.Probe, resguar
 // the warm-calibrated budgets never saw: FuzzPgxSSLNegotiation failed on its
 // 1-byte seed at 241 KB against a 77 KB budget. Calibration warms the same way, so
 // the budget and the measurement agree on what "one input's cost" includes.
+// The first 'S' input also pays crypto/tls one-time initialisation (~35 KB), so the
+// warm-up drives a TLS-starting seed too: in a cold fuzz worker seed#2
+// ("S\x16\x03\x03\x00\x00") was the first TLS input and failed at 322 KB against 287 KB.
 var pgxWarmOnce sync.Once
 
 func pgxWarm(t *testing.T) {
 	pgxWarmOnce.Do(func() {
 		drivePgxSSL(t, pgxBenignSSL[0])
+		drivePgxSSL(t, pgxBenignSSL[3])
 		drivePgxHandshake(t, pgxBenignHandshake[0])
 	})
 }
@@ -176,10 +179,13 @@ func calibratePgx(t testing.TB, name string, corpus [][]byte, drive func(*testin
 	}
 	if lengthPrefixed {
 		// A server-claimed message length sizes one read buffer before the body
-		// arrives, bounded by what production enforces (pgxlimits). The per-byte
-		// slope is the wrong model for that; see
-		// INV-RES-bounded-absolute-from-product-cap.
-		b.UseBoundedAbsolute("alloc_bytes", pgxlimits.MaxProtocolMessageBodyLen)
+		// arrives, bounded by what production enforces (pgxlimits); a claimed
+		// element count sizes a slice, bounded by the wire format. The per-byte
+		// slope is the wrong model for both; see
+		// INV-RES-bounded-absolute-from-product-cap and resguard_pgx_claims_test.go.
+		// The claimed-size seeds are checked against the result below, not folded
+		// into the floor, so factor x floor stays a benign-corpus number.
+		b.UseBoundedAbsolute("alloc_bytes", pgxClaimedBound())
 	}
 	return b
 }
@@ -209,19 +215,43 @@ func pgxCalTargets() []pgxCalTarget {
 // RESGUARD_CALIBRATE=1; otherwise it asserts each target produced a memory budget.
 func TestResguardPgxCalibrate(t *testing.T) {
 	for _, tgt := range pgxCalTargets() {
-		b := calibratePgx(t, tgt.name, tgt.corpus, tgt.drive, tgt.absolute, tgt.lengthPrefixed)
-		if len(b.Meters) == 0 {
-			t.Fatalf("%s: no memory meter calibrated; %s", tgt.name, b.Summary())
-		}
-		if os.Getenv("RESGUARD_CALIBRATE") == "1" {
-			if err := os.MkdirAll("testdata", 0o755); err != nil {
-				t.Fatal(err)
+		// Subtests so scripts/fuzzing/calgap can run the corpus calibration ALONE
+		// (".../corpus") and the claimed-size verification (".../claims") apart:
+		// coverage of the claim checks must not be credited to the calibration corpus.
+		t.Run(tgt.name, func(t *testing.T) {
+			var b resguard.Budget
+			t.Run("corpus", func(t *testing.T) {
+				b = calibratePgx(t, tgt.name, tgt.corpus, tgt.drive, tgt.absolute, tgt.lengthPrefixed)
+				if len(b.Meters) == 0 {
+					t.Fatalf("%s: no memory meter calibrated; %s", tgt.name, b.Summary())
+				}
+			})
+			if t.Failed() {
+				return
 			}
-			if err := b.WriteJSON(tgt.path); err != nil {
-				t.Fatalf("%s: write budget: %v", tgt.name, err)
+			if tgt.lengthPrefixed {
+				t.Run("claims", func(t *testing.T) {
+					// The corpus must reach every branch: a regenerated budget the
+					// claimed-size seeds fail is not written.
+					pgxVerifyClaimsFit(t, b, tgt.name, tgt.drive)
+					if t.Failed() {
+						t.Fatalf("%s: claimed-size seeds exceed the calibrated budget; not writing it", tgt.name)
+					}
+				})
+				if t.Failed() {
+					return
+				}
 			}
-			t.Logf("wrote %s: %s", tgt.path, b.Summary())
-		}
+			if os.Getenv("RESGUARD_CALIBRATE") == "1" {
+				if err := os.MkdirAll("testdata", 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := b.WriteJSON(tgt.path); err != nil {
+					t.Fatalf("%s: write budget: %v", tgt.name, err)
+				}
+				t.Logf("wrote %s: %s", tgt.path, b.Summary())
+			}
+		})
 	}
 }
 

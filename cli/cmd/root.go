@@ -48,4 +48,5 @@ func init() {
 	rootCmd.AddCommand(requestCmd)
 	rootCmd.AddCommand(projectCmd)
 	rootCmd.AddCommand(userCmd)
+	rootCmd.AddCommand(verifyReleaseCmd)
 }

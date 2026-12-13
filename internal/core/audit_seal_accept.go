@@ -327,7 +327,7 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 	plan.Before = before
 
 	if len(rest) > 0 {
-		t, err := c.planAuditTruncation(ctx, f, gaps, rest, before, plan.After)
+		t, err := c.planAuditTruncation(ctx, f, gaps, rest, before)
 		if err != nil {
 			return nil, err
 		}
@@ -1018,8 +1018,9 @@ func (c *KeyorixCore) auditLossAnchor(ctx context.Context, f *auditLossFindings,
 }
 
 // planAuditTruncation accepts a tail loss: the named id must be the missing
-// head of the newest authenticated certification, and fewer events survive.
-func (c *KeyorixCore) planAuditTruncation(ctx context.Context, f *auditLossFindings, gaps []AuditSealGap, ids []uint, before *AuditSealCount, after AuditSealCount) (*AuditSealTruncation, error) {
+// head of the newest authenticated certification, and fewer events survive
+// below it.
+func (c *KeyorixCore) planAuditTruncation(ctx context.Context, f *auditLossFindings, gaps []AuditSealGap, ids []uint, before *AuditSealCount) (*AuditSealTruncation, error) {
 	if len(ids) > 1 {
 		return nil, auditLossRefused("the walk does not break at audit events %v", ids)
 	}
@@ -1036,17 +1037,22 @@ func (c *KeyorixCore) planAuditTruncation(ctx context.Context, f *auditLossFindi
 		return nil, auditLossRefused("audit event #%d, the certified head, is present and unchanged: nothing was lost", id)
 	case found:
 		return nil, auditLossRefused("audit event #%d, the certified head, was rewritten: a modified row, not a lost one (see admin audit repair-row)", id)
-	case after.Events >= before.Events:
-		return nil, auditLossRefused("the certified head #%d is gone but %d events survive of %d certified: not a proven loss", id, after.Events, before.Events)
 	}
-	// The row the chain ended on below the lost head.
-	surviving := uint(0)
+	// The row the chain ended on below the lost head, and how many events
+	// survive there. Only those are compared with the certification: rows
+	// above the head (written after a rollback restore moved the id past it)
+	// were never certified by it, and the full walk above already proved
+	// they chain onto the survivors, not onto the lost rows.
+	surviving, survivors := uint(0), anchorPurgedEvents(f.anchor)
 	if id > 1 {
 		w, err := c.walkAuditChainGaps(ctx, storage.AuditChainSegment{Anchor: f.anchor, ThroughID: id - 1}, sealedGaps(f.seals.recs, gaps))
 		if err != nil {
 			return nil, err
 		}
-		surviving = w.HeadID
+		surviving, survivors = w.HeadID, w.ChainedEvents+survivors
+	}
+	if survivors >= before.Events {
+		return nil, auditLossRefused("the certified head #%d is gone but %d events survive of %d certified: not a proven loss", id, survivors, before.Events)
 	}
 	return &AuditSealTruncation{CertifiedHeadID: id, CertifiedHeadHash: before.HeadHash, SurvivingHeadID: surviving}, nil
 }
@@ -1078,6 +1084,10 @@ type AuditLossResult struct {
 	Checkpoint *models.AuditCheckpoint
 	// HighWater is the new signed high-water value (for the witness file).
 	HighWater string
+	// AnchorPath is where Checkpoint was published (audit.anchor_publication.dir
+	// wired with SetAuditAnchorPublisher); AnchorProblem says why it was not.
+	// Both are empty when publication is off.
+	AnchorPath, AnchorProblem string
 }
 
 // AcceptAuditLoss writes plan (from PlanAuditLossAcceptance in the same
@@ -1155,7 +1165,11 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 		if err := c.sealHook("high-water"); err != nil {
 			return err
 		}
-		return c.saveSealedAuditVerifyState(ctx, last.Seq, plan.Accepted, cp)
+		if err := c.saveSealedAuditVerifyState(ctx, last.Seq, plan.Accepted, cp); err != nil {
+			return err
+		}
+		res.AnchorPath, res.AnchorProblem = c.publishSealedAuditAnchor(ctx, cp)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -1221,6 +1235,13 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool) (*
 		return nil, "", fmt.Errorf("accept-loss: write the high-water mark: %w", err)
 	}
 	if c.auditHighWaterWitnessPath != "" {
+		// Checked above (auditWitnessLowerProblem) and again right before the
+		// write: the re-seal never lowers a witness that certifies more.
+		if why, err := c.auditWitnessAboveDatabase(ctx, cp, bind); err != nil {
+			return nil, "", fmt.Errorf("accept-loss: %w", err)
+		} else if why != "" {
+			return nil, "", fmt.Errorf("accept-loss: %s", why)
+		}
 		if err := writeFileAtomic0600(c.auditHighWaterWitnessPath, []byte(hw)); err != nil {
 			return nil, "", fmt.Errorf("accept-loss: update the rollback-protection witness: %w", err)
 		}

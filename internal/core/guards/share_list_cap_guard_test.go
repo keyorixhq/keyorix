@@ -24,8 +24,12 @@ import (
 // sharesReceivedAndOwned is the shared two-fetch helper: it is a fetch itself,
 // so each of ITS callers is held to the rule.
 var shareListFetches = map[string]bool{
-	"ListSharesByUser":       true, // c.storage.ListSharesByUser
-	"ListSharesByOwner":      true, // c.storage.ListSharesByOwner
+	"ListSharesByUser":  true, // c.storage.ListSharesByUser
+	"ListSharesByOwner": true, // c.storage.ListSharesByOwner
+	// #5248: the per-group fetch is cut off at the same cap. The member's secret listing
+	// no longer uses it (it walks ListSharesByGroupsPage to the end and counts what the
+	// member can read), so a regression to this fetch there is flagged here.
+	"ListSharesByGroup":      true, // c.storage.ListSharesByGroup
 	"sharesReceivedAndOwned": true,
 }
 

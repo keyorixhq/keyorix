@@ -97,6 +97,7 @@ func TestAssignUserRoleWithExpiry_BlocksJITSoDViolation(t *testing.T) {
 	ctx := context.Background()
 
 	h.CreateTestUser(t, "carol", 12)
+	h.EnsureActiveUser(t, 1)        // the acting user is active (#5293)
 	h.AssignUserRole(t, 12, 4, nil) // viewer → secrets.read
 	// #G15/#93/#107/#141: the granting actor must themselves hold every
 	// permission of the role being granted — grant "admin" globally so the
@@ -128,6 +129,7 @@ func TestAssignUserRoleWithExpiry_AllowsNonViolatingGrant(t *testing.T) {
 	ctx := context.Background()
 
 	h.CreateTestUser(t, "dave", 13)
+	h.EnsureActiveUser(t, 1)        // the acting user is active (#5293)
 	h.AssignUserRole(t, 13, 4, nil) // viewer
 	// #G15/#93/#107/#141: the granting actor must themselves hold every
 	// permission of the role being granted — grant "admin" globally so the

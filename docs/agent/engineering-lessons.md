@@ -1,0 +1,178 @@
+# Engineering lessons: reachability, guards, tests, locks, enumerations
+
+Moved verbatim from the bullet list of CLAUDE.md, section "Core principle: prefer the machine-checked over the asserted". The one-line rules stay in CLAUDE.md.
+
+- Check reachability and liveness before designing a fix, not just call sites. **A Go
+  call graph is not a deployment path.** Before concluding a route is reachable OR
+  unreachable, verify the wiring can be constructed at runtime — not just that a call
+  site exists (or doesn't). Four instances from this campaign, cutting both directions:
+  - Over-claimed reachable, wiring existed but couldn't be constructed: tracing
+    `server/http/handlers → core → storage` for 19 deleted `/system` proxies found a
+    real call graph and nearly reverted a correct deletion — `RemoteStorage` can never
+    be wired into `server/http/handlers` in any deployment (`validateRemoteStorageNotServer`,
+    `internal/config/config.go:2057`, unconditional since #1549).
+  - Over-claimed reachable, wiring existed but nothing used it: the WebAuthn trio +
+    `CreateMFAStepUpGrantProxy`'s full `RemoteStorage` client implementation was
+    complete and correct (ADR-085); Group B assumed that implied a hub-side caller
+    worth preserving — the liveness sweep found zero callers anywhere.
+  - Under-claimed reachable, a shallow flag check missed the real wiring: the original
+    `validateRemoteStorageNotServer` checked only `server.http.enabled`/`.grpc.enabled`;
+    a scheduler-only process looked safe by that check, but `server/main.go`'s
+    `startSchedulers` runs unconditionally regardless of either flag (`e98141b7`).
+  - Correctly withheld "unreachable" until the wiring was actually verified closed: the
+    5 handlers orphaned by that same scheduler fix stayed classified "uncertain," not
+    "safe," until the fix's actual effect on the scheduler path was confirmed — only
+    then reclassified to no-caller/delete.
+  - A demonstration proves reachability only at the layer actually demonstrated, not
+    the whole path to it: #1642's recon called `storage.NewStorageFactory().CreateStorage(cfg)`
+    directly and genuinely demonstrated an NFC/NFD project-name collision at the storage
+    layer — real demonstration, done correctly. It wasn't reachable through any live
+    caller: `internal/core`'s `validateProjectName` rejects non-ASCII before any real
+    request reaches storage. The demonstration wasn't wrong; treating it as proof the
+    *application* was reachable was the gap. Pair every storage/DB-layer demonstration
+    with a trace of whether a live caller can drive that exact code path with that exact
+    input — don't infer application-level reachability from a lower-layer repro alone.
+- Ask of any mechanism: what does it silently skip, and does it say so?
+- **A ceiling that inspects only the target is not a ceiling.** A privilege-ceiling
+  check must derive the ceiling from the ACTOR's own effective privileges as well as
+  the target's — checking only the target (e.g. "does the machine identity being
+  minted a credential currently hold a higher role than the one requested") lets an
+  attacker with zero standing self-mint into an empty/attacker-controlled target and
+  pass trivially. Derive a ceiling, don't pick one: creating a principal inherits the
+  ceiling of the privilege that principal can come to hold, checked against the
+  ACTOR requesting the creation, and applied at creation time, not only at
+  credential-mint time. Found 2026-08-25: `RequireMachinePrivilegeCeiling` checked
+  only the target machine identity's current roles, never the calling actor's.
+- Verify a repaired test by breaking its subject and confirming it goes red.
+- A test whose premise turns out to be untested is a coverage gap, not a stale test —
+  fix the fixture or quarantine it; never adjust the assertion to match behaviour.
+- A guard nobody has watched fail is not a guard.
+- A check that always fails is as useless as one that always passes — and worse,
+  because it teaches people to ignore it (or, if CI-enforced, blocks everything
+  indiscriminately until someone routes around it). Before adding a guard, confirm
+  it is green on a known-good case as well as red on a known-bad one — both
+  directions, not just the failure you set out to catch.
+- When a verdict depends on a condition, guard the condition, not the conclusion.
+  A guard aimed at the conclusion is often vacuous — the population it checks is
+  empty precisely *because* the condition holds, so it passes unconditionally
+  forever regardless of whether the conclusion is still true. #1494's closure
+  ("role renaming is blocked") was proposed as a guard on `IsBuiltinRole`
+  covering every rename path — but there are zero rename paths (neither
+  transport's `UpdateRoleRequest` carries a `Name` field), so that guard would
+  never have anything to check. The guard that actually landed
+  (`TestUpdateRoleRequest_CarriesNoNameField`) asserts the precondition itself:
+  no such field exists. Same move, stated in advance rather than caught after
+  the fact: ADR-088's own "Precondition this rule depends on" section names the
+  CLI/hub execution split its no-full-delegation rule requires, and says the
+  rule is void the moment that split changes; ADR-087's Authorize-chain tracing
+  makes reachability turn on whether a call site's actor identity flows through
+  `Authorize`, not on the call site existing. All three are the same
+  discipline: identify the condition a claim rests on, then write the checkable
+  thing to be that condition, not a proxy for it.
+- A skip with a wrong reason is worse than no skip.
+- Timeouts detect hangs; they don't enforce speed. Set them generously, watch durations.
+- When determining whether something needs fixing costs more than fixing it, fix it.
+- On Postgres, catching a constraint violation after the failing statement is not
+  recovery — the transaction is already aborted at the protocol level, and a
+  subsequent COMMIT is silently downgraded to a ROLLBACK. Prevent the conflict
+  (`INSERT ... ON CONFLICT DO NOTHING`, then read back), don't catch it. A caught
+  violation that returns a non-nil error (triggering ROLLBACK) is fine — ROLLBACK
+  succeeds on an already-aborted transaction; only a caught violation that returns
+  `nil` (intending COMMIT) is dead code on Postgres. `TryAcquireSchedulerLock`
+  (`local_scheduler_lock_lease.go`) was the confirmed instance; a full-repo sweep of
+  every other `isUniqueViolation`/constraint-catch site found no other dead ones —
+  every other site either isn't inside a multi-statement transaction at all, or
+  returns a non-nil error.
+- A test named for a condition it does not create proves nothing. The original
+  `TestConcurrency_BootstrapSystem_CrossReplicaExactlyOneAdmin` handed every
+  simulated "replica" the SAME shared `storage.Storage` instance — one
+  `LocalStorage`, one process-local mutex — so it would have passed identically
+  even with the Postgres advisory lock deleted outright. The name asserted
+  cross-replica safety; the fixture could not structurally exercise it (multiple
+  independent `*gorm.DB` connections are required, not multiple wrapper objects
+  sharing one).
+- "Green when the lock is disabled" is ambiguous, and the ambiguity is unfalsifiable
+  from that observation alone: it is equally consistent with *the lock is redundant*
+  and with *this harness never exercised the lock*. Don't conclude redundancy from a
+  disabling-mutation result by itself — first confirm the harness reproduces the
+  production concurrency shape (same transaction boundaries as the real caller, same
+  call sequence), and that the assertion states an invariant that holds under EVERY
+  legal interleaving, not just the one the test author had in mind. The
+  machine-identity row-lock test failed both checks at once, and each one masked the
+  other: (1) it called `LockMachineIdentityForUpdate` and `TransitionMachineIdentityState`
+  standalone rather than inside the same `WithTransaction` the real caller
+  (`transitionMachineInTx`) uses — `SELECT ... FOR UPDATE` outside an explicit
+  transaction is a no-op on Postgres (the lock releases the instant that single
+  autocommit statement completes), so the "lock" was never actually held across the
+  read+write; (2) its assertion ("exactly one of two racing transitions may win")
+  was false as an invariant regardless of locking, because `active`→`revoked` is
+  itself a legal transition — if `active` wins the race to go first, `revoked`
+  legitimately gets a second, later, ALSO-successful write, and the assertion never
+  checked the one thing that actually mattered: that `revoked` must always win the
+  row's FINAL value. Fixing the transaction-wrapping bug alone made the flawed
+  assertion flaky (2/10); only fixing both together — real transaction boundaries AND
+  a correctly-derived invariant — made the lock's true load-bearing status visible
+  (red 13/15 runs without it). A `securefiles.safeRelComponents` vs `resolveInside`
+  case from earlier in this campaign IS genuine redundancy (confirmed by disabling
+  both layers, with a harness that correctly reproduced the real call path
+  throughout) — the lesson isn't "assume redundancy is always wrong," it's that the
+  observation alone never tells you which one you're looking at. A same-worktree
+  follow-up audit then traced every real production caller of all six FOR UPDATE
+  sites in `internal/storage/store` (not test callers) and confirmed every one
+  correctly shares one transaction with its guarded write — the standalone-lock bug
+  the test harness had was a test-only defect, not a production one.
+- **An enumeration is only as complete as the idioms it knows about.** Before
+  trusting an exclusion-by-pattern (a grep/regex that says "these are safe/dead
+  because they only match caller shape X"), derive the full set of shapes the
+  target behavior can take from the code itself, don't assume the first one found
+  is the only one — and state how the list was established to be complete, not
+  just what it found. State which call forms the enumeration recognises
+  explicitly, in the code or the doc that defines it — that list is itself
+  something a reviewer can check, not an implicit assumption. This is the
+  third instance of this exact failure in this campaign (unexported helpers;
+  a stub-completeness regex that matched only one stub-call shape and missed
+  13 raw ones — see `docs/g80-wave0-remote-storage-partition.md`), with two
+  more since: the raw-storage-bypass guard's own `/system`-only route
+  scoping (fourth), and `raw_storage_bypass_guard_test.go`'s
+  `exportedCoreStorageWrappers`, which recognizes `c.storage.X()` and
+  one-hop unexported-sibling calls but not a call through a `tx` handle
+  inside `WithTransaction` — invisible to it for 9 real wrappers,
+  `ActivateMFA`/`DisableMFA`/`RegenerateMFARecoveryCodes`/
+  `PurgeExpiredSoftDeletes` among them (fifth, see
+  `docs/adr-088-system-proxy-layer-design.md`). The third instance, in
+  detail: the G80 Wave 0 partition excluded
+  a CLI command from `RemoteStorage`'s live-caller set by grepping for
+  `common.NewRemoteClient()` as *the* raw-HTTP-passthrough guard idiom — but
+  `internal/cli/run/run.go` calls `common.ResolveRemote()` directly instead, a
+  second idiom the grep never knew existed, so `run` was wrongly classified as an
+  unconditional, `RemoteStorage`-reaching command. That single miss produced a
+  "flagship command is broken in its primary deployment shape" finding
+  (`GetLatestSecretVersion` marked LIVE) that turned out, on direct live testing,
+  to be wrong — the command works fine, because the second idiom guards it exactly
+  like the first guards everything else. The fix wasn't "check more carefully"; it
+  was deriving the complete idiom set first (grep every exported function in
+  `internal/cli/common` that builds a raw remote client or resolves remote
+  credentials, confirm no command rolls its own `net/http` client outside that
+  package, confirm no command branches on `Storage.Type`/`IsClientMode()` directly)
+  and re-running the exclusion against that set — which is what should have
+  happened before the first partition, not after a false finding forced a redo.
+- **To test a fails-open path, assert the effect, not the return value.** A
+  silent failure returns success at every layer by construction — the
+  triggering call succeeds, the wrapper that swallowed the error returns
+  nothing to indicate it, and every caller up the stack sees the same
+  green result a genuinely-working path would produce. No return value
+  anywhere in the chain distinguishes "it happened" from "it silently
+  didn't." Only the absence of the effect does. This is the counterpart to
+  "a mock that models a shape the real system cannot produce is not a
+  test" — here the failure mode is that a return-value assertion models a
+  signal the real system does not produce. Worked example:
+  `TestRemoteStorageCreateNotification_ClosesTheFailsOpenLoop`
+  (`server/http/remote_storage_notifications_test.go`, #1589): asserting
+  `RequestProjectAccess` returned no error would have passed both before
+  and after the fix — `notifyWithSeverity` swallows the
+  `CreateNotification` error by design, so the triggering call always
+  reports success regardless of whether the notification actually got
+  created. The test instead reads the approver's notifications directly
+  off the upstream server's own storage and asserts one exists — the only
+  assertion that could have told `CreateNotification` was a permanently-
+  failing stub from `CreateNotification` genuinely working.

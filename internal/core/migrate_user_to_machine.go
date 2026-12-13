@@ -149,6 +149,9 @@ func (c *KeyorixCore) MigrateUserToMachine(ctx context.Context, username string,
 				if cerr != nil {
 					return fmt.Errorf("failed to create machine identity: %w", cerr)
 				}
+				if lerr := requireLiveMachineProjectInTx(ctx, tx, projectID, "create machine identities in it"); lerr != nil {
+					return lerr
+				}
 				hashes, serr := c.setAccountStateInTx(ctx, tx, user.ID, AccountSuspended)
 				if serr != nil {
 					return fmt.Errorf("failed to update account state: %w", serr)
@@ -188,6 +191,9 @@ func (c *KeyorixCore) MigrateUserToMachine(ctx context.Context, username string,
 		created, cerr := tx.CreateMachineIdentity(ctx, pending)
 		if cerr != nil {
 			return fmt.Errorf("failed to create machine identity: %w", cerr)
+		}
+		if lerr := requireLiveMachineProjectInTx(ctx, tx, projectID, "create machine identities in it"); lerr != nil {
+			return lerr
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.created", created, actorID)
 		writeMigrated(tgt, created)

@@ -41,6 +41,9 @@ import (
 // latter is the trusted exemption requireGranterHoldsRolePermissions was
 // written for. #1542.
 func (c *KeyorixCore) AssignUserRoleWithExpiry(ctx context.Context, actorID, userID, roleID uint, scope Scope, expiresAt time.Time, actorIsMachine bool) error {
+	if err := c.requireActorActive(ctx, humanActorID(actorID, actorIsMachine)); err != nil { // #4159, #5293
+		return err
+	}
 	if err := c.requireGranterHoldsRolePermissions(ctx, actorID, roleID, scope, actorIsMachine); err != nil {
 		return err
 	}
@@ -54,7 +57,8 @@ func (c *KeyorixCore) AssignUserRoleWithExpiry(ctx context.Context, actorID, use
 		if err := c.requireNoSoDViolation(ctx, userID, roleID); err != nil {
 			return err
 		}
-		return c.grantUserRoleAudited(ctx, sodUserGrantFence(userID, []uint{roleID}, Scope{}), actorID, userID, roleID, scope, &expiresAt, false)
+		// grantTargetExistsFence: the target check again in the grant's transaction (NOV-3 P03).
+		return c.grantUserRoleAudited(ctx, chainTxFences(grantTargetExistsFence(userID), sodUserGrantFence(userID, []uint{roleID}, Scope{})), actorID, userID, roleID, scope, &expiresAt, false)
 	})
 }
 
@@ -85,6 +89,15 @@ func (c *KeyorixCore) assignUserRoleWithExpirySkipSoD(ctx context.Context, actor
 // actorIsMachine distinguishes a machine-credential caller (also actorID==0) from
 // the true actorID==0 system pseudo-actor.
 func (c *KeyorixCore) AssignGroupRoleWithExpiry(ctx context.Context, actorID, groupID, roleID uint, scope Scope, expiresAt time.Time, actorIsMachine bool) error {
+	if err := c.requireActorActive(ctx, humanActorID(actorID, actorIsMachine)); err != nil { // #4159, #5293
+		return err
+	}
+	// #4161: the same route as AssignRoleToGroup (POST /groups/{id}/roles with
+	// expires_at), so the same route gate, decided here as well: users.read and
+	// roles.assign at the GLOBAL scope, before the granter ceiling below.
+	if err := c.requireScopedGates(ctx, actorID, scopedGate{permUsersRead, Scope{}}, scopedGate{permRolesAssign, Scope{}}); err != nil {
+		return err
+	}
 	if _, err := c.storage.GetRole(ctx, roleID); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorRoleNotFound", nil), err)
 	}
@@ -126,8 +139,15 @@ const EventShareExpired = "share.expired"
 func (c *KeyorixCore) RemoveExpiredShares(ctx context.Context, before time.Time) (int, error) {
 	// AUDIT-TX-3: an expiry is a revocation; each share.expired row is owed from the
 	// sweep's own transaction (withOwedAuditMutation).
+	//
+	// A legal hold preserves the rows: the scheduler skips the sweep under a hold,
+	// and the transaction re-checks it under legalHoldLockKey before deleting, so a
+	// hold placed after the scheduler's check still stops it.
 	var n int
 	err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
+		}
 		removed, err := tx.DeleteExpiredShareRecords(ctx, before)
 		if err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
@@ -156,9 +176,12 @@ func (c *KeyorixCore) RemoveExpiredShares(ctx context.Context, before time.Time)
 // removes nothing. Backs the JIT access-expiry scheduler.
 func (c *KeyorixCore) RemoveExpiredRoleGrants(ctx context.Context, before time.Time) (int, error) {
 	// AUDIT-TX-3: see RemoveExpiredShares: the role.expired rows are owed from the
-	// sweep's own transaction.
+	// sweep's own transaction, and the hold is re-checked under legalHoldLockKey.
 	var n int
 	err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
+		}
 		removed, err := tx.DeleteExpiredRoleGrants(ctx, before)
 		if err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)

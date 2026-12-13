@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +104,8 @@ func TestBootExitCodes_OperatorFixIs78(t *testing.T) {
 		name   string
 		break_ func(t *testing.T, e *edgeInstall)
 		args   []string
-		env    []string // extra environment
+		env    []string                      // extra environment
+		envFn  func(e *edgeInstall) []string // extra environment that needs the install dir
 		// wantMsg, when set, must appear verbatim in stderr: operators grep for
 		// these refusals, so the exit status must not change their text.
 		wantMsg string
@@ -140,6 +142,26 @@ func TestBootExitCodes_OperatorFixIs78(t *testing.T) {
 			wantMsg: "failed to initialize core service: bootstrap token: " +
 				"KEYORIX_BOOTSTRAP_TOKEN too short (min 32 characters): generate one with: openssl rand -hex 32",
 		},
+		// PILOT-RUN-TAILS-1 item 2 (#5297): a start from another directory than the
+		// config's, with relative key paths, exited 1 (log.Fatalf), which the edge
+		// unit (RestartPreventExitStatus=78) restarted every 30 s forever.
+		{
+			name: "started from another directory than the config's",
+			break_: func(t *testing.T, e *edgeInstall) {
+				if err := os.Mkdir(filepath.Join(e.dir, "conf"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(e.dir, "keyorix.yaml"), filepath.Join(e.dir, "conf", "keyorix.yaml")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			args: []string{"--passphrase-file=./pass"},
+			// An absolute config path makes the config's directory the base of its relative key paths.
+			envFn: func(e *edgeInstall) []string {
+				return []string{"KEYORIX_CONFIG_PATH=" + filepath.Join(e.dir, "conf", "keyorix.yaml")}
+			},
+			wantMsg: "relative key paths are resolved against the config file's directory",
+		},
 		{
 			name:    "two live projects with the same folded name",
 			break_:  collidingProjects,
@@ -154,7 +176,11 @@ func TestBootExitCodes_OperatorFixIs78(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.break_(t, e)
-			code, stderr := bootAttempt(t, e, bootEnv(e, tc.env...), tc.args...)
+			extraEnv := tc.env
+			if tc.envFn != nil {
+				extraEnv = append(slices.Clone(extraEnv), tc.envFn(e)...)
+			}
+			code, stderr := bootAttempt(t, e, bootEnv(e, extraEnv...), tc.args...)
 			if code != 78 {
 				t.Errorf("exit status = %d, want 78 (operator must fix)\nstderr:\n%s", code, stderr)
 			}

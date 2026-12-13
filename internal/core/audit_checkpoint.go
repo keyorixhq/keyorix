@@ -85,6 +85,7 @@ func (c *KeyorixCore) SeedAuditWatermark(ctx context.Context) {
 		return
 	}
 	c.bumpWatermark(floor)
+	c.readAuditAnchorDir(ctx) // ADR-127 §5.3: the newest published anchor raises it further
 }
 
 // checkpointExists reports whether any signed checkpoint row exists — i.e. whether
@@ -197,6 +198,7 @@ func (c *KeyorixCore) WriteAuditCheckpoint(ctx context.Context) (*models.AuditCh
 		newCP = cp
 		return werr
 	})
+	c.recordAuditWitnessRefusal(ctx)
 	if err != nil {
 		if errors.Is(err, errAuditSignedStateTruncation) {
 			// Record it as a break like the incremental path does (sticky
@@ -209,6 +211,7 @@ func (c *KeyorixCore) WriteAuditCheckpoint(ctx context.Context) (*models.AuditCh
 		}
 		return nil, false, err
 	}
+	c.writeAuditAnchorMarkerAfterCheckpoint(ctx)
 	return newCP, true, nil
 }
 
@@ -218,7 +221,7 @@ var errAuditSignedStateTruncation = errors.New("the signed audit verification st
 // refuseAuditStateTruncation is the loud refusal of a checkpoint the signed
 // verification state proves would certify a truncated chain.
 func (c *KeyorixCore) refuseAuditStateTruncation(reason string) error {
-	auditCheckpointTruncationRefused.Inc()
+	countAuditStateTruncationRefused()
 	log.Printf("SECURITY: audit checkpoint refused, the chain was truncated: %s", reason)
 	return fmt.Errorf("%w: %w: %s", ErrAuditCheckpointRefused, errAuditSignedStateTruncation, reason)
 }
@@ -276,6 +279,9 @@ func (c *KeyorixCore) auditVerifyStateTruncation(ctx context.Context, total int6
 // sequence. The caller MUST hold storage.WithAuditCheckpointLock for the
 // duration of this call (see WriteAuditCheckpoint).
 func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.AuditCheckpoint, error) {
+	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+		return nil, err
+	}
 	// Verify the raw chain (walk only, no checkpoint enforcement) so we never sign
 	// a head over a broken chain. Seeded from the current retention anchor (if
 	// any and authenticated) so a prior sanctioned purge doesn't permanently
@@ -603,7 +609,22 @@ func auditHighWaterValue(cp *models.AuditCheckpoint, sig string) string {
 // and newest seal digest ahead of the v1 fields. The signature already covers
 // the binding (checkpointCanonicalSealed); the stored copy lets `admin restore`
 // order a witness and an archive across a seal (auditverify.WriteWitnessIfHigher).
+// A binding with a deployment id stores the 9-part "v3" layout: the id, then
+// the v2 fields (seal count 0 and an empty digest before any seal).
 func auditHighWaterValueSealed(cp *models.AuditCheckpoint, b auditSealBinding, sig string) string {
+	if b.DeploymentID != "" {
+		return strings.Join([]string{
+			"v3",
+			b.DeploymentID,
+			strconv.Itoa(b.N),
+			b.Digest,
+			strconv.FormatInt(cp.ChainedEvents, 10),
+			strconv.FormatUint(uint64(cp.HeadID), 10),
+			cp.HeadHash,
+			cp.KeyVersion,
+			sig,
+		}, auditHighWaterSep)
+	}
 	if b.N > 0 {
 		return strings.Join([]string{
 			"v2",
@@ -649,11 +670,19 @@ func (c *KeyorixCore) parseAuditHighWaterBound(val string) (cp *models.AuditChec
 	return cp, sig, ok
 }
 
-// parseAuditHighWaterSealed parses a v1 or v2 (sealed) mark with its stored
-// seal binding (zero for v1).
+// parseAuditHighWaterSealed parses a v1, v2 (sealed) or v3 (deployment-bound)
+// mark with its stored seal binding (zero for v1). A v3 mark needs a valid
+// deployment id, and a digest exactly when it names seals.
 func parseAuditHighWaterSealed(val string) (cp *models.AuditCheckpoint, b auditSealBinding, sig string, ok bool) {
 	parts := strings.Split(val, auditHighWaterSep)
-	if len(parts) == 8 && parts[0] == "v2" {
+	if len(parts) == 9 && parts[0] == "v3" {
+		n, err := strconv.Atoi(parts[2])
+		if err != nil || n < 0 || (n == 0) != (parts[3] == "") || !validAuditDeploymentID(parts[1]) {
+			return nil, b, "", false
+		}
+		b = auditSealBinding{N: n, Digest: parts[3], DeploymentID: parts[1]}
+		parts = append([]string{"v1"}, parts[4:]...)
+	} else if len(parts) == 8 && parts[0] == "v2" {
 		n, err := strconv.Atoi(parts[1])
 		if err != nil || n < 1 || parts[2] == "" {
 			return nil, b, "", false
@@ -830,6 +859,13 @@ func describeAuditCount(chained, purged int64, suffix string) string {
 // certified at least as much and nothing is written; otherwise it retries once. Losing
 // twice leaves the mark to the next checkpoint write (logged).
 func (c *KeyorixCore) advanceAuditHighWater(ctx context.Context, cp *models.AuditCheckpoint) {
+	c.advanceAuditHighWaterMark(ctx, cp)
+	// ADR-127 A1.2: publish after the commit and after the mark's
+	// compare-and-set (or its logged failure), still inside the lock.
+	c.publishAuditAnchor(ctx, cp)
+}
+
+func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.AuditCheckpoint) {
 	bind := c.sealBinding()
 	sig, err := c.signCheckpointUnder(cp, bind)
 	if err != nil {
@@ -883,25 +919,16 @@ func (c *KeyorixCore) advanceAuditHighWater(ctx context.Context, cp *models.Audi
 	// degrades this host's own future rollback detection, logged so an
 	// operator can notice.
 	//
-	// Written only after the compare-and-set above replaced the very value
-	// the floor came from, deliberately not "write only if higher": val is
-	// at or above that floor, so the database mark it mirrors never went
-	// down, and there is nothing left to compare here. (Two processes on one
-	// host could still finish these file writes in the other order; the
-	// witness is SQLite-only, where no second replica shares the database.)
-	// (internal/core cannot import
-	// internal/auditverify's own WriteWitnessIfHigher for this exact
-	// comparison: auditverify transitively imports internal/notary, which
-	// ADR-109's dependency guard forbids internal/core from depending on —
-	// see docs/adr-109-core-depends-on-interfaces.md. server/admin's restore
-	// path, which has no such restriction, is where the read-and-compare
-	// logic against a POTENTIALLY-tampered witness file actually lives; see
-	// restore.go's checkRollbackProtection.)
+	// Written only after the compare-and-set above, and never over a witness
+	// that certifies more (mirrorAuditWitness): val never lowers the database
+	// mark, but the database file itself can be replaced by an older copy,
+	// whose lower mark must not reach the witness (129-C11). A refusal is
+	// recorded as a verification failure by the checkpoint caller. (Two
+	// processes on one host could still finish these file writes in the other
+	// order; the witness is SQLite-only, where no second replica shares the
+	// database.)
 	if c.auditHighWaterWitnessPath != "" {
-		if werr := writeFileAtomic0600(c.auditHighWaterWitnessPath, []byte(val)); werr != nil {
-			log.Printf("audit high-water: failed to update rollback-protection witness file %q: %v",
-				c.auditHighWaterWitnessPath, werr)
-		}
+		c.mirrorAuditWitness(ctx, cp, bind, val)
 	}
 }
 

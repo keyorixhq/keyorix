@@ -29,23 +29,23 @@ func FuzzAzureGenerateUpstreamRef(f *testing.F) {
 	// Seed corpus: a legitimate GUID-shaped ref, the exact path-traversal string
 	// the existing regression test uses, and a handful of other metacharacter
 	// shapes an attacker might try against the prefix allowlist.
-	f.Add("app-123")
-	f.Add("app-1/../victim-2")
-	f.Add("app-1/../../etc/passwd")
-	f.Add("app-1?x=1")
-	f.Add("app-1#frag")
-	f.Add("app-1%2e%2e%2fvictim")
+	f.Add("11111111-2222-3333-4444-555555555555")
+	f.Add("11111111-2222-3333-4444-555555555555/../victim-2")
+	f.Add("11111111-2222-3333-4444-555555555555/../../etc/passwd")
+	f.Add("11111111-2222-3333-4444-555555555555?x=1")
+	f.Add("11111111-2222-3333-4444-555555555555#frag")
+	f.Add("11111111-2222-3333-4444-555555555555%2e%2e%2fvictim")
 	f.Add("")
-	f.Add("app-")
+	f.Add("11111111-")
 	f.Add("victim-2") // outside the allowlist, no metacharacters
 	f.Add("xapp-1")   // prefix not at the start
 	f.Add("APP-1")    // case differs from the allowed prefix
 	f.Add(" app-1")   // leading space
-	f.Add(strings.Repeat("app-1/", 50) + "victim")
+	f.Add(strings.Repeat("11111111-2222-3333-4444-555555555555/", 50) + "victim")
 
 	f.Fuzz(func(t *testing.T, ref string) {
 		fake := &fakeAzure{newSecret: "n3w-secret", existing: []string{"k1", "k2"}}
-		e := azureWith(fake, "app-") // prefix allowlist an attacker might try to defeat
+		e := azureWith(fake, "11111111-") // prefix allowlist an attacker might try to defeat
 
 		var err error
 		fuzzutil.Guard(t.Fatalf, "GenerateUpstream", func() { _, err = e.GenerateUpstream(context.Background(), ref) })
@@ -66,8 +66,8 @@ func FuzzAzureGenerateUpstreamRef(f *testing.F) {
 		if fake.addedFor != "" && fake.addedFor != ref {
 			t.Fatalf("Graph client received a different ref than was requested: requested=%q sent=%q", ref, fake.addedFor)
 		}
-		// Allowlist: a ref outside the "app-" prefix must be refused before any Graph call.
-		if !strings.HasPrefix(ref, "app-") && (err == nil || fake.addedFor != "") {
+		// Allowlist: a ref outside the "11111111-" prefix must be refused before any Graph call.
+		if !strings.HasPrefix(ref, "11111111-") && (err == nil || fake.addedFor != "") {
 			t.Fatalf("a ref outside the allowed prefix reached the upstream: ref=%q err=%v addedFor=%q", ref, err, fake.addedFor)
 		}
 		if err == nil {
@@ -86,18 +86,18 @@ func FuzzAzureGenerateUpstreamRef(f *testing.F) {
 			var secret string
 			var rerr error
 			fuzzutil.Guard(t.Fatalf, "GenerateUpstream.removeFail", func() {
-				secret, rerr = azureWith2(failing, "app-").GenerateUpstream(context.Background(), ref)
+				secret, rerr = azureWith2(failing, "11111111-").GenerateUpstream(context.Background(), ref)
 			})
 			var pe *PartialRotationError
 			if rerr == nil || !errors.As(rerr, &pe) || pe.Value != "n3w-secret" || secret != "" || len(pe.Leftover) == 0 {
 				t.Fatalf("revoke failure not reported as PartialRotationError carrying the new secret: secret=%q err=%v", secret, rerr)
 			}
 			empty := &fakeAzure{newSecret: "", existing: []string{"k1"}}
-			if s2, eerr := azureWith(empty, "app-").GenerateUpstream(context.Background(), ref); eerr == nil {
+			if s2, eerr := azureWith(empty, "11111111-").GenerateUpstream(context.Background(), ref); eerr == nil {
 				t.Fatalf("empty minted secret reported as success: %q", s2)
 			}
 			listFail := &fakeAzure{newSecret: "n3w-secret", listErr: errors.New("graph down")}
-			if s3, lerr := azureWith(listFail, "app-").GenerateUpstream(context.Background(), ref); lerr == nil || listFail.addedFor != "" {
+			if s3, lerr := azureWith(listFail, "11111111-").GenerateUpstream(context.Background(), ref); lerr == nil || listFail.addedFor != "" {
 				t.Fatalf("list failure ignored: secret=%q err=%v addedFor=%q", s3, lerr, listFail.addedFor)
 			}
 		}

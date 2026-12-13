@@ -8,6 +8,7 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -148,7 +149,7 @@ func TestAdminRestore_AllowsRollback_WithOverride(t *testing.T) {
 	var hw int64
 	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
 	witnessPath := auditverify.WitnessPath(dbPath)
-	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
+	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: uint64(hw) + 90, HeadHash: "bb", KeyVersion: "v1"}
 	_, err := auditverify.WriteWitnessIfHigher(witnessPath, auditverify.EncodeHighWater(hostCP, "sig"))
 	require.NoError(t, err)
 
@@ -171,7 +172,7 @@ func TestAdminRestore_AllowsRollback_WithOverride(t *testing.T) {
 	events, _, err := st.GetAuditLogs(context.Background(), &corestorage.AuditFilter{Action: &action})
 	require.NoError(t, err)
 	require.Len(t, events, 1, "exactly one override audit event must be written")
-	require.Contains(t, events[0].Description, "90")
+	require.Contains(t, events[0].Description, fmt.Sprintf("through audit event #%d (archive head #%d)", hw+90, hw))
 }
 
 // TestAdminRestore_FreshHost_NoWitness_Proceeds proves the legitimate

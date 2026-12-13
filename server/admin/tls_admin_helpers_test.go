@@ -49,6 +49,11 @@ func resetTLSFlags(t *testing.T) {
 		migrateTo, migrateApply, migrateNames = "", false, nil
 		migrateBYOCert, migrateBYOKey, migrateBYOBundle = "", "", ""
 		migrateRootKey, migrateRootKeyExportPath = "", ""
+		migrateACMEEmail, migrateACMEDirectory, migrateACMEEABKeyID, migrateACMEEABHMACKey = "", "", "", ""
+		// Not config.IsAirgapProfile: the ACME tests must not depend on the
+		// build tags (-tags noaws,noazure,nogcp makes it true). Tests of the
+		// air-gapped refusal stand the profile in themselves.
+		migrateAirgap = func() bool { return false }
 		tlsPassphraseSource = crypto.PassphraseSource{}
 		configPathFlag = ""
 	}

@@ -67,11 +67,12 @@ func SweepAllTables(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionSe
 	result.APITokensSwept = sweptAPITokens
 	result.LegacyAADUpgraded += legacyAPITokens
 
-	sweptClients, err := sweepAPIClients(tx, oldSvc, newSvc, newKeyVersion, dryRun)
+	sweptClients, legacyClients, err := sweepAPIClients(tx, oldSvc, newSvc, newKeyVersion, dryRun)
 	if err != nil {
 		return nil, fmt.Errorf("api_clients sweep failed: %w", err)
 	}
 	result.APIClientsSwept = sweptClients
+	result.LegacyAADUpgraded += legacyClients
 
 	sweptResets, legacyResets, err := sweepPasswordResets(tx, oldSvc, newSvc, newKeyVersion, dryRun)
 	if err != nil {
@@ -235,8 +236,8 @@ func sweepSecretVersions(tx *gorm.DB, oldSvc *EncryptionService, newSvc *Encrypt
 				}
 				// Raise cache_epoch in the same transaction as the rewrite: it is the term
 				// of the read-path latest-version cache's generation that moves when a
-				// row is rewritten in place (count, max(version_number) and
-				// sum(read_count) do not), so every cache, on every replica, misses on
+				// row is rewritten in place (its id, version_number and read_count
+				// do not), so every cache, on every replica, misses on
 				// its next hit instead of serving the pre-sweep ciphertext.
 				// store.TestSecretVersionCiphertextWriters_AreOnlyTheSweep fails if this
 				// statement goes away. Explicit SQL, not part of the Updates above: the

@@ -42,7 +42,7 @@ var failureEventName = regexp.MustCompile(`[._](failed|error|denied|refused|reje
 // failureNamedSuccessEvents: "<enclosing func>:<event type>" written with
 // Success=true on purpose. Keep the reason honest.
 var failureNamedSuccessEvents = map[string]string{
-	"RejectAccessRequest:access_request.rejected": "records an approver's successful decision to reject a request; the action itself succeeded",
+	"rejectAccessRequest:access_request.rejected": "records an approver's successful decision to reject a request; the action itself succeeded",
 }
 
 // successAuditWriters maps a success writer to the index of its event-type

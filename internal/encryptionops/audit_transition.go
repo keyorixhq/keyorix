@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/keyorixhq/keyorix/internal/auditanchor"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/crypto"
@@ -22,6 +23,8 @@ import (
 // current (old) audit-checkpoint key.
 type auditKeyChange struct {
 	core *core.KeyorixCore
+	// anchorDir is audit.anchor_publication.dir ("" when publication is off).
+	anchorDir string
 }
 
 // openAuditKeyChange opens the database the server uses and keys a core with
@@ -40,7 +43,7 @@ func openAuditKeyChange(cfg *config.Config, svc *encryption.Service) (*auditKeyC
 	}
 	c := core.NewKeyorixCore(st)
 	c.SetAuditCheckpointKey(key, kid)
-	return &auditKeyChange{core: c}, nil
+	return &auditKeyChange{core: c, anchorDir: cfg.Audit.AnchorPublication.Dir}, nil
 }
 
 // close releases the database opened by openAuditKeyChange (on Postgres it stops
@@ -87,4 +90,27 @@ func (a *auditKeyChange) complete(newSvc *encryption.Service) {
 		return
 	}
 	fmt.Println("Audit verification state, high-water mark and retention anchor carried over to the new key (a fresh checkpoint is signed under it when the chain verified; a recorded break stays recorded).")
+	a.publishAnchor()
+}
+
+// publishAnchor publishes the checkpoint signed under the new key into
+// audit.anchor_publication.dir (ADR-127 §5.5). The anchors already there are
+// of the old key epoch, so until this one is written a server on the new key
+// finds none it can use. A failure is printed, not returned: the key change
+// has happened; `admin validate` reports the missing anchor until a server
+// start or a checkpoint publishes it.
+func (a *auditKeyChange) publishAnchor() {
+	if a.anchorDir == "" {
+		return
+	}
+	a.core.SetAuditAnchorPublisher(auditanchor.New(a.anchorDir))
+	path, problem := a.core.PublishAuditAnchorAfterKeyChange(context.Background())
+	switch {
+	case path != "":
+		fmt.Printf("Published the checkpoint signed under the new key to %s (audit.anchor_publication.dir).\n", path)
+	case problem != "":
+		fmt.Printf("WARNING: the checkpoint signed under the new key was NOT published to %s (audit.anchor_publication.dir): %s.\n", a.anchorDir, problem)
+		fmt.Println("Until an anchor of it is there, a server on the new key finds no anchor it can use and a rollback of the whole audit trail is not detected from that directory.")
+		fmt.Println("Fix the directory and start the server (its start publishes the newest checkpoint); `keyorix-server admin validate` reports this until then.")
+	}
 }

@@ -1,9 +1,9 @@
 diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
-index c952391a2c..94d1b9774d 100644
+index 4e98e7f75..13464bb6a 100644
 --- a/internal/rotation/quote/quote.go
 +++ b/internal/rotation/quote/quote.go
-@@ -110,7 +110,7 @@ func ValidateAzureRef(name, ref string, allowedRefs []string) error {
- 	if strings.ContainsAny(ref, "/?#%") {
+@@ -133,7 +133,7 @@ func ValidateAzureRef(name, ref string, allowedRefs []string) error {
+ 	if !isBareGUID(ref) {
  		return fmt.Errorf("azure-app: invalid application object id %q (must be a bare GUID)", ref)
  	}
 -	if len(allowedRefs) == 0 {

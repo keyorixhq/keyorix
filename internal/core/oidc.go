@@ -128,6 +128,11 @@ func (c *KeyorixCore) CreateOIDCBinding(ctx context.Context, projectID, machineI
 		if cerr != nil {
 			return fmt.Errorf("failed to create OIDC binding (already bound?): %w", cerr)
 		}
+		// A binding authenticates the machine like a token does: refuse it
+		// under a deleted home project (write-then-check, same tx).
+		if lerr := requireLiveMachineProjectInTx(ctx, tx, m.ProjectID, "bind OIDC subjects in it"); lerr != nil {
+			return lerr
+		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.oidc_bound", m, actorID)
 		return nil
 	}); err != nil {

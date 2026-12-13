@@ -106,8 +106,24 @@ coverage_floor_grep_patterns() {
 # a date neither understands, so a malformed row is not read as epoch 0.
 date_epoch_utc() {
   local ymd="$1" out
+  # GNU date -d accepts "" (today 00:00) and relative words ("tomorrow"), so a
+  # missing or malformed date would read as a valid epoch: insist on YYYY-MM-DD.
+  case $ymd in
+  [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+  *) return 1 ;;
+  esac
   out=$(date -u -d "$ymd" +%s 2>/dev/null) || out=$(date -u -j -f '%Y-%m-%d %H:%M:%S' "$ymd 00:00:00" +%s 2>/dev/null) || return 1
   [ -n "$out" ] || return 1
+  echo "$out"
+}
+
+# today_epoch_utc: epoch seconds of 00:00 UTC today. Prints nothing and returns
+# 1 if today's date cannot be read, so the freshness checks fail closed (an
+# empty today would make every row's age negative, i.e. fresh).
+today_epoch_utc() {
+  local out
+  out=$(date_epoch_utc "$(date -u +%Y-%m-%d)") || return 1
+  case $out in '' | *[!0-9]*) return 1 ;; esac
   echo "$out"
 }
 
@@ -116,7 +132,7 @@ date_epoch_utc() {
 # instead of exclusion_entries.
 check_coverage_floor_exclusion_freshness() {
   local today_epoch failed=0
-  today_epoch=$(date_epoch_utc "$(date -u +%Y-%m-%d)")
+  today_epoch=$(today_epoch_utc) || { echo "CANNOT READ TODAY'S DATE in coverage-floor exclusion freshness check"; return 1; }
   while IFS='|' read -r pattern kind reason issue added; do
     [ "$kind" = "TEMPORARY" ] || continue
     local added_epoch age_days
@@ -604,7 +620,7 @@ leg_run_filter() {
 # unnoticed.
 check_exclusion_freshness() {
   local today_epoch failed=0
-  today_epoch=$(date_epoch_utc "$(date -u +%Y-%m-%d)")
+  today_epoch=$(today_epoch_utc) || { echo "CANNOT READ TODAY'S DATE in exclusion freshness check"; return 1; }
   while IFS='|' read -r pattern kind reason issue added; do
     [ "$kind" = "TEMPORARY" ] || continue
     local added_epoch age_days

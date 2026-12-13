@@ -62,8 +62,14 @@ func crossCheckExternalAnchor(ctx context.Context, db *DB, opts Options, result 
 	// An anchor exported before a rotate-kek / migrate-provider is signed under
 	// that epoch's key: a supplied previous key authenticates it too. An
 	// authenticated anchor can only add a finding, never clear one.
+	// It is checked under the deployment id it carries (#5291), compared with
+	// the trail's binding once authenticated.
+	bind := func(sb sealBinding) *Checkpoint {
+		sb.DeploymentID = b.DeploymentID
+		return checkpointFromAnchorBundle(b).bound(sb)
+	}
 	preSeal := len(result.sealRecs)
-	cp := checkpointFromAnchorBundle(b).bound(result.seals)
+	cp := bind(result.seals)
 	keyAuthenticated := false
 	for _, key := range append([][]byte{opts.CheckpointKey}, opts.PreviousCheckpointKeys...) {
 		if len(key) == 0 || keyAuthenticated {
@@ -71,7 +77,7 @@ func crossCheckExternalAnchor(ctx context.Context, db *DB, opts Options, result 
 		}
 		keyAuthenticated = CheckpointSignatureValid(cp, key)
 		for k := len(result.sealRecs) - 1; k >= 0 && !keyAuthenticated; k-- {
-			if c := checkpointFromAnchorBundle(b).bound(sealBindingOf(result.sealRecs[:k])); CheckpointSignatureValid(c, key) {
+			if c := bind(sealBindingOf(result.sealRecs[:k])); CheckpointSignatureValid(c, key) {
 				cp, preSeal, keyAuthenticated = c, k, true
 			}
 		}
@@ -93,6 +99,18 @@ func crossCheckExternalAnchor(ctx context.Context, db *DB, opts Options, result 
 		return nil // unauthenticated bundle — advisory only, see buildNotProven
 	}
 	result.ExternalAnchor.Authenticated = true
+	switch want := result.seals.DeploymentID; {
+	case b.DeploymentID != "" && b.DeploymentID != want:
+		result.escalate(VerdictBroken, deploymentMismatch("the externally-held anchor", b.DeploymentID, result))
+		return nil
+	case b.DeploymentID == "" && want != "":
+		// From before the binding: still cross-checked (it can only add a
+		// finding), but it is no evidence for the bound trail.
+		result.externalAnchorPreBinding = true
+		result.deploymentNotProven = append(result.deploymentNotProven,
+			"that the external anchor belongs to this deployment: it carries no deployment id (exported before the "+
+				"binding), so it was cross-checked but is not counted as a signed trace of the bound trail")
+	}
 	if preSeal < len(result.sealRecs) {
 		return crossCheckPreSealAnchor(ctx, db, result, b, preSeal)
 	}

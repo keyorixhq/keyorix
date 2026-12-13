@@ -23,7 +23,7 @@
 #   MIGRATE_AUDIT_EVENTS=500   audit rows to seed on top of what the seeding itself writes
 #   DRILL_KEEP=1               keep the work area (see scripts/drills/lib.sh)
 set -euo pipefail
-# shellcheck source=../drills/lib.sh
+# shellcheck disable=SC1091 # dynamic path (dirname of BASH_SOURCE); scripts/drills/lib.sh is linted on its own
 source "$(dirname "${BASH_SOURCE[0]}")/../drills/lib.sh"
 
 : "${MIGRATE_PG_DSN_FILE:?set MIGRATE_PG_DSN_FILE to a file holding the URL of an EMPTY PostgreSQL database}"
@@ -49,6 +49,7 @@ OLD_PW="$KEYORIX_MASTER_PASSWORD"
 NEW_PW="drill-rotated-$(rand_hex 16)"
 
 on_sqlite() { DRILL_BACKEND=sqlite; }
+# shellcheck disable=SC2034 # DRILL_BACKEND is read by scripts/drills/lib.sh
 on_pg() { DRILL_BACKEND=postgres; pg_parse "$1"; }
 
 mc() {
@@ -113,6 +114,7 @@ cli "$SRC" "$PSRC" secret create --name pay-old-cert --from-file ./val.4 --proje
 cli "$SRC" "$PSRC" secret delete --id 4 --force >/dev/null || fail "soft-delete secret 4"
 srv_stop "$SRC"
 KEYS_OLD="$(shasum -a 256 "$d/keys/dek.key" "$d/keys/kek.salt" | cut -d' ' -f1 | tr -d '\n')"
+# shellcheck disable=SC2016 # the single-quoted script is expanded by the inner bash, on purpose
 out="$(env KEYORIX_NEW_MASTER_PASSWORD="$NEW_PW" bash -c 'cd "$1" && shift && exec "$@"' _ "$d" \
     env KEYORIX_CONFIG_PATH=./keyorix.yaml "$DRILL_SERVER_BIN" admin encryption rotate-kek --confirm --config ./keyorix.yaml 2>&1)" \
     || { echo "$out" >&2; fail "rotate-kek failed"; }
@@ -164,7 +166,7 @@ inst_admin "$DST" restore --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restore.log"
     || { cat "$DRILL_DIR/restore.log" >&2; fail "admin restore into PostgreSQL failed"; }
 grep -q 'VALID' "$DRILL_DIR/restore.log" || { cat "$DRILL_DIR/restore.log" >&2; fail "restore output does not show verify-audit VALID"; }
 [ "$(shasum -a 256 "$d/keyorix.db" | awk '{print $1}')" = "$SRC_DB_SHA" ] || fail "the SQLite source changed during the restore"
-cmp "$d/keys/dek.key" "$DRILL_DIR/$DST/keys/dek.key" && cmp "$d/keys/kek.salt" "$DRILL_DIR/$DST/keys/kek.salt" \
+{ cmp "$d/keys/dek.key" "$DRILL_DIR/$DST/keys/dek.key" && cmp "$d/keys/kek.salt" "$DRILL_DIR/$DST/keys/kek.salt"; } \
     || fail "the rotated key files were not carried over unchanged"
 ok "restore VALID; source file byte-identical; the rotated key files arrive unchanged"
 
@@ -173,7 +175,8 @@ compare_sums "$DRILL_DIR/src.sums" "$SRC_AUDIT_MAX" "$DST"
 ok "all $(jq -s 'map(select(.table!="__audit_max_id")) | length' "$DRILL_DIR/src.sums") tables equal, $SRC_ROWS rows"
 TAIL="$(mc "$DST" audit-tail --after "$SRC_AUDIT_MAX")" || fail "audit-tail on the target"
 echo "$TAIL" | cut -f2 | sort | uniq -c | sed 's/^/    audit events appended by the restore: /'
-echo "$TAIL" | cut -f2 | grep -qx 'admin.restore_completed' || fail "no admin.restore_completed event on the target"
+TAIL_EVENTS="$(cut -f2 <<<"$TAIL")"
+grep -qx 'admin.restore_completed' <<<"$TAIL_EVENTS" || fail "no admin.restore_completed event on the target"
 LINK="$(mc "$DST" audit-link --after "$SRC_AUDIT_MAX")" || fail "audit-link on the target"
 [ "$(echo "$LINK" | sed -n 1p | cut -f3)" = "$SRC_HEAD_ENTRY" ] || fail "migrated head differs from the source head"
 [ "$(echo "$LINK" | sed -n 2p | cut -f2)" = "$SRC_HEAD_ENTRY" ] || fail "the first event after the move does not chain onto the migrated head"
@@ -187,7 +190,8 @@ verify_seed "$DST" "$PDST"
 out="$(cli "$DST" "$PDST" secret get --id 5 --show-value)" || fail "post-rotation secret get"
 grep -qF "$(cat "$d/expect.secret5")" <<<"$out" || fail "the secret written after the KEK rotation does not decrypt on PostgreSQL"
 if cli "$DST" "$PDST" secret get --id 4 --show-value >/dev/null 2>&1; then fail "soft-deleted secret 4 is readable on PostgreSQL"; fi
-cli "$DST" "$PDST" secret trash --project 1 | grep -q 'pay-old-cert' || fail "soft-deleted secret 4 is not in the trash on PostgreSQL"
+out="$(cli "$DST" "$PDST" secret trash --project 1)" || fail "secret trash on PostgreSQL"
+grep -q 'pay-old-cert' <<<"$out" || fail "soft-deleted secret 4 is not in the trash on PostgreSQL"
 [ "$(create_status "$DST" "$PDST" "$d/bearer.machine.hdr")" = "$SRC_VIEWER_STATUS" ] \
     || fail "the viewer token's write is no longer HTTP $SRC_VIEWER_STATUS on PostgreSQL"
 ok "secrets 1-3 and 5 decrypt, share intact, MFA login, machine token read ok and write 403, secret 4 still soft-deleted"

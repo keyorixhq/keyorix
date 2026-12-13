@@ -553,4 +553,17 @@ var TrackedSettings = []TrackedSetting{
 			return "false"
 		},
 	},
+	{
+		// ADR-127 Amendment 1 (A1.4): turning anchor publication off, or
+		// pointing it at another directory, is audited with old and new
+		// value. Off is "false", the diff's "off" marker.
+		Name:        AuditAnchorPublicationSettingName,
+		SourcePaths: []string{AuditAnchorPublicationSettingName},
+		Value: func(c *Config) string {
+			if d := c.Audit.AnchorPublication.Dir; d != "" {
+				return d
+			}
+			return "false"
+		},
+	},
 }

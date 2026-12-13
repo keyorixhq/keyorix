@@ -14,6 +14,30 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Keys and audit chain
 
+- **The audit trail is tamper-evident, not tamper-proof: against someone who can write to the
+  database, events written since the last checkpoint are not protected, and nothing is protected
+  without an anchor held off the database host.** The hash chain is unkeyed, so a database writer
+  can recompute it. Signed checkpoints (on by default when encryption is configured, written every
+  24 h by default, setting `audit_checkpoints.schedule`) cover only the rows up to the last
+  checkpoint. Rows written since the last checkpoint can be changed, deleted, reordered or
+  extended and still verify, and the server certifies the result at its next checkpoint. A writer
+  who also removes every checkpoint, the high-water mark and the verification-state row, and
+  recomputes the chain, leaves the trail reading `VALID` even when the checkpoint key is supplied;
+  only an anchor kept off the database host catches that, and only up to the newest anchor that
+  survives there. Publication of such anchors (`audit.anchor_publication.dir`) is off by default.
+  The machine identity of an event (`machine_identity_id`, also `request_id`) is outside the hash
+  chain by design (ADR-029): changing it is never detected.
+  - You see: nothing. `audit verify` and `admin verify-audit` print `VALID` (exit 0).
+  - Data or access: a changed event in the window, a rewritten history without an anchor, or a
+    re-attributed machine actor reads as authentic.
+  - Workaround: set `audit.anchor_publication.dir` to a directory on another volume than the
+    database and copy it off the host (see the next entries and "With anchor publication on");
+    shorten `audit_checkpoints.schedule` to narrow the window; keep a SIEM copy of the events
+    (SIEM forwarding is best effort: alert on `keyorix_siem_forwards_total{outcome=~"failed|dropped"}`
+    and set `audit.siem.spool_dir`).
+  - Proof: [audit-chain.md](../security/threat-models/audit-chain.md) AUDIT-1 and section 4;
+    `TestTruncationProof_*` in `internal/auditverify/truncation_proof_test.go`.
+  - Tracked: no issue yet. Fix trigger: none set.
 - **`admin backup` accepts a chain broken by a modified row (exits 0, the archive restores into a
   BROKEN database).** Accepted limitation, pending the product decision on whether `admin backup`
   should refuse a broken chain. `admin backup` does not run the audit verification. On a chain
@@ -91,13 +115,18 @@ The status of every runbook gap, with the command or test that proves it, is in
     use the `file` or `env` key provider, which needs no salt (ADR-039).
   - Tracked: ADR-039, "Deferred". Fix trigger: none set.
 - **PostgreSQL has no audit high-water witness: a whole-trail rollback of the database is not
-  detected, and `audit verify` reads `VALID` after it.** `keyorix audit verify` and
+  detected, and `audit verify` reads `VALID` after it, unless `audit.anchor_publication.dir` is
+  set.** With that key set, the server publishes every checkpoint into the directory and reads the
+  newest anchor back at start and on full verification (see "With anchor publication on" below);
+  the rest of this entry describes an install without it. `keyorix audit verify` and
   `keyorix-server admin verify-audit` detect a changed, inserted, deleted or reordered event
   still in the database; they do not detect the restore of the whole database to an earlier
   consistent point (a snapshot, an older dump, point-in-time recovery) made while no server runs:
   the events written after that point are gone without trace, and the next checkpoint certifies
-  the shorter trail. On SQLite the witness file is read only by `admin restore` and `accept-loss`,
-  so `audit verify` has the same blind spot there. The host witness file (`.audit-highwater-witness`) that the server keeps up to date
+  the shorter trail. On SQLite the server's next checkpoint reads the witness file and, when it
+  certifies more than the database (an older copy of the file put back), leaves it in place and
+  records a verification failure, so the status and `keyorix-server admin verify-audit` on the
+  configured database read `BROKEN`; a `--db` copy is not compared with it. The host witness file (`.audit-highwater-witness`) that the server keeps up to date
   exists only for SQLite installs (`wireAuditHighWaterWitness` sets it for `storage.type` `local`
   or `sqlite`, next to the database file). On PostgreSQL, `admin restore` anchors a witness at the
   directory of the first key file, but only a restore writes it: the running server never advances
@@ -105,8 +134,9 @@ The status of every runbook gap, with the command or test that proves it, is in
   running trail. Restoring an older snapshot of the whole database puts back every audit row,
   checkpoint and verification state together, so everything agrees with itself, and nothing outside
   the database says the trail went back. `accept-loss` and `admin restore` see such a rollback only
-  through the `export-checkpoint` files you give them (`--anchor` on `accept-loss`, or a directory of
-  them with `--anchor-dir` on either).
+  through `export-checkpoint` files: the configured `audit.anchor_publication.dir` (read by both
+  whether or not a flag is given), a directory of them passed with `--anchor-dir` on either, or
+  `--anchor` on `accept-loss`.
   - You see: nothing. `audit verify` reports `VALID` on a rolled-back database.
   - Detected today: a changed, inserted, deleted or reordered event that is still in the database;
     a cut of the newest events while any checkpoint, high-water mark or verification-state trace of
@@ -114,20 +144,22 @@ The status of every runbook gap, with the command or test that proves it, is in
     its next verification (it records the failure, and restarted servers then read `BROKEN`); a
     rollback to any point before an `admin audit export-checkpoint` file you kept off the host,
     checked with `admin verify-audit --anchor <file> --checkpoint-key-file <key>`; in `admin audit
-    accept-loss`, a cut of rows that an `export-checkpoint` file in a directory passed with
-    `--anchor-dir` certifies (the plan refuses until the cut head is named, naming the file); in
-    `admin restore`, an archive behind the newest anchor in a directory passed with `--anchor-dir`
+    accept-loss`, a cut of rows that an `export-checkpoint` file in the configured directory or a
+    directory passed with `--anchor-dir` certifies (the plan refuses until the cut head is named,
+    naming the file); in `admin restore`, an archive behind the newest anchor in those directories
     (refused without `--allow-rollback`, naming the file).
-  - Not detected today: the restore of the whole database to an earlier consistent point while no
-    server runs (stop, restore, start), by `audit verify`, `audit verify --full` or `admin
-    verify-audit`, with or without the checkpoint key; the next checkpoint then certifies the
+  - Not detected today without `audit.anchor_publication.dir`: the restore of the whole database to
+    an earlier consistent point while no server runs (stop, restore, start), by `audit verify`,
+    `audit verify --full` or `admin verify-audit`, with or without the checkpoint key; the next checkpoint then certifies the
     shorter trail. Events written after the newest exported anchor are not covered by it.
   - Data or access: revocations, role changes and secret changes made after the restore point are
     undone with the trail, and nothing in the database shows it; the guarantee that the audit
     trail cannot be rolled back without notice does not hold on PostgreSQL.
-  - Workaround: restrict who can restore or overwrite the PostgreSQL database; run `admin audit
-    export-checkpoint` on a schedule and keep the files on another volume or write-once media (a
-    snapshot of the database volume must not also roll the anchors back); the table in
+  - Workaround: set `audit.anchor_publication.dir` to a directory on another volume than the
+    database (one shared directory for several replicas, a persistent volume on Kubernetes) and
+    copy it off the host or onto write-once media (a snapshot of the database volume must not also
+    roll the anchors back); restrict who can restore or overwrite the PostgreSQL database. Without
+    the key, run `admin audit export-checkpoint` on a schedule into such a directory instead; the table in
     [audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 8 ("Whole-trail
     rollback") lists what is and is not detected.
   - Tracked: [#5016](https://github.com/keyorixhq/keyorix/issues/5016). Fix trigger: ADR-127
@@ -139,18 +171,63 @@ The status of every runbook gap, with the command or test that proves it, is in
     place, option (a), was rejected). How `admin restore` and `accept-loss` read those anchors,
     built before publication, is [ADR-129](../adr-129-postgres-audit-witness-restore-accept-loss.md)
     (option (b) accepted 2026-12-06). **Built:** `admin audit accept-loss --anchor-dir <dir>` and
-    `admin restore --anchor-dir <dir>` (both repeatable), ADR-129 §5.2-§5.4. **Not built:** the
-    configuration key `audit.anchor_publication.dir` (so no directory is read unless you pass it),
-    publication by the server, the server's read at start (so a server restored with
-    `--allow-rollback` past an anchor still starts `VALID`), and `admin verify-audit --anchor-dir`.
-  - Today: on PostgreSQL `accept-loss` reads the directories you pass with `--anchor-dir` (fill
-    them with scheduled `admin audit export-checkpoint --output <dir>/<new name>.json` runs; one
-    directory per replica, each passed) and any file you pass with `--anchor`; `admin restore`
-    reads the witness earlier restores left beside the key files and the directories you pass with
+    `admin restore --anchor-dir <dir>` (both repeatable), ADR-129 §5.2-§5.4; since
+    [#5249](https://github.com/keyorixhq/keyorix/issues/5249) also the configuration key
+    `audit.anchor_publication.dir`, publication by the server (ADR-127 step 2), the server's read at
+    start and on full verification (step 3), `admin verify-audit --anchor-dir` (step 4) and the
+    Amendment 1 A1.4 enable marker. **Helm:** the chart value `audit.anchorPublication.enabled`
+    (default `false`) renders a dedicated PersistentVolumeClaim `<release>-keyorix-server-anchors`
+    (or uses `audit.anchorPublication.existingClaim`), mounts it at `audit.anchorPublication.mountPath`
+    (default `/app/anchors`) and sets `audit.anchor_publication.dir` to it; the render fails when the
+    claim would be the database's or the keys volume
+    ([#5255](https://github.com/keyorixhq/keyorix/issues/5255), `deploy/helm/keyorix/values.yaml`).
+  - Today: on PostgreSQL `accept-loss` reads the configured `audit.anchor_publication.dir` whether
+    or not `--anchor-dir` is given, the directories you pass with `--anchor-dir` (a flag adds a
+    directory, it never replaces the configured one; fill them with scheduled `admin audit
+    export-checkpoint --output <dir>/<new name>.json` runs; one directory per replica, each passed)
+    and any file you pass with `--anchor`; `admin restore` reads the witness earlier restores left
+    beside the key files, the configured directory and the directories you pass with
     `--anchor-dir`, authenticating each anchor with the archive's own checkpoint key (an anchor
-    signed under a later key epoch, after `rotate-kek`, is listed and not counted); `audit verify`
-    and `admin verify-audit` see a rollback only through an `--anchor` file. Events written after
-    the newest export are not covered.
+    signed under a later key epoch, after `rotate-kek`, is listed and not counted). Both refuse,
+    writing nothing, a configured directory that is missing or unreadable, an `--anchor-dir` given
+    as an empty path, and a configured directory with no anchor while the trail (for `restore`, the
+    archive's) carries `system.audit_anchor_publication_enabled`. After `admin restore
+    --allow-rollback` behind the anchors, the server reads `BROKEN` and `accept-loss
+    --first-broken-id <the anchor's head id>` seals exactly the events the anchor certified
+    beyond the archive, however many rows were written since the restore: the restore moves the
+    `audit_events` id past the highest head the archive, the witness, the anchors or the replaced
+    database know, so the lost ids stay vacant and no new row takes the anchor's head id
+    (`TestRollbackRestore_AnchorHeadIDKeptVacant_AcceptLossSealsExactLoss`). Without
+    `audit.anchor_publication.dir`, `audit verify` sees a rollback only through a running server,
+    and `admin verify-audit` only through `--anchor` or `--anchor-dir`. Events written after the
+    newest export are not covered.
+  - With anchor publication on (`audit.anchor_publication.dir`, ADR-127 §5 and A1.4): every
+    checkpoint is also written into the directory as an `export-checkpoint` file (a failed write
+    is logged as `SECURITY` and never fails the checkpoint). At start the server refuses a missing
+    or unreadable directory, publishes a catch-up anchor for the newest checkpoint and records
+    `system.audit_anchor_publication_enabled` once. A start or full verification that finds the
+    trail behind the newest anchor that authenticates, or a different event at that anchor's
+    head, reads `BROKEN`, and the server then refuses to checkpoint. So does an anchor signed under
+    the current key and a seal list the database does not hold (the database was restored to a copy
+    from before an `accept-loss` or `repair-row`). If the marker is in the trail and the directory holds no anchor, the verdict is
+    `BROKEN` ("anchor publication has been on since audit event #N") and nothing is published into
+    the empty directory until an anchor is copied back. An unreadable directory, or one where no
+    anchor authenticates, reads `not_proven`. Offline, `admin verify-audit --anchor-dir <dir>
+    --checkpoint-key-file <key>` checks the same directory with every server stopped. Not covered:
+    events written after the newest checkpoint; a snapshot that rolls back the directory together
+    with the database (same volume or whole host, A1.3 row 1); with a local directory per replica,
+    a rollback to a point between two replicas' newest anchors is caught only by the replica that
+    holds the newer one (A1.3 row 2); a pod-local directory is lost with the pod (A1.3 row 3;
+    on Helm, `audit.anchorPublication.enabled=true` gives the directory its own claim, which is off
+    by default); with the key unset, `admin validate --posture` says "audit anchor publication is off".
+  - Several replicas (ADR-127 Amendment 1 A1.3, ADR-129 §5.5): the admin commands run on one host
+    with every server stopped and do not fetch other hosts' files. With one shared directory (NFS,
+    RWX volume, or a sync job into one place) that host sees every anchor. With a local directory
+    per replica, copy each replica's directory to the host and pass every one with `--anchor-dir`;
+    the newest anchor of all counts (`TestAcceptLoss_AnchorDirs_TwoReplicaDirsNewestWins`). A set
+    that is not collected in full gives a lower reference, so a rollback to a point between two
+    replicas' newest anchors can go unnoticed, but it never causes a false refusal. A pod-local
+    path (Kubernetes `emptyDir`) holds nothing after a pod restart: use a persistent volume.
   - Proof: `TestRollbackProof_WholeSnapshotRestored_UndetectedOnBox_AnchorCatches` (offline and
     restarted-server verdicts `VALID`, the anchor taken after the snapshot point `BROKEN`),
     `TestRollbackProof_WholeSnapshotRestored_UnderRunningServer_Detected` and
@@ -159,11 +236,22 @@ The status of every runbook gap, with the command or test that proves it, is in
     `main`); run at `dc3955cea` with that PR's file they pass on both backends. `accept-loss
     --anchor-dir`: the `TestAcceptLoss_AnchorDir*` tests in `server/admin` on SQLite and
     PostgreSQL, and step 6 of `scripts/drills/accept-loss.sh` with `DRILL_BACKEND=postgres`.
+    The configured directory without a flag: `TestAcceptLoss_ConfiguredAnchorDir_*`,
+    `TestAdminRestore_ConfiguredAnchorDir_*` and
+    `TestRollbackRestore_ServerReadsBrokenUntilAcceptLoss` in `server/admin`, on SQLite and
+    PostgreSQL.
     `admin restore --anchor-dir`: `TestAdminRestore_Postgres_OlderThanNewestAnchor_Refused`,
     `TestAdminRestore_AnchorDir_MaxOfAllReferences`,
     `TestAdminRestore_AllowRollback_LeavesAnchorsAndPrintsAcceptLossHint` and
     `TestAdminRestore_AnchorDir_FailClosedCases` in `server/admin`, on SQLite and PostgreSQL; the
-    container drill leg is pending the e2e VM.
+    container drill leg is pending the e2e VM. Anchor publication:
+    `TestRollbackProof_WholeSnapshotRestored_DetectedWithAnchorDir`,
+    `TestRollbackProof_WholeSnapshotRestoredThenReplayed_DetectedWithAnchorDir`,
+    `TestAnchorRead_MarkerWithoutAnchors_Broken`, `TestAnchorEnable_PreExistingTrail_CatchUpAndMarkerOnce`
+    `TestAnchorPublish_FailureNeverFailsCheckpoint` and `TestAnchorDir_SnapshotRollback_Broken`
+    (the `--anchor-dir` reader) in `internal/auditverify`, on SQLite and PostgreSQL; the
+    `admin verify-audit --anchor-dir` command end to end:
+    `TestVerifyAudit_AnchorDir_WholeFileRollback_Broken` in `server/admin` (SQLite file).
 - **An older binary's `encryption rotate --confirm` still succeeds against a newer database.** The
   database's schema-epoch check stops an older server and `admin migrate`, but not the rotation
   command: a v0.96.x `keyorix-server admin encryption rotate --confirm` against a v0.97 database
@@ -224,6 +312,41 @@ The status of every runbook gap, with the command or test that proves it, is in
     tokens before you reactivate it.
   - Tracked: `internal/core/INVARIANTS.d/INV-CORE-account-state-revocation-errors-reported.md`
     ("Not covered"). Fix trigger: none set.
+- **An SSO-linked global administrator keeps local sign-in, so disabling them at the IdP does
+  not stop it.** Since JIT-OFFB-LOCAL-LOGIN-1 an account whose `external_id` is in the `sso:`
+  scheme (JIT-provisioned, or a native account claimed by a verified-email SSO sign-in) is
+  refused password, TOTP and passkey sign-in, unless it holds a global administrator role
+  (directly or through a group): that exception is the break-glass for an IdP outage (decision
+  NA-3 b). Disabling such an administrator at the IdP, or over SCIM (SCIM refuses `sso:`
+  accounts), does not stop their local sign-in.
+  - You see: a `SECURITY:` line at server startup naming each such administrator (`name (id N)`),
+    and the same list as a warning in `admin validate --posture`.
+  - Data or access: full administrator access until a Keyorix administrator suspends,
+    deactivates or deletes the account. Before JIT-OFFB-LOCAL-LOGIN-1 every claimed native
+    account kept its old password this way (verified 2026-12-08 on `main`).
+  - Workaround: suspend the administrator in Keyorix as part of the leaver process
+    (`keyorix user suspend --id <id>`; see
+    [CONFIGURATION.md, "Offboarding an SSO / JIT account"](../CONFIGURATION.md#offboarding-an-sso--jit-account)).
+  - Tracked: SCIM-7 in [scim-and-sso-accounts.md](../security/threat-models/scim-and-sso-accounts.md),
+    `internal/core/INVARIANTS.d/INV-CORE-sso-account-no-local-login.md`; design in
+    [jit-offboarding.md](../design/jit-offboarding.md) (§1 group 3, F3, NA-3 b). Fix trigger:
+    none set (the exception is by decision).
+- **Ending a user's session at the IdP does not end their Keyorix session.** Keyorix keeps no IdP
+  token or session id (only the `id_token` of the code exchange is read, without
+  `offline_access`) and has no back-channel logout, single logout or CAEP receiver. This holds for
+  OIDC and SAML, and for SCIM-managed and `sso:` accounts alike: a user who logs out at the IdP,
+  or whose IdP session an administrator kills, stays signed in to Keyorix.
+  - You see: nothing; the Keyorix session and any PAT keep working.
+  - Data or access: until the session expires or is refreshed past its ceiling. `session.absolute_ttl`
+    is unset by default, so by default a session refreshes indefinitely. For a SCIM-managed
+    account a SCIM deactivate or delete still ends it at once; for an `sso:` account only a
+    Keyorix administrator can.
+  - Workaround: set `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
+    yet) and disable leavers in Keyorix.
+  - Tracked: SCIM-7 and BACKLOG `JIT-OFFBOARDING-GAP`; design in
+    [jit-offboarding.md](../design/jit-offboarding.md) (§2a row E5; option (b) back-channel logout,
+    follow-up F4 `JIT-OFFB-BCL-1`, only if a pilot IdP sends it; the IdP-login-age bound F1
+    `JIT-OFFB-FRESHNESS-1` bounds sessions without an IdP signal). Fix trigger: none set.
 
 ## Brute-force protection
 

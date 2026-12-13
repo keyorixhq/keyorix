@@ -48,7 +48,7 @@ for the secrets it manages:
   cross-project (cross-tenant) operations are rejected when the caller is not
   authorised in the target project.
 - **Mecanismo de autenticación (op.acc.5, op.acc.6)** — short-lived session
-  tokens with a hard absolute-lifetime ceiling; a configurable password policy
+  tokens with an optional absolute-lifetime ceiling (`session.absolute_ttl`, off by default); a configurable password policy
   (length, complexity, common-password denylist, history, max-age); federated
   authentication for machine identities via **OIDC / Kubernetes-JWT** (signed,
   audience- and issuer-validated). **TOTP MFA (ADR-034) and phishing-resistant WebAuthn/passkeys (ADR-036) are shipped** — per-user opt-in second factors with two-step login + recovery codes; either satisfies a deployment-wide `security.require_mfa` mandate.
@@ -64,9 +64,13 @@ for the secrets it manages:
   outcome** — the core ENS *registro de actividad* requirement, with proportionate
   detail for higher categorías.
 - **Tamper-evidence (op.exp.10 — protección de los registros de actividad)** — a
-  SHA-256 **hash chain** over audit events makes any modification, deletion,
-  insertion, or reorder detectable (`GET /api/v1/audit/verify`), supporting
-  integridad/trazabilidad of the log itself.
+  SHA-256 **hash chain** over audit events makes a modification, deletion,
+  insertion, or reorder of a row still in the database detectable (`GET
+  /api/v1/audit/verify`), supporting integridad/trazabilidad of the log itself.
+  Against an actor who can write to the database, detection rests on signed
+  checkpoints (events since the last checkpoint are not covered) and on an
+  anchor held off the database host (off by default); see the scope note in
+  [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md).
 - **Actor attribution** including delegated actions (`impersonated_by`/
   `acting_as`), and **SIEM** export (Splunk / Datadog / webhook + pull export).
 

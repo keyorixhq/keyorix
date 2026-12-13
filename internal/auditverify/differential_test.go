@@ -339,6 +339,9 @@ func TestDifferential_RetentionGap_KeyAvailable(t *testing.T) {
 	f := newDiffFixture(t)
 	f.logEvents(5, 40*24*time.Hour) // old enough to be purged
 	f.logEvents(5, time.Hour)       // kept
+	// the first tick of a server with the key, as at start-up
+	_, _, err := f.core.WriteAuditCheckpoint(f.ctx)
+	require.NoError(t, err)
 
 	res, err := f.core.PurgeAuditLogs(f.ctx, core.AuditLogRetentionConfig{RetentionDays: 7})
 	require.NoError(t, err)

@@ -130,7 +130,11 @@ func readRepairOriginalArchive(r io.Reader, keep func(*models.AuditEvent)) error
 	if i < 0 {
 		return errors.New("the archive has no audit_events table")
 	}
-	tf, err := secretenv.OpenRegularNamed("staged audit_events table", filepath.Join(dir, filepath.FromSlash(m.Tables[i].TarName)))
+	path, err := backupfmt.StagedPath(dir, m.Tables[i].TarName)
+	if err != nil {
+		return err
+	}
+	tf, err := secretenv.OpenRegularNamed("staged audit_events table", path)
 	if err != nil {
 		return err
 	}

@@ -48,14 +48,19 @@
 // epoch-10 binary. The floor stays 3.
 // 11 -> 12 for the acme_cache table (ADR-126 PR-11): additive, never read or written by
 // an epoch-11 binary. The floor stays 3.
+// 12 -> 13 for sessions.second_factor, personal_access_tokens.parent_pat_id and
+// machine_identity_credentials.issued_by_credential_id (FIX-AUTHN-TAILS-1). An epoch-12
+// binary writes sessions with second_factor false, which the per-project MFA gate reads
+// as "no second factor" (refuses, the safe direction), and mints child tokens without a
+// parent link, which is the pre-change behaviour (no cap, no cascade). The floor stays 3.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is12_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 12 {
+func TestCurrentSchemaEpoch_Is13_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 13 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 12) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 13) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+

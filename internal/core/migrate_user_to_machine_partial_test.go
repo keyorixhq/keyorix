@@ -166,6 +166,9 @@ func newMigrateRealDBCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 		Email: "ci-bot@example.com", EmailFolded: "ci-bot@example.com",
 		AccountState: AccountActive, IsActive: true,
 	}).Error)
+	// The target project must exist and be live: the migration refuses to
+	// create an identity under a missing or deleted project.
+	require.NoError(t, db.Create(&models.Project{ID: 3, Name: "p3"}).Error)
 	fixed := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
 	return &KeyorixCore{storage: store.NewLocalStorage(db), now: func() time.Time { return fixed }}, db
 }

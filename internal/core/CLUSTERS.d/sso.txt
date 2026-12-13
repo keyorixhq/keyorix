@@ -3,3 +3,4 @@
 sso.go
 oidc.go
 oidc_aliases.go
+sso_local_login.go

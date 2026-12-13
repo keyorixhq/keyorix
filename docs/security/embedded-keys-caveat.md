@@ -10,16 +10,17 @@ instead of repeating it. What it means in practice:
   `no trusted keys configured for purpose`; `keyorix license install` refuses every token.
 - The mechanisms themselves are implemented and were proven offline with a build that
   embeds a test key: [`docs/operations/airgap-proof.md`](../operations/airgap-proof.md).
-- Only a build that embeds keys verifies. The airgap proof used a test key for this. What a
-  release will embed (key generation, custody, rotation), and how the keys reach the CLI
-  binary, is an open release decision tracked in #4889; the open product defects are listed
-  in the airgap proof.
+- Only a build that embeds keys verifies. The airgap proof used a test key for this. Custody
+  was decided on 2026-12-01 and the build now embeds the keys committed in `deploy/trust/`;
+  `make release` (the CLI and server tarballs) and the `v*` tag build of `server/Dockerfile`
+  (the `ghcr.io/keyorixhq/keyorix-server` image) both refuse to build without them
+  ([trust-key-custody.md](../operations/trust-key-custody.md)). The caveat holds until a
+  release is tagged with the production public keys committed, for the tarballs and the image.
 
 ## Removing it (the release that embeds keys)
 
 1. Delete this file.
 2. Delete every pointer to it: `rg -n "EMBEDDED-KEY-CAVEAT" docs` lists each one (each is a
    single line carrying that marker in an HTML comment).
-3. Update the "Open product defects" section of `docs/operations/airgap-proof.md` and
-   `docs/operations/incident-response.md` section 6, which state the same fact in their own
-   words.
+3. Update `docs/operations/incident-response.md` section 6, which states the same fact in its
+   own words.

@@ -92,6 +92,7 @@ type StoreHooks struct {
 	GetSessionByID                            func(next storage.Storage, ctx context.Context, id uint) (*models.Session, error)
 	GetStats                                  func(next storage.Storage, ctx context.Context) (*storage.StorageStats, error)
 	GetUser                                   func(next storage.Storage, ctx context.Context, id uint) (*models.User, error)
+	GetUserByEmail                            func(next storage.Storage, ctx context.Context, email string) (*models.User, error)
 	GetUserByUsername                         func(next storage.Storage, ctx context.Context, username string) (*models.User, error)
 	GetUserGroupRoleIDsAt                     func(next storage.Storage, ctx context.Context, userID uint, scope storage.Scope) ([]uint, error)
 	GetUserGroupsAt                           func(next storage.Storage, ctx context.Context, userID uint, scope storage.Scope) ([]*models.Group, error)
@@ -122,6 +123,7 @@ type StoreHooks struct {
 	ListSecretIDsAccessedSince                func(next storage.Storage, ctx context.Context, since time.Time) ([]uint, error)
 	ListSecrets                               func(next storage.Storage, ctx context.Context, filter *storage.SecretFilter) ([]*models.SecretNode, int64, error)
 	ListSessionTokenHashesForUser             func(next storage.Storage, ctx context.Context, userID uint) ([]string, error)
+	ListSharesByGroupsPage                    func(next storage.Storage, ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesByOwner                         func(next storage.Storage, ctx context.Context, ownerID uint, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesBySecret                        func(next storage.Storage, ctx context.Context, secretID uint, now time.Time) ([]*models.ShareRecord, error)
 	ListSharesByUser                          func(next storage.Storage, ctx context.Context, userID uint, now time.Time) ([]*models.ShareRecord, error)
@@ -130,6 +132,8 @@ type StoreHooks struct {
 	ListUsers                                 func(next storage.Storage, ctx context.Context, filter *storage.UserFilter) ([]*models.User, int64, error)
 	ListWebAuthnCredentials                   func(next storage.Storage, ctx context.Context, userID uint) ([]*models.WebAuthnCredential, error)
 	LockMachineIdentityForUpdate              func(next storage.Storage, ctx context.Context, id uint) (*models.MachineIdentity, error)
+	GetPersonalAccessTokenByID                func(next storage.Storage, ctx context.Context, id uint) (*models.PersonalAccessToken, error)
+	GetMachineIdentityCredentialByHash        func(next storage.Storage, ctx context.Context, hash string) (*models.MachineIdentityCredential, error)
 	LockNamedKeyInTx                          func(next storage.Storage, ctx context.Context, lockKey string) error
 	LockUserForUpdate                         func(next storage.Storage, ctx context.Context, id uint) (*models.User, error)
 	LogAuditEvent                             func(next storage.Storage, ctx context.Context, event *models.AuditEvent) error
@@ -156,6 +160,7 @@ type StoreHooks struct {
 	RoleSetHasPermission                      func(next storage.Storage, ctx context.Context, roleIDs []uint, permission string) (bool, error)
 	RotateSession                             func(next storage.Storage, ctx context.Context, oldID uint, newSession *models.Session, now time.Time) (*models.Session, bool, error)
 	SetAccountState                           func(next storage.Storage, ctx context.Context, id uint, state string, updatedAt time.Time) error
+	SetAccountStateIfMatches                  func(next storage.Storage, ctx context.Context, id uint, fromState string, toState string, updatedAt time.Time) (bool, error)
 	SetSecretTags                             func(next storage.Storage, ctx context.Context, secretID uint, tagNames []string) error
 	SetSystemMetadata                         func(next storage.Storage, ctx context.Context, key string, value string) error
 	SetUserMFAEnabled                         func(next storage.Storage, ctx context.Context, userID uint, enabled bool) error

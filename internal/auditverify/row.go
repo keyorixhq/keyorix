@@ -24,4 +24,11 @@ type AuditEventRow struct {
 	ActorType      string
 	PrevHash       string
 	EntryHash      string
+
+	// nullColumn names the first non-nullable column (text, event_time,
+	// impersonation) the row holds as NULL, read as its zero value; "" when
+	// none. The server never writes NULL there into a row it hashes, so on a
+	// chained row it is tamper evidence (walkChain); a legacy row from before
+	// the chain began may carry it in columns added by later migrations.
+	nullColumn string
 }

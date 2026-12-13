@@ -31,12 +31,12 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/keyorixhq/keyorix/pkg/releasever"
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
@@ -57,8 +57,9 @@ const maxManifestBytes = 4 << 20 // 4 MiB
 // finite ceiling rather than "whatever the archive claims."
 const maxComponentBytes = 2 << 30 // 2 GiB
 
-// maxComponentEntries caps the number of tar entries streamBundleComponents will iterate —
-// matched, unlisted, or non-regular — before refusing the archive outright. A real bundle's
+// maxComponentEntries caps the number of tar entries streamBundleComponents will iterate
+// before refusing the archive outright (a non-regular or unlisted entry is refused on sight,
+// so in practice the cap bounds a manifest that pins too many components). A real bundle's
 // entry count is 2 (manifest+sig) plus the pinned component count from its own size-bounded
 // manifest — realistically dozens; 1000 is a generous ceiling above any legitimate release
 // while bounding a pathological archive's total iteration cost.
@@ -87,12 +88,36 @@ var (
 	ErrNotUpgrade = errors.New("bundle: version is not an upgrade over the installed version")
 	// ErrUpgradeSkipped means the installed version is older than the bundle's min_upgrade_from.
 	ErrUpgradeSkipped = errors.New("bundle: installed version is below the bundle's minimum upgrade-from")
+	// ErrPrereleaseOverFinal means a pre-release bundle was offered over an installed final
+	// release. It wraps ErrNotUpgrade.
+	ErrPrereleaseOverFinal = fmt.Errorf("%w: a pre-release bundle never replaces an installed final release; import a final release bundle instead", ErrNotUpgrade)
 	// ErrEntryTooLarge means a tar entry declared a size exceeding the configured cap.
 	ErrEntryTooLarge = errors.New("bundle: tar entry declares a size exceeding the maximum allowed")
 	// ErrTooManyEntries means the archive contained more tar entries than the configured cap.
 	ErrTooManyEntries = errors.New("bundle: archive contains more tar entries than allowed")
 	// ErrDuplicateComponent means a component entry appeared more than once in the archive.
 	ErrDuplicateComponent = errors.New("bundle: duplicate component entry")
+	// ErrNonRegularEntry means the archive carried an entry that is not a regular file
+	// (a directory, symlink, hardlink, device, FIFO, global header, ...). The signed manifest
+	// pins only regular files, so such an entry is unsigned content and is refused.
+	ErrNonRegularEntry = errors.New("bundle: archive entry is not a regular file listed in the manifest")
+	// ErrBelowReplayFloor means the bundle's version is older than the import's replay floor
+	// (the version of the running binary), so it may be a replayed old release.
+	ErrBelowReplayFloor = errors.New("bundle: version is older than the version of this binary (possible replay of an old release)")
+	// ErrPreviousManifest means destDir holds a previous import whose signed manifest record
+	// is missing, unverifiable or disagrees with the installed-version marker, so the files
+	// that import left behind cannot be identified safely.
+	ErrPreviousManifest = errors.New("bundle: the previous import's signed manifest record at the destination cannot be verified")
+	// ErrAfterCommit means every component was verified and the destination was already
+	// changed when a step failed: moving the components into place (some may have moved),
+	// stale-file removal, the manifest record, the installed-version marker or the external
+	// install record. Re-running the same import completes it; when the error also matches
+	// ErrExternalRecordWrite, the re-run needs the reset acknowledged.
+	ErrAfterCommit = errors.New("bundle: the destination was changed but the import could not be completed")
+	// ErrExternalRecordWrite means the external install-state record could not be written
+	// after the installed-version marker already named the new version. The two now
+	// disagree, so the re-run of the same import must acknowledge the reset.
+	ErrExternalRecordWrite = errors.New("bundle: the external install-state record could not be updated")
 )
 
 // Component pins one file in the bundle by its digest and size. Path is a clean,
@@ -146,7 +171,8 @@ func cleanComponentPath(p string) (string, error) {
 	if isUnsafeCleanComponentPath(clean) {
 		return "", fmt.Errorf("bundle: component path escapes the bundle: %q", p)
 	}
-	if clean == manifestName || clean == sigName || strings.HasPrefix(clean, stageDirPrefix) {
+	if clean == manifestName || clean == sigName || clean == installedVersionMarker ||
+		strings.HasPrefix(clean, manifestRecordName) || strings.HasPrefix(clean, stageDirPrefix) {
 		return "", fmt.Errorf("bundle: component path %q collides with a reserved name", p)
 	}
 	return clean, nil
@@ -327,7 +353,10 @@ func Verify(r io.Reader, reg *trust.KeyRegistry) (*Manifest, error) {
 // the archive tail verified, so a refusal at any point (digest mismatch, unlisted or missing
 // component, damaged tail) leaves destDir exactly as it was. installedVersion enforces
 // no-downgrade / min_upgrade_from *before* any component is written. Re-running it
-// overwrites identical verified content, so import is idempotent.
+// overwrites identical verified content, so import is idempotent. After the move it removes
+// the files the previous import's signed manifest record listed and this manifest does not
+// (removeStaleFiles), and refuses up front when that record cannot be verified
+// (ErrPreviousManifest). It applies no replay floor; see Import.
 func Extract(r io.Reader, reg *trust.KeyRegistry, destDir, installedVersion string) (*Manifest, error) {
 	return process(r, reg, &extractOpts{destDir: destDir, installedVersion: installedVersion})
 }
@@ -347,6 +376,11 @@ type extractOpts struct {
 	destDir           string
 	installedVersion  string
 	resetAcknowledged bool
+	// replayFloor and allowBelowFloor carry ImportOptions.ReplayFloor/AllowBelowReplayFloor.
+	replayFloor     string
+	allowBelowFloor bool
+	// result, when non-nil, receives what the import did beyond staging (see ImportResult).
+	result *ImportResult
 }
 
 // process is the single streaming pass shared by Verify and Extract. It reads the manifest
@@ -388,6 +422,12 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 	if err := validateAndPrepareExtract(opts, &m); err != nil {
 		return nil, err
 	}
+	// A previous import's signed manifest names the files it staged; it is verified here,
+	// before anything is written, so an unverifiable record refuses the import up front.
+	previous, err := loadPreviousManifest(opts, reg, manifestBytes)
+	if err != nil {
+		return nil, err
+	}
 
 	// Components are written into a private stage directory inside destDir, never into their
 	// final place: destDir only changes once EVERY component, the archive tail and the
@@ -417,13 +457,29 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 	// reality without the operator having to pass --installed-version.
 	if opts != nil {
 		if err := commitStaged(stage, opts.destDir, &m); err != nil {
-			return nil, err
+			// Some components may already have moved; the old marker and record are
+			// untouched, so the same import can simply be run again.
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
+		}
+		// From here the components are in place: a failure is ErrAfterCommit, and re-running
+		// the same import finishes the job. Stale files go before the records advance, so an
+		// interrupted removal leaves the old marker and record to redo it from; a crash between
+		// the record and the marker is recognised by loadPreviousManifest.
+		removed, kept, err := removeStaleFiles(opts.destDir, previous, &m)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
+		}
+		if opts.result != nil {
+			opts.result.StaleRemoved, opts.result.StaleKept = removed, kept
+		}
+		if err := writeManifestRecord(opts.destDir, manifestBytes, sig); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
 		}
 		if err := writeInstalledVersion(opts.destDir, m.Version); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
 		}
 		if err := writeExternalInstallState(opts.destDir, m.Version); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w: %w", ErrAfterCommit, ErrExternalRecordWrite, err)
 		}
 	}
 	return &m, nil
@@ -482,6 +538,23 @@ func validateAndPrepareExtract(opts *extractOpts, m *Manifest) error {
 	if strings.TrimSpace(opts.destDir) == "" {
 		return fmt.Errorf("bundle: extract destination is required")
 	}
+	// The replay floor does not depend on any install state, so resetting that state
+	// (--reset-install-state, KEYORIX_BUNDLE_STATE_DIR=-, a new destDir) cannot bypass it.
+	below, err := m.BelowReplayFloor(opts.replayFloor)
+	if err != nil {
+		return err
+	}
+	if opts.result != nil {
+		opts.result.BundleVersion = m.Version
+	}
+	if below {
+		if !opts.allowBelowFloor {
+			return fmt.Errorf("%w: bundle %s < %s", ErrBelowReplayFloor, m.Version, opts.replayFloor)
+		}
+		if opts.result != nil {
+			opts.result.ReplayFloorOverridden = true
+		}
+	}
 	installed, idempotent, err := resolveIdempotentInstall(opts, m)
 	if err != nil {
 		return err
@@ -534,7 +607,7 @@ func streamBundleComponents(tr *tar.Reader, pinned map[string]Component, dest st
 			return fmt.Errorf("%w: more than %d entries", ErrTooManyEntries, maxComponentEntries)
 		}
 		if hdr.Typeflag != tar.TypeReg {
-			continue
+			return fmt.Errorf("%w: %q is a %s entry", ErrNonRegularEntry, hdr.Name, tarEntryKind(hdr.Typeflag))
 		}
 		if hdr.Size > maxComponentBytes {
 			return fmt.Errorf("%w: %s declares %d bytes (max %d)", ErrEntryTooLarge, hdr.Name, hdr.Size, int64(maxComponentBytes))
@@ -809,6 +882,9 @@ func (m *Manifest) CheckUpgrade(installed string) error {
 	if cmp <= 0 {
 		return fmt.Errorf("%w: bundle %s <= installed %s", ErrNotUpgrade, m.Version, installed)
 	}
+	if err := refusePrereleaseOverFinal(m.Version, installed); err != nil {
+		return err
+	}
 	if m.MinUpgradeFrom != "" {
 		floor, err := compareVersions(installed, m.MinUpgradeFrom)
 		if err != nil {
@@ -817,6 +893,24 @@ func (m *Manifest) CheckUpgrade(installed string) error {
 		if floor < 0 {
 			return fmt.Errorf("%w: installed %s < required %s", ErrUpgradeSkipped, installed, m.MinUpgradeFrom)
 		}
+	}
+	return nil
+}
+
+// refusePrereleaseOverFinal keeps a stable install on final releases: a pre-release
+// bundle never replaces an installed final release, even of a higher number. A fresh
+// install, or a host already running a pre-release, may take a pre-release.
+func refusePrereleaseOverFinal(bundle, installed string) error {
+	b, err := parseVersion(bundle)
+	if err != nil {
+		return err
+	}
+	in, err := parseVersion(installed)
+	if err != nil {
+		return err
+	}
+	if b.IsPrerelease() && !in.IsPrerelease() {
+		return fmt.Errorf("%w: bundle %s, installed %s", ErrPrereleaseOverFinal, bundle, installed)
 	}
 	return nil
 }
@@ -841,47 +935,15 @@ func readNamedEntry(tr *tar.Reader, want string) ([]byte, error) {
 	return b, nil
 }
 
-// parseVersion accepts a "vX.Y.Z" (or "X.Y.Z") release version, ignoring any pre-release
-// or build metadata, and returns its numeric components.
-func parseVersion(v string) ([3]int, error) {
-	var out [3]int
-	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if i := strings.IndexAny(s, "-+"); i >= 0 {
-		s = s[:i]
-	}
-	parts := strings.Split(s, ".")
-	if len(parts) != 3 {
-		return out, fmt.Errorf("not a vMAJOR.MINOR.PATCH version")
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, fmt.Errorf("invalid version component %q", p)
-		}
-		out[i] = n
-	}
-	return out, nil
+// parseVersion accepts a "vX.Y.Z[-PRERELEASE][+BUILD]" (or unprefixed) release version.
+func parseVersion(v string) (releasever.Version, error) {
+	return releasever.Parse(v)
 }
 
-// compareVersions returns -1, 0, or 1 for a<b, a==b, a>b over vX.Y.Z versions.
+// compareVersions returns -1, 0, or 1 for a<b, a==b, a>b by SemVer 2.0.0 precedence, so a
+// pre-release orders below the final release of the same number (releasever.Compare).
 func compareVersions(a, b string) (int, error) {
-	pa, err := parseVersion(a)
-	if err != nil {
-		return 0, err
-	}
-	pb, err := parseVersion(b)
-	if err != nil {
-		return 0, err
-	}
-	for i := range 3 {
-		if pa[i] != pb[i] {
-			if pa[i] < pb[i] {
-				return -1, nil
-			}
-			return 1, nil
-		}
-	}
-	return 0, nil
+	return releasever.CompareStrings(a, b)
 }
 
 // --- minimal local file-safety helpers ---

@@ -1,10 +1,10 @@
 diff --git a/internal/connect/vault.go b/internal/connect/vault.go
-index a589ab7686..7589f33d26 100644
+index a89275b7c..faa24b6b2 100644
 --- a/internal/connect/vault.go
 +++ b/internal/connect/vault.go
 @@ -127,7 +127,7 @@ func (c *VaultConnector) CheckTokenTTL(ctx context.Context) (ttlSeconds int, ren
  		// no body text; the status line is not repeated here.
- 		return 0, false, fmt.Errorf("vault: token lookup read failed: %w", netutil.RedactErrorURLs(err))
+ 		return 0, false, fmt.Errorf("vault: token lookup read failed: %w", netutil.SafeTransportError(err))
  	}
 -	if resp.StatusCode != http.StatusOK {
 +	if false && resp.StatusCode != http.StatusOK {

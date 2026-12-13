@@ -357,6 +357,7 @@ func TestResolveAccessRequest_BadGrantTTL_S13(t *testing.T) {
 
 func TestResolveAccessRequest_NotFound_S13(t *testing.T) {
 	cs := freshCoreS12(t)
+	ensureActiveActorUser(t, cs.Storage(), 1) // withUserCtx's user acts through core (#4159, #5307: reject checks it too)
 	h := NewCatalogHandler(cs)
 
 	req := withChiParams(

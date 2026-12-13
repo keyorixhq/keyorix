@@ -3794,7 +3794,7 @@ export interface paths {
         };
         /**
          * Get user roles
-         * @description Return all roles assigned to the specified user.
+         * @description Return the roles directly assigned to the specified user, one entry per (role, scope) grant: a role held globally and in a project is listed twice, with different project_id.
          */
         get: operations["getUserRolesForUser"];
         /**
@@ -3867,6 +3867,86 @@ export interface paths {
          * @description Suspend all non-admin users whose last login (or account creation, if they have never logged in) is older than inactive_days days. dry_run evaluates without making changes. Requires system.write (deployment-wide sweep, not a resource-scoped users.* permission). Added for ADR-108 PR 6 (thin CLI `user suspend-inactive`) -- was already a live route (adminJobsHandler.SuspendInactiveUsers, router.go), just undocumented in this spec until now.
          */
         post: operations["suspendInactiveUsers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs/purge-audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Purge audit events older than a retention window
+         * @description Deletes audit events older than retention_days days (cutoff = now minus retention_days, UTC) and writes a `system.audit_purge` audit event naming the caller. When the purge reaches into the hash-chained region it records a re-anchor in the same transaction. retention_days must be at least 7; a smaller value (or a missing one) is a 400 whose message is the generic "an internal error occurred" text, not the reason. A body that is not valid JSON for the request schema is a 400 "invalid request body". A deployment-wide legal hold makes the purge refuse; that refusal, like any storage failure, is a 500 with the same generic message (the detail is only in the server log). Requires system.write (deletes audit data, so it is not on the alerts.write gate the notification jobs use).
+         */
+        post: operations["purgeAuditLogs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/license/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Evaluated license status
+         * @description The freshly evaluated entitlement. Never fails on license state: an absent or degraded license reports the community baseline. Requires system.read.
+         */
+        get: operations["getLicenseStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compliance/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List compliance posture snapshots
+         * @description Daily compliance posture snapshots, newest snapshot_date first. limit caps the number returned (0 or absent means the default; the server clamps it to its page-size maximum). Requires audit.read.
+         */
+        get: operations["listComplianceSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/scheduler-metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scheduler and audit-verification metrics (authenticated)
+         * @description Prometheus text exposition of the scheduler timing gauges and the other authenticated-only metrics (audit-verification timestamps and failure flags), kept off the unauthenticated /metrics endpoint. The body is not a JSON envelope. Requires system.write.
+         */
+        get: operations["getSchedulerMetrics"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4065,6 +4145,26 @@ export interface paths {
          * @description The share grants made TO a group (as opposed to GET /groups/{id}/shared-secrets' resolved-secrets view). Requires secrets.read (global or at the group's shares' scope).
          */
         get: operations["listGroupShares"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/shared-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List secrets shared with a group
+         * @description The live secrets currently shared with a group (the "what can this group reach" view), as opposed to GET /groups/{id}/shares' share grants. Requires secrets.read (global or at the group's shares' scope).
+         */
+        get: operations["listGroupSharedSecrets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6103,10 +6203,14 @@ export interface components {
              */
             expires_at?: string;
         };
-        /** @description A minimal role reference (id, name only) -- GET /api/v1/users/{id}/roles's shape. */
+        /** @description A minimal role reference -- GET /api/v1/users/{id}/roles's shape. That route also sets project_id and environment_id (one entry per grant); other routes returning RoleRef leave them out. */
         RoleRef: {
             id?: number;
             name?: string;
+            /** @description GET /users/{id}/roles only: project the grant applies to; 0 = not project-scoped (global when environment_id is also 0). */
+            project_id?: number;
+            /** @description GET /users/{id}/roles only: environment the grant applies to; 0 = not environment-scoped. */
+            environment_id?: number;
         };
         /** @description A role (internal/storage/models.Role), via the handler-level roleWire type (server/http/handlers/rbac_wire.go) -- fixed from the previous bare-Go-field-name leak as part of the API-hygiene casing campaign. */
         Role: {
@@ -8545,6 +8649,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
@@ -11643,6 +11748,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             /** @description Retryable refusal with a `Retry-After` header (seconds); the body's `error` says which. `audit_unavailable`: the audit row of an enable, a change of the spec or a backend bind could not be recorded, so nothing was changed (see the AuditUnavailable response). Clearing an existing backend binding is never refused for this reason: it is applied and its audit row is owed. `storage_unavailable`: a read the request needed failed. Branch on `error`, not on `message`. */
             503: {
@@ -13337,7 +13443,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope `data.roles[]` with id, name. */
+            /** @description Envelope `data.roles[]` with id, name, project_id, environment_id (0 = global). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13384,6 +13490,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             503: components["responses"]["Error"];
@@ -13486,6 +13593,116 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    purgeAuditLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Keep events newer than this many days; must be >= 7. */
+                    retention_days: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Purge completed (deleted_count is 0 when nothing was old enough). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                        data: {
+                            /**
+                             * Format: int64
+                             * @description Number of audit events deleted.
+                             */
+                            deleted_count: number;
+                            /**
+                             * Format: date-time
+                             * @description Events older than this instant were eligible for deletion.
+                             */
+                            cutoff_time: string;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+        };
+    };
+    getLicenseStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `data` is {state, licensee, plan, features (array, empty when none), grants (boolean), expires_at, max_seats, reason}; licensee, plan, expires_at, max_seats and reason are omitted when empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    listComplianceSnapshots: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of snapshots to return; a negative or non-numeric value is a 400. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `data` is an array of snapshots: {ID, total_controls, passed_controls, failed_controls, degraded_controls, snapshot_date (UTC midnight), created_at}. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+        };
+    };
+    getSchedulerMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Prometheus text exposition format (not a JSON envelope). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
@@ -13875,7 +14092,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope `{data, message}`. `data.shares` is the share records array. */
+            /** @description Envelope `{data, message}`. `data.shares` is the share records array. `data.truncated` is present (true) only when the group has more shares than one storage fetch returns: the list is then incomplete. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13884,6 +14101,39 @@ export interface operations {
                     "application/json": {
                         data?: {
                             shares?: components["schemas"]["Share"][];
+                            /** @description Present (true) only when the list was cut at the server's cap; absent otherwise. */
+                            truncated?: boolean;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listGroupSharedSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `{data, message}`. `data.secrets` is the shared secret nodes array. `data.truncated` is present (true) only when the group has more shares than one storage fetch returns: the list is then incomplete. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: {
+                            secrets?: components["schemas"]["Secret"][];
+                            /** @description Present (true) only when the list was cut at the server's cap; absent otherwise. */
+                            truncated?: boolean;
                         };
                     };
                 };

@@ -185,6 +185,7 @@ func runScaleMove(t *testing.T, from, to, pgBase string, mult int) scaleMove {
 
 	// --- backup leg
 	src.enter(t)
+	serveFirstAuditTick(t, src.cfg)
 	archive := filepath.Join(t.TempDir(), "scale-backup.tar.gz")
 	backupOutput = archive
 	backupExclusive = false

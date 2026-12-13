@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/keyorixhq/keyorix/internal/acmecert"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/privateca"
 	"github.com/keyorixhq/keyorix/internal/servercert"
@@ -37,10 +38,18 @@ var (
 	migrateBYOBundle         string
 	migrateRootKey           string
 	migrateRootKeyExportPath string
+	migrateACMEEmail         string
+	migrateACMEDirectory     string
+	migrateACMEEABKeyID      string
+	migrateACMEEABHMACKey    string
 )
 
+// migrateAirgap reports the air-gapped build; a variable so a test can stand
+// in for it.
+var migrateAirgap = config.IsAirgapProfile
+
 var tlsMigrateCmd = &cobra.Command{
-	Use:   "migrate --to private-ca|byo|proxy",
+	Use:   "migrate --to private-ca|byo|proxy|acme",
 	Short: "Move the server to another certificate source (dry run unless --apply)",
 	Long: `Writes server.certificates for another certificate source and prints what
 every client must do. Without --apply it only prints the plan.
@@ -57,13 +66,23 @@ every client must do. Without --apply it only prints the plan.
                    must list it; the server then answers cleartext only to those
                    peers and loopback.
 
-acme is refused: this build does not serve it yet (ADR-126 PR-11).
+  --to acme        a public domain (ADR-126 2.6): the server obtains its
+                   certificate from Let's Encrypt, or from --acme-directory-url
+                   (an internal ACME CA), at the next start; both listeners get
+                   tls.enabled. --name must list only DNS names the CA can
+                   validate (no IP address, localhost or single-label name).
+                   Optional --acme-email, and --acme-eab-key-id-file with
+                   --acme-eab-hmac-key-file for a CA that requires external
+                   account binding. Clients of a public CA need nothing new;
+                   with an internal ACME CA every client trusts its root once.
+                   The air-gapped build refuses a public ACME directory.
 
 --name (repeatable) sets server.certificates.names; the default is the names
 already configured. A plan the next start would refuse is refused here: a
 listener serving cleartext on a network address outside proxy, a network bind
 whose names are all loopback, proxy without trusted_proxies, a byo certificate
-that does not cover the names. The existing certificate files (for example
+that does not cover the names, acme without storage encryption (the ACME keys
+are sealed in the database) or with names an ACME CA cannot validate. The existing certificate files (for example
 certs/server.crt from admin init) are never deleted.
 
 --apply takes the step-up of the other admin key commands (this tree's
@@ -78,7 +97,7 @@ Exit codes: 0 on success (or a plan that would apply), 1 on any refusal.`,
 
 func init() {
 	f := tlsMigrateCmd.Flags()
-	f.StringVar(&migrateTo, "to", "", "The new source: private-ca, byo or proxy (required)")
+	f.StringVar(&migrateTo, "to", "", "The new source: private-ca, byo, proxy or acme (required)")
 	f.BoolVar(&migrateApply, "apply", false, "Write the change (default: print the plan only)")
 	f.StringArrayVar(&migrateNames, "name", nil, "A DNS name or IP clients use (repeatable; default: the configured names)")
 	f.StringVar(&migrateBYOCert, "byo-cert-file", "", "byo: the certificate chain file")
@@ -86,6 +105,10 @@ func init() {
 	f.StringVar(&migrateBYOBundle, "byo-ca-bundle-file", "", "byo: the CA certificates to verify against (default: the system store)")
 	f.StringVar(&migrateRootKey, "root-key", "", "private-ca: export (default) or discard")
 	f.StringVar(&migrateRootKeyExportPath, "root-key-export-path", "", "private-ca with root-key export: where the first start writes the encrypted root key")
+	f.StringVar(&migrateACMEEmail, "acme-email", "", "acme: contact e-mail registered with the ACME CA")
+	f.StringVar(&migrateACMEDirectory, "acme-directory-url", "", "acme: the ACME directory of an internal CA (default: Let's Encrypt)")
+	f.StringVar(&migrateACMEEABKeyID, "acme-eab-key-id-file", "", "acme: file holding the external account binding key id")
+	f.StringVar(&migrateACMEEABHMACKey, "acme-eab-hmac-key-file", "", "acme: file holding the external account binding HMAC key (0600)")
 	tlsCmd.AddCommand(tlsMigrateCmd)
 }
 
@@ -132,21 +155,20 @@ func planMigration(cfg *config.Config) (*migrationPlan, error) {
 	}
 	to := migrateTo
 	switch to {
-	case config.CertSourcePrivateCA, config.CertSourceBYO, config.CertSourceProxy:
-	case config.CertSourceACME:
-		return nil, errors.New("--to acme: this build does not serve source acme yet (ADR-126 PR-11); keep the current source")
+	case config.CertSourcePrivateCA, config.CertSourceBYO, config.CertSourceProxy, config.CertSourceACME:
 	case "":
-		return nil, errors.New("--to is required: private-ca, byo or proxy")
+		return nil, errors.New("--to is required: private-ca, byo, proxy or acme")
 	default:
-		return nil, fmt.Errorf("--to %q is not a certificate source: use private-ca, byo or proxy", to)
+		return nil, fmt.Errorf("--to %q is not a certificate source: use private-ca, byo, proxy or acme", to)
 	}
 	if to == cfg.Server.Certificates.Source {
 		return nil, fmt.Errorf("server.certificates.source is already %s", to)
 	}
 	byoSet := migrateBYOCert != "" || migrateBYOKey != "" || migrateBYOBundle != ""
 	caSet := migrateRootKey != "" || migrateRootKeyExportPath != ""
-	if byoSet && to != config.CertSourceBYO || caSet && to != config.CertSourcePrivateCA {
-		return nil, fmt.Errorf("the --byo-* flags go with --to byo and the --root-key* flags with --to private-ca")
+	acmeSet := migrateACMEEmail != "" || migrateACMEDirectory != "" || migrateACMEEABKeyID != "" || migrateACMEEABHMACKey != ""
+	if byoSet && to != config.CertSourceBYO || caSet && to != config.CertSourcePrivateCA || acmeSet && to != config.CertSourceACME {
+		return nil, fmt.Errorf("the --byo-* flags go with --to byo, the --root-key* flags with --to private-ca and the --acme-* flags with --to acme")
 	}
 	names := cfg.Server.Certificates.Names
 	if len(migrateNames) > 0 {
@@ -162,22 +184,22 @@ func planMigration(cfg *config.Config) (*migrationPlan, error) {
 		if b.PrivateCA.EffectiveRootKey() == config.CertRootKeyExport && b.PrivateCA.RootKeyExportPath == "" {
 			return nil, errors.New("--to private-ca with root key export (the default) needs --root-key-export-path: a new file on removable media where the first start writes the encrypted root key (or --root-key discard)")
 		}
-		// Both listeners serve the CA's certificate (ADR-126 2.1).
-		for _, l := range []struct {
-			key  string
-			inst *config.ServerInstanceConfig
-		}{{"http", &cand.Server.HTTP}, {"grpc", &cand.Server.GRPC}} {
-			if l.inst.Enabled && !l.inst.TLS.Enabled {
-				l.inst.TLS.Enabled = true
-				fields["server."+l.key+".tls.enabled"] = true
-			}
-		}
+		enableListenerTLS(&cand, fields)
 		var err error
 		if reuse, err = requireNoOtherCA(cfg, b.Names); err != nil {
 			return nil, err
 		}
 	case config.CertSourceBYO:
 		b.BYO = config.BYOCertConfig{CertFile: migrateBYOCert, KeyFile: migrateBYOKey, CABundleFile: migrateBYOBundle}
+	case config.CertSourceACME:
+		b.ACME = config.ACMECertConfig{
+			DirectoryURL: strings.TrimSpace(migrateACMEDirectory), Email: strings.TrimSpace(migrateACMEEmail),
+			EABKeyIDFile: migrateACMEEABKeyID, EABHMACKeyFile: migrateACMEEABHMACKey,
+		}
+		if err := planACME(cfg, b); err != nil {
+			return nil, err
+		}
+		enableListenerTLS(&cand, fields)
 	}
 	cand.Server.Certificates = b
 	if err := config.ValidateCertificates(&cand); err != nil {
@@ -196,6 +218,39 @@ func planMigration(cfg *config.Config) (*migrationPlan, error) {
 	}
 	fields["server.certificates"] = b
 	return &migrationPlan{from: from, block: b, fields: fields, reuseRoot: reuse}, nil
+}
+
+// enableListenerTLS turns TLS on for every enabled listener of cand: under
+// private-ca and acme both serve the source's certificate (ADR-126 2.1).
+func enableListenerTLS(cand *config.Config, fields map[string]any) {
+	for _, l := range []struct {
+		key  string
+		inst *config.ServerInstanceConfig
+	}{{"http", &cand.Server.HTTP}, {"grpc", &cand.Server.GRPC}} {
+		if l.inst.Enabled && !l.inst.TLS.Enabled {
+			l.inst.TLS.Enabled = true
+			fields["server."+l.key+".tls.enabled"] = true
+		}
+	}
+}
+
+// planACME refuses an acme block the next start would refuse before the
+// listeners are judged: names an ACME CA cannot validate, a public directory
+// in the air-gapped build, a malformed e-mail or directory URL, an external
+// account binding that does not load (runACME/acmecert.New read it at start),
+// and storage without encryption (runACME refuses it: the ACME account and
+// certificate keys are sealed in the database).
+func planACME(cfg *config.Config, b config.CertificatesConfig) error {
+	if err := config.CheckACMEChoice(b.Names, b.ACME, migrateAirgap()); err != nil {
+		return err
+	}
+	if _, err := acmecert.LoadEAB(b.ACME); err != nil {
+		return err
+	}
+	if !cfg.Storage.Encryption.Enabled {
+		return errors.New("source acme keeps its account and certificate keys encrypted in the database and needs encryption enabled (storage.encryption.enabled: true)")
+	}
+	return nil
 }
 
 // requireNoOtherCA refuses private-ca when the database already holds a CA for
@@ -263,5 +318,24 @@ func printMigrationPlan(w io.Writer, cfg *config.Config, p *migrationPlan) {
 		pr("Clients: those that trust your organisation's CA need nothing new; a CLI that does not, sets ca_file to that CA (keyorix --ca-file <org-ca.pem> login).")
 	case config.CertSourceProxy:
 		pr("Clients: they connect through the proxy and trust its certificate; the server answers cleartext only to %s and loopback.", strings.Join(cfg.Server.HTTP.TrustedProxies, ", "))
+	case config.CertSourceACME:
+		printACMEPlan(pr, cfg, p.block.ACME)
 	}
+}
+
+// printACMEPlan says how the next start obtains the ACME certificate and what
+// clients must trust.
+func printACMEPlan(pr func(string, ...any), cfg *config.Config, a config.ACMECertConfig) {
+	host := a.ACMEDirectoryHost()
+	if acmecert.ChallengeFor(cfg.Server.HTTP.Port) == acmecert.ChallengeTLSALPN {
+		pr("Certificate: the next start obtains it from %s, which validates TLS-ALPN-01 on the HTTPS listener (port 443): the names must resolve to this server and port 443 must reach it.", host)
+	} else {
+		pr("Certificate: the next start obtains it from %s, which validates HTTP-01 on port 80 (the HTTPS listener is on port %s): the names must resolve to this server and port 80 must reach it.", host, cfg.Server.HTTP.Port)
+	}
+	pr("Until a certificate is obtained, HTTPS handshakes fail: Keyorix never serves a self-signed certificate in its place (see `keyorix-server admin tls status` and the server log).")
+	if a.DirectoryURL == "" {
+		pr("Clients: the certificate chains to Let's Encrypt, which the system trust stores already hold, so clients need nothing new; a CLI whose ca_file names the old certificate or CA (a ca_file replaces the system roots) runs keyorix config unset ca_file.")
+		return
+	}
+	pr("Clients: the certificate chains to the root of the ACME CA at %s: every client trusts that root once; a CLI sets ca_file to it (keyorix --ca-file <acme-ca-root.pem> login).", host)
 }

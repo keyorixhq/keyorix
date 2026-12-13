@@ -184,7 +184,7 @@ func TestRunUserDelete_ForceSkipsConfirm(t *testing.T) {
 	}))
 	defer srv.Close()
 	setUserCreds(t, srv)
-	userDeleteID, userDeleteForce, userDeleteBy = 9, true, "admin@example.com"
+	userDeleteID, userDeleteForce = 9, true
 
 	out := captureStdout(t, func() {
 		if err := runUserDelete(userDeleteCmd, nil); err != nil {
@@ -242,7 +242,7 @@ func TestRunUserRevokeSessions_ZeroCase(t *testing.T) {
 	}))
 	defer srv.Close()
 	setUserCreds(t, srv)
-	userRevokeSessionsID, userRevokeSessionsBy = 9, "admin@example.com"
+	userRevokeSessionsID = 9
 
 	out := captureStdout(t, func() {
 		if err := userRevokeSessionsCmd.RunE(userRevokeSessionsCmd, nil); err != nil {

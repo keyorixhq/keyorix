@@ -78,8 +78,22 @@ var dekRotationSweptTables = map[int][]string{
 var ErrRotationProtocolTooOld = errors.New("this binary's DEK rotation is older than the one this database's servers use")
 
 // recordDEKRotationProtocol raises the recorded protocol to this binary's; it
-// never lowers it (the comparison is in SQL, as in the schema epoch).
+// never lowers it (the comparison is in SQL, as in the schema epoch). A
+// recorded value that is not an integer is refused, not replaced: SQLite casts
+// it to 0 and the upsert below would overwrite it with this binary's protocol,
+// erasing the value refuseNewerRotationProtocol fails closed on (#5295).
 func recordDEKRotationProtocol(db *gorm.DB) error {
+	var rows []models.SystemMetadata
+	if err := db.Where("key = ?", dekRotationProtocolKey).Limit(1).Find(&rows).Error; err != nil {
+		return fmt.Errorf("read the recorded DEK rotation protocol: %w", err)
+	}
+	if len(rows) > 0 {
+		if _, err := strconv.Atoi(rows[0].Value); err != nil {
+			return fmt.Errorf("%w: the recorded DEK rotation protocol (system_metadata[%q] = %q) is not an integer; refusing to "+
+				"overwrite it rather than guess which protocol this database's servers use. Restore the value a server of "+
+				"this deployment wrote, or the database from a backup", ErrRotationProtocolTooOld, dekRotationProtocolKey, rows[0].Value)
+		}
+	}
 	keepHigher := gorm.Expr("CASE WHEN CAST(system_metadata.value AS INTEGER) >= CAST(excluded.value AS INTEGER) " +
 		"THEN system_metadata.value ELSE excluded.value END")
 	if err := db.Clauses(clause.OnConflict{

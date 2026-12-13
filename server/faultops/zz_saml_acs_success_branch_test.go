@@ -9,7 +9,7 @@
 //
 //   - TestSAMLACSOp_IssueSuccessBranchFaultsPassTheOracles drives the tuples
 //     #2839 reported that are still best-effort (EnforceSessionLimit#1,
-//     LogAuditEvent#2, UpdateLastLogin#1, all KindError; LogAuditEvent#1 is a
+//     LogAuditEvent#3 (#2839 named it #2), UpdateLastLogin#1, all KindError; LogAuditEvent#1 is a
 //     fail-closed row since #4718) and requires each to fire, report success and
 //     pass every oracle. It logs the tables that still
 //     differ from the reference and the tolerance that covers each.
@@ -38,12 +38,15 @@ const samlACSOpKey = "REST POST /auth/saml/{provider}/acs"
 // reported LogAuditEvent#1; since AUDIT-FAILCLOSED-LOGIN-1 (#4718) that append is
 // one of the login's fail-closed rows (it commits with the account or the session),
 // so it refuses the login instead: TestSAMLACSOp_FirstAuditRowRefusedRefusesTheLogin.
+// #2839's LogAuditEvent#2 (auth.sso_groups_synced) is #3 since
+// FIX-AUDIT-OUTAGE-SSO-GRANTS-1: the group add's group.member_added is now a
+// fail-closed append before it, so #2 refuses the login.
 var samlACSIssueSuccessFaults = []struct {
 	method string
 	nth    int
 }{
 	{"EnforceSessionLimit", 1},
-	{"LogAuditEvent", 2},
+	{"LogAuditEvent", 3},
 	{"UpdateLastLogin", 1},
 }
 

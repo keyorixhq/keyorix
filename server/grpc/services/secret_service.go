@@ -254,6 +254,9 @@ func (s *SecretGRPCService) GetSecretValue(ctx context.Context, req *pb.GetSecre
 	auditCtx := core.DetachedAuditContext(ctx)
 	ip, ua := interceptors.PeerIP(ctx), interceptors.ClientUserAgent(ctx)
 	if auditErr := s.core.LogSecretReadWithProject(auditCtx, user.UserID, uint(req.GetId()), secret.ProjectID, user.Username, secret.Name, ip, ua); auditErr != nil {
+		if out, ok := auditUnavailableStatus(auditErr); ok {
+			return nil, out
+		}
 		return nil, status.Error(codes.Internal, "failed to record audit trail")
 	}
 	return &pb.SecretValue{

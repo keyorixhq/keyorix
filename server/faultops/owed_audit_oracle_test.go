@@ -673,10 +673,26 @@ func owedAuditNotConverged(got, ref dbSnapshot, stripLate bool, ignored map[stri
 // id (2) where the fault-free reference has 1. The id is not part of the row's
 // meaning (SecretAccessSchedule is keyed by SecretNodeID, unique), so it is left out
 // of this one comparison; every other column of the table is still compared, and a
-// missing, extra or changed row is still a difference.
+// missing, extra or changed row is still a difference. LegalHold is the same shape
+// (PlaceLegalHold is an owing op since AUDIT-OUTAGE-LEGALHOLD-1; at most one hold is
+// active, so the id says nothing about which hold it is), and its audit row names the
+// id in its description (legalHoldIDInText).
 var owedAuditRerunSerialColumns = map[string][]string{
 	"SecretAccessSchedule": {"ID"},
+	"LegalHold":            {"ID"},
 }
+
+// legalHoldIDInText matches the hold id in the description of a data.legal_hold_placed
+// row ("legal hold <id> placed: <reason>"), which differs between a rerun and the
+// reference for the reason given at owedAuditRerunSerialColumns.
+var legalHoldIDInText = regexp.MustCompile(`^legal hold \d+ placed: `)
+
+// leaseIDInText matches a lease id in the description of a dynamic_lease.* row
+// ("issued dynamic credential (lease=<id>, ...)", "revoked dynamic lease <id> ...").
+// IssueLease draws the id at random (64 hex characters), so each world's lease has its
+// own; the lease revokes became owing ops in FIX-AUDIT-OUTAGE-NARROWING-1 (G18) and the
+// sweep now compares their rows. The rest of the description is still compared.
+var leaseIDInText = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
 
 // lateSuffix is the text BackfillPendingAuditEvents appends to a backfilled row's
 // description (audit_owed.go); it embeds the time the operation happened.
@@ -731,6 +747,15 @@ func owedAuditCanon(row map[string]any, stripLate bool) (string, error) {
 	for _, col := range []string{"Description", "Diff"} {
 		if d, ok := row[col].(string); ok {
 			row[col] = embeddedTime.ReplaceAllString(d, "<time>")
+		}
+	}
+	et, _ := row["EventType"].(string)
+	if d, ok := row["Description"].(string); ok {
+		switch {
+		case et == "data.legal_hold_placed":
+			row["Description"] = legalHoldIDInText.ReplaceAllString(d, "legal hold <id> placed: ")
+		case strings.HasPrefix(et, "dynamic_lease."):
+			row["Description"] = leaseIDInText.ReplaceAllString(d, "<lease-id>")
 		}
 	}
 	b, err := json.Marshal(row) // map keys are sorted: stable

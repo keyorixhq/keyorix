@@ -65,7 +65,19 @@ Format: `INV-AUDITVERIFY-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#i
   high-water mark — only monotonically advance it. Why: witness.go — the rollback protection in
   `docs/design-b3-backup-v2.md` §6.3 compares an archive's recorded high-water mark against this
   host-local witness; a witness that could regress would let a restored-from-backup DB pass a
-  check it shouldn't. Guard: `TestWriteWitnessIfHigher_NeverLowersTheMark`.
+  check it shouldn't. Guard: `TestWriteWitnessIfHigher_NeverLowersTheMark`. The running
+  server's path is covered too (129-C11): its checkpoint write (`internal/core`
+  `mirrorAuditWitness`, and the accept-loss re-seal) reads the witness first and never writes a
+  lower mark over it; a witness above the database is recorded as a verification failure
+  (source `witness`), and `verify-audit` on the configured SQLite database reports it BROKEN.
+  Guards: `internal/core` `TestAuditWitness_FileCopyRollbackIsNotMirrored`,
+  `TestAuditWitness_RollbackThatGrewPastTheWitnessIsNotMirrored`,
+  `TestAuditWitness_FullPathRollbackIsNotMirrored`, `TestAuditSeal_ResealRechecksWitnessBeforeWrite`;
+  `TestVerifyWitness_OlderCopyIsBroken`, `TestVerifyWitness_CopyThatGrewAgainIsBroken`. The one
+  sanctioned lowering is `admin restore --allow-rollback` (`ReplaceWitness`), which keeps the
+  higher witness as `<witness>.pre-restore-<ts>`; guard
+  `server/admin` `TestAdminRestore_AllowRollbackResetsWitnessToArchive`. Not covered: Postgres
+  (no witness), and a `--db` copy (not compared with the deployment's witness).
 - **INV-AUDITVERIFY-11** The witness file is a sibling of the database file (never a backup
   archive tar member, never listed in `internal/keyfiles.Registry`) so it survives being
   overwritten by `admin restore`. Why: witness.go — comparing an old archive against its own

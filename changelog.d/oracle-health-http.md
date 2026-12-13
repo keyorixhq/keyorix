@@ -1,2 +1,0 @@
-### Testing
-- **Oracle-health planted-defect entries for the HTTP fuzzers.** `FuzzMultiTenantIsolation` (the secret-access decision checks the caller's grant against a different project than the secret's) and `FuzzHTTPRequestEchoCanary` (the create-secret name rejection quotes the submitted name). Each plants the defect its fuzzer is meant to catch, so a fuzzer that goes blind is caught. Test infrastructure only.

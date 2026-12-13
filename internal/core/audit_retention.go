@@ -46,14 +46,17 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	cutoff := c.now().UTC().AddDate(0, 0, -cfg.RetentionDays)
 	var n int64
 	txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
-		hold, err := tx.GetActiveLegalHold(ctx)
-		if err != nil {
-			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
-		}
-		if hold != nil {
-			return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+		// AUDIT-OUTAGE-LEGALHOLD-1: on PostgreSQL the transaction above serializes
+		// nothing, and DeleteAuditLogsBefore's audit-chain lock is taken after the
+		// check (an owed placement does not take it at all), so a hold committed
+		// between the check and the delete went unseen. PlaceLegalHold takes the same
+		// lock before its insert: either it commits first and the read below sees the
+		// hold, or it waits until this purge has committed.
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
 		}
 		var anchor *storage.AuditChainAnchor
+		var err error
 		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, cutoff)
 		if err != nil {
 			return fmt.Errorf("failed to purge audit logs: %w", err)
@@ -191,8 +194,12 @@ func (c *KeyorixCore) VerifyAuditChain(ctx context.Context) (*storage.AuditChain
 	if err := c.checkRestartAnchorBoundary(ctx, v, anchor); err != nil {
 		return nil, fmt.Errorf("failed to verify audit chain: %w", err)
 	}
+	c.readAuditAnchorDir(ctx) // ADR-127 §5.3: raises the watermark enforceAuditCheckpoint compares against
 	if err := c.enforceAuditCheckpoint(ctx, v, anchor); err != nil {
 		return nil, fmt.Errorf("failed to verify audit checkpoint: %w", err)
+	}
+	if err := c.enforceAuditAnchor(ctx, v, anchor); err != nil {
+		return nil, fmt.Errorf("failed to verify the published audit anchor: %w", err)
 	}
 	return v, nil
 }

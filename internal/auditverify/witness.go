@@ -131,34 +131,58 @@ func WriteWitnessIfHigher(path, encodedValue string) (wrote bool, err error) {
 	if found && HighWaterOrder(existingCP, newCP) >= 0 {
 		return false, nil
 	}
+	if err := writeWitnessFile(path, encodedValue); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
+// ReplaceWitness atomically writes encodedValue to path whatever the file
+// records, including a higher mark. Only `admin restore --allow-rollback`
+// calls it: the operator restored an older database on purpose and the
+// override is recorded in the audit trail, so the witness must certify the
+// restored database's mark, or the running server, which never lowers the
+// witness (internal/core.mirrorAuditWitness), would report the sanctioned
+// restore as a rollback on every checkpoint. A value that does not parse is
+// refused before any write, as in WriteWitnessIfHigher.
+func ReplaceWitness(path, encodedValue string) error {
+	if _, _, ok := ParseHighWater(encodedValue); !ok {
+		return fmt.Errorf("witness value does not parse as a high-water mark, refusing to write it: %q", encodedValue)
+	}
+	return writeWitnessFile(path, encodedValue)
+}
+
+// writeWitnessFile writes encodedValue to path through a fsynced temp file
+// renamed into place (mode 0600): a crash leaves the old file or the new one,
+// never a partial value.
+func writeWitnessFile(path, encodedValue string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0750); err != nil {
-		return false, fmt.Errorf("create witness directory %q: %w", dir, err)
+		return fmt.Errorf("create witness directory %q: %w", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return false, fmt.Errorf("create temp witness file: %w", err)
+		return fmt.Errorf("create temp witness file: %w", err)
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath) //nolint:errcheck // no-op once renamed into place below
 
 	if _, err := tmp.WriteString(encodedValue); err != nil {
 		_ = tmp.Close()
-		return false, fmt.Errorf("write temp witness file: %w", err)
+		return fmt.Errorf("write temp witness file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return false, fmt.Errorf("fsync temp witness file: %w", err)
+		return fmt.Errorf("fsync temp witness file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return false, fmt.Errorf("close temp witness file: %w", err)
+		return fmt.Errorf("close temp witness file: %w", err)
 	}
 	if err := os.Chmod(tmpPath, 0600); err != nil {
-		return false, fmt.Errorf("set witness file mode: %w", err)
+		return fmt.Errorf("set witness file mode: %w", err)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
-		return false, fmt.Errorf("rename witness file into place: %w", err)
+		return fmt.Errorf("rename witness file into place: %w", err)
 	}
-	return true, nil
+	return nil
 }

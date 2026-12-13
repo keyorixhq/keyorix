@@ -39,7 +39,7 @@ Paths are the Helm chart's (`/app/keys`); the names follow `storage.encryption.d
 | `kek.salt` (`salt_path`) | PBKDF2 salt, `password` provider only | first boot; `rotate-kek` | every server at start-up | yes, the same everywhere (with the same master password) | replaced by `rotate-kek` only |
 | wrapped KEK (`key_provider.wrapped_key_path`) | KMS/TPM-wrapped KEK (`aws-kms`, `gcp-kms`, `azure-kms`, `tpm`) | first boot; `migrate-provider` | every server at start-up | yes | replaced by `migrate-provider` |
 | `data.key.pending` | staged DEK during a rotation | rotate / rewrap / rotate-kek | crash recovery at start-up | only if a rotation crashed; recovery promotes or deletes it | transient |
-| `data.key.backup.*`, `data.key.migrate-backup.*` | old wrapped DEKs | rotate, migrate-provider | operator only | no | left behind |
+| `data.key.backup.*`, `data.key.migrate-backup.*` | old wrapped DEKs | rotate, migrate-provider | operator only | no | removed by a committed `admin encryption rotate` (the migrate-backups shredded); left behind by `rotate-kek` and `migrate-provider` until `migrate-provider cleanup` |
 | `dek.lock` | empty; `flock` handle | server (lifetime, exclusive), admin commands | — | flock mode only | — |
 | `data.key.lock` (`<dek_path>.lock`) | empty; `flock` handle for key-file rewrites (#195, #2602) | rotate, rewrap, rotate-kek (exclusive); live `admin backup` (shared) | — | no | taken by the rewriting command |
 

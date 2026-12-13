@@ -118,14 +118,27 @@ func transportInventoryInput(cfg *config.Config) []cryptoinventory.TransportInpu
 	}
 	var out []cryptoinventory.TransportInput
 	for _, listener := range servercert.EnabledTLSListeners(cfg) {
-		t := cryptoinventory.TransportInput{Source: src, Listener: listener, Storage: storage}
-		if leaf, err := servercert.ServedLeafOf(listener); err != nil {
-			t.Err = transportSourceErrText(listener, err)
-		} else {
-			ci := cryptoinventory.DescribeCertificate(leaf)
-			t.Leaf = &ci
+		leaves, err := servercert.ServedLeavesOf(listener)
+		if err != nil {
+			out = append(out, cryptoinventory.TransportInput{Source: src, Listener: listener, Storage: storage, Err: transportSourceErrText(listener, err)})
+			continue
 		}
-		out = append(out, t)
+		for _, l := range leaves {
+			t := cryptoinventory.TransportInput{Source: src, Listener: listener, Storage: storage}
+			if len(leaves) > 1 {
+				t.Name = l.Name // one entry per served name; a single one keeps the listener's ID
+			}
+			switch {
+			case l.Err != nil:
+				t.Err = transportSourceErrText(listener, l.Err)
+			case l.Leaf == nil:
+				t.Err = "the certificate source returned no certificate"
+			default:
+				ci := cryptoinventory.DescribeCertificate(l.Leaf)
+				t.Leaf = &ci
+			}
+			out = append(out, t)
+		}
 	}
 	return out
 }

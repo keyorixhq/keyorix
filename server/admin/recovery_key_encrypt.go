@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 
 	"filippo.io/age"
 	"filippo.io/age/agessh"
@@ -80,15 +81,16 @@ func warnIfClassicalRecoveryKeyRecipient(w io.Writer, recipient age.Recipient) {
 // encryptRecoveryKeyForRecipient ASCII-armors rawKey encrypted to recipient
 // -- armored (not binary), so the output is always safe to print to a
 // terminal or paste into a text file, matching age's own `-a`/`--armor` CLI
-// convention. Decrypt with: age -d -i <identity file> <output>.
-func encryptRecoveryKeyForRecipient(rawKey string, recipient age.Recipient) ([]byte, error) {
+// convention. Decrypt with: age -d -i <identity file> <output>. rawKey is []byte
+// in the command (so the caller can wipe it) and a string in tests.
+func encryptRecoveryKeyForRecipient[K string | []byte](rawKey K, recipient age.Recipient) ([]byte, error) {
 	var buf bytes.Buffer
 	aw := armor.NewWriter(&buf)
 	w, err := age.Encrypt(aw, recipient)
 	if err != nil {
 		return nil, fmt.Errorf("age encrypt: %w", err)
 	}
-	if _, err := io.WriteString(w, rawKey); err != nil {
+	if _, err := w.Write([]byte(rawKey)); err != nil {
 		return nil, fmt.Errorf("age encrypt write: %w", err)
 	}
 	if err := w.Close(); err != nil {
@@ -110,9 +112,11 @@ func encryptRecoveryKeyForRecipient(rawKey string, recipient age.Recipient) ([]b
 // not discovered only after the OLD key has already been invalidated (F8
 // coordinator follow-up). O_EXCL-creating now, rather than a separate
 // exists-check followed by a later open, also closes the TOCTOU gap a
-// two-step check-then-open would leave.
+// two-step check-then-open would leave. O_NOFOLLOW adds nothing to O_EXCL
+// (which already refuses any existing name, a symlink included) except saying
+// so at the call.
 func reserveRecoveryKeyOutputFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- operator-supplied output path
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- operator-supplied output path
 	if err != nil {
 		if os.IsExist(err) {
 			return nil, fmt.Errorf("output file %q already exists -- refusing to overwrite", path)
@@ -123,11 +127,16 @@ func reserveRecoveryKeyOutputFile(path string) (*os.File, error) {
 }
 
 // finishRecoveryKeyOutputFile writes data into f (opened by
-// reserveRecoveryKeyOutputFile) and closes it.
+// reserveRecoveryKeyOutputFile), syncs it and closes it: the caller stores the
+// key only after this returned nil.
 func finishRecoveryKeyOutputFile(f *os.File, path string, data []byte) error {
-	if _, err := f.Write(data); err != nil {
+	if _, err := writeRecoveryKeyFile(f, data); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("write output file %q: %w", path, err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("sync output file %q: %w", path, err)
 	}
 	return f.Close()
 }

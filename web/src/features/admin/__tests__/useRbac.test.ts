@@ -493,7 +493,7 @@ describe('useGroupRoles', () => {
 
 describe('useGroupSharedSecrets', () => {
     it('fetches shared secrets for a group when groupId is non-null', async () => {
-        const secrets = [{ id: 1, name: 'db-password', type: 'static' }];
+        const secrets = { secrets: [{ id: 1, name: 'db-password', type: 'static' }], truncated: true };
         rbacApiMock.getGroupSharedSecrets.mockResolvedValueOnce(secrets);
 
         const { result } = renderHook(() => useGroupSharedSecrets(11), { wrapper: createWrapper() });

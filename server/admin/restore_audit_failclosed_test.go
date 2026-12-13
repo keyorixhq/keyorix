@@ -10,6 +10,7 @@ package admin
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -90,7 +91,7 @@ func TestAdminRestore_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *t
 
 	var hw int64
 	restoreInput, hw = seedRollbackTestArchive(t, t.TempDir(), 10)
-	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
+	hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: uint64(hw) + 90, HeadHash: "bb", KeyVersion: "v1"}
 	_, err = auditverify.WriteWitnessIfHigher(auditverify.WitnessPath(dbPath), auditverify.EncodeHighWater(hostCP, "sig"))
 	require.NoError(t, err)
 
@@ -123,14 +124,25 @@ func TestAdminRestore_RollbackOverrideAuditOutage_KeepsJournalUntilRecorded(t *t
 		var evs []models.AuditEvent
 		require.NoError(t, db.Where("event_type = ?", "admin.restore_rollback_override").Find(&evs).Error)
 		require.Len(t, evs, 1, "--recover must write the override event the failed run could not")
-		require.Contains(t, evs[0].Description, "90 audit event(s) behind")
+		require.Contains(t, evs[0].Description, fmt.Sprintf("through audit event #%d (archive head #%d)", hw+90, hw))
+		require.NotContains(t, evs[0].Description, "audit event(s) behind")
 		// The retry repeats admin.restore_completed (documented: twice, never zero times).
 		require.EqualValues(t, 2, countEventsOfType(t, db, "admin.restore_completed"))
 	})
 	cp, _, found, err := auditverify.ReadWitness(auditverify.WitnessPath(dbPath))
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, hw+90, cp.ChainedEvents, "the witness never moves backwards")
+	// A sanctioned rollback resets the witness to the restored database (the
+	// server never lowers it, 129-C11); the higher one is kept beside it, once
+	// although the commit step ran twice.
+	require.Equal(t, hw, cp.ChainedEvents, "the witness certifies the restored database")
+	kept, err := filepath.Glob(auditverify.WitnessPath(dbPath) + ".pre-restore-*")
+	require.NoError(t, err)
+	require.Len(t, kept, 1, "the witness from before the restore is moved aside once")
+	old, _, found, err := auditverify.ReadWitness(kept[0])
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, hw+90, old.ChainedEvents, "the witness from before the restore is kept, never deleted")
 }
 
 // TestAdminRestoreRecover_RolledForward_RecoveredEventOutage covers --recover's

@@ -20,7 +20,7 @@ are listed on the [releases page](https://github.com/keyorixhq/keyorix/releases)
 Work in an empty directory; everything is created in it.
 
 ```bash
-V=v0.97.0   # the release you want; v0.96.1 and later have `admin generate-secrets` and `mfa enroll`
+V=v0.98.0   # the release you want; v0.96.1 and later have `admin generate-secrets` and `mfa enroll`
 P=darwin_arm64   # your platform
 BASE=https://github.com/keyorixhq/keyorix/releases/download/$V
 curl -fsSLO $BASE/keyorix-server_$P
@@ -46,8 +46,12 @@ export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
 ./keyorix-server admin encryption init
 ./keyorix-server admin migrate
-./keyorix-server admin recovery-key rotate   # prints the recovery key ONCE: store it offline
+./keyorix-server admin recovery-key rotate   # on a terminal: shows the recovery key ONCE: store it offline
 ```
+
+Run `rotate` in a terminal. A script or CI has none, and `rotate` then refuses before changing
+anything (`no terminal, so the key would land in a log or a pipe`) and never prints the key; add
+`--recovery-key-file <path>` (a new 0600 file outside `keys/`) or `--recipient <age1pq1...>`.
 
 Start the server in a second terminal (same directory and same two `export` lines):
 

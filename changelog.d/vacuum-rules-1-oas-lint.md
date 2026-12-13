@@ -1,2 +1,0 @@
-### Internal
-- **OpenAPI lint: `oas-missing-type` is on.** The `data` property of the `revokeProjectInvitation` 200 envelope now declares `type: object` (still `nullable: true`, so the wire response `data: null` is unchanged). The generated web types and CLI client follow (`Record<string, never> | null`, `*map[string]interface{}`). The other extra vacuum rules stay off in `.vacuum.yaml`, each with a one-line reason; `no-request-body` stays off because `removeUserRole` and `liftLegalHold` are DELETEs that take their input from the JSON body.

@@ -1,1 +1,0 @@
-TestNoTestFileIsBuildIgnored	scripts/ci/guardinputs	#5068	guard added in #5068 without a rollout row (#5112): no tracked _test.go file may build only under the `ignore` tag; green on main since #5068 removed the migratecheck tags, report-only until a green nightly on main

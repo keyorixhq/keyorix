@@ -10,6 +10,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/notary"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/grpc/interceptors"
 	pb "github.com/keyorixhq/keyorix/server/proto/pb"
@@ -373,7 +374,7 @@ func (s *AuditGRPCService) WriteAuditCheckpoint(ctx context.Context, _ *emptypb.
 		HeadId:         uintToU32(cp.HeadID),
 		HeadHash:       cp.HeadHash,
 		KeyVersion:     cp.KeyVersion,
-		AnchorProvider: cp.AnchorProvider,
+		AnchorProvider: notary.RedactProvider(cp.AnchorProvider),
 	}
 	if cp.AnchoredAt != nil {
 		resp.AnchoredAt = timestamppb.New(*cp.AnchoredAt)
@@ -480,6 +481,9 @@ func (s *AuditGRPCService) StreamAuditLogs(req *pb.StreamAuditLogsRequest, strea
 	} else {
 		head, err := s.latestAuditID(ctx)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			return status.Error(codes.Internal, "failed to start audit stream")
 		}
 		cursor = head

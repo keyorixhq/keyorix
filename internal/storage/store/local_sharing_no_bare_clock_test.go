@@ -22,13 +22,14 @@ import (
 )
 
 var localSharingClockParamMethods = map[string]bool{
-	"ListSharesBySecret":    true,
-	"ListSharesBySecretIDs": true,
-	"ListSharesByUser":      true,
-	"ListSharesByOwner":     true,
-	"ListSharesByGroup":     true,
-	"ListSharedSecrets":     true,
-	"CheckSharePermission":  true,
+	"ListSharesBySecret":     true,
+	"ListSharesBySecretIDs":  true,
+	"ListSharesByUser":       true,
+	"ListSharesByOwner":      true,
+	"ListSharesByGroup":      true,
+	"ListSharesByGroupsPage": true,
+	"ListSharedSecrets":      true,
+	"CheckSharePermission":   true,
 }
 
 // TestLocalSharingClockParamMethodsNeverCallBareClock fails if any of the

@@ -3,6 +3,7 @@
 // blocked from hard-deleting records (the schedulers call IsLegalHoldActive each
 // tick), so data subject to litigation or investigation is preserved. Placing and
 // lifting a hold are audited; the row history is the evidence of when holds applied.
+// Placing commits during an audit outage with its row owed; lifting fails closed.
 package core
 
 import (
@@ -92,10 +93,22 @@ func (c *KeyorixCore) PlaceLegalHold(ctx context.Context, actorID uint, reason s
 	} else if active != nil {
 		return nil, fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "a legal hold is already active")
 	}
-	// AUDIT-TX-3: placing a hold halts every purge scheduler, so the hold and its
-	// audit row commit together (fail closed).
+	// AUDIT-OUTAGE-LEGALHOLD-1 (ask audit-outage-policy-1-legal-hold-place (a)): a
+	// hold only stops purges, it gives nobody access, so placing it is never blocked
+	// by the audit log: the hold commits with a pending record of its row, which is
+	// appended right after or by BackfillPendingAuditEvents
+	// (INV-CORE-revocation-audit-owed). The audit-log retention purge is the one purge
+	// that commits when its own row is refused, and a hold is what stops it, so a hold
+	// must be placeable during an audit outage. Lifting stays fail closed.
+	//
+	// The transaction takes legalHoldLockKey first, as PurgeAuditLogs does before it
+	// reads the hold: a purge that has already checked commits before this hold can,
+	// and one that has not yet checked waits for this commit and then sees the hold.
 	var hold *models.LegalHold
-	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	err = c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := lockNamedKeysInTxOn(ctx, tx, legalHoldLockKey); err != nil {
+			return err
+		}
 		var cerr error
 		hold, cerr = tx.CreateLegalHold(ctx, &models.LegalHold{
 			Reason: reason, PlacedBy: actorID, PlacedAt: c.now(), Released: false,
@@ -114,6 +127,38 @@ func (c *KeyorixCore) PlaceLegalHold(ctx context.Context, actorID uint, reason s
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return hold, nil
+}
+
+// legalHoldLockKey is the in-transaction named lock ordering a hold's placement
+// against every hard-delete that checks the hold inside its own transaction
+// (refuseUnderLegalHoldInTx): each takes it first in its transaction, so on
+// PostgreSQL a purge's hold check cannot run between a placement's insert and its
+// commit. On SQLite every write transaction is already serialized (BEGIN
+// IMMEDIATE), and the lock is a no-op there.
+const legalHoldLockKey = "legal-hold"
+
+// refuseUnderLegalHoldInTx is the authoritative hold check of a hard-delete that
+// runs in tx: it takes legalHoldLockKey, then reads the hold through tx, and
+// refuses when a hold is active or its status cannot be confirmed (fail SAFE).
+// Call it as the first statement of the transaction, before any delete.
+// PlaceLegalHold takes the same lock before its insert, so on PostgreSQL (READ
+// COMMITTED) a placement either committed before the read below (which sees it)
+// or waits until this transaction has committed: no hold can commit between this
+// check and the deletes that follow it in tx. Callers: PurgeAuditLogs,
+// PurgeExpiredSoftDeletes, PurgeExpiredComplianceRecords, RemoveExpiredRoleGrants,
+// RemoveExpiredShares (INV-CORE-legal-hold-place-ordered-against-audit-purge).
+func refuseUnderLegalHoldInTx(ctx context.Context, tx storage.Storage) error {
+	if err := lockNamedKeysInTxOn(ctx, tx, legalHoldLockKey); err != nil {
+		return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
+	}
+	hold, err := tx.GetActiveLegalHold(ctx)
+	if err != nil {
+		return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
+	}
+	if hold != nil {
+		return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+	}
+	return nil
 }
 
 // LiftLegalHold releases the active hold so the purge jobs resume. Refuses if no

@@ -31,7 +31,10 @@ func TestVerifyAudit_ErasedCheckpointsNotReportedAsNeverWritten(t *testing.T) {
 	verifyAuditDBPath = dbPath
 	verifyAuditKeyFile = writeOfflineAnchorTestKeyFile(t, dir)
 	out, runErr := captureStdout(t, func() error { return runVerifyAudit(nil, nil) })
-	require.NoError(t, runErr, out)
+	// Nothing signed is left to check the rows against: INDETERMINATE, exit 2
+	// (FIX-AUDIT-VERIFY-1), with the report below unchanged.
+	require.Equal(t, 2, verifyAuditExitCode(t, runErr), out)
+	assert.Contains(t, out, "--anchor-dir")
 	assert.NotContains(t, out, "has ever been written")
 	assert.Contains(t, out, "never written, or deleted")
 	assert.Contains(t, out, "no signed checkpoint was found")

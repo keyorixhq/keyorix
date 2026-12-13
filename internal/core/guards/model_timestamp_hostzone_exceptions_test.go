@@ -23,6 +23,4 @@ func init() {
 		"UpdateShareRecord writes updated_at from existing.UpdatedAt = time.Now().UTC() (local_sharing.go), not from this stamp; covered by the UpdateShareRecord writer of TestHookBypassTimeWriters_StoreUTCOnNonUTCHost")
 	registerModelTimestampException("internal/storage/store/local_anomaly_config.go:defaultAnomalyConfig:UpdatedAt",
 		"the default is returned by GetAnomalyConfig and never saved by the store (TestDefaultAnomalyConfigIsNeverPersisted); a save goes through core UpdateAnomalyConfig, which restamps")
-	registerModelTimestampException("server/admin/recovery_key.go:runRotateRecoveryKey:CreatedAt",
-		"SetRecoveryKeyRecord stores CreatedAt.UTC() and utcPtr(RotatedAt) (local_recovery_key.go)")
 }

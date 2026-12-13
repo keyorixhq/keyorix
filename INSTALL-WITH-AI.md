@@ -102,7 +102,7 @@ server and the CLI are separate assets), verify them, and put them in
 include the web UI, served at `https://localhost:8080/` once the server runs:
 
 ```bash
-V=v0.97.0   # any release from v0.96.0 on
+V=v0.98.0   # any release from v0.96.0 on
 mkdir -p ~/keyorix-src/bin && cd ~/keyorix-src/bin
 curl -fsSLO https://github.com/keyorixhq/keyorix/releases/download/$V/keyorix-server_linux_amd64
 curl -fsSLO https://github.com/keyorixhq/keyorix/releases/download/$V/keyorix_linux_amd64
@@ -378,7 +378,7 @@ the database connection is not encrypted: stop and tell the user; do not accept 
 ## Docker Compose with PostgreSQL
 
 The repository's `docker-compose.yml` runs the web UI, the server and a bundled
-PostgreSQL. At the pinned tag v0.97.0 the server-to-database connection is encrypted:
+PostgreSQL. At the pinned tag v0.98.0 the server-to-database connection is encrypted:
 the bundled database serves TLS with a certificate that `scripts/selfhost/init-secrets.sh`
 generates, and the server connects with `ssl_mode: verify-full` against it
 (`docker-compose.yml`).
@@ -393,7 +393,7 @@ Background: [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) and
 **C1. Get the release.** The compose file pins the images of the tag you clone.
 
 ```bash
-git clone --branch v0.97.0 https://github.com/keyorixhq/keyorix.git ~/keyorix
+git clone --branch v0.98.0 https://github.com/keyorixhq/keyorix.git ~/keyorix
 cd ~/keyorix
 cp .env.example .env
 ```
@@ -454,18 +454,21 @@ block and wait for "done":
 > Keep `secrets/admin_password`: Compose needs the file at every start (it is only
 > read at first boot). Reply "done".
 
-**C7. HUMAN STEP: the admin recovery key.** It is printed once, so the user runs it:
+**C7. HUMAN STEP: the admin recovery key.** Only the user may see it, so the user runs it:
 
-> In a terminal of your own, from `~/keyorix` (the backend is stopped for a few
-> seconds):
+> In a terminal of your own, from `~/keyorix` (the backend is stopped until you
+> finish). In a container the key is never shown: it goes only into the recovery
+> sheet you save to a host directory mounted at `/recovery` (for example on a USB
+> stick; it must be writable by the container user, uid 1001):
 >
 > ```bash
 > docker compose stop backend
-> docker compose run --rm backend ./keyorix-server admin recovery-key rotate
+> docker compose run --rm -v /media/usb/keyorix:/recovery backend ./keyorix-server admin recovery-key rotate
 > docker compose start backend
 > ```
 >
-> Store the printed key offline, away from this host. Reply "done".
+> Type `s` and save the sheet under `/recovery/`, then `c` and type the group it
+> asks for from the sheet. Store the sheet offline, away from this host. Reply "done".
 
 **C8. Proof: the posture check.** Admin commands need the database to themselves:
 

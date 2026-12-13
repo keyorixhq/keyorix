@@ -43,7 +43,7 @@ func verifyMFARecorder(t *testing.T, h *AuthHandler, challenge, code string) *ht
 }
 
 func TestVerifyMFA_PostMatchStorageError_IndistinguishableFromWrongCode(t *testing.T) {
-	h, fs, _, fixed := setupMFAVerifyStorageErrorTest(t)
+	h, fs, db, fixed := setupMFAVerifyStorageErrorTest(t)
 	ctx := context.Background()
 
 	_, secret, err := h.coreService.BeginMFAEnrollment(ctx, 1)
@@ -60,6 +60,12 @@ func TestVerifyMFA_PostMatchStorageError_IndistinguishableFromWrongCode(t *testi
 	require.NoError(t, err)
 	wrong := verifyMFARecorder(t, h, ch1, "000000")
 	require.Equal(t, http.StatusUnauthorized, wrong.Code, wrong.Body.String())
+
+	// The answer shows the account's lockout counter (AUDIT-OUTAGE-FOLLOWUP-1 item
+	// 2), so the probe must start from the state the reference started from: undo
+	// the reference's counted failure before sending the correct code.
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", 1).
+		Updates(map[string]any{"failed_login_attempts": 0, "last_failed_login_at": nil}).Error)
 
 	// The CORRECT code, with the post-match MarkTOTPStepUsed write failing.
 	ch2, err := h.coreService.CreateMFAChallenge(ctx, 1)

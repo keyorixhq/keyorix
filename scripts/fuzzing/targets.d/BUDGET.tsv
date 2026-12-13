@@ -13,7 +13,7 @@ internal-recoverykey__FuzzHashAndVerify.conf	high
 internal-saml__FuzzParseResponse.conf	high
 internal-core__FuzzOIDCIDTokenSingleConstraintViolation.conf	high
 internal-core__FuzzSSOIDTokenSingleConstraintViolation.conf	high
-internal-core__FuzzSSRFGuardDifferential.conf	high
+internal-netutil__FuzzSSRFGuardDifferential.conf	high
 internal-libconformance__FuzzDigitorusPKCS7BoundedWork.conf	high
 server-http-handlers-webauthnparse__FuzzWebAuthnCredentialResponse.conf	high
 server-http__FuzzCanarySecretLeakage.conf	high

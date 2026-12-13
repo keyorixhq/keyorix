@@ -216,6 +216,16 @@ expect 2 "no input" bash "$script"
 expect 2 "unknown option" bash "$script" --nope
 expect 2 "not a range" bash "$script" HEAD
 expect 2 "missing message file" bash "$script" --message-file "$tmp/none"
+# A file that exists but cannot be read yields an empty message from the comment
+# stripper; that must be a tool error, never "no attribution found".
+if [ "$(id -u)" -ne 0 ]; then
+  printf 'feat: x\n\n%s\n' "${samples[0]}" >"$mf"
+  chmod 000 "$mf"
+  expect 2 "unreadable message file" bash "$script" --message-file "$mf"
+  chmod 600 "$mf"
+else
+  echo "check-no-attribution-test: SKIP unreadable message file (running as root)"
+fi
 expect 2 "unknown commit" in_repo bash "$script" "$base..0123456789abcdef0123456789abcdef01234567"
 u="$tmp/unrelated"
 new_repo "$u"

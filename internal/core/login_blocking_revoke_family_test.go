@@ -73,6 +73,18 @@ func loginBlockingTransitions() []loginBlockingTransition {
 			_, err := w.c.UpdateSCIMUser(ctx, actorID, userID, nil, nil, &inactive)
 			return err
 		}},
+		// JIT-OFFB-SCIM-ADOPT-1: the same two SCIM transitions on an sso: account of a
+		// provider with scim_offboarding on.
+		{name: "UpdateSCIMUser/deactivate-sso-offboarding", event: EventSCIMUserUpdated, run: func(ctx context.Context, t *testing.T, w *txClosureWorld, actorID, userID uint, username string) error {
+			asSCIMOffboardableSSOAccount(t, w, userID, username)
+			inactive := false
+			_, err := w.c.UpdateSCIMUser(ctx, actorID, userID, nil, nil, &inactive)
+			return err
+		}},
+		{name: "DeprovisionSCIMUser/sso-offboarding", event: EventSCIMUserDeprovisioned, run: func(ctx context.Context, t *testing.T, w *txClosureWorld, actorID, userID uint, username string) error {
+			asSCIMOffboardableSSOAccount(t, w, userID, username)
+			return w.c.DeprovisionSCIMUser(ctx, actorID, userID)
+		}},
 		{name: "UpdateUser/deactivate", event: EventUserUpdated, run: func(ctx context.Context, _ *testing.T, w *txClosureWorld, actorID, userID uint, _ string) error {
 			inactive := false
 			_, err := w.c.UpdateUser(ctx, &UpdateUserRequest{ID: userID, ActorID: actorID, IsActive: &inactive})
@@ -102,6 +114,15 @@ func loginBlockingTransitions() []loginBlockingTransition {
 			}})
 	}
 	return rows
+}
+
+// asSCIMOffboardableSSOAccount rebinds the seeded target to an sso: external id and
+// opts its provider in to SCIM offboarding, so the row drives the sso: path.
+func asSCIMOffboardableSSOAccount(t *testing.T, w *txClosureWorld, userID uint, username string) {
+	t.Helper()
+	require.NoError(t, w.db.Model(&models.User{}).Where("id = ?", userID).
+		Update("external_id", ssoExternalID("lbt-idp", username)).Error)
+	w.c.SetSCIMOffboardingProviders([]string{"lbt-idp"})
 }
 
 // TestLoginBlockingTransitions_SetAccountStateRowsCoverEveryBlockedState is the

@@ -144,20 +144,20 @@ func TestParseVersion_EdgeCases(t *testing.T) {
 	if _, err := parseVersion("v1.x.0"); err == nil {
 		t.Error("expected error for non-numeric version component")
 	}
-	// Pre-release suffix is stripped (v1.2.3-beta.1).
+	// The pre-release part is kept: it decides precedence (v1.2.3-beta.1 < v1.2.3).
 	p, err := parseVersion("v1.2.3-beta.1")
 	if err != nil {
 		t.Fatalf("parseVersion with pre-release: %v", err)
 	}
-	if p != [3]int{1, 2, 3} {
+	if p.Major != 1 || p.Minor != 2 || p.Patch != 3 || p.String() != "1.2.3-beta.1" {
 		t.Errorf("got %v", p)
 	}
-	// Build metadata is stripped.
+	// Build metadata is dropped.
 	p, err = parseVersion("v1.2.3+build.456")
 	if err != nil {
 		t.Fatalf("parseVersion with build meta: %v", err)
 	}
-	if p != [3]int{1, 2, 3} {
+	if p.String() != "1.2.3" || p.IsPrerelease() {
 		t.Errorf("got %v", p)
 	}
 }

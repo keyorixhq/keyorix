@@ -65,6 +65,7 @@ var manifestWriterExemptions = map[string]string{
 	"internal/encryptionops:CreateMigrateBackup":      "creates only a new .migrate-backup copy (O_EXCL), never an active key file; migrate-provider's re-wrap and target set are recorded by RewrapDEK and the CommitManifestFromDisk at the end",
 	"server/admin:writeRestoredFile":                  "the restored database file, not key material",
 	"server/admin:moveAsideSQLiteDB":                  "moves the database and its WAL sidecars aside",
+	"server/admin:resetWitnessAfterOverride":          "moves the audit high-water witness aside; the witness is never key material (INV-AUDITVERIFY-11, TestRegistry_NeverIncludesAuditHighWaterWitness)",
 	"internal/encryptionops:writeKeySecret":           "writes a Kubernetes Secret manifest file (or stdout), not a file of a key directory",
 	"internal/encryptionops:UnpackKeySecret":          "unpacks a Secret into an empty workspace directory (O_EXCL), never into the active set of an install; the Secret carries the key-set manifest its exporter wrote (TestKeySecret_GenerateThenUnpack_OpensWithTheSamePassphrase), and one without a manifest is adopted by the first key writer or server start there (ReconcileKeySet)",
 	"server/admin:liveKeyMaterial":                    "stages a copy of the key files in a temporary directory to unwrap the backup-manifest key",

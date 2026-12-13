@@ -31,9 +31,15 @@ const (
 	scimMaxPatchOps          = 1000
 )
 
+// toSCIMGroup renders a group for every SCIM group response (reads and writes). It
+// renders only the SCIM-managed members (#5363): a native member's id and email are
+// not the IdP's to read, and SCIM group writes leave such members alone (#5370).
 func toSCIMGroup(g *models.Group, members []*models.User) map[string]any {
 	mem := make([]map[string]any, 0, len(members))
 	for _, u := range members {
+		if !core.IsSCIMManaged(u) {
+			continue
+		}
 		mem = append(mem, map[string]any{
 			"value":   strconv.FormatUint(uint64(u.ID), 10),
 			"display": u.Email,

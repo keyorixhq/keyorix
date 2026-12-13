@@ -178,6 +178,9 @@ func TestBackupRoundtripDEKRotation_Fork(t *testing.T) {
 	// restoreInto/backupTables rely on the process CWD being the source dir).
 	chdirTest(t, w.dir)
 	configPathFlag = w.cfgPath
+	srcCfg, err := loadConfig()
+	require.NoError(t, err)
+	serveFirstAuditTick(t, srcCfg)
 
 	archive := filepath.Join(t.TempDir(), "rot.tar.gz")
 	_, tables1, _, err := backupTables(t, archive)

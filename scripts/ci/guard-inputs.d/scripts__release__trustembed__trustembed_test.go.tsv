@@ -1,0 +1,1 @@
+scripts/release/trustembed/trustembed_test.go	scripts/release/trust-keys.sh	the release trust-key script: spec drops shell syntax, check gates make release

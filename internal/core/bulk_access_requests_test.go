@@ -262,6 +262,8 @@ func TestBulkRejectAccessRequests_RejectNonPending(t *testing.T) {
 	m.On("GetUserRoleIDsAt", mock.Anything, uint(2), mock.Anything).Return([]uint{1}, nil)
 	m.On("GetUserGroupRoleIDsAt", mock.Anything, uint(2), mock.Anything).Return([]uint{}, nil)
 	m.On("RoleSetBypassesPermissionChecks", mock.Anything, []uint{1}).Return(true, nil)
+	// RejectAccessRequest's requireActorActive (#5307).
+	m.On("GetUser", mock.Anything, uint(2)).Return(&models.User{ID: 2, IsActive: true, AccountState: AccountActive}, nil)
 	m.On("GetAccessRequest", mock.Anything, uint(8)).
 		Return(already, nil)
 

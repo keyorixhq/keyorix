@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/stretchr/testify/mock"
@@ -34,6 +35,13 @@ func TestSuspendedActorRefusedAtEntryPoints(t *testing.T) {
 		// actor learns nothing about which user ids exist.
 		"AssignUserRole": func(c *KeyorixCore) error {
 			return c.AssignUserRole(context.Background(), actor, 2, 7, Scope{}, false)
+		},
+		// #5293: the time-bound siblings of AssignUserRole and AssignRoleToGroup.
+		"AssignUserRoleWithExpiry": func(c *KeyorixCore) error {
+			return c.AssignUserRoleWithExpiry(context.Background(), actor, 2, 7, Scope{}, time.Now().Add(time.Hour), false)
+		},
+		"AssignGroupRoleWithExpiry": func(c *KeyorixCore) error {
+			return c.AssignGroupRoleWithExpiry(context.Background(), actor, 5, 7, Scope{}, time.Now().Add(time.Hour), false)
 		},
 		"AssignPermissionToRole": func(c *KeyorixCore) error {
 			return c.AssignPermissionToRole(context.Background(), actor, 7, 3, false)

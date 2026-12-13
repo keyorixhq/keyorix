@@ -81,20 +81,36 @@ exposing the secrets they describe.
 
 ## 5. Retention
 
-- Audit history is stored in **your** PostgreSQL. Keyorix imposes **no retention
-  cap and no retention paywall** — retain logs for as long as your policy
-  requires (NIS2-grade durable record-keeping is a configuration of *your*
-  database lifecycle, not a Keyorix limit). There is no purge job, no TTL, and
-  no time-window on the audit query path — events are kept indefinitely.
+- Audit history is stored in **your** database (a SQLite file when no `storage`
+  block is configured, PostgreSQL when `storage.type` is `postgres`). Keyorix
+  imposes **no retention cap and no retention paywall** — retain logs for as long
+  as your policy requires (NIS2-grade durable record-keeping is a configuration
+  of *your* database lifecycle, not a Keyorix limit). Nothing deletes audit
+  events on its own: there is no TTL, no scheduled audit purge, and no
+  time-window on the audit query path, so events are kept until an administrator
+  runs an explicit purge.
+- **Explicit purge** — an administrator with the `system.write` permission can
+  call `POST /api/v1/admin/jobs/purge-audit-logs` with `{"retention_days": N}`
+  (N must be at least 7). It deletes audit events older than N days. It is
+  refused while a deployment-wide legal hold is active, it writes a
+  `system.audit_purge` event naming the actor, and, in the same transaction,
+  it records a signed retention anchor so the hash chain still verifies from
+  the first surviving event. The anchor is signed with the audit-checkpoint
+  signing key; on an install without encryption configured there is no key, no
+  anchor is written, and the chain no longer verifies past the purge (the
+  server logs this). The endpoint is not yet described in the OpenAPI document.
+  The opt-in `purge.enabled` scheduler (ADR-032) does not touch audit events.
 - **Demonstrate coverage** — `GET /api/v1/audit/retention` reports the total
   event count, the **oldest** and **newest** event, how many days back the trail
   reaches (`coverage_days`), and a `meets_nis2_12_month` flag that is `true` once
   the earliest retained event is at least 12 months old. This turns the
   "we retain everything" statement into a figure an auditor can read directly.
-  `retention_policy` is always `"unlimited"`. (A young deployment reads
-  `meets_nis2_12_month: false` with no retention deficiency — there is simply not
-  yet 12 months of history; the policy is unlimited regardless.)
-- Standard PostgreSQL backup/restore applies; the [self-hosting
+  `retention_policy` is a constant `"unlimited"`: it says Keyorix applies no
+  cap, and it does not change after an explicit purge, so read `oldest_event`
+  and `coverage_days` for what the trail actually holds. (A young deployment
+  reads `meets_nis2_12_month: false` with no retention deficiency — there is
+  simply not yet 12 months of history.)
+- Standard database backup/restore applies; the [self-hosting
   runbook](../SELF_HOSTING.md) documents it.
 
 ---
@@ -115,16 +131,47 @@ row states the expectation and the Keyorix capability that addresses it.
 | 6 | Records do not expose the protected data | No plaintext/keys/tokens in logs (regression-tested) | ✅ |
 | 7 | Records are exportable for examination | Cursor-paginated pull export | ✅ |
 | 8 | Records can be forwarded to monitoring/SIEM | Splunk HEC / Datadog / webhook push connectors | ✅ (operator-configured) |
-| 9 | Records are retained for the required period | Operator-owned PostgreSQL, no cap; coverage is demonstrable via `GET /api/v1/audit/retention` (oldest event + `meets_nis2_12_month`) | ✅ (operator-controlled) |
+| 9 | Records are retained for the required period | Operator-owned database, no cap, nothing purged unless an administrator runs the explicit purge (§5); coverage is demonstrable via `GET /api/v1/audit/retention` (oldest event + `meets_nis2_12_month`) | ✅ (operator-controlled) |
 | 10 | Records support incident detection | Built-in anomaly alerts + filterable/streamable audit query | ✅ |
-| 11 | Tamper resistance of records | **SHA-256 hash chain** over every audit event (ADR-029); any modification/deletion/insertion is detectable via `GET /api/v1/audit/verify`, or independently — without trusting the running server — via [`keyorix-server admin verify-audit`](./OFFLINE-AUDIT-VERIFICATION.md). Physical WORM/immutable storage remains operator-owned. | ✅ tamper-*evident* (physical immutability operator-owned) |
+| 11 | Tamper resistance of records | **SHA-256 hash chain** over every audit event (ADR-029); a modification, deletion, insertion or reordering of a row is detected by `GET /api/v1/audit/verify`, or independently — without trusting the running server — via [`keyorix-server admin verify-audit`](./OFFLINE-AUDIT-VERIFICATION.md), when the actor is a regular user of the product. Against someone who can write to the database itself, detection depends on signed checkpoints (every 24 h by default, so not for events since the last checkpoint) and on an anchor held off the database host (off by default); see the scope note below. Physical WORM/immutable storage remains operator-owned. | ✅ tamper-*evident*, with the limits in the scope note (physical immutability operator-owned) |
 
 > **Scope note (tamper-evidence vs. tamper-proofing):** Keyorix hash-chains the
-> audit table (each event binds the previous event's hash — ADR-029), so any
-> after-the-fact alteration, deletion, or reordering is **detectable** by
-> re-walking the chain (`GET /api/v1/audit/verify`). This is tamper-*evidence*,
-> not prevention: an actor with database access can still alter rows, but cannot
-> do so undetectably — and cannot at all once an `entry_hash` has been exported
-> off-box (the SIEM push connectors forward every event). Physical
-> write-once-read-many storage and an external timestamp/notary anchor remain
-> operator-owned infrastructure choices, outside the application.
+> audit table (each event binds the previous event's hash — ADR-029), so an
+> alteration, deletion, or reordering of a row that is still in the table is
+> **detectable** by re-walking the chain (`GET /api/v1/audit/verify`). This is
+> tamper-*evidence*, not prevention, and the chain on its own is unkeyed: an
+> actor who can write to the database can recompute it. What that actor cannot
+> do undetectably depends on what is kept outside the database:
+>
+> - **Signed checkpoints** (HMAC, key derived from the master key and never
+>   stored in the database; on by default when encryption is configured, written
+>   every 24 h by default, setting `audit_checkpoints.schedule`) detect a cut or
+>   rewrite of the events they cover. They cover only rows up to the last
+>   checkpoint: events written **since the last checkpoint** are not protected
+>   yet, and the server certifies whatever the table holds at the next one.
+> - **An anchor held off the database host** is what catches a database writer
+>   who also erases the checkpoints and recomputes the chain, and a restore of
+>   the whole database to an older copy. Set `audit.anchor_publication.dir` (off
+>   by default) to a directory on another volume that you copy off the host, or
+>   keep `admin audit export-checkpoint` files yourself and check them with
+>   `verify-audit --anchor` / `--anchor-dir`; `audit.checkpoint_notary` (RFC 3161)
+>   adds a third-party timestamp. Without one of these, a database writer who
+>   holds no key can still rewrite already-certified history and the verifier
+>   reads `VALID`. See [OFFLINE-AUDIT-VERIFICATION.md](./OFFLINE-AUDIT-VERIFICATION.md)
+>   and [known limitations](../operator/known-limitations.md).
+> - **`machine_identity_id` (and `request_id`) are outside the hash chain by
+>   design** (ADR-029): a database writer can change which machine identity an
+>   event is attributed to without any verifier noticing, even on an event that
+>   a checkpoint or an anchor already covers. The event type, user, project,
+>   secret, description, time, diff and `actor_type` are hashed; those two
+>   columns are not.
+> - **SIEM push** forwards events best effort: the connector keeps a bounded
+>   in-memory queue and drops an event, counting it in
+>   `keyorix_siem_forwards_total{outcome="dropped"}`, when the queue is full
+>   (delivery failures after retries count as `outcome="failed"`). Setting
+>   `audit.siem.spool_dir` keeps such events on disk for later delivery. Alert on
+>   `keyorix_siem_forwards_total{outcome=~"failed|dropped"}` before relying on a
+>   SIEM copy as the off-box record.
+>
+> Physical write-once-read-many storage remains an operator-owned infrastructure
+> choice, outside the application.

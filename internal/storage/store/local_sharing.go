@@ -45,7 +45,7 @@ func (ls *LocalStorage) CreateShareRecord(ctx context.Context, share *models.Sha
 			return fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), err)
 		}
 		if !live {
-			return fmt.Errorf("%s", i18n.T("ErrorSecretNotFound", nil))
+			return fmt.Errorf("%s: %w", i18n.T("ErrorSecretNotFound", nil), storage.ErrSecretNotFound)
 		}
 		// #3102: the FOR SHARE above is held to commit, so the secret's owner_id read
 		// here cannot change under us. createShareRecordTx compared share.OwnerID with
@@ -311,7 +311,7 @@ func (ls *LocalStorage) UpdateShareRecord(ctx context.Context, share *models.Sha
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), res.Error)
 	}
 	if res.RowsAffected != 1 {
-		return nil, fmt.Errorf("%s", i18n.T("ErrorShareNotFound", nil))
+		return nil, storage.NotFound(storage.ErrShareNotFound, i18n.T("ErrorShareNotFound", nil), nil)
 	}
 	return existing, nil
 }
@@ -455,6 +455,30 @@ func (ls *LocalStorage) ListSharesByGroup(ctx context.Context, groupID uint, now
 		"recipient_id = ? AND is_group = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
 		groupID, true, now.UTC(),
 	).Limit(maxUnboundedListRows).Find(&shares).Error; err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), err)
+	}
+	return shares, nil
+}
+
+// ListSharesByGroupsPage is the batched, paged form of ListSharesByGroup: one page of
+// the currently-active share records whose recipient is any of groupIDs (same
+// soft-delete/expiry filter, #402), in ascending id order, starting after afterID
+// (0 = the first page), at most limit rows. A page shorter than limit is the last one,
+// so a caller that walks the pages sees every share, which ListSharesByGroup (cut off
+// silently at maxUnboundedListRows) cannot promise. limit is clamped to
+// maxUnboundedListRows so a page is never itself a truncated fetch.
+func (ls *LocalStorage) ListSharesByGroupsPage(ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error) {
+	if len(groupIDs) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > maxUnboundedListRows {
+		limit = maxUnboundedListRows
+	}
+	var shares []*models.ShareRecord
+	if err := ls.db.WithContext(ctx).Where(
+		"recipient_id IN ? AND is_group = ? AND id > ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+		groupIDs, true, afterID, now.UTC(),
+	).Order("id ASC").Limit(limit).Find(&shares).Error; err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), err)
 	}
 	return shares, nil

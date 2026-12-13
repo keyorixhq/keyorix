@@ -500,3 +500,17 @@ frontend SBOM, keeping the two targets in the parity they already have.**
   matching the CLI's own four cross-compiled binaries.
 - PR #1298's "per-binary CycloneDX SBOMs" description, aspirational at
   merge time (it was actually per-module), is accurate as of this ADR.
+
+## Amendment (RELEASE-HONEST-1): the counts today
+
+The "8+1" and "four links" above are the counts when this ADR was decided. The set grew
+with the `migrate` binary (4 SBOMs) and the air-gap server (2 SBOMs): `make release` now
+writes 14 Go SBOMs (CLI 4, migrate 4, server 4, air-gap server 2), links the frontend SBOM
+into the 6 server and air-gap server ones, and ships the frontend SBOM as a 15th file.
+Nothing in the decision changed; only the arithmetic did.
+
+release-counts: go-sboms=14 links=6
+
+The line above is read by `scripts/release/check-release-numbers.sh`, which derives both
+numbers from the Makefile recipes and fails when they differ, so this amendment cannot go
+stale the way the original figures did.

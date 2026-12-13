@@ -247,6 +247,14 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		}
 		return machineVisibleBackupRefusal(err)
 	}
+	// Before the locks and the passphrase: the key unwrap below would generate
+	// any key file that is missing (F2). unwrapManifestKeyFingerprint checks
+	// again under the key lock.
+	if cfg.Storage.Encryption.Enabled {
+		if err := requireKeyFilesPresent(&cfg.Storage.Encryption, "admin backup"); err != nil {
+			return fmt.Errorf("%w; no archive was written", err)
+		}
+	}
 
 	// design §4: SQLite always holds the exclusive lock (VACUUM INTO's own
 	// precedent, and its only consistency mechanism); Postgres holds it only
@@ -296,7 +304,11 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	// own is the DEK and KEK these key files open to, checked against the
 	// database's DEK epoch (refuseBackupDEKBehindDatabase, #4104) and KEK epoch
 	// (refuseBackupKEKBehindDatabase, #4992) below.
-	manifestKey, own, err := unwrapManifestKeyAndDEK(cfg, ".", passphraseFrom(backupPassphraseSource), func() error {
+	// One read of the source serves the plain attempt and the live path's staged
+	// unwrap below: a piped or fd source is drained by the first read (#5315).
+	passphrase := &passphraseOnce{src: backupPassphraseSource}
+	defer passphrase.wipe()
+	manifestKey, own, err := unwrapManifestKeyAndDEK(cfg, ".", passphrase.resolve, func() error {
 		var kerr error
 		keyEntries, keyBlobs, kerr = readKeyFilesForBackup(cfg)
 		return kerr
@@ -316,7 +328,7 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		// Held until every read below -- the key files AND the database
 		// snapshot -- is done; see liveKeyMaterial's doc comment.
 		defer release()
-		keyEntries, keyBlobs, manifestKey, own, err = liveKeyMaterial(cfg, backupPassphraseSource)
+		keyEntries, keyBlobs, manifestKey, own, err = liveKeyMaterial(cfg, passphrase.resolve)
 		liveServer = err == nil
 	}
 	if err != nil {
@@ -352,14 +364,14 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		readDB = tx
 	}
 	// Release the snapshot transaction/connection the moment reading is
-	// done, not deferred to function exit: recordAdminAction below opens a
+	// done, not deferred to function exit: the audit write below opens a
 	// SEPARATE storage connection (via withUsableStorage) which, on
 	// Postgres, runs migration DDL that takes an ACCESS EXCLUSIVE lock --
 	// that blocks behind ANY still-open transaction holding even a read
 	// lock on the same table, including this one's own. Found live via
 	// TestAdminBackupRestore_Postgres_RoundTrip: with the transaction held
 	// open until function exit (defer tx.Rollback()), the backup itself
-	// completed but recordAdminAction's internal migration attempt deadlocked
+	// completed but the audit write's internal migration attempt deadlocked
 	// against this process's own still-open REPEATABLE READ transaction and
 	// hung for the full 10-minute test timeout.
 	releaseSnapshotTx := func() {
@@ -376,6 +388,11 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	}
 	// Before the archive file exists: a refusal must leave nothing behind.
 	// Read through the same snapshot as the rows the archive will hold.
+	// An archive holds only the tables this binary knows (F1): a database a
+	// newer binary migrated may hold more, which a restore would then lack.
+	if err := storage.RefuseSchemaNewerThanBinary(readDB, "admin backup"); err != nil {
+		return fmt.Errorf("%w; no archive was written", err)
+	}
 	if err := refuseBackupDEKBehindDatabase(readDB, own.dek); err != nil {
 		return err
 	}
@@ -459,24 +476,33 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		return commitErr
 	}
 
+	var totalRows int64
+	for _, te := range manifest.Tables {
+		totalRows += te.RowCount
+	}
+	// The archive is a copy of the database and its keys: it is reported, and
+	// kept, only once its audit row is committed (ADR-112 Amendment 9 rule 8). The
+	// row comes after the snapshot, so a backup never contains its own event; a
+	// refused row removes the archive and the backup fails.
+	if err := auditAdminAction(cfg, "admin.backup_created",
+		fmt.Sprintf("created backup archive %s (%d table(s), %d row(s), %d key file(s))",
+			backupOutput, len(manifest.Tables), totalRows, len(keyEntries))); err != nil {
+		if rerr := os.Remove(outputPath); rerr != nil && !os.IsNotExist(rerr) {
+			return fmt.Errorf("%w; the archive %s could not be removed (%v): delete it, it is an unrecorded copy of the database and its keys", err, outputPath, rerr)
+		}
+		return fmt.Errorf("%w; the archive %s was removed, nothing was backed up", err, outputPath)
+	}
+
 	if len(manifest.DanglingReferences) > 0 {
 		fmt.Printf("WARNING: this backup's source database has %d pre-existing dangling reference(s) "+
 			"-- see the archive's MANIFEST.json for details. This backup itself succeeded; "+
 			"a restore from it will refuse to load until these are fixed at the source.\n", len(manifest.DanglingReferences))
 	}
 
-	var totalRows int64
-	for _, te := range manifest.Tables {
-		totalRows += te.RowCount
-	}
 	fmt.Printf("Backup written to %s (%d table(s), %d row(s) total, %d key file(s))\n",
 		backupOutput, len(manifest.Tables), totalRows, len(keyEntries))
 	fmt.Println("Store this archive OFF this host. Restore with:")
 	fmt.Printf("  keyorix-server admin restore --input %s\n", backupOutput)
-
-	recordAdminAction(cfg, "admin.backup_created",
-		fmt.Sprintf("created backup archive %s (%d table(s), %d row(s), %d key file(s))",
-			backupOutput, len(manifest.Tables), totalRows, len(keyEntries)), true)
 	return nil
 }
 
@@ -586,6 +612,11 @@ func unwrapManifestKeyFingerprint(cfg *config.Config, baseDir string, resolve ma
 	}
 	defer svc.Shutdown()
 
+	// Under the lock, right before Initialize: it would generate a missing key
+	// file, and a reader must open the existing set or refuse.
+	if err := requireKeyFilesPresentIn(&cfg.Storage.Encryption, baseDir, "admin backup"); err != nil {
+		return nil, keyDirEpochs{}, err
+	}
 	if err := svc.Initialize(passphrase); err != nil {
 		return nil, keyDirEpochs{}, fmt.Errorf("failed to derive/verify the KEK: %w", err)
 	}
@@ -822,7 +853,7 @@ func readAuditHighWater(gdb *gorm.DB) (string, error) {
 // fingerprint (unwrapManifestKeyAndDEK), the same bytes as the live one's. A live server itself never rewrites
 // key files after startup; verifyKeyFilesUnchanged re-checks the set after
 // the database read for any writer that does not take that lock.
-func liveKeyMaterial(cfg *config.Config, src crypto.PassphraseSource) ([]backupfmt.KeyFileEntry, [][]byte, []byte, keyDirEpochs, error) {
+func liveKeyMaterial(cfg *config.Config, resolve masterPassphrase) ([]backupfmt.KeyFileEntry, [][]byte, []byte, keyDirEpochs, error) {
 	entries, blobs, err := readKeyFilesForBackup(cfg)
 	if err != nil {
 		return nil, nil, nil, keyDirEpochs{}, err
@@ -843,7 +874,7 @@ func liveKeyMaterial(cfg *config.Config, src crypto.PassphraseSource) ([]backupf
 			return nil, nil, nil, keyDirEpochs{}, fmt.Errorf("stage key file %q: %w", e.OriginalPath, err)
 		}
 	}
-	key, own, err := unwrapManifestKeyAndDEK(&stagedCfg, stagingDir, passphraseFrom(src), nil)
+	key, own, err := unwrapManifestKeyAndDEK(&stagedCfg, stagingDir, resolve, nil)
 	if err != nil {
 		return nil, nil, nil, keyDirEpochs{}, err
 	}

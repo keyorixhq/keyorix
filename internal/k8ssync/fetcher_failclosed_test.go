@@ -22,7 +22,7 @@ func (s failClosedServer) handler(t *testing.T) http.HandlerFunc {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/environments"):
 			key = "envs"
-		case r.URL.Path == "/api/v1/secrets":
+		case isByName(r):
 			key = "list"
 		case strings.HasPrefix(r.URL.Path, "/api/v1/secrets/"):
 			key = "value"
@@ -31,6 +31,14 @@ func (s failClosedServer) handler(t *testing.T) http.HandlerFunc {
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
+		}
+		if key == "list" {
+			// The list body describes the server's secrets; serve it as the by-name answer.
+			st, nb := byNameFromList(r, b)
+			b = nb
+			if _, ok := s.status[key]; !ok && st != http.StatusOK {
+				w.WriteHeader(st)
+			}
 		}
 		if code, ok := s.status[key]; ok {
 			w.WriteHeader(code)
@@ -97,9 +105,9 @@ func TestFetcher_RequiresPositiveIntegerEnvironmentID(t *testing.T) {
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/environments"):
 					_, _ = w.Write([]byte(envs))
-				case r.URL.Path == "/api/v1/secrets":
+				case isByName(r):
 					listHit = true
-					_, _ = w.Write([]byte(okList))
+					serveByNameFromList(w, r, okList)
 				default:
 					_, _ = w.Write([]byte(okValue))
 				}

@@ -23,8 +23,8 @@ package core
 //	elsewhere   home doomed, roles in doomed + a live project  untouched
 //	foreignNone home live, no role                             untouched
 //	manual      home doomed, admin-suspended BEFORE the delete stays suspended
-//	touched     cascade-suspended, then an admin re-activates and suspends it again
-//	            during the deletion window                     stays suspended
+//	touched     cascade-suspended; an admin re-activation during the deletion window is
+//	            refused (marker kept), then the admin revokes it   stays revoked
 //	revoked     home doomed, revoked before the delete         stays revoked
 //	oldBinary   cascade-suspended, then re-activated and suspended by a binary that does
 //	            not know the marker (marker left, updated_at moved) stays suspended
@@ -42,6 +42,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -163,11 +164,18 @@ func psDeleteRestore(t *testing.T, backend string) {
 
 	// An admin acts on a cascade-suspended identity during the deletion window: from
 	// then on it is the admin's decision, not the cascade's, and restore leaves it.
+	// Re-activation is not one of the acts left to the admin while the project is
+	// deleted (LOCKOUT-LIVENESS-1: an identity follows its project's liveness), and
+	// a refused one leaves the cascade marker in place; revocation still is.
 	_, err = c.TransitionMachineIdentity(ctx, doomed.ID, cases["touched"].m.ID, MachineActive, admin.ID)
-	require.NoError(t, err)
-	_, err = c.TransitionMachineIdentity(ctx, doomed.ID, cases["touched"].m.ID, MachineSuspended, admin.ID)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, storage.ErrProjectNotFound, "re-activation under a deleted project is refused")
 	var touched models.MachineIdentity
+	require.NoError(t, db.First(&touched, cases["touched"].m.ID).Error)
+	require.Equal(t, MachineSuspended, touched.State)
+	require.Equal(t, doomed.ID, touched.CascadeSuspendedProjectID, "a refused transition leaves the marker")
+	_, err = c.TransitionMachineIdentity(ctx, doomed.ID, cases["touched"].m.ID, MachineRevoked, admin.ID)
+	require.NoError(t, err)
+	touched = models.MachineIdentity{}
 	require.NoError(t, db.First(&touched, cases["touched"].m.ID).Error)
 	assert.Zero(t, touched.CascadeSuspendedProjectID, "an explicit transition clears the cascade marker")
 	assert.Nil(t, touched.CascadeSuspendedAt)
@@ -185,7 +193,11 @@ func psDeleteRestore(t *testing.T, backend string) {
 	require.NoError(t, psDeleteProject(c, ctx, admin.ID, bystander.ID, true))
 	require.NoError(t, c.RestoreProject(ctx, admin.ID, bystander.ID))
 	for _, name := range cascaded {
-		assert.Equal(t, MachineSuspended, psState(t, db, cases[name].m.ID), "%s: another project's restore must not re-activate it", name)
+		want := MachineSuspended
+		if name == "touched" {
+			want = MachineRevoked
+		}
+		assert.Equal(t, want, psState(t, db, cases[name].m.ID), "%s: another project's restore must not re-activate it", name)
 	}
 
 	require.NoError(t, c.RestoreProject(ctx, admin.ID, doomed.ID))
@@ -194,7 +206,7 @@ func psDeleteRestore(t *testing.T, backend string) {
 	wantAfterRestore := map[string]string{
 		"only": MachineActive, "noRole": MachineActive, "foreign": MachineActive, "deadElse": MachineActive,
 		"elsewhere": MachineActive, "foreignNone": MachineActive,
-		"manual": MachineSuspended, "touched": MachineSuspended, "revoked": MachineRevoked,
+		"manual": MachineSuspended, "touched": MachineRevoked, "revoked": MachineRevoked,
 		"oldBinary": MachineSuspended,
 	}
 	for name, want := range wantAfterRestore {
@@ -221,7 +233,7 @@ func psDeleteRestore(t *testing.T, backend string) {
 	assert.Equal(t, MachineSuspended, psState(t, db, cases["only"].m.ID))
 	require.NoError(t, c.RestoreProject(ctx, admin.ID, doomed.ID))
 	assert.Equal(t, MachineActive, psState(t, db, cases["only"].m.ID))
-	assert.Equal(t, MachineSuspended, psState(t, db, cases["touched"].m.ID))
+	assert.Equal(t, MachineRevoked, psState(t, db, cases["touched"].m.ID))
 }
 
 // The non-force path runs the same cascade: an empty project suspends its

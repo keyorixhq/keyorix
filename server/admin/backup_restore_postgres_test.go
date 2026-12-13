@@ -111,6 +111,7 @@ func TestAdminBackupRestore_Postgres_RoundTrip(t *testing.T) {
 	seedDB := pgAdminRawOpen(t, srcDSN)
 	require.NoError(t, seedDB.Create(&models.Project{Name: "pg-proj"}).Error)
 	require.NoError(t, seedDB.Create(&models.User{Username: "pgalice", Email: "pgalice@example.com", PasswordHash: "x"}).Error)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "pg-backup.tar.gz")
 	backupOutput = archivePath

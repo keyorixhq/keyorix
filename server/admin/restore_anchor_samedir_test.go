@@ -17,22 +17,46 @@ import (
 )
 
 // dirNames lists the entries of dir, so a test can see that a refused restore
-// left the (anchor) directory as it was. The database's server lock file is
-// left out: restore takes it before it reads the anchor directories, whatever
-// they are named, so it is not one of the files this refusal exists to stop
-// (journal, staged and pre-restore key files, the database).
+// left the (anchor) directory as it was. Every entry counts, the database's
+// server lock file included: restore refuses the directory before it takes
+// the lock (RESTORE-TAILS-2).
 func dirNames(t *testing.T, dir string) []string {
 	t.Helper()
 	ents, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	names := make([]string, 0, len(ents))
 	for _, e := range ents {
-		if strings.HasSuffix(e.Name(), ".lock") {
-			continue
-		}
 		names = append(names, e.Name())
 	}
 	return names
+}
+
+// requireNoLockFile fails if dir holds a lock file, the file acquireDatabaseLock
+// creates beside the database.
+func requireNoLockFile(t *testing.T, dir string) {
+	t.Helper()
+	locks, err := filepath.Glob(filepath.Join(dir, "*.lock"))
+	require.NoError(t, err)
+	assert.Empty(t, locks, "the refused anchor directory must not receive the server lock file")
+}
+
+// An anchor directory equal to the database directory is refused before the
+// server lock is taken, so no <db>.server.lock is created in it.
+func TestAdminRestore_AnchorDir_SameAsDatabaseDir_NoLockFile(t *testing.T) {
+	raRun(t, func(t *testing.T, e *raEnv) {
+		e.events(t, 3)
+		e.checkpoint(t)
+		archive := e.backup(t)
+
+		before := dirNames(t, e.dstDir)
+		setRestoreAnchorDirs(t, e.dstDir)
+		_, err := e.restore(t, archive)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "restore writes into")
+		e.requireNothingRestored(t)
+		requireNoLockFile(t, e.dstDir)
+		assert.Equal(t, before, dirNames(t, e.dstDir), "nothing may be written into the anchor directory")
+	})
 }
 
 func TestAdminRestore_AnchorDir_SpelledThroughSymlink_Refused(t *testing.T) {
@@ -51,6 +75,7 @@ func TestAdminRestore_AnchorDir_SpelledThroughSymlink_Refused(t *testing.T) {
 		require.Error(t, err, "the anchor directory is the one restore writes into, spelled through a symlink")
 		assert.Contains(t, err.Error(), "restore writes into")
 		e.requireNothingRestored(t)
+		requireNoLockFile(t, e.dstDir)
 		assert.Equal(t, before, dirNames(t, e.dstDir), "nothing may be written into the anchor directory")
 	})
 }

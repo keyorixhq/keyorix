@@ -1,0 +1,1 @@
+azure-ref-guid-shape-only-001	./internal/rotation/quote	TestValidateAzureRef_BareGUIDShapeOnly	default-ci	-	5322	ValidateAzureRef used a /?#% denylist, so whitespace, control, non-ASCII and other non-GUID refs reached the Graph URL path. Now only the bare 8-4-4-4-12 hex GUID shape passes at rotation time; the config-time layer does not yet enforce the shape

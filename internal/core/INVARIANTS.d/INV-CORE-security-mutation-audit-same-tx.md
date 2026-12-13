@@ -14,14 +14,17 @@
   the credential half of an OTP reissue, SCIM user and group provisioning writes,
   invitations, access request create / partial approval, notification channel and retry
   policy changes, anomaly config, rotation policies, alert escalation policies,
-  risk exception create/approve, legal hold place/lift, machine and token
+  risk exception create/approve, legal hold lift (placing one is owed since
+  AUDIT-OUTAGE-LEGALHOLD-1, INV-CORE-revocation-audit-owed), machine and token
   classification, access review campaign open/close; since UNLOCK-AUDIT-1, an admin
   login-lockout unlock and a secret resume; since AUDIT-FAILCLOSED-GOVERN-2 (#4718), OIDC
   binding create, machine-token classify by id, user-to-machine migration, dynamic-secret
   config create (with its insecure-transport row) / classify / enable and lease renew,
   membership invite and every transition except to revoked, Connect ref-grant create (the
   connector's first one too: it opens ADR-082 delegation to non-owners, #5067) and the
-  delete of a connector's LAST grant (it unscopes the connector), since AUDIT-CONNECT-FAILCLOSED-1 a
+  delete of a connector's LAST grant (it unscopes the connector), and since T02 a role delete
+  whose ref-grant cascade removes a connector's last grant (it takes `connectRefGrantLockKey` of
+  every connector it touches, in ascending ID order), since AUDIT-CONNECT-FAILCLOSED-1 a
   tagged secret access schedule REPLACEMENT (it may widen the read window) and DELETE (it removes
   the read window), break-glass review,
   access-review attest, anomaly acknowledge, an anomaly marked alerted with its
@@ -57,12 +60,12 @@
   Guard: `internal/core` `TestSecurityMutationAudit_RowExistsIffMutationCommitted`
   (SQLite always, PostgreSQL pg-gated; error, effect-then-error, panic, and a
   goroutine death at the append), `TestWithAuditedMutation_NoRowFailsClosed`,
-  `TestSecurityMutationAudit3_RowExistsIffMutationCommitted` (AUDIT-TX-3: 42
+  `TestSecurityMutationAudit3_RowExistsIffMutationCommitted` (AUDIT-TX-3: 41
   kinds incl. `unlock-user` and `resume-secret`, same matrix), `server/faultops`
   `TestSecurityMutationAuditFailure_FailsClosedChangesNothing` (28 REST/gRPC ops,
   no tolerance; break-glass activation:
   `TestBreakGlassActivation_AuditFailure_CommitsDegradedWithOwedRecords`) and
-  `TestAuditTx3Mutation_AuditFailureFailsClosedChangesNothing` (39 more, unlock and
+  `TestAuditTx3Mutation_AuditFailureFailsClosedChangesNothing` (38 more, unlock and
   secret resume included), the
   per-call classification by
   `TestSecurityMutationAudit_UpdateRole_ByDirection`,
@@ -79,7 +82,10 @@
   `TestGovernanceRetentionAuditRows_ChangeCommitsWithItsRowOrNothing` (SQLite always,
   PostgreSQL pg-gated), `TestSetSecretSchedule_FirstScheduleOwed_ReplacementFailsClosed` and
   `TestSetSecretSchedule_ConcurrentFirstSet_RetriesAsReplacement` (the schedule's direction),
-  `TestDeleteSecretSchedule_FailsClosed` (the schedule delete), and the static guard `internal/core/guards`
+  `TestDeleteSecretSchedule_FailsClosed` (the schedule delete),
+  `TestDeleteRole_RefGrantCascadeThatUnscopesAConnectorFailsClosed` and (pg-gated)
+  `TestDeleteRole_RefGrantCascadeConcurrentWithLastGrantDelete_ExactlyOneWidens_Postgres` (T02, the
+  role delete's ref-grant cascade), and the static guard `internal/core/guards`
   `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt` (a committed change that discards
   its post-commit audit writer's result; exemptions in `docs/audit-discard-exempt.d/`).
   Since AUDIT-FAILCLOSED-LOGIN-1 (#4718): a login completed by TOTP / recovery code /
@@ -87,7 +93,14 @@
   (`mintAuditedLoginSession`), as do SSO JIT provisioning, impersonation start, the
   setup-link spend, and the invitation accept's account and accept steps; a second-factor
   or passkey login whose row is refused is a post-verdict denial answered and counted like a
-  wrong factor, never 503 (#5098, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`) (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
+  wrong factor, never 503 (#5098, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`).
+  Since AUDIT-OUTAGE-FOLLOWUP-1 item 3 the password-only login does the same: its session
+  commits with its `auth.login` row (`mintAuditedLoginSessionFor`, setup-only sessions
+  included), the transport writes no second row, and a refused row is a post-verdict
+  denial byte-identical to a wrong password (`TestPasswordLogin_SessionCommitsWithItsLoginRow`,
+  `TestLogin_PasswordOnlyLoginRowRefusedIsIdenticalToAWrongPassword`). With it, no
+  new interactive login completes during an audit outage; degraded break-glass (ADR-112
+  Amendment 6) needs a signed-in user, so it is not a way in (`TestVerifyMFALogin_AuditRefusalLeavesNoSessionAndGivesTheTOTPStepBack`,
   `TestCompleteSAML_LoginRowRefused_NoSession`,
   `TestProvisionSSOUser_JITRowRefused_NoAccountAndNoSession`,
   `TestStartImpersonation_RefusedWhenItsRowIsRefused`,
@@ -97,6 +110,11 @@
   with setup_token.consumed and account.setup_completed, after its owed credential
   revocation (INV-CORE-mixed-request-split;
   `TestCompletePasswordSetup_GrantRowRefused_LinkLiveAndNothingGranted`).
+  Since FIX-AUDIT-OUTAGE-ADMIN-CLI-1 item 3 (G9) the first-admin bootstrap
+  (`BootstrapSystem`) writes `user.created` and `project.created` as the last writes of its
+  transaction: a refused row leaves no admin, no default project and no `system_initialized`
+  marker, the bootstrap token stays armed, and the REST `InitSystem` handler answers 503 `audit_unavailable`
+  (`TestBootstrapSystem_AuditOutage_InitializesNothing`, SQLite and the Postgres twin).
   **Not covered**: the rows the inventory's "Remaining" section lists with a
   reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
   whole, MFA/WebAuthn credential lifecycle and step-up); a new grant path that does not use

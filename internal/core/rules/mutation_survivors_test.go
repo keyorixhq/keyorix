@@ -49,6 +49,37 @@ func TestParseJWK_RSAModulusBoundsAreExact(t *testing.T) {
 	}
 }
 
+// TestParseJWK_RSAExponentMustBeOddAndAtLeastThree: e=1 and even exponents are
+// refused at parse time, not left to crypto/rsa at verify time; 3, 17 and 65537
+// (the real-world exponents) keep working.
+func TestParseJWK_RSAExponentMustBeOddAndAtLeastThree(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		e    int64
+		ok   bool
+	}{
+		{"e=1", 1, false},
+		{"e=2", 2, false},
+		{"e=4", 4, false},
+		{"e=65536 (even)", 65536, false},
+		{"e=3", 3, true},
+		{"e=17", 17, true},
+		{"e=65537", 65537, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key, err := ParseJWK(rsaJWK(MinRSABits, big.NewInt(tc.e).Bytes()))
+			if tc.ok {
+				require.NoError(t, err)
+				assert.Equal(t, int(tc.e), key.(*rsa.PublicKey).E)
+				return
+			}
+			require.Error(t, err)
+			assert.Nil(t, key)
+			assert.Contains(t, err.Error(), "not a valid public exponent")
+		})
+	}
+}
+
 func TestParseJWK_RSAExponentBoundsAreExact(t *testing.T) {
 	exp := func(v *big.Int) []byte { return v.Bytes() }
 
@@ -60,16 +91,18 @@ func TestParseJWK_RSAExponentBoundsAreExact(t *testing.T) {
 	require.Error(t, err, "e = 0 (one zero byte)")
 	assert.Contains(t, err.Error(), "out of range")
 
-	// e = 1 is deliberately not pinned as accepted: crypto/rsa refuses it at
-	// verify time, and ParseJWK may later refuse it (and even exponents) too.
-
 	huge := new(big.Int).Lsh(big.NewInt(1), 70)
 	_, err = ParseJWK(rsaJWK(MinRSABits, exp(huge)))
 	require.Error(t, err, "e beyond int64")
 	assert.Contains(t, err.Error(), "out of range")
 
+	// MaxRSAPublicExponent itself (2^32) is even, so the largest accepted value is
+	// the odd one just below it.
+	_, err = ParseJWK(rsaJWK(MinRSABits, exp(big.NewInt(MaxRSAPublicExponent-1))))
+	require.NoError(t, err, "e = MaxRSAPublicExponent-1 is allowed")
 	_, err = ParseJWK(rsaJWK(MinRSABits, exp(big.NewInt(MaxRSAPublicExponent))))
-	require.NoError(t, err, "e = MaxRSAPublicExponent is allowed")
+	require.Error(t, err, "e = MaxRSAPublicExponent is even")
+	assert.Contains(t, err.Error(), "not a valid public exponent")
 	_, err = ParseJWK(rsaJWK(MinRSABits, exp(big.NewInt(MaxRSAPublicExponent+1))))
 	require.Error(t, err, "e = MaxRSAPublicExponent+1")
 	assert.Contains(t, err.Error(), "exceeds allowed maximum")

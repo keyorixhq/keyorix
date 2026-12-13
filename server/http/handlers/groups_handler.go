@@ -10,12 +10,10 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
-	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 	"github.com/keyorixhq/keyorix/server/validation"
@@ -99,8 +97,7 @@ func (h *GroupHandler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 		// #2779: match the storage sentinel, not driver text -- SQLite reports
 		// "UNIQUE constraint failed" (upper case), which the old substring test missed,
 		// so a duplicate name surfaced as a 500.
-		if errors.Is(err, storage.ErrDuplicateGroupName) ||
-			strings.Contains(err.Error(), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+		if errors.Is(err, storage.ErrDuplicateGroupName) {
 			sendError(w, "ConflictError", "A group with that name already exists", http.StatusConflict, nil)
 			return
 		}
@@ -185,7 +182,7 @@ func (h *GroupHandler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 		if answerConflict(w, r, err, "updating group", "A group with that name already exists") {
 			return
 		}
-		if strings.Contains(err.Error(), errNotFound) || strings.Contains(err.Error(), i18n.T("ErrorGroupNotFound", nil)) {
+		if errors.Is(err, storage.ErrGroupNotFound) {
 			sendError(w, "NotFound", errGroupNotFound, http.StatusNotFound, nil)
 			return
 		}
@@ -214,7 +211,7 @@ func (h *GroupHandler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.coreService.DeleteGroup(r.Context(), userCtx.UserID, uint(id)); err != nil {
 		log.Printf("Error deleting group: %v", err)
-		if strings.Contains(err.Error(), errNotFound) || strings.Contains(err.Error(), i18n.T("ErrorGroupNotFound", nil)) {
+		if errors.Is(err, storage.ErrGroupNotFound) {
 			sendError(w, "NotFound", errGroupNotFound, http.StatusNotFound, nil)
 			return
 		}
@@ -250,7 +247,7 @@ func (h *GroupHandler) RestoreGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("Error restoring group: %v", err)
-		if strings.Contains(err.Error(), errNotFound) || strings.Contains(err.Error(), "not deleted") {
+		if errors.Is(err, storage.ErrGroupNotFound) {
 			sendError(w, "NotFound", "Group not found or not deleted", http.StatusNotFound, nil)
 			return
 		}

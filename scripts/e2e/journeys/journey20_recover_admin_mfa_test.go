@@ -51,11 +51,7 @@ func TestJourney_RecoverAdminUnderRequireMFA(t *testing.T) {
 
 	// ── 2. lost admin: recover-admin with the server stopped ────────────────────
 	s.Close()
-	keyOut, err := harness.RunAdminCmd(serverBin, s.Dir, s.Env, "recovery-key", "rotate", "--config", s.ConfigPath)
-	if err != nil {
-		t.Fatalf("admin recovery-key rotate: %v\n%s", err, keyOut)
-	}
-	recoveryKey := parseRecoveryKey(t, keyOut)
+	recoveryKey := rotateRecoveryKey(t, serverBin, s)
 	recoverOut, err := runAdminRecoverAdmin(serverBin, s.Dir, s.Env, s.ConfigPath, adminEmail, recoveryKey)
 	if err != nil {
 		t.Fatalf("admin recover-admin: %v\n%s", err, recoverOut)
@@ -151,11 +147,8 @@ func TestJourney_AccountSetupPasswordFirstUnderRequireMFA(t *testing.T) {
 	enrolTOTPAndLogin(t, s, adminUser, harness.BootstrapAdminPassword)
 
 	s.Close()
-	keyOut, err := harness.RunAdminCmd(serverBin, s.Dir, s.Env, "recovery-key", "rotate", "--config", s.ConfigPath)
-	if err != nil {
-		t.Fatalf("admin recovery-key rotate: %v\n%s", err, keyOut)
-	}
-	recoverOut, err := runAdminRecoverAdmin(serverBin, s.Dir, s.Env, s.ConfigPath, adminEmail, parseRecoveryKey(t, keyOut))
+	recoveryKey := rotateRecoveryKey(t, serverBin, s)
+	recoverOut, err := runAdminRecoverAdmin(serverBin, s.Dir, s.Env, s.ConfigPath, adminEmail, recoveryKey)
 	if err != nil {
 		t.Fatalf("admin recover-admin: %v\n%s", err, recoverOut)
 	}

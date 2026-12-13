@@ -240,8 +240,10 @@ func (c *KeyorixCore) AssignRoleToGroup(ctx context.Context, actorID, groupID, r
 	if err := c.requireScopedGates(ctx, actorID, scopedGate{permUsersRead, Scope{}}, scopedGate{permRolesAssign, Scope{}}); err != nil {
 		return err
 	}
-	if _, err := c.storage.GetGroup(ctx, groupID); err != nil {
-		return fmt.Errorf("group not found: %w", err)
+	// Early refusal only, kept for the error order (not-found before the ceiling):
+	// the check that decides runs in the write transaction (grantGroupRoleAudited).
+	if err := requireGroupLiveOn(ctx, c.storage, groupID); err != nil {
+		return err
 	}
 	if _, err := c.storage.GetRole(ctx, roleID); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorRoleNotFound", nil), err)
@@ -481,6 +483,8 @@ func (c *KeyorixCore) SetUserRoles(ctx context.Context, actorID, userID uint, ro
 	// self-replacement rules, the two-commit retry semantics its tests pin), and the
 	// router's global gate is a transport policy on top of it. The differential
 	// classifies user.roles.set coreGateExcluded (server/authzdiff).
+	// The target must exist (OCT-2 P03): replaceUserRoleSet checks it, after the
+	// ceiling, for every role-set replacement.
 	return c.replaceUserRoleSet(ctx, roleSetReplace{
 		actorID: actorID, userID: userID, scope: scope, actorIsMachine: actorIsMachine, want: roleIDs,
 	})
@@ -580,7 +584,7 @@ func (c *KeyorixCore) AssignUserRole(ctx context.Context, actorID, userID, roleI
 	if err := c.requireGrantTargetUser(ctx, actorID, userID, roleID, scope, actorIsMachine); err != nil {
 		return err
 	}
-	return c.assignUserRole(ctx, noTxFence, actorID, userID, roleID, scope, actorIsMachine)
+	return c.assignUserRole(ctx, grantTargetExistsFence(userID), actorID, userID, roleID, scope, actorIsMachine)
 }
 
 // requireGrantTargetUser refuses a direct role grant to a user id that does not exist:
@@ -609,6 +613,28 @@ func (c *KeyorixCore) requireGrantTargetExists(ctx context.Context, userID uint)
 		return err
 	}
 	return nil
+}
+
+// grantTargetExistsFence is requireGrantTargetExists again inside the grant's
+// transaction (NOV-3 P03): it row-locks the target user (LockUserForUpdate) and
+// refuses with the same user-not-found refusal when there is no live row. The
+// check before the transaction keeps the refusal order (ceiling first,
+// OWNERSHIP-ORACLE-1); this one closes the window after it. DeleteUser locks the
+// same row and soft-deletes it in its own transaction, so a delete that commits
+// between the early check and the grant is seen here and the grant writes
+// nothing, where sodUserGrantFence's lockUserRowsOn skips the missing row and
+// the grant used to commit for a deleted user. Runs before sodUserGrantFence;
+// both lock the same row, so the lock order (user rows) is unchanged.
+func grantTargetExistsFence(userID uint) txFence {
+	return func(ctx context.Context, tx storage.Storage) error {
+		if _, err := tx.LockUserForUpdate(ctx, userID); err != nil {
+			if fault := ReadFault(err); fault != nil {
+				return fault
+			}
+			return err
+		}
+		return nil
+	}
 }
 
 // assignUserRole is AssignUserRole with a caller fence run first in the grant's
@@ -733,12 +759,26 @@ func (c *KeyorixCore) grantUserRoleAudited(ctx context.Context, fence txFence, a
 // role.group_assigned audit row commit together. Same role-scope check as
 // grantUserRoleAudited: the DEMO-WALK-4 grant was a group grant (#3546).
 // fence runs first in the grant's transaction (txFence, NAMEDLOCK-OVERLAP-2).
+//
+// GRANT-GROUP-LOCK-1 (F-GRANT-1, permanent and time-bound paths): the storage
+// write does not check the group, so the group is read through tx after the
+// fence and a missing or soft-deleted group is refused there. Both callers hold
+// the named lock sodGrantLockKey("group", groupID), which DeleteGroup and
+// RestoreGroup take too; that named lock is what serializes the two (the
+// fence's in-tx key on the same name is a different Postgres advisory lock and
+// does not exclude a delete). So a DeleteGroup that commits after an earlier
+// check is visible to this read, and the grant (and its audit row) does not
+// land on the deleted group. This is the only place in core that calls the
+// storage group-grant writes (TestEveryGroupWriteChecksTheGroupUnderItsLock).
 func (c *KeyorixCore) grantGroupRoleAudited(ctx context.Context, fence txFence, actorID, groupID, roleID uint, scope Scope, expiresAt *time.Time) error {
 	if err := c.requireScopeValidForRole(ctx, roleID, scope); err != nil {
 		return err
 	}
 	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := fence(ctx, tx); err != nil {
+			return err
+		}
+		if err := requireGroupLiveOn(ctx, tx, groupID); err != nil {
 			return err
 		}
 		var err error
@@ -753,6 +793,19 @@ func (c *KeyorixCore) grantGroupRoleAudited(ctx context.Context, fence txFence, 
 		c.LogGroupRoleAssignedOn(ctx, tgt, actorID, groupID, roleID, scope)
 		return nil
 	})
+}
+
+// requireGroupLiveOn refuses a group id with no live row (missing or soft-deleted)
+// with the group-not-found refusal (storage.ErrGroupNotFound), and reports a fault
+// reading it as ErrStorageReadUnavailable, never as "not found".
+func requireGroupLiveOn(ctx context.Context, st storage.Storage, groupID uint) error {
+	if _, err := st.GetGroup(ctx, groupID); err != nil {
+		if fault := ReadFault(err); fault != nil {
+			return fault
+		}
+		return fmt.Errorf("group not found: %w", err)
+	}
+	return nil
 }
 
 // RemoveUserRole removes a role from a user at the given scope and records an
@@ -844,12 +897,19 @@ func (c *KeyorixCore) RemoveUserRole(ctx context.Context, actorID, userID, roleI
 // nested same-key acquisition (or a transaction opened within it) stays correct
 // — see WithNamedLock's doc comment on threading the ctx it passes.
 func (c *KeyorixCore) withUserRoleRemovalGuards(ctx context.Context, userID, roleID uint, scope Scope, write func(ctx context.Context, fence txFence) error) error {
-	if scope.ProjectID == 0 || scope.EnvironmentID != 0 {
+	if scope.ProjectID == 0 {
 		// Global scope is handled by RemoveUserRole's own earlier branch
 		// (RemoveGlobalAdminRoleGuarded fuses guard and write into one storage
-		// call, so it has no separable write); an environment-scoped grant never
-		// carries a project's roles.assign authority, so neither guard applies.
+		// call, so it has no separable write).
 		return write(ctx, noTxFence)
+	}
+	if scope.EnvironmentID != 0 {
+		// An environment-scoped grant never carries a project's roles.assign
+		// authority, so no last-admin guard applies. It still takes the project's
+		// key inside the write transaction: RemoveProjectMember lists the member's
+		// grants (any environment) under that key and records each one it then
+		// deletes, so a removal that slipped in between would be recorded twice.
+		return write(ctx, projectKeyFence(scope.ProjectID))
 	}
 	return c.storage.WithNamedLock(ctx, projectAdminGuardLockKey(scope.ProjectID), func(ctx context.Context) error {
 		existing, err := c.storage.GetUserRoleIDsExact(ctx, userID, scope)

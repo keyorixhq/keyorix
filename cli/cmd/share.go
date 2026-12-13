@@ -13,6 +13,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
@@ -410,6 +411,11 @@ func runGroupShares(cmd *cobra.Command, args []string) error {
 	var shares []apiclient.Share
 	if resp.JSON200.Data != nil && resp.JSON200.Data.Shares != nil {
 		shares = *resp.JSON200.Data.Shares
+	}
+	// data.truncated is present (true) only when the server cut the list at its cap: the
+	// table below is then not every share the group has. stderr keeps stdout a clean table.
+	if resp.JSON200.Data != nil && resp.JSON200.Data.Truncated != nil && *resp.JSON200.Data.Truncated {
+		fmt.Fprintln(os.Stderr, "warning: list truncated at the server's cap: this group has more shares than shown, the list is incomplete.")
 	}
 	if len(shares) == 0 {
 		fmt.Println("No shares found for this group.")

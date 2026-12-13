@@ -23,6 +23,15 @@ import (
 // ConnectOwnershipReason and the deny-path reason constants below).
 const EventConnectSecretRead = "connect.secret_read"
 
+// ConnectReadDeniedMessage is the refusal text of the connect.read gate on the
+// Connect read routes, REST (router.go) and gRPC (ConnectService). connect.read is
+// checked at global scope and a machine identity can only hold roles in its own
+// project (AssignMachineRole), so Connect is closed to machine identities
+// (F-082-1). The text says so instead of a bare "insufficient permissions". It is
+// one fixed text for every refusal and names no connector or project.
+const ConnectReadDeniedMessage = "Insufficient permissions: Keyorix Connect needs the connect.read permission at global scope. " +
+	"Machine identities hold roles only in their own project, so they cannot use Connect; use a user account or an unrestricted personal access token."
+
 // connectEffectiveNow returns a wall-clock reading that never regresses
 // relative to what this KeyorixCore has already observed for Connect
 // ref-grant resolution (#1653, follow-up to #1632): max(now,
@@ -433,8 +442,14 @@ func (c *KeyorixCore) ReadFederatedSecret(ctx context.Context, actorType string,
 			fmt.Sprintf("federated read FAILED via connector %q (%s) ref %q: an internal error occurred; see server logs reason=%s", connectorName, conn.Type(), ref, connectDenyReasonBackendError))
 		return "", err
 	}
-	c.writeAuditEventFull(ctx, EventConnectSecretRead, &uid, nil, projectID, "",
-		fmt.Sprintf("federated read via connector %q (%s) ref %q reason=%s", connectorName, conn.Type(), ref, allowReason))
+	// The success row is part of the disclosure (ADR-112, Secrets and audit): a value
+	// whose connect.secret_read row was not recorded is never returned, as a native
+	// read's value is not (LogSecretReadWithProject). The upstream fetch above has
+	// happened, so the row's reason stays accurate; the value is dropped here.
+	if !c.writeAuditEventFull(ctx, EventConnectSecretRead, &uid, nil, projectID, "",
+		fmt.Sprintf("federated read via connector %q (%s) ref %q reason=%s", connectorName, conn.Type(), ref, allowReason)) {
+		return "", fmt.Errorf("%w: audit event %q was not recorded; the federated value was not returned", ErrMutationAuditUnavailable, EventConnectSecretRead)
+	}
 	return value, nil
 }
 
@@ -498,15 +513,18 @@ func (c *KeyorixCore) CreateConnectRefGrant(ctx context.Context, actorID, roleID
 			fmt.Sprintf("connect ref-grant: role %d may read ref-prefix %q on connector %q", roleID, refPrefix, connectorName))
 		return nil
 	}); err != nil {
-		return nil, err
+		// A lost commit acknowledgement leaves the grant possibly committed: answer the
+		// retryable unknown-outcome 503, not a 500 that reads as a refusal (COMMIT-OUTCOME-503-1).
+		return nil, commitOutcomeUnknown(err)
 	}
 	return g, nil
 }
 
-// errConnectRefGrantDirectionChanged: DeleteConnectRefGrant classified the delete
-// from a read outside its transaction and the transaction found the other answer
-// (a concurrent create or delete on the same connector). The transaction rolled
-// back; the call is retried once with the direction it found.
+// errConnectRefGrantDirectionChanged: DeleteConnectRefGrant (or DeleteRole, for
+// its ref-grant cascade) classified the delete from a read outside its transaction
+// and the transaction found the other answer (a concurrent create or delete on the
+// same connector). The transaction rolled back; the call is retried once with the
+// direction it found.
 var errConnectRefGrantDirectionChanged = errors.New("connect ref-grant set changed concurrently")
 
 // DeleteConnectRefGrant removes a per-reference grant by id. Audited.
@@ -580,7 +598,9 @@ func (c *KeyorixCore) DeleteConnectRefGrant(ctx context.Context, actorID, id uin
 			}
 			return fmt.Errorf("connect ref-grants of connector %q are changing concurrently; nothing was deleted, retry: %w", connector, err)
 		}
-		return err
+		// The widening delete fails closed and so can lose its commit acknowledgement
+		// (COMMIT-OUTCOME-503-1); a revocation re-commits owed and never returns it.
+		return commitOutcomeUnknown(err)
 	}
 }
 

@@ -6,7 +6,7 @@ import {
     RoleAssignableScope,
     RoleWithPermissions,
     GroupRoles,
-    GroupSharedSecret,
+    GroupSharedSecrets,
     Group,
 } from '../types/rbac';
 
@@ -15,6 +15,13 @@ export interface RoleGrantScope {
     projectId?: number;
     environmentId?: number;
 }
+
+/**
+ * Row cap of the server's share fetch behind GET /groups/{id}/shared-secrets: the list is flagged
+ * `truncated` once the group has this many shares. Mirrors maxUnboundedListRows in
+ * internal/storage/store/entry.go (pinned by rbac.test.ts, which reads that file).
+ */
+export const GROUP_SHARED_SECRETS_CAP = 10000;
 
 const ASSIGNABLE_SCOPES: readonly RoleAssignableScope[] = ['global', 'project', 'any'];
 
@@ -134,14 +141,18 @@ export const rbacApi = {
 
     // Live secrets a group can reach via shares. The server returns SecretNode rows,
     // which serialize with Go field names (PascalCase) — normalize to id/name/type.
-    async getGroupSharedSecrets(groupId: number): Promise<GroupSharedSecret[]> {
+    // data.truncated is only present (true) when the server cut the list off at its cap.
+    async getGroupSharedSecrets(groupId: number): Promise<GroupSharedSecrets> {
         const res = await apiClient.get(`/api/v1/groups/${groupId}/shared-secrets`);
         const list = res.data?.data?.secrets ?? [];
-        return (Array.isArray(list) ? list : []).map((s: any) => ({
-            id: s.id ?? 0,
-            name: s.name ?? '',
-            type: s.type ?? '',
-        }));
+        return {
+            secrets: (Array.isArray(list) ? list : []).map((s: any) => ({
+                id: s.id ?? 0,
+                name: s.name ?? '',
+                type: s.type ?? '',
+            })),
+            truncated: res.data?.data?.truncated === true,
+        };
     },
 
     async assignRoleToGroup(

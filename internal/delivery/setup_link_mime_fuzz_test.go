@@ -8,11 +8,12 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
-	"regexp"
 	"strings"
 	"testing"
 
 	"golang.org/x/net/html"
+
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/quirks"
 )
 
 const fuzzFrom = "keyorix@example.com"
@@ -126,7 +127,7 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 		if len(line) == 0 {
 			inHeader = false
 		}
-		if len(line) > 998 && !(inHeader && unbreakableHeaderLine(line)) {
+		if len(line) > 998 && !(inHeader && quirks.UnbreakableHeaderLine(line)) {
 			t.Fatalf("M1 FRAMING: %d-octet line%s", len(line), ctx())
 		}
 	}
@@ -143,8 +144,8 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 	// M3 address.
 	wantRcpt, _ := mail.ParseAddress(req.RecipientEmail)
 	tos, err := msg.Header.AddressList("To")
-	if err != nil && stdlibCannotRoundTripAddress(wantRcpt, msg.Header.Get("To")) {
-		// golang/go#80592: net/mail.Address.String Q-encodes a display name
+	if err != nil && quirks.StdlibCannotRoundTripAddress(wantRcpt, msg.Header.Get("To")) {
+		// STDLIB-ADDRESS-BACKSLASH (golang/go#80592): net/mail.Address.String Q-encodes a display name
 		// holding a backslash with the backslash left raw, which ParseAddress
 		// then rejects. The header is exactly what the standard library
 		// itself formats, so this is its defect, not Keyorix's (fixed on Go
@@ -154,8 +155,8 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 		err = nil
 	}
 	if err == nil && len(tos) == 1 && wantRcpt != nil && tos[0].Address != wantRcpt.Address &&
-		stdlibCollapsesFoldedAddress(wantRcpt, tos[0], raw) {
-		// A quoted local part holding runs of spaces: go-mail folds the To line
+		quirks.StdlibCollapsesFoldedAddress(wantRcpt, tos[0], raw) {
+		// TEXTPROTO-FOLDED-ADDRESS-COLLAPSE. A quoted local part holding runs of spaces: go-mail folds the To line
 		// between two of them, which RFC 5322 section 2.2.3 unfolds by removing
 		// only the CRLF, but net/textproto (behind net/mail's header reader)
 		// trims the continuation line and joins with one space. The header is
@@ -174,7 +175,7 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 	}
 
 	// M4 subject.
-	if !encodedWordLookalike.MatchString(req.InstallName) {
+	if !quirks.EncodedWordLookalike(req.InstallName) { // ENCODED-WORD-LOOKALIKE
 		got, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
 		// The expected subject is written out, not taken from subjectFor: a subject that
 		// also carried the display name or another caller field would still equal itself.
@@ -182,7 +183,7 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 		if req.InstallName == "" {
 			wantSubject = "Set up your Keyorix access"
 		}
-		if err != nil || normFolding(got) != normFolding(wantSubject) {
+		if err != nil || quirks.NormFolding(got) != quirks.NormFolding(wantSubject) {
 			t.Fatalf("M4 SUBJECT: Subject %q decodes to %q (err %v), want %q%s", msg.Header.Get("Subject"), got, err, wantSubject, ctx())
 		}
 	}
@@ -223,7 +224,7 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 	for i, want := range []string{plain, htmlBody} {
 		got := strings.TrimSuffix(string(decoded[i]), "\r\n")
 		exact := got == strings.TrimSuffix(crlfLineBreaks(want), "\r\n")
-		if !exact && got != strings.TrimSuffix(qpStaleCRLineBreaks(want), "\r\n") {
+		if !exact && got != strings.TrimSuffix(quirks.QPStaleCRLineBreaks(want), "\r\n") {
 			t.Fatalf("M5 MIME: %s part decodes to %q, want %q%s", parts[i], got, crlfLineBreaks(want), ctx())
 		}
 		htmlStale = i == 1 && !exact
@@ -234,7 +235,7 @@ func checkSetupLinkMessage(t *testing.T, raw []byte, req SetupLinkRequest) {
 	// template around them has no line break, so the model applies per field.
 	transport := func(s string) string { return s }
 	if htmlStale {
-		transport = qpStaleCRLineBreaks
+		transport = quirks.QPStaleCRLineBreaks
 	}
 	checkSetupLinkHTML(t, string(decoded[1]), req, transport, ctx)
 }
@@ -346,106 +347,6 @@ func truncQ(b []byte) string {
 	return strings.ReplaceAll(strings.ReplaceAll(string(b), "\r", `\r`), "\n", `\n`)
 }
 
-// The helpers below model two findings of the sibling LF1 campaign
-// (fuzz/leaf-libs, internal/libconformance) so this package's oracles accept
-// them only in their exact modelled form. They are restated here, not imported:
-// they live in another package's tests.
-
-// encodedWordLookalike matches an RFC 2047 encoded word. mime.WordEncoder
-// leaves a plain-ASCII value of that shape unencoded, so a reader decodes it:
-// a display-spoofing limit, not an injection.
-//
-// The charset and text parts may hold whitespace: mime.WordDecoder.DecodeHeader
-// takes "=? ?B??=" for an encoded word too (and fails on its charset), so a
-// pattern that excludes whitespace missed that shape (fuzz-corpus#179). The
-// encoded text may hold "?" too: the decoder ends the word at the first "?="
-// after the encoding, so "=??q???=" (empty charset, text "?") is an encoded
-// word as well (fuzz-corpus#188), and the text part is therefore lazy. The
-// text part must span CR and LF too, as the old [^?]* did, so the pattern runs
-// in (?s) mode. (mime.WordEncoder encodes any value holding a control byte, so
-// such a value never reaches the Subject verbatim today; this keeps the
-// pattern from depending on that.)
-var encodedWordLookalike = regexp.MustCompile(`(?s)=\?[^?]*\?[bBqQ]\?.*?\?=`)
-
-// stdlibCannotRoundTripAddress reports whether the To header is exactly what
-// net/mail formats for want and net/mail itself cannot parse that text back
-// (golang/go#80592). It is false for any header the standard library can read,
-// and for any header that differs from the library's own rendering.
-func stdlibCannotRoundTripAddress(want *mail.Address, header string) bool {
-	if want == nil || !strings.Contains(want.Name, `\`) {
-		return false
-	}
-	if header != want.String() {
-		return false
-	}
-	_, err := mail.ParseAddress(header)
-	return err != nil
-}
-
-// stdlibCollapsesFoldedAddress reports whether the To field in raw is folded and,
-// unfolded as RFC 5322 section 2.2.3 says (remove only the CRLF), parses to
-// exactly want AND net/textproto's reading (trim each line, join with one space)
-// parses to exactly got. A header that does not itself encode want, a got that
-// textproto would not produce from it, or an unfolded header, still fails M3.
-func stdlibCollapsesFoldedAddress(want, got *mail.Address, raw []byte) bool {
-	if want == nil || got == nil || want.Address == got.Address {
-		return false
-	}
-	head, _, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
-	if !ok {
-		return false
-	}
-	var lines []string
-	inTo := false
-	for l := range strings.SplitSeq(string(head), "\r\n") {
-		cont := strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t")
-		switch {
-		case inTo && cont:
-			lines = append(lines, l)
-		case inTo:
-			inTo = false
-		case lines == nil && strings.HasPrefix(l, "To:"):
-			lines, inTo = []string{strings.TrimPrefix(l, "To:")}, true
-		}
-	}
-	if len(lines) < 2 {
-		return false // not folded
-	}
-	rfc, err := mail.ParseAddress(strings.TrimSpace(strings.Join(lines, "")))
-	if err != nil || rfc.Address != want.Address {
-		return false
-	}
-	trimmed := make([]string, len(lines))
-	for i, l := range lines {
-		trimmed[i] = strings.TrimSpace(l)
-	}
-	tp, err := mail.ParseAddress(strings.Join(trimmed, " "))
-	return err == nil && tp.Address == got.Address
-}
-
-var foldingWS = regexp.MustCompile(`[ \t]+`)
-
-func normFolding(s string) string { return strings.TrimSpace(foldingWS.ReplaceAllString(s, " ")) }
-
-var headerNamePrefix = regexp.MustCompile(`^[!-9;-~]+: `)
-
-// unbreakableHeaderLine models LF1-GOMAIL-long-header-word: go-mail folds
-// header values only at spaces (never at a tab), so one word longer than the
-// line limit, or tab-joined pieces with no space, is written as one over-long
-// line. Only a line with no space qualifies (same rule as the libconformance
-// copy, fuzz-corpus#232; this copy had counted a tab as a fold point, #288).
-func unbreakableHeaderLine(line []byte) bool {
-	rest := bytes.TrimLeft(line, " \t")
-	if len(rest) == len(line) {
-		loc := headerNamePrefix.FindIndex(line)
-		if loc == nil {
-			return false
-		}
-		rest = line[loc[1]:]
-	}
-	return !bytes.Contains(rest, []byte(" "))
-}
-
 func headerShape(h mail.Header) map[string]int {
 	out := map[string]int{}
 	for k, v := range h {
@@ -454,54 +355,9 @@ func headerShape(h mail.Header) map[string]int {
 	return out
 }
 
-// qpStaleCRLineBreaks models LF1-QP-stale-cr (mime/quotedprintable.Writer,
-// go1.27.3): after '\r', a byte the writer escapes as =XX does not clear the
-// pending-CR flag, so the next '\n' is swallowed.
-func qpStaleCRLineBreaks(s string) string {
-	var sb strings.Builder
-	cr := false
-	for i := range len(s) {
-		b := s[i]
-		switch {
-		case b == '\n' && cr:
-			cr = false
-		case b == '\r' || b == '\n':
-			sb.WriteString("\r\n")
-			cr = b == '\r'
-		case (b >= '!' && b <= '~' && b != '=') || b == ' ' || b == '\t':
-			sb.WriteByte(b)
-			cr = false
-		default:
-			sb.WriteByte(b)
-		}
-	}
-	return sb.String()
-}
-
 // crlfLineBreaks rewrites every line break (CRLF, lone LF, lone CR) as CRLF.
 func crlfLineBreaks(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	return strings.ReplaceAll(s, "\n", "\r\n")
-}
-
-// TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint: a long line holding a space is a new
-// defect, one holding only tabs is the known go-mail limit (fuzz-corpus#288).
-func TestUnbreakableHeaderLine_SpaceIsTheOnlyFoldPoint(t *testing.T) {
-	long := strings.Repeat("x", 600)
-	for _, tc := range []struct {
-		name string
-		line string
-		want bool
-	}{
-		{"single word", "Subject: " + long + long, true},
-		{"continuation word", " " + long + long, true},
-		{"tabs only", " " + long + "\t" + long, true},
-		{"a space inside", " " + long + " " + long, false},
-		{"space and tab", " " + long + "\t" + long + " " + long, false},
-	} {
-		if got := unbreakableHeaderLine([]byte(tc.line)); got != tc.want {
-			t.Errorf("%s: unbreakableHeaderLine = %v, want %v", tc.name, got, tc.want)
-		}
-	}
 }

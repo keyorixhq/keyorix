@@ -88,9 +88,7 @@ ok "the SSO account has no password to log in with (login refused), the lost-adm
 srv_stop "$I"
 verify_audit "$I"
 AUDIT_BEFORE="$AUDIT_COUNT"
-out="$(inst_admin "$I" recovery-key rotate 2>&1)" || { echo "$out" >&2; fail "recovery-key rotate failed"; }
-RECOVERY_KEY="$(parse_recovery_key "$out")"
-[ -n "$RECOVERY_KEY" ] || fail "no recovery key in 'recovery-key rotate' output"
+RECOVERY_KEY="$(rotate_recovery_key "$I")" || fail "recovery-key rotate failed"
 ok "recovery key generated (not printed)"
 
 step "B. recover-admin on the SSO account (the recovery key is read from stdin)"

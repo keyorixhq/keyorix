@@ -442,6 +442,7 @@ func (c *KeyorixCore) applyAuditStateToReport(r *AuditVerifyReport, st *auditVer
 		r.Status = AuditVerifyStatusValid
 	}
 	r.Valid = r.Status == AuditVerifyStatusValid
+	c.applyAuditAnchorToReport(r)
 }
 
 // VerifyAuditChainIncremental backs GET /audit/verify and gRPC VerifyAuditChain:
@@ -454,7 +455,7 @@ func (c *KeyorixCore) VerifyAuditChainIncremental(ctx context.Context) (*AuditVe
 		if err != nil {
 			return nil, err
 		}
-		return fullAuditVerifyReport(v), nil
+		return c.withAuditAnchor(fullAuditVerifyReport(v)), nil
 	}
 	st, stReason, err := c.loadAuditVerifyState(ctx)
 	if err != nil {
@@ -498,7 +499,7 @@ func (c *KeyorixCore) AuditVerificationStatus(ctx context.Context) (*AuditVerify
 		if err != nil {
 			return nil, err
 		}
-		return fullAuditVerifyReport(v), nil
+		return c.withAuditAnchor(fullAuditVerifyReport(v)), nil
 	}
 	st, stReason, err := c.loadAuditVerifyState(ctx)
 	if err != nil {
@@ -551,6 +552,13 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 		rejected = rej
 		cp, ferr, werr := c.writeIncrementalCheckpointLocked(ctx, st)
 		newCP = cp
+		// The checkpoint was written, but the witness file certifies more than
+		// the database (mirrorAuditWitness): a rollback of the database file.
+		if why := c.takeAuditWitnessRefusal(); why != "" {
+			if nf := recordAuditVerifyFailure(st, c.now(), auditWitnessSource, nil, why); ferr == nil {
+				ferr = nf
+			}
+		}
 		if serr := c.saveAuditVerifyState(ctx, st); serr != nil {
 			if werr == nil {
 				werr = fmt.Errorf("failed to save audit verification state: %w", serr)
@@ -568,6 +576,7 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 	if err != nil {
 		return nil, false, err
 	}
+	c.writeAuditAnchorMarkerAfterCheckpoint(ctx)
 	return newCP, true, nil
 }
 
@@ -576,6 +585,9 @@ func (c *KeyorixCore) WriteAuditCheckpointIncremental(ctx context.Context) (*mod
 // is non-nil when this call recorded a new sticky failure.
 func (c *KeyorixCore) writeIncrementalCheckpointLocked(ctx context.Context, st *auditVerifyState) (cp *models.AuditCheckpoint, newFailure *auditVerifyFailure, err error) {
 	now := c.now()
+	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+		return nil, nil, err
+	}
 	t, err := c.auditTailCheck(ctx, 0, true)
 	if err != nil {
 		return nil, nil, err
@@ -603,7 +615,7 @@ func (c *KeyorixCore) writeIncrementalCheckpointLocked(ctx context.Context, st *
 		// head. (No failure is recorded: the refusal above.)
 		st.LastFull = &auditFullResult{StartedAt: started, CompletedAt: c.now(), ThroughID: cp.HeadID,
 			Source: auditFullSourceCheckpoint, Valid: true}
-		clearAuditVerifyMarkers(st, st.Gen, cp.HeadID, true)
+		clearAuditVerifyMarkers(st, st.Gen, cp.HeadID, true, false)
 		st.Cycle = nil
 		st.LastCheck = &auditTailCheck{At: c.now(), Valid: true, CheckpointID: cp.ID, ThroughID: cp.HeadID,
 			HeadHash: cp.HeadHash, CertifiedEvents: cp.ChainedEvents, ChainedEvents: cp.ChainedEvents, Checkpointed: true}
@@ -785,7 +797,7 @@ func (c *KeyorixCore) advanceAuditRollingCycle(ctx context.Context, res *AuditVe
 			st.LastFull = completed
 			// Only a failure recorded before this cycle started, at a row it
 			// covered, is cleared; a refusal (no row) needs a full job.
-			clearAuditVerifyMarkers(st, cyc.StartedGen, cyc.TargetID, true)
+			clearAuditVerifyMarkers(st, cyc.StartedGen, cyc.TargetID, true, false)
 			res.CycleCompleted = true
 		default:
 			st.Cycle = cyc
@@ -897,8 +909,10 @@ func (c *KeyorixCore) runAuditFullVerification(parent context.Context, id string
 	if err == nil && !ran {
 		err = errors.New("another replica started a full audit verification at the same time")
 	}
+	witnessAgrees := false
 	if err == nil {
-		rep = fullAuditVerifyReport(v)
+		rep = c.withAuditAnchor(fullAuditVerifyReport(v))
+		witnessAgrees = c.auditWitnessAgrees(ctx)
 	}
 	finished := c.now()
 	uerr := c.updateAuditVerifyState(ctx, func(st *auditVerifyState) *auditVerifyFailure {
@@ -925,7 +939,7 @@ func (c *KeyorixCore) runAuditFullVerification(parent context.Context, id string
 			Source: auditFullSourceJob, Valid: v.Valid, FirstBrokenID: v.FirstBrokenID, Reason: v.Reason,
 			UnchainedEvents: v.UnchainedEvents}
 		if v.Valid {
-			clearAuditVerifyMarkers(st, startedGen, v.HeadID, false)
+			clearAuditVerifyMarkers(st, startedGen, v.HeadID, false, witnessAgrees)
 			return nil
 		}
 		return recordAuditVerifyFailure(st, finished, auditFullSourceJob, v.FirstBrokenID, v.Reason)

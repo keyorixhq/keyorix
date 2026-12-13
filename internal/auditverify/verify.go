@@ -162,6 +162,9 @@ type Result struct {
 	// #2084 asked the report to disclose which source served the anchor, not
 	// just whether one was authenticated).
 	AnchorSource string `json:"anchor_source,omitempty"`
+	// AnchorDirNotes says what Options.AnchorDirs held: the directories read,
+	// each file not trusted and why, and the anchor picked (anchor_dir_verify.go).
+	AnchorDirNotes []string `json:"anchor_dir_notes,omitempty"`
 
 	// NotProven states, in plain language, what this specific run — given
 	// the inputs it was handed — does NOT establish. Always non-empty: even
@@ -169,6 +172,8 @@ type Result struct {
 	// both the database and the checkpoint signing key (design §2). A
 	// compliance tool that omits this is overstating what it proves.
 	NotProven []string `json:"not_proven"`
+	// Deployment is the trail's deployment binding (#5291).
+	Deployment DeploymentStatus `json:"deployment"`
 
 	GeneratedAt     time.Time `json:"generated_at"`
 	VerifierVersion string    `json:"verifier_version"`
@@ -185,6 +190,27 @@ type Result struct {
 	// retentionAnchorRowID is the retention anchor's RowID when the anchor
 	// authenticated under the checkpoint key; 0 otherwise.
 	retentionAnchorRowID uint64
+	// retentionAnchorDeployment is the deployment an authenticated v3
+	// retention anchor is bound to.
+	retentionAnchorDeployment string
+	// deploymentMarkerID is the newest deployment binding marker event and
+	// deploymentMarker the id it names ("" when unreadable).
+	deploymentMarkerID uint64
+	deploymentMarker   string
+	// deploymentNotProven are bindDeployment's lines for NotProven.
+	deploymentNotProven []string
+	// externalAnchorPreBinding: the authenticated external anchor carries no
+	// deployment id although the trail is bound; not a signed trace.
+	externalAnchorPreBinding bool
+	// highWaterAuthenticated / stateAuthenticated: the high-water mark / the
+	// verification state row authenticated under the checkpoint key and its
+	// signed head is still bound to the chain (a signed trace, checkSignedTrace).
+	highWaterAuthenticated bool
+	stateAuthenticated     bool
+	// checkpointHeadBound: the latest checkpoint authenticated, pins a head
+	// (HeadID != 0) and that head passed the head check (#5385). A checkpoint
+	// signed on an empty trail certifies no row and is not a signed trace.
+	checkpointHeadBound bool
 	// activeTransition is the authenticated record for the current key epoch,
 	// set by checkKeyTransitions; nil when there is none.
 	activeTransition *KeyTransition
@@ -215,10 +241,17 @@ func (r *Result) escalateCode(v Verdict, code, reason string) {
 // is `keyorix audit migrate-chain-encoding`.
 const ReasonCodeLegacyHashEncoding = "legacy_hash_encoding"
 
+// ReasonCodeNoSignedTrace marks a run handed the checkpoint key over a trail
+// that holds rows but no signed checkpoint, high-water mark or verification
+// state: nothing signed certifies the rows, so a rewrite by a database writer
+// who also erased those records cannot be ruled out (checkSignedTrace).
+const ReasonCodeNoSignedTrace = "no_signed_trace"
+
 // ExitCode maps this run's verdict to the process exit code
 // docs/design-b4-offline-audit-verify.md §6 specifies: 0 VALID, 1 BROKEN
 // (tamper detected), 2 INDETERMINATE (could not fully verify — e.g. an
-// unauthenticated retention gap, or no key to check a real truncation),
+// unauthenticated retention gap, no key to check a real truncation, or a key
+// but nothing signed in the database to check the rows against),
 // 4 SEALED (verified since an accepted audit loss; the chain is not whole) and
 // 5 REPAIRED (every row verifies; modified rows were restored to their
 // certified originals).
@@ -269,6 +302,19 @@ type Options struct {
 	// ExternalAnchorSHA256 is the hex SHA-256 of the --anchor file's bytes,
 	// compared with the anchor digest each seal records (checkSealAnchor).
 	ExternalAnchorSHA256 string
+	// AnchorDirs are `--anchor-dir` directories (ReadAnchorDir): the newest
+	// anchor in them that authenticates under CheckpointKey and the trail's
+	// current seal list becomes ExternalAnchor; none is INDETERMINATE at best.
+	// Ignored when ExternalAnchor is set (the caller refuses both).
+	AnchorDirs []*AnchorDir
+	// WitnessPath is the host's high-water witness file of the database
+	// verified (SQLite only; WitnessPath()), or "" for none: checkWitness
+	// compares the database with the mark the file certifies.
+	WitnessPath string
+	// DeploymentID, if set, pins the deployment the trail must be bound to
+	// (#5291); otherwise the audit_deployment_id row of the database under
+	// test is expected ("unpinned").
+	DeploymentID string
 	// BatchSize overrides DefaultBatchSize for the keyset-paginated walk.
 	BatchSize int
 	// Now overrides time.Now for Result.GeneratedAt (tests only).
@@ -280,6 +326,9 @@ type Options struct {
 func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	if err := checkCheckpointKeyLens(opts); err != nil {
 		return nil, err
+	}
+	if opts.DeploymentID != "" && !ValidDeploymentID(opts.DeploymentID) {
+		return nil, fmt.Errorf("deployment id: want 1 to %d characters of [A-Za-z0-9._-]", deploymentIDMaxLen)
 	}
 	batchSize := opts.BatchSize
 	if batchSize <= 0 {
@@ -313,6 +362,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 				anchor = &RetentionAnchor{RowID: a.RowID, PrevHash: a.PrevHash, EntryHash: a.EntryHash, PurgedEvents: a.PurgedEvents}
 				anchorAuthenticated = true
 				result.retentionAnchorRowID = a.RowID
+				result.retentionAnchorDeployment = a.DeploymentID
 				// Only an authenticated count is ever credited (#3257).
 				result.PurgedEvents = a.PurgedEvents
 			}
@@ -323,6 +373,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	useAnchorDirs(&opts, seals, result)
 	var gaps []sealedGap
 	if seals.authenticated {
 		gaps = sealedGaps(seals.recs)
@@ -366,6 +417,10 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 		}
 	}
 
+	if err := bindDeployment(ctx, db, opts, result); err != nil {
+		return nil, err
+	}
+
 	// A genuine content/linkage break (or an authenticated-but-mismatched
 	// retention anchor) already fully explains the verdict; enforcing
 	// checkpoint/high-water on top adds nothing but noise.
@@ -377,6 +432,9 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 			return nil, err
 		}
 		if err := checkVerifyState(ctx, db, opts, result); err != nil {
+			return nil, err
+		}
+		if err := checkWitness(ctx, db, opts, result); err != nil {
 			return nil, err
 		}
 	} else {
@@ -396,6 +454,8 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 			return nil, err
 		}
 	}
+
+	checkSignedTrace(opts, result, empty)
 
 	checkOwedBreakGlass(ctx, db, result)
 
@@ -554,6 +614,12 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 				result.ChainedEvents, result.UnchainedLegacyEvents = chainedEvents, unchained
 				return nil
 			}
+			if e.nullColumn != "" {
+				broken(e.ID, fmt.Sprintf(
+					"event #%d holds NULL in %s, a column the server never writes NULL into a chained row "+
+						"(written directly into the database)", e.ID, e.nullColumn))
+				return nil
+			}
 			if e.PrevHash != prevHash {
 				id := e.ID
 				result.FirstBrokenID = &id
@@ -590,6 +656,9 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 					se.digest = m[1]
 				}
 				result.sealEvents = append(result.sealEvents, se)
+			case deploymentBoundEvent:
+				result.deploymentMarkerID = e.ID
+				result.deploymentMarker, _ = deploymentFromMarker(e.Description)
 			case auditVerifyStateMarkerEvent:
 				result.stateEventID = e.ID
 			case auditVerifyStateDiscontinuityEvent:
@@ -659,7 +728,7 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 		result.Checkpoint.ChainedEventsCertified = cp.ChainedEvents
 		if len(cp.AnchorToken) > 0 {
 			result.Anchor.Present = true
-			result.Anchor.Provider = cp.AnchorProvider
+			result.Anchor.Provider = notary.RedactProvider(cp.AnchorProvider)
 			if cp.AnchoredAt != nil {
 				result.Anchor.AnchoredAt = *cp.AnchoredAt
 			}
@@ -679,14 +748,18 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 		return err
 	}
 	markAuthenticated := false
+	var markCP *Checkpoint
 	if hwFound {
 		if hwCP, hwSig, parsed := ParseHighWater(hwVal); parsed {
-			if hwCP.Seals != result.seals.N || hwCP.SealDigest != result.seals.Digest {
+			if hwCP.DeploymentID != result.seals.DeploymentID {
+				result.escalate(VerdictBroken, deploymentMismatch("the audit high-water mark", hwCP.DeploymentID, result))
+			} else if hwCP.Seals != result.seals.N || hwCP.SealDigest != result.seals.Digest {
 				result.escalate(VerdictBroken, fmt.Sprintf(
 					"audit high-water mark was written under %d accepted audit loss(es), but the authenticated seal record holds %d "+
 						"(the mark or the seal record was replaced)", hwCP.Seals, result.seals.N))
 			} else if HighWaterSigMatches(hwCP, hwSig, opts.CheckpointKey) {
 				markAuthenticated = true
+				markCP = hwCP
 				floor = hwCP.ChainedEvents
 			} else {
 				reason := fmt.Sprintf("audit high-water mark fails its signature under the supplied checkpoint key (claims key "+
@@ -707,6 +780,16 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 		}
 		// A malformed mark is treated as absent, matching internal/core.
 	}
+	if markAuthenticated {
+		// The mark is a floor either way; it is a signed trace only when the
+		// head it signs is still bound to the chain (REVFIX-5381-1 F1). A kept
+		// mark whose head was rewritten and re-chained proves a count, not rows.
+		bound, err := highWaterHeadBound(ctx, db, markCP, result)
+		if err != nil {
+			return err
+		}
+		result.highWaterAuthenticated = bound
+	}
 	if !markAuthenticated && result.Verdict != VerdictBroken && cp != nil {
 		result.escalate(VerdictBroken,
 			"audit high-water mark is missing or malformed although a signed checkpoint exists — "+
@@ -723,6 +806,12 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 	}
 
 	if !CheckpointSignatureValid(cp.bound(result.seals), opts.CheckpointKey) {
+		if pre := result.seals; pre.DeploymentID != "" {
+			if pre.DeploymentID = ""; CheckpointSignatureValid(cp.bound(pre), opts.CheckpointKey) {
+				result.escalate(VerdictBroken, deploymentMismatch(fmt.Sprintf("audit checkpoint #%d", cp.ID), "", result))
+				return nil
+			}
+		}
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"audit checkpoint #%d does not verify under the supplied checkpoint key — it fails its signature "+
 				"(tampered, or the wrong key was supplied)", cp.ID))
@@ -757,6 +846,9 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 				cp.HeadID, cp.ID))
 			return nil
 		}
+		// The head is there with the signed hash, or was purged below the
+		// authenticated retention anchor (the highWaterHeadBound rule).
+		result.checkpointHeadBound = true
 	}
 
 	if result.Anchor.Present && opts.TSARoots != nil {
@@ -771,6 +863,69 @@ func enforceCheckpoint(ctx context.Context, db *DB, opts Options, result *Result
 	}
 
 	return nil
+}
+
+// highWaterHeadBound reports whether the authenticated high-water mark's signed
+// head is still in the chain with the hash it signs, or lies below the
+// authenticated retention anchor (purged, not truncated: the exception the
+// checkpoint head check makes). A mark with no head (HeadID 0), or whose head
+// row is missing or rewritten, is only a count: a database writer who rewrites
+// a row, keeps the mark and regrows the count past its floor re-walks cleanly.
+// Not bound is not BROKEN here (core parity, see differential_test.go); it only
+// means the mark is not a signed trace for checkSignedTrace.
+func highWaterHeadBound(ctx context.Context, db *DB, mark *Checkpoint, result *Result) (bool, error) {
+	if mark.HeadID == 0 {
+		return false, nil
+	}
+	hash, found, err := db.AuditEntryHashByID(ctx, mark.HeadID)
+	if err != nil {
+		return false, err
+	}
+	if found {
+		return hash == mark.HeadHash, nil
+	}
+	return result.retentionAnchorRowID != 0 && mark.HeadID < result.retentionAnchorRowID, nil
+}
+
+// signedTraceAuthenticated reports whether this run authenticated anything
+// signed that certifies earlier rows: the latest checkpoint, the high-water
+// mark or the verification state row whose signed head still matches the
+// chain, or an external anchor. Checkpoint.Authenticated alone (signature
+// valid) is not enough: a checkpoint signed on an empty trail pins no head,
+// and a kept copy of it survives a rewrite and re-chain (#5385).
+func signedTraceAuthenticated(result *Result) bool {
+	return result.checkpointHeadBound || result.highWaterAuthenticated || result.stateAuthenticated ||
+		(result.ExternalAnchor.Authenticated && !result.externalAnchorPreBinding)
+}
+
+// checkSignedTrace makes a run with the checkpoint key INDETERMINATE when the
+// trail holds rows but nothing signed authenticates (SEC-1). Every signed
+// record of earlier certification lives in the database under test: the
+// checkpoint rows, the high-water mark, the verification state row and its
+// in-chain marker. A database writer without the key who deletes all four and
+// recomputes the unkeyed chain from genesis leaves a trail that re-walks
+// cleanly, so VALID would claim more than this run proved.
+//
+// A young install is told apart the way the server tells a deleted state row
+// from an honest first start: by the marker. Once the server has started with
+// checkpoints on, its first tick (run at once when no checkpoint exists, see
+// internal/core AuditCheckpointFirstTickDelay) writes a signed checkpoint, the
+// high-water mark and the state row with its marker; a marker without the row
+// is already BROKEN (checkVerifyState). So a trail with rows and none of them
+// is either one no such server has certified yet, or one whose signed records
+// were erased, and only an anchor held off this host can tell which. An empty
+// trail stays VALID: there is nothing to certify.
+func checkSignedTrace(opts Options, result *Result, empty bool) {
+	if len(opts.CheckpointKey) == 0 || empty || signedTraceAuthenticated(result) {
+		return
+	}
+	result.escalateCode(VerdictIndeterminate, ReasonCodeNoSignedTrace, fmt.Sprintf(
+		"the checkpoint key was supplied, but nothing signed in this database authenticates the %d audit event(s) it holds: "+
+			"no signed checkpoint, no audit high-water mark and no signed verification state (nor the in-chain marker that one "+
+			"exists). A database writer who erased those records and recomputed the chain leaves exactly this, so it cannot be "+
+			"told from an install whose server never wrote a checkpoint. To settle it, verify against an anchor exported "+
+			"earlier and held off this host: --anchor-dir <publication directory> or --anchor <exported checkpoint file>",
+		result.ChainedEvents+result.UnchainedLegacyEvents))
 }
 
 // describeCount mirrors internal/core.describeAuditCount: with purged == 0 the
@@ -789,11 +944,15 @@ func describeCount(chained, purged int64, suffix string) string {
 // anchor genuinely held outside the host's blast radius can, and even then
 // only from the moment the anchor was taken.
 func buildNotProven(opts Options, result *Result) []string {
-	notProven := []string{
-		"a host admin holding both this database and its checkpoint signing key can fabricate a fully " +
-			"self-consistent, validly-checkpointed history; this verification proves only that a DB-only actor " +
-			"(without that key) could not have tampered undetectably",
+	hostAdmin := "a host admin holding both this database and its checkpoint signing key can fabricate a fully " +
+		"self-consistent, validly-checkpointed history"
+	if signedTraceAuthenticated(result) {
+		// Only a signed record this run authenticated pins what a DB-only actor
+		// could not rewrite; without one the claim would be false (SEC-1).
+		hostAdmin += "; this verification proves only that a DB-only actor (without that key) could not have " +
+			"tampered undetectably"
 	}
+	notProven := append([]string{hostAdmin}, result.deploymentNotProven...)
 	if len(opts.CheckpointKey) == 0 {
 		notProven = append(notProven,
 			"no checkpoint signing key was supplied: tail-truncation and genesis re-seed are not detected by a "+

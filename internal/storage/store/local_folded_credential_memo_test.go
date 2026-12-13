@@ -27,7 +27,11 @@ func TestFoldedCredentialSQL_ReadsOnlyFencedTables(t *testing.T) {
 	for _, trig := range []string{"EXISTS (SELECT 1 FROM pg_trigger)", "EXISTS (SELECT 1 FROM sqlite_master)"} {
 		for _, gen := range []string{"gen.value"} {
 			for _, want := range []bool{true, false} {
-				q := foldedCredentialSQL(trig, gen, want)
+				vs := versionsGenerationSQLiteSQL
+				if strings.Contains(trig, "pg_trigger") {
+					vs = versionsGenerationPostgresSQL
+				}
+				q := foldedCredentialSQL(trig, gen, vs, want)
 				var seen []string
 				for _, m := range tableRE.FindAllStringSubmatch(q, -1) {
 					name := strings.ToLower(m[1])

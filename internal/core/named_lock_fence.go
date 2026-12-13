@@ -31,9 +31,19 @@ import (
 // and RemoveGlobalAdminRoleGuarded already take grant rows before user rows.
 type txFence func(ctx context.Context, tx storage.Storage) error
 
-// noTxFence is the fence of a removal that needs none (an environment-scoped
-// grant, which carries no project's roles.assign authority).
+// noTxFence is the fence of a write that needs none.
 func noTxFence(context.Context, storage.Storage) error { return nil }
+
+// projectKeyFence takes only the project's admin-guard key inside the transaction,
+// with no last-admin check: the fence of an environment-scoped user-role removal,
+// which carries no roles.assign authority but must not run between
+// RemoveProjectMember's read of the member's grants and its bulk delete of them,
+// or both record the grant as removed (AUDIT-ROWS-TAILS-2).
+func projectKeyFence(projectID uint) txFence {
+	return func(ctx context.Context, tx storage.Storage) error {
+		return lockNamedKeysInTxOn(ctx, tx, projectAdminGuardLockKey(projectID))
+	}
+}
 
 // chainTxFences runs fences in order, stopping at the first error. The caller
 // orders them by the lock order above (named keys before rows).

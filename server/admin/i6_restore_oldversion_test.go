@@ -16,8 +16,10 @@
 //   - every secret version decrypts, under the restored keys and the exact AAD
 //     the old binary sealed it with, to the original plaintext recorded in
 //     expected.json;
-//   - the audit chain of the restored database verifies VALID (the restore
-//     command runs verify-audit itself and prints the verdict);
+//   - the audit chain of the restored database is never BROKEN (the restore
+//     command runs verify-audit itself and prints the verdict): INDETERMINATE
+//     (no_signed_trace) for the unsigned archive, VALID once a server tick has
+//     signed the trail;
 //   - roles, user->role grants, and the user/token/machine-identity/project
 //     counts equal what the old code recorded;
 //   - a SECOND backup taken by current main of the restored data round-trips
@@ -166,8 +168,10 @@ func runI6RestoreAndVerify(t *testing.T, tag string, storageBlock func(dir strin
 
 	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 	require.NoError(t, err, "restore output:\n%s", out)
-	require.Contains(t, out, "verify-audit on the restored database: VALID",
-		"an old-version archive must restore with a VALID audit chain")
+	// The archive's trail is empty and nothing in it is signed; the restore's own
+	// event is the one event, which no checkpoint authenticates yet.
+	require.Contains(t, out, restoredWithoutSignedTrace(1),
+		"an old-version archive with an empty trail restores INDETERMINATE (no_signed_trace), never BROKEN")
 	require.NotContains(t, out, "could not derive the audit-checkpoint key")
 
 	cfg, err := loadConfig()
@@ -401,6 +405,11 @@ func uniqueSecretIDs(secrets []i6SecretRecord) map[uint]struct{} {
 // whose dek.key/kek.salt and database are intact.
 func i6RoundTripOnce(t *testing.T, exp i6Expected, storageBlock func(dir string) string) {
 	t.Helper()
+
+	// A restored install signs its trail at its server's first tick.
+	restoredCfg, err := loadConfig()
+	require.NoError(t, err)
+	serveFirstAuditTick(t, restoredCfg)
 
 	archive2 := filepath.Join(t.TempDir(), "roundtrip.tar.gz")
 	backupOutput = archive2

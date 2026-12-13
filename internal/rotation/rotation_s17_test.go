@@ -179,18 +179,18 @@ func azureS17With(fake azureGraphAPI, allowed ...string) *AzureAppSecretExecutor
 }
 
 func TestAzureS17_GenerateUpstream_ClientError(t *testing.T) {
-	e := NewAzureAppSecretExecutor("azure-err", []string{"app-"})
+	e := NewAzureAppSecretExecutor("azure-err", []string{"11111111-"})
 	e.newClient = func(context.Context) (azureGraphAPI, error) {
 		return nil, errors.New("credential error")
 	}
-	_, err := e.GenerateUpstream(context.Background(), "app-guid")
+	_, err := e.GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "credential error")
 }
 
 func TestAzureS17_GenerateUpstream_ListError(t *testing.T) {
 	fake := &fakeAzure{listErr: errors.New("graph list failed")}
-	_, err := azureS17With(fake, "app-").GenerateUpstream(context.Background(), "app-guid")
+	_, err := azureS17With(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list secrets")
 }
@@ -198,7 +198,7 @@ func TestAzureS17_GenerateUpstream_ListError(t *testing.T) {
 func TestAzureS17_GenerateUpstream_EmptySecretText(t *testing.T) {
 	// fakeAzure with empty newSecret — AddPassword returns "" so the nil-secret guard fires.
 	fake := &fakeAzure{newSecret: ""}
-	_, err := azureS17With(fake, "app-").GenerateUpstream(context.Background(), "app-guid")
+	_, err := azureS17With(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "returned no secret text")
 }
@@ -211,7 +211,7 @@ func TestAzureS17_GenerateUpstream_PartialRotationOnDeleteFailure(t *testing.T) 
 		},
 		removeErr: errors.New("permission denied"),
 	}
-	v, err := azureS17With(fake, "app-").GenerateUpstream(context.Background(), "app-guid")
+	v, err := azureS17With(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	var partial *PartialRotationError
 	require.ErrorAs(t, err, &partial)
@@ -261,7 +261,7 @@ func TestGCP_GenerateUpstream_PartialRotationOnDeleteFailure(t *testing.T) {
 		newJSON:   `{"k":"v"}`,
 		deleteErr: errors.New("permission denied"),
 	}
-	v, err := gcpWithFake(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+	v, err := gcpWithFake(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	var partial *PartialRotationError
 	require.ErrorAs(t, err, &partial)
@@ -275,7 +275,7 @@ func TestGCP_GenerateUpstream_ClientError(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return nil, errors.New("gcp credential error")
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gcp credential error")
 }
@@ -285,7 +285,7 @@ func TestGCP_GenerateUpstream_ListError(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return &listErrGCP{}, nil
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list keys")
 }
@@ -305,7 +305,7 @@ func TestGCP_GenerateUpstream_EmptyKeyJSON(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return &emptyKeyGCP{}, nil
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no key material")
 }
@@ -330,7 +330,7 @@ func TestGCP_GenerateUpstream_FreesSlot_DeleteFails(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return &slotFreeErrGCP{existing: existing}, nil
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "free key slot")
 }

@@ -21,9 +21,13 @@ need this page: see [lost-totp-runbook.md](lost-totp-runbook.md) for the decisio
 
 ## 0. Before you're locked out: generate a recovery key
 
-Do this once, ahead of time, and store the printed key somewhere offline (a password
-manager, a sealed envelope) — **not** in this terminal's scrollback or a log file. It is
-shown exactly once.
+Do this once, ahead of time. The key is shown exactly once. Keep it:
+
+- offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+- air-gapped site: removable media in a safe, two copies in different places
+- never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+Not in this terminal's scrollback or a log file either.
 
 ```bash
 export KEYORIX_MASTER_PASSWORD_FILE=./secrets/master_password   # or KEYORIX_MASTER_PASSWORD, --passphrase-file, --passphrase-stdin
@@ -38,25 +42,41 @@ still works, but the command prints a `WARNING` on stderr and carries on. A malf
 refused before anything changes, so the old key stays valid. Decrypt with `age -d -i <identity file> <output>`
 (age 1.3 or newer for hybrid identities).
 
+On a terminal the command shows the key with its key id, offers to save a printable recovery
+sheet, clears the screen and asks for one group of the key back from the copy you stored. The
+key is stored only after that check; ending the command any other way changes nothing.
+
+**Without a terminal** (a script, a pipe, CI, `ssh host <command>` without `-t`) the command never
+prints the key and refuses unless you say where the key goes:
+
+```bash
+keyorix-server admin recovery-key rotate --config ./keyorix.yaml --recovery-key-file /mnt/usb/keyorix-recovery-sheet.txt
+```
+
 Expected:
 
 ```
-Recovery key generated (generation 1).
-
-=====================================================================
-  RECORD THIS KEY NOW -- it is shown exactly once and cannot be
-  recovered later. Store it offline (password manager, sealed
-  envelope) -- NOT in this terminal's scrollback or a log file.
-
-  XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XX
-=====================================================================
-
-On a local-KEK-file install (storage.encryption.key_provider.type: file or unset), this key does not protect your secrets from host root -- it protects your admin account from anyone who is not you.
+Recovery key stored (key id RK-1A2B3C4D, generation 1). Recovery sheet: /mnt/usb/keyorix-recovery-sheet.txt
 ```
 
-(`XXXXX-...` stands for the real key: eleven groups, the last one two characters long.) The
-final line is the command's own wording. Running this command again
+The sheet is a new file with mode 0600 (an existing path is refused, and so is a path inside one
+of the server's data directories); the key is on the two lines after `Recovery key:`. Print it
+or move it to offline storage and delete the file. `--recipient` works without a terminal too,
+and cannot be combined with `--recovery-key-file`. If the sheet or the encrypted key cannot be
+written, nothing is stored and the previous key still works. Running this command again
 replaces the key; the old one stops working immediately.
+
+**In a container or Kubernetes pod** the sheet is the only copy of the key, so the path must
+outlive the container, and the command refuses, before it generates a key, a path on the
+container's own filesystem, in memory (tmpfs), on a Kubernetes `emptyDir` volume (the chart's
+`/tmp` is one unless it sets `medium: Memory`, which is tmpfs and refused too) or on an anonymous
+Docker volume (`docker run -v /data`). The message names the mount. Use a PersistentVolumeClaim, a
+host bind mount (`-v /media/usb/keyorix:/recovery`) or a named Docker volume, and save the sheet
+there, or use `--recipient` and take the age-encrypted key from stdout. An anonymous volume is
+recognised by the 64-hex-character name Docker gives it; a volume you named with exactly 64 hex
+characters is refused too, and storage that no mountinfo entry marks (a network or CSI volume that
+a runtime deletes with the pod) is not detectable. The container and Kubernetes behaviour is
+pending the e2e VM.
 
 **SSO-managed administrators.** If every administrator is provisioned by an identity
 provider (SSO or SCIM), an IdP outage or deprovisioning leaves no one who can sign in.
@@ -77,9 +97,16 @@ command.
 ## 2. Recover the account
 
 ```bash
-printf '%s' 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XX' | \
-  keyorix-server admin recover-admin --user admin@example.com --recovery-key - --config ./keyorix.yaml
+keyorix-server admin recover-admin --user admin@example.com --recovery-key - --config ./keyorix.yaml
 ```
+
+The command asks for the key and does not show what you type. Type or paste it as the sheet
+or the screen showed it, both lines, Enter after each: dashes, spaces, line breaks and case do
+not matter. It reads until it has all 52 symbols, so the second line goes to `recover-admin`,
+not to your shell. Ctrl-C stops it before anything is changed. Never put the key on the command
+line (`echo`, `printf` or an argument): the shell saves it in its history. If the key is stored
+age-encrypted, pipe the decryption in instead:
+`age -d -i <identity file> <encrypted key file> | keyorix-server admin recover-admin --user admin@example.com --recovery-key - --config ./keyorix.yaml`.
 
 `--user` is the account's **email**, not its username: `--user admin` answers
 `Error: recover-admin: no account with email "admin": User not found: user not found` (exit 1).
@@ -89,20 +116,29 @@ The first admin created by `keyorix system init` has the email `admin@keyorix.lo
 `--recovery-key` must be exactly `-` — the key is always read from stdin, never a
 command-line argument, so it never ends up in shell history or `ps` output.
 
-Expected:
+Expected (the first two lines are the prompts, on stderr):
 
 ```
-Recovered admin account: admin (user id 1).
-Reset: account state, password, MFA enrollment,
-  0 WebAuthn credential(s), login-lockout state, 1 active session(s).
+Recovery key (52 symbols; typing is not shown). Type or paste it as on the sheet, Enter after each line:
+30 of 52 symbols so far; go on with the next line (Ctrl-D ends the input):
 
 One-time password (shown once — copy it now, it cannot be retrieved again):
   <one-time password: 20 characters>
 Expires: 2026-11-23T01:20:48Z (UTC). After that, login with it is refused like a wrong password; run recover-admin again for a new one.
+
+Recovered admin account: admin (user id 1). The one-time password above is now set.
+Reset: account state, password, MFA enrollment,
+  0 WebAuthn credential(s), login-lockout state, 1 active session(s).
 Log in as "admin" with this password. That session lasts at most 15 minutes and can only set a new
 password (keyorix change-password) and enrol a second factor (keyorix mfa enroll + activate), in either
 order. When both are done it ends; log in again with the new password and a code.
 ```
+
+The password is written before it is stored, so it cannot be lost: if writing it fails,
+nothing is changed. Run with stdout closed (`>&-`) or sent to `/dev/null`, the command stops
+before it reads the key with `Error: recover-admin: stdout is closed or a device that discards
+what is written, so the one-time password would be lost and the account left locked. Nothing
+was changed. ...` (exit 1). Send stdout to a terminal, a file or a pipe instead.
 
 The exit status is 0. The run took the server's presence lock, so with the server still running it
 stops with `Error: a Keyorix server (or another admin command) appears to be using this database
@@ -207,7 +243,7 @@ No secrets found.
 password, no echo) and `Authenticator code (or an unused recovery code):`; those prompts were not
 captured. Without a terminal there is nothing to prompt on, and `keyorix login` stops with an error naming the flag to use for the code; prefer a terminal for a recovery.) The one-time password no
 longer works (`401`). A code that was just used (for example by `mfa activate` in the same 30-second
-window) is refused: `Error: second-factor verification failed: Invalid or expired code (HTTP 401)`,
+window) is refused: `Error: second-factor verification failed: Code not accepted. 4 attempts left before sign-in to this account is locked for 1 minute. (HTTP 401)` (the count and the lock length follow `security.login_lockout`),
 and the audit trail records each refusal as `mfa.failed`. Wait for the next code. The audit trail
 shows the whole recovery (`keyorix audit logs --limit 12`; the two `mfa.failed` rows are such refused
 codes, and `auth.login` rows appear once per login):

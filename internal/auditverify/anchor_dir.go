@@ -8,6 +8,7 @@
 package auditverify
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -47,12 +48,38 @@ type AnchorDir struct {
 // a regular file, is larger than MaxAnchorFileBytes or does not parse is
 // returned with its Problem.
 func ReadAnchorDir(dir string) (*AnchorDir, error) {
+	return ReadAnchorDirContext(context.Background(), dir)
+}
+
+// ReadAnchorDirContext is ReadAnchorDir that stops between entries once ctx
+// is done, with an error (never a partial list: a read cut short must not
+// drop the newest anchor silently). A single blocked system call is not
+// interrupted; the server bounds the read from outside
+// (internal/core AuditAnchorIOTimeout).
+func ReadAnchorDirContext(ctx context.Context, dir string) (*AnchorDir, error) {
+	return ReadAnchorDirProgress(ctx, dir, nil)
+}
+
+// ReadAnchorDirProgress is ReadAnchorDirContext that calls progress (when not
+// nil) after the listing and after each entry, so a caller can tell a large
+// directory that is still being read from a call blocked on a hung mount.
+func ReadAnchorDirProgress(ctx context.Context, dir string, progress func()) (*AnchorDir, error) {
+	if progress == nil {
+		progress = func() {}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("anchor directory %s was not read: %w", dir, err)
+	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("anchor directory %s cannot be read: %w", dir, unwrapPathError(err))
 	}
+	progress()
 	out := &AnchorDir{Path: dir}
 	for _, ent := range ents {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("anchor directory %s: the read stopped before %s: %w", dir, ent.Name(), err)
+		}
 		if !strings.HasSuffix(ent.Name(), ".json") {
 			out.Ignored++
 			continue
@@ -62,6 +89,7 @@ func ReadAnchorDir(dir string) (*AnchorDir, error) {
 			return nil, err
 		}
 		out.Files = append(out.Files, f)
+		progress()
 	}
 	return out, nil
 }
@@ -134,14 +162,15 @@ func AnchorBindings(recs []*Seal) []AnchorBinding {
 // AuthenticateAnchor reports under which key of keys (the current checkpoint
 // key first, then each --previous-checkpoint-key-file) and which binding of
 // bindings b's signature verifies. An export-checkpoint file does not carry
-// its seal binding, so the caller passes every binding it accepts.
+// its seal binding, so the caller passes every binding it accepts; it does
+// carry its deployment id (#5291), which each binding is tried under.
 func AuthenticateAnchor(b *ExternalAnchorBundle, keys [][]byte, bindings []AnchorBinding) (key, binding int, ok bool) {
 	for i, k := range keys {
 		if len(k) == 0 {
 			continue
 		}
 		for j, sb := range bindings {
-			if CheckpointSignatureValid(checkpointFromAnchorBundle(b).bound(sealBinding{N: sb.Seals, Digest: sb.Digest}), k) {
+			if CheckpointSignatureValid(checkpointFromAnchorBundle(b).bound(sealBinding{N: sb.Seals, Digest: sb.Digest, DeploymentID: b.DeploymentID}), k) {
 				return i, j, true
 			}
 		}

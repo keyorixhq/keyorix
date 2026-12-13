@@ -68,6 +68,12 @@ type SSOProviderConfig struct {
 	// asserted groups (the IdP drives those assignments); roles outside the map are
 	// untouched. Uses groups_claim as the source. e.g. {keyorix-admins: system_admin}.
 	GroupRoleMap map[string]string `yaml:"group_role_map"`
+
+	// SCIMOffboarding lets SCIM deactivate (active=false) and delete this provider's
+	// sso: accounts (JIT-provisioned or SSO-claimed), revoking their sessions and PATs.
+	// Every other SCIM change to them (email, displayName, reactivation, groups) stays
+	// refused. Opt-in (default off).
+	SCIMOffboarding bool `yaml:"scim_offboarding"`
 }
 
 // GetClientSecret returns the resolved client secret, preferring the per-provider

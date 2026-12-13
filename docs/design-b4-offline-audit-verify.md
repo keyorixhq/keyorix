@@ -202,12 +202,26 @@ a compliance evidence pack:
 ```
 
 **Exit codes**: `0` VALID, `1` BROKEN (tamper detected), `2` INDETERMINATE
-(could not fully verify — missing key/anchor for a real gap; distinct from
+(could not fully verify — missing key/anchor for a real gap, or a key but no
+signed checkpoint, high-water mark or verification state in the database to
+check the rows against, reason code `no_signed_trace`; distinct from
 both, so a CI/compliance script doesn't have to string-match to avoid
 treating "we couldn't check the last bit" as "everything's fine").
 `3` usage/input error (bad DSN, unreadable file). Never exit `0` when a gap
 was silently ignored — that is the single most important behavior of this
 whole command, and it should have its own test asserting it (see §8).
+
+**What counts as a signed trace (#5381, #5385).** A valid signature alone is
+not enough. A checkpoint, high-water mark or verification state row counts only
+when its signed head (`head_id`, `head_hash`) is still in the chain with that
+hash, or lies below the authenticated retention anchor (purged, not
+truncated). A row signed on an empty trail (`head_id` 0) pins no event, and a
+kept copy of it survives a rewrite and re-chain of later rows, so it does not
+count. Neither does a mark whose head was rewritten. With only such rows the
+run is INDETERMINATE `no_signed_trace`, not VALID, and `--anchor` /
+`--anchor-dir` still read BROKEN. The rule and its guards are
+INV-AUDITVERIFY-no-signed-trace-never-valid
+(`internal/auditverify/INVARIANTS.d/`).
 
 ## 7. Relation to the online `audit verify` and compliance evidence
 

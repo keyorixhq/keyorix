@@ -16,3 +16,12 @@
   picked up by recalibrating (`TestCommittedBudgetsCarryTheCurrentProductBound` and its MySQL twin fail until then). Guard: `TestBudgetUseBoundedAbsolute`
   in `internal/fuzzutil/resguard/resguard_test.go` (a tiny input costing one
   bounded buffer passes; the boundary is exact; just above fires and names the meter).
+  The same applies to a claimed ELEMENT COUNT the product does not cap (pgx sizes
+  a `[][]byte` from the 16-bit field count of a `DataRow`, `pgproto3/data_row.go`):
+  the bound is then what the wire format permits, derived in code
+  (`math.MaxUint16 x sizeof([]byte)`, `pgxClaimedCountBound`), and the term is the larger
+  of the two. Guards: `TestResguardPgxClaimsFitCommittedBudgets` (claimed-size seeds,
+  every input sampled, fit the committed budgets) and `TestResguardPgxCapMutationFiresBudget`
+  (a 2 MiB or removed per-message cap fires). Not covered: a claimed size in a message
+  type or library version outside the reply path of the four pgx targets; a pgx upgrade
+  needs the sweep behind `resguard_pgx_claims_test.go` repeated.

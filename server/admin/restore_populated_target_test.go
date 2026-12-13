@@ -203,6 +203,7 @@ func backupPostgresSource(t *testing.T, srcDSN string) (archive string, srcKeys 
 	require.NoError(t, err)
 	t.Cleanup(func() { closeTestStorage(st) })
 	src = seedDeploymentRows(t, pgAdminRawOpen(t, srcDSN), srcDir, "src")
+	serveFirstAuditTick(t, srcCfg)
 
 	archive = filepath.Join(t.TempDir(), "src-backup.tar.gz")
 	backupOutput = archive

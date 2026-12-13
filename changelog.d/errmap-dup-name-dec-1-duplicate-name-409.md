@@ -1,5 +1,0 @@
-### Fixed
-- **Pressing "create" twice is a conflict, not an internal error.** Creating a rejection-reason template, a secret template, a folder or an alert escalation policy whose name already exists, renaming a secret template, a group, a notification channel or an alert escalation policy onto a taken name, and restoring a deleted group, secret or project whose name a live one has since taken, now answer `409` with the usual `ConflictError` body (`{"success":false,"error":"ConflictError",...}`). Before, these answered `500`. The `409` is declared in `openapi.yaml` for the documented routes, and the CLI and web API types are regenerated from it.
-
-### Testing
-- **Duplicate-name sweep:** `TestDuplicateNameRoutesAnswer409` creates or renames each route twice over the real router (SQLite, and Postgres when `KEYORIX_TEST_PG_DSN` is set) and fails on any answer other than `409`; a route family adds its cases in its own `duplicate_name_sweep_*_test.go`. The `createSecretTemplate`, `createRejectionReasonTemplate` and `createFolder` waivers of OPENAPI-STATEFUL-9 are removed.

@@ -14,7 +14,7 @@
 //	       g6  plain secret suspend, ClaimPendingAuditEvent#1 (CI input 7800103230, MERGE-FIX-3482J)
 //	       g7  group-member removal, WithTransaction#2 (the settle transaction refused)
 //	       e1  group-member removal, WithTransaction#1 effect-then-error: reported error, revocation + record committed
-//	       e2  SSO callback, WithTransaction#1 effect-then-error: failed login after a committed revocation
+//	       e2  SSO callback, WithTransaction#2 (its revocation; #1 is the audited group add) effect-then-error: failed login after a committed revocation
 //	RED    i   neither an audit row nor a pending row
 //	       i-sso2 the second owed row of the SSO callback (role.removed) neither written nor queued
 //	       i2  the pending record AND the direct audit write both failed (state: effect, no row, no record)
@@ -122,17 +122,31 @@ func owedCalViolatesOracle(findings []string, oracle string, rule bool) bool {
 	return false
 }
 
-// owedCalDriveETE drives op under WithTransaction#1 effect-then-error: the owing
+// owedCalDriveETE drives op under effect-then-error on its owing transaction: the owing
 // transaction commits and reports an error, so the request fails with the revocation
 // and one pending record committed.
 func owedCalDriveETE(t *testing.T, op string) oracleInput {
 	t.Helper()
-	in, outcome, why := owedCalDriveRaw(t, op, "WithTransaction", 1, faultstorage.KindEffectThenError)
-	require.Equal(t, driveObserved, outcome, "case %s WithTransaction#1/effect-then-error was not observed: %s", op, why)
+	nth := owedCalOwingTx(op)
+	in, outcome, why := owedCalDriveRaw(t, op, "WithTransaction", nth, faultstorage.KindEffectThenError)
+	require.Equal(t, driveObserved, outcome, "case %s WithTransaction#%d/effect-then-error was not observed: %s", op, nth, why)
 	require.NotNil(t, in.world, "the oracle input must carry the faulted world")
 	require.False(t, in.result.Success, "premise: %s reports the error: %s", op, in.result.Detail)
 	require.EqualValues(t, 1, len(in.after.Tables[owedAuditPendingTable].Rows), "premise: the revocation's record committed")
 	return in
+}
+
+// owedCalOwingTx is the WithTransaction ordinal of op's owing (revocation)
+// transaction. The SSO callback's login adds the asserted engineers group before it
+// removes the stale contractors membership, and that add commits first in its own
+// audited transaction (core.addUserToGroupSSOGrant), so the revocation is the second.
+// owedCalDriveETE's pending-record premise fails if an ordinal stops naming the
+// revocation.
+func owedCalOwingTx(op string) int {
+	if op == owedAuditSSOCallbackOp {
+		return 2
+	}
+	return 1
 }
 
 func owedSweepWide() bool { return os.Getenv("KEYORIX_OWED_SWEEP_WIDE") == "1" }
@@ -201,7 +215,7 @@ func TestOwedAuditOracle_Calibration(t *testing.T) {
 		// WithTransaction#1): the request fails, the revocation and its record are in.
 		for _, c := range []struct{ name, op string }{
 			{"e1 WithTransaction#1 effect-then-error: reported error, revocation + record committed, backfill converges", owedCalOp},
-			{"e2 SSO callback WithTransaction#1 effect-then-error: failed login after a committed revocation, drains to SSO class C", owedAuditSSOCallbackOp},
+			{"e2 SSO callback WithTransaction#2 (revocation) effect-then-error: failed login after a committed revocation, drains to SSO class C", owedAuditSSOCallbackOp},
 		} {
 			owedCalCase(t, c.name, func(t *testing.T) {
 				in := owedCalDriveETE(t, c.op)

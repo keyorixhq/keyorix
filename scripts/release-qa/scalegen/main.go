@@ -3,7 +3,11 @@
 // (scripts/release-qa/scenario_restore_scale.sh, #3462): one project and
 // environment, -secrets secret nodes, -versions secret versions spread
 // across them (random bytes: nothing decrypts them) and -audit audit events
-// written through the storage layer so the hash chain stays valid.
+// written through the storage layer so the hash chain stays valid. With
+// encryption enabled and KEYORIX_MASTER_PASSWORD set it then runs the audit tick
+// a keyed server runs first thing at startup, so the generated trail is signed
+// (checkpoint, high-water mark, verification state) as a served database's is:
+// verify-audit with the key reads an unsigned trail as INDETERMINATE.
 //
 // Usage: go run ./scripts/release-qa/scalegen -config keyorix.yaml \
 //
@@ -24,6 +28,9 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -127,12 +134,44 @@ func run(cfgPath string, secrets, versions, audits, valueBytes int) error {
 		}
 		progress("audit events", i, audits, start)
 	}
+	if err := firstAuditTick(ctx, cfg, st); err != nil {
+		return err
+	}
 	if c, ok := st.(interface{ Close() error }); ok {
 		if err := c.Close(); err != nil {
 			return err
 		}
 	}
 	fmt.Fprintf(os.Stderr, "scalegen: done in %s\n", time.Since(start).Round(time.Second))
+	return nil
+}
+
+// firstAuditTick signs the generated trail as a keyed server's first tick does.
+func firstAuditTick(ctx context.Context, cfg *config.Config, st corestorage.Storage) error {
+	pass, _, err := config.LookupSecretEnv("KEYORIX_MASTER_PASSWORD")
+	if err != nil {
+		return fmt.Errorf("read the master passphrase: %w", err)
+	}
+	if !cfg.Storage.Encryption.Enabled || pass == "" {
+		fmt.Fprintln(os.Stderr, "scalegen: no encryption or KEYORIX_MASTER_PASSWORD: the audit trail is left unsigned")
+		return nil
+	}
+	svc := encryption.NewService(&cfg.Storage.Encryption, ".")
+	if err := svc.Initialize(pass); err != nil {
+		return fmt.Errorf("unlock the keys to sign the audit trail: %w", err)
+	}
+	defer svc.Shutdown()
+	key, keyID, ok := svc.AuditCheckpointKey()
+	if !ok {
+		return fmt.Errorf("audit-checkpoint key unavailable")
+	}
+	c := core.NewKeyorixCore(st)
+	c.SetAuditCheckpointKey(key, keyID)
+	c.SetAuditIncrementalVerification(time.Hour, core.DefaultAuditFullVerificationSegments)
+	if _, err := c.RunAuditVerificationTick(ctx); err != nil {
+		return fmt.Errorf("first audit tick: %w", err)
+	}
+	fmt.Fprintln(os.Stderr, "scalegen: audit trail signed (first audit tick)")
 	return nil
 }
 

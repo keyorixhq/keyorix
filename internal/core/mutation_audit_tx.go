@@ -108,6 +108,22 @@ type errAuditCommitUnacknowledged struct {
 func (e *errAuditCommitUnacknowledged) Error() string { return e.err.Error() }
 func (e *errAuditCommitUnacknowledged) Unwrap() error { return e.err }
 
+// commitOutcomeUnknown is the answer for a caller of withAuditedMutation whose
+// transaction reported an error AFTER fn and its audit rows had asked to commit
+// (errAuditCommitUnacknowledged): the change may or may not have landed. It becomes
+// an ErrStorageReadUnavailable fault, which the transports answer with a retryable
+// 503 (REST storage_unavailable, gRPC Unavailable) in text that does not claim
+// nothing changed, instead of the 400 "internal error" of a refused request
+// (COMMIT-OUTCOME-503-1). Any other error, nil included, is returned unchanged.
+// Use it only where the caller does not read the mutation back (insertAuditedSession
+// does, and delivers it).
+func commitOutcomeUnknown(err error) error {
+	if _, lost := errors.AsType[*errAuditCommitUnacknowledged](err); lost {
+		return &storageReadFault{cause: err}
+	}
+	return err
+}
+
 // flushDeliveredAudit forwards the audit rows of a withAuditedMutation whose
 // error was a lost commit acknowledgement, once the caller has read the mutation
 // back and is delivering it. Call it ONLY after that read-back confirmed the

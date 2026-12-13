@@ -19139,6 +19139,9 @@ type ListGroupSharesResponse struct {
 	JSON200      *struct {
 		Data *struct {
 			Shares *[]Share `json:"shares,omitempty"`
+
+			// Truncated Present (true) only when the list was cut at the server's cap; absent otherwise.
+			Truncated *bool `json:"truncated,omitempty"`
 		} `json:"data,omitempty"`
 	}
 	JSON401 *Error
@@ -22365,6 +22368,7 @@ type SetSecretAutoRotateResponse struct {
 	}
 	JSON400 *Error
 	JSON401 *Error
+	JSON403 *Error
 	JSON404 *Error
 	JSON503 *struct {
 		// Code Always 503.
@@ -23832,6 +23836,7 @@ type UpdateUserRolesResponse struct {
 	HTTPResponse *http.Response
 	JSON400      *Error
 	JSON401      *Error
+	JSON403      *Error
 	JSON404      *Error
 	JSON409      *Error
 	JSON503      *Error
@@ -30210,6 +30215,9 @@ func ParseListGroupSharesResponse(rsp *http.Response) (*ListGroupSharesResponse,
 		var dest struct {
 			Data *struct {
 				Shares *[]Share `json:"shares,omitempty"`
+
+				// Truncated Present (true) only when the list was cut at the server's cap; absent otherwise.
+				Truncated *bool `json:"truncated,omitempty"`
 			} `json:"data,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -35939,6 +35947,13 @@ func ParseSetSecretAutoRotateResponse(rsp *http.Response) (*SetSecretAutoRotateR
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -38604,6 +38619,13 @@ func ParseUpdateUserRolesResponse(rsp *http.Response) (*UpdateUserRolesResponse,
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error

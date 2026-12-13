@@ -138,7 +138,7 @@ func revKinds() []revKind {
 		return m
 	}
 	future := time.Now().Add(24 * time.Hour)
-	return []revKind{
+	return append([]revKind{
 		{name: "remove-user-role", prepare: viewer,
 			mutate: func(w *satWorld, c *KeyorixCore, s any) error {
 				return c.RemoveUserRole(ctx, w.f.adminID, userID(s), w.viewerRole.ID, project(w))
@@ -448,8 +448,18 @@ func revKinds() []revKind {
 			mutate: func(w *satWorld, c *KeyorixCore, s any) error {
 				return c.DeprovisionSCIMGroup(ctx, 0, s.(*models.Group).ID)
 			}},
-	}
+	}, moreRevKinds...)
 }
+
+// moreRevKinds holds owed kinds registered by registerRevKind from their own
+// revocation_owed_audit_entry_<slug>_test.go files (internal/core/REGISTRY-ENTRIES.md):
+// add a kind there, not to the literal above.
+var (
+	moreRevKinds    []revKind
+	moreRevKindsReg = &sliceRegistry[revKind]{table: &moreRevKinds, label: "moreRevKinds"}
+)
+
+func registerRevKind(k revKind) { moreRevKindsReg.add(k.name, k) }
 
 // callContained runs fn and turns a panic that escapes it into an error: a
 // revocation must never let an audit-log failure unwind through its caller.

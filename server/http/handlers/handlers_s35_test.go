@@ -59,8 +59,8 @@ func TestRestoreUser_ZeroID_S35(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// UnlockUser: id=0 → core.UnlockUser returns "user ID is required" (no "not
-// found") → 500 (lines 770-771).
+// UnlockUser: id=0 → core.UnlockUser returns the typed "user ID is required"
+// validation refusal → 400 (#5296; it was an untyped error and a 500).
 func TestUnlockUser_ZeroID_S35(t *testing.T) {
 	t.Parallel()
 	kc := freshCoreBrokenS35(t)
@@ -70,7 +70,7 @@ func TestUnlockUser_ZeroID_S35(t *testing.T) {
 		httptest.NewRequest(http.MethodPost, "/api/v1/users/0/unlock", nil), "id", "0"))
 	w := httptest.NewRecorder()
 	h.UnlockUser(w, r)
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 // SuspendUser / accountStateAction: non-numeric id triggers the ParseUint error

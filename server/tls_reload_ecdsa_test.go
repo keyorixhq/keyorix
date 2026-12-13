@@ -96,7 +96,9 @@ func TestStartHTTPServer_TLSReloadsRotatedCertificateAndNegotiatesH2(t *testing.
 	go func() { done <- startHTTPServer(ctx, cfg, coreService) }()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			t.Errorf("startHTTPServer after cancel: %v", err)
+		}
 	})
 
 	addr := net.JoinHostPort("127.0.0.1", itoa(port))

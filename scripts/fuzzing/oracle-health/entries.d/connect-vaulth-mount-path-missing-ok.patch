@@ -1,10 +1,10 @@
 diff --git a/internal/connect/vault.go b/internal/connect/vault.go
-index a589ab7686..3c915d4602 100644
+index a89275b7c..1c53529b1 100644
 --- a/internal/connect/vault.go
 +++ b/internal/connect/vault.go
 @@ -236,7 +236,7 @@ func (c *VaultConnector) resolveKVMountVersion(ctx context.Context, safeRef stri
  	if err := json.Unmarshal(body, &mountResp); err != nil {
- 		return 0, fmt.Errorf("vault: parse mount-info response: %w", err)
+ 		return 0, fmt.Errorf("vault: parse mount-info response: %s", netutil.TextMalformedJSON)
  	}
 -	if mountResp.Data == nil || mountResp.Data.Path == "" {
 +	if mountResp.Data == nil {

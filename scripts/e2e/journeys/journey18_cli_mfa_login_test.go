@@ -133,7 +133,7 @@ func TestJourney_CLILoginWithMFA(t *testing.T) {
 		if strings.Contains(out, "HTTP 200") {
 			t.Fatalf("regression: a wrong code is being reported as the login POST's success status:\n%s", out)
 		}
-		if !strings.Contains(out, "Invalid or expired code") {
+		if !strings.Contains(out, "Code not accepted.") {
 			t.Fatalf("expected the server's own rejection reason in the output:\n%s", out)
 		}
 	})

@@ -352,6 +352,14 @@ func FuzzReloaderConcurrentLoad(f *testing.F) {
 		// Oracle E: goroutine count must not have grown unboundedly beyond the N readers
 		// plus the accept loop (all waited above) plus a small runtime slack.
 		// The Reloader has no internal goroutines, so the ceiling is tight.
+		//
+		// The server-side per-connection goroutines are not tracked (see the accept loop):
+		// each is bounded by the 2s connection deadline, so under CPU load a burst of
+		// in-flight handshakes can still be unwinding here. Give them that long to finish
+		// before counting; a real leak stays above the ceiling for the whole window.
+		for end := time.Now().Add(3 * time.Second); runtime.NumGoroutine() > baseG+16 && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
 		if g := runtime.NumGoroutine(); g > baseG+16 {
 			t.Errorf("oracle E: goroutine count after test: %d (baseline %d, ceiling +16)",
 				g, baseG)

@@ -1,5 +1,5 @@
 // login_audit_refusal_identical_response_test.go — AUTH-OUTAGE-DEC-1 item 1 (#5098):
-// a login completed by a CORRECT second factor (TOTP code, WebAuthn assertion) or
+// a login completed by a CORRECT second factor (TOTP code, recovery code, WebAuthn assertion) or
 // by a passkey alone, whose login audit row the audit log then refuses, must answer
 // exactly like a WRONG factor: same status (401, not 503 audit_unavailable), same
 // body bytes, same headers, and the same lockout cost (#2740 option C, #2894). A
@@ -70,6 +70,14 @@ func requireNoSession(t *testing.T, db *gorm.DB) {
 // storage, with the lockout policy on so both legs' counting is comparable.
 func newMFAAuditRefusalEnv(t *testing.T, r *loginRowRefusal) (*AuthHandler, string, time.Time, *gorm.DB) {
 	t.Helper()
+	h, secret, fixed, db, _ := newMFAAuditRefusalEnvWithRecoveryCodes(t, r)
+	return h, secret, fixed, db
+}
+
+// newMFAAuditRefusalEnvWithRecoveryCodes is newMFAAuditRefusalEnv that also returns
+// the recovery codes the activation issued.
+func newMFAAuditRefusalEnvWithRecoveryCodes(t *testing.T, r *loginRowRefusal) (*AuthHandler, string, time.Time, *gorm.DB, []string) {
+	t.Helper()
 	db := sqlitetest.Open(t, "kxmfaauditrefusal")
 	require.NoError(t, db.AutoMigrate(
 		&models.User{}, &models.MFASecret{}, &models.MFARecoveryCode{}, &models.MFAChallenge{},
@@ -99,11 +107,12 @@ func newMFAAuditRefusalEnv(t *testing.T, r *loginRowRefusal) (*AuthHandler, stri
 	require.NoError(t, err)
 	actCode, err := totp.GenerateCode(secret, activationTime)
 	require.NoError(t, err)
-	_, err = c.ActivateMFA(ctx, 1, actCode, identityFailClosedTestPassword, "")
+	codes, err := c.ActivateMFA(ctx, 1, actCode, identityFailClosedTestPassword, "")
 	require.NoError(t, err)
+	require.NotEmpty(t, codes)
 	fixed := activationTime.Add(totpStepDuration)
 	c.SetClockForTesting(func() time.Time { return fixed })
-	return NewAuthHandler(c, false), secret, fixed, db
+	return NewAuthHandler(c, false), secret, fixed, db, codes
 }
 
 func TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode(t *testing.T) {
@@ -134,6 +143,32 @@ func TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, probe.status, "a correct code whose login row was refused must answer 401, not 503 audit_unavailable")
 	requireIdenticalResponse(t, control, probe, "mfa-verify/login-row-refused")
+	requireNoSession(t, dbp)
+}
+
+// The recovery-code leg (LOGIN-OUTAGE-SALVAGE-1): a correct recovery code whose
+// mfa.recovery_used row is refused answers exactly like a wrong code too. The two
+// rows commit with the session, so the refusal leaves no session either.
+func TestVerifyMFA_RecoveryRowRefusedIsIdenticalToAWrongCode(t *testing.T) {
+	// Control: a wrong code, nothing refused that it could reach.
+	cr := &loginRowRefusal{eventType: "mfa.recovery_used"}
+	ch, _, _, dbc, _ := newMFAAuditRefusalEnvWithRecoveryCodes(t, cr)
+	cchal, err := ch.coreService.CreateMFAChallenge(context.Background(), 1)
+	require.NoError(t, err)
+	control := observeHTTP(t, dbc, postVerifyMFA(t, ch, cchal, "000000"))
+	require.Equal(t, http.StatusUnauthorized, control.status, "control: a wrong code must be 401")
+	require.EqualValues(t, 1, control.lockout.failedAttempts, "control: a wrong code counts once")
+
+	// Probe: a valid recovery code, its mfa.recovery_used row refused.
+	pr := &loginRowRefusal{eventType: "mfa.recovery_used"}
+	ph, _, _, dbp, codes := newMFAAuditRefusalEnvWithRecoveryCodes(t, pr)
+	pchal, err := ph.coreService.CreateMFAChallenge(context.Background(), 1)
+	require.NoError(t, err)
+	probe := observeHTTP(t, dbp, postVerifyMFA(t, ph, pchal, codes[0]))
+	require.Positive(t, pr.hits.Load(), "the mfa.recovery_used refusal must have fired -- if not, the recovery code never matched and this test proves nothing")
+
+	assert.Equal(t, http.StatusUnauthorized, probe.status, "a correct recovery code whose row was refused must answer 401, not 503 audit_unavailable")
+	requireIdenticalResponse(t, control, probe, "mfa-verify/recovery-row-refused")
 	requireNoSession(t, dbp)
 }
 

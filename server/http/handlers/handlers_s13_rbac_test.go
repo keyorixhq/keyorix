@@ -633,8 +633,8 @@ func TestUpdateUserRoles_NonExistentUser_S13(t *testing.T) {
 	req = withUserCtx(withChiParam(req, "id", "9999"))
 	w := httptest.NewRecorder()
 	h.UpdateUserRoles(w, req)
-	// SetUserRoles with empty roles for unknown user is a no-op → 200
-	assert.Equal(t, http.StatusOK, w.Code)
+	// A missing target is not-found even for an empty set (OCT-2 P03): nothing is written.
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 // TestUpdateUserRoles_Happy_S13 covers the success path (empty role set).

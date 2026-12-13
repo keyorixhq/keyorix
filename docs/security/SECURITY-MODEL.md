@@ -148,4 +148,7 @@ silently copied.
   an equivalent today, and this document does not imply otherwise. The
   verification evidence this repository *can* currently offer is CI
   gates, fuzzing, and internal review — see [`testing.md`](testing.md)
-  §6 "What this program does not claim."
+  §6 "What this program does not claim." The scope, test accounts and
+  rules of engagement for a first engagement are prepared in
+  [`pentest-scope.md`](pentest-scope.md); that is preparation only, not a
+  test that has happened.

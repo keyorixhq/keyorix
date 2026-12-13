@@ -1,3 +1,0 @@
-### Documentation
-
-- `docs/operations/pg-pilot-proof.md` (new): the PostgreSQL pilot proof. A fresh install, the first journeys, a backup, wipe and restore, a DEK and a KEK rotation with the pre-rotation archive restored, the lost-admin runbook and the audit-chain-break runbook, each walked step by step against the real binaries on PostgreSQL 16 with the command, the expected result, the actual output and a PASS/FAIL. It records where PostgreSQL differs from SQLite (a backup beside the live server, `--force` refused for a DEK rotation, `secret_versions.cache_epoch` after a restore, #4923) and which variants are still pending the e2e VM (TLS `verify-full`, containers, Helm).

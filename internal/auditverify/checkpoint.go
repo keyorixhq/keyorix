@@ -31,14 +31,22 @@ type Checkpoint struct {
 	// them (the v2 layout).
 	Seals      int
 	SealDigest string
+	// DeploymentID binds a checkpoint to one deployment (the v3 form,
+	// deployment.go). Like Seals it is set by the verifier, from the trail's
+	// binding, before a signature check; a v3 high-water mark carries it.
+	DeploymentID string
 }
 
 // checkpointCanonical is the exact byte string signed/verified for a
 // checkpoint. Byte-identical reimplementation of
 // internal/core.checkpointCanonicalSealed — a differential test asserts that:
 // the v1 form without seals, "v2" with the seal count and newest seal digest
-// ahead of the v1 fields otherwise.
+// ahead of the v1 fields otherwise, and "v3" with the deployment id ahead of
+// the v2 fields when the checkpoint is bound to a deployment.
 func checkpointCanonical(cp *Checkpoint) string {
+	if cp.DeploymentID != "" {
+		return fmt.Sprintf("v3\x00%s\x00%d\x00%s\x00%d\x00%d\x00%s\x00%s", cp.DeploymentID, cp.Seals, cp.SealDigest, cp.ChainedEvents, cp.HeadID, cp.HeadHash, cp.KeyVersion)
+	}
 	if cp.Seals != 0 {
 		return fmt.Sprintf("v2\x00%d\x00%s\x00%d\x00%d\x00%s\x00%s", cp.Seals, cp.SealDigest, cp.ChainedEvents, cp.HeadID, cp.HeadHash, cp.KeyVersion)
 	}
@@ -48,7 +56,7 @@ func checkpointCanonical(cp *Checkpoint) string {
 // bound returns a copy of cp bound to seal binding b.
 func (cp *Checkpoint) bound(b sealBinding) *Checkpoint {
 	c := *cp
-	c.Seals, c.SealDigest = b.N, b.Digest
+	c.Seals, c.SealDigest, c.DeploymentID = b.N, b.Digest, b.DeploymentID
 	return &c
 }
 
@@ -81,6 +89,19 @@ const auditHighWaterSep = "\x1f"
 // syntactically valid high-water value should use this rather than
 // hand-rolling the separator-joined layout.
 func EncodeHighWater(cp *Checkpoint, sig string) string {
+	if cp.DeploymentID != "" {
+		return strings.Join([]string{
+			"v3",
+			cp.DeploymentID,
+			strconv.Itoa(cp.Seals),
+			cp.SealDigest,
+			strconv.FormatInt(cp.ChainedEvents, 10),
+			strconv.FormatUint(cp.HeadID, 10),
+			cp.HeadHash,
+			cp.KeyVersion,
+			sig,
+		}, auditHighWaterSep)
+	}
 	if cp.Seals > 0 {
 		return strings.Join([]string{
 			"v2",
@@ -108,11 +129,20 @@ func EncodeHighWater(cp *Checkpoint, sig string) string {
 // on any malformed value (treated as "no mark") — byte-identical contract
 // to internal/core.parseAuditHighWater.
 //
-// A v2 (sealed) mark sets Seals and SealDigest, which its signature covers.
+// A v2 (sealed) mark sets Seals and SealDigest, which its signature covers;
+// a v3 mark sets DeploymentID as well (a valid id, and a digest exactly when
+// it names seals).
 func ParseHighWater(val string) (cp *Checkpoint, sig string, ok bool) {
 	parts := strings.Split(val, auditHighWaterSep)
-	seals, digest := 0, ""
-	if len(parts) == 8 && parts[0] == "v2" {
+	seals, digest, dep := 0, "", ""
+	if len(parts) == 9 && parts[0] == "v3" {
+		n, err := strconv.Atoi(parts[2])
+		if err != nil || n < 0 || (n == 0) != (parts[3] == "") || !ValidDeploymentID(parts[1]) {
+			return nil, "", false
+		}
+		seals, digest, dep = n, parts[3], parts[1]
+		parts = append([]string{"v1"}, parts[4:]...)
+	} else if len(parts) == 8 && parts[0] == "v2" {
 		n, err := strconv.Atoi(parts[1])
 		if err != nil || n < 1 || parts[2] == "" {
 			return nil, "", false
@@ -135,6 +165,7 @@ func ParseHighWater(val string) (cp *Checkpoint, sig string, ok bool) {
 		KeyVersion:    parts[4],
 		Seals:         seals,
 		SealDigest:    digest,
+		DeploymentID:  dep,
 	}, parts[5], true
 }
 

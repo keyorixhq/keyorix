@@ -53,6 +53,7 @@ func v2RegionFormat(t *testing.T) regionFormat {
 	require.NoError(t, err)
 	_, err = createStorageClosedAtCleanup(t, srcCfg)
 	require.NoError(t, err)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "backup.tar.gz")
 	backupOutput = archivePath

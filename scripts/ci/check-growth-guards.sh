@@ -13,6 +13,10 @@
 # Calibration (2026-10-27, measured by this same script on origin/main bf93a951c):
 #   files:      today's max is 226 (internal/core), ceiling 260 = 1.15x
 #   dependents: today's max is 38 (internal/core/ports), ceiling 44 = 1.16x
+# Raised 2026-12-11 (#5300; main had grown past both, measured on origin/main ed0d5f0ea):
+#   files:      max 277 (internal/core), ceiling 285 = 8 files (2.9%) of headroom
+#   dependents: max 55 (internal/secretenv), ceiling 58 = 3 dependents (5.5%) of headroom
+# The per-package reasons are in docs/design/architecture-growth-baseline.md.
 # Files, not LOC, because LOC counts generated code (server/proto/pb is 2 files and
 # 17k lines, internal/faultstorage 3 files and 8k lines) while a file count does
 # not move when a generator runs; the file count does rise when people add yet
@@ -30,8 +34,8 @@
 # cli/ and operator/ are separate Go modules and are not measured.
 set -euo pipefail
 
-MAX_FILES="${GROWTH_MAX_FILES:-260}"
-MAX_DEPENDENTS="${GROWTH_MAX_DEPENDENTS:-44}"
+MAX_FILES="${GROWTH_MAX_FILES:-285}"
+MAX_DEPENDENTS="${GROWTH_MAX_DEPENDENTS:-58}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -70,12 +74,21 @@ case "${1:-}" in
 esac
 
 echo "growth-guards: ceilings files<=$MAX_FILES dependents<=$MAX_DEPENDENTS (measuring, a few seconds)" >&2
-if out="$(run_check "$MAX_FILES" "$MAX_DEPENDENTS")"; then
+rc=0
+out="$(run_check "$MAX_FILES" "$MAX_DEPENDENTS")" || rc=$?
+if [ "$rc" -eq 0 ]; then
   echo "$out"
   echo "growth-guards OK"
   exit 0
 fi
 echo "$out"
+# Exit 1 with a "FAIL <pkg>: ..." line is the ceiling verdict. Anything else
+# (go list failed, python3 missing or crashed) is a tool failure: say so, and do
+# not tell the author their package outgrew a ceiling.
+if [ "$rc" -ne 1 ] || ! grep -q '^FAIL ' <<<"$out"; then
+  echo "growth-guards ERROR: the measurement itself failed (exit $rc, no ceiling verdict); see the error above. This is a tool failure, not a package outgrowing its ceiling." >&2
+  exit 2
+fi
 cat >&2 <<EOF
 
 growth-guards FAILED: a package outgrew its ceiling (lines above say which and by how much).

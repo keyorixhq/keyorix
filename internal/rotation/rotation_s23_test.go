@@ -210,7 +210,7 @@ func TestGCP_S23_NearLimitNoSlotFree(t *testing.T) {
 	e := NewGCPServiceAccountKeyExecutor("gcp-s23-nearlimit", []string{"svc-"})
 	e.newClient = func(context.Context) (gcpKeyAPI, error) { return fake, nil }
 
-	v, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	v, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.NoError(t, err)
 	assert.Contains(t, v, "new")
 	// All prior keys must be deleted after the create (cleanup phase).
@@ -255,7 +255,7 @@ func TestGCP_S23_AtLimitCreateFails(t *testing.T) {
 	e := NewGCPServiceAccountKeyExecutor("gcp-s23-slotfree-createerr", []string{"svc-"})
 	e.newClient = func(context.Context) (gcpKeyAPI, error) { return fake, nil }
 
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "quota exceeded")
 	// The slot-free delete must have been attempted (one key freed before create).
@@ -518,14 +518,14 @@ func TestAzure_S23_GenerateUpstream_MetacharRefs(t *testing.T) {
 		ref  string
 		desc string
 	}{
-		{"app-guid/extra", "slash"},
-		{"app-guid?q=1", "query"},
-		{"app-guid#frag", "fragment"},
-		{"app-guid%2F", "percent-encoded"},
+		{"11111111-2222-3333-4444-555555555555/extra", "slash"},
+		{"11111111-2222-3333-4444-555555555555?q=1", "query"},
+		{"11111111-2222-3333-4444-555555555555#frag", "fragment"},
+		{"11111111-2222-3333-4444-555555555555%2F", "percent-encoded"},
 	}
 	for _, tc := range metacharRefs {
 		t.Run(tc.desc, func(t *testing.T) {
-			e := NewAzureAppSecretExecutor("azure-s23-"+tc.desc, []string{"app-"})
+			e := NewAzureAppSecretExecutor("azure-s23-"+tc.desc, []string{"11111111-"})
 			e.newClient = func(context.Context) (azureGraphAPI, error) {
 				return nil, errors.New("should not reach client init")
 			}
@@ -550,7 +550,7 @@ func TestGCP_S23_GenerateUpstream_MetacharRef(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return nil, errors.New("should not reach client init")
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app%2F@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app%2F@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "should not reach client init")
 	assert.Contains(t, err.Error(), "resource path")
@@ -585,7 +585,7 @@ func TestAzure_S23_GenerateUpstream_AddError(t *testing.T) {
 		existing: []string{"kid-old"},
 		addErr:   errors.New("Forbidden: Application.ReadWrite.OwnedBy required"),
 	}
-	v, err := azureWith(fake, "app-").GenerateUpstream(context.Background(), "app-guid")
+	v, err := azureWith(fake, "11111111-").GenerateUpstream(context.Background(), "11111111-2222-3333-4444-555555555555")
 	require.Error(t, err)
 	assert.Empty(t, v)
 	assert.Contains(t, err.Error(), "Forbidden")

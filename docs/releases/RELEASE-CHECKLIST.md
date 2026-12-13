@@ -14,9 +14,9 @@ example `v0.96.1`) throughout.
       after the draft was written is not in it).
 - [ ] `main` is green: `gh run list --branch main --limit 5`.
 - [ ] Mutation check on the security packages (`./internal/crypto` alone takes over
-      20 minutes on a laptop and `./internal/auditverify` about 10; the seven packages
-      in the table below take about 9 minutes together, so plan for under an hour in
-      total, and run the packages one at a time; the weekly mutation run is stopped as of 2026-10-23 and would only cover
+      20 minutes on a laptop and `./internal/auditverify` about 11; the seven packages
+      in the first table below take about 9 minutes together and netutil 5 more, so plan for
+      over 45 minutes in total, and run the packages one at a time; the weekly mutation run is stopped as of 2026-10-23 and would only cover
       `internal/core` and `internal/storage/store`):
       `GOMAXPROCS=2 gremlins unleash --workers 2 ./internal/crypto` and the same for
       `./internal/keyfiles`, `./internal/securefiles`, `./internal/recoverykey` and
@@ -45,6 +45,34 @@ example `v0.96.1`) throughout.
       | `internal/core/rules` | 2 | 1 min 43 s | 109 | 2 (equivalent) | 9 | 98.19% |
       | `internal/identity` | 2 | 10 s | 8 | 0 | 1 | 100% |
 
+      Measured 2026-12-08 (RELEASE-TAILS-3; same kind of machine, one Apple Silicon Mac,
+      darwin/arm64, shared with other sessions, `origin/main` `5cb31c93a`, gremlins `dev`,
+      `GOFLAGS=` empty, `--workers 2 --timeout-coefficient 10`, no Postgres DSN; again
+      measurements on one machine, not benchmarks):
+
+      | Package | Workers | Wall time | Killed | Lived | Not covered | Efficacy |
+      |---|---|---|---|---|---|---|
+      | `internal/netutil` | 2 | 5 min 21 s | 191 (4 timed out, not counted) | 13 | 24 | 93.63% |
+      | `internal/auditverify` | 2 | 11 min 29 s | 500 | 14 | 60 | 97.28% |
+      | `internal/solewriter` | 1 | 7 min 18 s | 209 (6 timed out, not counted) | 4 (equivalent) | 280 | 98.12% |
+
+      Both measured packages are **below** the values recorded on 2026-10-23 (netutil 100%,
+      auditverify 99.55%); netutil's survivors are in `mysqlguard.go`, `mysqlguard_tls.go`
+      and `respguard.go`. This checklist's rule (not lower than the last recorded value)
+      is therefore not met on `main` for these two packages until the survivors are
+      killed or listed as equivalent. The `solewriter` row was measured with
+      `--workers 1`, not 2 (MUTANT-SOLEWRITER-1, no Postgres DSN; with a DSN one pass
+      of the package takes about 4 min here, and two full mutation runs with a DSN
+      did not complete: mutants in `fence.go` and `poller.go` hung the suite until
+      the gremlins timeout). Its 98.12% is
+      below the 99.26% recorded on 2026-10-23, but its four survivors are exactly the
+      equivalent mutants in `internal/solewriter/mutation_equivalents_test.go`, and
+      the six timed-out mutants are loops that spin without allocating (three run by
+      hand peaked under 40 MiB; the other three are in functions that allocate
+      nothing), which gremlins ends by its timeout and counts as neither killed nor
+      lived. A mutant that spins while allocating now ends the
+      test binary at 96 MiB of heap (`runaway_guard_test.go`).
+
       The two `securefiles` survivors are the fsync error returns of
       `SecureWriteFileSync` and `SecureCreateFileSync`: no write can pass open,
       chmod and write and then fail fsync on macOS (fsync on a FIFO succeeds
@@ -57,9 +85,11 @@ example `v0.96.1`) throughout.
       wall, so the old "about 4 minutes for all" claim was wrong for that package
       alone. It did not run the other packages (keyfiles, securefiles, recoverykey,
       evidencesink, netutil, serverguard, solewriter, core/rules, identity,
-      auditverify). Of those, netutil and solewriter have no measured wall time
-      in this checklist, and the table above is the only measured set, so
-      "under an hour in total" is an estimate until each has been timed.
+      auditverify). Every package now has a measured wall time.
+      The measured ones other than crypto add up to about 25 minutes (8 min 10 s
+      for the first table with keyfiles at 1 min 49 s, plus netutil and
+      auditverify); with crypto's 20+ minutes that is over 45 minutes, and
+      solewriter (7 min 18 s without a Postgres DSN) is not in that sum.
 
       Running one package fast (commands that worked on that Mac):
       - `GOMAXPROCS=2 gremlins unleash --workers 2 --timeout-coefficient 10 -o <file>.json ./internal/<pkg>`
@@ -116,18 +146,25 @@ scripts/preflight.sh
    F2, F3). On main after v0.97.0 the pins are 8 lines in 6 files: `README.md` (the `git clone
    --branch` line), `QUICK_START.md` and `INSTALL-WITH-AI.md` (`V=`; the latter also a clone
    line), `docs/SELF_HOSTING.md` (clone line), `docs/operations/quickstart-60s.md` (`V=`) and
-   the two image lines of `docker-compose.yml`. Let the script find them:
+   the two image lines of `docker-compose.yml`. Move them with the script, then let the
+   checker confirm:
 
    ```sh
+   scripts/release/bump-pins.sh vX.Y.Z            # rewrites exactly the pins the checker checks, then runs it
    scripts/release/check-docs-version.sh vX.Y.Z   # every install-doc pin must equal the tag; lists each file:line that does not
    ```
-   It covers README, QUICK_START, INSTALL-WITH-AI, `docs/SELF_HOSTING.md`,
+   `bump-pins.sh` takes only `vMAJOR.MINOR.PATCH` (it refuses `0.98.0`, `v0.98` and `v0.98.0-rc1`
+   and touches nothing), rewrites only the version number inside a pin (the `v` prefix and the
+   `-airgap` image suffix stay; prose such as "checked in v0.97.0" is not a pin and is left
+   alone), is idempotent, works on macOS and Linux (perl, no `sed -i`) and exits non-zero if
+   the checker still finds a stale pin afterwards. Review `git diff` once: the intended result
+   is the 8 lines listed above. `scripts/release/bump-pins-selftest.sh` proves it on a copy of
+   the real docs (the checker fails for a new tag before the script and passes after).
+   The checker covers README, QUICK_START, INSTALL-WITH-AI, `docs/SELF_HOSTING.md`,
    `docs/operations/quickstart-60s.md` and the compose files; intentional exceptions go in
-   `scripts/release/docs-version-exceptions.txt` with a reason. Rehearsed on a scratch branch
-   (v0.97.0 to v0.98.0): it reports all 8 pins before the bump, 0 after bumping those 6
-   files; on macOS use `sed -i '' -E`, there is no bump script. It
-   checks versions only: also read the install commands in README and `QUICK_START.md` once
-   as a new user would.
+   `scripts/release/docs-version-exceptions.txt` with a reason (the script leaves those lines
+   alone too). It checks versions only: also read the install commands in README and
+   `QUICK_START.md` once as a new user would.
 4. **Refresh `server/default.pgo`** (`docs/pgo.md`, `scripts/pgo/refresh.sh`). Needs a
    load run: not done in the dry run (pending the bench host).
 5. Move the finished draft to `docs/releases/vX.Y.Z.md` (or whatever the notes become)
@@ -137,7 +174,7 @@ scripts/preflight.sh
 
 ## 2. Rehearse the build on your machine (nothing is published)
 
-Needs Go 1.27.4, Node 22, pnpm 11, `cyclonedx-gomod` v1.10.0 and the lockfile-pinned
+Needs Go 1.27.5, Node 22, pnpm 11, `cyclonedx-gomod` v1.10.0 and the lockfile-pinned
 cdxgen (`npm ci --ignore-scripts`). About 15 minutes cold.
 
 ```sh
@@ -151,6 +188,14 @@ Expect 14 binaries, 14 SBOMs, `keyorix-server_frontend_sbom.cdx.json` and `check
 30 files in `dist/`, 29 lines in `checksums.txt`. The "29 files" that RELEASING.md and
 SECURITY.md quote is the number `checksums.txt` covers, so it **excludes `checksums.txt`
 itself** (counted on this tree with `make release VERSION=v0.97.0`, 2026-11-17).
+`scripts/release/check-release-numbers.sh` fails when the SBOM counts and the schema epoch
+quoted in this file, SECURITY.md, ADR-073 and `docs/operator/upgrade-rollback.md` differ from the
+Makefile and the code; run it before you tag.
+
+Release notes: for every `v0.x` tag `scripts/release/release-notes.sh` starts the GitHub Release
+body with the ADR-067 pre-1.0 notice (no support period declared, development tag, no Declaration
+of Conformity, CE marking or signed update bundle). It does so for a hand-written
+`docs/releases/vX.Y.Z.md` too, so do not paste the notice into that file.
 
 **In a sandboxed `kclone` clone:** run `git repack -a -d` once before `make release`.
 `cyclonedx-gomod` needs the clone's objects packed (found in the sandbox; the build above
@@ -158,11 +203,39 @@ was run after the repack, so the failure itself was not reproduced here). Also p
 `make` call itself (the command above does): without cdxgen the build compiles all 14
 binaries, then stops at the frontend SBOM with `could not find "cdxgen"`.
 
+**Native rehearsal (v0.98.0, macOS arm64, RELEASE-REHEARSAL-098-1).** `make release VERSION=v0.98.0`
+ran end to end on a Mac with no Docker and exited 0: 30 files in `dist/`, 29 lines in
+`checksums.txt`, all verified (`shasum -a 256 --check --quiet` from inside `dist/`),
+`keyorix --version` printing `v0.98.0`, `check-release-numbers.sh` OK and
+`binary-readback.sh sbom` OK on the server, airgap, CLI and migrate binaries (native and
+cross-compiled). Versions that worked: Go 1.27.4, Node 22.24.0, pnpm 11.19.0 (the `packageManager`
+pin in `web/package.json`; a newer pnpm on the Mac was not used), `cyclonedx-gomod` v1.10.0,
+cdxgen 12.9.3 from `npm ci --ignore-scripts`, with `node_modules/.bin` and the `cyclonedx-gomod`
+directory first on `PATH`. `deploy/trust/` holds no keys yet, so the run used a throwaway pair
+from `keyorix trust keygen`, kept outside the repo, passed as
+`TRUST_UPDATE_KEYS_FILE=... TRUST_LICENSE_KEYS_FILE=...`, and
+`binary-readback.sh keys BINARY THAT_DIR` confirmed the binary embeds exactly those keys. The
+rehearsal found one defect, fixed in `binary-readback.sh`: the CLI SBOM names the locally replaced
+root module by a git pseudo version, which the readback now compares by path only. Not covered
+natively (pending e2e VM): container images, cosign signing, kind.
+
 ```sh
 cd dist && sha256sum --check --quiet checksums.txt && cd ..   # macOS: shasum -a 256 --check --quiet
 ./dist/keyorix_$(go env GOOS)_$(go env GOARCH) --version       # keyorix version vX.Y.Z
 ./dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) --version  # version, commit, build date (commit date), go
 ```
+
+**Read the claims back from the binaries** (F-17). Each SBOM's module set must equal what its
+binary links, and the trust keys embedded in the binaries must equal `deploy/trust`:
+
+```sh
+scripts/release/binary-readback.sh keys dist/keyorix-server_$(go env GOOS)_$(go env GOARCH)
+scripts/release/binary-readback.sh sbom dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) dist/keyorix-server_$(go env GOOS)_$(go env GOARCH)_sbom.cdx.json
+```
+
+Run `sbom` once per binary that runs on the build host (cross-compiled binaries report their
+modules too: `go version -m` reads any Go binary). `scripts/release/binary-readback.sh
+--self-test` calibrates both comparisons against a native build.
 
 The server takes `--version` (there is no `version` subcommand). The CLI prints the
 version only: commit and date are not stamped into it (by design, see the Makefile
@@ -191,11 +264,21 @@ cosign verify-blob --key scratch-key.pub --signature checksums.txt.sig \
 **Release gate first (hard step).** `scripts/release/check-release-blockers.sh` must print
 `release gate: PASS`: it fails while any issue labelled `release-blocker` is open and lists
 them (RELEASING.md step 4). Exit 3 or 4 (list not obtainable, no token) is a stop too.
+**RC gate second (hard step).** The final tag needs a green RC gate result for the commit
+it tags: `rc-gate.sh --check-result` refuses a result with a `FAIL` or `SKIP`, one made
+through any test hook, and one whose recorded `checksums.txt` SHA-256 is not that of the
+published candidate (`gh release download` fetches it afresh, so the check does not trust
+the copy the gate itself downloaded). `vX.Y.Z-rc.N` is the candidate the result was made
+for; the last `test` refuses a final tag on any other commit than the candidate's. The
+gate and the sign-off steps are in [Release-candidate sign-off](#release-candidate-sign-off-hard-step).
 The block is one `&&` chain, so a gate that does not pass stops it before `git tag`:
 
 ```sh
 scripts/release/check-release-blockers.sh &&
+  gh release download vX.Y.Z-rc.N --repo keyorixhq/keyorix --pattern checksums.txt --dir OUT/published --clobber &&
+  scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv --checksums OUT/published/checksums.txt vX.Y.Z-rc.N &&
   git switch main && git pull &&
+  test "$(git rev-parse 'vX.Y.Z-rc.N^{commit}')" = "$(git rev-parse HEAD)" &&
   git tag vX.Y.Z &&
   git push origin vX.Y.Z      # fires release.yml, docker-publish.yml
 ```
@@ -211,16 +294,16 @@ in `release`). Then, from an empty directory with the release assets downloaded:
 sha256sum --check --ignore-missing checksums.txt
 cosign verify-blob \
   --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/release\.yml@.*' \
+  --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 gh attestation verify keyorix-server_linux_amd64 --owner keyorixhq
 cosign verify \
-  --certificate-identity-regexp 'https://github.com/keyorixhq/keyorix/\.github/workflows/docker-publish\.yml@.*' \
+  --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/docker-publish.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/keyorixhq/keyorix-server:X.Y.Z
 helm show chart oci://ghcr.io/keyorixhq/charts/keyorix --version X.Y.Z
-curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh && keyorix --version
+curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh -s -- --version vX.Y.Z --require-signature && keyorix --version
 ```
 
 The `cosign verify` line (images, charts) needs cosign >= 3; with cosign 2.x it prints
@@ -251,6 +334,15 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
   scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv vX.Y.Z-rc.N
   ```
 
+  The result file also records its own provenance: a `# hooks` line (`none` for a real
+  run; otherwise every test hook that was set, with its value: `RC_GATE_ASSET_BASE`,
+  `RC_GATE_API_BASE`, `RC_GATE_RELEASES_JSON`, `RC_GATE_VERIFY_SCRIPT`, `RC_GATE_DRILLS_DIR`,
+  `RC_GATE_VERIFY_ARGS`, a non-default `RC_GATE_REPO`) and a `# checksums-sha256` line (the
+  SHA-256 of the candidate's `checksums.txt`). `--check-result` refuses a result with any
+  hook, with either line missing, or (`--checksums FILE`, as in the tag chain in step 3)
+  with a recorded checksum that differs from the published file. A rehearsal run through
+  a local asset directory is therefore never eligible for sign-off.
+
   The first command writes `OUT/rc-gate-result.tsv` (one line per leg: `upgrade.sqlite`,
   `upgrade.postgres`, `backup-restore.sqlite`, `backup-restore.postgres`, plus the
   `download`, `verify-release` and `previous.checksum` steps); paste that file into the release PR. The
@@ -267,12 +359,15 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
 - Helm install on a cluster, multi-replica rollout and the container and kind variants of
   the upgrade drill: pending e2e VM. The native upgrade drill from PREV
   (`scripts/drills/upgrade.sh`, SQLite and PostgreSQL) runs on a laptop; its last
-  recorded run is v0.96.3 to v0.97.0 in `docs/operator/drill-upgrade.md`. With PREV
-  v0.97.0 or newer its SQLite rollback leg (`upgrade.sqlite` in the RC gate) is red until
-  [#5237](https://github.com/keyorixhq/keyorix/issues/5237) is fixed: the v0.97.0
-  binary refuses the in-place `--overwrite-existing` restore the script uses. The
-  PostgreSQL leg and both backup-restore legs pass. Do not read that red as a product
-  defect, and do not sign off the RC with it.
+  recorded run is v0.97.0 to main in `docs/operator/drill-upgrade.md`. The SQLite
+  rollback leg (`upgrade.sqlite` in the RC gate) was red with PREV v0.97.0 because the
+  v0.97.0 binary refuses the in-place `--overwrite-existing` restore the script used
+  ([#5237](https://github.com/keyorixhq/keyorix/issues/5237)); #5247 fixed the drill,
+  which now expects that refusal and restores into a fresh data directory instead. Run
+  on 2026-12-08 against `origin/main` (`5cb31c93a`) with PREV v0.97.0 (built from the
+  tag, `2695b6f52`), natively on one Mac, `scripts/drills/upgrade.sh` on SQLite ended
+  `UPGRADE DRILL PASSED`. The `upgrade.sqlite` leg therefore needs no special reading
+  for PREV v0.97.0; a red there is a real failure. Other PREV values were not run.
 - linux/arm (armv7) and linux/arm64 *running*: only compile-checked (`scripts/edge/cross-build.sh`).
 - `keyorix-operator` has no version stamp and no SBOM, and is not in `make release`
   (it ships only as an image built by `docker-publish.yml`).

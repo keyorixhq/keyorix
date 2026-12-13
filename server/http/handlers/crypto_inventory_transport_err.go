@@ -8,11 +8,13 @@ import (
 )
 
 // transportSourceErrText is what the inventory says about a listener whose
-// certificate could not be read. "No certificate registered" is a fixed phrase
-// and is passed on; any other source error stays in the server log, and the
+// certificate could not be read. "No certificate registered" and a source's
+// UnobservableError (a state such as no ACME certificate obtained yet, fixed
+// text naming no secret) are passed on without a log line, since a report reads
+// them every time; any other source error stays in the server log, and the
 // response gets a fixed phrase instead of the source's own text.
 func transportSourceErrText(listener string, err error) string {
-	if errors.Is(err, servercert.ErrNoServedCertificate) {
+	if errors.Is(err, servercert.ErrNoServedCertificate) || errors.As(err, new(*servercert.UnobservableError)) {
 		return err.Error()
 	}
 	log.Printf("crypto inventory: the %s listener's certificate source failed: %v", listener, err)

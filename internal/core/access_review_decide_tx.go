@@ -260,10 +260,15 @@ func (c *KeyorixCore) decideReviewItemRevokeAtomically(ctx context.Context, acto
 	if err != nil {
 		return err
 	}
-	return plan.guarded(ctx, func(lockCtx context.Context, fence txFence) error {
-		sink := &auditForwardSink{}
-		if err := c.storage.WithTransaction(lockCtx, func(tx storage.Storage) error {
-			tgt := auditInto(tx, sink)
+	// FIX-AUDIT-OUTAGE-NARROWING-1 (G16): a revocation, so never blocked by the
+	// audit log (ADR-112 Amendment 9, rule 2): its rows are owed from the same
+	// transaction (runOwedAuditMutation, as RevokeAccessReviewGrant does) and
+	// appended once the lock is released. fn may run twice (the collect-only
+	// fallback), so it redoes the claim and the removal each time.
+	var settle func()
+	err = plan.guarded(ctx, func(lockCtx context.Context, fence txFence) error {
+		var werr error
+		settle, werr = c.runOwedAuditMutation(lockCtx, func(tx storage.Storage, tgt auditTarget) error {
 			if err := fence(lockCtx, tx); err != nil {
 				return err
 			}
@@ -275,19 +280,24 @@ func (c *KeyorixCore) decideReviewItemRevokeAtomically(ctx context.Context, acto
 			}
 			c.logAccessReviewDecisionOn(lockCtx, tgt, EventAccessReviewRevoked, "revoked", actorID, projectID, d)
 			return nil
-		}); err != nil {
+		})
+		if werr != nil {
 			// No "manual reconciliation required" log here, unlike the
 			// pre-#2676 code: there is nothing to reconcile. The claim rolled
 			// back with the removal, so the item is pending and the decision is
 			// simply retryable.
-			return err
+			return werr
 		}
-		// Only now that the transaction committed: forward the audit events
-		// off-box and evict the subject's auth cache.
-		sink.Flush(c)
+		// Only now that the transaction committed: evict the subject's auth cache.
 		if plan.afterCommit != nil {
 			plan.afterCommit(lockCtx)
 		}
 		return nil
 	})
+	// settle is set only once the claim and the removal have committed; the lock
+	// is released. It appends the owed rows and forwards them off-box.
+	if settle != nil {
+		settle()
+	}
+	return err
 }

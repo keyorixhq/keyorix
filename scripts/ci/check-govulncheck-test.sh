@@ -169,6 +169,62 @@ EOF
 out=$(expect 1 "near-miss ID" bash "$script" --json-file "$work/near_miss.json")
 echo "$out" | grep -q "BLOCKING GO-2026-69099" && ok || bad "near-miss ID: expected it to block, got: $out"
 
+echo "=== one ID reachable through two modules: both are printed, shortest chain per module ==="
+cat >"$work/multi_module.json" <<'EOF'
+{
+  "finding": {
+    "osv": "GO-2099-7051",
+    "fixed_version": "v1.27.5",
+    "trace": [
+      { "module": "stdlib", "version": "v1.27.4", "package": "net/http", "function": "Serve" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/a", "function": "Mid" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/a", "function": "Top" }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2099-7051",
+    "fixed_version": "v1.27.5",
+    "trace": [
+      { "module": "stdlib", "version": "v1.27.4", "package": "net/http", "function": "Serve" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/b", "function": "ShortTop" }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2099-7051",
+    "fixed_version": "v0.64.0",
+    "trace": [
+      { "module": "golang.org/x/net", "version": "v0.63.0", "package": "golang.org/x/net/http2", "function": "Handle" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/c", "function": "CallsNet" }
+    ]
+  }
+}
+EOF
+out=$(expect 1 "multi-module" bash "$script" --json-file "$work/multi_module.json")
+if echo "$out" | grep -q "module stdlib@v1.27.4, fixed_version=v1.27.5" &&
+	echo "$out" | grep -q "module golang.org/x/net@v0.63.0, fixed_version=v0.64.0"; then
+	ok
+else
+	bad "multi-module: expected one line per module (stdlib and x/net), got: $out"
+fi
+if echo "$out" | grep -q "ShortTop" && ! echo "$out" | grep -q "internal/a.Mid"; then
+	ok
+else
+	bad "multi-module: expected the shortest chain for stdlib (ShortTop), got: $out"
+fi
+# The same holds for an allowlisted ID (the ALLOWED branch prints the same list).
+mkdir -p "$work/exceptions-multi.d"
+printf 'GO-2099-7051\tfixture\t2099-01-01\tfixture\tfixture row\n' >"$work/exceptions-multi.d/GO-2099-7051.tsv"
+out=$(GOVULNCHECK_EXCEPTIONS_DIR="$work/exceptions-multi.d" expect 0 "multi-module allowed" bash "$script" --json-file "$work/multi_module.json")
+if echo "$out" | grep -q "ALLOWED GO-2099-7051" && echo "$out" | grep -q "module golang.org/x/net@v0.63.0"; then
+	ok
+else
+	bad "multi-module allowed: expected both modules under ALLOWED, got: $out"
+fi
+
 echo "=== govulncheck itself failing (nonzero exit) fails the check, not silently 'clean' ==="
 fake_bin_dir="$work/fakebin"
 mkdir -p "$fake_bin_dir"
@@ -180,6 +236,30 @@ EOF
 chmod +x "$fake_bin_dir/govulncheck"
 out=$(PATH="$fake_bin_dir:$PATH" expect 1 "govulncheck tool failure" bash "$script")
 echo "$out" | grep -q "simulated build failure" && ok || bad "govulncheck tool failure: expected the real stderr to surface, got: $out"
+
+echo "=== many reachable traces for one ID: exits 1 / 0 with the verdict, not 141 from SIGPIPE ==="
+# 141 = awk killed by `| head` under pipefail + set -e; it needs a trace list long
+# enough that awk is still writing when head exits, hence thousands of rows.
+for n in $(seq 1 3000); do
+	printf '{"finding":{"osv":"%s","trace":[{"module":"example.com/m","version":"v0.0.1","function":"F%s"},{"module":"github.com/keyorixhq/keyorix","function":"C%s"}]}}\n' GO-2099-9999 "$n" "$n"
+done >"$work/many_blocking.json"
+sed 's/GO-2099-9999/GO-2026-6909/' "$work/many_blocking.json" >"$work/many_allowed.json"
+# The exit status is checked here, not through expect(): expect runs in a $(...)
+# subshell, so its bad() never reaches this shell's fail counter.
+rc=0
+out=$(bash "$script" --json-file "$work/many_blocking.json" 2>&1) || rc=$?
+if [ "$rc" -eq 1 ] && echo "$out" | grep -q "BLOCKING GO-2099-9999"; then
+	ok
+else
+	bad "many traces, blocking: want exit 1 and a BLOCKING GO-2099-9999 line, got exit $rc: $out"
+fi
+rc=0
+out=$(bash "$script" --json-file "$work/many_allowed.json" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && echo "$out" | grep -q "ALLOWED GO-2026-6909"; then
+	ok
+else
+	bad "many traces, allowed: want exit 0 and an ALLOWED GO-2026-6909 line, got exit $rc: $out"
+fi
 
 echo "=== $pass passed, $fail failed ==="
 [ "$fail" -eq 0 ]

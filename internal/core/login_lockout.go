@@ -17,6 +17,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -510,7 +511,7 @@ func (c *KeyorixCore) clearLoginFailures(ctx context.Context, user *models.User)
 // worst, a minor UX favor to that account, not an escalation vector.
 func (c *KeyorixCore) UnlockUser(ctx context.Context, adminID, userID uint) error {
 	if userID == 0 {
-		return fmt.Errorf("user ID is required")
+		return validationErrorf("%s: %s", i18n.T("ErrorValidation", nil), "user ID is required")
 	}
 	user, err := c.storage.GetUser(ctx, userID)
 	if err != nil {

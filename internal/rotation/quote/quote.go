@@ -91,6 +91,28 @@ func PrefixAllowed(allowed []string, ref string) bool {
 	return false
 }
 
+// isBareGUID reports whether s is exactly 8-4-4-4-12 ASCII hex digits separated by
+// hyphens. Any other byte (including non-ASCII, whitespace, control characters, dots
+// and the path/query metacharacters) fails.
+func isBareGUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // ValidateAzureRef checks ref against the Graph-path-safety and allowed_refs rules that
 // AzureAppSecretExecutor.GenerateUpstream (internal/rotation/azure.go) applies before it
 // ever reaches the Microsoft Graph client. Extracted so the invariant — a ref containing
@@ -100,14 +122,15 @@ func PrefixAllowed(allowed []string, ref string) bool {
 // to format the allowed_refs error the same way GenerateUpstream always has.
 //
 // ref is interpolated into the Graph URL path by GenerateUpstream; an app object id is a
-// GUID, so reject any path/query metacharacter. Without this, a crafted ref that begins
-// with an allowed prefix (e.g. "<allowed-guid>/../<victim-guid>") could path-traverse to
-// a different application and defeat allowed_refs.
+// GUID, so accept only that shape (8-4-4-4-12 hex digits, no braces) rather than trying
+// to list every dangerous character. Without this, a crafted ref that begins with an
+// allowed prefix (e.g. "<allowed-guid>/../<victim-guid>") could path-traverse to a
+// different application and defeat allowed_refs.
 func ValidateAzureRef(name, ref string, allowedRefs []string) error {
 	if ref == "" {
 		return fmt.Errorf("azure-app: application object id (ref) is required")
 	}
-	if strings.ContainsAny(ref, "/?#%") {
+	if !isBareGUID(ref) {
 		return fmt.Errorf("azure-app: invalid application object id %q (must be a bare GUID)", ref)
 	}
 	if len(allowedRefs) == 0 {

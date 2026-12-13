@@ -186,8 +186,14 @@ func strictDecode(token string) strictResult {
 // padding, canonical). It flags rB64Invalid when the bytes are not base64url at
 // all (an agreement reason), and rB64NonCanonical when they decode leniently but
 // carry non-zero trailing bits that golang-jwt's default (non-Strict) decoder
-// silently accepts and a strict decoder rejects.
+// silently accepts and a strict decoder rejects. CR and LF are not in the
+// base64url alphabet (RFC 7515 §2), but Go's decoder skips them even under
+// Strict(), so they are rejected explicitly before decoding.
 func decodeSegment(seg string, add func(string)) ([]byte, bool) {
+	if strings.ContainsAny(seg, "\r\n") {
+		add(rB64Invalid)
+		return nil, false
+	}
 	b, err := base64.RawURLEncoding.DecodeString(seg)
 	if err != nil {
 		add(rB64Invalid)
@@ -378,6 +384,10 @@ func seedJWTCorpus(f *testing.F) {
 		h(`{"alg":"ES256"}`) + "." + h(`[1,2,3]`) + ".sig",                  // payload array
 		h(`{}`) + "." + h(`{}`) + ".sig",                                    // alg missing
 		strings.Repeat(".", 1024),                                           // many segments
+		// CR/LF inside a segment: not base64url, rejected by both sides.
+		h(`{"alg":"RS256"}`)[:6] + "\r" + h(`{"alg":"RS256"}`)[6:] + "." + h(`{"sub":"x"}`) + ".",
+		h(`{"alg":"RS256"}`) + "." + h(`{"sub":"x"}`)[:4] + "\n" + h(`{"sub":"x"}`)[4:] + ".",
+		h(`{"alg":"RS256"}`) + "." + h(`{"sub":"x"}`) + ".ab\ncd",
 	}
 	for _, s := range seeds {
 		f.Add(s)

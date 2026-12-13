@@ -181,20 +181,23 @@ Nothing replaces them: delete the line.
 
 | Deprecated key | Replace with | Announced | Earliest removal | Current promise |
 |---|---|---|---|---|
-| `secrets.chunking` (the whole block) | none (never read) | v0.97.0 (`CHANGELOG.md`, `UPGRADING.md` §6zg) | **v0.99.0** under rule 3 | "rejected after the next minor release" (the warning and `UPGRADING.md` §6zg), i.e. v0.98.0 |
-| `secrets.limits.max_secrets_per_user` | none (never read) | v0.97.0 (`CHANGELOG.md`, `UPGRADING.md` §6zg) | **v0.99.0** under rule 3 | same as the row above |
-| `server.http.keepalive` (the whole block) | none (only `server.grpc.keepalive` is read) | v0.97.0 (`CHANGELOG.md`, `UPGRADING.md` §6zg) | **v0.99.0** under rule 3 | same as the row above |
 | `client.endpoint` | none (the CLI keeps its server URL in its own config) | the first tag after v0.97.0 (changelog fragment `subtract-202612-unused-options`, `upgrading.d/deprecated-client-and-notary-type-keys.md`) | two minor releases after that tag (rule 3): **v0.100.0** if it is v0.98.0 | "the next minor release rejects them" (the upgrade note) |
 | `client.timeout` | none | same as `client.endpoint` | same | same |
 | `client.auth.type` | none (`client.auth.api_key` is still read and stays) | same | same | same |
 | `audit.checkpoint_notary.type` | none (RFC 3161 is the only notary kind) | same | same | same |
 
-**[DECISION]** The seven "current promise" wordings are shorter than rule 3 (the three
-v0.97.0 keys would be rejected one minor early, the four later keys two minors early), and rule
-7 forbids bringing a published removal forward. Recommended: keep ignoring all seven until the
-rule 3 version above, and change the warning text and `UPGRADING.md` §6zg (and the unreleased
-upgrade note) from "after the next minor release" to the named version before the next tag.
-Lengthening is safe; nobody has been promised the earlier date for the four unreleased keys.
+**Removed in v0.98.0** (announced in v0.97.0 as "rejected after the next minor release"; the
+config loader now refuses a file that sets one, naming the key, instead of ignoring it, see
+`removedSettings` in `internal/config/insecure_settings_aliases.go`): `secrets.chunking` (the
+whole block), `secrets.limits.max_secrets_per_user`, `server.http.keepalive` (the whole block;
+only `server.grpc.keepalive` is read). This follows the published promise, one minor release,
+and is one minor shorter than rule 3 would give.
+
+**[DECISION]** The four remaining "current promise" wordings are shorter than rule 3 (they would be
+rejected two minors early), and rule 7 forbids bringing a published removal forward. Recommended:
+keep ignoring all four until the rule 3 version above, and change the warning text and the
+unreleased upgrade note from "after the next minor release" to the named version before the
+next tag. Lengthening is safe; nobody has been promised the earlier date for the four unreleased keys.
 
 ### CLI
 

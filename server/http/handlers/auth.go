@@ -303,10 +303,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// is finished by /auth/mfa/verify, which returns ITS slot instead.)
 	h.returnLoginSlot(r.Context(), slot)
 
-	// Audit log + last-login stamp (both non-blocking)
-	ua := r.Header.Get(hdrUserAgent)
-	goSafe(func() { h.coreService.LogAuthLogin(context.Background(), user.ID, user.Username, ip, ua) }) // #nosec G118
-	goSafe(func() { _ = h.coreService.RecordLogin(context.Background(), user.ID) })                     // #nosec G118
+	// Last-login stamp (non-blocking). The auth.login row committed with the session
+	// in core (AUDIT-OUTAGE-FOLLOWUP-1 item 3, mintPasswordLogin).
+	goSafe(func() { _ = h.coreService.RecordLogin(context.Background(), user.ID) }) // #nosec G118
 
 	sendSuccess(w, resp, "Login successful")
 }
@@ -1119,6 +1118,11 @@ func (h *AuthHandler) InitSystem(w http.ResponseWriter, r *http.Request) {
 		Token:       token,
 	})
 	if err != nil {
+		// The first admin's audit rows could not be written: nothing was initialised
+		// and the token stays armed, so this is the retryable 503.
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		// A weak password is a 400 that names the broken rule. Core checks the token
 		// first, so only a caller holding it can reach this answer.
 		if sendPolicyRefusal(w, "InitSystem", err) {

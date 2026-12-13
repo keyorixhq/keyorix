@@ -185,7 +185,15 @@ func auditChainOpSequenceProgram(t *testing.T, prog []byte) {
 			if online.ChainedEvents != int64(len(rows)) {
 				t.Fatalf("step %d %s: online ChainedEvents=%d, model=%d", step, what, online.ChainedEvents, len(rows))
 			}
-			if withKey.Verdict != auditverify.VerdictValid {
+			switch {
+			case cpAt < 0 && len(rows) > 0:
+				// No checkpoint written yet: nothing signed authenticates the rows,
+				// which an erased-and-recomputed chain also looks like (SEC-1).
+				if withKey.Verdict != auditverify.VerdictIndeterminate || withKey.ReasonCode != auditverify.ReasonCodeNoSignedTrace {
+					t.Fatalf("step %d %s: offline (key) %s/%s before any checkpoint, want INDETERMINATE/%s: %s",
+						step, what, withKey.Verdict, withKey.ReasonCode, auditverify.ReasonCodeNoSignedTrace, withKey.Reason)
+				}
+			case withKey.Verdict != auditverify.VerdictValid:
 				t.Fatalf("step %d %s: offline (key) %s: %s", step, what, withKey.Verdict, withKey.Reason)
 			}
 			if withKey.ChainedEvents != int64(len(rows)) || withKey.PurgedEvents != purged {

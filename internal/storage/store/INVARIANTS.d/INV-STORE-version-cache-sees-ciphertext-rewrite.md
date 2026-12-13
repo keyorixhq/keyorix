@@ -1,16 +1,17 @@
 - **INV-STORE-version-cache-sees-ciphertext-rewrite** A warm latest-version cache entry
   never outlives an in-place rewrite of its ciphertext. The generation that validates it
-  is `(count, max(version_number), sum(read_count), sum(cache_epoch))` over the secret's
-  versions (`versionsAggregateSQL`, the one select list behind `liveVersionsGeneration`,
-  `scheduleAndVersionsSQL` and the read-path prefetch statements), and the only code that
+  is the newest version row's `(id, version_number, read_count, cache_epoch)`
+  (`versionsGenerationSQL`, the one statement per dialect behind `liveVersionsGeneration`,
+  `scheduleAndVersionsSQL` and the read-path prefetch statements; see
+  INV-STORE-version-generation-reads-one-row), and the only code that
   rewrites `secret_versions.encrypted_value` in place, the DEK-rotation sweep
   (`internal/encryption/sweep.go`), raises `secret_versions.cache_epoch` for every row it
   rewrites, in the same transaction. The signal is read from the database, so every
-  replica, not only the process that swept, misses on its next hit; it adds a term to the
-  aggregate each hit already issues, not a statement. A decrypt failure after a sweep
+  replica, not only the process that swept, misses on its next hit; it is a column of the
+  row each hit already reads, not a statement. A decrypt failure after a sweep
   stays an error: nothing here falls back to the pre-sweep copy or to a retry under
-  another key. Why: DEK-SWEEP-CACHE-1, the gap named since #2764. The sweep moved none of
-  the other three terms, so a warm entry kept serving ciphertext under the retired DEK:
+  another key. Why: DEK-SWEEP-CACHE-1, the gap named since #2764. The sweep moves none of
+  the other terms, so a warm entry kept serving ciphertext under the retired DEK:
   the same plaintext while the process still held the old key, a decrypt error once it
   held only the new one.
   Guard: `internal/storage/store` `TestDEKSweepCache_OldKeyRetained`,

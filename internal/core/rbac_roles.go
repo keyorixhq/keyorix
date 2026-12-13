@@ -16,9 +16,12 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -485,14 +488,108 @@ func (c *KeyorixCore) DeleteRole(ctx context.Context, actorID, id uint) error {
 		c.LogRoleDeleteDenied(ctx, actorID, role.ID, role.Name, "target is a built-in role")
 		return permissionDeniedf("%s: cannot delete %w: %s", i18n.T("ErrorPermissionDenied", nil), ErrBuiltinRole, role.Name)
 	}
-	// AUDIT-TX-3: a revocation (it cascades every grant of the role away): never
-	// blocked by the audit log, its row owed from the delete's own transaction.
-	return c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		counts, err := tx.DeleteRole(ctx, id)
-		if err != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+	// AUDIT-TX-3: deleting a role cascades every grant of it away, a revocation:
+	// never blocked by the audit log, its row owed from the delete's own
+	// transaction. EXCEPT (T02) through the connect ref-grants it cascades too: a
+	// connector on which this role holds every grant is left with none, which
+	// unscopes it (connectRefAllowed: every principal may read it). That delete
+	// widens access and fails closed, like DeleteConnectRefGrant's last-grant
+	// delete. When the role's grants cannot be read, the delete is treated as
+	// the widening one.
+	//
+	// The transaction first takes connectRefGrantLockKey of every connector the
+	// role holds a grant on, in key order, so it serializes with
+	// DeleteConnectRefGrant on those connectors, and classifies again under the
+	// locks. If the answer changed, nothing was deleted and the call is retried
+	// once with what it found.
+	cls, cerr := roleRefGrantCascadeOn(ctx, c.storage, id)
+	widens := cerr != nil || len(cls.unscoped) > 0
+	for attempt := 0; ; attempt++ {
+		err := c.withAuditedOrOwedMutation(ctx, widens, func(tx storage.Storage, tgt auditTarget) error {
+			if err := lockNamedKeysInTxOn(ctx, tx, cls.lockKeys()...); err != nil {
+				return err
+			}
+			now, err := roleRefGrantCascadeOn(ctx, tx, id)
+			if err != nil {
+				return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+			}
+			if !slices.Equal(now.connectors, cls.connectors) || (len(now.unscoped) > 0) != widens {
+				return errConnectRefGrantDirectionChanged
+			}
+			counts, err := tx.DeleteRole(ctx, id)
+			if err != nil {
+				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			}
+			c.logRoleDeletedOn(ctx, tgt, actorID, role.ID, role.Name, counts)
+			uid := actorID
+			for _, conn := range now.unscoped {
+				c.writeAuditEventFullOn(ctx, tgt, EventConnectRefGrantDelete, &uid, nil, connectAuditProjectID(c.connectOwnership[conn]), "",
+					fmt.Sprintf("connect ref-grants of role %q (id %d) deleted with the role; connector %q has no ref-grants left, so every principal may read it", role.Name, role.ID, conn))
+			}
+			return nil
+		})
+		if errors.Is(err, errConnectRefGrantDirectionChanged) {
+			if attempt == 0 {
+				cls, cerr = roleRefGrantCascadeOn(ctx, c.storage, id)
+				widens = cerr != nil || len(cls.unscoped) > 0
+				continue
+			}
+			return fmt.Errorf("connect ref-grants of role %d are changing concurrently; nothing was deleted, retry: %w", id, err)
 		}
-		c.logRoleDeletedOn(ctx, tgt, actorID, role.ID, role.Name, counts)
-		return nil
+		return err
+	}
+}
+
+// roleRefGrantCascade is what deleting a role does to connect ref-grant
+// scoping: the connectors the role holds a grant on, in connectRefGrantLockKey
+// order, and those of them on which it holds every grant (left with none, so
+// unscoped).
+type roleRefGrantCascade struct {
+	connectors []string
+	unscoped   []string
+}
+
+// roleRefGrantCascadeOn reads roleID's cascade through st. Expired grants
+// count, as in otherConnectRefGrants: a stored grant still scopes its
+// connector.
+func roleRefGrantCascadeOn(ctx context.Context, st storage.Storage, roleID uint) (roleRefGrantCascade, error) {
+	grants, err := st.ListConnectRefGrants(ctx)
+	if err != nil {
+		return roleRefGrantCascade{}, err
+	}
+	shared := map[string]bool{} // a connector the role holds a grant on -> another role holds one too
+	for _, g := range grants {
+		if g.RoleID == roleID {
+			if _, ok := shared[g.Connector]; !ok {
+				shared[g.Connector] = false
+			}
+		}
+	}
+	for _, g := range grants {
+		if _, ok := shared[g.Connector]; ok && g.RoleID != roleID {
+			shared[g.Connector] = true
+		}
+	}
+	var cls roleRefGrantCascade
+	for conn, others := range shared {
+		cls.connectors = append(cls.connectors, conn)
+		if !others {
+			cls.unscoped = append(cls.unscoped, conn)
+		}
+	}
+	slices.SortFunc(cls.connectors, func(a, b string) int {
+		return cmp.Or(cmp.Compare(connectorLockID(a), connectorLockID(b)), strings.Compare(a, b))
 	})
+	slices.Sort(cls.unscoped)
+	return cls, nil
+}
+
+// lockKeys returns connectRefGrantLockKey for each connector, in ascending ID
+// order and once per key (two connectors whose names hash alike share one).
+func (cls roleRefGrantCascade) lockKeys() []string {
+	keys := make([]string, 0, len(cls.connectors))
+	for _, conn := range cls.connectors {
+		keys = append(keys, connectRefGrantLockKey(conn))
+	}
+	return slices.Compact(keys)
 }

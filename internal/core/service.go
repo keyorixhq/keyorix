@@ -122,8 +122,16 @@ type KeyorixCore struct {
 	// test core with no on-disk database at all. Set from config at startup via
 	// SetAuditHighWaterWitnessPath, to auditverify.WitnessPath(dbPath).
 	auditHighWaterWitnessPath string
-	now                       func() time.Time // For testability
-	passwordPolicy            PasswordPolicy
+	// auditWitnessRefused is why the last checkpoint write left the witness
+	// file in place because it certifies more than the database
+	// (audit_witness_monotonic.go); the checkpoint callers record it as a
+	// verification failure once they hold the state. nil = nothing refused.
+	auditWitnessRefused atomic.Pointer[string]
+	// auditAnchors publishes each checkpoint to audit.anchor_publication.dir
+	// (ADR-127, audit_anchor_publication.go); nil = off.
+	auditAnchors   *auditAnchorPublication
+	now            func() time.Time // For testability
+	passwordPolicy PasswordPolicy
 	// bootstrapToken gates POST /system/init (BootstrapSystem). The first-boot admin
 	// claim is otherwise unauthenticated, so a fresh, network-reachable instance could
 	// be seized by whoever calls /system/init first. The server sets this at startup
@@ -354,6 +362,9 @@ type KeyorixCore struct {
 	// ssoJWKS verifies their id_tokens. Empty = SSO disabled. Set via SetSSOProviders.
 	ssoProviders map[string]*SSOProvider
 	ssoJWKS      JWKSResolver
+	// scimOffboardingProviders are the SSO providers whose sso: accounts SCIM may
+	// deactivate and delete (scimMayOffboard). Set via SetSCIMOffboardingProviders.
+	scimOffboardingProviders map[string]bool
 	// unionPageSizeOverride lowers ListReadableSecrets' per-scope page bound
 	// (secret_readable_listing.go's maxUnionPageSize) so a test can drive the
 	// truncation path without seeding 100001 secrets. 0 = use the real bound; never
@@ -487,6 +498,11 @@ type KeyorixCore struct {
 	auditSealBind auditSealBinding
 	auditSealSeen int
 	auditSealRecs []*auditSeal
+	// auditDeploymentID binds checkpoints, high-water marks, retention
+	// anchors and the verification state to this deployment (the v3 forms,
+	// audit_deployment_binding.go). Guarded by auditSealMu; empty until
+	// DEPLOYBIND-2 mints an id, which keeps every artifact v1/v2.
+	auditDeploymentID string
 	// auditSealHook, when set (tests only), runs after each write step of
 	// AcceptAuditLoss; an error stops it there, as a crash would.
 	auditSealHook func(step string) error
@@ -802,7 +818,7 @@ func (c *KeyorixCore) emitAudit(ctx context.Context, event *models.AuditEvent) (
 	// way the existing returned-error handling below already does.
 	defer func() {
 		if r := recover(); r != nil {
-			logAuditEmitPanic(ctx, event, r)
+			logAuditEmitPanic(ctx, event, panicText(r))
 			persisted = false
 		}
 	}()
@@ -830,10 +846,10 @@ func (c *KeyorixCore) emitAudit(ctx context.Context, event *models.AuditEvent) (
 // (audit_target.go, the transaction-scoped variant) cannot report the same
 // condition two different ways — an operator grepping for one of these strings
 // must find every occurrence of the condition, not whichever path happened to be
-// taken.
-func logAuditEmitPanic(ctx context.Context, event *models.AuditEvent, r any) {
+// taken. panicValue is the recovered value already rendered by panicText.
+func logAuditEmitPanic(ctx context.Context, event *models.AuditEvent, panicValue string) {
 	logging.Event(ctx, logging.LevelError,
-		fmt.Sprintf("SECURITY: emitAudit panicked persisting audit event %q (success=%v, best-effort, primary operation already succeeded): %v", event.EventType, event.Success, r),
+		fmt.Sprintf("SECURITY: emitAudit panicked persisting audit event %q (success=%v, best-effort, primary operation already succeeded): %v", event.EventType, event.Success, panicValue),
 		"event_type", event.EventType)
 }
 
@@ -907,8 +923,8 @@ func (c *KeyorixCore) afterAuditEventPersisted(event *models.AuditEvent) {
 func (c *KeyorixCore) emitAuditWithAccessLog(ctx context.Context, event *models.AuditEvent, accessLog *models.SecretAccessLog) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: emitAuditWithAccessLog panicked persisting audit event %q (success=%v): %v -- failing closed", event.EventType, event.Success, r)
-			err = fmt.Errorf("audit write panicked: %v", r)
+			log.Printf("SECURITY: emitAuditWithAccessLog panicked persisting audit event %q (success=%v): %v -- failing closed", event.EventType, event.Success, panicText(r))
+			err = fmt.Errorf("audit write panicked: %v", panicText(r))
 		}
 	}()
 	if c.skipsSuccessfulReadAudit(event) {

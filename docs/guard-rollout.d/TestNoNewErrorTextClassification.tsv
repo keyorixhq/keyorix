@@ -1,1 +1,0 @@
-TestNoNewErrorTextClassification	server/http/handlers	#5170	new repo-wide guard: a handler-family file may not add a substring/prefix test over an error text beyond its server/http/handlers/testdata/errtext_match_baseline.tsv row (counts only go down)

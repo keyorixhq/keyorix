@@ -336,7 +336,7 @@ func (h *ShareHandler) ListGroupSharedSecrets(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	secrets, err := h.coreService.ListGroupSharedSecrets(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), uint(groupID))
+	secrets, truncated, err := h.coreService.ListGroupSharedSecrets(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), uint(groupID))
 	if err != nil {
 		// core's refusal is typed; its text is core's fixed sentence. A storage error
 		// core wrapped can contain "permission" too (a driver's "permission denied for
@@ -353,7 +353,13 @@ func (h *ShareHandler) ListGroupSharedSecrets(w http.ResponseWriter, r *http.Req
 		secrets = []*models.SecretNode{}
 	}
 
-	h.sendSuccess(w, map[string]any{"secrets": newSecretNodeWireList(secrets)}, "")
+	body := map[string]any{"secrets": newSecretNodeWireList(secrets)}
+	if truncated {
+		// The group has more shares than storage returns in one fetch: the list is
+		// incomplete, and says so (a marker, not an error — this view gates nothing).
+		body["truncated"] = true
+	}
+	h.sendSuccess(w, body, "")
 }
 
 // ListGroupShares handles GET /api/v1/groups/{id}/shares — the share grants
@@ -377,7 +383,7 @@ func (h *ShareHandler) ListGroupShares(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shares, err := h.coreService.ListGroupShares(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), uint(groupID))
+	shares, truncated, err := h.coreService.ListGroupShares(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), uint(groupID))
 	if err != nil {
 		// core's refusal is typed; its text is core's fixed sentence. A storage error
 		// core wrapped can contain "permission" too (a driver's "permission denied for
@@ -394,7 +400,12 @@ func (h *ShareHandler) ListGroupShares(w http.ResponseWriter, r *http.Request) {
 		shares = []*models.ShareRecord{}
 	}
 
-	h.sendSuccess(w, map[string]any{"shares": newShareRecordWireList(shares)}, "")
+	body := map[string]any{"shares": newShareRecordWireList(shares)}
+	if truncated {
+		// See ListGroupSharedSecrets: more shares than one storage fetch returns.
+		body["truncated"] = true
+	}
+	h.sendSuccess(w, body, "")
 }
 
 // GetSharingStatusWithIndicators handles GET /api/v1/secrets/{id}/sharing-status

@@ -34,6 +34,7 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/secure/precis"
 	"golang.org/x/text/unicode/norm"
+	"golang.org/x/text/width"
 )
 
 // foldVerdict runs a string through a normaliser; ok=false means it was rejected.
@@ -74,13 +75,13 @@ func foldCompare(a, b string) *foldMismatch {
 	case kaOK && !uaOK:
 		return &foldMismatch{key: "keyorix-accepts-rfc8265-rejects", detail: "Keyorix accepts a username RFC 8265 rejects", a: a, b: ""}
 	case !kaOK && uaOK:
-		return &foldMismatch{key: "keyorix-rejects-rfc8265-accepts", detail: "Keyorix rejects a username RFC 8265 accepts", a: a, b: ""}
+		return &foldMismatch{key: classifyKeyorixReject(a), detail: "Keyorix rejects a username RFC 8265 accepts", a: a, b: ""}
 	}
 	if kbOK != ubOK {
 		if kbOK {
 			return &foldMismatch{key: "keyorix-accepts-rfc8265-rejects", detail: "Keyorix accepts a username RFC 8265 rejects", a: b, b: ""}
 		}
-		return &foldMismatch{key: "keyorix-rejects-rfc8265-accepts", detail: "Keyorix rejects a username RFC 8265 accepts", a: b, b: ""}
+		return &foldMismatch{key: classifyKeyorixReject(b), detail: "Keyorix rejects a username RFC 8265 accepts", a: b, b: ""}
 	}
 
 	// EQUALITY disagreement: both normalisers accepted both strings, but disagree on whether
@@ -102,6 +103,19 @@ func boolStr(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// classifyKeyorixReject names the reason Keyorix rejects a string RFC 8265 accepts. RFC 8265
+// applies width mapping BEFORE the context rules (CONTEXTO such as U+00B7 between two ASCII
+// `l`), Keyorix has no width mapping. If Keyorix accepts width.Fold(s), the rejection is
+// that ordering difference alone; anything else keeps the generic, forbidden key.
+func classifyKeyorixReject(s string) string {
+	if folded := width.Fold.String(s); folded != s {
+		if _, ok := keyorixFold(folded); ok {
+			return "keyorix-rejects-width-dependent-context-rule"
+		}
+	}
+	return "keyorix-rejects-rfc8265-accepts"
 }
 
 // classifyFoldEqDiff names the Unicode mechanism behind an equality disagreement. Order
@@ -150,6 +164,12 @@ var foldDiffAllow = func() *allowlist {
 				"(NFC vs NFKC is the deliberate Keyorix choice) but a genuine shadow-admin concern — " +
 				"report Finding F-1. RED-PROVEN by (`ＡＤＭＩＮ`,`admin`).",
 		},
+		expectedDiff{
+			key: "keyorix-rejects-width-dependent-context-rule",
+			reason: "Fail-closed: Keyorix rejects (no principal is created) a name like `ｌ·ｌ` that RFC 8265 " +
+				"accepts only because it maps width first (l·l) and then applies the U+00B7 context rule; " +
+				"Keyorix has no width folding (NFC, recorded design decision). RED-PROVEN by `ｌ·ｌ`.",
+		},
 	)
 	// NOTE: there is deliberately NO "casefold-vs-lowercase" entry. RFC 8265
 	// UsernameCaseMapped also lowercases rather than full-folds (confirmed empirically: `ß`
@@ -169,6 +189,7 @@ var foldSeeds = [][2]string{
 	{"role name", "role name"}, // space: Keyorix accepts, RFC rejects
 	{"Σ", "σ"},                 // sigma case
 	{"a", "b"},
+	{"ｌ·ｌ", "x"}, // keyorix-rejects-width-dependent-context-rule (width, then U+00B7 context)
 }
 
 func FuzzIdentityFoldVsPrecis(f *testing.F) {
@@ -226,5 +247,21 @@ func TestFoldCompare_RedGreen(t *testing.T) {
 	}
 	if foldDiffAllow().allows("keyorix-rejects-rfc8265-accepts") {
 		t.Fatal("RED: keyorix-rejects-rfc8265-accepts must not be on the allowlist")
+	}
+	// RED (natural, allowlisted but must be DETECTED): width-then-context rejection.
+	if m := foldCompare("ｌ·ｌ", "x"); m == nil || m.key != "keyorix-rejects-width-dependent-context-rule" {
+		t.Fatalf("RED: width-dependent context rejection not detected/classified (got %v)", m)
+	}
+	// The narrowing: a context-rule rejection that width folding does NOT repair (U+00B7 next
+	// to a non-l, rejected by RFC 8265 too) is not this key; and the same string in b position
+	// classifies identically. A rejection that stays rejected after width.Fold keeps the generic key.
+	if k := classifyKeyorixReject("ｌ·ｌ"); k != "keyorix-rejects-width-dependent-context-rule" {
+		t.Fatalf("RED: classify(ｌ·ｌ)=%q", k)
+	}
+	if m := foldCompare("x", "ｌ·ｌ"); m == nil || m.key != "keyorix-rejects-width-dependent-context-rule" {
+		t.Fatalf("RED: b-position width-dependent rejection misclassified (got %v)", m)
+	}
+	if k := classifyKeyorixReject("l·l·"); k != "keyorix-rejects-rfc8265-accepts" {
+		t.Fatalf("RED: ASCII-only rejection must keep the generic key, got %q", k)
 	}
 }

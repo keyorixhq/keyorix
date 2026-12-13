@@ -183,6 +183,9 @@ func TestAdminBackup_RefusalThenRecovery_RestoresOnSameAndCleanHost(t *testing.T
 			sqliteBackupSource(t)
 			srcDir, err := os.Getwd()
 			require.NoError(t, err)
+			srcCfg, err := loadConfig()
+			require.NoError(t, err)
+			serveFirstAuditTick(t, srcCfg)
 
 			before := filepath.Join(t.TempDir(), "before.tar.gz")
 			code, stderr := runBackupCommand(t, before)

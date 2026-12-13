@@ -30,7 +30,7 @@ func TestListGroupShares_RefusesUnauthorizedActor(t *testing.T) {
 	c := core.NewKeyorixCore(ms)
 	storagetest.StubUnauthorizedPrincipal(ms, g10UnauthorizedActor, core.Scope{})
 
-	_, err := c.ListGroupShares(context.Background(), core.ActorTypeUser, g10UnauthorizedActor, 2)
+	_, _, err := c.ListGroupShares(context.Background(), core.ActorTypeUser, g10UnauthorizedActor, 2)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not authorized")
 	ms.AssertNotCalled(t, "ListSharesByGroup", mock.Anything, mock.Anything)
@@ -42,7 +42,7 @@ func TestListGroupSharedSecrets_RefusesUnauthorizedActor(t *testing.T) {
 	c := core.NewKeyorixCore(ms)
 	storagetest.StubUnauthorizedPrincipal(ms, g10UnauthorizedActor, core.Scope{})
 
-	_, err := c.ListGroupSharedSecrets(context.Background(), core.ActorTypeUser, g10UnauthorizedActor, 2)
+	_, _, err := c.ListGroupSharedSecrets(context.Background(), core.ActorTypeUser, g10UnauthorizedActor, 2)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not authorized")
 	ms.AssertNotCalled(t, "ListSharesByGroup", mock.Anything, mock.Anything)

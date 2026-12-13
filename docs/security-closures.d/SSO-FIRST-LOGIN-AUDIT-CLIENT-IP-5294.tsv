@@ -1,0 +1,1 @@
+SSO-FIRST-LOGIN-AUDIT-CLIENT-IP-5294	./internal/core	TestCompleteSSO_SCIMFirstLoginEventNamesTheClientIP	default-ci	pending-merge	5294	completeIdPFirstLogin took no client address and wrote scim.first_login_completed (the pending_first_login -> active transition) with an empty IP; it now records the login's ip, the same one the session and auth.sso_login row get.

@@ -46,6 +46,10 @@ const (
 	EventSSOJITProvision = "auth.sso_jit_provisioned"
 	EventSSOGroupsSynced = "auth.sso_groups_synced"
 	EventSSORolesSynced  = "auth.sso_roles_synced"
+	// EventSSOLinked is written when an SSO login binds its IdP identity to an
+	// existing, never-federated local account by verified email (resolveSSOUser),
+	// in the same transaction as the binding (FIX-AUDIT-OUTAGE-SSO-GRANTS-1, G4).
+	EventSSOLinked = "auth.sso_linked"
 	// EventSSOReconcileRefused is written whenever a group/role reconcile did not
 	// fully apply and the login is refused over it (#2903): it names every step
 	// that failed (which group or role, add or remove) and what had already been
@@ -281,7 +285,7 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
 		return nil, nil, "", err
 	}
 
-	resolved, err := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified)
+	resolved, err := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified, ip)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -333,10 +337,10 @@ func (c *KeyorixCore) CompleteSSO(ctx context.Context, providerName, code, state
 		}
 	}
 
-	if err := c.enforcePasswordExpiryGate(ctx, user); err != nil {
+	if err := c.enforceIdPLoginPasswordExpiryGate(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
-	if err := c.completeIdPFirstLogin(ctx, user); err != nil {
+	if err := c.completeIdPFirstLogin(ctx, user, ip); err != nil {
 		return nil, nil, "", err
 	}
 	// The session and its sso.login row commit together (#4718,
@@ -449,7 +453,7 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 	// low-trust SAML IdP claim an EXISTING account (up to a native admin) merely
 	// by asserting its address (#89). Gate on the provider's explicit opt-in
 	// instead; see SSOProvider.TrustAssertedEmail.
-	user, err := c.resolveSSOUser(ctx, p.Name, info.Subject, info.Email, p.TrustAssertedEmail)
+	user, err := c.resolveSSOUser(ctx, p.Name, info.Subject, info.Email, p.TrustAssertedEmail, ip)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -537,10 +541,10 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 		}
 	}
 
-	if err := c.enforcePasswordExpiryGate(ctx, user); err != nil {
+	if err := c.enforceIdPLoginPasswordExpiryGate(ctx, user); err != nil {
 		return nil, nil, "", err
 	}
-	if err := c.completeIdPFirstLogin(ctx, user); err != nil {
+	if err := c.completeIdPFirstLogin(ctx, user, ip); err != nil {
 		return nil, nil, "", err
 	}
 	// The session and its sso.login row commit together (#4718), as in CompleteSSO.
@@ -614,7 +618,7 @@ func ssoBoundToOtherProvider(externalID, provider string) bool {
 // fast-path externalID lookup above, so a later assertion from the SAME provider that
 // does carry a subject still falls through to this email path and re-resolves here —
 // that's fine, since ssoBoundToOtherProvider still passes for the owning provider.
-func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email string, emailVerified bool) (*models.User, error) {
+func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email string, emailVerified bool, ip string) (*models.User, error) {
 	if sub != "" {
 		if u, err := c.storage.GetUserByExternalID(ctx, ssoExternalID(provider, sub)); err == nil {
 			return u, nil
@@ -641,8 +645,7 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 		// doesn't — e.g. a SAML assertion with no Subject) so a later provider can't
 		// re-link it by asserting the same email. A subject-less claim still fully
 		// closes the cross-provider vector: ssoBoundToOtherProvider only cares which
-		// provider owns the scoped id, not whether a subject is present. Best-effort:
-		// a failed claim just means we re-link on the next login.
+		// provider owns the scoped id, not whether a subject is present.
 		//
 		// #2699: a column-scoped write of external_id alone, onto a row that is
 		// still live and still unfederated. It used to be the generic full-row
@@ -652,14 +655,34 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 		// window also reverted a concurrent suspension, password change, MFA
 		// enable or lockout. The user controls the timing: they fire the first
 		// SSO login, and can fire several in parallel.
-		// The claimed flag is deliberately discarded: claiming is best-effort
-		// (that predates this change — "a failed claim just means we re-link on
-		// the next login"), and either way what the caller must act on is the
-		// re-read below, not this statement's own verdict. A no-match means
-		// another replica federated the account first or the row is gone; the
-		// re-read distinguishes those and handles both correctly.
-		if _, cerr := c.storage.ClaimUserExternalIDIfUnset(ctx, u.ID, ssoExternalID(provider, sub), c.now()); cerr != nil {
-			return nil, cerr
+		// What the caller acts on is the re-read below, not the claim's own
+		// verdict. A no-match means another replica federated the account first
+		// or the row is gone; the re-read distinguishes those and handles both.
+		//
+		// FIX-AUDIT-OUTAGE-SSO-GRANTS-1 (G4): binding an IdP identity to a local
+		// account is a new way to authenticate as it, so the claim commits with
+		// its auth.sso_linked row or not at all (ADR-112 Amendment 9 rule 1). A
+		// refused row rolls the claim back and refuses the login with
+		// ErrMutationAuditUnavailable; external_id stays empty. A no-match
+		// writes no row: nothing was linked, and withAuditedMutation's "no row"
+		// check is not reached because the closure returns errSSOLinkNotClaimed.
+		err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			claimed, cerr := tx.ClaimUserExternalIDIfUnset(ctx, u.ID, ssoExternalID(provider, sub), c.now())
+			if cerr != nil {
+				return cerr
+			}
+			if !claimed {
+				return errSSOLinkNotClaimed
+			}
+			// The row names the account and the provider only: never the email
+			// it was matched on, nor the subject (a SAML NameID is often the
+			// email address).
+			c.writeAuditEventFullOn(ctx, tgt, EventSSOLinked, actorPtr(u.ID), nil, nil, ip,
+				fmt.Sprintf("SSO identity of provider %s linked to existing user %d by its verified email (first federation)", provider, u.ID))
+			return nil
+		})
+		if err != nil && !errors.Is(err, errSSOLinkNotClaimed) {
+			return nil, err
 		}
 		// Re-read regardless of whether the claim landed, and return the COMMITTED
 		// row rather than the snapshot read before it. Fixing only the write would
@@ -688,6 +711,10 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 	return u, nil
 }
 
+// errSSOLinkNotClaimed ends resolveSSOUser's link transaction without a row when
+// the conditional claim matched nothing; the re-read decides what that means.
+var errSSOLinkNotClaimed = errors.New("sso link: external_id already set or account gone")
+
 // ensureSSOUser returns the resolved user if one exists; otherwise JIT-provisions one
 // via provisionSSOUser when p.AutoProvision is enabled. Extracted from CompleteSSO to
 // reduce its cognitive complexity.
@@ -701,6 +728,33 @@ func (c *KeyorixCore) ensureSSOUser(ctx context.Context, p *SSOProvider, existin
 	return c.provisionSSOUser(ctx, p, sub, email, emailVerified, name, ip)
 }
 
+// idpCredentialed reports whether the account's sign-in credential lives at the
+// IdP rather than in a local password: a non-empty external_id, either a bare SCIM
+// externalId (scimOwned: provisioned with a random, discarded password) or the
+// "sso:" scheme (a JIT account, likewise with a discarded password, or a local
+// account an SSO login claimed by email, which INV-CORE-sso-account-no-local-login
+// takes off every local login path unless it is a global administrator). The row
+// cannot tell a JIT account from a claimed one, so both count.
+func idpCredentialed(user *models.User) bool {
+	return user.ExternalID != ""
+}
+
+// enforceIdPLoginPasswordExpiryGate is the SSO/SAML login's password max-age gate
+// (#5325). The local password's age says nothing about an IdP sign-in, and for an
+// idpCredentialed account the gate would move it to password_reset_required: a
+// change-password-only session for a password nobody knows (SCIM, JIT). Only the
+// IdP login paths skip it; every local path (password, MFA, WebAuthn) still calls
+// enforcePasswordExpiryGate, so a break-glass administrator's local password still
+// expires there. An account with no external_id still meets the gate here as well
+// (resolveSSOUser stamps every account it returns today, so that is defence in
+// depth, not a live path).
+func (c *KeyorixCore) enforceIdPLoginPasswordExpiryGate(ctx context.Context, user *models.User) error {
+	if idpCredentialed(user) {
+		return nil
+	}
+	return c.enforcePasswordExpiryGate(ctx, user)
+}
+
 // completeIdPFirstLogin moves a SCIM-provisioned account out of pending_first_login
 // on its first successful IdP sign-in (#3655). ProvisionSCIMUser creates the account
 // there with a random, discarded password, so a restricted change-password-only
@@ -712,11 +766,14 @@ func (c *KeyorixCore) ensureSSOUser(ctx context.Context, p *SSOProvider, existin
 // which scimOwned refuses; no SSO flow can therefore skip a local first login.
 //
 // Callers run it after every login gate (suspended/deprovisioned, lockout, group and
-// role reconcile, password expiry) and before mintSession. The write is conditional on
+// role reconcile, the IdP-login password-expiry gate) and before mintSession. The write is conditional on
 // the state still being pending_first_login (INV-STORE-21): if it moved meanwhile, the
 // fresh row decides, and a blocked account is refused. A failure refuses the login,
 // so the account is never left half-way. Session and MFA rules are unchanged.
-func (c *KeyorixCore) completeIdPFirstLogin(ctx context.Context, user *models.User) error {
+//
+// ip is the login's client address (the same one its session and auth.sso_login row
+// get), recorded on the scim.first_login_completed row (#5294).
+func (c *KeyorixCore) completeIdPFirstLogin(ctx context.Context, user *models.User, ip string) error {
 	if NormalizeAccountState(user.AccountState) != AccountPendingFirstLogin || !scimOwned(user) {
 		return nil
 	}
@@ -729,7 +786,7 @@ func (c *KeyorixCore) completeIdPFirstLogin(ctx context.Context, user *models.Us
 			return ErrUserAccountStateConflict
 		}
 		// Granting access (restricted -> active), so the row commits with the change.
-		c.writeAuditEventFullOn(ctx, tgt, EventSCIMFirstLoginCompleted, actorPtr(user.ID), nil, nil, "",
+		c.writeAuditEventFullOn(ctx, tgt, EventSCIMFirstLoginCompleted, actorPtr(user.ID), nil, nil, ip,
 			fmt.Sprintf("SCIM-provisioned user %d completed first login via the IdP; account state pending_first_login -> active", user.ID))
 		return nil
 	})
@@ -779,7 +836,7 @@ func (c *KeyorixCore) provisionSSOUser(ctx context.Context, p *SSOProvider, sub,
 	// email match ONLY when the email is verified, and never when it is bound to a
 	// different provider's federated identity. Re-running the SAME gated resolution
 	// means the race path cannot bypass either check.
-	if existing, ferr := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified); ferr != nil {
+	if existing, ferr := c.resolveSSOUser(ctx, p.Name, sub, email, emailVerified, ip); ferr != nil {
 		return nil, ferr
 	} else if existing != nil {
 		return existing, nil
@@ -1149,11 +1206,14 @@ func (c *KeyorixCore) reconcileSSOGroupAdditions(ctx context.Context, userID uin
 			r.blocked++
 			continue
 		}
-		if aerr := c.storage.AddUserToGroup(ctx, userID, id, 0); aerr != nil {
+		inserted, aerr := c.addUserToGroupSSOGrant(ctx, userID, id)
+		if aerr != nil {
 			r.fail(fmt.Sprintf("add group %d %q", id, names[id]), false, aerr)
 			continue
 		}
-		r.added++
+		if inserted { // false: a concurrent login of this user added it after the snapshot
+			r.added++
+		}
 	}
 }
 

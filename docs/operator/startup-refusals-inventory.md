@@ -71,9 +71,9 @@ fix it), 75 (a dependency may come back) or 1 (everything else); `server/boot_ex
 source and [startup-refusals.md](startup-refusals.md#exit-statuses) the operator text. The
 status follows the stage that refused, so each section below states one status for its rows
 and lists the rows that differ. Checked by running the native binary (SQLite and a fake
-Postgres endpoint, throwaway directory): an unparseable config, a `verify-full` dsn without a CA
-and a wrong master passphrase exit 78; Postgres not listening and a held DEK lock exit 75; a
-relative key path from another directory, a Postgres certificate the OS does not trust and a
+Postgres endpoint, throwaway directory): an unparseable config, a `verify-full` dsn without a CA,
+a relative key path from another directory and a wrong master passphrase exit 78; Postgres not
+listening and a held DEK lock exit 75; a Postgres certificate the OS does not trust and a
 port in use exit 1; `--passphrase-fd=abc` exits 2 (the `flag` package, before any boot step).
 Rows in the other sections are from the code path (`bootFatal`, `operatorFix`,
 `log.Fatalf` call sites in `server/main.go`), not run. `admin` commands keep their own codes.
@@ -177,6 +177,7 @@ network or availability error (then 75): the storage factory, the migration fami
 | C | main.go:1281 | `connector(s) with unresolvable project binding` |
 | C | main.go:2940, 3110-3135 | `which this server binary was not built with` (no-cloud build tags) |
 | C | main.go:2990 | `audit.checkpoint_notary` |
+| C | wire_audit_anchor.go (auditanchor.CheckAtStart) | `audit.anchor_publication.dir` (missing, not a directory, unreadable, catch-up or marker write failed) |
 | C | pooler: database_pooler.go:60-100 | pooler / native_read_pool_max misuse (see HA) |
 
 ### Keys and secrets files

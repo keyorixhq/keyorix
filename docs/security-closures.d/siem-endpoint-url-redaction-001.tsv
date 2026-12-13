@@ -1,0 +1,1 @@
+siem-endpoint-url-redaction-001	./internal/audit/siem	TestSIEMEndpoint_TransportErrorIsRedacted	default-ci	-	5323	SIEM forwarder warnings, the plaintext refusal and send errors printed the full endpoint URL including userinfo, query and fragment. Now every such site goes through netutil.RedactURLHost / RedactErrorURLs and the returned error no longer wraps a *url.Error

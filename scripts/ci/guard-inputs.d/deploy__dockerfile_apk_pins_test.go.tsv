@@ -1,0 +1,1 @@
+deploy/dockerfile_apk_pins_test.go	**/Dockerfile*,!**	every Dockerfile apk add is version-constrained or carries a hadolint ignore=DL3018 directly above it

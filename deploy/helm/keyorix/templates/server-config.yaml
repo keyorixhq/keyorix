@@ -1,4 +1,5 @@
 {{- include "keyorix.valuesDefaults" . -}}
+{{- include "keyorix.anchor.validate" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -123,3 +124,10 @@ data:
         # exclusion run under PostgreSQL advisory locks instead.
         key_dir_lock: database
         {{- end }}
+    {{- if include "keyorix.anchor.enabled" . }}
+    # audit.anchorPublication (ADR-127 A1.3): the directory on its own volume the
+    # server publishes audit anchors into. Needs a server image that knows the key.
+    audit:
+      anchor_publication:
+        dir: {{ .Values.audit.anchorPublication.mountPath | quote }}
+    {{- end }}

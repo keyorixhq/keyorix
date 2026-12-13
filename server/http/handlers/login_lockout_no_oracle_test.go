@@ -46,6 +46,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/core/storage/storagetest"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -304,22 +305,30 @@ func TestLogin_PostVerdictFaultCostsTheSameAsAWrongPassword(t *testing.T) {
 }
 
 // suspendBeforeCreateSession suspends user 1 (a direct row update, standing in
-// for an admin's SuspendUser on another replica) immediately before the real
-// CreateSession runs: the interleaving where the suspend lands between Login's
-// password check and its session insert.
+// for an admin's SuspendUser on another replica) once armed, immediately before
+// the next transaction opens: the interleaving where the suspend lands between
+// Login's password check and its session insert. The password login inserts its
+// session in the transaction that writes its auth.login row
+// (AUDIT-OUTAGE-FOLLOWUP-1 item 3), so the suspend goes in before that
+// transaction, not inside it: the test database has one connection, which the
+// open transaction holds.
 type suspendBeforeCreateSession struct {
-	corestorage.Storage
 	db    *gorm.DB
+	armed atomic.Bool
 	fired atomic.Bool
 }
 
-func (s *suspendBeforeCreateSession) CreateSession(ctx context.Context, session *models.Session) (*models.Session, error) {
-	if session.UserID == 1 && s.fired.CompareAndSwap(false, true) {
-		if err := s.db.Model(&models.User{}).Where("id = ?", 1).Update("account_state", "suspended").Error; err != nil {
-			return nil, err
-		}
-	}
-	return s.Storage.CreateSession(ctx, session)
+func (s *suspendBeforeCreateSession) wrap(real corestorage.Storage) corestorage.Storage {
+	return storagetest.Hooked(real, &storagetest.StoreHooks{
+		WithTransaction: func(next corestorage.Storage, ctx context.Context, fn func(corestorage.Storage) error) error {
+			if s.armed.Load() && s.fired.CompareAndSwap(false, true) {
+				if err := s.db.Model(&models.User{}).Where("id = ?", 1).Update("account_state", "suspended").Error; err != nil {
+					return err
+				}
+			}
+			return next.WithTransaction(ctx, fn)
+		},
+	})
 }
 
 // TestLogin_SuspendBetweenPasswordCheckAndSessionInsertCostsTheSameAsAWrongPassword
@@ -339,8 +348,8 @@ func TestLogin_SuspendBetweenPasswordCheckAndSessionInsertCostsTheSameAsAWrongPa
 
 	var hook *suspendBeforeCreateSession
 	probeEnv := newLockoutOracleEnvOver(t, func(real corestorage.Storage, db *gorm.DB) corestorage.Storage {
-		hook = &suspendBeforeCreateSession{Storage: real, db: db}
-		return hook
+		hook = &suspendBeforeCreateSession{db: db}
+		return hook.wrap(real)
 	})
 	probeEnv.driveToThresholdMinusOne(t)
 	// The setup's own auth.login_failed events are async: let them settle so the
@@ -350,8 +359,9 @@ func TestLogin_SuspendBetweenPasswordCheckAndSessionInsertCostsTheSameAsAWrongPa
 		return probeEnv.db.Model(&models.AuditEvent{}).Where("event_type = ?", "auth.login_failed").Count(&n).Error == nil &&
 			n == lockoutOracleMaxAttempts-1
 	}, 5*time.Second, 10*time.Millisecond, "setup: one auth.login_failed per wrong password")
+	hook.armed.Store(true)
 	w := probeEnv.postLogin(t, lockoutOracleTestPassword)
-	require.True(t, hook.fired.Load(), "the suspend must have landed inside the session insert, after the password matched")
+	require.True(t, hook.fired.Load(), "the suspend must have landed before the session insert, after the password matched")
 	var u models.User
 	require.NoError(t, probeEnv.db.First(&u, 1).Error)
 	require.Equal(t, "suspended", u.AccountState, "calibration: the account really is suspended")

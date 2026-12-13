@@ -21,7 +21,10 @@ import (
 // command is decided by running the built CLI, because `secret export --format` is a live flag and
 // `secret list --format` is not. TestScriptsDeprecatedCLIFlags_TableCoversCLISource fails when the
 // CLI source deprecates a name missing here.
-var deprecatedCLIFlagNames = []string{"--format", "--by"}
+//
+// --by left this list in 0.98.0 (SUBTRACT-REMOVE-1): it is no longer deprecated but a hidden stub
+// that refuses with exit 2, so a script that still passes it fails loudly on its own.
+var deprecatedCLIFlagNames = []string{"--format"}
 
 // TestScriptsDeprecatedCLIFlags_NoScriptUsesOne fails when a shell script under scripts/ calls a
 // `keyorix <command>` with a flag the current CLI deprecates on that command (the CLI prints
@@ -80,7 +83,6 @@ func TestScriptsDeprecatedCLIFlags_RedAndGreen(t *testing.T) {
 	}{
 		{"deprecated --format on secret list", `cli "$n" "$p" secret list --project 1 --format json`, 1},
 		{"deprecated --format on a continuation line", "keyorix secret list \\\n  --project 1 --format json", 1},
-		{"deprecated --by on user suspend", `keyorix user suspend --id 3 --by admin`, 1},
 		{"current --output on secret list", `cli "$n" "$p" secret list --project 1 --output json`, 0},
 		{"live --format on secret export", `"$CLI_BIN" secret export --project 1 --env 1 --format json`, 0},
 		{"server admin command is not the CLI", `keyorix-server admin backup --output ./b.tar.gz --format x`, 0},

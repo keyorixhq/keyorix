@@ -36,7 +36,9 @@ RUN pnpm build && test -d dist/assets
 # even when cross-building for a different $TARGETPLATFORM: the Go toolchain
 # cross-compiles natively via GOOS/GOARCH below, which is far faster than
 # running the whole build stage under QEMU emulation for the target arch.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
+# Build-stage tooling only (not in the final image); an exact pin breaks the build when Alpine drops the revision.
+# hadolint ignore=DL3018
 RUN apk add --no-cache git make
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -71,12 +73,27 @@ ARG BUILD_TAGS=
 # published -airgap image did not deliver.
 RUN rm -rf server/webui/dist
 COPY --from=webui /web/dist/ ./server/webui/dist/
-RUN set -- \
+# The release trust anchors (#4889, ADR-062): this build never goes through `make`, so it
+# reads deploy/trust/update.pub and license.pub itself, with the same script as the
+# Makefile, and embeds them as pkg/trust.updateKeysB64 / licenseKeysB64. Without them the
+# published image trusts no key and refuses every update bundle and license token.
+# A release tag (VERSION v<digit>..., what docker-publish passes for a v* tag) runs the
+# `make release` gate first and FAILS the build when either file is missing, empty or
+# malformed; any other VERSION (the nightly main image, a local build) stays a dev build
+# that trusts no key, as before.
+RUN upd="$(sh scripts/release/trust-keys.sh spec deploy/trust/update.pub)" && \
+    lic="$(sh scripts/release/trust-keys.sh spec deploy/trust/license.pub)" && \
+    case "${VERSION}" in \
+        v[0-9]*) sh scripts/release/trust-keys.sh check "$upd" deploy/trust/update.pub "$lic" deploy/trust/license.pub ;; \
+    esac && \
+    set -- \
     "-s -w" \
     "-X github.com/keyorixhq/keyorix/internal/cli.version=${VERSION}" \
     "-X github.com/keyorixhq/keyorix/internal/version.Version=${VERSION}" \
     "-X github.com/keyorixhq/keyorix/internal/version.Commit=${GIT_COMMIT}" \
-    "-X github.com/keyorixhq/keyorix/internal/version.BuildDate=${BUILD_DATE}" && \
+    "-X github.com/keyorixhq/keyorix/internal/version.BuildDate=${BUILD_DATE}" \
+    "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=$upd" \
+    "-X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=$lic" && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -tags "${BUILD_TAGS}" -ldflags "$*" \
     -o bin/keyorix-server ./server
 
@@ -102,7 +119,10 @@ RUN set -- \
 #   libcrypto3 >= 3.5.10-r0  CVE-2026-107494/124709 (HIGH)
 #   libssl3    >= 3.5.10-r0  CVE-2026-107494/124709 (HIGH)
 # Drop a floor once a refreshed base digest ships the fixed version.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+# The security-relevant packages carry floors (see above); ca-certificates and tzdata follow the pinned
+# base digest, and an exact pin breaks the build when Alpine drops the revision.
+# hadolint ignore=DL3018
 RUN apk add --no-cache --upgrade 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' ca-certificates tzdata && \
     rm -rf /sbin/apk /etc/apk /lib/apk /usr/share/apk /var/cache/apk && \
     addgroup -g 1001 keyorix && \

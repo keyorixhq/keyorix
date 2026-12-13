@@ -182,7 +182,8 @@ secrets:
     # 65536 (64 KiB); values above 1 MiB are refused at startup. Reads and deletes of
     # an already stored larger value still work. (There is no per-user secret count
     # quota and no chunking setting: the secrets.chunking.* and
-    # secrets.limits.max_secrets_per_user keys are not enforced.)
+    # secrets.limits.max_secrets_per_user keys were removed in 0.98.0 and a config
+    # that sets them is refused at startup.)
     max_secret_size: 65536
 
 security:
@@ -280,8 +281,9 @@ session:
   # responses return `absolute_expires_at` when a ceiling is set.
   #
   # This file sets the 12h ceiling by default (#G37; set absolute_ttl to "" to
-  # restore the old unbounded-refresh behaviour) but keeps access_ttl at 24h, so an
-  # issued token stays valid until the ceiling. The recommended short-lived
+  # restore the old unbounded-refresh behaviour) but keeps access_ttl at 24h. An
+  # access window longer than the ceiling is cut to it, so a session ends 12h after
+  # login whatever access_ttl says. The recommended short-lived
   # configuration also shortens the access window:
   #   access_ttl: "30m"
   #   absolute_ttl: "12h"

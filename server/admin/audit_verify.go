@@ -50,6 +50,7 @@ var (
 	verifyAuditAnchorFile   string
 	verifyAuditTSARootFile  string
 	verifyAuditJSON         bool
+	verifyAuditDeploymentID string
 )
 
 var verifyAuditCmd = &cobra.Command{
@@ -80,7 +81,11 @@ in this host), and the strongest guarantee this tool can offer.
 WHAT THIS DOES NOT PROVE: a host admin who holds BOTH this database and its
 checkpoint signing key can fabricate a fully self-consistent, validly-
 checkpointed history -- this tool proves only that a DB-only actor (without
-that key) could not have tampered undetectably. Without
+that key) could not have tampered undetectably with what a signed record in
+the database (checkpoint, high-water mark, verification state) certified.
+With the key but none of those (never written, or erased with the chain
+recomputed from genesis), the verdict is INDETERMINATE, never VALID: only
+--anchor-dir or --anchor can settle it. Without
 --checkpoint-key-file, tail-truncation and genesis re-seed are not detected
 at all -- a shorter, self-consistent chain still verifies, by design (ADR-029
 documents this as the bare re-walk's known limit). A retention gap left by a
@@ -102,7 +107,24 @@ YAML, a permissions problem), this is a hard error (exit 3), not a silent
 "no anchor" -- an operator who configured audit.offline_anchor_path must
 never have that setting silently dropped because their config also happened
 to break. Every report (human and --json) states which source actually
-served the anchor: "flag", "config (audit.offline_anchor_path)", or "none".
+served the anchor: "flag", "config (audit.offline_anchor_path)", "anchor-dir"
+or "none".
+
+--anchor-dir (repeatable: the server's replicas share one directory; pass
+several for copies taken off other hosts) reads every *.json
+'export-checkpoint' file in a directory kept outside the database: the one
+audit.anchor_publication.dir names, or where your export-checkpoint runs
+write. The newest anchor that authenticates under --checkpoint-key-file (or a
+--previous-checkpoint-key-file) and a seal list the trail holds is checked
+like --anchor, so a whole trail rolled back below it (a restore while no
+server ran) reads BROKEN. An anchor under the current key version that
+authenticates under none of the trail's seal lists reads BROKEN too (the
+trail was rolled back past an accepted loss, or the file was altered). Files
+under another key version, or that are not anchors, are listed and never
+trusted; when no file authenticates (or the directories are
+empty) the verdict is at best INDETERMINATE. A directory that is missing or
+cannot be read is exit 3, never read as empty. It cannot be combined with
+--anchor or audit.offline_anchor_path.
 
 A chain with an accepted audit loss ('admin audit accept-loss') is reported
 SEALED: the rows that remain verify, the chain is not whole. The seal records
@@ -121,8 +143,9 @@ rows it restored, who approved it and the SHA-256 of the modified bytes it keeps
 A chain with both an accepted loss and a repair reads SEALED and lists both.
 
 Exit codes: 0 VALID, 1 BROKEN (tamper detected), 2 INDETERMINATE (could not
-fully verify -- e.g. an unauthenticated retention gap, or no key to check a
-real truncation), 3 usage/input error (bad DSN, unreadable file, malformed
+fully verify -- e.g. an unauthenticated retention gap, no key to check a
+real truncation, or a key but nothing signed in the database to check the
+rows against), 3 usage/input error (bad DSN, unreadable file, malformed
 key or anchor, or an unloadable config file that could have configured one),
 4 SEALED (verified since an accepted audit loss; never VALID again),
 5 REPAIRED (every row verifies; modified rows were restored to their certified
@@ -144,6 +167,8 @@ func init() {
 		"Path to a JSON checkpoint snapshot held externally (e.g. an 'export-checkpoint' export) -- cross-checks the live chain against a copy this host does not control. Defaults to audit.offline_anchor_path from config when not passed")
 	verifyAuditCmd.Flags().StringVar(&verifyAuditTSARootFile, "tsa-roots", "",
 		"Path to a PEM bundle of trusted RFC 3161 TSA root certs -- independently re-verifies a checkpoint's or --anchor's timestamp token against them, without needing --checkpoint-key-file or any other shared secret")
+	verifyAuditCmd.Flags().StringVar(&verifyAuditDeploymentID, "deployment-id", "",
+		"The deployment id the audit trail must be bound to (recorded off this host when the deployment was bound) -- pins it instead of trusting the audit_deployment_id row of the database under test; a trail, checkpoint or anchor of another deployment reads BROKEN")
 	verifyAuditCmd.Flags().BoolVar(&verifyAuditJSON, "json", false,
 		"Emit the verification result as JSON instead of a human report")
 	rootCmd.AddCommand(verifyAuditCmd)
@@ -198,6 +223,7 @@ func runVerifyAudit(cmd *cobra.Command, args []string) error {
 		}
 	}()
 	verifyAuditBeforeVerifyHook()
+	opts.WitnessPath = verifyAuditWitnessPath(cs.cfg)
 
 	result, err := auditverify.Verify(context.Background(), db, opts)
 	if err != nil {
@@ -280,6 +306,12 @@ func loadConfigForVerifyAudit() configLoadState {
 // lives in auditverify.ParseExternalAnchorBundle, not here.
 func buildVerifyAuditOptions(cs configLoadState) (auditverify.Options, string, error) {
 	var opts auditverify.Options
+	if verifyAuditDeploymentID != "" {
+		if !auditverify.ValidDeploymentID(verifyAuditDeploymentID) {
+			return opts, "", fmt.Errorf("--deployment-id: want 1 to 64 characters of [A-Za-z0-9._-]")
+		}
+		opts.DeploymentID = verifyAuditDeploymentID
+	}
 	if verifyAuditKeyFile != "" {
 		key, err := readCheckpointKeyFile(verifyAuditKeyFile)
 		if err != nil {
@@ -311,6 +343,9 @@ func buildVerifyAuditOptions(cs configLoadState) (auditverify.Options, string, e
 		opts.ExternalAnchor = bundle
 		sum := sha256.Sum256(data) // as accept-loss digests --anchor, so it compares with a seal's anchor digest
 		opts.ExternalAnchorSHA256 = hex.EncodeToString(sum[:])
+	}
+	if anchorSource, err = applyVerifyAuditAnchorDirs(&opts, anchorSource); err != nil {
+		return opts, anchorSource, err
 	}
 	if verifyAuditTSARootFile != "" {
 		roots, err := readTSARootsFile(verifyAuditTSARootFile)
@@ -453,6 +488,26 @@ func openVerifyAuditTarget(cfg *config.Config, cfgErr error) (*auditverify.DB, *
 	}
 }
 
+// verifyAuditWitnessPath is the host's high-water witness file of the
+// database this run verifies, or "" when there is none to compare: only the
+// configured SQLite database has one (wire_audit.go). A --db copy is not the
+// deployment's database, so the deployment's witness proves nothing about it;
+// Postgres keeps no witness.
+func verifyAuditWitnessPath(cfg *config.Config) string {
+	if verifyAuditDBPath != "" || verifyAuditPGDSN != "" || cfg == nil {
+		return ""
+	}
+	switch cfg.Storage.Type {
+	case "local", "sqlite": // as wire_audit.go sets the server's witness path
+		dbPath := cfg.Storage.Database.Path
+		if dbPath == "" {
+			dbPath = "./secrets.db"
+		}
+		return auditverify.WitnessPath(dbPath)
+	}
+	return ""
+}
+
 // printVerifyAuditReport prints the human report (design §6) or, with
 // --json, the raw Result as JSON. Both forms carry the "what this does not
 // prove" section — a compliance tool that only states its limits in --help
@@ -555,9 +610,16 @@ func printVerifyAuditReport(r *auditverify.Result) {
 	}
 
 	fmt.Printf("\nAnchor source: %s\n", r.AnchorSource)
+	for _, n := range r.AnchorDirNotes {
+		fmt.Printf("  %s\n", n)
+	}
 
 	if r.ExternalAnchor.Supplied {
-		fmt.Println("\nExternal anchor bundle (--anchor):")
+		flag := "--anchor"
+		if r.AnchorSource == anchorSourceDir {
+			flag = "--anchor-dir, newest authenticated anchor"
+		}
+		fmt.Printf("\nExternal anchor bundle (%s):\n", flag)
 		if r.ExternalAnchor.SHA256 != "" {
 			fmt.Printf("  sha256 %s\n", r.ExternalAnchor.SHA256)
 		}
@@ -566,6 +628,13 @@ func printVerifyAuditReport(r *auditverify.Result) {
 		} else {
 			fmt.Println("  present but UNAUTHENTICATED -- its claims were not cross-checked against this database")
 		}
+	}
+
+	fmt.Println("\nDeployment binding:")
+	if d := r.Deployment; d.Bound {
+		fmt.Printf("  bound to deployment %s (%s)\n", d.Fingerprint, d.Expected)
+	} else {
+		fmt.Println("  not bound to a deployment")
 	}
 
 	fmt.Println("\nOwed break-glass audit records:")

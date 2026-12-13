@@ -170,6 +170,14 @@ func clone(n *Node) *Node {
 // (Campaign artifacts A4/A6: an in-process server body-build that inflated the client's O4 budget.)
 const bodyBuildCap = 32 << 20 // 32MB
 
+// bodyNodeCap bounds the number of JSON tree nodes the oversized-list op will build. bodyBuildCap
+// counts marshalled bytes, but a tiny value ("null", 4 bytes) costs ~100-200 bytes as a Node, so a
+// tree under bodyBuildCap can still take hundreds of MB to build (replayed: ~6M nodes, 720MB). Those
+// allocations happen in the fake server, are process-wide, and were charged to the connector by O4
+// (a false positive, same family as KFZ-2026-205). 500k nodes is ~100MB worst case, inside O4's flat
+// 256MiB allowance, and still builds lists far longer than any real client reads.
+const bodyNodeCap = 500_000
+
 func (p Program) MutateBody(valid []byte) []byte {
 	out := valid
 	if len(p.Ops) > 0 {
@@ -258,6 +266,17 @@ func applyOp(root **Node, o Op) {
 		r.set(root, &Node{K: w.K, S: w.S})
 	case 7: // oversized list / object
 		cnt := listSizes[b%len(listSizes)]
+		// Skip the op when the tree it would build exceeds bodyNodeCap (see there).
+		per := n.nodes(bodyNodeCap) // default branch clones n itself
+		switch {
+		case n.K == KArr && len(n.Kids) > 0:
+			per = n.Kids[0].nodes(bodyNodeCap)
+		case n.K == KObj:
+			per = 1
+		}
+		if (*root).nodes(bodyNodeCap)+int64(cnt)*per > bodyNodeCap {
+			return
+		}
 		switch {
 		case n.K == KArr && len(n.Kids) > 0:
 			first := n.Kids[0]

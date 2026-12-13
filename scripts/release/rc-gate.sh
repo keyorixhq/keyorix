@@ -3,7 +3,7 @@
 # upgraded to from the previous release and rolled back by restore, on SQLite and PostgreSQL.
 #
 #   scripts/release/rc-gate.sh [options] CANDIDATE-TAG [PREVIOUS-TAG]     e.g. v0.97.0-rc.1
-#   scripts/release/rc-gate.sh --check-result FILE [--allow-skip] [CANDIDATE-TAG]
+#   scripts/release/rc-gate.sh --check-result FILE [--allow-skip] [--checksums FILE] [CANDIDATE-TAG]
 #
 # What it does, in this order (it stops before the drills if a step before them fails):
 #   1. download     both tags' host-platform server and CLI binaries and checksums.txt (+ .sig/.pem),
@@ -27,6 +27,10 @@
 # under --strict, 3 usage or missing tool. A SKIP always names its reason in the detail column.
 # --check-result re-reads a TSV and exits 0 only if it names every leg, has no FAIL and no SKIP
 # (--allow-skip tolerates SKIP): that is what the release checklist asks for before a final tag.
+# A result also says what it was made with, so it cannot lie about it: `# hooks` lists every test
+# hook that was set with its value (`none` for a real run) and `# checksums-sha256` is the SHA-256 of
+# the candidate's checksums.txt. --check-result refuses a result with any hook, without either line,
+# and (--checksums FILE, the published checksums.txt) with a different checksum.
 #
 # PostgreSQL legs need RC_GATE_PG_DSN_DIR: a directory holding dsn1.txt .. dsn4.txt, each a
 # postgres://user:password@host:port/db URL of its own EMPTY database (the drills never create or
@@ -44,7 +48,8 @@
 # RC_GATE_REPO (default keyorixhq/keyorix), GITHUB_TOKEN (API rate limit only), RC_GATE_CURL_TIMEOUT
 # (seconds per download). Test hooks used by rc-gate-selftest.sh: RC_GATE_ASSET_BASE (a directory
 # laid out <base>/<tag>/<asset>, or an https base URL), RC_GATE_RELEASES_JSON, RC_GATE_VERIFY_SCRIPT,
-# RC_GATE_DRILLS_DIR.
+# RC_GATE_DRILLS_DIR, RC_GATE_API_BASE; RC_GATE_VERIFY_ARGS and a non-default RC_GATE_REPO count as
+# hooks too: a result made with any of them is not eligible for sign-off.
 set -u -o pipefail
 export LC_ALL=C
 
@@ -66,6 +71,7 @@ TSV=""
 CAND=""
 PREV=""
 CHECK_FILE=""
+CHECKSUMS_FILE=""
 N_PASS=0
 N_FAIL=0
 N_SKIP=0
@@ -111,6 +117,17 @@ host_platform() {
 
 sha256_of() { # FILE -> hex
   if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# hooks_in_use: "NAME=value; ..." for every test hook set in this environment, "none" otherwise
+hooks_in_use() {
+  local out="" n v
+  for n in RC_GATE_ASSET_BASE RC_GATE_API_BASE RC_GATE_RELEASES_JSON RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_VERIFY_ARGS; do
+    v=${!n:-}
+    [ -n "$v" ] && out="$out${out:+; }$n=$v"
+  done
+  [ "$REPO" = keyorixhq/keyorix ] || out="$out${out:+; }RC_GATE_REPO=$REPO"
+  printf '%s\n' "${out:-none}" | tr '\t\n' '  '
 }
 
 # ------------------------------------------------------------- previous release
@@ -306,13 +323,34 @@ REQUIRED_LEGS="download verify-release previous.checksum upgrade.sqlite upgrade.
 
 # check_result FILE [CANDIDATE]: 0 only for a complete TSV with no FAIL (and no SKIP unless allowed)
 check_result() {
-  local f=$1 want=${2:-} leg st bad=0 head
+  local f=$1 want=${2:-} leg st bad=0 head hooks sum
   [ -r "$f" ] || { log "rc-gate: cannot read $f"; return 1; }
   head=$(head -n 1 "$f")
   case $head in "# rc-gate"*) ;; *) log "rc-gate: $f is not an rc-gate result (first line: ${head:-empty})"; return 1 ;; esac
   if grep -q '^# cli-override' "$f"; then
     log "rc-gate: $f was made with --cli-bin (not the candidate's release CLI); rerun without it"
     return 1
+  fi
+  hooks=$(awk -F'\t' '$1 == "# hooks" { h = $2 } END { print h }' "$f")
+  if [ -z "$hooks" ]; then
+    log "rc-gate: $f has no '# hooks' line (made by an older gate, or edited); rerun the gate"
+    return 1
+  fi
+  if [ "$hooks" != none ]; then
+    log "rc-gate: $f was made through test hooks ($hooks), not against the published assets; rerun without them"
+    return 1
+  fi
+  sum=$(awk -F'\t' '$1 == "# checksums-sha256" { s = $2 } END { print s }' "$f")
+  if ! [[ $sum =~ ^[0-9a-f]{64}$ ]]; then
+    log "rc-gate: $f records no candidate checksums.txt SHA-256 ('# checksums-sha256' line missing or malformed); rerun the gate"
+    return 1
+  fi
+  if [ -n "$CHECKSUMS_FILE" ]; then
+    [ -r "$CHECKSUMS_FILE" ] || { log "rc-gate: cannot read $CHECKSUMS_FILE"; return 1; }
+    if [ "$(sha256_of "$CHECKSUMS_FILE")" != "$sum" ]; then
+      log "rc-gate: $f was made for a different checksums.txt than $CHECKSUMS_FILE (recorded $sum)"
+      return 1
+    fi
   fi
   if [ -n "$want" ]; then
     case $head in *"candidate=$want"$'\t'*) ;; *) log "rc-gate: $f is for another candidate (header: $head)"; return 1 ;; esac
@@ -340,6 +378,7 @@ main() {
       --strict) STRICT=1; shift ;;
       --allow-skip) ALLOW_SKIP=1; shift ;;
       --check-result) CHECK_FILE=${2:?--check-result needs FILE}; shift 2 ;;
+      --checksums) CHECKSUMS_FILE=${2:?--checksums needs FILE}; shift 2 ;;
       -h | --help) usage; exit 0 ;;
       -*) usage >&2; die "unknown option: $1" ;;
       *)
@@ -383,13 +422,17 @@ main() {
   fi
 
   printf '# rc-gate\tcandidate=%s\tprevious=%s\tplatform=%s\tutc=%s\n' "$CAND" "$PREV" "$PLATFORM" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$TSV"
+  HOOKS=$(hooks_in_use)
+  printf '# hooks\t%s\n' "$HOOKS" >>"$TSV"
   printf 'leg\tstatus\tdetail\n' >>"$TSV"
+  [ "$HOOKS" = none ] || log "NOTE: test hooks set ($HOOKS); this result is not eligible for the final-tag check"
   printf 'rc-gate: candidate %s, previous %s, platform %s, results in %s\n' "$CAND" "$PREV" "$PLATFORM" "$OUT" >&2
 
   DL_ERR=""
   DL_N=0
   if download_candidate && download_previous; then
     emit download PASS "$DL_N assets of $CAND and the $PLATFORM server/CLI of $PREV in $OUT"
+    printf '# checksums-sha256\t%s\n' "$(sha256_of "$OUT/$CAND/checksums.txt")" >>"$TSV"
   else
     emit download FAIL "${DL_ERR:-download failed}"
     skip_drills "download FAILED"

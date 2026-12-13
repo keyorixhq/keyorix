@@ -40,6 +40,7 @@ func FuzzPgxCopyResponse(f *testing.F) {
 	f.Add([]byte{'G', 0, 0, 0, 7, 0, 0, 1, 0, 0, 'E', 0, 0, 0, 11, 'S', 'E', 'R', 'R', 0, 0})
 	// CopyData with an over-declared length (server-declared huge length).
 	f.Add([]byte{'d', 0x7f, 0xff, 0xff, 0xff, 'x'})
+	addPgxHostileClaims(f)
 	probe, budget, haveBudget := pgxResguardProbe(f, pgxBudgetCopy)
 	f.Fuzz(func(t *testing.T, server []byte) {
 		measurePgx(t, probe, budget, haveBudget, server, drivePgxCopy)

@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"slices"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/hardening"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/serverguard"
 	"github.com/keyorixhq/keyorix/internal/solewriter"
@@ -68,6 +70,9 @@ func init() {
 	rootCmd.AddCommand(migrateCmd)
 }
 
+// applyMemoryHardening is hardening.ApplyMemoryHardening; a test seam.
+var applyMemoryHardening = hardening.ApplyMemoryHardening
+
 // Execute runs the admin command tree against args (os.Args[2:] -- the
 // portion after "admin") and returns a process exit code.
 //
@@ -84,6 +89,22 @@ func Execute(args []string) int {
 	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
 		fmt.Print(version.Info())
 		return 0
+	}
+	// The server's core-dump disable (ADR-098) before any subcommand runs: these
+	// commands hold the passphrase, the KEK and the DEK (rotate, rotate-kek,
+	// migrate-provider, backup, restore), and main.go dispatches here before its
+	// own call. Fatal, as in the server.
+	// ApplyMemoryHardening logs a timestamped status line; an admin command's
+	// stderr is part of its report (verify-audit --json is decoded from it by
+	// callers that merge the streams, and reports are compared byte for byte),
+	// so only a failure is printed, below.
+	logOut := log.Writer()
+	log.SetOutput(io.Discard)
+	err := applyMemoryHardening()
+	log.SetOutput(logOut)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error: memory hardening:", err)
+		return 1
 	}
 	rootCmd.SetArgs(args)
 	if err := rootCmd.Execute(); err != nil {
@@ -124,6 +145,20 @@ func adminExitCode(err error) int {
 // block deployment shape the plain server boots against; a CLI command
 // reached through a *different* binary is not this caller.
 func loadConfig() (*config.Config, error) {
+	return loadConfigOpts(false)
+}
+
+// loadConfigForRestore is loadConfig for `admin restore`, which tolerates a
+// metrics_token_file that does not exist yet. The documented Compose restore
+// runs on a wiped host as a one-off container, which skips the entrypoint's
+// secure-files init, so the token file the shipped config names has not been
+// generated; restore never serves /metrics. A file that exists still has to pass
+// the permission check.
+func loadConfigForRestore() (*config.Config, error) {
+	return loadConfigOpts(true)
+}
+
+func loadConfigOpts(tolerateAbsentMetricsToken bool) (*config.Config, error) {
 	cfg, err := config.Load(configPathFlag)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
@@ -133,7 +168,11 @@ func loadConfig() (*config.Config, error) {
 	}
 	// The same *_FILE permission policy the server applies at boot, so an admin
 	// command fails early on a file the server would refuse to start with.
-	if _, err := cfg.EnforceSecretFilePermissions(); err != nil {
+	enforce := cfg.EnforceSecretFilePermissions
+	if tolerateAbsentMetricsToken {
+		enforce = func() (bool, error) { return enforceSkippingAbsentMetricsToken(cfg) }
+	}
+	if _, err := enforce(); err != nil {
 		return nil, fmt.Errorf("secret file security: %w", err)
 	}
 	// server/main.go's boot path always calls this before touching storage;
@@ -149,10 +188,40 @@ func loadConfig() (*config.Config, error) {
 	return cfg, nil
 }
 
-// keyDirLockEmergencySQL lists the backends holding the server-presence lock
-// (internal/serverguard, key 872342) so an operator can tell live replicas from a
-// stuck connection before terminating one.
-const keyDirLockEmergencySQL = "SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' AND objid = 872342; " +
+// enforceSkippingAbsentMetricsToken runs cfg.EnforceSecretFilePermissions with
+// each metrics_token_file that does not exist left out of the check, then puts
+// the configured path back unchanged. Only absence is tolerated: a token file
+// that exists is judged by the normal owner + mode rule, and every other secret
+// file is checked as before.
+func enforceSkippingAbsentMetricsToken(cfg *config.Config) (bool, error) {
+	for _, inst := range []*config.ServerInstanceConfig{&cfg.Server.HTTP, &cfg.Server.GRPC} {
+		path := inst.MetricsTokenFile
+		if path == "" {
+			continue
+		}
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			inst.MetricsTokenFile = ""
+			defer func() { inst.MetricsTokenFile = path }()
+		}
+	}
+	return cfg.EnforceSecretFilePermissions()
+}
+
+// keyDirLockHoldersSQL lists the backends holding or waiting for the
+// server-presence lock (internal/serverguard, the single bigint key 872342)
+// on this database only. A bigint advisory key shows in pg_locks as classid
+// (high 32 bits, 0), objid (low 32 bits) and objsubid 1; matching objid alone
+// also listed an unrelated two-int key (x, 872342) (objsubid 2) and the same
+// key taken in another database of the cluster, either of which an operator
+// could then terminate (#5328).
+const keyDirLockHoldersSQL = "SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' " +
+	"AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) " +
+	"AND classid = 0 AND objid = 872342 AND objsubid = 1"
+
+// keyDirLockEmergencySQL is keyDirLockHoldersSQL plus the step an operator
+// takes with its result, so they can tell live replicas from a stuck
+// connection before terminating one.
+const keyDirLockEmergencySQL = keyDirLockHoldersSQL + "; " +
 	"then, only for a connection that is not a live replica, SELECT pg_terminate_backend(<pid>)"
 
 // keyDirLockRecordedDatabase reports whether the database records a replica
@@ -387,21 +456,6 @@ func lockBypassNote() string {
 		return "the lock was not held"
 	}
 	return lockBypassKind
-}
-
-// recordAdminAction writes an audit-chain event for an admin command after its
-// action and prints what it did. Best-effort on the audit write: a failure only
-// downgrades to a printed note, never a hard failure. State-changing commands
-// whose record must not be lost use admin_audit_failclosed.go instead (#4720:
-// restore, the encryption commands, admin init and migrate). What still uses
-// this, and why:
-//   - the commands that print or write key material or credentials (backup,
-//     recovery-key, audit checkpoint exports), tracked separately.
-func recordAdminAction(cfg *config.Config, eventType, description string, success bool) {
-	fmt.Println(description)
-	if err := writeAdminAuditEvent(cfg, eventType, description, success); err != nil {
-		fmt.Printf("note: could not record this action to the audit chain (%v)\n", err)
-	}
 }
 
 // closeGormDB closes a raw *gorm.DB opened via storage.OpenGormDB. Best

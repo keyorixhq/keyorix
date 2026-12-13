@@ -73,9 +73,26 @@ func (c *KeyorixCore) VerifyPasswordCredentials(ctx context.Context, username, p
 		_ = kdfmeter.CompareHashAndPassword(*dummyBcryptHash.Load(), []byte(password))
 		return nil, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
 	}
+	// An SSO-linked account has no local login unless it is a global
+	// administrator (sso_local_login.go, NA-3). Decided BEFORE the comparison,
+	// so the storage reads it costs do not depend on whether the password is
+	// right. A failure to decide reached no verdict: the comparison is spent
+	// for equal latency and the attempt is not-evaluated, like a failed lookup.
+	ssoRefused, ssoErr := c.ssoLocalLoginRefused(ctx, user)
+	if ssoErr != nil {
+		_ = kdfmeter.CompareHashAndPassword(*dummyBcryptHash.Load(), []byte(password))
+		return nil, &loginNotEvaluatedError{}
+	}
 	if err := kdfmeter.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		c.recordFailedLogin(ctx, user) // increment + lock at the threshold
 		return nil, fmt.Errorf("invalid credentials")
+	}
+	// The right password of a refused account is answered and counted exactly
+	// like a wrong one, so the refusal is no oracle for a password the leaver
+	// may reuse elsewhere.
+	if ssoRefused {
+		c.recordFailedLogin(ctx, user)
+		return nil, &localLoginSSOManagedError{}
 	}
 	// An expired one-time password is refused exactly like a wrong one: the same
 	// error (no new oracle: a caller cannot tell "right password, expired" from
@@ -290,9 +307,19 @@ func (c *KeyorixCore) mintPasswordLogin(ctx context.Context, req *LoginRequest, 
 	lc := c.newLoginCompletion(user)
 	// #3024: an account that owes both setup steps (restricted AND no second factor
 	// under security.require_mfa) gets a setup-only session: short-lived, confined to
-	// the setup steps, revoked once they are done (account_setup.go). A panic in
-	// the insert is denied here like its error (#3277, mintLoginSession).
-	created, err := c.mintLoginSession(ctx, user.ID, req.UserAgent, req.IPAddress, c.needsSetupSession(user))
+	// the setup steps, revoked once they are done (account_setup.go).
+	//
+	// The session commits with its auth.login row (AUDIT-OUTAGE-FOLLOWUP-1 item 3, as
+	// the second-factor and SSO logins since #4718): a login widens access, so a row
+	// the audit log refuses leaves no session. That refusal is NOT special-cased: the
+	// password matched, so a distinct answer would confirm it; it takes the
+	// post-verdict path below like any other mint failure, counted and answered with
+	// the wrong-password 401 (auth.login_error). A panic in the insert is denied the
+	// same way (#3277, mintAuditedLoginSession).
+	uid, ip := user.ID, req.IPAddress
+	created, err := c.mintAuditedLoginSessionFor(ctx, user.ID, req.UserAgent, ip, c.needsSetupSession(user), func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, "auth.login", &uid, nil, nil, ip, fmt.Sprintf("User %s logged in", user.Username))
+	})
 	if err != nil {
 		lc.Failed(ctx)
 		return nil, user, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
@@ -368,18 +395,41 @@ func (c *KeyorixCore) enforceSessionLimitBestEffort(ctx context.Context, userID 
 // error wraps ErrMutationAuditUnavailable: no session exists and none is delivered.
 // A panic rolls the transaction back and is denied like mintLoginSession's
 // (ErrLoginWritePanicked), with nothing to revoke.
-func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (session *models.Session, err error) {
+func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (*models.Session, error) {
+	return c.mintAuditedLoginSessionFor(ctx, userID, userAgent, ip, false, audit)
+}
+
+// mintAuditedSecondFactorSession is mintAuditedLoginSession for a login that
+// verified a second factor (TOTP, recovery code, WebAuthn): the session is marked
+// SecondFactor, which the per-project MFA gate (ADR-037) requires (F-037-1).
+func (c *KeyorixCore) mintAuditedSecondFactorSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (*models.Session, error) {
+	return c.mintAuditedLoginSessionFor(withSecondFactorLogin(ctx), userID, userAgent, ip, false, audit)
+}
+
+type secondFactorLoginKey struct{}
+
+// withSecondFactorLogin tags ctx so mintAuditedLoginSessionFor marks the
+// session it mints SecondFactor. Only mintAuditedSecondFactorSession sets it.
+func withSecondFactorLogin(ctx context.Context) context.Context {
+	return context.WithValue(ctx, secondFactorLoginKey{}, true)
+}
+
+// mintAuditedLoginSessionFor is mintAuditedLoginSession with the session's
+// setup-only flag (#3024) chosen by the caller: the password login, the one login
+// that can mint a setup-only session.
+func (c *KeyorixCore) mintAuditedLoginSessionFor(ctx context.Context, userID uint, userAgent, ip string, setupOnly bool, audit func(tgt auditTarget)) (session *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: login session write for user %d panicked after the credential matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			session, err = nil, fmt.Errorf("%w: session write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
-	row, err := c.newSessionRow(userID, userAgent, ip, false)
+	row, err := c.newSessionRow(userID, userAgent, ip, setupOnly)
 	if err != nil {
 		return nil, err
 	}
+	row.SecondFactor, _ = ctx.Value(secondFactorLoginKey{}).(bool)
 	session, err = c.insertAuditedSession(ctx, row, ip, "login", audit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create session: %w", err)
@@ -452,10 +502,12 @@ func (c *KeyorixCore) newSessionRow(userID uint, userAgent, ip string, setupOnly
 	}
 	if c.sessionAbsoluteTTL > 0 {
 		absolute := now.Add(c.sessionAbsoluteTTL)
-		// A ceiling shorter than one access window is meaningless — never let the
-		// first window already overrun the ceiling.
+		// The configured ceiling is the one enforced (F-SESS-1): a ceiling shorter
+		// than one access window cuts that window down to it, the way RefreshSession
+		// already clamps every later window. It used to raise the ceiling to the
+		// window instead, so the generated config's 12h ceiling was 24h in practice.
 		if absolute.Before(expiresAt) {
-			absolute = expiresAt
+			expiresAt = absolute
 		}
 		session.AbsoluteExpiresAt = &absolute
 	}
@@ -566,8 +618,8 @@ func refreshStorageCall(method string, fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: session refresh storage call %s panicked; answering it like its error: %v\n%s",
-				method, r, debug.Stack())
-			err = fmt.Errorf("%s panicked: %v", method, r)
+				method, panicText(r), debug.Stack())
+			err = fmt.Errorf("%s panicked: %v", method, panicText(r))
 		}
 	}()
 	return fn()
@@ -696,6 +748,9 @@ func (c *KeyorixCore) RefreshSession(ctx context.Context, token string) (*models
 		// while it was live) becomes one here, capped from now — the setup gate sends
 		// such a session through refresh/re-login instead of serving it.
 		SetupOnly: old.SetupOnly || c.needsSetupSession(user),
+		// F-037-1: a refresh re-verifies no factor, so the rotated session has done
+		// a second factor exactly when its predecessor had.
+		SecondFactor: old.SecondFactor,
 	}
 	if session.SetupOnly && !old.SetupOnly {
 		capSetupSession(session, now)
@@ -775,7 +830,7 @@ func ensureFamilyID(existing string) (string, error) {
 
 // EventSessionReuseFamilyRevokeFailed fires when handleSessionReuse's
 // DeleteSessionsByFamily call itself fails: unlike the deactivation-cleanup
-// case (RevokeUserCredentialsForDeactivation, UpdateUser), there is no
+// case (UpdateUser), there is no
 // independent gate protecting a live sibling session here — the account is
 // still active, this function exists specifically because reuse of an
 // already-rotated token was detected (a suspected-compromise signal) — so a
@@ -1157,6 +1212,9 @@ type SessionAuthFacts struct {
 	SetupOnly       bool
 	ImpersonatedBy  *uint
 	EffectiveExpiry *time.Time
+	// SecondFactor: the login that minted this session verified a second factor
+	// on it (F-037-1). The per-project MFA gate requires it.
+	SecondFactor bool
 }
 
 // EventSessionFactsUnavailable audits a request refused because its session row
@@ -1197,7 +1255,7 @@ func (c *KeyorixCore) ResolveSessionAuthFacts(ctx context.Context, userID uint, 
 			fmt.Sprintf("a %s request by user %d was refused: its session could not be re-read after the token validated (%s), so its restrictions could not be applied", transport, userID, sessionFactsCause(err)))
 		return nil, ErrSessionFactsUnavailable
 	}
-	facts := &SessionAuthFacts{SessionID: session.ID, SetupOnly: session.SetupOnly, ImpersonatedBy: session.ImpersonatedBy}
+	facts := &SessionAuthFacts{SessionID: session.ID, SetupOnly: session.SetupOnly, ImpersonatedBy: session.ImpersonatedBy, SecondFactor: session.SecondFactor}
 	for _, t := range []*time.Time{session.ExpiresAt, session.AbsoluteExpiresAt} {
 		if t != nil && (facts.EffectiveExpiry == nil || t.Before(*facts.EffectiveExpiry)) {
 			facts.EffectiveExpiry = t
@@ -1233,7 +1291,7 @@ func sessionFactsCause(err error) string {
 func (c *KeyorixCore) getSessionRecovering(ctx context.Context, token string) (s *models.Session, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s, err = nil, fmt.Errorf("%w: %v", errSessionFactsPanicked, r)
+			s, err = nil, fmt.Errorf("%w: %v", errSessionFactsPanicked, panicText(r))
 		}
 	}()
 	return c.storage.GetSession(ctx, token)

@@ -26,7 +26,7 @@ const EventTLSACMECertificateObtained = "tls.acme_certificate_obtained"
 func (c *KeyorixCore) AuditTLSACMECertificateObtained(ctx context.Context, domains []string, serial, fingerprint string, notAfter time.Time, directoryHost, replica string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("%w: audit event %q panicked: %v", ErrMutationAuditUnavailable, EventTLSACMECertificateObtained, r)
+			err = fmt.Errorf("%w: audit event %q panicked: %v", ErrMutationAuditUnavailable, EventTLSACMECertificateObtained, panicText(r))
 		}
 	}()
 	ok := true

@@ -19,8 +19,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -178,12 +180,20 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 	restorePassphrase = &passphraseOnce{src: restorePassphraseSource}
 	defer restorePassphrase.wipe()
 
-	cfg, err := loadConfig()
+	cfg, err := loadConfigForRestore()
 	if err != nil {
 		return err
 	}
 	if cfg.Storage.Type != "local" && cfg.Storage.Type != "sqlite" && !isPostgresStorage(cfg) {
 		return fmt.Errorf("admin restore does not support storage type %q", cfg.Storage.Type)
+	}
+
+	// Before the lock: the lock file is created beside the database, so an
+	// --anchor-dir equal to the database directory must be refused first.
+	if !restoreRecover {
+		if err := refuseRestoreIntoAnchorDirs(cfg); err != nil {
+			return err
+		}
 	}
 
 	lock, err := acquireDatabaseLock(cfg)
@@ -209,22 +219,26 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 
 	version, err := peekFormatVersion(restoreInput)
 	if err != nil {
-		return fmt.Errorf("read backup archive %q: %w", restoreInput, err)
+		err = fmt.Errorf("read backup archive %q: %w", restoreInput, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return err // no archive was opened: nothing to record
+		}
+		return recordRestoreRefusal(cfg, restoreRefusalArchiveUnreadable, err)
 	}
 	switch version {
 	case retiredFormatVersion: // 1
 		// v1 carried no manifest signature, and this dispatch trusts the archive's own format_version:
 		// a signed v2 archive whose database was edited and relabelled 1 would otherwise skip the
 		// signature check altogether (KFZ-2026-186). The v1 reader was removed; there is no opt-in.
-		return fmt.Errorf("backup archive %q is in the retired v1 format, which this binary no longer reads: it carries no "+
+		return recordRestoreRefusal(cfg, restoreRefusalFormatVersion, fmt.Errorf("backup archive %q is in the retired v1 format, which this binary no longer reads: it carries no "+
 			"manifest signature, so nothing proves its database file is the one that was backed up. Restore it with a "+
 			"release that still reads v1 into an intermediate SQLite database, then take a v2 backup (docs/UPGRADING.md, section 4)",
-			restoreInput)
+			restoreInput))
 	case backupfmt.FormatVersion: // 2
 		return runAdminRestoreV2(cfg)
 	default:
-		return fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
-			version, backupfmt.FormatVersion)
+		return recordRestoreRefusal(cfg, restoreRefusalFormatVersion, fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
+			version, backupfmt.FormatVersion))
 	}
 }
 
@@ -284,8 +298,19 @@ func saturatingQuadruple(n int64) int64 {
 }
 
 // runAdminRestoreV2 is the current (design-b3-backup-v2.md) restore path.
-func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
+func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
 	isPG := isPostgresStorage(cfg)
+	// refusal names the check running now while it is one that refuses the
+	// archive (restore_refusal_audit.go): from the free-space preflight to the
+	// rollback protection. The target checks before it stay unrecorded, since
+	// they promise a byte-identical target; the steps after it are failures of
+	// an accepted restore, which the journal covers.
+	refusal := ""
+	defer func() {
+		if err != nil && refusal != "" {
+			err = recordRestoreRefusal(cfg, refusal, err)
+		}
+	}()
 
 	dbPath := cfg.Storage.Database.Path
 	if dbPath == "" {
@@ -316,7 +341,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	if err := refuseExistingKeySetManifest(cfg); err != nil {
 		return err
 	}
-	anchorDirs, err := readRestoreAnchorDirsFor(cfg, isPG, dbPath, targetKeyPaths)
+	anchorDirs, configuredAnchorDir, err := readRestoreAnchorDirsFor(cfg, isPG, dbPath, targetKeyPaths)
 	if err != nil {
 		return err
 	}
@@ -325,6 +350,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	if err != nil {
 		return fmt.Errorf("stat %q: %w", restoreInput, err)
 	}
+	refusal = restoreRefusalPreflight
 	stagingDir, err := os.MkdirTemp("", "keyorix-admin-restore-*")
 	if err != nil {
 		return fmt.Errorf("create staging directory: %w", err)
@@ -340,6 +366,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		return fmt.Errorf("preflight free-space check for the staging directory %s (set TMPDIR to a larger filesystem): %w", stagingDir, err)
 	}
 
+	refusal = restoreRefusalArchiveUnreadable
 	archiveFile, err := secretenv.OpenRegularNamed("backup archive", restoreInput) // operator-supplied input path; a FIFO is refused, not waited on
 	if err != nil {
 		return fmt.Errorf("open %q: %w", restoreInput, err)
@@ -350,6 +377,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		return fmt.Errorf("extract backup archive %q: %w", restoreInput, err)
 	}
 
+	refusal = restoreRefusalPreflight
 	if manifest.Backend != backupfmt.Backend {
 		return fmt.Errorf("backup archive is format %q, this binary writes/expects %q -- restore refuses to mix formats",
 			manifest.Backend, backupfmt.Backend)
@@ -375,6 +403,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	// relative paths cfg.Storage.Encryption expects, so the exact same
 	// internal/encryption code path `admin diagnose`/`admin backup` use
 	// works unmodified, just pointed elsewhere.
+	refusal = restoreRefusalKeyUnwrap
 	stagedCfg, kekStagingDir, err := stageKeyFilesForKEKUnwrap(cfg, stagingDir, keyFiles, targetKeyPaths)
 	if err != nil {
 		return err
@@ -386,10 +415,18 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 	defer crypto.WipeBytes(manifestKey)
 	defer crypto.WipeBytes(ckptKey.key)
 
+	refusal = restoreRefusalSignature
 	if !backupfmt.VerifyManifestSignature(manifest, manifestKey) {
 		return fmt.Errorf("backup archive's manifest signature is invalid -- the archive may be corrupted or " +
 			"tampered with; restore refuses")
 	}
+	// The archive's own recorded DEK rotation protocol, read from its signed
+	// system_metadata (#5295): the target's is checked above, before extraction.
+	refusal = restoreRefusalRotationProtocol
+	if err := refuseNewerRotationProtocolInArchive(stagingDir, manifest); err != nil {
+		return err
+	}
+	refusal = restoreRefusalRollback
 
 	// Rollback protection (§6.3) -- BEFORE any write to the real target,
 	// reusing checkRollbackProtection UNCHANGED (the same function #2233
@@ -450,21 +487,29 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		for _, line := range anchors.lines {
 			fmt.Println(line)
 		}
+		if err := refuseEmptyConfiguredAnchorDir(configuredAnchorDir, stagingDir, manifest); err != nil {
+			return err
+		}
 	case isPG:
 		fmt.Println("no anchor directory read: on PostgreSQL only the witness file a restore leaves in the key directory and the destination database " +
-			"are compared with this archive; pass --anchor-dir with the directory your export-checkpoint runs fill")
+			"are compared with this archive; set audit.anchor_publication.dir, or pass --anchor-dir with the directory your export-checkpoint runs fill")
 	}
 	rollbackCheck, err := checkRollbackProtectionAnchored(highWaterEncoded, identityPath, destinationFloor, archiveRaw, newerSubstantive, anchors)
 	if err != nil {
 		return err
 	}
+	refusal = ""
 
 	// Only past every check above: stage the key files, load the data, and
 	// install both only once the load has committed (restore_commit.go).
 	restoreTS := time.Now().UTC().Format("20060102T150405Z")
 	keyFileData := make([][]byte, len(keyFiles))
 	for i, entry := range keyFiles {
-		data, rerr := os.ReadFile(filepath.Join(stagingDir, entry.TarName)) // #nosec G304 -- our own staged file, already checksum-verified by ExtractArchive
+		path, rerr := backupfmt.StagedPath(stagingDir, entry.TarName)
+		if rerr != nil {
+			return rerr
+		}
+		data, rerr := os.ReadFile(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; checksum-verified by ExtractArchive
 		if rerr != nil {
 			return fmt.Errorf("read staged key file %q: %w", entry.TarName, rerr)
 		}
@@ -501,7 +546,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		CompletedEvent: fmt.Sprintf("restored from backup archive %s (created %s, format v2)",
 			restoreInput, manifest.CreatedAt.Format(time.RFC3339)),
 	}
-	if rollbackCheck.archiveEncoded != "" {
+	if rollbackCheck.archiveEncoded != "" || rollbackCheck.overrodeRollback {
 		witnessPath, werr := filepath.Abs(auditverify.WitnessPath(identityPath))
 		if werr != nil {
 			return fmt.Errorf("resolve the rollback-protection witness path: %w", werr)
@@ -509,9 +554,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		journal.WitnessPath, journal.WitnessValue = witnessPath, rollbackCheck.archiveEncoded
 	}
 	if rollbackCheck.overrodeRollback {
-		journal.RollbackOverrideEvent = fmt.Sprintf("restored a backup that is %d audit event(s) behind this host's last known state "+
-			"(--allow-rollback was used) -- any user/credential revocation recorded after that point is undone by this restore",
-			rollbackCheck.gapEvents)
+		journal.RollbackOverrideEvent = rollbackOverrideEventText(rollbackCheck)
 	}
 
 	if isPG {
@@ -523,7 +566,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		if err := restorejournal.Write(journalPath, journal); err != nil {
 			return err
 		}
-		if committed, err = loadPostgresRestore(cfg, manifest, stagingDir, journal.Token); err != nil {
+		if committed, err = loadPostgresRestore(cfg, manifest, stagingDir, journal.Token, rollbackCheck.auditIDFloor); err != nil {
 			if !committed {
 				if rerr := restorejournal.Remove(journalPath); rerr != nil {
 					return fmt.Errorf("%w (and removing the restore journal failed: %v -- run `keyorix-server admin restore --recover`)", err, rerr)
@@ -538,7 +581,7 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 		}
 		stagedDB := fmt.Sprintf("%s.restoring-%s", absDB, restoreTS)
 		entries = append(entries, restorejournal.Entry{Path: absDB, Staged: stagedDB, SQLiteDB: true})
-		if err := buildStagedSQLiteRestore(cfg, stagedDB, manifest, stagingDir); err != nil {
+		if err := buildStagedSQLiteRestore(cfg, stagedDB, manifest, stagingDir, rollbackCheck.auditIDFloor); err != nil {
 			return err
 		}
 		if entries[len(entries)-1].SHA256, err = restorejournal.HashFile(stagedDB); err != nil {
@@ -584,11 +627,12 @@ func runAdminRestoreV2(cfg *config.Config) error { // NOSONAR -- cognitive compl
 
 // loadPostgresRestore is the PostgreSQL commit point: migrations, then ONE
 // transaction that clears the target (--overwrite-existing), loads the
-// archive, resyncs sequences and writes token. committed reports whether that
+// archive, resyncs sequences (audit_events past auditIDFloor, see
+// restore_audit_id_floor.go) and writes token. committed reports whether that
 // transaction committed; when its COMMIT fails ambiguously the token is read
 // back, and an unreadable outcome keeps the journal (committed stays true so
 // the caller does not discard what --recover may still need).
-func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagingDir, token string) (committed bool, err error) {
+func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagingDir, token string, auditIDFloor int64) (committed bool, err error) {
 	if err := restoreStepHook("journal-written"); err != nil {
 		return false, err
 	}
@@ -623,6 +667,9 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 		if err := resyncPostgresSequences(tx); err != nil {
 			return fmt.Errorf("resync Postgres sequences after restore: %w", err)
 		}
+		if err := raisePostgresAuditIDFloor(tx, auditIDFloor); err != nil {
+			return err
+		}
 		if err := writePostgresRestoreToken(tx, token); err != nil {
 			return fmt.Errorf("record the restore's commit token: %w", err)
 		}
@@ -644,9 +691,10 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 }
 
 // buildStagedSQLiteRestore creates, migrates and loads the restored database
-// at stagedDB (next to the live one, which stays untouched), then closes it
-// and folds any WAL into the file so a single rename can install it.
-func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest backupfmt.Manifest, stagingDir string) (err error) {
+// at stagedDB (next to the live one, which stays untouched), moves its
+// audit_events id past auditIDFloor, then closes it and folds any WAL into
+// the file so a single rename can install it.
+func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest backupfmt.Manifest, stagingDir string, auditIDFloor int64) (err error) {
 	defer func() {
 		if err != nil {
 			_ = os.Remove(stagedDB)
@@ -672,7 +720,10 @@ func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest back
 		if err := backupfmt.LoadArchiveWithProgress(tx, manifest, stagingDir, newStderrRestoreProgress().callback()); err != nil {
 			return err
 		}
-		return backfillOTPExpiryForOlderArchive(tx, manifest)
+		if err := backfillOTPExpiryForOlderArchive(tx, manifest); err != nil {
+			return err
+		}
+		return raiseSQLiteAuditIDFloor(tx, auditIDFloor)
 	})
 	if loadErr == nil {
 		loadErr = targetDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error
@@ -762,7 +813,11 @@ func stageKeyFilesForKEKUnwrap(cfg *config.Config, stagingDir string, keyFileEnt
 		return nil, "", fmt.Errorf("internal error: %d expected key-file paths but %d archive key files", len(targetKeyPaths), len(keyFileEntries))
 	}
 	for i, entry := range keyFileEntries {
-		data, err := os.ReadFile(filepath.Join(stagingDir, entry.TarName)) // #nosec G304 -- our own staged file, already checksum-verified by ExtractArchive
+		path, err := backupfmt.StagedPath(stagingDir, entry.TarName)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := os.ReadFile(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; checksum-verified by ExtractArchive
 		if err != nil {
 			return nil, "", fmt.Errorf("read staged key file %q: %w", entry.TarName, err)
 		}
@@ -865,7 +920,11 @@ func archiveHeadFromStagedAuditEvents(stagingDir string, manifest backupfmt.Mani
 	if tarName == "" {
 		return 0, nil
 	}
-	f, err := os.Open(filepath.Join(stagingDir, tarName)) // #nosec G304 -- our own staged file, already checksum-verified by ExtractArchive
+	path, err := backupfmt.StagedPath(stagingDir, tarName)
+	if err != nil {
+		return 0, err
+	}
+	f, err := os.Open(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; checksum-verified by ExtractArchive
 	if err != nil {
 		return 0, fmt.Errorf("open staged audit_events file: %w", err)
 	}
@@ -909,7 +968,19 @@ func archiveHeadFromStagedAuditEvents(stagingDir string, manifest backupfmt.Mani
 type rollbackCheckOutcome struct {
 	overrodeRollback bool
 	gapEvents        int64
-	archiveEncoded   string
+	// archiveHead and knownHead are audit event ids: the archive's own head and
+	// the newest head the host's witness, anchors or destination database know.
+	// The audit event names them rather than gapEvents, because ids skip (a
+	// sequence cache, rolled-back inserts), so a distance of ids is not a count
+	// of events.
+	archiveHead    int64
+	knownHead      int64
+	archiveEncoded string
+	// auditIDFloor is, on an override, the highest audit head id the
+	// archive, the witness, the anchors or the destination know: the
+	// restored audit_events id is moved past it (restore_audit_id_floor.go)
+	// so the lost ids stay vacant and accept-loss can seal exactly them.
+	auditIDFloor int64
 }
 
 // checkRollbackProtection implements design-b3-backup-v2.md §6.3: compares
@@ -975,6 +1046,8 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		}
 		archiveSigned = archiveCP.ChainedEvents
 	}
+	// archiveRaw is an audit event id (MAX(id) of the staged audit_events), not a count.
+	archiveHead := max(headIDInt64(archiveCP.HeadID), archiveRaw)
 
 	witnessPath := auditverify.WitnessPath(dbPath)
 	witnessCP, _, found, err := auditverify.ReadWitness(witnessPath)
@@ -995,7 +1068,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 	//   - signed: the host witness's and the newest anchor's certified
 	//     high-water vs the archive's certified high-water.
 	// The archive is behind if ANY says so; the reported gap is the largest.
-	var gap, archiveEvents, reference int64
+	var gap, archiveEvents, reference, knownHead int64
 	var source string
 	// Raw: only events newer than the archive's own head that are NOT the
 	// backup tool's own bookkeeping count (admin backup writes
@@ -1003,6 +1076,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 	// is always one bookkeeping event ahead of its own freshest backup).
 	if newerSubstantive > 0 {
 		gap, archiveEvents, reference, source = newerSubstantive, archiveRaw, destinationFloor, "the destination database's own audit trail"
+		knownHead = destinationFloor
 	}
 	// An anchor exported under a seal list the archive does not hold: the
 	// archive is from before an accepted loss (or the file was altered).
@@ -1018,7 +1092,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. The anchor file %s was exported after an audit loss acceptance this backup predates. "+
 			"Recording this override to the audit trail.\n", u.path)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded, auditIDFloor: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors))}, nil
 	}
 	// Sealed marks (admin audit accept-loss): a mark written under more seals
 	// is newer whatever its count, because an accepted loss lowers the count.
@@ -1037,17 +1111,19 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. This backup was taken before audit loss acceptance #%d recorded "+
 			"on this host. Recording this override to the audit trail.\n", archiveCP.Seals+1)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveEncoded: highWaterEncoded}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors)), archiveEncoded: highWaterEncoded, auditIDFloor: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors))}, nil
 	case found && witnessCP.Seals < archiveCP.Seals:
 		// The archive is newer by seal order; only the raw comparison applies.
 	case found && witnessCP.ChainedEvents > archiveSigned && witnessCP.ChainedEvents-archiveSigned > gap:
 		gap, archiveEvents, reference, source = witnessCP.ChainedEvents-archiveSigned, archiveSigned, witnessCP.ChainedEvents, "the witness file "+absOrSame(witnessPath)
+		knownHead = headIDInt64(witnessCP.HeadID)
 	}
 	// The newest anchor under the archive's full seal list (an anchor under
 	// an earlier one is older by seal order and never gets here).
 	if anchors != nil && anchors.newest != nil {
 		if a := anchors.newest.cp; a.ChainedEvents > archiveSigned && a.ChainedEvents-archiveSigned > gap {
 			gap, archiveEvents, reference, source = a.ChainedEvents-archiveSigned, archiveSigned, a.ChainedEvents, "the anchor file "+anchors.newest.path
+			knownHead = headIDInt64(a.HeadID)
 		}
 	}
 	if gap == 0 {
@@ -1065,18 +1141,26 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		"user/credential access revoked since this backup was taken. Recording this override to the audit trail.\n",
 		archiveEvents, gap, reference, source)
 	printAnchorHints()
-	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveEncoded: highWaterEncoded}, nil
+	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveHead: archiveHead, knownHead: max(knownHead, archiveHead), archiveEncoded: highWaterEncoded, auditIDFloor: max(knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors))}, nil
 }
 
-// overrideGap is the gap an --allow-rollback override past a seal or past an
-// anchor under an unheld seal list records in the audit trail: the largest of
-// the destination database's own gap, the distance from the archive's head to
-// the newest head the host's witness or the anchor directories know, and 1.
-// Certified event counts cannot be subtracted across an accepted loss (it
-// lowers them), so the distance is taken in head ids, which only grow. A
-// witness or anchor under fewer seals than the archive is older than it and
-// contributes nothing beyond what its smaller head id already does.
-func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
+// rollbackOverrideEventText is the admin.restore_rollback_override audit event
+// text. It names the newest known head only when that head is newer than the
+// archive's; otherwise the archive is behind by seal order alone (an audit
+// loss acceptance it predates), and the event says so instead.
+func rollbackOverrideEventText(c rollbackCheckOutcome) string {
+	const undone = "--allow-rollback was used -- any user/credential revocation recorded after that point is undone by this restore"
+	if c.knownHead > c.archiveHead {
+		return fmt.Sprintf("restored a backup behind this host's last known state, which reaches through audit event #%d (archive head #%d); %s",
+			c.knownHead, c.archiveHead, undone)
+	}
+	return fmt.Sprintf("restored a backup behind this host's last known state by seal order (an audit loss acceptance this backup predates; archive head #%d); %s",
+		c.archiveHead, undone)
+}
+
+// newestKnownHeadID is the newest audit head id among the archive, the host's
+// witness and the anchors (an anchor under an unheld seal list included).
+func newestKnownHeadID(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) uint64 {
 	newest := archiveCP.HeadID
 	if witnessFound && witnessCP != nil {
 		newest = max(newest, witnessCP.HeadID)
@@ -1088,6 +1172,31 @@ func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnes
 			}
 		}
 	}
+	return newest
+}
+
+func newestKnownHead(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
+	return headIDInt64(newestKnownHeadID(archiveCP, witnessCP, witnessFound, anchors))
+}
+
+// headIDInt64 is an audit head id as an int64, clamped at math.MaxInt64.
+func headIDInt64(id uint64) int64 {
+	if id > uint64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(id)
+}
+
+// overrideGap is the gap an --allow-rollback override past a seal or past an
+// anchor under an unheld seal list records in the audit trail: the largest of
+// the destination database's own gap, the distance from the archive's head to
+// the newest head the host's witness or the anchor directories know, and 1.
+// Certified event counts cannot be subtracted across an accepted loss (it
+// lowers them), so the distance is taken in head ids, which only grow. A
+// witness or anchor under fewer seals than the archive is older than it and
+// contributes nothing beyond what its smaller head id already does.
+func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
+	newest := newestKnownHeadID(archiveCP, witnessCP, witnessFound, anchors)
 	if d := newest - archiveCP.HeadID; d > uint64(math.MaxInt64) {
 		gap = math.MaxInt64
 	} else {
@@ -1105,9 +1214,9 @@ func overrideGap(gap int64, archiveCP, witnessCP *auditverify.Checkpoint, witnes
 // no checkpoint-interval delay, since it is read immediately before this
 // exact database would be overwritten.
 // rollbackBookkeepingEventTypes are audit events the admin tool itself writes
-// around a backup; they never represent a revocation or any access change,
+// around a backup or a refused restore; they never represent a revocation or any access change,
 // so they do not make a destination "newer" than an archive.
-var rollbackBookkeepingEventTypes = []string{"admin.backup_created"}
+var rollbackBookkeepingEventTypes = []string{"admin.backup_created", restoreRefusedEvent}
 
 // destinationEventsNewerThan counts audit events in the existing destination
 // database with id > archiveHead, excluding rollbackBookkeepingEventTypes.

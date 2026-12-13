@@ -95,8 +95,8 @@ func (c *KeyorixCore) resolveLoginIdentityBeforeMint(ctx context.Context, userID
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: login identity read for user %d panicked after the credential matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			identity, err = UserIdentity{}, fmt.Errorf("%w: user %d: identity read panicked: %v", ErrLoginIdentityUnavailable, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			identity, err = UserIdentity{}, fmt.Errorf("%w: user %d: identity read panicked: %v", ErrLoginIdentityUnavailable, userID, panicText(r))
 		}
 	}()
 	identity, err = c.GetUserIdentity(ctx, userID)
@@ -347,7 +347,8 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 			fmt.Sprintf("user %s registered passkey %q", wu.user.Username, name))
 		return nil
 	}); err != nil {
-		return nil, err
+		// The passkey may have committed with the acknowledgement lost: retry, not 400.
+		return nil, commitOutcomeUnknown(err)
 	}
 	if firstEnrol {
 		// Committed: evict the purged sessions from the auth cache, so they stop
@@ -444,7 +445,7 @@ func (c *KeyorixCore) DeleteWebAuthnCredential(ctx context.Context, userID, id u
 			continue
 		}
 		if err != nil {
-			return err
+			return commitOutcomeUnknown(err)
 		}
 		break
 	}
@@ -725,6 +726,14 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	if err := c.checkWebAuthnAccountGates(wu); err != nil {
 		return nil, nil, UserIdentity{}, nil, err
 	}
+	// No local login for an SSO-linked non-admin (sso_local_login.go), as in
+	// VerifyMFACredentials. Before the assertion is evaluated, so a failure to
+	// decide is not-evaluated.
+	if refused, rerr := c.ssoLocalLoginRefused(ctx, wu.user); rerr != nil {
+		return nil, nil, UserIdentity{}, nil, fmt.Errorf("%w: %w", ErrWebAuthnLoginNotEvaluated, rerr)
+	} else if refused {
+		return nil, nil, UserIdentity{}, nil, &localLoginSSOManagedError{}
+	}
 	cred, err := c.webauthnRP.ValidateLogin(wu.rpUser(), sd, parsed)
 	// #3048: the assertion has been evaluated, pass or fail; ValidateLogin makes
 	// no storage call, so every later storage call is post-verdict.
@@ -786,7 +795,7 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	// as a failed assertion, never a distinct 503 (the held slots stay counted). A
 	// panic in the insert is denied like its error (#3277, mintAuditedLoginSession).
 	uid := ch.UserID
-	session, err := c.mintAuditedLoginSession(ctx, ch.UserID, userAgent, ip, func(tgt auditTarget) {
+	session, err := c.mintAuditedSecondFactorSession(ctx, ch.UserID, userAgent, ip, func(tgt auditTarget) {
 		c.writeAuditEventFullOn(ctx, tgt, "webauthn.login_verified", &uid, nil, nil, ip,
 			fmt.Sprintf("user %s passed WebAuthn", wu.user.Username))
 	})
@@ -990,7 +999,7 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 	// mint failure (#5098). A panic in the insert is denied like its error
 	// (#3277, mintAuditedLoginSession).
 	uid := resolved.ID
-	session, err := c.mintAuditedLoginSession(ctx, resolved.ID, userAgent, ip, func(tgt auditTarget) {
+	session, err := c.mintAuditedSecondFactorSession(ctx, resolved.ID, userAgent, ip, func(tgt auditTarget) {
 		c.writeAuditEventFullOn(ctx, tgt, "webauthn.passwordless_login", &uid, nil, nil, ip,
 			fmt.Sprintf("user %s logged in passwordlessly via WebAuthn", resolved.Username))
 	})
@@ -1032,6 +1041,15 @@ func (c *KeyorixCore) checkPasswordlessAccountState(ctx context.Context, user *m
 	// (is_active=false) leaves AccountState="active", so both must be checked.
 	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return fmt.Errorf("account is not active")
+	}
+	// No local login for an SSO-linked non-admin (sso_local_login.go). This is
+	// the path a JIT account reaches without any password: a passkey enrolled
+	// while signed in through SSO. The assertion has verified, so a failure to
+	// decide is post-verdict (not counted on this path, as below).
+	if refused, err := c.ssoLocalLoginRefused(ctx, user); err != nil {
+		return fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
+	} else if refused {
+		return &localLoginSSOManagedError{}
 	}
 	// Honor an active per-account lockout even for a valid passkey (defense in depth).
 	// We deliberately do NOT feed failures into the lockout here — see the calling

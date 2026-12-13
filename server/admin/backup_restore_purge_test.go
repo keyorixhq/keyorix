@@ -136,6 +136,7 @@ func TestAdminBackupRestore_AfterSecretPurge_SQLite(t *testing.T) {
 	require.NoError(t, err)
 
 	seed := seedSecretWithEveryReference(t, st, srcDB)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "backup.tar.gz")
 	backupOutput = archivePath
@@ -183,6 +184,7 @@ func TestAdminBackupRestore_AfterSecretPurge_Postgres(t *testing.T) {
 	srcDB := pgAdminRawOpen(t, srcDSN)
 
 	seed := seedSecretWithEveryReference(t, st, srcDB)
+	serveFirstAuditTick(t, srcCfg)
 
 	archivePath := filepath.Join(t.TempDir(), "pg-backup.tar.gz")
 	backupOutput = archivePath

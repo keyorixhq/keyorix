@@ -1,0 +1,1 @@
+CORE-JIT-GRANT-INACTIVE-ACTOR	./internal/core	TestSuspendedActorRefusedAtEntryPoints	default-ci	pending	5293	AssignUserRoleWithExpiry and AssignGroupRoleWithExpiry refuse a suspended human actor with ErrPermissionDenied before any other storage call (subtests AssignUserRoleWithExpiry, AssignGroupRoleWithExpiry)

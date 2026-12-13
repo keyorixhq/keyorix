@@ -581,7 +581,7 @@ func (a *lastUsedCoalescer) writeChunk(ctx context.Context, chunk []lastUsedEntr
 func (a *lastUsedCoalescer) safeBatch(ctx context.Context, chunk []lastUsedEntry) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("last-used batch write panicked: %v", r)
+			err = fmt.Errorf("last-used batch write panicked: %v", panicText(r))
 		}
 	}()
 	return a.writeBatch(ctx, chunk)
@@ -594,8 +594,8 @@ func (a *lastUsedCoalescer) safeBatch(ctx context.Context, chunk []lastUsedEntry
 func (a *lastUsedCoalescer) safeWrite(ctx context.Context, k lastUsedKey, at time.Time) (panicked bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("last-used flush: write for kind %d id %d panicked, dropping it: %v", k.kind, k.id, r)
-			panicked, err = true, fmt.Errorf("last-used write panicked: %v", r)
+			log.Printf("last-used flush: write for kind %d id %d panicked, dropping it: %v", k.kind, k.id, panicText(r))
+			panicked, err = true, fmt.Errorf("last-used write panicked: %v", panicText(r))
 		}
 	}()
 	return false, a.write(ctx, k, at)

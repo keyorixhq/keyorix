@@ -128,19 +128,21 @@ func countFuncBodySelectorCalls(t *testing.T, file, funcName, calleeName string)
 // TestTimingEqualization_VerifyPasswordCredentials_DummyBcryptOnPreRealBcryptPaths
 // guards INV-CORE-password-login-timing-equalization for VerifyPasswordCredentials.
 //
-// Expected: 2 dummyBcryptHash references — one inside the if-block that handles
+// Expected: 3 dummyBcryptHash references — one inside the if-block that handles
 // a GetUserByUsername error (covers both "no such user" and "storage error", since
-// both return from that same block), and one inside the loginLocked if-block.
-// A count below 2 means at least one early-return path no longer spends the dummy
+// both return from that same block), one inside the loginLocked if-block, and
+// one inside the SSO admin-check storage-error block (ssoLocalLoginRefused).
+// A count below 3 means at least one early-return path no longer spends the dummy
 // bcrypt comparison and can be distinguished from a wrong-password response by
 // latency alone.
 func TestTimingEqualization_VerifyPasswordCredentials_DummyBcryptOnPreRealBcryptPaths(t *testing.T) {
 	t.Parallel()
 	const (
-		want = 2
-		desc = "VerifyPasswordCredentials needs 2 dummyBcryptHash.Load() calls: one in\n" +
-			"the user-not-found/storage-error block (line ~54) and one in the loginLocked\n" +
-			"block (line ~73). Each pre-real-bcrypt early-return path must cost the same as\n" +
+		want = 3
+		desc = "VerifyPasswordCredentials needs 3 dummyBcryptHash.Load() calls: one in\n" +
+			"the user-not-found/storage-error block (line ~54), one in the loginLocked\n" +
+			"block (line ~73) and one in the SSO admin-check storage-error block\n" +
+			"(line ~83). Each pre-real-bcrypt early-return path must cost the same as\n" +
 			"a wrong-password path to prevent account-enumeration timing side-channels.\n" +
 			"(INV-CORE-password-login-timing-equalization)"
 	)
@@ -290,7 +292,7 @@ func TestTimingEqualization_EveryPreCompareEarlyReturnSpendsDummy(t *testing.T) 
 		file, fn   string
 		wantBlocks int
 	}{
-		{"auth.go", "VerifyPasswordCredentials", 2},
+		{"auth.go", "VerifyPasswordCredentials", 3},
 		{"account.go", "verifyCurrentPassword", 1},
 	} {
 		t.Run(tc.fn, func(t *testing.T) {

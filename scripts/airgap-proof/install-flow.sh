@@ -56,7 +56,9 @@ secret=$(printf '%s\n' "$enroll" | sed -n 's/^  \([A-Z2-7]\{16,\}\)$/\1/p' | hea
 python3 -I "$W/tools/totp.py" "$secret" >"$HOME_DIR/code.txt"
 x env KEYORIX_PASSWORD_FILE="$DIR/secrets/admin_password" sh -c 'cd "$1" && ./bin/keyorix mfa activate < "$2"' sh "$DIR" "$HOME_DIR/code.txt"
 x sh "$DOCS/docs/install/offline-install.sh" finish --dir "$DIR"
+# Without a terminal rotate needs a destination for the key: a sheet outside the install directory,
+# deleted as soon as rotate returns.
 dbenv=()
 [ -z "$DSN" ] || dbenv=(KEYORIX_DB_PASSWORD_FILE=secrets/db_password)
-x env KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password ${dbenv[@]+"${dbenv[@]}"} sh -c 'cd "$1" && ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml >/dev/null && echo "recovery key generated, not kept: throwaway instance"' sh "$DIR"
+x env KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password ${dbenv[@]+"${dbenv[@]}"} sh -c 'cd "$1" && rm -f "$2" && ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml --recovery-key-file "$2" >/dev/null && rm -f "$2" && echo "recovery key generated, not kept: throwaway instance"' sh "$DIR" "$HOME_DIR/recovery-sheet.txt"
 x env KEYORIX_RECOVERY_KEY_DONE=1 sh "$DOCS/docs/install/offline-install.sh" finish --dir "$DIR"

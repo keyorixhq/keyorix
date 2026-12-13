@@ -77,6 +77,13 @@ func auditRetentionAnchorCanonicalV2(rowID uint, prevHash, entryHash string, pur
 	return fmt.Sprintf("retanchor-v2\x00%d\x00%s\x00%s\x00%d\x00%s", rowID, prevHash, entryHash, purged, keyVersion)
 }
 
+// auditRetentionAnchorCanonicalV3 is the signed byte string of a v3 anchor: a
+// v2 anchor bound to a deployment id (audit_deployment_binding.go). Its
+// "retanchor-v3" prefix keeps it apart from the v1 and v2 layouts.
+func auditRetentionAnchorCanonicalV3(deploymentID string, rowID uint, prevHash, entryHash string, purged int64, keyVersion string) string {
+	return fmt.Sprintf("retanchor-v3\x00%s\x00%d\x00%s\x00%s\x00%d\x00%s", deploymentID, rowID, prevHash, entryHash, purged, keyVersion)
+}
+
 // signRetentionAnchorWithVersion computes the HMAC over the anchor fields under
 // the given key_version label (not necessarily the current one — see
 // loadAuditRetentionAnchor, which recomputes under a STORED key_version purely
@@ -100,6 +107,14 @@ func (c *KeyorixCore) signRetentionAnchorV2WithVersion(rowID uint, prevHash, ent
 // key/version.
 func (c *KeyorixCore) signRetentionAnchorV2(rowID uint, prevHash, entryHash string, purged int64) string {
 	return c.signRetentionAnchorV2WithVersion(rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion)
+}
+
+// signRetentionAnchorV3WithVersion is the v3 counterpart of
+// signRetentionAnchorV2WithVersion.
+func (c *KeyorixCore) signRetentionAnchorV3WithVersion(deploymentID string, rowID uint, prevHash, entryHash string, purged int64, keyVersion string) string {
+	mac := hmac.New(sha256.New, c.auditCkptKey)
+	mac.Write([]byte(auditRetentionAnchorCanonicalV3(deploymentID, rowID, prevHash, entryHash, purged, keyVersion)))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // auditRetentionAnchorValue serializes a v1 (pre-#3257, no purged count)
@@ -130,9 +145,25 @@ func auditRetentionAnchorValueV2(rowID uint, prevHash, entryHash string, purged 
 	}, auditRetentionAnchorSep)
 }
 
+// auditRetentionAnchorValueV3 serializes a v3 retention anchor: "v3", the
+// deployment id, then the v2 fields.
+func auditRetentionAnchorValueV3(deploymentID string, rowID uint, prevHash, entryHash string, purged int64, keyVersion, sig string) string {
+	return strings.Join([]string{
+		"v3",
+		deploymentID,
+		strconv.FormatUint(uint64(rowID), 10),
+		prevHash,
+		entryHash,
+		strconv.FormatInt(purged, 10),
+		keyVersion,
+		sig,
+	}, auditRetentionAnchorSep)
+}
+
 // storedRetentionAnchor is a parsed, NOT yet authenticated anchor value.
 type storedRetentionAnchor struct {
-	layout     string // "v1" or "v2"
+	layout     string // "v1", "v2" or "v3"
+	deployment string // v3 only
 	rowID      uint
 	prevHash   string
 	entryHash  string
@@ -141,11 +172,18 @@ type storedRetentionAnchor struct {
 	sig        string
 }
 
-// parseAuditRetentionAnchor parses a stored value (v1 or v2 layout) back into
-// its fields. ok is false on any malformed value (treated as "no anchor"),
-// including a negative purged count.
+// parseAuditRetentionAnchor parses a stored value (v1, v2 or v3 layout) back
+// into its fields. ok is false on any malformed value (treated as "no
+// anchor"), including a negative purged count or an invalid deployment id.
 func parseAuditRetentionAnchor(val string) (a storedRetentionAnchor, ok bool) {
 	parts := strings.Split(val, auditRetentionAnchorSep)
+	var dep string
+	if len(parts) == 8 && parts[0] == "v3" {
+		if dep = parts[1]; !validAuditDeploymentID(dep) {
+			return storedRetentionAnchor{}, false
+		}
+		parts = append([]string{"v2"}, parts[2:]...)
+	}
 	switch {
 	case len(parts) == 6 && parts[0] == "v1":
 		a = storedRetentionAnchor{layout: "v1", prevHash: parts[2], entryHash: parts[3], keyVersion: parts[4], sig: parts[5]}
@@ -163,14 +201,20 @@ func parseAuditRetentionAnchor(val string) (a storedRetentionAnchor, ok bool) {
 		return storedRetentionAnchor{}, false
 	}
 	a.rowID = uint(id)
+	if dep != "" {
+		a.layout, a.deployment = "v3", dep
+	}
 	return a, true
 }
 
 // expectedRetentionAnchorSig recomputes the signature a's own layout calls
 // for, under a's stored key_version.
 func (c *KeyorixCore) expectedRetentionAnchorSig(a storedRetentionAnchor) string {
-	if a.layout == "v1" {
+	switch a.layout {
+	case "v1":
 		return c.signRetentionAnchorWithVersion(a.rowID, a.prevHash, a.entryHash, a.keyVersion)
+	case "v3":
+		return c.signRetentionAnchorV3WithVersion(a.deployment, a.rowID, a.prevHash, a.entryHash, a.purged, a.keyVersion)
 	}
 	return c.signRetentionAnchorV2WithVersion(a.rowID, a.prevHash, a.entryHash, a.purged, a.keyVersion)
 }
@@ -190,6 +234,10 @@ func (c *KeyorixCore) persistAuditRetentionAnchor(ctx context.Context, tx storag
 	if !c.AuditCheckpointsAvailable() {
 		log.Printf("audit retention: purge reached into the chained region but no checkpoint signing key is configured — the audit chain will not verify past this purge until encryption is enabled and a subsequent purge re-anchors it")
 		return nil
+	}
+	if dep := c.sealBinding().DeploymentID; dep != "" {
+		sig := c.signRetentionAnchorV3WithVersion(dep, rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion)
+		return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, auditRetentionAnchorValueV3(dep, rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion, sig))
 	}
 	sig := c.signRetentionAnchorV2(rowID, prevHash, entryHash, purged)
 	val := auditRetentionAnchorValueV2(rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion, sig)
@@ -238,6 +286,13 @@ func (c *KeyorixCore) loadAuditRetentionAnchorFrom(ctx context.Context, st stora
 		} else {
 			log.Printf("audit retention anchor is signed under a superseded key version %q — ignoring it (a KEK-provider migration likely occurred; a fresh retention purge re-anchors it under the current key)", a.keyVersion)
 		}
+		return nil, nil
+	}
+	if dep := c.sealBinding().DeploymentID; a.deployment != dep {
+		// Signed with this key, but for another deployment (or this one
+		// before or after binding): never a seed point here.
+		log.Printf("SECURITY: audit retention anchor is bound to deployment %q, this server to %q — ignoring it (an anchor of another deployment that shares the key files)",
+			fingerprintOrNone(a.deployment), fingerprintOrNone(dep))
 		return nil, nil
 	}
 	return &storage.AuditChainAnchor{RowID: a.rowID, PrevHash: a.prevHash, EntryHash: a.entryHash, PurgedEvents: a.purged}, nil

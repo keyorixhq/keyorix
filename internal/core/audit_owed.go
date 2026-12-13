@@ -252,7 +252,7 @@ func (c *KeyorixCore) queueOwedRowsLate(ctx context.Context, rows []owedAuditEnt
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = fmt.Errorf("panic queueing owed audit events: %v", r)
+				err = fmt.Errorf("panic queueing owed audit events: %v", panicText(r))
 			}
 		}()
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), owedAuditWait)
@@ -325,8 +325,8 @@ func (c *KeyorixCore) recordOwedOn(ctx context.Context, tgt auditTarget, event *
 	s := tgt.sink
 	defer func() {
 		if r := recover(); r != nil {
-			logAuditEmitPanic(ctx, event, r)
-			s.failOwed(fmt.Errorf("panic recording owed audit event: %v", r))
+			logAuditEmitPanic(ctx, event, panicText(r))
+			s.failOwed(fmt.Errorf("panic recording owed audit event: %v", panicText(r)))
 			persisted = false
 		}
 	}()
@@ -368,7 +368,7 @@ func (c *KeyorixCore) writeOwedAudit(ctx context.Context, pendingID uint, event 
 	defer func() {
 		if r := recover(); r != nil {
 			ok = false
-			log.Printf("SECURITY: panic settling owed audit event %q (pending %d): %v", event.EventType, pendingID, r)
+			log.Printf("SECURITY: panic settling owed audit event %q (pending %d): %v", event.EventType, pendingID, panicText(r))
 		}
 	}()
 	// A row with no pending record (the collect-only fallback: the record could not be
@@ -418,7 +418,7 @@ func (c *KeyorixCore) writeOwedAudit(ctx context.Context, pendingID uint, event 
 func (c *KeyorixCore) queueOwedAuditLate(ctx context.Context, eventType string, encoded []byte) (id uint, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panic queueing owed audit event: %v", r)
+			err = fmt.Errorf("panic queueing owed audit event: %v", panicText(r))
 		}
 	}()
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), owedAuditWait)
@@ -442,7 +442,7 @@ func (c *KeyorixCore) queueOwedAuditLate(ctx context.Context, eventType string, 
 func (c *KeyorixCore) appendOwedAudit(ctx context.Context, pendingID, breakGlassActivationID uint, event *models.AuditEvent) (wrote bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panic writing owed audit event: %v", r)
+			err = fmt.Errorf("panic writing owed audit event: %v", panicText(r))
 		}
 	}()
 	sink := &auditForwardSink{}

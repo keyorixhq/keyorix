@@ -114,10 +114,11 @@ appropriate; ISO 27001 Annex A 5.17 (authentication information), 8.5 (secure
 authentication).
 
 **Keyorix provides:**
-- **Short-lived session tokens** with a configurable access TTL and a hard
-  **absolute lifetime ceiling** that refresh cannot extend; `/auth/refresh`
-  rotates the token and refuses past the ceiling. Active sessions are listable
-  and individually revocable.
+- **Session tokens** with a configurable access TTL (default 24 h) and an
+  optional absolute lifetime ceiling (`absolute_ttl`, off by default) that
+  refresh cannot extend; `/auth/refresh` rotates the token and, when a ceiling is
+  set, refuses past it. Without a ceiling a session can be refreshed
+  indefinitely. Active sessions are listable and individually revocable.
 - **Password policy** — configurable minimum length, character-class complexity,
   reject-personal-info, reject-common-passwords (offline denylist), password
   history (no-reuse), and max-age expiry.
@@ -170,8 +171,11 @@ functions; NIS2 supply-chain security (Art. 21(2)(d)); ISO 27001 Annex A 5.19–
 27001 Annex A 8.10 (information deletion), 5.33 (protection of records).
 
 **Keyorix provides:**
-- **Operator-controlled, uncapped retention** — audit history lives in your
-  PostgreSQL; Keyorix imposes no retention limit and no retention paywall.
+- **Operator-controlled, uncapped retention** — audit history lives in your own
+  database (SQLite by default, PostgreSQL when configured); Keyorix imposes no
+  retention limit and no retention paywall, and purges audit events only when
+  an administrator runs the explicit purge
+  ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md) §5).
 - **Soft delete + restore** — users (and projects/environments) are soft-deleted
   and restorable, preserving audit and ownership history rather than hard-erasing
   it.
@@ -190,7 +194,7 @@ wired and opt-in: `purge.enabled`, default off; it skips while a legal hold appl
 | Logging & audit | 21(2) | detection/records | A.8.15–8.16 | Shipped |
 | Authentication & sessions | 21(2)(j) | — | A.5.17, 8.5 | Shipped (incl. TOTP MFA + WebAuthn/passkeys) |
 | ICT third-party / continuity | 21(2)(d) | third-party risk | A.5.19–5.23 | Shipped |
-| Retention & disposal | 21(2) | record-keeping | A.8.10, 5.33 | Shipped (purge roadmap) |
+| Retention & disposal | 21(2) | record-keeping | A.8.10, 5.33 | Shipped (purge of soft-deleted records is opt-in) |
 
 *This matrix is an informational mapping, not a certification. See the disclaimer
 in [`README.md`](./README.md).*

@@ -316,3 +316,74 @@ GET route discloses nothing to such a caller, including just after its last
 grant is revoked. They check what is disclosed, not which code a gated route
 returns, so a route that hides a gated read behind an empty 200 would not fail
 them.
+
+## Exception: project access requests
+
+**Status: Accepted exception (Andrei, 2026-12-11).** Ask `fix-authz-tails-1-f096`,
+finding F-096-1 of FIX-AUTHZ-TAILS-1. This section adds an exception; it
+replaces nothing in the Accepted text above.
+
+### What the route does
+
+`POST /api/v1/projects/{id}/access-requests`
+(`CatalogHandler.CreateAccessRequest`, `server/http/handlers/invitations.go`;
+core: `RequestProjectAccess`, `internal/core/invitations.go`) is deliberately
+open to any authenticated user, because it is how a user asks for access they
+do not have. It has no permission gate in `server/http/router.go`, so it never
+reaches `handleScopeResolutionError`. It answers:
+
+- **404** when the project does not exist or is soft-deleted;
+- **201** with `{"access_request": …}` for a live project, whether or not the
+  caller is a member of it;
+- **409** on a repeat request, for a live project only.
+
+So the status code tells any authenticated caller whether a project id exists.
+That is the oracle the convention above exists to close, and this route does
+not close it.
+
+### Exposure, stated plainly
+
+- **Only existence leaks.** Project ids are sequential `uint` values
+  (`Project.ID`, `internal/storage/models/models.go`), so enumerating them is
+  cheap. A probe learns that an id is live; it learns no name, content or
+  membership.
+- **Each probe of a live project has side effects.** It creates a pending
+  access request that project admins can see, writes an `access_request.created`
+  audit row, and sends an admin notification. A caller who walks the id range
+  can therefore flood the admins of every live project. The only brake today
+  is the duplicate-pending check, which allows one pending project-role request
+  per (user, project) pair, so the flood is bounded per pair and not per user.
+- **The secret route is not affected.** `POST /api/v1/secret-access-requests`
+  already answers a secret the caller cannot see and a nonexistent one
+  identically (`TestCreateSecretAccessRequest_NoExistenceOracle`,
+  `server/http/handlers/secret_access_requests_test.go`).
+
+### Why this is accepted for now
+
+There are no customers yet, so no tenant exists whose project ids could be
+probed by another. The alternatives were weighed on 2026-12-11 and rejected:
+
+- **(b) Accept the request and drop it when the project is missing.** Still
+  leaks. The 201 body carries the request id (the CLI prints it), a repeat
+  request answers 409 only for a live project, and withdraw-by-id
+  (`POST …/access-requests/{requestId}/withdraw`) answers differently for a
+  real request than for a dropped one. Storing a row for a missing project
+  instead is worse: a project later created with that id would inherit the
+  pending request (the F-GRANT-1 class), and rows would grow without bound.
+- **(c) A uniform `202` for both cases, with no request id.** It closes the
+  oracle, but it changes the API contract, and every caller must change with it,
+  including `cli/`, which is owned by CLI-UX-2. It is the right shape if the
+  route is hardened, and is kept as the open decision below.
+
+### Exit condition
+
+Revisit **before GA**. Backlog item `ACCESS-REQUEST-RATE-LIMIT-1` covers:
+
+1. a per-user and a per-project limit on access requests, which bounds the
+   flood described above whether or not the oracle is closed;
+2. the decision between keeping this exception and moving to (c), taken with
+   CLI-UX-2 so the CLI changes in the same release.
+
+Until then this route is a named exception to Convention A, and the Guard
+section's route enumeration must list it as an explicit, individually
+justified exception (the second bucket) rather than as a violation.

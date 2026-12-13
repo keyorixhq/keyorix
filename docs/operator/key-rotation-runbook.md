@@ -272,6 +272,15 @@ The command prints each step. If the command is interrupted after the key files 
 server finishes the transition at its next start. A recorded break or discontinuity is
 carried over, not cleared.
 
+With `audit.anchor_publication.dir` set, the command then publishes that fresh checkpoint
+into the directory ("Published the checkpoint signed under the new key to ...", ADR-127
+§5.5). The anchors already there are of the old key epoch: online they are listed, not
+counted, so without this one a server on the new key would find no anchor it can use. When
+the publication fails, the command prints a `WARNING` and the key change stands; `admin
+validate` then reports "the newest audit checkpoint ... is not published in ..." until an
+anchor of it is in the directory. Fix the directory and start the server: its start
+publishes the newest checkpoint.
+
 - Online, `keyorix audit verify` reads `VALID` straight after an honest rotation. Check it:
 
   ```bash

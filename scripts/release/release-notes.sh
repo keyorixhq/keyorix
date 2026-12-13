@@ -17,6 +17,8 @@
 #            author-written file silently), else the GitHub-generated notes, cut at a line boundary
 #            so the body, including the trailing "Full list: <compare URL>" line, stays under
 #            RELNOTES_TARGET characters (default 100000).
+# Pre-1.0 (ADR-067): a final tag below v1.0.0 starts with the fixed notice that no support period is
+# declared and that the tag is a development tag; the notice counts against the length limits.
 # Characters, not bytes. Test hooks: RELNOTES_GENERATED_FILE replaces the `gh api` call,
 # RELNOTES_DOCS_DIR replaces docs/releases.
 set -euo pipefail
@@ -60,12 +62,28 @@ case "$TAG" in
 esac
 
 OUT="$(mktemp)"
-trap 'rm -f "$OUT" "$OUT.cut"' EXIT
+NOTICE="$(mktemp)"
+trap 'rm -f "$OUT" "$OUT.cut" "$NOTICE"' EXIT
+
+# ADR-067 decision 1 and the "Pre-1.0" row: every pre-1.0 release states that it is a development tag
+# and declares no support period. Empty file for v1.0.0 and later.
+case "$TAG" in
+v0.*)
+    cat >"$NOTICE" <<NOTICE_EOF
+> **Pre-1.0 release (ADR-067).** No support period is declared for $TAG: it is a development tag, not a
+> designated release, and carries no Declaration of Conformity, no CE marking and no signed update bundle.
+> Fixes ship in the next release; they are not backported. See [SUPPORT.md](https://github.com/$REPO/blob/$TAG/SUPPORT.md).
+
+NOTICE_EOF
+    ;;
+esac
+NOTICE_LEN="$(chars "$NOTICE")"
+NOTICE_LEN="${NOTICE_LEN:-0}" # perl prints nothing for an empty file
 
 if [ -f "$DOCS_DIR/$TAG.md" ]; then
-    cp "$DOCS_DIR/$TAG.md" "$OUT"
+    cat "$NOTICE" "$DOCS_DIR/$TAG.md" >"$OUT"
     n="$(chars "$OUT")"
-    [ "$n" -lt "$HARD_LIMIT" ] || die "$DOCS_DIR/$TAG.md is $n characters; GitHub allows at most $HARD_LIMIT"
+    [ "$n" -lt "$HARD_LIMIT" ] || die "$DOCS_DIR/$TAG.md with the pre-1.0 notice is $n characters; GitHub allows at most $HARD_LIMIT"
     cat "$OUT"
     exit 0
 fi
@@ -81,9 +99,10 @@ fi
 [ -s "$OUT" ] || die "generated notes for $TAG are empty"
 
 FOOTER="Full list: $COMPARE"
+TARGET=$((TARGET - NOTICE_LEN))
 n="$(chars "$OUT")"
 if [ "$n" -lt "$TARGET" ]; then
-    cat "$OUT"
+    cat "$NOTICE" "$OUT"
     exit 0
 fi
 
@@ -102,5 +121,5 @@ perl -CSD -e '
 ' "$TARGET" "$FOOTER" <"$OUT" >"$OUT.cut"
 mv "$OUT.cut" "$OUT"
 n="$(chars "$OUT")"
-[ "$n" -lt "$HARD_LIMIT" ] || die "body is still $n characters after cutting"
-cat "$OUT"
+[ "$((n + NOTICE_LEN))" -lt "$HARD_LIMIT" ] || die "body is still $n characters after cutting"
+cat "$NOTICE" "$OUT"

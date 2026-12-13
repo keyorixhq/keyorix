@@ -1,0 +1,1 @@
+TestRecoveredValueIsRenderedOnOneLine	internal/core/guards	#5324	new repo-wide scan (every core-family file): a recover() result is rendered through panicText, never with a bare %v/%s/%+v (SEC-LOG-PANIC-1); report-only until its first green nightly on main

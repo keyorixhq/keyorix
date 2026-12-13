@@ -49,6 +49,7 @@ type raEnv struct {
 	dstDir     string
 	dstCfgPath string
 	dstDSN     string // postgres only
+	srcDSN     string // postgres only
 	dbPath     string // sqlite only
 }
 
@@ -73,7 +74,7 @@ func raSetup(t *testing.T, backend, srcDSN, dstDSN string) *raEnv {
 	t.Setenv("KEYORIX_MASTER_PASSWORD", raPassphrase)
 	restoreMaxEntryBytes, restoreMaxTotalBytes = 0, 0
 
-	e := &raEnv{backend: backend, srcDir: t.TempDir(), dstDir: t.TempDir(), dstDSN: dstDSN}
+	e := &raEnv{backend: backend, srcDir: t.TempDir(), dstDir: t.TempDir(), dstDSN: dstDSN, srcDSN: srcDSN}
 	chdirTest(t, e.srcDir)
 	svc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}, e.srcDir)
 	require.NoError(t, svc.Initialize(raPassphrase))

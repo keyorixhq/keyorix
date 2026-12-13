@@ -1,9 +1,9 @@
 diff --git a/internal/connect/vault.go b/internal/connect/vault.go
-index a589ab7686..f0d85fbe36 100644
+index a89275b7c..73a5b909f 100644
 --- a/internal/connect/vault.go
 +++ b/internal/connect/vault.go
 @@ -212,7 +212,7 @@ func (c *VaultConnector) resolveKVMountVersion(ctx context.Context, safeRef stri
- 		return 0, fmt.Errorf("vault: mount-info lookup failed: %w", netutil.RedactErrorURLs(err))
+ 		return 0, fmt.Errorf("vault: mount-info lookup failed: %w", netutil.SafeTransportError(err))
  	}
  	defer func() { _ = resp.Body.Close() }()
 -	if resp.StatusCode != http.StatusOK {

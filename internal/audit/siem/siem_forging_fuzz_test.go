@@ -47,6 +47,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,14 +86,18 @@ func FuzzSIEMEventJSONForging(f *testing.F) {
 	add("", "", "", "")
 	add("unicode    line sep", "1.1.1.1", "user", "e")
 
-	// The real spool and the real request builder, so the bytes under test are the
-	// ones production writes and sends. A delivery that always fails keeps every
-	// record in the file; the replay interval is far beyond the run.
-	sp, err := newSpool(f.TempDir(), time.Hour, func(context.Context, *models.AuditEvent) error { return errors.New("held") })
-	if err != nil {
-		f.Fatal(err)
+	// The real spool.add and the real request builder, so the bytes under test are
+	// the ones production writes and sends. The spool is built without newSpool: its
+	// loop goroutine replays the file once at start, and that replay rewrites or
+	// removes the file under the fuzz body (a previous record reappears, or the
+	// record vanishes). Nothing here needs replay, so no goroutine is started.
+	sp := &spool{
+		path:        filepath.Join(f.TempDir(), spoolFileName),
+		maxBytes:    defaultSpoolMaxBytes,
+		deliverOnce: func(context.Context, *models.AuditEvent) error { return errors.New("held") },
+		stop:        make(chan struct{}),
+		done:        make(chan struct{}),
 	}
-	f.Cleanup(sp.close)
 	fwd := func(p Provider) *Forwarder {
 		return &Forwarder{cfg: Config{Provider: p, Endpoint: "http://siem.invalid/in", Token: "tok"}}
 	}

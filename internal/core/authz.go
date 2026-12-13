@@ -71,6 +71,21 @@ func patRestrictionFromContext(ctx context.Context) *PATRestriction {
 	return r
 }
 
+type callingPATCtxKey struct{}
+
+// WithCallingPAT records the row id of the PAT that authenticated this request.
+// The HTTP auth middleware sets it for PAT-authenticated requests; CreateOwnPAT
+// reads it to link a minted PAT to its parent (F-042-1).
+func WithCallingPAT(ctx context.Context, patID uint) context.Context {
+	return context.WithValue(ctx, callingPATCtxKey{}, patID)
+}
+
+// callingPATFromContext returns the authenticating PAT's id, or 0 if none.
+func callingPATFromContext(ctx context.Context) uint {
+	id, _ := ctx.Value(callingPATCtxKey{}).(uint)
+	return id
+}
+
 // sessionAuthCtxKey is the unexported context key carrying whether the request
 // authenticated via a genuine interactive session token.
 type sessionAuthCtxKey struct{}
@@ -781,18 +796,6 @@ func (c *KeyorixCore) requireActorHoldsTargetPermissions(ctx context.Context, ac
 	return nil
 }
 
-// RequireMachinePrivilegeCeiling is requireMachinePrivilegeCeiling's exported
-// form, originally for callers outside internal/core that needed the SAME
-// MACH-001 check IssueMachineToken already runs — CreateMachineIdentityCredentialProxy
-// and CreateMachineIdentityProxy, both since deleted along with the rest of the
-// RemoteStorage-sync proxy tree (ADR-108 Phase 6, #2162/#2171). Zero non-test
-// callers remain today -- another candidate for the same follow-up cleanup
-// pass as the plaintextValue/plaintextPassword variadics in
-// internal/core/storage/interface.go, not removed here.
-func (c *KeyorixCore) RequireMachinePrivilegeCeiling(ctx context.Context, actorType string, principalID, projectID, machineID uint) error {
-	return c.requireMachinePrivilegeCeiling(ctx, actorType, principalID, projectID, machineID)
-}
-
 // requireEqualOrGreaterAdminAuthority refuses when targetID holds, at any scope
 // (global OR project-scoped, direct OR group-inherited), a permission actorID
 // does not ALSO effectively hold at that same scope. Unlike the single-scope
@@ -1193,7 +1196,7 @@ func (c *KeyorixCore) requireGranterHoldsRolePermissions(ctx context.Context, ac
 	// see that call site's own comment for why the roles.assign baseline does
 	// not apply there.
 	if ok, aerr := checkGranterHoldsPermission(ctx, c, actorID, "roles.assign", scope, actorIsMachine, isSelfMachineGrant, selfMachineID); aerr != nil {
-		return fmt.Errorf("failed to resolve actor authority: %w", aerr)
+		return grantCeilingReadFault("failed to resolve actor authority", aerr)
 	} else if !ok {
 		return permissionDeniedf("cannot grant this role: you do not hold permission %q yourself", "roles.assign")
 	}
@@ -1224,14 +1227,14 @@ func (c *KeyorixCore) requireGranterHoldsRolePermissionsNoBaseline(ctx context.C
 	}
 	perms, err := c.storage.GetRolePermissions(ctx, roleID)
 	if err != nil {
-		return fmt.Errorf("failed to resolve role permissions: %w", err)
+		return grantCeilingReadFault("failed to resolve role permissions", err)
 	}
 	// A /system relay never grants an admin-tier role on the strength of the
 	// relaying credential's own authority -- see WithSystemProxyMachineGranter.
 	if isSelfMachineGrant && isSystemProxyRelayGrant(ctx) {
 		role, rerr := c.storage.GetRole(ctx, roleID)
 		if rerr != nil {
-			return fmt.Errorf("failed to resolve role: %w", rerr)
+			return grantCeilingReadFault("failed to resolve role", rerr)
 		}
 		if isAdminRoleName(role.Name) || roleIsAdminTier(perms) {
 			return permissionDeniedf("cannot grant this role: an admin-tier role cannot be granted through a /system relay credential")
@@ -1240,13 +1243,25 @@ func (c *KeyorixCore) requireGranterHoldsRolePermissionsNoBaseline(ctx context.C
 	for _, p := range perms {
 		ok, aerr := checkGranterHoldsPermission(ctx, c, actorID, p.Name, scope, actorIsMachine, isSelfMachineGrant, selfMachineID)
 		if aerr != nil {
-			return fmt.Errorf("failed to resolve actor authority: %w", aerr)
+			return grantCeilingReadFault("failed to resolve actor authority", aerr)
 		}
 		if !ok {
 			return permissionDeniedf("cannot grant this role: you do not hold permission %q yourself", p.Name)
 		}
 	}
 	return nil
+}
+
+// grantCeilingReadFault is a grant-ceiling read that FAILED, as opposed to a
+// refusal (permissionDeniedf): the actor was not judged, so nothing says the
+// retry would be refused. It is ErrStorageReadUnavailable (503 / Unavailable
+// where the transport maps it) and still unwraps to the cause (#3938). A
+// positive not-found stays what it was.
+func grantCeilingReadFault(what string, err error) error {
+	if isPositiveNotFound(err) || errors.Is(err, ErrStorageReadUnavailable) {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return fmt.Errorf("%s: %w", what, &storageReadFault{cause: err})
 }
 
 // checkGranterHoldsPermission resolves whether the granting actor holds
@@ -1472,6 +1487,19 @@ func guardLastGlobalAdminGroupDeleteOn(ctx context.Context, st storage.Storage, 
 // authority via this one group. A group with no admin-tier grant at all is never
 // blocked, regardless of the install's overall admin count.
 func guardLastGlobalAdminMembershipOn(ctx context.Context, st storage.Storage, userID, groupID uint) error {
+	return guardLastGlobalAdminMembershipsOn(ctx, st, []uint{userID}, groupID)
+}
+
+// guardLastGlobalAdminMembershipsOn is guardLastGlobalAdminMembershipOn for a
+// removal of several members of groupID at once (one SCIM PATCH or PUT, #5308).
+// It excludes every removed member's derived authority via this group in ONE
+// resolution: checking each member on its own sees the others still in the
+// group, so a single request that removes every member of the last admin group
+// passed each per-member check and stranded the install.
+func guardLastGlobalAdminMembershipsOn(ctx context.Context, st storage.Storage, userIDs []uint, groupID uint) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
 	adminIDs, err := adminBypassRoleIDSetOn(ctx, st)
 	if err != nil {
 		return err // #2496: fail closed
@@ -1487,12 +1515,16 @@ func guardLastGlobalAdminMembershipOn(ctx context.Context, st storage.Storage, u
 		return nil // this group carries no admin-tier grant — irrelevant to the guard
 	}
 	holders, err := resolveGlobalAdminHoldersOn(ctx, st, adminIDs, assignments, nil, func(gID, uID uint) bool {
-		return gID == groupID && uID == userID
+		return gID == groupID && slices.Contains(userIDs, uID)
 	})
 	if err != nil {
 		return err
 	}
 	if len(holders) == 0 {
+		if len(userIDs) > 1 {
+			return fmt.Errorf("refusing to remove users %v from group %d: together they may be the install's last administrators via this group's role grant, and removing them would leave no install administrator at the global scope: %w", userIDs, groupID, storage.ErrWouldStrandLastAdmin)
+		}
+		userID := userIDs[0]
 		// Wraps storage.ErrWouldStrandLastAdmin -- the sentinel the direct-grant
 		// guard (RemoveGlobalAdminRoleGuarded) already returns -- so a caller can
 		// tell THIS refusal from a storage failure by errors.Is. SSO reconcile

@@ -1,0 +1,1 @@
+TestRoleCreateCallersSitBehindTheCeiling	internal/core/guards	#5390	new repo-wide scan (every non-test Go file outside web/docs/testdata for CreateRoleWithScope callers, plus the MATRIX.md row): X-C11 role-create ceiling lives in the transports (TEST-GUARDS-AUTHZ-1); report-only until its first green nightly on main

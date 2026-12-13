@@ -59,34 +59,33 @@ prefix names (see "How to read an entry"):
 | Exit | What refused | Log line starts with |
 |---|---|---|
 | 78 | Configuration that cannot be read or is refused | `Failed to load configuration:`, `Configuration is invalid:` |
-| 78 | Key, secret-file, SCIM-token and file-permission refusals; the master passphrase missing or wrong; a key consistency check; a KMS that answered "no" | `startup validation:`, `transport security:`, the refusal's own name, `failed to initialize core service:` |
+| 78 | Key, secret-file, SCIM-token and file-permission refusals; a relative key path used from another directory than the config's; the master passphrase missing or wrong; a key consistency check; a KMS that answered "no" | `startup validation:`, `transport security:`, `Refusing to start: storage.encryption.dek_path ... is relative`, the refusal's own name, `failed to initialize core service:` |
 | 78 | A database login the database refused; an undeclared transaction-mode pooler; a PostgreSQL `session_replication_role` other than `origin`; two live projects whose names fold to the same value (the `projects.name_folded` backfill) | the driver's error, `failed to initialize core service: failed to initialize storage:` |
 | 78 | A `KEYORIX_BOOTSTRAP_TOKEN` shorter than 32 characters | `failed to initialize core service: bootstrap token:` |
 | 75 | A KMS, its sign-in endpoint or a remote database that did not answer, or answered 5xx or throttling | `failed to connect to postgres:`, `connect to postgres for server-presence check:`, `startup validation:`, `failed to initialize core service:` |
 | 75 | The DEK lock is held by another process (a second server, or a rotation) | `failed to initialize core service: ... another process already holds the DEK lock` |
-| 1 | Everything else: a relative key path used from another directory than the config's, the FIPS self-test, logging or memory-hardening setup, a listener port in use, a Postgres connection that fails the TLS check or is closed during login, the server-presence lock held by an admin command, `single_writer` refusals, a lock lost while running | `Refusing to start:`, `Failed to set up logging`, `HTTP server error:`, `single_writer:` |
+| 1 | Everything else: the FIPS self-test, logging or memory-hardening setup, a listener port in use, a Postgres connection that fails the TLS check or is closed during login, the server-presence lock held by an admin command, `single_writer` refusals, a lock lost while running | `Refusing to start:`, `Failed to set up logging`, `HTTP server error:`, `single_writer:` |
 
-Three refusals do not follow their class, so check them before you automate on the status.
+Two refusals do not follow their class, so check them before you automate on the status.
 The DEK lock refusal is 75 although the hint line under it talks about a KMS or database:
 restarting after the other process exits is the right action, and under systemd the unit
-retries it. The relative key path refusal (`Refusing to start: storage.encryption.dek_path
-... is relative ...`) and the FIPS 140-only self-test refusal (`Refusing to start: fips140
-self-test failed on ...`) are operator fixes that exit 1 today, because `server/main.go` ends
-both with `log.Fatalf` and not with `bootFatal(operatorFix(...))`. A unit that stops on 78
-therefore keeps retrying them every `RestartSec` until the working directory or the paths are
-fixed (relative key path), or until the build or the `GODEBUG` setting is changed (FIPS).
+retries it. The FIPS 140-only self-test refusal (`Refusing to start: fips140 self-test failed
+on ...`) is an operator fix that exits 1 today, because `server/main.go` ends it with
+`log.Fatalf` and not with `bootFatal(operatorFix(...))`. A unit that stops on 78 therefore keeps
+retrying it every `RestartSec` until the build or the `GODEBUG` setting is changed.
 
-**Open decision (not made yet):** whether those two should exit 78 like the other
+**Open decision (not made yet):** whether the FIPS refusal should exit 78 like the other
 operator-fix refusals. This page describes what the code does now; if the decision is yes, the
-exit codes change in a separate code change and this paragraph and the matching entries in the
-status-1 row above are removed with it. Until then treat both as exit 1.
+exit code changes in a separate code change and this paragraph and the matching entry in the
+status-1 row above are removed with it. Until then treat it as exit 1.
 
 `keyorix-server admin <command>` exits 1 for a failure unless its entry says otherwise. The
 exceptions: the `session_replication_role` refusal exits 78 there as it does at boot (`admin
 migrate` and the other commands that open the database use the same check), `admin backup`
 exits 4 when a staging file refuses the backup, `admin check-admin-password` exits 2 for a
 rejected password, and `admin verify-audit` has its own documented verdict statuses (3 when
-the verification cannot run).
+the verification cannot run). `admin recovery-key rotate` exits 130 when a signal interrupts it
+before the key is stored (nothing was changed).
 
 ---
 
@@ -1038,14 +1037,14 @@ Real output (PostgreSQL, a server running on the database, `admin encryption rot
 
 ```
 WARNING: could not acquire this database's exclusive lock (another process holds this database (a live server, or another admin command) via postgres advisory lock 872342) — proceeding anyway because --force was given. A live server or another admin command may be concurrently using this database; this command is not protected against that race.
-Error: refusing to rotate the DEK: could not acquire this database's exclusive lock (another process holds this database (a live server, or another admin command) via postgres advisory lock 872342), and --force cannot override it for a DEK rotation on PostgreSQL: a replica on another host that is still running would commit rows under the old DEK after the sweep, and they become undecryptable once the old DEK is gone. Stop every server that uses this database (every replica, on every host), then retry without --force; a lock left by a dead connection is released when PostgreSQL closes it (emergency SQL: SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' AND objid = 872342; then, only for a connection that is not a live replica, SELECT pg_terminate_backend(<pid>))
+Error: refusing to rotate the DEK: could not acquire this database's exclusive lock (another process holds this database (a live server, or another admin command) via postgres advisory lock 872342), and --force cannot override it for a DEK rotation on PostgreSQL: a replica on another host that is still running would commit rows under the old DEK after the sweep, and they become undecryptable once the old DEK is gone. Stop every server that uses this database (every replica, on every host), then retry without --force; a lock left by a dead connection is released when PostgreSQL closes it (emergency SQL: SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND classid = 0 AND objid = 872342 AND objsubid = 1; then, only for a connection that is not a live replica, SELECT pg_terminate_backend(<pid>))
 ```
 
 With `storage.encryption.key_dir_lock: database` the command stops one step earlier, at the lock
 itself, with a message that ends the same way (real output):
 
 ```
-Error: could not acquire this database's exclusive lock (another process holds this database (a live server, or another admin command) via postgres advisory lock 872342), and --force cannot override it with storage.encryption.key_dir_lock: database: running replicas hold no key-directory lock, so this lock is what keeps admin commands away from them. Stop every replica first (scale to 0); a lock left by a dead connection is released when PostgreSQL closes it (emergency SQL: SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' AND objid = 872342; then, only for a connection that is not a live replica, SELECT pg_terminate_backend(<pid>))
+Error: could not acquire this database's exclusive lock (another process holds this database (a live server, or another admin command) via postgres advisory lock 872342), and --force cannot override it with storage.encryption.key_dir_lock: database: running replicas hold no key-directory lock, so this lock is what keeps admin commands away from them. Stop every replica first (scale to 0); a lock left by a dead connection is released when PostgreSQL closes it (emergency SQL: SELECT pid, granted, mode FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND classid = 0 AND objid = 872342 AND objsubid = 1; then, only for a connection that is not a live replica, SELECT pg_terminate_backend(<pid>))
 ```
 
 **Match:** `and --force cannot override it for a DEK rotation on PostgreSQL`, `and --force cannot override it with storage.encryption.key_dir_lock: database`
@@ -1260,6 +1259,28 @@ storage.database.insecure_audit_skip_reads: true is refused while the compliance
 
 The list of compliance profiles is empty in this release, so the refusal cannot occur yet.
 Listed so it is not a surprise when the first profile ships.
+
+### Audit anchor directory missing or unreadable — from code
+
+```
+audit.anchor_publication.dir <dir> cannot be used: <cause> (the server never creates it: create it, or mount its volume, and start again)
+audit.anchor_publication.dir <dir> is not a directory
+audit.anchor_publication.dir: <cause> (an anchor directory that cannot be read is not treated as empty)
+audit.anchor_publication.dir: audit anchor catch-up: <cause>
+```
+
+**Match:** `audit.anchor_publication.dir`
+
+**Cause.** `audit.anchor_publication.dir` is set, and the directory is missing, is not a
+directory, or holds a file that cannot be read. The server does not start, because a volume
+that is not mounted must not silently turn off whole-trail rollback detection (ADR-127 §5.4).
+The last line means the audit trail could not be searched or written while the server
+recorded that publication is on (the `system.audit_anchor_publication_enabled` event).
+A directory the server can read but not write is not a refusal: the server starts, logs a
+`SECURITY:` line, and `audit verify` reports `not_proven` until it can publish.
+**Fix.** Create the directory, or mount its volume, and start again. To turn publication
+off, remove the key. An emptied directory is not a refusal: the server starts and reports
+the audit trail BROKEN. See [known-limitations](known-limitations.md).
 
 ### FIPS 140-only boot self-test failed — from code
 
@@ -1578,6 +1599,8 @@ target. **In place:** no. [drill-backup-restore.md](drill-backup-restore.md).
 | `restore refuses a partial/mismatched key-file set` | the archive holds a different number of key files than this config's encryption settings expect; restore with the config the backup was taken with |
 | `restore refuses a mismatched key-file set` | a key file in the archive is for another path than this config's `dek_path`/`salt_path` |
 | `backup archive's manifest signature is invalid` | the archive is corrupted or was altered; use another copy |
+| `the backup archive's database` | the archive was taken from a deployment whose servers run a newer DEK rotation protocol than this binary (or its marker does not parse); restoring it with this binary could leave keys and rows the newer servers refuse. Restore with the same Keyorix version as the servers that wrote it; nothing was changed |
+| `is not a safe relative path` | an archive entry, or a name in its manifest, is an absolute path or escapes the staging directory (`..`, a backslash); the archive was crafted or corrupted, do not use it |
 | `restore refuses unlisted entries` | the archive contains a file its own manifest does not list; do not use it |
 | `restore refuses non-regular entries` | the archive contains a link or device entry; do not use it |
 | `refusing to generate a TLS certificate` | `admin init --secure-files` found the system clock implausible (a device with no RTC and no NTP reads a date long before this build); a certificate made now would expire when the clock is corrected. Set the clock, or place your own certificate and key at the paths the message names |

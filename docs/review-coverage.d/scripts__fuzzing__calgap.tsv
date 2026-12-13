@@ -1,0 +1,1 @@
+scripts/fuzzing/calgap	none	-	developer tool reporting whether a resguard budget's calibration corpus reaches every block the fuzz corpus reaches; report-only, not part of any shipped build	test-helper

@@ -377,15 +377,15 @@ func (c *KeyorixCore) writeAuditEventOutcomeOn(ctx context.Context, tgt auditTar
 	defer func() {
 		if r := recover(); r != nil {
 			if tgt.sink != nil && tgt.sink.failClosed {
-				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q inside its mutation's transaction: %v -- failing closed, mutation rolled back", eventType, r), "event_type", eventType)
+				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q inside its mutation's transaction: %v -- failing closed, mutation rolled back", eventType, panicText(r)), "event_type", eventType)
 			} else {
-				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q (best-effort, primary operation already succeeded): %v", eventType, r), "event_type", eventType)
+				logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAuditEventDiffOn panicked building/emitting audit event %q (best-effort, primary operation already succeeded): %v", eventType, panicText(r)), "event_type", eventType)
 			}
 			if tgt.sink != nil && tgt.sink.owing {
 				// An owing sink ignores fail(): without this the owed row would be lost silently.
-				tgt.sink.failOwed(fmt.Errorf("audit write panicked: %v", r))
+				tgt.sink.failOwed(fmt.Errorf("audit write panicked: %v", panicText(r)))
 			} else {
-				tgt.sink.fail(eventType, fmt.Errorf("audit write panicked: %v", r))
+				tgt.sink.fail(eventType, fmt.Errorf("audit write panicked: %v", panicText(r)))
 			}
 			persisted = false
 		}
@@ -493,7 +493,7 @@ func (c *KeyorixCore) writeAccessLog(ctx context.Context, secretID uint, accesse
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: writeAccessLog panicked persisting secret access log (secret=%d action=%q accessedBy=%q, best-effort, primary operation already succeeded): %v",
-				secretID, action, accessedBy, r))
+				secretID, action, accessedBy, panicText(r)))
 		}
 	}()
 	entry := &models.SecretAccessLog{
@@ -538,6 +538,12 @@ func actorNounForDescription(ctx context.Context) string {
 // writes, unchanged), this is the one audit-logging call in this file a
 // caller is required to wait on and check — because it is the only one that
 // gates a value disclosure the client hasn't seen yet when this runs.
+//
+// A refused row is an audit outage (G10 of the ADR-112 audit sweep): the error
+// wraps ErrValueReadUnrecorded and ErrMutationAuditUnavailable, so a transport
+// answers it like every other audit refusal (REST 503 audit_unavailable, gRPC
+// Unavailable) with ValueReadUnrecordedMessage, not a 500. The storage cause is
+// kept as text only, so no storage classification answers it first.
 func (c *KeyorixCore) LogSecretReadWithProject(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua string) error { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
 	uid, sid, pid := userID, secretID, projectID
 	t := true
@@ -566,8 +572,23 @@ func (c *KeyorixCore) LogSecretReadWithProject(ctx context.Context, userID uint,
 		IPAddress:    ip,
 		UserAgent:    ua,
 	}
-	return c.emitAuditWithAccessLog(ctx, event, accessLog)
+	if err := c.emitAuditWithAccessLog(ctx, event, accessLog); err != nil {
+		return fmt.Errorf("%w: %w: audit event %q was not recorded: %v",
+			ErrValueReadUnrecorded, ErrMutationAuditUnavailable, event.EventType, err)
+	}
+	return nil
 }
+
+// ValueReadUnrecordedMessage is the fixed client text of a value read refused
+// because its audit row could not be recorded. Nothing changed, but "nothing was
+// changed" would not tell the reader what happened to the value.
+const ValueReadUnrecordedMessage = "could not record the read in the audit log; the value was not returned, retry"
+
+// ErrValueReadUnrecorded: a secret value read whose audit row could not be
+// recorded, so the value was withheld. It is returned together with
+// ErrMutationAuditUnavailable, so a transport answers it as an audit outage, with
+// ValueReadUnrecordedMessage instead of "nothing was changed".
+var ErrValueReadUnrecorded = errors.New(ValueReadUnrecordedMessage)
 
 // EventSecretVersionsListed is the audit event for listing a secret's version
 // history (GET /secrets/{id}/versions, gRPC GetSecretVersions). The listing

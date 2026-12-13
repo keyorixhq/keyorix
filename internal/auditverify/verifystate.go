@@ -52,6 +52,9 @@ type verifyStateRow struct {
 		Kind   string `json:"kind"`
 		Reason string `json:"reason"`
 	} `json:"discontinuity"`
+	// DeploymentID is the deployment that saved the row
+	// (internal/core.auditVerifyState.DeploymentID); empty before binding.
+	DeploymentID string `json:"deployment_id"`
 }
 
 // claimedThrough is the highest audit event id the row says existed, as
@@ -134,6 +137,10 @@ func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result)
 			"the server recorded an audit verification state discontinuity (%s): %s", d.Kind, d.Reason))
 		return nil
 	}
+	if row.DeploymentID != result.seals.DeploymentID {
+		result.escalate(VerdictBroken, deploymentMismatch("the server's audit verification state row", row.DeploymentID, result))
+		return nil
+	}
 	// The head is read after the row, as the server does: ids only grow, so a
 	// row a live server saved during this run cannot look past it.
 	_, head, _, _, _, err := db.EventRange(ctx)
@@ -166,6 +173,11 @@ func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result)
 // Ids are never reused, so after the tail was cut and regrown past the claimed
 // head, or rows below it were rewritten and re-chained, this is what still
 // shows the gap.
+//
+// Only a head verified here makes the row a signed trace (stateAuthenticated,
+// REVFIX-5381-1 F2): an authentic row that pins nothing (the one a keyed server
+// writes on an empty trail) certifies no row, so a replayed copy of it must
+// not let a rewritten, re-chained trail read VALID.
 func checkVerifyStateHead(ctx context.Context, db *DB, row *verifyStateRow, result *Result) error {
 	var id uint64
 	var hash string
@@ -182,12 +194,14 @@ func checkVerifyStateHead(ctx context.Context, db *DB, row *verifyStateRow, resu
 	case err != nil:
 		return err
 	case found && got == hash:
+		result.stateAuthenticated = true
 		return nil
 	case found:
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"audit event #%d, the head the server's authentic audit verification state certified, was rewritten", id))
 		return nil
 	case id < result.retentionAnchorRowID:
+		result.stateAuthenticated = true
 		return nil // removed by a sanctioned (authenticated) retention purge
 	}
 	result.escalate(VerdictBroken, fmt.Sprintf(

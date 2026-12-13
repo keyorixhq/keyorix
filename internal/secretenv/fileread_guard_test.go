@@ -129,6 +129,7 @@ var nonSecretFileReads = map[string]string{
 	"server/admin/restore.go:fsyncDir":                         "directory open for fsync, not a file read",
 
 	"internal/auditverify/sqlite_wal_copy.go:sqliteNeedsPrivateCopy": "reads the 20-byte header of the operator-named audit database (evidence, not a secret); only after regularFileExists, so a FIFO is never opened",
+	"internal/auditverify/anchor_publish.go:syncDir":                 "directory open for fsync of the configured anchor directory, not a file read",
 	"internal/auditverify/sqlite_wal_copy.go:copyFileExclusive":      "copies the operator-named audit database and its -wal (evidence, not a secret); both were checked regular by copySQLiteToPrivateDir",
 }
 

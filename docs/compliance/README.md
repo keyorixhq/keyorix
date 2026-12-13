@@ -10,9 +10,9 @@ ships so you can map them onto your own compliance programme.
 > audited against NIS2, DORA, or ISO/IEC 27001. These documents are
 > *informational control mappings*, not certifications or legal advice. They
 > describe capabilities that are implemented and shipping today (see
-> [`../SECURITY.md`](../SECURITY.md) and the cited code/ADRs). Detailed,
-> independently-reviewed compliance mapping reports are targeted for **Q3 2026**;
-> contact `hello@keyorix.com` for pre-release access. Verify the exact regulatory
+> [`../SECURITY.md`](../SECURITY.md) and the cited code/ADRs). No
+> independently-reviewed compliance mapping report exists yet and none is
+> scheduled; contact `hello@keyorix.com` with questions. Verify the exact regulatory
 > article applicability with your own legal counsel before relying on these
 > mappings in an audit.
 

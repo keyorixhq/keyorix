@@ -1,0 +1,1 @@
+CORE-ADMIN-AUTHORITY-TYPED-REFUSAL	./internal/core	TestAdminAuthorityRefusalIsTyped	default-ci	pending	5313	errAdminAuthorityRequired matches ErrPermissionDenied and keeps its identity; SetSecretAutoRotate backend bind by a non-admin returns ErrPermissionDenied and writes nothing

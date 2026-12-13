@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 
 	"gorm.io/gorm"
@@ -188,8 +187,11 @@ func loadTable(db *gorm.DB, model any, entry TableEntry, stagingDir string, noti
 	if notify == nil {
 		notify = func(int64, bool, bool) {}
 	}
-	path := filepath.Join(stagingDir, entry.TarName)
-	f, err := os.Open(path) // #nosec G304 -- entry.TarName is this package's own generated name, matched exactly against the manifest by ExtractArchive before staging
+	path, err := StagedPath(stagingDir, entry.TarName)
+	if err != nil {
+		return 0, err
+	}
+	f, err := os.Open(path) // #nosec G304 -- StagedPath keeps it inside stagingDir; the name was matched exactly against the manifest by ExtractArchive before staging
 	if err != nil {
 		return 0, fmt.Errorf("open staged table file %q: %w", entry.TarName, err)
 	}

@@ -7,6 +7,7 @@ package admin
 // closed without --force.
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,9 +75,11 @@ func TestAcquireDatabaseLock_ActuallyHeldLockSurfacesPresenceMessage(t *testing.
 
 func setInContainer(t *testing.T, v bool) {
 	t.Helper()
-	old := runningInContainer
+	old, oldProc := runningInContainer, readProcFile
 	runningInContainer = func() bool { return v }
-	t.Cleanup(func() { runningInContainer = old })
+	// No /proc marker either: the test machine may itself be a container.
+	readProcFile = func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	t.Cleanup(func() { runningInContainer, readProcFile = old, oldProc })
 }
 
 // #3524: a binary (systemd/nohup) install has no compose service; the refusal

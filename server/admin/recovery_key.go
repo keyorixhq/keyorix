@@ -10,14 +10,18 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"filippo.io/age"
 
+	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
-	"github.com/keyorixhq/keyorix/internal/recoverykey"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/spf13/cobra"
 )
@@ -35,6 +39,7 @@ is shown once, at generation/rotation time, and nowhere else.`,
 var (
 	rotateRecoveryKeyRecipient string
 	rotateRecoveryKeyOutput    string
+	rotateRecoveryKeyFile      string
 )
 
 var rotateRecoveryKeyCmd = &cobra.Command{
@@ -45,26 +50,42 @@ write, bumping the key generation counter. If no key exists yet (an install
 that predates this feature), this generates the FIRST one -- same command,
 same rules.
 
-By default the new key is printed to stdout in PLAINTEXT, exactly once. It
-is never written to a log file or the audit chain in plaintext, and cannot
-be recovered if lost -- losing it just means running 'rotate' again. The
-OLD key stops verifying the instant this command completes; there is no
-grace window.
+On a terminal (stdin and stdout), the key ceremony runs: the key is shown
+once with the storage rules, you may save a printable recovery sheet (0600,
+never inside the server's data directories) or show a QR code, then the screen
+is erased and you type back one 5-character group of the key from your stored
+copy. Only then is the new key stored; any other ending (Ctrl-C, end of input,
+15 minutes without input, three wrong answers) changes nothing and deletes the
+sheets written in that run.
+
+The new key is never written to a log or the audit chain, and cannot be
+recovered if lost -- losing it just means running 'rotate' again. The OLD key
+stops verifying the instant the new one is stored; there is no grace window.
+
+Without a terminal on stdin and stdout 'rotate' refuses, before anything is
+changed, unless you say where the key goes:
+
+--recovery-key-file <path> writes the recovery sheet (the plaintext key with
+its key id, generation and storage rules) to that file: mode 0600, never
+inside the server's data directories, never over an existing file or through
+a symlink, synced and read back. Only then is the new key stored; if storing
+fails the file is deleted again. Stdout carries the key id, the generation and
+the path, never the key. Move the file to offline storage and delete it from
+this host.
 
 --recipient <age1pq1... hybrid key | age1... key | path to an ssh-ed25519
-public key file> makes this print the key ONLY age-encrypted to that
-recipient -- the plaintext key is never written to the terminal at all in
-this mode. Decrypt with: age -d -i <identity file> <output>. Prefer a
+public key file> delivers the key ONLY age-encrypted to that recipient -- the
+plaintext key is never written anywhere in this mode. The key is encrypted
+and written out BEFORE it is stored: a failed encryption or write leaves the
+old key valid. Decrypt with: age -d -i <identity file> <output>. Prefer a
 hybrid post-quantum recipient (age1pq1..., from 'age-keygen -pq'): a
 classical recipient still works but prints a warning, because an
 age-encrypted recovery key harvested today opens to a future quantum
-attacker. --output <file> writes the encrypted
-result to that file (mode 0600, refuses to overwrite an existing file)
-instead of stdout; --output requires --recipient (this command never
-writes the PLAINTEXT key to a file). --output's path is checked (and
-reserved) BEFORE the key is rotated, so an --output failure -- the path
-already exists, or its parent directory isn't writable -- leaves the OLD
-key valid instead of burning a rotation you never received.`,
+attacker. --output <file> writes the encrypted result to that file (mode
+0600, refuses to overwrite an existing file) instead of stdout; --output
+requires --recipient and never holds the plaintext key.
+
+--recovery-key-file cannot be combined with --recipient or --output.`,
 	RunE: runRotateRecoveryKey,
 }
 
@@ -73,18 +94,49 @@ func init() {
 		`Encrypt the printed key to this age1pq1... (hybrid, post-quantum) or age1... recipient, or to the ssh-ed25519 public key in this file, instead of printing it in plaintext`)
 	rotateRecoveryKeyCmd.Flags().StringVar(&rotateRecoveryKeyOutput, "output", "",
 		`Write the --recipient-encrypted key to this file (0600, refuses to overwrite) instead of stdout; requires --recipient`)
+	rotateRecoveryKeyCmd.Flags().StringVar(&rotateRecoveryKeyFile, "recovery-key-file", "",
+		`Write the recovery sheet with the plaintext key to this new file (0600, outside the data directories, never overwritten) instead of running the key ceremony; needed without a terminal unless --recipient is given`)
 	recoveryKeyCmd.AddCommand(rotateRecoveryKeyCmd)
 	rootCmd.AddCommand(recoveryKeyCmd)
 }
 
 func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
+	out := cmd.OutOrStdout()
+	// Every refusal below comes before the config is read, the lock is taken
+	// or a key is generated: a refused run changes nothing.
+	if rotateRecoveryKeyFile != "" && (rotateRecoveryKeyRecipient != "" || rotateRecoveryKeyOutput != "") {
+		return errors.New("recovery-key rotate: --recovery-key-file writes the plaintext key to a sheet, " + //nolint:staticcheck // ST1005: sentences an operator reads; the wording is ADR-108 Amendment 1's
+			"--recipient and --output write it age-encrypted. Use one of them.")
+	}
 	if rotateRecoveryKeyOutput != "" && rotateRecoveryKeyRecipient == "" {
-		return fmt.Errorf("--output requires --recipient: this command never writes the plaintext key to a file")
+		return errors.New("--output requires --recipient: --output never writes the plaintext key to a file; " +
+			"for a plaintext recovery sheet use --recovery-key-file <path>")
+	}
+	// In a container the file the operator names must outlive it, on a TTY too:
+	// the key is delivered only there (#5384).
+	if err := refuseContainerLocalDestination(rotateRecoveryKeyFile, rotateRecoveryKeyOutput); err != nil {
+		return err
+	}
+	// Without a terminal on both stdin and stdout nobody can read the key off
+	// the screen and type part of it back, so the key goes only where the
+	// operator said: a sheet file or an age recipient (ADR-108 Amendment 1).
+	ceremony := rotateRecoveryKeyFile == "" && rotateRecoveryKeyRecipient == ""
+	if ceremony && (!stdinIsTerminal() || !outputIsTerminal(out)) {
+		return errors.New("recovery-key rotate: no terminal, so the key would land in a log or a pipe. " + //nolint:staticcheck // ST1005: sentences an operator reads; the wording is ADR-108 Amendment 1's
+			"Run it on a terminal, or add --recovery-key-file <path> (a 0600 file outside the data directory) " +
+			"or --recipient <age1pq1...>.")
 	}
 
-	// Parse/validate the recipient BEFORE touching any state below: a bad
-	// --recipient must fail with the OLD key still valid, not after the new
-	// key has already been generated and the old one invalidated (F8).
+	// --recipient without --output prints the encrypted key: refuse an output
+	// that swallows it. A closed stdout is this case too, the Go runtime reopens
+	// it on the null device.
+	if rotateRecoveryKeyRecipient != "" && rotateRecoveryKeyOutput == "" && outputDiscards(out) {
+		return errors.New("recovery-key rotate: stdout is closed or a device that discards what is written, " + //nolint:staticcheck // ST1005: sentences an operator reads, like the refusal above
+			"so the encrypted key would be lost. Add --output <file>, or send stdout to a file or a pipe.")
+	}
+
+	// Parse the recipient before touching any state: a bad --recipient fails
+	// with the old key still valid (F8).
 	var recipient age.Recipient
 	if rotateRecoveryKeyRecipient != "" {
 		var rerr error
@@ -93,30 +145,6 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--recipient: %w", rerr)
 		}
 		warnIfClassicalRecoveryKeyRecipient(cmd.ErrOrStderr(), recipient)
-	}
-
-	// Reserve --output BEFORE rotating too, for the same reason: an --output
-	// failure (the path already exists, or its parent directory isn't
-	// writable) must leave the OLD key valid, not be discovered only after
-	// the key has already been rotated. See reserveRecoveryKeyOutputFile's
-	// own doc comment for why O_EXCL-creating now is the right shape. Removed
-	// again on any later failure (the deferred cleanup below) so a retry
-	// doesn't immediately hit a stale "already exists" against this run's own
-	// empty reservation.
-	var outputFile *os.File
-	outputCommitted := false
-	if rotateRecoveryKeyOutput != "" {
-		var operr error
-		outputFile, operr = reserveRecoveryKeyOutputFile(rotateRecoveryKeyOutput)
-		if operr != nil {
-			return fmt.Errorf("--output: %w", operr)
-		}
-		defer func() {
-			if !outputCommitted {
-				_ = outputFile.Close()
-				_ = os.Remove(rotateRecoveryKeyOutput)
-			}
-		}()
 	}
 
 	cfg, err := loadConfig()
@@ -133,113 +161,124 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 	}
 	defer lock.Release() //nolint:errcheck
 
-	rawKey, err := recoverykey.Generate()
-	if err != nil {
-		return fmt.Errorf("generate recovery key: %w", err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	if ceremony {
+		return runRecoveryKeyCeremony(ctx, cfg, cmd.InOrStdin(), out)
 	}
-
-	var isFirstGeneration bool
-	var newVersion int
-	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
-		existing, found, err := store.GetRecoveryKeyRecord(context.Background())
-		if err != nil {
-			return fmt.Errorf("read existing recovery-key record: %w", err)
-		}
-		isFirstGeneration = !found
-		newVersion = 1
-		now := time.Now()
-		record := &models.RecoveryKeyRecord{
-			KeyHash:    recoverykey.Hash(rawKey),
-			KeyVersion: newVersion,
-			CreatedAt:  now,
-		}
-		if found {
-			newVersion = existing.KeyVersion + 1
-			record.KeyVersion = newVersion
-			record.RotatedAt = &now
-		}
-		return store.SetRecoveryKeyRecord(context.Background(), record)
+	return runRecoveryKeyUnattended(ctx, cfg, out, recoveryKeyDelivery{
+		sheetPath: rotateRecoveryKeyFile, recipient: recipient, outputPath: rotateRecoveryKeyOutput,
 	})
-	if err != nil {
-		return fmt.Errorf("store recovery key: %w", err)
-	}
+}
 
-	action := "rotated"
-	if isFirstGeneration {
+// outputDiscards reports an output that is a device other than a terminal (the
+// null device, which is also what a closed stdout becomes), or one that cannot
+// be examined. A pipe, a socket, a regular file and a test's buffer do not count.
+func outputDiscards(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return true
+	}
+	return info.Mode()&os.ModeDevice != 0 && !outputIsTerminal(w)
+}
+
+// storeRecoveryKeyRecord stores the new verifier and writes its
+// admin.recovery_key.<action> audit event in one transaction, after checking
+// that the stored record is still the one (found, oldVersion, oldHash) the run
+// started from; changed is the error when it is not. A refused audit row stores
+// nothing, so the previous key stays valid and the caller destroys the new one
+// (ADR-112 Amendment 9 rule 1, FIX-AUDIT-OUTAGE-ADMIN-CLI-1 G7). It returns the
+// action ("generated" or "rotated") and the event's description.
+func storeRecoveryKeyRecord(ctx context.Context, cfg *config.Config, found bool, oldVersion int, oldHash, verifier string, changed error) (action, description string, err error) {
+	generation := oldVersion + 1
+	action = "rotated"
+	if !found {
 		action = "generated"
 	}
-	fmt.Printf("Recovery key %s (generation %d).\n\n", action, newVersion)
-
-	if recipient != nil {
-		encrypted, eerr := encryptRecoveryKeyForRecipient(rawKey, recipient)
-		if eerr != nil {
-			// The key is already rotated and stored at this point -- the OLD key
-			// is gone regardless. Report the failure loudly rather than falling
-			// back to printing the plaintext: a silent fallback would violate
-			// the operator's explicit --recipient request without them noticing.
-			return fmt.Errorf("encrypt recovery key for --recipient (the key WAS rotated -- generation %d is now active, "+
-				"but could not be delivered encrypted): %w", newVersion, eerr)
-		}
-		if rotateRecoveryKeyOutput != "" {
-			if werr := finishRecoveryKeyOutputFile(outputFile, rotateRecoveryKeyOutput, encrypted); werr != nil {
-				// The key IS rotated and the ciphertext is sitting in memory --
-				// losing the write (ENOSPC, EIO, permissions changing mid-run)
-				// must not also lose the only copy of it. The deferred cleanup
-				// above removes the failed/partial --output file, so print the
-				// armored ciphertext to stdout now: it's already safe to display
-				// (age-encrypted, not plaintext) and this is the operator's last
-				// chance to capture it before the process exits.
-				fmt.Println("=====================================================================")
-				fmt.Println("  --output WRITE FAILED, BUT THE KEY WAS ALREADY ROTATED. RECORD THIS")
-				fmt.Println("  ENCRYPTED KEY NOW -- it is shown exactly once. Decrypt with:")
-				fmt.Println("  age -d -i <identity file> <this output>")
-				fmt.Println()
-				fmt.Print(string(encrypted))
-				fmt.Println("=====================================================================")
-				return fmt.Errorf("recovery key WAS rotated (generation %d) but could not be written to --output "+
-					"(printed the encrypted key to stdout instead -- record it now): %w", newVersion, werr)
+	description = fmt.Sprintf("%s the recovery key (now generation %d)", action, generation)
+	eventType := "admin.recovery_key." + action
+	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
+		return store.WithTransaction(ctx, func(tx corestorage.Storage) error {
+			existing, f, err := tx.GetRecoveryKeyRecord(ctx)
+			if err != nil {
+				return err
 			}
-			outputCommitted = true
-			fmt.Printf("The age-encrypted key was written to %s (mode 0600).\n", rotateRecoveryKeyOutput)
-		} else {
-			fmt.Println("=====================================================================")
-			fmt.Println("  RECORD THIS ENCRYPTED KEY NOW -- it is shown exactly once. Decrypt")
-			fmt.Println("  with: age -d -i <identity file> <this output>")
-			fmt.Println()
-			fmt.Print(string(encrypted))
-			fmt.Println("=====================================================================")
-		}
-	} else {
-		fmt.Println("=====================================================================")
-		fmt.Println("  RECORD THIS KEY NOW -- it is shown exactly once and cannot be")
-		fmt.Println("  recovered later. Store it offline (password manager, sealed")
-		fmt.Println("  envelope) -- NOT in this terminal's scrollback or a log file.")
-		fmt.Println()
-		fmt.Printf("  %s\n", rawKey)
-		fmt.Println("=====================================================================")
-	}
-	fmt.Println()
-	fmt.Println("On a local-KEK-file install (storage.encryption.key_provider.type: file " +
-		"or unset), this key does not protect your secrets from host root -- it " +
-		"protects your admin account from anyone who is not you.")
+			if f != found || (f && (existing.KeyVersion != oldVersion || existing.KeyHash != oldHash)) {
+				return changed
+			}
+			now := time.Now().UTC()
+			record := &models.RecoveryKeyRecord{KeyHash: verifier, KeyVersion: generation, CreatedAt: now}
+			if found {
+				record.RotatedAt = &now
+			}
+			if err := tx.SetRecoveryKeyRecord(ctx, record); err != nil {
+				return err
+			}
+			ok := true
+			// audit-direct-ok: hardcodes ActorType adminActorType ("admin_cli") and never sets UserID --
+			// host-side `keyorix-server admin recovery-key rotate`, no network listener (ADR-108 §B), so
+			// never machine-identity-typed. Written through the transaction that stores the verifier.
+			if err := tx.LogAuditEvent(ctx, &models.AuditEvent{
+				EventType:   eventType,
+				Description: withLockBypassNote(description),
+				Success:     &ok,
+				ActorType:   adminActorType,
+				EventTime:   now,
+			}); err != nil {
+				return fmt.Errorf("could not write the %s audit event: %w", eventType, err)
+			}
+			return nil
+		})
+	})
+	return action, description, err
+}
 
-	// "Fires the same admin-notification path as a recovery event" (design
-	// §2) -- a key rotation is exactly the kind of event every admin should
-	// see, not just recovery itself. Best-effort: opened separately from the
-	// key-storage transaction above, same convention recordAdminAction below
-	// uses for its own post-action storage open.
+// recoveryKeyStoredAfterError re-reads the stored record after
+// storeRecoveryKeyRecord returned an error, before the caller deletes the key it
+// delivered (REVIEW-5378-DEEP-1 LOW-2). A commit whose acknowledgement was lost
+// (the connection dropped during COMMIT) returns an error although the verifier
+// is stored, and deleting the delivered key then destroys the only copy of the
+// key that now works. stored is true when the record holds verifier; readErr is
+// set when the record could not be read, so the outcome is unknown and the
+// delivered key must be kept. A var so a test can fail the read.
+var recoveryKeyStoredAfterError = func(cfg *config.Config, verifier string) (stored bool, readErr error) {
+	readErr = withUsableStorage(cfg, func(store corestorage.Storage) error {
+		rec, found, err := store.GetRecoveryKeyRecord(context.Background())
+		if err != nil {
+			return err
+		}
+		stored = found && rec.KeyHash == verifier
+		return nil
+	})
+	return stored, readErr
+}
+
+// recoveryKeyOutcomeUnknown is the error of a store whose outcome could not be
+// read back: the delivered key (kept, at kept) may be the only working one.
+func recoveryKeyOutcomeUnknown(storeErr, readErr error, kept string) error {
+	return fmt.Errorf("storing the recovery key reported %w, and reading the record back failed (%v), so it is unknown whether the new key "+
+		"was stored: %s was KEPT, it is the only copy of the new key if the store went through. Once the database is reachable, "+
+		"run keyorix-server admin recovery-key rotate again and destroy it after that run succeeds", storeErr, readErr, kept)
+}
+
+// announceRecoveryKey prints what was done and notifies every admin after a new
+// key was stored with its audit event (storeRecoveryKeyRecord). "Fires the same
+// admin-notification path as a recovery event" (design §2): a key rotation is
+// exactly the kind of event every admin should see, not just recovery itself.
+// Best-effort: the key is already stored and recorded.
+func announceRecoveryKey(cfg *config.Config, action, description string, version int) {
+	fmt.Println(description)
 	notifyErr := withUsableStorage(cfg, func(store corestorage.Storage) error {
 		notifyAllAdmins(store, "Recovery key "+action,
 			fmt.Sprintf("The local admin recovery key was %s on this host (now generation %d). "+
-				"If you did not expect this, investigate immediately.", action, newVersion))
+				"If you did not expect this, investigate immediately.", action, version))
 		return nil
 	})
 	if notifyErr != nil {
 		fmt.Printf("note: could not notify admins (%v)\n", notifyErr)
 	}
-
-	recordAdminAction(cfg, "admin.recovery_key."+action,
-		fmt.Sprintf("%s the recovery key (now generation %d)", action, newVersion), true)
-
-	return nil
 }

@@ -48,6 +48,11 @@ func (h *SecretHandler) RenderTemplate(w http.ResponseWriter, r *http.Request) {
 // sendRenderTemplateError dispatches the correct HTTP error for a RenderSecretTemplate
 // failure. Extracted from RenderTemplate to reduce its cognitive complexity.
 func (h *SecretHandler) sendRenderTemplateError(w http.ResponseWriter, r *http.Request, userCtx *middleware.UserContext, err error) {
+	// A referenced secret's secret.read row could not be written (G10): nothing was
+	// rendered, answered as an audit outage (503 audit_unavailable), not a 500.
+	if sendAuditUnavailable(w, err) {
+		return
+	}
 	// A referenced secret's own state refused the read (ERRMAP-1). Core raises
 	// these only after the per-reference permission check passed (stageRenderRef),
 	// so naming the refusal reveals nothing to a caller who cannot read it.

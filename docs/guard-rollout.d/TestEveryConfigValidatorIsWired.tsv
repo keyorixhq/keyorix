@@ -1,0 +1,1 @@
+TestEveryConfigValidatorIsWired	internal/config	#5467	new scan of the package's non-test files: a validate*(c *Config) function no production code references never runs at config load (CONFIG-ANCHOR-VALIDATE-1); report-only until its first green nightly on main

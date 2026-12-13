@@ -26,7 +26,7 @@ only the CLI (Linux and macOS). For the server and CLI, pick your platform's suf
 `linux_arm64`):
 
 ```bash
-V=v0.97.0   # the release you want (any release from v0.96.0 has `admin generate-secrets` and `mfa enroll`)
+V=v0.98.0   # the release you want (any release from v0.96.0 has `admin generate-secrets` and `mfa enroll`)
 P=darwin_arm64   # your platform
 BASE=https://github.com/keyorixhq/keyorix/releases/download/$V
 curl -fsSLO $BASE/keyorix-server_$P
@@ -139,15 +139,34 @@ generate one, so do it now, while the server is not running yet:
 ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml
 ```
 
-It prints a 256-bit key **exactly once**. Store it offline and away from this
-host (a password manager, a sealed envelope) — not next to the database or
-`keys/`. Only a one-way verifier is stored server-side, so a lost key cannot be
+Run it on a terminal. It shows the 256-bit key once, lets you save a
+printable recovery sheet (`s`, for example to a USB stick) or show a QR code
+for your password manager (`q`), then clears the screen and asks you to type
+one group of the key from your stored copy (`c`). Only then is the key stored;
+stopping before that stores nothing. Without a terminal (a script, CI) it
+refuses before changing anything and never prints the key to standard output:
+
+```text
+Error: recovery-key rotate: no terminal, so the key would land in a log or a pipe. Run it on a terminal, or add --recovery-key-file <path> (a 0600 file outside the data directory) or --recipient <age1pq1...>.
+```
+
+Add `--recovery-key-file <path>` to write the recovery sheet to a new file (mode
+0600, outside `keys/` and the database directory, never over an existing file;
+move it to offline storage and delete it from this host), or `--recipient` to
+get the key age-encrypted only. In a container the key is never shown: see
+[SELF_HOSTING.md](docs/SELF_HOSTING.md). Keep it:
+
+- offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+- air-gapped site: removable media in a safe, two copies in different places
+- never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+Only a one-way verifier is stored server-side, so a lost key cannot be
 recovered: run the command again to replace it (the old key stops working
 immediately). It needs the database to itself and refuses while the server is
 running — to rotate the key later, stop the server, run it, then start the
 server again. `--recipient <age1...>`
-prints it age-encrypted instead of in plaintext; see
-`docs/design-b2-recover-admin.md` for the design.
+delivers it age-encrypted only (`--output <file>` writes that to a 0600 file
+instead of stdout); see `docs/design-b2-recover-admin.md` for the design.
 
 ## Start the server and bootstrap the admin account
 
@@ -330,8 +349,8 @@ Enrol once, right after the first login:
 
 An authenticator code works once, and `mfa activate` spends the one you typed. **Wait for the
 app to show the next code (a new one appears every 30 seconds) before your first `login`**: a
-`login` with the code you just activated with is refused with `Invalid or expired code`, the
-same answer a wrong code gets.
+`login` with the code you just activated with is refused with `Code not accepted.`, the
+same answer a wrong code gets (followed by how many attempts are left before sign-in is locked).
 
 In a script, `mfa activate` reads the code and then the password from stdin one read at a
 time, so two lines piped in at once lose the second (`Error: password is required`, with or

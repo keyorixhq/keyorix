@@ -1,0 +1,1 @@
+scripts/ci/guard_expiry_report_test.go	scripts/guard-expiry-report.sh,scripts/ci/guard-expiry-report-test.sh	PILOT-SCRIPTS-TAILS-5: TestGuardExpiryReportScript runs guard-expiry-report-test.sh, which runs scripts/guard-expiry-report.sh in a fixture tree with a stub go and checks its exit table (failed check beats expired row, invalid --today or added date is exit 3)

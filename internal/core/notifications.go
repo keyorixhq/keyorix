@@ -173,7 +173,7 @@ func (c *KeyorixCore) notifyWithSeverity(ctx context.Context, userID uint, nType
 // panic reaching notifyBreakGlassAdmins' own recover to audit it.
 func recoverPostCommitNotifyPanic(nType string, userID uint) {
 	if r := recover(); r != nil {
-		log.Printf("SECURITY: WARN: %s notification for user %d panicked (best-effort, primary operation already committed): %v", nType, userID, r)
+		log.Printf("SECURITY: WARN: %s notification for user %d panicked (best-effort, primary operation already committed): %v", nType, userID, panicText(r))
 	}
 }
 
@@ -248,7 +248,7 @@ func (c *KeyorixCore) runPostCommitNotificationFor(ctx context.Context, step str
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				failure = fmt.Errorf("panic: %v", r)
+				failure = fmt.Errorf("panic: %v", panicText(r))
 			}
 		}()
 		failure = notifyFn()

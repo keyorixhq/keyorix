@@ -72,7 +72,9 @@ const selfGranterTagFn = "WithSelfMachineGranter"
 // purpose: an entry is added only with a reviewed reason, and a stale entry
 // fails the guard.
 var machineGranterTagExempt = map[string]string{
-	"SCIMHandler.CreateGroup": "SCIM provisioning authenticates with the SCIM bearer token, never as a machine actor; it calls core.ProvisionSCIMGroup with actorID 0 and no machine flag, which core exempts from the ceiling like the local CLI",
+	"SCIMHandler.CreateGroup":  "SCIM provisioning authenticates with the SCIM bearer token, never as a machine actor; it calls core.ProvisionSCIMGroup with actorID 0 and no machine flag, which core exempts from the ceiling like the local CLI",
+	"AuthHandler.CompleteSAML": "the SAML ACS callback is an unauthenticated IdP login, never a machine actor; its only ceiling match is the name collision tx.AddUserToGroup (a store call) in core.addUserToGroupSSOGrant, which applies no granter ceiling",
+	"AuthHandler.CompleteSSO":  "the OIDC callback is an unauthenticated IdP login, never a machine actor; its only ceiling match is the name collision tx.AddUserToGroup (a store call) in core.addUserToGroupSSOGrant, which applies no granter ceiling",
 }
 
 // minMachineGranterTaggedEntries is the non-vacuity floor: the invariant lists

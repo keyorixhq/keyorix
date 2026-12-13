@@ -13,12 +13,14 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -953,28 +955,35 @@ func TestDiscoverOIDC_ValidDocument(t *testing.T) {
 	}
 }
 
-func TestDiscoverOIDC_EmptyIssuerInDoc(t *testing.T) {
-	// When issuer is empty in the doc, the issuer-match check is skipped.
-	var issuer string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		doc := discoverDoc{
-			// Issuer deliberately absent → issuer check is skipped
-			AuthorizationEndpoint: issuer + "/auth",
-			TokenEndpoint:         issuer + "/token",
-			JWKSURI:               issuer + "/.well-known/jwks.json",
-		}
-		_ = json.NewEncoder(w).Encode(doc)
-	}))
-	defer srv.Close()
-	issuer = srv.URL
-
-	disc, err := discoverOIDC(issuer)
-	if err != nil {
-		t.Fatalf("discoverOIDC (empty issuer in doc): %v", err)
+// TestDiscoverOIDC_IssuerRequiredAndExact: OIDC Discovery 4.3 makes the document's
+// issuer mandatory and exact. Missing, empty, blank and mismatching issuers are
+// refused, and the error names neither the configured nor the document's value.
+func TestDiscoverOIDC_IssuerRequiredAndExact(t *testing.T) {
+	const marker = "marker-issuer-value"
+	cases := map[string]string{
+		"missing":     `{"authorization_endpoint":"%[1]s/auth","token_endpoint":"%[1]s/token","jwks_uri":"%[1]s/jwks"}`,
+		"empty":       `{"issuer":"","authorization_endpoint":"%[1]s/auth","token_endpoint":"%[1]s/token","jwks_uri":"%[1]s/jwks"}`,
+		"blank":       `{"issuer":"  ","authorization_endpoint":"%[1]s/auth","token_endpoint":"%[1]s/token","jwks_uri":"%[1]s/jwks"}`,
+		"mismatching": `{"issuer":"https://` + marker + `.example.com","authorization_endpoint":"%[1]s/auth","token_endpoint":"%[1]s/token","jwks_uri":"%[1]s/jwks"}`,
 	}
-	if disc.AuthorizationEndpoint == "" {
-		t.Error("expected non-empty AuthorizationEndpoint")
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			var issuer string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, body, issuer)
+			}))
+			defer srv.Close()
+			issuer = srv.URL
+
+			_, err := discoverOIDC(issuer)
+			if err == nil {
+				t.Fatalf("discoverOIDC accepted a document with a %s issuer", name)
+			}
+			if strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), issuer) {
+				t.Errorf("error echoes an issuer value: %v", err)
+			}
+		})
 	}
 }
 

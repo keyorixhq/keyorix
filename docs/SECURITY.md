@@ -44,13 +44,36 @@ The recorded offline run is [operations/airgap-proof.md](operations/airgap-proof
 | [`security/incident-response-plan.md`](security/incident-response-plan.md) | Roles, severity scale, first-hour checklist, notification, evidence preservation, and secrets-platform cases. |
 | [`security/cra-reporting-process.md`](security/cra-reporting-process.md) | EU Cyber Resilience Act reporting procedure for actively exploited vulnerabilities and severe incidents: clocks (24 h, 72 h, 14 days or one month), roles, reportability test, timeline and report templates, evidence list. Draft; decisions and unverified statements are marked. |
 | [`security/tabletop-1.md`](security/tabletop-1.md) | The first incident-response tabletop exercise: scenario script, injects, and outcomes table. |
-| [`operations/incident-response.md`](operations/incident-response.md) | Vendor-side incident response (reported vulnerability, compromised release or signing key, compromised CI or account, data-affecting defect), signing-key rotation, and notification clocks with citations. Draft; open decisions are marked `[VENDOR TO CONFIRM]`. |
+| [`operations/incident-response.md`](operations/incident-response.md) | Vendor-side incident response (reported vulnerability, compromised release or signing key, compromised CI or account, data-affecting defect), signing-key rotation, and notification clocks with citations. Vendor's working position, no legal review; the few open decisions are listed in its last section. |
 | [`operations/incident-tabletop-1.md`](operations/incident-tabletop-1.md) | Vendor tabletop script (a published binary trusts the wrong update key): injects, decision points and a blank record. Not yet held. |
 | [`security/security-txt.md`](security/security-txt.md) | Source, hosting and renewal of the RFC 9116 `security.txt`. |
 | [`compliance/README.md`](compliance/README.md) | Regulatory control mappings (NIS2, DORA, ISO 27001, ENS, SOC 2) built on top of the above. |
 | [`compliance/SECURITY-FAQ.md`](compliance/SECURITY-FAQ.md) | The questions a buyer's security team typically asks during a vendor review. |
 | [`compliance/SECURITY-VERIFICATION.md`](compliance/SECURITY-VERIFICATION.md) | The security audits performed to date, issues found and fixed, and the standing CI gates. |
 | [`compliance/AUDIT-LOG-PROVISIONS.md`](compliance/AUDIT-LOG-PROVISIONS.md) / [`compliance/OFFLINE-AUDIT-VERIFICATION.md`](compliance/OFFLINE-AUDIT-VERIFICATION.md) | What's logged, how, and how to independently verify the audit tamper-evidence chain without trusting the running server. |
+
+## Host swap control
+
+Decrypted secret material lives in process memory, and the kernel may write that memory to
+swap. The server does not lock its memory (`mlockall` was removed: it could not protect a
+garbage-collected heap, whose copies the runtime moves to unlocked pages, and it pinned memory
+that never shrank; [ADR-100](adr-100-mlockall-removal-deployment-swap-control.md)). The control is
+the host's: on a systemd install, run the server on a host with swap off or with encrypted swap.
+
+- **Swap off (preferred).** `swapoff -a`, then remove or comment out every swap line in
+  `/etc/fstab` and mask any swap unit listed by `systemctl list-units --type=swap`, so the next
+  boot does not turn it back on. Hibernation writes memory to swap too: keep it disabled.
+- **Encrypted swap**, when the host needs swap. Back it with a dm-crypt device keyed from
+  `/dev/urandom` at every boot (an `/etc/crypttab` line with the `swap` option, and the mapped
+  device as the swap entry in `/etc/fstab`), so the key never exists on disk and old contents
+  are unreadable after a reboot. Swap on a plain partition or file is not acceptable.
+- **Check.** `swapon --show` prints nothing when swap is off. With encrypted swap it lists
+  only a `/dev/mapper/...` device (`cryptsetup status <name>` shows the cipher), never a raw
+  partition or a swap file.
+
+Kubernetes: the nodes run without swap by default, and the chart's default resources keep the pod
+out of the classes that may swap ([`deploy/helm/keyorix/README.md`](../deploy/helm/keyorix/README.md)).
+The checklist entry is [hardening guide §7](security/hardening-guide.md#7-process-and-host-hardening).
 
 ## Repository-level protections
 

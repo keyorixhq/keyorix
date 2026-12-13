@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -78,18 +79,38 @@ func TestPostgresDSN_InjectionPasswordReachesRealServer(t *testing.T) {
 	}
 	admin, err := sql.Open("pgx", raw)
 	require.NoError(t, err)
-	defer admin.Close()                 //nolint:errcheck
+	// Registered first so it runs last: the role cleanup below needs the pool,
+	// and a defer would close it before any t.Cleanup (the old DROP ROLE ran on
+	// a closed pool and its error was dropped, leaving the role behind).
+	t.Cleanup(func() {
+		if err := admin.Close(); err != nil {
+			t.Errorf("close admin pool: %v", err)
+		}
+	})
 	target, err := pgx.ParseConfig(raw) // URL or keyword/value form
 	require.NoError(t, err)
-	const role = "keyorix_inj_3162"
+	// Roles are cluster-wide: a fixed name collides with a leftover or a
+	// concurrent run of another user on a shared server (DROP ROLE then fails
+	// with 42501 and the test skipped), so the name is unique per run.
+	role := fmt.Sprintf("keyorix_inj_3162_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
+	database := pgx.Identifier{target.Database}.Sanitize()
 	const pw = `a sslmode=disable host=evil.invalid x=\`
-	if _, err := admin.Exec(`DROP ROLE IF EXISTS ` + role); err != nil {
-		t.Skipf("cannot manage roles: %v", err)
-	}
 	if _, err := admin.Exec(`CREATE ROLE ` + role + ` LOGIN PASSWORD '` + strings.ReplaceAll(pw, "'", "''") + `'`); err != nil {
 		t.Skipf("cannot create a role: %v", err)
 	}
-	t.Cleanup(func() { _, _ = admin.Exec(`DROP ROLE IF EXISTS ` + role) })
+	t.Cleanup(func() {
+		// The CONNECT grant below is a dependency of the role: revoke it first.
+		if _, err := admin.Exec(`REVOKE CONNECT ON DATABASE ` + database + ` FROM ` + role); err != nil {
+			t.Errorf("revoke CONNECT from %s: %v", role, err)
+		}
+		if _, err := admin.Exec(`DROP ROLE IF EXISTS ` + role); err != nil {
+			t.Errorf("drop role %s: %v", role, err)
+		}
+	})
+	// A database that revokes CONNECT from PUBLIC (the shared sandbox server does)
+	// refuses the fresh role with 42501 before any password is checked.
+	_, err = admin.Exec(`GRANT CONNECT ON DATABASE ` + database + ` TO ` + role)
+	require.NoError(t, err)
 
 	sslmode := "prefer"
 	if target.TLSConfig == nil {

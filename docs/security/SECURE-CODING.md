@@ -288,7 +288,7 @@ hand-rolled HTTP client is making the call.
     caller's authorized scope, and a dedicated `connect.platform.use`
     permission gated as a terminal deny with no delegation fallback.
   - `internal/netutil` + `internal/core/dynamic_secrets_ssrf_test.go` +
-    `internal/core/admin_dsn_ssrf_fuzz_test.go` — link-local/NAT64 address
+    `internal/netutil/admindsn_host_fuzz_test.go` — link-local/NAT64 address
     guards on outbound connector/dynamic-secret calls, actively fuzzed
     (`FuzzAzureGenerateUpstreamRef`, `FuzzPostgresQuoting`,
     `FuzzMySQLQuoteString`).

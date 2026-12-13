@@ -43,4 +43,7 @@ func TestTransportSourceErrText_KeepsSourceErrorsOutOfTheResponse(t *testing.T) 
 	assert.Contains(t, got, "certificate source returned an error")
 	assert.NotContains(t, got, "/var/lib")
 	assert.Equal(t, servercert.ErrNoServedCertificate.Error(), transportSourceErrText("HTTP", servercert.ErrNoServedCertificate))
+	// A source's state (#5245) is its own fixed text, passed on as is.
+	state := &servercert.UnobservableError{Reason: "no ACME certificate for keyorix.example.com has been obtained from ca.example yet"}
+	assert.Equal(t, state.Reason, transportSourceErrText("HTTP", state))
 }

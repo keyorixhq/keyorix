@@ -57,7 +57,7 @@
 # Peak RSS comes from scripts/migrate/rssrun (wait4 rusage), not `/usr/bin/time -l`,
 # which cannot run inside the macOS sandbox and differs on Linux.
 set -euo pipefail
-# shellcheck source=../drills/lib.sh
+# shellcheck disable=SC1091 # dynamic path (dirname of BASH_SOURCE); scripts/drills/lib.sh is linted on its own
 source "$(dirname "${BASH_SOURCE[0]}")/../drills/lib.sh"
 
 SCALE_FACTORS="${SCALE_FACTORS:-1 4 16}"
@@ -78,7 +78,7 @@ DRILL_BACKEND=sqlite
 # this script never calls the CLI; lib.sh wants a path that is executable
 if [ -z "${DRILL_CLI_BIN:-}" ] && [ -n "${DRILL_SERVER_BIN:-}" ]; then DRILL_CLI_BIN="$DRILL_SERVER_BIN"; fi
 drill_begin scale-check
-# shellcheck source=scale-lib.sh
+# shellcheck disable=SC1091 # dynamic path (dirname of BASH_SOURCE); scale-lib.sh is linted on its own
 source "$(dirname "${BASH_SOURCE[0]}")/scale-lib.sh"
 build_scale_tools
 

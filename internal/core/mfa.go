@@ -291,7 +291,7 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 		c.writeAuditEventFullOn(ctx, tgt, "mfa.activated", &uid, nil, nil, "", fmt.Sprintf("user %s activated MFA", user.Username))
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, commitOutcomeUnknown(err)
 	}
 	// Committed: evict the purged sessions from the auth cache, so they stop
 	// authenticating on the next request rather than after the cache TTL.
@@ -379,7 +379,7 @@ func (c *KeyorixCore) DisableMFA(ctx context.Context, userID uint, code, passwor
 			return err
 		}
 		if err := c.withAuditedMutation(ctx, disable("")); err != nil {
-			return err
+			return commitOutcomeUnknown(err)
 		}
 	}
 	// Committed: evict the purged sessions from the auth cache.
@@ -448,7 +448,7 @@ func (c *KeyorixCore) RegenerateMFARecoveryCodes(ctx context.Context, userID uin
 			return nil, err
 		}
 		if err := c.withAuditedMutation(ctx, replace("")); err != nil {
-			return nil, fmt.Errorf("failed to store recovery codes: %w", err)
+			return nil, fmt.Errorf("failed to store recovery codes: %w", commitOutcomeUnknown(err))
 		}
 	}
 	return codes, nil
@@ -498,8 +498,8 @@ func (c *KeyorixCore) CreateMFAChallengeHoldingLoginSlot(ctx context.Context, us
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: MFA challenge write for user %d panicked after the first factor matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			token, err = "", fmt.Errorf("%w: MFA challenge write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			token, err = "", fmt.Errorf("%w: MFA challenge write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
 	token, err = generateSecureToken()
@@ -544,6 +544,10 @@ func (c *KeyorixCore) CreateMFAChallengeHoldingLoginSlot(ctx context.Context, us
 // The fourth result is the login-budget slot the consumed challenge holds
 // (CreateMFAChallengeHoldingLoginSlot), for VerifyMFALoginPending to hand to
 // its LoginCompletion (#2936 item 4); nil whenever the error is non-nil.
+//
+// On an error the user is returned when the refusal was reached past the lockout
+// gate (locked, wrong code, or a correct code whose anti-replay write failed), nil
+// otherwise: the transport shows that account's lockout status.
 func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code string) (*models.User, bool, *int64, *uint, error) { // NOSONAR -- cognitive complexity 18, suppress go:S3776
 	ch, err := c.storage.ConsumeMFAChallenge(ctx, sha256Hex(challenge), c.now())
 	if err != nil {
@@ -591,13 +595,25 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return nil, false, nil, nil, fmt.Errorf("account is not active")
 	}
+	// No local login for an SSO-linked non-admin (sso_local_login.go): the
+	// password step refuses it already, this covers an account claimed by SSO
+	// after its challenge was issued. Checked before the code is looked at, so a
+	// failure to decide is pre-verdict, like the GetUser branch above.
+	if refused, rerr := c.ssoLocalLoginRefused(ctx, user); rerr != nil {
+		return nil, false, nil, nil, fmt.Errorf("%w: %w: %w", ErrMFAVerificationStorageFailure, ErrMFAVerificationUnavailable, rerr)
+	} else if refused {
+		return nil, false, nil, nil, &localLoginSSOManagedError{}
+	}
 	// Per-account lockout also gates the second factor. The per-IP rate limiter is
 	// spoofable behind a misconfigured proxy, and it is otherwise the ONLY online
 	// throttle on TOTP/recovery-code guessing — binding failures to the account (keyed
 	// by ch.UserID, which the attacker does not control) makes second-factor brute force
 	// cost the same lockout as password brute force.
+	// The user goes back with every refusal from here on (AUDIT-OUTAGE-FOLLOWUP-1
+	// item 2): the password was verified to reach this step, so the transport may
+	// show the lockout status (LoginLockoutStatusFor) without enumerating accounts.
 	if c.loginLocked(user) {
-		return nil, false, nil, nil, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
+		return user, false, nil, nil, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
 	}
 	// storageErr tracks a genuine storage-read/write failure on either path below,
 	// as distinct from a CONFIRMED negative result (wrong code / non-matching
@@ -687,11 +703,11 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			// channel confirming correctness even though the returned error and
 			// the HTTP response are already identical either way.
 			c.recordFailedLogin(ctx, user)
-			return nil, false, nil, nil, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), storageErr)
+			return user, false, nil, nil, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), storageErr)
 		}
 		c.auditMFAFailed(ctx, ch.UserID, "login")
 		c.recordFailedLogin(ctx, user) // count the failed second factor toward the lockout
-		return nil, false, nil, nil, fmt.Errorf("invalid code")
+		return user, false, nil, nil, fmt.Errorf("invalid code")
 	}
 	// Cleared the second factor — but a concurrent burst of failed second-factor
 	// attempts against this account may have tripped the lock since the
@@ -723,8 +739,8 @@ func (c *KeyorixCore) consumeRecoveryCodeRecovering(ctx context.Context, st stor
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: recovery-code consume for user %d panicked; answering it like a storage error: %v\n%s",
-				userID, r, debug.Stack())
-			consumed, err = false, fmt.Errorf("recovery-code consume for user %d panicked: %v", userID, r)
+				userID, panicText(r), debug.Stack())
+			consumed, err = false, fmt.Errorf("recovery-code consume for user %d panicked: %v", userID, panicText(r))
 		}
 	}()
 	return st.ConsumeMFARecoveryCode(ctx, userID, sha256Hex(normalizeRecoveryCode(code)), c.now())
@@ -746,8 +762,8 @@ func (c *KeyorixCore) markTOTPStepUsedAfterMatch(ctx context.Context, userID uin
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: TOTP anti-replay write for user %d panicked after the code matched; "+
-				"denying it as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-			fresh, err = false, fmt.Errorf("%w: TOTP step write for user %d: %v", ErrLoginWritePanicked, userID, r)
+				"denying it as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+			fresh, err = false, fmt.Errorf("%w: TOTP step write for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 		}
 	}()
 	return c.storage.MarkTOTPStepUsed(ctx, userID, step)
@@ -786,12 +802,10 @@ func (c *KeyorixCore) VerifyMFALogin(ctx context.Context, challenge, code, userA
 func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code, userAgent, ip string) (*models.Session, *models.User, UserIdentity, *LoginCompletion, error) {
 	user, usedRecovery, consumedTOTPStep, heldSlot, err := c.VerifyMFACredentials(ctx, challenge, code)
 	if err != nil {
-		if errors.Is(err, ErrLoginPostVerdict) {
-			// The code matched and the lock recheck faulted: name the account so
-			// the transport can audit auth.login_error (#2894 review).
-			return nil, user, UserIdentity{}, nil, err
-		}
-		return nil, nil, UserIdentity{}, nil, err
+		// user is non-nil for a post-verdict fault (the transport audits
+		// auth.login_error, #2894 review) and for every counted or locked refusal
+		// (the transport shows LoginLockoutStatusFor, AUDIT-OUTAGE-FOLLOWUP-1 item 2).
+		return nil, user, UserIdentity{}, nil, err
 	}
 	// Apply the same password-expiry hard gate as the non-MFA login path (ADR-025).
 	// Idempotent: the gate is a no-op when the state is already password_reset_required
@@ -819,7 +833,7 @@ func (c *KeyorixCore) VerifyMFALoginPending(ctx context.Context, challenge, code
 	// refuses leaves no session. A panic in the insert is denied like its error
 	// (#3277, mintAuditedLoginSession).
 	uid := user.ID
-	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+	session, err := c.mintAuditedSecondFactorSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
 		if usedRecovery {
 			c.writeAuditEventFullOn(ctx, tgt, "mfa.recovery_used", &uid, nil, nil, ip, fmt.Sprintf("user %s used a recovery code", user.Username))
 		}

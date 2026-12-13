@@ -2,8 +2,11 @@ package solewriter
 
 // Mutants that gremlins still reports on internal/solewriter after MUTANT-FLOORS-DEC-1
 // (`GOMAXPROCS=2 gremlins unleash --workers 1 ./internal/solewriter`, without a Postgres
-// DSN: 206 killed, 4 lived), and why no test can kill them. A mutant that shows up and is
-// NOT listed here is a new survivor.
+// DSN: 209 killed, 4 lived, 6 timed out), and why no test can kill them. A mutant that shows
+// up and is NOT listed here is a new survivor. The 6 timed-out mutants (tracker.go:471, 520,
+// 523, 535, 540 and 564) are loops that spin without allocating: gremlins ends them by its
+// timeout and counts them as neither killed nor lived. Mutants that spin while allocating
+// end the test binary through the heap guard in runaway_guard_test.go.
 //
 // EQUIVALENT (the mutated program behaves identically for every input):
 //

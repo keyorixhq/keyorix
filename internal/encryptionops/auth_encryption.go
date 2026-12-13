@@ -8,6 +8,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/crypto"
 	"github.com/keyorixhq/keyorix/internal/encryption"
+	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"gorm.io/gorm"
@@ -53,6 +54,22 @@ func requireAuthKeysBeforeDB(cfg *config.Config, allowPending bool) error {
 		return nil
 	}
 	return missingKeysError(cfg, ".")
+}
+
+// requireAuthReaderKeys is requireAuthKeysBeforeDB for the read-only
+// auth-encryption commands (status, validate): besides the DEK, every file
+// RequiredKeyFilePaths names must exist, because Initialize generates a missing
+// salt and a stray salt beside a live DEK makes the key set unusable (keys audit
+// F2, the same check as the reader branch of initLocalKeyOpService). Writers
+// (enable, rotate, migrate) keep the DEK-only check, as openKeyWriter does.
+func requireAuthReaderKeys(cfg *config.Config) error {
+	if err := requireAuthKeysBeforeDB(cfg, false); err != nil {
+		return err
+	}
+	if !cfg.Storage.Encryption.Enabled {
+		return nil
+	}
+	return requireRequiredKeyFiles(cfg, ".")
 }
 
 func openDatabase(cfg *config.Config) (*gorm.DB, error) {
@@ -111,7 +128,7 @@ func ShowAuthEncryptionStats(db *gorm.DB, encryptionEnabled bool) error {
 // AuthStatusWithConfig is the testable core of `encryption auth-encryption
 // status`. Read-only.
 func AuthStatusWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
-	if err := requireAuthKeysBeforeDB(cfg, false); err != nil {
+	if err := requireAuthReaderKeys(cfg); err != nil {
 		return err
 	}
 	db, err := openDatabase(cfg)
@@ -383,7 +400,7 @@ func ValidateAuthEncryptionWithConfig(cfg *config.Config, verbose bool, passSrc 
 	if err != nil {
 		return err
 	}
-	if err := requireAuthKeysBeforeDB(cfg, false); err != nil {
+	if err := requireAuthReaderKeys(cfg); err != nil {
 		return err
 	}
 	db, err := openDatabase(cfg)
@@ -463,12 +480,27 @@ func ValidatePasswordResetTokens(db *gorm.DB, authEnc *encryption.AuthEncryption
 
 // openAuthKeyWriter is openKeyWriter for the auth-encryption commands that
 // rotate the DEK or write under it (rotate, migrate): the exclusive key lock,
-// DEK-rotation crash recovery, existing keys only, Initialize, then the KEK
-// epoch check. The caller must Shutdown the returned handler.
+// the interrupted-restore refusal, the key-set manifest step, DEK-rotation crash
+// recovery, existing keys only, Initialize, then the KEK epoch check. The caller must Shutdown the returned handler.
 func openAuthKeyWriter(cfg *config.Config, db *gorm.DB, passphrase, what string) (*encryption.AuthEncryption, error) {
 	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", db)
 	if err := authEnc.AcquireExclusiveKeyLock(); err != nil {
 		return nil, fmt.Errorf("refusing to %s: %w", what, withLockContentionHint(err, "stop the running server before running it"))
+	}
+	// An interrupted restore first, as in openKeyWriter (#5306): its key files
+	// may be half the archive's, and the crash recovery below would promote a
+	// dek.key.pending the restore staged into the DEK, a key write on files
+	// `admin restore --recover` is about to replace.
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		authEnc.Shutdown()
+		return nil, fmt.Errorf("refusing to %s: %w", what, err)
+	}
+	// The key-set manifest step (#2900) as in openKeyWriter: finish an
+	// interrupted rotate-kek the manifest proves finishable, refuse a partial or
+	// mixed set, before the crash recovery and Initialize read the files.
+	if err := authEnc.ReconcileKeySet(); err != nil {
+		authEnc.Shutdown()
+		return nil, fmt.Errorf("refusing to %s: %w", what, err)
 	}
 	if err := authEnc.RecoverInterruptedRotation(); err != nil {
 		authEnc.Shutdown()

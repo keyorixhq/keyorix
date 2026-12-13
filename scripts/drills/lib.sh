@@ -396,9 +396,27 @@ api_login() {
     write_bearer "$hdr" "$tok"
 }
 
-# parse_recovery_key <text>: the dash-grouped recovery key `admin recovery-key rotate` prints.
-parse_recovery_key() {
-    { grep -E '^[[:space:]]*[A-Z0-9]{3,}(-[A-Z0-9]{2,}){4,}[[:space:]]*$' <<<"$1" || true; } | head -1 | tr -d '[:space:]'
+# read_recovery_sheet <file>: the key of a recovery sheet (`recovery-key rotate --recovery-key-file`) as
+# one line: the sheet prints it on the two lines after "Recovery key:".
+read_recovery_sheet() {
+    awk '/^Recovery key:/ {getline a; getline b; gsub(/[[:space:]]/, "", a); gsub(/[[:space:]]/, "", b); print a b; exit}' "$1"
+}
+
+# rotate_recovery_key <name>: rotate the instance's recovery key and print the new key (one line, no
+# newline). A drill has no terminal, where rotate prints no key and refuses without a destination, so
+# the key goes to a sheet (--recovery-key-file) and is read back from it. The sheet is written outside
+# the instance directory (rotate refuses the server's data directories) and removed once read.
+# Call it as  KEY="$(rotate_recovery_key "$I")" || fail "..."  (it runs in a subshell).
+rotate_recovery_key() {
+    local name="$1" sheets="$DRILL_DIR/.recovery-sheets" sheet out key
+    (umask 077 && mkdir -p "$sheets")
+    sheet="$sheets/$name.$$.$RANDOM.txt"
+    out="$(inst_admin "$name" recovery-key rotate --recovery-key-file "$sheet" 2>&1)" \
+        || { echo "$out" >&2; rm -f "$sheet"; echo "recovery-key rotate --recovery-key-file failed" >&2; return 1; }
+    key="$(read_recovery_sheet "$sheet")"
+    rm -f "$sheet"
+    [ -n "$key" ] || { echo "no recovery key in the recovery sheet; rotate said: $out" >&2; return 1; }
+    printf '%s' "$key"
 }
 
 # parse_one_time_password <text>: the password on the line after "One-time password ..." (recover-admin,

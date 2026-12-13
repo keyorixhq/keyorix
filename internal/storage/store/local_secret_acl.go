@@ -49,7 +49,7 @@ func (ls *LocalStorage) CreateOrUpdateSecretACL(ctx context.Context, acl *models
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
 		if !found {
-			return fmt.Errorf("%s", i18n.T("ErrorSecretNotFound", nil))
+			return fmt.Errorf("%s: %w", i18n.T("ErrorSecretNotFound", nil), storage.ErrSecretNotFound)
 		}
 		now := ls.rbacEffectiveNow(time.Now().UTC())
 		if err := lockDirectProjectGrants(tx, acl.UserID, projectID, now); err != nil {
@@ -69,7 +69,7 @@ func (ls *LocalStorage) CreateOrUpdateSecretACL(ctx context.Context, acl *models
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
 		if !live {
-			return fmt.Errorf("%s", i18n.T("ErrorSecretNotFound", nil))
+			return fmt.Errorf("%s: %w", i18n.T("ErrorSecretNotFound", nil), storage.ErrSecretNotFound)
 		}
 		// The node is locked FOR SHARE now, so its project_id cannot move under this
 		// read. The membership lock above was taken for the project read before the
@@ -81,7 +81,7 @@ func (ls *LocalStorage) CreateOrUpdateSecretACL(ctx context.Context, acl *models
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
 		if !found {
-			return fmt.Errorf("%s", i18n.T("ErrorSecretNotFound", nil))
+			return fmt.Errorf("%s: %w", i18n.T("ErrorSecretNotFound", nil), storage.ErrSecretNotFound)
 		}
 		if lockedProjectID != projectID {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), errSecretACLProjectMoved)
@@ -201,7 +201,7 @@ func (ls *LocalStorage) DeleteSecretACL(ctx context.Context, id uint) error {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%s", i18n.T("ErrorNotFound", nil))
+		return fmt.Errorf("%s: %w", i18n.T("ErrorNotFound", nil), storage.ErrSecretACLNotFound)
 	}
 	return nil
 }

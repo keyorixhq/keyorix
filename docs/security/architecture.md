@@ -34,7 +34,7 @@ selected via `key_provider.type`:
 | `env` | An env var's value (hex or base64) |
 | `exec` | stdout of an operator-supplied command (e.g. `op read`, `sops -d`) |
 | `shamir` | K-of-N Shamir reconstruction from `shamir_share_files`/`shamir_share_env`, verified against an HMAC-SHA256 commitment (`shamir_commitment`) to defeat the threshold-1-forges-one-more-share attack a bare magic-byte check couldn't (`internal/crypto`, `#429`) |
-| `tpm` | Sealed to a host TPM 2.0 device |
+| `tpm` | Sealed to a host TPM 2.0 device (bound to that chip, not to a boot state) |
 | `aws-kms` / `gcp-kms` / `azure-kms` | Envelope-wrapped by a cloud KMS/HSM key; optional `kms_encryption_context` binds the wrapped blob to this specific install (AWS EncryptionContext / GCP AAD — not supported by Azure's RSA wrap, a hard startup error rather than a silent downgrade if attempted) |
 
 **Fallback-downgrade protection:** a `Fallbacks` chain from a hardware/HSM/
@@ -122,7 +122,7 @@ measured in `docs/security/threat-models/audit-chain.md` §4).
 
 | Mechanism | Summary | Governing ADR |
 |---|---|---|
-| **Sessions** | Short-TTL access token plus a hard **absolute lifetime ceiling** that refresh cannot extend; individually listable/revocable; delivered only via an `HttpOnly`/`Secure`/`SameSite=Lax` cookie, never `localStorage` | — |
+| **Sessions** | Short-TTL access token plus an optional **absolute lifetime ceiling** (`session.absolute_ttl`, off by default) that refresh cannot extend; individually listable/revocable; delivered only via an `HttpOnly`/`Secure`/`SameSite=Lax` cookie, never `localStorage` | — |
 | **Personal Access Tokens (PAT)** | SHA-256-hashed at rest; optionally restricted at creation to a permission allowlist and/or a single project scope — a filter that only ever narrows below the owner, enforced at the same chokepoint (`core.Authorize`) as every other authorization decision, before role resolution and before the admin bypass | ADR-027, ADR-042 |
 | **Machine identities** | Service/CI/Kubernetes principals modelled separately from human users, with their own lifecycle (`pending → active → suspended ⇄ active`, `revoked` terminal); receive **no** admin-role bypass | ADR-030 |
 | **OIDC federation** (human and machine) | Asymmetric-only algorithm allowlist (`HS*`/`none` rejected — defeats key-confusion), required `exp`, bounded `nbf` skew, issuer allowlist checked *before* key retrieval, audience intersection, `jwks_uri` must be `https` | ADR-031 |

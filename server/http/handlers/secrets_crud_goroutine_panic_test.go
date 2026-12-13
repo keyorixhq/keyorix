@@ -20,7 +20,7 @@
 // GetSecret (audit: secret.read) is the one exception, since SESSION-PERF
 // #2403 follow-up (item 3, audit-before-disclosure): its audit write is no
 // longer a detached goroutine, so a panic there must now fail the read
-// closed (500, no value) rather than succeed — see
+// closed (503 audit_unavailable since G10, no value) rather than succeed — see
 // TestGetSecret_PanicInAuditWriteFailsClosed's own doc comment.
 package handlers
 
@@ -145,7 +145,8 @@ func TestCreateSecret_PanicInDetachedAuditGoroutineDoesNotCrash(t *testing.T) {
 // below) to a synchronous, checked call: a panic during the audit write is
 // recovered by emitAuditWithAccessLog itself and converted into a returned
 // error, and GetSecret must now treat that exactly like any other audit-write
-// failure — fail closed (500, no value in the response), never 200. The
+// failure — fail closed (503 audit_unavailable since G10, no value in the
+// response), never 200. The
 // original #481 concern (a panic anywhere on this path must never crash the
 // whole process) still holds and is still asserted here: the test process
 // reaching its own assertions below, synchronously, IS the proof, with no
@@ -170,7 +171,10 @@ func TestGetSecret_PanicInAuditWriteFailsClosed(t *testing.T) {
 	// The call above (handler.GetSecret) runs entirely synchronously now; reaching
 	// this line at all — in the SAME test process, no crash — is the #481 proof.
 	handler.GetSecret(rr, r)
-	assert.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	// G10 (FIX-AUDIT-OUTAGE-CONNECT-READ-1): a refused read row is an audit outage,
+	// answered 503 audit_unavailable like every other audit refusal, no longer 500.
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	assert.Contains(t, rr.Body.String(), auditUnavailableCode)
 	assert.NotContains(t, rr.Body.String(), "\"value\"", "a panicked audit write must never let the secret value reach the response")
 }
 

@@ -56,6 +56,13 @@ func (hs *HookStore) ListSharesByOwner(ctx context.Context, ownerID uint, now ti
 	return hs.Storage.ListSharesByOwner(ctx, ownerID, now)
 }
 
+func (hs *HookStore) ListSharesByGroupsPage(ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error) {
+	if hk := hs.h.ListSharesByGroupsPage; hk != nil {
+		return hk(hs.Storage, ctx, groupIDs, afterID, limit, now)
+	}
+	return hs.Storage.ListSharesByGroupsPage(ctx, groupIDs, afterID, limit, now)
+}
+
 func (hs *HookStore) ListSharesBySecret(ctx context.Context, secretID uint, now time.Time) ([]*models.ShareRecord, error) {
 	if hk := hs.h.ListSharesBySecret; hk != nil {
 		return hk(hs.Storage, ctx, secretID, now)

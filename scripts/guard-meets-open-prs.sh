@@ -123,6 +123,36 @@ self_test() {
 	check_f "-f list with updatedAt: newest first" 0 '^42 43 $' "$d/dated.json" 2
 	check_f "-f stdin" 0 '^31 $' - 1 <"$d/plain.json"
 	check_f "-f not JSON: exit 2" 2 '^$' "$d/bad.json" 2
+	# GOFLAGS (#5326): the go test line reads it under set -u, so an unset GOFLAGS used to
+	# abort the run before any target was tested. Drive the whole script on a throwaway
+	# repo whose origin is itself, with a fake go that records the GOFLAGS it was given.
+	local self
+	self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+	mkdir -p "$d/gobin" "$d/repo"
+	cat >"$d/gobin/go" <<'EOF'
+#!/bin/sh
+printf 'GOFLAGS=[%s]\n' "${GOFLAGS-unset}" >"$GMOP_GO_LOG"
+EOF
+	chmod +x "$d/gobin/go"
+	printf '[]' >"$d/none.json"
+	git init -q -b main "$d/repo"
+	git -C "$d/repo" -c user.name=selftest -c user.email=selftest@example.invalid commit -q --allow-empty -m base
+	git -C "$d/repo" remote add origin "$d/repo"
+	check_goflags() { # check_goflags <name> <want-rc> <want-go-log-regex> <env args...>
+		local name=$1 want=$2 pat=$3 rc=0
+		shift 3
+		rm -f "$d/go.log"
+		(cd "$d/repo" && env "$@" GMOP_GO_LOG="$d/go.log" PATH="$d/gobin:$PATH" TMPDIR="$d" \
+			"$BASH" "$self" -f "$d/none.json" -p ./x -r X >"$d/out.txt" 2>"$d/err.txt") || rc=$?
+		if [ "$rc" -eq "$want" ] && grep -Eq -- "$pat" "$d/go.log" 2>/dev/null; then
+			echo "ok   $name"
+		else
+			echo "FAIL $name: rc=$rc go.log=[$(cat "$d/go.log" 2>/dev/null)] err=[$(tail -n 3 "$d/err.txt")]"
+			fails=$((fails + 1))
+		fi
+	}
+	check_goflags "GOFLAGS unset: no unbound variable, go test runs with it empty" 0 '^GOFLAGS=\[\]$' -u GOFLAGS
+	check_goflags "GOFLAGS set: -trimpath is stripped, the rest is kept" 0 '^GOFLAGS=\[ -mod=mod\]$' 'GOFLAGS=-trimpath -mod=mod'
 	[ "$fails" -eq 0 ]
 }
 
@@ -172,13 +202,13 @@ mainx=$(merged HEAD origin/main) || { echo "guard-meets-open-prs: HEAD conflicts
 fails=0
 printf '| target | tree | result | detail |\n|---|---|---|---|\n' >"$work/table.md"
 run_one() { # run_one <label> <commit>
-	local label=$1 ref=$2 dir="$work/t" sha detail rc=0
+	local label=$1 ref=$2 dir="$work/t" sha detail rc=0 goflags=${GOFLAGS:-} # unset is legal under set -u
 	sha=$(git rev-parse --short=9 "$ref^{tree}")
 	rm -rf "$dir"
 	mkdir -p "$dir"
 	git archive "$ref" | tar -x -C "$dir"
 	echo "guard-meets-open-prs: $label (tree $sha): go test -run '$rx' $pkg" >&2
-	(cd "$dir" && KEYORIX_GUARD_ROLLOUT=enforce GOFLAGS="${GOFLAGS//-trimpath/}" go test -count=1 -run "$rx" "$pkg" >"$work/out.log" 2>&1) || rc=$?
+	(cd "$dir" && KEYORIX_GUARD_ROLLOUT=enforce GOFLAGS="${goflags//-trimpath/}" go test -count=1 -run "$rx" "$pkg" >"$work/out.log" 2>&1) || rc=$?
 	if [ "$rc" -eq 0 ]; then
 		printf '| %s | %s | PASS | |\n' "$label" "$sha" >>"$work/table.md"
 	else

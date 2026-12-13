@@ -1,0 +1,1 @@
+scripts/fuzzing/resguardmeasure	none	-	developer tool replaying fuzz seeds cold and warm to report resguard budget cost; not part of any shipped build	test-helper

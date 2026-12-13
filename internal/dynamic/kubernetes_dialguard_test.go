@@ -2,11 +2,7 @@ package dynamic
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/pem"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -15,50 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
-
-// acceptCounter counts TCP connections a listener accepts. Counting accepts is
-// the effect that matters for a dial guard: a guard that refuses the dial leaves
-// the count at zero, while one that merely rejected the response would not.
-type acceptCounter struct {
-	net.Listener
-	n atomic.Int64
-}
-
-func (l *acceptCounter) Accept() (net.Conn, error) {
-	c, err := l.Listener.Accept()
-	if err == nil {
-		l.n.Add(1)
-	}
-	return c, err
-}
-
-// newCountingTLSServer starts a TLS API-server stand-in on loopback and returns
-// it with its accept counter and its certificate as a PEM CA bundle.
-func newCountingTLSServer(t *testing.T) (srv *httptest.Server, accepts *acceptCounter, caPEM string) {
-	t.Helper()
-	srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "stub", http.StatusInternalServerError)
-	}))
-	accepts = &acceptCounter{Listener: srv.Listener}
-	srv.Listener = accepts
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	caPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
-	return srv, accepts, caPEM
-}
-
-func k8sAdminDSN(t *testing.T, apiServer, caPEM string) string {
-	t.Helper()
-	b, err := json.Marshal(k8sConfig{
-		Namespace:      "default",
-		ServiceAccount: "sa",
-		APIServer:      apiServer,
-		Token:          "admin-token",
-		CACert:         caPEM,
-	})
-	require.NoError(t, err)
-	return string(b)
-}
 
 // TestKubernetesEngine_DialGuard pins the dial-time egress guard on the Kubernetes
 // engine's explicit api_server (fuzz-corpus KFZ-2026-187, egress inventory finding F1): with allow_private_network_targets

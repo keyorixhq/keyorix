@@ -1,0 +1,1 @@
+scripts/ci/ci_test_legs_date_test.go	scripts/ci-test-legs.sh,scripts/ci/ci-test-legs-date-test.sh	CI-WEIGHTS-ORACLE-1: TestCITestLegsDateScript runs ci-test-legs-date-test.sh, which sources scripts/ci-test-legs.sh and checks date_epoch_utc and both freshness checks under the host date and GNU/BSD shims

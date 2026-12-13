@@ -1,7 +1,9 @@
 package netutil
 
 // Mutants that gremlins still reports on internal/netutil after MUTANT-FLOORS-DEC-1
-// (`GOMAXPROCS=2 gremlins unleash --workers 1 ./internal/netutil`: 185 killed, 13 lived),
+// (`GOMAXPROCS=2 gremlins unleash --workers 1 ./internal/netutil`: 185 killed, 13 lived;
+// MUTANT-SEC-TAILS-1 re-measured it with `--workers 2 --timeout-coefficient 10`: 191 killed,
+// 13 lived, 24 not covered, 4 timed out, 93.63%, the same 13 at the same lines),
 // and why no test can kill them. The expected leftover set is exactly the list below;
 // a mutant that shows up and is NOT listed here is a new survivor and needs an assertion.
 //

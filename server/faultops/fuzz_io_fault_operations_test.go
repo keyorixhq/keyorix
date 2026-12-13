@@ -119,6 +119,7 @@ func ioFaultSeeds() [][]byte {
 	add("REST POST /api/v1/secrets/", ioSlowDeadline, 2)
 	add("REST POST /api/v1/secrets/", ioCommitAckLost, 1)
 	add("REST POST /api/v1/secrets/", ioCommitNeverArrived, 1)
+	add("REST POST /auth/password-reset", ioCommitNeverArrived, 1) // the rate-budget write is retried under its key: on Postgres the retry's row gets the next serial
 	add("REST DELETE /api/v1/secrets/{id}", ioEIOBefore, 2)
 	add("REST DELETE /api/v1/secrets/{id}", ioCommitAckLost, 1)
 	add("REST PUT /api/v1/roles/{id}", ioDiskFullBefore, 4)

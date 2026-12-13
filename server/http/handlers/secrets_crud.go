@@ -195,6 +195,9 @@ func (h *SecretHandler) ClassifySecret(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadRequest
 		case isSecretNotFound(err):
 			status = http.StatusNotFound
+		case isPermissionRefusal(err):
+			status = http.StatusForbidden
+			msg = errAccessDenied
 		default:
 			log.Printf("Error classifying secret %d: %v", id, err)
 			msg = clientSafe(err)
@@ -243,6 +246,9 @@ func (h *SecretHandler) SetAutoRotate(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case isSecretNotFound(err):
 			status = http.StatusNotFound
+		case isPermissionRefusal(err):
+			status = http.StatusForbidden
+			msg = errAccessDenied
 		case strings.Contains(msg, "unknown rotation charset"),
 			strings.Contains(msg, "out of range"),
 			strings.Contains(msg, "must be set together"),
@@ -386,6 +392,9 @@ func (h *SecretHandler) GetSecret(w http.ResponseWriter, r *http.Request) { // N
 		auditCtx := core.DetachedAuditContext(r.Context())
 		if auditErr := h.coreService.LogSecretReadWithProject(auditCtx, uid, sID, secret.ProjectID, uname, sname, ip, ua); auditErr != nil {
 			log.Printf("SECURITY: audit write failed for secret read (secret=%d): %v -- failing closed, value NOT returned", sID, auditErr)
+			if sendAuditUnavailable(w, auditErr) {
+				return
+			}
 			h.sendError(w, "InternalError", "Failed to record audit trail", http.StatusInternalServerError, nil)
 			return
 		}
@@ -582,6 +591,9 @@ func (h *SecretHandler) GetSecretValueByRef(w http.ResponseWriter, r *http.Reque
 	auditCtx := core.DetachedAuditContext(r.Context())
 	if auditErr := h.coreService.LogSecretReadWithProject(auditCtx, uid, sID, secret.ProjectID, uname, sname, ip, ua); auditErr != nil {
 		log.Printf("SECURITY: audit write failed for secret read by ref (secret=%d): %v -- failing closed, value NOT returned", sID, auditErr)
+		if sendAuditUnavailable(w, auditErr) {
+			return
+		}
 		h.sendError(w, "InternalError", "Failed to record audit trail", http.StatusInternalServerError, nil)
 		return
 	}

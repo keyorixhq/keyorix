@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 )
 
 // Kind is a JSON node kind. KRaw holds verbatim text emitted as-is, which lets
@@ -104,6 +105,21 @@ func (n *Node) Marshal() []byte {
 	return b.Bytes()
 }
 
+// nodes counts the nodes in the tree rooted at n, stopping early once the count exceeds stopAt.
+func (n *Node) nodes(stopAt int64) int64 {
+	if n == nil {
+		return 0
+	}
+	total := int64(1)
+	for _, c := range n.Kids {
+		total += c.nodes(stopAt)
+		if total > stopAt {
+			return total
+		}
+	}
+	return total
+}
+
 // size returns an approximate marshaled length of the tree WITHOUT allocating the output. It is
 // used only to detect a pathological tree (e.g. a multi-megabyte string cloned thousands of times
 // by the oversized-list op) before Marshal would build a multi-gigabyte buffer in-process. Each
@@ -188,7 +204,8 @@ type ref struct {
 
 // refs returns every node in pre-order.
 func (n *Node) refs() []ref {
-	out := []ref{{nil, 0, n}}
+	out := make([]ref, 1, n.nodes(math.MaxInt64)) // exact size: growing by append cost ~60MB per call on a 500k-node tree
+	out[0] = ref{nil, 0, n}
 	var walk func(p *Node)
 	walk = func(p *Node) {
 		for i, c := range p.Kids {

@@ -1,0 +1,1 @@
+scripts/release/trustembed	none	-	TRUST-KEYS-EMBED-1: test-only package (no non-test code) that builds the CLI with make and checks the release trust-key embedding and make trust-keys-check (#4889); not part of any shipped binary	test-helper

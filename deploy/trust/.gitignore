@@ -1,0 +1,3 @@
+# Public keys only live here (README.md). Never commit a private half.
+*.pem
+*.private.*

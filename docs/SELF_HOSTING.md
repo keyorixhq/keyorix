@@ -32,7 +32,7 @@ The stack is three containers:
 ## 2. Quick start
 
 ```sh
-git clone --branch v0.97.0 https://github.com/keyorixhq/keyorix.git   # a release tag: main can be ahead of the published images
+git clone --branch v0.98.0 https://github.com/keyorixhq/keyorix.git   # a release tag: main can be ahead of the published images
 cd keyorix
 cp .env.example .env
 ./scripts/selfhost/init-secrets.sh     # generates ./secrets/* and records KEYORIX_SECRETS_GID in .env
@@ -95,19 +95,40 @@ default. No key exists until you generate one. Like every `keyorix-server admin`
 command except a Postgres backup, it needs the database to itself — it holds
 the exclusive admin lock for the whole rotation, so a concurrent
 `recover-admin` can never see a half-rotated key, and it refuses while the
-server is running. Stop `backend`, run it in a throwaway container, start
-`backend` again (a few seconds of downtime):
+server is running. Stop `backend`, run it in a throwaway container with a
+host directory mounted at `/recovery` (for example on a USB stick; it must be
+writable by the container user, uid 1001), and start `backend` again when it
+has finished (the server is down until then):
 
 ```sh
 docker compose stop backend
-docker compose run --rm backend ./keyorix-server admin recovery-key rotate
+docker compose run --rm -v /media/usb/keyorix:/recovery backend ./keyorix-server admin recovery-key rotate
 docker compose start backend
 ```
 
-This prints a 256-bit key **exactly once** — save it somewhere durable and
-separate from this host (a password manager, not a file next to `.env`). It is
-never written to a log file or the audit chain in plaintext, and losing it
-means running the command again (which invalidates the old key). See
+What a container prints goes to the container log, so in a container (Docker,
+Podman or a Kubernetes pod) the command never shows the 256-bit key or its QR
+code. It shows the key id and the storage rules, and asks you to save the
+recovery sheet (`s`): give a path under `/recovery/`. A path inside the
+container, a relative one included, is refused: the container and everything in
+it is deleted when the command ends. The sheet is written with mode 0600 and
+read back. Then `c` asks you to type one group of the key from the sheet, and
+only after that is the key stored. Stopping before that (Ctrl-C, end of input,
+three wrong groups, 15 minutes without input) stores nothing and deletes the
+sheet; the previous key, if any, keeps working.
+
+Keep it:
+
+- offline and apart from this server: your organisation's password manager, or a sealed paper copy in a safe
+- air-gapped site: removable media in a safe, two copies in different places
+- never in the database backup, git, CI, environment variables, images, or inside this Keyorix
+
+Run it with a terminal (no `-T`, no piped input): without one, `rotate` refuses
+before changing anything (`no terminal, so the key would land in a log or a pipe`)
+and never prints the key. Without a terminal, add `--recovery-key-file /recovery/<name>`
+(the plaintext sheet, mode 0600, on the mounted directory) or `--recipient <age1pq1...>`
+(the key is then delivered only age-encrypted, to stdout or to the `--output` file). Losing the key means running the
+command again (which invalidates the old key). See
 `docs/design-b2-recover-admin.md` for the full design.
 
 `recover-admin` leaves a deliberate block alone: an account that is `suspended` (an admin's
@@ -402,7 +423,12 @@ docker compose up -d
 
 `run` starts `postgres` for you and `restore` migrates and loads the empty
 database and the (also empty) `keyorix_keys` volume, then runs `verify-audit`
-(`verify-audit on the restored database: VALID`). Restore into the wiped volumes
+(`verify-audit on the restored database: VALID`). A one-off `run` skips the
+entrypoint's first-boot file generation, so on a wiped host the TLS files and
+`/app/tls/metrics_token` do not exist yet: restore does not need them (it ignores a
+`metrics_token_file` that is not there; one that exists must still be `0600`/`0400`),
+and the `up -d` that follows generates them. If you kept your own copies of the
+`secrets/` files, put them back before `up -d`. Restore into the wiped volumes
 before the first `up -d`, as above (a stack that has already booted holds a non-empty database and keys,
 which restore refuses without `--overwrite-existing --replace-existing-data`).
 
@@ -633,7 +659,8 @@ this refusal stops, pass `--allow-rollback` (SQLite: the witness exists only
 there, and advances only when a signed checkpoint is certified; PostgreSQL has none,
 [known-limitations.md](operator/known-limitations.md)). This proceeds, but writes an explicit audit event
 to the restored database (once its chain is writable again) recording how
-many events behind the restore went — there is no silent, warning-only
+far the restore went back (the newest audit event this host knew of and the
+archive's own head) — there is no silent, warning-only
 path.
 
 ## 6. Upgrades

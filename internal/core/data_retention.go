@@ -125,14 +125,11 @@ func (c *KeyorixCore) PurgeExpiredComplianceRecords(ctx context.Context, now tim
 	cutoff := func(days int) time.Time { return now.AddDate(0, 0, -days) }
 	txErr := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		res, firstErr = &RetentionResult{}, nil
-		// The authoritative hold check, under this transaction (as in
-		// PurgeExpiredSoftDeletes): the one above is an early refusal.
-		hold, err := tx.GetActiveLegalHold(ctx)
-		if err != nil {
-			return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
-		}
-		if hold != nil {
-			return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+		// The authoritative hold check, under this transaction and legalHoldLockKey
+		// (as in PurgeExpiredSoftDeletes): the one above is an early refusal. Without
+		// the lock a hold committed after this read went unseen on PostgreSQL.
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
 		}
 		rec := func(err error) {
 			if err != nil && firstErr == nil {
