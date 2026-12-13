@@ -522,7 +522,7 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   `server/grpc/services/project_service_list_scoped_2780_test.go`; structurally,
   `server/http/permission_sweep_test.go`'s `noPermissionGateAllowlist` +
   `TestNoUngatedRoutes` and `scripts/e2e/routes.json`. All default-ci.
-  Four corollaries, each learned by getting one of them wrong first:
+  Five corollaries, each learned by getting one of them wrong first:
   (a) a GLOBAL grant holder sees EVERYTHING, not their owned/shared/ACL subset — the
   tier that returns the personal set is tier 3 (no role-granted scope at all), and
   collapsing tiers 1/2 onto it is the #2780 defect
@@ -541,7 +541,15 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   (d) a bound that truncates must SAY so: `SecretListResponse.Truncated` plus
   `CountReadableSecrets`' `exact` return, which makes `GetDashboardStats` degrade
   rather than render a floor as a count
-  (`secret_readable_listing_truncation_test.go`).
+  (`secret_readable_listing_truncation_test.go`);
+  (e) every listed secret row is one GET reads: it passes the route gate
+  (`AuthorizeSecretAction`, which has no owner term, so ownership alone lists nothing) and
+  the core read, except a secret on which the caller holds only a write ACL; a direct share
+  whose stored level is not read or write is not listed. Known and tracked, not covered:
+  expired secrets and `include_deleted=true` (#5286), the `?project_id` branch not listing
+  shares (#5287), gRPC `ListSecrets` requiring `secrets.read` at scope (#5288). Guard:
+  `authz_list_vs_get_oracle_test.go` (`TestListVsGet_OracleOverShareBatchWorld` over every
+  listed row, `TestListVsGet_CheckerPlants` showing the checker fires).
   `TestCTAReview_InviteMemberOpenMode_vs_Revoke_CrossReplicaPostgres` (pg-gated),
   plus `FuzzCrossReplicaInvariants`' invariant 6 (`g4OrphanedMembershipGrants`,
   pg-gated). That oracle fires on a (project, user) pair that has a `revoked`
