@@ -62,6 +62,12 @@ func checkSecretAccessScheduleWith(ctx context.Context, secretNodeID uint, load 
 
 // enforceSchedule is the pure time-check logic (separated for unit testing).
 func enforceSchedule(sched *models.SecretAccessSchedule, now time.Time) error {
+	// The window SetSecretSchedule would have accepted (validateScheduleParams): a
+	// row outside it was written around that check, and `hour < start` with a start
+	// of -1 would otherwise read as an all-day grant.
+	if sched.StartHour < 0 || sched.StartHour > 23 || sched.EndHour < 1 || sched.EndHour > 24 || sched.EndHour <= sched.StartHour {
+		return ErrScheduleUnenforceable
+	}
 	loc, err := time.LoadLocation(sched.Timezone)
 	if err != nil {
 		return ErrScheduleUnenforceable
