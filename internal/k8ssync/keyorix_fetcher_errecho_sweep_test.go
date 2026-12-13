@@ -52,7 +52,7 @@ func TestKeyorixFetcher_ErrorSitesVsServerControlledBytes(t *testing.T) {
 		}
 	}
 	okEnvs := jsonBody(200, `{"data":{"environments":[{"ID":3,"Name":"prod"}]}}`)
-	okList := jsonBody(200, `{"data":{"secrets":[{"ID":7,"Name":"db","project_id":1,"environment_id":3}],"total_pages":1}}`)
+	okList := jsonBody(200, `{"data":{"id":7,"name":"db","project_id":1,"environment_id":3}}`)
 	handler := func(a answers) http.Handler {
 		pick := func(f func(http.ResponseWriter), def func(http.ResponseWriter)) func(http.ResponseWriter) {
 			if f != nil {
@@ -65,7 +65,7 @@ func TestKeyorixFetcher_ErrorSitesVsServerControlledBytes(t *testing.T) {
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/environments"):
 				pick(a.envs, okEnvs)(w)
-			case r.URL.Path == "/api/v1/secrets":
+			case isByName(r):
 				pick(a.list, okList)(w)
 			default:
 				pick(a.value, okValue)(w)
@@ -128,10 +128,12 @@ func TestKeyorixFetcher_ErrorSitesVsServerControlledBytes(t *testing.T) {
 		{name: "environment list: other names", a: answers{envs: jsonBody(200, `{"data":{"environments":[{"ID":9,"Name":"`+canary+`"}]}}`)}},
 		{name: "environment list: id zero", a: answers{envs: jsonBody(200, `{"data":{"environments":[{"ID":0,"Name":"prod","extra":"`+canary+`"}]}}`)}},
 
-		// --- secret list ---
-		{name: "secret list: other names, page count over the cap", a: answers{list: jsonBody(200, `{"data":{"secrets":[{"ID":8,"Name":"`+canary+`","project_id":1,"environment_id":3}],"total_pages":5000}}`)}},
-		{name: "secret list: matching name under another scope", a: answers{list: jsonBody(200, `{"data":{"secrets":[{"ID":7,"Name":"db","project_id":2,"environment_id":4,"x":"`+canary+`"}],"total_pages":1}}`)}},
-		{name: "secret list: matching name listed twice", a: answers{list: jsonBody(200, `{"data":{"secrets":[{"ID":7,"Name":"db","project_id":1,"environment_id":3},{"ID":8,"Name":"db","project_id":1,"environment_id":3,"x":"`+canary+`"}],"total_pages":1}}`)}},
+		// --- secret by-name answer (replaced the secret list rows) ---
+		{name: "by-name: another secret's name", a: answers{list: jsonBody(200, `{"data":{"id":8,"name":"`+canary+`","project_id":1,"environment_id":3}}`)}},
+		{name: "by-name: right name under another scope", a: answers{list: jsonBody(200, `{"data":{"id":7,"name":"db","project_id":2,"environment_id":4,"x":"`+canary+`"}}`)}},
+		{name: "by-name: id zero with extra field", a: answers{list: jsonBody(200, `{"data":{"id":0,"name":"db","project_id":1,"environment_id":3,"x":"`+canary+`"}}`)}},
+		{name: "by-name: 404 body", a: answers{list: jsonBody(404, `{"error":"`+canary+`"}`)}},
+		{name: "by-name: 409 unknown code", a: answers{list: jsonBody(409, `{"error":"`+canary+`"}`)}},
 
 		// --- secret value ---
 		{name: "value: answer for another secret", a: answers{value: jsonBody(200, `{"data":{"value":"v","secret":{"id":99,"project_id":5,"environment_id":6},"x":"`+canary+`"}}`)}},

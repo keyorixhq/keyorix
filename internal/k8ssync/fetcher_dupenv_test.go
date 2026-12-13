@@ -26,11 +26,11 @@ func TestFetcher_DuplicateEnvironmentNameFailsClosed(t *testing.T) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/environments"):
 			_, _ = w.Write([]byte(`{"data":{"environments":[{"ID":3,"Name":"production"},{"ID":4,"Name":"production"}]}}`))
-		case r.URL.Path == "/api/v1/secrets":
+		case isByName(r):
 			secretCalls.Add(1)
 			env := r.URL.Query().Get("environment_id")
 			listedEnv.Store(env)
-			_, _ = fmt.Fprintf(w, `{"data":{"secrets":[{"ID":9,"Name":"db","project_id":7,"environment_id":%s}],"total_pages":1}}`, env)
+			_, _ = fmt.Fprintf(w, `{"data":{"id":9,"name":"db","project_id":7,"environment_id":%s}}`, env)
 		default:
 			secretCalls.Add(1)
 			_, _ = fmt.Fprintf(w, `{"data":{"value":"s3cr3t","secret":{"id":9,"project_id":7,"environment_id":%s}}}`, listedEnv.Load())
