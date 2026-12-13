@@ -149,3 +149,26 @@ func TestReconcile_RouterNotFoundDoesNotPrune_ReasonDoes(t *testing.T) {
 		})
 	}
 }
+
+// The hostile oracle's duplicate-key escape (goneJustified) accepts a 404 only when some
+// reading of the body yields the server's reason; a 404 that merely has duplicate member
+// names does not justify "gone".
+func TestSomeReadingHasGoneReason(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"details":{"reason":"other"},"details":{"reason":"secret_not_found"}}`, true},
+		{`{"details":{"reason":"secret_not_found","reason":"other"}}`, true},
+		{`{"Details":{"REASON":"secret_not_found"},"x":1,"x":2}`, true},
+		{`{"error":"NotFound","error":"NotFound"}`, false},
+		{`{"details":{"reason":"other","reason":"other"}}`, false},
+		{`{"details":{"reason":1,"reason":"x"}}`, false},
+		{`{"x":{"details":{"reason":"secret_not_found"}},"x":1}`, false},
+		{`not json`, false},
+	} {
+		if got := someReadingHasGoneReason([]byte(tc.body)); got != tc.want {
+			t.Errorf("someReadingHasGoneReason(%s) = %v, want %v", tc.body, got, tc.want)
+		}
+	}
+}

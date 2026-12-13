@@ -409,8 +409,9 @@ func goneJustified(h *hostile.Harness) bool {
 				if json.Unmarshal(rec.Seen, &d) == nil && d.Details.Reason == "secret_not_found" {
 					return true
 				}
-				// duplicate member names: no single correct reading (RFC 8259)
-				if hostile.HasDuplicateKeys(rec.Seen) {
+				// duplicate member names: no single correct reading (RFC 8259), but
+				// only a body where some reading yields the reason justifies gone
+				if hostile.HasDuplicateKeys(rec.Seen) && someReadingHasGoneReason(rec.Seen) {
 					return true
 				}
 			}
@@ -420,6 +421,29 @@ func goneJustified(h *hostile.Harness) bool {
 				if _, ok := strictFetchEnv(rec.Seen, "prod"); !ok || hostile.HasDuplicateKeys(rec.Seen) {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+// someReadingHasGoneReason reports whether any reading of a body with duplicate member
+// names could decode to details.reason == "secret_not_found": some top-level member
+// matching "details" (encoding/json matches names case-insensitively) is an object with
+// a member matching "reason" whose value is that string.
+func someReadingHasGoneReason(b []byte) bool {
+	root, err := hostile.ParseJSON(b)
+	if err != nil || root.K != hostile.KObj {
+		return false
+	}
+	for i, k := range root.Keys {
+		d := root.Kids[i]
+		if !strings.EqualFold(k, "details") || d.K != hostile.KObj {
+			continue
+		}
+		for j, dk := range d.Keys {
+			if strings.EqualFold(dk, "reason") && d.Kids[j].K == hostile.KStr && d.Kids[j].S == "secret_not_found" {
+				return true
 			}
 		}
 	}
