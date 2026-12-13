@@ -17,8 +17,10 @@
 //     token routes at all, so a router refactor that hides them is red, not green.
 //  2. The storage surface core calls. Every method of internal/core/storage
 //     whose name mentions PersonalAccessToken or PAT starts with Create, List,
-//     Get, Count, Revoke, BulkRevoke or Touch. An Update/Set/Save/... method appearing
-//     there is the only way core could rewrite a token row through a Storage.
+//     Get, Count, Revoke, BulkRevoke or Touch (or is one of the exactly named
+//     read-only lock methods in patReadOnlyLockMethods). An Update/Set/Save/...
+//     method appearing there is the only way core could rewrite a token row through
+//     a Storage.
 //  3. Core code. In the core family's non-test files: a call to a
 //     storage-shaped Update/Set/Save/Replace/Patch/... PAT method, and, inside a
 //     function that names PersonalAccessToken, an assignment or ++/-- of
@@ -66,6 +68,15 @@ var (
 	patGormWriters = []string{"Save", "Updates", "UpdateColumn", "UpdateColumns"}
 	// patStoreVerbs are the verbs a PAT storage method may start with.
 	patStoreVerbs = []string{"Create", "List", "Get", "Count", "Revoke", "BulkRevoke", "Touch"}
+	// patReadOnlyLockMethods are storage methods named for tokens that do not start
+	// with a patStoreVerbs verb and are still not a scope write. Matched by exact
+	// name, never by prefix, so a new Lock* method has to be classified here with a
+	// reason. LockPersonalAccessTokenForShare is a read: it re-reads the token row
+	// inside a transaction with SELECT ... FOR SHARE on Postgres (plain First on
+	// SQLite) so a concurrent revoke is serialized against creating a child token
+	// (lockRowForShare in internal/storage/store/local_token_lineage_lock.go); it
+	// writes no column.
+	patReadOnlyLockMethods = []string{"LockPersonalAccessTokenForShare"}
 	// patMutatorName is a storage-shaped method that rewrites a token.
 	patMutatorName = regexp.MustCompile(`^(Update|Set|Save|Replace|Patch|Modify|Edit|Rescope|Narrow|Widen|Upsert)\w*(PersonalAccessToken|PAT)`)
 	// patNameMention is a method that is about personal access tokens.
@@ -291,6 +302,9 @@ func scanPATStoreMethods(t testing.TB, files []string) (bad []string, seen int) 
 }
 
 func patVerbAllowed(method string) bool {
+	if slices.Contains(patReadOnlyLockMethods, method) {
+		return true
+	}
 	for _, v := range patStoreVerbs {
 		if strings.HasPrefix(method, v) {
 			return true

@@ -188,7 +188,7 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 func (c *KeyorixCore) endSetupSessionsOwingRow(ctx context.Context, userID uint, desc string) (settle func(), err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			settle, err = nil, fmt.Errorf("session purge panicked: %v", r)
+			settle, err = nil, fmt.Errorf("session purge panicked: %s", panicText(r))
 		}
 	}()
 	return c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {

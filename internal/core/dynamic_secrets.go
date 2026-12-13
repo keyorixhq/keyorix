@@ -867,7 +867,7 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 func (c *KeyorixCore) oweRowOfExternalEffect(ctx context.Context, event *models.AuditEvent) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: owing audit event %q after its external effect panicked: %v (%s)", event.EventType, r, event.Description)
+			log.Printf("SECURITY: owing audit event %q after its external effect panicked: %s (%s)", event.EventType, panicText(r), event.Description)
 		}
 	}()
 	if err := c.commitOwingAudit(ctx, func(storage.Storage) error { return nil }, event); err != nil {
