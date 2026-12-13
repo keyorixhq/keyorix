@@ -108,15 +108,15 @@ func TestKeyorixFetcher_InvalidBaseURLRejectedAtRequestTime(t *testing.T) {
 }
 
 // TestKeyorixFetcher_ResolveID_ListSecretsError exercises resolveID's error path when
-// the environment resolves fine but the subsequent, environment-scoped secrets-list
-// call itself fails (a transient 5xx here, distinct from the "not found" case already
+// the environment resolves fine but the subsequent, environment-scoped by-name
+// lookup itself fails (a transient 5xx here, distinct from the "not found" case already
 // covered by TestKeyorixFetcher_NotFound).
 func TestKeyorixFetcher_ResolveID_ListSecretsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/environments"):
 			_, _ = w.Write([]byte(`{"data":{"environments":[{"ID":5,"Name":"production"}]}}`))
-		case r.URL.Path == "/api/v1/secrets":
+		case isByName(r):
 			w.WriteHeader(http.StatusInternalServerError)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -127,7 +127,7 @@ func TestKeyorixFetcher_ResolveID_ListSecretsError(t *testing.T) {
 
 	_, err := f.Fetch(context.Background(), "production/db-password")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "list secrets in project")
+	assert.Contains(t, err.Error(), "look up secret")
 	assert.Contains(t, err.Error(), "HTTP 500")
 }
 
@@ -178,55 +178,21 @@ func keyorixStub(t *testing.T, wantToken string, projectID uint, environments ma
 			buf += `]}}`
 			_, _ = w.Write([]byte(buf))
 
-		case r.URL.Path == "/api/v1/secrets":
+		case isByName(r):
+			// The list route is NOT served: the fetcher must ask by name.
 			gotProject := r.URL.Query().Get("project_id")
-			gotEnv := r.URL.Query().Get("environment_id")
-			if gotProject != strconv.FormatUint(uint64(projectID), 10) {
+			envID, err := strconv.ParseUint(r.URL.Query().Get("environment_id"), 10, 64)
+			if gotProject != strconv.FormatUint(uint64(projectID), 10) || err != nil {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			envID, err := strconv.ParseUint(gotEnv, 10, 64)
-			if err != nil {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			all := secretsByEnv[uint(envID)]
-
-			page := 1
-			if p := r.URL.Query().Get("page"); p != "" {
-				page, _ = strconv.Atoi(p)
-			}
-			pageSize := 100
-			if ps := r.URL.Query().Get("page_size"); ps != "" {
-				if v, err := strconv.Atoi(ps); err == nil && v > 0 && v <= 100 {
-					pageSize = v
-				} else {
-					pageSize = 20 // server's silent fallback for an out-of-range page_size
+			for _, s := range secretsByEnv[uint(envID)] {
+				if s.Name == r.URL.Query().Get("name") {
+					_, _ = fmt.Fprintf(w, `{"data":{"id":%d,"name":%q,"project_id":%d,"environment_id":%d}}`, s.ID, s.Name, projectID, envID)
+					return
 				}
 			}
-			totalPages := (len(all) + pageSize - 1) / pageSize
-			if totalPages == 0 {
-				totalPages = 1
-			}
-			start := (page - 1) * pageSize
-			end := start + pageSize
-			if start > len(all) {
-				start = len(all)
-			}
-			if end > len(all) {
-				end = len(all)
-			}
-			pageItems := all[start:end]
-
-			buf := fmt.Sprintf(`{"data":{"total_pages":%d,"secrets":[`, totalPages)
-			for i, s := range pageItems {
-				if i > 0 {
-					buf += ","
-				}
-				buf += fmt.Sprintf(`{"ID":%d,"Name":%q,"project_id":%d,"environment_id":%d}`, s.ID, s.Name, projectID, envID)
-			}
-			buf += `]}}`
-			_, _ = w.Write([]byte(buf))
+			w.WriteHeader(http.StatusNotFound)
 
 		case r.URL.Query().Get("include_value") == "true":
 			var id uint
@@ -402,11 +368,11 @@ func TestKeyorixFetcher_ExactCaseMatch_Bug3(t *testing.T) {
 }
 
 // TestKeyorixFetcher_PaginatesPastServerDefault_Bug2 proves the fix for Bug2: the
-// target secret is ranked past position 100 (the server's actual page_size cap) —
-// it would never be found on page 1 alone (nor within the server's silent 20-item
-// default fallback) — but resolveID must still paginate through to find it rather
-// than reporting it "not found" (which, in the real sync loop, would cause a
-// mistaken delete of the previously-synced Kubernetes Secret).
+// target secret is ranked past position 100 (the server's actual list page_size cap)
+// yet must be found rather than reported "not found" (which, in the real sync loop,
+// would cause a mistaken delete of the previously-synced Kubernetes Secret). The
+// fetcher no longer pages at all (it asks by name, see ADR-133), so the stub serves
+// no list route: finding the secret proves the lookup does not depend on its rank.
 func TestKeyorixFetcher_PaginatesPastServerDefault_Bug2(t *testing.T) {
 	secrets := make([]stubSecret, 0, 250)
 	for i := range 250 {
@@ -438,10 +404,10 @@ func TestKeyorixFetcher_CachesEnvironmentList(t *testing.T) {
 		case r.URL.Path == envPath:
 			envCalls++
 			_, _ = w.Write([]byte(`{"data":{"environments":[{"ID":5,"Name":"production"}]}}`))
-		case r.URL.Path == "/api/v1/secrets":
-			_, _ = w.Write([]byte(`{"data":{"total_pages":1,"secrets":[` +
-				`{"ID":7,"Name":"db-password","project_id":1,"environment_id":5},` +
-				`{"ID":9,"Name":"api-key","project_id":1,"environment_id":5}]}}`))
+		case isByName(r):
+			serveByNameFromList(w, r, `{"data":{"secrets":[`+
+				`{"ID":7,"Name":"db-password","project_id":1,"environment_id":5},`+
+				`{"ID":9,"Name":"api-key","project_id":1,"environment_id":5}]}}`)
 		case r.URL.Query().Get("include_value") == "true":
 			_, _ = fmt.Fprintf(w, `{"data":{"value":"x","secret":{"id":%s,"project_id":1,"environment_id":5}}}`,
 				strings.TrimPrefix(r.URL.Path, "/api/v1/secrets/"))
