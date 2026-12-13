@@ -171,11 +171,14 @@ itself: the command holds the exclusive database-presence lock and refuses while
 printf '%s' "$RECOVERY_KEY" | keyorix-server admin reset-mfa --user alice --recovery-key - --config ./keyorix.yaml
 ```
 
-`--user` takes a username, an email address or a numeric user id. The command prints what it
-removed and the one-time password, once (it expires after
+`--user` takes a username, an email address or a numeric user id. The command prints the
+one-time password once, before it stores it, and then what it removed (it expires after
 `security.recovery_one_time_password_ttl`, default 24h). It writes `admin.reset_mfa` to the audit
 trail naming the host user who ran it (a wrong key writes `admin.reset_mfa_failed` and changes
-nothing), and leaves an in-app notification for the user and for every admin.
+nothing), and leaves an in-app notification for the user and for every admin. With stdout
+closed (`>&-`) or sent to `/dev/null` it stops before reading the key with `Error: reset-mfa:
+stdout is closed or a device that discards what is written, ... Nothing was changed. ...`; send
+stdout to a terminal, a file or a pipe.
 
 Give the one-time password to the user out of band. They sign in with it, set a new password and
 enrol a new authenticator.

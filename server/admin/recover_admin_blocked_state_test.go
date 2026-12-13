@@ -78,7 +78,7 @@ func TestPerformRecoverAdmin_ForceUnsuspendLiftsAndRecords(t *testing.T) {
 				t.Fatalf("SetAccountState: %v", err)
 			}
 
-			summary, err := performRecoverAdminOpts(ctx, store, fmt.Sprintf("%d", user.ID), rawKey, false, 0, true)
+			summary, err := performRecoverAdminOpts(ctx, store, fmt.Sprintf("%d", user.ID), rawKey, false, 0, true, nil)
 			if err != nil {
 				t.Fatalf("performRecoverAdminOpts with force: %v", err)
 			}
@@ -198,7 +198,7 @@ func TestPerformRecoverAdmin_ForceUnsuspendStillNeedsRecoveryKey(t *testing.T) {
 				t.Fatalf("SetAccountState: %v", err)
 			}
 
-			_, err := performRecoverAdminOpts(ctx, store, fmt.Sprintf("%d", user.ID), "not-the-key", false, 0, true)
+			_, err := performRecoverAdminOpts(ctx, store, fmt.Sprintf("%d", user.ID), "not-the-key", false, 0, true, nil)
 			if err == nil || !strings.Contains(err.Error(), "recovery key does not match") {
 				t.Fatalf("--force-unsuspend with a wrong key: err = %v, want a key mismatch", err)
 			}

@@ -27,6 +27,15 @@ type apiRole struct {
 	Name string `json:"name"`
 }
 
+// apiScopedRole is one role grant of GET /users/{id}/roles: the role plus the scope the
+// grant applies at (0 = global). A role held globally and in a project is two entries.
+type apiScopedRole struct {
+	ID            uint   `json:"id"`
+	Name          string `json:"name"`
+	ProjectID     uint   `json:"project_id"`
+	EnvironmentID uint   `json:"environment_id"`
+}
+
 // UsersRolesHandler handles user role management HTTP requests.
 type UsersRolesHandler struct {
 	coreService *core.KeyorixCore
@@ -53,7 +62,7 @@ func (h *UsersRolesHandler) GetUserRolesForUser(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	roles, err := h.coreService.GetUserRolesByID(r.Context(), userID)
+	grants, err := h.coreService.GetUserRoleGrantsByID(r.Context(), userID)
 	if err != nil {
 		log.Printf("Error getting roles for user %d: %v", userID, err)
 		if errors.Is(err, storage.ErrUserNotFound) {
@@ -64,9 +73,9 @@ func (h *UsersRolesHandler) GetUserRolesForUser(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	apiRoles := make([]apiRole, 0, len(roles))
-	for _, role := range roles {
-		apiRoles = append(apiRoles, apiRole{ID: role.ID, Name: role.Name})
+	apiRoles := make([]apiScopedRole, 0, len(grants))
+	for _, g := range grants {
+		apiRoles = append(apiRoles, apiScopedRole{ID: g.Role.ID, Name: g.Role.Name, ProjectID: g.ProjectID, EnvironmentID: g.EnvironmentID})
 	}
 	sendSuccess(w, map[string]any{"roles": apiRoles}, "")
 }
