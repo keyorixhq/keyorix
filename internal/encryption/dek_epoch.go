@@ -55,6 +55,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -338,7 +339,7 @@ func (s *Service) verifyOrSeedDEKEpoch(db *gorm.DB, own string) error {
 	if !found {
 		if err := s.probeDecryptsNewestSecretVersion(db); err != nil {
 			return fmt.Errorf("%w: the database has no DEK epoch yet and this server's DEK cannot decrypt its newest secret version (%v). "+
-				"Start a replica that holds the current key set first", ErrDEKEpochMismatch, err)
+				"Start a replica that holds the current key set first%s", ErrDEKEpochMismatch, err, s.movedAsidePendingDEKHint())
 		}
 		res := db.Clauses(clause.OnConflict{DoNothing: true}).
 			Create(&models.SystemMetadata{Key: dekEpochKey, Value: own})
@@ -378,9 +379,29 @@ func (s *Service) verifyOrSeedDEKEpoch(db *gorm.DB, own string) error {
 		return fmt.Errorf("%w: the database's DEK epoch is %q, this server's DEK fingerprint is %q. "+
 			"The DEK was rotated on another host (or this host has another installation's key files): copy the current key files "+
 			"(dek.key, kek.salt) from the host that rotated before starting this server. Starting with this DEK would write rows "+
-			"nobody can decrypt once the old DEK is gone", ErrDEKEpochMismatch, v, own)
+			"nobody can decrypt once the old DEK is gone%s", ErrDEKEpochMismatch, v, own, s.movedAsidePendingDEKHint())
 	}
 	return nil
+}
+
+// movedAsidePendingDEKHint names, for a DEK epoch refusal, the pending DEKs a
+// start moved aside beside dek.key (movePendingDEKAside), or returns "". On
+// SQLite this is the operator's only lead: the database cannot name the key
+// directory the rows' DEK came from, and a moved-aside file is a candidate
+// for it (KEY-LOCK-TAILS-1 item 3). It says no more than that: which key
+// change staged the file is in the SECURITY line that moved it.
+func (s *Service) movedAsidePendingDEKHint() string {
+	km := s.keyManager
+	if km == nil {
+		return ""
+	}
+	aside, err := filepath.Glob(filepath.Join(km.baseDir, km.dekPath+unboundPendingDEKInfix+"*"))
+	if err != nil || len(aside) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(". An earlier start moved a pending DEK aside in this key directory instead of promoting it: %s. "+
+		"The database's rows may be under that DEK; its SECURITY log line says which key change staged it. "+
+		"Do not start on this dek.key until that is settled", strings.Join(aside, ", "))
 }
 
 // probeDecryptsNewestSecretVersion checks that this server's DEK decrypts the
