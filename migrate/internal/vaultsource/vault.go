@@ -43,6 +43,11 @@ const maxResponseBytes = 10 << 20 // 10MB
 // See INV-VAULTSOURCE-walk-depth-bounded.
 const maxWalkDepth = 64
 
+// maxWalkLists bounds how many folders one Walk lists in total. maxWalkDepth bounds the depth but
+// not the breadth: a server that lists two folders at every level describes a tree with 2^64
+// nodes. 100,000 folders is far above any real KV layout.
+const maxWalkLists = 100_000
+
 // Config holds every connection/auth setting a Client needs. Exactly one of Token or
 // (RoleID, SecretID) must be set; namespace and KV version are optional (KV version is
 // auto-detected per mount when zero, via resolveKVMountVersion).
@@ -285,15 +290,18 @@ func (c *Client) Walk(ctx context.Context, root string, allVersions bool) ([]Ent
 	}
 	var entries []Entry
 	var skipped []Skipped
-	if err := c.walk(ctx, strings.Trim(root, "/"), 0, &entries, &skipped); err != nil {
+	if err := c.walk(ctx, strings.Trim(root, "/"), 0, new(int), &entries, &skipped); err != nil {
 		return nil, nil, err
 	}
 	return entries, skipped, nil
 }
 
-func (c *Client) walk(ctx context.Context, prefix string, depth int, out *[]Entry, skipped *[]Skipped) error {
+func (c *Client) walk(ctx context.Context, prefix string, depth int, lists *int, out *[]Entry, skipped *[]Skipped) error {
 	if depth > maxWalkDepth {
 		return fmt.Errorf("vault KV tree exceeds the maximum walk depth of %d — refusing to recurse further (a Vault that returns a folder at every level would otherwise drive unbounded recursion)", maxWalkDepth)
+	}
+	if *lists++; *lists > maxWalkLists {
+		return fmt.Errorf("vault KV tree has more than %d folders — refusing to list further (a Vault that lists several folders at every level would otherwise drive an unbounded number of requests)", maxWalkLists)
 	}
 	keys, err := c.list(ctx, prefix)
 	if err != nil {
@@ -310,7 +318,7 @@ func (c *Client) walk(ctx context.Context, prefix string, depth int, out *[]Entr
 			child = strings.TrimSuffix(k, "/")
 		}
 		if strings.HasSuffix(k, "/") {
-			if err := c.walk(ctx, child, depth+1, out, skipped); err != nil {
+			if err := c.walk(ctx, child, depth+1, lists, out, skipped); err != nil {
 				return err
 			}
 			continue
