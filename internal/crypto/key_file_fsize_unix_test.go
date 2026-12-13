@@ -3,6 +3,7 @@
 package crypto
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -54,8 +55,11 @@ func TestFirstRunKeyFile_TornWriteNextStartRecovers(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			kf := tornWriteProviders()[kind]
 			dir := t.TempDir()
-			cmd := exec.Command(os.Args[0], "-test.run=^TestFirstRunKeyFile_TornWriteNextStartRecovers$", "-test.count=1", "-test.v")
-			cmd.Env = append(os.Environ(), envFsizeChildDir+"="+dir, envFsizeChildKind+"="+kind)
+			// The child must write nothing but the key file under the 7-byte limit
+			// (and print its verdict to stdout): no test log file, no coverage
+			// counters, even when this run is itself a -cover or queue run.
+			cmd := exec.Command(os.Args[0], "-test.run=^TestFirstRunKeyFile_TornWriteNextStartRecovers$", "-test.count=1", "-test.testlogfile=")
+			cmd.Env = append(os.Environ(), envFsizeChildDir+"="+dir, envFsizeChildKind+"="+kind, "GOCOVERDIR=")
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(out), "first start refused:") {
 				t.Fatalf("child: %v\n%s", err, out)
@@ -70,11 +74,11 @@ func TestFirstRunKeyFile_TornWriteNextStartRecovers(t *testing.T) {
 	}
 }
 
-// tornFirstWriteChild runs the first start with RLIMIT_FSIZE at 7 bytes.
-// SIGXFSZ is ignored (its default action kills the process), so the write
-// returns EFBIG instead. The old limit is restored before the child returns:
-// the child still writes files at exit (the coverage meta and counter files
-// of a -cover run), and those must not hit the 7-byte limit.
+// tornFirstWriteChild runs the first start with RLIMIT_FSIZE at 7 bytes, set
+// only around the KEK() call. SIGXFSZ is ignored (its default action kills the
+// process), so the write returns EFBIG instead. The old limit is restored right
+// after the call and the verdict goes to stdout with fmt.Println, not t.Logf,
+// so nothing else the child writes can meet the 7-byte limit.
 func tornFirstWriteChild(t *testing.T, dir, kind string) {
 	signal.Ignore(syscall.SIGXFSZ)
 	var old syscall.Rlimit
@@ -91,5 +95,5 @@ func tornFirstWriteChild(t *testing.T, dir, kind string) {
 	if err == nil {
 		t.Fatal("the first start did not report the torn write")
 	}
-	t.Logf("first start refused: %v", err)
+	fmt.Println("first start refused:", err)
 }
