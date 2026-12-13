@@ -172,3 +172,47 @@ func TestAssembleInvalidFragmentChangesNothingOnMerge(t *testing.T) {
 		t.Fatalf("changed despite invalid fragment: left=%q", left)
 	}
 }
+
+// TestAssembleRefusesMergeIntoOlderRelease: a late fragment merges only into the
+// NEWEST release heading. Naming an older, already shipped release (a typo during
+// the fold) is refused and nothing changes.
+func TestAssembleRefusesMergeIntoOlderRelease(t *testing.T) {
+	run, got, left := runAssemble(t, existing098,
+		map[string]string{"a.md": "### Fixed\n- late\n"}, "v0.97.0")
+	if run.code == 0 {
+		t.Fatalf("want failure, got success: %s", run.out)
+	}
+	if got != existing098 || left != "a.md" {
+		t.Fatalf("changed despite refusal: left=%q\n%s", left, got)
+	}
+}
+
+// TestAssembleMergeIgnoresDotsAsWildcards: the heading match is literal, so
+// v0.98.0 does not match a "## v0x98y0" heading; it takes the new-version path.
+func TestAssembleMergeIgnoresDotsAsWildcards(t *testing.T) {
+	in := "# Changelog\n\n## v0x98y0 — 2026-12-12\n\n### Fixed\n- odd\n"
+	run, got, left := runAssemble(t, in,
+		map[string]string{"a.md": "### Fixed\n- late\n"}, "v0.98.0", "2026-12-20")
+	if run.code != 0 || strings.Contains(run.out, "merged the fragments") {
+		t.Fatalf("exit %d, must not merge: %s", run.code, run.out)
+	}
+	if !strings.Contains(got, "## v0.98.0 — 2026-12-20\n\n### Fixed\n- late\n") || left != "" {
+		t.Fatalf("bullet not under a new heading: left=%q\n%s", left, got)
+	}
+}
+
+// TestAssembleMergeIntoLastSectionAfterOtherHeading: a "## " heading before the
+// target must not leak the target state into the second awk pass; new sections
+// land inside the target, below its heading.
+func TestAssembleMergeIntoLastSectionAfterOtherHeading(t *testing.T) {
+	in := "# Changelog\n\n## Notes\n\nsome prose\n\n## v0.98.0 — 2026-12-12\n\n### Security\n- old sec\n"
+	run, got, left := runAssemble(t, in,
+		map[string]string{"a.md": "### Added\n- new add\n"}, "v0.98.0")
+	if run.code != 0 {
+		t.Fatalf("exit %d: %s", run.code, run.out)
+	}
+	i, j := strings.Index(got, "## v0.98.0 "), strings.Index(got, "### Added\n- new add")
+	if i < 0 || j < i || left != "" {
+		t.Fatalf("Added not inside v0.98.0: left=%q\n%s", left, got)
+	}
+}

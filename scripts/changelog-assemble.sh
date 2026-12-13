@@ -102,8 +102,14 @@ assemble() {
   [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "bad date: $date (want YYYY-MM-DD)"
   # A heading that already exists means fragments merged after the release
   # PR assembled it: they are merged into that section (heading and date kept).
-  local merge=0
-  grep -q "^## $version " "$CHANGELOG_FILE" && merge=1
+  # Only the NEWEST release heading qualifies; an older (shipped) one is refused.
+  local merge=0 newest
+  newest="$(grep -m1 -E '^## v[0-9]' "$CHANGELOG_FILE" || true)"
+  if [[ "$newest" == "## $version "* ]]; then
+    merge=1
+  elif grep -qF "## $version " "$CHANGELOG_FILE"; then
+    die "$CHANGELOG_FILE already has a $version heading that is not the newest release; late fragments merge only into the newest one"
+  fi
 
   # shellcheck disable=SC2207
   local files=($(fragments))
@@ -113,6 +119,8 @@ assemble() {
   local body tmp
   tmp="$(mktemp)"
   body="$(mktemp)"
+  # shellcheck disable=SC2064 # expand now: the locals are gone when the trap fires
+  trap "rm -f '$tmp' '$body'" EXIT
   # Group: for each section in fixed order, every fragment's chunk for it.
   awk -v sections="${SECTIONS[*]}" '
     function flush() {
@@ -158,6 +166,7 @@ assemble() {
         close(bodyfile)
         for (k in add) sub(/\n+$/, "\n", add[k])
       }
+      FNR == 1 && NR != FNR { insec = 0 }
       NR == FNR {
         if (index($0, target) == 1) insec = 1
         else if (/^## /) insec = 0
@@ -180,6 +189,10 @@ assemble() {
         print
       }
       END { if (insec) { endblock(); newsections(n + 1) } }' "$CHANGELOG_FILE" "$CHANGELOG_FILE" >"$tmp"
+    # Fail closed: every fragment bullet must now be in the result.
+    local missing
+    missing="$(grep '^- ' "$body" | grep -F -x -v -f "$tmp" || true)"
+    [ -z "$missing" ] || die "merge into $version lost fragment bullets; nothing changed"
     echo "note: $version already in $CHANGELOG_FILE; merged the fragments into that section, heading and date kept"
   else
     awk -v heading="## $version — $date" -v bodyfile="$body" '
