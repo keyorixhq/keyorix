@@ -94,3 +94,4 @@ webauthn-loginfinish-listcredentials-2565	8b9ebe02	bf112702	REST POST /auth/weba
 5012b3d0b086d4a4	f1acd5b3	8962363c	REST GET /auth/sso/{provider}/callback	ClaimPendingAuditEvent	1	error	da797e3230
 59332d93d277169c	8f73fea5	8f73fea5	REST POST /api/v1/secrets/{id}/suspend	ClaimPendingAuditEvent	1	error	7800103230
 64574561d8f41440	ab95b924	ab95b924	REST POST /api/v1/auth/mfa/stepup	CreateMFAStepUpGrant	1	effect-then-error	c800430002
+5511_breakglass_revoke_withnamedlock_effect_then_error	402c6e2e	402c6e2e	REST POST /api/v1/projects/{id}/break-glass/{activationId}/revoke	WithNamedLock	1	effect-then-error	fe58d93232
