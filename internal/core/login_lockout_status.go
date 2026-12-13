@@ -15,7 +15,9 @@ import (
 // verified, so it never tells an unknown account from a known one. It is computed
 // from the account's lockout state as the refusal left it, and every refusal on that
 // path settles that state the same way for a right and a wrong code (#2894, #5098), so
-// it is identical for both.
+// it is identical for both. That includes a lock a concurrent burst set after the
+// caller read the user: a right code sees it in recheckLoginLockFailClosed, a wrong one
+// in recordFailedLogin, and both copy the stored lock onto the struct (#5424).
 type LoginLockoutStatus struct {
 	// Locked is set when the account refuses every login until RetryAfter has passed.
 	Locked bool
