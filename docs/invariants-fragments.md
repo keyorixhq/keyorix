@@ -105,7 +105,7 @@ guard. Nobody in the queue uses fragments yet, so the fragment rule blocks no ex
 
 What the guard does **not** check: that a named guard test exists or passes (that is
 `scripts/check-closures.sh`'s / `check-adr-conformance.sh`'s job for ledgered claims), that an
-issue number is real or open, or that the generated count table in `docs/INVARIANTS.md` is
+issue number is real or open, or that the generated package table in `docs/INVARIANTS.md` is
 fresh (that is `internal/docsdrift`'s `TestInvariantsIndexBlockIsGenerated`).
 
 ## Adding an invariant
@@ -146,5 +146,6 @@ Migration is opt-in per package, not automatic, for that reason. Until a package
 both layouts coexist: legacy numbered bullets stay where they are and new invariants go in as
 fragments, and the guard treats both as one namespace.
 
-After migrating, run `scripts/gen-invariants-index.sh`: it counts fragments instead of bullets
-by itself, so the migration changes no number in `docs/INVARIANTS.md`.
+After migrating, run `scripts/gen-invariants-index.sh`: the table commits no counts, so the
+migration changes nothing in `docs/INVARIANTS.md`, and `scripts/gen-invariants-index.sh --counts`
+counts fragments instead of bullets by itself and prints the same numbers as before.

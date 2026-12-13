@@ -75,7 +75,9 @@ logs legacy-only duplicates, which become fatal when a package is migrated by
 the package's own file, run `scripts/gen-invariants-index.sh` to refresh the index and commit
 the result, and never edit the block between its `GENERATED` markers by hand. On a merge
 conflict in it, take main's `docs/INVARIANTS.md` and rerun the script. A new package's first
-`INVARIANTS.md` gets its row automatically.
+`INVARIANTS.md` gets its row automatically. The table commits no counts (a count depends on the
+whole tree and went stale in the merge queue); `scripts/gen-invariants-index.sh --counts` prints
+them, and `internal/docsdrift` checks them against the tree at test time.
 
 ### Core principle: prefer the machine-checked over the asserted
 

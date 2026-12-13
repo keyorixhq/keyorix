@@ -9,19 +9,31 @@ package docsdrift
 // listed twice with different counts (UPGRADE-RESTORE-COMPAT-1,
 // DOCS-OPS-TAILS-2) and a hand-kept Total that matched neither branch (#4237).
 //
-// What this checks on the real document:
-//   - the generated block is up to date: the generator's own --check passes, so
-//     the counts equal what the package files and fragments say (the one thing
-//     the hand-kept table could never be checked for);
-//   - each package appears in one row only, each row's Invariants = Guarded +
-//     UNGUARDED, and there is NO Total row (the column sums are computed here
-//     and logged);
+// The committed table carries NO counts. A per-package count depends on the
+// whole tree and git merges the file line by line: two PRs that each added an
+// invariant to the same package made the same one-line edit to the same row,
+// merged without a conflict and left a count that was stale for both, so a PR
+// that was green on its own head failed in the merge queue
+// (FIX-INVARIANTS-INDEX-ROOT-1). The counts are computed from the tree when the
+// tests run (scripts/gen-invariants-index.sh --counts), so a stale count can no
+// longer be in a commit.
+//
+// What this checks on the real document and tree:
+//   - the generated block is up to date: the generator's own --check passes;
+//   - every package that has an INVARIANTS.md or INVARIANTS.d/ fragments has
+//     exactly one row, and no row names a package without either (the tree is
+//     walked here in Go, independently of the generator);
+//   - the counts the generator prints (--counts) equal the counts this test
+//     derives from the tree itself, each package has Invariants = Guarded +
+//     UNGUARDED, and the generator's total line is the column sums (the sums are
+//     logged);
 //   - every row's linked file exists and is the row's own package's
 //     INVARIANTS.md;
-//   - every line of the counts table (the "| Package |" header through the last
+//   - every line of the table (the "| Package |" header through the last
 //     consecutive "|" line) is the header, the separator or a package row: any
-//     other line is reported, because a row the patterns do not match would
-//     otherwise be left out of the sums without a word;
+//     other line (a Total row, a count cell, a missing cell) is reported,
+//     because a row the pattern does not match would otherwise be left out of
+//     the tree comparison without a word;
 //   - the marker pair is present once, in order, and no package row or Total row
 //     sits outside it (the hand-written text around the block is prose only).
 //
@@ -34,10 +46,13 @@ package docsdrift
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -52,37 +67,59 @@ const (
 )
 
 var (
-	// | `pkg` | [file](link) | 40 | 35 | 5 |
-	invIndexRowRE = regexp.MustCompile("^\\|\\s*(`[^|]+?(?:\\s+\\(\\+[^|]*\\))?)\\s*\\|\\s*\\[[^\\]]+\\]\\([^)]+\\)\\s*\\|\\s*(\\d+)\\s*\\|\\s*(\\d+)\\s*\\|\\s*(\\d+)\\s*\\|\\s*$")
-	// | **Total** | | **248** | **211** | **37** |
-	invIndexTotalRE = regexp.MustCompile(`^\|\s*\*\*Total\*\*\s*\|[^|]*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*$`)
-	// | Package | File | Invariants | Guarded | UNGUARDED |
+	// | `pkg` | [file](link) |
+	invIndexRowRE = regexp.MustCompile("^\\|\\s*(`[^|]+?(?:\\s+\\(\\+[^|]*\\))?)\\s*\\|\\s*\\[[^\\]]+\\]\\([^)]+\\)\\s*\\|\\s*$")
+	// Any line that looks like a package row, with or without count cells: used
+	// outside the block, where even an old-format row with counts is a hand-kept
+	// duplicate of a generated one.
+	invIndexAnyRowRE = regexp.MustCompile("^\\|\\s*`[^|]+\\|\\s*\\[[^\\]]+\\]\\([^)]+\\)")
+	// | **Total** | ... (any cells after it)
+	invIndexTotalRE = regexp.MustCompile(`^\|\s*\*\*Total\*\*\s*\|`)
+	// | Package | File |
 	invIndexHeaderRE = regexp.MustCompile(`^\|\s*Package\s*\|`)
-	// |---|---|---|---|---|
+	// |---|---|
 	invIndexSepRE = regexp.MustCompile(`^\|[\s:|-]+\|\s*$`)
 	// the first backticked token of a row's package cell, and the link target
 	invIndexPkgRE  = regexp.MustCompile("^\\|\\s*`([^`]+)`")
 	invIndexLinkRE = regexp.MustCompile(`\]\(([^)]+)\)`)
+
+	// The counting rules of the generator, restated here so the tree can be
+	// counted independently of it.
+	invBulletRE  = regexp.MustCompile(`^- \*\*INV-[^* \t]+\*\*`)
+	invColZeroRE = regexp.MustCompile(`^[^ \t]`)
+	invFragRE    = regexp.MustCompile(`/INVARIANTS\.d/[^/]+\.md$`)
 )
 
-// checkInvariantsIndex returns one message per problem in the index document.
-func checkInvariantsIndex(doc string) []string {
-	problems, _, _, _ := invariantsIndexSums(doc)
-	return problems
+// invCounts is one package's counts.
+type invCounts struct{ inv, guarded, unguarded int }
+
+// invIndexRow is one package row of the table.
+type invIndexRow struct {
+	pkg, text string
+	line      int
 }
 
-// invariantsIndexSums is checkInvariantsIndex plus the column sums of the
-// package rows (invariants, guarded, UNGUARDED).
-func invariantsIndexSums(doc string) (problems []string, inv, guarded, unguarded int) {
-	type counts struct {
-		inv, guarded, unguarded, line int
-		text                          string // the row as written, so a message can quote it
+// invariantsIndexRows returns every line that matches the package-row pattern.
+func invariantsIndexRows(doc string) []invIndexRow {
+	var rows []invIndexRow
+	for i, line := range strings.Split(doc, "\n") {
+		if !invIndexRowRE.MatchString(line) {
+			continue
+		}
+		if m := invIndexPkgRE.FindStringSubmatch(line); m != nil {
+			rows = append(rows, invIndexRow{pkg: m[1], text: line, line: i + 1})
+		}
 	}
-	seen := map[string]counts{}
-	var order []string
-	var sum counts
-	var totals []counts
+	return rows
+}
 
+// checkInvariantsIndex returns one message per problem in the index document:
+// a package listed twice, a Total row, a line of the table that is not a
+// package row, no package rows at all.
+func checkInvariantsIndex(doc string) []string {
+	var problems []string
+	seen := map[string]invIndexRow{}
+	nRows := 0
 	inTable := false
 	for i, line := range strings.Split(doc, "\n") {
 		n := i + 1
@@ -95,53 +132,34 @@ func invariantsIndexSums(doc string) (problems []string, inv, guarded, unguarded
 		case inTable && invIndexSepRE.MatchString(line):
 			continue
 		}
-		if m := invIndexTotalRE.FindStringSubmatch(line); m != nil {
-			c := counts{line: n, text: line}
-			c.inv, _ = strconv.Atoi(m[1])
-			c.guarded, _ = strconv.Atoi(m[2])
-			c.unguarded, _ = strconv.Atoi(m[3])
-			totals = append(totals, c)
+		if invIndexTotalRE.MatchString(line) {
+			// The table carries NO total (#4237) and no counts. Two PRs that each
+			// touched the Total row, or each appended a package row above it,
+			// merged in the queue into two Total rows or a sum that matched
+			// neither PR. The sums come from --counts at test time instead.
+			problems = append(problems, fmt.Sprintf("line %d: remove the Total row (%s): the table has none and no counts; the sums come from `%s --counts` and are computed by this test; a hand-kept row is what made concurrent PRs fail each other in the merge queue (#4237)", n, line, invIndexGenerator))
 			continue
 		}
 		m := invIndexRowRE.FindStringSubmatch(line)
 		if m == nil {
 			if inTable {
-				problems = append(problems, fmt.Sprintf("line %d: table row matches neither the package-row nor the Total pattern, so it is not counted: %q", n, line))
+				problems = append(problems, fmt.Sprintf("line %d: table row is not a `| package | [file](link) |` row (a count cell, a missing cell or a link without a path?), so it is not checked against the tree: %q", n, line))
 			}
 			continue
 		}
-		pkg := strings.TrimSpace(m[1])
-		c := counts{line: n, text: line}
-		c.inv, _ = strconv.Atoi(m[2])
-		c.guarded, _ = strconv.Atoi(m[3])
-		c.unguarded, _ = strconv.Atoi(m[4])
+		pkg := strings.TrimSpace(invIndexPkgRE.FindStringSubmatch(line)[1])
+		row := invIndexRow{pkg: pkg, line: n, text: line}
 		if first, dup := seen[pkg]; dup {
 			problems = append(problems, fmt.Sprintf("line %d: package %s is listed twice: the table is generated, so rerun %s (on a merge conflict take main's file first)\n  line %d: %s\n  line %d: %s", n, pkg, invIndexGenerator, first.line, first.text, n, line))
 		} else {
-			seen[pkg] = c
-			order = append(order, pkg)
+			seen[pkg] = row
 		}
-		if c.inv != c.guarded+c.unguarded {
-			problems = append(problems, fmt.Sprintf("line %d: %s has %d invariants but %d guarded + %d UNGUARDED", n, pkg, c.inv, c.guarded, c.unguarded))
-		}
-		sum.inv += c.inv
-		sum.guarded += c.guarded
-		sum.unguarded += c.unguarded
+		nRows++
 	}
-
-	if len(order) == 0 {
-		return append(problems, "no package rows found: the row pattern no longer matches the table"), sum.inv, sum.guarded, sum.unguarded
+	if nRows == 0 {
+		problems = append(problems, "no package rows found: the row pattern no longer matches the table")
 	}
-	// The table carries NO total (#4237). Two PRs that each touched the Total
-	// row, or each appended a package row above it, merged in the queue into two
-	// Total rows or a sum that matched neither PR, so a PR that was green on its
-	// own branch failed on the merge result. The sums are derived here from the
-	// rows instead and logged by the test; the generator never writes a Total.
-	for _, t := range totals {
-		problems = append(problems, fmt.Sprintf("line %d: remove the Total row (%s): the table has none, the sums are computed by this test from the package rows, currently %d / %d / %d (invariants / guarded / UNGUARDED); a hand-kept row is what made concurrent PRs fail each other in the merge queue (#4237)",
-			t.line, t.text, sum.inv, sum.guarded, sum.unguarded))
-	}
-	return problems, sum.inv, sum.guarded, sum.unguarded
+	return problems
 }
 
 // invariantsIndexMarkerProblems checks the marker pair and that nothing that
@@ -176,7 +194,7 @@ func invariantsIndexMarkerProblems(doc string) []string {
 		if i > begin && i < end {
 			continue
 		}
-		if invIndexRowRE.MatchString(line) || invIndexTotalRE.MatchString(line) {
+		if invIndexAnyRowRE.MatchString(line) || invIndexTotalRE.MatchString(line) {
 			problems = append(problems, fmt.Sprintf("line %d: a table row outside the generated block (the table is generated: do not hand-keep rows next to it): %q", i+1, line))
 		}
 	}
@@ -208,6 +226,207 @@ func invariantsIndexRowFileProblems(root, doc string) []string {
 	return problems
 }
 
+// invariantsIndexTreeProblems compares the package rows with the packages the
+// tree has: every package with an INVARIANTS.md or fragments needs a row, and a
+// row needs such a package. (A package listed twice is checkInvariantsIndex's.)
+func invariantsIndexTreeProblems(doc string, tree map[string]invCounts) []string {
+	var problems []string
+	rowed := map[string]bool{}
+	for _, r := range invariantsIndexRows(doc) {
+		rowed[r.pkg] = true
+		if _, ok := tree[r.pkg]; !ok {
+			problems = append(problems, fmt.Sprintf("line %d: row `%s` names a package that has no INVARIANTS.md and no INVARIANTS.d/ fragments in the tree: rerun %s", r.line, r.pkg, invIndexGenerator))
+		}
+	}
+	for _, pkg := range slices.Sorted(maps.Keys(tree)) {
+		if !rowed[pkg] {
+			problems = append(problems, fmt.Sprintf("package `%s` has an INVARIANTS.md or INVARIANTS.d/ fragments but no row in the table: run %s and commit docs/INVARIANTS.md", pkg, invIndexGenerator))
+		}
+	}
+	return problems
+}
+
+// invariantsTreeCounts counts the invariants of every package under root by the
+// generator's rules, restated in Go so the generator is checked against an
+// independent implementation: a package is every <dir>/INVARIANTS.md (not
+// docs/INVARIANTS.md, nothing under the top-level fuzzkit/ module, no .git,
+// .claude, .scratch or node_modules); its invariants are the column-0
+// "- **INV-<id>**" bullets of that file (a bullet runs to the next column-0
+// line) plus one per <dir>/INVARIANTS.d/INV-*.md fragment; UNGUARDED counts the
+// bullets / fragments whose own text contains the word.
+func invariantsTreeCounts(root string) (map[string]invCounts, error) {
+	out := map[string]invCounts{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".claude", ".scratch", "node_modules":
+				return filepath.SkipDir
+			}
+			if rel == "fuzzkit" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || rel == "docs/INVARIANTS.md" {
+			return nil
+		}
+		name := d.Name()
+		isFragFile := strings.HasPrefix(name, "INV-") && strings.HasSuffix(name, ".md") && filepath.Base(filepath.Dir(rel)) == "INVARIANTS.d"
+		if name != "INVARIANTS.md" && !isFragFile {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		pkg, c := countInvariantsFile(rel, string(b))
+		cur := out[pkg]
+		cur.inv += c.inv
+		cur.unguarded += c.unguarded
+		cur.guarded = cur.inv - cur.unguarded
+		out[pkg] = cur
+		return nil
+	})
+	return out, err
+}
+
+// countInvariantsFile returns the package of one INVARIANTS.md / fragment file
+// (rel is its slash path under the root) and what it contributes.
+func countInvariantsFile(rel, content string) (string, invCounts) {
+	var c invCounts
+	if invFragRE.MatchString(rel) {
+		pkg := rel[:strings.LastIndex(rel[:strings.LastIndex(rel, "/")], "/")]
+		c.inv = 1
+		if strings.Contains(content, "UNGUARDED") {
+			c.unguarded = 1
+		}
+		c.guarded = c.inv - c.unguarded
+		return pkg, c
+	}
+	pkg := "."
+	if strings.Contains(rel, "/") {
+		pkg = strings.TrimSuffix(rel, "/INVARIANTS.md")
+	}
+	inBullet, ung := false, false
+	flush := func() {
+		if inBullet {
+			c.inv++
+			if ung {
+				c.unguarded++
+			}
+		}
+		inBullet, ung = false, false
+	}
+	for line := range strings.SplitSeq(content, "\n") {
+		if invBulletRE.MatchString(line) {
+			flush()
+			inBullet = true
+		} else if invColZeroRE.MatchString(line) {
+			flush()
+		}
+		if inBullet && strings.Contains(line, "UNGUARDED") {
+			ung = true
+		}
+	}
+	flush()
+	c.guarded = c.inv - c.unguarded
+	return pkg, c
+}
+
+// parseInvCountsOutput parses `gen-invariants-index.sh --counts`: one
+// "package<TAB>invariants<TAB>guarded<TAB>UNGUARDED" line per package, "# "
+// header and total lines. The problems are malformed lines, a package twice, a
+// package whose Invariants is not Guarded + UNGUARDED, a missing or wrong total.
+func parseInvCountsOutput(out string) (pkgs map[string]invCounts, total invCounts, problems []string) {
+	pkgs = map[string]invCounts{}
+	var sum invCounts
+	haveTotal := false
+	for i, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		n := i + 1
+		f := strings.Split(line, "\t")
+		isTotal := strings.HasPrefix(line, "# total\t")
+		if strings.HasPrefix(line, "# ") && !isTotal {
+			continue // header
+		}
+		if len(f) != 4 {
+			problems = append(problems, fmt.Sprintf("--counts line %d: want 4 tab-separated fields, got %d: %q", n, len(f), line))
+			continue
+		}
+		var v [3]int
+		bad := false
+		for k := range v {
+			x, err := strconv.Atoi(f[k+1])
+			if err != nil || x < 0 {
+				problems = append(problems, fmt.Sprintf("--counts line %d: field %d is not a count: %q", n, k+2, line))
+				bad = true
+				break
+			}
+			v[k] = x
+		}
+		if bad {
+			continue
+		}
+		c := invCounts{inv: v[0], guarded: v[1], unguarded: v[2]}
+		if c.inv != c.guarded+c.unguarded {
+			problems = append(problems, fmt.Sprintf("--counts line %d: %s has %d invariants but %d guarded + %d UNGUARDED", n, f[0], c.inv, c.guarded, c.unguarded))
+		}
+		if isTotal {
+			total, haveTotal = c, true
+			continue
+		}
+		if _, dup := pkgs[f[0]]; dup {
+			problems = append(problems, fmt.Sprintf("--counts line %d: package %s is printed twice", n, f[0]))
+		}
+		pkgs[f[0]] = c
+		sum.inv += c.inv
+		sum.guarded += c.guarded
+		sum.unguarded += c.unguarded
+	}
+	if len(pkgs) == 0 {
+		problems = append(problems, "--counts printed no packages")
+	}
+	switch {
+	case !haveTotal:
+		problems = append(problems, "--counts printed no '# total' line")
+	case total != sum:
+		problems = append(problems, fmt.Sprintf("--counts total line is %d / %d / %d but the package lines sum to %d / %d / %d (invariants / guarded / UNGUARDED)", total.inv, total.guarded, total.unguarded, sum.inv, sum.guarded, sum.unguarded))
+	}
+	return pkgs, sum, problems
+}
+
+// invariantsCountsProblems compares the generator's counts with the tree's.
+func invariantsCountsProblems(generated, tree map[string]invCounts) []string {
+	var problems []string
+	all := map[string]bool{}
+	for p := range generated {
+		all[p] = true
+	}
+	for p := range tree {
+		all[p] = true
+	}
+	for _, p := range slices.Sorted(maps.Keys(all)) {
+		g, gok := generated[p]
+		w, wok := tree[p]
+		switch {
+		case !gok:
+			problems = append(problems, fmt.Sprintf("package %s: counted in the tree (%d / %d / %d) but missing from --counts", p, w.inv, w.guarded, w.unguarded))
+		case !wok:
+			problems = append(problems, fmt.Sprintf("package %s: printed by --counts (%d / %d / %d) but has no counted file in the tree", p, g.inv, g.guarded, g.unguarded))
+		case g != w:
+			problems = append(problems, fmt.Sprintf("package %s: --counts says %d / %d / %d, the tree says %d / %d / %d (invariants / guarded / UNGUARDED)", p, g.inv, g.guarded, g.unguarded, w.inv, w.guarded, w.unguarded))
+		}
+	}
+	return problems
+}
+
 // runInvIndexGen runs the generator against root with the given extra args and
 // returns its combined output and exit code. A failure to start it at all is
 // fatal: never skipped, the check would otherwise silently not run.
@@ -227,19 +446,48 @@ func runInvIndexGen(t testing.TB, root string, env []string, args ...string) (st
 	return "", -1
 }
 
+// runInvIndexCounts runs `--counts` and returns stdout only: a stderr diagnostic
+// must never be parsed as a count line.
+func runInvIndexCounts(t testing.TB, root string, env []string) (string, int) {
+	t.Helper()
+	script := filepath.Join(repoRoot(t), filepath.FromSlash(invIndexGenerator))
+	cmd := exec.Command("bash", script, "--root", root, "--counts")
+	cmd.Env = append(os.Environ(), env...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err == nil {
+		return string(out), 0
+	}
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		return string(out) + stderr.String(), ee.ExitCode()
+	}
+	t.Fatalf("run %s --counts: %v", invIndexGenerator, err)
+	return "", -1
+}
+
 func TestInvariantsIndexHasNoDuplicateRowsAndTotalsAddUp(t *testing.T) {
 	g := guardrules.Rollout(t)
 	doc := readDoc(g, "docs/INVARIANTS.md")
-	problems, inv, guarded, unguarded := invariantsIndexSums(doc)
-	for _, p := range problems {
+	for _, p := range checkInvariantsIndex(doc) {
 		g.Errorf("docs/INVARIANTS.md: %s", p)
 	}
 	for _, p := range invariantsIndexMarkerProblems(doc) {
 		g.Errorf("docs/INVARIANTS.md: %s", p)
 	}
-	// The diagnostic a failing queue run needs: the exact sums of the tree this
-	// ran on, so a mismatch is visible without re-deriving it.
-	t.Logf("docs/INVARIANTS.md package rows sum to %d / %d / %d (invariants / guarded / UNGUARDED)", inv, guarded, unguarded)
+	// The counts of the tree this ran on: each package adds up and the total is
+	// the column sums. The diagnostic a failing queue run needs: the exact sums,
+	// so a mismatch is visible without re-deriving it.
+	out, code := runInvIndexCounts(g, repoRoot(g), nil)
+	if code != 0 {
+		g.Errorf("%s --counts exited %d: %s", invIndexGenerator, code, out)
+		return
+	}
+	_, sum, problems := parseInvCountsOutput(out)
+	for _, p := range problems {
+		g.Errorf("%s: %s", invIndexGenerator, p)
+	}
+	t.Logf("the tree's packages sum to %d / %d / %d (invariants / guarded / UNGUARDED)", sum.inv, sum.guarded, sum.unguarded)
 }
 
 // TestInvariantsIndexBlockIsGenerated is the freshness guard: the block must be
@@ -254,6 +502,46 @@ func TestInvariantsIndexBlockIsGenerated(t *testing.T) {
 	}
 }
 
+// TestInvariantsIndexRowsMatchTree: every package with an INVARIANTS.md or
+// fragments has exactly one row and no row is for a package without either. The
+// tree is walked here, not by the generator.
+func TestInvariantsIndexRowsMatchTree(t *testing.T) {
+	g := guardrules.Rollout(t)
+	tree, err := invariantsTreeCounts(repoRoot(g))
+	if err != nil {
+		g.Fatalf("walk the tree: %v", err)
+	}
+	if len(tree) == 0 {
+		g.Fatalf("no INVARIANTS.md found under %s: the tree walk is broken", repoRoot(g))
+	}
+	for _, p := range invariantsIndexTreeProblems(readDoc(g, "docs/INVARIANTS.md"), tree) {
+		g.Errorf("docs/INVARIANTS.md: %s", p)
+	}
+}
+
+// TestInvariantsIndexCountsMatchTree: the counts the generator prints are the
+// counts of the tree. They are not committed, so this is the only place they are
+// checked, and it runs on the merge result in the queue.
+func TestInvariantsIndexCountsMatchTree(t *testing.T) {
+	g := guardrules.Rollout(t)
+	root := repoRoot(g)
+	out, code := runInvIndexCounts(g, root, nil)
+	if code != 0 {
+		g.Fatalf("%s --counts exited %d: %s", invIndexGenerator, code, out)
+	}
+	generated, _, problems := parseInvCountsOutput(out)
+	for _, p := range problems {
+		g.Errorf("%s: %s", invIndexGenerator, p)
+	}
+	tree, err := invariantsTreeCounts(root)
+	if err != nil {
+		g.Fatalf("walk the tree: %v", err)
+	}
+	for _, p := range invariantsCountsProblems(generated, tree) {
+		g.Errorf("%s", p)
+	}
+}
+
 // TestInvariantsIndexRowsPointAtRealFiles: every row's file exists and is its
 // own package's INVARIANTS.md.
 func TestInvariantsIndexRowsPointAtRealFiles(t *testing.T) {
@@ -263,13 +551,13 @@ func TestInvariantsIndexRowsPointAtRealFiles(t *testing.T) {
 	}
 }
 
-// TestInvariantsIndexCheck_Calibration proves checkInvariantsIndex fires on
-// each defect it names and stays silent on a clean table.
+// TestInvariantsIndexCheck_Calibration proves checkInvariantsIndex and the
+// row-versus-tree comparison fire on each defect they name and stay silent on a
+// clean table.
 func TestInvariantsIndexCheck_Calibration(t *testing.T) {
-	const head = "| Package | File | Invariants | Guarded | UNGUARDED |\n|---|---|---|---|---|\n"
-	rowA := "| `a/core` | [a/INVARIANTS.md](../a/INVARIANTS.md) | 10 | 8 | 2 |\n"
-	rowB := "| `b/http` (+ `handlers`) | [b/INVARIANTS.md](../b/INVARIANTS.md) | 5 | 5 | 0 |\n"
-	rowA2 := "| `a/core` | [a/INVARIANTS.md](../a/INVARIANTS.md) | 11 | 8 | 3 |\n"
+	const head = "| Package | File |\n|---|---|\n"
+	rowA := "| `a/core` | [a/INVARIANTS.md](../a/INVARIANTS.md) |\n"
+	rowB := "| `b/http` (+ `handlers`) | [b/INVARIANTS.md](../b/INVARIANTS.md) |\n"
 	total := "| **Total** | | **15** | **13** | **2** |\n"
 
 	cases := []struct {
@@ -278,10 +566,10 @@ func TestInvariantsIndexCheck_Calibration(t *testing.T) {
 		want string // substring of the single expected problem; "" = clean
 	}{
 		{"clean", head + rowA + rowB, ""},
-		{"duplicate package row", head + rowA + rowB + rowA2, "listed twice"},
-		{"row does not add up", head + rowA + "| `b/http` | [b](../b) | 5 | 4 | 0 |\n", "5 invariants but 4 guarded"},
+		{"duplicate package row", head + rowA + rowB + rowA, "listed twice"},
 		{"total row, even a correct one", head + rowA + rowB + total, "remove the Total row"},
 		{"two totals", head + rowA + rowB + total + total, "remove the Total row"},
+		{"a committed count cell", head + rowA + "| `b/http` | [b](../b) | 5 |\n", "not a `| package"},
 		{"no rows", "# empty\n", "no package rows found"},
 	}
 	for _, tc := range cases {
@@ -297,14 +585,71 @@ func TestInvariantsIndexCheck_Calibration(t *testing.T) {
 		}
 	}
 
-	// The sums are derived from the rows, whatever order PRs landed them in.
-	_, inv, guarded, unguarded := invariantsIndexSums(head + rowA + rowB)
-	if inv != 15 || guarded != 13 || unguarded != 2 {
-		t.Errorf("sums = %d / %d / %d, want 15 / 13 / 2", inv, guarded, unguarded)
+	// Rows against the tree: a missing row, an extra row and a clean match.
+	tree := map[string]invCounts{"a/core": {10, 8, 2}, "b/http": {5, 5, 0}}
+	if got := invariantsIndexTreeProblems(head+rowA+rowB, tree); len(got) != 0 {
+		t.Errorf("tree/clean: want clean, got %v", got)
 	}
-	_, inv2, guarded2, unguarded2 := invariantsIndexSums(head + rowB + rowA)
-	if inv != inv2 || guarded != guarded2 || unguarded != unguarded2 {
-		t.Errorf("sums depend on row order: %d / %d / %d vs %d / %d / %d", inv, guarded, unguarded, inv2, guarded2, unguarded2)
+	if got := invariantsIndexTreeProblems(head+rowA, tree); len(got) != 1 || !strings.Contains(got[0], "`b/http` has an INVARIANTS.md or INVARIANTS.d/ fragments but no row") {
+		t.Errorf("tree/missing row: got %v", got)
+	}
+	extra := "| `gone/pkg` | [gone/INVARIANTS.md](../gone/INVARIANTS.md) |\n"
+	if got := invariantsIndexTreeProblems(head+rowA+rowB+extra, tree); len(got) != 1 || !strings.Contains(got[0], "row `gone/pkg` names a package that has no INVARIANTS.md") {
+		t.Errorf("tree/extra row: got %v", got)
+	}
+}
+
+// TestInvariantsIndexCounts_Calibration proves the --counts parser and the
+// generator-versus-tree comparison fire on each defect and stay silent on a
+// clean output. It carries over the old per-row "Invariants = Guarded +
+// UNGUARDED" and "sums derived from the rows, whatever their order" checks, which
+// now apply to the printed counts.
+func TestInvariantsIndexCounts_Calibration(t *testing.T) {
+	const hdr = "# package\tinvariants\tguarded\tUNGUARDED\n"
+	clean := hdr + "a/core\t10\t8\t2\nb/http\t5\t5\t0\n# total\t15\t13\t2\n"
+
+	pkgs, sum, problems := parseInvCountsOutput(clean)
+	if len(problems) != 0 || len(pkgs) != 2 || sum != (invCounts{15, 13, 2}) {
+		t.Errorf("clean: pkgs=%v sum=%v problems=%v", pkgs, sum, problems)
+	}
+	reordered := hdr + "b/http\t5\t5\t0\na/core\t10\t8\t2\n# total\t15\t13\t2\n"
+	if _, sum2, problems2 := parseInvCountsOutput(reordered); len(problems2) != 0 || sum2 != sum {
+		t.Errorf("sums depend on line order: %v vs %v, problems %v", sum2, sum, problems2)
+	}
+
+	bad := []struct{ name, out, want string }{
+		{"line does not add up", hdr + "a/core\t10\t8\t2\nb/http\t5\t4\t0\n# total\t15\t12\t2\n", "5 invariants but 4 guarded"},
+		{"wrong total", hdr + "a/core\t10\t8\t2\n# total\t11\t9\t2\n", "total line is 11 / 9 / 2"},
+		{"no total", hdr + "a/core\t10\t8\t2\n", "no '# total' line"},
+		{"package twice", hdr + "a/core\t10\t8\t2\na/core\t10\t8\t2\n# total\t20\t16\t4\n", "printed twice"},
+		{"non-numeric count", hdr + "a/core\t10\teight\t2\n# total\t10\t8\t2\n", "not a count"},
+		{"missing field", hdr + "a/core\t10\t8\n# total\t10\t8\t2\n", "want 4 tab-separated fields"},
+		{"nothing printed", hdr, "printed no packages"},
+	}
+	for _, tc := range bad {
+		_, _, got := parseInvCountsOutput(tc.out)
+		found := false
+		for _, p := range got {
+			found = found || strings.Contains(p, tc.want)
+		}
+		if !found {
+			t.Errorf("counts/%s: want a problem containing %q, got %v", tc.name, tc.want, got)
+		}
+	}
+
+	tree := map[string]invCounts{"a/core": {10, 8, 2}, "b/http": {5, 5, 0}}
+	if got := invariantsCountsProblems(pkgs, tree); len(got) != 0 {
+		t.Errorf("compare/clean: %v", got)
+	}
+	stale := map[string]invCounts{"a/core": {10, 8, 2}, "b/http": {4, 4, 0}} // the stale-count failure
+	if got := invariantsCountsProblems(pkgs, stale); len(got) != 1 || !strings.Contains(got[0], "package b/http: --counts says 5 / 5 / 0, the tree says 4 / 4 / 0") {
+		t.Errorf("compare/stale count: %v", got)
+	}
+	if got := invariantsCountsProblems(map[string]invCounts{"a/core": {10, 8, 2}}, tree); len(got) != 1 || !strings.Contains(got[0], "missing from --counts") {
+		t.Errorf("compare/package missing from --counts: %v", got)
+	}
+	if got := invariantsCountsProblems(pkgs, map[string]invCounts{"a/core": {10, 8, 2}}); len(got) != 1 || !strings.Contains(got[0], "no counted file in the tree") {
+		t.Errorf("compare/package missing from tree: %v", got)
 	}
 }
 
@@ -322,10 +667,11 @@ func TestInvariantsIndexMarkerAndRowFileChecks_Calibration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a", "INVARIANTS.md"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const head = "| Package | File | Invariants | Guarded | UNGUARDED |\n|---|---|---|---|---|\n"
-	rowA := "| `a` | [a/INVARIANTS.md](../a/INVARIANTS.md) | 1 | 1 | 0 |\n"
-	rowGone := "| `gone` | [gone/INVARIANTS.md](../gone/INVARIANTS.md) | 1 | 1 | 0 |\n"
-	rowWrongLink := "| `a` | [a/INVARIANTS.md](../a/OTHER.md) | 1 | 1 | 0 |\n"
+	const head = "| Package | File |\n|---|---|\n"
+	rowA := "| `a` | [a/INVARIANTS.md](../a/INVARIANTS.md) |\n"
+	rowAOldFormat := "| `a` | [a/INVARIANTS.md](../a/INVARIANTS.md) | 1 | 1 | 0 |\n"
+	rowGone := "| `gone` | [gone/INVARIANTS.md](../gone/INVARIANTS.md) |\n"
+	rowWrongLink := "| `a` | [a/INVARIANTS.md](../a/OTHER.md) |\n"
 	block := func(rows string) string {
 		return "prose\n" + invIndexBeginMark + "\n" + head + rows + invIndexEndMark + "\nmore prose\n"
 	}
@@ -340,6 +686,7 @@ func TestInvariantsIndexMarkerAndRowFileChecks_Calibration(t *testing.T) {
 		{"end before begin", invIndexEndMark + "\n" + head + rowA + invIndexBeginMark + "\n", "comes before"},
 		{"row after the block", block(rowA) + rowA, "outside the generated block"},
 		{"row before the block", rowA + block(rowA), "outside the generated block"},
+		{"old-format row with counts after the block", block(rowA) + rowAOldFormat, "outside the generated block"},
 		{"total after the block", block(rowA) + "| **Total** | | **1** | **1** | **0** |\n", "outside the generated block"},
 	}
 	for _, tc := range markers {
@@ -401,14 +748,14 @@ func readInvFixture(t *testing.T, root, rel string) string {
 	return string(b)
 }
 
-// invFixtureRows returns the "label inv guarded unguarded" of every package row
-// between the markers, in document order.
+// invFixtureRows returns the package label of every package row between the
+// markers, in document order.
 func invFixtureRows(t *testing.T, doc string) []string {
 	t.Helper()
 	var rows []string
 	for line := range strings.SplitSeq(doc, "\n") {
 		if m := invIndexRowRE.FindStringSubmatch(line); m != nil {
-			rows = append(rows, strings.Join([]string{m[1], m[2], m[3], m[4]}, " "))
+			rows = append(rows, m[1])
 		}
 	}
 	return rows
@@ -458,16 +805,21 @@ func TestInvariantsIndexGenerator_Calibration(t *testing.T) {
 	}
 	generated := readInvFixture(t, root, "docs/INVARIANTS.md")
 	wantRows := []string{
-		"`Zed` 1 1 0",
-		"`a/frag` 2 1 1",
-		"`b/pkg` 3 2 1",
-		"`server/http` (+ `handlers`) 1 1 0",
+		"`Zed`",
+		"`a/frag`",
+		"`b/pkg`",
+		"`server/http` (+ `handlers`)",
 	}
 	if got := invFixtureRows(t, generated); strings.Join(got, "\n") != strings.Join(wantRows, "\n") {
 		t.Errorf("rows:\n got  %q\n want %q", got, wantRows)
 	}
 	if strings.Contains(generated, "Total") {
 		t.Errorf("the generator must not write a Total row:\n%s", generated)
+	}
+	for line := range strings.SplitSeq(generated, "\n") {
+		if invIndexAnyRowRE.MatchString(line) && !invIndexRowRE.MatchString(line) {
+			t.Errorf("the generator must write no count cell, got row %q", line)
+		}
 	}
 	if !strings.HasPrefix(generated, outsideBefore+invIndexBeginMark+"\n") || !strings.HasSuffix(generated, invIndexEndMark+"\n"+outsideAfter) {
 		t.Errorf("text outside the markers changed:\n%s", generated)
@@ -477,6 +829,37 @@ func TestInvariantsIndexGenerator_Calibration(t *testing.T) {
 	}
 	if problems := invariantsIndexRowFileProblems(root, generated); len(problems) != 0 {
 		t.Errorf("row files of a freshly generated document: %v", problems)
+	}
+
+	// The counts are printed, not committed: --counts gives the fixture's hand
+	// counted numbers under a hostile locale, equals the independent Go count,
+	// reads no document and writes nothing.
+	wantCounts := "# package\tinvariants\tguarded\tUNGUARDED\n" +
+		"Zed\t1\t1\t0\n" +
+		"a/frag\t2\t1\t1\n" +
+		"b/pkg\t3\t2\t1\n" +
+		"server/http\t1\t1\t0\n" +
+		"# total\t7\t5\t2\n"
+	if out, code := runInvIndexCounts(t, root, hostile); code != 0 || out != wantCounts {
+		t.Errorf("--counts: exit %d\n got  %q\n want %q", code, out, wantCounts)
+	}
+	treeCounts, err := invariantsTreeCounts(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	countsOut, _ := runInvIndexCounts(t, root, hostile)
+	printed, _, problems := parseInvCountsOutput(countsOut)
+	if len(problems) != 0 {
+		t.Errorf("--counts output problems: %v", problems)
+	}
+	if diff := invariantsCountsProblems(printed, treeCounts); len(diff) != 0 {
+		t.Errorf("the Go tree count disagrees with the generator on the fixture: %v", diff)
+	}
+	if got := readInvFixture(t, root, "docs/INVARIANTS.md"); got != generated {
+		t.Errorf("--counts modified the document")
+	}
+	if out, code := runInvIndexGen(t, root, hostile, "--check", "--counts"); code != 2 {
+		t.Errorf("--check with --counts: want exit 2, got %d: %s", code, out)
 	}
 
 	// --check is silent on a fresh block and a second run changes nothing.
@@ -492,7 +875,7 @@ func TestInvariantsIndexGenerator_Calibration(t *testing.T) {
 
 	// A hand edit inside the block is stale; --check reports it and does not
 	// write; a regenerate restores the generated text byte for byte.
-	handEdited := strings.Replace(generated, "| 3 | 2 | 1 |", "| 3 | 3 | 0 |", 1)
+	handEdited := strings.Replace(generated, "(../b/pkg/INVARIANTS.md)", "(../b/pkg/OTHER.md)", 1)
 	if handEdited == generated {
 		t.Fatal("fixture: the planted hand edit did not apply")
 	}
@@ -510,23 +893,39 @@ func TestInvariantsIndexGenerator_Calibration(t *testing.T) {
 		t.Errorf("regenerate did not restore the generated block:\n%s", got)
 	}
 
-	// A new fragment makes the block stale; the regenerated row counts it, and a
-	// new package gets its row without anyone editing the index.
+	// THE POINT OF THE NO-COUNTS TABLE: a new fragment in a package that already
+	// has a row does not change the document at all (so two PRs adding fragments
+	// to one package can never merge into a stale line), while --counts and the
+	// Go count both see it. A new package still gets its row without anyone
+	// editing the index, and makes the block stale until regenerated.
 	writeInvFixture(t, root, "a/frag/INVARIANTS.d/INV-A-three.md", "- **INV-A-three** Guarded. Guard: `TestA3`.\n")
+	if out, code := runInvIndexGen(t, root, hostile, "--check"); code != 0 {
+		t.Errorf("--check after adding a fragment to an existing package: want ok, got exit %d: %s", code, out)
+	}
+	if out, code := runInvIndexGen(t, root, hostile); code != 0 || !strings.Contains(out, "already up to date") {
+		t.Errorf("regenerate after adding a fragment: want 'already up to date', got exit %d: %s", code, out)
+	}
+	if got := readInvFixture(t, root, "docs/INVARIANTS.md"); got != generated {
+		t.Errorf("adding a fragment to an existing package changed the document")
+	}
+	if out, _ := runInvIndexCounts(t, root, hostile); !strings.Contains(out, "a/frag\t3\t2\t1\n") || !strings.Contains(out, "# total\t8\t6\t2\n") {
+		t.Errorf("--counts after adding a fragment: %q", out)
+	}
+
 	writeInvFixture(t, root, "c/new/INVARIANTS.md", "- **INV-C-01** First. Guard: `TestC`.\n")
 	if out, code := runInvIndexGen(t, root, hostile, "--check"); code != 1 {
-		t.Errorf("--check after adding a fragment and a package: want exit 1, got %d: %s", code, out)
+		t.Errorf("--check after adding a package: want exit 1, got %d: %s", code, out)
 	}
 	if out, code := runInvIndexGen(t, root, hostile); code != 0 {
 		t.Fatalf("regenerate after adding: exit %d: %s", code, out)
 	}
 	after := readInvFixture(t, root, "docs/INVARIANTS.md")
 	wantAfter := []string{
-		"`Zed` 1 1 0",
-		"`a/frag` 3 2 1",
-		"`b/pkg` 3 2 1",
-		"`c/new` 1 1 0",
-		"`server/http` (+ `handlers`) 1 1 0",
+		"`Zed`",
+		"`a/frag`",
+		"`b/pkg`",
+		"`c/new`",
+		"`server/http` (+ `handlers`)",
 	}
 	if got := invFixtureRows(t, after); strings.Join(got, "\n") != strings.Join(wantAfter, "\n") {
 		t.Errorf("rows after adding:\n got  %q\n want %q", got, wantAfter)
@@ -545,7 +944,8 @@ func TestInvariantsIndexGenerator_Calibration(t *testing.T) {
 
 // TestInvariantsIndexGenerator_RefusesBrokenMarkers: with a missing, duplicated
 // or reversed marker pair the replacement would be ambiguous, so the script
-// exits 2 and leaves the file alone, in both modes.
+// exits 2 and leaves the file alone, in both modes. --counts reads no document,
+// so it still works on such a file.
 func TestInvariantsIndexGenerator_RefusesBrokenMarkers(t *testing.T) {
 	cases := map[string]string{
 		"no markers":        "# Index\n| Package | File |\n",
@@ -567,6 +967,9 @@ func TestInvariantsIndexGenerator_RefusesBrokenMarkers(t *testing.T) {
 			if got := readInvFixture(t, root, "docs/INVARIANTS.md"); got != doc {
 				t.Errorf("%s %v: the file was modified", name, args)
 			}
+		}
+		if out, code := runInvIndexCounts(t, root, nil); code != 0 || !strings.Contains(out, "p\t1\t1\t0\n") {
+			t.Errorf("%s --counts: want exit 0 and the package line, got %d: %q", name, code, out)
 		}
 	}
 }
