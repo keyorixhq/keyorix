@@ -247,6 +247,33 @@ func (km *KeyManager) PromotePendingDEK() error {
 	return nil
 }
 
+// unboundPendingDEKInfix joins the DEK file's name and a UTC timestamp in the
+// name of a pending DEK moved aside by movePendingDEKAside. It does not start
+// with ".pending", so nothing that looks for the pending DEK finds it.
+const unboundPendingDEKInfix = ".unbound-pending-"
+
+// movePendingDEKAside renames dek.key.pending to
+// "<dek>.unbound-pending-<UTC timestamp>" beside it and fsyncs the directory,
+// keeping the file for an operator to inspect instead of deleting it. It
+// returns the new path. An existing file of that name is never replaced.
+func (km *KeyManager) movePendingDEKAside() (string, error) {
+	km.mu.Lock()
+	defer km.mu.Unlock()
+	pendingPath := filepath.Join(km.baseDir, km.dekPath+".pending")
+	stamp := time.Now().UTC().Format("20060102T150405.000000000Z")
+	aside := filepath.Join(km.baseDir, km.dekPath+unboundPendingDEKInfix+stamp)
+	if _, err := os.Lstat(aside); !os.IsNotExist(err) {
+		return "", fmt.Errorf("move the pending DEK aside: %s already exists (lstat: %v)", aside, err)
+	}
+	if err := os.Rename(pendingPath, aside); err != nil {
+		return "", fmt.Errorf("move the pending DEK aside: %w", err)
+	}
+	if err := securefiles.SyncDir(filepath.Dir(aside)); err != nil {
+		return aside, fmt.Errorf("fsync the key directory after moving the pending DEK aside to %s: %w", aside, err)
+	}
+	return aside, nil
+}
+
 // CleanPendingDEK removes a leftover dek.key.pending file from a previously
 // failed or interrupted rotation. Should be called at startup.
 func (km *KeyManager) CleanPendingDEK() {

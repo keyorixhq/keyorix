@@ -52,7 +52,8 @@ func dekRotationMarkerValue(newKeyVersion string, pending []byte) string {
 }
 
 // parseDEKRotationMarker splits a redo marker's value. pendingHash is "" for a
-// marker written before the hash was added (promoted as before).
+// marker written before the hash was added: such a marker never promotes a
+// pending DEK (RecoverInterruptedRotation moves the file aside instead).
 func parseDEKRotationMarker(value string) (version, pendingHash string) {
 	version, pendingHash, _ = strings.Cut(value, dekRotationPendingHashTag)
 	return version, pendingHash
@@ -579,6 +580,30 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 			}
 			return nil
 		}
+	}
+
+	// A marker without a hash was written by a binary from before KEY-HYGIENE-1
+	// and cannot say which pending DEK its rotation staged: the file here may be
+	// that rotation's, or another key change's (rotate-kek, migrate-provider)
+	// after the marker outlived its rotation, and promoting the latter makes
+	// every later start fail to unwrap. Never promote on it. The file is moved
+	// aside, not deleted: if it is the rotation's DEK, the database's rows are
+	// under it (on PostgreSQL the DEK epoch check then refuses the start; on
+	// SQLite the start comes up and those rows fail to decrypt) and the operator
+	// installs it from there. The marker is settled as for a hash mismatch.
+	if pendingHash == "" && s.hasPendingDEK() {
+		aside, err := s.keyManager.movePendingDEKAside()
+		if err != nil {
+			return fmt.Errorf("DEK-rotation redo marker without a pending-DEK hash: %w", err)
+		}
+		log.Printf("SECURITY: the DEK-rotation redo marker (key version %s) was written by an older release and does not name the pending DEK its rotation staged; %s.pending was NOT promoted and was moved aside to %s. If this start then refuses on a DEK epoch mismatch (PostgreSQL) or secrets fail to decrypt (SQLite), the rows are under that file: stop the server, keep a copy of %s, and install %s as %s", version, s.keyManager.dekPath, aside, s.keyManager.dekPath, aside, s.keyManager.dekPath)
+		if dekEpochApplies(db) {
+			return nil
+		}
+		if err := db.Where("key = ?", dekRotationPromotePendingKey).Delete(&models.SystemMetadata{}).Error; err != nil {
+			return fmt.Errorf("clear a DEK rotation's redo marker without a pending-DEK hash: %w", err)
+		}
+		return nil
 	}
 
 	// Marker present ⇒ the sweep committed under a new DEK. On PostgreSQL several
