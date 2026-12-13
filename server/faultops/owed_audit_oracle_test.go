@@ -27,7 +27,9 @@
 //     Effect-then-error that the op REPORTS AS AN ERROR is in scope too (MERGE-FIX-3482J):
 //     the owing transaction commits and reports an error, so the request fails with the
 //     revocation and its record committed. Oracle (d) calls this rule first for it. The
-//     same conditions apply, with two adjustments a reported error forces and nothing
+//     same conditions apply (a WithNamedLock effect-then-error the op reports as an
+//     error is in scope for the same reason: the owing transaction ran inside the lock
+//     closure and committed, and the error skipped the settle step), with two adjustments a reported error forces and nothing
 //     else: the non-audit outcome logs (Notification, SecretAccessLog) and the audit
 //     rows of types the op does not owe (a bulk summary row records the REPORTED
 //     outcome) are left out of the comparison, as (d) leaves them out; every owed row is
@@ -379,6 +381,18 @@ func owedAuditVerdict(in oracleInput, deps owedAuditDeps) owedAuditDecision {
 		// refused or fails, or the owing transaction commits and reports an error. Both
 		// leave exactly the outcome of a refused append, and the checks below are the
 		// same; a WithTransaction fault that leaves any other state is not accepted.
+	case "WithNamedLock":
+		// An effect-then-error on the named lock the owing transaction runs inside
+		// (RevokeBreakGlassActivationAtomic, role/group revocations): the closure, owing
+		// transaction included, committed, then the lock call reported an error, so the
+		// settle step never ran. That is the same outcome as the owing WithTransaction
+		// reporting an error after its commit, and the checks below are the same. A
+		// lock fault that fires before the closure (error, panic) leaves no effect and
+		// never reaches this rule, and an effect-then-error the op reports as SUCCESS
+		// stays fail-closed.
+		if !ambiguousError {
+			return owedAuditDecision{}
+		}
 	default:
 		return owedAuditDecision{} // condition 1: any other fault stays fail-closed
 	}

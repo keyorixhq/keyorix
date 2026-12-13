@@ -173,7 +173,7 @@ server:
       cert_cache_dir: "certs"     # ACME only: where autocert persists certs between restarts
       allowed_ciphers: []         # optional allowlist of TLS 1.2 cipher suite names; leave empty for the built-in secure default
     tls_mode: ""                  # "" (default: TLS 1.2 floor, forward-secret AEAD only) | "strict" (TLS 1.3 only)
-    trusted_proxies: []           # IPs/CIDRs of your TLS-terminating proxy/LB; their X-Forwarded-For/-Proto are honored (client IP, HSTS, Secure cookies). HTTP only
+    trusted_proxies: []           # IPs/CIDRs of your TLS-terminating proxy/LB; their X-Forwarded-For/-Proto are honored (client IP, HSTS, Secure cookies). Under server.grpc it governs the client IP only
     hsts_preload: false           # add "preload" to Strict-Transport-Security (see below). HTTP only
     ratelimit:
       enabled: true
@@ -284,16 +284,22 @@ entry they go out without `Secure`, exactly as before. A forged
 `X-Forwarded-Proto: https` from any other peer changes nothing, and `Secure` is
 never removed from a cookie that has it today.
 
-**HTTP only.** `trusted_proxies` and `hsts_preload` are read by the HTTP server
-only. The keys parse under `server.grpc` too (`server.grpc.trusted_proxies` and
-`server.grpc.hsts_preload`; both listeners share one config shape) but the gRPC
-server never reads them, so setting either there logs a `WARNING` at every start and
-has no effect. Set them under `server.http`.
+**`hsts_preload` is HTTP only; `trusted_proxies` is read by both listeners.** The keys
+parse under `server.grpc` too (`server.grpc.trusted_proxies` and
+`server.grpc.hsts_preload`; both listeners share one config shape). The gRPC server
+sends no HSTS and never reads `hsts_preload`, so setting it there logs a `WARNING` at
+every start and has no effect: set it under `server.http`. The gRPC server reads
+`server.grpc.trusted_proxies` for the client address only: when the TCP peer is listed,
+the `x-forwarded-for` metadata (walked right to left to the first untrusted hop) or,
+failing that, `x-real-ip` names the client, by the same rule as the HTTP server. The
+token IP allowlist, the rate limits and the logs see that address. If the list is empty
+the TCP peer is used. The two lists are separate keys: list your proxy under each
+listener it connects to.
 
 **Keys that parse under both listeners but only one reads.** `server.http` and
 `server.grpc` share one config shape, so every key of the block above parses under
 either. A key set under a listener that does not read it is ignored **without a
-warning** (only `trusted_proxies` and `hsts_preload` above warn):
+warning** (only `hsts_preload` above warns):
 
 | Key | What the code does with it |
 |---|---|

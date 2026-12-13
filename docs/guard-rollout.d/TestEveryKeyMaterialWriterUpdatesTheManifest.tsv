@@ -1,0 +1,1 @@
+TestEveryKeyMaterialWriterUpdatesTheManifest	internal/keyfiles	#5512	widened (KEY-HYGIENE-TAILS-1 item 4): new scan roots internal/crypto and internal/keyfiles and a new rule, every file writer commits by staged rename or is in directWriteExemptions; report-only until its first green nightly on main

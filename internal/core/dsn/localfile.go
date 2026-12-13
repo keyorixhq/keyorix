@@ -96,9 +96,14 @@ func init() {
 	}
 }
 
-// checkedForms is adminDSN as written and with percent-escapes decoded (URL
-// query keys are decoded by the drivers), lower case.
-func checkedForms(adminDSN string) []string {
+// checkedForms is the DSN text the option rules are matched against, as written
+// and with percent-escapes decoded (URL query keys are decoded by the drivers),
+// lower case. For mysql the text is mysqlOptionsView(adminDSN): only the part of
+// the DSN the driver reads as address and options.
+func checkedForms(backendType, adminDSN string) []string {
+	if backendType == "mysql" {
+		adminDSN = mysqlOptionsView(adminDSN)
+	}
 	forms := []string{strings.ToLower(adminDSN)}
 	if dec, err := url.QueryUnescape(adminDSN); err == nil {
 		forms = append(forms, strings.ToLower(dec))
@@ -107,6 +112,24 @@ func checkedForms(adminDSN string) []string {
 		forms = append(forms, strings.ToLower(dec))
 	}
 	return forms
+}
+
+// mysqlOptionsView returns adminDSN reduced to what go-sql-driver/mysql reads as
+// address and options, cut the way its ParseDSN cuts it: at the LAST '/', the
+// text before the last '@' of what precedes it is the user and password, the text
+// after the first '?' following it is the parameters, and what lies between is the
+// database name. The user, password and database name are free text that may
+// contain an option's spelling ("xcompress=truex") without it being one, so they
+// are left out. A DSN with no '/' is one the driver refuses and is returned
+// unchanged (matched as a whole, as before). For matching only, never connecting.
+func mysqlOptionsView(adminDSN string) string {
+	i := strings.LastIndexByte(adminDSN, '/')
+	if i < 0 {
+		return adminDSN
+	}
+	netAddr := adminDSN[strings.LastIndexByte(adminDSN[:i], '@')+1 : i]
+	_, params, _ := strings.Cut(adminDSN[i+1:], "?")
+	return netAddr + "/?" + params
 }
 
 // space is every byte pgx trims around a key or '=' (RE2's \s lacks \v).
@@ -121,7 +144,7 @@ func CheckLocalFileOptions(backendType, adminDSN string) error {
 	if !ok {
 		return nil
 	}
-	for _, f := range checkedForms(adminDSN) {
+	for _, f := range checkedForms(backendType, adminDSN) {
 		if m := re.FindStringSubmatch(f); m != nil {
 			return &ForbiddenOptionError{Backend: backendType, Option: m[1]}
 		}
@@ -155,7 +178,7 @@ func RefusedLocalFileOptions(backendType, adminDSN string) []string {
 			out = append(out, name)
 		}
 	}
-	for _, f := range checkedForms(adminDSN) {
+	for _, f := range checkedForms(backendType, adminDSN) {
 		for _, m := range re.FindAllStringSubmatch(f, -1) {
 			add(m[1])
 		}

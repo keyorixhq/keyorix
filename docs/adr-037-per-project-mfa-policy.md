@@ -43,6 +43,18 @@ scoped resources, even when the deployment-wide policy is off.
   or a passkey passes (their session is inherently second-factor-backed). The
   project lookup is skipped entirely unless the caller is interactive-without-MFA,
   so MFA-backed and automated callers pay no cost.
+- **Amended (F-037-1): the session's own second factor decides, not the account's
+  enrolment.** An account that has TOTP or a passkey enrolled but signed in with a
+  password alone (or whose session predates the flag) is still "without a second
+  factor" for this gate. The login that verified a second factor stamps
+  `sessions.second_factor` (schema epoch 13) and only that stamp passes
+  (`UserContext.SessionSecondFactor` over HTTP, the same field on the gRPC auth
+  context in `enforceProjectMFA`). Sessions older than the upgrade carry no stamp, so on
+  an MFA-required project they fail closed: the user signs in again with a second
+  factor (`docs/upgrading.d/session-ceiling-and-mfa-session-factor.md`).
+  Guards: `TestProjectMFABlocked_EnrolledAccountWithoutSessionSecondFactor`,
+  `TestEnforceProjectMFA_EnrolledAccountWithoutSessionSecondFactor`,
+  `TestSessionSecondFactor_StampedOnlyBySecondFactorLogin`.
 
 ## Why the HTTP layer, not core `Authorize`
 
@@ -73,7 +85,7 @@ suite + `go vet` green.
 ## Deferred
 
 Per-environment MFA granularity; requiring a *fresh* re-authentication / step-up
-within an active session (today "has a second factor" suffices, since every
-MFA-enabled login is second-factor-verified); a project-level minimum factor
+within an active session (today "the session carries a second factor" suffices, see the F-037-1
+amendment above); a project-level minimum factor
 strength (e.g. require a phishing-resistant passkey, not just TOTP); surfacing the
 flag in the CLI/gRPC project commands.

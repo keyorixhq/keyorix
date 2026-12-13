@@ -30,20 +30,25 @@ blocks; otherwise it is denied with `403`.
   auth interceptor (the gRPC peer address) — so the restriction cannot be bypassed by
   switching from HTTP to gRPC. It **fails closed**: an undeterminable or unparseable source
   IP is denied.
-- **The source IP is the TCP peer (`RemoteAddr`), never a client-supplied header**
-  (`X-Forwarded-For` is attacker-controlled and would make the control trivially bypassable).
-  A deployment behind a reverse proxy must therefore terminate so `RemoteAddr` is the real
-  client (e.g. PROXY protocol) for per-client allowlists to apply — documented as an
-  operational requirement.
+- **The source IP is the TCP peer (`RemoteAddr`) unless the peer is a configured trusted
+  proxy; a forwarding header from any other peer is ignored** (`X-Forwarded-For` is
+  attacker-controlled and would make the control trivially bypassable). The peers whose
+  headers count are listed in `server.http.trusted_proxies` and `server.grpc.trusted_proxies`,
+  and both transports resolve the client with the same function (`middleware.ClientIPForPeer`;
+  on gRPC `TrustedProxyInterceptor` replaces the peer address only when the peer is trusted),
+  so the rule cannot differ between HTTP and gRPC
+  (`TestTrustedProxyInterceptor_SameRuleAsHTTP`). With both lists empty the source IP is the
+  TCP peer. A deployment behind a reverse proxy either lists it under the listener it
+  connects to or terminates so `RemoteAddr` is the real client (e.g. PROXY protocol).
 - **Surface.** `keyorix pat create --allowed-cidr 10.0.0.0/8` (repeatable), the
   `allowed_cidrs` field on the create API and token list, and a `from=…` segment in the CLI
   token-scope summary.
 
 ## Alternatives considered
 
-- **Trust `X-Forwarded-For`.** Rejected: a security control keyed on a spoofable header is
-  no control. Trusting it requires explicit trusted-proxy configuration, which is a separate
-  concern; `RemoteAddr` is the safe default.
+- **Trust `X-Forwarded-For` from any peer.** Rejected: a security control keyed on a
+  spoofable header is no control. It is honoured only from a peer in the explicit
+  trusted-proxy list of that transport (see above); `RemoteAddr` is the safe default.
 - **Enforce inside `ValidatePATToken` (the DB lookup).** Rejected: the result is cached, and
   the network check must run per-request against the live source IP, so it belongs at the
   per-request middleware chokepoint, after the (possibly cached) identity is resolved.

@@ -14,6 +14,8 @@ package admin
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -118,7 +120,10 @@ func buildRotationMarkerGap(t *testing.T) markerGapState {
 	require.NoError(t, os.WriteFile(filepath.Join(st.dirA, "dek.key"), oldDEK, 0o600))
 	// The literal, not encryption.DEKRotationPromotePendingMetadataKey, so this
 	// test also compiles (and shows the bug) on a tree without the fix.
-	require.NoError(t, db.Create(&models.SystemMetadata{Key: "dek_rotation.promote_pending", Value: "v2"}).Error)
+	// The marker names the pending DEK by SHA-256, as a rotation commits it; a
+	// marker without the hash never promotes (KEY-HYGIENE-TAILS-1 item 2).
+	sum := sha256.Sum256(newDEK)
+	require.NoError(t, db.Create(&models.SystemMetadata{Key: "dek_rotation.promote_pending", Value: "v2 pending-sha256=" + hex.EncodeToString(sum[:])}).Error)
 	return st
 }
 

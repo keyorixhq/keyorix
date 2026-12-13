@@ -96,11 +96,14 @@ describe('audit event label parity', () => {
         ['lower-case audit helper', 'c.auditProjectScopedOn(ctx, tgt, "a.b", 1, 2, "d")', 'a.b'],
         ['lower-case event constant', 'const eventAdminResetMFA = "a.reset"', 'a.reset'],
         ['constant with Event as a suffix', 'auditSealEvent = "a.seal"', 'a.seal'],
-        ['recordAdminAction writer', 'recordAdminAction(cfg, "a.admin", "d", true)', 'a.admin'],
         ['setAccountState writer', 'c.setAccountState(ctx, id, "a.state", actor)', 'a.state'],
         ['logMachineEvent writer', 'c.logMachineEvent(ctx, "a.machine", m, actorID)', 'a.machine'],
         ['writer call split over lines', 'c.writeAuditEventFull(ctx,\n\t\t"a.multiline", &aid)', 'a.multiline'],
-        ['dot prefix + word', 'action := "rotated"\nrecordAdminAction(cfg, "a.key."+action, d, true)', 'a.key.rotated'],
+        [
+            'dot prefix + word',
+            'action := "rotated"\nwriteAdminAuditEvent(cfg, "a.key."+action, d, true)',
+            'a.key.rotated',
+        ],
     ])('extractor finds a %s', (_name, src, want) => {
         expect(extractFromSource(src).has(want)).toBe(true);
     });

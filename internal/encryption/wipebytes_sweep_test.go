@@ -94,10 +94,11 @@ var keyMaterialSources = map[string]string{
 // notKeyMaterialCallees match keyishCalleeRe but do not yield key material.
 var notKeyMaterialCallees = map[string]string{
 	"KEKIterations":            "PBKDF2 round count (an int), not key bytes",
-	"ensureSaltExists":         "KEK salt: public by design (stored next to the wrapped DEK)",
 	"wrapKey":                  "wrapped (encrypted) key: ciphertext, safe to persist",
 	"readPendingDEK":           "dek.key.pending: the wrapped (encrypted) DEK, hashed for the rotation redo marker",
+	"settleUnboundPendingDEK":  "an unboundPendingOutcome and the moved-aside path, not key bytes; it wipes its own unwrapped DEKs",
 	"parseDEKRotationMarker":   "redo marker value: a key version and a file hash, both public",
+	"movePendingDEKAside":      "path the wrapped (encrypted) dek.key.pending was renamed to",
 	"GetKeyVersion":            "key version label string",
 	"readDEKEpoch":             "DEK epoch: a DEK fingerprint (HMAC output) stored in the database, not key bytes",
 	"casDEKEpoch":              "DEK epoch compare-and-set: returns whether it applied",

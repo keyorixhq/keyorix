@@ -343,7 +343,7 @@ func (c *KeyorixCore) RevokeRiskException(ctx context.Context, actorID, id uint)
 	if e.Revoked {
 		return fmt.Errorf("risk exception %d is already revoked: %w", id, ErrRiskExceptionAlreadyRevoked)
 	}
-	now := c.now()
+	now := c.now().UTC() // the stamp is written as is: UTC like created_at/expires_at, whatever zone the host clock carries
 	e.Revoked = true
 	e.RevokedBy = actorID
 	e.RevokedAt = &now
@@ -429,7 +429,7 @@ func (c *KeyorixCore) ApproveRiskException(ctx context.Context, actorID uint, ac
 			fmt.Sprintf("risk exception %d approval DENIED: %s", id, why))
 		return err
 	}
-	now := c.now()
+	now := c.now().UTC() // see RevokeRiskException
 	e.Approved = true
 	e.ApprovedBy = actorID
 	e.ApprovedAt = &now

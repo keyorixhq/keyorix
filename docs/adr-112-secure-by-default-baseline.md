@@ -50,7 +50,7 @@ switches audit to `strict` while a UPS reports battery. It adds no speed beyond
 `standard`; it closes `standard`'s loss window on a signalled power failure. See
 "Amendment 8" below.
 
-Amendment 9 (2026-12-09; **decided by Andrei 2026-12-05, partly implemented**):
+Amendment 9 (2026-12-09; **decided by Andrei 2026-12-05, partly implemented; table re-verified 2026-12-13**):
 one policy for every operation when the audit log is unavailable. A change that
 widens access or creates a credential commits with its audit row or not at all; a
 change that only narrows access commits and owes its row; no answer to a
@@ -1137,17 +1137,29 @@ Not decided here: the audit-log retention purge, which commits with a signed
 re-anchor that counts it and may lose its own summary row; a legal hold is what
 stops it.
 
-### What is on main (re-verified 2026-12-09 against `origin/main` e699119)
+### What is on main (re-verified 2026-12-13 against `origin/main` 864152b)
 
 | Rule | State |
 |---|---|
 | 1, 3, 4 | In force. The connector's first grant is fail closed (commit a52c6dbc2, `TestCreateConnectRefGrant_FirstGrantOpensDelegation_FailsClosed`). The offline `admin recover-admin` and `admin recovery-key rotate` and the first-admin bootstrap commit with their rows: a refused row grants nothing (#5427, `TestPerformRecoverAdmin_AuditOutage_GrantsNothing`, `TestRotateRecoveryKey_AuditOutage_StoresNothing`, `TestBootstrapSystem_AuditOutage_InitializesNothing`). |
-| 2 | In force for every operation it already covered, and for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`). Not yet: session-family revoke on reuse, logout, own password change, placing a legal hold. |
-| 5 | A TOTP or recovery-code login refused for its row answers and counts like a wrong code (#5210, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`). Not yet as decided: the TOTP step is given back instead of staying consumed, and a spent recovery code's row is rolled back instead of owed. The passkey, SSO and SAML logins refuse with the audit-unavailable answer (503, nothing counted toward the lockout), as decided (`FinishWebAuthnLogin`, `FinishWebAuthnPasswordlessLogin`, `sendAuditUnavailable`). |
+| 2 | In force for every operation it already covered, for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`), for placing a legal hold (#5373, `TestPlaceLegalHold_AuditOutage_HoldCommitsRowOwedAndPurgeStopped`) and, since #5420, for the narrowing operations G16-G20: an access-review revoke decision (G16, `DecideAccessReviewItem`), an access-review grant revoke (G17, `RevokeAccessReviewGrant`; `AttestAccessReviewGrant` is a widening and answers 503, `TestAccessReviewAttestGrant_AuditOutage_FailsClosed`), a dynamic lease revoke and revoke-all (G18, `RevokeLease`, `RevokeLeasesForConfig`), the password-expiry gate's move to password_reset_required (G19, `setPasswordResetRequiredAfterMatch`) and ending a completed setup-only session (G20, `EndSetupSessionIfComplete`). Tests: `TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost`, `TestDynamicLeaseRevokeAuditRows_RevokeCommitsRowOwed`, `TestDynamicLeaseRevoke_LeaseRowGone_TargetDropRowStillOwed`, `TestPasswordExpiryGate_AuditOutage_RowOwed`, `TestEndSetupSession_AuditOutage_RowOwed`. Not yet: session-family revoke on reuse, logout, own password change. |
+| 5 | A TOTP or recovery-code login refused for its row answers and counts like a wrong code (#5210, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`; #5394, `TestVerifyMFA_RecoveryRowRefusedIsIdenticalToAWrongCode`). Not yet as decided: the TOTP step is given back instead of staying consumed, and a spent recovery code's row is rolled back instead of owed. The passkey, SSO and SAML logins refuse with the audit-unavailable answer (503, nothing counted toward the lockout), as decided (`FinishWebAuthnLogin`, `FinishWebAuthnPasswordlessLogin`, `sendAuditUnavailable`). |
 | 6 | Not yet: the re-authentication still writes its own row and refuses on it. |
-| 7 | Not yet: the password-only login still writes its row after delivery. No PR is open for it at the time of writing. |
-| 8 | In force for the offline admin exports: `admin backup`, `admin audit export-checkpoint-key` (#5427, `TestAdminBackup_AuditOutage_NoArchive`, `TestExportCheckpointKey_AuditOutage_WritesNoFile`) and `admin audit export-checkpoint` (AUDIT-EXPORT-WRAP-1, `TestExportCheckpoint_AuditOutage_WritesNoFile`) hand out nothing when their row is refused. Not yet: the Connect read. |
-| 9, 10 | Not yet: the summary-row exemptions and the helper scope of `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt`. |
+| 7 | In force (#5394): the password-only login commits its session with its login row, and a refused row answers like a wrong password (`TestPasswordLogin_SessionCommitsWithItsLoginRow`, `TestLogin_PasswordOnlyLoginRowRefusedIsIdenticalToAWrongPassword`). The consequence is the one under "Consequences": no interactive login completes during an outage (`docs/upgrading.d/password-login-fails-closed-on-audit-outage.md`). |
+| 8 | In force for the offline admin exports: `admin backup`, `admin audit export-checkpoint-key` (#5427, `TestAdminBackup_AuditOutage_NoArchive`, `TestExportCheckpointKey_AuditOutage_WritesNoFile`) and `admin audit export-checkpoint` (AUDIT-EXPORT-WRAP-1, `TestExportCheckpoint_AuditOutage_WritesNoFile`) hand out nothing when their row is refused; for the Connect read (#5394, `TestReadFederatedSecret_SuccessRowIsPartOfTheDisclosure`, `TestConnectRead_AuditRowRefused_WithholdsTheValue`); and for the secret value read, which answers 503 audit-unavailable when its row is refused (#5411, `TestLogSecretReadWithProject_RefusedRowIsAuditUnavailable`, `TestSecretValueRead_AuditRowRefused_Is503AuditUnavailable`). |
+| 9, 10 | The act-then-row exemption is named in rule 10 (#5484): `admin init` with its certificates and keys, `admin migrate`, `admin restore` and the `--recover` commit. Not yet: the summary-row exemptions and the helper scope of `TestPostCommitAuditDiscardGuard_EveryHitIsFixedOrExempt`. |
+
+A row is written only for an effective change. An owed or fail-closed row
+records what the operation changed, so an operation that changed nothing writes
+nothing and owes nothing: removing a member who is not in the group writes no
+`group.member_removed` row (`INV-CORE-group-member-removed-row-only-on-delete`),
+adding a member the group already holds writes no `group.member_added` row
+(`errGroupMembershipHeld`, `internal/core/groups.go`, #5446) and a SCIM group
+update that leaves the membership as it was writes no group row
+(`INV-CORE-scim-group-row-follows-effective-change`). The same rule keeps an owed
+row from being written twice: a lease revoke whose commit acknowledgement was lost
+reads the lease back and owes nothing more when it already records the revocation
+(`leaseRecordsRevocation`, G18).
 
 Each "Not yet" row is a follow-up with its own test-first change; none of them
 weakens a rule that is in force. The table is the only part of this amendment

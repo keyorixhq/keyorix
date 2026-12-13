@@ -196,6 +196,47 @@ func initLocalKeyOpService(cfg *config.Config, baseDir, passphrase string, creat
 	return service, nil
 }
 
+// keyDirWriteHandle is what lockKeyDirForWrite needs of a key-directory
+// handle: *encryption.Service and *encryption.AuthEncryption.
+type keyDirWriteHandle interface {
+	AcquireExclusiveKeyLock() error
+	ReconcileKeySet() error
+	Shutdown()
+}
+
+// lockKeyDirForWrite is the start every key writer shares (openKeyWriter,
+// openAuthKeyWriter), in one place so the two cannot drift again (#5306:
+// openAuthKeyWriter once copied openKeyWriter's start without the journal
+// refusal and the manifest step).
+// On error it has released h (Shutdown); the error starts "refusing to <what>".
+//
+//  1. The exclusive key lock, held across crash recovery and the write
+//     (refuses if a server is running, the #92 guard), so the recovery
+//     promote the caller runs next can never race a live server. Shutdown()
+//     releases it.
+//  2. An interrupted restore (its journal names the fix, --recover): while one
+//     is unresolved the key files may be half the archive's, which the key-set
+//     check below would report as a mixed set with the wrong remedy, the crash
+//     recovery would promote a dek.key.pending the restore staged into the
+//     DEK, and a key write would land on files --recover is about to replace.
+//  3. The key-set manifest step (#2900) under the same lock: refuse a partial,
+//     mixed or incoherent set before writing to it, and finish an interrupted
+//     rotate-kek the manifest proves finishable, exactly as server boot does.
+func lockKeyDirForWrite(cfg *config.Config, h keyDirWriteHandle, what string) error {
+	if err := h.AcquireExclusiveKeyLock(); err != nil {
+		return fmt.Errorf("refusing to %s: %w", what, withLockContentionHint(err, "stop the running server before running it"))
+	}
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		h.Shutdown()
+		return fmt.Errorf("refusing to %s: %w", what, err)
+	}
+	if err := h.ReconcileKeySet(); err != nil {
+		h.Shutdown()
+		return fmt.Errorf("refusing to %s: %w", what, err)
+	}
+	return nil
+}
+
 // openKeyWriter prepares a Service for a command that writes key files or
 // re-encrypts rows (rotate, upgrade-aad, rotate-kek, migrate-provider): the
 // exclusive key lock first (refused while a server or another key operation
@@ -210,26 +251,8 @@ func initLocalKeyOpService(cfg *config.Config, baseDir, passphrase string, creat
 // (REVIEW-COVERAGE-2). The caller must Shutdown the service and close the DB.
 func openKeyWriter(cfg *config.Config, baseDir, passphrase, what string) (*encryption.Service, *gorm.DB, error) {
 	service := encryption.NewService(&cfg.Storage.Encryption, baseDir)
-	// Hold the exclusive key lock across crash-recovery + the write (refuses if a
-	// server is running — the #92 guard), so the recovery-promote below can never
-	// race a live server. Shutdown() releases it.
-	if err := service.AcquireExclusiveKeyLock(); err != nil {
-		return nil, nil, fmt.Errorf("refusing to %s: %w", what, withLockContentionHint(err, "stop the running server before running it"))
-	}
-	// An interrupted restore first (its journal names the fix, --recover): while
-	// one is unresolved the key files may be half the archive's, which the
-	// key-set check below would report as a mixed set with the wrong remedy,
-	// and a key write would land on files --recover is about to replace.
-	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
-		service.Shutdown()
-		return nil, nil, fmt.Errorf("refusing to %s: %w", what, err)
-	}
-	// The key-set manifest step (#2900) under the same lock: refuse a partial,
-	// mixed or incoherent set before writing to it, and finish an interrupted
-	// rotate-kek the manifest proves finishable, exactly as server boot does.
-	if err := service.ReconcileKeySet(); err != nil {
-		service.Shutdown()
-		return nil, nil, fmt.Errorf("refusing to %s: %w", what, err)
+	if err := lockKeyDirForWrite(cfg, service, what); err != nil {
+		return nil, nil, err
 	}
 	// Missing keys are refused BEFORE the database is opened: opening a SQLite
 	// path creates the file, so a run from the wrong directory (or with a wrong
@@ -439,8 +462,50 @@ func UpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, o
 	}
 
 	fmt.Println("✅ AAD upgrade complete")
-	fmt.Printf("📋 mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d (legacy rows upgraded: %d)\n",
+	fmt.Printf("📋 api_tokens: %d, api_clients: %d, password_resets: %d, mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d (legacy rows upgraded: %d)\n",
+		result.APITokensSwept, result.APIClientsSwept, result.AccountResetsSwept,
 		result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept, result.LegacyAADUpgraded)
+	return nil
+}
+
+// PreviewUpgradeAADWithConfig is `encryption upgrade-aad --dry-run`: per table,
+// the rows upgrade-aad would re-encrypt and how many are still in the legacy
+// no-AAD form. Like DryRunRotation it writes nothing: no key lock, no crash
+// recovery, a rolled-back transaction.
+func PreviewUpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
+	if !cfg.Storage.Encryption.Enabled {
+		return fmt.Errorf("encryption is disabled in configuration")
+	}
+	if cfg.Storage.Type == "remote" {
+		return fmt.Errorf("AAD upgrade must run on the server host. Current storage type is 'remote' — connect to the server and run this command there")
+	}
+	baseDir, _ := os.Getwd()
+	passphrase, err := MasterPassphrase(cfg, passSrc)
+	if err != nil {
+		return err
+	}
+	service, err := InitLocalKeyOpService(cfg, baseDir, passphrase, false)
+	if err != nil {
+		return err
+	}
+	defer service.Shutdown()
+	db, err := storage.OpenGormDB(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to open database for the AAD upgrade preview: %w", err)
+	}
+	defer closeGormDB(db)
+
+	fmt.Println("🔍 Dry run: previewing what upgrade-aad would re-encrypt — no changes will be made...")
+	counts, err := service.PreviewAuthAADUpgrade(db)
+	if err != nil {
+		return fmt.Errorf("AAD upgrade preview failed: %w", err)
+	}
+	legacy := 0
+	for _, c := range counts {
+		fmt.Printf("📋 %s: %d rows, %d legacy (no AAD)\n", c.Table, c.Rows, c.Legacy)
+		legacy += c.Legacy
+	}
+	fmt.Printf("✅ Dry run complete — no changes were made (%d legacy rows would be bound)\n", legacy)
 	return nil
 }
 

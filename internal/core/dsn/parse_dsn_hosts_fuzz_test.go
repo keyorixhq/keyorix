@@ -36,6 +36,8 @@ func FuzzParseDSNHosts(f *testing.F) {
 		`host=169.254.169.25\4`,
 		"host='unterminated",
 		"host=169.254.169.254 password=a://203.0.113.5",
+		"host= dbname=x",
+		"password=a@tcp(x) dbname=y",
 		"postgres://203.0.113.5/db?host=169.254.169.254",
 		"postgres://%31%36%39.254.169.254/db",
 		"postgres://u@169.254.169.254,x@203.0.113.5/db",

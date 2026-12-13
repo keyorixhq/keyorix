@@ -381,13 +381,13 @@ func TestAESBlockSizeAssumption(t *testing.T) {
 	assert.Equal(t, 16, aes.BlockSize)
 }
 
-// ─── keymanager_lifecycle.go: ensureSaltExists rand-failure branch ────────────
+// ─── keymanager_lifecycle.go: deriveKEK (no provider) rand-failure branch ─────
 
 func TestEnsureSaltExists_RandFailure_Error(t *testing.T) {
 	dir := t.TempDir()
 	km := NewKeyManager(dir, "dek.key", "kek.salt")
 	withFailingRand(t, func() {
-		_, err := km.ensureSaltExists()
+		_, err := km.deriveKEK("salt-test-passphrase")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to generate salt")
 	})
@@ -402,7 +402,7 @@ func TestEnsureSaltExists_WriteFailure_Error(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0555))
 	defer func() { _ = os.Chmod(dir, 0755) }()
 
-	_, err := km.ensureSaltExists()
+	_, err := km.deriveKEK("salt-test-passphrase")
 	require.Error(t, err)
 }
 

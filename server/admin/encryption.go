@@ -162,12 +162,22 @@ func runEncRotate(cmd *cobra.Command, args []string) error {
 var encUpgradeAADCmd = &cobra.Command{
 	Use:   "upgrade-aad",
 	Short: "Bind legacy auth-secret rows to per-row AAD, without rotating the DEK",
-	Long: `Re-encrypt every legacy (pre-#94), no-AAD row in mfa_secrets,
-dynamic_secret_configs, and dynamic_secret_leases under the CURRENT DEK,
+	Long: `Re-encrypt every legacy no-AAD row in api_tokens, api_clients,
+password_resets, mfa_secrets, dynamic_secret_configs and dynamic_secret_leases
+under the CURRENT DEK,
 binding each to Additional Authenticated Data derived from its own identity.
 Does NOT change the DEK — safe to run repeatedly, no --confirm required. Holds
-this tree's exclusive database-presence lock for its whole run.`,
+this tree's exclusive database-presence lock for its whole run. Pass --dry-run
+to list, per table, the rows it would re-encrypt and how many are still in the
+legacy no-AAD form, without writing anything.`,
 	RunE: runEncUpgradeAAD,
+}
+
+var encUpgradeAADDryRun bool
+
+func init() {
+	encUpgradeAADCmd.Flags().BoolVar(&encUpgradeAADDryRun, "dry-run", false,
+		"list per table the rows upgrade-aad would re-encrypt and the legacy (no-AAD) ones, without writing")
 }
 
 func runEncUpgradeAAD(cmd *cobra.Command, args []string) error {
@@ -180,6 +190,9 @@ func runEncUpgradeAAD(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
+	if encUpgradeAADDryRun {
+		return encryptionops.PreviewUpgradeAADWithConfig(cfg, encPassphraseSource) // changes nothing
+	}
 	return runEncryptionopsAuditedAction(cfg, "admin.encryption.upgrade_aad", "ran `keyorix-server admin encryption upgrade-aad`", func(opts ...encryptionops.Option) error {
 		return encryptionops.UpgradeAADWithConfig(cfg, encPassphraseSource, opts...)
 	})

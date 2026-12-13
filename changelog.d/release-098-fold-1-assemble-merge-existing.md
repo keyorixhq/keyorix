@@ -1,0 +1,2 @@
+### Internal
+- **`scripts/changelog-assemble.sh` can fold late fragments into an already assembled release section.** Run with a version whose `## vX.Y.Z` heading is already in `CHANGELOG.md`, it used to refuse; it now appends each fragment section to the matching `### <Section>` block of that section, inserts missing sections in the fixed order, keeps the heading and its date, and deletes the fragments. `scripts/release/changelog_assemble_test.go` covers the merge, the unchanged new-version path and an invalid fragment.
