@@ -27,6 +27,12 @@
 #       is kept (after the fragment sections) under the new heading and the
 #       "## Unreleased" heading is replaced; otherwise the section is inserted
 #       above the newest existing release heading.
+#       If CHANGELOG.md ALREADY has a "## <version> " heading (fragments that
+#       merged after the release PR assembled it), nothing new is created: each
+#       fragment section is appended to the same "### <Section>" block of that
+#       section, sections it lacks are inserted in the fixed order, the heading
+#       and its date are kept (the date argument is ignored), then the fragments
+#       are deleted. Proof: scripts/release/changelog_assemble_test.go.
 #
 # Environment: CHANGELOG_FILE / CHANGELOG_DIR override the paths (self-test).
 set -euo pipefail
@@ -94,7 +100,10 @@ assemble() {
   version="v${version#v}"
   [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || die "bad version: $version"
   [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "bad date: $date (want YYYY-MM-DD)"
-  grep -q "^## $version " "$CHANGELOG_FILE" && die "$CHANGELOG_FILE already has a $version heading"
+  # A heading that already exists means fragments merged after the release
+  # PR assembled it: they are merged into that section (heading and date kept).
+  local merge=0
+  grep -q "^## $version " "$CHANGELOG_FILE" && merge=1
 
   # shellcheck disable=SC2207
   local files=($(fragments))
@@ -123,22 +132,77 @@ assemble() {
       for (k = 1; k <= m; k++) if (out[order[k]] != "") printf "### %s\n%s\n", order[k], out[order[k]]
     }' "${files[@]}" >"$body"
 
-  awk -v heading="## $version — $date" -v bodyfile="$body" '
-    function emit(   line) {
-      print heading; print ""
-      while ((getline line < bodyfile) > 0) print line
-      close(bodyfile)
-    }
-    done { print; next }
-    /^## Unreleased[ \t]*$/ { emit(); done = 1; legacy = 1; next }
-    /^## v[0-9]/ { emit(); done = 1 }
-    { print }
-    END { if (!done) emit() }' "$CHANGELOG_FILE" >"$tmp"
+  if [ "$merge" -eq 1 ]; then
+    # Two passes over CHANGELOG.md: pass 1 records which "### <Section>" blocks
+    # the existing version section has; pass 2 appends each fragment section to
+    # its existing block (after the last line, before the trailing blank lines)
+    # and inserts sections the block set lacks in the fixed order.
+    awk -v target="## $version " -v sections="${SECTIONS[*]}" -v bodyfile="$body" '
+      function endblock() {
+        if (blk != "" && (blk in add) && !(blk in used)) { printf "%s", add[blk]; used[blk] = 1 }
+        blk = ""
+        printf "%s", pend; pend = ""
+      }
+      function newsections(limit,   k) {
+        for (k = 1; k <= n; k++)
+          if ((order[k] in add) && !(order[k] in used) && !(order[k] in exists) && k < limit) {
+            printf "### %s\n%s\n", order[k], add[order[k]]; used[order[k]] = 1
+          }
+      }
+      BEGIN {
+        n = split(sections, order, " "); for (i = 1; i <= n; i++) rank[order[i]] = i
+        while ((getline line < bodyfile) > 0) {
+          if (line ~ /^### /) { cur = substr(line, 5); sub(/[ \t]+$/, "", cur); continue }
+          if (cur != "") add[cur] = add[cur] line "\n"
+        }
+        close(bodyfile)
+        for (k in add) sub(/\n+$/, "\n", add[k])
+      }
+      NR == FNR {
+        if (index($0, target) == 1) insec = 1
+        else if (/^## /) insec = 0
+        else if (insec && /^### /) { s = substr($0, 5); sub(/[ \t]+$/, "", s); exists[s] = 1 }
+        next
+      }
+      {
+        if (index($0, target) == 1) { insec = 1; print; next }
+        if (insec && /^## /) { endblock(); newsections(n + 1); insec = 0; print; next }
+        if (insec && /^### /) {
+          endblock()
+          s = substr($0, 5); sub(/[ \t]+$/, "", s)
+          newsections(rank[s] ? rank[s] : 0)
+          blk = s; print; next
+        }
+        if (insec && blk != "") {
+          if ($0 ~ /^[ \t]*$/) { pend = pend $0 "\n"; next }
+          printf "%s", pend; pend = ""
+        }
+        print
+      }
+      END { if (insec) { endblock(); newsections(n + 1) } }' "$CHANGELOG_FILE" "$CHANGELOG_FILE" >"$tmp"
+    echo "note: $version already in $CHANGELOG_FILE; merged the fragments into that section, heading and date kept"
+  else
+    awk -v heading="## $version — $date" -v bodyfile="$body" '
+      function emit(   line) {
+        print heading; print ""
+        while ((getline line < bodyfile) > 0) print line
+        close(bodyfile)
+      }
+      done { print; next }
+      /^## Unreleased[ \t]*$/ { emit(); done = 1; legacy = 1; next }
+      /^## v[0-9]/ { emit(); done = 1 }
+      { print }
+      END { if (!done) emit() }' "$CHANGELOG_FILE" >"$tmp"
+  fi
 
   mv "$tmp" "$CHANGELOG_FILE"
   rm -f "$body"
   rm -f "${files[@]}"
-  echo "assembled ${#files[@]} fragment(s) into $CHANGELOG_FILE under \"## $version — $date\" and removed them"
+  if [ "$merge" -eq 1 ]; then
+    echo "assembled ${#files[@]} fragment(s) into $CHANGELOG_FILE under the existing \"## $version\" heading and removed them"
+  else
+    echo "assembled ${#files[@]} fragment(s) into $CHANGELOG_FILE under \"## $version — $date\" and removed them"
+  fi
 }
 
 case "${1:-}" in
@@ -147,7 +211,7 @@ case "${1:-}" in
     echo "ok: $(fragments | wc -l | tr -d ' ') changelog fragment(s) valid"
     ;;
   --notice) notice ;;
-  -h|--help|"") sed -n '2,29p' "$0" ;;
+  -h|--help|"") sed -n '2,35p' "$0" ;;
   -*) die "unknown flag $1" ;;
   *) assemble "$@" ;;
 esac
