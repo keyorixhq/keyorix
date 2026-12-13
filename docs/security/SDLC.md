@@ -191,6 +191,15 @@ guard `FuzzDigitorusPKCS7BoundedWork`).
 - **Trivy** (`.github/workflows/trivy.yml`) and **OSSF Scorecard**
   (`.github/workflows/scorecard.yml`) — container/dependency scanning and
   supply-chain posture scoring respectively.
+- **CI-tooling lockfile** (`package.json` and `package-lock.json` at the repo
+  root, which pin `@cyclonedx/cdxgen` for the release SBOM step) is build
+  tooling only: `release.yml` installs it with `npm ci --ignore-scripts` on the
+  release runner and never copies, compiles or uploads its `node_modules` into a
+  release binary, archive or container image (the release uploads `dist/*`,
+  `.dockerignore` excludes `**/node_modules`, and every Dockerfile's final
+  stage copies only build outputs and static config), so its open `npm audit --omit=dev
+  --package-lock-only` findings concern the release runner, not a deployed
+  Keyorix.
 - **`go-licenses`** (one of the 18 required contexts, as `licenses`) rejects
   any dependency outside an explicit permissive allowlist (MIT/Apache-2.0/
   BSD-2/3-Clause/ISC/MPL-2.0) — the allowlist was derived from the real
