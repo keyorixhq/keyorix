@@ -650,7 +650,7 @@ func (s *Service) clearCompletedRotationMarker(db *gorm.DB) error {
 // instance, or a concurrent rotation — can hold it at the same time (#92). The
 // server calls this BEFORE Initialize (not after — see server/main.go's
 // initializeEncryption), so first-boot key generation itself
-// (ensureSaltExists/ensureWrappedDEKExists in keymanager_lifecycle.go, an
+// (the provider's first-run key file, then ensureWrappedDEKExists, an
 // unlocked check-then-write) is race-protected too, not just steady-state DEK
 // access; the lock is then held for the server's whole lifetime. Rotation
 // calls it at the start of RotateDEKWithSweep, after its own Initialize has

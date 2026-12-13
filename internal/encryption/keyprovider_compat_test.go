@@ -34,7 +34,7 @@ func (fakeKMS) Decrypt(_ context.Context, ct []byte) ([]byte, error) {
 func TestKeyProvider_PasswordIsBackwardCompatible(t *testing.T) {
 	dir := t.TempDir()
 
-	// Legacy path: no provider set → ensureSaltExists + GenerateKEK(600000).
+	// Legacy path: no provider set → the password provider over km.saltPath.
 	legacy := NewKeyManager(dir, "dek.key", "kek.salt")
 	require.NoError(t, legacy.Initialize(compatPass))
 	legacyDEK := append([]byte(nil), legacy.GetDEK()...)

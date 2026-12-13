@@ -856,7 +856,7 @@ func TestKeyManager_Initialize_InvalidSaltSize(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "salt.key"), []byte("short"), 0600))
 
 	km := NewKeyManager(dir, "dek.key", "salt.key")
-	// deriveKEK calls ensureSaltExists which will see the wrong-size salt.
+	// deriveKEK reads the salt and will see the wrong size.
 	err := km.Initialize("passphrase")
 	require.Error(t, err)
 }
