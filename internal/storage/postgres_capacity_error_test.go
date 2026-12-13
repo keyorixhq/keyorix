@@ -17,6 +17,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
 const (
@@ -41,6 +43,7 @@ func TestClassifyPostgresCapacityError(t *testing.T) {
 
 	require.Error(t, got)
 	assert.ErrorIs(t, got, ErrPostgresTooManyClients)
+	assert.ErrorIs(t, got, corestorage.ErrStorageReadUnavailable, "answered as a storage outage by every transport")
 	assert.True(t, IsPostgresTooManyClients(got))
 	typed, ok := errors.AsType[*PostgresTooManyClientsError](got)
 	require.True(t, ok, "a *PostgresTooManyClientsError")
@@ -221,6 +224,7 @@ func TestCapacityConnector_RealServerRefusal(t *testing.T) {
 	_, err = db.Conn(ctx)
 	require.Error(t, err, "the second connection exceeds the role's CONNECTION LIMIT 1")
 	assert.ErrorIs(t, err, ErrPostgresTooManyClients)
+	assert.ErrorIs(t, err, corestorage.ErrStorageReadUnavailable)
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	require.True(t, ok)
 	assert.Equal(t, "53300", pgErr.Code)

@@ -26,7 +26,11 @@ import (
 // (which does not say "nothing was changed") is why it can be reused.
 //
 // Match with errors.Is / IsStorageReadUnavailable, never by message text.
-var ErrStorageReadUnavailable = errors.New("storage temporarily unavailable, please retry")
+//
+// The value is declared in internal/core/storage (storage.ErrStorageReadUnavailable)
+// so a driver's typed capacity error (PostgreSQL SQLSTATE 53300, PG-STORAGE-UNAVAILABLE-1)
+// can match it without importing core; this is the same error, not a copy.
+var ErrStorageReadUnavailable = storage.ErrStorageReadUnavailable
 
 // StorageReadUnavailableMessage is the fixed, client-safe text of
 // ErrStorageReadUnavailable. The wrapped cause (driver text, SQL) stays in the

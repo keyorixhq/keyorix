@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
@@ -26,8 +27,10 @@ const sqlstateTooManyConnections = "53300"
 // ErrPostgresTooManyClients is what errors.Is matches for a connection attempt
 // Postgres refused with SQLSTATE 53300. The condition is the server's capacity, not
 // the request or the credentials, and it clears when connections are released or
-// the server's limit is raised. The HTTP and gRPC mapping is unchanged: a handler
-// that already answers storage outages with 503 / Unavailable does so as before.
+// the server's limit is raised. The typed error also matches
+// core.ErrStorageReadUnavailable (it unwraps to the shared sentinel), so every
+// transport answers it as a storage outage: HTTP 503 + Retry-After with code
+// storage_unavailable, gRPC Unavailable.
 var ErrPostgresTooManyClients = errors.New("postgres refused the connection: too many clients (SQLSTATE 53300)")
 
 // PostgresTooManyClientsError is the typed form of ErrPostgresTooManyClients. It
@@ -40,7 +43,17 @@ type PostgresTooManyClientsError struct{ cause error }
 func (e *PostgresTooManyClientsError) Error() string { return ErrPostgresTooManyClients.Error() }
 
 func (e *PostgresTooManyClientsError) Unwrap() []error {
-	return []error{ErrPostgresTooManyClients, e.cause}
+	if e.cause == nil {
+		return []error{ErrPostgresTooManyClients, storage.ErrStorageReadUnavailable}
+	}
+	return []error{ErrPostgresTooManyClients, storage.ErrStorageReadUnavailable, e.cause}
+}
+
+// NewPostgresTooManyClientsError is the typed error for cause, uncounted and
+// unlogged, for tests of the layers above storage (the HTTP and gRPC mappers) that
+// need the exact value a refused connection produces without a Postgres server.
+func NewPostgresTooManyClientsError(cause error) error {
+	return &PostgresTooManyClientsError{cause: cause}
 }
 
 // IsPostgresTooManyClients reports whether err is, or wraps, a Postgres refusal
@@ -129,7 +142,7 @@ func openClassifiedSQLDB(cc pgx.ConnConfig, opts ...stdlib.OptionOpenDB) *sql.DB
 
 var tooManyClientsTotal = promauto.NewCounter(prometheus.CounterOpts{
 	Name: "keyorix_db_pool_too_many_clients_total",
-	Help: "Connection attempts PostgreSQL refused with SQLSTATE 53300 (too many clients): the replicas' pools together exceed max_connections minus superuser_reserved_connections. Any increase means requests that needed a new connection are failing; see docs/SIZING.md, PostgreSQL connection budget for multiple replicas.",
+	Help: "Connection attempts PostgreSQL refused with SQLSTATE 53300 (too many clients): the replicas' pools together exceed max_connections minus superuser_reserved_connections. Any increase means requests that needed a new connection are failing; each is answered 503 storage_unavailable (gRPC Unavailable) on every path; see docs/SIZING.md, PostgreSQL connection budget for multiple replicas.",
 })
 
 // tooManyClientsLogInterval is the least time between two log lines for the same

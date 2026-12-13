@@ -110,8 +110,10 @@ replica and only checks a single process.
 **What the signals mean.** At start-up, a line beginning `WARNING: PostgreSQL connection budget
 exceeded` names the three numbers (connections per replica, replicas, the server's usable slots)
 and both fixes. At run time, `keyorix_db_pool_too_many_clients_total` counts connection attempts
-PostgreSQL refused with 53300; any increase means requests that needed a new connection failed
-(the status each endpoint answers is unchanged by this counter; nothing was applied). The server also logs
+PostgreSQL refused with 53300; any increase means requests that needed a new connection failed.
+Such a request is answered `503` with `Retry-After` and the error code `storage_unavailable` on
+every REST endpoint (gRPC: `Unavailable` with the reason `storage_unavailable`), not `500`;
+nothing was applied, and retrying once connections free up is safe. The server also logs
 `PostgreSQL refused a connection with SQLSTATE 53300` with the same numbers, at most once a minute
 however many attempts fail, so use the counter, not the log, to see how often. Alert on a non-zero
 rate and apply one of the two fixes above.
