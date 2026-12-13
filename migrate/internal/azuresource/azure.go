@@ -7,6 +7,7 @@ package azuresource
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
@@ -22,6 +23,11 @@ import (
 	"github.com/keyorixhq/keyorix/migrate/internal/httpsafe"
 	"github.com/keyorixhq/keyorix/migrate/internal/splitjson"
 )
+
+// maxListPages bounds how many list pages List follows. Each page's next link is supplied by the
+// server, so a hostile or broken endpoint could otherwise extend the chain forever. A page holds
+// 25 secrets by default, so 5000 pages (125,000 secrets) is far above any real vault.
+const maxListPages = 5000
 
 // Config holds every Azure Key Vault setting a Client needs. Credentials always come from the
 // ambient Azure identity chain (managed identity / workload identity / env / CLI) via
@@ -93,10 +99,23 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 	var entries []cloudentry.Entry
 	var skipped []cloudentry.Skipped
 	pager := cl.NewListSecretPropertiesPager(nil)
-	for pager.More() {
+	seenLinks := make(map[[sha256.Size]byte]struct{})
+	for pageNum := 1; pager.More(); pageNum++ {
+		if pageNum > maxListPages {
+			return nil, nil, fmt.Errorf("azure-key-vault: list secrets: more than %d pages of results; refusing to follow the pagination chain further", maxListPages)
+		}
 		page, err := pager.NextPage(ctx)
 		if err != nil {
 			return nil, nil, statusOnlyError(err, "azure-key-vault: list secrets")
+		}
+		// The next-page link is server-supplied. Only a digest of each is kept, and the link
+		// is never put into an error.
+		if page.NextLink != nil && *page.NextLink != "" {
+			digest := sha256.Sum256([]byte(*page.NextLink))
+			if _, dup := seenLinks[digest]; dup {
+				return nil, nil, errors.New("azure-key-vault: list secrets: the server repeated a next-page link; refusing to loop")
+			}
+			seenLinks[digest] = struct{}{}
 		}
 		for _, p := range page.Value {
 			if p == nil || p.ID == nil {
