@@ -382,7 +382,7 @@ func renderChartWith(t *testing.T, extra ...string) []m {
 	args := append([]string{"template", "kx", chart,
 		"--set", "auth.masterPassword=x",
 		"--set", "postgresql.auth.password=x",
-		"--set-string", "auth.adminPassword=0123456789abcdef0123",
+		"--set-string", "auth.adminPassword=0123456789Abcdef-0123",
 	}, extra...)
 	cmd := exec.Command("helm", args...) //nolint:gosec // fixed binary, chart path and test-controlled args
 	out, err := cmd.CombinedOutput()

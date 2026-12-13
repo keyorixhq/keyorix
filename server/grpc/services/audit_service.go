@@ -481,6 +481,9 @@ func (s *AuditGRPCService) StreamAuditLogs(req *pb.StreamAuditLogsRequest, strea
 	} else {
 		head, err := s.latestAuditID(ctx)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			return status.Error(codes.Internal, "failed to start audit stream")
 		}
 		cursor = head

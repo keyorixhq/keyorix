@@ -89,6 +89,17 @@ func (ae *AuthEncryption) AcquireExclusiveKeyLock() error {
 	return ae.service.AcquireExclusiveKeyLock()
 }
 
+// ReconcileKeySet runs Service.ReconcileKeySet: the key-set manifest step a key
+// writer takes under the exclusive key lock, before RecoverInterruptedRotation
+// and Initialize, so a rotate-kek killed after its DEK rename is finished and a
+// partial or mixed set is refused. A no-op when encryption is disabled.
+func (ae *AuthEncryption) ReconcileKeySet() error {
+	if !ae.service.IsEnabled() {
+		return nil
+	}
+	return ae.service.ReconcileKeySet()
+}
+
 // RecoverInterruptedRotation runs Service.RecoverInterruptedRotation against this
 // handler's database. A command that rotates or writes under the DEK calls it
 // after AcquireExclusiveKeyLock and before Initialize, so a rotation killed
@@ -123,24 +134,26 @@ func (ae *AuthEncryption) GetAuthEncryptionStatus() map[string]any {
 	return status
 }
 
-// EncryptClientSecret encrypts an API client secret.
-func (ae *AuthEncryption) EncryptClientSecret(plainSecret string) ([]byte, []byte, error) {
+// EncryptClientSecret encrypts an API client secret bound to the client's ClientID
+// (APIClientSecretAAD).
+func (ae *AuthEncryption) EncryptClientSecret(plainSecret, clientID string) ([]byte, []byte, error) {
 	if !ae.service.IsEnabled() {
 		return []byte(plainSecret), nil, nil
 	}
-	enc, meta, err := ae.service.EncryptSecret([]byte(plainSecret))
+	enc, meta, err := ae.service.EncryptSecretWithAAD([]byte(plainSecret), APIClientSecretAAD(clientID))
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to encrypt client secret: %w", err)
 	}
 	return enc, meta, nil
 }
 
-// DecryptClientSecret decrypts an API client secret.
-func (ae *AuthEncryption) DecryptClientSecret(encryptedData, metadata []byte) (string, error) {
+// DecryptClientSecret decrypts an API client secret. Legacy rows sealed without AAD
+// fall back via DecryptSecretWithAAD; the next DEK sweep re-seals them with AAD.
+func (ae *AuthEncryption) DecryptClientSecret(encryptedData, metadata []byte, clientID string) (string, error) {
 	if !ae.service.IsEnabled() {
 		return string(encryptedData), nil
 	}
-	plain, err := ae.service.DecryptSecret(encryptedData)
+	plain, err := ae.service.DecryptSecretWithAAD(encryptedData, APIClientSecretAAD(clientID))
 	if err != nil {
 		return "", fmt.Errorf("failed to decrypt client secret: %w", err)
 	}

@@ -21,7 +21,10 @@ it on storage the database's backups and snapshots do not restore together
 with the database (another volume, an NFS/RWX mount shared by every replica, or
 a path a sync job copies off the host); a directory inside the database's own
 snapshot set proves nothing. On Kubernetes a pod-local path or `emptyDir` is
-lost with the pod. Every replica uses the same shared directory: a replica
+lost with the pod: the server refuses to start with the directory on an
+`emptyDir` volume (found from `/proc/self/mountinfo`) or on an anonymous
+Docker volume (`docker run -v /path`); use a PersistentVolumeClaim or a host
+bind mount. Every replica uses the same shared directory: a replica
 started with its own empty directory after another replica recorded the
 marker event below reads BROKEN and publishes nothing. Separate per-host
 directories are for offline checks only (copy each and pass each with

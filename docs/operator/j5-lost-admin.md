@@ -66,6 +66,18 @@ and cannot be combined with `--recovery-key-file`. If the sheet or the encrypted
 written, nothing is stored and the previous key still works. Running this command again
 replaces the key; the old one stops working immediately.
 
+**In a container or Kubernetes pod** the sheet is the only copy of the key, so the path must
+outlive the container, and the command refuses, before it generates a key, a path on the
+container's own filesystem, in memory (tmpfs), on a Kubernetes `emptyDir` volume (the chart's
+`/tmp` is one unless it sets `medium: Memory`, which is tmpfs and refused too) or on an anonymous
+Docker volume (`docker run -v /data`). The message names the mount. Use a PersistentVolumeClaim, a
+host bind mount (`-v /media/usb/keyorix:/recovery`) or a named Docker volume, and save the sheet
+there, or use `--recipient` and take the age-encrypted key from stdout. An anonymous volume is
+recognised by the 64-hex-character name Docker gives it; a volume you named with exactly 64 hex
+characters is refused too, and storage that no mountinfo entry marks (a network or CSI volume that
+a runtime deletes with the pod) is not detectable. The container and Kubernetes behaviour is
+pending the e2e VM.
+
 **SSO-managed administrators.** If every administrator is provisioned by an identity
 provider (SSO or SCIM), an IdP outage or deprovisioning leaves no one who can sign in.
 `admin validate --posture` warns about it (louder when no recovery key exists): create a

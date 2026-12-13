@@ -93,11 +93,13 @@ func assertFullPathRefusesLaunder(t *testing.T, c *KeyorixCore, db *gorm.DB) {
 	t.Helper()
 	ctx := context.Background()
 	before := testutil.ToFloat64(auditCheckpointTruncationRefused)
+	legacyBefore := testutil.ToFloat64(auditCheckpointTruncationRefusedLegacy)
 
 	_, _, err := c.WriteAuditCheckpoint(ctx)
 	require.ErrorIs(t, err, ErrAuditCheckpointRefused, "a relabelled key_version must not re-baseline a truncated chain")
 	assert.Contains(t, err.Error(), "signed audit verification state")
 	assert.GreaterOrEqual(t, testutil.ToFloat64(auditCheckpointTruncationRefused)-before, float64(1))
+	assert.GreaterOrEqual(t, testutil.ToFloat64(auditCheckpointTruncationRefusedLegacy)-legacyBefore, float64(1), "the deprecated alias counts with the current counter")
 
 	var n int64
 	require.NoError(t, db.Model(&models.AuditCheckpoint{}).Where("key_version = ?", "v1").Count(&n).Error)

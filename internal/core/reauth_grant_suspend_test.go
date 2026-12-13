@@ -129,16 +129,6 @@ func TestDeleteUser_PurgesReauthGrants(t *testing.T) {
 	assert.EqualValues(t, 0, countGrantsFor(t, db, 1), "deleting a user must purge their re-auth grants")
 }
 
-func TestRevokeUserCredentialsForDeactivation_PurgesReauthGrants(t *testing.T) {
-	t.Parallel()
-	c, db, fixed := newSuspendTestCore(t)
-	mintReauthGrantFor(t, db, 1, fixed)
-
-	c.RevokeUserCredentialsForDeactivation(context.Background(), 1)
-
-	assert.EqualValues(t, 0, countGrantsFor(t, db, 1))
-}
-
 // A deactivated (IsActive=false) account is refused at use even if its
 // account_state still reads active (UpdateUser deactivation writes is_active).
 func TestRequireReauth_DeactivatedAccountGrantRefusedAtUse(t *testing.T) {

@@ -9,7 +9,7 @@
 //     zero-component manifest, so the failure is isolated to the final marker write and
 //     not masked by an earlier component-staging failure on the same read-only dest)
 //   - streamBundleComponents: the blanket entries>maxComponentEntries cap, exercised via
-//     non-regular (directory) entries that never reach the duplicate-name check
+//     more distinct listed entries than the cap (non-regular entries are refused on sight)
 //   - streamComponent: n != comp.Size with NO copy error (a source that ends cleanly, via
 //     io.EOF, before satisfying the pinned size — distinct from the copyErr branch already
 //     covered by TestStreamComponent_S26_CopyError)
@@ -43,8 +43,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -125,25 +128,31 @@ func TestExtract_S27_MarkerWriteFailsZeroComponents(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dest, 0o755) })
 
 	_, err = Extract(bytes.NewReader(buf.Bytes()), reg, dest, "")
-	require.Error(t, err, "writing the installed-version marker into a read-only, otherwise-untouched destination must fail")
-	assert.Contains(t, err.Error(), "installed-version marker", "error should identify the marker write as the failure point")
+	// The signed manifest record is the first write after staging (it precedes the marker so
+	// the next import can verify what this one staged), so it is where a read-only dest fails.
+	require.Error(t, err, "writing the import records into a read-only, otherwise-untouched destination must fail")
+	assert.Contains(t, err.Error(), "write manifest record", "error should identify the record write as the failure point")
+	_, statErr := os.Stat(filepath.Join(dest, installedVersionMarker))
+	assert.True(t, os.IsNotExist(statErr), "the marker must not advance when the record write failed")
 }
 
 // ---------------------------------------------------------------------------
 // streamBundleComponents — the blanket entries>maxComponentEntries cap
 // ---------------------------------------------------------------------------
 
-// TestVerify_S27_TooManyNonRegularEntries verifies the general entries++ cap fires on its
-// own, independent of the (cheaper, more specific) duplicate-name check. The existing
-// TestVerify_RejectsThousandsOfRepeatedValidEntries repeats one regular-file component name,
-// which trips ErrDuplicateComponent on its second iteration — long before entries could ever
-// reach maxComponentEntries. Directory-type entries are never regular files, so they skip
-// the name/duplicate checks entirely (via the `continue` below the Typeflag check) and so
-// are the only way to actually drive the entries counter past the cap.
-func TestVerify_S27_TooManyNonRegularEntries(t *testing.T) {
+// TestVerify_S27_TooManyEntries verifies the general entries++ cap fires on its own,
+// independent of the duplicate-name check. Repeating one name trips ErrDuplicateComponent on
+// the second entry, and a non-regular or unlisted entry is refused on sight, so the only way
+// to drive the counter past the cap is a manifest that pins more than maxComponentEntries
+// distinct (here empty) components.
+func TestVerify_S27_TooManyEntries(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
+	emptySum := sha256.Sum256(nil)
 	m := &Manifest{Version: "v1.0.0", KeyID: "s27-many", ReleasedAt: time.Unix(1_700_000_000, 0)}
+	for i := range maxComponentEntries + 1 {
+		m.Components = append(m.Components, Component{Path: fmt.Sprintf("f-%04d", i), SHA256: hex.EncodeToString(emptySum[:])})
+	}
 	sig, err := Sign(m, priv)
 	require.NoError(t, err)
 	manifestBytes, err := m.MarshalCanonical()
@@ -159,12 +168,8 @@ func TestVerify_S27_TooManyNonRegularEntries(t *testing.T) {
 	}
 	putReg(manifestName, manifestBytes)
 	putReg(sigName, sig)
-	for i := range maxComponentEntries + 1 {
-		require.NoError(t, tw.WriteHeader(&tar.Header{
-			Name:     fmt.Sprintf("dir-%d/", i),
-			Mode:     0o755,
-			Typeflag: tar.TypeDir,
-		}))
+	for _, c := range m.Components {
+		putReg(c.Path, nil)
 	}
 	require.NoError(t, tw.Close())
 	require.NoError(t, gz.Close())

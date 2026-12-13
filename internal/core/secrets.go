@@ -417,16 +417,17 @@ func (c *KeyorixCore) GetSecret(ctx context.Context, id uint) (*models.SecretNod
 		}
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorSecretNotFound", nil), err)
 	}
-	return unexpiredSecret(secret)
+	return c.unexpiredSecret(secret)
 }
 
 // unexpiredSecret is GetSecret's expiration check: the secret itself, or
 // ErrorSecretExpired once its Expiration has passed. Like the value gate
 // (enforceSecretReadGuardsWith), the refusal of a secret that is also suspended with the
 // clear-synced-copies marker carries the marker (#3215): GetSecretForRead judges expiry
-// here, before the value gate ever runs.
-func unexpiredSecret(secret *models.SecretNode) (*models.SecretNode, error) {
-	if secret.Expiration != nil && time.Now().After(*secret.Expiration) {
+// here, before the value gate ever runs. Expiry is judged at c.now(), the core's
+// injected clock, like the value gate.
+func (c *KeyorixCore) unexpiredSecret(secret *models.SecretNode) (*models.SecretNode, error) {
+	if secret.Expiration != nil && c.now().After(*secret.Expiration) {
 		return nil, errSecretExpired(secret.Status == SecretStatusSuspended && secret.SuspendClearSyncedCopies)
 	}
 	return secret, nil
@@ -447,7 +448,7 @@ func (c *KeyorixCore) GetSecretWithPermissionCheck(ctx context.Context, id, user
 	if err := c.checkSecretAccessSchedule(ctx, id); err != nil {
 		return nil, err
 	}
-	return unexpiredSecret(secret)
+	return c.unexpiredSecret(secret)
 }
 
 // checkSecretReadPermission is checkSecretPermission(PermissionRead, no action) that
@@ -479,7 +480,7 @@ func (c *KeyorixCore) GetSecretByName(ctx context.Context, name string, projectI
 		}
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorSecretNotFound", nil), err)
 	}
-	return unexpiredSecret(secret)
+	return c.unexpiredSecret(secret)
 }
 
 // GetSecretByNameWithPermissionCheck retrieves a secret by name/project/environment

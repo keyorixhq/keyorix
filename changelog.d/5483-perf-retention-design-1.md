@@ -1,0 +1,2 @@
+### Added
+- **ADR-132 (Proposed): audit and access-log retention.** The ADR proposes a chunked, scheduled, opt-in purge for both audit tables on SQLite and PostgreSQL. As a second, opt-in step on PostgreSQL, `audit_events` would be partitioned by id range and `secret_access_logs` by time range, so retention becomes `DETACH` and `DROP`. The design doc `docs/design/audit-retention-partitioning.md` carries the kpg measurements and a sizing formula for the operator guide. There is no code and no behaviour change.

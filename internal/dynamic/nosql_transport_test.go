@@ -6,6 +6,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/keyorixhq/keyorix/internal/core/dsn"
 )
 
 // DSN-EGRESS-TAILS-1 (N1-T04 / C4-T05): the redis and mongodb options that turn
@@ -20,7 +22,7 @@ func TestRedisTransportWeakness(t *testing.T) {
 		"rediss://u:pw@203.0.113.10:6380/0?skip_verify=1":     true,
 		"rediss://u:pw@203.0.113.10:6380/0":                   false,
 		"rediss://u:pw@203.0.113.10:6380/0?skip_verify=false": false,
-		"redis://u:pw@203.0.113.10:6379/0?skip_verify=true":   false, // no TLS: refused at connect by RequireTLS
+		"redis://u:pw@203.0.113.10:6379/0?skip_verify=true":   false, // go-redis rejects the option without TLS: Issue refuses it
 		"not a url%zz": false,
 	} {
 		w := e.AdminDSNTransportWeakness(dsn)
@@ -30,6 +32,46 @@ func TestRedisTransportWeakness(t *testing.T) {
 			assert.Equal(t, "skip_verify=true", w.Option)
 			assert.NotContains(t, w.Refusal().Error(), "pw")
 		}
+	}
+}
+
+// DSN-SAVE-TAILS-2: no TLS at all is reported (NoTLS), and its refusal names no
+// credential or host; rediss and mongodb+srv are not reported.
+func TestNoSQLTransportWeakness_Plaintext(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		e interface {
+			AdminDSNTransportWeakness(string) *dsn.TransportWeakness
+		}
+		dsn, backend string
+	}{
+		{&RedisEngine{}, "redis://u:pw@203.0.113.10:6379/0", "redis"},
+		{&MongoEngine{}, "mongodb://u:pw@db.example.com:27017/admin", "mongodb"},
+		{&MongoEngine{}, "mongodb://u:pw@db.example.com/?tls=false", "mongodb"},
+		{&MongoEngine{}, "mongodb+srv://u:pw@cluster.example.com/?ssl=false", "mongodb"},
+	} {
+		w := tc.e.AdminDSNTransportWeakness(tc.dsn)
+		require.NotNil(t, w, tc.dsn)
+		assert.True(t, w.NoTLS && w.Plaintext, tc.dsn)
+		assert.Equal(t, tc.backend, w.Backend)
+		refusal := w.Refusal().Error()
+		assert.Contains(t, refusal, "without TLS")
+		for _, leak := range []string{"pw", "203.0.113.10", "example.com"} {
+			assert.NotContains(t, refusal, leak, "the refusal names no credential or host")
+		}
+	}
+	for _, tc := range []struct {
+		e interface {
+			AdminDSNTransportWeakness(string) *dsn.TransportWeakness
+		}
+		dsn string
+	}{
+		{&RedisEngine{}, "rediss://u:pw@203.0.113.10:6380/0"},
+		{&MongoEngine{}, "mongodb://u:pw@db.example.com/?tls=true"},
+		{&MongoEngine{}, "mongodb://u:pw@db.example.com/?ssl=true"},
+		{&MongoEngine{}, "mongodb+srv://u:pw@cluster.example.com/"},
+	} {
+		assert.Nil(t, tc.e.AdminDSNTransportWeakness(tc.dsn), tc.dsn)
 	}
 }
 

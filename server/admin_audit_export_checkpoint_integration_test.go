@@ -167,7 +167,13 @@ func TestExportCheckpoint_TamperedExportNotAuthenticated(t *testing.T) {
 			Authenticated bool `json:"authenticated"`
 		} `json:"external_anchor"`
 	}
-	if jerr := json.Unmarshal([]byte(out), &result); jerr != nil {
+	// stderr log lines (the hardening line, storage.OpenGormDB) precede the JSON
+	// object in the combined output.
+	jsonStart := strings.Index(out, "{")
+	if jsonStart < 0 {
+		t.Fatalf("no JSON object found in output:\n%s", out)
+	}
+	if jerr := json.Unmarshal([]byte(out[jsonStart:]), &result); jerr != nil {
 		t.Fatalf("parse --json output: %v\n%s", jerr, out)
 	}
 	if !result.ExternalAnchor.Supplied {

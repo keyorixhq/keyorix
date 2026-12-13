@@ -14,6 +14,9 @@ type AuditAnchor struct {
 	Signature      string
 	AnchorToken    []byte
 	AnchorProvider string
+	// DeploymentID binds the anchor to one deployment (#5291); empty before
+	// an id is minted.
+	DeploymentID string
 }
 
 // AuditAnchorFile is one `*.json` entry of the anchor directory. Anchor is

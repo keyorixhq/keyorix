@@ -50,6 +50,7 @@ var (
 	verifyAuditAnchorFile   string
 	verifyAuditTSARootFile  string
 	verifyAuditJSON         bool
+	verifyAuditDeploymentID string
 )
 
 var verifyAuditCmd = &cobra.Command{
@@ -166,6 +167,8 @@ func init() {
 		"Path to a JSON checkpoint snapshot held externally (e.g. an 'export-checkpoint' export) -- cross-checks the live chain against a copy this host does not control. Defaults to audit.offline_anchor_path from config when not passed")
 	verifyAuditCmd.Flags().StringVar(&verifyAuditTSARootFile, "tsa-roots", "",
 		"Path to a PEM bundle of trusted RFC 3161 TSA root certs -- independently re-verifies a checkpoint's or --anchor's timestamp token against them, without needing --checkpoint-key-file or any other shared secret")
+	verifyAuditCmd.Flags().StringVar(&verifyAuditDeploymentID, "deployment-id", "",
+		"The deployment id the audit trail must be bound to (recorded off this host when the deployment was bound) -- pins it instead of trusting the audit_deployment_id row of the database under test; a trail, checkpoint or anchor of another deployment reads BROKEN")
 	verifyAuditCmd.Flags().BoolVar(&verifyAuditJSON, "json", false,
 		"Emit the verification result as JSON instead of a human report")
 	rootCmd.AddCommand(verifyAuditCmd)
@@ -303,6 +306,12 @@ func loadConfigForVerifyAudit() configLoadState {
 // lives in auditverify.ParseExternalAnchorBundle, not here.
 func buildVerifyAuditOptions(cs configLoadState) (auditverify.Options, string, error) {
 	var opts auditverify.Options
+	if verifyAuditDeploymentID != "" {
+		if !auditverify.ValidDeploymentID(verifyAuditDeploymentID) {
+			return opts, "", fmt.Errorf("--deployment-id: want 1 to 64 characters of [A-Za-z0-9._-]")
+		}
+		opts.DeploymentID = verifyAuditDeploymentID
+	}
 	if verifyAuditKeyFile != "" {
 		key, err := readCheckpointKeyFile(verifyAuditKeyFile)
 		if err != nil {
@@ -619,6 +628,13 @@ func printVerifyAuditReport(r *auditverify.Result) {
 		} else {
 			fmt.Println("  present but UNAUTHENTICATED -- its claims were not cross-checked against this database")
 		}
+	}
+
+	fmt.Println("\nDeployment binding:")
+	if d := r.Deployment; d.Bound {
+		fmt.Printf("  bound to deployment %s (%s)\n", d.Fingerprint, d.Expected)
+	} else {
+		fmt.Println("  not bound to a deployment")
 	}
 
 	fmt.Println("\nOwed break-glass audit records:")

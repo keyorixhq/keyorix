@@ -176,7 +176,7 @@ func (c *KeyorixCore) evictUserTokenCache(userID uint) (ok bool) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: per-user auth-cache eviction panicked for user %d (best-effort, primary operation already succeeded): %v", userID, r)
+			log.Printf("SECURITY: per-user auth-cache eviction panicked for user %d (best-effort, primary operation already succeeded): %v", userID, panicText(r))
 			ok = false
 		}
 	}()

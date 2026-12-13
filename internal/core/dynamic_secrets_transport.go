@@ -41,9 +41,22 @@ func (c *KeyorixCore) checkAdminDSNTransportOnSave(backendType, adminDSN string)
 		return nil, nil
 	}
 	if !c.dynamicAllowInsecureTransport {
-		return nil, w.Refusal()
+		return nil, transportRefusal(w, ErrValidation)
 	}
 	return w, nil
+}
+
+// transportRefusal is the error for an admin_dsn the policy refuses: the
+// ForbiddenOptionError, which names the option and the fix but no host, so the API
+// client sees it. A DSN with no TLS at all (redis://, mongodb:// without tls=true)
+// is also typed by kind, which the other weaknesses never were: ErrValidation at
+// save (HTTP 400), ErrDynamicSecretPrecondition at issue, where the stored config
+// is at fault and only its admin can replace it (HTTP 409).
+func transportRefusal(w *dsn.TransportWeakness, kind error) error {
+	if w.NoTLS {
+		return refuseAs(kind, w.Refusal())
+	}
+	return w.Refusal()
 }
 
 // auditAdminDSNTransportAllowedOnSave records that a saved admin_dsn does not
@@ -76,7 +89,7 @@ func (c *KeyorixCore) checkAdminDSNTransportOnIssue(ctx context.Context, engine 
 	}
 	grace := c.storedTransportGrace(w)
 	if !c.dynamicAllowInsecureTransport && !grace {
-		return w.Refusal()
+		return transportRefusal(w, ErrDynamicSecretPrecondition)
 	}
 	why := "allowed by " + dsn.TransportPolicyKey
 	if !c.dynamicAllowInsecureTransport {

@@ -26,7 +26,9 @@ var unionLedgers = []string{
 }
 
 // gitIn runs git in dir with a hermetic identity and no user/system config, and
-// returns combined output.
+// returns combined output. Inherited GIT_* variables are dropped: run from a git
+// hook (a pre-push preflight exports GIT_DIR and GIT_INDEX_FILE), they would point
+// git init/commit/merge at the outer repository instead of dir.
 func gitIn(t *testing.T, dir string, args ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{
@@ -34,7 +36,13 @@ func gitIn(t *testing.T, dir string, args ...string) (string, error) {
 		"-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main",
 	}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -46,6 +54,33 @@ func mustGit(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 	return out
+}
+
+// TestGitIn_IgnoresInheritedGitDir: with GIT_DIR/GIT_INDEX_FILE exported (as a
+// git hook does), gitIn must still operate on dir and leave the other repo alone.
+func TestGitIn_IgnoresInheritedGitDir(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	outer := t.TempDir()
+	mustGit(t, outer, "init", "-q")
+	t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", "f")
+	mustGit(t, dir, "commit", "-q", "-m", "c")
+
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Fatalf("gitIn did not init dir: %v", err)
+	}
+	if out, err := gitIn(t, outer, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		t.Fatalf("the commit landed in the inherited GIT_DIR repo (HEAD %s)", strings.TrimSpace(out))
+	}
 }
 
 // appendRow appends line to the file (adding a newline first if the file lacks one).
