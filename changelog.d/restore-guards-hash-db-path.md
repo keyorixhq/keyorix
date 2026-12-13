@@ -1,0 +1,3 @@
+### Security
+- **`admin restore` safety checks now work when the SQLite database path contains `#` or `%`.** The checks opened the existing database through an unescaped URI, so they read a different, empty file and passed: a populated database could be replaced without `--replace-existing-data`, an older archive restored without `--allow-rollback`, and the rotation-protocol refusal skipped.
+- **`admin restore` now refuses a SQLite `storage.database.path` that contains `?`.** The server reads the part from `?` on as connection parameters; restore did not, skipped its checks and could write into the live database before failing.
