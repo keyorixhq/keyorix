@@ -38,14 +38,22 @@ func writeRestoreJournal(t *testing.T, cfg *config.Config) {
 // each key writer refuses with the journal's remedy and changes no key file:
 // with the key files present, with only dek.key.pending (the restore staged it
 // and crash recovery would promote it), and, for the two commands that create
-// keys (init), with no key files at all, where it would complete a
-// half-installed set with keys that never wrapped its data.
+// keys (init, auth-encryption enable), with no key files at all, where they
+// would complete a half-installed set with keys that never wrapped its data.
+// `auth-encryption enable` had no journal check: it generated a salt and a DEK
+// beside the journal.
 func TestKeyWriters_RefuseBesideRestoreJournal(t *testing.T) {
 	writers := kekEpochWriters()
+	writers["auth-enable"] = func(_ *testing.T, cfg *config.Config) error {
+		return EnableAuthEncryptionWithConfig(cfg, false, zeroPassSrc())
+	}
+	writers["auth-enable --force"] = func(_ *testing.T, cfg *config.Config) error {
+		return EnableAuthEncryptionWithConfig(cfg, true, zeroPassSrc())
+	}
 	writers["init"] = func(_ *testing.T, cfg *config.Config) error {
 		return InitWithConfig(cfg, zeroPassSrc())
 	}
-	creators := map[string]bool{"init": true}
+	creators := map[string]bool{"auth-enable": true, "auth-enable --force": true, "init": true}
 
 	for name, run := range writers {
 		for _, keys := range []string{"present", "only dek.key.pending", "absent"} {

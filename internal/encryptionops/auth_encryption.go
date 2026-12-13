@@ -8,6 +8,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/crypto"
 	"github.com/keyorixhq/keyorix/internal/encryption"
+	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"gorm.io/gorm"
@@ -188,6 +189,13 @@ func AuthStatusWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) e
 func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc crypto.PassphraseSource, opts ...Option) error {
 	if err := requireAuthEncryptionEnabled(cfg, "enable"); err != nil {
 		return err
+	}
+	// A key writer like init: without keys (or with only a dek.key.pending a
+	// restore staged) Initialize below generates a salt and a DEK, which beside
+	// an unresolved restore would complete a half-installed set with keys that
+	// never wrapped its data. Refused before the passphrase and the database.
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
 	}
 	passphrase, err := authPassphrase(cfg, passSrc)
 	if err != nil {
