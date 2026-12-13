@@ -20,7 +20,8 @@ import (
 )
 
 // ErrUpstreamGone is a sentinel a Fetch error wraps when the failure is DEFINITIVE —
-// the secret no longer exists upstream (404, or absent from the environment listing)
+// the secret no longer exists upstream (a 404 carrying the server's
+// details.reason "secret_not_found", or absent from the environment listing)
 // or access to it has been revoked (403) — as opposed to a transient failure
 // (network error, timeout, 5xx) that might clear on the next reconcile pass. #140:
 // the sync loop uses this distinction to actively remove a de-authorized/deleted
@@ -173,6 +174,35 @@ func secretStateRefusal(resp *http.Response) error {
 		return fmt.Errorf("value read refused: %q (HTTP %d)", code, resp.StatusCode)
 	}
 	return nil
+}
+
+// secretNotFoundReason is the stable machine-readable marker the server puts in
+// details.reason of the 404 that means "this secret does not exist (for you)"
+// (server/http/handlers, SecretNotFound response). It is the ONLY thing that makes a 404
+// ErrUpstreamGone (INV-KSYNC-gone-only-on-server-reason): the status alone, the error
+// label and the message text are not, because the router's generic 404, a reverse proxy
+// or a wrong base URL path answer a 404 as well, and pruning on those would delete a
+// live secret's synced copy.
+const secretNotFoundReason = "secret_not_found"
+
+// notFoundError classifies a 404. It is ErrUpstreamGone only when the body, read through
+// the same bounded reader as secretStateRefusal, is a JSON object whose details.reason is
+// exactly secretNotFoundReason; every other 404 is a plain error that is not gone and
+// says so. The body is never printed.
+func notFoundError(resp *http.Response) error {
+	var env struct {
+		Details json.RawMessage `json:"details"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&env) == nil && len(env.Details) > 0 {
+		var details struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(env.Details, &details) == nil && details.Reason == secretNotFoundReason {
+			return fmt.Errorf("not found (HTTP 404, reason %s): %w", secretNotFoundReason, ErrUpstreamGone)
+		}
+	}
+	return errors.New("the server did not recognise the request (HTTP 404 without the " + secretNotFoundReason +
+		" reason): nothing was removed; the agent and the server must come from the same release")
 }
 
 // maxServerErrorStringBytes bounds how much of a server-supplied error string is
@@ -342,8 +372,9 @@ func parseRef(ref string) (env, name string, err error) {
 // returns the secret id and the environment id it was found under, which fetchValue
 // checks again.
 //
-// Statuses are mapped by getJSON as for every other call: 404 (no such secret) is
-// ErrUpstreamGone, 403 likewise, 409 SecretExpired/SecretSuspended wrap their
+// Statuses are mapped by getJSON as for every other call: 404 is ErrUpstreamGone only
+// with the server's details.reason "secret_not_found" (any other 404, such as an older
+// server's route-not-found, is a plain error that removes nothing), 403 is ErrUpstreamGone, 409 SecretExpired/SecretSuspended wrap their
 // sentinels, 5xx is ErrServerError.
 func (f *KeyorixFetcher) resolveID(ctx context.Context, env, name string) (id, envID uint, err error) {
 	envID, err = f.resolveEnvironmentID(ctx, env)
@@ -504,7 +535,7 @@ func (f *KeyorixFetcher) getJSON(ctx context.Context, path string, out any) erro
 		return fmt.Errorf("not authorized (HTTP 403) — check the agent's permissions: %w", ErrUpstreamGone)
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("not found (HTTP 404): %w", ErrUpstreamGone)
+		return notFoundError(resp)
 	}
 	if resp.StatusCode >= 500 {
 		return fmt.Errorf("server returned HTTP %d: %w", resp.StatusCode, ErrServerError)

@@ -99,7 +99,7 @@ func TestFetcher_ByNameStatusMapping(t *testing.T) {
 		is     error
 		isNot  []error
 	}{
-		{"404", 404, `{"error":"NotFound","message":"Secret not found","code":404}`, ErrUpstreamGone, nil},
+		{"404 with the server's reason", 404, goneNotFoundBody, ErrUpstreamGone, nil},
 		{"403", 403, `{"error":"Forbidden","message":"Access denied","code":403}`, ErrUpstreamGone, nil},
 		{"409 expired", 409, `{"error":"SecretExpired","message":"expired","code":409}`, ErrSourceExpired, []error{ErrUpstreamGone}},
 		{"409 suspended", 409, `{"error":"SecretSuspended","message":"suspended","code":409}`, ErrSourceSuspended, []error{ErrUpstreamGone}},

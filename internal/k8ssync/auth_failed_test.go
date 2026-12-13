@@ -49,7 +49,9 @@ func TestFetcher_StatusDecidesClassification(t *testing.T) {
 	}{
 		{http.StatusUnauthorized, `{"error":"not found","message":"secret revoked, access forbidden"}`, true, false},
 		{http.StatusForbidden, `{"error":"unauthorized","message":"401 invalid token"}`, false, true},
-		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected"}`, false, true},
+		// A 404 is gone only by the server's reason, never by its label or text.
+		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected","details":{"reason":"secret_not_found"}}`, false, true},
+		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected"}`, false, false},
 	}
 	for _, tc := range cases {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
