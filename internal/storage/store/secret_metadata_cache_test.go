@@ -35,6 +35,10 @@ func newCacheTestStorage(t testing.TB) *LocalStorage {
 	// the cache reflects a write would pass vacuously — the production
 	// migration calls exactly this function, so there is one definition.
 	require.NoError(t, EnsureSecretNodeCacheEpoch(db))
+	// The unique index every migrated database has (storage.ensureSecretVersionIndex,
+	// not reachable from this package). The versions generation reads the newest
+	// row through it; without it SQLite scans and sorts the table on every hit.
+	require.NoError(t, db.Exec("CREATE UNIQUE INDEX uniq_secret_versions_node_version ON secret_versions (secret_node_id, version_number)").Error)
 	return NewLocalStorage(db)
 }
 

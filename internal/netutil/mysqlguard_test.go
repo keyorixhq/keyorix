@@ -1,13 +1,17 @@
 package netutil
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"io"
+	"log"
 	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded, reproducible test-input generator, not a secret
 	"net"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -436,5 +440,36 @@ func TestMySQLGuardConnRefusesCompression(t *testing.T) {
 	}
 	if _, err := c.Write(myResponse(0x820d|0x20, 40).data); !errors.Is(err, ErrMySQLLimit) {
 		t.Fatalf("compress capability: err = %v, want ErrMySQLLimit", err)
+	}
+}
+
+// NOV-3 P04: the compression refusal leaves one SECURITY line, fixed text only.
+func TestMySQLGuardCompressionRefusalLogged(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	sc := newMySQLScanner(MySQLLimits{})
+	if err := sc.feed(true, myGreeting().data); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.feed(false, myResponse(0x820d|0x20, 40).data); !errors.Is(err, ErrMySQLLimit) {
+		t.Fatalf("compress capability: err = %v, want ErrMySQLLimit", err)
+	}
+	out := buf.String()
+	const want = "SECURITY: mysql egress guard: refused a client handshake that requests the compressed protocol"
+	if strings.Count(out, "SECURITY: ") != 1 || !strings.Contains(out, want) {
+		t.Fatalf("want one SECURITY line %q, got %q", want, out)
+	}
+
+	buf.Reset()
+	sc = newMySQLScanner(MySQLLimits{})
+	if err := sc.feed(true, myGreeting().data); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.feed(false, myResponse(0x820d, 40).data); err != nil {
+		t.Fatalf("plain handshake: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("a handshake without compression logged %q", buf.String())
 	}
 }

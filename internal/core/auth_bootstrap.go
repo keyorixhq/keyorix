@@ -292,7 +292,8 @@ func (c *KeyorixCore) bootstrapSystemLocked(ctx context.Context, req *BootstrapR
 
 	// Everything that writes happens in ONE transaction: permission / role
 	// seeding, the admin user, its baseline and admin role grants, the default
-	// project and environments, and the systemInitializedKey marker. A failure at
+	// project and environments, the systemInitializedKey marker, and the
+	// user.created / project.created audit rows. A failure at
 	// ANY step rolls all of it back, so a failed bootstrap never leaves an admin
 	// user without the admin role (or a half-seeded catalog) behind; the next
 	// attempt starts from the same empty state. The user row is built and
@@ -314,7 +315,7 @@ func (c *KeyorixCore) bootstrapSystemLocked(ctx context.Context, req *BootstrapR
 		project     *models.Project
 		envs        []*models.Environment
 	)
-	txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	txErr := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// Seed permissions and roles BEFORE creating the admin user, so the
 		// baseline system_viewer role exists when it is granted below (ADR-021;
 		// the original ordering bug left the first admin without it on every
@@ -457,15 +458,23 @@ func (c *KeyorixCore) bootstrapSystemLocked(ctx context.Context, req *BootstrapR
 		if err := tx.SetSystemMetadata(ctx, systemInitializedKey, "1"); err != nil {
 			return fmt.Errorf("failed to record system initialisation state: %w", err)
 		}
+
+		// The audit rows are the transaction's last writes (mutation_audit_tx.go):
+		// a refused row rolls the whole bootstrap back, so no admin exists without
+		// its user.created row and the token stays armed for the retry
+		// (FIX-AUDIT-OUTAGE-ADMIN-CLI-1 G9, ADR-112 Amendment 9 rule 1). actorID 0 =
+		// the system itself (no authenticated actor exists yet).
+		c.logUserCreatedOn(ctx, tgt, 0, createdUser.ID, createdUser.Username)
+		c.logProjectCreatedOn(ctx, tgt, 0, project.ID, project.Name)
 		return nil
 	})
 	if txErr != nil {
 		// #3225: the transaction may have committed and still reported an error (a
 		// lost acknowledgement). Read the admin back: if it is there, the whole
-		// transaction (catalog, project, environments, marker) committed with it,
-		// and the bootstrap continues down the success path, so the audit rows and
-		// the password history are written and the token is cleared. Under the
-		// bootstrap lock still held, so no second claim runs before the token is
+		// transaction (catalog, project, environments, marker, audit rows) committed
+		// with it, and the bootstrap continues down the success path, so
+		// userCreateLanded forwards the audit rows, the password history is written
+		// and the token is cleared. Under the bootstrap lock still held, so no second claim runs before the token is
 		// cleared; once the lock is released the committed marker refuses one.
 		// Unknown or rolled back: the error stands and the token stays armed (a real
 		// rollback must stay retryable; if it did commit, the marker refuses the retry).
@@ -478,12 +487,6 @@ func (c *KeyorixCore) bootstrapSystemLocked(ctx context.Context, req *BootstrapR
 			return nil, txErr
 		}
 	}
-
-	// Audit only AFTER the transaction has committed: an event written inside
-	// (or before) it would claim success for a bootstrap that then rolled back.
-	// actorID 0 = the system itself (no authenticated actor exists yet).
-	c.LogUserCreated(ctx, 0, createdUser.ID, createdUser.Username)
-	c.LogProjectCreated(ctx, 0, project.ID, project.Name)
 
 	// Seed password history with the initial password (ADR-025), best-effort
 	// and after commit, exactly as CreateUser does for every other user.

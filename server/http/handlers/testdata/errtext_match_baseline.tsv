@@ -3,8 +3,7 @@
 admin_impersonation.go	2
 auth.go	1
 bulk_access_requests.go	5
-catalog.go	6
-groups_handler.go	8
+catalog.go	5
 invitations.go	30
 legal_hold.go	6
 project_members.go	8

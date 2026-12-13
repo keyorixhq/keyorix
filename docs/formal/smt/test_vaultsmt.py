@@ -141,16 +141,23 @@ class EncodingDifferentialTest(unittest.TestCase):
 
 EXPECTED = {
     # case name -> (verdict, set of operations that MUST appear among counterexamples)
+    #
+    # The four "subset" verdicts marked (#3658) used to be "widens". Since #3658 a policy whose
+    # path is narrower than any project/environment scope is no longer migrated as a scope-wide
+    # grant: the regenerated model (c46e01b9d) has "grants": [] and lists the policy under
+    # "unmappable" (path-narrower-than-scope). The widening grant is gone from the model, so the
+    # subset verdict is vacuous (test_subset_cases_are_not_vacuous asserts that); it is not a
+    # solver result that hides a counterexample.
     "testbed-approle-migrator": ("widens", {"list", "read_metadata"}),
     "testbed-glob-plus-deny": ("subset", set()),
     "testbed-templated": ("subset", set()),
-    "demo-ci-payments-reader": ("widens", {"read", "list", "read_metadata"}),
+    "demo-ci-payments-reader": ("subset", set()),  # (#3658) was widens
     "demo-finance-batch-job": ("subset", set()),
-    "demo-k8s-deployer": ("widens", {"read", "create", "update"}),
+    "demo-k8s-deployer": ("subset", set()),  # (#3658) was widens
     "journey4-n4-readonly": ("widens", {"list", "read_metadata"}),
     "healthscan-scanner": ("subset", set()),
-    "constructed-exact-path": ("widens", {"read"}),
-    "constructed-metadata-list-only": ("widens", {"read"}),
+    "constructed-exact-path": ("subset", set()),  # (#3658) was widens
+    "constructed-metadata-list-only": ("subset", set()),  # (#3658) was widens
 }
 
 

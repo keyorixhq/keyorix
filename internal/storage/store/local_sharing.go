@@ -45,7 +45,7 @@ func (ls *LocalStorage) CreateShareRecord(ctx context.Context, share *models.Sha
 			return fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), err)
 		}
 		if !live {
-			return fmt.Errorf("%s", i18n.T("ErrorSecretNotFound", nil))
+			return fmt.Errorf("%s: %w", i18n.T("ErrorSecretNotFound", nil), storage.ErrSecretNotFound)
 		}
 		// #3102: the FOR SHARE above is held to commit, so the secret's owner_id read
 		// here cannot change under us. createShareRecordTx compared share.OwnerID with

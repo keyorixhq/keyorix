@@ -1255,11 +1255,11 @@ type SecretVersion struct {
 	ReadCount int
 	CreatedAt time.Time
 	// CacheEpoch is a term of the read-path latest-version cache's generation
-	// (store.liveVersionsGeneration: SUM(cache_epoch) over the secret's versions).
+	// (store.liveVersionsGeneration: the newest version row's cache_epoch).
 	// It is raised by exactly one writer, the DEK-rotation sweep, in the same
 	// UPDATE that rewrites EncryptedValue/EncryptionMetadata in place, because
-	// that rewrite changes no other term of the generation (count, max version
-	// number, sum of read_count). Read-only to GORM (`<-:false`) so no struct
+	// that rewrite changes no other term of the generation (the row's id,
+	// version_number and read_count). Read-only to GORM (`<-:false`) so no struct
 	// write can reset it (GORM drops such a column from any update too); the sweep
 	// raises it with an explicit UPDATE statement.
 	// Guarded by TestSecretVersionCacheEpoch_*. json:"-": internal bookkeeping.

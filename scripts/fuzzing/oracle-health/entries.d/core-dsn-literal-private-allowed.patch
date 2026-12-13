@@ -1,13 +1,12 @@
-diff --git a/internal/core/dynamic_secrets.go b/internal/core/dynamic_secrets.go
-index d11c4834d..75c8ab6bd 100644
---- a/internal/core/dynamic_secrets.go
-+++ b/internal/core/dynamic_secrets.go
-@@ -171,7 +171,7 @@ func validateAdminDSNHost(adminDSN string) error {
- // the connection will fail at issue time regardless.
- func validateAdminDSNSingleHost(host string) error {
+diff --git a/internal/netutil/admindsn_host.go b/internal/netutil/admindsn_host.go
+--- a/internal/netutil/admindsn_host.go
++++ b/internal/netutil/admindsn_host.go
+@@ -98,7 +98,7 @@ func ValidateAdminDSNSingleHost(host string) error {
+ 		return &AdminDSNHostRefusedError{Host: host}
+ 	}
  	if ip := net.ParseIP(host); ip != nil {
--		if isPrivateIP(ip) {
-+		if false && isPrivateIP(ip) {
- 			return &DynamicSecretTargetRefusedError{Host: host}
+-		if IsPrivateOrLinkLocal(ip) {
++		if false && IsPrivateOrLinkLocal(ip) {
+ 			return &AdminDSNHostRefusedError{Host: host}
  		}
  		return nil

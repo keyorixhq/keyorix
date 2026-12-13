@@ -40,6 +40,7 @@ func newSharesExpiryFixture(t *testing.T) (*KeyorixCore, uint, time.Time, *gorm.
 		&models.SecretNode{}, &models.SecretVersion{}, &models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{},
 		&models.AuditEvent{}, &models.User{}, &models.Group{}, &models.UserGroup{},
 		&models.UserRole{}, &models.GroupRole{},
+		&models.LegalHold{}, // RemoveExpiredShares reads the hold in its transaction
 	))
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "owner", Email: "owner@test.com"}).Error)
 	require.NoError(t, db.Create(&models.User{ID: 2, Username: "recip2", Email: "recip2@test.com"}).Error)

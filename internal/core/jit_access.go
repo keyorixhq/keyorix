@@ -139,8 +139,15 @@ const EventShareExpired = "share.expired"
 func (c *KeyorixCore) RemoveExpiredShares(ctx context.Context, before time.Time) (int, error) {
 	// AUDIT-TX-3: an expiry is a revocation; each share.expired row is owed from the
 	// sweep's own transaction (withOwedAuditMutation).
+	//
+	// A legal hold preserves the rows: the scheduler skips the sweep under a hold,
+	// and the transaction re-checks it under legalHoldLockKey before deleting, so a
+	// hold placed after the scheduler's check still stops it.
 	var n int
 	err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
+		}
 		removed, err := tx.DeleteExpiredShareRecords(ctx, before)
 		if err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
@@ -169,9 +176,12 @@ func (c *KeyorixCore) RemoveExpiredShares(ctx context.Context, before time.Time)
 // removes nothing. Backs the JIT access-expiry scheduler.
 func (c *KeyorixCore) RemoveExpiredRoleGrants(ctx context.Context, before time.Time) (int, error) {
 	// AUDIT-TX-3: see RemoveExpiredShares: the role.expired rows are owed from the
-	// sweep's own transaction.
+	// sweep's own transaction, and the hold is re-checked under legalHoldLockKey.
 	var n int
 	err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
+		}
 		removed, err := tx.DeleteExpiredRoleGrants(ctx, before)
 		if err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)

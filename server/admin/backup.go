@@ -463,24 +463,33 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 		return commitErr
 	}
 
+	var totalRows int64
+	for _, te := range manifest.Tables {
+		totalRows += te.RowCount
+	}
+	// The archive is a copy of the database and its keys: it is reported, and
+	// kept, only once its audit row is committed (ADR-112 Amendment 9 rule 8). The
+	// row comes after the snapshot, so a backup never contains its own event; a
+	// refused row removes the archive and the backup fails.
+	if err := auditAdminAction(cfg, "admin.backup_created",
+		fmt.Sprintf("created backup archive %s (%d table(s), %d row(s), %d key file(s))",
+			backupOutput, len(manifest.Tables), totalRows, len(keyEntries))); err != nil {
+		if rerr := os.Remove(outputPath); rerr != nil && !os.IsNotExist(rerr) {
+			return fmt.Errorf("%w; the archive %s could not be removed (%v): delete it, it is an unrecorded copy of the database and its keys", err, outputPath, rerr)
+		}
+		return fmt.Errorf("%w; the archive %s was removed, nothing was backed up", err, outputPath)
+	}
+
 	if len(manifest.DanglingReferences) > 0 {
 		fmt.Printf("WARNING: this backup's source database has %d pre-existing dangling reference(s) "+
 			"-- see the archive's MANIFEST.json for details. This backup itself succeeded; "+
 			"a restore from it will refuse to load until these are fixed at the source.\n", len(manifest.DanglingReferences))
 	}
 
-	var totalRows int64
-	for _, te := range manifest.Tables {
-		totalRows += te.RowCount
-	}
 	fmt.Printf("Backup written to %s (%d table(s), %d row(s) total, %d key file(s))\n",
 		backupOutput, len(manifest.Tables), totalRows, len(keyEntries))
 	fmt.Println("Store this archive OFF this host. Restore with:")
 	fmt.Printf("  keyorix-server admin restore --input %s\n", backupOutput)
-
-	recordAdminAction(cfg, "admin.backup_created",
-		fmt.Sprintf("created backup archive %s (%d table(s), %d row(s), %d key file(s))",
-			backupOutput, len(manifest.Tables), totalRows, len(keyEntries)), true)
 	return nil
 }
 

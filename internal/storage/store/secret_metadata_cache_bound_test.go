@@ -42,11 +42,11 @@ func TestSecretMetadataCache_CapDoesNotEvictAnOverwrittenKey(t *testing.T) {
 	c := boundTestCache(2, time.Hour, &clock)
 	c.setVersion(1, versionsGeneration{}, nil)
 	c.setVersion(2, versionsGeneration{}, nil)
-	c.setVersion(2, versionsGeneration{count: 1}, nil) // overwrite at cap: no eviction
+	c.setVersion(2, versionsGeneration{latestID: 1}, nil) // overwrite at cap: no eviction
 	if _, ok := c.getVersion(1); !ok {
 		t.Fatal("overwriting an existing key at the cap evicted an unrelated entry")
 	}
-	if e, ok := c.getVersion(2); !ok || e.generation.count != 1 {
+	if e, ok := c.getVersion(2); !ok || e.generation.latestID != 1 {
 		t.Fatalf("overwrite lost: ok=%v entry=%+v", ok, e)
 	}
 }

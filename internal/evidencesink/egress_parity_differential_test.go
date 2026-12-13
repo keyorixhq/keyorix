@@ -22,7 +22,7 @@
 //	notification-channel guard is NOT in this tier: it uses the strict
 //	IsPrivateOrLinkLocal policy and refuses loopback too.
 //
-// WHY THIS HARNESS EXISTS (not redundant with core's FuzzSSRFGuardDifferential):
+// WHY THIS HARNESS EXISTS (not redundant with netutil's FuzzSSRFGuardDifferential):
 // that fuzzer covers netutil's two tiers, siem, internal/core's channel guard,
 // the connect/jwks dialer and the admin-DSN guard — every webhook-tier sibling
 // EXCEPT evidencesink, whose isDisallowedIP has no exported seam and lives in

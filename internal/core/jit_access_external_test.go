@@ -65,7 +65,8 @@ func TestRemoveExpiredRoleGrants_SweepsAndAudits(t *testing.T) {
 	t.Parallel()
 	h := testhelper.NewRBACTestHelper(t)
 	defer h.Cleanup()
-	require.NoError(t, h.DB.AutoMigrate(&models.AuditEvent{}))
+	// legal_holds: the sweep reads the hold in its transaction and fails closed without it.
+	require.NoError(t, h.DB.AutoMigrate(&models.AuditEvent{}, &models.LegalHold{}))
 
 	const proj = uint(2)
 	ctx := context.Background()
@@ -100,6 +101,7 @@ func TestRemoveExpiredRoleGrants_NoopWhenNothingExpired(t *testing.T) {
 	t.Parallel()
 	h := testhelper.NewRBACTestHelper(t)
 	defer h.Cleanup()
+	require.NoError(t, h.DB.AutoMigrate(&models.LegalHold{}))
 	ctx := context.Background()
 	h.CreateTestUser(t, "alice", 10)
 	require.NoError(t, h.Storage.AssignRole(ctx, 10, 3, storage.Scope{ProjectID: 2}))

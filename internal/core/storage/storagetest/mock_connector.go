@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -38,7 +39,7 @@ func (m *MockStorage) DeleteConnectRefGrant(_ context.Context, _ uint) error {
 // against) rather than a zero value, since a zero-value *models.Project/
 // *models.ConnectorProjectBinding would misrepresent a real, resolvable result.
 func (m *MockStorage) GetProjectByName(_ context.Context, _ string) (*models.Project, error) {
-	return nil, fmt.Errorf("project not found")
+	return nil, fmt.Errorf("project not found: %w", storage.ErrProjectNotFound)
 }
 func (m *MockStorage) GetConnectorProjectBinding(_ context.Context, _ string) (*models.ConnectorProjectBinding, error) {
 	return nil, fmt.Errorf("connector project binding not found")

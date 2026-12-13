@@ -169,6 +169,62 @@ EOF
 out=$(expect 1 "near-miss ID" bash "$script" --json-file "$work/near_miss.json")
 echo "$out" | grep -q "BLOCKING GO-2026-69099" && ok || bad "near-miss ID: expected it to block, got: $out"
 
+echo "=== one ID reachable through two modules: both are printed, shortest chain per module ==="
+cat >"$work/multi_module.json" <<'EOF'
+{
+  "finding": {
+    "osv": "GO-2099-7051",
+    "fixed_version": "v1.27.5",
+    "trace": [
+      { "module": "stdlib", "version": "v1.27.4", "package": "net/http", "function": "Serve" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/a", "function": "Mid" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/a", "function": "Top" }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2099-7051",
+    "fixed_version": "v1.27.5",
+    "trace": [
+      { "module": "stdlib", "version": "v1.27.4", "package": "net/http", "function": "Serve" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/b", "function": "ShortTop" }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2099-7051",
+    "fixed_version": "v0.64.0",
+    "trace": [
+      { "module": "golang.org/x/net", "version": "v0.63.0", "package": "golang.org/x/net/http2", "function": "Handle" },
+      { "module": "github.com/keyorixhq/keyorix", "package": "github.com/keyorixhq/keyorix/internal/c", "function": "CallsNet" }
+    ]
+  }
+}
+EOF
+out=$(expect 1 "multi-module" bash "$script" --json-file "$work/multi_module.json")
+if echo "$out" | grep -q "module stdlib@v1.27.4, fixed_version=v1.27.5" &&
+	echo "$out" | grep -q "module golang.org/x/net@v0.63.0, fixed_version=v0.64.0"; then
+	ok
+else
+	bad "multi-module: expected one line per module (stdlib and x/net), got: $out"
+fi
+if echo "$out" | grep -q "ShortTop" && ! echo "$out" | grep -q "internal/a.Mid"; then
+	ok
+else
+	bad "multi-module: expected the shortest chain for stdlib (ShortTop), got: $out"
+fi
+# The same holds for an allowlisted ID (the ALLOWED branch prints the same list).
+mkdir -p "$work/exceptions-multi.d"
+printf 'GO-2099-7051\tfixture\t2099-01-01\tfixture\tfixture row\n' >"$work/exceptions-multi.d/GO-2099-7051.tsv"
+out=$(GOVULNCHECK_EXCEPTIONS_DIR="$work/exceptions-multi.d" expect 0 "multi-module allowed" bash "$script" --json-file "$work/multi_module.json")
+if echo "$out" | grep -q "ALLOWED GO-2099-7051" && echo "$out" | grep -q "module golang.org/x/net@v0.63.0"; then
+	ok
+else
+	bad "multi-module allowed: expected both modules under ALLOWED, got: $out"
+fi
+
 echo "=== govulncheck itself failing (nonzero exit) fails the check, not silently 'clean' ==="
 fake_bin_dir="$work/fakebin"
 mkdir -p "$fake_bin_dir"

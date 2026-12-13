@@ -55,9 +55,11 @@ type recoverAdminSummary struct {
 // on that ONE account, and record it. Every failure path returns before any
 // storage write happens, except a wrong recovery key, which writes an
 // admin.recover_admin_failed audit event (recordRecoveryKeyMismatch) and
-// nothing else; the success audit event is written regardless of whether
-// the audit chain was already broken (design §4: a broken chain does not
-// block recovery, it's recorded alongside it).
+// nothing else; the success audit event is written in the reset's own
+// transaction, so a run whose row cannot be written resets nothing (ADR-112
+// Amendment 9 rule 1), and regardless of whether the audit chain was already
+// broken (design §4: a broken chain does not block recovery, it's recorded
+// alongside it).
 func performRecoverAdmin(ctx context.Context, store corestorage.Storage, userIdentifier, rawRecoveryKey string, keyless bool) (*recoverAdminSummary, error) {
 	return performRecoverAdminWithTTL(ctx, store, userIdentifier, rawRecoveryKey, keyless, core.DefaultRecoveryOneTimePasswordExpiry)
 }
@@ -130,6 +132,8 @@ func performRecoverAdminOpts(ctx context.Context, store corestorage.Storage, use
 
 	now := time.Now()
 	expiresAt := now.Add(otpTTL).UTC()
+	summary.oneTimePasswordExpiresAt = expiresAt
+	chainNote := recoveryChainVerdict(ctx, store, summary)
 
 	// A one-time password the recovered admin can actually log in with, not an
 	// empty hash: kdfmeter.CompareHashAndPassword (VerifyPasswordCredentials,
@@ -219,7 +223,7 @@ func performRecoverAdminOpts(ctx context.Context, store corestorage.Storage, use
 		if err := tx.DeleteSessionsForUserExcept(ctx, user.ID, 0); err != nil {
 			return fmt.Errorf("revoke sessions: %w", err)
 		}
-		return nil
+		return recordRecoveryAuditEvent(ctx, tx, summary, chainNote)
 	})
 	if err != nil {
 		if refusedState != "" {
@@ -228,14 +232,12 @@ func performRecoverAdminOpts(ctx context.Context, store corestorage.Storage, use
 		return nil, err
 	}
 	summary.oneTimePassword = otp
-	summary.oneTimePasswordExpiresAt = expiresAt
-
-	recordRecoveryAuditEvent(ctx, store, summary)
 
 	return summary, nil
 }
 
-// recordRecoveryAuditEvent writes the audit-chain event for this recovery.
+// recoveryChainVerdict and recordRecoveryAuditEvent record this recovery in
+// the audit chain.
 // Inherits refuseIfAuditChainBroken's own posture (local_audit_chain.go):
 // there is deliberately no auto-repair of a broken chain, because silently
 // "fixing" a chain that may reflect tampering would destroy the evidence.
@@ -256,8 +258,34 @@ func performRecoverAdminOpts(ctx context.Context, store corestorage.Storage, use
 // warning and the event's own Description, so "recovery happened while the
 // audit trail was already compromised" is recorded. Guard:
 // TestPerformRecoverAdmin_NeverSealsALoss.
-func recordRecoveryAuditEvent(ctx context.Context, store corestorage.Storage, summary *recoverAdminSummary) {
+//
+// recoveryChainVerdict runs the check before the reset transaction and returns
+// the note the event carries; recordRecoveryAuditEvent writes the event through
+// that transaction (tx) and fails it when the row cannot be written, so an
+// audit outage resets nothing (FIX-AUDIT-OUTAGE-ADMIN-CLI-1, guard:
+// TestPerformRecoverAdmin_AuditOutage_GrantsNothing).
+func recoveryChainVerdict(ctx context.Context, store corestorage.Storage, summary *recoverAdminSummary) string {
 	verification, err := store.VerifyAuditChain(ctx, nil)
+	if err != nil {
+		// err is a storage error: the row says only that the check did not run.
+		fmt.Fprintf(os.Stderr, "note: could not verify audit chain integrity before this event: %v\n", err)
+		return " -- note: could not verify audit chain integrity before this event (the cause is on the operator's console)"
+	}
+	if verification.Valid {
+		return ""
+	}
+	summary.auditChainBroken = true
+	if verification.FirstBrokenID != nil {
+		summary.auditChainFirstBrokenID = *verification.FirstBrokenID
+	}
+	return fmt.Sprintf(" -- WARNING: the audit chain was ALREADY BROKEN before this event (first broken row: %d, reason: %s); "+
+		"this recovery proceeded anyway (refusing would be a worse outcome than a recorded, visible recovery)",
+		summary.auditChainFirstBrokenID, verification.Reason)
+}
+
+// recordRecoveryAuditEvent writes the admin.recover_admin event through the
+// reset transaction tx; an error rolls the reset back.
+func recordRecoveryAuditEvent(ctx context.Context, tx corestorage.Storage, summary *recoverAdminSummary, chainNote string) error {
 	keyDetail := fmt.Sprintf("recovery key generation %d", summary.recoveryKeyVersion)
 	if summary.keyless {
 		keyDetail = "KEYLESS MODE -- no recovery key was checked (security.recover_admin.insecure_keyless_admin_recovery)"
@@ -268,24 +296,9 @@ func recordRecoveryAuditEvent(ctx context.Context, store corestorage.Storage, su
 	}
 	description := fmt.Sprintf(
 		"keyorix-server admin recover-admin, run by host user %s, restored account %q (user id %d): reactivated, password reset required, "+
-			"MFA cleared, %d WebAuthn credential(s) cleared, login-lockout cleared, %d session(s) revoked (%s); one-time password expires %s%s",
+			"MFA cleared, %d WebAuthn credential(s) cleared, login-lockout cleared, %d session(s) revoked (%s); one-time password expires %s%s%s",
 		summary.operator, summary.username, summary.userID, summary.webAuthnCredentialsCleared, summary.sessionsRevoked, keyDetail,
-		summary.oneTimePasswordExpiresAt.UTC().Format(time.RFC3339), lifted)
-
-	if err == nil && !verification.Valid {
-		summary.auditChainBroken = true
-		if verification.FirstBrokenID != nil {
-			summary.auditChainFirstBrokenID = *verification.FirstBrokenID
-		}
-		description = fmt.Sprintf(
-			"%s -- WARNING: the audit chain was ALREADY BROKEN before this event (first broken row: %d, reason: %s); "+
-				"this recovery proceeded anyway (refusing would be a worse outcome than a recorded, visible recovery)",
-			description, summary.auditChainFirstBrokenID, verification.Reason)
-	} else if err != nil {
-		// err is a storage error: the row says only that the check did not run.
-		fmt.Fprintf(os.Stderr, "note: could not verify audit chain integrity before this event: %v\n", err)
-		description += " -- note: could not verify audit chain integrity before this event (the cause is on the operator's console)"
-	}
+		summary.oneTimePasswordExpiresAt.UTC().Format(time.RFC3339), lifted, chainNote)
 
 	uid := summary.userID
 	ok := true
@@ -293,17 +306,19 @@ func recordRecoveryAuditEvent(ctx context.Context, store corestorage.Storage, su
 	// listener (ADR-108 §B). Sets UserID to the RECOVERED account's id (docs/design-b2-recover-admin.md
 	// §4: "target user" is required audit content), not an acting identity: the actor is the host OS
 	// user. ActorType is never "machine_identity", so emitAudit's corrections do not apply here.
-	writeErr := store.LogAuditEvent(ctx, &models.AuditEvent{
+	// Written through the reset's own transaction (tx).
+	if err := tx.LogAuditEvent(ctx, &models.AuditEvent{
 		EventType:   "admin.recover_admin",
 		UserID:      &uid,
 		Description: withLockBypassNote(description),
 		Success:     &ok,
 		ActorType:   adminActorType,
 		EventTime:   time.Now(),
-	})
-	if writeErr != nil {
-		fmt.Printf("note: could not record this recovery to the audit chain (%v)\n", writeErr)
+	}); err != nil {
+		// Fail closed: an unaudited admin recovery is not allowed (ADR-112 Amendment 9 rule 1).
+		return fmt.Errorf("could not write the admin.recover_admin audit event, nothing was recovered: %w", err)
 	}
+	return nil
 }
 
 // recordRecoveryKeyMismatch writes the audit event for a recover-admin attempt
@@ -311,8 +326,8 @@ func recordRecoveryAuditEvent(ctx context.Context, store corestorage.Storage, su
 // counterpart of admin.recover_admin as auth.login_failed is of auth.login:
 // host access plus key guessing against an admin account must reach the
 // audit chain, not only the operator's terminal. Names the host user, the
-// target and the key generation; never the key typed or its hash. Best effort,
-// like recordRecoveryAuditEvent: the refusal stands either way.
+// target and the key generation; never the key typed or its hash. Best effort:
+// the refusal stands either way.
 func recordRecoveryKeyMismatch(ctx context.Context, store corestorage.Storage, summary *recoverAdminSummary, keyVersion int) {
 	uid := summary.userID
 	failed := false

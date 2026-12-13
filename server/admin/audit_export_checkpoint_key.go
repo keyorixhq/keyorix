@@ -90,29 +90,55 @@ func runExportCheckpointKey(cmd *cobra.Command, args []string) error {
 	encoded := []byte(hex.EncodeToString(key) + "\n")
 	defer crypto.WipeBytes(encoded)
 
-	f, err := os.OpenFile(exportCheckpointKeyOutput, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- operator-supplied output path, the whole point of this flag
+	// The key leaves the database only once its audit row is committed (ADR-112
+	// Amendment 9 rule 8): the row is written first, and a refused row writes no
+	// file. Where the row can only follow the write (no audit chain yet), a
+	// refused row removes the file again.
+	written := false
+	err = runAuditedAdminAction(cfg, "admin.audit_checkpoint_key_exported",
+		fmt.Sprintf("exported the audit-checkpoint verification key (key version %s) to %s", keyID, exportCheckpointKeyOutput),
+		func() error {
+			if err := writeCheckpointKeyFile(exportCheckpointKeyOutput, encoded); err != nil {
+				return err
+			}
+			written = true
+			return nil
+		})
 	if err != nil {
-		if os.IsExist(err) {
-			return fmt.Errorf("--output %q already exists -- pick a new path", exportCheckpointKeyOutput)
+		if written {
+			if rerr := os.Remove(exportCheckpointKeyOutput); rerr != nil && !os.IsNotExist(rerr) {
+				return fmt.Errorf("%w; %s could not be removed (%v): delete it, it holds an unrecorded copy of the key", err, exportCheckpointKeyOutput, rerr)
+			}
+			return fmt.Errorf("%w; %s was removed", err, exportCheckpointKeyOutput)
 		}
-		return fmt.Errorf("create %q: %w", exportCheckpointKeyOutput, err)
-	}
-	if _, err := f.Write(encoded); err != nil {
-		_ = f.Close()
-		_ = os.Remove(exportCheckpointKeyOutput)
-		return fmt.Errorf("write %q: %w", exportCheckpointKeyOutput, err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(exportCheckpointKeyOutput)
-		return fmt.Errorf("close %q: %w", exportCheckpointKeyOutput, err)
+		return err
 	}
 
 	fmt.Printf("Wrote the audit-checkpoint verification key (key version %s) to %s (mode 0600).\n", keyID, exportCheckpointKeyOutput)
 	fmt.Println("This file is a shared secret: keep it off this host and delete it after verifying. Use it with:")
 	fmt.Println("  keyorix-server admin verify-audit --anchor <checkpoint.json> --checkpoint-key-file " + exportCheckpointKeyOutput)
+	return nil
+}
 
-	recordAdminAction(cfg, "admin.audit_checkpoint_key_exported",
-		fmt.Sprintf("exported the audit-checkpoint verification key (key version %s) to %s", keyID, exportCheckpointKeyOutput), true)
+// writeCheckpointKeyFile writes encoded to a new 0600 file at path; on an
+// error nothing is left behind.
+func writeCheckpointKeyFile(path string, encoded []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- operator-supplied output path, the whole point of this flag
+	if err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("--output %q already exists -- pick a new path", path)
+		}
+		return fmt.Errorf("create %q: %w", path, err)
+	}
+	if _, err := f.Write(encoded); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("write %q: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("close %q: %w", path, err)
+	}
 	return nil
 }
 

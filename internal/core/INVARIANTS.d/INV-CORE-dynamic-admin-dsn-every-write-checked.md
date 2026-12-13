@@ -2,10 +2,13 @@
   config's `admin_dsn` from caller input (`CreateDynamicSecretConfig`,
   `UpdateDynamicSecretConfigAdminDSN`) checks, before anything is stored: dynamic-secret admin
   authority of the actor at the config's scope (`requireDynamicSecretAdminAuthority`), the
-  SSRF host guard (`enforceDynamicSecretSSRFGuard`), the refused local-file options
-  (`dsn.CheckLocalFileOptions`) and the transport policy (`checkAdminDSNTransportOnSave`: a
-  postgres/mysql DSN whose parsed driver config does not verify the server certificate is
-  refused unless the operator allowed insecure transport, #4374; no soft period on save); it stores the DSN only encrypted, bound to the config's
+  SSRF host guard (`enforceDynamicSecretSSRFGuard`, `netutil.ValidateAdminDSNHosts`; an empty
+  host such as `[]:3306` is refused), the refused options (`dsn.CheckLocalFileOptions`: local-file
+  options, plus option values the egress guard refuses, mysql `compress=true`/`1`) and the
+  transport policy (`checkAdminDSNTransportOnSave`: a postgres/mysql DSN whose parsed driver
+  config does not verify the server certificate, or a redis `skip_verify=true` / mongodb
+  `tlsInsecure=true` DSN, is refused unless the operator allowed insecure transport, #4374,
+  N1-T04; no soft period on save; a stored redis/mongodb one gets no soft period at issue either); it stores the DSN only encrypted, bound to the config's
   (id, project, environment), through the column-scoped `SetDynamicSecretConfigAdminDSN`; and
   no audit row, log line or error it produces carries the DSN. The replace commits in one
   transaction with its audit row, and while the config has an active or revoke_failed lease it
@@ -23,8 +26,13 @@
   `TestDynamicSecrets_ListProjectRefusedAdminDSN_Gate` (SQLite, PostgreSQL pg-gated);
   `TestDynamicSecrets_CreateConfig_RefusesLocalFileOptions` for create;
   `TestDynamicSecrets_CreateConfig_RefusesSQLTransportThatDoesNotVerify`,
-  `TestDynamicSecrets_UpdateAdminDSN_RefusesSQLTransportThatDoesNotVerify` for the transport
-  policy. The transport check asks the engine (`ports.DynamicAdminDSNTransportInspector`); an
+  `TestDynamicSecrets_UpdateAdminDSN_RefusesSQLTransportThatDoesNotVerify`,
+  `TestDynamicSecrets_CreateConfig_RefusesNoSQLSkipVerify`,
+  `TestDynamicSecrets_UpdateAdminDSN_RefusesNoSQLSkipVerify` for the transport policy;
+  `TestValidateAdminDSNHost_EmptyHost` and `internal/core/dsn`
+  `TestCheckLocalFileOptions_MySQLCompress` for the empty host and mysql compress. Configs
+  stored before a check existed are logged once per config at startup
+  (`TestDynamicSecrets_LogStoredAdminDSNRefusals`). The transport check asks the engine (`ports.DynamicAdminDSNTransportInspector`); an
   engine that does not implement it is not checked (`TestNew_SQLEnginesCarryTheTransportPolicy`
   in internal/dynamic pins that the real postgres/mysql engines do).
   **Not covered**: a lease issued between the target check and the write; a third writer of

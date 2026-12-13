@@ -10,7 +10,8 @@ import (
 )
 
 // The operator's transport policy (dynamic_secrets.insecure_allow_plaintext_dynamic_
-// secret_transport) for postgres and mysql admin_dsns (#4374): a connection that
+// secret_transport) for postgres and mysql admin_dsns (#4374), and for the redis and
+// mongodb options that turn verification off (DSN-EGRESS-TAILS-1): a connection that
 // does not verify the server certificate is refused unless the operator allowed
 // insecure transport. The engine decides from the parsed driver config
 // (ports.DynamicAdminDSNTransportInspector); core applies it where the admin gets
@@ -73,7 +74,7 @@ func (c *KeyorixCore) checkAdminDSNTransportOnIssue(ctx context.Context, engine 
 	if w == nil {
 		return nil
 	}
-	grace := dsn.StoredSQLTransportGrace && !c.dynamicSQLTransportGraceEnded
+	grace := c.storedTransportGrace(w)
 	if !c.dynamicAllowInsecureTransport && !grace {
 		return w.Refusal()
 	}
@@ -88,4 +89,12 @@ func (c *KeyorixCore) checkAdminDSNTransportOnIssue(ctx context.Context, engine 
 		return fmt.Errorf("%w: audit event %q was not recorded; no credential was issued, retry", ErrMutationAuditUnavailable, "dynamic_lease.insecure_transport")
 	}
 	return nil
+}
+
+// storedTransportGrace reports whether a stored admin_dsn with weakness w is in the
+// dsn.StoredSQLTransportGrace soft period. Only postgres and mysql have one: redis
+// and mongodb refused an option that turns verification off when they connected
+// before any save check existed, so such a stored DSN never issued.
+func (c *KeyorixCore) storedTransportGrace(w *dsn.TransportWeakness) bool {
+	return dsn.StoredSQLTransportGrace && !c.dynamicSQLTransportGraceEnded && w.SQL()
 }

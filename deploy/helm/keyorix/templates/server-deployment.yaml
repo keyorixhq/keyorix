@@ -112,9 +112,11 @@ spec:
               readOnly: true
             - name: run
               mountPath: /app/run
+          # requests == limits: the pod's QoS class counts init containers too
+          # (ADR-100, Guaranteed server pod; deploy/helm_resources_test.go).
           resources:
             requests:
-              cpu: 10m
+              cpu: 100m
               memory: 16Mi
               ephemeral-storage: 1Mi
             limits:
@@ -155,9 +157,10 @@ spec:
               readOnly: true
             - name: keys
               mountPath: /app/keys
+          # requests == limits, as for prepare-files above.
           resources:
             requests:
-              cpu: 10m
+              cpu: 100m
               memory: 16Mi
               ephemeral-storage: 1Mi
             limits:
