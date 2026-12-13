@@ -85,22 +85,40 @@ func (c capacityConnector) Connect(ctx context.Context) (driver.Conn, error) {
 // hook of the config's Tracer is where the native read pool sees the server's
 // 53300. It counts and logs exactly as the database/sql path does; the error
 // still reaches the caller unchanged.
-type capacityConnectTracer struct{}
+//
+// next is the Tracer the resolved config already carries (a single-writer
+// server's sole-writer tracker, config.ResolvePostgresConnConfig) and every hook
+// hands on to it, so installing this tracer never takes a statement away from
+// the tracker. nil when the config had none.
+type capacityConnectTracer struct{ next pgx.QueryTracer }
 
 // ConnConfig.Tracer is typed pgx.QueryTracer and pgx finds the ConnectTracer by
-// type assertion, so the query hooks exist only to satisfy the type and do nothing.
-func (capacityConnectTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+// type assertion, so the query hooks exist to satisfy the type and only delegate.
+func (t capacityConnectTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if t.next != nil {
+		return t.next.TraceQueryStart(ctx, conn, data)
+	}
 	return ctx
 }
 
-func (capacityConnectTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (t capacityConnectTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryEndData) {
+	if t.next != nil {
+		t.next.TraceQueryEnd(ctx, conn, data)
+	}
+}
 
-func (capacityConnectTracer) TraceConnectStart(ctx context.Context, _ pgx.TraceConnectStartData) context.Context {
+func (t capacityConnectTracer) TraceConnectStart(ctx context.Context, data pgx.TraceConnectStartData) context.Context {
+	if next, ok := t.next.(pgx.ConnectTracer); ok {
+		return next.TraceConnectStart(ctx, data)
+	}
 	return ctx
 }
 
-func (capacityConnectTracer) TraceConnectEnd(_ context.Context, data pgx.TraceConnectEndData) {
+func (t capacityConnectTracer) TraceConnectEnd(ctx context.Context, data pgx.TraceConnectEndData) {
 	_ = classifyPostgresCapacityError(data.Err)
+	if next, ok := t.next.(pgx.ConnectTracer); ok {
+		next.TraceConnectEnd(ctx, data)
+	}
 }
 
 // openClassifiedSQLDB is stdlib.OpenDB with the connector wrapped by
