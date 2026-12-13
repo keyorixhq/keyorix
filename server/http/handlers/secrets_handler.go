@@ -61,6 +61,19 @@ func (h *SecretHandler) sendError(w http.ResponseWriter, errorType, message stri
 	}
 }
 
+// secretNotFoundReason is the stable machine-readable marker (details.reason) of the 404
+// that means "this secret does not exist (for you)". The k8s-sync agent reads a 404 as
+// "the secret is gone" ONLY with this reason (INV-KSYNC-gone-only-on-server-reason); the
+// router's generic 404 and every other 404 carry none. Additive: error, message and code
+// keep their values.
+const secretNotFoundReason = "secret_not_found"
+
+// sendSecretNotFound answers the 404 for a secret that does not exist (for the caller)
+// on GET /secrets/by-name and GET /secrets/{id}, with details.reason = secretNotFoundReason.
+func (h *SecretHandler) sendSecretNotFound(w http.ResponseWriter) {
+	h.sendError(w, "NotFound", errSecretNotFound, http.StatusNotFound, map[string]string{"reason": secretNotFoundReason})
+}
+
 // resolveSecretNames populates ProjectName and EnvironmentName on
 // each secret in the list. Performs one lookup per catalog type and builds ID→name maps.
 func (h *SecretHandler) resolveSecretNames(ctx context.Context, secrets []*models.SecretWithSharingInfo) {

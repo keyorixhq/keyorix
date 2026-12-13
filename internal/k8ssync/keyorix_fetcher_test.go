@@ -183,7 +183,7 @@ func keyorixStub(t *testing.T, wantToken string, projectID uint, environments ma
 			gotProject := r.URL.Query().Get("project_id")
 			envID, err := strconv.ParseUint(r.URL.Query().Get("environment_id"), 10, 64)
 			if gotProject != strconv.FormatUint(uint64(projectID), 10) || err != nil {
-				w.WriteHeader(http.StatusNotFound)
+				writeSecretGone404(w)
 				return
 			}
 			for _, s := range secretsByEnv[uint(envID)] {
@@ -192,14 +192,14 @@ func keyorixStub(t *testing.T, wantToken string, projectID uint, environments ma
 					return
 				}
 			}
-			w.WriteHeader(http.StatusNotFound)
+			writeSecretGone404(w)
 
 		case r.URL.Query().Get("include_value") == "true":
 			var id uint
 			_, _ = fmt.Sscanf(r.URL.Path, "/api/v1/secrets/%d", &id)
 			val, ok := valueByID[id]
 			if !ok {
-				w.WriteHeader(http.StatusNotFound)
+				writeSecretGone404(w)
 				return
 			}
 			_, _ = fmt.Fprintf(w, `{"data":{"value":%q,"secret":{"id":%d,"project_id":%d,"environment_id":%d}}}`, val, id, projectID, envByID[id])

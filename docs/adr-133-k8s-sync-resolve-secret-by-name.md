@@ -21,8 +21,8 @@
 - **No cache of the resolved id.** It would be a staleness risk (a secret deleted and recreated under the same name gets a new id) and the constant request count makes it unnecessary.
 - **Response bound unchanged** (`maxResponseBodyBytes`, 10 MiB). A tighter number would need a per-call parameter on `getJSON`, and the answer is one metadata node whose size has no server-side limit I could cite (description and metadata are free text). The volume per call is bounded by three capped bodies.
 - **Exact name comparison.** The answer must carry the requested name byte for byte, the fetcher's project and the resolved environment, and a non-zero id; otherwise a plain error (never `ErrUpstreamGone`), as the list path did for a scope the server contradicted.
-- **Status mapping unchanged** (`getJSON`): 404 and 403 are `ErrUpstreamGone` (the list path mapped "not in the list" and a 403 on the list the same way), 409 SecretExpired/SecretSuspended keep their sentinels, 401 is `ErrUnauthorized`, 5xx is `ErrServerError`.
-- **No fallback to the list** when the route is absent (see (d) below): the minimum server version is documented instead.
+- **Status mapping** (`getJSON`): 403 is `ErrUpstreamGone` (the list path mapped a 403 on the list the same way); a 404 is `ErrUpstreamGone` only with the server's `details.reason` (see "Amendment: a 404 is gone only with the server's reason" below, which replaces the first version of this bullet, where every 404 was gone); 409 SecretExpired/SecretSuspended keep their sentinels, 401 is `ErrUnauthorized`, 5xx is `ErrServerError`.
+- **No fallback to the list** when the route is absent (see (d) below): agent and server must come from the same release; a server that does not know the route is reported as such and nothing is removed (amendment below).
 
 ## Go/no-go evidence (owner condition: only if it does not break work with external systems and is more efficient)
 
@@ -38,7 +38,7 @@
 
 (c) **Audit effect.** By-name writes one `secret.metadata_read` event per lookup (`LogSecretMetadataRead`, `secrets_crud.go:520-530`, asynchronous, a failure is logged and never fails the request). The list wrote none; the value read already writes `secret.read`. Delta: **+1 audit event per mapping per sync cycle** (before: 1, after: 2). It is a plain append, no new lock or chain mode; at 1,000 mappings and a 60 s cycle that is 1,000 more rows per cycle, a rate this change makes visible in capacity planning (see consequences).
 
-(d) **Compatibility.** The route was registered by commit 1f58cd0a5 (2026-07-05); the oldest release tag containing it is `v0.87.2`. Neither the chart nor `docs/k8s-sync.md` states a minimum server version; the chart's `appVersion` follows the server release. A server without the route would send either the router's JSON 404 `{"error":"NotFound","message":"not found"}` or (before the JSON router 404) a text 404, while a missing secret sends `{"error":"NotFound","message":"Secret not found"}`: the two are told apart only by a message string, which is not a contract. So no silent fallback is built; the minimum server version `v0.87.2` goes into the changelog fragment. Not verified: whether the k8s-sync agent shipped before `v0.87.2`.
+(d) **Compatibility.** The route was registered by commit 1f58cd0a5 (2026-07-05). Neither the chart nor `docs/k8s-sync.md` states how agent and server releases relate; the chart's `appVersion` follows the server release. A server without the route sends either the router's JSON 404 `{"error":"NotFound","message":"not found"}` or (before the JSON router 404) a text 404, while a missing secret sends `{"error":"NotFound","message":"Secret not found"}`: the two differ only by a message string, which is not a contract. As first written, this ADR therefore built no fallback and documented a minimum server version, and left the agent reading both 404s as "gone". That left a hole (a newer agent against a server without the route pruned live secrets); the amendment below closes it and the version statement is dropped: the owner has no customers, supports no older server and wants no version checks. Not verified: whether the k8s-sync agent shipped before the route existed.
 
 (e) **Other consumers.** `git grep` finds `NewKeyorixFetcher` only in `cmd/keyorix-k8s-sync/main.go` and this package's tests. The operator (`operator/`) has its own client, untouched. All fakes that stubbed the list route in `internal/k8ssync` were migrated (a test shim, `byname_shim_test.go`, serves the old list descriptions as by-name answers); `scripts/` and `docs/` reference the removed test names only in the closure ledger (updated) and fuzz target comments (updated).
 
@@ -55,7 +55,7 @@ A server claiming millions of list pages: 1,001 requests before, then an error (
 ## Consequences
 
 - The cost of one call no longer depends on the number of secrets in the environment or on anything the server claims.
-- The agent needs a server with the by-name route (`v0.87.2` and later); older servers fail with a plain error (a retained copy), not a wipe, except when the 404 is read as "gone": on a server without the route a 404 maps to `ErrUpstreamGone` like any 404. **That is the one place the change can hurt an unsupported setup**; the changelog says so.
+- The agent needs a server that has the by-name route and sends the 404 reason (same release). Against any other server every lookup fails with a plain error and the synced copy is retained (amendment below). In the first version of this ADR that case could prune; it no longer can.
 - One more `secret.metadata_read` audit event per mapping per cycle.
 - Uniqueness is the server's guarantee now. The fetcher no longer reads a second entry that could contradict it; the INV-KSYNC-secret-name-unique-fail-closed text says so.
 - `RequestCeiling` of the hostile harness: 64 -> 3. RULES.md O8 text is tightened by the same change (a ceiling may be tightened, not relaxed).
@@ -78,6 +78,23 @@ A server claiming millions of list pages: 1,001 requests before, then an error (
 
 - Real operator RSS, CPU and latency in a cluster: nothing was run against a real server or a cluster. The old-path numbers in Context come from a local fake server and an extrapolation from 25 to 1000 pages; the table comes from a counting fake server.
 - The server side was read, not run: the by-name 404/409 behaviour, the audit event and the permission gate are cited from code, not exercised end to end here.
-- That no deployed agent talks to a server older than `v0.87.2`.
+- That no deployed agent talks to a server that lacks the by-name route.
 - That 3 requests per call at 10 MiB each (30 MiB) is an acceptable worst-case volume; no per-call byte or time budget was added.
 - That the fuzz target no longer finds anything: only the seed corpus and short runs were executed.
+
+## Amendment (2026-12-12): a 404 is gone only with the server's reason
+
+**Problem.** `getJSON` mapped every HTTP 404 to `ErrUpstreamGone`, and the engine's reading of `ErrUpstreamGone` is "definitively gone or revoked": with `pruneOnRevoke` (the default) the key is dropped from the target Secret, and the Secret is removed when no key is left. The mass-revocation breaker trips only when more than one target is revoked and they are more than 20% of all targets (`massRevocationTripped`), so an install with one target has no protection. After the by-name change the agent calls a route an older server does not have: the router answers a generic 404 (`writeJSONNotFound`: error `NotFound`, message `not found`) whose only difference from "no such secret" (error `NotFound`, message `Secret not found`) is the message text. The same holds for any 404 from a reverse proxy, an ingress or a wrong base URL path. A newer agent against such a server would prune live secrets.
+
+**Decision.**
+- Server: the 404 that means "this secret does not exist (for you)" on `GET /api/v1/secrets/by-name` and `GET /api/v1/secrets/{id}` (`SecretHandler.GetSecretByName`, `GetSecret`, through `sendSecretNotFound`) additionally carries `details: {"reason": "secret_not_found"}`. Additive: `error`, `message` and `code` keep their values. OpenAPI: response `SecretNotFound` on both routes. The router's 404 and every other 404 carry no reason.
+- Agent: `getJSON` returns `ErrUpstreamGone` for a 404 only if the body (read through the same bounded reader as `secretStateRefusal`) is a JSON object whose `details.reason` is exactly `secret_not_found`. Any other 404 returns a plain error, never printed with the body, saying the server did not recognise the request, that nothing was removed, and that agent and server must come from the same release. 403 is unchanged.
+- Environment resolution needs no reason: a missing environment is decided by its absence from the (200) environment list, not by a 404.
+- Compatibility was broken on purpose (owner decision 2026-12-12: no customers yet, "do it right"), but fail-safe: a server without the reason (an older one, or the router's 404) never causes pruning.
+
+**Consequences.**
+- A server that does not send the reason makes every 404 a plain error. A secret that was really deleted on such a server is therefore no longer pruned from the cluster (the key stays until the server is upgraded or the mapping is removed), and a lookup of a secret that is missing, or of a route the server does not have, fails on every pass with the same plain error: that is how an unsupported server shows up. The target is counted failed, not revoked.
+- The environment list route (`/api/v1/projects/{id}/environments`) answers 404 without the reason when the project is gone: that is now a plain failure, not a prune. Before, it was "gone".
+- A human token with a global grant that asks for an absent id gets the scope middleware's 404 `Resource not found` (no reason). The agent uses a machine token, which cannot hold the global grant; it would get 403 for such an id.
+
+**What this does NOT cover.** The 403 mapping (a 403 is still "gone", also from a proxy or a stale grant): not changed here, a separate decision. A proxy or middlebox that rewrites a 404 body to add the reason, or forges one: out of scope, the agent trusts the server's body as it trusts its values. A server that adds the reason to a wrong 404: the invariant test of the server (`TestSecretNotFound404CarriesReason`) covers only the two routes' missing-secret paths, not that no other 404 path of those handlers can claim it; the reason is attached at one helper (`sendSecretNotFound`) that is called only from the two not-found branches. Not verified: end to end against a running server; both halves are tested separately with fakes and handler tests.

@@ -3315,7 +3315,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
-        '404': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/SecretNotFound'}
         '409': {$ref: '#/components/responses/SecretReadRefused'}
         '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
     put:
@@ -3534,7 +3534,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
-        '404': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/SecretNotFound'}
         '409': {$ref: '#/components/responses/SecretReadRefused'}
         '503': {$ref: '#/components/responses/Error'}
   /api/v1/secrets/value:
@@ -8548,6 +8548,27 @@ components:
                   "authorization temporarily unavailable, please retry" or
                   "storage temporarily unavailable, please retry" (see the
                   response description). Not an exhaustive set.
+    SecretNotFound:
+      description: >-
+        The secret does not exist (for this caller). Same envelope as `Error` (`error`
+        "NotFound", `message` "Secret not found") plus `details.reason` =
+        `secret_not_found`, the stable marker the k8s-sync agent requires before it reads
+        a 404 as "the secret is gone". Any other 404 (the router's generic "not found", a
+        proxy's, a 404 from the scope check) carries no such reason and means only that
+        the request was not understood or the target could not be resolved.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: {type: boolean}
+              code: {type: integer, description: 'Always 404.'}
+              error: {type: string, description: 'NotFound.'}
+              message: {type: string}
+              details:
+                type: object
+                properties:
+                  reason: {type: string, description: 'Always `secret_not_found` when present.'}
     SecretReadRefused:
       description: >-
         The caller may read this secret, but the secret's own state refuses the value

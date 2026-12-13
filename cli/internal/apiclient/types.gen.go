@@ -1808,6 +1808,21 @@ type ExportAuditUnavailable struct {
 	Success *bool   `json:"success,omitempty"`
 }
 
+// SecretNotFound defines model for SecretNotFound.
+type SecretNotFound struct {
+	// Code Always 404.
+	Code    *int `json:"code,omitempty"`
+	Details *struct {
+		// Reason Always `secret_not_found` when present.
+		Reason *string `json:"reason,omitempty"`
+	} `json:"details,omitempty"`
+
+	// Error NotFound.
+	Error   *string `json:"error,omitempty"`
+	Message *string `json:"message,omitempty"`
+	Success *bool   `json:"success,omitempty"`
+}
+
 // SecretReadRefused defines model for SecretReadRefused.
 type SecretReadRefused struct {
 	Code *int `json:"code,omitempty"`
