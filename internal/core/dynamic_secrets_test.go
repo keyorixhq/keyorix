@@ -1076,8 +1076,12 @@ func TestDynamicSecrets_RealFactoryValidatesBackend(t *testing.T) {
 	c.SetDynamicEngineFactory(func(bt string) (dynamic.CredentialEngine, error) { return dynamic.New(bt, false, false) })
 
 	for _, backend := range []string{"postgres", "mysql", "mongodb", "redis"} {
+		adminDSN := "admin:p@tcp(h:3306)/?tls=true"
+		if backend == "postgres" {
+			adminDSN = "postgres://admin:p@h/app?sslmode=verify-full"
+		}
 		_, err := c.CreateDynamicSecretConfig(context.Background(), &CreateDynamicSecretConfigRequest{
-			Name: backend + "-cfg", ProjectID: 1, EnvironmentID: 2, BackendType: backend, AdminDSN: "admin:p@tcp(h:3306)/?tls=true",
+			Name: backend + "-cfg", ProjectID: 1, EnvironmentID: 2, BackendType: backend, AdminDSN: adminDSN,
 			ActorID: testAdminActorID,
 		})
 		require.NoError(t, err, "backend %s must be accepted", backend)
