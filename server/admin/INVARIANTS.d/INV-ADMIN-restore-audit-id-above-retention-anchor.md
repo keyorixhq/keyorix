@@ -13,4 +13,7 @@
   (`TestAdminRestore_EmptiedAuditTableWithAnchor_FloorsSequence_SQLite`,
   `TestAdminRestore_EmptiedAuditTableWithAnchor_FloorsSequence_Postgres`),
   `server/admin/restore_audit_id_floor_anchor_test.go`
-  (`TestRestoredAuditIDFloor_OnlyASignedAnchorMovesTheID`).
+  (`TestRestoredAuditIDFloor_OnlyASignedAnchorMovesTheID`),
+  `server/admin/restore_audit_id_floor_postgres_test.go`
+  (`TestRaisePostgresAuditIDFloor_AnchorRowIDIsTheNextID`: next id is exactly the RowID, never backwards,
+  no sequence refused).
