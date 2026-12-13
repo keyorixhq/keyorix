@@ -68,7 +68,7 @@ defect too, found in #2764/#2767's own CI and fixed there (`4b31a9d6`, `34495c0d
   stored timestamp's *resolution*, and `storeNextSecretVersion`'s retry loop re-entered fast
   enough to tie — it re-read its own stale cached answer and burned all 20 attempts against
   the unique index. Fixed by deriving the stamp from the version rows themselves:
-  `(count, max(version_number), sum(read_count))`, no clock in it.
+  the newest version row's own columns, no clock in it (since #5435 `(id, version_number, read_count, cache_epoch)` of that one row; the original aggregate was `(count, max(version_number), sum(read_count))`).
 - `role_permissions`' stamp was `time.Now().UnixNano()` plus a random suffix: correct for
   invalidation, but *nondeterministic*, which broke `FuzzStorageFaultOperations`' state
   oracles (they compare `system_metadata` between a fault-free reference run and a faulted
@@ -143,10 +143,12 @@ costs a column, a trigger pair, an upgrade path and a fail-closed probe per tabl
 - `secret_access_schedules` — the row is small enough that the stamp covers the *whole* policy
   (`allowed_days`, `start_hour`, `end_hour`, `timezone`) at no cost, leaving no residual gap: a
   tie implies an identical policy, so serving the cached one is correct.
-- `secret_versions` — the aggregate `(count, max(version_number), sum(read_count),
-  sum(cache_epoch))` has no clock in it. The one writer that rewrites `encrypted_value` in place,
-  the DEK-rotation sweep, moves none of the first three terms, so it raises `cache_epoch` on every
-  row it rewrites, in its own transaction (DEK-SWEEP-CACHE-1; STORAGE-2 had decided the gap safe
+- `secret_versions` — the per-version-row generation `(id, version_number, read_count,
+  cache_epoch)` of the newest row has no clock in it (#5435; one index step on
+  `uniq_secret_versions_node_version`, so a hit costs the same at any version count, and the
+  row id makes a newest version deleted and written again under the same number move it). The
+  one writer that rewrites `encrypted_value` in place, the DEK-rotation sweep, moves none of the
+  first three terms, so it raises `cache_epoch` on every row it rewrites, in its own transaction (DEK-SWEEP-CACHE-1; STORAGE-2 had decided the gap safe
   and pinned it, which this replaces). A plain column set by its one writer, not a trigger:
   nothing else rewrites the ciphertext, and
   `TestSecretVersionCiphertextWriters_AreOnlyTheSweep` fails if something starts to. The term
@@ -218,7 +220,7 @@ all. **These are the four types as they exist in the code**, not an illustration
 ```go
 type nodeGeneration struct{ cacheEpoch int64 } // secret_nodes — the trigger counter, §1.1.1
 
-type versionsGeneration struct{ count, maxVersionNumber, sumReadCount int64 } // secret_versions
+type versionsGeneration struct{ latestID, versionNumber, readCount, cacheEpoch int64 } // secret_versions, the newest row
 
 type scheduleGeneration struct { // secret_access_schedules — updated_at AND the whole policy
 	updatedAtUnixNano int64
@@ -312,7 +314,7 @@ produce.
 | Method | Variant | Key | Generation | Data |
 |---|---|---|---|---|
 | `GetSecret` | `cachedReadSameRow` | secret id | `secret_nodes.cache_epoch` (trigger-maintained, §1.1.1) | the `secret_nodes` row |
-| `GetLatestSecretVersion` | `cachedRead` | secret id | `(count, max(version_number), sum(read_count))` over `secret_versions` | newest `secret_versions` row |
+| `GetLatestSecretVersion` | `cachedRead` | secret id | `(id, version_number, read_count, cache_epoch)` of the newest `secret_versions` row | newest `secret_versions` row |
 | `GetSecretAccessSchedule` | `cachedReadSameRow` | secret node id | `secret_access_schedules.updated_at` **plus the whole access policy** | the schedule row |
 | `RoleSetHasPermission` | `cachedRead` | `(sorted(roleIDs), permission)` | `system_metadata['role_permissions_generation']`, a monotonic integer the database increments in one `UPDATE` | the `role_permissions` join |
 
