@@ -1,0 +1,1 @@
+restore-question-mark-path-writes-live-db-001	./server/admin	TestAdminRestore_SQLite_QuestionMarkPath_LiveDatabaseUntouched	default-ci	pending-merge	-	With ? in storage.database.path the server opens the path cut there; restore checked the uncut name (nothing found) and built its staged database in the live file with --overwrite-existing alone. Restore now refuses such a path.
