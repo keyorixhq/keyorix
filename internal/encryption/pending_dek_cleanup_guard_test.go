@@ -24,9 +24,10 @@ var cleanPendingDEKCallRe = regexp.MustCompile(`\.CleanPendingDEK\(\)`)
 // else must go through RecoverInterruptedRotation(db), which promotes it when
 // the redo marker committed.
 var allowedCleanPendingDEKCalls = map[string]int{
-	// RecoverInterruptedRotation itself (no DB, no table, no marker) and the
-	// Service wrapper's delegation to the key manager.
-	"internal/encryption/service_rotation.go": 4,
+	// RecoverInterruptedRotation itself (no DB, no table, no marker, a marker
+	// whose pending-DEK hash is not this directory's pending file: KEY-HYGIENE-1
+	// F12) and the Service wrapper's delegation to the key manager.
+	"internal/encryption/service_rotation.go": 5,
 	// The remote-storage branch: a remote backend runs no local sweep, so no
 	// marker can exist.
 	"server/boot_encryption.go": 1,

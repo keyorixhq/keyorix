@@ -1,13 +1,13 @@
 diff --git a/server/wire_sso.go b/server/wire_sso.go
-index 3484831c62..df2eda7a7b 100644
+index 1b5274514..1181310ec 100644
 --- a/server/wire_sso.go
 +++ b/server/wire_sso.go
-@@ -97,7 +97,7 @@ func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery,
- 	if d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "" {
- 		return nil, fmt.Errorf("discovery document is missing required endpoints")
+@@ -103,7 +103,7 @@ func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery,
+ 	if strings.TrimSpace(d.Issuer) == "" {
+ 		return nil, fmt.Errorf("discovery document has no issuer (required by OIDC Discovery 4.3)")
  	}
--	if d.Issuer != "" && strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/") {
-+	if false && d.Issuer != "" && strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/") {
- 		return nil, fmt.Errorf("discovery issuer %q does not match configured issuer %q", d.Issuer, issuer)
+-	if strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/") {
++	if false && strings.TrimRight(d.Issuer, "/") != strings.TrimRight(issuer, "/") {
+ 		return nil, fmt.Errorf("discovery document issuer does not match the configured sso issuer")
  	}
  	jwksURL, err := url.Parse(d.JWKSURI)

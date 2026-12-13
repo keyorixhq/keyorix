@@ -69,7 +69,7 @@ func TestRunFIPSSelfTestPaths_FailingPathIsNamed(t *testing.T) {
 		want string
 	}{
 		{"error", func() error { return boom }, "refused"},
-		{"panic", func() error { panic("crypto/x: use of y is not allowed in FIPS 140-only mode") }, "panic: crypto/x: use of y"},
+		{"panic", func() error { panic("crypto/x: use of y is not allowed in FIPS 140-only mode") }, `panic: "crypto/x: use of y`},
 	} {
 		laterRan = false
 		paths := []fipsSelfTestPath{

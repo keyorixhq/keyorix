@@ -157,14 +157,17 @@ double-migration hazard).
     after one, with no window where `keyorix audit verify` falsely reports
     tampering), so signed checkpoints require encryption enabled. `VerifyAuditChain`
     then verifies the live chain against the latest checkpoint. The checkpoint is
-    **authenticated first** (the HMAC covers every field, so nothing it claims —
-    including `key_version` — is trusted until the signature verifies under the
-    current key); then a chain shorter than the certified length, or a rewritten
+    **authenticated first** (the HMAC covers the fields listed under "Which
+    checkpoint fields the HMAC covers" below, so nothing it claims — including
+    `key_version` — is trusted until the signature verifies under the current
+    key); then a chain shorter than the certified length, or a rewritten
     certified head, flips `valid` to false with a `checkpoint_reason` — catching
     the tail-truncation / genesis re-seed the bare re-walk cannot. A checkpoint row
-    altered in **any** field without the key fails the signature check and is
-    reported as a tamper signal — there is deliberately no unauthenticated field
-    (e.g. `key_version`) a DB-level actor can edit to skip enforcement. A new
+    altered in any **signed** field (see below) without the key fails the
+    signature check and is reported as a tamper signal — there is deliberately no
+    unauthenticated *enforcement* field (e.g. `key_version`) a DB-level actor can
+    edit to skip enforcement. (Corrected 2026-12-11: this sentence used to say
+    "any field"; the anchor columns, `id` and `created_at` are not signed.) A new
     checkpoint is refused over a chain shorter than an authenticated prior
     checkpoint, so a truncation is never silently re-baselined away. Surfaced as `checkpointed`/`checkpoint_reason` on `/audit/verify` and in
     `keyorix audit verify`.
@@ -221,3 +224,97 @@ double-migration hazard).
   operator-owned; this ADR delivers tamper-*evidence*, moving compliance
   checklist row 11 from "⚠️ Roadmap" to "✅ hash-chained (verification API);
   physical immutability operator-owned".
+
+## Which checkpoint fields the HMAC covers
+
+**Correction 2026-12-11 (ADR wording item 029-C12; a statement of what the code
+does, not a design change).** The Consequences text above used to say the
+checkpoint HMAC "covers every field". It covers exactly the canonical string
+below and nothing else.
+
+- **Signed input** (`checkpointCanonicalSealed`, `internal/core/audit_seal.go`;
+  byte-identical reimplementation `checkpointCanonical`,
+  `internal/auditverify/checkpoint.go`, layout locked by
+  `TestCheckpointCanonical_ExactByteFormat`):
+  - v1, when no accepted audit loss has been sealed:
+    `v1 \x00 chained_events \x00 head_id \x00 head_hash \x00 key_version`.
+  - v2, when at least one seal exists: `v2 \x00 seal_count \x00
+    newest_seal_digest \x00 chained_events \x00 head_id \x00 head_hash \x00
+    key_version`. The seal count and digest are not columns of the checkpoint
+    row; the verifier takes them from the authenticated seal record before
+    checking the signature. The high-water mark in `system_metadata`
+    (`audit_checkpoint_highwater`) is signed over the same canonical string.
+  - HMAC-SHA256 under the KEK-derived key; the signature is compared with
+    `hmac.Equal`.
+- **Not signed** (columns of `audit_checkpoints`, `models.AuditCheckpoint`):
+  `id`, `created_at`, `signature` (it is the output), and the three
+  external-notary columns `anchor_token`, `anchored_at`, `anchor_provider`.
+  Editing, clearing or replacing any of them does not fail the HMAC check.
+  The anchor token is authenticated by a different mechanism: an RFC 3161
+  timestamp over the checkpoint's canonical bytes, checked with
+  `notary.VerifyReceipt` against the configured TSA roots when those are
+  supplied (`internal/auditverify/verify.go`, `internal/core/audit_checkpoint.go`).
+  A token cannot be forged for a different checkpoint, but the HMAC does not
+  detect removal of the token or an edit to `anchored_at` / `anchor_provider`.
+- Consequence for readers: "no unauthenticated field a DB-level actor can edit"
+  holds for every field that *enforcement* depends on (`chained_events`,
+  `head_id`, `head_hash`, `key_version`, and the seal binding). It does not hold
+  for the anchor metadata or the row's `id` and `created_at`.
+
+## Amendment (Proposed): `machine_identity_id` inside the hash chain, hash version 3
+
+**Status:** Proposed. Not accepted; Andrei approves. Until it is accepted, the
+Accepted text above stands unchanged, including the sentence in "Canonical
+encoding" that places `machine_identity_id` and `request_id` "deliberately
+outside the chain". That sentence is superseded **only** for
+`machine_identity_id`, and **only** if this amendment is accepted. Source:
+the AUDIT-HASH-MACHINE-ID-1 report (re-check on `origin/main` `ed0d5f0ea`,
+2026-12-11). No code changes with this amendment; implementation waits for it
+to be accepted and for the audit append path to be free (PERF-AUDIT-LOCK-1,
+#5448, and OPT-AUDIT-RT-1 own it today).
+
+**Problem.** `computeAuditEntryHash` (`internal/storage/store/local_audit_chain.go`)
+and `auditverify.ComputeEntryHash` (`internal/auditverify/hash.go`) do not hash
+`machine_identity_id`. A database writer can therefore swap or null the machine
+actor of a row without `verify` noticing. ADR-092 describes the machine actor
+as recoverable from that column; recoverable is not tamper-evident.
+
+**Decision (proposed).**
+
+- Since hash version 3 (new column `audit_events.hash_version`, SMALLINT NULL,
+  PostgreSQL and SQLite, no backfill, no in-place re-hash), `machine_identity_id`
+  is in the hashed input. v3 = domain tag `keyorix-audit-v3`, then the v2 TLV
+  fields in their existing order, then `machine_identity_id` as a presence byte
+  plus a uint64.
+- The version comes from the row. `NULL` is a legacy row: verified with the
+  current trial of the v2 and pre-#1452 encodings, unchanged. `3` is verified
+  with v3 only. Any other value is BROKEN (fail closed).
+- The domain tag means a v3 hash never equals the v2 hash of the same row, so
+  setting a v3 row's `hash_version` back to NULL is caught (the recomputed v2
+  differs from the stored v3 hash). The presence byte means NULL and 0 hash
+  differently, so nulling the machine actor is caught.
+- Monotonic: once a row with `hash_version = 3` appears in id order, a later
+  NULL row is BROKEN, so a writer cannot downgrade new rows. There is no flag
+  day: an upgraded server writes v3 from its first append and a mixed chain
+  verifies row by row.
+- Rows with `hash_version` NULL were written before v3. Their machine actor is
+  recoverable but not tamper-evident. Changing the hash input always requires a
+  new version number, and rows are never re-hashed in place.
+- Unchanged: chain linkage, checkpoint HMAC bytes, anchors, seals and
+  accept-loss (they sign the head hash only, and a v3 head is just a hash);
+  restore of an old archive (the column is missing or NULL, so it takes the
+  legacy path).
+
+**Open question for Andrei: hash `request_id` in v3 too?** Recommendation:
+**no.** `docs/specs/audit-request-id.md` §5 calls `request_id` advisory, and
+`TestAuditEntryHash_IgnoresRequestID` and
+`TestVerifyAuditChain_MixedRequestIDs_AndEditIsUndetected` pin it as unhashed.
+Keep this change to the machine actor. If it is wanted later, `request_id` can
+get its own v4 without changing that spec now.
+
+**Required tests when implemented** (from the report): an old v2 chain verifies
+after the migration; a v3 row with `machine_identity_id` swapped or nulled is
+BROKEN; a v3 row with `hash_version` set to NULL is BROKEN; a mixed v2 → v3
+chain is VALID; v3 followed by NULL is BROKEN; restore and verify of an old and
+a new archive; byte equality between the store and `auditverify` encoders
+(golden).

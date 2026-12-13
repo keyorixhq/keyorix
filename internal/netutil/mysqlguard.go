@@ -51,6 +51,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -231,6 +232,13 @@ func mysqlLenEncSize(b byte) int {
 	return 1
 }
 
+// mysqlCompressRefusedLog is logged when the guard refuses a handshake asking for
+// the compressed protocol, whose packets it cannot inspect (NOV-3 P04). Fixed text:
+// no address, user or DSN. internal/core/dsn refuses compress=true when an admin_dsn
+// is saved, so this line means a DSN stored before that check or a driver that
+// asked on its own.
+const mysqlCompressRefusedLog = "SECURITY: mysql egress guard: refused a client handshake that requests the compressed protocol; the connection was closed"
+
 // headComplete runs once the first f.want payload bytes of a packet are captured.
 func (m *mysqlScanner) headComplete(server bool, f *mysqlFrame) error {
 	if !server {
@@ -245,6 +253,7 @@ func (m *mysqlScanner) headComplete(server bool, f *mysqlFrame) error {
 		}
 		caps := binary.LittleEndian.Uint32(f.head[:4])
 		if caps&mysqlCapCompress != 0 {
+			log.Print(mysqlCompressRefusedLog)
 			return &mysqlLimitError{"compressed protocol is not supported on a guarded connection"}
 		}
 		if f.plen == mysqlSSLReqLen && caps&mysqlCapSSL != 0 {

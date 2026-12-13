@@ -80,7 +80,7 @@ func isDisallowedIP(ip net.IP) bool {
 // DialDisallowed reports whether the SIEM forwarder's dial-time egress policy
 // refuses ip. It is the same predicate newForwarder wires into netutil.Dialer
 // (isDisallowedIP), exported read-only so an external parity check
-// (internal/core's FuzzSSRFGuardDifferential) can compare this package's real
+// (internal/netutil's FuzzSSRFGuardDifferential) can compare this package's real
 // policy against netutil's and internal/core's own guards. It is pure: it
 // grants nothing and changes no state.
 func DialDisallowed(ip net.IP) bool {

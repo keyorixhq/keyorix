@@ -37,9 +37,10 @@
   helper call carries an argued `// post-commit-purge:` marker, every listed path purges, and
   every re-enable path sweeps, inside its transaction). Not
   covered: the PAT revocation of `ChangePassword`, which stays post-commit and audited
-  (`EventPasswordChangePATRevokeFailed`); `EndSetupSessionIfComplete` (no state change rides
-  on it, a survivor is setup-only); the step-up grant purge of `setAccountState`'s
-  login-blocking states, `DeleteUser`, `MigrateUserToMachine` and
-  `RevokeUserCredentialsForDeactivation`, still post-commit and best-effort (a surviving grant
+  (`EventPasswordChangePATRevokeFailed`); `EndSetupSessionIfComplete`, whose purge is its own
+  transaction with its owed `account.setup_completed` row (no state change rides on it, a
+  survivor is setup-only; `TestEndSetupSession_AuditOutage_RowOwed`); the step-up grant purge
+  of `setAccountState`'s login-blocking states, `DeleteUser` and `MigrateUserToMachine`,
+  still post-commit and best-effort (a surviving grant
   is refused at use while the account is blocked, and swept at the re-enable); the recovery-code `DisableMFA` path answers
   a failed purge like any failed effect there (a generic "invalid code or password", counted).

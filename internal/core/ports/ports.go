@@ -178,7 +178,8 @@ type DynamicBackendEngine interface {
 
 // DynamicAdminDSNTransportInspector is the optional half of DynamicBackendEngine
 // for an engine whose admin_dsn may connect without verifying the server
-// certificate (postgres, mysql; #4374). AdminDSNTransportWeakness parses adminDSN
+// certificate (postgres, mysql; #4374; redis skip_verify and mongodb tlsInsecure,
+// DSN-EGRESS-TAILS-1). AdminDSNTransportWeakness parses adminDSN
 // as the engine will connect with it and returns nil when every connection
 // attempt verifies the server certificate (or the backend has no such setting).
 // Core asks it when an admin_dsn is saved (and refuses a weak one unless the

@@ -432,7 +432,7 @@ That leaves the 13 targets whose package really is `internal/core`:
 | `FuzzOIDCVerifierClaims` | same `NewOIDCVerifier` | **HANDOFF** — same as above |
 | `FuzzPATRestrictionAllows` | `PATRestriction.Allows(...)` — a pure struct/method, no core state, but `PATRestriction` is declared in `internal/core/authz.go` (`package core`) | **HANDOFF** — same shape as the OIDC pair |
 | `FuzzAdminDSNHostSSRFGuard` | `validateAdminDSNHost(dsn)` — unexported, pure string/DSN parse, `internal/core/dynamic_secrets.go` (`package core`) | **HANDOFF** — same shape, and shares its blocker with the next row |
-| `FuzzSSRFGuardDifferential` | `validateAdminDSNHost` (+ `netutil.IsPrivateOrLinkLocal`, already outside core) | **HANDOFF** — identical blocker to `FuzzAdminDSNHostSSRFGuard`; one HANDOFF item covers both |
+| `FuzzSSRFGuardDifferential` | `validateAdminDSNHost` (+ `netutil.IsPrivateOrLinkLocal`, already outside core) | **HANDOFF** — identical blocker to `FuzzAdminDSNHostSSRFGuard`; one HANDOFF item covers both. **Done 2026-12-11** (item 3 below): both targets now live in `internal/netutil` |
 
 **Zero targets moved.** Every one of the 13 either genuinely needs live `KeyorixCore`/storage state
 (8 targets — moving these would defeat their own purpose, not just be hard), or tests a type/function
@@ -458,6 +458,13 @@ import `internal/core` from a different package, adding an import rather than re
    `IsPrivateOrLinkLocal`) — needs to become exported first (`ValidateAdminDSNHost`) since only
    package-`core` code can call it as an unexported symbol today. Unblocks both
    `FuzzAdminDSNHostSSRFGuard` and `FuzzSSRFGuardDifferential`.
+   **Done 2026-12-11 (DSN-EGRESS-TAILS-1, SEP S-g1-05):** the guard is
+   `netutil.ValidateAdminDSNHosts` / `ValidateAdminDSNSingleHost`
+   (`internal/netutil/admindsn_host.go`); core keeps `validateAdminDSNHost` as a
+   forwarder that passes it `dsn.ParseDSNHosts`, so `netutil` does not import
+   `internal/core/dsn`. Both fuzz targets moved to `internal/netutil`; the
+   notification-channel leg of the differential is covered through
+   `IsPrivateOrLinkLocal`, pinned by core's `TestChannelDisallowedIPIsPrivateOrLinkLocal`.
 
 No code in `internal/core` was changed to produce this list — it comes entirely from reading the
 13 targets' own Setup/Execute bodies and the production symbols they call, per this item's own

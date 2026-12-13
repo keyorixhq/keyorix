@@ -66,6 +66,18 @@ and cannot be combined with `--recovery-key-file`. If the sheet or the encrypted
 written, nothing is stored and the previous key still works. Running this command again
 replaces the key; the old one stops working immediately.
 
+**In a container or Kubernetes pod** the sheet is the only copy of the key, so the path must
+outlive the container, and the command refuses, before it generates a key, a path on the
+container's own filesystem, in memory (tmpfs), on a Kubernetes `emptyDir` volume (the chart's
+`/tmp` is one unless it sets `medium: Memory`, which is tmpfs and refused too) or on an anonymous
+Docker volume (`docker run -v /data`). The message names the mount. Use a PersistentVolumeClaim, a
+host bind mount (`-v /media/usb/keyorix:/recovery`) or a named Docker volume, and save the sheet
+there, or use `--recipient` and take the age-encrypted key from stdout. An anonymous volume is
+recognised by the 64-hex-character name Docker gives it; a volume you named with exactly 64 hex
+characters is refused too, and storage that no mountinfo entry marks (a network or CSI volume that
+a runtime deletes with the pod) is not detectable. The container and Kubernetes behaviour is
+pending the e2e VM.
+
 **SSO-managed administrators.** If every administrator is provisioned by an identity
 provider (SSO or SCIM), an IdP outage or deprovisioning leaves no one who can sign in.
 `admin validate --posture` warns about it (louder when no recovery key exists): create a
@@ -110,17 +122,23 @@ Expected (the first two lines are the prompts, on stderr):
 Recovery key (52 symbols; typing is not shown). Type or paste it as on the sheet, Enter after each line:
 30 of 52 symbols so far; go on with the next line (Ctrl-D ends the input):
 
-Recovered admin account: admin (user id 1).
-Reset: account state, password, MFA enrollment,
-  0 WebAuthn credential(s), login-lockout state, 1 active session(s).
-
 One-time password (shown once — copy it now, it cannot be retrieved again):
   <one-time password: 20 characters>
 Expires: 2026-11-23T01:20:48Z (UTC). After that, login with it is refused like a wrong password; run recover-admin again for a new one.
+
+Recovered admin account: admin (user id 1). The one-time password above is now set.
+Reset: account state, password, MFA enrollment,
+  0 WebAuthn credential(s), login-lockout state, 1 active session(s).
 Log in as "admin" with this password. That session lasts at most 15 minutes and can only set a new
 password (keyorix change-password) and enrol a second factor (keyorix mfa enroll + activate), in either
 order. When both are done it ends; log in again with the new password and a code.
 ```
+
+The password is written before it is stored, so it cannot be lost: if writing it fails,
+nothing is changed. Run with stdout closed (`>&-`) or sent to `/dev/null`, the command stops
+before it reads the key with `Error: recover-admin: stdout is closed or a device that discards
+what is written, so the one-time password would be lost and the account left locked. Nothing
+was changed. ...` (exit 1). Send stdout to a terminal, a file or a pipe instead.
 
 The exit status is 0. The run took the server's presence lock, so with the server still running it
 stops with `Error: a Keyorix server (or another admin command) appears to be using this database

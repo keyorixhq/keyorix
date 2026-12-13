@@ -226,12 +226,6 @@ type adr112State = upgradegrace.State
 // inspectADR112State reads the database facts (never creating the database).
 func inspectADR112State(cfg *config.Config) adr112State { return upgradegrace.Inspect(cfg) }
 
-// adr112UpgradeGraceEligible reports whether this boot is an upgraded deployment
-// inside the enable_file_permission_check grace period, with a reason either way.
-func adr112UpgradeGraceEligible(cfg *config.Config) (bool, string) {
-	return upgradegrace.FilePermissionGrace(cfg)
-}
-
 // recordADR112Markers writes the enforcement markers for the keys this boot
 // enforced: adr112FilePermEnforcedKey once the startup checks ran and nothing was
 // softened by the grace period, adr112RequireMFAEnforcedKey whenever require_mfa

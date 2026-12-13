@@ -96,6 +96,9 @@ type selfReferenceField struct {
 
 var selfReferences = []selfReferenceField{
 	{"SecretNode", "ParentID"},
+	// F-042-1 token lineage: a child token names the token that minted it.
+	{"PersonalAccessToken", "ParentPATID"},
+	{"MachineIdentityCredential", "IssuedByCredentialID"},
 }
 
 // classifiedField is one ID-shaped field found on a model, together with

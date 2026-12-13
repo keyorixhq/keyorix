@@ -72,7 +72,9 @@ func TestHelmChart_AdminPasswordMinLength_MatchesServerPolicy(t *testing.T) {
 	})
 
 	t.Run("exactly the server minimum renders successfully", func(t *testing.T) {
-		out, err := renderKeyorixChart(strings.Repeat("a", minLen))
+		// Exactly the length floor, and compliant with the other rules the chart
+		// now mirrors (#5330): uppercase, lowercase, digit, special.
+		out, err := renderKeyorixChart("Aa1!" + strings.Repeat("a", minLen-4))
 		if err != nil {
 			t.Fatalf("expected `helm template` to accept a %d-character auth.adminPassword (the server's own minimum), but it failed: %v\n%s",
 				minLen, err, out)

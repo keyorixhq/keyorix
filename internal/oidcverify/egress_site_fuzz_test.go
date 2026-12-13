@@ -1,6 +1,6 @@
 // egress_site_fuzz_test.go — V7-GAP-1: site-wiring parity for the JWKS fetch transport.
 //
-// FuzzSSRFGuardDifferential (internal/core) and FuzzEgressDialEnforcement
+// FuzzSSRFGuardDifferential (internal/netutil) and FuzzEgressDialEnforcement
 // (internal/netutil) prove the predicate and the Dialer. Neither proves that THIS
 // site's transport actually carries the guard: jwksEgressTransport is a package var
 // whose DialContext is replaced after cloning http.DefaultTransport, so a refactor that

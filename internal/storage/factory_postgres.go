@@ -44,7 +44,7 @@ func (f *DefaultStorageFactory) createPostgresStorage(cfg *config.Config) (_ sto
 	if err := applyPoolSettings(db, &cfg.Storage.Database); err != nil {
 		return nil, err
 	}
-	warnPostgresPoolHeadroom(db, &cfg.Storage.Database)
+	warnPostgresPoolHeadroom(db, &cfg.Storage.Database, cfg.Security.AuthRateLimitFallback.GetReplicas())
 	if msg := config.PoolerStartupParamWarning(&cfg.Storage.Database); msg != "" {
 		log.Print(msg)
 	}
@@ -241,15 +241,16 @@ func applyLockPoolSettings(lockDB *sql.DB, size int, dbCfg *config.DatabaseConfi
 	}
 }
 
-// warnPostgresPoolHeadroom logs a startup warning when this process's pool alone
-// can exceed the Postgres server's usable connection slots (max_connections minus
-// superuser_reserved_connections). Past that point requests fail with SQLSTATE
+// warnPostgresPoolHeadroom logs a startup warning when the pools of all replicas
+// together can exceed the Postgres server's usable connection slots (max_connections
+// minus superuser_reserved_connections). Past that point requests fail with SQLSTATE
 // 53300 "sorry, too many clients already" instead of queueing in the pool, measured
 // at max_open_conns 100 against a default max_connections of 100 (#2631). It is a
 // warning, not a refusal: the server's limit can be raised later without a restart
-// of this process, and a lookup failure must never block boot. It cannot see other
-// replicas' pools, and the message says so.
-func warnPostgresPoolHeadroom(db *gorm.DB, dbCfg *config.DatabaseConfig) {
+// of this process, and a lookup failure must never block boot. This process cannot
+// see the other replicas, so replicas is the operator's declared count
+// (security.auth_rate_limit_fallback.replicas, 1 when unset).
+func warnPostgresPoolHeadroom(db *gorm.DB, dbCfg *config.DatabaseConfig, replicas int) {
 	var maxConn, reserved int
 	if err := db.Raw("SELECT current_setting('max_connections')::int").Scan(&maxConn).Error; err != nil {
 		return
@@ -257,26 +258,62 @@ func warnPostgresPoolHeadroom(db *gorm.DB, dbCfg *config.DatabaseConfig) {
 	if err := db.Raw("SELECT current_setting('superuser_reserved_connections')::int").Scan(&reserved).Error; err != nil {
 		return
 	}
-	if msg := postgresPoolHeadroomWarning(effectiveMaxOpenConns(db, dbCfg), dbCfg.NativeReadPoolMax, maxConn, reserved); msg != "" {
+	maxOpen := effectiveMaxOpenConns(db, dbCfg)
+	currentPoolBudget.Store(&poolBudget{
+		perReplica: maxOpen + extraPoolsSize(maxOpen, dbCfg.NativeReadPoolMax),
+		replicas:   max(replicas, 1),
+		usable:     maxConn - reserved,
+	})
+	if msg := postgresPoolHeadroomWarning(maxOpen, dbCfg.NativeReadPoolMax, replicas, maxConn, reserved); msg != "" {
 		log.Print(msg)
 	}
 }
 
 // postgresPoolHeadroomWarning is warnPostgresPoolHeadroom's decision, separated so
 // it is testable without a server. Empty means no warning.
-// The process opens maxOpen plus extraPoolsSize(maxOpen, nativeReadPoolMax) connections at most.
-func postgresPoolHeadroomWarning(maxOpen, nativeReadPoolMax, maxConnections, reserved int) string {
+// Each replica opens maxOpen plus extraPoolsSize(maxOpen, nativeReadPoolMax)
+// connections at most; replicas below 1 count as 1.
+func postgresPoolHeadroomWarning(maxOpen, nativeReadPoolMax, replicas, maxConnections, reserved int) string {
+	replicas = max(replicas, 1)
 	usable := maxConnections - reserved
 	extra := extraPoolsSize(maxOpen, nativeReadPoolMax)
-	if maxConnections <= 0 || maxOpen+extra <= usable {
+	perReplica := maxOpen + extra
+	if maxConnections <= 0 || perReplica*replicas <= usable {
 		return ""
 	}
-	return fmt.Sprintf("WARNING: storage.database.max_open_conns is %d, plus %d for the lock and native read pools, but the "+
-		"Postgres server allows only %d non-superuser connections (max_connections=%d minus "+
-		"superuser_reserved_connections=%d). Under load, requests past that fail with SQLSTATE 53300 \"too many "+
-		"clients\" instead of queueing. Lower max_open_conns so that (replicas x (max_open_conns + %d)) stays "+
-		"below %d, or raise max_connections.",
-		maxOpen, extra, usable, maxConnections, reserved, extra, usable)
+	return fmt.Sprintf("WARNING: PostgreSQL connection budget exceeded: each replica opens up to %d connections "+
+		"(storage.database.max_open_conns is %d, plus %d for the lock and native read pools), with %d replica(s) "+
+		"declared that is %d in total (security.auth_rate_limit_fallback.replicas, 1 when unset: set it to the "+
+		"number of server replicas you run, and multiply the per-replica figure by it), but the Postgres server "+
+		"allows only %d non-superuser connections (max_connections=%d minus superuser_reserved_connections=%d). "+
+		"Under load, requests past that fail with SQLSTATE 53300 \"too many clients\" instead of queueing. %s",
+		perReplica, maxOpen, extra, replicas, perReplica*replicas, usable, maxConnections, reserved,
+		poolBudgetFixes(usable))
+}
+
+// poolBudgetFixes is the remedy text shared by the startup warning and the runtime
+// 53300 log line, so the two never give different advice. usable is the server's
+// usable slots, 0 when they are not known.
+func poolBudgetFixes(usable int) string {
+	slots := "the server's usable slots (max_connections minus superuser_reserved_connections)"
+	if usable > 0 {
+		slots = fmt.Sprintf("the server's usable slots (%d here)", usable)
+	}
+	return "Fix it one of two ways: lower storage.database.max_open_conns (and native_read_pool_max) so that " +
+		"(replicas x per-replica connections) plus headroom for admin, psql and backup sessions stays at or below " +
+		slots + ", or raise max_connections on the Postgres server. See docs/SIZING.md, \"PostgreSQL connection " +
+		"budget for multiple replicas\"."
+}
+
+// budgetSummary names the three numbers of the budget: connections per replica,
+// declared replicas and the server's usable slots (0: not known).
+func budgetSummary(perReplica, replicas, usable int) string {
+	s := fmt.Sprintf("This replica's pools open up to %d connections, with %d replica(s) declared (security."+
+		"auth_rate_limit_fallback.replicas) that is %d in total", perReplica, replicas, perReplica*replicas)
+	if usable > 0 {
+		return s + fmt.Sprintf(", against %d usable server slots.", usable)
+	}
+	return s + "."
 }
 
 // extraPoolsSize is the most connections the pools beside the request pool open

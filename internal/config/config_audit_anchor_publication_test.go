@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -36,4 +38,31 @@ func TestAnchorPublication_SettingTracked(t *testing.T) {
 	require.Equal(t, "false", trackedSettingValue(t, c, AuditAnchorPublicationSettingName))
 	c.Audit.AnchorPublication.Dir = "/srv/anchors"
 	require.Equal(t, "/srv/anchors", trackedSettingValue(t, c, AuditAnchorPublicationSettingName))
+}
+
+// The shape check runs where keyorix-server runs it: Load, then Validate
+// (server/main.go). Testing validateAuditAnchorPublication alone proved the
+// function, not that anything calls it (CONFIG-ANCHOR-VALIDATE-1).
+func TestAuditAnchorPublication_RefusedAtConfigLoad(t *testing.T) {
+	for _, dir := range []string{"relative/dir", "/a/../b", "/a/b/"} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		body := "storage:\n  type: local\n  database:\n    path: ./secrets.db\naudit:\n  anchor_publication:\n    dir: " + dir + "\n"
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		cfg, err := Load(path)
+		require.NoError(t, err, "dir %q", dir)
+		err = cfg.Validate()
+		require.Error(t, err, "dir %q", dir)
+		require.Contains(t, err.Error(), AuditAnchorPublicationSettingName)
+	}
+}
+
+func TestAuditAnchorPublication_AbsoluteAndEmptyAcceptedAtConfigLoad(t *testing.T) {
+	for _, extra := range []string{"", "audit:\n  anchor_publication:\n    dir: /var/lib/keyorix-anchors\n"} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		body := "storage:\n  type: local\n  database:\n    path: ./secrets.db\n" + extra
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		cfg, err := Load(path)
+		require.NoError(t, err)
+		require.NoError(t, cfg.Validate(), "config %q", extra)
+	}
 }

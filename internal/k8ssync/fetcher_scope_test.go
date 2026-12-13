@@ -23,7 +23,7 @@ func fetchScoped(t *testing.T, list, value string) (v []byte, valueReads int32, 
 	var reads atomic.Int32
 	inner := failClosedServer{body: map[string]string{"envs": okEnvs, "list": list, "value": value}}.handler(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/v1/secrets/") {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/secrets/") && !isByName(r) {
 			reads.Add(1)
 		}
 		inner(w, r)
@@ -33,7 +33,7 @@ func fetchScoped(t *testing.T, list, value string) (v []byte, valueReads int32, 
 	return v, reads.Load(), err
 }
 
-func TestFetcher_ListEntryOutsideScopeFailsClosed(t *testing.T) {
+func TestFetcher_ByNameEntryOutsideScopeFailsClosed(t *testing.T) {
 	for name, list := range map[string]string{
 		"other environment":   `{"data":{"secrets":[{"ID":9,"Name":"db","project_id":7,"environment_id":4}],"total_pages":1}}`,
 		"other project":       `{"data":{"secrets":[{"ID":9,"Name":"db","project_id":8,"environment_id":3}],"total_pages":1}}`,
@@ -52,7 +52,7 @@ func TestFetcher_ListEntryOutsideScopeFailsClosed(t *testing.T) {
 				t.Fatalf("an out-of-scope entry must not read as upstream-gone (it would wipe the synced copy): %v", err)
 			}
 			if reads != 0 {
-				t.Fatalf("%d value read(s) made for an entry the list placed outside the requested scope", reads)
+				t.Fatalf("%d value read(s) made for an entry the by-name answer placed outside the requested scope", reads)
 			}
 		})
 	}

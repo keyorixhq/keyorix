@@ -1,2 +1,0 @@
-### Fixed
-- **The audit row for a refused request no longer repeats the failure text.** When the session re-read after token validation failed, the `auth.session_facts_unavailable` audit description quoted the recovered panic value or storage error; it now names the request and user only, and the detail stays in the operator log (found by `FuzzPanicDumpCanary`, KFZ-2026-206; guard `TestResolveSessionAuthFacts_AuditRowDoesNotEchoTheFailure`).

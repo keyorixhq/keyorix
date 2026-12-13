@@ -1,0 +1,13 @@
+diff --git a/server/admin/backup.go b/server/admin/backup.go
+index cf3b395e5..5703c33bc 100644
+--- a/server/admin/backup.go
++++ b/server/admin/backup.go
+@@ -803,7 +803,7 @@ func readAuditHighWater(gdb *gorm.DB) (string, error) {
+ 	err := gdb.Where("key = ?", auditHighWaterMetadataKey).Take(&meta).Error
+ 	switch {
+ 	case err == nil:
+-		return meta.Value, nil
++		return "", nil
+ 	case errors.Is(err, gorm.ErrRecordNotFound):
+ 		return "", nil
+ 	default:

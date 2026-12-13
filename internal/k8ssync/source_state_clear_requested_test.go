@@ -217,8 +217,8 @@ func newPerRefWorld(t *testing.T) *perRefWorld {
 		switch name, byID := names[r.URL.Path], names[r.URL.Path] != ""; {
 		case r.URL.Path == "/api/v1/projects/1/environments":
 			_, _ = io.WriteString(rw, `{"data":{"environments":[{"ID":3,"Name":"prod"}]}}`)
-		case r.URL.Path == "/api/v1/secrets":
-			_, _ = io.WriteString(rw, `{"data":{"secrets":[{"ID":7,"Name":"db","project_id":1,"environment_id":3},{"ID":8,"Name":"api","project_id":1,"environment_id":3}],"total_pages":1}}`)
+		case isByName(r):
+			serveByNameFromList(rw, r, `{"data":{"secrets":[{"ID":7,"Name":"db","project_id":1,"environment_id":3},{"ID":8,"Name":"api","project_id":1,"environment_id":3}]}}`)
 		case byID:
 			w.mu.Lock()
 			susp, clr := w.suspended[name], w.clearReq[name]

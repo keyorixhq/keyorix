@@ -66,7 +66,7 @@ func TestNew_SQLEnginesCarryTheTransportPolicy(t *testing.T) {
 	}
 	eng, err := New("mongodb", true, false)
 	require.NoError(t, err)
-	assert.Nil(t, eng.(ports.DynamicAdminDSNTransportInspector).AdminDSNTransportWeakness("mongodb://h/app"), "engines without the setting report nothing")
+	assert.Nil(t, eng.(ports.DynamicAdminDSNTransportInspector).AdminDSNTransportWeakness("mongodb://h/app?tls=true"), "a mongodb DSN that verifies reports nothing (a plaintext one is reported since DSN-SAVE-TAILS-2)")
 }
 
 // During the soft period a stored weak admin_dsn still connects, with a WARNING

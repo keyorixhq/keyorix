@@ -610,7 +610,7 @@ func (c *KeyorixCore) activateBreakGlassDegraded(
 		// to a caller that would read it as a crash of the request.
 		defer func() {
 			if r := recover(); r != nil {
-				err = &pendingRecordError{fmt.Errorf("panic in the degraded break-glass commit: %v", r)}
+				err = &pendingRecordError{fmt.Errorf("panic in the degraded break-glass commit: %v", panicText(r))}
 			}
 		}()
 		a, err := c.grantBreakGlassTx(ctx, tx, userID, projectID, role, justification, now, expiresAt, scope, true)
@@ -1196,7 +1196,7 @@ func (c *KeyorixCore) RunBreakGlassReviewReminder(ctx context.Context) (int, err
 func (c *KeyorixCore) notifyOverdueBreakGlassReviewers(ctx context.Context, rows []*models.BreakGlassActivation, window time.Duration) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: notifyOverdueBreakGlassReviewers panicked: %v\n%s", r, debug.Stack())
+			log.Printf("SECURITY: notifyOverdueBreakGlassReviewers panicked: %v\n%s", panicText(r), debug.Stack())
 		}
 	}()
 	byProject := map[uint][]*models.BreakGlassActivation{}
@@ -1237,7 +1237,7 @@ func (c *KeyorixCore) notifyBreakGlassAdmins(ctx context.Context, actorID, proje
 		if r := recover(); r != nil {
 			c.auditProjectScopedFailed(ctx, EventBreakGlassNotifyPanicked, actorID, projectID,
 				fmt.Sprintf("break-glass admin notification failed: panic notifying project %d admins — emergency access is active but admins may not have been alerted, review manually", projectID))
-			log.Printf("SECURITY: notifyBreakGlassAdmins panicked for project %d (break-glass grant already committed and audited): %v\n%s", projectID, r, debug.Stack())
+			log.Printf("SECURITY: notifyBreakGlassAdmins panicked for project %d (break-glass grant already committed and audited): %v\n%s", projectID, panicText(r), debug.Stack())
 			err = nil
 		}
 	}()

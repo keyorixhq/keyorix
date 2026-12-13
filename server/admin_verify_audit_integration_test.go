@@ -62,7 +62,7 @@ func setupVerifyAuditDB(t *testing.T, bin string) (dir, dbPath string, env []str
 // directly via SQL, using auditverify.ComputeEntryHash so the chain is
 // byte-identical to what the real writer would have produced. Continues
 // from whatever chain already exists (init/diagnose/migrate each log a real
-// admin.* event via recordAdminAction, so the table is never actually empty
+// admin.* event (auditAdminAction), so the table is never actually empty
 // by the time a test calls this) rather than assuming genesis — restarting
 // at genesis while real rows already exist would itself produce a broken
 // prev_hash link, which is exactly the bug this comment exists to prevent

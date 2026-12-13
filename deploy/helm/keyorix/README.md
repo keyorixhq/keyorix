@@ -59,9 +59,11 @@ with `helm get values` by anyone allowed to read Secrets there), which
 > (the default username is literally `admin`, so a password like
 > `Admin-Something123!` fails this even though it looks strong). The chart
 > fails the render early (a clear `helm install`/`template` error) if it's
-> under 16 characters or contains the username, the email's local part or
-> `Administrator` (case-insensitively); the character-class and
-> common-password rules aren't chart-checkable — get those wrong and the
+> under 16 characters, lacks an uppercase letter, a lowercase letter, a digit
+> or a special character (the error names the missing rule; punctuation, a
+> symbol or a space counts as special, as on the server), or contains the
+> username, the email's local part or `Administrator` (case-insensitively);
+> the common-password rule isn't chart-checkable — get that wrong and the
 > first-boot bootstrap fails instead: the server pod exits non-zero and
 > crash-loops (since #3025, so a broken login never looks healthy), and
 > `kubectl logs` for the server pod prints the policy's actual reason (for

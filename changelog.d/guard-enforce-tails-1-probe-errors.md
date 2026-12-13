@@ -1,2 +1,0 @@
-### Security
-- **`admin tls migrate` and `admin tls status` no longer read a failed table probe as "no table".** When the catalog query fails, `admin tls migrate --to private-ca` refuses with the error instead of passing with an existing private CA unread, and `admin tls status` for source acme reports "the ACME cache could not be read" instead of an empty status (#5184, #5095). Tests: `TestRequireNoOtherCA_ProbeErrorIsReturned`, `TestReadStatus_ProbeErrorIsReturned`.

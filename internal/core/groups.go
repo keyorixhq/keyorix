@@ -7,6 +7,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -150,26 +151,34 @@ func (c *KeyorixCore) deleteGroupGuarded(ctx context.Context, id uint, audit fun
 		return guardLastProjectAdminGroupDeleteOn(ctx, st, id)
 	}
 	err := c.withGroupProjectAdminGuardLocks(ctx, id, guard, func(ctx context.Context, fence txFence) error {
-		var gerr error
-		group, gerr = c.storage.GetGroup(ctx, id)
-		if gerr != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), gerr)
-		}
-		if err := guard(ctx, c.storage); err != nil {
-			return err
-		}
-		var merr error
-		settle, merr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-			if err := fence(ctx, tx); err != nil {
+		// GRANT-GROUP-LOCK-1: the group's sod-grant key, innermost (it ranks after
+		// the guard keys in storage.NamedLockOrder). A group grant holds it while
+		// it reads the group and writes (grantGroupRoleAudited), so a delete
+		// either commits before that read, which then refuses, or waits until the
+		// grant has committed. Without it the delete ran between a grant's check
+		// and its write.
+		return c.storage.WithNamedLock(ctx, sodGrantLockKey("group", id), func(ctx context.Context) error {
+			var gerr error
+			group, gerr = c.storage.GetGroup(ctx, id)
+			if gerr != nil {
+				return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), gerr)
+			}
+			if err := guard(ctx, c.storage); err != nil {
 				return err
 			}
-			if err := tx.DeleteGroup(ctx, id); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
-			}
-			audit(tgt, group)
-			return nil
+			var merr error
+			settle, merr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+				if err := fence(ctx, tx); err != nil {
+					return err
+				}
+				if err := tx.DeleteGroup(ctx, id); err != nil {
+					return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+				}
+				audit(tgt, group)
+				return nil
+			})
+			return merr
 		})
-		return merr
 	})
 	// settle is set only once the delete has committed; the guard locks are released.
 	if settle != nil {
@@ -418,7 +427,14 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 	// and the membership write below must be treated as one step, serialized
 	// across every replica of an HA deployment -- see WithNamedLock's doc comment
 	// (AssignUserRole has the identical race).
-	return c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
+	//
+	// GRANT-GROUP-LOCK-1: the group's named key first (sod-grant:group ranks
+	// before sod-grant:user). DeleteGroup holds it as a named lock, and on
+	// Postgres the in-tx group key below is a different advisory lock that a
+	// delete does not take, so without it a delete could commit between the
+	// storage write's group check and its insert: a membership in a deleted
+	// group, which RestoreGroup brings back.
+	return c.withGroupJoinLocks(ctx, userID, groupID, func(ctx context.Context) error {
 		if actorID != 0 || actorIsMachine {
 			if err := c.validateGroupJoinRoles(ctx, actorID, actorIsMachine, userID, groupID); err != nil {
 				return err
@@ -429,7 +445,7 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 		}
 		// AUDIT-TX-2: a membership confers every role the group holds, so it
 		// commits with its group.member_added row or not at all.
-		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			// NAMEDLOCK-OVERLAP-2 (txFence): the user's row, then the same
 			// separation-of-duties check validateGroupJoinRoles ran, through tx.
 			// NAMEDLOCK-FENCE-1: the group's key first. A grant to the group
@@ -454,12 +470,16 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 					return err
 				}
 			}
-			if err := tx.AddUserToGroup(ctx, userID, groupID, projectID); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			if err := addUserToGroupIfAbsentOn(ctx, tx, userID, groupID, projectID); err != nil {
+				return err
 			}
 			c.logGroupMemberAddedOn(ctx, tgt, actorID, userID, groupID)
 			return nil
 		})
+		if errors.Is(err, errGroupMembershipHeld) {
+			return nil // already a member at this scope: nothing changed, nothing to record
+		}
+		return err
 	})
 }
 
@@ -479,14 +499,19 @@ func (c *KeyorixCore) AddUserToGroupGlobal(ctx context.Context, actorID uint, ac
 // roles.assign authority, so AddUserToGroup's route gates and granter ceiling
 // do not apply; the caller has already refused an admin-conferring group.
 // actorID is the logging-in user, as for the mapped role grants. It takes the
-// same locks as AddUserToGroup's write (the user's named lock, the group's key,
-// the user's row) so a concurrent grant to the group serializes with it.
+// same locks as AddUserToGroup's write (withGroupJoinLocks, the group's key in
+// tx, the user's row) so a concurrent grant to the group or DeleteGroup
+// serializes with it.
+//
+// inserted reports whether this call stored the membership: false when the
+// user already held it (a concurrent login of the same user added it after the
+// caller's snapshot), and then no row is written (AUDIT-ROWS-TAILS-1, #5425).
 //
 // Not changed here: like the direct storage write it replaces, it applies
 // neither the separation-of-duties set check nor the membership domain
 // allowlist that AddUserToGroup runs for an authenticated actor.
-func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupID uint) error {
-	return c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), func(ctx context.Context) error {
+func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupID uint) (inserted bool, err error) {
+	err = c.withGroupJoinLocks(ctx, userID, groupID, func(ctx context.Context) error {
 		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			if err := lockNamedKeysInTxOn(ctx, tx, sodGrantLockKey("group", groupID)); err != nil {
 				return err
@@ -494,13 +519,86 @@ func (c *KeyorixCore) addUserToGroupSSOGrant(ctx context.Context, userID, groupI
 			if err := lockUserRowsOn(ctx, tx, userID); err != nil {
 				return err
 			}
-			if err := tx.AddUserToGroup(ctx, userID, groupID, 0); err != nil {
-				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+			if err := addUserToGroupIfAbsentOn(ctx, tx, userID, groupID, 0); err != nil {
+				return err
 			}
 			c.logGroupMemberAddedOn(ctx, tgt, userID, userID, groupID)
 			return nil
 		})
 	})
+	if errors.Is(err, errGroupMembershipHeld) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// withGroupJoinLocks runs fn under the named locks of a membership add: the
+// group's sod-grant key, then the user's. The group key makes the storage
+// write's group check (it refuses a missing or soft-deleted group) run under the
+// lock DeleteGroup holds (GRANT-GROUP-LOCK-1).
+func (c *KeyorixCore) withGroupJoinLocks(ctx context.Context, userID, groupID uint, fn func(ctx context.Context) error) error {
+	return c.storage.WithNamedLock(ctx, sodGrantLockKey("group", groupID), func(ctx context.Context) error {
+		return c.storage.WithNamedLock(ctx, sodGrantLockKey("user", userID), fn)
+	})
+}
+
+// errGroupMembershipHeld is addUserToGroupIfAbsentOn's answer when the
+// membership already exists. Returned from a withAuditedMutation fn it rolls
+// back the empty transaction (which would otherwise fail as wrote-no-row); the
+// caller then reports success with nothing changed.
+var errGroupMembershipHeld = errors.New("group membership already held")
+
+// addUserToGroupIfAbsentOn stores the (userID, groupID, projectID) membership
+// through tx, or returns errGroupMembershipHeld when the user already holds it.
+// storage.AddUserToGroup is idempotent: an existing membership is a silent
+// no-op, so a caller that wrote its group.member_added row on every nil return
+// recorded a membership that was never added (AUDIT-ROWS-TAILS-1, #5425). The
+// caller holds the user's row lock in tx, so a concurrent add of the same
+// membership has either committed (and is read here) or waits for this
+// transaction. A membership in a deleted group is not listed; the write then
+// refuses the deleted group.
+func addUserToGroupIfAbsentOn(ctx context.Context, tx storage.Storage, userID, groupID, projectID uint) error {
+	held, err := tx.ListUserLiveGroupMemberships(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	for _, m := range held {
+		if m.GroupID == groupID && m.ProjectID == projectID {
+			return errGroupMembershipHeld
+		}
+	}
+	if err := tx.AddUserToGroup(ctx, userID, groupID, projectID); err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+	}
+	return nil
+}
+
+// groupMembershipAbsentOn reports whether tx holds no (user, group, project)
+// membership of a live group. storage.RemoveUserFromGroup ignores RowsAffected,
+// so a caller that owed its group.member_removed row on every nil return
+// recorded a removal that deleted nothing (AUDIT-ROWS-TAILS-1). A soft-deleted
+// group's memberships are not listed but are still stored (a restore brings them
+// back), so for such a group it answers false and the removal keeps its row.
+func groupMembershipAbsentOn(ctx context.Context, tx storage.Storage, userID, groupID, projectID uint) (bool, error) {
+	if _, err := tx.GetGroup(ctx, groupID); err != nil {
+		if errors.Is(err, storage.ErrGroupNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	held, err := tx.ListUserLiveGroupMemberships(ctx, userID)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	for _, m := range held {
+		if m.GroupID == groupID && m.ProjectID == projectID {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // RemoveUserFromGroup removes a user from a group at the given projectID scope.
@@ -535,6 +633,13 @@ func (c *KeyorixCore) RemoveUserFromGroup(ctx context.Context, actorID, userID, 
 		settle, merr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			if err := fence(ctx, tx); err != nil {
 				return err
+			}
+			absent, err := groupMembershipAbsentOn(ctx, tx, userID, groupID, projectID)
+			if err != nil {
+				return err
+			}
+			if absent {
+				return nil // not a member at this scope: nothing to remove, nothing to record
 			}
 			if err := tx.RemoveUserFromGroup(ctx, userID, groupID, projectID); err != nil {
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)

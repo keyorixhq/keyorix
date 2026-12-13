@@ -14,6 +14,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/upgradegrace"
 )
 
 func adr112GraceConfig(t *testing.T) *config.Config {
@@ -53,7 +54,7 @@ func migrateADR112DB(t *testing.T, cfg *config.Config, nUsers int) {
 func TestADR112UpgradeGrace_Decision(t *testing.T) {
 	t.Run("fresh install, no database file", func(t *testing.T) {
 		cfg := adr112GraceConfig(t)
-		if ok, why := adr112UpgradeGraceEligible(cfg); ok {
+		if ok, why := upgradegrace.FilePermissionGrace(cfg); ok {
 			t.Fatalf("fresh install must be enforced, got grace (%s)", why)
 		}
 		if _, err := os.Stat(cfg.Storage.Database.Path); !os.IsNotExist(err) {
@@ -63,14 +64,14 @@ func TestADR112UpgradeGrace_Decision(t *testing.T) {
 	t.Run("fresh install, schema but no users", func(t *testing.T) {
 		cfg := adr112GraceConfig(t)
 		migrateADR112DB(t, cfg, 0)
-		if ok, why := adr112UpgradeGraceEligible(cfg); ok {
+		if ok, why := upgradegrace.FilePermissionGrace(cfg); ok {
 			t.Fatalf("a database with no users is a fresh install and must be enforced, got grace (%s)", why)
 		}
 	})
 	t.Run("upgraded deployment, users and no marker", func(t *testing.T) {
 		cfg := adr112GraceConfig(t)
 		migrateADR112DB(t, cfg, 2)
-		if ok, why := adr112UpgradeGraceEligible(cfg); !ok {
+		if ok, why := upgradegrace.FilePermissionGrace(cfg); !ok {
 			t.Fatalf("an upgraded deployment must get the grace period, got enforced (%s)", why)
 		}
 	})
@@ -85,7 +86,7 @@ func TestADR112UpgradeGrace_Decision(t *testing.T) {
 			t.Fatal(err)
 		}
 		closeGormDB(db)
-		if ok, why := adr112UpgradeGraceEligible(cfg); ok {
+		if ok, why := upgradegrace.FilePermissionGrace(cfg); ok {
 			t.Fatalf("a deployment past the grace period must stay enforced, got grace (%s)", why)
 		}
 	})
@@ -93,7 +94,7 @@ func TestADR112UpgradeGrace_Decision(t *testing.T) {
 		cfg := adr112GraceConfig(t)
 		migrateADR112DB(t, cfg, 2)
 		cfg.Security.EnableFilePermissionCheckImplicitDefault = false
-		if ok, _ := adr112UpgradeGraceEligible(cfg); ok {
+		if ok, _ := upgradegrace.FilePermissionGrace(cfg); ok {
 			t.Fatal("an explicitly set key must never get the grace period")
 		}
 	})
@@ -102,7 +103,7 @@ func TestADR112UpgradeGrace_Decision(t *testing.T) {
 		if err := os.WriteFile(cfg.Storage.Database.Path, []byte("not a sqlite database, but long enough to be read as one...."), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if ok, why := adr112UpgradeGraceEligible(cfg); ok {
+		if ok, why := upgradegrace.FilePermissionGrace(cfg); ok {
 			t.Fatalf("an undecidable database must fail closed, got grace (%s)", why)
 		}
 	})
@@ -118,13 +119,13 @@ func TestRecordADR112Markers_FilePermRatchet(t *testing.T) {
 
 	adr112GraceSoftened.Store(true)
 	recordADR112Markers(cfg)
-	if ok, why := adr112UpgradeGraceEligible(cfg); !ok {
+	if ok, why := upgradegrace.FilePermissionGrace(cfg); !ok {
 		t.Fatalf("a softened boot must not end the grace period (%s)", why)
 	}
 
 	adr112GraceSoftened.Store(false)
 	recordADR112Markers(cfg)
-	if ok, why := adr112UpgradeGraceEligible(cfg); ok {
+	if ok, why := upgradegrace.FilePermissionGrace(cfg); ok {
 		t.Fatalf("a clean boot must end the grace period for good (%s)", why)
 	}
 }

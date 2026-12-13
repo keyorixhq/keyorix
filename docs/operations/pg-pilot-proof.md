@@ -571,7 +571,10 @@ anchor, and a snapshot that rolls the directory back together with the database 
 replica directories that is not shared or not collected in full gives a lower reference and so a wider
 window, never a false refusal (ADR-129 §5.5, ADR-127 A1.3 row 2; stated by the ADRs, not asserted by a
 test); `TestAnchorDir_PerReplicaDirsMerged` shows the merged set. A pod-local directory is lost with the
-pod (A1.3 row 3; the Helm chart rule is [#5255](https://github.com/keyorixhq/keyorix/issues/5255)). The
+pod (A1.3 row 3). The Helm chart refuses that shape: `audit.anchorPublication` renders a PVC (or takes an
+`existingClaim`) and fails when there is neither, or when the claim is the database's or the keys' volume
+([#5255](https://github.com/keyorixhq/keyorix/issues/5255); `TestHelmAnchorPublication_WrongShapeIsRefused`
+in `deploy`, a render check, the cluster run pending the e2e VM). The
 gap is **closed for an install with the key set on a directory outside the database's snapshot**
 ([#5249](https://github.com/keyorixhq/keyorix/issues/5249)); without the key it is narrowed only, and the
 posture line above says so. The container leg of these runs is pending the e2e VM.

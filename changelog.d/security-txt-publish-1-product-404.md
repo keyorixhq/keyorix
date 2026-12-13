@@ -1,2 +1,0 @@
-### Changed
-- **`/.well-known/security.txt` and `/security.txt` answer 404 on the product.** The native server (and the single-binary build) used to return the dashboard's `index.html` with `200 text/html` for both paths, and the Docker image and Helm chart web nginx returned 403 for `/.well-known/` and the SPA shell for `/security.txt`. All three now return a clean 404 for exactly these two paths; every other dot path stays denied. The RFC 9116 file is published on keyorix.com only (`docs/security/security-txt.md`).

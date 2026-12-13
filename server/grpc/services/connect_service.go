@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/server/grpc/interceptors"
 	pb "github.com/keyorixhq/keyorix/server/proto/pb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -28,6 +29,17 @@ func NewConnectService(coreService *core.KeyorixCore) *ConnectGRPCService {
 	return &ConnectGRPCService{core: coreService}
 }
 
+// authorizeConnectRead is authorizeGlobal for connect.read with the REST route's
+// refusal text (core.ConnectReadDeniedMessage): it says that Connect needs the
+// permission at global scope, which a machine identity cannot hold (F-082-1). The
+// decision and the Unavailable answer for a lookup fault are authorizeScoped's.
+func authorizeConnectRead(ctx context.Context, cs *core.KeyorixCore, actor *interceptors.UserContext) error {
+	if allowed, err := cs.AuthorizePrincipal(ctx, actor.ActorKind(), actor.PrincipalID(), "connect.read", core.Scope{}); err != nil || !allowed {
+		return authorizeRefusal(ctx, err, core.ConnectReadDeniedMessage)
+	}
+	return enforceProjectMFA(ctx, cs, actor, 0)
+}
+
 // ListConnectors returns the connector names the caller can reach (ADR-082 §E) —
 // discovery is filtered by ownership so a caller never sees a connector name they
 // cannot subsequently read.
@@ -36,7 +48,7 @@ func (s *ConnectGRPCService) ListConnectors(ctx context.Context, _ *emptypb.Empt
 	if err != nil {
 		return nil, err
 	}
-	if err := authorizeGlobal(ctx, s.core, actor, "connect.read"); err != nil {
+	if err := authorizeConnectRead(ctx, s.core, actor); err != nil {
 		return nil, err
 	}
 	names, err := s.core.ConnectReadableConnectorNames(ctx, actor.ActorKind(), actor.PrincipalID())
@@ -53,7 +65,7 @@ func (s *ConnectGRPCService) ReadSecret(ctx context.Context, req *pb.ReadFederat
 	if err != nil {
 		return nil, err
 	}
-	if err := authorizeGlobal(ctx, s.core, actor, "connect.read"); err != nil {
+	if err := authorizeConnectRead(ctx, s.core, actor); err != nil {
 		return nil, err
 	}
 	if req.GetRef() == "" {
@@ -131,6 +143,9 @@ func (s *ConnectGRPCService) CreateRefGrant(ctx context.Context, req *pb.CreateC
 		if aerr, ok := auditUnavailableStatus(err); ok {
 			return nil, aerr
 		}
+		if serr, ok := storageUnavailableStatus(err); ok {
+			return nil, serr
+		}
 		msg := err.Error()
 		code := codes.InvalidArgument
 		if !isSafeConnectError(err) {
@@ -161,6 +176,9 @@ func (s *ConnectGRPCService) DeleteRefGrant(ctx context.Context, req *pb.DeleteC
 	if err := s.core.DeleteConnectRefGrant(ctx, actor.PrincipalID(), uint(req.GetId())); err != nil {
 		if aerr, ok := auditUnavailableStatus(err); ok {
 			return nil, aerr
+		}
+		if serr, ok := storageUnavailableStatus(err); ok {
+			return nil, serr
 		}
 		log.Printf("Error deleting connect ref-grant %d: %v", req.GetId(), err)
 		return nil, status.Error(codes.Internal, clientSafe(err))

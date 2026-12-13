@@ -1,0 +1,1 @@
+TestAtomicityGuard_UnclassifiedMultiWriteFunction	internal/core/guards	#5334	widened to follow package-local helpers one level (atomicity_helpers_test.go, CORE-ERRORS-TAILS-1 item 4): helper-derived findings are report-only until the first green nightly on main; findings the old scan also made stay blocking. Introduced by this PR for issue #5334.

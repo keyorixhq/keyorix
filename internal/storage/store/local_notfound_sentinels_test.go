@@ -62,6 +62,25 @@ func TestLocalStorage_NotFoundSentinels(t *testing.T) {
 			func(ls *LocalStorage) error { return ls.DeleteSecretDependency(ctx, 1) }},
 		{"version comment (delete)", []any{&models.SecretVersionComment{}}, storage.ErrVersionCommentNotFound,
 			func(ls *LocalStorage) error { return ls.DeleteSecretVersionComment(ctx, 1, 1, 1) }},
+		// RowsAffected==0 arms: a column-scoped write or delete that matched no row.
+		{"user set account state", []any{&models.User{}}, storage.ErrUserNotFound,
+			func(ls *LocalStorage) error { return ls.SetAccountState(ctx, 1, "active", time.Now()) }},
+		{"user set password hash", []any{&models.User{}}, storage.ErrUserNotFound,
+			func(ls *LocalStorage) error { return ls.SetPasswordHash(ctx, 1, "h", time.Now()) }},
+		{"user set one-time password expiry", []any{&models.User{}}, storage.ErrUserNotFound,
+			func(ls *LocalStorage) error { return ls.SetOneTimePasswordExpiry(ctx, 1, nil, time.Now()) }},
+		{"user update login lockout state", []any{&models.User{}}, storage.ErrUserNotFound,
+			func(ls *LocalStorage) error { return ls.UpdateLoginLockoutState(ctx, 1, 0, nil, nil, 0) }},
+		{"user delete", []any{&models.User{}}, storage.ErrUserNotFound,
+			func(ls *LocalStorage) error { return ls.DeleteUser(ctx, 1) }},
+		{"role delete", []any{&models.Role{}}, storage.ErrRoleNotFound,
+			func(ls *LocalStorage) error { _, err := ls.DeleteRole(ctx, 1); return err }},
+		{"secret acl delete", []any{&models.SecretACL{}}, storage.ErrSecretACLNotFound,
+			func(ls *LocalStorage) error { return ls.DeleteSecretACL(ctx, 1) }},
+		{"secret acl upsert (secret missing)", []any{&models.SecretNode{}, &models.SecretACL{}}, storage.ErrSecretNotFound,
+			func(ls *LocalStorage) error {
+				return ls.CreateOrUpdateSecretACL(ctx, &models.SecretACL{SecretID: 1, UserID: 1})
+			}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -42,6 +42,7 @@ func FuzzAzureRefValidation(f *testing.F) {
 	f.Add("app-", "app-")
 	f.Add(strings.Repeat("app-1/", 50)+"victim", "app-")
 	f.Add("app-123", "")
+	f.Add(guidA, "")              // a valid GUID with no allowed_refs at all: refused (fail-closed)
 	f.Add("myapp2", "myapp")      // shares the prefix but not a boundary: refused
 	f.Add("myapp-2", "myapp")     // '-' is a boundary: accepted
 	f.Add("myapp", "myapp")       // exact entry: accepted
