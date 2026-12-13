@@ -202,7 +202,6 @@ func TestListSecretsWithSharingInfo(t *testing.T) {
 	}
 	// A share is listed only while its recipient is a live member of the secret's project.
 	mockStorage.On("ProjectMembershipsAmong", mock.Anything, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
-	allowOwnedReads(mockStorage)
 
 	// Owned secrets are filtered by owner_id (the canonical ownership), not the
 	// created_by username.
@@ -328,7 +327,6 @@ func TestSecretListFiltering(t *testing.T) {
 
 		// A share is listed only while its recipient is a live member of the secret's project.
 		mockStorage.On("ProjectMembershipsAmong", mock.Anything, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
-		allowOwnedReads(mockStorage)
 		mockStorage.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 		mockStorage.On("ListSharesByUser", mock.Anything, userID).Return([]*models.ShareRecord{
 			{ID: 1, SecretID: 2, RecipientID: userID, Permission: "read", CreatedAt: time.Now()},

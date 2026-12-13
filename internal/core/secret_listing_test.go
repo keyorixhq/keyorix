@@ -77,7 +77,6 @@ func TestKeyorixCore_ListSecretsWithSharingInfo(t *testing.T) {
 
 	// A share is listed only while its recipient is a live member of the secret's project.
 	mockStorage.On("ProjectMembershipsAmong", ctx, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
-	allowOwnedReads(mockStorage)
 	// Mock expectations
 	mockStorage.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
 	allowOwnedReads(mockStorage)
@@ -214,7 +213,6 @@ func TestKeyorixCore_ListSecretsWithSharingInfo_ShowSharedOnly(t *testing.T) {
 
 	// A share is listed only while its recipient is a live member of the secret's project.
 	mockStorage.On("ProjectMembershipsAmong", ctx, userID, []uint{3}).Return(map[uint]bool{3: true}, nil)
-	allowOwnedReads(mockStorage)
 	// Mock expectations (ShowSharedOnly=true skips getOwnedSecretsWithSharingInfo, so GetUser(1) is not called)
 	mockStorage.On("GetUserGroups", mock.Anything, mock.Anything).Return([]*models.Group(nil), nil).Maybe()
 	mockStorage.On("ListSharesByUser", ctx, userID).Return(userShares, nil)

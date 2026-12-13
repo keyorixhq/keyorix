@@ -191,7 +191,7 @@ func TestGetOwnedSecrets_RecipientNameLookupFailureStillListsShares(t *testing.T
 	}, nil)
 	ms.On("GetUsernamesByIDs", ctx, []uint{3}).Return(nil, errBatchLookup)
 
-	got, err := c.getOwnedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{})
+	got, err := c.getOwnedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{}, true)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, 1, got[0].ShareCount)

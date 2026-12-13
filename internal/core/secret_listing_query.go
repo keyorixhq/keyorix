@@ -167,7 +167,9 @@ func (c *KeyorixCore) ListSecretsInScopeWithSharingInfo(ctx context.Context, use
 	// already-paginated base set above — never to replace it or its
 	// pagination, which reflects the full role-visible scope, not just the
 	// owned/ACL/shared subset.
-	owned, err := c.getOwnedSecretsWithSharingInfo(ctx, userID, filter)
+	// The owned rows only decorate here and are never added to the listing, so a share
+	// elevation among them is not audited as a list read (auditElevations=false).
+	owned, err := c.getOwnedSecretsWithSharingInfo(ctx, userID, filter, false)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +284,7 @@ func (c *KeyorixCore) ListSecretsWithSharingInfo(ctx context.Context, userID uin
 	var ownedSecrets []*models.SecretWithSharingInfo
 	if !filter.ShowSharedOnly {
 		var err error
-		ownedSecrets, err = c.getOwnedSecretsWithSharingInfo(ctx, userID, filter)
+		ownedSecrets, err = c.getOwnedSecretsWithSharingInfo(ctx, userID, filter, true)
 		if err != nil {
 			return nil, err
 		}
@@ -400,7 +402,9 @@ func (c *KeyorixCore) ListSecretsWithSharingInfo(ctx context.Context, userID uin
 }
 
 // getOwnedSecretsWithSharingInfo retrieves secrets owned by the user with sharing information.
-func (c *KeyorixCore) getOwnedSecretsWithSharingInfo(ctx context.Context, userID uint, filter *models.SecretListFilter) ([]*models.SecretWithSharingInfo, error) {
+// auditElevations says whether the rows are listed to the caller (true) or only decorate
+// another listing (false); only the former writes the share-elevation summary.
+func (c *KeyorixCore) getOwnedSecretsWithSharingInfo(ctx context.Context, userID uint, filter *models.SecretListFilter, auditElevations bool) ([]*models.SecretWithSharingInfo, error) {
 	storageFilter := c.convertToStorageFilter(filter)
 
 	// Resolve the user first — fail closed for an unknown/zero principal (e.g. a
@@ -427,7 +431,7 @@ func (c *KeyorixCore) getOwnedSecretsWithSharingInfo(ctx context.Context, userID
 	// by a role removal or expiry (only RemoveProjectMember clears the OwnerID tag) kept
 	// listing every secret they once created while GET refused them. A failed membership
 	// or decision read fails the listing.
-	secrets, err = c.filterOwnedByReadDecision(ctx, userID, secrets)
+	secrets, err = c.filterOwnedByReadDecision(ctx, userID, secrets, auditElevations)
 	if err != nil {
 		return nil, err
 	}
@@ -490,8 +494,9 @@ func (c *KeyorixCore) getOwnedSecretsWithSharingInfo(ctx context.Context, userID
 // permission, share or ACL on the row cannot read it and must not see it listed. Every
 // owned row therefore goes through AuthorizeSecretsBatch, the batch form of that
 // decision; the project-membership rule of the share and ACL terms is applied inside it.
-// A share-made grant is audited once for the call, as groupSharedSecretRows does.
-func (c *KeyorixCore) filterOwnedByReadDecision(ctx context.Context, userID uint, secrets []*models.SecretNode) ([]*models.SecretNode, error) {
+// A share-made grant is audited once for the call, as groupSharedSecretRows does, when
+// auditElevations is set (the rows are listed, not only used to decorate another listing).
+func (c *KeyorixCore) filterOwnedByReadDecision(ctx context.Context, userID uint, secrets []*models.SecretNode, auditElevations bool) ([]*models.SecretNode, error) {
 	if len(secrets) == 0 {
 		return secrets, nil
 	}
@@ -505,7 +510,9 @@ func (c *KeyorixCore) filterOwnedByReadDecision(ctx context.Context, userID uint
 		}
 		maps.Copy(allowed, got)
 	}
-	c.writeShareListElevationSummary(ctx, userID, secretListElevationAction, permSecretsRead, rec)
+	if auditElevations {
+		c.writeShareListElevationSummary(ctx, userID, secretListElevationAction, permSecretsRead, rec)
+	}
 	out := make([]*models.SecretNode, 0, len(secrets))
 	for _, sec := range secrets {
 		if allowed[sec.ID] {

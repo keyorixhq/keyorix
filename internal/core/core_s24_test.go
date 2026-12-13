@@ -96,8 +96,6 @@ func TestHealthCheck_StorageError(t *testing.T) {
 func TestListActiveSecrets_Empty(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
-	ms.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
-	allowOwnedReads(ms)
 	ms.On("ListSecrets", mock.Anything, mock.Anything).Return(nil, int64(0), nil)
 	c := NewKeyorixCore(ms)
 	secrets := c.ListActiveSecrets(context.Background())
@@ -108,8 +106,6 @@ func TestListActiveSecrets_NonEmpty(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
 	nodes := []*models.SecretNode{{ID: 1, Name: "s1"}, {ID: 2, Name: "s2"}}
-	ms.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
-	allowOwnedReads(ms)
 	ms.On("ListSecrets", mock.Anything, mock.Anything).Return(nodes, int64(2), nil)
 	c := NewKeyorixCore(ms)
 	secrets := c.ListActiveSecrets(context.Background())
@@ -119,8 +115,6 @@ func TestListActiveSecrets_NonEmpty(t *testing.T) {
 func TestListActiveSecrets_ErrorReturnsNil(t *testing.T) {
 	t.Parallel()
 	ms := new(MockStorage)
-	ms.On("ProjectMembershipsAmong", mock.Anything, mock.Anything, mock.Anything).Return(map[uint]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}, nil).Maybe()
-	allowOwnedReads(ms)
 	ms.On("ListSecrets", mock.Anything, mock.Anything).Return(nil, int64(0), errors.New("boom"))
 	c := NewKeyorixCore(ms)
 	secrets := c.ListActiveSecrets(context.Background())

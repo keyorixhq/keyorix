@@ -13,7 +13,8 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// LIST-VS-GET oracle. The contract it checks is ADR "list vs readable":
+// LIST-VS-GET oracle. The contract it checks is INV-CORE-46 corollary (e)
+// (internal/core/INVARIANTS.md; known gaps #5286, #5287, #5288):
 //
 //  1. Safety: a secret in a user's list is one GET allows them to read. The one named
 //     exception is a secret the user holds a write ACL on (listed so a writer can find
