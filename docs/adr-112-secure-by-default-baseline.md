@@ -1027,7 +1027,9 @@ within the write path's bound.
    last grant deleted) commit together with their audit rows or not at all. The
    caller is told that the audit log is unavailable and that nothing changed.
    The reason: someone who can stall the audit log must not gain access that
-   leaves no record.
+   leaves no record. The one exception is the act-then-row exemption under
+   rule 10 (`admin init`, `admin migrate`, the restore commit): there the row
+   follows the action, and a refused row still fails the command.
 
 2. **Narrowing is never blocked.** A revoke, removal, suspension, lock, expiry,
    deletion, deactivation or logout commits, and its audit row is owed: a durable
@@ -1083,7 +1085,9 @@ within the write path's bound.
 
 8. **Nothing is disclosed before its audit row is committed.** This restates the
    audit-before-disclosure baseline for secret values and exports and extends it
-   to a value fetched through a Connect connector.
+   to a value fetched through a Connect connector. The act-then-row exemption
+   under rule 10 covers an offline admin export only where no audit chain
+   exists yet to hold its row.
 
 9. **Automatic narrowing actions follow rule 2.** Expiry, the failed-login lock,
    reuse detection and a cascade revoke have no caller to tell, so their only safe
@@ -1092,6 +1096,24 @@ within the write path's bound.
 
 10. **No audit result is discarded without a named exemption, and the check also
     sees commits made inside helpers.**
+
+    **Named exemption: act-then-row.** A few offline `keyorix-server admin`
+    commands cannot write their row before they act, because the chain or the
+    schema that would hold the row does not exist until the action has run:
+    `admin init`, including the certificates and keys it writes (it creates the
+    chain); `admin migrate` (its audit write opens the storage, and that open is
+    the migration); the commit of `admin restore` and `--recover` (the restored
+    chain replaces the old one only at the commit); and any audited admin
+    command on a deployment with no audit chain yet (`runAuditedAdminAction`'s
+    no-chain branch, ATOMIC-OWED-1, where writing first would create an empty
+    database behind a command that then refuses). For these the action comes
+    first and the row is written strictly afterwards (`auditAdminAction`). The
+    result is not discarded: a refused row exits non-zero, a re-run records it,
+    and the restore keeps its journal, so the server refuses to start until
+    the row is written. This is the only exception to the row-first order of
+    rules 1 and 8. The commands and their tests are listed in
+    `INV-ADMIN-audit-outage-changes-nothing`
+    ([server/admin/INVARIANTS.d](../server/admin/INVARIANTS.d/INV-ADMIN-audit-outage-changes-nothing.md)).
 
 ### Consequences
 

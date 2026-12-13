@@ -9,7 +9,8 @@
   action appends `<event>_failed`. `admin init` and `admin migrate` write theirs strictly after
   the action (`auditAdminAction`; neither can come first: init runs before the chain exists, and
   migrate's audit write opens the storage whose open is the migration), so an outage exits
-  non-zero and a re-run records it. `admin restore` and `--recover` keep the restore journal
+  non-zero and a re-run records it. These, the restore commit below and `runAuditedAdminAction`
+  without an audit chain are ADR-112 Amendment 9's named act-then-row exemption (rule 10). `admin restore` and `--recover` keep the restore journal
   (the server refuses to start) until `admin.restore_completed`, `admin.restore_rollback_override`
   and `admin.restore_recovered` are written. `recover-admin` writes `admin.recover_admin` in its reset
   transaction, as `reset-mfa` writes `admin.reset_mfa`, so an outage resets nothing and no
