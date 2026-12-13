@@ -4,8 +4,9 @@
 // of the per-account budget than the same burst at /auth/login does
 // (TestConcurrency_LoginLockout_NoLostIncrements). verifyCurrentPassword feeds
 // recordFailedLogin; these tests assert the account ends locked exactly once
-// (lockout count 1, one account.locked event), that no failure was diverted to the
-// in-memory fallback, and that the locked account refuses the right password.
+// (lockout count 1, one account.locked event) and that the locked account refuses
+// the right password. On the production DSN shape they also assert that no failure
+// was diverted to the in-memory fallback.
 //
 // What each variant proves, and what it does not. recordFailedLogin's
 // read-increment-write is serialised by two layers on SQLite: the user's
@@ -18,14 +19,17 @@
 //     removed (10 of 10 runs), so it guards the end-to-end budget on the shape SQLite
 //     deployments run and does NOT prove the mutex.
 //   - TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce_DeferredTx drops
-//     _txlock=immediate (SQLite's default deferred BEGIN, no writer lock up front),
-//     so the shard mutex is the only in-process serialisation. With the mutex removed
-//     it went red in 7 of 10 runs, and only on its fallback assertion: SQLite refuses
-//     the write of a transaction whose read snapshot went stale, so an increment is
-//     never silently lost there; the loser's failure instead falls back to memory
-//     (auth_budget.go). A lost increment in the stored count is therefore NOT what
-//     this variant detects, and it is not a deterministic detector (3 of 10 runs
-//     stayed green). It does not model Postgres or a second replica.
+//     _txlock=immediate (SQLite's default deferred BEGIN, no writer lock up front).
+//     It proves the lockout count, the single lock event and the refusal under that
+//     shape. It does not assert an empty fallback: a commit outside the shard mutex
+//     (an audit insert, say) can leave a deferred transaction's read snapshot stale,
+//     and its write then gets SQLITE_BUSY at once (busy_timeout does not apply), so
+//     a failure lands in the in-memory fallback (auth_budget.go) even with the mutex
+//     in place. It is therefore not a detector for the mutex, and it does not model
+//     Postgres or a second replica.
+//   - TestRecordFailedLogin_SerialisedByShardMutex is the detector for the mutex:
+//     with the user's shard held by the test, a wrong guess must not return until
+//     the shard is released. Without the mutex the call returns at once.
 package core
 
 import (
@@ -84,9 +88,10 @@ func TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce(t *testing.T) {
 	assertConcurrentWrongGuessesLockExactlyOnce(t, true)
 }
 
-// The same burst with _txlock=immediate dropped, so the loginFailureLock shard
-// mutex is the only thing serialising recordFailedLogin's read-increment-write:
-// the variant that goes red when the mutex stops working.
+// The same burst with _txlock=immediate dropped, so SQLite takes no writer lock at
+// BEGIN. Proves the lockout count, the single lock event and the refusal on that
+// shape; the shard mutex itself is proven by
+// TestRecordFailedLogin_SerialisedByShardMutex (see the file header).
 func TestCurrentPassword_ConcurrentWrongGuessesLockExactlyOnce_DeferredTx(t *testing.T) {
 	t.Parallel()
 	assertConcurrentWrongGuessesLockExactlyOnce(t, false)
@@ -123,18 +128,13 @@ func assertConcurrentWrongGuessesLockExactlyOnce(t *testing.T, txlockImmediate b
 			assert.Equal(t, 1, u.LoginLockoutCount, "one burst locks exactly once (no lost increment, no re-trip of the backoff)")
 			assert.Equal(t, 0, u.FailedLoginAttempts, "the window counter resets when the lock trips")
 
-			fallback := c.authBudgetFallback(accountLockoutBudget).size()
 			if txlockImmediate {
-				assert.Zero(t, fallback,
+				assert.Zero(t, c.authBudgetFallback(accountLockoutBudget).size(),
 					"every failure must be written to the account's lockout columns: a deferred write that lost the race and fell back to memory means nothing serialised the writers")
-			} else {
-				// A deferred BEGIN that read before it wrote gets SQLITE_BUSY at once on a
-				// stale snapshot (busy_timeout does not apply), so some of the attackers
-				// legitimately land in the in-memory fallback. What this variant proves is
-				// the lockout count, the single lock event and the refusal below, not that
-				// every write reached the columns.
-				assert.LessOrEqual(t, fallback, attackers, "the fallback can hold at most one entry per attacker")
 			}
+			// No fallback assertion on the deferred shape: a stale snapshot can send a
+			// failure to the in-memory fallback even with the shard mutex held (file
+			// header), and the fallback's size counts keys, not attempts.
 
 			var lockEvents int64
 			require.NoError(t, db.Model(&models.AuditEvent{}).
@@ -143,6 +143,53 @@ func assertConcurrentWrongGuessesLockExactlyOnce(t *testing.T, txlockImmediate b
 
 			require.ErrorIs(t, op.call(c, curPwOld), ErrIncorrectCurrentPassword, "the locked account refuses the right password too")
 			assert.False(t, op.changed(t, db), "nothing may change while the account is locked")
+		})
+	}
+}
+
+// recordFailedLogin holds the user's loginFailureLock shard across the
+// failed-login counter transaction. With the shard held by the test, a wrong guess
+// must stay blocked; once released it is refused and counted exactly once. Without
+// the mutex the call would return in milliseconds and this goes red. Deterministic
+// in the safe direction: a slow machine can only keep the call blocked longer.
+func TestRecordFailedLogin_SerialisedByShardMutex(t *testing.T) {
+	t.Parallel()
+	for _, op := range currentPasswordOps {
+		t.Run(op.name, func(t *testing.T) {
+			t.Parallel()
+			c, db := newConcurrentCurrentPasswordCore(t, false)
+
+			mu := c.loginFailureLock(1)
+			mu.Lock()
+			locked := true
+			defer func() {
+				if locked {
+					mu.Unlock()
+				}
+			}()
+
+			done := make(chan error, 1)
+			go func() { done <- op.call(c, "wrong-guess") }()
+
+			select {
+			case err := <-done:
+				t.Fatalf("a wrong guess returned (%v) while its user's loginFailureLock shard was held: recordFailedLogin is not serialised by the shard mutex", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+
+			mu.Unlock()
+			locked = false
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, ErrIncorrectCurrentPassword, "the wrong guess is refused once the shard is free")
+			case <-time.After(30 * time.Second):
+				t.Fatal("the wrong guess did not return after the shard was released")
+			}
+
+			var u models.User
+			require.NoError(t, db.First(&u, 1).Error)
+			assert.Equal(t, 1, u.FailedLoginAttempts, "the failure is written to the account's lockout columns exactly once")
+			assert.Zero(t, c.authBudgetFallback(accountLockoutBudget).size(), "an uncontended failure is not diverted to the in-memory fallback")
 		})
 	}
 }

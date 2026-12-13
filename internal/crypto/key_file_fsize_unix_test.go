@@ -55,11 +55,11 @@ func TestFirstRunKeyFile_TornWriteNextStartRecovers(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			kf := tornWriteProviders()[kind]
 			dir := t.TempDir()
-			// The child must write nothing but the key file under the 7-byte limit
-			// (and print its verdict to stdout): no test log file, no coverage
-			// counters, even when this run is itself a -cover or queue run.
-			cmd := exec.Command(os.Args[0], "-test.run=^TestFirstRunKeyFile_TornWriteNextStartRecovers$", "-test.count=1", "-test.testlogfile=")
-			cmd.Env = append(os.Environ(), envFsizeChildDir+"="+dir, envFsizeChildKind+"="+kind, "GOCOVERDIR=")
+			// No -test.v: the child prints its verdict to stdout with fmt.Println
+			// (tornFirstWriteChild). Files a -cover child writes at exit (it falls
+			// back to a temp coverage dir) come after the 7-byte limit is restored.
+			cmd := exec.Command(os.Args[0], "-test.run=^TestFirstRunKeyFile_TornWriteNextStartRecovers$", "-test.count=1")
+			cmd.Env = append(os.Environ(), envFsizeChildDir+"="+dir, envFsizeChildKind+"="+kind)
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(out), "first start refused:") {
 				t.Fatalf("child: %v\n%s", err, out)
