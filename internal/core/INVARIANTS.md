@@ -545,11 +545,18 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   (e) every listed secret row is one GET reads: it passes the route gate
   (`AuthorizeSecretAction`, which has no owner term, so ownership alone lists nothing) and
   the core read, except a secret on which the caller holds only a write ACL; a direct share
-  whose stored level is not read or write is not listed. Known and tracked, not covered:
-  expired secrets and `include_deleted=true` (#5286), the `?project_id` branch not listing
-  shares (#5287), gRPC `ListSecrets` requiring `secrets.read` at scope (#5288). Guard:
-  `authz_list_vs_get_oracle_test.go` (`TestListVsGet_OracleOverShareBatchWorld` over every
-  listed row, `TestListVsGet_CheckerPlants` showing the checker fires).
+  whose stored level is not read or write is not listed. A soft-deleted secret is never
+  listed (the recycle bin is its only list; `include_deleted` is refused, #5286). A scoped
+  list (`?project_id`, `environment_id`) carries only rows in the scope and at least what
+  the unscoped list shows there, shares and narrower role scopes included (#5287). gRPC
+  `ListSecrets` decides through `ListReadableSecrets` like HTTP, with no scope precondition
+  for a human caller (#5288). A group-share bound degrades the list to `Truncated` rather
+  than refusing it; a cut list is a subset of the full one (#5289). Known, not covered:
+  expired secrets. Guard: `authz_list_vs_get_oracle_test.go`
+  (`TestListVsGet_OracleOverShareBatchWorld` over every listed row of the unscoped, scoped
+  and bounded surfaces, `TestListVsGet_CheckerPlants` showing the checker fires) and its
+  gRPC surface `server/grpc/services/authz_list_vs_get_grpc_test.go`
+  (`TestListVsGet_GRPCSurface`).
   `TestCTAReview_InviteMemberOpenMode_vs_Revoke_CrossReplicaPostgres` (pg-gated),
   plus `FuzzCrossReplicaInvariants`' invariant 6 (`g4OrphanedMembershipGrants`,
   pg-gated). That oracle fires on a (project, user) pair that has a `revoked`
