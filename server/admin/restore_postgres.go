@@ -107,24 +107,29 @@ func refuseNonEmptyPostgresTarget(cfg *config.Config) error {
 
 // postgresAuditEventCount is readExistingDatabaseAuditEventCount's Postgres
 // equivalent: MAX(id) from audit_events in the TARGET Postgres database, 0
-// if the table doesn't exist yet (a fresh/pre-migration database) or the
-// database can't be reached at all (nothing to compare against yet).
+// if the table doesn't exist yet (a fresh/pre-migration database). It is the
+// head id, not a row count, on purpose: the rollback check compares it with
+// the archive's MAX(id) and the signed HeadIDs and becomes the rollback
+// override's audit id floor; after a retention purge COUNT(*) is far below
+// the head, so that floor would drop and new rows could take ids of events
+// the rollback lost, and the reported reference would be wrong (NOV-3 P02). A target it cannot open is an error: the restore is about to
+// write into that database, so "unreachable" is not "nothing to compare".
 func postgresAuditEventCount(cfg *config.Config) (int64, error) {
 	db, err := postgresOpenSQL(cfg)
 	if err != nil {
-		return 0, nil //nolint:nilerr // unreachable target has nothing to compare against, same as SQLite's os.IsNotExist case
+		return 0, fmt.Errorf("read the audit head of the target Postgres database: %w", err)
 	}
 	defer db.Close() //nolint:errcheck
 
-	var count sql.NullInt64
-	err = db.QueryRow("SELECT MAX(id) FROM audit_events").Scan(&count)
+	var head sql.NullInt64
+	err = db.QueryRow("SELECT MAX(id) FROM audit_events").Scan(&head)
 	if err != nil {
 		if isPostgresUndefinedTable(err) {
 			return 0, nil
 		}
-		return 0, fmt.Errorf("read audit_events count from target Postgres database: %w", err)
+		return 0, fmt.Errorf("read the audit head of the target Postgres database: %w", err)
 	}
-	return count.Int64, nil
+	return head.Int64, nil
 }
 
 // postgresAuditEventsNewerThan is destinationEventsNewerThan's Postgres
@@ -132,7 +137,7 @@ func postgresAuditEventCount(cfg *config.Config) (int64, error) {
 func postgresAuditEventsNewerThan(cfg *config.Config, archiveHead int64) (int64, error) {
 	db, err := postgresOpenSQL(cfg)
 	if err != nil {
-		return 0, nil //nolint:nilerr // unreachable target has nothing newer, same reasoning as postgresAuditEventCount
+		return 0, fmt.Errorf("count newer audit events in target Postgres database: %w", err)
 	}
 	defer db.Close() //nolint:errcheck
 
