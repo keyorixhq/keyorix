@@ -391,7 +391,7 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 // goneJustified reports whether a served exchange can legitimately make the fetcher
 // answer ErrUpstreamGone: a 403 (revoked, unchanged by INV-KSYNC-gone-only-on-server-reason),
 // a 404 whose delivered body is a JSON object with details.reason == "secret_not_found"
-// (decoded here by an independent strict decoder, not the fetcher's), or a delivered 200
+// (decoded here by an independent strict decoder, not the fetcher's), or a delivered 2xx
 // environment list that does not contain the environment. A 404 with any other body is not
 // a justification: that is the oracle. It does not judge a 403 or the environment case.
 func goneJustified(h *hostile.Harness) bool {
@@ -409,11 +409,16 @@ func goneJustified(h *hostile.Harness) bool {
 				if json.Unmarshal(rec.Seen, &d) == nil && d.Details.Reason == "secret_not_found" {
 					return true
 				}
-			case 200:
-				if r == "envs" {
-					if _, ok := strictFetchEnv(rec.Seen, "prod"); !ok {
-						return true
-					}
+				// duplicate member names: no single correct reading (RFC 8259)
+				if hostile.HasDuplicateKeys(rec.Seen) {
+					return true
+				}
+			}
+			// The fetcher accepts any 2xx (HK-FETCHER-ANY-2XX), so a delivered
+			// environment list without the environment justifies it at 202 as at 200.
+			if r == "envs" && rec.Status >= 200 && rec.Status <= 299 {
+				if _, ok := strictFetchEnv(rec.Seen, "prod"); !ok || hostile.HasDuplicateKeys(rec.Seen) {
+					return true
 				}
 			}
 		}
