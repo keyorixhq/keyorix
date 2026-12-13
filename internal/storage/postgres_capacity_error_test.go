@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -170,16 +171,37 @@ func TestTooManyClientsMessage_NamesTheNumbersAndBothFixes(t *testing.T) {
 	}
 }
 
+var capacityRoleCounter atomic.Int64
+
 // TestCapacityConnector_RealServerRefusal (pg-gated) makes a real Postgres answer
-// 53300: a database with CONNECTION LIMIT 2 refuses the third connection.
+// 53300: a dedicated login role with CONNECTION LIMIT 1 refuses its second
+// connection. The refusal comes from the role's own limit, so it does not depend
+// on the server's max_connections or on how many slots other tests hold. The role
+// is created NOSUPERUSER on purpose: PostgreSQL exempts superusers from
+// CONNECTION LIMIT, and the CI server's DSN user is one.
 func TestCapacityConnector_RealServerRefusal(t *testing.T) {
 	base := pgTestDSN(t)
 	dsn := pgIsolatedDatabaseDSN(t, base)
 	cc, err := pgx.ParseConfig(dsn)
 	require.NoError(t, err)
 	admin := pgRawOpen(t, base)
-	require.NoError(t, admin.Exec(fmt.Sprintf("ALTER DATABASE %s CONNECTION LIMIT 2", cc.Database)).Error)
 
+	role := fmt.Sprintf("cap_limit_%d_%d", os.Getpid(), capacityRoleCounter.Add(1))
+	password := fmt.Sprintf("pw%d%d", time.Now().UnixNano(), os.Getpid())
+	roleIdent := pgx.Identifier{role}.Sanitize()
+	require.NoError(t, admin.Exec(fmt.Sprintf(
+		"CREATE ROLE %s LOGIN NOSUPERUSER CONNECTION LIMIT 1 PASSWORD '%s'", roleIdent, password)).Error)
+	// registered before the pool's cleanups, so it runs after they closed every connection
+	t.Cleanup(func() {
+		cleaner := pgRawOpen(t, base)
+		_ = cleaner.Exec("DROP ROLE IF EXISTS " + roleIdent).Error
+	})
+	var isSuper bool
+	require.NoError(t, admin.Raw("SELECT rolsuper FROM pg_roles WHERE rolname = ?", role).Scan(&isSuper).Error)
+	require.False(t, isSuper, "a superuser is exempt from CONNECTION LIMIT, the test would prove nothing")
+
+	cc.User = role
+	cc.Password = password
 	db := openClassifiedSQLDB(*cc)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -191,13 +213,13 @@ func TestCapacityConnector_RealServerRefusal(t *testing.T) {
 			_ = c.Close()
 		}
 	})
-	for i := range 2 {
-		c, err := db.Conn(ctx)
-		require.NoError(t, err, "connection %d of 2 fits the limit", i+1)
-		held = append(held, c)
-	}
+	first, err := db.Conn(ctx)
+	require.NoError(t, err, "the first connection fits CONNECTION LIMIT 1")
+	held = append(held, first)
+	// the first connection is held open (not returned to the pool), so the pool must
+	// dial a second one, which the server has to refuse
 	_, err = db.Conn(ctx)
-	require.Error(t, err, "the third connection exceeds CONNECTION LIMIT 2")
+	require.Error(t, err, "the second connection exceeds the role's CONNECTION LIMIT 1")
 	assert.ErrorIs(t, err, ErrPostgresTooManyClients)
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	require.True(t, ok)
