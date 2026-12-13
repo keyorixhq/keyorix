@@ -7,6 +7,8 @@ package gcpsource
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -30,6 +32,11 @@ import (
 // cap at all. GCP Secret Manager's documented maximum secret payload is 64 KiB; 1 MiB leaves
 // generous headroom for protocol/gRPC framing overhead.
 const gcpMaxRecvMsgSize = 1 << 20 // 1 MiB
+
+// maxListedSecrets bounds how many secrets List will take from the list iterator. The iterator
+// follows the server's page tokens by itself, so a hostile or broken endpoint could otherwise
+// keep it paging forever; 500,000 is Secret Manager's own per-project secret quota.
+const maxListedSecrets = 500_000
 
 // Config holds every GCP Secret Manager setting a Client needs. Credentials always come from
 // Application Default Credentials (ADC) / the workload identity — never a Keyorix config field
@@ -125,13 +132,34 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 	var entries []cloudentry.Entry
 	var skipped []cloudentry.Skipped
 	it := cl.ListSecrets(ctx, &secretmanagerpb.ListSecretsRequest{Parent: "projects/" + c.cfg.ProjectID})
-	for {
+	// The page token the iterator holds for the next page changes once per page. The real
+	// iterator exposes it through PageInfo; only digests are kept, and a token is never put
+	// into an error. A token that comes back after the iterator moved on is a loop.
+	pager, _ := it.(interface{ PageInfo() *iterator.PageInfo })
+	var lastToken string
+	seenTokens := make(map[[sha256.Size]byte]struct{})
+	for listed := 0; ; {
 		secret, err := it.Next()
 		if err == iterator.Done {
 			break
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("gcp-secret-manager: list secrets: %w", err)
+		}
+		if listed++; listed > maxListedSecrets {
+			return nil, nil, fmt.Errorf("gcp-secret-manager: list secrets: more than %d secrets listed; refusing to follow the pagination chain further", maxListedSecrets)
+		}
+		if pager != nil {
+			if pi := pager.PageInfo(); pi != nil && pi.Token != lastToken {
+				lastToken = pi.Token
+				if lastToken != "" {
+					digest := sha256.Sum256([]byte(lastToken))
+					if _, dup := seenTokens[digest]; dup {
+						return nil, nil, errors.New("gcp-secret-manager: list secrets: the server repeated a page token; refusing to loop")
+					}
+					seenTokens[digest] = struct{}{}
+				}
+			}
 		}
 		name := gcpShortName(secret.GetName())
 		if name == "" {
