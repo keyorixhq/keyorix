@@ -217,7 +217,7 @@ func (c *KeyorixCore) CreateRiskException(ctx context.Context, actorID uint, act
 		var cerr error
 		created, cerr = tx.CreateRiskException(ctx, &models.RiskException{
 			Title: title, Category: category, Reference: reference, Justification: justification,
-			CreatedBy: actorID, CreatedAt: c.now(), ExpiresAt: expiresAt,
+			CreatedBy: actorID, CreatedAt: c.now().UTC(), ExpiresAt: expiresAt,
 		})
 		if cerr != nil {
 			return cerr

@@ -166,6 +166,7 @@ for id in "${ids[@]}"; do
 		bad=$((bad + 1))
 		continue
 	fi
+	! oh_markers_generic "$OH_MARKERS" "${OH_TARGET:-}" || log "$id: WARN MARKERS is a generic failure banner (\"$OH_MARKERS\"): a failing plant run only proves the run failed, not that the plant tripped its check; narrow it (scripts/fuzzing/oracle-health/generic-markers-exempt.d/README.md)"
 	t0=$SECONDS
 	control=NA planted=SKIP verdict="" why=""
 

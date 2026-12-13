@@ -1,13 +1,12 @@
 diff --git a/internal/rotation/quote/quote.go b/internal/rotation/quote/quote.go
-index c952391a2c..de9fa4d0d9 100644
+index 4e98e7f75..3ee88acf8 100644
 --- a/internal/rotation/quote/quote.go
 +++ b/internal/rotation/quote/quote.go
-@@ -107,7 +107,7 @@ func ValidateAzureRef(name, ref string, allowedRefs []string) error {
- 	if ref == "" {
- 		return fmt.Errorf("azure-app: application object id (ref) is required")
+@@ -95,6 +95,7 @@ func PrefixAllowed(allowed []string, ref string) bool {
+ // hyphens. Any other byte (including non-ASCII, whitespace, control characters, dots
+ // and the path/query metacharacters) fails.
+ func isBareGUID(s string) bool {
++	s, _, _ = strings.Cut(s, "#")
+ 	if len(s) != 36 {
+ 		return false
  	}
--	if strings.ContainsAny(ref, "/?#%") {
-+	if strings.ContainsAny(ref, "/?%") {
- 		return fmt.Errorf("azure-app: invalid application object id %q (must be a bare GUID)", ref)
- 	}
- 	if len(allowedRefs) == 0 {

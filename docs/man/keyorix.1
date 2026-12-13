@@ -680,6 +680,9 @@ keyorix bundle import update\-1.4.0.bundle \-\-dest /var/lib/keyorix/updates \-\
 .PP
 Flags:
 .TP
+\fB\-\-allow\-older\-bundle\fR
+import a bundle whose version is older than this CLI's own version (refused otherwise as a possible replay of an old signed release); the override is printed in the command output. No other flag, state reset or new \-\-dest lifts this check
+.TP
 \fB\-\-deployment\-id\fR \fIstring\fR
 this deployment's configured license.deployment_id, if the license is deployment\-bound
 .TP
@@ -687,7 +690,7 @@ this deployment's configured license.deployment_id, if the license is deployment
 directory to stage verified artifacts into (required)
 .TP
 \fB\-\-force\fR
-proceed without \-\-installed\-version on a first import into \-\-dest (dangerous \-\- skips the no\-downgrade / anti\-skip check)
+proceed without \-\-installed\-version on a first import into \-\-dest (dangerous \-\- skips the no\-downgrade / anti\-skip check; the replay floor still applies, see \-\-allow\-older\-bundle)
 .TP
 \fB\-\-installed\-version\fR \fIstring\fR
 currently\-installed version, to enforce no\-downgrade / min\-upgrade\-from (required on a first import into \-\-dest, unless \-\-force)

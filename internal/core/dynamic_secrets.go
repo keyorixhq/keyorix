@@ -186,6 +186,10 @@ func (c *KeyorixCore) CreateDynamicSecretConfig(ctx context.Context, req *Create
 	if err := dsn.CheckLocalFileOptions(req.BackendType, req.AdminDSN); err != nil {
 		return nil, err
 	}
+	// A postgres/mysql admin_dsn with no host can never connect (DSN-SAVE-TAILS-2).
+	if err := dsn.CheckNamesHost(req.BackendType, req.AdminDSN); err != nil {
+		return nil, validationError(err)
+	}
 	// #4374: a postgres/mysql admin_dsn whose connection does not verify the server
 	// certificate is refused unless the operator allowed insecure transport.
 	transportWeakness, err := c.checkAdminDSNTransportOnSave(req.BackendType, req.AdminDSN)

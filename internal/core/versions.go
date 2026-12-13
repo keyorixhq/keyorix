@@ -229,7 +229,7 @@ func (c *KeyorixCore) enforceSecretReadGuardsWith(ctx context.Context, secret *m
 	if err := c.checkRestrictedSecretReadApproval(ctx, secret, userID); err != nil {
 		return err
 	}
-	return checkSecretAccessScheduleWith(ctx, secret.ID, loadSchedule)
+	return checkSecretAccessScheduleWith(ctx, secret.ID, loadSchedule, now)
 }
 
 // getSecretValueForUser is GetSecretValue's real body, plus the classification
@@ -358,10 +358,10 @@ func (c *KeyorixCore) GetSecretForRead(ctx context.Context, id, userID uint, wit
 		return nil, err
 	}
 	var state *storage.SecretScheduleAndLatestVersion
-	if err := checkSecretAccessScheduleWith(ctx, id, c.scheduleAndVersionLoader(&state)); err != nil {
+	if err := checkSecretAccessScheduleWith(ctx, id, c.scheduleAndVersionLoader(&state), c.now()); err != nil {
 		return nil, err
 	}
-	if secret, err = unexpiredSecret(secret); err != nil {
+	if secret, err = c.unexpiredSecret(secret); err != nil {
 		return nil, err
 	}
 	return &ReadPermittedSecret{secret: secret, userID: userID, state: state}, nil

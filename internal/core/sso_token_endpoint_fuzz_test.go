@@ -64,6 +64,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/quirks"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -169,21 +170,13 @@ func ssoFuzzForm(id string) []byte {
 }
 
 // ssoSameToken reports whether got is the signed token: the same string, or the
-// same header, payload and signature bytes. A base64url signature has unused
-// trailing bits (86 characters for a 64-byte ES256 signature carry 4 spare bits),
-// which a non-strict decoder ignores, so another spelling of the same signature
-// verifies. That is no forgery: the signature bytes and every claim are unchanged.
+// same token with the spare trailing bits of its signature spelled differently
+// (quirks entry JWT-BASE64URL-SPARE-BITS, KFZ-2026-174: golang-jwt's default
+// parser ignores them, so another spelling of the same signature verifies; no
+// forgery, the signature bytes and every claim are unchanged). Anything else,
+// including a line break the base64 decoder would skip, is a foreign token.
 func ssoSameToken(got, token string) bool {
-	if got == token {
-		return true
-	}
-	g, w := strings.Split(got, "."), strings.Split(token, ".")
-	if len(g) != 3 || len(w) != 3 || g[0] != w[0] || g[1] != w[1] {
-		return false
-	}
-	gs, err1 := base64.RawURLEncoding.DecodeString(g[2])
-	ws, err2 := base64.RawURLEncoding.DecodeString(w[2])
-	return err1 == nil && err2 == nil && bytes.Equal(gs, ws)
+	return got == token || quirks.JWTSignatureSpareBitsRespelling(got, token)
 }
 
 // ssoBodyCarries reports whether body carries token: as raw bytes, as a
@@ -457,6 +450,10 @@ func TestSSOBodyCarries_NonCanonicalSignature(t *testing.T) {
 		"form, payload changed":     {ssoFuzzForm(flipPayload), false},
 		"json, payload changed":     {ssoFuzzJSON(flipPayload), false},
 		"form, token cut short":     {ssoFuzzForm(valid[:len(valid)-2]), false},
+		// encoding/base64 skips CR and LF, so a lenient comparison reads these as the
+		// same signature bytes; they are a different string and must stay foreign.
+		"form, line break in signature": {ssoFuzzForm(valid[:len(valid)-3] + "\n" + valid[len(valid)-3:]), false},
+		"json, line break in signature": {ssoFuzzJSON(valid[:len(valid)-3] + "\r\n" + valid[len(valid)-3:]), false},
 	} {
 		if got := ssoBodyCarries(c.body, valid); got != c.want {
 			t.Errorf("%s: ssoBodyCarries = %v, want %v", name, got, c.want)

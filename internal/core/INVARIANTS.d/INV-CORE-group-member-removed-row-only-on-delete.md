@@ -10,4 +10,4 @@
   (`TestRemoveUserFromGroup_NotAMember_NoRemovedRow`,
   `TestRemoveUserFromGroup_DeletedGroupMembership_StillRecorded`; SQLite and PostgreSQL).
   **Not covered**: the SCIM removals (`scim_groups.go`) write their own `scim.group_*`
-  rows and are not checked here.
+  rows (INV-CORE-scim-group-row-follows-effective-change).

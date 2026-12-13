@@ -168,6 +168,31 @@ func (ls *LocalStorage) RevokeMachineIdentityCredential(ctx context.Context, pro
 	return nil
 }
 
+// RevokeMachineIdentityCredentialsIssuedBy revokes every unrevoked credential a
+// machine issued with credential issuerID (F-042-1) and returns those rows.
+func (ls *LocalStorage) RevokeMachineIdentityCredentialsIssuedBy(ctx context.Context, issuerID uint) ([]*models.MachineIdentityCredential, error) {
+	// Core calls this on the transaction handle of the revocation it belongs to.
+	var rows []*models.MachineIdentityCredential
+	db := ls.db.WithContext(ctx)
+	if err := db.Where("issued_by_credential_id = ? AND revoked = ?", issuerID, false).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	ids := make([]uint, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	if err := db.Model(&models.MachineIdentityCredential{}).Where("id IN ?", ids).UpdateColumn("revoked", true).Error; err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+	}
+	for _, r := range rows {
+		r.Revoked = true
+	}
+	return rows, nil
+}
+
 // #1507: this UpdateColumn write bypasses model hooks (and GORM's NowFunc), so
 // it normalises usedAt, and the cutoff it compares against, to UTC itself
 // (SQLITE-UTC-NOWFUNC-1). Core passes c.now() (host zone, via

@@ -12,4 +12,5 @@
   `TestSSOReconcile_ConcurrentLoginsSameGroup_OneAddedRow`,
   `TestAddUserToGroup_AlreadyMember_NoSecondAddedRow`; SAML and OIDC on SQLite, SAML on
   PostgreSQL). **Not covered**: the SCIM membership writes (`scim_groups.go`) are a
-  separate path with their own `scim.group_*` rows.
+  separate path with their own `scim.group_*` rows
+  (INV-CORE-scim-group-row-follows-effective-change).

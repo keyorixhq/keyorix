@@ -504,9 +504,11 @@ func svCases() []svCase {
 			w.putSchedule(t, w.a.db, sec.ID, strconv.Itoa(d), 0, 24, "Pacific/Kiritimati")
 			return ""
 		}},
-		{name: "unknown timezone fails open", setup: func(t *testing.T, w *svWorld, sec *models.SecretNode, v1 string) string {
-			w.putSchedule(t, w.a.db, sec.ID, "*", 0, 0, "Mars/Olympus_Mons")
-			return v1
+		// An unevaluable schedule fails closed (ErrScheduleUnenforceable wraps ErrAccessOutsideSchedule),
+		// so every path answers with the same denial as a read outside the window.
+		{name: "unknown timezone fails closed", deny: "outside-schedule", setup: func(t *testing.T, w *svWorld, sec *models.SecretNode, v1 string) string {
+			w.putSchedule(t, w.a.db, sec.ID, "*", 0, 24, "Mars/Olympus_Mons")
+			return ""
 		}},
 		{name: "deleted secret", deny: "deleted-secret", setup: func(t *testing.T, w *svWorld, sec *models.SecretNode, v1 string) string {
 			require.NoError(t, w.a.c.DeleteSecret(context.Background(), sec.ID))

@@ -44,7 +44,8 @@ error CLASS (both nil / both error) between backends. One class is expected:
 |---|-------|-----------|------------------|
 | 8 | `pg-text-encoding-reject` | A payload containing an invalid UTF-8 byte sequence **or an embedded NUL (`0x00`)** makes a UTF8-encoded **PostgreSQL** server reject the bound string (`SQLSTATE 22021`, "invalid byte sequence for encoding UTF8"), while **SQLite** tolerates arbitrary bytes and returns a normal (empty) result. | PostgreSQL **fails closed** — it errors rather than returning rows, so tenant isolation is unaffected; the cross-tenant `assertOnlyProject` check runs unconditionally on both backends and still holds. Found by the GM1 fuzzer at payloads `0xd5` and `0x00`. Reachable from a live caller only via such a byte in a list filter/query param (percent-encoded); the observable effect is a 500 on PG vs 200 on SQLite — a minor robustness inconsistency, **not** a leak. |
 
-The error-class check excludes exactly this class by matching PostgreSQL's own
-error (`isPGTextEncodingReject`: the 22021 / "invalid byte sequence" message) —
-keyed on PG's error rather than guessed from the payload, since NUL is itself
-valid UTF-8. A NEW error-class divergence that is *not* this class still fails.
+The error-class check (`pgDivergenceExcused`) excludes exactly this class: PG
+refused with a structured `*pgconn.PgError` of SQLSTATE 22021 (never the message
+text) AND the payload is invalid for a PG text column per `sinkspec.PostgresText`
+(invalid UTF-8 or NUL). A NEW error-class divergence that is *not* this class still
+fails, including an invalid payload that drew a different PG error.

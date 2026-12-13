@@ -4,7 +4,7 @@
 // Gaps targeted:
 //   - WriteBundle:         tw.WriteHeader error (204), io.Copy error (208), f.Close error (212),
 //     tw.Close error (216), gz.Close error (219)
-//   - streamBundleComponents: non-regular tar entry (TypeDir skipped), tr.Next error
+//   - streamBundleComponents: non-regular tar entry (TypeDir refused), tr.Next error
 //   - streamComponent:    mkdirAllNoSymlink error, CreateTemp error,
 //     size-mismatch error branch (n != comp.Size)
 //   - mkdirAllNoSymlink:  non-dir existing path, stat-error default branch
@@ -58,13 +58,14 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 }
 
 // ---------------------------------------------------------------------------
-// streamBundleComponents – non-regular tar entry (TypeDir) should be skipped
+// streamBundleComponents – non-regular tar entry (TypeDir) is refused
 // ---------------------------------------------------------------------------
 
-// TestVerify_S25_TarDirEntrySkipped builds a bundle that contains a TypeDir
-// tar entry between the manifest/sig and the real component. The directory entry
-// must be silently skipped (not treated as a component mismatch).
-func TestVerify_S25_TarDirEntrySkipped(t *testing.T) {
+// TestVerify_S25_TarDirEntryRefused builds a bundle that contains a TypeDir
+// tar entry between the manifest/sig and the real component. The manifest pins
+// only regular files, so the directory entry is unsigned content and is refused
+// (F-16; the full entry-type matrix is TestVerify_NonRegularEntriesRefused).
+func TestVerify_S25_TarDirEntryRefused(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	dir := srcDirWith(t, map[string]string{"a": "x"})
@@ -88,7 +89,7 @@ func TestVerify_S25_TarDirEntrySkipped(t *testing.T) {
 	}
 	putEntry(manifestName, manifestBytes, tar.TypeReg)
 	putEntry(sigName, sig, tar.TypeReg)
-	// Insert a directory entry (TypeDir) — must be ignored by the component loop.
+	// Insert a directory entry (TypeDir) — must be refused by the component loop.
 	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "somedir/", Typeflag: tar.TypeDir, Mode: 0o755}))
 	// Now the real component.
 	putEntry("a", []byte("x"), tar.TypeReg)
@@ -99,7 +100,7 @@ func TestVerify_S25_TarDirEntrySkipped(t *testing.T) {
 	require.NoError(t, reg.Add(trust.PurposeUpdate, "kskip", pub))
 
 	_, err = Verify(bytes.NewReader(buf.Bytes()), reg)
-	assert.NoError(t, err, "directory entry in bundle should be silently skipped")
+	assert.ErrorIs(t, err, ErrNonRegularEntry, "a directory entry in a bundle must be refused")
 }
 
 // ---------------------------------------------------------------------------
