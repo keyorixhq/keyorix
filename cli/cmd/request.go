@@ -920,7 +920,8 @@ func runRejectionTemplatesDelete(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode() != 200 {
+	// openapi declares 204 for this route; 200 is tolerated for older servers.
+	if sc := resp.StatusCode(); sc != 200 && sc != 204 {
 		return apiError("delete rejection-reason template", resp.StatusCode(), resp.Body)
 	}
 	fmt.Printf("Template %d deleted.\n", id)

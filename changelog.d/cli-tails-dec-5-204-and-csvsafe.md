@@ -1,0 +1,2 @@
+### Fixed
+- **`keyorix request rejection-templates delete` no longer reports failure on success.** The server and openapi answer 204 for `DELETE /rejection-reason-templates/{id}`; the CLI required 200 and printed an error after the template was already deleted. It now accepts 200 or 204 (#5301). `keyorix secret deps rm` had the same shape (openapi declares 204, the CLI required 200) and accepts both too.
