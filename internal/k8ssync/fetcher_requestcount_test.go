@@ -55,7 +55,7 @@ func newCountingKeyorix(t *testing.T, n, claimTotalPages int) *countingKeyorix {
 			c.byNameCalls.Add(1)
 			if r.URL.Query().Get("name") != countingTarget {
 				w.WriteHeader(http.StatusNotFound)
-				body = `{"error":"NotFound","message":"Secret not found","code":404}`
+				body = goneNotFoundBody
 				break
 			}
 			body = fmt.Sprintf(`{"data":{"id":%d,"project_id":7,"environment_id":3,"name":%q,"is_secret":true}}`, n, countingTarget)
