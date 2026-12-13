@@ -1,8 +1,0 @@
-### Security
-- **`bundleverify.Verify` and `Extract` now refuse an update bundle whose gzip stream is damaged after its last tar entry.** The same gap as the backup readers: a flipped byte in tar entry padding or in the gzip CRC-32/length trailer, a truncated trailer, or garbage after the gzip stream left every component digest and the manifest signature valid, so the bundle verified. The reader now reads the gzip stream to EOF after the last component (at most 1 MiB past the tar end, so trailing bytes cannot be a decompression bomb) and returns the new `ErrDamagedTail`, before the installed-version marker is written. The package stays free of `internal/` imports; it carries its own small drain instead of importing `backupfmt`. Guarded by `TestVerify_RefusesDamagedArchiveTail`.
-
-### Testing
-- `TestAdminRestore_RefusesTamperInEveryArchiveRegion` is the deterministic, in-process form of the `scripts/airgap-e2e.sh` tamper leg ("admin restore accepted a tampered archive", flaky). It flips one byte in each region of a fresh v2 `admin backup` archive (the only format `admin restore` reads; a v1 archive is refused outright): tar header, entry body, entry padding, end-of-archive marker, gzip CRC-32 and length trailer, a truncated trailer, and bytes after the gzip stream or the tar end. It requires a refusal for every region and the restore target left untouched, with an untouched recompressed archive as the green control.
-
-### Documentation
-- `docs/operator/restore-failure-modes.md` says what integrity checks `admin restore` performs on the archive file itself (per-entry size and SHA-256, and the gzip checksum over the whole stream).

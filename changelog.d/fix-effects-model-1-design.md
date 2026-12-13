@@ -1,2 +1,0 @@
-### Testing
-- **Design note and prototype for an effects model in the fault-injection and authorization oracles.** `docs/fuzzing/effects-model-for-fault-oracles.md` compares three ways to tell the oracles about effects that land before an error and about compensating actions; the prototype (test code only, not wired into the fuzzers) covers one fault-injection and one authz case, with planted partial commits that still fail. No product code changes.

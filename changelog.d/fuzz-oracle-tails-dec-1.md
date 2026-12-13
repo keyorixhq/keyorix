@@ -1,3 +1,0 @@
-### Testing
-
-- Fuzz-oracle follow-ups: the passphrase-source fuzzer gives the `_FILE` source decoy content and no longer forgives a refused fd/file/stdin passphrase when `_FILE` is set, with red-proof cases for both and the environment-variable rule; the notary chain-trust fuzzer gives all 18 scenarios a verdict and fails on a missing one; the seven delivery oracle-health entries and `notary-roots-ignored` name the check that must fire; Shamir gets zero-x and duplicate-x plants (a unit test is their oracle); a Go test (`scripts/ci`) rejects any new oracle-health entry whose `MARKERS` is a bare `--- FAIL` or `panic:`, with the 458 legacy entries listed in an exempt file that can only shrink.

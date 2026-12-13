@@ -1,2 +1,0 @@
-### Fixed
-- **`admin backup` beside a running Postgres server no longer fails with a one-shot passphrase source (#5315).** On the live path the command unlocked the keys twice and read the passphrase source twice, so `--passphrase-stdin` and `--passphrase-fd` (drained by the first read) failed with `no master passphrase available (... produced no data)`; `--passphrase-file` and `KEYORIX_MASTER_PASSWORD` were unaffected. The passphrase is now read once and reused. Guarded by `TestAdminBackup_Postgres_LiveServer_OneShotPassphraseSource` against a real Postgres.

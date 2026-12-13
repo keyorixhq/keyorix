@@ -1,2 +1,0 @@
-### Changed
-- **New warn-only CI check `scripts/ci/check-ledger-row.sh`: a fix PR with no `docs/security-closures.d/` row is named in a warning.** It also warns when a fix PR appends a new invariant bullet to a package `INVARIANTS.md` instead of an `INVARIANTS.d/` fragment. `KEYORIX_LEDGER_ROW_ENFORCE=1` makes it exit 1. It is not wired into `ci.yml` yet. `check-bug-origin-block.sh` gains `--is-fix`, the one definition of a fix PR both scripts use.

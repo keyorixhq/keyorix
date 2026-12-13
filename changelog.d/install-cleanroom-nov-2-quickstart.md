@@ -1,2 +1,0 @@
-### Documentation
-- **Quick Start fixed after a clean-room walk of the v0.97.0 release binaries.** `keyorix machine token issue` is shown with its required `--name` token label (it failed with `--name is required`), the release-signature step now links the `cosign verify-blob` procedure and downloads the `.sig`/`.pem` files, `docs/SECURITY.md` points to "Verifying a Release", and the page gains a binary-install backup/restore section and a PostgreSQL setup that does not depend on a source checkout.
