@@ -216,8 +216,11 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
 // c.storage.PruneLoginAttempts directly, specifically so it cannot bypass the
 // clamp (CORE-RATE-003: an unbounded `before` let any principal holding
 // system.write wipe the entire login_attempts table on demand — every IP's
-// failed-attempt count and the only record a brute-force campaign was ever
-// attempted from any address — with no trace).
+// failed-attempt count, i.e. reset every address's limiter budget at once —
+// with no trace). The rows are ephemeral rate-limit state, not evidence and
+// not a durable record of an attack: the scheduler prunes them every 15
+// minutes once they are older than the window, outside any legal hold
+// (server/scheduler_login_attempt_prune.go, ADR-040 "Bounded growth").
 //
 // actorID is the acting principal's user ID (0 for the scheduler / a
 // non-user principal — e.g. a node/machine credential — matching
@@ -236,9 +239,12 @@ func (c *KeyorixCore) PruneLoginAttempts(ctx context.Context, before time.Time, 
 	}
 
 	// #4718: the prune and its row commit in ONE transaction, the row last
-	// (withAuditedMutation, fail closed): the rows are the only record of where a
-	// brute-force campaign came from, so they are never removed without a record
-	// of who removed them. A prune that removed nothing writes no row.
+	// (withAuditedMutation, fail closed): a bulk delete from the limiter table
+	// is never done without a record of who did it, as with the other
+	// retention purges. The rows are ephemeral rate-limit state, not evidence
+	// (the clamp above keeps the cutoff at or before the window edge, so only
+	// rows that no longer count are removed). A prune that removed nothing
+	// writes no row.
 	var actor *uint
 	if actorID != 0 {
 		actor = &actorID

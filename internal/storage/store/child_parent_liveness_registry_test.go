@@ -129,6 +129,12 @@ var childFKTargets = map[string]string{
 	"StatsSnapshot.UserID":                      "-", // metrics snapshot
 	"Setting.UserID":                            "User",
 	"GRPCService.Name":                          "-",
+	// F-042-1 token lineage: names the token that minted this one. A revoked or
+	// expired parent is refused in core before the insert, and revoking the parent
+	// revokes its children. The pointer only drives that cascade; a child whose
+	// parent row is gone is simply not cascaded, so it is not a liveness parent.
+	"PersonalAccessToken.ParentPATID":                "-",
+	"MachineIdentityCredential.IssuedByCredentialID": "-",
 }
 
 func childLiveModelName(m any) (reflect.Type, string) {

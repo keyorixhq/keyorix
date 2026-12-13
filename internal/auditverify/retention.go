@@ -53,10 +53,33 @@ func SignRetentionAnchorV2(rowID uint64, prevHash, entryHash string, purged int6
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// retentionAnchorCanonicalV3 is the signed byte string of a v3 anchor: a v2
+// anchor bound to a deployment id — byte-identical reimplementation of
+// internal/core.auditRetentionAnchorCanonicalV3.
+func retentionAnchorCanonicalV3(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, keyVersion string) string {
+	return fmt.Sprintf("retanchor-v3\x00%s\x00%d\x00%s\x00%s\x00%d\x00%s", deploymentID, rowID, prevHash, entryHash, purged, keyVersion)
+}
+
+// SignRetentionAnchorV3 computes the hex HMAC-SHA256 over a v3 anchor's fields
+// — mirrors internal/core.signRetentionAnchorV3WithVersion.
+func SignRetentionAnchorV3(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, keyVersion string, key []byte) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(retentionAnchorCanonicalV3(deploymentID, rowID, prevHash, entryHash, purged, keyVersion)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// EncodeRetentionAnchorV3 serializes a v3 anchor value (internal/core.
+// auditRetentionAnchorValueV3): "v3", the deployment id, then the v2 fields.
+func EncodeRetentionAnchorV3(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, keyVersion, sig string) string {
+	return strings.Join([]string{"v3", deploymentID, strconv.FormatUint(rowID, 10), prevHash, entryHash,
+		strconv.FormatInt(purged, 10), keyVersion, sig}, auditRetentionAnchorSep)
+}
+
 // StoredRetentionAnchor is a parsed, not yet authenticated retention anchor
-// value in either layout.
+// value in any layout.
 type StoredRetentionAnchor struct {
-	Layout       string // "v1" or "v2"
+	Layout       string // "v1", "v2" or "v3"
+	DeploymentID string // v3 only
 	RowID        uint64
 	PrevHash     string
 	EntryHash    string
@@ -66,11 +89,22 @@ type StoredRetentionAnchor struct {
 }
 
 // ParseRetentionAnchorValue parses a stored "audit_retention_anchor" value in
-// the v1 or v2 layout. ok is false on any malformed value (treated as "no
-// anchor"), including a negative purged count — same contract as
-// internal/core.parseAuditRetentionAnchor.
+// the v1, v2 or v3 layout. ok is false on any malformed value (treated as "no
+// anchor"), including a negative purged count or an invalid deployment id —
+// same contract as internal/core.parseAuditRetentionAnchor.
 func ParseRetentionAnchorValue(val string) (StoredRetentionAnchor, bool) {
 	parts := strings.Split(val, auditRetentionAnchorSep)
+	if len(parts) == 8 && parts[0] == "v3" {
+		if !ValidDeploymentID(parts[1]) {
+			return StoredRetentionAnchor{}, false
+		}
+		a, ok := ParseRetentionAnchorValue(strings.Join(append([]string{"v2"}, parts[2:]...), auditRetentionAnchorSep))
+		if !ok {
+			return StoredRetentionAnchor{}, false
+		}
+		a.Layout, a.DeploymentID = "v3", parts[1]
+		return a, true
+	}
 	if len(parts) == 6 && parts[0] == "v1" {
 		rowID, prevHash, entryHash, keyVersion, sig, ok := ParseRetentionAnchor(val)
 		if !ok {
@@ -97,8 +131,12 @@ func ParseRetentionAnchorValue(val string) (StoredRetentionAnchor, bool) {
 // SigMatches reports whether a's signature is the valid HMAC, under key, over
 // the canonical bytes of a's own layout.
 func (a StoredRetentionAnchor) SigMatches(key []byte) bool {
-	if a.Layout == "v1" {
+	switch a.Layout {
+	case "v1":
 		return RetentionAnchorSigMatches(a.RowID, a.PrevHash, a.EntryHash, a.KeyVersion, a.Signature, key)
+	case "v3":
+		computed := SignRetentionAnchorV3(a.DeploymentID, a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, a.KeyVersion, key)
+		return hmac.Equal([]byte(computed), []byte(a.Signature))
 	}
 	computed := SignRetentionAnchorV2(a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, a.KeyVersion, key)
 	return hmac.Equal([]byte(computed), []byte(a.Signature))

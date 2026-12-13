@@ -159,8 +159,8 @@ func (c *KeyorixCore) consumeRecoveryCodeAndApply(ctx context.Context, userID ui
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("SECURITY: MFA change for user %d panicked after its recovery code matched; "+
-					"rolling it back as a post-verdict fault: %v\n%s", userID, r, debug.Stack())
-				ferr = fmt.Errorf("%w: factor change for user %d: %v", ErrLoginWritePanicked, userID, r)
+					"rolling it back as a post-verdict fault: %v\n%s", userID, panicText(r), debug.Stack())
+				ferr = fmt.Errorf("%w: factor change for user %d: %v", ErrLoginWritePanicked, userID, panicText(r))
 			}
 		}()
 		if eerr := effect(tx, tgt); eerr != nil {

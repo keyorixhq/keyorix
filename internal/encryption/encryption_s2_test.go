@@ -203,10 +203,10 @@ func TestAuthEncryption_Enabled_Suite(t *testing.T) {
 
 	t.Run("ClientSecretRoundTrip", func(t *testing.T) {
 		plain := "enabled-client-secret"
-		enc, meta, err := ae.EncryptClientSecret(plain)
+		enc, meta, err := ae.EncryptClientSecret(plain, "cid")
 		require.NoError(t, err)
 		assert.NotEqual(t, plain, string(enc), "secret must be encrypted")
-		dec, err := ae.DecryptClientSecret(enc, meta)
+		dec, err := ae.DecryptClientSecret(enc, meta, "cid")
 		require.NoError(t, err)
 		assert.Equal(t, plain, dec)
 	})
@@ -885,7 +885,7 @@ func TestAuthEncryption_EncryptError_Suite(t *testing.T) {
 	ae := setupEnabledAuthEncBroken(t, db)
 
 	t.Run("EncryptClientSecret_Error", func(t *testing.T) {
-		_, _, err := ae.EncryptClientSecret("secret")
+		_, _, err := ae.EncryptClientSecret("secret", "cid")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to encrypt client secret")
 	})
@@ -895,7 +895,7 @@ func TestAuthEncryption_EncryptError_Suite(t *testing.T) {
 		ae.service.mu.Lock()
 		ae.service.initialized = true
 		ae.service.mu.Unlock()
-		_, err := ae.DecryptClientSecret([]byte("not-valid-json"), nil)
+		_, err := ae.DecryptClientSecret([]byte("not-valid-json"), nil, "cid")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to decrypt client secret")
 		// Break again for remaining subtests.

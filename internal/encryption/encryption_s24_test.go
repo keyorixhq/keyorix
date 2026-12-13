@@ -724,12 +724,12 @@ func TestAuthEncryption_Disabled_Passthrough(t *testing.T) {
 	ae := NewAuthEncryption(cfg, dir, db)
 	require.NoError(t, ae.Initialize(""))
 
-	enc, meta, err := ae.EncryptClientSecret("plain-secret")
+	enc, meta, err := ae.EncryptClientSecret("plain-secret", "cid")
 	require.NoError(t, err)
 	assert.Equal(t, "plain-secret", string(enc))
 	assert.Nil(t, meta)
 
-	got, err := ae.DecryptClientSecret(enc, meta)
+	got, err := ae.DecryptClientSecret(enc, meta, "cid")
 	require.NoError(t, err)
 	assert.Equal(t, "plain-secret", got)
 }
@@ -833,12 +833,12 @@ func TestAuthEncryption_Disabled_EncryptClientSecret_Plaintext(t *testing.T) {
 	ae := NewAuthEncryption(cfg, dir, db)
 	require.NoError(t, ae.Initialize(""))
 
-	enc, meta, err := ae.EncryptClientSecret("secret")
+	enc, meta, err := ae.EncryptClientSecret("secret", "cid")
 	require.NoError(t, err)
 	assert.Equal(t, "secret", string(enc))
 	assert.Nil(t, meta)
 
-	got, err := ae.DecryptClientSecret(enc, meta)
+	got, err := ae.DecryptClientSecret(enc, meta, "cid")
 	require.NoError(t, err)
 	assert.Equal(t, "secret", got)
 }
@@ -978,7 +978,7 @@ func TestSweepAPIClients_HappyPath_Persists(t *testing.T) {
 	}
 	require.NoError(t, db.Create(row).Error)
 
-	swept, err := sweepAPIClients(db, es, es, "v2", false)
+	swept, _, err := sweepAPIClients(db, es, es, "v2", false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, swept)
 }

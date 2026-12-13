@@ -25,6 +25,7 @@ import (
 	"github.com/digitorus/pkcs7"
 	"github.com/digitorus/timestamp"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 )
 
@@ -85,7 +86,7 @@ func VerifyReceipt(roots *x509.CertPool, message, token []byte) (_ time.Time, er
 	// Convert any such panic to an error so VerifyReceipt never panics itself.
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("notary: parser panic on malformed token: %v", r)
+			err = fmt.Errorf("notary: parser panic on malformed token: %v", besteffort.OneLine(r))
 		}
 	}()
 	ts, err := timestamp.Parse(token)

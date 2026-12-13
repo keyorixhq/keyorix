@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 )
 
 // Target describes one verifier and one valid artifact for it.
@@ -325,7 +327,7 @@ func hx(b []byte) string {
 func safeVerify(f func([]byte) bool, b []byte) (ok bool, panicMsg string) {
 	defer func() {
 		if r := recover(); r != nil {
-			ok, panicMsg = false, fmt.Sprint(r)
+			ok, panicMsg = false, besteffort.OneLine(r)
 		}
 	}()
 	// Verify must not retain or mutate its input; hand it a copy so a
@@ -336,7 +338,7 @@ func safeVerify(f func([]byte) bool, b []byte) (ok bool, panicMsg string) {
 func safeCanon(f func([]byte) string, b []byte) (s string, panicMsg string) {
 	defer func() {
 		if r := recover(); r != nil {
-			panicMsg = fmt.Sprint(r)
+			panicMsg = besteffort.OneLine(r)
 		}
 	}()
 	return f(append([]byte(nil), b...)), ""

@@ -210,7 +210,7 @@ func TestGCP_S23_NearLimitNoSlotFree(t *testing.T) {
 	e := NewGCPServiceAccountKeyExecutor("gcp-s23-nearlimit", []string{"svc-"})
 	e.newClient = func(context.Context) (gcpKeyAPI, error) { return fake, nil }
 
-	v, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	v, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.NoError(t, err)
 	assert.Contains(t, v, "new")
 	// All prior keys must be deleted after the create (cleanup phase).
@@ -255,7 +255,7 @@ func TestGCP_S23_AtLimitCreateFails(t *testing.T) {
 	e := NewGCPServiceAccountKeyExecutor("gcp-s23-slotfree-createerr", []string{"svc-"})
 	e.newClient = func(context.Context) (gcpKeyAPI, error) { return fake, nil }
 
-	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "quota exceeded")
 	// The slot-free delete must have been attempted (one key freed before create).
@@ -550,7 +550,7 @@ func TestGCP_S23_GenerateUpstream_MetacharRef(t *testing.T) {
 	e.newClient = func(context.Context) (gcpKeyAPI, error) {
 		return nil, errors.New("should not reach client init")
 	}
-	_, err := e.GenerateUpstream(context.Background(), "svc-app%2F@p.iam")
+	_, err := e.GenerateUpstream(context.Background(), "svc-app%2F@p.iam.gserviceaccount.com")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "should not reach client init")
 	assert.Contains(t, err.Error(), "resource path")

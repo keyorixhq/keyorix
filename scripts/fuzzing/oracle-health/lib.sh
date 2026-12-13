@@ -8,6 +8,38 @@
 # silently become "no marker required").
 OH_KEYS="FAMILY DESC KIND MODULE_DIR PKG RUN TARGET NEEDS MARKERS PATCH REPLAY_GEN REPLAY_DIR TIMEOUT KNOWN_BLIND HEAVY CMD VERIFIED"
 
+# oh_markers_generic <markers> [target]: succeed when EVERY ' || ' part of the markers is
+# a failure banner that names no check ("--- FAIL", "FAIL", "--- FAIL:", "FAIL:", "panic:",
+# empty, or the entry's own TARGET after "--- FAIL: "/"FAIL: "). Such a marker is in the log
+# of every failing Go test, so DETECTED proves only that the run failed, not that the plant
+# tripped its check. Same rule as isGenericMarker in scripts/ci/fuzz_markers_lint_test.go
+# (that lint ratchets the committed entries; the runner calls this and warns).
+oh_markers_generic() {
+	local rest=$1 target=${2:-} p
+	while :; do
+		case $rest in
+		*' || '*)
+			p=${rest%%' || '*}
+			rest=${rest#*' || '}
+			;;
+		*)
+			p=$rest
+			rest=
+			;;
+		esac
+		p=${p#"${p%%[![:space:]]*}"}
+		p=${p%"${p##*[![:space:]]}"}
+		case $p in
+		'--- FAIL' | 'FAIL' | '--- FAIL:' | 'FAIL:' | 'panic:' | '') ;;
+		*)
+			[ -n "$target" ] || return 1
+			[ "$p" = "--- FAIL: $target" ] || [ "$p" = "FAIL: $target" ] || return 1
+			;;
+		esac
+		[ -n "$rest" ] || return 0
+	done
+}
+
 # oh_parse_conf <file>: read KEY=VALUE lines (no shell evaluation, '#' comments)
 # into OH_<KEY> variables. Returns 1 and prints the reason on a bad line.
 oh_parse_conf() {

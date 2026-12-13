@@ -762,9 +762,10 @@ keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --inst
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--allow-older-bundle` | — | — | import a bundle whose version is older than this CLI's own version (refused otherwise as a possible replay of an old signed release); the override is printed in the command output. No other flag, state reset or new --dest lifts this check |
 | `--deployment-id` | `string` | — | this deployment's configured license.deployment_id, if the license is deployment-bound |
 | `--dest` | `string` | — | directory to stage verified artifacts into (required) |
-| `--force` | — | — | proceed without --installed-version on a first import into --dest (dangerous -- skips the no-downgrade / anti-skip check) |
+| `--force` | — | — | proceed without --installed-version on a first import into --dest (dangerous -- skips the no-downgrade / anti-skip check; the replay floor still applies, see --allow-older-bundle) |
 | `--installed-version` | `string` | — | currently-installed version, to enforce no-downgrade / min-upgrade-from (required on a first import into --dest, unless --force) |
 | `--license` | `string` | — | path to the installed license token (bundle import is a commercial feature) |
 | `--reset-install-state` | — | — | acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately cleared or recreated): required when the external install-state record disagrees with --dest itself, otherwise refused as a possible downgrade-reset attempt |

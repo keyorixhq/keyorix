@@ -691,6 +691,7 @@ var configValidators = []func(*Config) error{
 	validateNotificationsSection,
 	validateCertificatesSection,
 	validateSessionSection,
+	validateAuditAnchorPublication,
 }
 
 // Save saves the configuration to a YAML file. Mirrors Load's path handling:

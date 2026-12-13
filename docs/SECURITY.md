@@ -52,6 +52,29 @@ The recorded offline run is [operations/airgap-proof.md](operations/airgap-proof
 | [`compliance/SECURITY-VERIFICATION.md`](compliance/SECURITY-VERIFICATION.md) | The security audits performed to date, issues found and fixed, and the standing CI gates. |
 | [`compliance/AUDIT-LOG-PROVISIONS.md`](compliance/AUDIT-LOG-PROVISIONS.md) / [`compliance/OFFLINE-AUDIT-VERIFICATION.md`](compliance/OFFLINE-AUDIT-VERIFICATION.md) | What's logged, how, and how to independently verify the audit tamper-evidence chain without trusting the running server. |
 
+## Host swap control
+
+Decrypted secret material lives in process memory, and the kernel may write that memory to
+swap. The server does not lock its memory (`mlockall` was removed: it could not protect a
+garbage-collected heap, whose copies the runtime moves to unlocked pages, and it pinned memory
+that never shrank; [ADR-100](adr-100-mlockall-removal-deployment-swap-control.md)). The control is
+the host's: on a systemd install, run the server on a host with swap off or with encrypted swap.
+
+- **Swap off (preferred).** `swapoff -a`, then remove or comment out every swap line in
+  `/etc/fstab` and mask any swap unit listed by `systemctl list-units --type=swap`, so the next
+  boot does not turn it back on. Hibernation writes memory to swap too: keep it disabled.
+- **Encrypted swap**, when the host needs swap. Back it with a dm-crypt device keyed from
+  `/dev/urandom` at every boot (an `/etc/crypttab` line with the `swap` option, and the mapped
+  device as the swap entry in `/etc/fstab`), so the key never exists on disk and old contents
+  are unreadable after a reboot. Swap on a plain partition or file is not acceptable.
+- **Check.** `swapon --show` prints nothing when swap is off. With encrypted swap it lists
+  only a `/dev/mapper/...` device (`cryptsetup status <name>` shows the cipher), never a raw
+  partition or a swap file.
+
+Kubernetes: the nodes run without swap by default, and the chart's default resources keep the pod
+out of the classes that may swap ([`deploy/helm/keyorix/README.md`](../deploy/helm/keyorix/README.md)).
+The checklist entry is [hardening guide §7](security/hardening-guide.md#7-process-and-host-hardening).
+
 ## Repository-level protections
 
 GitHub-native secret scanning and push protection, Dependabot security

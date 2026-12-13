@@ -118,7 +118,7 @@ func checkTransportTLSPosture(cfg *config.Config) error {
 //
 // ADR-112 grace period: only an UPGRADED deployment that never explicitly set this key
 // and has never yet booted clean under the check (EnableFilePermissionCheckUpgradeGrace,
-// decided from the database by adr112UpgradeGraceEligible) gets a start-up warning instead
+// decided from the database by applyADR112UpgradeGrace) gets a start-up warning instead
 // of an instant boot-blocking regression if ValidateStartup finds a problem. A fresh
 // install with the implicit default is enforced from its first start. A deployment that
 // explicitly set the key is unaffected: an explicit true keeps the strict ValidateStartup

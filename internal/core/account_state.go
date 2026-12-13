@@ -29,6 +29,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -279,7 +280,7 @@ func (c *KeyorixCore) setAccountState(ctx context.Context, adminID, userID uint,
 // rolls the transaction back.
 func (c *KeyorixCore) setAccountStateUnsettled(ctx context.Context, adminID, userID uint, state, eventType string, fence func(context.Context, storage.Storage) error) (func(), error) {
 	if userID == 0 {
-		return nil, fmt.Errorf("user ID is required")
+		return nil, validationErrorf("%s: %s", i18n.T("ErrorValidation", nil), "user ID is required")
 	}
 	// S1 sweep (CLI-split inventory #2012): a non-zero, non-self adminID must
 	// hold the same admin-rank ceiling UpdateUser/DeleteUser/RestoreUser now

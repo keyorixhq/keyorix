@@ -60,23 +60,23 @@ func TestGCPSA_TypeAndName(t *testing.T) {
 }
 
 func TestGCPSA_RotateNotSupported(t *testing.T) {
-	err := gcpWith(&fakeGCP{}, "svc-").Rotate(context.Background(), "svc-app@p.iam", "v")
+	err := gcpWith(&fakeGCP{}, "svc-").Rotate(context.Background(), "svc-app@p.iam.gserviceaccount.com", "v")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GenerateUpstream")
 }
 
 func TestGCPSA_GenerateUpstream_NoPriorKeys(t *testing.T) {
-	fake := &fakeGCP{newName: "projects/-/serviceAccounts/svc-app@p.iam/keys/NEW", newJSON: `{"type":"service_account"}`}
-	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+	fake := &fakeGCP{newName: "projects/-/serviceAccounts/svc-app@p.iam.gserviceaccount.com/keys/NEW", newJSON: `{"type":"service_account"}`}
+	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.NoError(t, err)
 	assert.Equal(t, `{"type":"service_account"}`, v)
-	assert.Equal(t, "projects/-/serviceAccounts/svc-app@p.iam", fake.createdAt)
+	assert.Equal(t, "projects/-/serviceAccounts/svc-app@p.iam.gserviceaccount.com", fake.createdAt)
 	assert.Empty(t, fake.deleted)
 }
 
 func TestGCPSA_GenerateUpstream_DeletesPriorKeys(t *testing.T) {
 	fake := &fakeGCP{existing: []string{"k/OLD1", "k/OLD2"}, newName: "k/NEW", newJSON: `{"k":"v"}`}
-	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"k/OLD1", "k/OLD2"}, fake.deleted, "all prior user-managed keys removed")
 }
@@ -86,7 +86,7 @@ func TestGCPSA_GenerateUpstream_DeletesPriorKeys(t *testing.T) {
 // key in Leftover, which the INCOMPLETE audit row reads instead of the error text.
 func TestGCPSA_GenerateUpstream_PriorDeleteFailureIsSurfaced(t *testing.T) {
 	fake := &fakeGCP{existing: []string{"k/OLD1"}, newName: "k/NEW", newJSON: `{"k":"v"}`, deleteErr: errors.New("PermissionDenied: upstream detail")}
-	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 
 	require.Error(t, err)
 	var partial *PartialRotationError
@@ -106,7 +106,7 @@ func TestGCPSA_GenerateUpstream_FreesSlotAtLimit(t *testing.T) {
 		existing[i] = "k/OLD" + string(rune('A'+i))
 	}
 	fake := &fakeGCP{existing: existing, newName: "k/NEW", newJSON: `{"k":"v"}`}
-	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.NoError(t, err)
 	// All prior keys deleted (one to free the slot, the rest after create).
 	assert.Len(t, fake.deleted, gcpServiceAccountMaxKeys)
@@ -171,7 +171,7 @@ func TestGCPSA_GenerateUpstream_FreesSlotAtLimit_PrefersDisabledKey(t *testing.T
 	wantEvicted := existingK[len(existingK)-1].Name
 
 	fake := &fakeGCP{existingK: existingK, newName: "k/NEW", newJSON: `{"k":"v"}`}
-	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.NoError(t, err)
 	require.NotEmpty(t, fake.deleted)
 	assert.Equal(t, wantEvicted, fake.deleted[0], "the disabled key must be freed first, not prior[0]")
@@ -184,10 +184,10 @@ func TestGCPSA_GenerateUpstream_Errors(t *testing.T) {
 	})
 	t.Run("ref with path metacharacters rejected", func(t *testing.T) {
 		for _, ref := range []string{
-			"svc-app@p.iam/keys/x",     // path segment
-			"svc-app@p.iam?query=x",    // query
-			"svc-app@p.iam#fragment",   // fragment
-			"svc-app@p.iam%2Fkeys%2Fx", // percent-encoded path
+			"svc-app@p.iam.gserviceaccount.com/keys/x",     // path segment
+			"svc-app@p.iam.gserviceaccount.com?query=x",    // query
+			"svc-app@p.iam.gserviceaccount.com#fragment",   // fragment
+			"svc-app@p.iam.gserviceaccount.com%2Fkeys%2Fx", // percent-encoded path
 		} {
 			fake := &fakeGCP{newJSON: "{}"}
 			_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), ref)
@@ -197,20 +197,20 @@ func TestGCPSA_GenerateUpstream_Errors(t *testing.T) {
 		}
 	})
 	t.Run("fail-closed without allowed_refs", func(t *testing.T) {
-		_, err := gcpWith(&fakeGCP{}).GenerateUpstream(context.Background(), "svc-app@p.iam")
+		_, err := gcpWith(&fakeGCP{}).GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no allowed_refs")
 	})
 	t.Run("guardrail", func(t *testing.T) {
 		fake := &fakeGCP{newJSON: "{}"}
-		_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "root@p.iam")
+		_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "root@p.iam.gserviceaccount.com")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not permitted")
 		assert.Empty(t, fake.createdAt, "a disallowed ref never reaches GCP")
 	})
 	t.Run("create error propagates", func(t *testing.T) {
 		fake := &fakeGCP{createErr: errors.New("PermissionDenied")}
-		_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam")
+		_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "PermissionDenied")
 	})

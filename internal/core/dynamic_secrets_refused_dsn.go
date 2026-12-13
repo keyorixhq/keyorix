@@ -112,7 +112,7 @@ func (c *KeyorixCore) collectRefusedAdminDSNConfigs(ctx context.Context, project
 
 // storedAdminDSNRefusedLine is the startup SECURITY line for one stored config;
 // the only variable part is the config id, never the DSN, a host or an option value.
-const storedAdminDSNRefusedLine = "SECURITY: dynamic secrets: config %d stores an admin_dsn with an option that is refused at create and at issue; issue from this config fails until its admin_dsn is replaced"
+const storedAdminDSNRefusedLine = "SECURITY: dynamic secrets: config %d stores an admin_dsn with an option or transport setting (for example no TLS for redis or mongodb) that is refused at create and at issue; issue from this config fails until its admin_dsn is replaced"
 
 // LogStoredAdminDSNRefusals logs, once at startup, one SECURITY line per stored
 // dynamic-secret config (every project, soft-deleted ones included) whose admin_dsn
@@ -158,4 +158,42 @@ func (c *KeyorixCore) storedAdminDSNRefused(backendType, adminDSN string) bool {
 	}
 	w := adminDSNTransportWeakness(engine, adminDSN)
 	return w != nil && !c.dynamicAllowInsecureTransport && !c.storedTransportGrace(w)
+}
+
+// storedAdminDSNHostlessLine is the startup WARNING line for one stored config whose
+// postgres or mysql admin_dsn names no host; the only variable part is the config id.
+const storedAdminDSNHostlessLine = "WARNING: dynamic secrets: config %d stores a %s admin_dsn that names no host, which is refused when saved since DSN-SAVE-TAILS-2; the drivers use the local host, which the egress guard refuses, so issue from this config fails until its admin_dsn is replaced"
+
+// LogStoredHostlessAdminDSNs logs, once at startup, a WARNING for each stored
+// postgres or mysql dynamic-secret config (every project, soft-deleted ones
+// included) whose admin_dsn names no host (dsn.CheckNamesHost), at most limit lines
+// and then one line with the rest. It returns how many configs it found. Read-only,
+// never fatal; a config whose DSN cannot be decrypted is skipped (the startup
+// WARNING counts those); a storage error stops the scan and is returned.
+func (c *KeyorixCore) LogStoredHostlessAdminDSNs(ctx context.Context, limit int) (int, error) {
+	projects, err := c.storage.ListProjectsWithCounts(ctx, true)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range projects {
+		cfgs, err := c.storage.ListDynamicSecretConfigs(ctx, p.ID, 0)
+		if err != nil {
+			return n, err
+		}
+		for _, cfg := range cfgs {
+			adminDSN, derr := c.decryptAuthSecret(cfg.AdminDSNEnc, cfg.AdminDSNMeta, ports.DynamicSecretConfigAAD(cfg.ID, cfg.ProjectID, cfg.EnvironmentID))
+			if derr != nil || dsn.CheckNamesHost(cfg.BackendType, adminDSN) == nil {
+				continue
+			}
+			if n < limit {
+				log.Printf(storedAdminDSNHostlessLine, cfg.ID, cfg.BackendType)
+			}
+			n++
+		}
+	}
+	if n > limit {
+		log.Printf("WARNING: dynamic secrets: ... and %d more config(s) store an admin_dsn that names no host", n-limit)
+	}
+	return n, nil
 }

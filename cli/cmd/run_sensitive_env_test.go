@@ -31,6 +31,7 @@ var secretEnvNames = []string{
 	"KEYORIX_BOOTSTRAP_TOKEN",
 	"KEYORIX_DYNAMIC_ADMIN_DSN",
 	"KEYORIX_MASTER_PASSWORD",
+	"KEYORIX_MFA_CODE",
 }
 
 func envHasKey(env []string, key string) bool {
@@ -58,6 +59,12 @@ func TestFilterSensitiveEnv(t *testing.T) {
 		{"bootstrap token", "KEYORIX_BOOTSTRAP_TOKEN", true},
 		{"dynamic-secret admin DSN", "KEYORIX_DYNAMIC_ADMIN_DSN", true},
 		{"master password", "KEYORIX_MASTER_PASSWORD", true},
+		{"one-time MFA code", "KEYORIX_MFA_CODE", true},
+		// the MFA code is matched by exact name, not by a _CODE suffix
+		{"MFA code FILE path is a path, not the code", "KEYORIX_MFA_CODE_FILE", false},
+		{"name that only contains the MFA code name", "KEYORIX_MFA_CODE_DOC", false},
+		{"MFA code name with a foreign prefix", "MY_KEYORIX_MFA_CODE", false},
+		{"unrelated _CODE name", "KEYORIX_EXIT_CODE", false},
 		// every suffix rule, on a name nothing else knows
 		{"suffix _TOKEN", "KEYORIX_FUTURE_TOKEN", true},
 		{"suffix _PASSWORD", "KEYORIX_FUTURE_PASSWORD", true},
@@ -195,10 +202,6 @@ var unfilteredKeyorixNames = map[string]string{
 	"KEYORIX_NEW_PASSWORD_FILE":           "path holding the password",
 	"KEYORIX_BOOTSTRAP_TOKEN_FILE":        "path holding the token",
 	"KEYORIX_MFA_CODE_FILE":               "path holding the code",
-	// KNOWN GAP (reported in SESSION-CLI-ENV-FILTER-1): a one-time MFA code has no
-	// filtered suffix, so `keyorix run` hands KEYORIX_MFA_CODE to the child. Short-lived,
-	// but a credential; fixing it is a production change outside this test-only PR.
-	"KEYORIX_MFA_CODE": "KNOWN GAP: unfiltered one-time code",
 }
 
 // TestFilterSensitiveEnv_EveryKeyorixNameTheCLIReadsIsClassified derives the variable

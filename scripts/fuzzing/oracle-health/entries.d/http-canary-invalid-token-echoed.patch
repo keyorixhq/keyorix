@@ -1,0 +1,13 @@
+diff --git a/server/middleware/auth.go b/server/middleware/auth.go
+index 68792faef..4cae869b1 100644
+--- a/server/middleware/auth.go
++++ b/server/middleware/auth.go
+@@ -466,7 +466,7 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
+ 			tooManyRequestsResponse(w, "too many invalid token attempts")
+ 			return
+ 		}
+-		unauthorizedResponse(w, "Invalid or expired token")
++		unauthorizedResponse(w, "Invalid or expired token: "+token)
+ 		return
+ 	}
+ 

@@ -1,13 +1,13 @@
 diff --git a/internal/auditverify/anchorbundle/anchorbundle.go b/internal/auditverify/anchorbundle/anchorbundle.go
-index b33f3090e4..0898bbab57 100644
+index 3d451de8c..3d7f5ffdf 100644
 --- a/internal/auditverify/anchorbundle/anchorbundle.go
 +++ b/internal/auditverify/anchorbundle/anchorbundle.go
-@@ -35,7 +35,7 @@ func ParseExternalAnchorBundle(data []byte) (*ExternalAnchorBundle, error) {
+@@ -42,7 +42,7 @@ func ParseExternalAnchorBundle(data []byte) (*ExternalAnchorBundle, error) {
  		return nil, fmt.Errorf("parse anchor bundle: %w", err)
  	}
  	if b.HeadHash == "" || b.Signature == "" {
 -		return nil, fmt.Errorf("anchor bundle is missing required fields (head_hash, signature)")
 +		return &b, fmt.Errorf("anchor bundle is missing required fields (head_hash, signature)")
  	}
- 	return &b, nil
- }
+ 	if b.DeploymentID != "" && !deploymentIDRE.MatchString(b.DeploymentID) {
+ 		return nil, fmt.Errorf("anchor bundle has a malformed deployment_id")

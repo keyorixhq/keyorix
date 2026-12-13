@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
@@ -74,7 +75,7 @@ func runSchedulerAfter(ctx context.Context, name string, interval, firstDelay ti
 			// job on this same ticker keeps running regardless of one job's panic.
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("scheduler %q: recovered from panic: %v", name, r)
+					log.Printf("scheduler %q: recovered from panic: %v", name, besteffort.OneLine(r))
 					middleware.RecordSchedulerRun(name, middleware.SchedulerFailure, time.Since(start))
 				}
 			}()
