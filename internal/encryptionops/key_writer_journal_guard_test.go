@@ -29,19 +29,21 @@ package encryptionops
 // through a primitive missing from keyWritingCalls (os.WriteFile, os.Rename and
 // os.Remove are not listed: the package uses them on paths outside the key
 // set); handles passed in from another package; method values or calls
-// through interfaces under other names; key writers outside
-// this package (server/admin, server boot), which
-// INV-RESTOREJOURNAL-key-writers-refuse-while-present lists with their own
-// tests. The behaviour is pinned by TestKeyWriters_RefuseBesideRestoreJournal.
+// through interfaces under other names; key writers outside this package
+// (server boot, which INV-RESTOREJOURNAL-key-writers-refuse-while-present
+// lists with its own tests; server/admin is TestServerAdminKeyWriters_ReachRestoreJournalRefusal below). The behaviour is pinned by TestKeyWriters_RefuseBesideRestoreJournal.
 
 import (
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/guardrules"
 )
 
 // keyHandleOpeners classifies every function of this package that constructs
@@ -57,7 +59,8 @@ var keyHandleOpeners = map[string]string{
 	"ValidateAuthEncryptionWithConfig": "reader: requireAuthReaderKeys refuses a missing file before Initialize, " +
 		"shared lock",
 	"MigrateProviderCleanupWithConfig": "reader: the exclusive lock only excludes a running migrate-provider; it " +
-		"deletes <dek>.migrate-backup.* files, which a restore neither stages nor installs (<path>.pre-restore-<ts>)",
+		"deletes <dek>.migrate-backup.* files, which a restore neither stages nor installs (<path>.pre-restore-<ts>): " +
+		"admin backup archives only keyfiles.Registry, which excludes them",
 }
 
 // keyWritingCalls are the method and function names that write key files,
@@ -87,7 +90,7 @@ var keyFileWriteExempt = map[string]string{
 		"configured key directory",
 	"ShamirSplitWithConfig": "creates share-N.hex and commitment.hex in --out-dir with O_EXCL; no config, no key file",
 	"MigrateProviderCleanupWithConfig": "deletes only <dek>.migrate-backup.* files, which a restore neither stages " +
-		"nor installs (it keeps <path>.pre-restore-<ts>)",
+		"nor installs (it keeps <path>.pre-restore-<ts>; admin backup archives only keyfiles.Registry, which excludes them)",
 }
 
 type guardCall struct {
@@ -96,9 +99,12 @@ type guardCall struct {
 	pos  token.Pos
 }
 
-func TestKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
+// scanJournalGuardCalls parses the non-test Go files of dir and returns every
+// function's calls in source order, methods keyed by receiver type.
+func scanJournalGuardCalls(t *testing.T, dir string) (*token.FileSet, map[string][]guardCall) {
+	t.Helper()
 	fset := token.NewFileSet()
-	entries, err := os.ReadDir(".")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +113,7 @@ func TestKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(fset, e.Name(), nil, 0)
+		f, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,11 +156,13 @@ func TestKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
 	for fn := range calls {
 		sort.Slice(calls[fn], func(i, j int) bool { return calls[fn][i].pos < calls[fn][j].pos })
 	}
-	if len(calls) < 50 {
-		t.Fatalf("parsed only %d functions with calls: the guard is not reading this package", len(calls))
-	}
+	return fset, calls
+}
 
-	// Functions that reach RefuseIfPresent: a fixed point over local calls.
+// journalRefusalReach returns the functions that reach RefuseIfPresent: a
+// fixed point over local calls. outside reports a call into another package
+// that reaches it (nil: none does).
+func journalRefusalReach(calls map[string][]guardCall, outside func(guardCall) bool) map[string]bool {
 	reaches := map[string]bool{}
 	for changed := true; changed; {
 		changed = false
@@ -162,23 +170,33 @@ func TestKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
 			if reaches[fn] {
 				continue
 			}
-			for _, c := range cs {
-				if (c.pkg == "restorejournal" && c.name == "RefuseIfPresent") || (c.pkg == "" && reaches[c.name]) {
-					reaches[fn], changed = true, true
-					break
-				}
+			if firstRefusal(cs, reaches, outside) != token.NoPos {
+				reaches[fn], changed = true, true
 			}
 		}
 	}
-	// refusedAt: the first position in fn at which a refusal is reached.
-	refusedAt := func(fn string) token.Pos {
-		for _, c := range calls[fn] {
-			if (c.pkg == "restorejournal" && c.name == "RefuseIfPresent") || (c.pkg == "" && reaches[c.name]) {
-				return c.pos
-			}
+	return reaches
+}
+
+// firstRefusal is the first position in cs at which a refusal is reached.
+func firstRefusal(cs []guardCall, reaches map[string]bool, outside func(guardCall) bool) token.Pos {
+	for _, c := range cs {
+		if (c.pkg == "restorejournal" && c.name == "RefuseIfPresent") || (c.pkg == "" && reaches[c.name]) ||
+			(c.pkg != "" && outside != nil && outside(c)) {
+			return c.pos
 		}
-		return token.NoPos
 	}
+	return token.NoPos
+}
+
+func TestKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
+	fset, calls := scanJournalGuardCalls(t, ".")
+	if len(calls) < 50 {
+		t.Fatalf("parsed only %d functions with calls: the guard is not reading this package", len(calls))
+	}
+
+	reaches := journalRefusalReach(calls, nil)
+	refusedAt := func(fn string) token.Pos { return firstRefusal(calls[fn], reaches, nil) }
 
 	// Rule A.
 	constructs := map[string]bool{}
@@ -230,6 +248,161 @@ func TestKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
 				t.Errorf("%s calls %s at %s with no earlier call reaching restorejournal.RefuseIfPresent: a key write "+
 					"beside an interrupted restore journal. Open the handle with openKeyWriter/openAuthKeyWriter "+
 					"(lockKeyDirForWrite) first", fn, c.name, fset.Position(c.pos))
+			}
+		}
+	}
+}
+
+// TestServerAdminKeyWriters_ReachRestoreJournalRefusal (KEY-LOCK-TAILS-1
+// item 4) applies rules A and B to server/admin's non-test files. A call into
+// this package counts as reaching the refusal when the called function does
+// here, so an admin command that runs an encryptionops key writer needs no
+// refusal of its own. Restore is the journal's owner: its install steps run
+// with the journal it wrote and are listed in adminKeyFileWriteExempt. The
+// limits above apply (source order, not control flow). It reports through
+// guardrules.Rollout while its docs/guard-rollout.d row exists.
+
+// adminKeyHandleOpeners classifies every server/admin function that
+// constructs a key-directory handle, as keyHandleOpeners does here.
+// A reader that calls Initialize must first call requireKeyFilesPresent or
+// requireKeyFilesPresentIn (checked below): Initialize generates missing key
+// files, so without that check a reader is a writer.
+var adminKeyHandleOpeners = map[string]string{
+	"clearStaleSaltPending":        "writer", // removes the KEK salt staging file (removeStaleSaltPending)
+	"runAdminBackup":               "reader: AcquireKeyFileReadLock only (the live PostgreSQL backup path), no Initialize",
+	"unwrapManifestKeyFingerprint": "reader: unwraps the backup-manifest key from an existing set",
+	"unlockEncryptionService":      "reader: opens the existing set for the audit checkpoint key",
+	"diagnoseEncryption":           "reader: proves the existing set opens",
+}
+
+// adminKeyWritingCalls are keyWritingCalls plus server/admin's own writers of
+// the configured key set.
+var adminKeyWritingCalls = map[string]bool{
+	"removeStaleSaltPending": true,
+	"installJournalEntries":  true, "installJournalEntry": true, "commitRestoredFile": true,
+}
+
+// adminKeyFileWriteExempt lists server/admin functions that make an
+// adminKeyWritingCalls call without reaching the refusal, each with why. A
+// reason starting "helper:" is checked: every server/admin caller of the
+// function reaches the refusal before the call, or is itself exempt.
+var adminKeyFileWriteExempt = map[string]string{
+	"createPrivateFile":       "writes init's secret files (passwords, tokens), not the key set",
+	"generateAdminConfigFile": "writes the config template, not the key set",
+	"runAdminRestoreRecover": "`admin restore --recover`, the journal's own recovery: it rolls the interrupted restore " +
+		"forward from the journal",
+	"runAdminRestoreV2":     "helper: restore's run after runAdminRestore's refusal; it writes the journal it installs from",
+	"installJournalEntries": "helper: installs the journal runAdminRestoreV2 wrote or runAdminRestoreRecover read",
+	"installJournalEntry":   "helper: one entry of installJournalEntries",
+	"writeRestoredFile":     "helper: a single restored file (the database), not the key set",
+}
+
+func TestServerAdminKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
+	g := guardrules.Rollout(t)
+	_, opsCalls := scanJournalGuardCalls(t, ".")
+	opsReaches := journalRefusalReach(opsCalls, nil)
+	fromOps := func(c guardCall) bool { return c.pkg == "encryptionops" && opsReaches[c.name] }
+
+	fset, calls := scanJournalGuardCalls(t, "../../server/admin")
+	if len(calls) < 200 {
+		t.Fatalf("parsed only %d functions with calls: the guard is not reading server/admin", len(calls))
+	}
+	reaches := journalRefusalReach(calls, fromOps)
+	refusedAt := func(fn string) token.Pos { return firstRefusal(calls[fn], reaches, fromOps) }
+	writes := func(name string) bool { return keyWritingCalls[name] || adminKeyWritingCalls[name] }
+
+	// Rule A.
+	constructs := map[string]bool{}
+	for fn, cs := range calls {
+		for _, c := range cs {
+			if c.pkg == "encryption" && (c.name == "NewService" || c.name == "NewAuthEncryption") {
+				constructs[fn] = true
+			}
+		}
+	}
+	for fn := range constructs {
+		class, ok := adminKeyHandleOpeners[fn]
+		if !ok {
+			g.Errorf("server/admin: %s constructs a key-directory handle but is not in adminKeyHandleOpeners: classify "+
+				"it. A writer must call restorejournal.RefuseIfPresent (or an encryptionops writer) first; a reader "+
+				"needs its reason", fn)
+			continue
+		}
+		if class != "writer" {
+			continue
+		}
+		at := refusedAt(fn)
+		for _, c := range calls[fn] {
+			if c.name == "Initialize" && (at == token.NoPos || c.pos < at) {
+				g.Errorf("server/admin: %s (writer) calls Initialize at %s before any call reaching "+
+					"restorejournal.RefuseIfPresent", fn, fset.Position(c.pos))
+			}
+		}
+	}
+	for fn, class := range adminKeyHandleOpeners {
+		if class == "writer" {
+			continue
+		}
+		var checked token.Pos
+		for _, c := range calls[fn] {
+			if c.pkg == "" && (c.name == "requireKeyFilesPresent" || c.name == "requireKeyFilesPresentIn") && checked == token.NoPos {
+				checked = c.pos
+			}
+			if c.name == "Initialize" && (checked == token.NoPos || c.pos < checked) {
+				g.Errorf("server/admin: %s (reader) calls Initialize at %s before requireKeyFilesPresent(In): "+
+					"Initialize generates missing key files, which makes it a writer", fn, fset.Position(c.pos))
+			}
+		}
+	}
+	for fn := range adminKeyHandleOpeners {
+		if !constructs[fn] {
+			g.Errorf("adminKeyHandleOpeners lists %s, which no longer constructs a key-directory handle: remove the entry", fn)
+		}
+	}
+	for fn := range adminKeyFileWriteExempt {
+		if _, ok := calls[fn]; !ok {
+			g.Errorf("adminKeyFileWriteExempt lists %s, which no longer exists in server/admin: remove the entry", fn)
+		}
+	}
+	for name := range adminKeyWritingCalls {
+		if _, ok := calls[name]; !ok {
+			g.Errorf("adminKeyWritingCalls lists %s, which no longer exists in server/admin: remove the entry", name)
+		}
+	}
+
+	// Exempt helpers: their callers are checked instead.
+	for helper, why := range adminKeyFileWriteExempt {
+		if !strings.HasPrefix(why, "helper:") {
+			continue
+		}
+		for caller, cs := range calls {
+			if caller == helper {
+				continue
+			}
+			at := refusedAt(caller)
+			for _, c := range cs {
+				if c.pkg != "" || c.name != helper || adminKeyFileWriteExempt[caller] != "" {
+					continue
+				}
+				if at == token.NoPos || c.pos < at {
+					g.Errorf("server/admin: %s calls %s at %s with no earlier call reaching "+
+						"restorejournal.RefuseIfPresent; %s is exempt as a helper whose callers refuse first",
+						caller, helper, fset.Position(c.pos), helper)
+				}
+			}
+		}
+	}
+
+	// Rule B.
+	for fn, cs := range calls {
+		at := refusedAt(fn)
+		for _, c := range cs {
+			if !writes(c.name) || adminKeyFileWriteExempt[fn] != "" {
+				continue
+			}
+			if at == token.NoPos || c.pos < at {
+				g.Errorf("server/admin: %s calls %s at %s with no earlier call reaching restorejournal.RefuseIfPresent: "+
+					"a key write beside an interrupted restore journal", fn, c.name, fset.Position(c.pos))
 			}
 		}
 	}
