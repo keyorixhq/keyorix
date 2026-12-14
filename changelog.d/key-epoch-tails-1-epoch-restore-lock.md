@@ -5,3 +5,10 @@
   had loaded. It now checks that its DEK decrypts an encrypted row of every table that holds
   one, and refuses to start otherwise. Secret versions written while encryption was disabled no
   longer hide older encrypted ones from this check. SQLite and PostgreSQL alike.
+- **`admin restore` now holds the key-directory lock until its journal is written.** A key
+  writer run with `--force` (`admin encryption init`, `auth-encryption enable`) skipped the
+  database lock a restore held, and could not yet see the restore journal, so it could generate
+  a new DEK and salt in the key directory the restore was about to fill. Such a writer is now
+  refused, and `admin restore --force` is refused while a live server or another key operation
+  holds the key directory, as the key writers already were. A restore refused before it writes
+  anything still leaves the target unchanged.
