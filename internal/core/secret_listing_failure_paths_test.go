@@ -75,7 +75,7 @@ func TestGetACLGrantedSecrets_BatchLookupFailureReturnsError(t *testing.T) {
 	c, ms, ctx := aclListWorld(t)
 	ms.On("GetSecretsByIDs", ctx, []uint{5}).Return(nil, errBatchLookup)
 
-	got, err := c.getACLGrantedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{})
+	got, _, err := c.getACLGrantedSecretsWithSharingInfo(ctx, 1, &models.SecretListFilter{})
 	require.ErrorIs(t, err, errBatchLookup)
 	require.Nil(t, got)
 }
