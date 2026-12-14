@@ -24,6 +24,27 @@ var faultopsCoverage2SweepExpected = map[string]int{
 	restSelfShareRemovalKey: 27,
 	restBreakGlassReviewKey: 24,
 	restInvitationResendKey: 39,
+	restSSOLoginBeginKey:    9,
+	restSAMLLoginBeginKey:   9,
+
+	restWebAuthnDeleteCredentialKey: 60,
+	restWebAuthnReauthBeginKey:      21,
+	restWebAuthnReauthFinishKey:     36,
+	restWebAuthnRegisterBeginKey:    21,
+	restWebAuthnLoginBeginKey:       18,
+	restWebAuthnPasswordlessBegin:   9,
+	restWebAuthnPasswordlessFinish:  45,
+}
+
+// faultopsCoverage2SweepSkipMethods names storage methods the sweep does not probe for an
+// op, because the call is made from a detached goroutine after the response
+// (goSafe -> RecordLogin -> UpdateLastLogin) and so lands before or after the armed
+// fault's ordinal depending on scheduling: the probe counted it and the faulted run did not
+// reach it in about one run in ten (47 of 48 fired). The call is best-effort bookkeeping
+// that the login's response does not wait for; the state it writes (last_login_at) is
+// compared by every other iteration after drainAllBackgroundGoroutines.
+var faultopsCoverage2SweepSkipMethods = map[string]map[string]bool{
+	restWebAuthnPasswordlessFinish: {"UpdateLastLogin": true},
 }
 
 // TestFaultopsCoverage2Sweep is TestSCIMOpsFaultSweep for faultopsCoverage2SweepOps:
@@ -56,13 +77,20 @@ func TestFaultopsCoverage2Sweep(t *testing.T) {
 		}
 		fired, total := 0, 0
 		for mi, name := range methods {
+			if faultopsCoverage2SweepSkipMethods[key][name] {
+				continue
+			}
 			n := min(counts[name], 5)
 			for nth := 1; nth <= n; nth++ {
 				for kind := range 3 {
 					total++
 					data := []byte{byte(opIdx), byte(mi >> 8), byte(mi), byte(nth - 1), byte(kind)}
 					t.Run(fmt.Sprintf("%s/%x", key, data), func(t *testing.T) {
+						before := fired
 						runOneFuzzIterationWithWorlds(t, data, ref, w, func(oracleInput) { fired++ })
+						if fired == before {
+							t.Logf("UNFIRED %s method=%s nth=%d kind=%d", key, name, nth, kind)
+						}
 					})
 				}
 			}

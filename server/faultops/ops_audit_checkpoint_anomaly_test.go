@@ -82,4 +82,9 @@ func init() {
 	// The acknowledge and its row are one transaction, fail closed (#4718).
 	auditTx3FailClosedOps = append(auditTx3FailClosedOps, restAnomalyAckKey)
 	faultopsCoverage2SweepOps = append(faultopsCoverage2SweepOps, restAuditCheckpointKey, grpcAuditCheckpointKey, restAnomalyAckKey)
+	// FuzzAuditCompleteness: writing a checkpoint appends the signed AuditCheckpoint anchor
+	// (the audit log's own tamper evidence), not an AuditEvent; the anchor row is what the
+	// op leaves behind and what the checkpoint oracle (auditCheckpointPairIntact) judges.
+	knownUnauditedOperations[restAuditCheckpointKey] = true
+	knownUnauditedOperations[grpcAuditCheckpointKey] = true
 }
