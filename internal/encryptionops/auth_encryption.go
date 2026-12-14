@@ -203,7 +203,8 @@ func authEnableRefusal(cfg *config.Config) error {
 	// restore staged) Initialize below generates a salt and a DEK, which beside
 	// an unresolved restore would complete a half-installed set with keys that
 	// never wrapped its data. Refused before the passphrase and the database;
-	// checked again under the exclusive key lock right before Initialize.
+	// checked again under the exclusive key lock before the database opens and
+	// right before Initialize.
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
 	}
@@ -248,6 +249,12 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 	}
 	defer authEnc.Shutdown()
 	authEnableLockedHook()
+	// Under the lock and before the database open: opening a SQLite path
+	// creates the file, and a restore that started since the check above (it
+	// takes the database lock, not this one) has moved the live database aside.
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
+	}
 	// The configured database must be reachable before keys are written.
 	db, err := openDatabase(cfg)
 	if err != nil {
@@ -266,8 +273,7 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 		}
 	}
 	// The journal check that counts: under the lock and with nothing left
-	// between it and Initialize (the one above ran before the passphrase, the
-	// database and the audit write). A concurrent restore holds the database
+	// between it and Initialize (the ones above ran before the audit write). A concurrent restore holds the database
 	// lock, which `admin` takes around this command, not the key lock.
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
