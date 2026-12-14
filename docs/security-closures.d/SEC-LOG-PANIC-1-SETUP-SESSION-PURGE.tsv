@@ -1,0 +1,1 @@
+SEC-LOG-PANIC-1-SETUP-SESSION-PURGE	./internal/core	TestRecoveredValue_SetupSessionPurgeErrorIsOneLine	default-ci	-	-	endSetupSessionsOwingRow wrapped a recovered panic value with a bare %v into an error the caller logs, so a newline in the value wrote a forged separate log line (CWE-117). The value is now rendered through panicText. Session GUARD-NIGHTLY-RED-1.

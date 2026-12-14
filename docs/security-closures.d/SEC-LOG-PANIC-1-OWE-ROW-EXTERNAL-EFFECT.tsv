@@ -1,0 +1,1 @@
+SEC-LOG-PANIC-1-OWE-ROW-EXTERNAL-EFFECT	./internal/core	TestRecoveredValue_OweRowOfExternalEffectLogIsOneLine	default-ci	-	-	oweRowOfExternalEffect logged a recovered panic value with a bare %v, so a newline in the value wrote a forged separate SECURITY log line (CWE-117). The value is now rendered through panicText. Session GUARD-NIGHTLY-RED-1.
