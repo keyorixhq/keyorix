@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
@@ -56,14 +57,26 @@ func TestDeprovisionSCIMUser_RevokesSessionAndPAT(t *testing.T) {
 	require.NoError(t, c.DeprovisionSCIMUser(ctx, 2, 1))
 
 	// Neither credential may authenticate the deprovisioned user any longer.
+	// Each refusal must name the real cause: a storage outage (ErrAuthStorageUnavailable)
+	// or a wrong fixture would also be an error, so those are excluded explicitly.
 	_, _, err = c.ValidateSessionToken(ctx, "sess-tok")
-	require.Error(t, err, "a deprovisioned user's session must not validate")
+	require.EqualError(t, err, "session not found", "a deprovisioned user's session is revoked, so its row is gone")
+	require.NotErrorIs(t, err, ErrAuthStorageUnavailable)
+	var liveSessions int64
+	require.NoError(t, db.Model(&models.Session{}).Where("user_id = ?", 1).Count(&liveSessions).Error)
+	require.Zero(t, liveSessions, "the not-found is the revocation of the user's session, not an unknown token")
 	_, _, _, _, err = c.ValidatePATToken(ctx, raw)
-	require.Error(t, err, "a deprovisioned user's PAT must not validate")
+	require.ErrorIs(t, err, ErrPATRevoked, "a deprovisioned user's PAT must be revoked")
+	require.NotErrorIs(t, err, ErrAuthStorageUnavailable)
 
-	// And the user is soft-deleted — no longer resolvable.
+	// And the user is soft-deleted — no longer resolvable: a not-found of the user,
+	// not a database error.
 	_, err = ls.GetUser(ctx, 1)
-	require.Error(t, err, "a deprovisioned user must be soft-deleted")
+	require.ErrorIs(t, err, corestorage.ErrUserNotFound, "a deprovisioned user must be soft-deleted")
+	require.True(t, corestorage.IsUserNotFound(err))
+	var deleted models.User
+	require.NoError(t, db.Unscoped().First(&deleted, 1).Error, "the row still exists, soft-deleted")
+	require.True(t, deleted.DeletedAt.Valid)
 
 	// #2855: the two ValidatePATToken assertions above are NOT sufficient for the
 	// property this test's name claims, and that is how the gap survived. A

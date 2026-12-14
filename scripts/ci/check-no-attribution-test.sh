@@ -51,6 +51,13 @@ bad() {
   echo "FAIL: $*" >&2
 }
 
+# has PATTERN TEXT: succeeds when TEXT contains PATTERN. A here-string, never
+# `printf '%s\n' "$out" | grep -q PATTERN`: grep -q exits at its first match and
+# under pipefail a printf still writing dies of SIGPIPE (141), so a present
+# match reads as a failed assertion (run 49192378068, "CR-only hit"). Same fix
+# as check-govulncheck-test.sh.
+has() { grep -q -- "$1" <<<"$2"; }
+
 # expect STATUS DESCRIPTION CMD...: runs CMD, compares its exit status.
 expect() {
   local want=$1 desc=$2 got=0 out
@@ -151,7 +158,7 @@ done
 # A hit reports the commit and the line, labelled so untrusted text never
 # starts an output line.
 out=$(env PR_BODY=$'::error::x\n'"${samples[0]}" bash "$script" 2>&1 || true)
-if printf '%s\n' "$out" | grep -q '^  PR body, line 2:Co-Authored-By: Claude' && ! printf '%s\n' "$out" | grep -q '^::'; then
+if has '^  PR body, line 2:Co-Authored-By: Claude' "$out" && ! has '^::' "$out"; then
   ok
 else
   bad "hit output not labelled as expected:"$'\n'"$out"
@@ -167,7 +174,7 @@ case "$out" in
   *$'\r'*) bad "carriage return in the hit output:"$'\n'"$out" ;;
   *) ok ;;
 esac
-if printf '%s\n' "$out" | grep -q '^  PR body, line 7:🤖 Generated with \[Claude Code\](https://claude.com/claude-code)$'; then
+if has '^  PR body, line 7:🤖 Generated with \[Claude Code\](https://claude.com/claude-code)$' "$out"; then
   ok
 else
   bad "CRLF hit not reported as line 7 without the CR:"$'\n'"$out"
@@ -176,7 +183,7 @@ expect 1 "CRLF body with the plain footer" env PR_BODY=$'## Summary\r\nok\r\n\r\
 cr_body=$'## Summary\rok\rCo-Authored-By: Claude <noreply@anthropic.com>\r'
 expect 1 "CR-only line breaks" env PR_BODY="$cr_body" bash "$script"
 out=$(env PR_BODY="$cr_body" bash "$script" 2>&1 || true)
-if printf '%s\n' "$out" | grep -q '^  PR body, line 3:Co-Authored-By: Claude <noreply@anthropic.com>$' && [ "${out%%$'\r'*}" = "$out" ]; then
+if has '^  PR body, line 3:Co-Authored-By: Claude <noreply@anthropic.com>$' "$out" && [ "${out%%$'\r'*}" = "$out" ]; then
   ok
 else
   bad "CR-only hit not reported as line 3 without the CR:"$'\n'"$out"

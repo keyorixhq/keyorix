@@ -42,13 +42,38 @@ func TestFirstMeasuredGuardCallPaysNoHarnessStartup(t *testing.T) {
 		fmt.Printf("COLDSTART first=%d second=%d\n", first.AllocBytes, second.AllocBytes)
 		return
 	}
+	// Allocation is counted process-wide, so a loaded host adds noise to either
+	// call: the process's own background goroutines and the runtime allocate inside
+	// the window when the scheduler runs them late (run 49095184691 read 6888 vs
+	// 1320 bytes in a child that took over a second). Startup the harness really
+	// pays is charged in EVERY fresh process, noise is not: fail only when every
+	// attempt shows the excess.
+	var last string
+	for attempt := 1; attempt <= coldStartAttempts; attempt++ {
+		first, second := runColdStartChild(t)
+		t.Logf("attempt %d, fresh process: first measured Guard call alloc_bytes=%d, second=%d", attempt, first, second)
+		if first <= second+coldStartSlack {
+			return
+		}
+		last = fmt.Sprintf("allocated %d bytes vs %d for the next identical call (+%d)", first, second, first-second)
+	}
+	t.Fatalf("first measured fuzzutil.Guard call in a fresh process %s in each of %d fresh processes: the harness's one-time setup is charged to the first input", last, coldStartAttempts)
+}
+
+// coldStartAttempts bounds the fresh child processes TestFirstMeasuredGuardCallPaysNoHarnessStartup
+// starts; a clean run needs one.
+const coldStartAttempts = 5
+
+// runColdStartChild runs the test's child body in a fresh process and returns
+// the first and second measured allocation.
+func runColdStartChild(t *testing.T) (first, second uint64) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestFirstMeasuredGuardCallPaysNoHarnessStartup$", "-test.count=1") // #nosec G204 G702 -- re-executes this test binary
 	cmd.Env = append(os.Environ(), coldStartChildEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("child process: %v\n%s", err, out)
 	}
-	var first, second uint64
 	line := ""
 	for l := range strings.Lines(string(out)) {
 		if strings.HasPrefix(l, "COLDSTART ") {
@@ -58,8 +83,5 @@ func TestFirstMeasuredGuardCallPaysNoHarnessStartup(t *testing.T) {
 	if _, err := fmt.Sscanf(line, "COLDSTART first=%d second=%d", &first, &second); err != nil {
 		t.Fatalf("no COLDSTART line in child output (%v):\n%s", err, out)
 	}
-	t.Logf("fresh process: first measured Guard call alloc_bytes=%d, second=%d", first, second)
-	if first > second+coldStartSlack {
-		t.Fatalf("first measured fuzzutil.Guard call in a fresh process allocated %d bytes vs %d for the next identical call: the harness's one-time setup (+%d) is charged to the first input", first, second, first-second)
-	}
+	return first, second
 }

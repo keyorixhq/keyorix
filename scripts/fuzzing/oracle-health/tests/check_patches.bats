@@ -169,3 +169,28 @@ drift_patch() {
 	[[ "$output" == *"hunk:   @@ -9,3 +9,3 @@"* ]]
 	[[ "$output" == *"plant:  -nothere"* ]]
 }
+
+@test "check-patches: a drifted plant reports the line the patch expects and the line drift" {
+	add_entry e1
+	# the plant's line moves from line 3 (what the patch expects) to line 8
+	printf 'package a\n\nx1\nx2\nx3\nx4\nx5\nvar Guard = true\n' >"$R/a.go"
+	git -C "$R" add -A
+	git -C "$R" -c user.email=t@t -c user.name=t commit -q -m moved
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"still in the file at line 8: context drifted"* ]]
+	[[ "$output" == *"patch expects line 3, drift +5"* ]]
+}
+
+@test "check-patches: a stale run ends with the one-line regenerate hint, a clean run does not" {
+	add_entry e1
+	check
+	[ "$status" -eq 0 ]
+	[[ "$output" != *"regenerate a stale plant"* ]]
+	stale_patch >"$E/e1.patch"
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"check-patches: regenerate a stale plant by hand: "*"git diff FILE > entries.d/ID.patch"* ]]
+	# the hint is the last line, so it is the one that is read
+	[[ "${lines[${#lines[@]}-1]}" == "check-patches: regenerate a stale plant"* ]]
+}

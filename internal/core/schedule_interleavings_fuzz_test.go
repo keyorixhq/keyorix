@@ -861,6 +861,34 @@ func (w *schedWorld) drainAudit(t *testing.T) (chained, unchained int64, valid b
 	}
 }
 
+// settleOwedAudit writes every audit event still owed to the chain. A mutation
+// commits first and its audit append is bounded by owedAuditWait; when the
+// append does not finish in time (a loaded host, a slow Postgres) the event is
+// queued as a pending audit event and BackfillPendingAuditEvents writes it
+// exactly once (audit_owed.go: chain rows + pending == successful ops). The
+// count oracle reads the chain alone, so it must first settle what the
+// contract says is owed, or a correct slow append reads as a lost event.
+// Bounded by the same budget as drainAudit.
+func (w *schedWorld) settleOwedAudit(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		pending, err := w.st.CountPendingAuditEvents(ctx)
+		require.NoError(t, err)
+		if pending == 0 {
+			return
+		}
+		if _, err := w.c.BackfillPendingAuditEvents(ctx); err != nil {
+			t.Logf("settleOwedAudit: backfill: %v", err)
+		}
+		if time.Now().After(deadline) {
+			require.Fail(t, "owed audit events were not backfilled in time", "%d still pending", pending)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // checkAuditChain (ORACLE 3, integrity half — ALWAYS ON) asserts the tamper-
 // evidence hash chain still verifies after concurrent appends, and that no event
 // escaped the chain (unchained count stays at its post-bootstrap baseline). This
@@ -916,6 +944,7 @@ func expectedSyncAudits(prog schedProgram, observed []opResult) (count int64, co
 // operation. For the secret domain only the integrity half runs (see
 // expectedSyncAudits).
 func checkAuditCountAndChain(t *testing.T, w *schedWorld, prog schedProgram, observed []opResult, baselineChained, baselineUnchained int64) error {
+	w.settleOwedAudit(t)
 	chainedNow, err := checkAuditChain(t, w, baselineUnchained)
 	if err != nil {
 		return err
@@ -980,6 +1009,7 @@ func runAndCheck(t *testing.T, w *schedWorld, prog schedProgram) {
 	w.seedFixture(ctx, prog)
 	// Baseline audit counts AFTER the (single-threaded, deterministic) fixture,
 	// so only the concurrent schedule's own events are counted.
+	w.settleOwedAudit(t)
 	baseC, baseU, _ := w.drainAudit(t)
 
 	observed := runSchedule(t, w, prog) // oracle 4 (deadlock/panic) inside
