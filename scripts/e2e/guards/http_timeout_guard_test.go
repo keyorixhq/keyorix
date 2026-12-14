@@ -26,7 +26,7 @@ import (
 //
 // The fix is a package-level client with a Timeout (see restClient in
 // scripts/e2e/mp1, journeyClient in scripts/e2e/journeys). A deliberate
-// exception is a row in http-timeout-allowlist.tsv.
+// exception is a one-row .tsv file in http-timeout-allowlist.d/.
 //
 // What it does not see: a client built through a function or copied from
 // another value, a Timeout set after construction (assign it in the literal),
@@ -38,7 +38,7 @@ import (
 // test-helper code that drives live servers.
 var guardRoots = []string{"scripts/e2e", "scripts/vault-migration-testbed"}
 
-const allowlistFile = "http-timeout-allowlist.tsv"
+const allowlistFile = "http-timeout-allowlist.d"
 
 // finding is one offending construct. kind is the allowlist key: it names the
 // construct, not the line, so an allowlist row survives edits to the file.
@@ -102,34 +102,46 @@ func httpTimeoutViolations(fset *token.FileSet, f *ast.File, rel string) []findi
 	return out
 }
 
-// loadAllowlist reads file<TAB>kind<TAB>reason rows ('#' lines and blanks are
-// skipped). A row without a reason is an error: the reason column is the point.
-func loadAllowlist(t *testing.T, path string) map[[2]string]string {
+// loadAllowlist reads every *.tsv fragment in the directory dir: each holds
+// file<TAB>kind<TAB>reason rows ('#' lines and blanks are skipped). A row without
+// a reason is an error: the reason column is the point. One file per exception
+// keeps two PRs from editing the same list (see single_file_allowlist_guard_test.go).
+func loadAllowlist(t *testing.T, dir string) map[[2]string]string {
 	t.Helper()
-	fh, err := os.Open(path) // #nosec G304 -- fixed in-repo path
+	ents, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("open allowlist: %v", err)
+		t.Fatalf("read allowlist dir: %v", err)
 	}
-	defer fh.Close() //nolint:errcheck
 	rows := map[[2]string]string{}
-	sc := bufio.NewScanner(fh)
-	for ln := 1; sc.Scan(); ln++ {
-		line := strings.TrimRight(sc.Text(), "\r")
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tsv") {
 			continue
 		}
-		cols := strings.Split(line, "\t")
-		if len(cols) != 3 || slices.Contains(cols, "") || strings.TrimSpace(cols[2]) == "" {
-			t.Fatalf("%s:%d: want file<TAB>kind<TAB>reason, all non-empty, got %q", path, ln, line)
+		path := filepath.Join(dir, e.Name())
+		fh, err := os.Open(path) // #nosec G304 -- fixed in-repo directory
+		if err != nil {
+			t.Fatalf("open allowlist: %v", err)
 		}
-		key := [2]string{cols[0], cols[1]}
-		if _, dup := rows[key]; dup {
-			t.Fatalf("%s:%d: duplicate row %v", path, ln, key)
+		sc := bufio.NewScanner(fh)
+		for ln := 1; sc.Scan(); ln++ {
+			line := strings.TrimRight(sc.Text(), "\r")
+			if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			cols := strings.Split(line, "\t")
+			if len(cols) != 3 || slices.Contains(cols, "") || strings.TrimSpace(cols[2]) == "" {
+				t.Fatalf("%s:%d: want file<TAB>kind<TAB>reason, all non-empty, got %q", path, ln, line)
+			}
+			key := [2]string{cols[0], cols[1]}
+			if _, dup := rows[key]; dup {
+				t.Fatalf("%s:%d: duplicate row %v", path, ln, key)
+			}
+			rows[key] = cols[2]
 		}
-		rows[key] = cols[2]
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("read allowlist: %v", err)
+		if err := sc.Err(); err != nil {
+			t.Fatalf("read allowlist: %v", err)
+		}
+		_ = fh.Close()
 	}
 	return rows
 }
@@ -182,7 +194,7 @@ func TestE2EHTTPCallsHaveATimeout(t *testing.T) {
 			used[key] = true
 			continue
 		}
-		t.Errorf("%s:%d: %s has no timeout: a dead server would hang the run. Use a package-level *http.Client{Timeout: ...} (see restClient in scripts/e2e/mp1) or add a reasoned row to scripts/e2e/guards/%s", f.file, f.line, f.kind, allowlistFile)
+		t.Errorf("%s:%d: %s has no timeout: a dead server would hang the run. Use a package-level *http.Client{Timeout: ...} (see restClient in scripts/e2e/mp1) or add a reasoned one-row .tsv file under scripts/e2e/guards/%s/", f.file, f.line, f.kind, allowlistFile)
 	}
 	for key := range allow {
 		if !used[key] {

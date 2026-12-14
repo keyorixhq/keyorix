@@ -1,3 +1,0 @@
-# file	kind	reason -- deliberate exceptions to TestE2EHTTPCallsHaveATimeout (scripts/e2e/guards).
-# One row per file and construct; kind is the finding text, e.g. http.Get or "http.Client{} without Timeout".
-# A row that matches nothing fails the guard, so delete rows when the code is fixed.
