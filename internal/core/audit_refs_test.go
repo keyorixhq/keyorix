@@ -101,7 +101,7 @@ func TestAuditDescriptionsCarryNames(t *testing.T) {
 	t.Run("a schedule event names the secret (and only its name)", func(t *testing.T) {
 		s, err := c.storage.CreateSecret(ctx, &models.SecretNode{Name: "api-key", ProjectID: 1, EnvironmentID: 999, IsSecret: true, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 		require.NoError(t, err)
-		c.LogSecretScheduleSet(ctx, 42, s.ID)
+		c.logSecretScheduleSetOn(ctx, c.auditNow(), c.storage, 42, s.ID, false)
 		assert.Equal(t, fmt.Sprintf(`access schedule set for secret %d ("api-key")`, s.ID), lastDescription("secret.schedule_set"))
 	})
 }

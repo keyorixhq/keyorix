@@ -694,24 +694,6 @@ func (c *KeyorixCore) LogSecretUpdated(ctx context.Context, userID uint, secretI
 	c.writeAccessLog(ctx, secretID, username, "update", ip, ua)
 }
 
-// LogSecretUpdatedWithProject writes audit_events including project context.
-func (c *KeyorixCore) LogSecretUpdatedWithProject(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua string) { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
-	uid, sid, pid := userID, secretID, projectID
-	c.writeAuditEventFull(ctx, evtSecretUpdated, &uid, &sid, &pid, ip,
-		fmt.Sprintf("User %s updated secret %s", username, secretName))
-	c.writeAccessLog(ctx, secretID, username, "update", ip, ua)
-}
-
-// LogSecretUpdatedWithDiff writes a secret.updated audit event carrying a
-// structured before/after diff (see audit_diff.go — never includes plaintext
-// values) plus the secret_access_logs row.
-func (c *KeyorixCore) LogSecretUpdatedWithDiff(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua, diff string) { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
-	uid, sid, pid := userID, secretID, projectID
-	c.writeAuditEventDiff(ctx, evtSecretUpdated, &uid, &sid, &pid, ip,
-		fmt.Sprintf("User %s updated secret %s", username, secretName), diff)
-	c.writeAccessLog(ctx, secretID, username, "update", ip, ua)
-}
-
 // LogSecretRotated writes audit_events + secret_access_logs for a secret rotation.
 func (c *KeyorixCore) LogSecretRotated(ctx context.Context, userID uint, secretID uint, username, secretName, ip, ua string) {
 	uid, sid := userID, secretID
