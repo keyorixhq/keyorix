@@ -126,10 +126,7 @@ func TestAdminRestore_SQLite_FileURIPath_RefusedWhenItNamesNoFileOrHoldsAQuery(t
 			archive, _, _, _, _ := populatedSQLiteRestoreCase(t)
 			dir := t.TempDir()
 			chdirTest(t, dir)
-			spelling := tc.spelling
-			if strings.Contains(spelling, "%s") {
-				spelling = strings.Replace(spelling, "%s", filepath.Join(dir, "secrets.db"), 1)
-			}
+			spelling := strings.Replace(tc.spelling, "%s", filepath.Join(dir, "secrets.db"), 1)
 			configPathFlag = writeQuotedPathConfig(t, dir, spelling)
 			restoreInput = archive
 			restoreOverwriteExisting = true
