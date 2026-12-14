@@ -120,7 +120,7 @@ func (img *image) lists() []string {
 		if !s.writable {
 			continue
 		}
-		start := (step - int(s.addr%uint64(step))) % step
+		start := (step - int(s.addr%uint64(step))) % step // #nosec G115 -- step is 4 or 8, so the remainder is below 8
 		for i := start; i+2*step <= len(s.data); i += step {
 			n := img.word(s.data[i+step:])
 			if n < minLen || n > maxLen {
