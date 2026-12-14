@@ -2,7 +2,10 @@
   that is not the database's current DEK. The database records its DEK as the DEK epoch
   (`system_metadata["dek.epoch"]`, a fingerprint, `dek_epoch.go`); a server refuses to start
   unless the epoch is its own DEK's fingerprint (seeding an absent epoch only after its DEK
-  decrypts the newest encrypted secret version); `Encrypt*` refuse unless an epoch read that
+  decrypts the newest encrypted secret version or, when there is none, one row of every other
+  swept table that holds one: `verifyDEKBeforeSeeding`, guard
+  `dek_epoch_seed_any_dek_test.go:TestDEKEpoch_SeedRefusesWrongDEKWithoutSecretVersions`,
+  pg-gated half); `Encrypt*` refuse unless an epoch read that
   started at most `dekEpochMaxStaleness` ago matched; `RotateDEKWithSweep` fences the epoch
   (`rotating:<old>`), waits `dekEpochFenceWait` (> `dekEpochMaxStaleness`), holds every swept
   table in SHARE ROW EXCLUSIVE mode for the sweep, and compare-and-sets the epoch to the new DEK in the
