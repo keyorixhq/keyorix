@@ -11,7 +11,9 @@
   writer opens the database only after `lockKeyDirForWrite`, so one refused by the lock or the
   journal creates no SQLite file where restore moved the live database aside
   (`TestKeyWriters_RefusedBeforeOpeningTheDatabase`, AUTH-ENCRYPTION-JOURNAL-1; auth rotate and
-  migrate opened it first until then). `admin encryption clear-stale-salt-pending` removes
+  migrate opened it first until then); `encryption auth-encryption enable` re-checks the journal
+  under the key lock before it opens the database
+  (`TestAuthEnable_RefusesJournalThatAppearsBeforeTheDatabaseOpen`). `admin encryption clear-stale-salt-pending` removes
   `kek.salt.pending` only after a second `RefuseIfPresent` under both its locks: restore takes
   the database lock alone, so a forced restore can stage the archive's salt beside it
   (`TestClearStaleSaltPending_RefusesRestoreJournalThatAppearsUnderTheLocks`). Why: a restore stages the archive's
