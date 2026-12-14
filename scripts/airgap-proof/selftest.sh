@@ -10,7 +10,10 @@
 #    gone from a sample transcript, the other lines are unchanged, and a second pass changes nothing.
 #    Red side: the raw sample does hold those secrets, and a redactor with its recovery-code rule
 #    removed leaves them behind, so the leak check demonstrably fires.
-# Exit 0 only when every check passed. Needs bash, sed, grep, diff, mktemp.
+#  - the ABA selftests of the connected half run last, each as its own script: verify-signed-checksums-selftest.sh
+#    (checksums.txt is read once) and prepare-connected-copy-selftest.sh (every binary is hashed as a
+#    private copy and only that copy is run, bundled and carried).
+# Exit 0 only when every check passed. Needs bash, sed, grep, diff, mktemp, shasum, cmp.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -99,5 +102,10 @@ if diff -q "$WORK/t1.txt" "$WORK/t.txt" >/dev/null; then ok "second pass changes
 printf 'Save these recovery codes now -- they will not be shown again:\n\n  zz11-yy22-xx33\n' >"$WORK/cut.txt"
 "$HERE/redact-transcript.sh" "$WORK/cut.txt" 2>/dev/null
 if grep -q 'zz11-yy22-xx33' "$WORK/cut.txt"; then bad "truncated transcript kept a recovery code"; else ok "truncated transcript: recovery code redacted"; fi
+
+# --- ABA selftests of the connected half ---
+for st in verify-signed-checksums-selftest.sh prepare-connected-copy-selftest.sh; do
+	if "$HERE/$st" >"$WORK/$st.out" 2>&1; then ok "$st: all cases green"; else bad "$st failed"; sed 's/^/     /' "$WORK/$st.out" >&2; fi
+done
 
 if [ "$fail" = 0 ]; then echo "selftest: all checks passed"; else echo "selftest: FAILED"; exit 1; fi
