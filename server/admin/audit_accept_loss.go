@@ -291,11 +291,7 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	c := core.NewKeyorixCore(store)
 	c.SetAuditCheckpointKey(key, kid)
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
-		dbPath := cfg.Storage.Database.Path
-		if dbPath == "" {
-			dbPath = "./secrets.db"
-		}
-		c.SetAuditHighWaterWitnessPath(auditverify.WitnessPath(dbPath))
+		c.SetAuditHighWaterWitnessPath(witnessPathForDatabase(cfg.Storage.Database.Path))
 	}
 	dirs, err := withConfiguredAnchorDir(ctx, cfg, c, req.AnchorDirs)
 	if err != nil {

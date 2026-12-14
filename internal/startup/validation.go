@@ -13,6 +13,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 const (
@@ -341,7 +342,12 @@ func validateFilePermissions(cfg *config.Config, configPath string, forceAutoFix
 		// no local database file to check
 	default: // "local", ""
 		if cfg.Storage.Database.Path != "" {
-			dbPath, err := SafeFilePermPath("database", cfg.Storage.Database.Path)
+			// The file the server opens: a DSN suffix or "file:" URI names it.
+			dbRaw := cfg.Storage.Database.Path
+			if file, isRealFile := sqlitepath.DatabaseFile(dbRaw); isRealFile {
+				dbRaw = file
+			}
+			dbPath, err := SafeFilePermPath("database", dbRaw)
 			if err != nil {
 				return err
 			}
@@ -641,7 +647,11 @@ func validateDatabase(cfg *config.Config, result *ValidationResult) error {
 		return nil
 	}
 
-	dbPath := filepath.Clean(cfg.Storage.Database.Path)
+	dbRaw := cfg.Storage.Database.Path
+	if file, isRealFile := sqlitepath.DatabaseFile(dbRaw); isRealFile {
+		dbRaw = file // the file the server opens, not the DSN suffix or "file:" URI around it
+	}
+	dbPath := filepath.Clean(dbRaw)
 
 	if strings.Contains(dbPath, "..") || !filepath.IsAbs(dbPath) {
 		return fmt.Errorf("unsafe or relative database path: %s", dbPath)

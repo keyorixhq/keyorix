@@ -6,6 +6,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/audit/siem"
 	"github.com/keyorixhq/keyorix/internal/auditverify"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 // wireAuditSkipReads is a core wiring step (coreWiringSteps in main.go).
@@ -76,11 +77,22 @@ func wireAuditHighWaterWitness(cw *coreWiring) error {
 	// offline, and with audit.anchor_publication.dir set the server publishes
 	// into it and reads it back (wire_audit_anchor.go, #5249).
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
-		dbPath := cfg.Storage.Database.Path
-		if dbPath == "" {
-			dbPath = "./secrets.db"
-		}
-		coreService.SetAuditHighWaterWitnessPath(auditverify.WitnessPath(dbPath))
+		coreService.SetAuditHighWaterWitnessPath(auditHighWaterWitnessPathFor(cfg.Storage.Database.Path))
 	}
 	return nil
+}
+
+// auditHighWaterWitnessPathFor is the witness file beside the SQLite database
+// the server opens for storage.database.path ("./secrets.db" when empty): its
+// directory comes from sqlitepath.DatabaseFile, so a "file:" URI or DSN suffix
+// keeps the witness beside the real database (admin verify-audit and accept-loss
+// read the same place).
+func auditHighWaterWitnessPathFor(dbPath string) string {
+	if dbPath == "" {
+		dbPath = "./secrets.db"
+	}
+	if file, isRealFile := sqlitepath.DatabaseFile(dbPath); isRealFile {
+		dbPath = file
+	}
+	return auditverify.WitnessPath(dbPath)
 }
