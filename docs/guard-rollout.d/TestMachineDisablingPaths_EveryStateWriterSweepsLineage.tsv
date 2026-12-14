@@ -1,0 +1,1 @@
+TestMachineDisablingPaths_EveryStateWriterSweepsLineage	internal/core/guards	#5541	new core-family scan (every machine-identity state writer classified; a suspending or revoking one calls the peer-token lineage sweep) AUTHN-LINEAGE-TAILS-2; report-only until its first green nightly on main

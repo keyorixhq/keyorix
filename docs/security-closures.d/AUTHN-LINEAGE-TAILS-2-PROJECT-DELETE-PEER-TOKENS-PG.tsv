@@ -1,0 +1,1 @@
+AUTHN-LINEAGE-TAILS-2-PROJECT-DELETE-PEER-TOKENS-PG	./internal/core	TestDeleteProject_RevokesPeerTokensIssuedBySuspendedIdentities	pg-gated	pending-merge	-	On PostgreSQL a project soft-delete revokes, in its transaction, the peer tokens issued by the machine identities it suspends, and a restore does not revive them (AUTHN-LINEAGE-TAILS-2).
