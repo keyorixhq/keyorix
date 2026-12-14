@@ -67,6 +67,7 @@ counts (Invariants, Guarded, UNGUARDED) and their total with `scripts/gen-invari
 | `internal/servercert` | [internal/servercert/INVARIANTS.md](../internal/servercert/INVARIANTS.md) |
 | `internal/serverguard` | [internal/serverguard/INVARIANTS.md](../internal/serverguard/INVARIANTS.md) |
 | `internal/solewriter` | [internal/solewriter/INVARIANTS.md](../internal/solewriter/INVARIANTS.md) |
+| `internal/sqlitepath` | [internal/sqlitepath/INVARIANTS.md](../internal/sqlitepath/INVARIANTS.md) |
 | `internal/storage` | [internal/storage/INVARIANTS.md](../internal/storage/INVARIANTS.md) |
 | `internal/storage/store` | [internal/storage/store/INVARIANTS.md](../internal/storage/store/INVARIANTS.md) |
 | `internal/tlsreload` | [internal/tlsreload/INVARIANTS.md](../internal/tlsreload/INVARIANTS.md) |
