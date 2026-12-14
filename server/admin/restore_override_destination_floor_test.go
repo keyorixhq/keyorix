@@ -78,3 +78,32 @@ func TestCheckRollbackProtection_OverrideFloorNeverBelowDestination(t *testing.T
 		assertFloor(t, out, 101)
 	})
 }
+
+// #5538: without an override, a destination ahead of the archive only by
+// bookkeeping events (admin backup writes admin.backup_created after its
+// snapshot, so restoring the freshest backup onto the same host is this case)
+// is not a rollback, but the ids it wrote are still ids the restored trail
+// must not hand out again. The floor is the newer of the destination's and
+// the archive's head; the decision itself does not change.
+func TestCheckRollbackProtection_NoOverrideFloorNeverBelowDestination(t *testing.T) {
+	resetBackupRestoreFlags(t)
+	archive := auditverify.EncodeHighWater(&auditverify.Checkpoint{ChainedEvents: 100, HeadID: 100, HeadHash: "aa", KeyVersion: "v1"}, "sig")
+
+	for _, tc := range []struct {
+		name             string
+		destinationFloor int64
+		want             int64
+	}{
+		{"destination three bookkeeping events ahead", 103, 103},
+		{"destination behind the archive", 50, 100},
+		{"no destination database", 0, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "secrets.db")
+			out, err := checkRollbackProtection(archive, dbPath, tc.destinationFloor, 100, 0)
+			require.NoError(t, err)
+			assert.False(t, out.overrodeRollback, "not a rollback: nothing substantive is lost")
+			assert.GreaterOrEqual(t, out.auditIDFloor, tc.want, "auditIDFloor below an id the destination or the archive already used")
+		})
+	}
+}
