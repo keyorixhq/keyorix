@@ -273,8 +273,9 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 		}
 	}
 	// The journal check that counts: under the lock and with nothing left
-	// between it and Initialize (the ones above ran before the audit write). A concurrent restore holds the database
-	// lock, which `admin` takes around this command, not the key lock.
+	// between it and Initialize (the ones above ran before the audit write). A
+	// concurrent restore holds the database lock, which `admin` takes around
+	// this command, not the key lock.
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
 	}
