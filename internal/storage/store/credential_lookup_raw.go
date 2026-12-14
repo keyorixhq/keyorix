@@ -159,7 +159,7 @@ func (ls *LocalStorage) getMachineIdentityCredentialWithIdentityStateByHashRaw(c
 func scanCredentialRow(row interface{ Scan(dest ...any) error }) (*models.MachineIdentityCredential, string, error) {
 	var c models.MachineIdentityCredential
 	var identityState string
-	var lastUsedAt, expiresAt, createdAt sql.NullTime
+	var lastUsedAt, expiresAt, createdAt storedTime
 	err := row.Scan(
 		&c.ID, &c.MachineIdentityID, &c.Name, &c.TokenHash, &c.TokenPrefix,
 		&c.AllowedCIDRs, &lastUsedAt, &expiresAt, &c.Revoked, &createdAt,
@@ -172,13 +172,13 @@ func scanCredentialRow(row interface{ Scan(dest ...any) error }) (*models.Machin
 }
 
 // assignCredentialTimes copies the scanned times into c. The scan goes through
-// sql.NullTime rather than straight into *time.Time / **time.Time: database/sql
-// converts the value exactly the same way either way, but with Go 1.27's
-// column scanner the pgx driver checks every destination type against three
-// interfaces by reflection on each row, and that check walks time.Time's whole
-// method set. sql.NullTime answers the first check at once. created_at is NOT
-// NULL; a NULL there is an error, as scanning it into a time.Time was.
-func assignCredentialTimes(c *models.MachineIdentityCredential, lastUsedAt, expiresAt, createdAt sql.NullTime) error {
+// storedTime (stored_time.go) rather than straight into *time.Time /
+// **time.Time: it also decodes a zoned SQLite value the driver hands back as
+// text (#5320), and, like the sql.NullTime it replaced, it is a sql.Scanner, so
+// with Go 1.27's column scanner the pgx driver's per-row interface checks stop
+// at the first one instead of walking time.Time's whole method set. created_at
+// is NOT NULL; a NULL there is an error, as scanning it into a time.Time was.
+func assignCredentialTimes(c *models.MachineIdentityCredential, lastUsedAt, expiresAt, createdAt storedTime) error {
 	if !createdAt.Valid {
 		return errCredentialCreatedAtNull
 	}

@@ -546,7 +546,10 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   (`AuthorizeSecretAction`, which has no owner term, so ownership alone lists nothing) and
   the core read, except a secret on which the caller holds only a write ACL; a direct share
   whose stored level is not read or write is not listed. Known and tracked, not covered:
-  expired secrets and `include_deleted=true` (#5286), the `?project_id` branch not listing
+  expired secrets (listed on HTTP and gRPC while GET refuses them: 409 `SecretExpired` /
+  `FailedPrecondition`; behaviour pinned, not endorsed, by
+  `server/http/expired_secret_list_vs_get_test.go:TestExpiredSecret_ListedButNotReadable_HTTPAndGRPC`,
+  which goes red when either side changes) and `include_deleted=true` (#5286), the `?project_id` branch not listing
   shares (#5287), gRPC `ListSecrets` requiring `secrets.read` at scope (#5288). Guard:
   `authz_list_vs_get_oracle_test.go` (`TestListVsGet_OracleOverShareBatchWorld` over every
   listed row, `TestListVsGet_CheckerPlants` showing the checker fires).

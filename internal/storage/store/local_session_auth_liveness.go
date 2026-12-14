@@ -20,7 +20,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -39,15 +38,18 @@ LEFT JOIN users u ON u.id = ? AND u.deleted_at IS NULL
 LEFT JOIN sessions s ON s.id = ?`
 
 type sessionAuthLivenessRow struct {
-	UserID                   *uint
-	UserIsActive             *bool
-	UserAccountState         *string
-	SessionID                *uint
-	SessionUserID            *uint
-	SessionToken             *string
-	SessionRotatedAt         *time.Time
-	SessionExpiresAt         *time.Time
-	SessionAbsoluteExpiresAt *time.Time
+	UserID           *uint
+	UserIsActive     *bool
+	UserAccountState *string
+	SessionID        *uint
+	SessionUserID    *uint
+	SessionToken     *string
+	// storedTime, not *time.Time: Raw().Scan runs no query callback, so the
+	// decoder patchStoredTimeScan installs for the credential models does not
+	// apply here (#5320).
+	SessionRotatedAt         storedTime
+	SessionExpiresAt         storedTime
+	SessionAbsoluteExpiresAt storedTime
 }
 
 // readSessionAuthLiveness runs sessionAuthLivenessSQL and maps each half to
@@ -81,9 +83,9 @@ func readSessionAuthLiveness(ctx context.Context, db *gorm.DB, userID, sessionID
 	} else {
 		s := &storage.SessionAuthSession{
 			ID:                *row.SessionID,
-			RotatedAt:         row.SessionRotatedAt,
-			ExpiresAt:         row.SessionExpiresAt,
-			AbsoluteExpiresAt: row.SessionAbsoluteExpiresAt,
+			RotatedAt:         row.SessionRotatedAt.ptr(),
+			ExpiresAt:         row.SessionExpiresAt.ptr(),
+			AbsoluteExpiresAt: row.SessionAbsoluteExpiresAt.ptr(),
 		}
 		if row.SessionUserID != nil {
 			s.UserID = *row.SessionUserID

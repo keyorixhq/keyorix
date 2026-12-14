@@ -130,10 +130,10 @@ func scanFoldedCredentialRows(rows rowScanner, wantScheduleVersion bool) (*model
 	for rows.Next() {
 		var r readPathPrefetchRow
 		var tail readPathPrefetchTail
-		// Times through sql.NullTime, as the plain statement scans them
+		// Times through storedTime, as the plain statement scans them
 		// (assignCredentialTimes); the node columns are NULL when the
 		// LEFT JOIN found no node.
-		var lastUsedAt, expiresAt, createdAt sql.NullTime
+		var lastUsedAt, expiresAt, createdAt storedTime
 		var cacheEpoch sql.NullInt64
 		var trigger sql.NullBool
 		dest := tail.dest([]any{

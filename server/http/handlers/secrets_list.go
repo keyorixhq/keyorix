@@ -280,5 +280,10 @@ func (h *SecretHandler) sendListSecretsError(w http.ResponseWriter, err error) {
 		h.sendError(w, "ShareListOverCap", core.ErrShareListOverCap.Error(), http.StatusUnprocessableEntity, nil)
 		return
 	}
+	// A storage read fault the core typed (a folder-grant expansion that could not read
+	// its tree) is a retry answer, not a 500: the listing was not produced.
+	if sendStorageUnavailable(w, err) {
+		return
+	}
 	h.sendError(w, "InternalError", errFailedToListSecrets, http.StatusInternalServerError, nil)
 }
