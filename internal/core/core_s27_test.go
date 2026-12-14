@@ -654,7 +654,7 @@ func TestDeprovisionSCIMGroup_DeleteGroupError_s27(t *testing.T) {
 	// projectAdminScopesHeldByGroup -> GetGroup), so this fixture needs both
 	// of those stubbed too, not just the two guard checks.
 	ms.On("ListGroupRoleAssignments", mock.Anything, uint(5)).Return([]storage.RoleAssignment{}, nil)
-	ms.On("GetGroup", mock.Anything, uint(5)).Return(&models.Group{ID: 5, Name: "g"}, nil)
+	ms.On("GetGroup", mock.Anything, uint(5)).Return(&models.Group{ID: 5, Name: "g", SCIMManaged: true}, nil)
 	// guardLastProjectAdminGroupDelete (core-project-members.json#3) runs next;
 	// no group role assignments in this fixture, so it's a no-op too.
 	ms.On("DeleteGroup", mock.Anything, uint(5)).Return(errors.New("not found"))

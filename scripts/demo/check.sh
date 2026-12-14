@@ -1034,6 +1034,52 @@ step_ui() {
   )
 }
 
+# DEMO-SEED-DASHBOARD-1: the presenter's first screen. The dashboard's Recent Activity card is
+# GET /api/v1/dashboard/activity?pageSize=8; on a freshly seeded demo it must show secrets and
+# machine activity, not housekeeping. The settle step's acknowledgements used to be the newest
+# audit rows (8 x security.anomaly_acknowledged / mfa / login, all by admin, no ci-app), so:
+#   - none of the newest 8 rows may be a security.anomaly_acknowledged, and
+#   - at least one of them must be by a machine identity (actor_type machine_identity, ci-app).
+# Runs right after the admin login, before any step writes audit rows of its own; the login
+# itself adds two (auth.login, mfa.login_verified), which the seed's closing traffic outnumbers
+# (scripts/demo/lib.sh demo_finish_activity). A used demo (--used) has had scenarios and
+# rehearsals on top of the seed, so there it is a WARN, not a FAIL.
+step_dashboard_first_screen() {
+  if [ "$BACKEND" != "sqlite" ]; then
+    echo "SKIP: only scripts/demo/up.sh's / seed-demo.sh's seed ends on secret and machine reads; the --postgres seed (seed_demo_org) is a minimal replica"
+    return 0
+  fi
+  req GET "/api/v1/dashboard/activity?pageSize=8" "$ADMIN_TOKEN"
+  [ "$HTTP_CODE" = "200" ] || { echo "GET /api/v1/dashboard/activity?pageSize=8 returned $HTTP_CODE: $RESP_BODY"; return 1; }
+  local n acks ids
+  n="$(jget 'len(d["data"]["items"])')"
+  acks="$(jget 'sum(1 for i in d["data"]["items"] if i["eventType"]=="security.anomaly_acknowledged")')"
+  ids="$(jget '" ".join(str(i["id"]) for i in d["data"]["items"])')"
+  [ -n "$n" ] && [ "$n" -ge 1 ] 2>/dev/null || { echo "the dashboard activity feed is empty: $RESP_BODY"; return 1; }
+  req GET "/api/v1/audit/logs?actor_type=machine_identity&page_size=50" "$ADMIN_TOKEN"
+  [ "$HTTP_CODE" = "200" ] || { echo "GET /api/v1/audit/logs?actor_type=machine_identity returned $HTTP_CODE: $RESP_BODY"; return 1; }
+  local machine_ids machine_rows=0 i m
+  machine_ids="$(jget '" ".join(str(e["id"]) for e in d["data"]["logs"])')"
+  for i in $ids; do
+    for m in $machine_ids; do [ "$i" = "$m" ] && machine_rows=$((machine_rows + 1)); done
+  done
+  local problem=""
+  [ "${acks:-0}" -eq 0 ] 2>/dev/null || problem="$acks of the newest $n dashboard activity rows are security.anomaly_acknowledged (housekeeping, not what a demo opens with)"
+  if [ "$machine_rows" -eq 0 ]; then
+    problem="${problem:+$problem; }none of the newest $n rows is by a machine identity (the ci-app read is not on the first screen)"
+  fi
+  if [ -n "$problem" ]; then
+    echo "$problem -- fix: scripts/demo/lib.sh demo_finish_activity (the seed's closing traffic), run after demo_settle_anomalies"
+    if [ "$USED" = true ]; then
+      echo "used demo: later reads, scenarios and rehearsals sit above the seed's rows, so this is expected (--used)"
+      return "$WARN_RC"
+    fi
+    return 1
+  fi
+  echo "newest $n dashboard rows: no anomaly acknowledgements, $machine_rows by a machine identity"
+  return 0
+}
+
 # #3152: a fresh demo must not grow open anomalies on its own. The first detection pass
 # comes 1-5 minutes after the server starts (server/scheduler_run.go
 # anomalyFirstPassDelay), so this waits until the server has been up for 6 minutes, then
@@ -1095,6 +1141,7 @@ run_step "health/version"            step_health
 run_step "api version"               step_version
 run_step "web UI served (#2752)"     step_webui
 run_step "admin login"               step_admin_login
+run_step "dashboard first screen: secrets/machine activity, no acknowledgements" step_dashboard_first_screen
 run_step "compliance: healthy seed, one deliberate finding" step_seed_posture
 run_step "alice (non-admin) login"   step_alice_login
 run_step "mfa: enroll + login (viewer session for the alice checks)" step_mfa

@@ -385,6 +385,15 @@ func (c *KeyorixCore) ProjectRequiresMFA(ctx context.Context, projectID uint) (b
 // state this closes. After commit, the identities' credentials are evicted from this
 // replica's auth cache; every other replica re-reads the identity state on each cache hit
 // (CurrentMachineTokenRestriction, INV-MW-02), so a cached token stops there too.
+//
+// AUTHN-LINEAGE-TAILS-2: the cascade's suspension is a suspension like
+// TransitionMachineIdentity's, so in the same transaction it also revokes the peer
+// tokens each suspended identity's credentials issued (revokeTokensIssuedByMachineOn),
+// with a token_revoked row naming the project soft-delete, and evicts them from this
+// replica's auth cache after commit. A peer can live outside the deleted project (an
+// issuer holding roles.assign in another project, or a peer with a role elsewhere),
+// so its own state does not stop the token. A restore re-activates the issuer but
+// never un-revokes those tokens.
 func (c *KeyorixCore) DeleteProject(ctx context.Context, actorID, id uint, force bool) error {
 	// #313 / #528: the guard count and the cascade delete must not run as two separate
 	// top-level storage calls with core-layer control flow in between — a secret created
@@ -394,8 +403,9 @@ func (c *KeyorixCore) DeleteProject(ctx context.Context, actorID, id uint, force
 	// adds the machine-identity step after it. force=true intentionally skips the guard
 	// entirely and keeps calling the plain unconditional cascade.
 	var (
-		blocking  int
-		suspended []*models.MachineIdentity
+		blocking     int
+		suspended    []*models.MachineIdentity
+		issuedHashes []string
 	)
 	//
 	// AUDIT-TX-3: a deletion is a revocation, so it is never blocked by the audit log:
@@ -412,7 +422,7 @@ func (c *KeyorixCore) DeleteProject(ctx context.Context, actorID, id uint, force
 		}
 	}
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		blocking, suspended = 0, nil // fn may run twice (the owed-record fallback)
+		blocking, suspended, issuedHashes = 0, nil, nil // fn may run twice (the owed-record fallback)
 		if force {
 			if err := tx.DeleteProject(ctx, id); err != nil {
 				return err
@@ -435,6 +445,12 @@ func (c *KeyorixCore) DeleteProject(ctx context.Context, actorID, id uint, force
 		for _, m := range suspended {
 			c.logMachineCascadeEvent(ctx, tgt, "machine_identity.suspended", m, actorID,
 				fmt.Sprintf("project soft-delete (project %d): it held no live role outside that project", id))
+			h, err := c.revokeTokensIssuedByMachineOn(ctx, tx, tgt, actorID, m.ID,
+				fmt.Sprintf("project soft-delete (project %d): suspending", id))
+			if err != nil {
+				return fmt.Errorf("project not deleted: %w", err)
+			}
+			issuedHashes = append(issuedHashes, h...)
 		}
 		if tagged {
 			c.logProjectDeletedOn(ctx, tgt, actor, id, projectName, force)
@@ -447,6 +463,8 @@ func (c *KeyorixCore) DeleteProject(ctx context.Context, actorID, id uint, force
 	if blocking > 0 {
 		return errProjectHasSecrets(blocking)
 	}
+	// The peer tokens the suspended identities issued go with their own credentials.
+	c.clearCachedTokens(issuedHashes...)
 	for _, m := range suspended {
 		c.evictMachineIdentityCacheOrFlush(ctx, m.ID, MachineSuspended)
 	}

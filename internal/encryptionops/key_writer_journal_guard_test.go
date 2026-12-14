@@ -49,13 +49,13 @@ import (
 // keyHandleOpeners classifies every function of this package that constructs
 // a key-directory handle. A reader's value is why it may run beside a journal.
 var keyHandleOpeners = map[string]string{
-	"openKeyWriter":                  "writer",
-	"openAuthKeyWriter":              "writer",
-	"initLocalKeyOpService":          "writer", // createKeys (init, key-secret generate) generates keys
-	"EnableAuthEncryptionWithConfig": "writer",
-	"MigrateProviderWithConfig":      "writer", // its verification Service opens what openKeyWriter's run wrote
-	"requireAuthKeysBeforeDB":        "reader: WrappedDEKExists only, no lock, no Initialize",
-	"AuthStatusWithConfig":           "reader: requireAuthReaderKeys refuses a missing file before Initialize, shared lock",
+	"openKeyWriter":                      "writer",
+	"openAuthKeyWriter":                  "writer",
+	"initLocalKeyOpService":              "writer", // createKeys (init, key-secret generate) generates keys
+	"EnableAuthEncryptionWithPassphrase": "writer",
+	"MigrateProviderWithPassphrases":     "writer", // its verification Service opens what openKeyWriter's run wrote
+	"requireAuthKeysBeforeDB":            "reader: WrappedDEKExists only, no lock, no Initialize",
+	"AuthStatusWithConfig":               "reader: requireAuthReaderKeys refuses a missing file before Initialize, shared lock",
 	"ValidateAuthEncryptionWithConfig": "reader: requireAuthReaderKeys refuses a missing file before Initialize, " +
 		"shared lock",
 	"MigrateProviderCleanupWithConfig": "reader: the exclusive lock only excludes a running migrate-provider; it " +

@@ -46,22 +46,27 @@ Client IP is the TCP peer unless `server.http.trusted_proxies` names the peer
 | `POST /auth/change-password`, `PUT /auth/profile` (email change; current password re-checked) | login budget (shared with `/auth/login`) + account lockout | as login | 10 failures per 15 min per IP; lockout on | `server/http/account_current_password_budget_router_test.go:TestChangePassword_CurrentPasswordBudgetThroughRouter`, `server/http/account_current_password_budget_router_test.go:TestUpdateProfile_CurrentPasswordBudgetThroughRouter`, `internal/core/account_current_password_lockout_test.go:TestCurrentPassword_WrongGuessesLockTheAccount` |
 | `POST /auth/mfa/stepup`, WebAuthn re-auth, MFA disable / recovery-code regenerate (second factor re-checked) | account lockout | `security.login_lockout.*` | on | `internal/core/mfa_stepup_test.go:TestVerifyMFAStepUp_AccountLocked`, `internal/core/mfa_test.go:TestDisableMFA_FailedCodesFeedAccountLockout`, `internal/core/mfa_test.go:TestRegenerateMFARecoveryCodes_FailedCodesFeedAccountLockout` |
 | Real server: bearer guessing gets 429; idempotent `/system/init` after init never throttled | built `keyorix-server`, SQLite | as above | as above | `scripts/e2e/rate_limits_test.go:TestRateLimits_SQLite` |
-| Per-principal request budget (nuisance backstop, not an authz boundary) | `PrincipalRateLimit` | `server.http.ratelimit.*` | off | `server/middleware/rate_limit_test.go:TestPrincipalRateLimit_EnforcesPerPrincipalBudget` |
+| Per-principal request budget (nuisance backstop, not an authz boundary) | `PrincipalRateLimit` | `server.http.ratelimit.*` | on: 50 requests/s, burst 100 per principal, per replica | `server/middleware/rate_limit_test.go:TestPrincipalRateLimit_EnforcesPerPrincipalBudget`, `server/http/principal_rate_limit_router_test.go:TestPrincipalRateLimit_DefaultBudgetRejectsAfterBurstThroughRouter`, `internal/config/ratelimit_default_test.go:TestLoad_RateLimitDefaultsOnWhenKeysAbsent` |
 
 ## gRPC
 
 | Endpoint | Limiter | Setting | Default | Test |
 |---|---|---|---|---|
 | Every RPC's bearer credential (unary and stream) | gRPC failed-auth budget per IP | fixed | on | `server/grpc/interceptors/auth_test.go:TestAuthInterceptor_FailedAuthHammering_ThrottledByIP`, `server/grpc/interceptors/auth_test.go:TestStreamAuthInterceptor_FailedAuthHammering_ThrottledByIP` |
-| Per-principal unary / stream-open budget | `GRPCRateLimitInterceptor`, `StreamRateLimitInterceptor` | `server.grpc.ratelimit.*` | off | `server/grpc/interceptors/rate_limit_test.go:TestGRPCRateLimitInterceptor_EnforcesPerPrincipalBudget`, `server/grpc/interceptors/rate_limit_test.go:TestStreamRateLimitInterceptor_EnforcesPerPrincipalBudget` |
+| Per-principal unary / stream-open budget | `GRPCRateLimitInterceptor`, `StreamRateLimitInterceptor` | `server.grpc.ratelimit.*` | on: 25 requests/s, burst 50 per principal, per replica | `server/grpc/interceptors/rate_limit_test.go:TestGRPCRateLimitInterceptor_EnforcesPerPrincipalBudget`, `server/grpc/interceptors/rate_limit_test.go:TestStreamRateLimitInterceptor_EnforcesPerPrincipalBudget`, `server/grpc/interceptors/rate_limit_default_test.go:TestGRPCRateLimitInterceptor_DefaultBudgetRejectsAfterBurst`, `server/grpc/interceptors/rate_limit_default_test.go:TestStreamRateLimitInterceptor_DefaultBudgetRejectsAfterBurst` |
 
 ## Gaps (reported, not changed here)
 
-- The per-principal budgets (`server.http.ratelimit`, `server.grpc.ratelimit`) are off
-  by default; the server warns at start. The failed-token and failure budgets are in
-  memory and per replica: N replicas allow N times the budget (the login budget and
-  account lockout are DB-backed and do not).
-- `GET /health`, `/readyz`, `/api/v1/version` and `/status` check no credential and
-  are not limited.
+- The per-principal budgets (`server.http.ratelimit`, `server.grpc.ratelimit`) are on
+  by default (HTTP 50 requests/s with burst 100, gRPC 25 requests/s with burst 50 per
+  principal); `enabled: false` turns one off and the server then logs a notice. The
+  per-principal, failed-token and failure budgets are in memory and per replica: N
+  replicas allow N times the budget (the login budget and account lockout are
+  DB-backed and do not).
+- `GET /health`, `/readyz`, `/api/v1/version`, `/status` and `/metrics` sit outside
+  the per-principal budget (the failed-token budget still guards a wrong `/metrics`
+  token); an unauthenticated request is refused by authentication before the budget
+  runs, so it cannot spend an authenticated principal's bucket
+  (`server/http/principal_rate_limit_router_test.go:TestPrincipalRateLimit_UnauthenticatedFloodDoesNotStarvePrincipalThroughRouter`).
 - `keyorix-server admin recover-admin` is a local command that needs host access and
   the offline recovery key; it has no network endpoint to limit.

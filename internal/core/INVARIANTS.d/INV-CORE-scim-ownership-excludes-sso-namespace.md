@@ -21,9 +21,5 @@
   `TestSCIMListAndFind_ExcludeSSOClaimedAccounts`);
   `scim_provision_reserved_externalid_test.go:TestProvisionSCIMUser_RejectsReservedSSOExternalID`;
   `scim_sso_link_keeps_scim_external_id_test.go:TestSCIM_SCIMCreatedThenSSOLinkedStaysManaged`.
-  **Not covered** (group-level ownership; groups carry no SCIM-origin marker yet, #5370):
-  group rename (PUT/PATCH `displayName`) applies to any group, native included; `DeleteGroup`
-  deletes any group, native included, and its members lose the group's roles (exempted in
-  the matrix); `ListGroups`/`GetGroup` still list and read native groups themselves, and a
-  SCIM-managed account can be added to a native group. Only the last-admin guard (SCIM-5)
-  applies to those. Group MEMBERS are gated: INV-CORE-scim-group-members-ownership-gated.
+  Groups themselves are gated by their own marker: INV-CORE-scim-groups-ownership-gated;
+  group MEMBERS: INV-CORE-scim-group-members-ownership-gated.

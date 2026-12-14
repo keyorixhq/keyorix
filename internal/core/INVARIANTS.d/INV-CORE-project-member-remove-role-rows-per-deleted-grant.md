@@ -22,8 +22,12 @@
   `project_member_remove_assign_race_postgres_test.go`
   (`TestRemoveProjectMember_ConcurrentAssign_EveryDeletedGrantHasOneRow_Postgres`: replica A
   paused before its bulk delete, replica B grants the member another project role; red at base,
-  3 grants deleted, 2 rows). **Not covered**: a writer that inserts a project `user_roles` row without
-  locking the user row: break-glass activation (`grantBreakGlassTx`, un-gated by design, no
-  SoD fence) does not take it, so an activation committed between the read and the bulk
-  delete is deleted with no row; nothing makes a new grant path take it; an expired grant is deleted by the bulk
+  3 grants deleted, 2 rows). Break-glass activation (`grantBreakGlassTx`, un-gated by design,
+  no SoD fence) takes the user row first too (ADMIN-ORDER-TAILS-1). Guard:
+  `project_member_remove_break_glass_race_postgres_test.go`
+  (`TestRemoveProjectMember_ConcurrentBreakGlass_EveryDeletedGrantHasOneRow_Postgres`: replica A
+  paused before its bulk delete, replica B activates break-glass for the member past the
+  project key, as after a lost named-lock connection; red at base, 3 grants deleted, 2 rows).
+  **Not covered**: a writer that inserts a project `user_roles` row without locking the user
+  row; nothing makes a new grant path take it; an expired grant is deleted by the bulk
   delete but not listed (`ListProjectRoleAssignments` filters expired rows), so it gets no row.
