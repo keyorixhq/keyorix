@@ -54,7 +54,7 @@ func TestList_HostileEmptyPagesAreBounded(t *testing.T) {
 				t.Fatal(err)
 			}
 			srv := &emptyPageServer{token: tc.token}
-			gs := grpc.NewServer()
+			gs := grpc.NewServer() // nosemgrep: go.grpc.security.grpc-server-insecure-connection.grpc-server-insecure-connection -- in-test hostile fake on 127.0.0.1 only, torn down with the test; no real traffic or secrets cross it
 			secretmanagerpb.RegisterSecretManagerServiceServer(gs, srv)
 			go func() { _ = gs.Serve(lis) }()
 			t.Cleanup(gs.Stop)
