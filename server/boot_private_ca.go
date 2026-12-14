@@ -17,6 +17,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/privateca"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
 	"github.com/keyorixhq/keyorix/internal/servercert"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/version"
 )
@@ -73,7 +74,8 @@ func openPrivateCA(ctx context.Context, cfg *config.Config, coreService *core.Ke
 // into: the config file's, the SQLite database's and the key files'.
 func serverDataDirs(cfg *config.Config) []string {
 	dirs := []string{filepath.Dir(config.ResolvedPath(""))}
-	for _, p := range []string{cfg.Storage.Database.Path, cfg.Storage.Encryption.DEKPath, cfg.Storage.Encryption.SaltPath} {
+	dbFile, _ := sqlitepath.DatabaseFile(cfg.Storage.Database.Path) // the file the server opens; "" for in-memory
+	for _, p := range []string{dbFile, cfg.Storage.Encryption.DEKPath, cfg.Storage.Encryption.SaltPath} {
 		if p != "" {
 			dirs = append(dirs, filepath.Dir(p))
 		}
