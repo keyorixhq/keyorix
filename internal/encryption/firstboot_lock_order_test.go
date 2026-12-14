@@ -3,9 +3,10 @@ package encryption
 // firstboot_lock_order_test.go — regression test for the first-boot
 // key-bootstrap race: two processes (simulated here as independent Service
 // instances sharing the same fresh key directory) must never both pass the
-// unlocked check-then-write in ensureSaltExists/ensureWrappedDEKExists
-// (keymanager_lifecycle.go). AcquireExclusiveKeyLock must be acquired BEFORE
-// Initialize, not after, so the loser is refused immediately at the lock step
+// unlocked check-then-write of the salt (PasswordKeyProvider.ensureSalt,
+// internal/crypto) and the DEK (ensureWrappedDEKExists, keymanager_lifecycle.go).
+// AcquireExclusiveKeyLock must be acquired BEFORE Initialize, not after, so
+// the loser is refused immediately at the lock step
 // — before it ever touches salt/dek files — rather than racing key-material
 // generation and only surfacing as a corrupted/mismatched key pair on a LATER
 // restart ("wrong passphrase or corrupted key file").

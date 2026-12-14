@@ -68,7 +68,7 @@ func TestRestore_FreeSpaceCheckedWhereItStages(t *testing.T) {
 	restoreInput = archive
 	t.Cleanup(func() { restoreInput = old })
 
-	err = runAdminRestoreV2(&config.Config{})
+	err = runAdminRestoreV2(&config.Config{}, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "free-space check for the staging directory")
 	require.Contains(t, err.Error(), filepath.Join(stagingRoot, "keyorix-admin-restore-"))

@@ -14,7 +14,7 @@
   `TestTransitionMachineIdentity_RevokeCascadesIssuedPeerTokens`,
   `TestTransitionMachineIdentity` (suspend and revoke cache-eviction subtests, the failing
   in-transaction listing subtest),
-  `TestConcurrency_IssueMachineToken_RacingIssuerTransition_NoLiveChild` (PostgreSQL).,
+  `TestConcurrency_IssueMachineToken_RacingIssuerTransition_NoLiveChild` (PostgreSQL),
   `TestDeleteProject_RevokesPeerTokensIssuedBySuspendedIdentities` and
   `TestDeleteProject_PeerTokenSweepIsAtomicWithTheCascade` (SQLite, and PostgreSQL when
   `KEYORIX_TEST_PG_DSN` is set: an issuer of project A mints for a peer in project B, or for
