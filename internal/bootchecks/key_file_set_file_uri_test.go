@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -48,7 +49,7 @@ func TestKeyFileSetConsistency_LoadedFileURIFindsTheRestoreJournal(t *testing.T)
 			want := filepath.Join(dataDir, restorejournal.FileName)
 			got, err := restorejournal.Path(cfg)
 			require.NoError(t, err)
-			require.Equal(t, want, got, "the journal must sit beside the file the server opens, where restore writes it")
+			assert.Equal(t, want, got, "the journal must sit beside the file the server opens, where restore writes it")
 
 			require.NoError(t, KeyFileSetConsistency(cfg), "no journal yet: boot proceeds")
 			require.NoError(t, os.WriteFile(want, []byte("{}"), 0600))

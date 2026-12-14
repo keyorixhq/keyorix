@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
@@ -41,7 +42,7 @@ func TestAdminRestore_LoadedFileURIRefusesRollbackPastTheWitness(t *testing.T) {
 			// The host has certified 90 more events since the archive: the witness is
 			// written where the admin audit commands put it for this config.
 			witness := verifyAuditWitnessPath(cfg)
-			require.Equal(t, auditverify.WitnessPath(dbPath), witness, "the witness must sit beside the file the server opens")
+			assert.Equal(t, auditverify.WitnessPath(dbPath), witness, "the witness must sit beside the file the server opens")
 			hostCP := &auditverify.Checkpoint{ChainedEvents: hw + 90, HeadID: 5, HeadHash: "bb", KeyVersion: "v1"}
 			_, err = auditverify.WriteWitnessIfHigher(witness, auditverify.EncodeHighWater(hostCP, "sig"))
 			require.NoError(t, err)
