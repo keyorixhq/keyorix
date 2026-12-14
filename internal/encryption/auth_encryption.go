@@ -113,6 +113,14 @@ func (ae *AuthEncryption) RecoverInterruptedRotation() error {
 	return ae.service.RecoverInterruptedRotation(ae.db)
 }
 
+// UseDB sets the database RecoverInterruptedRotation and RotateAuthEncryption
+// run against. A key writer builds its AuthEncryption without one and opens
+// the database only once it holds the exclusive key lock and has passed the
+// interrupted-restore refusal: opening a SQLite path creates the file.
+func (ae *AuthEncryption) UseDB(db *gorm.DB) {
+	ae.db = db
+}
+
 // Shutdown releases resources held by the underlying encryption Service —
 // wiping the DEK from memory and releasing the key lock if AcquireSharedKeyLock
 // (or Initialize's own exclusive-lock paths, e.g. via RotateAuthEncryption) took
