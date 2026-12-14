@@ -92,6 +92,14 @@ type revKind struct {
 	mutate  func(w *satWorld, c *KeyorixCore, state any) error
 }
 
+// deleteCascadeState is what the delete-project-with-machine-cascade case carries from
+// prepare to mutate: the doomed project and the peer token its issuer minted.
+type deleteCascadeState struct {
+	project   *models.Project
+	peerID    uint
+	peerToken string
+}
+
 func (w *satWorld) newUser(prefix, role string) *models.User {
 	return w.f.user(w.tag(prefix), role)
 }
@@ -221,16 +229,44 @@ func revKinds() []revKind {
 			}},
 		// AUDIT-TX-3 review fix: project/environment delete and enabling a project's MFA
 		// requirement restrict access, so an audit outage must not roll them back.
+		// The cascade suspends the issuer, which also revokes the peer tokens it minted
+		// (AUTHN-LINEAGE-TAILS-2): the peer holds a live role in the fixture project, so it
+		// stays active and only the token's own revocation can make it stop authenticating.
 		{name: "delete-project-with-machine-cascade",
 			prepare: func(w *satWorld) any {
 				p, err := w.c.CreateProject(ctx, w.tag("rev-dp"), "")
 				require.NoError(w.t, err)
-				_, err = w.c.CreateMachineIdentity(ctx, p.ID, w.tag("rev-dpm"), "service", "", "", w.f.adminID, 0)
+				issuer, err := w.c.CreateMachineIdentity(ctx, p.ID, w.tag("rev-dpm"), "service", "", "", w.f.adminID, 0)
 				require.NoError(w.t, err)
-				return p
+				adminRole, err := w.f.setup.Storage().GetRoleByName(ctx, "project_admin")
+				require.NoError(w.t, err)
+				require.NoError(w.t, w.c.AssignMachineRole(ctx, issuer.ID, adminRole.ID, Scope{ProjectID: p.ID}, w.f.adminID, false))
+				issuerTok, err := w.c.IssueMachineToken(ctx, p.ID, issuer.ID, w.f.adminID, IssueMachineTokenParams{Name: w.tag("rev-dpt")})
+				require.NoError(w.t, err)
+				peer, err := w.c.CreateMachineIdentity(ctx, p.ID, w.tag("rev-dpp"), "service", "", "", w.f.adminID, 0)
+				require.NoError(w.t, err)
+				peerTok, err := w.c.IssueMachineToken(machineCallerCtx(issuer.ID, issuerTok.PlainToken), p.ID, peer.ID, 0, IssueMachineTokenParams{Name: w.tag("rev-dpk")})
+				require.NoError(w.t, err, "the issuer mints a peer token")
+				// The peer gets a live role elsewhere only after the mint (the privilege
+				// ceiling would refuse the mint otherwise). Raw storage grant: core only
+				// grants in the home project (as project_delete_peer_lineage_test.go does).
+				require.NoError(w.t, w.c.storage.AssignMachineRole(ctx, peer.ID, w.viewerRole.ID, project(w)))
+				_, _, _, _, err = w.c.ValidateMachineToken(ctx, peerTok.PlainToken)
+				require.NoError(w.t, err, "the peer token authenticates before the delete")
+				return &deleteCascadeState{project: p, peerID: peer.ID, peerToken: peerTok.PlainToken}
 			},
 			mutate: func(w *satWorld, c *KeyorixCore, s any) error {
-				return c.DeleteProject(WithMutationAuditActor(ctx, w.f.adminID), w.f.adminID, s.(*models.Project).ID, true)
+				st := s.(*deleteCascadeState)
+				if err := c.DeleteProject(WithMutationAuditActor(ctx, w.f.adminID), w.f.adminID, st.project.ID, true); err != nil {
+					return err
+				}
+				// Reached only when the delete returned: the effect holds even when the
+				// audit append failed, and the revoked sentinel (not a suspended or
+				// unknown-token error) proves the lineage sweep ran.
+				_, _, _, _, err := w.c.ValidateMachineToken(ctx, st.peerToken)
+				require.ErrorIs(w.t, err, ErrMachineTokenRevoked, "the cascade must revoke the peer token the suspended issuer minted")
+				require.Equal(w.t, MachineActive, psState(w.t, w.db, st.peerID), "the peer stays active, so only its token's revocation stops it")
+				return nil
 			}},
 		{name: "delete-environment",
 			prepare: func(w *satWorld) any {
