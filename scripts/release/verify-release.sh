@@ -49,6 +49,7 @@ GH_API=https://api.github.com
 ISSUER=https://token.actions.githubusercontent.com
 ASSETS_DIR=""
 ASSETS_GIVEN=0
+CHECKSUMS_COPY="" # the one private copy of checksums.txt (snapshot_checksums); every check reads this, never the original
 FIXTURES=""
 OFFLINE=0
 SKIP_BINARIES=0
@@ -408,6 +409,20 @@ fetch_asset() { # NAME -> 0 if now present in $ASSETS_DIR
   http_get "https://github.com/$REPO/releases/download/$TAG/$n" "$ASSETS_DIR/$n" || { rm -f "$ASSETS_DIR/$n"; return 1; }
 }
 
+# snapshot_checksums: copy checksums.txt out of $ASSETS_DIR ONCE, into the private work dir with mode 600,
+# and set CHECKSUMS_COPY. The signature check, the listing, the per-file hashes and the offline
+# signature check all read that copy and nothing else: a checksums.txt swapped in the release directory
+# between two reads (A, B, A again) cannot put a list the signature does not cover in front of a hash
+# comparison (the shell twin of #5536). Returns 1 when checksums.txt is not available.
+snapshot_checksums() {
+  [ -z "$CHECKSUMS_COPY" ] || return 0
+  fetch_asset checksums.txt || return 1
+  local copy="$WORK/checksums.txt.copy"
+  (umask 077 && cp "$ASSETS_DIR/checksums.txt" "$copy") || return 1
+  chmod 600 "$copy" || return 1
+  CHECKSUMS_COPY=$copy
+}
+
 check_source() {
   local sha=""
   if [ "$OFFLINE" = 1 ]; then
@@ -494,12 +509,12 @@ check_release_assets() {
 
 check_checksums() {
   local n i total bad=0 got want
-  fetch_asset checksums.txt || { fail release.checksums.listing "checksums.txt not available"; return 1; }
-  if ! grep -Eq '^[0-9a-f]{64}  [^ /]+$' "$ASSETS_DIR/checksums.txt" || grep -Evq '^[0-9a-f]{64}  [^ /]+$' "$ASSETS_DIR/checksums.txt"; then
+  snapshot_checksums || { fail release.checksums.listing "checksums.txt not available"; return 1; }
+  if ! grep -Eq '^[0-9a-f]{64}  [^ /]+$' "$CHECKSUMS_COPY" || grep -Evq '^[0-9a-f]{64}  [^ /]+$' "$CHECKSUMS_COPY"; then
     fail release.checksums.listing "checksums.txt has lines that are not '<sha256>  <name>'"
     return 1
   fi
-  awk '{print $2}' "$ASSETS_DIR/checksums.txt" | sort >"$WORK/chk.names"
+  awk '{print $2}' "$CHECKSUMS_COPY" | sort >"$WORK/chk.names"
   comm -23 "$WORK/exp.files" "$WORK/chk.names" >"$WORK/chk.missing"
   comm -13 "$WORK/exp.files" "$WORK/chk.names" >"$WORK/chk.extra"
   if [ -s "$WORK/chk.missing" ] || [ -s "$WORK/chk.extra" ]; then
@@ -519,7 +534,7 @@ check_checksums() {
     log "  [$i/$total] sbom $n"
     if ! fetch_asset "$n"; then echo "$n: cannot obtain" >>"$WORK/bad.sums"; continue; fi
     got=$(sha256_of "$ASSETS_DIR/$n")
-    want=$(awk -v n="$n" '$2 == n {print $1}' "$ASSETS_DIR/checksums.txt")
+    want=$(awk -v n="$n" '$2 == n {print $1}' "$CHECKSUMS_COPY")
     [ "$got" = "$want" ] || echo "$n: sha256 $got != checksums.txt $want" >>"$WORK/bad.sums"
   done <"$WORK/exp.sboms"
   if [ -s "$WORK/bad.sums" ]; then
@@ -541,7 +556,7 @@ check_checksums() {
     log "  [$i/$total] binary $n"
     if ! fetch_asset "$n"; then echo "$n: cannot obtain" >>"$WORK/bad.sums"; bad=$((bad + 1)); continue; fi
     got=$(sha256_of "$ASSETS_DIR/$n")
-    want=$(awk -v n="$n" '$2 == n {print $1}' "$ASSETS_DIR/checksums.txt")
+    want=$(awk -v n="$n" '$2 == n {print $1}' "$CHECKSUMS_COPY")
     [ "$got" = "$want" ] || { echo "$n: sha256 $got != checksums.txt $want" >>"$WORK/bad.sums"; bad=$((bad + 1)); }
   done <"$WORK/exp.bins"
   if [ "$bad" -gt 0 ]; then
@@ -558,7 +573,7 @@ check_signature() {
   for n in checksums.txt.sig checksums.txt.pem; do
     fetch_asset "$n" || ok=0
   done
-  if [ "$ok" = 0 ] || [ ! -f "$ASSETS_DIR/checksums.txt" ]; then
+  if [ "$ok" = 0 ] || ! snapshot_checksums; then
     fail release.signature.files "checksums.txt, checksums.txt.sig or checksums.txt.pem not available"
     return 1
   fi
@@ -571,7 +586,7 @@ check_signature() {
     local -a cmd=(cosign verify-blob --certificate "$ASSETS_DIR/checksums.txt.pem" --signature "$ASSETS_DIR/checksums.txt.sig"
       --certificate-identity "$want_id" --certificate-oidc-issuer "$ISSUER")
     [ "${#extra[@]}" -gt 0 ] && cmd+=("${extra[@]}")
-    cmd+=("$ASSETS_DIR/checksums.txt")
+    cmd+=("$CHECKSUMS_COPY")
     if "${cmd[@]}" >"$WORK/cosign.out" 2>"$WORK/cosign.err"; then
       pass release.signature.cosign "checksums.txt signed by $want_id (issuer $ISSUER)"
     else
@@ -616,7 +631,7 @@ check_signature() {
   fi
   if openssl x509 -in "$WORK/cert.pem" -pubkey -noout >"$WORK/pub.pem" 2>/dev/null &&
     b64d "$ASSETS_DIR/checksums.txt.sig" >"$WORK/sig.der" 2>/dev/null &&
-    openssl dgst -sha256 -verify "$WORK/pub.pem" -signature "$WORK/sig.der" "$ASSETS_DIR/checksums.txt" >"$WORK/dgst.out" 2>&1; then
+    openssl dgst -sha256 -verify "$WORK/pub.pem" -signature "$WORK/sig.der" "$CHECKSUMS_COPY" >"$WORK/dgst.out" 2>&1; then
     pass release.signature.offline "checksums.txt.sig matches the certificate key over checksums.txt (PARTIAL, consistency only: proves nothing about who signed without cosign)"
   else
     fail release.signature.offline "checksums.txt.sig does NOT verify against the certificate key - checksums.txt was altered or the signature is wrong"
@@ -653,8 +668,8 @@ check_binary_provenance() {
   local id=release.provenance d match
   if [ "$OFFLINE" = 1 ]; then skip $id "--offline: GitHub attestations API not queried"; return; fi
   if ! have jq || ! have openssl; then skip $id "jq/openssl missing"; return; fi
-  [ -f "$ASSETS_DIR/checksums.txt" ] || { skip $id "checksums.txt not available"; return; }
-  d=$(awk '$2 == "keyorix-server_linux_amd64" {print $1}' "$ASSETS_DIR/checksums.txt")
+  snapshot_checksums || { skip $id "checksums.txt not available"; return; }
+  d=$(awk '$2 == "keyorix-server_linux_amd64" {print $1}' "$CHECKSUMS_COPY")
   if ! gh_get "repos/$REPO/attestations/sha256:$d" "$WORK/att.bin.json"; then
     if gh_limited "$WORK/att.bin.json"; then gh_limited_skip $id; return; fi
     fail $id "no GitHub attestation found for keyorix-server_linux_amd64 (sha256:$d, HTTP $HTTP_STATUS) - attest-build-provenance did not run or lacked 'attestations: write'"
@@ -671,7 +686,7 @@ check_binary_provenance() {
   fi
   # every one of the 14 binaries must be a subject with the digest checksums.txt lists
   printf '%s\n' "$match" | jq -r '.subject[] | "\(.digest.sha256)  \(.name)"' | sort -k2 >"$WORK/att.subjects"
-  while IFS= read -r n; do awk -v n="$n" '$2 == n' "$ASSETS_DIR/checksums.txt"; done <"$WORK/exp.bins" | sort -k2 >"$WORK/att.expected"
+  while IFS= read -r n; do awk -v n="$n" '$2 == n' "$CHECKSUMS_COPY"; done <"$WORK/exp.bins" | sort -k2 >"$WORK/att.expected"
   if diff "$WORK/att.expected" "$WORK/att.subjects" >"$WORK/att.diff"; then
     pass $id "SLSA provenance (release.yml @ refs/tags/$TAG) names all 14 binaries with the checksums.txt digests"
   else
@@ -1533,7 +1548,7 @@ self_test() {
   : >"$WORK/st/cosign.log"
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_LOG="$WORK/st/cosign.log" st_run cosign-args 2 "${base[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^FAIL ' 0
-  st_count "$WORK/st/cosign.log" '^verify-blob --certificate [^ ]+/checksums\.txt\.pem --signature [^ ]+/checksums\.txt\.sig --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com [^ ]+/checksums\.txt$' 1
+  st_count "$WORK/st/cosign.log" '^verify-blob --certificate [^ ]+/checksums\.txt\.pem --signature [^ ]+/checksums\.txt\.sig --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com [^ ]+/checksums\.txt\.copy$' 1
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/docker-publish\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/keyorix-[a-z0-9-]+@sha256:[0-9a-f]{64}$' 6
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/charts/keyorix[a-z0-9-]*@sha256:[0-9a-f]{64}$' 3
   st_count "$WORK/st/cosign.log" '^verify' 10
