@@ -44,8 +44,8 @@ const registryEnv = "KEYORIX_E2E_PROC_REGISTRY"
 
 var (
 	regMu     sync.Mutex
-	regFile   *os.File         // this process's registry file, created on first use
-	ownGroups = map[int]bool{} // process groups this process started and has not stopped
+	regFile   *os.File           // this process's registry file, created on first use
+	ownGroups = map[int]string{} // process groups this process started and has not stopped -> leader start time
 
 	reapOnce   sync.Once
 	signalOnce sync.Once
@@ -80,17 +80,39 @@ func ReapOrphanedServers() { reapStaleProcessGroups() }
 // trackProcessGroup records the freshly started cmd (a group leader) in the registry.
 func trackProcessGroup(cmd *exec.Cmd) {
 	pid := cmd.Process.Pid
+	start, _ := processStart(pid)
 	regMu.Lock()
 	defer regMu.Unlock()
-	ownGroups[pid] = true
+	ownGroups[pid] = start
 	if err := openRegistryLocked(); err != nil {
 		fmt.Fprintf(os.Stderr, "harness: process registry unavailable, replica %d would be orphaned if this process is SIGKILLed: %v\n", pid, err)
 		return
 	}
-	start, _ := processStart(pid)
 	if _, err := fmt.Fprintf(regFile, "group\t%d\t%s\n", pid, start); err != nil {
 		fmt.Fprintf(os.Stderr, "harness: cannot record replica %d in the process registry: %v\n", pid, err)
 	}
+}
+
+// ownedBySelf reports whether fi is owned by the calling user. Where the owner cannot be read
+// the answer is false: an unverifiable registry is not trusted.
+func ownedBySelf(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
+}
+
+// checkRegistryDir verifies that dir is a real directory (not a symlink) owned by the calling
+// user and closed to group and others. The default registry lives under a shared, predictable
+// /tmp path, so another local user could otherwise pre-create it and plant symlinks or records
+// that make this harness overwrite files or kill process groups it never started.
+func checkRegistryDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 || !ownedBySelf(fi) {
+		return fmt.Errorf("process registry %s is not a private directory owned by uid %d; registry and reaping disabled", dir, os.Getuid())
+	}
+	return nil
 }
 
 // openRegistryLocked creates this process's registry file on first use. regMu is held.
@@ -102,11 +124,14 @@ func openRegistryLocked() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if err := checkRegistryDir(dir); err != nil {
+		return err
+	}
 	pid := os.Getpid()
 	start, _ := processStart(pid)
 	// O_TRUNC: any older file with this name belonged to a dead process with a recycled pid and
-	// was already reaped by prepareServerStart.
-	f, err := os.OpenFile(filepath.Join(dir, strconv.Itoa(pid)+".tsv"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND, 0o600) // #nosec G304 -- registry dir is per-user under os.TempDir or a test-owned directory
+	// was already reaped by prepareServerStart. O_NOFOLLOW: never write through a planted symlink.
+	f, err := os.OpenFile(filepath.Join(dir, strconv.Itoa(pid)+".tsv"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- registry dir is per-user under os.TempDir or a test-owned directory
 	if err != nil {
 		return err
 	}
@@ -122,15 +147,28 @@ func openRegistryLocked() error {
 // it from the registry.
 func stopProcessGroup(cmd *exec.Cmd) {
 	pid := cmd.Process.Pid
-	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		_ = cmd.Process.Kill()
-	}
 	regMu.Lock()
 	defer regMu.Unlock()
+	if ownsGroup(pid, ownGroups[pid]) {
+		if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			_ = cmd.Process.Kill()
+		}
+	}
 	delete(ownGroups, pid)
 	if regFile != nil {
 		_, _ = fmt.Fprintf(regFile, "gone\t%d\n", pid)
 	}
+}
+
+// ownsGroup reports whether pgid still belongs to the server recorded with start. A server that
+// died earlier can have its pid recycled as the leader of an unrelated group; that group must not
+// be signalled. An unreadable start time on either side means "ours" (nothing better is known).
+func ownsGroup(pgid int, start string) bool {
+	if start == "" || !pidExists(pgid) {
+		return true
+	}
+	cur, ok := processStart(pgid)
+	return !ok || cur == start
 }
 
 // installSignalCleanup kills this process's own groups on SIGINT/SIGTERM/SIGHUP, then
@@ -139,12 +177,20 @@ func stopProcessGroup(cmd *exec.Cmd) {
 // group and died with the test binary).
 func installSignalCleanup() {
 	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	// A signal that starts out ignored (SIGHUP under nohup) stays ignored: handling it would kill
+	// the servers while the test binary, which signal.Reset would leave ignoring it, carries on.
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signal.Notify(ch, s)
+		}
+	}
 	go func() {
 		sig := <-ch
 		regMu.Lock()
-		for pid := range ownGroups {
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+		for pid, start := range ownGroups {
+			if ownsGroup(pid, start) {
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+			}
 		}
 		regMu.Unlock()
 		signal.Stop(ch)
@@ -224,11 +270,16 @@ func sameProcess(pid int, recorded string) bool {
 // removes their registry files. Every skip and kill is logged to stderr.
 func reapStaleProcessGroups() {
 	dir := registryDir()
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := checkRegistryDir(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "harness: %v\n", err)
+		return
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "harness: cannot scan the process registry %s: %v\n", dir, err)
-		}
+		fmt.Fprintf(os.Stderr, "harness: cannot scan the process registry %s: %v\n", dir, err)
 		return
 	}
 	self := os.Getpid()
@@ -237,6 +288,10 @@ func reapStaleProcessGroups() {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
+		if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() || !ownedBySelf(fi) {
+			fmt.Fprintf(os.Stderr, "harness: ignoring registry entry %s: not a regular file owned by uid %d\n", path, os.Getuid())
+			continue
+		}
 		rec, err := readRegistryFile(path)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "harness: ignoring unreadable registry file %s: %v\n", path, err)
@@ -267,7 +322,11 @@ func reapStaleProcessGroups() {
 func reapGroup(owner, pgid int, start string) bool {
 	if pidExists(pgid) {
 		cur, ok := processStart(pgid)
-		if !ok || start == "" || cur != start {
+		if !ok || start == "" {
+			fmt.Fprintf(os.Stderr, "harness: not killing group %d recorded by dead harness process %d: cannot tell whether its pid was recycled, keeping its record\n", pgid, owner)
+			return false
+		}
+		if cur != start {
 			fmt.Fprintf(os.Stderr, "harness: not killing group %d recorded by dead harness process %d: pid is in use by another process\n", pgid, owner)
 			return true
 		}

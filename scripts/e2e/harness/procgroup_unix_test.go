@@ -83,6 +83,9 @@ type fakeWorker struct {
 func startFakeWorker(t *testing.T, registry, binary string) *fakeWorker {
 	t.Helper()
 	dir := t.TempDir()
+	if err := os.Chmod(registry, 0o700); err != nil { // t.TempDir is 0755; the harness only trusts a private registry
+		t.Fatal(err)
+	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperFakeWorker$", "-test.timeout=2m") // #nosec G204 -- re-executes this test binary
 	cmd.Env = append(os.Environ(), envFakeDir+"="+dir, envFakeBinary+"="+binary, fakeRegistryEnv+"="+registry)
 	if err := cmd.Start(); err != nil {

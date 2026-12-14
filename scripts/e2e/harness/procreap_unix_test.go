@@ -34,7 +34,7 @@ func deadPID(t *testing.T) int {
 }
 
 func TestReapStaleProcessGroups_TrustsAPidOnlyWithItsStartTime(t *testing.T) {
-	registry := t.TempDir()
+	registry := privateTempDir(t)
 	t.Setenv(registryEnv, registry)
 
 	live := startSleeper(t) // a live owner of someone else's pid
@@ -77,7 +77,7 @@ func TestReapStaleProcessGroups_TrustsAPidOnlyWithItsStartTime(t *testing.T) {
 }
 
 func TestReapStaleProcessGroups_LeavesALiveOwnersGroups(t *testing.T) {
-	registry := t.TempDir()
+	registry := privateTempDir(t)
 	t.Setenv(registryEnv, registry)
 
 	owner := startSleeper(t) // stands in for a live sibling harness process
@@ -102,7 +102,7 @@ func TestReapStaleProcessGroups_LeavesALiveOwnersGroups(t *testing.T) {
 // A fuzz coordinator whose worker was SIGKILLed exits without starting a replacement worker,
 // so ReapOrphanedServers (called from TestMain after m.Run) must do the reaping on its own.
 func TestReapOrphanedServers_CoordinatorExit(t *testing.T) {
-	registry := t.TempDir()
+	registry := privateTempDir(t)
 	victim := startFakeWorker(t, registry, fakeServerBinary(t))
 	if err := victim.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
