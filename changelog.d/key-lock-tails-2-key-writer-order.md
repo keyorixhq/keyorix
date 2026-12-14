@@ -12,4 +12,5 @@
   (current and target passphrase) and `auth-encryption enable`, `rotate` and `migrate` now do
   what `rotate-kek` already did. Each refuses a missing `--confirm`, a disabled or remote store
   or a missing `--to-type` before it reads the passphrase
-  (`TestResolvePassphrase_RefusesBeforeReadingTheSource`, internal/encryptionops).
+  (`TestResolvePassphrase_RefusesBeforeReadingTheSource`, internal/encryptionops). Guarded by
+  `TestAdminCommands_ReadStdinPassphraseBeforeDatabaseLock` (server/admin).
