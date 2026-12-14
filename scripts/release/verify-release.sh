@@ -415,7 +415,7 @@ fetch_asset() { # NAME -> 0 if now present in $ASSETS_DIR
 # listed and hashed from this copy only: if the original changes between two reads of it, a verifier
 # that trusts the signature over one read and the listing over another is fooled (A-B-A, #5536).
 own_copy() {
-  (umask 077 && cat -- "$1" >"$2") 2>/dev/null && chmod 600 "$2"
+  (umask 077 && cat -- "$1" >"$2") 2>>"$WORK/own-copy.err" && chmod 600 "$2"
 }
 
 check_source() {
@@ -1821,6 +1821,7 @@ self_test() {
   # (c) source guard: the assets-dir checksums.txt is named exactly once outside comments (the copy into the
   # private dir); every other reader uses that copy. A new "$ASSETS_DIR/checksums.txt" read breaks this count.
   grep -v '^[[:space:]]*#' "$SELF" >"$WORK/st/self.nocomment"
+  # shellcheck disable=SC2016  # a literal regex, the $ is not meant to expand
   st_count "$WORK/st/self.nocomment" '\$ASSETS_DIR/checksums\.txt([^.A-Za-z]|$)' 1
 
   log "self-test 20/20: the 32 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"

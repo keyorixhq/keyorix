@@ -140,7 +140,7 @@ fi
 # from exactly these bytes and the digest below is looked up in exactly these bytes: the downloaded file
 # is never opened again, so a file swapped after the signature check (A-B-A, #5536) is never used.
 # (The trailing "x" keeps the final newline, which command substitution would drop.)
-CHECKSUMS_DATA=$(cat "$TMP_CHECKSUMS"; echo x) || error "Could not read checksums.txt"
+CHECKSUMS_DATA=$(cat "$TMP_CHECKSUMS" && echo x) || error "Could not read checksums.txt"
 CHECKSUMS_DATA=${CHECKSUMS_DATA%x}
 TMP_CHECKSUMS_VERIFIED="${TMP_DIR}/checksums.txt.verified"
 (umask 077 && printf '%s' "$CHECKSUMS_DATA" >"$TMP_CHECKSUMS_VERIFIED") || error "Could not write the private copy of checksums.txt"
