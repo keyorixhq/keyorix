@@ -32,9 +32,9 @@ const (
 var adminCommandKeyClass = map[string]string{
 	"admin __hold-lock-for-test":                keyClassNone + "takes only the database-presence lock (testhook.go)",
 	"admin audit":                               keyClassNone + "permission audit of the config and key paths, no Initialize",
-	"admin audit accept-loss":                   keyClassReader + "deriveCheckpointKey -> unlockEncryptionService (requireKeyFilesPresent, as export-checkpoint-key)",
+	"admin audit accept-loss":                   keyClassReader + "deriveCheckpointKeyWith -> unlockEncryptionService (requireKeyFilesPresent, as export-checkpoint-key)",
 	"admin audit export-checkpoint":             keyClassNone + "lock + withUsableStorage only",
-	"admin audit repair-row":                    keyClassReader + "deriveCheckpointKey -> unlockEncryptionService (requireKeyFilesPresent, as export-checkpoint-key)",
+	"admin audit repair-row":                    keyClassReader + "deriveCheckpointKeyWith -> unlockEncryptionService (requireKeyFilesPresent, as export-checkpoint-key)",
 	"admin check-admin-password":                keyClassNone + "password policy check only",
 	"admin clear-login-lockout":                 keyClassNone + "storage.OpenGormDB only",
 	"admin encryption auth-encryption enable":   keyClassWriter + "enables auth encryption and creates the keys when missing",

@@ -36,13 +36,13 @@ import (
 // newPassphraseGuardDirs are the directories scanned, relative to this package.
 var newPassphraseGuardDirs = []string{".", "../../server/admin"}
 
-// newPassphraseMinSites is the number of new-passphrase reads known today: RotateKEKWithConfig
-// and TargetPassphrase.
+// newPassphraseMinSites is the number of new-passphrase reads known today: ResolveKEKPassphrases
+// (rotate-kek) and TargetPassphrase.
 const newPassphraseMinSites = 2
 
 // currentPassphraseFuncs are the funcs that read a CURRENT and a NEW passphrase in one run, so
 // the current one must be labelled as such.
-var currentPassphraseFuncs = []string{"RotateKEKWithConfig", "MigrateProviderWithConfig"}
+var currentPassphraseFuncs = []string{"ResolveKEKPassphrases", "MigrateProviderWithConfig"}
 
 // isSelectorCall reports whether e is a call x.<name>(...).
 func isSelectorCall(e ast.Expr, name string) bool {
@@ -136,7 +136,7 @@ func TestNewPassphraseCallSites_UseAsNewAndAsCurrent(t *testing.T) {
 		}
 	}
 	if newSites < newPassphraseMinSites {
-		t.Errorf("found %d crypto.ResolvePassphrase calls for the new master passphrase, want at least %d (RotateKEKWithConfig, TargetPassphrase): the guard no longer recognises the call form", newSites, newPassphraseMinSites)
+		t.Errorf("found %d crypto.ResolvePassphrase calls for the new master passphrase, want at least %d (ResolveKEKPassphrases, TargetPassphrase): the guard no longer recognises the call form", newSites, newPassphraseMinSites)
 	}
 	for _, fn := range currentPassphraseFuncs {
 		if currentSeen[fn] == 0 {

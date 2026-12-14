@@ -2,7 +2,9 @@ package admin
 
 import (
 	"bytes"
+	"fmt"
 
+	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/crypto"
 )
 
@@ -48,3 +50,41 @@ func (p *passphraseOnce) wipe() {
 // verify-audit all unlock with it. runAdminRestore binds it to the flags and
 // wipes it when the run ends.
 var restorePassphrase = &passphraseOnce{}
+
+// readsMasterPassphrase reports whether a command on cfg unlocks with a master
+// passphrase: encryption on, with the password key provider.
+func readsMasterPassphrase(cfg *config.Config) bool {
+	t := cfg.Storage.Encryption.KeyProvider.Type
+	return cfg.Storage.Encryption.Enabled && (t == "" || t == "password")
+}
+
+// preloadStream reads p's source now when it is a stream the operator gave
+// (--passphrase-stdin or --passphrase-fd) and cfg unlocks with a master
+// passphrase. Call it before acquireDatabaseLock: a command waiting there for
+// input then holds no lock, so it does not keep a server from starting
+// (ADMIN-ORDER-TAILS-1). A file or the environment is still read when needed.
+func (p *passphraseOnce) preloadStream(cfg *config.Config) error {
+	if (!p.src.Stdin && !p.src.FDSet) || !readsMasterPassphrase(cfg) {
+		return nil
+	}
+	b, err := p.resolve()
+	crypto.WipeBytes(b)
+	if err != nil {
+		return fmt.Errorf("nothing was changed: the master passphrase could not be read: %w", err)
+	}
+	return nil
+}
+
+// masterPassphrase is encryptionops.MasterPassphrase read through p: "" for a
+// key provider other than password, which reads no passphrase.
+func (p *passphraseOnce) masterPassphrase(cfg *config.Config) (string, error) {
+	if t := cfg.Storage.Encryption.KeyProvider.Type; t != "" && t != "password" {
+		return "", nil
+	}
+	b, err := p.resolve()
+	if err != nil {
+		return "", err
+	}
+	defer crypto.WipeBytes(b)
+	return string(b), nil
+}

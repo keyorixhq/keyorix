@@ -290,18 +290,24 @@ func runEncRotateKEK(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Both passphrases before the database lock (ADMIN-ORDER-TAILS-1): a prompt or
+	// a --passphrase-stdin pipe that has not reached EOF waits here holding no
+	// lock, so it does not keep a server from starting. The refusals (no
+	// --confirm, encryption off, another key provider) come first and read nothing.
+	oldPassphrase, newPassphrase, err := encryptionops.ResolveKEKPassphrases(cfg, encRotateKEKConfirm, encPassphraseSource, encRotateKEKNewPassphraseSource)
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(oldPassphrase)
+	defer crypto.WipeBytes(newPassphrase)
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
-	rotate := func(opts ...encryptionops.Option) error {
-		return encryptionops.RotateKEKWithConfig(cfg, encRotateKEKConfirm, encPassphraseSource, encRotateKEKNewPassphraseSource, opts...)
-	}
-	if !encRotateKEKConfirm {
-		return rotate() // changes nothing: the missing --confirm refusal
-	}
-	return runEncryptionopsAuditedAction(cfg, "admin.encryption.rotate_kek", "ran `keyorix-server admin encryption rotate-kek`", rotate)
+	return runEncryptionopsAuditedAction(cfg, "admin.encryption.rotate_kek", "ran `keyorix-server admin encryption rotate-kek`", func(opts ...encryptionops.Option) error {
+		return encryptionops.RotateKEKWithPassphrases(cfg, encRotateKEKConfirm, oldPassphrase, newPassphrase, opts...)
+	})
 }
 
 var (
