@@ -1223,17 +1223,22 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool) (*
 	if why := c.auditWitnessLowerProblem(sealBindingOf(recs[:len(recs)-1]), bind, last.Before, cp.ChainedEvents, resume); why != "" {
 		return nil, "", fmt.Errorf("accept-loss: %s", why)
 	}
-	if err := c.storage.CreateAuditCheckpoint(ctx, cp); err != nil {
-		return nil, "", fmt.Errorf("accept-loss: write the checkpoint: %w", err)
+	// The row and the mark commit together (AUDIT-ACCEPT-ATOMIC-1): a failure
+	// between them leaves neither, so no checkpoint signed under this seal list
+	// sits above a stale mark, and a re-run writes both.
+	hw := auditHighWaterValueSealed(cp, bind, cp.Signature)
+	if err := c.writeAuditCheckpointWithMark(ctx, cp, func(tx storage.Storage) error {
+		if err := c.sealHook("checkpoint"); err != nil {
+			return err
+		}
+		if err := tx.SetSystemMetadata(ctx, auditHighWaterKey, hw); err != nil {
+			return fmt.Errorf("write the high-water mark: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return nil, "", fmt.Errorf("accept-loss: write the checkpoint and the high-water mark: %w", err)
 	}
 	c.anchorCheckpoint(ctx, cp)
-	if err := c.sealHook("checkpoint"); err != nil {
-		return nil, "", err
-	}
-	hw := auditHighWaterValueSealed(cp, bind, cp.Signature)
-	if err := c.storage.SetSystemMetadata(ctx, auditHighWaterKey, hw); err != nil {
-		return nil, "", fmt.Errorf("accept-loss: write the high-water mark: %w", err)
-	}
 	if c.auditHighWaterWitnessPath != "" {
 		// Checked above (auditWitnessLowerProblem) and again right before the
 		// write: the re-seal never lowers a witness that certifies more.

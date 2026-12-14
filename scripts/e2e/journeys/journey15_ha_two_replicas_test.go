@@ -259,7 +259,7 @@ var schedulerMetricLineRe = regexp.MustCompile(`keyorix_scheduler_runs_total\{([
 
 func schedulerOutcomeCount(t *testing.T, s *harness.Server, scheduler, outcome string) int {
 	t.Helper()
-	resp, err := http.Get(s.BaseURL + "/metrics") // #nosec G107 -- fixed test harness URL
+	resp, err := journeyClient.Get(s.BaseURL + "/metrics") // #nosec G107 -- fixed test harness URL
 	if err != nil {
 		t.Fatalf("GET /metrics: %v", err)
 	}

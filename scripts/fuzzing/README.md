@@ -172,6 +172,19 @@ the log; without it it is `WRONG-MARKER`, and a green run in which any test logg
 red-proof. Example: the Wycheproof AEAD/Ed25519/RSA plants need the git-ignored
 vectors, so they are the HEAVY entry `wycheproof-planted-vectors`, which fetches them.
 
+**Regenerating a stale plant**: `oracle-health/check-patches.sh` (seconds, no go) lists every
+patch that no longer applies, with the file, the first conflicting hunk, the plant's own
+line, the line the patch expects against where that line is now (`drift +N`), and the
+owning target; it exits 1 and ends with a one-line hint. There is no tool that rewrites
+patches: read the `now:` line, then (a) `context drifted`: redo the same edit by hand
+at the new place; (b) `gone from the file`: the code changed shape, re-model the plant or
+remove the entry. Either way `git diff FILE > oracle-health/entries.d/ID.patch`, then
+`git checkout -- FILE` (the product file is never committed), rerun `check-patches.sh`
+(0 stale) and prove the plant still trips its target (`go test -run '^TARGET$'` on the patched
+tree red, clean tree green, or `oracle-health.sh --only ID` for `DETECTED`). Check the plant
+is not an equivalent mutant of the new code (a guard added since can make it a no-op): the
+harness must still go red on it, and `MARKERS` must name the check it trips.
+
 **Other repositories**: `--root DIR` points the runner at another git checkout (its own
 `go.mod`, patches apply to that tree) and `--entries DIR` at another registry. The
 DashDiag entries live in `oracle-health/dashdiag.d/`; run them with

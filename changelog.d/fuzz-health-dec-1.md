@@ -1,0 +1,3 @@
+### Internal
+
+- Oracle health: the `schedule-day-modulo` planted-defect patch applies again (the nightly run had failed on it four days in a row) and is re-modelled: `enforceSchedule` now rejects `allowed_days` entries outside 1..7, which made the old `d%7 == isoDay%7` edit an equivalent mutant, so the plant also drops that guard and `FuzzEnforceScheduleDST` fails on `days="0,8,abc"` again. Its `MARKERS` now names that oracle instead of a bare `--- FAIL`, and its row leaves the generic-marker exempt list (ceiling 448 to 447). `check-patches.sh` now also prints, for a drifted plant, the line the patch expects against where the line is now, and a stale run ends with a one-line regenerate hint (recipe in `scripts/fuzzing/README.md`). Test tooling only; no product change.

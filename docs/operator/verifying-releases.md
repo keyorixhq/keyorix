@@ -113,12 +113,18 @@ ISS=https://token.actions.githubusercontent.com
 ```sh
 gh release download "$TAG" -R keyorixhq/keyorix        # or download from the Releases page
 # cosign >= 3 (cosign 2.x also verifies this one file; it cannot see the image signatures of steps 4 and 5)
+V=$(mktemp -d)                    # private (0700) directory: the one copy that is verified AND used
+cp checksums.txt checksums.txt.sig checksums.txt.pem "$V"/
 cosign verify-blob \
-  --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate "$V/checksums.txt.pem" --signature "$V/checksums.txt.sig" \
   --certificate-identity "$ID/release.yml@refs/tags/$TAG" \
-  --certificate-oidc-issuer "$ISS" checksums.txt
-sha256sum -c checksums.txt        # macOS: shasum -a 256 -c checksums.txt
+  --certificate-oidc-issuer "$ISS" "$V/checksums.txt"
+sha256sum -c "$V/checksums.txt"   # macOS: shasum -a 256 -c "$V/checksums.txt"
 ```
+
+Check the files against the copy you verified, not against the downloaded `checksums.txt`
+that a later step or another process could have replaced between the two commands (the
+release scripts and the CLI do the same: they read the file once).
 
 `checksums.txt` must list exactly 29 files (14 binaries, 15 SBOMs). This command needs
 network access to the Sigstore services (trust root and transparency log); see the

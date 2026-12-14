@@ -60,13 +60,18 @@ case "$url" in
     */releases/latest) printf '{\n  "tag_name": "%s"\n}\n' "$STUB_LATEST" ;;
     */checksums.txt) cp "$STUB_FIXTURE/checksums.txt" "$out" ;;
     */checksums.txt.pem | */checksums.txt.sig) echo stub >"$out" ;;
-    */keyorix_*) cp "$STUB_FIXTURE/keyorix.bin" "$out" ;;
+    */keyorix_*) cp "${STUB_BIN:-$STUB_FIXTURE/keyorix.bin}" "$out" ;;
     *) exit 22 ;;
 esac
 EOF
+# COSIGN_STUB_SWAP_FROM: right after accepting the blob (the last argument) the file at that path is
+# replaced, as a same-user process racing the installer could (#5536 class)
 cat >"$WORK/stub-cosign" <<'EOF'
 #!/bin/sh
 for a in "$@"; do printf '%s\n' "$a"; done >"$STUB_DIR/cosign.args"
+for blob in "$@"; do :; done
+{ sha256sum "$blob" 2>/dev/null || shasum -a 256 "$blob"; } | cut -d' ' -f1 >"$STUB_DIR/cosign.blobsha"
+[ -z "${COSIGN_STUB_SWAP_FROM:-}" ] || cp "$COSIGN_STUB_SWAP_FROM" "$blob"
 exit "${COSIGN_STUB_RC:-0}"
 EOF
 chmod +x "$WORK/stub-curl" "$WORK/stub-cosign"
@@ -192,6 +197,27 @@ rc=0
 installed || rc=1
 identity_is v0.96.3 || rc=1
 check "--require-signature with cosign installs after the exact-identity check" "$rc"
+
+# --- 4b. checksums.txt is read once (#5536 class) ----------------------------------------------------
+# The downloaded binary is not the released one. The signed checksums.txt lists the released digest;
+# the stub cosign accepts it and then swaps in a list that names the tampered binary's digest. An
+# installer that reads the file again after the signature check installs the tampered binary.
+printf '#!/bin/sh\necho "tampered"\n' >"$WORK/fixture/tampered.bin"
+printf '%s  %s\n' "$(sha256_of "$WORK/fixture/tampered.bin")" "$ASSET" >"$WORK/fixture/checksums-tampered.txt"
+run swap-after "$WORK/bin-cosign" STUB_BIN="$WORK/fixture/tampered.bin" COSIGN_STUB_SWAP_FROM="$WORK/fixture/checksums-tampered.txt" --
+rc=0
+[ "$IRC" -ne 0 ] || { echo "  exit 0: the tampered binary passed"; rc=1; }
+installed && { echo "  the tampered binary was installed"; rc=1; }
+grep -q 'Checksum mismatch' "$IOUT" || { cat "$IOUT"; rc=1; }
+check "checksums.txt swapped right after cosign accepted it: the listing used is the verified one, the tampered binary is refused" "$rc"
+# green control: the same run without the swap installs the released binary
+run swap-control "$WORK/bin-cosign" --
+rc=0
+[ "$IRC" -eq 0 ] || { cat "$IOUT"; rc=1; }
+installed || rc=1
+# cosign must be handed the downloaded bytes exactly (a lost final newline would fail every real signature)
+[ "$(cat "$SDIR/cosign.blobsha")" = "$(sha256_of "$WORK/fixture/checksums.txt")" ] || { echo "  cosign was given other bytes than the downloaded checksums.txt"; rc=1; }
+check "control: no swap, signed checksums.txt (byte-identical to the download), released binary installs" "$rc"
 
 # --- 5. no regexp identity form left in what customers copy ---------------------------------------
 rc=0
