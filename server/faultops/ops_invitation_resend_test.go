@@ -38,8 +38,16 @@ func invitationResendSetup(ctx context.Context, w *faultWorld) (any, error) {
 	// Creating the invitation already issued a setup link, and a resend inside the
 	// throttle interval is refused (429), which would leave the op with nothing to fault.
 	// Age that token past the interval so the resend under test is the one that issues.
-	if err := w.db.Model(&models.SetupToken{}).Where("1 = 1").Update("created_at", time.Now().Add(-2*time.Hour)).Error; err != nil {
-		return nil, fmt.Errorf("setup: age the invitation's setup token: %w", err)
+	// Saved through the model (not a raw column Update) so its BeforeSave hook normalises the time.
+	var tokens []models.SetupToken
+	if err := w.db.Find(&tokens).Error; err != nil {
+		return nil, fmt.Errorf("setup: list the invitation's setup tokens: %w", err)
+	}
+	for i := range tokens {
+		tokens[i].CreatedAt = time.Now().UTC().Add(-2 * time.Hour)
+		if err := w.db.Save(&tokens[i]).Error; err != nil {
+			return nil, fmt.Errorf("setup: age the invitation's setup token: %w", err)
+		}
 	}
 	return decoded.Data.Invitation.ID, nil
 }
