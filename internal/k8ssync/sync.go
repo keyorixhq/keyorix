@@ -482,6 +482,8 @@ type Engine struct {
 	clearOnSuspend bool
 	// sourceSeen remembers each "target|ref" state so a state change is logged once.
 	sourceSeen map[string]string
+	// passTimeout is the per-pass deadline applied by Sync (WithPassTimeout).
+	passTimeout time.Duration
 }
 
 // Option configures an Engine.
@@ -539,7 +541,7 @@ func WithMassPruneAck(ack time.Time) Option {
 // defaults to true (the secure default — see its doc comment); pass
 // WithKeepOnRevoke to opt out.
 func NewEngine(fetcher Fetcher, sink Sink, opts ...Option) *Engine {
-	e := &Engine{fetcher: fetcher, sink: sink, pruneOnRevoke: true}
+	e := &Engine{fetcher: fetcher, sink: sink, pruneOnRevoke: true, passTimeout: DefaultPassTimeout}
 	for _, opt := range opts {
 		opt(e)
 	}

@@ -26,10 +26,14 @@ type Config struct {
 	// every secret lookup to this one project server-side, the fetcher would have
 	// to search across every project/environment the token can see and could
 	// return a same-named secret from the WRONG project (#Bug1). Required.
-	ProjectID  uint   `yaml:"project_id"`
-	Interval   string `yaml:"interval"`    // Go duration (e.g. "5m"); default 5m
-	HealthPort int    `yaml:"health_port"` // probe/status HTTP port; default 8080
-	Cleanup    bool   `yaml:"cleanup"`     // reap orphaned owned Secrets; default false
+	ProjectID uint   `yaml:"project_id"`
+	Interval  string `yaml:"interval"` // Go duration (e.g. "5m"); default 5m
+	// PassTimeout bounds one reconcile pass (Go duration, > 0; default DefaultPassTimeout).
+	// It exists so a server that keeps answering HTTP 429 cannot hold a pass open past the
+	// next interval; see GetPassTimeout.
+	PassTimeout string `yaml:"pass_timeout"`
+	HealthPort  int    `yaml:"health_port"` // probe/status HTTP port; default 8080
+	Cleanup     bool   `yaml:"cleanup"`     // reap orphaned owned Secrets; default false
 	// PruneOnRevoke gates WithPruneOnRevoke/WithKeepOnRevoke (see their doc
 	// comments) — whether a confirmed-gone/revoked upstream reference actually
 	// removes/trims its target Secret, vs. leaving it untouched. Defaults to true
@@ -146,6 +150,15 @@ func (c *Config) validate() error {
 			return fmt.Errorf("invalid interval %q: %w", c.Interval, err)
 		}
 	}
+	if c.PassTimeout != "" {
+		d, err := time.ParseDuration(c.PassTimeout)
+		if err != nil {
+			return fmt.Errorf("invalid pass_timeout %q: %w", c.PassTimeout, err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("invalid pass_timeout %q: must be a positive duration (the per-pass bound cannot be switched off)", c.PassTimeout)
+		}
+	}
 	if g := c.GetOnSuspend(); g != OnSuspendRetain && g != OnSuspendClear {
 		return fmt.Errorf("invalid on_suspend %q: must be %q or %q", c.OnSuspend, OnSuspendRetain, OnSuspendClear)
 	}
@@ -191,6 +204,16 @@ func (c *Config) GetInterval() time.Duration {
 		}
 	}
 	return defaultSyncInterval
+}
+
+// GetPassTimeout returns the per-pass deadline, DefaultPassTimeout when unset.
+func (c *Config) GetPassTimeout() time.Duration {
+	if c.PassTimeout != "" {
+		if d, err := time.ParseDuration(c.PassTimeout); err == nil && d > 0 {
+			return d
+		}
+	}
+	return DefaultPassTimeout
 }
 
 const defaultHealthPort = 8080

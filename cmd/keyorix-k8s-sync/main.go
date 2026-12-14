@@ -135,6 +135,8 @@ func runAgent(cfg *k8ssync.Config, fetcher k8ssync.Fetcher, sink k8ssync.Sink, o
 	// WithMassPruneAck's own doc comment); a zero Time (unset) never acknowledges
 	// anything, so this is always safe to wire unconditionally.
 	engineOpts = append(engineOpts, k8ssync.WithMassPruneAck(cfg.GetMassPruneAck()))
+	// pass_timeout (config-file-only): the per-pass deadline; see Config.PassTimeout.
+	engineOpts = append(engineOpts, k8ssync.WithPassTimeout(cfg.GetPassTimeout()))
 	engine := k8ssync.NewEngine(fetcher, sink, engineOpts...)
 
 	ctx, cancel := context.WithCancel(context.Background())
