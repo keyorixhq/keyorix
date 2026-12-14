@@ -48,6 +48,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 	runTeardowns()
+	harness.ReapOrphanedServers() // replicas of a fuzz worker that was killed; the coordinator exits without a replacement worker
 	harness.CleanupBinaries()
 	os.Exit(code)
 }
