@@ -120,7 +120,8 @@ The status of every runbook gap, with the command or test that proves it, is in
   it sits in `notification_channels.url_enc` as plaintext behind a one-byte tag (`0x01`).
   `upgrade-aad` only binds the additional authenticated data of ciphertext that already exists and
   does not touch this table, so those rows are the same after it. A DEK rotation does encrypt
-  them, and counts them in its "legacy AAD upgraded" total.
+  them and counts them in its `notification_channels: N` figure, not in "legacy AAD upgraded",
+  which stays 0 for them; use the check query below to confirm.
   - You see: nothing. The channel keeps working.
   - Data or access: the URL is readable by anyone who can read the database or a backup of it,
     until the row is encrypted. Once encryption is on, the server encrypts every such row at its
