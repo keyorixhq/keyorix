@@ -20,14 +20,15 @@ func TestSendListSecretsError_StorageReadFaultIs503(t *testing.T) {
 	h, _ := freshListFixtureS38(t)
 	driverErr := errors.New("driver: bad connection")
 
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/secrets", nil)
 	w := httptest.NewRecorder()
-	h.sendListSecretsError(w, core.ReadFault(driverErr))
+	h.sendListSecretsError(w, r, core.ReadFault(driverErr))
 	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), storageUnavailableCode)
 	assert.Equal(t, "5", w.Header().Get("Retry-After"))
 	assert.NotContains(t, w.Body.String(), driverErr.Error())
 
 	other := httptest.NewRecorder()
-	h.sendListSecretsError(other, driverErr)
+	h.sendListSecretsError(other, r, driverErr)
 	assert.Equal(t, http.StatusInternalServerError, other.Code, "an untyped list error is still a 500")
 }
