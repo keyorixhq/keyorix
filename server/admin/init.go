@@ -429,18 +429,16 @@ func initializeAdminDatabase(cfg *config.Config) error {
 		fmt.Printf("Database: storage.type is %q, no local database file to create (run 'keyorix-server admin migrate' to create the schema)\n", cfg.Storage.Type)
 		return nil
 	}
-	// Create the file the server opens: a "file:" URI names it after the
-	// scheme, and an in-memory database has no file to create.
-	rawPath := cfg.Storage.Database.Path
-	dbFile, isRealFile := sqlitepath.DatabaseFile(rawPath)
-	if rawPath != "" && !isRealFile {
-		fmt.Printf("Database: storage.database.path %q is an in-memory database, no file to create\n", rawPath)
+	// Create the file the server opens: a DSN suffix or "file:" URI names it,
+	// and creating the raw string left a stray file beside the real database.
+	rawDBPath := cfg.Storage.Database.Path
+	if file, isRealFile := sqlitepath.DatabaseFile(rawDBPath); isRealFile {
+		rawDBPath = file
+	} else if rawDBPath != "" {
+		fmt.Printf("Database: SQLite (storage.type %q), storage.database.path %q is in-memory, no database file to create (run 'keyorix-server admin migrate' to create the schema)\n", cfg.Storage.Type, rawDBPath)
 		return nil
 	}
-	if isRealFile {
-		rawPath = dbFile
-	}
-	dbPath := filepath.Clean(rawPath)
+	dbPath := filepath.Clean(rawDBPath)
 	if strings.Contains(dbPath, "..") {
 		return fmt.Errorf("invalid path for database: %s", dbPath)
 	}

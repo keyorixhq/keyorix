@@ -25,6 +25,7 @@ import (
 	"os"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 // restoreRefusedEvent is the audit event type of a refused restore. A
@@ -92,7 +93,11 @@ func restoreRefusalChainExists(cfg *config.Config) (exists bool, why string) {
 	if dbPath == "" {
 		dbPath = "./secrets.db"
 	}
-	info, err := os.Stat(dbPath)
+	dbFile, isRealFile := sqlitepath.DatabaseFile(dbPath)
+	if !isRealFile {
+		return false, "there is no target database yet"
+	}
+	info, err := os.Stat(dbFile)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return false, "there is no target database yet"
@@ -101,7 +106,7 @@ func restoreRefusalChainExists(cfg *config.Config) (exists bool, why string) {
 	case info.Size() == 0:
 		return false, "the target database is empty"
 	}
-	db, err := openExistingSQLiteReadOnly(dbPath)
+	db, err := openExistingSQLiteReadOnly(dbFile)
 	if err != nil {
 		return false, fmt.Sprintf("the target database could not be read: %v", err)
 	}

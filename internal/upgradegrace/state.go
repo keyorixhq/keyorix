@@ -53,9 +53,13 @@ func Inspect(cfg *config.Config) State {
 	switch cfg.Storage.Type {
 	case "postgres", "postgresql":
 	default: // "local", "sqlite", ""
-		// The file the server opens: a "file:" URI names it after the scheme;
-		// an in-memory database has no file and is always fresh.
-		file, isRealFile := sqlitepath.DatabaseFile(cfg.Storage.Database.Path)
+		// The file the server opens, not the raw string: a DSN suffix or a
+		// "file:" URI stats as NotExist and made a live database look fresh.
+		dbPath := cfg.Storage.Database.Path
+		if dbPath == "" {
+			dbPath = "./secrets.db"
+		}
+		file, isRealFile := sqlitepath.DatabaseFile(dbPath)
 		if !isRealFile {
 			return State{Fresh: true, Why: "this is a fresh install (no database yet)"}
 		}
