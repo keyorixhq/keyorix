@@ -77,13 +77,13 @@ func TestSCIMEntryPoints_SSOClaimedAccountIsNotSCIMManaged(t *testing.T) {
 
 			// Group membership: every SCIM group entry point refuses the id.
 			_, err = c.ProvisionSCIMGroup(ctx, 9, "Eng", []uint{tc.id})
-			require.Error(t, err, "ProvisionSCIMGroup")
+			require.ErrorIs(t, err, ErrSCIMMemberNotManaged, "ProvisionSCIMGroup")
 			g, err := c.ProvisionSCIMGroup(ctx, 9, "Eng2", []uint{scimCreatedID})
 			require.NoError(t, err, "control: a SCIM-created member is still accepted")
 			_, err = c.ReplaceSCIMGroup(ctx, 9, g.ID, "Eng2", []uint{tc.id})
-			require.Error(t, err, "ReplaceSCIMGroup")
+			require.ErrorIs(t, err, ErrSCIMMemberNotManaged, "ReplaceSCIMGroup")
 			_, err = c.PatchSCIMGroup(ctx, 9, g.ID, nil, []uint{tc.id}, nil)
-			require.Error(t, err, "PatchSCIMGroup add")
+			require.ErrorIs(t, err, ErrSCIMMemberNotManaged, "PatchSCIMGroup add")
 			var n int64
 			require.NoError(t, db.Model(&models.UserGroup{}).Where("user_id = ?", tc.id).Count(&n).Error)
 			require.Zero(t, n, "no SCIM group membership may be written for the SSO-claimed account")
