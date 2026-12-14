@@ -1,0 +1,1 @@
+internal/docsdrift/release_scripts_checksums_once_test.go	**/*.sh,!**/*selftest*.sh,!**/test/**	shell verifiers copy checksums.txt once before cosign verify-blob and never read the original again; walks every shell script, skips selftests and test fixtures
