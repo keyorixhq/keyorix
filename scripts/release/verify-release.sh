@@ -48,6 +48,9 @@ REGISTRY=ghcr.io/keyorixhq
 GH_API=https://api.github.com
 ISSUER=https://token.actions.githubusercontent.com
 ASSETS_DIR=""
+# private copies (mode 600, inside the 700 $WORK) of checksums.txt and its .sig/.pem, made once by
+# check_checksums/check_signature: every later read, and cosign itself, uses these, never the assets dir
+CHECKSUMS=""
 ASSETS_GIVEN=0
 FIXTURES=""
 OFFLINE=0
@@ -408,6 +411,13 @@ fetch_asset() { # NAME -> 0 if now present in $ASSETS_DIR
   http_get "https://github.com/$REPO/releases/download/$TAG/$n" "$ASSETS_DIR/$n" || { rm -f "$ASSETS_DIR/$n"; return 1; }
 }
 
+# own_copy SRC DEST: read SRC once into DEST, mode 600 from the first byte. A signed file is verified,
+# listed and hashed from this copy only: if the original changes between two reads of it, a verifier
+# that trusts the signature over one read and the listing over another is fooled (A-B-A, #5536).
+own_copy() {
+  (umask 077 && cat -- "$1" >"$2") 2>/dev/null && chmod 600 "$2"
+}
+
 check_source() {
   local sha=""
   if [ "$OFFLINE" = 1 ]; then
@@ -495,11 +505,15 @@ check_release_assets() {
 check_checksums() {
   local n i total bad=0 got want
   fetch_asset checksums.txt || { fail release.checksums.listing "checksums.txt not available"; return 1; }
-  if ! grep -Eq '^[0-9a-f]{64}  [^ /]+$' "$ASSETS_DIR/checksums.txt" || grep -Evq '^[0-9a-f]{64}  [^ /]+$' "$ASSETS_DIR/checksums.txt"; then
+  # the one read of the assets-dir file: check_signature (cosign, openssl), the listing, the hashing and
+  # the provenance check all use this copy
+  own_copy "$ASSETS_DIR/checksums.txt" "$WORK/checksums.txt" || { fail release.checksums.listing "checksums.txt cannot be read"; return 1; }
+  CHECKSUMS=$WORK/checksums.txt
+  if ! grep -Eq '^[0-9a-f]{64}  [^ /]+$' "$CHECKSUMS" || grep -Evq '^[0-9a-f]{64}  [^ /]+$' "$CHECKSUMS"; then
     fail release.checksums.listing "checksums.txt has lines that are not '<sha256>  <name>'"
     return 1
   fi
-  awk '{print $2}' "$ASSETS_DIR/checksums.txt" | sort >"$WORK/chk.names"
+  awk '{print $2}' "$CHECKSUMS" | sort >"$WORK/chk.names"
   comm -23 "$WORK/exp.files" "$WORK/chk.names" >"$WORK/chk.missing"
   comm -13 "$WORK/exp.files" "$WORK/chk.names" >"$WORK/chk.extra"
   if [ -s "$WORK/chk.missing" ] || [ -s "$WORK/chk.extra" ]; then
@@ -519,7 +533,7 @@ check_checksums() {
     log "  [$i/$total] sbom $n"
     if ! fetch_asset "$n"; then echo "$n: cannot obtain" >>"$WORK/bad.sums"; continue; fi
     got=$(sha256_of "$ASSETS_DIR/$n")
-    want=$(awk -v n="$n" '$2 == n {print $1}' "$ASSETS_DIR/checksums.txt")
+    want=$(awk -v n="$n" '$2 == n {print $1}' "$CHECKSUMS")
     [ "$got" = "$want" ] || echo "$n: sha256 $got != checksums.txt $want" >>"$WORK/bad.sums"
   done <"$WORK/exp.sboms"
   if [ -s "$WORK/bad.sums" ]; then
@@ -541,7 +555,7 @@ check_checksums() {
     log "  [$i/$total] binary $n"
     if ! fetch_asset "$n"; then echo "$n: cannot obtain" >>"$WORK/bad.sums"; bad=$((bad + 1)); continue; fi
     got=$(sha256_of "$ASSETS_DIR/$n")
-    want=$(awk -v n="$n" '$2 == n {print $1}' "$ASSETS_DIR/checksums.txt")
+    want=$(awk -v n="$n" '$2 == n {print $1}' "$CHECKSUMS")
     [ "$got" = "$want" ] || { echo "$n: sha256 $got != checksums.txt $want" >>"$WORK/bad.sums"; bad=$((bad + 1)); }
   done <"$WORK/exp.bins"
   if [ "$bad" -gt 0 ]; then
@@ -556,9 +570,10 @@ check_signature() {
   local want_id="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG"
   local n ok=1
   for n in checksums.txt.sig checksums.txt.pem; do
-    fetch_asset "$n" || ok=0
+    fetch_asset "$n" && own_copy "$ASSETS_DIR/$n" "$WORK/$n" || ok=0
   done
-  if [ "$ok" = 0 ] || [ ! -f "$ASSETS_DIR/checksums.txt" ]; then
+  # CHECKSUMS is the private copy check_checksums made from the one read of checksums.txt
+  if [ "$ok" = 0 ] || [ -z "$CHECKSUMS" ]; then
     fail release.signature.files "checksums.txt, checksums.txt.sig or checksums.txt.pem not available"
     return 1
   fi
@@ -568,10 +583,10 @@ check_signature() {
     local -a extra=()
     # shellcheck disable=SC2206 # deliberate word splitting of the user's argument string
     [ -n "$COSIGN_ARGS" ] && extra=($COSIGN_ARGS)
-    local -a cmd=(cosign verify-blob --certificate "$ASSETS_DIR/checksums.txt.pem" --signature "$ASSETS_DIR/checksums.txt.sig"
+    local -a cmd=(cosign verify-blob --certificate "$WORK/checksums.txt.pem" --signature "$WORK/checksums.txt.sig"
       --certificate-identity "$want_id" --certificate-oidc-issuer "$ISSUER")
     [ "${#extra[@]}" -gt 0 ] && cmd+=("${extra[@]}")
-    cmd+=("$ASSETS_DIR/checksums.txt")
+    cmd+=("$CHECKSUMS")
     if "${cmd[@]}" >"$WORK/cosign.out" 2>"$WORK/cosign.err"; then
       pass release.signature.cosign "checksums.txt signed by $want_id (issuer $ISSUER)"
     else
@@ -592,10 +607,10 @@ check_signature() {
   # not prove who signed: anyone can make a self-signed certificate with the right SAN
   # and issuer extension. Only cosign (chain to Fulcio, Rekor entry) proves that, so
   # these two never stand in for release.signature.cosign (see sig_skip/summary).
-  if grep -q 'BEGIN CERTIFICATE' "$ASSETS_DIR/checksums.txt.pem"; then
-    cp "$ASSETS_DIR/checksums.txt.pem" "$WORK/cert.pem"
+  if grep -q 'BEGIN CERTIFICATE' "$WORK/checksums.txt.pem"; then
+    cp "$WORK/checksums.txt.pem" "$WORK/cert.pem"
   else
-    b64d "$ASSETS_DIR/checksums.txt.pem" >"$WORK/cert.pem" 2>/dev/null
+    b64d "$WORK/checksums.txt.pem" >"$WORK/cert.pem" 2>/dev/null
   fi
   if ! openssl x509 -in "$WORK/cert.pem" -noout -text >"$WORK/cert.txt" 2>"$WORK/cert.err"; then
     fail release.signature.cert "checksums.txt.pem is not a readable certificate"
@@ -615,8 +630,8 @@ check_signature() {
     pass release.signature.cert "certificate names $san, issuer $ISSUER (PARTIAL, consistency only: a self-signed certificate passes this; only cosign proves who signed)"
   fi
   if openssl x509 -in "$WORK/cert.pem" -pubkey -noout >"$WORK/pub.pem" 2>/dev/null &&
-    b64d "$ASSETS_DIR/checksums.txt.sig" >"$WORK/sig.der" 2>/dev/null &&
-    openssl dgst -sha256 -verify "$WORK/pub.pem" -signature "$WORK/sig.der" "$ASSETS_DIR/checksums.txt" >"$WORK/dgst.out" 2>&1; then
+    b64d "$WORK/checksums.txt.sig" >"$WORK/sig.der" 2>/dev/null &&
+    openssl dgst -sha256 -verify "$WORK/pub.pem" -signature "$WORK/sig.der" "$CHECKSUMS" >"$WORK/dgst.out" 2>&1; then
     pass release.signature.offline "checksums.txt.sig matches the certificate key over checksums.txt (PARTIAL, consistency only: proves nothing about who signed without cosign)"
   else
     fail release.signature.offline "checksums.txt.sig does NOT verify against the certificate key - checksums.txt was altered or the signature is wrong"
@@ -653,8 +668,8 @@ check_binary_provenance() {
   local id=release.provenance d match
   if [ "$OFFLINE" = 1 ]; then skip $id "--offline: GitHub attestations API not queried"; return; fi
   if ! have jq || ! have openssl; then skip $id "jq/openssl missing"; return; fi
-  [ -f "$ASSETS_DIR/checksums.txt" ] || { skip $id "checksums.txt not available"; return; }
-  d=$(awk '$2 == "keyorix-server_linux_amd64" {print $1}' "$ASSETS_DIR/checksums.txt")
+  [ -n "$CHECKSUMS" ] || { skip $id "checksums.txt not available"; return; }
+  d=$(awk '$2 == "keyorix-server_linux_amd64" {print $1}' "$CHECKSUMS")
   if ! gh_get "repos/$REPO/attestations/sha256:$d" "$WORK/att.bin.json"; then
     if gh_limited "$WORK/att.bin.json"; then gh_limited_skip $id; return; fi
     fail $id "no GitHub attestation found for keyorix-server_linux_amd64 (sha256:$d, HTTP $HTTP_STATUS) - attest-build-provenance did not run or lacked 'attestations: write'"
@@ -671,7 +686,7 @@ check_binary_provenance() {
   fi
   # every one of the 14 binaries must be a subject with the digest checksums.txt lists
   printf '%s\n' "$match" | jq -r '.subject[] | "\(.digest.sha256)  \(.name)"' | sort -k2 >"$WORK/att.subjects"
-  while IFS= read -r n; do awk -v n="$n" '$2 == n' "$ASSETS_DIR/checksums.txt"; done <"$WORK/exp.bins" | sort -k2 >"$WORK/att.expected"
+  while IFS= read -r n; do awk -v n="$n" '$2 == n' "$CHECKSUMS"; done <"$WORK/exp.bins" | sort -k2 >"$WORK/att.expected"
   if diff "$WORK/att.expected" "$WORK/att.subjects" >"$WORK/att.diff"; then
     pass $id "SLSA provenance (release.yml @ refs/tags/$TAG) names all 14 binaries with the checksums.txt digests"
   else
