@@ -72,8 +72,23 @@ test.describe('demo UI walk', () => {
     });
 
     test('1c. the authenticator code lands on the dashboard', async () => {
-        await page.getByTestId('mfa-code-input').fill(totpCode(state.DEMO_ADMIN_TOTP as string));
-        await page.getByTestId('mfa-verify-button').click();
+        test.setTimeout(90_000); // room for one wait for the next TOTP window (below)
+        const submit = async () => {
+            await page.getByTestId('mfa-code-input').fill(totpCode(state.DEMO_ADMIN_TOTP as string));
+            await page.getByTestId('mfa-verify-button').click();
+        };
+        await submit();
+        // The server accepts each TOTP code once per 30 s window (a second login with the same
+        // code is a 401), so a walk started within 30 s of another login (the seed's own, or the
+        // previous walk) is refused. Wait for the next window and enter that window's code once.
+        const landed = await page.waitForURL(/\/dashboard$/, { timeout: 5_000 }).then(
+            () => true,
+            () => false
+        );
+        if (!landed) {
+            await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 1_000);
+            await submit();
+        }
         await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
     });
 
