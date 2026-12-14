@@ -114,7 +114,7 @@ type KeyorixCore struct {
 	// webauthnRP is the WebAuthn relying party (ADR-036); nil = WebAuthn disabled.
 	// Set from config at startup via SetWebAuthn (internal/webauthnrp).
 	webauthnRP ports.WebAuthnRelyingParty
-	// auditHighWaterWitnessPath is where advanceAuditHighWater (audit_checkpoint.go)
+	// auditHighWaterWitnessPath is where settleAuditHighWater (audit_checkpoint.go)
 	// mirrors the signed audit high-water mark it just persisted to
 	// system_metadata (design-b3-backup-v2.md §6.3's rollback-protection witness
 	// file). Empty = disabled (no witness maintained) — the default for any
@@ -1227,7 +1227,7 @@ func (c *KeyorixCore) SetPasswordPolicy(p PasswordPolicy) {
 	c.passwordPolicy = p
 }
 
-// SetAuditHighWaterWitnessPath sets where advanceAuditHighWater
+// SetAuditHighWaterWitnessPath sets where settleAuditHighWater
 // (audit_checkpoint.go) mirrors the audit high-water mark it persists —
 // design-b3-backup-v2.md §6.3's rollback-protection witness file. The server
 // calls this at startup with auditverify.WitnessPath(dbPath) for a

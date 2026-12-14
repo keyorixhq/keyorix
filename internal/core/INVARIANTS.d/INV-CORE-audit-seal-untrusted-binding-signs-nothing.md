@@ -6,8 +6,8 @@
   `signCheckpointUnder` return `ErrAuditSealsUntrusted` and `checkpointSigMatches(Under)`
   return false, even for an empty signature or a MAC over the `v2\x00-1\x00...` form an older
   binary could have written. Every writer goes through it: the checkpoint writers (full and
-  incremental) refuse with `ErrAuditCheckpointRefused`, `advanceAuditHighWater` writes neither
-  the mark nor the witness, the accept-loss re-seal refuses. `CompleteAuditKeyTransition`
+  incremental) refuse with `ErrAuditCheckpointRefused`, the mark writer (`commitAuditCheckpoint`,
+  `casAuditHighWaterOn`) writes neither the mark nor the witness, the accept-loss re-seal refuses. `CompleteAuditKeyTransition`
   re-signs the carried seal row first, reloads it, and stops with `ErrAuditSealsUntrusted`
   before re-signing the mark or writing a checkpoint while the seals are untrusted; the
   transition stays open and the next start retries it.
