@@ -407,6 +407,7 @@ type clockWatermark struct {
 // follow-up) defaults to 0 (no deliberate wait) — call
 // SetAuditFlusherLingerWindow to configure a nonzero value.
 func NewLocalStorage(db *gorm.DB) *LocalStorage {
+	installStoredTimeScan(db)
 	return &LocalStorage{
 		db:                    db,
 		auditChainMu:          &sync.Mutex{},
