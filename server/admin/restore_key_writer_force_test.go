@@ -27,11 +27,11 @@ import (
 // a second goroutine while the restore stands at "staged": the database and
 // the key set are staged, the journal is not written yet.
 //
-// `auth-encryption enable` opens the database before it takes the key lock, so
-// even refused it leaves an empty live database file behind; the restore's
-// install step then refuses to overwrite it and keeps its journal (fail
-// closed). Taking the key lock before opening the database is
-// internal/encryptionops' change, not this one.
+// Both writers take the key lock before they open the database, so the refused
+// writer leaves no file behind and the restore completes. Before
+// KEY-LOCK-TAILS-2 item 1, `auth-encryption enable` opened (and so created) the
+// live database first; the restore's install step then refused to overwrite
+// that empty file and kept its journal.
 func TestAdminRestore_ForcedKeyWriterRefusedBeforeJournal(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -45,7 +45,7 @@ func TestAdminRestore_ForcedKeyWriterRefusedBeforeJournal(t *testing.T) {
 			authEnableForce = true
 			defer func() { authEnableForce = false }()
 			return runAuthEnable(nil, nil)
-		}, "was created concurrently during restore"},
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keysDir, origKeys := restoreOntoEmptyKeysDirFixture(t)
