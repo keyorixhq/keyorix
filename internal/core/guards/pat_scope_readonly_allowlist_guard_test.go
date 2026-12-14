@@ -57,6 +57,8 @@ type PATStore interface {
 // Every allow-listed method must (1) exist in the PAT storage interface, (2) take nothing
 // but a context and an id, so no scope can reach it, and (3) have an implementation in
 // internal/storage/store that scanPATCoreWrites finds no scope write or row rewrite in.
+//
+// dir-listing-ok: lists internal/storage/store (the implementations it scans), not core sources
 func TestPATScopeGuard_ReadOnlyAllowListEntriesCannotWriteScope(t *testing.T) {
 	root := srcpath.RepoRoot()
 	ifacePath := filepath.Join(root, "internal", "core", "storage", "iface_pat.go")
