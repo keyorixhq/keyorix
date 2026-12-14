@@ -73,7 +73,7 @@ func FuzzResolveConfigRelativePath(f *testing.F) {
 		"file:",
 		"file:k.db",
 		"file:../x.db",
-		"file:a/../../x.db?cache=shared",
+		"file:a/../../x.db?_busy_timeout=5000",
 	}
 	for _, s := range seeds {
 		f.Add(s)
