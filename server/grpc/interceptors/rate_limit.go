@@ -29,7 +29,7 @@ import (
 // matching the HTTP middleware's zero-value behaviour.
 func GRPCRateLimitInterceptor(cfg config.RateLimitConfig) grpc.UnaryServerInterceptor {
 	if !cfg.Enabled || cfg.RequestsPerSecond <= 0 {
-		log.Printf("Keyorix: GRPCRateLimitInterceptor is disabled (server.grpc.ratelimit.enabled=false) — no per-principal gRPC rate limit is active; enable in production")
+		log.Printf("Keyorix: notice: the per-principal gRPC request budget is off (server.grpc.ratelimit.enabled: false); the default is on (25 requests/s, burst 50)")
 		return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			return handler(ctx, req)
 		}
@@ -138,7 +138,7 @@ func grpcRateLimitKey(ctx context.Context) string {
 // versa; both are still configured from the same server.grpc.ratelimit settings.
 func StreamRateLimitInterceptor(cfg config.RateLimitConfig) grpc.StreamServerInterceptor {
 	if !cfg.Enabled || cfg.RequestsPerSecond <= 0 {
-		log.Printf("Keyorix: StreamRateLimitInterceptor is disabled (server.grpc.ratelimit.enabled=false) — no per-principal gRPC stream rate limit is active; enable in production")
+		log.Printf("Keyorix: notice: the per-principal gRPC stream-open budget is off (server.grpc.ratelimit.enabled: false); the default is on (25 opens/s, burst 50)")
 		return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			return handler(srv, stream)
 		}

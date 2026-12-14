@@ -331,10 +331,88 @@ type TLSConfig struct {
 	AllowedCiphers []string `yaml:"allowed_ciphers"`
 }
 
+// RateLimitConfig is the per-principal request budget of one listener
+// (server.http.ratelimit / server.grpc.ratelimit). Load resolves an absent
+// block to the Default*RateLimit values below, enabled; an explicit
+// `enabled: false` turns the limiter off.
 type RateLimitConfig struct {
 	Enabled           bool `yaml:"enabled"`
 	RequestsPerSecond int  `yaml:"requests_per_second"`
 	Burst             int  `yaml:"burst"`
+}
+
+// The per-principal budgets Load applies when server.http.ratelimit /
+// server.grpc.ratelimit keys are absent. They equal the Helm secureBaseline
+// profile's values. The limiter is per replica, in memory: N replicas allow N
+// times the budget.
+const (
+	DefaultHTTPRateLimitRequestsPerSecond = 50
+	DefaultHTTPRateLimitBurst             = 100
+	DefaultGRPCRateLimitRequestsPerSecond = 25
+	DefaultGRPCRateLimitBurst             = 50
+)
+
+// applyRateLimitDefaults resolves server.{http,grpc}.ratelimit against the keys
+// the file actually wrote (explicit, from explicitlySetPathsIn): an absent
+// `enabled` is on; absent numbers take the defaults. A file that sets
+// requests_per_second but not burst keeps burst 0, which the limiters read as
+// "burst = requests_per_second" (the behaviour before the default flip). A
+// written non-positive number on an enabled limiter is a boot error.
+func applyRateLimitDefaults(cfg *Config, explicit map[string]bool) error {
+	for _, l := range []struct {
+		prefix     string
+		rl         *RateLimitConfig
+		rps, burst int
+	}{
+		{"server.http.ratelimit", &cfg.Server.HTTP.RateLimit, DefaultHTTPRateLimitRequestsPerSecond, DefaultHTTPRateLimitBurst},
+		{"server.grpc.ratelimit", &cfg.Server.GRPC.RateLimit, DefaultGRPCRateLimitRequestsPerSecond, DefaultGRPCRateLimitBurst},
+	} {
+		if !explicit[l.prefix+".enabled"] {
+			l.rl.Enabled = true
+		}
+		if !explicit[l.prefix+".requests_per_second"] && !explicit[l.prefix+".burst"] {
+			l.rl.RequestsPerSecond, l.rl.Burst = l.rps, l.burst
+		} else if !explicit[l.prefix+".requests_per_second"] {
+			l.rl.RequestsPerSecond = l.rps
+		}
+		if !l.rl.Enabled {
+			continue
+		}
+		if explicit[l.prefix+".requests_per_second"] && l.rl.RequestsPerSecond <= 0 {
+			return nonPositiveRateLimitError(l.prefix+".requests_per_second", l.prefix, l.rl.RequestsPerSecond)
+		}
+		if explicit[l.prefix+".burst"] && l.rl.Burst <= 0 {
+			return nonPositiveRateLimitError(l.prefix+".burst", l.prefix, l.rl.Burst)
+		}
+	}
+	return nil
+}
+
+func nonPositiveRateLimitError(key, prefix string, got int) error {
+	return fmt.Errorf("%s must be a positive integer (got %d); to turn the per-principal limiter off set %s.enabled: false", key, got, prefix)
+}
+
+// validateRateLimitSection refuses an enabled limiter without a positive rate
+// (or with a negative burst), for configs built in code rather than by Load.
+func validateRateLimitSection(c *Config) error {
+	for _, l := range []struct {
+		prefix string
+		rl     RateLimitConfig
+	}{
+		{"server.http.ratelimit", c.Server.HTTP.RateLimit},
+		{"server.grpc.ratelimit", c.Server.GRPC.RateLimit},
+	} {
+		if !l.rl.Enabled {
+			continue
+		}
+		if l.rl.RequestsPerSecond <= 0 {
+			return nonPositiveRateLimitError(l.prefix+".requests_per_second", l.prefix, l.rl.RequestsPerSecond)
+		}
+		if l.rl.Burst < 0 {
+			return nonPositiveRateLimitError(l.prefix+".burst", l.prefix, l.rl.Burst)
+		}
+	}
+	return nil
 }
 
 // BindHost returns the host the listener binds to: Host, or DefaultBindHost
