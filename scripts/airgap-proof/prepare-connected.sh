@@ -62,18 +62,28 @@ if [ ! -x "$W/tools/cosign" ]; then
 	mv "$W/tools/cosign.part" "$W/tools/cosign"
 fi
 printf '%s  %s\n' "$COSIGN_SHA256" "$W/tools/cosign" | sha256sum -c - >&2 || { echo "prepare-connected: cached cosign does not match the pinned SHA-256" >&2; exit 1; }
+# ONE private copy of the manifest, read once from the download: the signature check, the name list, the
+# hash check and the copy into the bundle below all use CHK and never $W/dl/checksums.txt again, so a
+# checksums.txt swapped between those steps (A, B, A) cannot put an unsigned list in front of a later one.
+CHK=$W/checksums.verified
+rm -f "$CHK"
+if ! (umask 077 && cp "$W/dl/checksums.txt" "$CHK") || ! chmod 600 "$CHK"; then
+	echo "prepare-connected: cannot copy checksums.txt to $CHK" >&2
+	exit 1
+fi
+say "verifying the private copy $CHK (mode 600) with cosign"
 (
 	cd "$W/dl"
 	"$W/tools/cosign" verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
-		--certificate-identity "$ID/release.yml@refs/tags/$TAG" --certificate-oidc-issuer "$ISS" checksums.txt
+		--certificate-identity "$ID/release.yml@refs/tags/$TAG" --certificate-oidc-issuer "$ISS" "$CHK"
 )
 
 say "2/7 download every file the verified checksums.txt lists (names checked: no '/' and no '..'), then check each against it"
-"$HERE/checksum-names.sh" "$W/dl/checksums.txt" >"$W/dl.names"
+"$HERE/checksum-names.sh" "$CHK" >"$W/dl.names"
 while IFS= read -r f; do
 	[ -s "$W/dl/$f" ] || curl -fsSLo "$W/dl/$f" "$REL/$f"
 done <"$W/dl.names"
-(cd "$W/dl" && sha256sum -c checksums.txt)
+(cd "$W/dl" && sha256sum -c "$CHK")
 
 say "3/7 get the source of the tag"
 [ -d "$W/src/.git" ] || git clone -q --depth 1 --branch "$TAG" https://github.com/keyorixhq/keyorix.git "$W/src"
@@ -108,7 +118,7 @@ KIT=$W/tools/airgapkit
 S=$W/bundle-src
 rm -rf "$S"; mkdir -p "$S/bin"
 cp "$W/dl/keyorix_linux_amd64" "$W/dl/keyorix-server-airgap_linux_amd64" "$S/bin/"
-cp "$W/dl/checksums.txt" "$S/"
+cp "$CHK" "$S/checksums.txt" && chmod 644 "$S/checksums.txt" # the verified bytes, not a re-read of the download
 # stand-in contents: the real v0.97.0 binaries under a test version number, so the bundle is real data
 "$KIT" bundle-build --src "$S" --version v0.97.1 --min-upgrade-from "$TAG" --key-id update-airgap-proof --sign-key "$W/keys/update-airgap-proof.private.pem" --out "$OUT/bundles/good-v0.97.1.tar.gz"
 "$KIT" bundle-build --src "$S" --version v0.96.0 --key-id update-airgap-proof --sign-key "$W/keys/update-airgap-proof.private.pem" --out "$OUT/bundles/older-v0.96.0.tar.gz"
