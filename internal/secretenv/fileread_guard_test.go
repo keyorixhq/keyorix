@@ -127,6 +127,7 @@ var nonSecretFileReads = map[string]string{
 	"internal/securefiles/securefiles.go:SyncDir":              "directory open for fsync, not a file read",
 	"server/admin/restore.go:buildStagedSQLiteRestore":         "our own staged database file (dbPath-derived name), opened only to fsync it",
 	"server/admin/restore.go:fsyncDir":                         "directory open for fsync, not a file read",
+	"server/admin/init_secure.go:createPrivateFile":            "opens the target's parent directory (O_DIRECTORY) to stage, link and fsync the new file; the file itself is created, never read",
 
 	"internal/auditverify/sqlite_wal_copy.go:sqliteNeedsPrivateCopy": "reads the 20-byte header of the operator-named audit database (evidence, not a secret); only after regularFileExists, so a FIFO is never opened",
 	"internal/auditverify/anchor_publish.go:syncDir":                 "directory open for fsync of the configured anchor directory, not a file read",
