@@ -80,8 +80,8 @@ func waitCoreDumpChild() (string, error) {
 		case c.waitErr = <-done:
 		case <-time.After(coreDumpChildTimeout):
 			_ = c.cmd.Process.Kill()
-			<-done
-			c.waitErr = fmt.Errorf("the child did not finish within %s", coreDumpChildTimeout)
+			reapErr := <-done
+			c.waitErr = fmt.Errorf("the child did not finish within %s (after kill: %v)", coreDumpChildTimeout, reapErr)
 		}
 	}
 	return c.out.String(), c.waitErr

@@ -1,0 +1,2 @@
+### Fixed
+- **Saving a user's roles in the admin Users page no longer widens a narrower grant to install-wide.** A role the user holds only at an environment (`project 0, environment X`) or at a project through a direct project-scoped grant with no membership row was pre-checked and sent by the global save, which granted it to every project. Such a role is now read-only in the editor and left out of the save; a role also held install-wide stays editable.
