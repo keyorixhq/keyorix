@@ -1092,6 +1092,16 @@ const (
 	layerGRPC layer = "grpc"
 )
 
+// legConnBuf is the capacity of each of a gRPC leg's two in-memory pipes. A
+// bufconn pipe allocates its whole capacity up front, and a closed connection's
+// pipes stay reachable for a while after the leg closes (bufconn arms
+// time.AfterFunc deadline timers that capture the pipe, and gRPC sets them on
+// every connection). At 1 MiB that pinned ~2.1 MB per case, so a sweep's peak
+// followed its case rate. The harness's RPCs are small and a full ring only
+// blocks the writer until the peer's reader goroutine drains it, so 16 KiB
+// costs nothing and pins ~33 KB. TestLegsReleaseMemoryPerCase pins the bound.
+const legConnBuf = 16 << 10
+
 // legsCreated counts newLeg calls in this test binary; the sweep logs it next
 // to the template size so the bytes cloned per sweep can be computed
 // (legs x template bytes) without fs tracing.
@@ -1116,6 +1126,12 @@ func newLeg(tb testing.TB, l layer) *leg {
 			_ = s.Close()
 		}
 	})
+	// Core arms a last-used flush timer (lastUsedFlushInterval) on the first
+	// authenticated request. Left running it fires into the closed DB, backs
+	// off and re-arms for good, which keeps the whole leg (core, storage, DB and
+	// its parsed gorm schemas) reachable: ~140 KB per case. Stopping it before
+	// the DB closes (closers run in reverse) lets the leg be collected.
+	lg.closers = append(lg.closers, func() { c.StopLastUsed(context.Background()) })
 	// Deliberately NO tb.Cleanup(lg.close) fallback: a cleanup closure keeps the
 	// whole leg (router, core, DB handle) reachable until the op subtest ends,
 	// which retained ~0.3 MB per REST leg and got long sweeps killed under
@@ -1137,7 +1153,7 @@ func newLeg(tb testing.TB, l layer) *leg {
 		if err != nil {
 			tb.Fatalf("grpc server: %v", err)
 		}
-		lis := bufconn.Listen(1 << 20)
+		lis := bufconn.Listen(legConnBuf)
 		go func() { _ = srv.Serve(lis) }()
 		conn, err := grpc.NewClient("passthrough:///bufnet",
 			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
