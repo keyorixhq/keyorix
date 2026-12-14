@@ -48,7 +48,8 @@
 #
 # Optional environment: KEYORIX_DEMO_PG_DSN / KEYORIX_DEMO_OIDC_PORT / KEYORIX_DEMO_PORT are only
 # recorded in state.env for the scenario scripts; DEMO_SERVER_LOG (default STATE_DIR/server.log)
-# is where the settle step reads the detector's first-pass delay.
+# is where the settle step reads the detector's first-pass delay, DEMO_CONFIG (default
+# STATE_DIR/keyorix.yaml) where it falls back to bound it from anomaly_alerts.schedule.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -67,6 +68,9 @@ BIN="$REPO_ROOT/bin"; CLI_BIN="$BIN/keyorix"; TOTPGEN_BIN="$BIN/totpgen"
 CLI_HOME="$STATE_DIR/cli-home"; STATE_ENV="$STATE_DIR/state.env"; MFA_FILE="$STATE_DIR/admin-mfa"
 BOOTSTRAP_TOKEN_FILE="${KEYORIX_DEMO_BOOTSTRAP_TOKEN_FILE:-$STATE_DIR/bootstrap-token}"
 export DEMO_SERVER_LOG="${DEMO_SERVER_LOG:-$STATE_DIR/server.log}"
+# The settle step bounds its wait from this config's anomaly_alerts.schedule when the server log
+# (a spawned or supervised server logs elsewhere) has no first-pass line.
+export DEMO_CONFIG="${DEMO_CONFIG:-$STATE_DIR/keyorix.yaml}"
 
 ADMIN_USER="admin"; ADMIN_EMAIL="admin@keyorix.demo"
 ADMIN_PASSWORD="Correct-Horse-Battery-2026"

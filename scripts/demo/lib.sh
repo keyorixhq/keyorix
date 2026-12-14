@@ -270,6 +270,34 @@ for a in json.loads(os.environ['DEMO_JSON_DOC'])['data'].get('alerts') or []:
 "
 }
 
+# demo_first_pass_bound_seconds CONFIG_FILE — the longest the detector's first pass can come
+# after server start, from the file's anomaly_alerts.schedule (server/scheduler_run.go
+# anomalyFirstPassDelay: 1 min + uniform[0, min(schedule, 4 min))). Prints whole seconds, or
+# nothing when the file is unreadable or sets no schedule (the server default, 1 h, bounds
+# it at 5 min: the caller's own worst case).
+demo_first_pass_bound_seconds() {
+  local f="${1:-}" raw secs
+  [ -n "$f" ] && [ -r "$f" ] || return 0
+  raw="$(python3 -c "
+import re, sys
+inblock = False
+for ln in open(sys.argv[1]):
+    if re.match(r'anomaly_alerts:\s*(#.*)?$', ln):
+        inblock = True
+    elif inblock and re.match(r'\S', ln) and not ln.startswith('#'):
+        inblock = False
+    elif inblock:
+        m = re.match(r'\s+schedule:\s*[\"\']?([0-9hms.]+)[\"\']?\s*(#.*)?$', ln)
+        if m:
+            print(m.group(1)); break
+" "$f")"
+  [ -n "$raw" ] || return 0
+  secs="$(demo_duration_seconds "$raw")"
+  [ -n "$secs" ] || return 0
+  [ "$secs" -le 240 ] || secs=240
+  echo $((60 + secs))
+}
+
 # demo_settle_anomalies BASE_URL ADMIN_TOKEN [CONTAINER]   (#3152)
 #
 # Anomaly detection runs in the background: its FIRST pass comes 1-5 minutes after the
@@ -313,6 +341,17 @@ demo_settle_anomalies() {
     d="$(printf '%s' "$line" | sed -n 's/.*first pass in \([0-9hms.]*\),.*/\1/p')"
     [ -n "$d" ] && d="$(demo_duration_seconds "$d")"
     [ -n "$d" ] && need=$((d + 20))
+  fi
+  if [ -z "$d" ]; then
+    # The log has no first-pass line (the server was started by something that logs elsewhere,
+    # or by a process manager): the config still bounds the delay, so never wait the 320 s default.
+    d="$(demo_first_pass_bound_seconds "${DEMO_CONFIG:-}")"
+    if [ -n "$d" ]; then
+      need=$((d + 20))
+      echo "settle: no first-pass line in the server log; bounding the wait from ${DEMO_CONFIG} (first pass at most ${d}s after start)"
+    else
+      echo "settle: no first-pass line in the server log and no anomaly_alerts.schedule in the config; waiting the worst case (${need}s of server uptime)"
+    fi
   fi
   while :; do
     up="$(demo_uptime_seconds "$base" "$token")" || { echo "settle: could not read the server uptime (detail above); skipping" >&2; return 0; }
