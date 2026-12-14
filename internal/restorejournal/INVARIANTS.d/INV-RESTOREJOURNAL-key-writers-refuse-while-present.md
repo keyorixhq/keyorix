@@ -7,7 +7,14 @@
   (`internal/encryptionops/dek.go`) and `encryption auth-encryption enable`
   (KEY-RESTORE-JOURNAL-1) before they may generate keys; both take the exclusive key lock before
   they open the database, so one refused by the lock leaves no database file behind
-  (`TestKeyCreators_RefusedKeyLockLeavesNoDatabaseFile`, KEY-LOCK-TAILS-2 item 1). Why: a restore stages the archive's
+  (`TestKeyCreators_RefusedKeyLockLeavesNoDatabaseFile`, KEY-LOCK-TAILS-2 item 1). Every key
+  writer opens the database only after `lockKeyDirForWrite`, so one refused by the lock or the
+  journal creates no SQLite file where restore moved the live database aside
+  (`TestKeyWriters_RefusedBeforeOpeningTheDatabase`, AUTH-ENCRYPTION-JOURNAL-1; auth rotate and
+  migrate opened it first until then). `admin encryption clear-stale-salt-pending` removes
+  `kek.salt.pending` only after a second `RefuseIfPresent` under both its locks: restore takes
+  the database lock alone, so a forced restore can stage the archive's salt beside it
+  (`TestClearStaleSaltPending_RefusesRestoreJournalThatAppearsUnderTheLocks`). Why: a restore stages the archive's
   `dek.key.pending`; the crash recovery would promote it into the DEK and the command would then
   write under keys `--recover` is about to replace or undo, and a generated salt and DEK would
   complete a half-installed set with keys that never wrapped its data. Guard:

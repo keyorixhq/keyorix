@@ -1,0 +1,4 @@
+### Fixed
+
+- `encryption auth-encryption rotate` and `migrate` (including `migrate --dry-run`) no longer create an empty SQLite database when they are refused because another process holds the key lock or an interrupted `admin restore` left its journal. Before, they opened the database before those checks, so while a restore had moved the live database aside, a refused run left a new empty file in its place. They now take the key lock and check the restore journal first, as the other key writers do (#5306).
+- `admin encryption clear-stale-salt-pending` checks for an interrupted-restore journal again while it holds both of its locks, right before it removes `kek.salt.pending`. Before, it checked only at the start, so an `admin restore --force` that began alongside it could stage the archive's KEK salt under that name, and the command would remove it. It now refuses and leaves the file in place, and `--dry-run` reports the refusal.
