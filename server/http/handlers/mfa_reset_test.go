@@ -133,7 +133,11 @@ func newMFAResetHandlerWorld(t *testing.T) *mfaResetHandlerWorld {
 		_, secret, err := cs.BeginMFAEnrollment(ctx, uid)
 		require.NoError(t, err)
 		w.secrets[uid] = secret
-		code, err := totp.GenerateCode(secret, time.Now().Add(-30*time.Second))
+		// The current step, not the previous one: the validator accepts its own step
+		// and ±1, so a code from the previous step falls out of the window when a
+		// step boundary passes between generating it and validating it (the
+		// password check in between takes long enough on a loaded runner).
+		code, err := totp.GenerateCode(secret, time.Now())
 		require.NoError(t, err)
 		_, err = cs.ActivateMFA(ctx, uid, code, pw, "")
 		require.NoError(t, err)
@@ -141,8 +145,8 @@ func newMFAResetHandlerWorld(t *testing.T) *mfaResetHandlerWorld {
 	return w
 }
 
-// code is uid's code for the NEXT time step: activation used the previous one, so
-// this one is fresh and still inside the ±1-step window.
+// code is uid's code for the NEXT time step: activation used the current one, so
+// this one is fresh (never a replay) and still inside the ±1-step window.
 func (w *mfaResetHandlerWorld) code(t *testing.T, uid uint) string {
 	t.Helper()
 	c, err := totp.GenerateCode(w.secrets[uid], time.Now().Add(30*time.Second))
