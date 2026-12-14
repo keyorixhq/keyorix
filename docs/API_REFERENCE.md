@@ -601,17 +601,15 @@ Supported languages:
 
 ## 📊 **Rate Limiting**
 
-API endpoints are rate-limited to prevent abuse:
+Authenticated `/api/v1` requests are rate-limited per user or machine identity (a token
+bucket, kept per server process); the default is 50 requests per second with a burst of 100,
+and an operator can change or switch it off (`server.http.ratelimit`, see
+[operations/api-rate-limits.md](operations/api-rate-limits.md)). Login, password-reset and SSO-begin
+requests have separate per-IP budgets (10, 5 and 20 attempts per 15 minutes), and repeated
+failed token authentication from one IP is throttled too.
 
-- **Default**: 100 requests per minute per user
-- **Authentication**: 10 requests per minute per IP
-- **Headers**: Rate limit information included in responses
-
-```http
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 95
-X-RateLimit-Reset: 1696780800
-```
+A rejected request gets `429` with a `Retry-After` header and an `error` of `RateLimited` or
+`TooManyRequests` (see the status table above). The server sends no `X-RateLimit-*` headers.
 
 ## 🔌 **gRPC API** — partial surface, work in progress
 

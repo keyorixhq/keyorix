@@ -1,0 +1,2 @@
+### Documentation
+- **The security documentation no longer says the per-principal API rate limit is off by default.** The rate-limits threat model, the hardening guide, the API reference and two core invariants now state what the code does: on by default (HTTP 50 requests/s, burst 100; gRPC 25 requests/s, burst 50, per user or machine id, per replica), switched off only by `enabled: false`, and covering authenticated requests only. The API reference no longer promises `X-RateLimit-*` headers the server never sends.
