@@ -26,6 +26,7 @@ A YAML file (default `/etc/keyorix/k8s-sync.yaml`, override with `-config` or
 keyorix_url: https://keyorix.internal   # the Keyorix server base URL
 project_id: 42                          # the Keyorix project the token's machine identity belongs to
 interval: 5m                            # reconcile interval (Go duration; default 5m)
+pass_timeout: 10m                       # deadline for one pass (Go duration, > 0; default 10m)
 cleanup: false                          # reap orphaned owned Secrets (see below; default off)
 mappings:
   # Each mapping copies one Keyorix secret into one key of one Kubernetes Secret.
