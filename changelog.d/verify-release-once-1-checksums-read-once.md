@@ -1,0 +1,2 @@
+### Security
+- **`keyorix verify-release` reads `checksums.txt` once (#5536).** It used to open the file three times (signature check, file check, a final re-read), so a `checksums.txt` swapped between the reads could make it print `SIGNATURE VERIFIED` for files the signed list does not cover. It now verifies the signature over the bytes it read and compares the files with the list in those same bytes. Guarded by `TestVerifyReleaseCommand_ChecksumsABASwap` and the source guard `TestVerifyReleaseReadsChecksumsOnce`.

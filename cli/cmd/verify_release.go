@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/cli/internal/sigverify"
 	"github.com/keyorixhq/keyorix/internal/releaseverify"
 )
@@ -27,9 +25,10 @@ var (
 // certificate identity from it, so nothing else is accepted.
 var releaseTagPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$`)
 
-// verifyReleaseFiles checks the directory against checksums.txt; a variable so a test
-// can change checksums.txt between the signature check and the file check.
-var verifyReleaseFiles = releaseverify.Verify
+// verifyReleaseFiles checks the directory against the checksums.txt content it is given;
+// a variable so a test can change checksums.txt on disk between the signature check and
+// the file check (which must then make no difference: nothing reads it a second time).
+var verifyReleaseFiles = releaseverify.VerifyManifest
 
 var verifyReleaseCmd = &cobra.Command{
 	Use:   "verify-release <dir> [--trusted-root file --tag vX.Y.Z]",
@@ -82,7 +81,10 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 	dir := args[0]
 	out := cmd.OutOrStdout()
 
-	var sig *sigverify.Result
+	var (
+		sig  *sigverify.Result
+		opts sigverify.Options
+	)
 	if verifyReleaseTrustedRoot == "" {
 		for _, fl := range []struct{ name, val string }{{"--bundle", verifyReleaseBundle}, {"--tag", verifyReleaseTag},
 			{"--certificate-identity", verifyReleaseIdentity}, {"--certificate-oidc-issuer", verifyReleaseIssuer}} {
@@ -91,13 +93,24 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 			}
 		}
 	} else {
-		opts, err := verifyReleaseSigOptions(dir)
-		if err != nil {
+		var err error
+		if opts, err = verifyReleaseSigOptions(dir); err != nil {
 			return err
 		}
+	}
+
+	// The one read of checksums.txt (#5536): the signature is verified over these bytes
+	// and the files are compared with the list in these bytes, so a checksums.txt that
+	// changes on disk afterwards cannot put an unsigned list between the two.
+	manifest, err := releaseverify.ReadManifest(dir)
+	if err != nil {
+		return withExitCode(exitFailure, fmt.Errorf("NOT VERIFIED: %s", releaseverify.Quote(err.Error())))
+	}
+
+	if verifyReleaseTrustedRoot != "" {
 		_, _ = fmt.Fprintf(out, "Verifying the signature of %s with %s against trusted root %s (offline) ...\n",
 			releaseverify.ChecksumsFile, releaseverify.Quote(opts.BundlePath), releaseverify.Quote(opts.TrustedRootPath))
-		sig, err = sigverify.Verify(opts)
+		sig, err = sigverify.VerifyArtifact(manifest, opts)
 		if err != nil {
 			if se, ok := errors.AsType[*sigverify.Error](err); ok {
 				for _, l := range se.Detail {
@@ -116,7 +129,7 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 	// cannot carry terminal escapes that redraw or hide the verdict.
 	_, _ = fmt.Fprintf(out, "Checking %s against %s ...\n", releaseverify.Quote(dir), releaseverify.ChecksumsFile)
 
-	res, err := verifyReleaseFiles(dir)
+	res, err := verifyReleaseFiles(manifest, dir)
 	if res != nil {
 		for _, f := range res.Files {
 			if f.Status == releaseverify.StatusOK {
@@ -137,11 +150,6 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintf(out, "SIGNATURE NOT VERIFIED: the signature of %s (no --trusted-root given). The files are the ones checksums.txt lists; that proves nothing about who made checksums.txt.\n", releaseverify.ChecksumsFile)
 		return nil
 	}
-	// The signature and the file check each read checksums.txt; refuse if it changed in
-	// between, so the files checked are the ones the verified signature covers.
-	if now, err := checksumsDigest(dir); err != nil || now != sig.Digest {
-		return withExitCode(exitFailure, fmt.Errorf("NOT VERIFIED: %s changed while it was being checked; the signature does not cover the list the files were compared with", releaseverify.ChecksumsFile))
-	}
 	_, _ = fmt.Fprintf(out, "SIGNATURE VERIFIED: %s was signed by %s and recorded in the transparency log; the files are the ones it lists.\n",
 		releaseverify.ChecksumsFile, releaseverify.Quote(sig.Identity))
 	return nil
@@ -150,7 +158,6 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 // verifyReleaseSigOptions resolves the signature inputs; any error it returns is a usage error.
 func verifyReleaseSigOptions(dir string) (sigverify.Options, error) {
 	opts := sigverify.Options{
-		ArtifactPath:    filepath.Join(dir, releaseverify.ChecksumsFile),
 		BundlePath:      verifyReleaseBundle,
 		TrustedRootPath: verifyReleaseTrustedRoot,
 		Identity:        verifyReleaseIdentity,
@@ -181,12 +188,4 @@ func verifyReleaseSigOptions(dir string) (sigverify.Options, error) {
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
-}
-
-func checksumsDigest(dir string) ([sha256.Size]byte, error) {
-	b, err := regularfile.ReadFile(releaseverify.ChecksumsFile, filepath.Join(dir, releaseverify.ChecksumsFile))
-	if err != nil {
-		return [sha256.Size]byte{}, err
-	}
-	return sha256.Sum256(b), nil
 }
