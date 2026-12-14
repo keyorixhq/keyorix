@@ -127,14 +127,20 @@ fi
 # while still passing the SHA-256 check below.
 info "Downloading checksums.txt..."
 CHECKSUMS_BASE="https://github.com/${REPO}/releases/download/${LATEST}"
+TMP_CHECKSUMS_DL="${TMP_DIR}/checksums.txt.download"
 TMP_CHECKSUMS="${TMP_DIR}/checksums.txt"
 TMP_CHECKSUMS_PEM="${TMP_DIR}/checksums.txt.pem"
 TMP_CHECKSUMS_SIG="${TMP_DIR}/checksums.txt.sig"
 if command -v curl >/dev/null 2>&1; then
-    curl --proto "$HTTPS_PROTO" --tlsv1.2 -fsSL "${CHECKSUMS_BASE}/checksums.txt" -o "$TMP_CHECKSUMS" || error "Failed to download checksums.txt" # NOSONAR -- bash:S6506 false positive: --proto "$HTTPS_PROTO" --tlsv1.2 enforces HTTPS; redirect-following is required for GitHub release CDN
+    curl --proto "$HTTPS_PROTO" --tlsv1.2 -fsSL "${CHECKSUMS_BASE}/checksums.txt" -o "$TMP_CHECKSUMS_DL" || error "Failed to download checksums.txt" # NOSONAR -- bash:S6506 false positive: --proto "$HTTPS_PROTO" --tlsv1.2 enforces HTTPS; redirect-following is required for GitHub release CDN
 else
-    wget -qO "$TMP_CHECKSUMS" "${CHECKSUMS_BASE}/checksums.txt" || error "Failed to download checksums.txt" # NOSONAR -- wget lacks --https-only on BusyBox; URL is already https://
+    wget -qO "$TMP_CHECKSUMS_DL" "${CHECKSUMS_BASE}/checksums.txt" || error "Failed to download checksums.txt" # NOSONAR -- wget lacks --https-only on BusyBox; URL is already https://
 fi
+# One private copy, one path: copy the download once and let cosign and the hash lookup below read
+# ONLY that copy (never the downloaded path again), so a checksums.txt swapped between the signature
+# check and the hash lookup cannot put an unsigned list in front of the comparison.
+(umask 077 && cp "$TMP_CHECKSUMS_DL" "$TMP_CHECKSUMS" && chmod 600 "$TMP_CHECKSUMS") || error "Could not copy checksums.txt into the temporary directory"
+rm -f "$TMP_CHECKSUMS_DL"
 
 # Verify checksums.txt with cosign (fail hard if cosign is present but verification fails).
 # SC-014 / SC-R124-001: when cosign is installed, .pem/.sig artifact downloads are

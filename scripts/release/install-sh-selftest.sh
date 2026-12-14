@@ -15,7 +15,10 @@
 #      unknown option are refused before any download;
 #   4. a failing cosign aborts and installs nothing; no cosign installs with a warning, and with
 #      --require-signature aborts and installs nothing;
-#   5. install.sh, SECURITY.md and the release checklist carry no --certificate-identity-regexp form.
+#   5. install.sh, SECURITY.md and the release checklist carry no --certificate-identity-regexp form;
+#   6. checksums.txt is copied ONCE (RELEASE-SCRIPTS-ONCE-1): cosign verifies, and the hash lookup reads, a
+#      private copy, never the path the downloader wrote, so a downloaded file swapped after the signature
+#      check cannot put an unsigned list in front of the hash comparison.
 #
 # Usage: scripts/release/install-sh-selftest.sh   (exit 0 = all cases green)
 set -euo pipefail
@@ -58,15 +61,19 @@ done
 echo "$url" >>"$STUB_DIR/urls"
 case "$url" in
     */releases/latest) printf '{\n  "tag_name": "%s"\n}\n' "$STUB_LATEST" ;;
-    */checksums.txt) cp "$STUB_FIXTURE/checksums.txt" "$out" ;;
+    */checksums.txt) cp "$STUB_FIXTURE/checksums.txt" "$out"; echo "$out" >"$STUB_DIR/checksums.dl" ;;
     */checksums.txt.pem | */checksums.txt.sig) echo stub >"$out" ;;
-    */keyorix_*) cp "$STUB_FIXTURE/keyorix.bin" "$out" ;;
+    */keyorix_*) cp "${STUB_BIN:-$STUB_FIXTURE/keyorix.bin}" "$out" ;;
     *) exit 22 ;;
 esac
 EOF
 cat >"$WORK/stub-cosign" <<'EOF'
 #!/bin/sh
 for a in "$@"; do printf '%s\n' "$a"; done >"$STUB_DIR/cosign.args"
+for blob; do :; done
+cp "$blob" "$STUB_DIR/cosign.blob" 2>/dev/null || true # what cosign was handed, kept past the installer's temp dir
+# COSIGN_SWAP_B=<file>: after "verifying", an attacker replaces the file the downloader wrote
+[ -z "${COSIGN_SWAP_B:-}" ] || cp "$COSIGN_SWAP_B" "$(cat "$STUB_DIR/checksums.dl")"
 exit "${COSIGN_STUB_RC:-0}"
 EOF
 chmod +x "$WORK/stub-curl" "$WORK/stub-cosign"
@@ -199,6 +206,27 @@ for f in "$INSTALL" "$ROOT/SECURITY.md" "$ROOT/docs/releases/RELEASE-CHECKLIST.m
     if grep -n -- '--certificate-identity-regexp' "$f"; then echo "  regexp identity in $f"; rc=1; fi
 done
 check "install.sh, SECURITY.md and the release checklist use no --certificate-identity-regexp" "$rc"
+
+# --- 6. checksums.txt is read from one private copy ----------------------------------------------------
+# A is what the release signed (lists the genuine binary), B is the attacker's list for a tampered binary.
+printf '#!/bin/sh\necho "tampered"\n' >"$WORK/fixture/tampered.bin"
+printf '%s  %s\n' "$(sha256_of "$WORK/fixture/tampered.bin")" "$ASSET" >"$WORK/fixture/checksums-B.txt"
+
+run copy-once "$WORK/bin-cosign" --
+rc=0
+[ "$IRC" -eq 0 ] || { cat "$IOUT"; rc=1; }
+blob=$(tail -n 1 "$SDIR/cosign.args")
+dl=$(cat "$SDIR/checksums.dl")
+[ -n "$blob" ] && [ "$blob" != "$dl" ] || { echo "  cosign verified the path the downloader wrote ($dl), not a private copy"; rc=1; }
+cmp -s "$SDIR/cosign.blob" "$WORK/fixture/checksums.txt" || { echo "  cosign was handed other bytes than the downloaded list"; rc=1; }
+check "cosign verify-blob gets a copy of checksums.txt, not the path the downloader wrote" "$rc"
+
+run copy-swap "$WORK/bin-cosign" COSIGN_SWAP_B="$WORK/fixture/checksums-B.txt" STUB_BIN="$WORK/fixture/tampered.bin" --
+rc=0
+[ "$IRC" -ne 0 ] || { echo "  install.sh succeeded"; rc=1; }
+installed && { echo "  installed a binary that is not in the list the signature covers"; rc=1; }
+grep -q 'Checksum mismatch' "$IOUT" || { cat "$IOUT"; rc=1; }
+check "downloaded checksums.txt swapped after the signature check: the tampered binary is refused" "$rc"
 
 [ "$FAILS" -eq 0 ] || { echo "install.sh selftest: $FAILS case(s) failed"; exit 1; }
 echo "install.sh selftest: all cases green"
