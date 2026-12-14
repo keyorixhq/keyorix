@@ -187,6 +187,15 @@ func AuthStatusWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) e
 // --force re-runs the full path when the keys already exist; it cannot enable
 // encryption that the configuration disables (F1).
 func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc crypto.PassphraseSource, opts ...Option) error {
+	passphrase, err := ResolveAuthEnablePassphrase(cfg, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error {
+		return EnableAuthEncryptionWithPassphrase(cfg, force, p, opts...)
+	})
+}
+
+// authEnableRefusal refuses an auth-encryption enable that cannot run, before
+// any passphrase is read.
+func authEnableRefusal(cfg *config.Config) error {
 	if err := requireAuthEncryptionEnabled(cfg, "enable"); err != nil {
 		return err
 	}
@@ -198,16 +207,29 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
 	}
-	passphrase, err := authPassphrase(cfg, passSrc)
-	if err != nil {
+	return nil
+}
+
+// ResolveAuthEnablePassphrase runs auth-encryption enable's refusals, then
+// reads the master passphrase. It takes no lock and opens no key file or
+// database; the caller wipes it.
+func ResolveAuthEnablePassphrase(cfg *config.Config, passSrc crypto.PassphraseSource) ([]byte, error) {
+	return resolveMasterPassphrase(cfg, passSrc, authEnableRefusal(cfg))
+}
+
+// EnableAuthEncryptionWithPassphrase is auth-encryption enable with the
+// passphrase ResolveAuthEnablePassphrase returned; it repeats the refusals.
+func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphraseBytes []byte, opts ...Option) error {
+	if err := authEnableRefusal(cfg); err != nil {
 		return err
 	}
-	db, err := openDatabase(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
-	}
-	defer closeGormDB(db)
-	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", db)
+	passphrase := string(passphraseBytes)
+	// No database handle: enable reads and writes no row, and opening the
+	// database creates a SQLite file. The open below runs only once the key
+	// lock is held, so a refused enable leaves no empty live database behind
+	// (beside a restore that holds the key lock, that file made the restore
+	// fail closed with its journal kept; KEY-LOCK-TAILS-2).
+	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", nil)
 	// #2915: "already enabled" is read from disk BEFORE Initialize — a fresh
 	// AuthEncryption is never initialized, so IsInitialized() here could never be
 	// true. Initialize (which verifies the passphrase against the existing DEK) and
@@ -221,6 +243,12 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 		return fmt.Errorf("refusing to enable authentication encryption: %w", withLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
 	}
 	defer authEnc.Shutdown()
+	// The configured database must be reachable before keys are written.
+	db, err := openDatabase(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+	defer closeGormDB(db)
 	keysExist := authEnc.WrappedDEKExists()
 	alreadyEnabled := keysExist && !force
 	// Without keys, Initialize creates them: the audit write goes first. With
@@ -281,16 +309,35 @@ func EnableAuthEncryptionWithConfig(cfg *config.Config, force bool, passSrc cryp
 // kill at any point leaves exactly one of the old or new DEK consistently
 // active and every row decryptable under it.
 func RotateAuthEncryptionWithConfig(cfg *config.Config, confirm bool, passSrc crypto.PassphraseSource, opts ...Option) error {
+	passphrase, err := ResolveAuthRotatePassphrase(cfg, confirm, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error {
+		return RotateAuthEncryptionWithPassphrase(cfg, confirm, p, opts...)
+	})
+}
+
+// authRotateRefusal refuses an auth-encryption rotate that cannot run, before
+// any passphrase is read.
+func authRotateRefusal(cfg *config.Config, confirm bool) error {
 	if !confirm {
 		return fmt.Errorf("key rotation requires --confirm flag. This operation will re-encrypt all authentication data")
 	}
-	if err := requireAuthEncryptionEnabled(cfg, "rotate"); err != nil {
+	return requireAuthEncryptionEnabled(cfg, "rotate")
+}
+
+// ResolveAuthRotatePassphrase runs auth-encryption rotate's refusals, then
+// reads the master passphrase. It takes no lock and opens no key file or
+// database; the caller wipes it.
+func ResolveAuthRotatePassphrase(cfg *config.Config, confirm bool, passSrc crypto.PassphraseSource) ([]byte, error) {
+	return resolveMasterPassphrase(cfg, passSrc, authRotateRefusal(cfg, confirm))
+}
+
+// RotateAuthEncryptionWithPassphrase is auth-encryption rotate with the
+// passphrase ResolveAuthRotatePassphrase returned; it repeats the refusals.
+func RotateAuthEncryptionWithPassphrase(cfg *config.Config, confirm bool, passphraseBytes []byte, opts ...Option) error {
+	if err := authRotateRefusal(cfg, confirm); err != nil {
 		return err
 	}
-	passphrase, err := authPassphrase(cfg, passSrc)
-	if err != nil {
-		return err
-	}
+	passphrase := string(passphraseBytes)
 	if err := requireAuthKeysBeforeDB(cfg, true); err != nil {
 		return err
 	}
@@ -320,13 +367,26 @@ func RotateAuthEncryptionWithConfig(cfg *config.Config, confirm bool, passSrc cr
 // MigrateAuthDataWithConfig is the testable core of `encryption
 // auth-encryption migrate`.
 func MigrateAuthDataWithConfig(cfg *config.Config, dryRun bool, passSrc crypto.PassphraseSource, opts ...Option) error {
+	passphrase, err := ResolveAuthMigratePassphrase(cfg, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error {
+		return MigrateAuthDataWithPassphrase(cfg, dryRun, p, opts...)
+	})
+}
+
+// ResolveAuthMigratePassphrase runs auth-encryption migrate's refusal, then
+// reads the master passphrase. It takes no lock and opens no key file or
+// database; the caller wipes it.
+func ResolveAuthMigratePassphrase(cfg *config.Config, passSrc crypto.PassphraseSource) ([]byte, error) {
+	return resolveMasterPassphrase(cfg, passSrc, requireAuthEncryptionEnabled(cfg, "migrate"))
+}
+
+// MigrateAuthDataWithPassphrase is auth-encryption migrate with the passphrase
+// ResolveAuthMigratePassphrase returned; it repeats the refusal.
+func MigrateAuthDataWithPassphrase(cfg *config.Config, dryRun bool, passphraseBytes []byte, opts ...Option) error {
 	if err := requireAuthEncryptionEnabled(cfg, "migrate"); err != nil {
 		return err
 	}
-	passphrase, err := authPassphrase(cfg, passSrc)
-	if err != nil {
-		return err
-	}
+	passphrase := string(passphraseBytes)
 	if err := requireAuthKeysBeforeDB(cfg, true); err != nil {
 		return err
 	}

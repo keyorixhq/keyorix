@@ -53,6 +53,10 @@ type GroupStore interface {
 	// directory into memory (see ListGroups' full-scan callers for why that's fine
 	// there: they intentionally want every group, e.g. SSO group sync).
 	ListGroupsPage(ctx context.Context, offset, pageSize int) ([]*models.Group, int64, error)
+	// ListSCIMManagedGroupsPage is ListGroupsPage over the groups the SCIM create
+	// path made (Group.SCIMManaged) only, total included: the SCIM Groups list never
+	// shows or counts a native group (#5363).
+	ListSCIMManagedGroupsPage(ctx context.Context, offset, pageSize int) ([]*models.Group, int64, error)
 	// AddUserToGroup adds userID to groupID. projectID scopes the membership: 0
 	// means global (the user is a member in every project context), non-zero
 	// restricts it to that project only. The authorisation path unions both.

@@ -525,6 +525,13 @@ func (c *KeyorixCore) grantBreakGlassTx(
 	scope storage.Scope,
 	degraded bool,
 ) (*models.BreakGlassActivation, error) {
+	// ADMIN-ORDER-TAILS-1: the user's row first, the row every direct grant's
+	// fence takes and RemoveProjectMember takes before it lists the grants it
+	// deletes. An activation committed inside a removal would otherwise be deleted
+	// with no role.removed row; it now waits for the removal and survives it.
+	if err := lockUserRowsOn(ctx, tx, userID); err != nil {
+		return nil, err
+	}
 	// #3546: the activation scope is always project-scoped today (projectID==0 is
 	// refused up front); the pure check keeps the rule explicit on this direct
 	// grant write without a read through c.storage inside tx.

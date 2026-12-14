@@ -9,9 +9,9 @@ http:
         key_file: ""
         allowed_ciphers: []
     ratelimit:
-        enabled: false
-        requests_per_second: 0
-        burst: 0
+        enabled: true
+        requests_per_second: 50
+        burst: 100
 grpc:
     enabled: false
     host: ""
@@ -23,8 +23,8 @@ grpc:
         key_file: ""
         allowed_ciphers: []
     ratelimit:
-        enabled: false
-        requests_per_second: 0
-        burst: 0
+        enabled: true
+        requests_per_second: 25
+        burst: 50
 ---
 validate: storage.type is not set: no storage configuration found -- specify "local", "postgres", "postgresql", or "remote" explicitly

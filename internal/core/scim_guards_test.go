@@ -101,7 +101,7 @@ func TestUpdateSCIMUser_RefusesLastAdminDeactivation_ViaGroupMembership(t *testi
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "root", IsActive: true, AccountState: AccountActive, ExternalID: "okta|root"}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error) // group confers admin, globally
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 1, GroupID: 5}).Error)  // user 1 is the group's ONLY member
 
@@ -121,7 +121,7 @@ func TestUpdateSCIMUser_AllowsGroupAdminDeactivationWhenAnotherGroupMemberExists
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "root", IsActive: true, AccountState: AccountActive, ExternalID: "okta|root"}).Error)
 	require.NoError(t, db.Create(&models.User{ID: 2, Username: "root2", IsActive: true, AccountState: AccountActive}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 1, GroupID: 5}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 2, GroupID: 5}).Error)
@@ -154,7 +154,7 @@ func TestPatchSCIMGroup_RefusesAddingMemberToAdminGroup(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 2, Username: "bob", IsActive: true, AccountState: AccountActive, ExternalID: "okta|bob"}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error) // group confers admin
 
 	_, err := c.PatchSCIMGroup(ctx, 9, 5, nil, []uint{2}, nil)
@@ -329,7 +329,7 @@ func TestReplaceSCIMGroup_AllowsSCIMManagedMember(t *testing.T) {
 	c, db := newSCIMGuardCore(t)
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", IsActive: true, AccountState: AccountActive, ExternalID: "okta|alice"}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering", SCIMManaged: true}).Error)
 
 	_, err := c.ReplaceSCIMGroup(ctx, 9, 5, "", []uint{1})
 	require.NoError(t, err)
@@ -344,7 +344,7 @@ func TestReplaceSCIMGroup_RefusesNonSCIMManagedMember(t *testing.T) {
 	c, db := newSCIMGuardCore(t)
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "native", IsActive: true, AccountState: AccountActive}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering", SCIMManaged: true}).Error)
 
 	_, err := c.ReplaceSCIMGroup(ctx, 9, 5, "", []uint{1})
 	require.Error(t, err, "SCIM must not add a non-SCIM-managed native user via PUT")
@@ -360,7 +360,7 @@ func TestPatchSCIMGroup_AllowsSCIMManagedMember(t *testing.T) {
 	c, db := newSCIMGuardCore(t)
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", IsActive: true, AccountState: AccountActive, ExternalID: "okta|alice"}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering", SCIMManaged: true}).Error)
 
 	_, err := c.PatchSCIMGroup(ctx, 9, 5, nil, []uint{1}, nil)
 	require.NoError(t, err)
@@ -375,7 +375,7 @@ func TestPatchSCIMGroup_RefusesNonSCIMManagedMember(t *testing.T) {
 	c, db := newSCIMGuardCore(t)
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "native", IsActive: true, AccountState: AccountActive}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering", SCIMManaged: true}).Error)
 
 	_, err := c.PatchSCIMGroup(ctx, 9, 5, nil, []uint{1}, nil)
 	require.Error(t, err, "SCIM must not add a non-SCIM-managed native user via PATCH")

@@ -476,3 +476,6 @@ cat "$STATE_FILE"
 # calm when the presenter opens them. The login details above are already printed.
 step "Waiting for the first anomaly-detection pass, then acknowledging what the seed itself caused (up to ~5 min)"
 demo_settle_anomalies "$SERVER_URL" "$KEYORIX_TOKEN" "$CONTAINER_NAME"
+# The acknowledgements above are now the newest audit rows; end on secret and machine reads so
+# the dashboard's Recent Activity opens with those (DEMO-SEED-DASHBOARD-1).
+demo_finish_activity "$SERVER_URL" "$KEYORIX_TOKEN" "$MACHINE_TOKEN"

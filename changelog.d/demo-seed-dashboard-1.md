@@ -1,0 +1,3 @@
+### Fixed
+- **Demo seed: the dashboard's Recent Activity now opens on secret and machine reads.** `scripts/demo/seed-demo.sh` and `up.sh` end with admin reads of the seeded secrets and two `ci-app` reads after the anomaly acknowledgements, so the newest rows are no longer six `security.anomaly_acknowledged` entries. `check.sh` asserts it (first-screen step).
+- **Demo seed: the native settle step no longer waits about 5 minutes.** When the server log has no first-pass line (a server not started by `native-up.sh`), the wait is bounded from `anomaly_alerts.schedule` in the config plus 20 s; the 320 s worst case remains only when neither source exists.

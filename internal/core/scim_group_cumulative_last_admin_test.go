@@ -42,7 +42,7 @@ func scimCumulativeBackends(t *testing.T, fn func(t *testing.T, c *KeyorixCore, 
 // only on the members SCIM manages (#5370), and the guard runs for those.
 func seedGlobalAdminGroup(t *testing.T, db *gorm.DB, groupID uint, members ...uint) {
 	t.Helper()
-	require.NoError(t, db.Create(&models.Group{ID: groupID, Name: "admins-" + string(rune('a'+groupID))}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: groupID, Name: "admins-" + string(rune('a'+groupID)), SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: groupID, RoleID: 10}).Error)
 	for _, id := range members {
 		require.NoError(t, db.Create(&models.User{ID: id, Username: "u" + string(rune('a'+id)), ExternalID: "00u-" + string(rune('a'+id)), IsActive: true, AccountState: AccountActive}).Error)
@@ -109,7 +109,7 @@ func TestSCIMGroupCumulativeGuard_PatchRemovingAllProjectAdminsRefused(t *testin
 		require.NoError(t, db.Create(&models.Permission{ID: 1, Name: permRolesAssign, Resource: "roles", Action: "assign"}).Error)
 		require.NoError(t, db.Create(&models.Role{ID: 20, Name: "project-admin"}).Error)
 		require.NoError(t, db.Create(&models.RolePermission{RoleID: 20, PermissionID: 1}).Error)
-		require.NoError(t, db.Create(&models.Group{ID: 5, Name: "p7-admins"}).Error)
+		require.NoError(t, db.Create(&models.Group{ID: 5, Name: "p7-admins", SCIMManaged: true}).Error)
 		require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 20, ProjectID: 7}).Error)
 		for _, id := range []uint{1, 2} {
 			require.NoError(t, db.Create(&models.User{ID: id, Username: "pu" + string(rune('a'+id)), ExternalID: "00u-p" + string(rune('a'+id)), IsActive: true, AccountState: AccountActive}).Error)

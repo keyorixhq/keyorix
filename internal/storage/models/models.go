@@ -958,6 +958,13 @@ type Group struct {
 	// applies identically here.
 	NameFolded  string `gorm:"not null" json:"-"`
 	Description string
+	// SCIMManaged marks a group the SCIM create path made (core.ProvisionSCIMGroup).
+	// SCIM group reads and writes act only on these; any other group answers a SCIM
+	// token like a missing id (#5370, #5363). Set at creation and by no other write.
+	// Every group that existed before the column did is native (false): the upgrade
+	// adds it with that default and backfills nothing (alterGroups), and a restored
+	// archive without the column loads every group as native.
+	SCIMManaged bool `gorm:"column:scim_managed;not null;default:false" json:"-"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	DeletedAt   gorm.DeletedAt `gorm:"index"` // soft delete (restorable)

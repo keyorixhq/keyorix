@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,18 +96,58 @@ type mfaResetHandlerWorld struct {
 	cs      *core.KeyorixCore
 	enc     *encryption.Service
 	st      *store.LocalStorage
+	clock   *mfaStepClock
 	a, b    *models.User
 	target  *models.User
 	secrets map[uint]string
 }
 
+// mfaStepClock is the one clock behind core's TOTP verification and behind every
+// code the fixture generates, so a TOTP step boundary cannot fall between the
+// moment a code is generated and the moment core checks it. It stands still unless
+// crossOnRead is set: then the first reading core makes after the fixture took a
+// time for a code (peek) jumps to just past the next step boundary, so a test can
+// force the boundary between every "generate" and "submit".
+type mfaStepClock struct {
+	mu          sync.Mutex
+	now         time.Time
+	crossOnRead bool
+	armed       bool
+	crossings   int
+}
+
+func (c *mfaStepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.armed {
+		c.armed = false
+		c.crossings++
+		c.now = c.now.Truncate(30 * time.Second).Add(30*time.Second + time.Millisecond)
+	}
+	return c.now
+}
+
+// peek is the time the fixture generates a code for.
+func (c *mfaStepClock) peek() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.armed = c.crossOnRead
+	return c.now
+}
+
 func newMFAResetHandlerWorld(t *testing.T) *mfaResetHandlerWorld {
+	t.Helper()
+	return newMFAResetHandlerWorldAt(t, &mfaStepClock{now: time.Now()})
+}
+
+func newMFAResetHandlerWorldAt(t *testing.T, clock *mfaStepClock) *mfaResetHandlerWorld {
 	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	db := sqlitetest.Open(t, "kxhandlers_mfareset_")
 	require.NoError(t, kxstorage.MigrateExisting(db))
 	st := store.NewLocalStorage(db)
 	cs := core.NewKeyorixCore(st)
+	cs.SetClockForTesting(clock.Now)
 	cs.SetBootstrapToken("bootstrap-token")
 	ctx := context.Background()
 	_, err := cs.BootstrapSystem(ctx, &core.BootstrapRequest{Username: "admin", Email: "admin@example.com",
@@ -116,7 +157,7 @@ func newMFAResetHandlerWorld(t *testing.T) *mfaResetHandlerWorld {
 	require.NoError(t, enc.Initialize("test-passphrase"))
 	cs.SetAuthEncryptor(enc)
 
-	w := &mfaResetHandlerWorld{cs: cs, enc: enc, st: st, secrets: map[uint]string{}}
+	w := &mfaResetHandlerWorld{cs: cs, enc: enc, st: st, clock: clock, secrets: map[uint]string{}}
 	w.a, err = st.GetUserByUsername(ctx, "admin")
 	require.NoError(t, err)
 	roleIDs, err := st.GetUserRoleIDsAt(ctx, w.a.ID, corestorage.Scope{})
@@ -133,11 +174,9 @@ func newMFAResetHandlerWorld(t *testing.T) *mfaResetHandlerWorld {
 		_, secret, err := cs.BeginMFAEnrollment(ctx, uid)
 		require.NoError(t, err)
 		w.secrets[uid] = secret
-		// The current step, not the previous one: the validator accepts its own step
-		// and ±1, so a code from the previous step falls out of the window when a
-		// step boundary passes between generating it and validating it (the
-		// password check in between takes long enough on a loaded runner).
-		code, err := totp.GenerateCode(secret, time.Now())
+		// The current step of the fixture clock: valid for a step on either side, so
+		// one boundary between here and ActivateMFA cannot invalidate it.
+		code, err := totp.GenerateCode(secret, clock.peek())
 		require.NoError(t, err)
 		_, err = cs.ActivateMFA(ctx, uid, code, pw, "")
 		require.NoError(t, err)
@@ -145,11 +184,12 @@ func newMFAResetHandlerWorld(t *testing.T) *mfaResetHandlerWorld {
 	return w
 }
 
-// code is uid's code for the NEXT time step: activation used the current one, so
-// this one is fresh (never a replay) and still inside the ±1-step window.
+// code is uid's code for the NEXT time step of the fixture clock: activation used
+// the current one, so this one is fresh (anti-replay) and still inside the ±1-step
+// window.
 func (w *mfaResetHandlerWorld) code(t *testing.T, uid uint) string {
 	t.Helper()
-	c, err := totp.GenerateCode(w.secrets[uid], time.Now().Add(30*time.Second))
+	c, err := totp.GenerateCode(w.secrets[uid], w.clock.peek().Add(30*time.Second))
 	require.NoError(t, err)
 	return c
 }

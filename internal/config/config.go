@@ -470,6 +470,15 @@ func Load(path string) (*Config, error) {
 		cfg.Security.RequireMFAImplicitDefault = true
 	}
 
+	// Per-principal request budgets are on unless the file says `enabled: false`.
+	explicitPaths, err := explicitlySetPathsIn(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect config for explicit rate limit keys: %w", err)
+	}
+	if err := applyRateLimitDefaults(&cfg, explicitPaths); err != nil {
+		return nil, fmt.Errorf("config file %q: %w", path, err)
+	}
+
 	// server.http.domain/allowed_origins are the only fields documented (in
 	// server/config/production.yaml) as supporting ${VAR}/${VAR:-default} interpolation.
 	// Expansion is applied here, per-field, AFTER unmarshaling — not as a raw-bytes
@@ -680,6 +689,7 @@ var configValidators = []func(*Config) error{
 	(*Config).ValidateSecretSources,
 	validatePostgresConnConfig,
 	validateServerSection,
+	validateRateLimitSection,
 	validateStorageSection,
 	applySecretsLimits,
 	validateLocaleSection,

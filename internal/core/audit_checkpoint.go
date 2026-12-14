@@ -90,7 +90,7 @@ func (c *KeyorixCore) SeedAuditWatermark(ctx context.Context) {
 
 // checkpointExists reports whether any signed checkpoint row exists — i.e. whether
 // checkpointing has ever been initialized for this trail. Once it has, the persistent
-// high-water mark must exist too (advanceAuditHighWater writes it with every
+// high-water mark must exist too (commitAuditCheckpoint writes it with every
 // checkpoint), so a missing/malformed mark alongside an existing checkpoint is tampering.
 func (c *KeyorixCore) checkpointExists(ctx context.Context) (bool, error) {
 	cp, err := c.storage.LatestAuditCheckpoint(ctx)
@@ -375,13 +375,10 @@ func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.A
 	if newCP.Signature, err = c.signCheckpoint(newCP); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrAuditCheckpointRefused, err)
 	}
-	if err := c.storage.CreateAuditCheckpoint(ctx, newCP); err != nil {
-		return nil, fmt.Errorf("failed to write audit checkpoint: %w", err)
+	// The row and the high-water mark at this certified length commit together.
+	if err := c.commitAuditCheckpoint(ctx, newCP); err != nil {
+		return nil, err
 	}
-	// Best-effort external anchor (RFC 3161) — never fails the checkpoint write.
-	c.anchorCheckpoint(ctx, newCP)
-	// Advance the persistent + in-memory high-water mark to this certified length.
-	c.advanceAuditHighWater(ctx, newCP)
 	return newCP, nil
 }
 
@@ -724,7 +721,7 @@ func parseAuditHighWaterSealed(val string) (cp *models.AuditCheckpoint, b auditS
 //     restart). This matches the checkpoint ROW's read-path behavior
 //     (enforceAuditCheckpoint), which has never had a superseded-key exception.
 //   - strict=false (the WRITE/recovery path, WriteAuditCheckpoint, and the
-//     non-enforcing SeedAuditWatermark/advanceAuditHighWater callers): a sig
+//     non-enforcing SeedAuditWatermark/casAuditHighWaterOn callers): a sig
 //     failure under a claimed-superseded key_version is treated as a genuine
 //     signing-key rotation (a KEK-provider migration; since #502 a routine DEK
 //     rotation no longer changes this key) and ignored, so the system can still
@@ -748,7 +745,7 @@ func (c *KeyorixCore) auditHighWaterFloor(ctx context.Context, strict bool) (flo
 // already read (ok false: no row), WITHOUT the in-memory watermark: floor is what
 // that stored mark alone certifies (0 when absent, malformed or not trusted). A
 // compare-and-set is made against exactly the value the floor came from
-// (advanceAuditHighWater), and a lost one decides from this stored floor whether
+// (casAuditHighWaterOn), and a lost one decides from this stored floor whether
 // the other holder already certified enough: the in-memory watermark is often
 // already at cp (auditTailCheck and enforceAuditHighWater raise it before the
 // checkpoint write), so it says nothing about what the database holds.
@@ -809,7 +806,7 @@ func (c *KeyorixCore) enforceAuditHighWater(ctx context.Context, v *storage.Audi
 		return err
 	}
 	// A persistent mark that is absent or malformed (found=false, tampered=false) is a
-	// rollback attempt WHEN signed checkpoints exist: advanceAuditHighWater writes the
+	// rollback attempt WHEN signed checkpoints exist: commitAuditCheckpoint writes the
 	// mark with every checkpoint, so a checkpoint without a valid mark means the mark was
 	// deleted or garbled to erase the certified length so a truncation reads clean. (With
 	// no checkpoint we cannot attribute it — a fresh trail legitimately has neither.)
@@ -845,9 +842,50 @@ func describeAuditCount(chained, purged int64, suffix string) string {
 	return fmt.Sprintf("%d %s plus %d removed by signed retention purges", chained, suffix, purged)
 }
 
-// advanceAuditHighWater persists (and bumps the in-memory) high-water mark to cp after a
-// checkpoint write. The mark only ever advances; it is signed with the current key and
-// seal binding.
+// commitAuditCheckpoint writes cp and advances the persistent high-water mark to
+// it in ONE transaction (AUDIT-LOCK-TAILS-1): both commit or neither does. Before,
+// the row committed on its own and the mark followed in later statements, so a
+// lost acknowledgement of the row (or a failed mark write) left a signed
+// checkpoint above the anti-rollback mark until the next checkpoint write. A
+// failure here refuses the checkpoint; nothing is half-written, and the next
+// write starts from the same state. The in-memory watermark, the witness file,
+// the external anchor and the anchor publication follow only after the commit,
+// still inside the caller's WithAuditCheckpointLock.
+func (c *KeyorixCore) commitAuditCheckpoint(ctx context.Context, cp *models.AuditCheckpoint) error {
+	bind := c.sealBinding()
+	sig, err := c.signCheckpointUnder(cp, bind)
+	if err != nil {
+		return fmt.Errorf("%w: the high-water mark at %d events cannot be signed: %w", ErrAuditCheckpointRefused, cp.ChainedEvents, err)
+	}
+	val := auditHighWaterValueSealed(cp, bind, sig)
+	var bumpTo int64
+	var wrote bool
+	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		if err := tx.CreateAuditCheckpoint(ctx, cp); err != nil {
+			return fmt.Errorf("failed to write audit checkpoint: %w", err)
+		}
+		var err error
+		bumpTo, wrote, err = c.casAuditHighWaterOn(ctx, tx, cp, val)
+		if err != nil {
+			return fmt.Errorf("failed to write audit checkpoint: high-water mark: %w", err)
+		}
+		return nil
+	}); err != nil {
+		cp.ID = 0 // rolled back: no row carries this id
+		return err
+	}
+	c.settleAuditHighWater(ctx, cp, bind, val, bumpTo, wrote)
+	// Best-effort external anchor (RFC 3161) — never fails the checkpoint write.
+	c.anchorCheckpoint(ctx, cp)
+	// ADR-127 A1.2: publish after the commit and after the mark's
+	// compare-and-set, still inside the lock.
+	c.publishAuditAnchor(ctx, cp)
+	return nil
+}
+
+// casAuditHighWaterOn raises the stored high-water mark to cp (signed value val)
+// through s. The mark only ever advances. bumpTo is the floor the in-memory
+// watermark must be raised to; wrote reports whether val was stored.
 //
 // The write is a compare-and-set against the stored value the floor was read from, not
 // an upsert. WithAuditCheckpointLock is exclusive only while the lock holds: after a
@@ -857,28 +895,12 @@ func describeAuditCount(chained, purged int64, suffix string) string {
 // compare-and-set re-reads the stored mark: when it alone (not the in-memory
 // watermark) already reaches cp, the other holder
 // certified at least as much and nothing is written; otherwise it retries once. Losing
-// twice leaves the mark to the next checkpoint write (logged).
-func (c *KeyorixCore) advanceAuditHighWater(ctx context.Context, cp *models.AuditCheckpoint) {
-	c.advanceAuditHighWaterMark(ctx, cp)
-	// ADR-127 A1.2: publish after the commit and after the mark's
-	// compare-and-set (or its logged failure), still inside the lock.
-	c.publishAuditAnchor(ctx, cp)
-}
-
-func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.AuditCheckpoint) {
-	bind := c.sealBinding()
-	sig, err := c.signCheckpointUnder(cp, bind)
-	if err != nil {
-		log.Printf("audit high-water: mark at %d events not written: %v", cp.ChainedEvents, err)
-		return
-	}
-	val := auditHighWaterValueSealed(cp, bind, sig)
+// twice is an error: inside commitAuditCheckpoint it rolls the checkpoint back with it.
+func (c *KeyorixCore) casAuditHighWaterOn(ctx context.Context, s storage.Storage, cp *models.AuditCheckpoint, val string) (bumpTo int64, wrote bool, err error) {
 	for attempt := 0; ; attempt++ {
-		old, oldFound, err := c.storage.GetSystemMetadata(ctx, auditHighWaterKey)
+		old, oldFound, err := s.GetSystemMetadata(ctx, auditHighWaterKey)
 		if err != nil {
-			log.Printf("audit high-water: failed to read the mark before writing %d events: %v", cp.ChainedEvents, err)
-			c.bumpWatermark(cp.ChainedEvents)
-			return
+			return 0, false, fmt.Errorf("failed to read the mark before writing %d events: %w", cp.ChainedEvents, err)
 		}
 		stored, _, _, _, ferr := c.auditHighWaterStoredFloor(ctx, old, oldFound, false)
 		floor := max(stored, c.watermark())
@@ -890,26 +912,29 @@ func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.
 		// watermark already equals cp (it was raised before this write, and skipping
 		// on it would leave the other holder's lower mark in place).
 		if ferr == nil && ((attempt == 0 && cp.ChainedEvents < floor) || (attempt > 0 && cp.ChainedEvents <= stored)) {
-			c.bumpWatermark(floor)
-			return
+			return floor, false, nil
 		}
-		swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditHighWaterKey, old, oldFound, val)
+		swapped, err := s.CompareAndSetSystemMetadata(ctx, auditHighWaterKey, old, oldFound, val)
 		if err != nil {
-			log.Printf("audit high-water: failed to persist mark at %d events: %v", cp.ChainedEvents, err)
-			c.bumpWatermark(cp.ChainedEvents)
-			return
+			return 0, false, fmt.Errorf("failed to persist the mark at %d events: %w", cp.ChainedEvents, err)
 		}
 		if swapped {
-			break
+			return cp.ChainedEvents, true, nil
 		}
 		if attempt > 0 {
-			log.Printf("audit high-water: mark at %d events not written: the stored mark changed twice while it was being written (another holder of the audit-checkpoint lock); the next checkpoint write retries", cp.ChainedEvents)
-			c.bumpWatermark(cp.ChainedEvents)
-			return
+			return 0, false, fmt.Errorf("the mark at %d events was not written: the stored mark changed twice while it was being written (another holder of the audit-checkpoint lock)", cp.ChainedEvents)
 		}
 	}
-	c.bumpWatermark(cp.ChainedEvents)
+}
 
+// settleAuditHighWater finishes a mark write after its commit: it raises the
+// in-memory watermark to bumpTo and, when the mark was written, mirrors it to the
+// witness file.
+func (c *KeyorixCore) settleAuditHighWater(ctx context.Context, cp *models.AuditCheckpoint, bind auditSealBinding, val string, bumpTo int64, wrote bool) {
+	c.bumpWatermark(bumpTo)
+	if !wrote {
+		return
+	}
 	// design-b3-backup-v2.md §6.3: mirror the just-persisted mark to the
 	// host-local witness file `admin restore` compares an archive against.
 	// Best-effort and silent-on-disable (auditHighWaterWitnessPath == "" for

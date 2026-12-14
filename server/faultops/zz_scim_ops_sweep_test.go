@@ -31,11 +31,12 @@ var scimSweepOps = []string{
 // Groups PATCH +3, AUDIT-ROWS-TAILS-2: the membership rows count the effective changes
 // from a ListUserLiveGroupMemberships read in the transaction, 3 kinds. Groups
 // DELETE +3, GRANT-GROUP-LOCK-1: DeleteGroup also takes the group's named lock, one more
-// storage call, 3 kinds.)
+// storage call, 3 kinds. Groups DELETE +3, SCIM-GROUP-OWNERSHIP-3: one more GetGroup
+// reads the ownership marker before the delete, 3 kinds.)
 var scimSweepExpectedInputs = map[string]int{
 	"REST PUT /scim/v2/Groups/{id}":    33,
 	"REST PATCH /scim/v2/Groups/{id}":  39,
-	"REST DELETE /scim/v2/Groups/{id}": 54,
+	"REST DELETE /scim/v2/Groups/{id}": 57,
 	"REST POST /scim/v2/Groups":        21,
 	"REST POST /scim/v2/Users":         24,
 	"REST PUT /scim/v2/Users/{id}":     69,

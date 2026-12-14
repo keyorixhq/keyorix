@@ -46,7 +46,7 @@ func newOverlapTwoAdminGroupsFixture(t *testing.T, projectID uint) *gorm.DB {
 	for _, id := range []uint{1, 2} {
 		require.NoError(t, db.Create(&models.User{ID: id, Username: []string{"", "a", "b"}[id], ExternalID: []string{"", "00u-a", "00u-b"}[id], IsActive: true, AccountState: core.AccountActive}).Error)
 		gid := id * 10
-		require.NoError(t, db.Create(&models.Group{ID: gid, Name: []string{"", "group-a", "group-b"}[id]}).Error)
+		require.NoError(t, db.Create(&models.Group{ID: gid, Name: []string{"", "group-a", "group-b"}[id], SCIMManaged: true}).Error)
 		require.NoError(t, db.Create(&models.GroupRole{GroupID: gid, RoleID: 10, ProjectID: projectID}).Error)
 		require.NoError(t, db.Create(&models.UserGroup{UserID: id, GroupID: gid}).Error)
 	}

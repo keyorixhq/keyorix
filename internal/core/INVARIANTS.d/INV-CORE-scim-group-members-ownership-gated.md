@@ -15,9 +15,8 @@
   `TestSCIM_OwnershipMatrix` rows `groupPatchRemoveMember`, `groupReplaceDropsMember`,
   `groupReplaceKeepsMemberRendersIt`, `groupPatchReplaceKeepsMemberRendersIt`,
   `groupGetRendersMember`, `groupListRendersMember` (every account kind, member of a
-  natively created group); `scim_group_member_ownership_test.go`
-  (`TestSCIMGroupOwnershipHTTP_*`, the three user/group cases over HTTP);
+  SCIM-managed group); `scim_group_member_ownership_test.go`
+  (`TestSCIMGroupOwnershipHTTP_*`, the user/group cases over HTTP);
   `internal/core/scim_group_member_ownership_test.go` (SQLite and Postgres, including
-  `TestSCIMGroupRemoval_LastAdminGuardStillRunsForSCIMMembers`). Not covered: group-level
-  ownership (rename, delete, listing native groups, adding a SCIM account to a native
-  group), see INV-CORE-scim-ownership-excludes-sso-namespace.
+  `TestSCIMGroupRemoval_LastAdminGuardStillRunsForSCIMMembers`). Which groups SCIM
+  reaches at all: INV-CORE-scim-groups-ownership-gated.

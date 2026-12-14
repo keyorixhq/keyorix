@@ -5302,6 +5302,24 @@ func (w *FaultyStorage) ListRotationPolicies(ctx context.Context, projectID *uin
 	return w.real.ListRotationPolicies(ctx, projectID, environmentID)
 }
 
+func (w *FaultyStorage) ListSCIMManagedGroupsPage(ctx context.Context, offset int, pageSize int) ([]*models.Group, int64, error) {
+	fire, kind, injected := w.check("ListSCIMManagedGroupsPage")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 []*models.Group
+			var zero2 int64
+			return zero1, zero2, injected
+		case KindEffectThenError:
+			rv1, rv2, _ := w.real.ListSCIMManagedGroupsPage(ctx, offset, pageSize)
+			return rv1, rv2, injected
+		}
+	}
+	return w.real.ListSCIMManagedGroupsPage(ctx, offset, pageSize)
+}
+
 func (w *FaultyStorage) ListScopedNotifications(ctx context.Context, userID uint, scope storage.NotificationScope, unreadOnly bool, limit int) ([]*models.Notification, error) {
 	fire, kind, injected := w.check("ListScopedNotifications")
 	if fire {

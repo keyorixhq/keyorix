@@ -680,6 +680,20 @@ func (ls *LocalStorage) ListGroupsPage(ctx context.Context, offset, pageSize int
 	return groups, total, nil
 }
 
+// ListSCIMManagedGroupsPage is ListGroupsPage restricted to scim_managed groups, in
+// the same total order, with the total counted over the same restriction.
+func (ls *LocalStorage) ListSCIMManagedGroupsPage(ctx context.Context, offset, pageSize int) ([]*models.Group, int64, error) {
+	var total int64
+	if err := ls.db.WithContext(ctx).Model(&models.Group{}).Where("scim_managed = ?", true).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	var groups []*models.Group
+	if err := ls.db.WithContext(ctx).Where("scim_managed = ?", true).Order("name ASC, id ASC").Offset(offset).Limit(pageSize).Find(&groups).Error; err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	return groups, total, nil
+}
+
 // AddUserToGroup adds userID to groupID scoped to projectID; idempotent
 // (existing (userID, groupID, projectID) membership is a no-op). projectID=0
 // creates a global membership that applies in every project context.

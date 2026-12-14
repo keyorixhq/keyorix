@@ -78,13 +78,21 @@ func runEncInit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The passphrase before the database lock, as rotate-kek (ADMIN-ORDER-TAILS-2):
+	// a prompt or a --passphrase-stdin pipe that has not reached EOF waits here
+	// holding no lock. The same order in every key command below.
+	passphrase, err := encryptionops.ResolveInitPassphrase(cfg, encPassphraseSource)
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(passphrase)
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
 	return runEncryptionopsAuditedAction(cfg, "admin.encryption.init", "ran `keyorix-server admin encryption init`", func(opts ...encryptionops.Option) error {
-		return encryptionops.InitWithConfig(cfg, encPassphraseSource, opts...)
+		return encryptionops.InitWithPassphrase(cfg, passphrase, opts...)
 	})
 }
 
@@ -139,6 +147,12 @@ func runEncRotate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Refuses a missing --confirm before it reads anything.
+	passphrase, err := encryptionops.ResolveRotatePassphrase(cfg, encRotateConfirm, encRotateDryRun, encPassphraseSource)
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(passphrase)
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
@@ -148,10 +162,10 @@ func runEncRotate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	rotate := func(opts ...encryptionops.Option) error {
-		return encryptionops.RotateWithConfig(cfg, encRotateConfirm, encRotateDryRun, encPassphraseSource, opts...)
+		return encryptionops.RotateWithPassphrase(cfg, encRotateConfirm, encRotateDryRun, passphrase, opts...)
 	}
-	if encRotateDryRun || !encRotateConfirm {
-		return rotate() // changes nothing: a preview, or the missing --confirm refusal
+	if encRotateDryRun {
+		return rotate() // changes nothing: a preview
 	}
 	if err := refuseNewerRecordedRotationProtocol(cfg, sqliteDBPath(cfg), "rotate", "admin encryption rotate"); err != nil {
 		return err
@@ -185,16 +199,21 @@ func runEncUpgradeAAD(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	passphrase, err := encryptionops.ResolveUpgradeAADPassphrase(cfg, encPassphraseSource)
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(passphrase)
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
 	if encUpgradeAADDryRun {
-		return encryptionops.PreviewUpgradeAADWithConfig(cfg, encPassphraseSource) // changes nothing
+		return encryptionops.PreviewUpgradeAADWithPassphrase(cfg, passphrase) // changes nothing
 	}
 	return runEncryptionopsAuditedAction(cfg, "admin.encryption.upgrade_aad", "ran `keyorix-server admin encryption upgrade-aad`", func(opts ...encryptionops.Option) error {
-		return encryptionops.UpgradeAADWithConfig(cfg, encPassphraseSource, opts...)
+		return encryptionops.UpgradeAADWithPassphrase(cfg, passphrase, opts...)
 	})
 }
 
@@ -225,13 +244,18 @@ func runEncFixPerms(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	passphrase, err := encryptionops.ResolveFixPermsPassphrase(cfg, encPassphraseSource)
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(passphrase)
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
 	return runEncryptionopsAuditedAction(cfg, "admin.encryption.fix_perms", "ran `keyorix-server admin encryption fix-perms`", func(opts ...encryptionops.Option) error {
-		return encryptionops.FixPermsWithConfig(cfg, encPassphraseSource, opts...)
+		return encryptionops.FixPermsWithPassphrase(cfg, passphrase, opts...)
 	})
 }
 
@@ -391,11 +415,6 @@ func runEncMigrateProvider(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	lock, err := acquireDatabaseLock(cfg)
-	if err != nil {
-		return err
-	}
-	defer lock.Release() //nolint:errcheck
 	opts := encryptionops.MigrateOpts{
 		ToType:                 encMPToType,
 		ToKMSKeyID:             encMPToKMSKeyID,
@@ -410,11 +429,21 @@ func runEncMigrateProvider(cmd *cobra.Command, args []string) error {
 		ToTPMDevice:            encMPToTPMDevice,
 		ToSaltPath:             encMPToSaltPath,
 	}
-	migrate := func(callOpts ...encryptionops.Option) error {
-		return encryptionops.MigrateProviderWithConfig(cfg, opts, encMPConfirm, encPassphraseSource, encMPNewPassphraseSource, callOpts...)
+	// Both passphrases before the database lock, as rotate-kek; a missing
+	// --confirm or a bad target is refused before either is read.
+	oldPassphrase, newPassphrase, err := encryptionops.ResolveMigrateProviderPassphrases(cfg, opts, encMPConfirm, encPassphraseSource, encMPNewPassphraseSource)
+	if err != nil {
+		return err
 	}
-	if !encMPConfirm {
-		return migrate() // changes nothing: the missing --confirm refusal
+	defer crypto.WipeBytes(oldPassphrase)
+	defer crypto.WipeBytes(newPassphrase)
+	lock, err := acquireDatabaseLock(cfg)
+	if err != nil {
+		return err
+	}
+	defer lock.Release() //nolint:errcheck
+	migrate := func(callOpts ...encryptionops.Option) error {
+		return encryptionops.MigrateProviderWithPassphrases(cfg, opts, encMPConfirm, oldPassphrase, newPassphrase, callOpts...)
 	}
 	return runEncryptionopsAuditedAction(cfg, "admin.encryption.migrate_provider", "ran `keyorix-server admin encryption migrate-provider` (target: "+encMPToType+")", migrate)
 }

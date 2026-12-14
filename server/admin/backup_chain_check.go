@@ -12,6 +12,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 // backupRequireValidChain is --require-valid-chain.
@@ -64,9 +65,9 @@ func verifyBackupSourceChain(cfg *config.Config, ckptKey []byte) (*auditverify.R
 		}
 		db, err = auditverify.OpenPostgresConfig(cc)
 	} else {
-		dbPath := cfg.Storage.Database.Path
-		if dbPath == "" {
-			dbPath = "./secrets.db"
+		var dbPath string
+		if dbPath, err = configuredSQLiteDatabaseFile(cfg); err != nil {
+			return nil, fmt.Errorf("open the source database: %w", err)
 		}
 		// In place and read-only: the backup holds the database lock, and the
 		// file is server-owned (no copy of the vault to $TMPDIR).
@@ -81,4 +82,22 @@ func verifyBackupSourceChain(cfg *config.Config, ckptKey []byte) (*auditverify.R
 		return nil, err
 	}
 	return auditverify.Verify(context.Background(), db, opts)
+}
+
+// configuredSQLiteDatabaseFile is the file the server opens for the
+// configured SQLite database: storage.database.path ("./secrets.db" when
+// empty) through the server's own resolver, so a DSN suffix
+// ("/data/secrets.db?_pragma=...") or a "file:" URI names the file the
+// server writes, not a file literally called that (#5539). Shared by the
+// backup's source-chain check and verify-audit on the configured database.
+func configuredSQLiteDatabaseFile(cfg *config.Config) (string, error) {
+	raw := cfg.Storage.Database.Path
+	if raw == "" {
+		raw = "./secrets.db"
+	}
+	path, isRealFile := sqlitepath.DatabaseFile(raw)
+	if !isRealFile {
+		return "", fmt.Errorf("storage.database.path %q names an in-memory database: there is no database file to verify", raw)
+	}
+	return path, nil
 }

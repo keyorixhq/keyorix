@@ -42,7 +42,7 @@ const newPassphraseMinSites = 2
 
 // currentPassphraseFuncs are the funcs that read a CURRENT and a NEW passphrase in one run, so
 // the current one must be labelled as such.
-var currentPassphraseFuncs = []string{"ResolveKEKPassphrases", "MigrateProviderWithConfig"}
+var currentPassphraseFuncs = []string{"ResolveKEKPassphrases", "ResolveMigrateProviderPassphrases"}
 
 // isSelectorCall reports whether e is a call x.<name>(...).
 func isSelectorCall(e ast.Expr, name string) bool {

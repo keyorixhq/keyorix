@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 13
+const currentSchemaEpoch = 14
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -134,6 +134,12 @@ const schemaEpochMetadataKey = "schema_epoch"
 // additive, a new table no epoch-11 binary reads or writes. Such a binary does not serve
 // source acme (it refuses nothing it does not know and keeps the legacy listener files),
 // so a downgrade changes which certificate is served, never what the database holds.
+//
+// Epoch 14 (groups.scim_managed, SCIM-GROUP-OWNERSHIP-3, #5370/#5363) leaves it at 3: an
+// epoch-13 replica never writes the column, so a group it creates (SCIM or not) gets the
+// default, false, and is native: the safe direction, since SCIM then cannot touch it. Its
+// own SCIM group routes ignore the column and act as epoch 13 always did, never wider;
+// the narrowing applies once every replica runs epoch 14 (docs/upgrading.d note).
 const minCompatibleSchemaEpoch = 3
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's

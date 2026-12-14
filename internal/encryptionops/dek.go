@@ -63,6 +63,42 @@ func MasterPassphrase(cfg *config.Config, src crypto.PassphraseSource) (string, 
 	return string(passphraseBytes), nil
 }
 
+// resolveMasterPassphrase returns refusal, or else reads the current master
+// passphrase into a slice the caller wipes. It is the first half of the split
+// each key command offers its admin caller, as ResolveKEKPassphrases does for
+// rotate-kek: the admin command resolves, then takes its database lock, then
+// runs the *WithPassphrase half, so a prompt or a --passphrase-stdin pipe that
+// has not reached EOF waits holding no lock (ADMIN-ORDER-TAILS-2).
+func resolveMasterPassphrase(cfg *config.Config, src crypto.PassphraseSource, refusal error) ([]byte, error) {
+	if refusal != nil {
+		return nil, refusal
+	}
+	passphrase, err := MasterPassphrase(cfg, src)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(passphrase), nil
+}
+
+// withResolvedPassphrase runs run with a passphrase a resolve call returned and
+// wipes it afterwards; err is that call's error.
+func withResolvedPassphrase(passphrase []byte, err error, run func([]byte) error) error {
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(passphrase)
+	return run(passphrase)
+}
+
+// requireEncryptionEnabled is the refusal of a key command that has no key to
+// work with while storage.encryption.enabled is false.
+func requireEncryptionEnabled(cfg *config.Config) error {
+	if !cfg.Storage.Encryption.Enabled {
+		return fmt.Errorf("encryption is disabled in configuration")
+	}
+	return nil
+}
+
 // requireExistingKeys refuses when the wrapped DEK is not where the config
 // says. Service.Initialize generates a new salt and DEK when they are missing,
 // which only `init` (and a server's first boot) may do: every other command
@@ -330,30 +366,49 @@ func openKeyWriter(cfg *config.Config, baseDir, passphrase, what string) (*encry
 // checkpoint) and TestRotateDEKWithSweep_KillAfterSweepCommitBeforePromote_RecoversCleanly
 // (internal/encryption, deterministic, the single most dangerous checkpoint).
 func RotateWithConfig(cfg *config.Config, confirm bool, dryRun bool, passSrc crypto.PassphraseSource, opts ...Option) error {
-	if !cfg.Storage.Encryption.Enabled {
-		return fmt.Errorf("encryption is disabled in configuration")
-	}
+	passphrase, err := ResolveRotatePassphrase(cfg, confirm, dryRun, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error {
+		return RotateWithPassphrase(cfg, confirm, dryRun, p, opts...)
+	})
+}
 
+// rotateRefusal refuses a rotate (or, with dryRun, its preview) that cannot run
+// with cfg, before any passphrase is read.
+func rotateRefusal(cfg *config.Config, confirm, dryRun bool) error {
+	if err := requireEncryptionEnabled(cfg); err != nil {
+		return err
+	}
 	if cfg.Storage.Type == "remote" {
 		return fmt.Errorf("DEK rotation must run on the server host. Current storage type is 'remote' — connect to the server and run this command there")
 	}
-
-	if dryRun {
-		return DryRunRotation(cfg, passSrc)
-	}
-
-	if !confirm {
+	if !dryRun && !confirm {
 		return fmt.Errorf("this is a write-locking operation. Re-run with --confirm")
+	}
+	return nil
+}
+
+// ResolveRotatePassphrase runs rotate's refusals, then reads the current master
+// passphrase. It takes no lock and opens no key file; the caller wipes it.
+func ResolveRotatePassphrase(cfg *config.Config, confirm, dryRun bool, passSrc crypto.PassphraseSource) ([]byte, error) {
+	return resolveMasterPassphrase(cfg, passSrc, rotateRefusal(cfg, confirm, dryRun))
+}
+
+// RotateWithPassphrase is rotate (or its dry run) with the passphrase
+// ResolveRotatePassphrase returned. It repeats the refusals and reads no
+// passphrase source; the caller wipes the passphrase.
+func RotateWithPassphrase(cfg *config.Config, confirm bool, dryRun bool, passphraseBytes []byte, opts ...Option) error {
+	if err := rotateRefusal(cfg, confirm, dryRun); err != nil {
+		return err
+	}
+	passphrase := string(passphraseBytes)
+	if dryRun {
+		return dryRunRotation(cfg, passphrase)
 	}
 
 	// Advisory, stays (#4270 sweep): a pre-flight banner; the rotation proceeds and reports its own errors.
 	fmt.Println("⚠️  Rotating DEK and re-encrypting all DEK-encrypted rows. This holds a write lock on the database — stop write traffic before continuing.")
 
 	baseDir, _ := os.Getwd()
-	passphrase, err := MasterPassphrase(cfg, passSrc)
-	if err != nil {
-		return err
-	}
 
 	// RotateDEKWithSweep needs a raw *gorm.DB so it can own the re-encryption
 	// transaction (ADR-010), which the storage.Storage abstraction can't provide.
@@ -387,12 +442,12 @@ func RotateWithConfig(cfg *config.Config, confirm bool, dryRun bool, passSrc cry
 // the exclusive lock a real rotation takes — a dry run never writes the DEK, so it
 // does not need to exclude a live server the way an actual rotation does.
 func DryRunRotation(cfg *config.Config, passSrc crypto.PassphraseSource) error {
-	baseDir, _ := os.Getwd()
-	passphrase, err := MasterPassphrase(cfg, passSrc)
-	if err != nil {
-		return err
-	}
+	passphrase, err := resolveMasterPassphrase(cfg, passSrc, nil)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error { return dryRunRotation(cfg, string(p)) })
+}
 
+func dryRunRotation(cfg *config.Config, passphrase string) error {
+	baseDir, _ := os.Getwd()
 	service, err := InitLocalKeyOpService(cfg, baseDir, passphrase, false)
 	if err != nil {
 		return err
@@ -437,18 +492,37 @@ func printSweepResult(result *encryption.SweepResult) {
 // decryptable under the current DEK. Safe, and expected, to re-run: it only
 // ever touches rows still in the legacy no-AAD form.
 func UpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, opts ...Option) error {
-	if !cfg.Storage.Encryption.Enabled {
-		return fmt.Errorf("encryption is disabled in configuration")
+	passphrase, err := ResolveUpgradeAADPassphrase(cfg, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error { return UpgradeAADWithPassphrase(cfg, p, opts...) })
+}
+
+// upgradeAADRefusal refuses an upgrade-aad (or its preview) that cannot run
+// with cfg, before any passphrase is read.
+func upgradeAADRefusal(cfg *config.Config) error {
+	if err := requireEncryptionEnabled(cfg); err != nil {
+		return err
 	}
 	if cfg.Storage.Type == "remote" {
 		return fmt.Errorf("AAD upgrade must run on the server host. Current storage type is 'remote' — connect to the server and run this command there")
 	}
+	return nil
+}
 
-	baseDir, _ := os.Getwd()
-	passphrase, err := MasterPassphrase(cfg, passSrc)
-	if err != nil {
+// ResolveUpgradeAADPassphrase runs upgrade-aad's refusals, then reads the
+// current master passphrase. It takes no lock and opens no key file; the
+// caller wipes it.
+func ResolveUpgradeAADPassphrase(cfg *config.Config, passSrc crypto.PassphraseSource) ([]byte, error) {
+	return resolveMasterPassphrase(cfg, passSrc, upgradeAADRefusal(cfg))
+}
+
+// UpgradeAADWithPassphrase is upgrade-aad with the passphrase
+// ResolveUpgradeAADPassphrase returned; it repeats the refusals.
+func UpgradeAADWithPassphrase(cfg *config.Config, passphraseBytes []byte, opts ...Option) error {
+	if err := upgradeAADRefusal(cfg); err != nil {
 		return err
 	}
+	baseDir, _ := os.Getwd()
+	passphrase := string(passphraseBytes)
 
 	// A writer under the current DEK: exclusive, after crash recovery (an
 	// interrupted rotation's pending DEK is promoted, never discarded).
@@ -480,18 +554,18 @@ func UpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, o
 // no-AAD form. Like DryRunRotation it writes nothing: no key lock, no crash
 // recovery, a rolled-back transaction.
 func PreviewUpgradeAADWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) error {
-	if !cfg.Storage.Encryption.Enabled {
-		return fmt.Errorf("encryption is disabled in configuration")
-	}
-	if cfg.Storage.Type == "remote" {
-		return fmt.Errorf("AAD upgrade must run on the server host. Current storage type is 'remote' — connect to the server and run this command there")
-	}
-	baseDir, _ := os.Getwd()
-	passphrase, err := MasterPassphrase(cfg, passSrc)
-	if err != nil {
+	passphrase, err := ResolveUpgradeAADPassphrase(cfg, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error { return PreviewUpgradeAADWithPassphrase(cfg, p) })
+}
+
+// PreviewUpgradeAADWithPassphrase is upgrade-aad --dry-run with the passphrase
+// ResolveUpgradeAADPassphrase returned; it repeats the refusals.
+func PreviewUpgradeAADWithPassphrase(cfg *config.Config, passphrase []byte) error {
+	if err := upgradeAADRefusal(cfg); err != nil {
 		return err
 	}
-	service, err := InitLocalKeyOpService(cfg, baseDir, passphrase, false)
+	baseDir, _ := os.Getwd()
+	service, err := InitLocalKeyOpService(cfg, baseDir, string(passphrase), false)
 	if err != nil {
 		return err
 	}
@@ -561,20 +635,36 @@ func ValidateWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource) err
 
 // InitWithConfig is the testable core of `encryption init`.
 func InitWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, opts ...Option) error {
+	passphrase, err := ResolveInitPassphrase(cfg, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error { return InitWithPassphrase(cfg, p, opts...) })
+}
+
+// initRefusal refuses an init that cannot run with cfg, before any passphrase
+// is read.
+func initRefusal(cfg *config.Config) error {
 	if !cfg.Storage.Encryption.Enabled {
 		fmt.Println("❌ Encryption is disabled in configuration")
 		// Fix (#4270 sweep): init creates no keys here, so it cannot do its job; exit non-zero like fix-perms.
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
+	return nil
+}
 
-	baseDir, _ := os.Getwd()
-	passphrase, err := MasterPassphrase(cfg, passSrc)
-	if err != nil {
+// ResolveInitPassphrase runs init's refusal, then reads the master passphrase.
+// It takes no lock and opens no key file; the caller wipes it.
+func ResolveInitPassphrase(cfg *config.Config, passSrc crypto.PassphraseSource) ([]byte, error) {
+	return resolveMasterPassphrase(cfg, passSrc, initRefusal(cfg))
+}
+
+// InitWithPassphrase is init with the passphrase ResolveInitPassphrase
+// returned; it repeats the refusal.
+func InitWithPassphrase(cfg *config.Config, passphrase []byte, opts ...Option) error {
+	if err := initRefusal(cfg); err != nil {
 		return err
 	}
-
+	baseDir, _ := os.Getwd()
 	o := collectOptions(opts)
-	service, err := initLocalKeyOpService(cfg, baseDir, passphrase, true, func() error {
+	service, err := initLocalKeyOpService(cfg, baseDir, string(passphrase), true, func() error {
 		if err := o.beforeFirstWrite(); err != nil {
 			return err
 		}
@@ -678,17 +768,24 @@ func PrintProviderStatus(kp config.KeyProviderConfig) {
 
 // FixPermsWithConfig is the testable core of `encryption fix-perms`.
 func FixPermsWithConfig(cfg *config.Config, passSrc crypto.PassphraseSource, opts ...Option) error {
-	if !cfg.Storage.Encryption.Enabled {
-		return fmt.Errorf("encryption is disabled in configuration")
-	}
+	passphrase, err := ResolveFixPermsPassphrase(cfg, passSrc)
+	return withResolvedPassphrase(passphrase, err, func(p []byte) error { return FixPermsWithPassphrase(cfg, p, opts...) })
+}
 
-	baseDir, _ := os.Getwd()
-	passphrase, err := MasterPassphrase(cfg, passSrc)
-	if err != nil {
+// ResolveFixPermsPassphrase runs fix-perms' refusal, then reads the master
+// passphrase. It takes no lock and opens no key file; the caller wipes it.
+func ResolveFixPermsPassphrase(cfg *config.Config, passSrc crypto.PassphraseSource) ([]byte, error) {
+	return resolveMasterPassphrase(cfg, passSrc, requireEncryptionEnabled(cfg))
+}
+
+// FixPermsWithPassphrase is fix-perms with the passphrase
+// ResolveFixPermsPassphrase returned; it repeats the refusal.
+func FixPermsWithPassphrase(cfg *config.Config, passphrase []byte, opts ...Option) error {
+	if err := requireEncryptionEnabled(cfg); err != nil {
 		return err
 	}
-
-	service, err := InitLocalKeyOpService(cfg, baseDir, passphrase, false)
+	baseDir, _ := os.Getwd()
+	service, err := InitLocalKeyOpService(cfg, baseDir, string(passphrase), false)
 	if err != nil {
 		return err
 	}

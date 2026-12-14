@@ -90,6 +90,9 @@ var scimGroupNameFilter = regexp.MustCompile(`(?i)displayName\s+eq\s+"([^"]+)"`)
 
 // ListGroups handles GET /scim/v2/Groups — optionally filtered by displayName.
 //
+// Both paths list only the groups SCIM created (Group.SCIMManaged); a native group is
+// neither listed nor counted, filtered by its name or not (#5363).
+//
 // The unfiltered (common, directory-sync) path is backed by a bounded,
 // offset-limited storage query (ListSCIMGroupsPage) so an IdP paging through
 // startIndex/count never loads the whole groups table into memory. The filtered
@@ -121,7 +124,8 @@ func (h *SCIMHandler) ListGroups(w http.ResponseWriter, r *http.Request) {
 		}
 		matched := groups[:0]
 		for _, g := range groups {
-			if g.Name == wantName {
+			// A native group is never shown to SCIM (#5363), filtered or not.
+			if g.SCIMManaged && g.Name == wantName {
 				matched = append(matched, g)
 			}
 		}
@@ -169,7 +173,7 @@ func (h *SCIMHandler) GetGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	g, err := h.coreService.GetGroup(r.Context(), id)
+	g, err := h.coreService.GetSCIMGroup(r.Context(), id)
 	if err != nil {
 		writeSCIMWriteError(w, r, fmt.Sprintf("reading SCIM group %d", id), err)
 		return

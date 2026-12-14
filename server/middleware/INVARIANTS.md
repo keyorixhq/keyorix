@@ -141,8 +141,8 @@ Format: `INV-MW-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
 ## Rate limiting / abuse resistance
 
 - **INV-MW-15** `PrincipalRateLimit`: a general per-authenticated-principal (per-IP fallback)
-  token-bucket budget across the authenticated API, in-memory/per-process, disabled by
-  default, keyed post-`Authentication` — a nuisance backstop, not an authz boundary (every
+  token-bucket budget across the authenticated API, in-memory/per-process, on by default
+  (50 requests/s, burst 100; `enabled: false` turns it off), keyed post-`Authentication` — a nuisance backstop, not an authz boundary (every
   guarded route is already permission-gated). Guard: `rate_limit.go` lines ~16-133;
   `rate_limit_test.go` (`TestPrincipalRateLimit_EnforcesPerPrincipalBudget`,
   `_FallsBackToIPForUnauthenticated`, `_ZeroBurstFallsBackToRequestsPerSecond`, `_DisabledIsNoOp`).
