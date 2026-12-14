@@ -5,7 +5,9 @@
   auth-encryption rotate` and `migrate`, since #5306) under their exclusive key lock, through
   their one shared start `lockKeyDirForWrite`; `initLocalKeyOpService` with createKeys
   (`internal/encryptionops/dek.go`) and `encryption auth-encryption enable`
-  (KEY-RESTORE-JOURNAL-1) before they may generate keys. Why: a restore stages the archive's
+  (KEY-RESTORE-JOURNAL-1) before they may generate keys; both take the exclusive key lock before
+  they open the database, so one refused by the lock leaves no database file behind
+  (`TestKeyCreators_RefusedKeyLockLeavesNoDatabaseFile`, KEY-LOCK-TAILS-2 item 1). Why: a restore stages the archive's
   `dek.key.pending`; the crash recovery would promote it into the DEK and the command would then
   write under keys `--recover` is about to replace or undo, and a generated salt and DEK would
   complete a half-installed set with keys that never wrapped its data. Guard:
