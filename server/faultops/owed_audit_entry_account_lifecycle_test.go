@@ -13,13 +13,3 @@ func init() {
 		owedAuditExpectedOwedTypes[op] = owed
 	}
 }
-
-// The audit checkpoint writes a signed AuditCheckpoint row over the chain, not an
-// AuditEvent: it changes no access, permission or credential, and the checkpoint row is
-// itself the tamper-evidence record. It does NOT record who requested it, which is the
-// reason this is listed here as a reviewed baseline and not as "safe"
-// (FuzzAuditCompleteness oracle 1; TestKnownUnauditedOperationsAreStillUnaudited keeps it honest).
-func init() {
-	knownUnauditedOperations["REST POST /api/v1/audit/checkpoint"] = true
-	knownUnauditedOperations["GRPC keyorix.v1.AuditService.WriteAuditCheckpoint"] = true
-}

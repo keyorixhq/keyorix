@@ -368,6 +368,8 @@ func (s *AuditGRPCService) WriteAuditCheckpoint(ctx context.Context, _ *emptypb.
 		return nil, status.Error(codes.FailedPrecondition,
 			"signed audit checkpoints require encryption to be enabled (the signing key is derived from the KEK)")
 	}
+	// Who asked for it, as on REST (best-effort, after the checkpoint committed).
+	s.core.LogAuditCheckpointWritten(core.DetachedAuditContext(ctx), actor.UserID, interceptors.PeerIP(ctx), cp)
 	resp := &pb.WriteAuditCheckpointResponse{
 		Id:             uintToU32(cp.ID),
 		ChainedEvents:  cp.ChainedEvents,
