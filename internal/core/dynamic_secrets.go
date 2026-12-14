@@ -1003,6 +1003,7 @@ func (c *KeyorixCore) RevokeLeasesForConfig(ctx context.Context, configID, userI
 	if pid != 0 {
 		pidPtr = &pid
 	}
+	// audit-best-effort: summary; each RevokeLease commits its own audited row
 	c.writeAuditEventFull(ctx, "dynamic_secret.bulk_revoke", uidPtr, nil, pidPtr, "",
 		fmt.Sprintf("bulk-revoked dynamic leases for config %d (revoked=%d, failed=%d, reason=%s)", configID, revoked, failed, reason))
 	// #2406: this used to always return a nil error here, regardless of

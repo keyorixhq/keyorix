@@ -63,6 +63,7 @@ func (k *KeyorixCore) CreateSecretVersionComment(ctx context.Context, req Create
 		return nil, err
 	}
 	sid := req.SecretID
+	// audit-best-effort: not security state: a free-text annotation (also docs/audit-discard-exempt.d)
 	k.writeAuditEventFull(ctx, "secret.version_comment_created", actorPtr(req.UserID), &sid, nil, "",
 		fmt.Sprintf("comment added to secret %d version %d", req.SecretID, req.VersionID))
 	return c, nil
@@ -95,6 +96,7 @@ func (k *KeyorixCore) DeleteSecretVersionComment(ctx context.Context, secretID, 
 // (audit.go). The REST handler calls this explicitly once it has the actor.
 func (k *KeyorixCore) LogSecretVersionCommentDeleted(ctx context.Context, actorID, secretID, versionID, commentID uint) {
 	sid := secretID
+	// audit-best-effort: not security state: a free-text annotation; called by the REST handler after the delete
 	k.writeAuditEventFull(ctx, "secret.version_comment_deleted", actorPtr(actorID), &sid, nil, "",
 		fmt.Sprintf("comment %d deleted from secret %d version %d", commentID, secretID, versionID))
 }

@@ -1,0 +1,1 @@
+audit_verify_state.go|(*KeyorixCore).reportAuditVerifyStateEvents	OWNED: audit checkpoint/seal code, AUDIT-CHECKPOINT-ATOMIC-1; a verifier state report with no change of its own

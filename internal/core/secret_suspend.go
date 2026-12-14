@@ -347,6 +347,7 @@ func (c *KeyorixCore) ResumeProjectSecrets(ctx context.Context, projectID, actor
 	// Written unconditionally, same reasoning as SuspendProjectSecrets' own
 	// summary event immediately above (F5, audit-completeness campaign).
 	pid := projectID
+	// audit-best-effort: attempted-summary; each resume commits its own row
 	c.writeAuditEventFull(ctx, "secret.bulk_resume_attempted", actorPtr(actorID), nil, &pid, "",
 		fmt.Sprintf("project %d bulk-resume attempted: %d secret(s) resumed", projectID, n))
 	return n, nil
