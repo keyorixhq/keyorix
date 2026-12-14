@@ -5,7 +5,8 @@ entry says what you see, whether data or access decisions are affected, the work
 is tracked and when the fix is due. Every entry was re-checked against `origin/main`
 (`95085b82b`, 2026-12-01) in the code or the test named in it; the anomaly-detection,
 password-KEK salt and CAPTCHA entries were checked against `7d6f84d9d` (2026-12-02); the
-multi-replica entries and the "Fixed" section against `dc3955cea` (2026-12-04). Update
+multi-replica entries and the "Fixed" section against `dc3955cea` (2026-12-04); the SCIM group
+and machine peer-token entries against `5a5ce43ac` (2026-12-14). Update
 this page when a decision lands. Items that were limitations and are now fixed are in the last
 section, with the release that contains the fix.
 
@@ -371,6 +372,44 @@ The status of every runbook gap, with the command or test that proves it, is in
     [jit-offboarding.md](../design/jit-offboarding.md) (§2a row E5; option (b) back-channel logout,
     follow-up F4 `JIT-OFFB-BCL-1`, only if a pilot IdP sends it; the IdP-login-age bound F1
     `JIT-OFFB-FRESHNESS-1` bounds sessions without an IdP signal). Fix trigger: none set.
+- **After the upgrade to schema epoch 14, your IdP gets `404 group not found` for every group it
+  created earlier, until you adopt that group.** SCIM group endpoints act only on groups the SCIM
+  create path made (`groups.scim_managed`, #5370, #5363). The upgrade adds the column with
+  default `false` and sets it for no existing group: it does not infer ownership from the audit
+  log, whose rows can be missing (`TestGroupSCIMManaged_UpgradeLeavesEveryGroupNative` in
+  `internal/storage/group_scim_managed_upgrade_test.go`). Restoring a backup taken before the
+  upgrade has the same result: a group in an archive without the field restores as native
+  (`TestLoadArchive_GroupsWithoutSCIMManagedRestoreNative`, `internal/backupfmt/loader_group_scim_managed_test.go`).
+  - You see: on the IdP side, a failed sync of an existing group (read, rename, member change or
+    delete) with `404` and the SCIM detail `group not found`
+    (`server/http/handlers/scim_errors.go:60`). A native group is absent from `GET /scim/v2/Groups`
+    and from its count. If the IdP then tries to create the group again it gets `409`, because the
+    name is taken, and nothing is renamed or deleted
+    (`TestSCIM_GroupNameOfNativeGroup_Is409AndNativeUntouched`, `server/http/handlers/scim_group_name_collision_test.go`).
+    The answer is byte for byte the answer for an id that does not exist
+    (`TestSCIM_GroupOwnershipMatrix`, `server/http/handlers/scim_group_ownership_matrix_test.go`),
+    so there is nothing to find in the server log or the audit trail; you notice it at the IdP.
+  - Data or access: no data changes and no access widens (a native group is what SCIM can no
+    longer touch). The IdP's changes to those groups, including membership changes, are not
+    applied until you adopt them.
+  - Workaround (adopt a group): list the candidates with
+    `SELECT id, event_time, description FROM audit_events WHERE event_type = 'scim.group_provisioned' ORDER BY event_time;`
+    (the description holds the group id and name; a row is a hint, not proof, because the group may
+    have been taken over by hand since). Decide which groups the IdP owns, stop the server, run
+    `UPDATE groups SET scim_managed = true WHERE id = <group id>;` for each, and start the server.
+    The IdP then manages that group's name, the members SCIM provisioned, and its deletion; members
+    added natively are never touched by SCIM. Adopting hands the IdP the power to rename and delete
+    the group, so adopt only groups the IdP should own; `scim_managed = false` hands one back.
+    There is no CLI or API command for this; the SQL in
+    [upgrading.d/scim-manages-only-its-groups.md](../upgrading.d/scim-manages-only-its-groups.md)
+    is the supported path.
+  - Rolling upgrade: the floor stays 3 by design (`minCompatibleSchemaEpoch`,
+    `internal/storage/factory_schema_epoch.go:138-143`). Until every replica runs epoch 14, a
+    replica still on epoch 13 ignores the column and lets SCIM read, rename and delete native
+    groups as it always did (never more than before). A group an epoch-13 replica creates through
+    SCIM is written without the column, so it is native: adopt it too once all replicas are on
+    epoch 14. The narrowing applies once the last epoch-13 replica is gone.
+  - Tracked: #5370, #5363 (SCIM-GROUP-OWNERSHIP-3). Fix trigger: none set (ownership is never guessed).
 
 ## Brute-force protection
 
@@ -404,6 +443,52 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Workaround: leave `anomaly_alerts.enabled` off to get no pushed alerts; set `schedule` to a
     longer interval to scan less often.
   - Tracked: ADR-039, "Deferred" (making anomaly detection opt-in). Fix trigger: none set.
+
+## Machine identities
+
+- **A peer token that a machine identity issued before it was suspended or revoked, on a build
+  without AUTHN-LINEAGE-TAILS-1/-2, stays valid.** A machine that holds the right to issue tokens
+  can mint a token for another machine identity (a peer). Since AUTHN-LINEAGE-TAILS-1 (#5521)
+  suspending or revoking the issuer revokes, in the same transaction, every token its credentials
+  issued, transitively (`revokeTokensIssuedByMachineOn`, `internal/core/machine_identities.go:333`,
+  called at `:291`), and since AUTHN-LINEAGE-TAILS-2 (#5541) the suspension that a project delete
+  cascades to does the same (`INV-CORE-machine-suspend-revoke-revokes-issued-peer-tokens`;
+  `TestTransitionMachineIdentity_SuspendRevokesIssuedPeerTokens`,
+  `TestDeleteProject_RevokesPeerTokensIssuedBySuspendedIdentities`). The fix acts at the moment of
+  the transition. It does not look back, and there is no migration or startup sweep: a transition
+  that happened on an older build left its peer tokens live, and they are not revoked when you
+  upgrade or when you later reactivate or restore the issuer. Nothing checks the issuer's state
+  when such a token is used (`issued_by_credential_id` is read only by the revoke sweep,
+  `internal/storage/store/local_machine_credentials.go:177`).
+  - Who can hold such tokens: (1) an install that ran **v0.97.0** (schema epoch 10), where a
+    machine caller could already issue a peer token (`requireMachineCallerMayIssue`,
+    `v0.97.0:internal/core/machine_token.go:202`) but the column `issued_by_credential_id` did not
+    exist (zero matches in that tag), so those tokens carry no link to their issuer. Not even a
+    server with the fix can find them; (2) an install that ran an unreleased build of `main`
+    between schema epoch 13 (the column) and #5521. Those tokens have the link, but a suspend or
+    revoke on that build did not sweep them. An install that never had a machine mint a token for
+    a peer, or never suspended or revoked a machine that did, holds none.
+  - You see: nothing. The peer's token authenticates as the peer; the suspended or revoked issuer
+    is not named in any refusal.
+  - Data or access: the peer keeps whatever access the peer identity itself holds, for as long as
+    the token lives. The token cannot exceed the peer's own roles.
+  - Workaround: for each machine identity that was suspended or revoked on such a build, find the
+    peers it issued for and revoke their tokens. (a) List the issuances:
+    `keyorix audit search --action machine_identity.token_issued --actor <issuer machine name>`.
+    The row is attributed to the issuer and its description names the peer and its project
+    (`TestIssueMachineToken_MachineCallerAuditRowNamesTheCaller`,
+    `internal/core/machine_token_issue_audit_attribution_test.go`; wording in `machineEventDescription`,
+    `internal/core/machine_identities.go`). (b) For each peer:
+    `keyorix machine token list <peer> --project <project>`, then
+    `keyorix machine token revoke <peer> <token-id> --project <project>` (add `--force` to skip the
+    prompt). Both commands were checked with `keyorix machine token list --help` and
+    `keyorix machine token revoke --help`. The list shows ID, NAME, PREFIX, LAST USED, EXPIRES and
+    REVOKED only: no issuer and no creation time, so the audit row (its time and the peer's name)
+    is what tells you which tokens to treat as issued by the compromised machine. If you cannot tell,
+    revoke every non-revoked token of that peer and issue it a new one
+    (`keyorix machine token issue`); its consumers then need the new token.
+  - Tracked: REVIEW-5541-DEEP-2 LOW-1, PILOT-OPS-DOCS-TAILS-1. Fix trigger: none set (a sweep was
+    deliberately not built; the tokens of case (1) could not be found by one).
 
 ## Tenancy
 
