@@ -5,7 +5,8 @@
 //
 // absolute_key_paths_test.go already covers KeyManager.Initialize directly, but
 // that only exercises deriveKEK's legacy km.keyProvider==nil branch
-// (ensureSaltExists) — documented as "unreachable from any live production
+// (the password provider built from km.saltPath) — documented as
+// "unreachable from any live production
 // caller today" (Service.NewService always calls SetKeyProvider first). The
 // real boot path goes through Service.Initialize -> buildKeyProvider ->
 // crypto.NewPasswordKeyProvider, which is what actually crash-looped: it was

@@ -12,7 +12,7 @@
 //   - Service.UpgradeAuthAAD: not-initialized guard
 //   - Service.EncryptSecret / EncryptSecretWithAAD / EncryptLargeSecret:
 //     initialized happy paths (exercises the serialize path)
-//   - ensureSaltExists: corrupted salt (wrong byte count) returns error
+//   - deriveKEK (no provider): corrupted salt (wrong byte count) returns error
 //   - ensureWrappedDEKExists: existing file path (re-read instead of generate)
 //   - EncryptChunked / DecryptChunked: empty-input edge cases
 //   - NewKeyProviderFromConfig: azure-kms without context succeeds construction
@@ -1468,7 +1468,7 @@ func TestKeyManager_RotateDEKWithSweep_BadPassphrase_Error(t *testing.T) {
 	km := NewKeyManager(dir, "dek.key", "kek.salt")
 	setTestDEK(km, make([]byte, 32)) // satisfy the nil check
 
-	// Create the salt file so ensureSaltExists doesn't generate a new one.
+	// Create the salt file so deriveKEK reads it instead of generating a new one.
 	saltPath := filepath.Join(dir, "kek.salt")
 	require.NoError(t, os.WriteFile(saltPath, make([]byte, 32), 0600))
 
