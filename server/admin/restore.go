@@ -1458,14 +1458,9 @@ func useConfiguredOfflineAnchor(cfg *config.Config, opts *auditverify.Options) e
 // holds from before its journal check until its journal is written.
 type restoreKeyLock struct {
 	svc *encryption.Service
-	// created lists what taking the lock created (the lock file, key
-	// directories), deepest first: a restore refused before its journal
-	// removes them, so it leaves the target as it found it.
-	created []string
 }
 
-// Release releases the lock and keeps the files it created: the restore wrote
-// its journal. Nil-safe; a no-op once released.
+// Release releases the lock. Nil-safe; a no-op once released.
 func (l *restoreKeyLock) Release() {
 	if l != nil && l.svc != nil {
 		l.svc.Shutdown()
@@ -1473,21 +1468,16 @@ func (l *restoreKeyLock) Release() {
 	}
 }
 
-// Abandon is Release for a restore refused before its journal: still holding
-// the lock, it removes what taking the lock created. A no-op after Release.
+// Abandon is Release for a restore refused before its journal. It keeps the
+// lock file and any key directory taking the lock created, as every other key
+// command leaves an empty dek.lock: unlinking dek.lock while holding it let a
+// key writer that had already opened the file lock that orphan inode after the
+// release while a third process created and locked a new dek.lock at the path,
+// so both held "the" lock (KEY-RESTORE-TAILS-3 item 1). The directories cannot
+// be removed without the file: dek.lock lives in the deepest one.
 func (l *restoreKeyLock) Abandon() {
-	if l == nil || l.svc == nil {
-		return
-	}
-	for _, p := range l.created {
-		_ = removeAbandonedKeyPath(p) // best effort; a directory something else wrote into stays
-	}
 	l.Release()
 }
-
-// removeAbandonedKeyPath is os.Remove; a test swaps it for a no-op to show the
-// cleanup guard goes red without Abandon's removal (KEY-EPOCH-TAILS-2 item 3).
-var removeAbandonedKeyPath = os.Remove
 
 // acquireRestoreKeyLock takes the exclusive key-directory lock after the
 // database lock: the order every key writer uses (`admin init`, `encryption
@@ -1510,9 +1500,6 @@ func acquireRestoreKeyLock(cfg *config.Config) (*restoreKeyLock, error) {
 		return nil, nil
 	}
 	l := &restoreKeyLock{svc: encryption.NewService(enc, ".")}
-	lockPath := l.svc.KeyLockPath()
-	_, statErr := os.Lstat(lockPath)
-	lockExisted := statErr == nil
 	if err := l.svc.AcquireExclusiveKeyLock(); err != nil {
 		var missing *encryption.KeyDirMissingError
 		if !errors.As(err, &missing) {
@@ -1522,16 +1509,14 @@ func acquireRestoreKeyLock(cfg *config.Config) (*restoreKeyLock, error) {
 		if merr := os.MkdirAll(missing.Dir, 0750); merr != nil {
 			return nil, fmt.Errorf("create key directory %s: %w", missing.Dir, merr)
 		}
-		l.created = dirs
 		if err := l.svc.AcquireExclusiveKeyLock(); err != nil {
-			for _, p := range l.created {
+			// Only directories left empty go: the lock was never held, and one
+			// holding a dek.lock another process opened is not empty.
+			for _, p := range dirs {
 				_ = os.Remove(p)
 			}
 			return nil, fmt.Errorf("refusing to restore: %w", encryption.WithLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
 		}
-	}
-	if !lockExisted {
-		l.created = append([]string{lockPath}, l.created...)
 	}
 	return l, nil
 }
