@@ -235,6 +235,13 @@ run_verify() {
   [ -n "${RC_GATE_VERIFY_ARGS:-}" ] && args=($RC_GATE_VERIFY_ARGS)
   log "==> verify-release.sh $CAND (assets: $OUT/$CAND)"
   bash "$VERIFY" --repo "$REPO" --assets-dir "$OUT/$CAND" ${args[@]+"${args[@]}"} "$CAND" >"$out" 2>"$OUT/verify-release.err" || rc=$?
+  # verify-release.sh checks its own private copy of checksums.txt; the digest recorded in the result is
+  # of the file as downloaded. If the file changed while it ran, the result would name a manifest that
+  # was not the one verified: fail instead of recording it.
+  if [ -n "${CAND_SUM:-}" ] && [ "$(sha256_of "$OUT/$CAND/checksums.txt")" != "$CAND_SUM" ]; then
+    emit verify-release FAIL "checksums.txt changed while verify-release.sh ran (recorded $CAND_SUM); the verified copy is not the recorded one (log: $out)"
+    return 1
+  fi
   case $rc in
     0)
       n=$(grep -c '^PASS' "$out" || true)
@@ -432,7 +439,8 @@ main() {
   DL_N=0
   if download_candidate && download_previous; then
     emit download PASS "$DL_N assets of $CAND and the $PLATFORM server/CLI of $PREV in $OUT"
-    printf '# checksums-sha256\t%s\n' "$(sha256_of "$OUT/$CAND/checksums.txt")" >>"$TSV"
+    CAND_SUM=$(sha256_of "$OUT/$CAND/checksums.txt")
+    printf '# checksums-sha256\t%s\n' "$CAND_SUM" >>"$TSV"
   else
     emit download FAIL "${DL_ERR:-download failed}"
     skip_drills "download FAILED"

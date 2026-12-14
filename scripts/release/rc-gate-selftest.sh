@@ -74,6 +74,9 @@ mkdir -p "$WORK/stub/drills"
 cat >"$WORK/stub/verify.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >"$STUB_RECORD_DIR/verify.args"
+if [ -n "${STUB_SWAP_CHECKSUMS:-}" ]; then # the A-B-A window: the file the gate recorded changes while verify-release runs
+    while [ $# -gt 0 ]; do [ "$1" = --assets-dir ] && echo "# swapped" >>"$2/checksums.txt"; shift; done
+fi
 case ${STUB_VERIFY_RC:-0} in
     0) echo "PASS  release.assets  stub" ;;
     1) echo "FAIL  release.checksums.binaries  stub" ;;
@@ -179,6 +182,14 @@ rc=0
 [ "$(leg_status upgrade.sqlite)" = SKIP ] || rc=1
 leg_detail upgrade.sqlite | grep -q 'verify-release FAILED' || rc=1
 check "red: verify-release FAIL stops the gate before any drill starts (exit $GRC)" "$rc"
+
+gate red-swap STUB_SWAP_CHECKSUMS=1 -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status verify-release)" = FAIL ] || rc=1
+leg_detail verify-release | grep -q 'checksums.txt changed' || rc=1
+[ "$(drills_started)" = 0 ] || { echo "  a drill started after checksums.txt changed under verify-release"; rc=1; }
+check "red: checksums.txt changed while verify-release.sh ran is a verify-release FAIL, no drill starts (exit $GRC)" "$rc"
 
 gate verify-incomplete STUB_VERIFY_RC=2 -- "$CAND" "$PREV"
 rc=0

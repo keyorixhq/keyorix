@@ -62,18 +62,13 @@ if [ ! -x "$W/tools/cosign" ]; then
 	mv "$W/tools/cosign.part" "$W/tools/cosign"
 fi
 printf '%s  %s\n' "$COSIGN_SHA256" "$W/tools/cosign" | sha256sum -c - >&2 || { echo "prepare-connected: cached cosign does not match the pinned SHA-256" >&2; exit 1; }
-(
-	cd "$W/dl"
-	"$W/tools/cosign" verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
-		--certificate-identity "$ID/release.yml@refs/tags/$TAG" --certificate-oidc-issuer "$ISS" checksums.txt
-)
 
-say "2/7 download every file the verified checksums.txt lists (names checked: no '/' and no '..'), then check each against it"
-"$HERE/checksum-names.sh" "$W/dl/checksums.txt" >"$W/dl.names"
-while IFS= read -r f; do
-	[ -s "$W/dl/$f" ] || curl -fsSLo "$W/dl/$f" "$REL/$f"
-done <"$W/dl.names"
-(cd "$W/dl" && sha256sum -c checksums.txt)
+say "2/7 verify the signature, download every file the verified checksums.txt lists (names checked: no '/' and no '..'), check each against it"
+# verify-signed-checksums.sh reads checksums.txt ONCE into a private copy; the signature check, the
+# name list and the digest check all use that copy, and $W/verified/checksums.txt is what step 6 carries.
+rm -rf "$W/verified"
+"$HERE/verify-signed-checksums.sh" --dl "$W/dl" --verified "$W/verified" --cosign "$W/tools/cosign" \
+	--identity "$ID/release.yml@refs/tags/$TAG" --issuer "$ISS" --release-url "$REL"
 
 say "3/7 get the source of the tag"
 [ -d "$W/src/.git" ] || git clone -q --depth 1 --branch "$TAG" https://github.com/keyorixhq/keyorix.git "$W/src"
@@ -108,7 +103,7 @@ KIT=$W/tools/airgapkit
 S=$W/bundle-src
 rm -rf "$S"; mkdir -p "$S/bin"
 cp "$W/dl/keyorix_linux_amd64" "$W/dl/keyorix-server-airgap_linux_amd64" "$S/bin/"
-cp "$W/dl/checksums.txt" "$S/"
+cp "$W/verified/checksums.txt" "$S/"
 # stand-in contents: the real v0.97.0 binaries under a test version number, so the bundle is real data
 "$KIT" bundle-build --src "$S" --version v0.97.1 --min-upgrade-from "$TAG" --key-id update-airgap-proof --sign-key "$W/keys/update-airgap-proof.private.pem" --out "$OUT/bundles/good-v0.97.1.tar.gz"
 "$KIT" bundle-build --src "$S" --version v0.96.0 --key-id update-airgap-proof --sign-key "$W/keys/update-airgap-proof.private.pem" --out "$OUT/bundles/older-v0.96.0.tar.gz"
