@@ -104,8 +104,7 @@ The status of every runbook gap, with the command or test that proves it, is in
 - **No warning when replicas use the password KEK provider without a shared `kek.salt`.** Every
   replica must have the same master passphrase **and** the same `kek.salt` and DEK file
   (ADR-039). Nothing checks this when the configuration is loaded: a replica that is missing
-  `kek.salt` generates a new random one on start (the password key provider's first-run
-  salt creation, `internal/crypto/password_provider.go`) and then cannot unwrap
+  `kek.salt` generates a new random one on start (`ensureSaltExists`) and then cannot unwrap
   the DEK.
   - You see: `failed to unwrap DEK — wrong passphrase or corrupted key file` on that replica,
     although the passphrase is right.
