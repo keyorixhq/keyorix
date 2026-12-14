@@ -101,13 +101,14 @@ func TestListSecrets_ShowOwnedOnly_S13(t *testing.T) {
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
 }
 
-// TestListSecrets_IncludeDeleted_S13 covers the include_deleted=true branch.
+// TestListSecrets_IncludeDeleted_S13 covers the include_deleted=true branch: refused
+// with 400, the recycle bin is the only list of deleted secrets (#5286).
 func TestListSecrets_IncludeDeleted_S13(t *testing.T) {
 	h, _, _ := newVersionsHandlerS13(t)
 	req := withUserCtx(httptest.NewRequest(http.MethodGet, "/?include_deleted=true", nil))
 	w := httptest.NewRecorder()
 	h.ListSecrets(w, req)
-	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 // ── secrets_versions.go: GetSecretVersions default-error branch ──────────────

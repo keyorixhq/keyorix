@@ -40,7 +40,13 @@ func TestSecretService_ListSecrets_FolderWalkFaultIsUnavailable(t *testing.T) {
 	probe := faultstorage.NewFaultyStorage(store.NewLocalStorage(r.db), nil)
 	resp, err := NewSecretService(core.NewKeyorixCore(probe)).ListSecrets(ctx, &pb.ListSecretsRequest{})
 	require.NoError(t, err)
-	require.Len(t, resp.GetSecrets(), 1, "control: the grantee lists the folder's secret")
+	// The project role lists the project's scope too (a human gRPC list is the HTTP list,
+	// #5288), so the folder is listed beside the secret the grant reaches.
+	names := make([]string, 0, len(resp.GetSecrets()))
+	for _, s := range resp.GetSecrets() {
+		names = append(names, s.GetName())
+	}
+	require.Contains(t, names, "in-folder", "control: the grantee lists the folder's secret")
 	total := 0
 	for _, call := range probe.Calls() {
 		if call.Method == "ListSecrets" {
