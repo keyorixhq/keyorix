@@ -899,6 +899,9 @@ func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.
 	for attempt := 0; ; attempt++ {
 		old, oldFound, err := c.storage.GetSystemMetadata(ctx, auditHighWaterKey)
 		if err != nil {
+			if attempt == 0 {
+				continue // a transient fault: one retry, the checkpoint row is already committed
+			}
 			log.Printf("audit high-water: failed to read the mark before writing %d events: %v", cp.ChainedEvents, err)
 			c.bumpWatermark(cp.ChainedEvents)
 			return
@@ -918,6 +921,12 @@ func (c *KeyorixCore) advanceAuditHighWaterMark(ctx context.Context, cp *models.
 		}
 		swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditHighWaterKey, old, oldFound, val)
 		if err != nil {
+			// A failed write leaves the committed checkpoint with no mark (the chain
+			// reads as tampered), and a lost acknowledgement may have landed it: retry
+			// once, the re-read above then skips a mark that is already stored.
+			if attempt == 0 {
+				continue
+			}
 			log.Printf("audit high-water: failed to persist mark at %d events: %v", cp.ChainedEvents, err)
 			c.bumpWatermark(cp.ChainedEvents)
 			return
