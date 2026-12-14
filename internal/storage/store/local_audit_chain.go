@@ -373,12 +373,20 @@ func (ls *LocalStorage) logAuditEventDirect(ctx context.Context, event *models.A
 	ctx, cancel := auditWriteContext(ctx)
 	defer cancel()
 
-	ls.auditChainMu.Lock()
-	defer ls.auditChainMu.Unlock()
-
+	// AUDIT-TAILS-DEC-3: on Postgres auditChainMu is NOT taken. KEYAUDIT alone
+	// serializes the append (the INSERT reads the head after the lock), and it
+	// is held to the caller's COMMIT while the mutex is released on return, so
+	// holding the mutex while waiting for KEYAUDIT deadlocked: transaction A
+	// holds KEYAUDIT from its first append and waits for the mutex for its
+	// second, transaction B holds the mutex and waits for KEYAUDIT, until B's
+	// auditWriteTimeout. Guard:
+	// TestDirectAppend_PostgresTwoAppendsPerTxDoNotDeadlock.
 	if ls.db.Dialector.Name() == "postgres" {
 		return ls.logAuditEventDirectPostgres(ctx, event, accessLog)
 	}
+
+	ls.auditChainMu.Lock()
+	defer ls.auditChainMu.Unlock()
 
 	// #1727: retry a SQLite writer-lock timeout instead of surfacing it straight to
 	// emitAudit, which just logs and drops it. SQLite's own _busy_timeout
