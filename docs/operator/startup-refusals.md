@@ -1770,14 +1770,16 @@ Error: refusing to rotate: another process already holds the DEK lock (a live se
 
 ## More boot refusals — from code
 
-Every entry here was read from the source on `origin/main` (`5a5ce43ac`), not run; wording is
-exact, the surrounding lines are not. Each names the test that produces the text where one exists.
-The exit status follows the stage, as in [Exit statuses](#exit-statuses).
+Every entry here was triggered on a built `keyorix-server` (a config file, or SQLite or PostgreSQL
+state edited to match the cause) and the printed text and exit status compared with the row. The
+few rows that were not run say so in their own text. Wording is exact, the surrounding lines are
+not. Each names the test that produces the text where one exists. The exit status follows the
+stage, as in [Exit statuses](#exit-statuses).
 
 ### Keys removed in 0.98.0 — exit 78
 
 ```
-Failed to load configuration: the config sets 2 key(s) removed in 0.98.0; remove them and start again: ...
+Failed to load configuration: config file "/etc/keyorix/keyorix.yaml": the config sets 2 key(s) removed in 0.98.0; remove them and start again: "secrets.chunking" was removed in 0.98.0 (it was never read): remove the "chunking:" block ...
 ```
 
 **Match:** `removed in 0.98.0; remove them and start again`
@@ -1808,7 +1810,7 @@ is always a config edit and a restart: **in place:** yes.
 | `cannot be in an ACME certificate` | an ACME CA issues only for DNS names it can validate |
 | `but storage encryption is off` | not this page's config check: see the private-CA entry below |
 | `is private-ca but server.` | the listener is not TLS (`tls.enabled: false`) or `tls.auto_cert` is on; fix the listener or use `source: acme` |
-| `is not a known mode: use %s (the default` | `private_ca.root_key` is `export` or `discard` |
+| `.root_key is not a known mode` | `private_ca.root_key` is `export` or `discard`; the message names both |
 | `is longer than the maximum of` | `leaf_lifetime` is above the maximum for a TLS server certificate |
 | `must be shorter than` | `renew_before` must be shorter than `leaf_lifetime`, and `leaf_lifetime` shorter than `ca_lifetime` |
 | `must list the domain the ACME certificate is for` | `source: acme` needs a real DNS name in `names`, not only `localhost` or IPs |
@@ -1817,7 +1819,7 @@ is always a config edit and a restart: **in place:** yes.
 | `must be one plain e-mail address` | `acme.email` holds one address, no name, no `mailto:` |
 | `source acme replaces auto_cert` | `tls.auto_cert` is on together with `source: acme`; turn it off |
 | `which is not in server.certificates.names` | a `tls.domains` entry is missing from `names` |
-| `source is proxy but %s is empty` | list every proxy address or network |
+| `is empty: list the address or network of every proxy or load balancer` | `source: proxy` with an empty `server.http.trusted_proxies`; list every proxy address or network |
 | `matches every address (a /0 network)` | a `trusted_proxies` entry of `/0` defeats the point |
 
 ### Private CA or ACME source cannot start — exit 78
@@ -1830,7 +1832,7 @@ Prefixes `private CA:` and `ACME:` (`server/boot_private_ca.go:35`, `server/boot
 | `issuer key could not be decrypted` | wrong data encryption key or a changed `tls_ca` row; restore the matching keys or the database. **In place:** no | `TestOpen_UndecryptableRowFailsClosed` |
 | `no longer match the private CA's names` | `server.certificates.names` changed after the CA was created; a new name needs a new CA (`keyorix-server admin tls names add\|remove`, then `admin tls rotate-ca --activate`), or restore the old names | `TestOpen_NamesOutsideTheCARefused` |
 | `the staged private CA row cannot be used` | cancel the staged CA with `keyorix-server admin tls rotate-ca --cancel --confirm` or restore the database | — |
-| `the tls.ca_created audit record could not be written` | the audit log refused the write, so the CA is not used; fix the audit failure and restart | `TestOpen_CACreatedAuditFailure` |
+| `the tls.ca_created audit record could not be written` | (not run: needs the audit write to fail on first start) the audit log refused the write, so the CA is not used; fix the audit failure and restart | `TestOpen_CACreatedAuditFailure` |
 | `to removable media, and it cannot` | `root_key: export` could not write the root key to `root_key_export_path`; set a writable path or use `root_key: discard` | `TestOpen_ExportRefusals` |
 | `needs encryption enabled (storage.encryption.enabled: true)` | `source: acme` keeps its keys encrypted in the database; enable storage encryption | `server/boot_acme_test.go` |
 | `the HTTP-01 helper cannot listen on` | the ACME CA validates HTTP-01 on port 80: give the server that port (for example `CAP_NET_BIND_SERVICE`) or set `server.http.port` to 443 for TLS-ALPN-01 | `server/boot_acme_test.go` |
@@ -1854,11 +1856,14 @@ replica that holds the current key set first, then restart. **In place:** no, re
 
 ### Other value checks, second part — exit 78 (`Configuration is invalid:`)
 
+Two rows print `Failed to load configuration:` instead (the rate-limit rate and the database path
+with `..`); the exit status is still 78 and the Match text is unchanged.
+
 | Match | What it means |
 |---|---|
 | `storage.encryption.key_dir_lock: database needs storage.type postgres` | `key_dir_lock: database` is PostgreSQL-only; use `flock` with SQLite |
 | `storage.encryption.key_dir_lock: unknown value` | allowed: `flock`, `database` (`TestValidate_KeyDirLock`) |
-| `%q; remove the deprecated key` | `audit_durability` and the deprecated `insecure_audit_skip_durable_sync` disagree; remove the deprecated key |
+| `; remove the deprecated key` | `audit_durability` and the deprecated `insecure_audit_skip_durable_sync` disagree; remove the deprecated key |
 | `is outside the allowed range` | a numeric or duration setting is out of range: `audit_sync_interval` (`TestAuditSyncInterval_RejectsBadValues`) or a one-time-password expiry (`TestValidate_OneTimePasswordExpiries`) |
 | `applies only to storage.type local/sqlite with audit_durability: standard` | `audit_sync_interval` is set where it does nothing; remove it |
 | `postgres storage requires either database.dsn or all of host, name, and user` | give a `dsn`, or `host`, `name` and `user` |
@@ -1887,18 +1892,18 @@ unless the dependency is unreachable (75). A pure configuration fix is **in plac
 
 | Match | Cause and what to do |
 |---|---|
-| `memory hardening:` | `setrlimit` or `mlock` failed (`server/main.go:194`); raise the memory-lock limit (`LimitMEMLOCK` / `ulimit -l`) of the service |
-| `another replica has held the key-initialisation lock` | on PostgreSQL another replica has been generating or recovering the shared key files for longer than the wait; retry when it has started (`TestPostgres_WithKeyInitLock_TimesOutAndPropagates`) |
-| `failed to open database to record the key_dir_lock mode` | the key-directory bookkeeping could not open the database; fix the connection, restart (also `failed to check for an existing DEK epoch`, `failed to check for existing encrypted data`) |
-| `create directory for server lock` / `open server lock file` | the SQLite server lock file next to the database cannot be created or opened; fix the directory ownership and permissions |
-| `acquire shared server-presence advisory lock` / `probe server-presence advisory lock` | a PostgreSQL error while taking the presence lock; read the wrapped driver error (usually a database restart or pooler in the way) |
-| `single_writer requires storage.type postgres` | `storage.database.single_writer` was set on another backend; remove it |
-| `single_writer: security table` + ` does not exist; the fence cannot be installed` | the schema is missing a security table the write fence guards; run the migration first |
-| `remove the fence left by an earlier single-writer boot` | turning `single_writer` off could not remove the fence it left (`CheckOff`, `server/main.go:305`); fix the database error shown after it and restart |
-| `failed to init ` | a wiring step of an enabled feature failed; the rest of the line says which and why: evidence webhook or object store, SIEM audit forwarder, OIDC federation, WebAuthn, credential delivery, or a notification channel (`wire_notifications_short_secret_test.go`). Fix that feature's settings or disable it |
-| `connector(s) with unresolvable project binding` | a Connect connector's project is missing, was deleted or was renamed since it was first configured; ADR-082 makes that a deliberate boot failure; restore the project name or rebind the connector (`TestResolveConnectorOwnership_RenameFailsBoot`) |
-| `audit.checkpoint_notary:` | the checkpoint notary settings or its trust file are invalid |
-| `failed to create HTTP router` / `failed to create TLS config` / `failed to create gRPC server` / `failed to listen on gRPC port` | a listener could not be built; the wrapped error is the cause (a gRPC port in use is the same fix as [Port already in use](#port-already-in-use)) |
+| `memory hardening:` | (not run: needs a host that denies the call) `setrlimit` or `mlock` failed (`server/main.go:194`); raise the memory-lock limit (`LimitMEMLOCK` / `ulimit -l`) of the service |
+| `another replica has held the key-initialisation lock` | (not run: needs two replicas racing on one database) on PostgreSQL another replica has been generating or recovering the shared key files for longer than the wait; retry when it has started (`TestPostgres_WithKeyInitLock_TimesOutAndPropagates`) |
+| `failed to open database to record the key_dir_lock mode` | (not run: the database must fail between two opens) the key-directory bookkeeping could not open the database; fix the connection, restart (also `failed to check for an existing DEK epoch`, `failed to check for existing encrypted data`) |
+| `create directory for server lock` / `open server lock file` | the SQLite server lock file next to the database cannot be created or opened; fix the directory ownership and permissions. Triggered with a read-only database directory: `open server lock file "<path>.server.lock": ... permission denied`, **exit 75**. A missing or non-directory database path is refused earlier by the file permissions audit (`startup validation: file permission validation failed`, exit 78), so `create directory for server lock` was not reached |
+| `acquire shared server-presence advisory lock` / `probe server-presence advisory lock` | (not run: needs a PostgreSQL error during the lock call) a PostgreSQL error while taking the presence lock; read the wrapped driver error (usually a database restart or pooler in the way) |
+| `storage.database.single_writer is only supported with storage.type postgres` | `storage.database.single_writer` was set on another backend; remove it. This is the configuration check (`Configuration is invalid:`, **exit 78**) and it fires before storage opens; the same rule inside the fence code (`single_writer requires storage.type postgres`) cannot be reached from a config file |
+| `single_writer: security table` + ` does not exist; the fence cannot be installed` | (not run: needs a PostgreSQL schema with a security table missing) the schema is missing a security table the write fence guards; run the migration first |
+| `remove the fence left by an earlier single-writer boot` | (not run: needs a PostgreSQL error while the fence is dropped) turning `single_writer` off could not remove the fence it left (`CheckOff`, `server/main.go:305`); fix the database error shown after it and restart |
+| `failed to init ` | a wiring step of an enabled feature failed; the rest of the line says which and why: evidence webhook or object store, SIEM audit forwarder, OIDC federation, WebAuthn, credential delivery, or a notification channel (`wire_notifications_short_secret_test.go`). Fix that feature's settings or disable it. Triggered with a plain-HTTP SIEM endpoint: `failed to initialize core service: failed to init SIEM audit forwarder: netutil: siem endpoint "<url>" must use TLS (...)`, **exit 1** |
+| `connector(s) with unresolvable project binding` | a Connect connector's project is missing, was deleted or was renamed since it was first configured; ADR-082 makes that a deliberate boot failure; restore the project name or rebind the connector (`TestResolveConnectorOwnership_RenameFailsBoot`). Triggered: `Keyorix Connect: connector(s) with unresolvable project binding: c1: project "<name>" not found: project not found`, **exit 1** |
+| `audit.checkpoint_notary:` | the checkpoint notary settings or its trust file are invalid; for example a plain `http://` TSA URL: `failed to initialize core service: audit.checkpoint_notary: rfc3161: url "http://<host>" must use https (http is allowed only for a loopback host, for local testing)`, **exit 1** |
+| `failed to create HTTP router` / `failed to create TLS config` / `failed to create gRPC server` / `failed to listen on gRPC port` | a listener could not be built; the wrapped error is the cause, **exit 1**. Triggered: a missing certificate file prints `HTTP server error: HTTP server failed to start: failed to create TLS config: TLS certificate file: open <path>: no such file or directory`, and a gRPC port in use prints `gRPC server error: failed to listen on gRPC port: listen tcp <addr>: bind: address already in use` (the same fix as [Port already in use](#port-already-in-use)) |
 
 ---
 
