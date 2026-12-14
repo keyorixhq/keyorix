@@ -136,6 +136,11 @@ func runAcceptLoss(cmd *cobra.Command, args []string) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("storage.encryption is not enabled, so no checkpoint key exists to seal with")
 	}
+	passphrase := &passphraseOnce{src: acceptLossPassphrase}
+	defer passphrase.wipe()
+	if err := passphrase.preloadStream(cfg); err != nil {
+		return err
+	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
@@ -144,7 +149,7 @@ func runAcceptLoss(cmd *cobra.Command, args []string) error {
 	if lockBypass != "" {
 		return fmt.Errorf("accept-loss runs only under the exclusive database lock (stop the server and every other admin command); --force is refused: %s", lockBypass)
 	}
-	key, kid, err := deriveCheckpointKey(cfg, acceptLossPassphrase)
+	key, kid, err := deriveCheckpointKeyWith(cfg, passphrase.resolve)
 	if err != nil {
 		return err
 	}

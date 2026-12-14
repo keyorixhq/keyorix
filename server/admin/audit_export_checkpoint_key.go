@@ -75,13 +75,18 @@ func runExportCheckpointKey(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--output %q already exists -- pick a new path", exportCheckpointKeyOutput)
 	}
 
+	passphrase := &passphraseOnce{src: exportCheckpointKeyPassphrase}
+	defer passphrase.wipe()
+	if err := passphrase.preloadStream(cfg); err != nil {
+		return err
+	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
 
-	key, keyID, err := deriveCheckpointKey(cfg, exportCheckpointKeyPassphrase)
+	key, keyID, err := deriveCheckpointKeyWith(cfg, passphrase.resolve)
 	if err != nil {
 		return err
 	}
@@ -142,13 +147,9 @@ func writeCheckpointKeyFile(path string, encoded []byte) error {
 	return nil
 }
 
-// deriveCheckpointKey mirrors unwrapManifestKey: resolve the master passphrase
+// deriveCheckpointKeyWith mirrors unwrapManifestKey: resolve the master passphrase
 // (password provider only), take the exclusive key lock, derive the KEK and return
 // a copy of the KEK-derived checkpoint key plus its public key version.
-func deriveCheckpointKey(cfg *config.Config, src crypto.PassphraseSource) ([]byte, string, error) {
-	return deriveCheckpointKeyWith(cfg, passphraseFrom(src))
-}
-
 func deriveCheckpointKeyWith(cfg *config.Config, passphrase masterPassphrase) ([]byte, string, error) {
 	svc, err := unlockEncryptionService(cfg, passphrase)
 	if err != nil {
