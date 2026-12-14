@@ -72,7 +72,9 @@ func runSettle(t *testing.T, base string, env ...string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", `. "$LIB" && demo_settle_anomalies "$BASE" "$TOK"`) // #nosec G204 -- fixed script, test-controlled env
+	// set -euo pipefail like every production caller (seed-demo.sh, up.sh, check.sh): an unset
+	// variable read inside the function must fail here too, not only in production.
+	cmd := exec.CommandContext(ctx, "bash", "-c", `set -euo pipefail; . "$LIB" && demo_settle_anomalies "$BASE" "$TOK"`) // #nosec G204 -- fixed script, test-controlled env
 	// A clean env for the knobs under test: nothing leaks in from the developer's shell.
 	cmd.Env = append(os.Environ(), "LIB="+lib, "BASE="+base, "TOK="+settleToken,
 		"DEMO_SERVER_LOG=", "DEMO_CONFIG=",

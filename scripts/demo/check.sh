@@ -1045,6 +1045,10 @@ step_ui() {
 # (scripts/demo/lib.sh demo_finish_activity). A used demo (--used) has had scenarios and
 # rehearsals on top of the seed, so there it is a WARN, not a FAIL.
 step_dashboard_first_screen() {
+  if [ "$BACKEND" != "sqlite" ]; then
+    echo "SKIP: only scripts/demo/up.sh's / seed-demo.sh's seed ends on secret and machine reads; the --postgres seed (seed_demo_org) is a minimal replica"
+    return 0
+  fi
   req GET "/api/v1/dashboard/activity?pageSize=8" "$ADMIN_TOKEN"
   [ "$HTTP_CODE" = "200" ] || { echo "GET /api/v1/dashboard/activity?pageSize=8 returned $HTTP_CODE: $RESP_BODY"; return 1; }
   local n acks ids

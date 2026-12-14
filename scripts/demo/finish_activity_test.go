@@ -191,3 +191,36 @@ func TestSeedScripts_FinishActivityRunsAfterSettle(t *testing.T) {
 		}
 	}
 }
+
+// check.sh has its own minimal seed (seed_demo_org, the --postgres bring-up) that ends on
+// demo_settle_anomalies with no demo_finish_activity, so its newest audit rows are exactly the
+// acknowledgements. Every settle call outside lib.sh must be followed by a finish call, or
+// check.sh's first-screen step must SKIP for every backend that is not the sqlite one.
+func TestCheckScript_FirstScreenStepSkipsWhereSeedHasNoFinishActivity(t *testing.T) {
+	b, err := os.ReadFile("check.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	settle, finish := -1, -1
+	for i, ln := range strings.Split(src, "\n") {
+		trimmed := strings.TrimSpace(ln)
+		if strings.HasPrefix(trimmed, "demo_settle_anomalies ") {
+			settle = i
+		}
+		if strings.HasPrefix(trimmed, "demo_finish_activity ") {
+			finish = i
+		}
+	}
+	if settle < 0 || finish > settle {
+		return // nothing buries the seed's closing traffic
+	}
+	_, body, ok := strings.Cut(src, "step_dashboard_first_screen() {")
+	if !ok {
+		t.Fatal("check.sh has no step_dashboard_first_screen")
+	}
+	head, _, _ := strings.Cut(body, "req GET")
+	if !strings.Contains(head, `"$BACKEND" != "sqlite"`) || !strings.Contains(head, "return 0") {
+		t.Errorf("check.sh calls demo_settle_anomalies (line %d) with no demo_finish_activity after it, and step_dashboard_first_screen does not SKIP when BACKEND != sqlite: the --postgres seed would fail the first-screen step", settle+1)
+	}
+}

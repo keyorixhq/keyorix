@@ -328,7 +328,7 @@ for ln in open(sys.argv[1]):
 # the token is only sent as a header by demo_api. DEMO_SETTLE_POLL / _HEARTBEAT /
 # _RETRY_SLEEP (seconds) exist so scripts/demo/settle-heartbeat-test.sh can run in seconds.
 demo_settle_anomalies() {
-  local base="$1" token="$2" container="${3:-}" need=320 line d up wait tries=0 acked=0 left=0
+  local base="$1" token="$2" container="${3:-}" need=320 line d="" up wait tries=0 acked=0 left=0
   local poll="${DEMO_SETTLE_POLL:-5}" beat="${DEMO_SETTLE_HEARTBEAT:-15}" retry="${DEMO_SETTLE_RETRY_SLEEP:-10}"
   local t0=$SECONDS last_beat=$SECONDS announced=0 mins
   if [ -n "$container" ] || [ -n "${DEMO_SERVER_LOG:-}" ]; then
@@ -413,6 +413,9 @@ EOT
 # so the detector has nothing new to report; scripts/demo/check.sh (open anomalies) fails
 # if that ever stops being true. Best-effort like the settle step: a refused read is printed
 # and the seed still succeeds.
+# The ids (secrets 1-6, stripe-api-key = 1) are the ones scripts/demo/seed.sh creates in order
+# (seed.sh:72-90); a kit seeding onto pre-existing data gets other secrets or 404s, reported as
+# "refused" above.
 demo_finish_activity() {
   local base="$1" admin_token="$2" machine_token="${3:-}" id reads=0 failed=0
   for id in 1 2 3 4 5 6; do
