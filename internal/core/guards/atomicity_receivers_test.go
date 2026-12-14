@@ -17,16 +17,19 @@ package guards
 //     whose handle the discovery cannot see through an interface alias);
 //   - the receiver VARIABLE is read from the method (c, k, d, s, ...), not assumed `c`;
 //   - the files are the core family plus every non-test file of the internal/core
-//     subpackages and of server/admin (atomicitySources).
+//     subpackages and of server/admin (atomicitySources);
+//   - in those widened roots, a free function that takes a storage.Storage parameter
+//     is walked too, through that parameter (atomicityStorageParam).
 //
 // A hit the pre-widening scan also made (a base receiver named `c`) stays blocking. Every
 // other hit is "widened": it is reported through guardrules.Rollout (report-only on pull
 // requests, blocking on main and nightly, docs/guard-rollout.d), and the ones that exist
 // today are classified in docs/atomicity-exempt.tsv with a reason each.
 //
-// What this still does not see: a free function that takes a storage.Storage parameter
-// and writes twice (server/admin is mostly such functions; only methods are walked, and
-// package-local helpers one level deep via atomicity_helpers_test.go); a type whose
+// What this still does not see: a free function with a storage.Storage parameter in
+// the core family's own directories (only the widened roots walk them); free functions
+// at all in the escape and audit-before-write scans, which walk methods only; a write
+// made through a helper more than one level deep (atomicity_helpers_test.go); a type whose
 // storage handle is not a struct field of that type (a handle reached through another
 // object); a receiver in a directory outside atomicitySources.
 
