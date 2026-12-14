@@ -1,72 +1,34 @@
 package store
 
-// The raw credential lookup scans its three time columns through sql.NullTime
-// (assignCredentialTimes). Golden check: the result is reflect.DeepEqual to the
-// previous scan straight into the model's *time.Time / time.Time fields, for
-// every NULL/non-NULL combination, on SQLite and (KEYORIX_TEST_PG_DSN) Postgres.
+// The raw credential lookup scans its three time columns through storedTime
+// (assignCredentialTimes). Golden check: every NULL/non-NULL combination reads
+// back as the instants written, on SQLite and (KEYORIX_TEST_PG_DSN) Postgres.
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	legacysqlite "gorm.io/driver/sqlite"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// directTimeCredentialScan is the scan as it was before assignCredentialTimes:
-// times straight into the model's fields.
-func directTimeCredentialScan(ctx context.Context, t *testing.T, ls *LocalStorage, hash string) (*models.MachineIdentityCredential, string) {
-	t.Helper()
-	sqlDB, err := ls.db.DB()
-	require.NoError(t, err)
-	var c models.MachineIdentityCredential
-	var identityState string
-	require.NoError(t, sqlDB.QueryRowContext(ctx, rebindForDialect(ls.db.Dialector.Name(), credentialLookupRawQuery), hash).Scan(
-		&c.ID, &c.MachineIdentityID, &c.Name, &c.TokenHash, &c.TokenPrefix,
-		&c.AllowedCIDRs, &c.LastUsedAt, &c.ExpiresAt, &c.Revoked, &c.CreatedAt,
-		&c.Classification, &identityState,
-	))
-	return &c, identityState
-}
-
-// The sqlite leg stays on gorm.io/driver/sqlite on purpose (SQLITE-FIDELITY-1
-// finding): on the production dialect (modernc) a timestamp carrying a fixed
-// non-UTC zone (the +02:00 fixture below) is stored in a form that scans back as
-// a string, "unsupported Scan, storing driver.Value type string into type
-// *time.Time", for sql.NullTime as well as time.Time. The fixture is not changed
-// to UTC because that would drop the zone coverage.
+// The fixture keeps a fixed +02:00 zone on purpose: on the production SQLite
+// dialect (modernc) such a value comes back from the driver as text, and
+// storedTime (stored_time.go) decodes it (#5320, SQLITE-FIDELITY-1). Writers on
+// the credential tables store UTC since SQLITE-UTC-NOWFUNC-1 (BeforeSave on
+// expires_at, UTC NowFunc and c.now().UTC() on created_at, UTC touches on
+// last_used_at, normalizeTimesToUTC on restore), so only a row zoned by an
+// earlier release still holds the form; the lookup reads it either way.
 //
-// Can production still write such a value to the two credential tables
-// (personal_access_tokens, machine_identity_credentials) that this lookup and
-// the PAT reader scan? No, since SQLITE-UTC-NOWFUNC-1. Every writer of
-// created_at / expires_at / last_used_at on them:
-//   - created_at: core/pat.go and core/machine_token.go assign c.now().UTC()
-//     (the only two creators; CreatePersonalAccessToken and
-//     CreateMachineIdentityCredential have no other non-test caller); a zero
-//     created_at is stamped by GORM's NowFunc, which gormConfig now returns in
-//     UTC (internal/storage/nowfunc_utc_test.go).
-//   - expires_at: only set on the model at create, and both models'
-//     BeforeSave hooks convert it to UTC, so a client RFC3339 offset
-//     (server/http sqlite_offset_time_blackbox_test.go) is stored as UTC.
-//     No Updates / UpdateColumn writes expires_at on either table.
-//   - last_used_at: only TouchPersonalAccessToken and
-//     TouchMachineIdentityCredential (both UTC since this change,
-//     touch_last_used_utc_test.go), reached from the core last-used coalescer.
-//   - restore: backupfmt decodes every archived row through
-//     normalizeTimesToUTC (row_codec.go), including a v0.95.x archive with
-//     "+01:00" offsets.
-//
-// What this does not cover: rows already stored zoned by an earlier release stay
-// unscannable until rewritten, and a future writer that is not on this list.
+// The comparison is by instant, per field: the raw scan returns a text-decoded
+// value in UTC and a driver-decoded one in the zone the driver gives it.
 func TestCredentialLookupRaw_TimesMatchDirectScan(t *testing.T) {
 	for _, backend := range principalPermBackends(t) {
 		t.Run(backend, func(t *testing.T) {
-			ls, _ := newPrincipalPermStorageOn(t, backend, legacysqlite.Open)
+			ls, _ := newPrincipalPermStorage(t, backend)
 			require.NoError(t, ls.db.AutoMigrate(&models.MachineIdentityCredential{}))
 			w := ppWorld{t: t, ls: ls}
 			ctx := context.Background()
@@ -89,14 +51,22 @@ func TestCredentialLookupRaw_TimesMatchDirectScan(t *testing.T) {
 				}
 				require.NoError(t, ls.db.Create(cred).Error)
 
-				want, wantState := directTimeCredentialScan(ctx, t, ls, hash)
 				got, gotState, handled, err := ls.getMachineIdentityCredentialWithIdentityStateByHashRaw(ctx, hash)
 				require.True(t, handled)
 				require.NoError(t, err)
-				require.Equal(t, wantState, gotState)
-				require.Equal(t, want, got, "shape %+v", shape)
+				require.Equal(t, "active", gotState)
+				require.Equal(t, cred.ID, got.ID)
+				require.Equal(t, cred.AllowedCIDRs, got.AllowedCIDRs)
+				require.Equal(t, cred.Revoked, got.Revoked)
+				require.Truef(t, got.CreatedAt.Equal(cred.CreatedAt), "shape %+v created_at %v want %v", shape, got.CreatedAt, cred.CreatedAt)
 				require.Equal(t, shape.lastUsed, got.LastUsedAt != nil)
 				require.Equal(t, shape.expires, got.ExpiresAt != nil)
+				if shape.lastUsed {
+					require.True(t, got.LastUsedAt.Equal(*cred.LastUsedAt), "shape %+v last_used_at", shape)
+				}
+				if shape.expires {
+					require.True(t, got.ExpiresAt.Equal(*cred.ExpiresAt), "shape %+v expires_at", shape)
+				}
 			}
 		})
 	}
@@ -105,9 +75,9 @@ func TestCredentialLookupRaw_TimesMatchDirectScan(t *testing.T) {
 // A NULL created_at stays an error, as it was when scanned into a time.Time.
 func TestAssignCredentialTimes_NullCreatedAtIsAnError(t *testing.T) {
 	var c models.MachineIdentityCredential
-	require.ErrorIs(t, assignCredentialTimes(&c, sql.NullTime{}, sql.NullTime{}, sql.NullTime{}), errCredentialCreatedAtNull)
+	require.ErrorIs(t, assignCredentialTimes(&c, storedTime{}, storedTime{}, storedTime{}), errCredentialCreatedAtNull)
 	now := time.Now()
-	require.NoError(t, assignCredentialTimes(&c, sql.NullTime{}, sql.NullTime{Time: now, Valid: true}, sql.NullTime{Time: now, Valid: true}))
+	require.NoError(t, assignCredentialTimes(&c, storedTime{}, storedTime{Time: now, Valid: true}, storedTime{Time: now, Valid: true}))
 	require.Nil(t, c.LastUsedAt)
 	require.Equal(t, now, *c.ExpiresAt)
 	require.Equal(t, now, c.CreatedAt)

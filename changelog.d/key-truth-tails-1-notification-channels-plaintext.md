@@ -1,0 +1,2 @@
+### Documentation
+- **Known limitation: notification channel URLs saved while encryption was off.** `docs/operator/known-limitations.md` now says that such a row stays plaintext in `notification_channels.url_enc` through `admin encryption upgrade-aad` (which does not touch that table), that the server's start-up backfill with encryption on or a DEK rotation encrypts it, and how to check with one query on SQLite and on PostgreSQL.

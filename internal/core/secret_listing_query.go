@@ -183,7 +183,9 @@ func (c *KeyorixCore) ListSecretsInScopeWithSharingInfo(ctx context.Context, use
 	if err != nil {
 		return nil, err
 	}
-	aclGranted, err := c.getACLGrantedSecretsWithSharingInfo(ctx, userID, filter)
+	// A truncated folder expansion only means some decorations are missing: the rows
+	// themselves come from the role-visible scope above, whose own bound is clamped.
+	aclGranted, _, err := c.getACLGrantedSecretsWithSharingInfo(ctx, userID, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -323,9 +325,10 @@ func (c *KeyorixCore) ListSecretsWithSharingInfo(ctx context.Context, userID uin
 	// Fetch ACL-granted secrets — secrets the user holds a per-secret or per-folder
 	// SecretACL grant for but neither owns nor has a legacy ShareRecord for.
 	var aclGrantedSecrets []*models.SecretWithSharingInfo
+	var aclTruncated bool
 	if !filter.ShowOwnedOnly {
 		var err error
-		aclGrantedSecrets, err = c.getACLGrantedSecretsWithSharingInfo(ctx, userID, filter)
+		aclGrantedSecrets, aclTruncated, err = c.getACLGrantedSecretsWithSharingInfo(ctx, userID, filter)
 		if err != nil {
 			return nil, err
 		}
@@ -418,6 +421,10 @@ func (c *KeyorixCore) ListSecretsWithSharingInfo(ctx context.Context, userID uin
 		OwnedCount:      len(ownedSecrets),
 		SharedCount:     len(sharedSecrets),
 		ACLGrantedCount: aclDistinctCount,
+	}
+	if aclTruncated {
+		truncated = append(truncated, fmt.Sprintf(
+			"a folder access grant expands to more than the walk bound allows (%d tree rows)", c.listingMaxRows()))
 	}
 	if len(truncated) > 0 {
 		resp.Truncated = true
@@ -1165,13 +1172,17 @@ const aclFolderMaxDepth = 20
 // getACLGrantedSecretsWithSharingInfo returns secrets the user holds a per-secret or
 // per-folder SecretACL grant for but neither owns nor has a legacy ShareRecord for.
 // It expands folder grants by collecting all descendant leaf secrets via BFS.
-func (c *KeyorixCore) getACLGrantedSecretsWithSharingInfo(ctx context.Context, userID uint, filter *models.SecretListFilter) ([]*models.SecretWithSharingInfo, error) {
+//
+// truncated is true when a folder expansion hit a walk bound (depth or the shared row
+// budget), so the granted set is a floor; a storage fault during the walk fails the
+// listing (ErrStorageReadUnavailable) rather than hiding the folder's contents.
+func (c *KeyorixCore) getACLGrantedSecretsWithSharingInfo(ctx context.Context, userID uint, filter *models.SecretListFilter) (_ []*models.SecretWithSharingInfo, truncated bool, _ error) {
 	acls, err := c.storage.ListSecretACLsByUser(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		return nil, false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 	if len(acls) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	seen := make(map[uint]bool)
@@ -1186,7 +1197,7 @@ func (c *KeyorixCore) getACLGrantedSecretsWithSharingInfo(ctx context.Context, u
 	}
 	nodes, nerr := c.secretsByIDs(ctx, aclSecretIDs)
 	if nerr != nil {
-		return nil, nerr
+		return nil, false, nerr
 	}
 	// #4623: a grant is listed only while userID is a live member of the granted
 	// node's project, the rule aclGrantsPermission (#G13) and batchACLStage apply
@@ -1201,73 +1212,120 @@ func (c *KeyorixCore) getACLGrantedSecretsWithSharingInfo(ctx context.Context, u
 	}
 	members := &batchMembership{known: map[uint]bool{}}
 	if err := members.ensure(ctx, c, userID, projectIDs); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		return nil, false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
+	budget := c.listingMaxRows()
 	for _, acl := range acls {
 		node := nodes[acl.SecretID]
 		if node == nil || !members.known[node.ProjectID] {
 			continue
 		}
-		c.applyACLGrant(ctx, acl, node, filter, seen, &result)
+		cut, err := c.applyACLGrant(ctx, acl, node, filter, seen, &budget, &result)
+		if err != nil {
+			return nil, false, err
+		}
+		truncated = truncated || cut
 	}
 
-	return result, nil
+	return result, truncated, nil
 }
 
-// collectFolderDescendants does a BFS from folderID and returns all leaf
-// (IsSecret=true) descendant SecretNodes. Sub-folders are expanded up to
-// aclFolderMaxDepth levels to match the ancestor-walk cap in HasSecretACL.
-// Project/environment filters are honoured so that a folder grant in project A
-// does not bleed into project B when the caller is listing project B only.
-func (c *KeyorixCore) collectFolderDescendants(ctx context.Context, folderID uint, filter *models.SecretListFilter, depth int) []*models.SecretNode {
-	if depth >= aclFolderMaxDepth {
-		return nil
-	}
-	sf := &storage.SecretFilter{
-		Page:          1,
-		PageSize:      secretListingMaxRows,
-		ParentID:      &folderID,
-		ProjectID:     filter.ProjectID,
-		EnvironmentID: filter.EnvironmentID,
-	}
-	children, _, err := c.storage.ListSecrets(ctx, sf)
-	if err != nil {
-		return nil
-	}
-	var result []*models.SecretNode
-	for _, child := range children {
-		if child.IsSecret {
-			result = append(result, child)
-		} else {
-			result = append(result, c.collectFolderDescendants(ctx, child.ID, filter, depth+1)...)
+// aclFolderFrontierChunk bounds how many folder ids one level query carries in its
+// parent_id IN (...) list, well under every driver's bind-variable limit.
+const aclFolderFrontierChunk = 500
+
+// collectFolderDescendants walks the tree under folderID breadth-first, one storage
+// query per level (per aclFolderFrontierChunk folders), and returns every leaf
+// (IsSecret=true) descendant. It was one query per folder, recursive, uncapped, and an
+// error read as an empty folder.
+//
+// The walk is bounded two ways. *budget rows read in total says so through truncated
+// instead of returning a short list as if complete. aclFolderMaxDepth levels is the
+// ancestor-walk cap GET applies (GetSecretAncestors): deeper leaves are not readable
+// through the grant, so the list omitting them is parity, not truncation. budget is shared by every
+// folder grant of one listing, starts at the storage cap the list family uses
+// (listingMaxRows), and is spent as rows are read, so a listing never reads more than
+// that many tree rows however many grants it expands. Project/environment filters are
+// honoured so a folder grant in project A does not bleed into project B when the
+// caller lists project B only.
+//
+// A storage error fails the walk as ErrStorageReadUnavailable (a retry answer, 503 /
+// Unavailable); the caller must not list a partial expansion as the full one.
+func (c *KeyorixCore) collectFolderDescendants(ctx context.Context, folderID uint, filter *models.SecretListFilter, budget *int) (leaves []*models.SecretNode, truncated bool, err error) {
+	visited := map[uint]bool{folderID: true}
+	frontier := []uint{folderID}
+	for depth := 0; len(frontier) > 0; depth++ {
+		if depth >= aclFolderMaxDepth {
+			// GET reads a secret through a folder grant only when the grant is within
+			// aclFolderMaxDepth ancestors (GetSecretAncestors), so a leaf below this depth
+			// is not readable through the grant: not listing it is the list matching GET,
+			// not a cut, and it is not reported as truncation.
+			return leaves, false, nil
 		}
+		var next []uint
+		for start := 0; start < len(frontier); start += aclFolderFrontierChunk {
+			if *budget <= 0 {
+				return leaves, true, nil
+			}
+			chunk := frontier[start:min(start+aclFolderFrontierChunk, len(frontier))]
+			children, total, lerr := c.storage.ListSecrets(ctx, &storage.SecretFilter{
+				Page:          1,
+				PageSize:      *budget,
+				ParentIDs:     chunk,
+				ProjectID:     filter.ProjectID,
+				EnvironmentID: filter.EnvironmentID,
+			})
+			if lerr != nil {
+				return nil, false, &storageReadFault{cause: lerr}
+			}
+			*budget -= len(children)
+			if total > int64(len(children)) {
+				truncated = true
+			}
+			for _, child := range children {
+				switch {
+				case child.IsSecret:
+					leaves = append(leaves, child)
+				case !visited[child.ID]:
+					visited[child.ID] = true
+					next = append(next, child.ID)
+				}
+			}
+		}
+		if truncated {
+			return leaves, true, nil
+		}
+		frontier = next
 	}
-	return result
+	return leaves, false, nil
 }
 
 // applyACLGrant processes a single ACL grant, expanding folder nodes to leaf
 // secrets and appending any un-seen entries to result.
-func (c *KeyorixCore) applyACLGrant(ctx context.Context, acl *models.SecretACL, node *models.SecretNode, filter *models.SecretListFilter, seen map[uint]bool, result *[]*models.SecretWithSharingInfo) {
+func (c *KeyorixCore) applyACLGrant(ctx context.Context, acl *models.SecretACL, node *models.SecretNode, filter *models.SecretListFilter, seen map[uint]bool, budget *int, result *[]*models.SecretWithSharingInfo) (truncated bool, err error) {
 	perm := ""
 	if perms := DecodeSecretACLPerms(acl.Permissions); len(perms) > 0 {
 		perm = normaliseACLPerm(perms[0])
 	}
 
 	if node == nil {
-		return
+		return false, nil
 	}
 	if filter.ProjectID != nil && node.ProjectID != *filter.ProjectID {
-		return
+		return false, nil
 	}
 	if filter.EnvironmentID != nil && node.EnvironmentID != *filter.EnvironmentID {
-		return
+		return false, nil
 	}
 
 	var leaves []*models.SecretNode
 	if node.IsSecret {
 		leaves = []*models.SecretNode{node}
 	} else {
-		leaves = c.collectFolderDescendants(ctx, node.ID, filter, 0)
+		leaves, truncated, err = c.collectFolderDescendants(ctx, node.ID, filter, budget)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	for _, leaf := range leaves {
@@ -1283,6 +1341,7 @@ func (c *KeyorixCore) applyACLGrant(ctx context.Context, acl *models.SecretACL, 
 			SharingIndicators: c.buildSharingIndicators(leaf, nil, false, perm),
 		})
 	}
+	return truncated, nil
 }
 
 // normaliseACLPerm maps an RBAC-style ACL permission name ("secrets.read",

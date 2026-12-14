@@ -551,8 +551,11 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   the unscoped list shows there, shares and narrower role scopes included (#5287). gRPC
   `ListSecrets` decides through `ListReadableSecrets` like HTTP, with no scope precondition
   for a human caller (#5288). A group-share bound degrades the list to `Truncated` rather
-  than refusing it; a cut list is a subset of the full one (#5289). Known, not covered:
-  expired secrets. Guard: `authz_list_vs_get_oracle_test.go`
+  than refusing it; a cut list is a subset of the full one (#5289). Known and tracked, not
+  covered: expired secrets (listed on HTTP and gRPC while GET refuses them: 409
+  `SecretExpired` / `FailedPrecondition`; behaviour pinned, not endorsed, by
+  `server/http/expired_secret_list_vs_get_test.go:TestExpiredSecret_ListedButNotReadable_HTTPAndGRPC`,
+  which goes red when either side changes). Guard: `authz_list_vs_get_oracle_test.go`
   (`TestListVsGet_OracleOverShareBatchWorld` over every listed row of the unscoped, scoped
   and bounded surfaces, `TestListVsGet_CheckerPlants` showing the checker fires) and its
   gRPC surface `server/grpc/services/authz_list_vs_get_grpc_test.go`

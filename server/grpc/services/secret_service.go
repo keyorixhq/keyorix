@@ -460,6 +460,9 @@ func (s *SecretGRPCService) ListSecrets(ctx context.Context, req *pb.ListSecrets
 			return nil, status.Error(codes.Unavailable, authorizeUnavailableMessage)
 		}
 		log.Printf("ListSecrets: %v", err)
+		if serr, ok := storageUnavailableStatus(err); ok {
+			return nil, serr
+		}
 		return nil, status.Error(codes.Internal, "failed to list secrets")
 	}
 	// enforceProjectMFA above no-ops for an unscoped or environment-only request, which

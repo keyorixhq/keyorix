@@ -68,6 +68,10 @@ type SecretFilter struct {
 	// ParentID, when set, restricts to secrets whose parent_id equals the given
 	// value. Use to list the direct children of a folder node.
 	ParentID *uint
+	// ParentIDs, when non-empty, restricts to secrets whose parent_id is any of the
+	// given values: the direct children of several folders in one query. ANDed with
+	// ParentID when both are set.
+	ParentIDs []uint
 	// Search, when set, restricts to secrets whose name contains the given
 	// substring (case-insensitive). Uses LOWER/LIKE so it works on both SQLite
 	// and PostgreSQL.
