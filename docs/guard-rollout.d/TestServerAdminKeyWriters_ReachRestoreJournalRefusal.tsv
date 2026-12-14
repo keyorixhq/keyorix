@@ -1,0 +1,1 @@
+TestServerAdminKeyWriters_ReachRestoreJournalRefusal	internal/encryptionops	#5523	new (KEY-LOCK-TAILS-1 item 4): the restore-journal key-writer guard over server/admin; report-only until its first green nightly on main

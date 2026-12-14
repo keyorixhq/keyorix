@@ -33,7 +33,10 @@ type options struct {
 // first write: `init` and `auth-encryption enable` without keys, whose key
 // creation (Service.Initialize) is itself the step that checks the passphrase
 // against existing keys. A wrong passphrase there is recorded as the event plus
-// its `_failed` row.
+// its `_failed` row. The same two re-check an interrupted restore's journal
+// under the exclusive key lock after the write, right before Initialize; it was
+// checked before the write as well, so only a restore that started in between
+// is recorded that way.
 func WithAuditFirst(write func() error) Option {
 	return func(o *options) { o.auditFirst = write }
 }

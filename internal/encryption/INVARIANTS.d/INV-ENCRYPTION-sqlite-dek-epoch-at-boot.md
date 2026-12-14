@@ -14,10 +14,12 @@
   consistent set, so the restored epoch always names the restored DEK. Why: fuzz-corpus#195 /
   KEYCOMMIT-2 item 4 (`wrapKey` is not key-committing, so one `dek.key` can open under two KEKs to
   two DEKs — on SQLite a populated database could boot under the second DEK, splitting rows across
-  two DEKs). Guard: `key_commitment_epoch_db_test.go:TestKeyCommitment_EpochGuard_SQLite` (never
+  two DEKs). That includes an older release's DEK rotation that crashed after its sweep with its pending DEK moved aside (`dek.key.unbound-pending-<UTC>`): its rows are under that DEK, so the start refuses, with or without an epoch row, and the refusal names the moved-aside file (`movedAsidePendingDEKHint`, KEY-LOCK-TAILS-1 item 3). Guard: `key_commitment_epoch_db_test.go:TestKeyCommitment_EpochGuard_SQLite` (never
   SKIPs — SQLite is the default backend), `dek_epoch_test.go:TestDEKEpoch_SQLiteBootSeedsAndRotationKeepsEpoch`,
-  `rotation_protocol_sqlite_start_test.go:TestStartDEKEpochGuard_SQLiteRecordsRotationProtocol`.
-  **Not covered**: the PostgreSQL watcher/fence runtime path ([[INV-ENCRYPTION-dek-epoch-cross-replica]],
+  `rotation_protocol_sqlite_start_test.go:TestStartDEKEpochGuard_SQLiteRecordsRotationProtocol`,
+  `rotation_marker_legacy_sqlite_epoch_test.go:TestDEKEpoch_SQLiteRefusesAMovedAsideLegacyRotation`.
+  **Not covered**: a database whose only encrypted rows are outside `secret_versions` and has no epoch row seeds under any DEK (the probe reads secret versions only; PostgreSQL alike).
+  Also not covered: the PostgreSQL watcher/fence runtime path ([[INV-ENCRYPTION-dek-epoch-cross-replica]],
   pg-gated tests); concurrent boots of one SQLite file (single node by construction — one process
   holds the database and `dek.lock`); a corrupted/garbage epoch row (treated as a plain mismatch,
   which refuses the boot — fail closed); the value-AEAD key commitment (this binds the DEK to the

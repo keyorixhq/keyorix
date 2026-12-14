@@ -65,7 +65,9 @@ Each file is mode 0600. No value is ever printed: the command prints the paths
 and the KEYORIX_*_FILE variables that read them, which every keyorix-server and
 keyorix command accepts in place of the value. An existing file is kept, never
 overwritten -- a new master passphrase would make every stored secret
-undecryptable -- so the command is safe to run again.
+undecryptable -- so the command is safe to run again. Only an empty file,
+which no reader accepts (an interrupted earlier run can leave one), is
+replaced.
 
 Back up master_password offline and away from keys/ and the database: losing
 it makes every stored secret undecryptable.`,
@@ -91,6 +93,11 @@ func runGenerateSecrets(cmd *cobra.Command, args []string) error {
 	for _, s := range installSecrets {
 		path := filepath.Join(generateSecretsDir, s.file)
 		absPath := filepath.Join(absDir, s.file)
+		if removed, err := removeEmptyLeftover(path); err != nil {
+			return err
+		} else if removed {
+			_, _ = fmt.Fprintf(out, "  replacing %s (empty: an interrupted earlier run left it)\n", absPath)
+		}
 		exists, err := fileExists(path)
 		if err != nil {
 			return fmt.Errorf("check %s: %w", absPath, err)
