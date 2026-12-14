@@ -140,8 +140,10 @@ func TestCommitOutcome_AuditedSecurityChangesAnswer503(t *testing.T) {
 		{"REST POST /api/v1/auth/mfa/disable", "mfa.disabled", 2, false},
 		{"REST POST /api/v1/auth/mfa/recovery-codes/regenerate", "mfa.recovery_codes_regenerated", 2, false},
 		{deletePasskeyOp().Key, "webauthn.credential_removed", 2, false},
-		{recoveryCodeDisableOp.Key, "mfa.disabled", 1, true},
-		{recoveryCodeRegenerateOp.Key, "mfa.recovery_codes_regenerated", 1, true},
+		// The mfa.reauth_verified row is written last in the same transaction
+		// (#4718), so the statement the commit fault lands on is LogAuditEvent#2.
+		{recoveryCodeDisableOp.Key, "mfa.disabled", 2, true},
+		{recoveryCodeRegenerateOp.Key, "mfa.recovery_codes_regenerated", 2, true},
 	}
 	w := buildReusableFaultWorld(t, nil)
 	pool := installIOFaultPool(t, w)
