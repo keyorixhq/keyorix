@@ -3301,8 +3301,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List shares created by the caller
-         * @description Return all secret shares that were created by the authenticated user.
+         * List the shares the caller received and owns
+         * @description One page of the shares the caller received and the shares the caller owns. Requires secrets.read at the global scope; a caller without it uses GET /api/v1/shares/owned. An unreadable secretId or an unknown recipientType is ignored. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated).
          */
         get: operations["listShares"];
         put?: never;
@@ -12623,14 +12623,19 @@ export interface operations {
     };
     listShares: {
         parameters: {
-            query?: never;
+            query?: {
+                secretId?: number;
+                recipientType?: "user" | "group";
+                page?: number;
+                pageSize?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope `{data, message}`. `data.shares` is the share records array. */
+            /** @description Envelope `{success, data}`. `data.data` is one page of shares; `data.total` counts every match. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12638,6 +12643,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
     };
