@@ -228,3 +228,50 @@ func TestListKVKeys_IsOneRequestAndNeverRecurses(t *testing.T) {
 		t.Errorf("ListKVKeys issued %d requests, want exactly 1 (it must not follow folder keys)", got)
 	}
 }
+
+// TestExistingCapsStayPinned pins the two caps that were already in place and are not part of
+// walkBound: the top-level secret count per mount and the KV leaf budget.
+func TestExistingCapsStayPinned(t *testing.T) {
+	t.Run("maxSecretsCountedPerMount", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString(`{"data":{"keys":[`)
+		for i := range maxSecretsCountedPerMount + 500 {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `"s%d"`, i)
+		}
+		b.WriteString(`]}}`)
+		c, _ := fakeServer(t, map[string]string{"/v1/secret/": b.String()})
+		n, truncated, err := countTopLevelSecrets(context.Background(), c, "secret/", "1")
+		if err != nil || !truncated || n != maxSecretsCountedPerMount {
+			t.Errorf("count=%d truncated=%v err=%v, want %d truncated", n, truncated, err, maxSecretsCountedPerMount)
+		}
+	})
+	t.Run("maxKVLeavesInspected", func(t *testing.T) {
+		var keys strings.Builder
+		for i := range maxKVLeavesInspected + 100 {
+			if i > 0 {
+				keys.WriteByte(',')
+			}
+			fmt.Fprintf(&keys, `"k%d"`, i)
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/v1/sys/mounts":
+				_, _ = w.Write([]byte(`{"data":{"secret/":{"type":"kv","options":{"version":"2"}}}}`))
+			case r.URL.Query().Get("list") == "true":
+				_, _ = w.Write([]byte(`{"data":{"keys":[` + keys.String() + `]}}`))
+			default:
+				_, _ = w.Write([]byte(`{"data":{"updated_time":"2099-01-01T00:00:00Z"}}`))
+			}
+		}))
+		t.Cleanup(srv.Close)
+		c := &Client{addr: srv.URL, token: "t", hc: srv.Client()}
+		res := checkSecretStaleness(context.Background(), c)
+		want := fmt.Sprintf("%d secrets inspected", maxKVLeavesInspected)
+		if res.Finding == nil || !strings.Contains(res.Finding.Evidence, want) || !strings.Contains(res.Finding.Evidence, "truncated at") {
+			t.Errorf("want a truncated finding with %q, got %+v", want, res)
+		}
+	})
+}
