@@ -72,10 +72,16 @@ func TestForEachGroupSharePage_StopsAtTheScanCapAndOnAStuckCursor(t *testing.T) 
 		}
 		return out
 	}
+	// The walk skips a group CountSharesByGroups reports empty, so the hooks that fake
+	// the pages report group 1 as holding shares.
+	nonEmpty := func(_ storage.Storage, _ context.Context, _ []uint, _ time.Time) (map[uint]int64, error) {
+		return map[uint]int64{1: groupSharePageRows}, nil
+	}
 	t.Run("endless full pages hit the scan cap", func(t *testing.T) {
 		c, _, _ := mustShare(t)
 		var next uint = 1
 		c.storage = hooked(c.storage, &storeHooks{
+			CountSharesByGroups: nonEmpty,
 			ListSharesByGroupsPage: func(_ storage.Storage, _ context.Context, _ []uint, _ uint, _ int, _ time.Time) ([]*models.ShareRecord, error) {
 				p := full(next)
 				next += uint(len(p))
@@ -90,6 +96,7 @@ func TestForEachGroupSharePage_StopsAtTheScanCapAndOnAStuckCursor(t *testing.T) 
 	t.Run("a page that does not advance is an error, not a loop", func(t *testing.T) {
 		c, _, _ := mustShare(t)
 		c.storage = hooked(c.storage, &storeHooks{
+			CountSharesByGroups: nonEmpty,
 			ListSharesByGroupsPage: func(_ storage.Storage, _ context.Context, _ []uint, _ uint, _ int, _ time.Time) ([]*models.ShareRecord, error) {
 				return full(1), nil
 			},
