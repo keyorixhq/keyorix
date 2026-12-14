@@ -172,7 +172,7 @@ func runMFAResetTwoAdmin(t *testing.T, serverBin, cliBin string, s *harness.Serv
 		t.Fatalf("alice's session from before the reset must be revoked: want 401, got %d: %s", gone.StatusCode, gone.Raw)
 	}
 	oldPw, _ := json.Marshal(map[string]string{"username": alice, "password": alicePw})
-	if resp, err := http.Post(s.BaseURL+"/auth/login", "application/json", strings.NewReader(string(oldPw))); err != nil { // #nosec G107 -- fixed test harness URL
+	if resp, err := journeyClient.Post(s.BaseURL+"/auth/login", "application/json", strings.NewReader(string(oldPw))); err != nil { // #nosec G107 -- fixed test harness URL
 		t.Fatalf("POST /auth/login with the old password: %v", err)
 	} else {
 		_ = resp.Body.Close()

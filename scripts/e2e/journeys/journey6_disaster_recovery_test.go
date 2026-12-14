@@ -565,7 +565,7 @@ func attemptBoot(t *testing.T, binary, dir string, env []string, port string) *h
 // (unlike harness.WaitHealthy), for a negative case that EXPECTS the server
 // never to become healthy.
 func waitHealthyBounded(s *harness.Server, seconds int) bool {
-	client := http.Client{}
+	client := http.Client{Timeout: 2 * time.Second} // one hung probe must not eat the whole bound
 	for i := 0; i < seconds*2; i++ {
 		resp, err := client.Get(s.BaseURL + "/health") // #nosec G107 -- fixed test harness URL
 		if err == nil {

@@ -2,6 +2,7 @@ package faultops
 
 import (
 	"testing"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"gorm.io/driver/sqlite"
@@ -314,5 +315,148 @@ func TestCanonicalRow_BreakGlassAndAccessReviewRoleNameStillCompared(t *testing.
 	}
 	if se.Tables["DynamicSecretLease"].Hash != sf.Tables["DynamicSecretLease"].Hash {
 		t.Fatalf("two DynamicSecretLease rows differing only in LeaseID/RoleName (both genuinely random per issue) hashed differently -- the type-scoped exemption regressed")
+	}
+}
+
+// TestCanonicalRow_CheckpointKeyMaterialIsPresenceOnly pins the narrow exemption added
+// for FAULTOPS-COVERAGE-1: a signed checkpoint's KeyVersion/Signature and the
+// high-water row that embeds them differ between two worlds that did the same thing,
+// so they are presence-only; every other column, and every other SystemMetadata
+// row, stays compared.
+func TestCanonicalRow_CheckpointKeyMaterialIsPresenceOnly(t *testing.T) {
+	snap := func(cp models.AuditCheckpoint, meta ...models.SystemMetadata) dbSnapshot {
+		t.Helper()
+		db := newSnapshotTestDB(t)
+		if err := db.Create(&cp).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range meta {
+			if err := db.Create(&m).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := snapshotDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	base := models.AuditCheckpoint{ChainedEvents: 3, HeadID: 3, KeyVersion: "ack-a", Signature: "sig-a"}
+	otherKey := models.AuditCheckpoint{ChainedEvents: 3, HeadID: 3, KeyVersion: "ack-b", Signature: "sig-b"}
+	hw := func(v string) models.SystemMetadata {
+		return models.SystemMetadata{Key: "audit_checkpoint_highwater", Value: v}
+	}
+	gen := func(v string) models.SystemMetadata {
+		return models.SystemMetadata{Key: "role_permissions_generation", Value: v}
+	}
+
+	a, b := snap(base, hw("v1-a")), snap(otherKey, hw("v1-b"))
+	if a.Hash != b.Hash {
+		t.Fatalf("checkpoints differing only in key material must compare equal; AuditCheckpoint %s vs %s, SystemMetadata %s vs %s",
+			a.Tables["AuditCheckpoint"].Hash, b.Tables["AuditCheckpoint"].Hash, a.Tables["SystemMetadata"].Hash, b.Tables["SystemMetadata"].Hash)
+	}
+
+	for name, other := range map[string]dbSnapshot{
+		"ChainedEvents":                  snap(models.AuditCheckpoint{ChainedEvents: 4, HeadID: 3, KeyVersion: "ack-a", Signature: "sig-a"}, hw("v1-a")),
+		"HeadID":                         snap(models.AuditCheckpoint{ChainedEvents: 3, HeadID: 4, KeyVersion: "ack-a", Signature: "sig-a"}, hw("v1-a")),
+		"no checkpoint signature at all": snap(models.AuditCheckpoint{ChainedEvents: 3, HeadID: 3, KeyVersion: "ack-a", Signature: ""}, hw("v1-a")),
+		"no high-water row":              snap(base),
+	} {
+		if other.Hash == snap(base, hw("v1-a")).Hash {
+			t.Errorf("a checkpoint differing in %s compared equal to the baseline: the exemption is too wide", name)
+		}
+	}
+
+	if snap(base, gen("60")).Hash == snap(base, gen("61")).Hash {
+		t.Errorf("SystemMetadata rows other than the checkpoint high-water must stay byte-compared")
+	}
+}
+
+// TestCanonicalRow_SSOLoginStateTokensArePresenceOnly proves the exemption for the
+// per-request random tokens of a stored login state (FAULTOPS-COVERAGE-1) is exactly
+// that wide: different State/Nonce/CodeVerifier values compare equal, but a missing
+// row, an empty verifier, another provider or another ReturnTo stay different.
+func TestCanonicalRow_SSOLoginStateTokensArePresenceOnly(t *testing.T) {
+	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	snap := func(rows ...models.SSOLoginState) dbSnapshot {
+		t.Helper()
+		db := newSnapshotTestDB(t)
+		for _, r := range rows {
+			r.ExpiresAt = exp
+			if err := db.Create(&r).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := snapshotDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	base := models.SSOLoginState{State: "s-a", Nonce: "n-a", CodeVerifier: "v-a", Provider: "p", ReturnTo: "/x"}
+	other := models.SSOLoginState{State: "s-b", Nonce: "n-b", CodeVerifier: "v-b", Provider: "p", ReturnTo: "/x"}
+	if snap(base).Hash != snap(other).Hash {
+		t.Fatalf("login states differing only in random tokens must compare equal")
+	}
+	want := snap(base).Hash
+	for name, s := range map[string]dbSnapshot{
+		"no row":            snap(),
+		"empty verifier":    snap(models.SSOLoginState{State: "s-a", Nonce: "n-a", Provider: "p", ReturnTo: "/x"}),
+		"another provider":  snap(models.SSOLoginState{State: "s-a", Nonce: "n-a", CodeVerifier: "v-a", Provider: "q", ReturnTo: "/x"}),
+		"another return_to": snap(models.SSOLoginState{State: "s-a", Nonce: "n-a", CodeVerifier: "v-a", Provider: "p", ReturnTo: "/y"}),
+	} {
+		if s.Hash == want {
+			t.Errorf("a login state with %s compared equal to the baseline: the exemption is too wide", name)
+		}
+	}
+}
+
+// TestCanonicalRow_WebAuthnSessionRandomFieldsArePresenceOnly proves the exemption for
+// the per-ceremony random fields of a WebAuthnSession (FAULTOPS-COVERAGE-1) is exactly
+// that wide: another token hash or challenge blob compares equal, but a missing row,
+// another purpose, another user or a missing kept slot stay different. (UsedAt is not
+// listed: timestamps are excluded by type for every table, which predates this.)
+func TestCanonicalRow_WebAuthnSessionRandomFieldsArePresenceOnly(t *testing.T) {
+	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	snap := func(rows ...models.WebAuthnSession) dbSnapshot {
+		t.Helper()
+		db := newSnapshotTestDB(t)
+		for _, r := range rows {
+			r.ExpiresAt = exp
+			if err := db.Create(&r).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := snapshotDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	slot, slot2 := uint(4), uint(9)
+	base := models.WebAuthnSession{UserID: 1, TokenHash: "h-a", Purpose: "login", Data: []byte(`{"challenge":"a"}`), LoginAttemptID: &slot}
+	other := models.WebAuthnSession{UserID: 1, TokenHash: "h-b", Purpose: "login", Data: []byte(`{"challenge":"b"}`), LoginAttemptID: &slot2}
+	if snap(base).Hash != snap(other).Hash {
+		t.Fatalf("sessions differing only in random token, challenge and slot id must compare equal")
+	}
+	want := snap(base).Hash
+	otherPurpose := base
+	otherPurpose.Purpose = "register"
+	otherUser := base
+	otherUser.UserID = 2
+	noSlot := base
+	noSlot.LoginAttemptID = nil
+	noData := base
+	noData.Data = nil
+	for name, s := range map[string]dbSnapshot{
+		"no row":          snap(),
+		"another purpose": snap(otherPurpose),
+		"another user":    snap(otherUser),
+		"no kept slot":    snap(noSlot),
+		"no ceremony":     snap(noData),
+	} {
+		if s.Hash == want {
+			t.Errorf("a session with %s compared equal to the baseline: the exemption is too wide", name)
+		}
 	}
 }

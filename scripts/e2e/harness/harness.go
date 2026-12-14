@@ -494,6 +494,7 @@ func startProcess(t *testing.T, s *Server) {
 	cmd.Env = env
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
+	closeFuzzFDsOnExec() // a fuzz worker's pipes must not follow the server into its own process
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start keyorix-server (%s): %v", s.Backend.Name, err)
 	}
@@ -523,6 +524,11 @@ var errHealthTimeout = errors.New("timed out waiting for /health")
 // it closes) would otherwise hang the one request past the intended 30s
 // budget instead of letting the loop's own deadline or s.exited check fire.
 var healthPollClient = &http.Client{Timeout: 2 * time.Second}
+
+// initClient sends POST /system/init. http.DefaultClient has no timeout, so a
+// server that died or wedged mid-request would hang the run; 60s is far above a
+// healthy init and only has to turn a hang into a failure.
+var initClient = &http.Client{Timeout: 60 * time.Second}
 
 // pollHealthOrBindFailure polls s.BaseURL/health until deadline. Returns nil
 // the moment a 200 response's instance_nonce matches s's own nonce (proof
@@ -694,7 +700,7 @@ func BootAndBootstrap(t *testing.T, binary, dir string, env []string, configPath
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Keyorix-Bootstrap-Token", bootstrapToken)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := initClient.Do(req)
 	if err != nil {
 		s.DumpLogAndFatal("POST /system/init failed: %v", err)
 	}

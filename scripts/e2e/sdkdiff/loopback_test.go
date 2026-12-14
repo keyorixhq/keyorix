@@ -64,7 +64,7 @@ func TestProxyRefusesNonLoopbackUpstream(t *testing.T) {
 	}
 	defer p.Close()
 	p.SetUpstream("http://203.0.113.5:80")
-	resp, err := http.Get("http://" + p.Addr() + "/api/v1/projects")
+	resp, err := loopbackClient.Get("http://" + p.Addr() + "/api/v1/projects")
 	if err != nil {
 		t.Fatal(err)
 	}

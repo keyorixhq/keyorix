@@ -1,0 +1,1 @@
+scripts/e2e/guards	none	-	issue #5302: test-only package: one source-scan guard (go/ast) that fails on an unbounded HTTP client under scripts/e2e and scripts/vault-migration-testbed, plus its allowlist; contains no non-test code and nothing imported by the production binaries	test-helper
