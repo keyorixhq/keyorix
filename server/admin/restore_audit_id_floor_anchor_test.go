@@ -48,18 +48,38 @@ func TestRestoredAuditIDFloor_OnlyASignedAnchorMovesTheID(t *testing.T) {
 		{"above MaxInt64 is ignored even signed", signedV2Anchor(1<<63, key), key, 0, 0},
 		{"malformed value is ignored", "v2\x1fnot-a-number", key, 5, 5},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	// The same table runs on both backends (PG-PROOF-PILOT-1): the anchor
+	// read is raw SQL, and the restore reads it from whichever database holds
+	// the archive. The Postgres half is skipped without KEYORIX_TEST_PG_DSN.
+	backends := []struct {
+		name string
+		open func(t *testing.T) *gorm.DB
+	}{
+		{"sqlite", func(t *testing.T) *gorm.DB {
 			db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "floor.db")), &gorm.Config{})
 			require.NoError(t, err)
 			t.Cleanup(func() { closeGormDB(db) })
+			return db
+		}},
+		{"postgres", func(t *testing.T) *gorm.DB {
+			return pgAdminRawOpen(t, pgAdminIsolatedDatabaseDSN(t, pgAdminTestDSN(t)))
+		}},
+	}
+	for _, be := range backends {
+		t.Run(be.name, func(t *testing.T) {
+			db := be.open(t)
 			require.NoError(t, db.Exec("CREATE TABLE system_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)").Error)
-			if tc.anchor != "" {
-				require.NoError(t, db.Exec("INSERT INTO system_metadata (key, value) VALUES (?, ?)", auditRetentionAnchorMetadataKey, tc.anchor).Error)
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					require.NoError(t, db.Exec("DELETE FROM system_metadata").Error)
+					if tc.anchor != "" {
+						require.NoError(t, db.Exec("INSERT INTO system_metadata (key, value) VALUES (?, ?)", auditRetentionAnchorMetadataKey, tc.anchor).Error)
+					}
+					got, err := restoredAuditIDFloor(db, tc.override, tc.key)
+					require.NoError(t, err)
+					require.Equal(t, tc.want, got)
+				})
 			}
-			got, err := restoredAuditIDFloor(db, tc.override, tc.key)
-			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
 		})
 	}
 }

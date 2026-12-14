@@ -699,6 +699,30 @@ Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing i
 | `recover-admin.sh` (j5, with refusals and the confined setup session) | `RECOVER ADMIN DRILL PASSED` |
 | `accept-loss.sh` (deleted row, plan, seal, `rotate-kek` carry-over, resume; at that commit step 6 was `SKIP postgres`, no host witness file; superseded by the nine-step run in 5.5) | `ACCEPT-LOSS DRILL PASSED` |
 
+## Pilot-critical test proofs with a PostgreSQL run
+
+Go tests whose earlier proof was SQLite only, now run against a real PostgreSQL server (one database per
+package, `-p 1 -parallel 1`, `KEYORIX_TEST_PG_DSN` from the environment). "Both" means the test body runs as a
+`sqlite` and a `postgres` subtest. Package-level results are in the PR that added this section.
+
+| Proof | Package | Backends |
+|---|---|---|
+| Offline admin commands refuse and change nothing while the audit write fails: `TestPerformRecoverAdmin_AuditOutage_GrantsNothing`, `TestRotateRecoveryKey_AuditOutage_StoresNothing`, `TestAdminBackup_AuditOutage_NoArchive`, `TestExportCheckpointKey_AuditOutage_WritesNoFile` | `server/admin` | both |
+| `TestBootstrapSystem_AuditOutage_InitializesNothing` | `internal/core` | both |
+| Epoch 14 (`groups.scim_managed`): `TestSchemaEpoch_Postgres_Epoch13UpgradesToCurrent_GroupsStayNative` (a recorded epoch-13 database upgrades; a group made before is native), `TestGroupSCIMManaged_UpgradeLeavesEveryGroupNative_Postgres` | `internal/storage` | PostgreSQL |
+| Legacy service-account marker `service_accounts_purge_v1`: `TestLegacyServiceAccountsState_PostgresUpgradePaths`, `TestLegacyServiceAccountsState_DirectPostgres` | `internal/storage` | PostgreSQL |
+| SCIM group ownership over HTTP (native groups answer like a missing id): `TestSCIM_GroupOwnershipMatrix` | `server/http/handlers` | both |
+| SCIM group core operations and the last-admin guards: `TestSCIMGroup*` | `internal/core` | both (the error-typing tests use fault injection and stay SQLite) |
+| The audit id floor after a restore: `TestAdminRestore_EmptiedAuditTableWithAnchor_FloorsSequence_Postgres`, `TestRestoredAuditIDFloor_OnlyASignedAnchorMovesTheID` (its edge table now also runs on PostgreSQL), `TestRaisePostgresAuditIDFloor_AnchorRowIDIsTheNextID` | `server/admin` | PostgreSQL / both |
+| Storage capacity refusal by a real server (a `NOSUPERUSER` role with a connection limit): `TestCapacityConnector_RealServerRefusal` | `internal/storage` | PostgreSQL |
+| Audit lock order and checkpoint atomicity: `TestDirectAppend_PostgresTwoAppendsPerTxDoNotDeadlock`, `TestConcurrency_WithAuditCheckpointLock_MultiInstancePostgres_ExactlyOneRunsAtOnce`, `TestAuditCheckpoint_RowAndHighWaterCommitTogether`, `TestAuditHighWaterCAS_*`, `TestAuditCheckpointLaunder_*_Postgres` | `internal/storage/store`, `internal/core` | PostgreSQL / both |
+
+Not a PostgreSQL proof, although they run beside it: `TestCheckRollbackProtection_OverrideFloorNeverBelowDestination`
+and `TestLoadConfigForRestore_ShippedComposeConfigOnWipedVolumes` read no database, and
+`TestAuthKeyWriters_RefuseOnInterruptedRestoreJournal` and the #5565 refusal-before-database test
+(`TestKeyWriters_RefusedBeforeOpeningTheDatabase`) refuse before any database is opened, so their result does not
+depend on the backend.
+
 ## Still pending (not proven here)
 
 Proven on the e2e VM since the first version of this page, in section 6: TLS `verify-full` to the bundled
