@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -115,8 +116,7 @@ func scanRawPathFileOps(fset *token.FileSet, f *ast.File, rel string) []rawPathF
 		}
 		tainted := map[string]bool{}
 		resolves := false
-		var taintedExpr func(e ast.Expr) bool
-		taintedExpr = func(e ast.Expr) bool {
+		taintedExpr := func(e ast.Expr) bool {
 			found := false
 			ast.Inspect(e, func(n ast.Node) bool {
 				switch x := n.(type) {
@@ -149,12 +149,9 @@ func scanRawPathFileOps(fset *token.FileSet, f *ast.File, rel string) []rawPathF
 					if len(rhs) == len(lhs) {
 						src = rhs[i : i+1]
 					}
-					for _, r := range src {
-						if taintedExpr(r) {
-							tainted[id.Name] = true
-							changed = true
-							break
-						}
+					if slices.ContainsFunc(src, taintedExpr) {
+						tainted[id.Name] = true
+						changed = true
 					}
 				}
 			}
@@ -193,11 +190,8 @@ func scanRawPathFileOps(fset *token.FileSet, f *ast.File, rel string) []rawPathF
 			if !rawPathSinks[name] && !rawPathCopyHelper.MatchString(name[strings.LastIndex(name, ".")+1:]) {
 				return true
 			}
-			for _, a := range call.Args {
-				if taintedExpr(a) {
-					out = append(out, rawPathFinding{File: rel, Func: fd.Name.Name, Line: fset.Position(call.Pos()).Line, Sink: name})
-					break
-				}
+			if slices.ContainsFunc(call.Args, taintedExpr) {
+				out = append(out, rawPathFinding{File: rel, Func: fd.Name.Name, Line: fset.Position(call.Pos()).Line, Sink: name})
 			}
 			return true
 		})
@@ -330,5 +324,27 @@ func other(p string) error { _, err := os.Stat(p); return err }`
 		if got := scanRawPathSource(t, "p.go", c.src); len(got) != c.want {
 			t.Errorf("%s: %d findings, want %d: %+v", name, len(got), c.want, got)
 		}
+	}
+}
+
+// TestRawPathAllowanceRegistry: a row needs a reason and a unique key.
+func TestRawPathAllowanceRegistry(t *testing.T) {
+	saved := rawPathAllowed
+	rawPathAllowed = map[string]string{}
+	t.Cleanup(func() { rawPathAllowed = saved })
+
+	registerRawPathAllowance("a.go:f", "reason")
+	for name, fn := range map[string]func(){
+		"empty reason": func() { registerRawPathAllowance("b.go:g", "  ") },
+		"duplicate":    func() { registerRawPathAllowance("a.go:f", "again") },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: want a panic", name)
+				}
+			}()
+			fn()
+		}()
 	}
 }
