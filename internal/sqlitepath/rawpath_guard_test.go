@@ -1,0 +1,334 @@
+package sqlitepath_test
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/guardrules"
+	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
+)
+
+// The family this guard stops: storage.database.path may carry a SQLite URI or
+// DSN suffix ("file:/data/k.db?_pragma=..."), and the server opens the file
+// sqlitepath.DatabaseFile names. A caller that stats, opens, reads or copies
+// the RAW string finds NotExist for a live database and acts on that (SQLITE-
+// PATH-FAMILY-1: upgrade grace reported a live database as a fresh install,
+// the backup free-space precheck was skipped, the startup permission check
+// waved a world-readable database through as "first boot").
+//
+// What it checks (static, per function, non-test files of the whole repo): a
+// function that passes an expression reading a `.Database.Path` selector, or a
+// local variable assigned from one, to os.Stat/Lstat/Open/OpenFile/ReadFile/
+// Create, secretenv.OpenRegular(Named) or a copy...File helper, and that never
+// calls sqlitepath.DatabaseFile, is a finding. A new finding is either fixed
+// (resolve the path first) or listed with a reason in its own
+// rawpath_allow_<slug>_test.go file (registerRawPathAllowance), never by
+// appending to the table.
+//
+// What it does NOT check: a path handed to another function (a callee that
+// takes dbPath as a parameter is not followed), a function that calls
+// DatabaseFile on one path and stats another, directory derivations
+// (filepath.Dir of the raw string), and any path read from a variable that
+// does not come from a `.Database.Path` selector in the same function.
+// Those stay with the per-site tests of each fixed caller.
+
+type rawPathFinding struct {
+	File, Func string
+	Line       int
+	Sink       string
+}
+
+func (f rawPathFinding) key() string { return f.File + ":" + f.Func }
+
+var rawPathSinks = map[string]bool{
+	"os.Stat": true, "os.Lstat": true, "os.Open": true, "os.OpenFile": true, "os.ReadFile": true, "os.Create": true,
+	"secretenv.OpenRegular": true, "secretenv.OpenRegularNamed": true,
+}
+
+// rawPathResolvers are functions other than sqlitepath.DatabaseFile that
+// return what it returns (the guard checks each one calls it).
+var rawPathResolvers = map[string]bool{"localStorageDBFile": true}
+
+// databaseFileCallers is filled by the scan: every function that calls
+// sqlitepath.DatabaseFile.
+var databaseFileCallers = map[string]bool{}
+
+func isRawPathResolver(call *ast.CallExpr) bool {
+	name := callName(call)
+	return name == "sqlitepath.DatabaseFile" || rawPathResolvers[name]
+}
+
+var rawPathCopyHelper = regexp.MustCompile(`(?i)^copy\w*file\w*$`)
+
+// rawPathAllowed is filled from init() in rawpath_allow_<slug>_test.go files
+// (key "<repo-relative file>:<function>" -> reason). It is empty on purpose.
+var rawPathAllowed = map[string]string{}
+
+func registerRawPathAllowance(key, reason string) {
+	if strings.TrimSpace(reason) == "" {
+		panic("rawpath allowance " + key + " has no reason")
+	}
+	if _, dup := rawPathAllowed[key]; dup {
+		panic("duplicate rawpath allowance " + key)
+	}
+	rawPathAllowed[key] = reason
+}
+
+func isDatabasePathSelector(e ast.Expr) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Path" {
+		return false
+	}
+	inner, ok := sel.X.(*ast.SelectorExpr)
+	return ok && inner.Sel.Name == "Database"
+}
+
+func callName(call *ast.CallExpr) string {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return fn.Name
+	case *ast.SelectorExpr:
+		if x, ok := fn.X.(*ast.Ident); ok {
+			return x.Name + "." + fn.Sel.Name
+		}
+		return fn.Sel.Name
+	}
+	return ""
+}
+
+// scanRawPathFileOps returns the findings of one parsed file.
+func scanRawPathFileOps(fset *token.FileSet, f *ast.File, rel string) []rawPathFinding {
+	var out []rawPathFinding
+	for _, decl := range f.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		tainted := map[string]bool{}
+		resolves := false
+		var taintedExpr func(e ast.Expr) bool
+		taintedExpr = func(e ast.Expr) bool {
+			found := false
+			ast.Inspect(e, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CallExpr:
+					if isRawPathResolver(x) {
+						return false // the resolved value is the real file
+					}
+				case *ast.SelectorExpr:
+					if isDatabasePathSelector(x) {
+						found = true
+					}
+				case *ast.Ident:
+					if tainted[x.Name] {
+						found = true
+					}
+				}
+				return !found
+			})
+			return found
+		}
+		for changed := true; changed; {
+			changed = false
+			mark := func(lhs []ast.Expr, rhs []ast.Expr) {
+				for i, l := range lhs {
+					id, ok := l.(*ast.Ident)
+					if !ok || id.Name == "_" || tainted[id.Name] {
+						continue
+					}
+					src := rhs
+					if len(rhs) == len(lhs) {
+						src = rhs[i : i+1]
+					}
+					for _, r := range src {
+						if taintedExpr(r) {
+							tainted[id.Name] = true
+							changed = true
+							break
+						}
+					}
+				}
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.AssignStmt:
+					mark(x.Lhs, x.Rhs)
+				case *ast.ValueSpec:
+					lhs := make([]ast.Expr, len(x.Names))
+					for i, nm := range x.Names {
+						lhs[i] = nm
+					}
+					mark(lhs, x.Values)
+				}
+				return true
+			})
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && isRawPathResolver(call) {
+				resolves = true
+				if callName(call) == "sqlitepath.DatabaseFile" {
+					databaseFileCallers[fd.Name.Name] = true
+				}
+			}
+			return true
+		})
+		if resolves {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name := callName(call)
+			if !rawPathSinks[name] && !rawPathCopyHelper.MatchString(name[strings.LastIndex(name, ".")+1:]) {
+				return true
+			}
+			for _, a := range call.Args {
+				if taintedExpr(a) {
+					out = append(out, rawPathFinding{File: rel, Func: fd.Name.Name, Line: fset.Position(call.Pos()).Line, Sink: name})
+					break
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func scanRawPathSource(t *testing.T, name, src string) []rawPathFinding {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, name, src, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	return scanRawPathFileOps(fset, f, name)
+}
+
+func scanRepoForRawPathFileOps(t *testing.T) []rawPathFinding {
+	t.Helper()
+	root := srcpath.RepoRoot()
+	var out []rawPathFinding
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch name := d.Name(); {
+			case path == root:
+			case strings.HasPrefix(name, "."), name == "node_modules", name == "vendor", name == "tmp", name == "testdata":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(path) // #nosec G304 -- walking the repository's own tree
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", rel, err)
+		}
+		out = append(out, scanRawPathFileOps(fset, f, filepath.ToSlash(rel))...)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].key() < out[j].key() })
+	return out
+}
+
+// TestNoRawDatabasePathReachesAFileOperation is the family guard (see the
+// comment at the top of this file). Every finding must be fixed or allowed
+// with a reason; an allowance that no longer matches a finding is stale.
+func TestNoRawDatabasePathReachesAFileOperation(t *testing.T) {
+	g := guardrules.Rollout(t)
+	matched := map[string]bool{}
+	findings := scanRepoForRawPathFileOps(t)
+	for name := range rawPathResolvers {
+		if !databaseFileCallers[name] {
+			g.Errorf("resolver %q is listed in rawPathResolvers but no function of that name calls sqlitepath.DatabaseFile", name)
+		}
+	}
+	for _, f := range findings {
+		if _, ok := rawPathAllowed[f.key()]; ok {
+			matched[f.key()] = true
+			continue
+		}
+		g.Errorf("%s:%d: %s passes a storage.database.path value to %s without sqlitepath.DatabaseFile: a DSN suffix or file: URI "+
+			"stats as NotExist and the caller treats a live database as absent. Resolve the path first, or add rawpath_allow_<slug>_test.go "+
+			"in internal/sqlitepath with the reason", f.File, f.Line, f.Func, f.Sink)
+	}
+	for key, reason := range rawPathAllowed {
+		if !matched[key] {
+			g.Errorf("stale rawpath allowance %q (%s): no finding matches it any more; delete its file", key, reason)
+		}
+	}
+}
+
+// The scanner itself, on copies of real sites: the pre-fix upgradegrace.Inspect
+// must be a finding, its fixed form and the other idioms must not.
+func TestRawPathScanner(t *testing.T) {
+	preFix := `package p
+func Inspect(cfg *config.Config) State {
+	if _, err := os.Stat(cfg.Storage.Database.Path); errors.Is(err, os.ErrNotExist) {
+		return State{Fresh: true}
+	}
+	return State{}
+}`
+	viaLocal := `package p
+func preflight(cfg *config.Config) error {
+	dbPath := cfg.Storage.Database.Path
+	if dbPath == "" {
+		dbPath = "./secrets.db"
+	}
+	info, err := os.Stat(filepath.Clean(dbPath))
+	_ = info
+	return err
+}`
+	copyHelper := `package p
+func snapshot(cfg *config.Config, dst string) error {
+	return copyFile(cfg.Storage.Database.Path, dst)
+}`
+	fixed := `package p
+func Inspect(cfg *config.Config) State {
+	file, isRealFile := sqlitepath.DatabaseFile(cfg.Storage.Database.Path)
+	if !isRealFile {
+		return State{Fresh: true}
+	}
+	if _, err := os.Stat(file); err != nil {
+		return State{Fresh: true}
+	}
+	return State{}
+}`
+	displayOnly := `package p
+func show(cfg *config.Config) string {
+	return filepath.Base(cfg.Storage.Database.Path)
+}
+func other(p string) error { _, err := os.Stat(p); return err }`
+
+	for name, c := range map[string]struct {
+		src  string
+		want int
+	}{"pre-fix site": {preFix, 1}, "via a local": {viaLocal, 1}, "copy helper": {copyHelper, 1}, "fixed": {fixed, 0}, "display only": {displayOnly, 0}} {
+		if got := scanRawPathSource(t, "p.go", c.src); len(got) != c.want {
+			t.Errorf("%s: %d findings, want %d: %+v", name, len(got), c.want, got)
+		}
+	}
+}
