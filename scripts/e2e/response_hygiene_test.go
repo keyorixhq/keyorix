@@ -21,7 +21,7 @@ func TestResponseHygiene_SQLite(t *testing.T) {
 	serverBin, _ := harness.BuildBinaries(t)
 	srv := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite", NoMFAReason: "no login needed: only unauthenticated error responses are checked"})
 	t.Cleanup(srv.Close)
-	client := &http.Client{}
+	client := &http.Client{Timeout: httpTimeout}
 
 	for _, tc := range []struct {
 		method, path string

@@ -277,7 +277,7 @@ func startKeycloakContainer(t *testing.T) (addr string, cleanup func()) {
 	deadline := time.Now().Add(60 * time.Second) // Keycloak's own startup is slower than Vault's
 	healthy := false
 	for time.Now().Before(deadline) {
-		resp, herr := http.Get(addr + "/realms/master") // #nosec G107 -- fixed localhost test URL, port from docker's own output
+		resp, herr := journeyClient.Get(addr + "/realms/master") // #nosec G107 -- fixed localhost test URL, port from docker's own output
 		if herr == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -305,7 +305,7 @@ func keycloakAdminToken(t *testing.T, addr string) string {
 		"password":   {n5KCAdminPass},
 		"grant_type": {"password"},
 	}
-	resp, err := http.PostForm(addr+"/realms/master/protocol/openid-connect/token", form) // #nosec G107 -- fixed localhost test URL
+	resp, err := journeyClient.PostForm(addr+"/realms/master/protocol/openid-connect/token", form) // #nosec G107 -- fixed localhost test URL
 	if err != nil {
 		t.Fatalf("keycloak admin token: %v", err)
 	}
@@ -341,7 +341,7 @@ func kcAdminCall(t *testing.T, method, addr, kcToken, path string, body interfac
 	}
 	req.Header.Set("Authorization", "Bearer "+kcToken)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := journeyClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -618,7 +618,8 @@ var kcLoginFormActionRe = regexp.MustCompile(`action="([^"]*)"`)
 // obtainSSOCallbackURL/completeSSOLogin and the negative-case tests below.
 func ssoClient(jar *cookiejar.Jar) *http.Client {
 	return &http.Client{
-		Jar: jar,
+		Jar:     jar,
+		Timeout: journeyClient.Timeout,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -765,7 +766,7 @@ func ssoPostWithStaleSession(t *testing.T, s *harness.Server, sessionValue, csrf
 	req.AddCookie(&http.Cookie{Name: "kx_session", Value: sessionValue})
 	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrfValue})
 	req.Header.Set("X-CSRF-Token", csrfValue)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := journeyClient.Do(req)
 	if err != nil {
 		t.Fatalf("POST %s: %v", path, err)
 	}
@@ -784,7 +785,7 @@ func getWithStaleSession(t *testing.T, s *harness.Server, sessionValue, path str
 		t.Fatalf("build request %s: %v", path, err)
 	}
 	req.AddCookie(&http.Cookie{Name: "kx_session", Value: sessionValue})
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := journeyClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}
@@ -797,7 +798,7 @@ func getWithStaleSession(t *testing.T, s *harness.Server, sessionValue, path str
 // cookie completeSSOLogin's flow produced, not a bearer token.
 func ssoPost(t *testing.T, s *harness.Server, jar *cookiejar.Jar, path string, body interface{}) int {
 	t.Helper()
-	client := &http.Client{Jar: jar}
+	client := &http.Client{Jar: jar, Timeout: journeyClient.Timeout}
 	var reader *bytes.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
