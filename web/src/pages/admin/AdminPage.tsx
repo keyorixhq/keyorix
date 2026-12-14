@@ -1265,6 +1265,7 @@ export const AdminPage: React.FC = () => {
                         .map((r: { id: number }) => r.id)
                         .filter(
                             (id: number) =>
+                                !narrowOnlyIds.has(id) &&
                                 !isProjectHeldWideRole(
                                     rolesById.get(id),
                                     projectHeldNames,
@@ -1300,7 +1301,9 @@ export const AdminPage: React.FC = () => {
                 )
                 .map((r) => r.id as number)
         );
-        const roleIds = Array.from(selectedRoleIds).filter((id) => !projectOnlyIds.has(id));
+        // narrowOnlyIds is keyed by the grant's role id, so it holds even when the role is
+        // missing from a stale catalogue.
+        const roleIds = Array.from(selectedRoleIds).filter((id) => !projectOnlyIds.has(id) && !narrowOnlyIds.has(id));
         if (roleIds.length === 0) {
             setFormError('User must have at least one role');
             return;

@@ -1300,7 +1300,7 @@ describe('AdminPage — roles', () => {
                 );
             });
 
-            it('keeps a project-scoped grant narrow when the memberships do not list the role (group-derived)', async () => {
+            it('keeps a project-scoped grant narrow when the memberships do not list the role (direct project grant)', async () => {
                 useAdminRoles.mockReturnValue({ data: roles });
                 useUserRoles.mockReturnValue({
                     data: [
@@ -1316,6 +1316,27 @@ describe('AdminPage — roles', () => {
                 const box = await screen.findByRole('checkbox', { name: /admin/i });
                 expect(box).not.toBeChecked();
                 expect(box).toBeDisabled();
+                fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+                await waitFor(() =>
+                    expect(updateRolesMutate).toHaveBeenCalledWith({ userId: 1, roleIds: [1] }, expect.anything())
+                );
+            });
+
+            it('does not send a narrow-only role that is missing from the role catalogue', async () => {
+                useAdminRoles.mockReturnValue({ data: roles });
+                useUserRoles.mockReturnValue({
+                    data: [
+                        { id: 1, project_id: 0, environment_id: 0 },
+                        { id: 9, project_id: 0, environment_id: 5 },
+                    ],
+                    isLoading: false,
+                });
+                useUserMemberships.mockReturnValue({ data: [], isLoading: false, isError: false });
+                render(<AdminPage />);
+                fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+                await screen.findByRole('checkbox', { name: /admin/i });
                 fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
 
                 await waitFor(() =>
