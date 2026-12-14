@@ -833,7 +833,7 @@ func (c *KeyorixCore) forEachGroupSharePage(ctx context.Context, groupIDs []uint
 // A share written between the count and the walk is still walked if its group is (the
 // walk pages to the end); one to a group counted empty is not, as if the list had been
 // read a moment earlier.
-func (c *KeyorixCore) groupShareWalkBatches(ctx context.Context, groupIDs []uint, now time.Time) ([][]uint, error) {
+func (c *KeyorixCore) groupShareWalkBatches(ctx context.Context, groupIDs []uint, now time.Time) ([][]uint, error) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- groupIDs are the caller's own live group memberships (ListUserLiveGroupMemberships), not a client-supplied array; the counts are one batched query per listBatchSize groups, not one per item
 	counts := make(map[uint]int64, len(groupIDs))
 	for start := 0; start < len(groupIDs); start += listBatchSize {
 		m, err := c.storage.CountSharesByGroups(ctx, groupIDs[start:min(start+listBatchSize, len(groupIDs))], now)
