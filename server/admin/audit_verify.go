@@ -500,11 +500,7 @@ func verifyAuditWitnessPath(cfg *config.Config) string {
 	}
 	switch cfg.Storage.Type {
 	case "local", "sqlite": // as wire_audit.go sets the server's witness path
-		dbPath := cfg.Storage.Database.Path
-		if dbPath == "" {
-			dbPath = "./secrets.db"
-		}
-		return auditverify.WitnessPath(dbPath)
+		return witnessPathForDatabase(cfg.Storage.Database.Path)
 	}
 	return ""
 }
