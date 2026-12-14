@@ -108,7 +108,7 @@ func j24Walk(t *testing.T, serverBin, cliBin, pgBase string) {
 	in.start(true)
 	t.Cleanup(in.stop)
 
-	if resp, err := http.Get(strings.Replace(in.url, "https://", "http://", 1) + "/health"); err == nil { // #nosec G107 -- fixed localhost test URL
+	if resp, err := journeyClient.Get(strings.Replace(in.url, "https://", "http://", 1) + "/health"); err == nil { // #nosec G107 -- fixed localhost test URL
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
 			t.Fatalf("plain HTTP /health answered 200 on a TLS-only server")

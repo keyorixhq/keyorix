@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -42,10 +43,15 @@ const maxRespBytes = 16 << 20
 // adminLogin performs POST /auth/login and returns the bearer token --
 // journeys use this once, right after boot, to get an authenticated session
 // for every admin-performed setup step (REST lookups and CLI env alike).
+// journeyClient is the client of every plain HTTP call in this package.
+// http.DefaultClient has no timeout, so a server that died or wedged mid-request
+// hung the run instead of failing the journey; 60s is far above a healthy call.
+var journeyClient = &http.Client{Timeout: 60 * time.Second}
+
 func adminLogin(t *testing.T, s *harness.Server, username, password string) string {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
-	resp, err := http.Post(s.BaseURL+"/auth/login", "application/json", bytes.NewReader(body)) // #nosec G107 -- fixed test harness URL
+	resp, err := journeyClient.Post(s.BaseURL+"/auth/login", "application/json", bytes.NewReader(body)) // #nosec G107 -- fixed test harness URL
 	if err != nil {
 		s.DumpLogAndFatal("POST /auth/login: %v", err)
 	}
@@ -102,7 +108,7 @@ func restCall(t *testing.T, s *harness.Server, token, method, path string, body 
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := journeyClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: request failed: %v", method, path, err)
 	}
