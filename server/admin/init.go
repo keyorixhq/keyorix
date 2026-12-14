@@ -10,6 +10,7 @@ import (
 	"github.com/keyorixhq/keyorix/configs"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -428,7 +429,16 @@ func initializeAdminDatabase(cfg *config.Config) error {
 		fmt.Printf("Database: storage.type is %q, no local database file to create (run 'keyorix-server admin migrate' to create the schema)\n", cfg.Storage.Type)
 		return nil
 	}
-	dbPath := filepath.Clean(cfg.Storage.Database.Path)
+	// Create the file the server opens: a DSN suffix or "file:" URI names it,
+	// and creating the raw string left a stray file beside the real database.
+	rawDBPath := cfg.Storage.Database.Path
+	if file, isRealFile := sqlitepath.DatabaseFile(rawDBPath); isRealFile {
+		rawDBPath = file
+	} else if rawDBPath != "" {
+		fmt.Printf("Database: SQLite (storage.type %q), storage.database.path %q is in-memory, no database file to create (run 'keyorix-server admin migrate' to create the schema)\n", cfg.Storage.Type, rawDBPath)
+		return nil
+	}
+	dbPath := filepath.Clean(rawDBPath)
 	if strings.Contains(dbPath, "..") {
 		return fmt.Errorf("invalid path for database: %s", dbPath)
 	}

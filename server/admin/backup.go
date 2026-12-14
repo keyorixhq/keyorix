@@ -41,6 +41,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/serverguard"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/spf13/cobra"
@@ -680,7 +681,13 @@ func preflightBackupFreeSpace(cfg *config.Config) error {
 	if dbPath == "" {
 		dbPath = "./secrets.db"
 	}
-	info, statErr := os.Stat(dbPath)
+	// The file the server opens: a DSN suffix or "file:" URI names it, and a
+	// raw stat of that string failed and skipped this check.
+	dbFile, isRealFile := sqlitepath.DatabaseFile(dbPath)
+	if !isRealFile {
+		return nil // in-memory: nothing on disk to size
+	}
+	info, statErr := os.Stat(dbFile)
 	if statErr != nil {
 		return nil // a not-yet-existing source database has nothing to estimate from; migrateDatabase will fail loudly on its own if that's wrong
 	}
