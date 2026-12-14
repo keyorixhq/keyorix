@@ -860,10 +860,7 @@ func (c *KeyorixCore) commitAuditCheckpoint(ctx context.Context, cp *models.Audi
 	val := auditHighWaterValueSealed(cp, bind, sig)
 	var bumpTo int64
 	var wrote bool
-	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
-		if err := tx.CreateAuditCheckpoint(ctx, cp); err != nil {
-			return fmt.Errorf("failed to write audit checkpoint: %w", err)
-		}
+	if err := c.writeAuditCheckpointWithMark(ctx, cp, func(tx storage.Storage) error {
 		var err error
 		bumpTo, wrote, err = c.casAuditHighWaterOn(ctx, tx, cp, val)
 		if err != nil {
@@ -871,7 +868,6 @@ func (c *KeyorixCore) commitAuditCheckpoint(ctx context.Context, cp *models.Audi
 		}
 		return nil
 	}); err != nil {
-		cp.ID = 0 // rolled back: no row carries this id
 		return err
 	}
 	c.settleAuditHighWater(ctx, cp, bind, val, bumpTo, wrote)
@@ -880,6 +876,27 @@ func (c *KeyorixCore) commitAuditCheckpoint(ctx context.Context, cp *models.Audi
 	// ADR-127 A1.2: publish after the commit and after the mark's
 	// compare-and-set, still inside the lock.
 	c.publishAuditAnchor(ctx, cp)
+	return nil
+}
+
+// writeAuditCheckpointWithMark writes the row cp and runs writeMark through the
+// same transaction: both commit or neither does, and cp.ID is cleared when the
+// transaction fails (no row carries it). The checkpoint writers
+// (commitAuditCheckpoint) and the accept-loss/repair re-seal
+// (resealAuditCheckpoint) write their row and their mark only through it.
+// writeMark must use tx, never c.storage. Anything outside the database (the
+// in-memory watermark, the witness file, the external anchor, the anchor
+// publication) belongs after it returns.
+func (c *KeyorixCore) writeAuditCheckpointWithMark(ctx context.Context, cp *models.AuditCheckpoint, writeMark func(tx storage.Storage) error) error {
+	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		if err := tx.CreateAuditCheckpoint(ctx, cp); err != nil {
+			return fmt.Errorf("failed to write audit checkpoint: %w", err)
+		}
+		return writeMark(tx)
+	}); err != nil {
+		cp.ID = 0 // rolled back: no row carries this id
+		return err
+	}
 	return nil
 }
 

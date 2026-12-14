@@ -88,8 +88,13 @@ func TestOsExec_CaptureSinkIsSafeForConcurrentWriters(t *testing.T) {
 
 	osExec(w, httptest.NewRequest(http.MethodGet, "/concurrent", nil))
 
+	// Count only this test's own lines: the sink is the process-wide logger, so a stray
+	// line from a goroutine an earlier test left behind can land in it too, and an
+	// exact count of every newline would flake on that line, not on a lost write.
 	want := (background + 1) * perWriter
-	if got := strings.Count(osLastServerLog, "\n"); got != want {
+	got := strings.Count(osLastServerLog, "background flush line\n") +
+		strings.Count(osLastServerLog, "direct access log line\n")
+	if got != want {
 		t.Fatalf("captured %d log lines, want %d: concurrent writes to the capture sink were lost", got, want)
 	}
 }
