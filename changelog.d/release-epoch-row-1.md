@@ -1,0 +1,2 @@
+### Documentation
+- **Upgrade and rollback guide: the epoch table's `main` row now says schema epoch 14.** It still said 12 after the epoch was bumped, which turned `scripts/release/check-release-numbers.sh` red. `go test ./scripts/release/...` now runs that check and its `--self-test` (`TestReleaseNumbersMatchCode`, `TestReleaseNumbersSelfTest`), so a later epoch bump that leaves the row behind fails the bumping PR.

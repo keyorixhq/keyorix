@@ -56,7 +56,9 @@ func (w *groupLockWorld) seed(t *testing.T) {
 	t.Helper()
 	role := models.Role{Name: "ggl1-role", AssignableScope: models.RoleAssignableAny}
 	require.NoError(t, w.db.Create(&role).Error)
-	group := models.Group{Name: "ggl1-group", NameFolded: "ggl1-group"}
+	// SCIM-managed so the SCIM legs (group_join_group_lock_test.go) reach the lock;
+	// native grant and join paths ignore the marker.
+	group := models.Group{Name: "ggl1-group", NameFolded: "ggl1-group", SCIMManaged: true}
 	require.NoError(t, w.db.Create(&group).Error)
 	w.groupID, w.roleID = group.ID, role.ID
 }

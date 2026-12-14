@@ -350,6 +350,33 @@ func createGroupForFuzz(ctx context.Context, w *faultWorld, name string) (uint, 
 	return decoded.Data.ID, nil
 }
 
+// createSCIMGroupForFuzz creates a group through SCIM (POST /scim/v2/Groups), the way an
+// IdP does, and returns its ID. The SCIM group routes act only on groups SCIM created
+// (#5370), so a group made by createGroupForFuzz answers them like a missing id.
+func createSCIMGroupForFuzz(ctx context.Context, w *faultWorld, name string) (uint, error) {
+	st, body, err := scimJSON(ctx, w, http.MethodPost, "/scim/v2/Groups", map[string]any{
+		"schemas":     []string{"urn:ietf:params:scim:schemas:core:2.0:Group"},
+		"displayName": name,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if st/100 != 2 {
+		return 0, fmt.Errorf("setup SCIM CreateGroup: HTTP %d: %s", st, body)
+	}
+	var decoded struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil || decoded.ID == "" {
+		return 0, fmt.Errorf("decoding SCIM CreateGroup response: %w (body=%s)", err, body)
+	}
+	id, err := strconv.ParseUint(decoded.ID, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("parsing SCIM CreateGroup id %q: %w", decoded.ID, err)
+	}
+	return uint(id), nil
+}
+
 // createUserForFuzz creates a user via the ordinary REST endpoint and returns
 // its ID — setup for membership/role-assignment operations.
 func createUserForFuzz(ctx context.Context, w *faultWorld, username string) (uint, error) {
@@ -2744,7 +2771,7 @@ var opCatalog = []operation{
 		// (cfg.SCIM.Enabled was never set) until faultopsSCIMToken wired it in.
 		Key: "REST PATCH /scim/v2/Groups/{id}",
 		Setup: func(ctx context.Context, w *faultWorld) (any, error) {
-			groupID, err := createGroupForFuzz(ctx, w, "fuzz-at5-scim-patch-group")
+			groupID, err := createSCIMGroupForFuzz(ctx, w, "fuzz-at5-scim-patch-group")
 			if err != nil {
 				return nil, err
 			}
@@ -2778,7 +2805,7 @@ var opCatalog = []operation{
 		// rename + member-set replace). SESSION-AT AT5.
 		Key: "REST PUT /scim/v2/Groups/{id}",
 		Setup: func(ctx context.Context, w *faultWorld) (any, error) {
-			return createGroupForFuzz(ctx, w, "fuzz-at5-scim-replace-group")
+			return createSCIMGroupForFuzz(ctx, w, "fuzz-at5-scim-replace-group")
 		},
 		Execute: func(ctx context.Context, w *faultWorld, state any) (opResult, error) {
 			groupID := state.(uint)
@@ -2797,7 +2824,7 @@ var opCatalog = []operation{
 		// scim_groups.go's DeleteGroup -> core.DeprovisionSCIMGroup. SESSION-AT AT5.
 		Key: "REST DELETE /scim/v2/Groups/{id}",
 		Setup: func(ctx context.Context, w *faultWorld) (any, error) {
-			return createGroupForFuzz(ctx, w, "fuzz-at5-scim-deprovision-group")
+			return createSCIMGroupForFuzz(ctx, w, "fuzz-at5-scim-deprovision-group")
 		},
 		Execute: func(ctx context.Context, w *faultWorld, state any) (opResult, error) {
 			groupID := state.(uint)

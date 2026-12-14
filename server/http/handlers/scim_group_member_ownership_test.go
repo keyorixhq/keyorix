@@ -1,8 +1,10 @@
 // scim_group_member_ownership_test.go — #5370 / #5363 over HTTP. SCIM group writes
-// remove only the members SCIM manages, and group reads render only those members.
-// It covers three cases: a native user in a native group, a SCIM user in a SCIM
-// group, and a SCIM user in a native group. A native member must be indistinguishable
-// from an id that is not there, for every answer the token sees.
+// remove only the members SCIM manages, and group reads render only those members;
+// a group SCIM did not create is out of its reach altogether. It covers four cases: a
+// native user in a SCIM group, a SCIM user in a SCIM group, a SCIM user next to a
+// native one in a SCIM group, and any user in a native group. A native member, and a
+// native group, must be indistinguishable from an id that is not there, for every
+// answer the token sees.
 package handlers
 
 import (
@@ -69,6 +71,19 @@ func (e *groupOwnEnv) nativeGroup(name string, userIDs ...string) string {
 	return idStr(g.ID)
 }
 
+// scimGroup creates a group through SCIM POST, then gives it the given members
+// directly (a native user can join a SCIM group only outside SCIM, as the UI does).
+func (e *groupOwnEnv) scimGroup(name string, userIDs ...string) string {
+	e.t.Helper()
+	w := e.do(http.MethodPost, "/scim/v2/Groups", "", fmt.Sprintf(`{"displayName":%q}`, name), e.h.CreateGroup)
+	require.Equal(e.t, http.StatusCreated, w.Code, w.Body.String())
+	gid := decodeSCIM(e.t, w)["id"].(string)
+	for _, id := range userIDs {
+		e.addRow(gid, id)
+	}
+	return gid
+}
+
 func (e *groupOwnEnv) addRow(gid, uid string) {
 	e.t.Helper()
 	require.NoError(e.t, e.db.Exec("INSERT INTO user_groups (user_id, group_id) VALUES (?, ?)", uid, gid).Error)
@@ -116,11 +131,11 @@ func sameAnswer(t *testing.T, want, got *httptest.ResponseRecorder, what string)
 	assert.Equal(t, want.Body.String(), got.Body.String(), "%s: body must match the missing-id answer", what)
 }
 
-// Case 1: a native user in a native group. SCIM neither sees nor changes the membership.
-func TestSCIMGroupOwnershipHTTP_NativeUserInNativeGroup(t *testing.T) {
+// Case 1: a native user in a SCIM group. SCIM neither sees nor changes the membership.
+func TestSCIMGroupOwnershipHTTP_NativeUserInSCIMGroup(t *testing.T) {
 	e := newGroupOwnEnv(t)
 	native := e.nativeUser("local")
-	gid := e.nativeGroup("ui-made", native)
+	gid := e.scimGroup("idp-made", native)
 
 	// Reads: the native member is not rendered, and the group reads exactly as it does
 	// with no such member (#5363).
@@ -139,12 +154,12 @@ func TestSCIMGroupOwnershipHTTP_NativeUserInNativeGroup(t *testing.T) {
 	sameAnswer(t, e.patchMembers(gid, "remove", groupOwnMissingID), removeNative, "PATCH remove of a native member")
 
 	// PUT that leaves the native member out keeps it.
-	w := e.put(gid, "ui-made")
+	w := e.put(gid, "idp-made")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.True(t, e.isMember(gid, native), "a SCIM PUT must not drop a native member")
 
 	// PUT or PATCH replace naming the native member: refused like a missing id.
-	sameAnswer(t, e.put(gid, "ui-made", groupOwnMissingID), e.put(gid, "ui-made", native), "PUT naming a native member")
+	sameAnswer(t, e.put(gid, "idp-made", groupOwnMissingID), e.put(gid, "idp-made", native), "PUT naming a native member")
 	sameAnswer(t, e.patchMembers(gid, "replace", groupOwnMissingID), e.patchMembers(gid, "replace", native), "PATCH replace naming a native member")
 	// The add path refuses a native user, as before.
 	sameAnswer(t, e.patchMembers(gid, "add", groupOwnMissingID), e.patchMembers(gid, "add", native), "PATCH add of a native user")
@@ -175,29 +190,52 @@ func TestSCIMGroupOwnershipHTTP_SCIMUserInSCIMGroup(t *testing.T) {
 	assert.False(t, e.isMember(gid, scim), "a SCIM PUT drops a SCIM-managed member it leaves out")
 }
 
-// Case 3: a SCIM user in a native group, next to a native member. SCIM manages and
-// sees only its own member. Adding a SCIM user to a native group is ALLOWED today:
-// groups carry no ownership marker, so the add path cannot tell a native group from a
-// SCIM one (#5370 item 2, pending a schema decision). This pins that behaviour so the
-// change that adds the marker has to flip it on purpose.
-func TestSCIMGroupOwnershipHTTP_SCIMUserInNativeGroup(t *testing.T) {
+// Case 3: a SCIM user next to a native user in a SCIM group. SCIM manages and sees
+// only its own member.
+func TestSCIMGroupOwnershipHTTP_SCIMUserNextToNativeUserInSCIMGroup(t *testing.T) {
 	e := newGroupOwnEnv(t)
 	native := e.nativeUser("local")
 	scim := e.scimUser("idp")
-	gid := e.nativeGroup("ui-made", native)
+	gid := e.scimGroup("idp-made", native)
 
 	w := e.patchMembers(gid, "add", scim)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.True(t, e.isMember(gid, scim), "pinned: a SCIM user can be added to a native group until groups carry an ownership marker")
+	assert.True(t, e.isMember(gid, scim), "a SCIM user can be added to a SCIM group")
 
 	got := e.get(gid).Body.String()
 	assert.Contains(t, got, `"display":"idp@corp.com"`)
 	assert.NotContains(t, got, "local@corp.com")
 	assert.NotContains(t, got, `"value":"`+native+`"`)
 
-	w = e.put(gid, "ui-made")
+	w = e.put(gid, "idp-made")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.False(t, e.isMember(gid, scim), "the SCIM member left out is dropped")
 	assert.True(t, e.isMember(gid, native), "the native member stays")
 	assert.NotContains(t, w.Body.String(), "local@corp.com", "the write response renders no native member either")
+}
+
+// Case 4: any user in a native group (#5370, #5363). The group itself is out of SCIM's
+// reach: every read and write answers exactly like a group id that does not exist, the
+// list does not show it, and nothing about the group or its members changes. Before
+// groups.scim_managed, a SCIM user could be added to a native group and the group was
+// listed, read, renamed and deleted like any other.
+func TestSCIMGroupOwnershipHTTP_SCIMUserInNativeGroup(t *testing.T) {
+	e := newGroupOwnEnv(t)
+	native := e.nativeUser("local")
+	scim := e.scimUser("idp")
+	gid := e.nativeGroup("ui-made", native, scim)
+
+	sameAnswer(t, e.get(groupOwnMissingID), e.get(gid), "GET of a native group")
+	assert.NotContains(t, e.list().Body.String(), "ui-made", "LIST must not show a native group")
+	sameAnswer(t, e.patchMembers(groupOwnMissingID, "add", scim), e.patchMembers(gid, "add", scim), "PATCH add to a native group")
+	sameAnswer(t, e.patchMembers(groupOwnMissingID, "remove", scim), e.patchMembers(gid, "remove", scim), "PATCH remove from a native group")
+	sameAnswer(t, e.put(groupOwnMissingID, "renamed"), e.put(gid, "renamed"), "PUT on a native group")
+	sameAnswer(t, e.do(http.MethodDelete, "/scim/v2/Groups/"+groupOwnMissingID, groupOwnMissingID, "", e.h.DeleteGroup),
+		e.do(http.MethodDelete, "/scim/v2/Groups/"+gid, gid, "", e.h.DeleteGroup), "DELETE of a native group")
+
+	assert.True(t, e.isMember(gid, native), "the native member stays")
+	assert.True(t, e.isMember(gid, scim), "the SCIM member of a native group is not SCIM's to remove")
+	var g models.Group
+	require.NoError(t, e.db.First(&g, gid).Error, "the native group still exists")
+	assert.Equal(t, "ui-made", g.Name, "and keeps its name")
 }

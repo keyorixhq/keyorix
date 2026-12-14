@@ -1137,7 +1137,7 @@ func TestDeprovisionSCIMGroup_StorageError(t *testing.T) {
 	// SESSION-AT #2352: DeprovisionSCIMGroup now shares deleteGroupGuarded
 	// (withGroupProjectAdminGuardLocks -> projectAdminScopesHeldByGroup ->
 	// GetGroup), same as the native DeleteGroup path.
-	ms.On("GetGroup", mock.Anything, uint(10)).Return(&models.Group{ID: 10, Name: "g"}, nil)
+	ms.On("GetGroup", mock.Anything, uint(10)).Return(&models.Group{ID: 10, Name: "g", SCIMManaged: true}, nil)
 	ms.On("DeleteGroup", mock.Anything, uint(10)).Return(errors.New("not found"))
 	ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 	c := NewKeyorixCore(ms)
@@ -1155,7 +1155,7 @@ func TestDeprovisionSCIMGroup_Success(t *testing.T) {
 	// SESSION-AT #2352: DeprovisionSCIMGroup now shares deleteGroupGuarded
 	// (withGroupProjectAdminGuardLocks -> projectAdminScopesHeldByGroup ->
 	// GetGroup), same as the native DeleteGroup path.
-	ms.On("GetGroup", mock.Anything, uint(10)).Return(&models.Group{ID: 10, Name: "g"}, nil)
+	ms.On("GetGroup", mock.Anything, uint(10)).Return(&models.Group{ID: 10, Name: "g", SCIMManaged: true}, nil)
 	ms.On("DeleteGroup", mock.Anything, uint(10)).Return(nil)
 	ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 	c := NewKeyorixCore(ms)

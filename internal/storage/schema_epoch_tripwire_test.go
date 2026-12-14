@@ -53,14 +53,17 @@
 // binary writes sessions with second_factor false, which the per-project MFA gate reads
 // as "no second factor" (refuses, the safe direction), and mints child tokens without a
 // parent link, which is the pre-change behaviour (no cap, no cascade). The floor stays 3.
+// 13 -> 14 for groups.scim_managed (SCIM-GROUP-OWNERSHIP-3, #5370/#5363). An epoch-13
+// binary never writes it, so a group it creates is native, which SCIM cannot touch (the
+// safe direction). The floor stays 3.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is13_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 13 {
+func TestCurrentSchemaEpoch_Is14_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 14 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 13) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 14) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+

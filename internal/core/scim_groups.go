@@ -26,9 +26,10 @@ const (
 	EventSCIMGroupDeprovisioned = "scim.group_deprovisioned"
 )
 
-// ListSCIMGroupsPage returns one page of groups for a SCIM list and the total
-// count, mirroring ListSCIMUsersPage (scim.go): startIndex is 1-based (SCIM
-// convention), count is clamped to [0, SCIMMaxPageSize]. Unlike ListGroups (used
+// ListSCIMGroupsPage returns one page of SCIM-managed groups for a SCIM list and
+// the total count of those groups, mirroring ListSCIMUsersPage (scim.go): startIndex
+// is 1-based (SCIM convention), count is clamped to [0, SCIMMaxPageSize]. A native
+// group is neither listed nor counted (#5363, see getSCIMGroup). Unlike ListGroups (used
 // by SSO group sync and other callers that intentionally want every group),
 // this is backed by a bounded, offset-limited storage query so an unfiltered SCIM
 // directory sync can't load the whole groups table into memory.
@@ -48,13 +49,13 @@ func (c *KeyorixCore) ListSCIMGroupsPage(ctx context.Context, startIndex, count 
 		// (Requesting PageSize=0 directly is not relied on here: GORM's Limit(0)
 		// semantics are not "zero rows" across all backends, so ListSCIMUsersPage
 		// avoids it too — mirrored here for the same reason.)
-		_, total, err := c.storage.ListGroupsPage(ctx, 0, 1)
+		_, total, err := c.storage.ListSCIMManagedGroupsPage(ctx, 0, 1)
 		if err != nil {
 			return nil, 0, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 		}
 		return []*models.Group{}, int(total), nil
 	}
-	groups, total, err := c.storage.ListGroupsPage(ctx, startIndex-1, count)
+	groups, total, err := c.storage.ListSCIMManagedGroupsPage(ctx, startIndex-1, count)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
@@ -166,6 +167,38 @@ type SCIMGroupState struct {
 	Members []*models.User
 }
 
+// getSCIMGroup reads groupID through st for a SCIM request. A group the SCIM create
+// path did not make (Group.SCIMManaged false: every native group, and every group
+// that predates the column) answers exactly like a missing id, storage.ErrGroupNotFound,
+// so a SCIM token can neither read, rename, change nor delete it, nor learn that the
+// id exists (#5370, #5363). A read fault keeps its own typing.
+//
+// The marker is set only at creation (ProvisionSCIMGroup) and no request path changes
+// it, so a check before the write transaction cannot go stale before the write.
+func getSCIMGroup(ctx context.Context, st storage.Storage, groupID uint) (*models.Group, error) {
+	g, err := st.GetGroup(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if !g.SCIMManaged {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorGroupNotFound", nil), storage.ErrGroupNotFound)
+	}
+	return g, nil
+}
+
+// GetSCIMGroup is GetGroup for a SCIM read: a native group answers like a missing id
+// (getSCIMGroup).
+func (c *KeyorixCore) GetSCIMGroup(ctx context.Context, id uint) (*models.Group, error) {
+	if id == 0 {
+		return nil, invalidGroupRequest(fmt.Errorf("%s: %s", i18n.T("ErrorValidation", nil), "group ID is required"))
+	}
+	group, err := getSCIMGroup(ctx, c.storage, id)
+	if err != nil {
+		return nil, classifyReadErrorAs(err, storage.ErrGroupNotFound, i18n.T("ErrorGroupNotFound", nil))
+	}
+	return group, nil
+}
+
 // readSCIMGroupState reads groupID and its members through tx. Errors keep their
 // storage typing (a missing group stays storage.ErrGroupNotFound).
 func (c *KeyorixCore) readSCIMGroupState(ctx context.Context, tx storage.Storage, groupID uint) (*SCIMGroupState, error) {
@@ -241,7 +274,7 @@ func (c *KeyorixCore) ProvisionSCIMGroup(ctx context.Context, actorID uint, disp
 	// The state the response renders is read in the same transaction (SCIMGroupState).
 	var state *SCIMGroupState
 	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		group, cerr := tx.CreateGroup(ctx, &models.Group{Name: displayName, NameFolded: foldedName.Folded()})
+		group, cerr := tx.CreateGroup(ctx, &models.Group{Name: displayName, NameFolded: foldedName.Folded(), SCIMManaged: true})
 		if cerr != nil {
 			return cerr
 		}
@@ -267,7 +300,7 @@ func (c *KeyorixCore) ReplaceSCIMGroup(ctx context.Context, actorID, groupID uin
 	if len(memberIDs) > maxSCIMGroupMembersPerCall {
 		return nil, fmt.Errorf("%w: memberIDs exceeds the maximum batch size of %d", ErrInvalidInput, maxSCIMGroupMembersPerCall)
 	}
-	group, err := c.storage.GetGroup(ctx, groupID)
+	group, err := getSCIMGroup(ctx, c.storage, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorNotFound", nil), err)
 	}
@@ -380,7 +413,7 @@ func (c *KeyorixCore) PatchSCIMGroup(ctx context.Context, actorID, groupID uint,
 	if len(addIDs) > maxSCIMGroupMembersPerCall || len(removeIDs) > maxSCIMGroupMembersPerCall {
 		return nil, fmt.Errorf("%w: addIDs/removeIDs exceeds the maximum batch size of %d", ErrInvalidInput, maxSCIMGroupMembersPerCall)
 	}
-	group, err := c.storage.GetGroup(ctx, groupID)
+	group, err := getSCIMGroup(ctx, c.storage, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorNotFound", nil), err)
 	}
@@ -954,7 +987,12 @@ func scimEffectiveMembership(ctx context.Context, tx storage.Storage, groupID ui
 // "another admin survives" before either commits. Now shares DeleteGroup's own
 // deleteGroupGuarded helper (groups.go) — guard + lock + write identical to the
 // native path — and only the audit event differs.
+//
+// A native group answers like a missing id and is not deleted (getSCIMGroup, #5370).
 func (c *KeyorixCore) DeprovisionSCIMGroup(ctx context.Context, actorID, groupID uint) error {
+	if _, err := getSCIMGroup(ctx, c.storage, groupID); err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
 	_, err := c.deleteGroupGuarded(ctx, groupID, func(tgt auditTarget, _ *models.Group) {
 		c.writeAuditEventFullOn(ctx, tgt, EventSCIMGroupDeprovisioned, actorPtr(actorID), nil, nil, "",
 			fmt.Sprintf("SCIM deprovisioned group %d", groupID))

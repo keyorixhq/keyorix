@@ -183,7 +183,7 @@ func splitScenarios() []splitScenario {
 		return map[string]any{"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"}, "Operations": ops}
 	}
 	scimGroupWithMember := func(ctx context.Context, w *faultWorld, name string) (any, error) {
-		g, err := createGroupForFuzz(ctx, w, name)
+		g, err := createSCIMGroupForFuzz(ctx, w, name)
 		if err != nil {
 			return nil, err
 		}

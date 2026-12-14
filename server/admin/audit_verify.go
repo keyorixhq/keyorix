@@ -473,9 +473,10 @@ func openVerifyAuditTarget(cfg *config.Config, cfgErr error) (*auditverify.DB, *
 		return nil, nil, fmt.Errorf("storage.type is \"remote\" -- this host has no local database to verify; " +
 			"run verify-audit against the hub's own database, or point --db/--pg-dsn at a copy of it")
 	default: // "local", "sqlite", ""
-		dbPath := cfg.Storage.Database.Path
-		if dbPath == "" {
-			dbPath = "./secrets.db"
+		dbPath, err := configuredSQLiteDatabaseFile(cfg)
+		if err != nil {
+			_ = lock.Release()
+			return nil, nil, err
 		}
 		// In place, under the exclusive lock: the server's own database is
 		// not copied to $TMPDIR (only a --db artifact is).

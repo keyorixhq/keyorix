@@ -40,7 +40,7 @@ var scimListOps = []scimListOp{
 	{"users filtered", "GetUserByEmail", func(h *SCIMHandler) *httptest.ResponseRecorder {
 		return scimListDo(h.ListUsers, `/scim/v2/Users?filter=userName%20eq%20%22u%40corp.com%22`)
 	}},
-	{"groups paged", "ListGroupsPage", func(h *SCIMHandler) *httptest.ResponseRecorder {
+	{"groups paged", "ListSCIMManagedGroupsPage", func(h *SCIMHandler) *httptest.ResponseRecorder {
 		return scimListDo(h.ListGroups, "/scim/v2/Groups")
 	}},
 	{"groups filtered", "ListGroups", func(h *SCIMHandler) *httptest.ResponseRecorder {

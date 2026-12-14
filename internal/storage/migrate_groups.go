@@ -50,6 +50,20 @@ func alterGroups(db *gorm.DB, exec func(string) error, groupsExists bool) error 
 		if err := ensureGroupNameIndex(db); err != nil {
 			return err
 		}
+		// groups.scim_managed (#5370, #5363): SCIM group reads and writes act only on
+		// groups the SCIM create path made. No backfill: every group that predates the
+		// column is native, so SCIM can never rename, empty or delete a group nobody
+		// recorded as its own (fail closed; docs/upgrading.d/scim-manages-only-its-groups.md
+		// says how an operator adopts one). Literal DDL for the name_folded reason above.
+		has, err := columnExistsErr(db, "groups", "scim_managed")
+		if err != nil {
+			return fmt.Errorf("failed to check groups.scim_managed: %w", err)
+		}
+		if !has {
+			if err := exec("ALTER TABLE groups ADD COLUMN scim_managed BOOLEAN NOT NULL DEFAULT false"); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

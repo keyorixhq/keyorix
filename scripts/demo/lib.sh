@@ -270,6 +270,34 @@ for a in json.loads(os.environ['DEMO_JSON_DOC'])['data'].get('alerts') or []:
 "
 }
 
+# demo_first_pass_bound_seconds CONFIG_FILE — the longest the detector's first pass can come
+# after server start, from the file's anomaly_alerts.schedule (server/scheduler_run.go
+# anomalyFirstPassDelay: 1 min + uniform[0, min(schedule, 4 min))). Prints whole seconds, or
+# nothing when the file is unreadable or sets no schedule (the server default, 1 h, bounds
+# it at 5 min: the caller's own worst case).
+demo_first_pass_bound_seconds() {
+  local f="${1:-}" raw secs
+  [ -n "$f" ] && [ -r "$f" ] || return 0
+  raw="$(python3 -c "
+import re, sys
+inblock = False
+for ln in open(sys.argv[1]):
+    if re.match(r'anomaly_alerts:\s*(#.*)?$', ln):
+        inblock = True
+    elif inblock and re.match(r'\S', ln) and not ln.startswith('#'):
+        inblock = False
+    elif inblock:
+        m = re.match(r'\s+schedule:\s*[\"\']?([0-9hms.]+)[\"\']?\s*(#.*)?$', ln)
+        if m:
+            print(m.group(1)); break
+" "$f")"
+  [ -n "$raw" ] || return 0
+  secs="$(demo_duration_seconds "$raw")"
+  [ -n "$secs" ] || return 0
+  [ "$secs" -le 240 ] || secs=240
+  echo $((60 + secs))
+}
+
 # demo_settle_anomalies BASE_URL ADMIN_TOKEN [CONTAINER]   (#3152)
 #
 # Anomaly detection runs in the background: its FIRST pass comes 1-5 minutes after the
@@ -300,7 +328,7 @@ for a in json.loads(os.environ['DEMO_JSON_DOC'])['data'].get('alerts') or []:
 # the token is only sent as a header by demo_api. DEMO_SETTLE_POLL / _HEARTBEAT /
 # _RETRY_SLEEP (seconds) exist so scripts/demo/settle-heartbeat-test.sh can run in seconds.
 demo_settle_anomalies() {
-  local base="$1" token="$2" container="${3:-}" need=320 line d up wait tries=0 acked=0 left=0
+  local base="$1" token="$2" container="${3:-}" need=320 line d="" up wait tries=0 acked=0 left=0
   local poll="${DEMO_SETTLE_POLL:-5}" beat="${DEMO_SETTLE_HEARTBEAT:-15}" retry="${DEMO_SETTLE_RETRY_SLEEP:-10}"
   local t0=$SECONDS last_beat=$SECONDS announced=0 mins
   if [ -n "$container" ] || [ -n "${DEMO_SERVER_LOG:-}" ]; then
@@ -313,6 +341,17 @@ demo_settle_anomalies() {
     d="$(printf '%s' "$line" | sed -n 's/.*first pass in \([0-9hms.]*\),.*/\1/p')"
     [ -n "$d" ] && d="$(demo_duration_seconds "$d")"
     [ -n "$d" ] && need=$((d + 20))
+  fi
+  if [ -z "$d" ]; then
+    # The log has no first-pass line (the server was started by something that logs elsewhere,
+    # or by a process manager): the config still bounds the delay, so never wait the 320 s default.
+    d="$(demo_first_pass_bound_seconds "${DEMO_CONFIG:-}")"
+    if [ -n "$d" ]; then
+      need=$((d + 20))
+      echo "settle: no first-pass line in the server log; bounding the wait from ${DEMO_CONFIG} (first pass at most ${d}s after start)"
+    else
+      echo "settle: no first-pass line in the server log and no anomaly_alerts.schedule in the config; waiting the worst case (${need}s of server uptime)"
+    fi
   fi
   while :; do
     up="$(demo_uptime_seconds "$base" "$token")" || { echo "settle: could not read the server uptime (detail above); skipping" >&2; return 0; }
@@ -356,6 +395,42 @@ demo_settle_anomalies() {
 $alerts
 EOT
   echo "settle: acknowledged $acked first-observation alert(s) caused by the seed itself; $left left open"
+  return 0
+}
+
+# demo_finish_activity BASE_URL ADMIN_TOKEN MACHINE_TOKEN   (DEMO-SEED-DASHBOARD-1)
+#
+# The seed's LAST step, after demo_settle_anomalies. The dashboard's Recent Activity card shows
+# the newest audit rows, and the settle step's acknowledgements, written last, used to fill it
+# (security.anomaly_acknowledged x6, mfa.login_verified, auth.login, all by admin; the ci-app
+# machine read was far below the fold). Acknowledgements cannot move earlier: the alerts they
+# acknowledge only exist after the seed's traffic and the detector's first pass. So the seed
+# ends with plain secret reads instead: the admin reveals six seeded secrets, then the ci-app
+# machine identity reads stripe-api-key twice, so the newest rows read "ci-app read secret ..."
+# and "admin read secret ...". The presenter's own login adds two rows on top; the eight rows
+# the card shows still carry no acknowledgement and the machine reads.
+# These are repeat reads: same principal, secret and (loopback) address as in the seed itself,
+# so the detector has nothing new to report; scripts/demo/check.sh (open anomalies) fails
+# if that ever stops being true. Best-effort like the settle step: a refused read is printed
+# and the seed still succeeds.
+# The ids (secrets 1-6, stripe-api-key = 1) are the ones scripts/demo/seed.sh creates in order
+# (seed.sh:72-90); a kit seeding onto pre-existing data gets other secrets or 404s, reported as
+# "refused" above.
+demo_finish_activity() {
+  local base="$1" admin_token="$2" machine_token="${3:-}" id reads=0 failed=0
+  for id in 1 2 3 4 5 6; do
+    demo_api GET "$base" "/api/v1/secrets/$id?include_value=true" "$admin_token"
+    if [ "$DEMO_HTTP_CODE" = "200" ]; then reads=$((reads + 1)); else failed=$((failed + 1)); echo "finish: admin read of secret $id returned HTTP ${DEMO_HTTP_CODE:-none}" >&2; fi
+  done
+  if [ -n "$machine_token" ]; then
+    for id in 1 1; do
+      demo_api GET "$base" "/api/v1/secrets/$id?include_value=true" "$machine_token"
+      if [ "$DEMO_HTTP_CODE" = "200" ]; then reads=$((reads + 1)); else failed=$((failed + 1)); echo "finish: ci-app read of secret $id returned HTTP ${DEMO_HTTP_CODE:-none}" >&2; fi
+    done
+  else
+    echo "finish: no machine token; the ci-app read will not be on the dashboard" >&2
+  fi
+  echo "finish: $reads closing read(s) so the dashboard's newest activity is secrets and machine access, $failed refused"
   return 0
 }
 
