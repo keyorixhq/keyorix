@@ -152,6 +152,11 @@ var typeScopedPresenceOnlyFields = map[string]map[string]string{
 		"KeyVersion": "id of the KEK-derived signing key (core.WriteAuditCheckpoint): the reference and fault worlds each derive their own KEK, so the two never share one (keepEncryptionAcrossResets keeps one service per world). Presence still compared: a checkpoint row versus none stays distinguishable.",
 		"Signature":  "HMAC over the checkpoint's canonical bytes under that world's own KEK-derived key, and over its HeadHash (excluded for the same reason as the hash chain, see PrevHash): never equal across worlds. Presence still compared.",
 	},
+	"SSOLoginState": {
+		"State":        "randToken() CSRF state minted by core.BeginSSO/BeginSAML per request: the reference and fault worlds never mint the same one. Presence still compared: a begin that stored a row versus one that stored none stays distinguishable.",
+		"Nonce":        "randToken() nonce bound into the requested id_token, minted per request like State. Presence still compared.",
+		"CodeVerifier": "oauth2.GenerateVerifier() PKCE code_verifier minted per OIDC begin (empty for SAML). Presence still compared. Provider and ReturnTo stay byte-compared.",
+	},
 	"LoginAttempt": {
 		"ReservationKey": "generateSecureToken()-random reservation identifier minted by core.ReserveLoginAttempt per request (#2956 follow-up, models.go LoginAttempt.ReservationKey) — the reference and fault worlds never mint the same one, so without this every reserved LoginAttempt row differs byte-for-byte. Presence still compared: a reservation row versus a plain RecordLoginAttempt row (nil key) stays distinguishable.",
 		"ID":             "serial surrogate key. On Postgres a sequence value is never given back: an INSERT that a driver-level fault rolled back (a lost COMMIT, a dropped connection) burns its value, so the keyed retry of the same reservation (core.budgetWriteKeyed) stores the identical row under the next ID (2, not the reference run's 1). The row itself is the same, nothing is lost or doubled, and no row of this op references it; SQLite re-uses the value, which is why only Postgres showed it. The row count, IP and key presence stay compared; presence of the ID still tells a stored row from a row that never got one.",

@@ -2,6 +2,7 @@ package faultops
 
 import (
 	"testing"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"gorm.io/driver/sqlite"
@@ -368,5 +369,44 @@ func TestCanonicalRow_CheckpointKeyMaterialIsPresenceOnly(t *testing.T) {
 
 	if snap(base, gen("60")).Hash == snap(base, gen("61")).Hash {
 		t.Errorf("SystemMetadata rows other than the checkpoint high-water must stay byte-compared")
+	}
+}
+
+// TestCanonicalRow_SSOLoginStateTokensArePresenceOnly proves the exemption for the
+// per-request random tokens of a stored login state (FAULTOPS-COVERAGE-1) is exactly
+// that wide: different State/Nonce/CodeVerifier values compare equal, but a missing
+// row, an empty verifier, another provider or another ReturnTo stay different.
+func TestCanonicalRow_SSOLoginStateTokensArePresenceOnly(t *testing.T) {
+	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	snap := func(rows ...models.SSOLoginState) dbSnapshot {
+		t.Helper()
+		db := newSnapshotTestDB(t)
+		for _, r := range rows {
+			r.ExpiresAt = exp
+			if err := db.Create(&r).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := snapshotDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	base := models.SSOLoginState{State: "s-a", Nonce: "n-a", CodeVerifier: "v-a", Provider: "p", ReturnTo: "/x"}
+	other := models.SSOLoginState{State: "s-b", Nonce: "n-b", CodeVerifier: "v-b", Provider: "p", ReturnTo: "/x"}
+	if snap(base).Hash != snap(other).Hash {
+		t.Fatalf("login states differing only in random tokens must compare equal")
+	}
+	want := snap(base).Hash
+	for name, s := range map[string]dbSnapshot{
+		"no row":            snap(),
+		"empty verifier":    snap(models.SSOLoginState{State: "s-a", Nonce: "n-a", Provider: "p", ReturnTo: "/x"}),
+		"another provider":  snap(models.SSOLoginState{State: "s-a", Nonce: "n-a", CodeVerifier: "v-a", Provider: "q", ReturnTo: "/x"}),
+		"another return_to": snap(models.SSOLoginState{State: "s-a", Nonce: "n-a", CodeVerifier: "v-a", Provider: "p", ReturnTo: "/y"}),
+	} {
+		if s.Hash == want {
+			t.Errorf("a login state with %s compared equal to the baseline: the exemption is too wide", name)
+		}
 	}
 }
