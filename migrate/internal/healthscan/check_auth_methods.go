@@ -105,11 +105,15 @@ func checkAppRoleSecretIDHygiene(ctx context.Context, c *Client) Result {
 	}
 
 	inspected, unlimitedTTL, unlimitedUses, truncated := 0, 0, 0, false
+	wb := newWalkBound(c)
 	for _, mount := range approleMounts {
 		var roles struct {
 			Data struct {
 				Keys []string `json:"keys"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return errResult("approle-secret-id-hygiene", err)
 		}
 		rStatus, err := listJSON(ctx, c, mount+"/role", &roles)
 		if err != nil {
@@ -128,6 +132,9 @@ func checkAppRoleSecretIDHygiene(ctx context.Context, c *Client) Result {
 					SecretIDTTL     int `json:"secret_id_ttl"`
 					SecretIDNumUses int `json:"secret_id_num_uses"`
 				} `json:"data"`
+			}
+			if err := wb.request(); err != nil {
+				return errResult("approle-secret-id-hygiene", err)
 			}
 			cStatus, err := getJSON(ctx, c, mount+"/role/"+role, &roleCfg)
 			if err != nil {

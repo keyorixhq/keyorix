@@ -52,6 +52,7 @@ func checkWildcardSudoPolicies(ctx context.Context, c *Client) Result {
 
 	var offenders []string
 	inspected, truncated := 0, false
+	wb := newWalkBound(c)
 	for _, name := range names {
 		if inspected >= maxPoliciesInspected {
 			truncated = true
@@ -61,6 +62,9 @@ func checkWildcardSudoPolicies(ctx context.Context, c *Client) Result {
 			Data struct {
 				Policy string `json:"policy"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return errResult("policy-wildcard-sudo", err)
 		}
 		pStatus, err := getJSON(ctx, c, "sys/policies/acl/"+name, &pol)
 		if err != nil {

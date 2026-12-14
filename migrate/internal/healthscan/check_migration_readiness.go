@@ -35,7 +35,7 @@ type MigrationReadiness struct {
 func checkMigrationReadiness(ctx context.Context, c *Client) Result {
 	mr, status, err := computeMigrationReadiness(ctx, c)
 	if err != nil {
-		return Result{Err: err}
+		return errResult("migration-readiness", err)
 	}
 	if status == StatusForbidden {
 		return denied("migration-readiness", "sys/mounts", `path "sys/mounts" { capabilities = ["read"] }`)
@@ -68,6 +68,7 @@ func computeMigrationReadiness(ctx context.Context, c *Client) (MigrationReadine
 	}
 
 	mr := MigrationReadiness{}
+	wb := newWalkBound(c)
 	for _, path := range sortedKeys(mounts) {
 		m := mounts[path]
 		if m.Type == "kv" {
@@ -75,6 +76,9 @@ func computeMigrationReadiness(ctx context.Context, c *Client) (MigrationReadine
 				mr.KVv2Mounts++
 			} else {
 				mr.KVv1Mounts++
+			}
+			if err := wb.request(); err != nil {
+				return MigrationReadiness{}, status, err
 			}
 			n, truncated, err := countTopLevelSecrets(ctx, c, path, m.Options.Version)
 			if err != nil {

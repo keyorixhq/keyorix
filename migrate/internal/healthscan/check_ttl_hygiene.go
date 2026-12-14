@@ -111,11 +111,15 @@ func checkLeaseCounts(ctx context.Context, c *Client) Result {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
+	wb := newWalkBound(c)
 	for _, path := range paths {
 		var leases struct {
 			Data struct {
 				Keys []string `json:"keys"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return errResult("lease-counts", err)
 		}
 		lStatus, err := listJSON(ctx, c, "sys/leases/lookup/"+path, &leases)
 		if err != nil {
