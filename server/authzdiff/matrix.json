@@ -5715,8 +5715,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "GetGroup",
-        "GetGroupMembers"
+        "GetGroupMembers",
+        "GetSCIMGroup"
       ]
     },
     {

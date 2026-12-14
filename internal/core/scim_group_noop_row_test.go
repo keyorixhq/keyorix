@@ -32,7 +32,7 @@ func seedNoopSCIMGroup(t *testing.T, db *gorm.DB) {
 		name := "noop-scim-" + string(rune('a'+id-noopSCIMMemberA))
 		require.NoError(t, db.Create(&models.User{ID: id, Username: name, ExternalID: "00u-" + name, IsActive: true, AccountState: AccountActive}).Error)
 	}
-	require.NoError(t, db.Create(&models.Group{ID: noopSCIMGroupID, Name: "noop-scim", NameFolded: "noop-scim"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: noopSCIMGroupID, Name: "noop-scim", NameFolded: "noop-scim", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: noopSCIMMemberA, GroupID: noopSCIMGroupID}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: noopSCIMMemberB, GroupID: noopSCIMGroupID}).Error)
 }
