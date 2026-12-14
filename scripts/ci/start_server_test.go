@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,7 +37,7 @@ func TestStartServerScript(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer l.Close()
+		defer func() { _ = l.Close() }()
 		return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 	}
 
@@ -158,7 +159,7 @@ func TestStartServerScript(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer l.Close()
+		defer func() { _ = l.Close() }()
 		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 		r := run(t, fake, nil, "--port", port)
 		if r.code == 0 || !strings.Contains(r.stderr, "already in use") {
@@ -217,12 +218,7 @@ func TestStartServerScript(t *testing.T) {
 }
 
 func hasArg(args []string, want string) bool {
-	for _, a := range args {
-		if a == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(args, want)
 }
 
 // realPath resolves symlinks (macOS TMPDIR lives under /var -> /private/var) so the path the
