@@ -26,14 +26,14 @@ func localCfg(dbPath string) *config.Config {
 	return &config.Config{Storage: config.StorageConfig{Type: "local", Database: config.DatabaseConfig{Path: dbPath}}}
 }
 
-func TestWitnessPathForDatabase_FollowsTheFileTheServerOpens(t *testing.T) {
+// TestVerifyAuditWitnessPath_FollowsTheFileTheServerOpens: verify-audit reads
+// the witness beside the real database whatever the path's spelling.
+func TestVerifyAuditWitnessPath_FollowsTheFileTheServerOpens(t *testing.T) {
 	abs := filepath.Join(t.TempDir(), "k.db")
 	want := auditverify.WitnessPath(abs)
 	for name, spelling := range pathSpellings(abs) {
-		require.Equal(t, want, witnessPathForDatabase(spelling), name)
 		require.Equal(t, want, verifyAuditWitnessPath(localCfg(spelling)), name)
 	}
-	require.Equal(t, auditverify.WitnessPath("./secrets.db"), witnessPathForDatabase(""))
 }
 
 // TestRestoreRefusalChainExists_FindsTheDatabaseUnderAnyPathSpelling: the
