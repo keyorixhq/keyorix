@@ -80,6 +80,12 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	bootErr := diagnoseBootRefusals(cfg)
 	diagnoseReportSkips()
 
+	// A streamed passphrase before the database lock (ADMIN-ORDER-TAILS-1).
+	passphrase := &passphraseOnce{src: diagnosePassphraseSource}
+	defer passphrase.wipe()
+	if err := passphrase.preloadStream(cfg); err != nil {
+		return err
+	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
@@ -87,7 +93,7 @@ func runAdminDiagnose(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	defer lock.Release() //nolint:errcheck
 
 	if cfg.Storage.Encryption.Enabled {
-		if err := diagnoseEncryption(cfg); err != nil {
+		if err := diagnoseEncryptionWith(cfg, passphrase.resolve); err != nil {
 			fmt.Printf("[FAIL] KEK/passphrase access: %v\n", err)
 			return fmt.Errorf("KEK/passphrase access: %w", err)
 		}
@@ -285,10 +291,14 @@ func requireKeyFilesPresentIn(enc *config.EncryptionConfig, baseDir, what string
 // than `admin validate`'s validateEncryption, which only stats the salt/DEK
 // files for existence and size.
 func diagnoseEncryption(cfg *config.Config) error {
+	return diagnoseEncryptionWith(cfg, passphraseFrom(diagnosePassphraseSource))
+}
+
+func diagnoseEncryptionWith(cfg *config.Config, resolve masterPassphrase) error {
 	providerType := cfg.Storage.Encryption.KeyProvider.Type
 	var passphrase string
 	if providerType == "" || providerType == "password" {
-		passphraseBytes, err := crypto.ResolvePassphrase(diagnosePassphraseSource, "KEYORIX_MASTER_PASSWORD")
+		passphraseBytes, err := resolve()
 		if err != nil {
 			return fmt.Errorf("no master passphrase available (%w); set KEYORIX_MASTER_PASSWORD, pass --passphrase-fd/--passphrase-file/--passphrase-stdin, or configure storage.encryption.key_provider (file/env/aws-kms)", err)
 		}
