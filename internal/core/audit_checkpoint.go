@@ -24,6 +24,7 @@ package core
 
 import (
 	"context"
+	"crypto/subtle"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -401,8 +402,10 @@ func checkpointIsOurWrite(stored, prior, want *models.AuditCheckpoint) bool {
 	if stored == nil || (prior != nil && stored.ID == prior.ID) {
 		return false
 	}
-	return stored.Signature == want.Signature && stored.ChainedEvents == want.ChainedEvents &&
-		stored.HeadID == want.HeadID && stored.HeadHash == want.HeadHash && stored.KeyVersion == want.KeyVersion
+	return subtle.ConstantTimeCompare([]byte(stored.Signature), []byte(want.Signature)) == 1 &&
+		stored.ChainedEvents == want.ChainedEvents && stored.HeadID == want.HeadID &&
+		subtle.ConstantTimeCompare([]byte(stored.HeadHash), []byte(want.HeadHash)) == 1 &&
+		stored.KeyVersion == want.KeyVersion
 }
 
 // enforceAuditCheckpoint augments a chain-walk verdict with on-box checkpoint
