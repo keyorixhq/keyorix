@@ -11,6 +11,10 @@
 # --with-postgres also apt-get (it only downloads .deb files, nothing is installed) and dpkg-deb.
 # Writes only under --out and $AIRGAP_W (default ~/work/AIRGAP-INSTALL-PROOF-1).
 #
+# Guarantee: the binaries are hashed as a private copy ($W/verified) and only that copy is run,
+# bundled and carried, so a swap of the download directory ($W/dl) after the hash check is not
+# shipped. It is not a defence against another process of the same user that controls all of $W.
+#
 # Why test-keyed binaries: the published v0.97.0 binaries embed NO update or license public key
 # (release.yml sets no -X pkg/trust.* flag), so they refuse every bundle and every license.
 # To prove the verify/import/install paths we rebuild the same tag with throwaway keys. The
