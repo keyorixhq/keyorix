@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
@@ -52,7 +53,13 @@ func Inspect(cfg *config.Config) State {
 	switch cfg.Storage.Type {
 	case "postgres", "postgresql":
 	default: // "local", "sqlite", ""
-		if _, err := os.Stat(cfg.Storage.Database.Path); errors.Is(err, os.ErrNotExist) {
+		// The file the server opens: a "file:" URI names it after the scheme;
+		// an in-memory database has no file and is always fresh.
+		file, isRealFile := sqlitepath.DatabaseFile(cfg.Storage.Database.Path)
+		if !isRealFile {
+			return State{Fresh: true, Why: "this is a fresh install (no database yet)"}
+		}
+		if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 			return State{Fresh: true, Why: "this is a fresh install (no database yet)"}
 		} else if err != nil {
 			return State{FailClosed: true, Why: "could not inspect the database file (" + err.Error() + "), failing closed"}

@@ -13,6 +13,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 const (
@@ -340,8 +341,8 @@ func validateFilePermissions(cfg *config.Config, configPath string, forceAutoFix
 	case "remote", "postgres", "postgresql":
 		// no local database file to check
 	default: // "local", ""
-		if cfg.Storage.Database.Path != "" {
-			dbPath, err := SafeFilePermPath("database", cfg.Storage.Database.Path)
+		if file, isRealFile := sqlitepath.DatabaseFile(cfg.Storage.Database.Path); isRealFile {
+			dbPath, err := SafeFilePermPath("database", file)
 			if err != nil {
 				return err
 			}
@@ -641,7 +642,18 @@ func validateDatabase(cfg *config.Config, result *ValidationResult) error {
 		return nil
 	}
 
-	dbPath := filepath.Clean(cfg.Storage.Database.Path)
+	// Judge the file the server opens: a "file:" URI names it after the
+	// scheme, and an in-memory database has no file to reach.
+	rawPath := cfg.Storage.Database.Path
+	dbFile, isRealFile := sqlitepath.DatabaseFile(rawPath)
+	if rawPath != "" && !isRealFile {
+		result.Warnings = append(result.Warnings, "Database reachability check skipped: storage.database.path names an in-memory database, not a file")
+		return nil
+	}
+	if isRealFile {
+		rawPath = dbFile
+	}
+	dbPath := filepath.Clean(rawPath)
 
 	if strings.Contains(dbPath, "..") || !filepath.IsAbs(dbPath) {
 		return fmt.Errorf("unsafe or relative database path: %s", dbPath)
