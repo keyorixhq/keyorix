@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -93,7 +94,8 @@ func TestBulkRotateFailure_ClassifiesByError(t *testing.T) {
 	}{
 		{"audit outage", fmt.Errorf("rotate: %w: driver said no", ErrMutationAuditUnavailable), BulkErrCodeAuditUnavailable, MutationAuditUnavailableMessage},
 		{"refusal", permissionDeniedf("not allowed"), BulkRotateCodePermissionDenied, ""},
-		{"storage outage", fmt.Errorf("load: %w", ErrStorageReadUnavailable), BulkErrCodeStorageUnavailable, ""},
+		{"storage outage", fmt.Errorf("load: %w: driver said no", ErrStorageReadUnavailable), BulkErrCodeStorageUnavailable, StorageReadUnavailableMessage},
+		{"typed 53300", fmt.Errorf("gate: %w", storage.NewPostgresTooManyClientsError(errors.New("dial tcp db-host:5432: too many clients"))), BulkErrCodeStorageUnavailable, StorageReadUnavailableMessage},
 		{"anything else", errors.New("boom"), BulkRotateCodeRotationFailed, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,6 +106,7 @@ func TestBulkRotateFailure_ClassifiesByError(t *testing.T) {
 			} else {
 				assert.Equal(t, tc.msg, msg)
 				assert.NotContains(t, msg, "driver said no", "an outage never echoes the driver text")
+				assert.NotContains(t, msg, "53300", "an outage never names the backend's capacity state")
 			}
 		})
 	}

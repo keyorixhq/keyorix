@@ -74,8 +74,9 @@ type BulkRotateError struct {
 }
 
 // bulkRotateFailure classifies a failed per-item rotation into its message and stable
-// code. The message is err's text, except an audit outage, whose wrapped cause names the
-// storage driver failure: that gets the fixed sentence (as bulkDeleteFailure does).
+// code. The message is err's text, except an audit outage and a storage outage, whose
+// wrapped causes name the storage driver failure (backend and capacity state): those get a
+// fixed sentence (as bulkDeleteFailure does).
 func bulkRotateFailure(ctx context.Context, err error) (msg, code string) {
 	switch {
 	case errors.Is(err, ErrMutationAuditUnavailable):
@@ -85,7 +86,7 @@ func bulkRotateFailure(ctx context.Context, err error) (msg, code string) {
 	case isPositiveNotFound(err):
 		return err.Error(), BulkRotateCodeNotFound
 	case IsStorageReadUnavailable(err) || IsAuthorizeTransient(ctx, err):
-		return err.Error(), BulkErrCodeStorageUnavailable
+		return StorageReadUnavailableMessage, BulkErrCodeStorageUnavailable
 	default:
 		return err.Error(), BulkRotateCodeRotationFailed
 	}
