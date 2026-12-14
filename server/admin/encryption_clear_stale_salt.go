@@ -80,6 +80,10 @@ func clearStaleSaltRefusal(format string, a ...any) error {
 	return fmt.Errorf("%s refused, nothing was removed: %s", clearStaleSaltCmdName, fmt.Sprintf(format, a...))
 }
 
+// clearStaleSaltLockedHook runs once both locks are held, before the checks
+// that run under them. Tests replace it to change the key directory there.
+var clearStaleSaltLockedHook = func() {}
+
 // clearStaleSaltPending runs the checks and, unless dryRun, removes the salt
 // staging file. It returns the path removed (or, with dryRun, the path that
 // would be), "" when there is nothing to do.
@@ -114,6 +118,7 @@ func clearStaleSaltPending(cfg *config.Config, dryRun bool) (string, error) {
 		return "", clearStaleSaltRefusal("%v", encryption.WithLockContentionHint(err,
 			"a server or a key operation such as `admin encryption rotate-kek` is using this key directory; stop it or let it finish, then run this again"))
 	}
+	clearStaleSaltLockedHook()
 
 	salt, err := keyfiles.StaleSaltPendingCandidate(enc, ".")
 	if err != nil {
@@ -148,6 +153,13 @@ func clearStaleSaltPending(cfg *config.Config, dryRun bool) (string, error) {
 	}
 	if again != salt {
 		return "", clearStaleSaltRefusal("the key directory changed while it was checked (%q, then %q)", salt, again)
+	}
+	// The journal check that counts, under both locks with nothing left
+	// between it and the removal (the one above ran before the passphrase and
+	// the locks): a restore stages the archive's salt as kek.salt.pending, and
+	// with --force it can start beside this command (#5306 family).
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		return "", clearStaleSaltRefusal("%v", err)
 	}
 	if dryRun {
 		fmt.Printf("dry run: would remove %s (no DEK staging file is present, and the active key set opens with the current "+

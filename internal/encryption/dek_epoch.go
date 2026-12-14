@@ -17,8 +17,10 @@
 //   - Server start-up (StartDEKEpochGuard): refuse to start unless the epoch is
 //     this server's own fingerprint. An absent epoch (first boot, or the first
 //     boot after upgrading) is seeded with this server's fingerprint, but only
-//     after this DEK decrypts the newest encrypted secret version, so a stale
-//     replica that happens to boot first cannot claim the epoch.
+//     after this DEK decrypts the newest encrypted secret version or, when
+//     there is none, one row of every other swept table that holds one
+//     (verifyDEKBeforeSeeding), so a stale replica that happens to boot first
+//     cannot claim the epoch.
 //   - Runtime (dekEpochWatch): a goroutine re-reads the epoch every
 //     dekEpochPollInterval. Encrypt* refuse with ErrDEKWriteFenced unless a
 //     poll that started at most dekEpochMaxStaleness ago saw this server's own
@@ -337,8 +339,8 @@ func (s *Service) verifyOrSeedDEKEpoch(db *gorm.DB, own string) error {
 		return err
 	}
 	if !found {
-		if err := s.probeDecryptsNewestSecretVersion(db); err != nil {
-			return fmt.Errorf("%w: the database has no DEK epoch yet and this server's DEK cannot decrypt its newest secret version (%v). "+
+		if err := s.verifyDEKBeforeSeeding(db); err != nil {
+			return fmt.Errorf("%w: the database has no DEK epoch yet and this server's DEK cannot decrypt its encrypted rows (%v). "+
 				"Start a replica that holds the current key set first%s", ErrDEKEpochMismatch, err, s.movedAsidePendingDEKHint())
 		}
 		res := db.Clauses(clause.OnConflict{DoNothing: true}).
@@ -404,38 +406,139 @@ func (s *Service) movedAsidePendingDEKHint() string {
 		"Do not start on this dek.key until that is settled", strings.Join(aside, ", "))
 }
 
-// probeDecryptsNewestSecretVersion checks that this server's DEK decrypts the
-// newest encrypted secret version, if there is one. Rows whose metadata names
-// no algorithm (written while encryption was disabled) are skipped.
-func (s *Service) probeDecryptsNewestSecretVersion(db *gorm.DB) error {
-	if present, err := tableprobe.Exists(db, &models.SecretVersion{}); err != nil {
-		return fmt.Errorf("read newest secret versions: %w", err)
-	} else if !present {
-		return nil
+// verifyDEKBeforeSeeding is the check an absent DEK epoch is seeded behind:
+// this server's DEK must decrypt the newest encrypted secret version or, when
+// the database has none, the first encrypted row of every other swept table
+// (sweptTableReaders, kept to sweptModels by
+// TestSweptTableReaders_CoverEverySweptModel). It returns nil without
+// decrypting anything only when no swept table holds an encrypted row, so a
+// database whose only encrypted rows are tokens, credentials or channel URLs
+// no longer seeds under whatever DEK is loaded (KEY-EPOCH-TAILS-1 item 1).
+// A value that does not parse as a ciphertext envelope is skipped: it is the
+// plaintext a disabled encryption passes through (dynamic-secret admin DSNs),
+// under no DEK, and parsing does not depend on the key, so a wrong DEK cannot
+// make a real ciphertext skip. No database column is KEK-wrapped (the KEK
+// wraps dek.key only), so the DEK epoch is the whole check; the KEK epoch
+// follows it.
+func (s *Service) verifyDEKBeforeSeeding(db *gorm.DB) error {
+	opened, err := s.probeDecryptsNewestSecretVersion(db)
+	if err != nil || opened {
+		return err
 	}
-	var rows []models.SecretVersion
-	if err := db.Order("id DESC").Limit(50).Find(&rows).Error; err != nil {
-		return fmt.Errorf("read newest secret versions: %w", err)
+	s.mu.RLock()
+	svc := s.encryptionService
+	s.mu.RUnlock()
+	if svc == nil {
+		return errors.New("encryption service not initialized")
 	}
-	for _, r := range rows {
-		var meta struct {
-			Algorithm string `json:"algorithm"`
+	// secret_versions (reader 0) is covered by the probe above, which also
+	// skips the rows written while encryption was disabled.
+	readers := sweptTableReaders(nil)[1:]
+	tables := sweptModels()[1:]
+	for i, read := range readers {
+		present, err := tableprobe.Exists(db, tables[i])
+		if err != nil {
+			return fmt.Errorf("check swept table: %w", err)
 		}
-		if len(r.EncryptedValue) == 0 || json.Unmarshal(r.EncryptionMetadata, &meta) != nil || meta.Algorithm == "" {
+		if !present {
 			continue
 		}
-		var node models.SecretNode
-		if err := db.Unscoped().Select("id, project_id").Where("id = ?", r.SecretNodeID).Limit(1).Find(&node).Error; err != nil {
-			return fmt.Errorf("read secret node %d: %w", r.SecretNodeID, err)
+		var after uint
+		for {
+			batch, last, err := read(db, after, sweepBatchSize)
+			if err != nil {
+				return err
+			}
+			if last == 0 {
+				break
+			}
+			if c, ok := firstEnvelope(batch); ok {
+				if err := openWithLoadedDEK(svc, c); err != nil {
+					return err
+				}
+				break
+			}
+			after = last
 		}
-		pt, err := s.DecryptSecretWithAAD(r.EncryptedValue, SecretAAD(r.SecretNodeID, node.ProjectID, r.VersionNumber))
-		if err != nil {
-			return fmt.Errorf("secret version id=%d: %w", r.ID, err)
-		}
-		wipeBytes(pt)
-		return nil
 	}
 	return nil
+}
+
+// firstEnvelope returns the first value in batch that is a ciphertext
+// envelope: JSON with data, an algorithm and a nonce (a plaintext JSON
+// credential parses as JSON but names no algorithm).
+func firstEnvelope(batch []sweptCiphertext) (sweptCiphertext, bool) {
+	for _, c := range batch {
+		ed, err := DeserializeEncryptedData(c.enc)
+		if err == nil && len(ed.Data) > 0 && ed.Metadata.Algorithm != "" && ed.Metadata.Nonce != "" {
+			return c, true
+		}
+	}
+	return sweptCiphertext{}, false
+}
+
+// openWithLoadedDEK decrypts one swept value with this server's DEK, a legacy
+// (no-AAD) row without AAD as the sweep does. Errors name the table and row id,
+// never a value.
+func openWithLoadedDEK(svc *EncryptionService, c sweptCiphertext) error {
+	ed, err := DeserializeEncryptedData(c.enc)
+	if err != nil {
+		return fmt.Errorf("%s id=%d: %w", c.table, c.id, err)
+	}
+	var pt []byte
+	if c.aad == nil || ed.Metadata.AADVersion == "" {
+		pt, err = svc.Decrypt(ed)
+	} else {
+		pt, err = svc.DecryptWithAAD(ed, c.aad)
+	}
+	wipeBytes(pt)
+	if err != nil {
+		return fmt.Errorf("%s id=%d: %w", c.table, c.id, err)
+	}
+	return nil
+}
+
+// probeDecryptsNewestSecretVersion checks that this server's DEK decrypts the
+// newest encrypted secret version and reports whether there was one. Rows
+// whose metadata names no algorithm (written while encryption was disabled)
+// are skipped, page by page, so encrypted versions older than a run of such
+// rows are still found.
+func (s *Service) probeDecryptsNewestSecretVersion(db *gorm.DB) (bool, error) {
+	if present, err := tableprobe.Exists(db, &models.SecretVersion{}); err != nil {
+		return false, fmt.Errorf("read newest secret versions: %w", err)
+	} else if !present {
+		return false, nil
+	}
+	const page = 50
+	q := db.Order("id DESC").Limit(page)
+	for {
+		var rows []models.SecretVersion
+		if err := q.Find(&rows).Error; err != nil {
+			return false, fmt.Errorf("read newest secret versions: %w", err)
+		}
+		for _, r := range rows {
+			var meta struct {
+				Algorithm string `json:"algorithm"`
+			}
+			if len(r.EncryptedValue) == 0 || json.Unmarshal(r.EncryptionMetadata, &meta) != nil || meta.Algorithm == "" {
+				continue
+			}
+			var node models.SecretNode
+			if err := db.Unscoped().Select("id, project_id").Where("id = ?", r.SecretNodeID).Limit(1).Find(&node).Error; err != nil {
+				return false, fmt.Errorf("read secret node %d: %w", r.SecretNodeID, err)
+			}
+			pt, err := s.DecryptSecretWithAAD(r.EncryptedValue, SecretAAD(r.SecretNodeID, node.ProjectID, r.VersionNumber))
+			if err != nil {
+				return false, fmt.Errorf("secret version id=%d: %w", r.ID, err)
+			}
+			wipeBytes(pt)
+			return true, nil
+		}
+		if len(rows) < page {
+			return false, nil
+		}
+		q = db.Where("id < ?", rows[len(rows)-1].ID).Order("id DESC").Limit(page)
+	}
 }
 
 // checkWriteEpoch is called by every Encrypt* method with s.mu held (read).

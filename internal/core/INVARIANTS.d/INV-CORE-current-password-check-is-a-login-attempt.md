@@ -24,7 +24,12 @@
   transport can keep the per-IP slot (INV-HTTP-every-auth-route-budgeted). Why:
   AUTH-PW-BUDGET (HARDEN-HTTP-1's rate-limit inventory, #3321): both endpoints used a bare
   bcrypt comparison, so a stolen session or PAT could guess the account's password with
-  no bound (the per-principal budget is off by default). Guard:
+  no bound of their own. The per-principal request budget does not close this and is not what
+  the invariant relies on: it is a volume cap (on by default since #5548: HTTP 50 requests/s,
+  burst 100 per principal per replica; `server.http.ratelimit.enabled: false` removes it),
+  roughly three orders of magnitude above the 5 failures per 15 minutes the account counter
+  allows, and the core tests below run without it. The bound is the shared account counter and
+  the per-IP login slot. Guard:
   `account_current_password_lockout_test.go` (`TestCurrentPassword_WrongGuessesLockTheAccount`,
   `TestCurrentPassword_SharesTheLoginCounter`, `TestCurrentPassword_CorrectPasswordWorksAndClears`,
   `TestChangePassword_RefusedNewPasswordLeavesTheCounter`,
