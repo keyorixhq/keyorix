@@ -19,6 +19,7 @@ import (
 	"database/sql"
 	"testing"
 
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -82,9 +83,9 @@ func restoreKeepsIndependentDeletesOnThisHost(t *testing.T) {
 	_, err = st.GetEnvironment(ctx, keepEnv.ID)
 	require.NoError(t, err, "the cascade-deleted environment is restored")
 	_, err = st.GetSecret(ctx, gone.ID)
-	require.Error(t, err, "an independently deleted secret stays deleted")
+	require.ErrorIs(t, err, corestorage.ErrSecretNotFound, "an independently deleted secret stays deleted")
 	_, err = st.GetEnvironment(ctx, goneEnv.ID)
-	require.Error(t, err, "an independently deleted environment stays deleted")
+	require.ErrorIs(t, err, corestorage.ErrEnvironmentNotFound, "an independently deleted environment stays deleted")
 	require.Equal(t, goneBefore, secretDeleteState(t, raw, gone.ID), "restore must not touch the independently deleted secret (deleted_at, purge_at)")
 }
 

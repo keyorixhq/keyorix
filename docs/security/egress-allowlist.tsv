@@ -85,6 +85,7 @@ operator/cmd/main.go	E15	Kubernetes operator: API server connection (controller-
 operator/internal/controller/keyorixsecret_controller.go	E15	Kubernetes operator: reconciles KeyorixSecret objects against the API server
 operator/internal/controller/source_state.go	E15	Kubernetes operator: metrics registry import, no connection of its own
 operator/internal/keyorix/client.go	E15	Kubernetes operator reads secrets from the Keyorix server named in the KeyorixSecret
+operator/internal/keyorix/backoff.go	E15	Kubernetes operator: 429 retry helper for the Keyorix client, logger import only, no connection of its own
 scripts/	DEV	Build, CI, e2e, fuzzing, drill and demo tooling, never built into a release artifact
 server/admin/restore.go	E01	Opens a local SQLite file read-only during restore (no network)
 server/admin/restore_postgres.go	E01	`admin restore` into a PostgreSQL target database

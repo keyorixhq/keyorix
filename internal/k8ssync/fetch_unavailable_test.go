@@ -71,7 +71,7 @@ func TestFetcher_CouldNotAnswerClassification(t *testing.T) {
 
 	t.Run("plain 4xx", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusTooManyRequests)
+			w.WriteHeader(http.StatusUnprocessableEntity) // 429 is retried, see fetch_ratelimited_test.go
 		}))
 		defer srv.Close()
 		_, err := NewKeyorixFetcher(srv.URL, "tok", 1).Fetch(context.Background(), "prod/secret")

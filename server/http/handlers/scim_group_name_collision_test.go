@@ -86,8 +86,13 @@ func TestSCIM_GroupNameOfNativeGroup_Is409AndNativeUntouched(t *testing.T) {
 			require.False(t, native.SCIMManaged, "premise: the group is native")
 			// The unique index is the mechanism under test: fail loudly if the migrated
 			// schema does not carry it, instead of passing on a handler-only check.
-			require.Error(t, db.Exec("INSERT INTO groups (name, name_folded, description, created_at, updated_at) VALUES ('ENG2', 'eng', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)").Error,
-				"premise: the production unique index on groups.name_folded refuses a second live group of this folded name")
+			// The refusal must be the uniqueness violation itself (SQLite "UNIQUE constraint
+			// failed", PostgreSQL "duplicate key"): any other failure of this insert (a
+			// NOT NULL column added later, a renamed column) would pass a bare Error check.
+			dupErr := db.Exec("INSERT INTO groups (name, name_folded, description, created_at, updated_at) VALUES ('ENG2', 'eng', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)").Error
+			require.Error(t, dupErr, "premise: the production unique index on groups.name_folded refuses a second live group of this folded name")
+			require.Regexp(t, `(?i)unique|duplicate key`, dupErr.Error(),
+				"premise: the insert must fail on the folded-name uniqueness, not on some other constraint")
 
 			snapshot := func() (g models.Group, members int64, groups int64) {
 				require.NoError(t, db.Unscoped().First(&g, native.ID).Error)
@@ -136,6 +141,40 @@ func TestSCIM_GroupNameOfNativeGroup_Is409AndNativeUntouched(t *testing.T) {
 					assert.Equal(t, membersBefore, membersAfter)
 				})
 			}
+
+			// SCIM-GROUP-OWNERSHIP-3 residual: the 409 for a native group's name has the
+			// documented detail and is byte-identical to the one for a SCIM-managed group's
+			// name, so the response does not tell the IdP which kind of group owns the name.
+			// Mutation check: a handler that answers a native name with another status,
+			// scimType or text turns one of these red.
+			t.Run("409 for a native name is byte-identical to the 409 for a SCIM-managed name", func(t *testing.T) {
+				const wantDetail = "a group with this name already exists"
+				createBody := func(name string) string {
+					w := scimGroupDo(h.CreateGroup, http.MethodPost, "", `{"displayName":"`+name+`"}`)
+					body := assertSCIMErrorBody(t, w, http.StatusConflict)
+					assert.Equal(t, wantDetail, body["detail"])
+					return w.Body.String()
+				}
+				assert.Equal(t, createBody("Mine"), createBody("Eng"), "create: native and SCIM-managed owners answer the same bytes")
+
+				other := provisionGroup(t, h, "Other")
+				renameBody := func(name string) string {
+					w := scimGroupDo(h.ReplaceGroup, http.MethodPut, other, `{"displayName":"`+name+`"}`)
+					body := assertSCIMErrorBody(t, w, http.StatusConflict)
+					assert.Equal(t, wantDetail, body["detail"])
+					return w.Body.String()
+				}
+				assert.Equal(t, renameBody("Mine"), renameBody("Eng"), "rename: native and SCIM-managed owners answer the same bytes")
+
+				name, live, _ := scimGroupState(t, db, other)
+				assert.Equal(t, "Other", name, "the renamed group keeps its own name")
+				assert.True(t, live)
+				after, membersAfter, groupsAfter := snapshot()
+				assert.Equal(t, before.Name, after.Name)
+				assert.False(t, after.SCIMManaged)
+				assert.Equal(t, membersBefore, membersAfter)
+				assert.EqualValues(t, 3, groupsAfter, "native Eng, Mine and Other: no group was created by the refused calls")
+			})
 		})
 	}
 }
