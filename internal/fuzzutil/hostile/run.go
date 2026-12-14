@@ -97,9 +97,11 @@ func census() map[string]int {
 
 // ignoredGoroutine skips process-level helpers that the Go runtime or the
 // fuzz/test driver start lazily, once, and never stop (signal delivery, the
-// pprof and testing machinery). They are not per-call leaks.
+// pprof and testing machinery). They are not per-call leaks. The fuzzutil
+// stall monitor is one: it starts once per process on the first deadline-miss
+// path, so under load it can start inside a harness's census window.
 func ignoredGoroutine(key string) bool {
-	for _, p := range []string{"os/signal.", "runtime/pprof.", "testing.", "runtime.ensureSigM", "internal/fuzz.", "runtime/trace.", "github.com/redis/go-redis/"} {
+	for _, p := range []string{"os/signal.", "runtime/pprof.", "testing.", "runtime.ensureSigM", "internal/fuzz.", "runtime/trace.", "github.com/redis/go-redis/", "internal/fuzzutil.startStallMonitor."} {
 		if strings.Contains(key, p) {
 			return true
 		}
