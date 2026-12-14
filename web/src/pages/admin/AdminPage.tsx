@@ -970,15 +970,22 @@ const isProjectTierRole = (role: { assignable_scope?: string } | undefined): boo
 // global grant stays editable (the global PUT replaces only the global scope and never
 // touches the project grant). A server that sends no scope (older) leaves globalHeldIds
 // empty, which keeps the old rule: held in a project means read-only.
+//
+// A grant narrower than global that the memberships do not name (an environment-scoped
+// {project 0, environment X} grant, or a project grant that came in through a group) would
+// still be pre-checked and widened to install-wide by the save. narrowOnlyIds holds the roles
+// whose every scope-carrying grant is narrower than global; they are read-only too.
 const isProjectHeldWideRole = (
     role: { id?: number; name?: string; assignable_scope?: string } | undefined,
     projectHeldNames: ReadonlySet<string>,
-    globalHeldIds: ReadonlySet<number>
-): boolean =>
-    role?.assignable_scope !== 'project' &&
-    !!role?.name &&
-    projectHeldNames.has(role.name) &&
-    !(role.id !== undefined && globalHeldIds.has(role.id));
+    globalHeldIds: ReadonlySet<number>,
+    narrowOnlyIds: ReadonlySet<number>
+): boolean => {
+    if (role?.assignable_scope === 'project') return false;
+    if (role?.id !== undefined && globalHeldIds.has(role.id)) return false;
+    if (role?.id !== undefined && narrowOnlyIds.has(role.id)) return true;
+    return !!role?.name && projectHeldNames.has(role.name);
+};
 
 interface RolesModalProps {
     activeModal: ActiveModal;
@@ -989,6 +996,7 @@ interface RolesModalProps {
     allRoles: any;
     projectHeldNames: ReadonlySet<string>;
     globalHeldIds: ReadonlySet<number>;
+    narrowOnlyIds: ReadonlySet<number>;
     selectedRoleIds: Set<number>;
     toggleRoleId: (id: number) => void;
     onSave: () => void;
@@ -1005,6 +1013,7 @@ const RolesModal: React.FC<RolesModalProps> = ({
     allRoles,
     projectHeldNames,
     globalHeldIds,
+    narrowOnlyIds,
     selectedRoleIds,
     toggleRoleId,
     onSave,
@@ -1037,7 +1046,7 @@ const RolesModal: React.FC<RolesModalProps> = ({
                 <div className="space-y-2">
                     {((allRoles as any[]) ?? []).map((role: any) => {
                         const projectTier = isProjectTierRole(role);
-                        const projectHeld = isProjectHeldWideRole(role, projectHeldNames, globalHeldIds);
+                        const projectHeld = isProjectHeldWideRole(role, projectHeldNames, globalHeldIds, narrowOnlyIds);
                         const alsoProjectHeld =
                             !projectTier &&
                             !projectHeld &&
@@ -1073,8 +1082,8 @@ const RolesModal: React.FC<RolesModalProps> = ({
                                     )}
                                     {projectHeld && (
                                         <p className="text-xs text-base-muted mt-0.5">
-                                            Held in a project: manage it from the project (Members); saving here leaves
-                                            it off the install-wide roles.
+                                            Held in a project or environment: manage it from there (Members); saving
+                                            here leaves it off the install-wide roles.
                                         </p>
                                     )}
                                     {alsoProjectHeld && (
@@ -1195,6 +1204,15 @@ export const AdminPage: React.FC = () => {
             ),
         [userRolesData]
     );
+    // Roles with at least one scope-carrying grant, none of them global: held only at a
+    // project or environment. An entry without scope fields (older server) never counts.
+    const narrowOnlyIds = React.useMemo(() => {
+        const scoped = new Set<number>();
+        for (const r of (userRolesData ?? []) as { id: number; project_id?: number }[]) {
+            if (r.project_id !== undefined) scoped.add(r.id);
+        }
+        return new Set<number>([...scoped].filter((id) => !globalHeldIds.has(id)));
+    }, [userRolesData, globalHeldIds]);
     const updateRolesMutation = useUpdateUserRoles();
     const impersonateMutation = useImpersonateUser();
 
@@ -1246,12 +1264,19 @@ export const AdminPage: React.FC = () => {
                     userRolesData
                         .map((r: { id: number }) => r.id)
                         .filter(
-                            (id: number) => !isProjectHeldWideRole(rolesById.get(id), projectHeldNames, globalHeldIds)
+                            (id: number) =>
+                                !narrowOnlyIds.has(id) &&
+                                !isProjectHeldWideRole(
+                                    rolesById.get(id),
+                                    projectHeldNames,
+                                    globalHeldIds,
+                                    narrowOnlyIds
+                                )
                         )
                 )
             );
         }
-    }, [userRolesData, membershipsData, allRoles, projectHeldNames, globalHeldIds, activeModal?.type]);
+    }, [userRolesData, membershipsData, allRoles, projectHeldNames, globalHeldIds, narrowOnlyIds, activeModal?.type]);
 
     function toggleRoleId(id: number) {
         setSelectedRoleIds((prev) => {
@@ -1270,10 +1295,15 @@ export const AdminPage: React.FC = () => {
         // any- or global-scope ones so the save cannot grant them install-wide (#5309).
         const projectOnlyIds = new Set(
             (allRoles as any[])
-                .filter((r) => isProjectTierRole(r) || isProjectHeldWideRole(r, projectHeldNames, globalHeldIds))
+                .filter(
+                    (r) =>
+                        isProjectTierRole(r) || isProjectHeldWideRole(r, projectHeldNames, globalHeldIds, narrowOnlyIds)
+                )
                 .map((r) => r.id as number)
         );
-        const roleIds = Array.from(selectedRoleIds).filter((id) => !projectOnlyIds.has(id));
+        // narrowOnlyIds is keyed by the grant's role id, so it holds even when the role is
+        // missing from a stale catalogue.
+        const roleIds = Array.from(selectedRoleIds).filter((id) => !projectOnlyIds.has(id) && !narrowOnlyIds.has(id));
         if (roleIds.length === 0) {
             setFormError('User must have at least one role');
             return;
@@ -1651,6 +1681,7 @@ export const AdminPage: React.FC = () => {
                 allRoles={allRoles}
                 projectHeldNames={projectHeldNames}
                 globalHeldIds={globalHeldIds}
+                narrowOnlyIds={narrowOnlyIds}
                 selectedRoleIds={selectedRoleIds}
                 toggleRoleId={toggleRoleId}
                 onSave={handleSaveRoles}
