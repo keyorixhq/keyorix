@@ -1,0 +1,1 @@
+connectors-paging-cap-1-azuresource	./migrate/internal/azuresource	TestList_HostilePaginationIsBounded	default-ci	pending-merge	-	keyorix-migrate Azure Key Vault source stops following a server-supplied nextLink chain after maxListPages (5000) pages or when a nextLink repeats; the error names the source and limit and never echoes the link. PR #5522.

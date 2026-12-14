@@ -1,0 +1,1 @@
+connectors-paging-cap-1-awssource	./migrate/internal/awssource	TestList_HostilePaginationIsBounded	default-ci	pending-merge	-	keyorix-migrate AWS source stops following a server-supplied NextToken chain after maxListPages (5000) requests or when a NextToken repeats (SHA-256 digests only); the error names the source and limit and never echoes the token. PR #5522.
