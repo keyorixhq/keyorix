@@ -36,7 +36,7 @@ func record(kind string, args []string) {
 	}
 	defer func() { _ = f.Close() }()
 	cwd, _ := os.Getwd()
-	_, _ = fmt.Fprintf(f,"%s\tcwd=%s\targs=%s\tconfig_env=%s\tpassphrase_set=%t\n",
+	_, _ = fmt.Fprintf(f, "%s\tcwd=%s\targs=%s\tconfig_env=%s\tpassphrase_set=%t\n",
 		kind, cwd, strings.Join(args, " "), os.Getenv("KEYORIX_CONFIG_PATH"), os.Getenv("KEYORIX_MASTER_PASSWORD") != "")
 }
 
