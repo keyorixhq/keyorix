@@ -38,6 +38,42 @@ const gcpMaxRecvMsgSize = 1 << 20 // 1 MiB
 // keep it paging forever; 500,000 is Secret Manager's own per-project secret quota.
 const maxListedSecrets = 500_000
 
+// maxListPages bounds how many ListSecrets pages one listing fetches. The item ceiling above is
+// not enough on its own: the iterator keeps fetching inside a single Next() call while pages
+// come back empty, so a server that answers with empty pages and a next-page token would never
+// hand List an item to count. 20,000 pages covers the 500,000-secret quota at 25 secrets a page.
+const maxListPages = 20_000
+
+// Both texts are fixed: List wraps them with the source name, and a server-supplied token never
+// goes into an error.
+var (
+	errListPageCap       = fmt.Errorf("more than %d list pages; refusing to follow the pagination chain further", maxListPages)
+	errRepeatedPageToken = errors.New("the server repeated a page token; refusing to loop")
+)
+
+// boundedFetch wraps one-page-per-call fetch so a listing stops after maxListPages fetches and
+// as soon as the server hands back a next-page token it already handed back (consecutive or
+// not). Only SHA-256 digests of tokens are kept.
+func boundedFetch(fetch func(pageSize int, pageToken string) ([]*secretmanagerpb.Secret, string, error)) func(int, string) ([]*secretmanagerpb.Secret, string, error) {
+	pages := 0
+	seen := make(map[[sha256.Size]byte]struct{})
+	return func(pageSize int, pageToken string) ([]*secretmanagerpb.Secret, string, error) {
+		if pages++; pages > maxListPages {
+			return nil, "", errListPageCap
+		}
+		items, next, err := fetch(pageSize, pageToken)
+		if err != nil || next == "" {
+			return items, next, err
+		}
+		digest := sha256.Sum256([]byte(next))
+		if _, dup := seen[digest]; dup {
+			return nil, "", errRepeatedPageToken
+		}
+		seen[digest] = struct{}{}
+		return items, next, nil
+	}
+}
+
 // Config holds every GCP Secret Manager setting a Client needs. Credentials always come from
 // Application Default Credentials (ADC) / the workload identity — never a Keyorix config field
 // or CLI flag, matching internal/connect/gcpsm.go's precedent.
@@ -78,7 +114,11 @@ type gcpAPI interface {
 type realClient struct{ cl *secretmanager.Client }
 
 func (r realClient) ListSecrets(ctx context.Context, req *secretmanagerpb.ListSecretsRequest, opts ...gax.CallOption) secretLister {
-	return r.cl.ListSecrets(ctx, req, opts...)
+	it := r.cl.ListSecrets(ctx, req, opts...)
+	// The page counter and token check sit at the one-request-per-call layer: the iterator reads
+	// InternalFetch at call time, so every page it fetches, empty or not, goes through them.
+	it.InternalFetch = boundedFetch(it.InternalFetch)
+	return it
 }
 func (r realClient) GetSecretVersion(ctx context.Context, req *secretmanagerpb.GetSecretVersionRequest, opts ...gax.CallOption) (*secretmanagerpb.SecretVersion, error) {
 	return r.cl.GetSecretVersion(ctx, req, opts...)
@@ -131,13 +171,9 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 
 	var entries []cloudentry.Entry
 	var skipped []cloudentry.Skipped
+	// Page count and repeated page tokens are bounded inside realClient.ListSecrets; this loop
+	// bounds the number of items.
 	it := cl.ListSecrets(ctx, &secretmanagerpb.ListSecretsRequest{Parent: "projects/" + c.cfg.ProjectID})
-	// The page token the iterator holds for the next page changes once per page. The real
-	// iterator exposes it through PageInfo; only digests are kept, and a token is never put
-	// into an error. A token that comes back after the iterator moved on is a loop.
-	pager, _ := it.(interface{ PageInfo() *iterator.PageInfo })
-	var lastToken string
-	seenTokens := make(map[[sha256.Size]byte]struct{})
 	for listed := 0; ; {
 		secret, err := it.Next()
 		if err == iterator.Done {
@@ -148,18 +184,6 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 		}
 		if listed++; listed > maxListedSecrets {
 			return nil, nil, fmt.Errorf("gcp-secret-manager: list secrets: more than %d secrets listed; refusing to follow the pagination chain further", maxListedSecrets)
-		}
-		if pager != nil {
-			if pi := pager.PageInfo(); pi != nil && pi.Token != lastToken {
-				lastToken = pi.Token
-				if lastToken != "" {
-					digest := sha256.Sum256([]byte(lastToken))
-					if _, dup := seenTokens[digest]; dup {
-						return nil, nil, errors.New("gcp-secret-manager: list secrets: the server repeated a page token; refusing to loop")
-					}
-					seenTokens[digest] = struct{}{}
-				}
-			}
 		}
 		name := gcpShortName(secret.GetName())
 		if name == "" {
