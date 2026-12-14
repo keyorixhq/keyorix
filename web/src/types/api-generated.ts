@@ -2077,7 +2077,7 @@ export interface paths {
         };
         /**
          * List secrets
-         * @description List secrets accessible to the caller with optional filters for project, environment, type, and classification. A caller with 10000 or more received shares is refused with 422 `ShareListOverCap` (never a shortened list), the same refusal as GET /shares. `show_owned_only` avoids the refusal only for a caller with no role covering the listed scope.
+         * @description List secrets accessible to the caller with optional filters for project, environment, type, and classification. A caller with 10000 or more received direct shares is refused with 422 `ShareListOverCap` (never a shortened list), the same refusal as GET /shares. `show_owned_only` avoids the refusal only for a caller with no role covering the listed scope. Shares received through groups over that bound, and owned secrets over the listing row bound, shorten the list and set `truncated` instead. With `project_id` (and `environment_id`) the list carries only rows in that scope, and at least what the unscoped list shows there: shares and narrower role scopes included. Soft-deleted secrets are never listed; the project recycle bin lists them, and `include_deleted` is refused with 400 unless absent or false.
          */
         get: operations["listSecrets"];
         put?: never;
