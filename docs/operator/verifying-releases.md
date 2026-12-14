@@ -315,8 +315,9 @@ reason in parentheses:
 | It carries an embedded SCT from a CT log in the trusted root, verified over the rebuilt precertificate | `sct` |
 | The bundle holds a Rekor entry from a log in the trusted root, whose signed entry timestamp verifies, whose body records this signature, certificate and digest, whose inclusion proof leads to the checkpoint root, and whose checkpoint is signed by that log | `no-tlog-entry`, `bad-set`, `tlog-body-mismatch`, `bad-inclusion-proof`, `bad-checkpoint` |
 
-Then the files are checked against the same `checksums.txt`; if it changed between the
-two checks, the run fails. `SIGNATURE VERIFIED` is printed only when both passed.
+`checksums.txt` is read once: the signature is verified over those bytes, and the files
+are then checked against the list in the same bytes, so a `checksums.txt` that changes on
+disk during the run is never used. `SIGNATURE VERIFIED` is printed only when both passed.
 
 **Not supported (refused, never skipped):** bundles whose transparency-log entry has no
 signed entry timestamp (Rekor v2 entries) and keys other than ECDSA P-256. Should the
