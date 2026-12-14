@@ -1,12 +1,12 @@
 package upgradegrace
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/sqlitepath"
+	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 )
 
 // REVIEW-5577-DEEP-2 N1: config.Load keeps an absolute "file:" URI as
@@ -16,15 +16,24 @@ import (
 // plain path of the same file.
 func TestInspect_FileURIAgreesWithThePlainPath(t *testing.T) {
 	canonical := filepath.Join(t.TempDir(), "k.db")
-	if err := os.WriteFile(canonical, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	plain := &config.Config{}
 	plain.Storage.Type = "local"
 	plain.Storage.Database.Path = canonical
+	// An upgraded deployment: its database already has a user.
+	db, err := appstorage.OpenGormDB(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO users (id) VALUES (1)").Error; err != nil {
+		t.Fatal(err)
+	}
+	closeGormDB(db)
 	want := Inspect(plain)
-	if want.Why == "this is a fresh install (no database yet)" {
-		t.Fatalf("the plain path must see the existing file, got %+v", want)
+	if want.Fresh || want.FailClosed {
+		t.Fatalf("the plain path must read the deployment as upgraded, got %+v", want)
 	}
 	for _, spelling := range sqlitepath.URISpellings(canonical) {
 		if file, ok := sqlitepath.DatabaseFile(spelling); !ok || file != canonical {
