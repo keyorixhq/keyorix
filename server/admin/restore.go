@@ -203,6 +203,10 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// A streamed passphrase before the database lock (ADMIN-ORDER-TAILS-1).
+	if err := restorePassphrase.preloadStream(cfg); err != nil {
+		return err
+	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err

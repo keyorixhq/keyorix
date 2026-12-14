@@ -65,10 +65,16 @@ func openTLSAdmin(cfg *config.Config) (_ *tlsAdmin, err error) {
 			a.Close()
 		}
 	}()
+	// A streamed passphrase before the database lock (ADMIN-ORDER-TAILS-1).
+	passphrase := &passphraseOnce{src: tlsPassphraseSource}
+	defer passphrase.wipe()
+	if err := passphrase.preloadStream(cfg); err != nil {
+		return nil, err
+	}
 	if a.lock, err = acquireDatabaseLock(cfg); err != nil {
 		return nil, err
 	}
-	pass, err := encryptionops.MasterPassphrase(cfg, tlsPassphraseSource)
+	pass, err := passphrase.masterPassphrase(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("nothing was changed: no master passphrase (%w); pass --passphrase-fd/--passphrase-file/--passphrase-stdin or set KEYORIX_MASTER_PASSWORD", err)
 	}
