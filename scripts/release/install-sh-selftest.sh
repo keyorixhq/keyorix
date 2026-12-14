@@ -70,6 +70,7 @@ cat >"$WORK/stub-cosign" <<'EOF'
 #!/bin/sh
 for a in "$@"; do printf '%s\n' "$a"; done >"$STUB_DIR/cosign.args"
 for blob in "$@"; do :; done
+{ sha256sum "$blob" 2>/dev/null || shasum -a 256 "$blob"; } | cut -d' ' -f1 >"$STUB_DIR/cosign.blobsha"
 [ -z "${COSIGN_STUB_SWAP_FROM:-}" ] || cp "$COSIGN_STUB_SWAP_FROM" "$blob"
 exit "${COSIGN_STUB_RC:-0}"
 EOF
@@ -214,7 +215,9 @@ run swap-control "$WORK/bin-cosign" --
 rc=0
 [ "$IRC" -eq 0 ] || { cat "$IOUT"; rc=1; }
 installed || rc=1
-check "control: no swap, signed checksums.txt, released binary installs" "$rc"
+# cosign must be handed the downloaded bytes exactly (a lost final newline would fail every real signature)
+[ "$(cat "$SDIR/cosign.blobsha")" = "$(sha256_of "$WORK/fixture/checksums.txt")" ] || { echo "  cosign was given other bytes than the downloaded checksums.txt"; rc=1; }
+check "control: no swap, signed checksums.txt (byte-identical to the download), released binary installs" "$rc"
 
 # --- 5. no regexp identity form left in what customers copy ---------------------------------------
 rc=0

@@ -136,6 +136,15 @@ else
     wget -qO "$TMP_CHECKSUMS" "${CHECKSUMS_BASE}/checksums.txt" || error "Failed to download checksums.txt" # NOSONAR -- wget lacks --https-only on BusyBox; URL is already https://
 fi
 
+# checksums.txt is read ONCE, here, into CHECKSUMS_DATA. The signature is checked over a file written
+# from exactly these bytes and the digest below is looked up in exactly these bytes: the downloaded file
+# is never opened again, so a file swapped after the signature check (A-B-A, #5536) is never used.
+# (The trailing "x" keeps the final newline, which command substitution would drop.)
+CHECKSUMS_DATA=$(cat "$TMP_CHECKSUMS"; echo x) || error "Could not read checksums.txt"
+CHECKSUMS_DATA=${CHECKSUMS_DATA%x}
+TMP_CHECKSUMS_VERIFIED="${TMP_DIR}/checksums.txt.verified"
+(umask 077 && printf '%s' "$CHECKSUMS_DATA" >"$TMP_CHECKSUMS_VERIFIED") || error "Could not write the private copy of checksums.txt"
+
 # Verify checksums.txt with cosign (fail hard if cosign is present but verification fails).
 # SC-014 / SC-R124-001: when cosign is installed, .pem/.sig artifact downloads are
 # mandatory and hard-fail on any error — a download failure must NOT be silently
@@ -159,7 +168,7 @@ if command -v cosign >/dev/null 2>&1; then
         --signature   "$TMP_CHECKSUMS_SIG" \
         --certificate-identity "$COSIGN_IDENTITY" \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-        "$TMP_CHECKSUMS" || error "cosign: checksums.txt signature verification FAILED — aborting (supply-chain integrity check)"
+        "$TMP_CHECKSUMS_VERIFIED" || error "cosign: checksums.txt signature verification FAILED — aborting (supply-chain integrity check)"
     success "checksums.txt cosign signature verified"
 elif [ "$REQUIRE_SIGNATURE" = 1 ]; then
     error "--require-signature: cosign is not installed, so the checksums.txt signature cannot be verified — aborting. Install cosign (https://docs.sigstore.dev/) and re-run."
@@ -177,7 +186,7 @@ fi
 # checksum entry (naming drift, partial publish) or a missing hash tool leaves
 # no other integrity signal for this download. Abort instead in both cases.
 info "Verifying checksum..."
-EXPECTED=$(awk -v n="$BINARY_NAME" '$2==n {print $1}' "$TMP_CHECKSUMS")
+EXPECTED=$(printf '%s' "$CHECKSUMS_DATA" | awk -v n="$BINARY_NAME" '$2==n {print $1}')
 
 if [ -z "$EXPECTED" ]; then
     error "No checksum published for ${BINARY_NAME} in checksums.txt; refusing to install an unverified binary. Check https://github.com/${REPO}/releases/${LATEST}"
