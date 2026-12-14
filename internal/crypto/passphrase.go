@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/term"
 
@@ -219,6 +220,10 @@ func readPassphraseFileNamed(flag, path string) ([]byte, error) {
 	return trimTrailingNewline(data), nil
 }
 
+// stdinWaitNotice is how long a non-terminal stdin read runs before it says on stderr
+// that it waits for EOF.
+const stdinWaitNotice = 2 * time.Second
+
 // Seams for the terminal branch: tests replace them instead of opening a pty.
 var (
 	stdinIsTerminal      = term.IsTerminal
@@ -270,7 +275,16 @@ func readPassphraseStdin(src PassphraseSource) ([]byte, error) {
 		}
 		return first, nil
 	}
+	// The read ends at EOF only. A stdin that stays open without data (docker exec -i/-T
+	// or ssh without a redirect, a CI step) used to block here without a word, so the
+	// command looked hung (ROTATE-KEK-HANG-INVESTIGATE-1). A piped passphrase arrives at
+	// once; a read still running after stdinWaitNotice says what it is waiting for.
+	stderr := os.Stderr
+	notice := time.AfterFunc(stdinWaitNotice, func() {
+		_, _ = fmt.Fprintf(stderr, "Waiting for the passphrase on stdin (%s): send it, then close stdin (Ctrl-D on a terminal).\n", src.flagName("stdin"))
+	})
 	data, err := io.ReadAll(os.Stdin)
+	notice.Stop()
 	if err != nil {
 		return nil, fmt.Errorf("reading passphrase from stdin: %w", err)
 	}
