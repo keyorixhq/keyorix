@@ -14,6 +14,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 	yaml "go.yaml.in/yaml/v4"
 )
 
@@ -599,6 +600,12 @@ func explicitSecurityKeys(data []byte) (map[string]bool, error) {
 func resolveConfigRelativePath(baseDir, dbPath string) (string, error) {
 	if dbPath == "" || dbPath == ":memory:" || strings.Contains(dbPath, "mode=memory") {
 		return dbPath, nil
+	}
+	// A "file:" URI that names an absolute path (or no file) is already anchored.
+	if strings.HasPrefix(dbPath, "file:") {
+		if file, isRealFile := sqlitepath.DatabaseFile(dbPath); !isRealFile || filepath.IsAbs(file) {
+			return dbPath, nil
+		}
 	}
 	base, suffix := dbPath, ""
 	if idx := strings.IndexByte(dbPath, '?'); idx != -1 {
