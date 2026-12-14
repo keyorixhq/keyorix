@@ -103,7 +103,7 @@ func TestDeprovisionSCIMGroup_RefusesWhenGroupHoldsLastAdmin(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "root", IsActive: true, AccountState: AccountActive, ExternalID: "okta|root"}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error) // group confers admin, globally
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 1, GroupID: 5}).Error)
 
@@ -119,7 +119,7 @@ func TestDeprovisionSCIMGroup_AllowsWhenGroupConfersNoAdmin(t *testing.T) {
 	t.Parallel()
 	c, db := newSCIMGuardCore(t)
 	ctx := context.Background()
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering", SCIMManaged: true}).Error)
 
 	err := c.DeprovisionSCIMGroup(ctx, 9, 5)
 	require.NoError(t, err, "deleting a non-admin-bearing group must still work")
@@ -131,7 +131,7 @@ func TestReplaceSCIMGroup_RefusesRemovingLastAdminMember(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "root", IsActive: true, AccountState: AccountActive, ExternalID: "okta|root"}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 1, GroupID: 5}).Error)
 
@@ -150,7 +150,7 @@ func TestPatchSCIMGroup_RefusesRemovingLastAdminMember(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "root", IsActive: true, AccountState: AccountActive, ExternalID: "okta|root"}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 1, GroupID: 5}).Error)
 
@@ -169,7 +169,7 @@ func TestPatchSCIMGroup_AllowsRemovingMemberWhenAnotherAdminExists(t *testing.T)
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "root", IsActive: true, AccountState: AccountActive, ExternalID: "okta|root"}).Error)
 	require.NoError(t, db.Create(&models.User{ID: 2, Username: "root2", IsActive: true, AccountState: AccountActive}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 1, GroupID: 5}).Error)
 	require.NoError(t, db.Create(&models.UserRole{UserID: 2, RoleID: 10}).Error) // independent admin route

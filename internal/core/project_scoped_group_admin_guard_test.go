@@ -33,7 +33,7 @@ func TestDeleteGroup_RefusesLastProjectAdmin(t *testing.T) {
 
 	adminRole, err := st.GetRoleByName(ctx, "project_admin")
 	require.NoError(t, err)
-	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins"})
+	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins", SCIMManaged: true})
 	require.NoError(t, err)
 	require.NoError(t, st.AssignRoleToGroup(ctx, group.ID, adminRole.ID, storage.Scope{ProjectID: proj}))
 	require.NoError(t, c.AddUserToGroup(ctx, actor, false, u.ID, group.ID, 0))
@@ -61,7 +61,7 @@ func TestDeleteGroup_AllowsWhenAnotherProjectAdminExists(t *testing.T) {
 
 	adminRole, err := st.GetRoleByName(ctx, "project_admin")
 	require.NoError(t, err)
-	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins"})
+	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins", SCIMManaged: true})
 	require.NoError(t, err)
 	require.NoError(t, st.AssignRoleToGroup(ctx, group.ID, adminRole.ID, storage.Scope{ProjectID: proj}))
 	require.NoError(t, c.AddUserToGroup(ctx, actor, false, u.ID, group.ID, 0))
@@ -80,7 +80,7 @@ func TestDeleteGroup_AllowsWhenGroupHoldsNoProjectAdminRole(t *testing.T) {
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
-	group, err := st.CreateGroup(ctx, &models.Group{Name: "engineering"})
+	group, err := st.CreateGroup(ctx, &models.Group{Name: "engineering", SCIMManaged: true})
 	require.NoError(t, err)
 
 	err = c.DeleteGroup(ctx, actor, group.ID)
@@ -102,7 +102,7 @@ func TestDeleteGroup_RefusesWhenGroupAdminsMultipleProjects(t *testing.T) {
 
 	adminRole, err := st.GetRoleByName(ctx, "project_admin")
 	require.NoError(t, err)
-	group, err := st.CreateGroup(ctx, &models.Group{Name: "multi-proj-admins"})
+	group, err := st.CreateGroup(ctx, &models.Group{Name: "multi-proj-admins", SCIMManaged: true})
 	require.NoError(t, err)
 	require.NoError(t, st.AssignRoleToGroup(ctx, group.ID, adminRole.ID, storage.Scope{ProjectID: projA}))
 	require.NoError(t, st.AssignRoleToGroup(ctx, group.ID, adminRole.ID, storage.Scope{ProjectID: projB}))
@@ -128,7 +128,7 @@ func TestRemoveUserFromGroup_RefusesLastProjectAdminMember(t *testing.T) {
 
 	adminRole, err := st.GetRoleByName(ctx, "project_admin")
 	require.NoError(t, err)
-	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins"})
+	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins", SCIMManaged: true})
 	require.NoError(t, err)
 	require.NoError(t, st.AssignRoleToGroup(ctx, group.ID, adminRole.ID, storage.Scope{ProjectID: proj}))
 	require.NoError(t, c.AddUserToGroup(ctx, actor, false, u.ID, group.ID, 0))
@@ -157,7 +157,7 @@ func TestRemoveUserFromGroup_AllowsWhenAnotherGroupMemberSurvives(t *testing.T) 
 
 	adminRole, err := st.GetRoleByName(ctx, "project_admin")
 	require.NoError(t, err)
-	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins"})
+	group, err := st.CreateGroup(ctx, &models.Group{Name: "proj7-admins", SCIMManaged: true})
 	require.NoError(t, err)
 	require.NoError(t, st.AssignRoleToGroup(ctx, group.ID, adminRole.ID, storage.Scope{ProjectID: proj}))
 	require.NoError(t, c.AddUserToGroup(ctx, actor, false, u1.ID, group.ID, 0))
@@ -190,7 +190,7 @@ func TestDeprovisionSCIMGroup_RefusesLastProjectAdmin(t *testing.T) {
 
 	adminRole, err := st.GetRoleByName(ctx, "project_admin")
 	require.NoError(t, err)
-	group, err := st.CreateGroup(ctx, &models.Group{Name: "scim-proj7-admins"})
+	group, err := st.CreateGroup(ctx, &models.Group{Name: "scim-proj7-admins", SCIMManaged: true})
 	require.NoError(t, err)
 	require.NoError(t, st.AssignRoleToGroup(ctx, group.ID, adminRole.ID, storage.Scope{ProjectID: proj}))
 	require.NoError(t, c.AddUserToGroup(ctx, actor, false, u.ID, group.ID, 0))

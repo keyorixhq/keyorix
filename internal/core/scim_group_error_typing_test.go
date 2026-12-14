@@ -47,7 +47,7 @@ func seedSCIMAdminGroup(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "root", IsActive: true, AccountState: AccountActive, ExternalID: "okta|root"}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 10, Name: "admin", BypassesPermissionChecks: true}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Keyorix-Admins", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.GroupRole{GroupID: 5, RoleID: 10}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: 1, GroupID: 5}).Error)
 }
@@ -79,7 +79,7 @@ func TestSCIMGroupErrors_AreTypedForErrorsIs(t *testing.T) {
 		"patch add: member that is not SCIM-managed": {
 			setup: func(t *testing.T, db *gorm.DB) {
 				require.NoError(t, db.Create(&models.User{ID: 1, Username: "native", IsActive: true, AccountState: AccountActive}).Error)
-				require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering"}).Error)
+				require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering", SCIMManaged: true}).Error)
 			},
 			do:   func(c *KeyorixCore) error { _, err := c.PatchSCIMGroup(ctx, 9, 5, nil, []uint{1}, nil); return err },
 			want: []error{ErrSCIMMemberNotManaged},
@@ -87,7 +87,7 @@ func TestSCIMGroupErrors_AreTypedForErrorsIs(t *testing.T) {
 		},
 		"patch add: member that does not exist": {
 			setup: func(t *testing.T, db *gorm.DB) {
-				require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering"}).Error)
+				require.NoError(t, db.Create(&models.Group{ID: 5, Name: "Engineering", SCIMManaged: true}).Error)
 			},
 			do:   func(c *KeyorixCore) error { _, err := c.PatchSCIMGroup(ctx, 9, 5, nil, []uint{999}, nil); return err },
 			want: []error{ErrSCIMMemberNotManaged},
@@ -160,7 +160,7 @@ func TestSCIMGroupErrors_StorageFailureCarriesNoRefusalSentinel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, fs, db := newSCIMTypingCore(t)
 			seedSCIMAdminGroup(t, db)
-			require.NoError(t, db.Create(&models.Group{ID: 6, Name: "Engineering"}).Error)
+			require.NoError(t, db.Create(&models.Group{ID: 6, Name: "Engineering", SCIMManaged: true}).Error)
 			require.NoError(t, db.Create(&models.User{ID: 2, Username: "u2", IsActive: true, AccountState: AccountActive, ExternalID: "okta|u2"}).Error)
 
 			fs.Arm(&faultstorage.FaultSpec{Method: tc.method, NthCall: 1, Kind: faultstorage.KindError, Err: errScimTypingInjected})

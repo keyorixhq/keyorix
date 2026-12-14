@@ -30,7 +30,7 @@ func seedMixedGroup(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	require.NoError(t, db.Create(&models.User{ID: ownNativeID, Username: "native", IsActive: true, AccountState: AccountActive}).Error)
 	require.NoError(t, db.Create(&models.User{ID: ownSCIMID, Username: "scim", ExternalID: "00u-scim", IsActive: true, AccountState: AccountActive}).Error)
-	require.NoError(t, db.Create(&models.Group{ID: ownGroupID, Name: "mixed", NameFolded: "mixed"}).Error)
+	require.NoError(t, db.Create(&models.Group{ID: ownGroupID, Name: "mixed", NameFolded: "mixed", SCIMManaged: true}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: ownNativeID, GroupID: ownGroupID}).Error)
 	require.NoError(t, db.Create(&models.UserGroup{UserID: ownSCIMID, GroupID: ownGroupID}).Error)
 }
@@ -120,7 +120,7 @@ func TestSCIMGroupRemoval_LastAdminGuardStillRunsForSCIMMembers(t *testing.T) {
 		ctx := context.Background()
 		seedAdminRole(t, db)
 		require.NoError(t, db.Create(&models.User{ID: ownSCIMID, Username: "scim", ExternalID: "00u-scim", IsActive: true, AccountState: AccountActive}).Error)
-		require.NoError(t, db.Create(&models.Group{ID: ownGroupID, Name: "admins", NameFolded: "admins"}).Error)
+		require.NoError(t, db.Create(&models.Group{ID: ownGroupID, Name: "admins", NameFolded: "admins", SCIMManaged: true}).Error)
 		require.NoError(t, db.Create(&models.GroupRole{GroupID: ownGroupID, RoleID: 10}).Error)
 		require.NoError(t, db.Create(&models.UserGroup{UserID: ownSCIMID, GroupID: ownGroupID}).Error)
 

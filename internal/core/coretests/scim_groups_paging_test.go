@@ -31,7 +31,7 @@ func TestListSCIMGroupsPage(t *testing.T) {
 
 	const n = 25
 	for i := 1; i <= n; i++ {
-		require.NoError(t, db.Create(&models.Group{ID: uint(i), Name: fmt.Sprintf("g%02d", i)}).Error)
+		require.NoError(t, db.Create(&models.Group{ID: uint(i), Name: fmt.Sprintf("g%02d", i), SCIMManaged: true}).Error)
 	}
 
 	t.Run("count is clamped to the max page size", func(t *testing.T) {
