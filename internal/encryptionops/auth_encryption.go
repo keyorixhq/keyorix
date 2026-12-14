@@ -217,6 +217,10 @@ func ResolveAuthEnablePassphrase(cfg *config.Config, passSrc crypto.PassphraseSo
 	return resolveMasterPassphrase(cfg, passSrc, authEnableRefusal(cfg))
 }
 
+// authEnableLockedHook runs once enable holds the exclusive key lock, before
+// it opens the database. Tests replace it to change the key directory there.
+var authEnableLockedHook = func() {}
+
 // EnableAuthEncryptionWithPassphrase is auth-encryption enable with the
 // passphrase ResolveAuthEnablePassphrase returned; it repeats the refusals.
 func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphraseBytes []byte, opts ...Option) error {
@@ -243,6 +247,7 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 		return fmt.Errorf("refusing to enable authentication encryption: %w", withLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
 	}
 	defer authEnc.Shutdown()
+	authEnableLockedHook()
 	// The configured database must be reachable before keys are written.
 	db, err := openDatabase(cfg)
 	if err != nil {
