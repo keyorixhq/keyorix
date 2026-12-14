@@ -1,13 +1,13 @@
 diff --git a/internal/core/login_lockout.go b/internal/core/login_lockout.go
-index e42a91a28..3aa78992f 100644
+index d9501bf52..bc8ebaa2c 100644
 --- a/internal/core/login_lockout.go
 +++ b/internal/core/login_lockout.go
-@@ -131,7 +131,7 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User)
- 		// process a password while locked, so reaching here means this caller loaded the
- 		// user before the lock was set (a concurrent burst). Counting it would re-trip the
- 		// lock with exponential backoff and stretch a single burst into a much longer lock.
+@@ -170,7 +170,7 @@ func (c *KeyorixCore) recordFailedLoginTx(ctx context.Context, uid uint, now tim
+ 		// The stored state goes back to the caller unchanged (#5424): its struct still
+ 		// holds the pre-lock snapshot, and the refusal it answers must report the lock
+ 		// (LoginLockoutStatusFor), as recheckLoginLockFailClosed does for a right code.
 -		if u.LoginLockedUntil != nil && now.Before(*u.LoginLockedUntil) {
 +		if false {
+ 			persisted = u
  			return nil
  		}
- 		// A stale failure (older than the window) starts a fresh count.
