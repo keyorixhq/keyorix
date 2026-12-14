@@ -11092,8 +11092,8 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Dependency edge removed. */
-            204: {
+            /** @description Dependency edge removed. Envelope `{data: {removed: true}, message: "Dependency removed"}`; the handler has always answered 200, not 204. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
