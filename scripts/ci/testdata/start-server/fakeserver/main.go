@@ -29,7 +29,7 @@ const template = `server:
 `
 
 func record(kind string, args []string) {
-	f, err := os.OpenFile(os.Getenv("FAKE_SERVER_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(os.Getenv("FAKE_SERVER_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G703 G304 -- test-only fake; the path is set by the test in its own temp dir
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakeserver: cannot open FAKE_SERVER_LOG:", err)
 		os.Exit(99)
@@ -41,7 +41,7 @@ func record(kind string, args []string) {
 }
 
 func configValue(path string, re *regexp.Regexp) string {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G703 G304 -- test-only fake; the path is the config the script under test generated
 	if err != nil {
 		return ""
 	}
@@ -70,7 +70,7 @@ func main() {
 		if step == "init" {
 			for i, a := range args {
 				if a == "--config" && i+1 < len(args) {
-					if err := os.WriteFile(args[i+1], []byte(template), 0o600); err != nil {
+					if err := os.WriteFile(args[i+1], []byte(template), 0o600); err != nil { // #nosec G703 -- test-only fake; the path is the --config the script under test passes
 						fmt.Fprintln(os.Stderr, err)
 						os.Exit(1)
 					}
@@ -105,5 +105,5 @@ func main() {
 	time.AfterFunc(time.Duration(ttl)*time.Second, func() { os.Exit(0) })
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "ok") })
-	_ = http.Serve(ln, mux)
+	_ = (&http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}).Serve(ln)
 }
