@@ -604,6 +604,9 @@ func resolveConfigRelativePath(baseDir, dbPath string) (string, error) {
 	// A "file:" URI that names an absolute path (or no file) is already anchored.
 	if strings.HasPrefix(dbPath, "file:") {
 		if file, isRealFile := sqlitepath.DatabaseFile(dbPath); !isRealFile || filepath.IsAbs(file) {
+			if isRealFile {
+				return dbPath, refuseLegacyAnchoredFileURI(baseDir, dbPath, file)
+			}
 			return dbPath, nil
 		}
 	}
