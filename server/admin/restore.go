@@ -1015,6 +1015,8 @@ type rollbackCheckOutcome struct {
 	// archive, the witness, the anchors or the destination know: the
 	// restored audit_events id is moved past it (restore_audit_id_floor.go)
 	// so the lost ids stay vacant and accept-loss can seal exactly them.
+	// Without an override it is the newer of the destination's and the
+	// archive's head, so ids the replaced database wrote stay unused.
 	auditIDFloor int64
 }
 
@@ -1170,7 +1172,11 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		}
 	}
 	if gap == 0 {
-		return rollbackCheckOutcome{archiveEncoded: highWaterEncoded}, nil
+		// Not a rollback, but a destination ahead only by bookkeeping events
+		// (the freshest backup restored onto the host it came from) already
+		// wrote ids past the archive's head: the restored trail must not hand
+		// them out again (#5538). Only a floor; the decision is unchanged.
+		return rollbackCheckOutcome{archiveEncoded: highWaterEncoded, auditIDFloor: max(destinationFloor, archiveHead)}, nil
 	}
 	if !restoreAllowRollback {
 		return rollbackCheckOutcome{}, fmt.Errorf(
