@@ -213,16 +213,26 @@ func TestTransitionMachineIdentity(t *testing.T) {
 		}), MachineActive).Return(true, nil)
 		ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 		ms.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil)
+		// Called twice: in the transaction by the lineage cascade, then by the
+		// post-commit eviction.
 		ms.On("ListMachineIdentityCredentials", ctx, uint(20)).Return([]*models.MachineIdentityCredential{
 			{ID: 1, TokenHash: "hash-cred-abc"},
 		}, nil)
+		// Suspension revokes the peer token credential 1 issued (AUTHN-LINEAGE-TAILS-1).
+		ms.On("RevokeMachineIdentityCredentialsIssuedBy", ctx, uint(1)).Return([]*models.MachineIdentityCredential{
+			{ID: 4, TokenHash: "hash-peer-uvw"},
+		}, nil).Once()
+		ms.On("RevokeMachineIdentityCredentialsIssuedBy", ctx, uint(4)).Return([]*models.MachineIdentityCredential(nil), nil).Once()
 
-		var evicted []string
+		var evicted, cleared []string
 		c.SetTokenCacheInvalidator(func(h string) { evicted = append(evicted, h) })
+		c.SetTokenCacheClearer(func(h string) { cleared = append(cleared, h) })
 
 		_, err := c.TransitionMachineIdentity(ctx, 1, 20, MachineSuspended, 9)
 		require.NoError(t, err)
 		assert.Contains(t, evicted, "hash-cred-abc", "suspend must evict the machine token from cache")
+		assert.Contains(t, cleared, "hash-peer-uvw", "suspend must evict the peer token the identity issued")
+		ms.AssertNumberOfCalls(t, "ListMachineIdentityCredentials", 2)
 		ms.AssertExpectations(t)
 	})
 
@@ -302,6 +312,9 @@ func TestTransitionMachineIdentity(t *testing.T) {
 		}), MachineActive).Return(true, nil)
 		ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 		ms.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil)
+		// The in-transaction lineage cascade's listing succeeds (no credentials);
+		// the post-commit eviction lookups fail.
+		ms.On("ListMachineIdentityCredentials", ctx, uint(30)).Return([]*models.MachineIdentityCredential(nil), nil).Once()
 		ms.On("ListMachineIdentityCredentials", ctx, uint(30)).Return(nil, errors.New("db unavailable"))
 
 		var evicted []string
@@ -315,8 +328,9 @@ func TestTransitionMachineIdentity(t *testing.T) {
 		assert.Empty(t, evicted, "nothing to evict when the hash lookup failed")
 		assert.Contains(t, logged, "SECURITY", "the failure must be logged loudly, not swallowed")
 		assert.Contains(t, logged, "30", "the log must identify the affected machine identity")
-		// One initial attempt plus one retry — not swallowed on the first transient error.
-		ms.AssertNumberOfCalls(t, "ListMachineIdentityCredentials", 2)
+		// The cascade's listing, then one initial eviction attempt plus one retry —
+		// not swallowed on the first transient error.
+		ms.AssertNumberOfCalls(t, "ListMachineIdentityCredentials", 3)
 	})
 
 	t.Run("suspend recovers via the single retry after a transient hash-lookup error", func(t *testing.T) {
@@ -329,6 +343,9 @@ func TestTransitionMachineIdentity(t *testing.T) {
 		}), MachineActive).Return(true, nil)
 		ms.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
 		ms.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil)
+		// The in-transaction lineage cascade's listing (no credentials), then the
+		// post-commit eviction: a transient failure and its retry.
+		ms.On("ListMachineIdentityCredentials", ctx, uint(31)).Return([]*models.MachineIdentityCredential(nil), nil).Once()
 		ms.On("ListMachineIdentityCredentials", ctx, uint(31)).Return(nil, errors.New("db unavailable")).Once()
 		ms.On("ListMachineIdentityCredentials", ctx, uint(31)).Return([]*models.MachineIdentityCredential{
 			{ID: 3, TokenHash: "hash-cred-ghi"},

@@ -6,6 +6,6 @@
 
 **gRPC behind a proxy.** `server.grpc.trusted_proxies` now takes effect (it used to log a warning and be ignored). If it is set, the client address on gRPC calls from a listed proxy comes from `x-forwarded-for` / `x-real-ip`, which changes what the token IP allowlist and rate limits see. Remove the key if your gRPC proxy does not set these headers itself.
 
-**Tokens minted by tokens.** A PAT created with a PAT, and a machine token one machine issues for another, are revoked with the token that created them. Revoking a machine identity also revokes the tokens its credentials issued for other machines. Suspending it does not: those tokens keep working while it is suspended, and it cannot issue new ones; revoke the identity to end them.
+**Tokens minted by tokens.** A PAT created with a PAT, and a machine token one machine issues for another, are revoked with the token that created them. Suspending or revoking a machine identity also revokes the tokens its credentials issued for other machines; re-activating a suspended identity does not bring those tokens back, so issue new ones.
 
 **Schema epoch 13.** Three nullable/defaulted columns are added (`sessions.second_factor`, `personal_access_tokens.parent_pat_id`, `machine_identity_credentials.issued_by_credential_id`); a rolling upgrade is safe.
