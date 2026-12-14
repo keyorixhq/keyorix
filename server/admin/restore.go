@@ -39,6 +39,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -196,6 +197,12 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// Every later step stats, stages and renames onto cfg's path, so it must be
+	// the file the server opens.
+	if err := resolveRestoreSQLitePath(cfg); err != nil {
+		return err
+	}
+
 	// Before the lock: the lock file is created beside the database, so an
 	// --anchor-dir equal to the database directory must be refused first.
 	if !restoreRecover {
@@ -272,6 +279,26 @@ func refuseQuestionMarkSQLitePath(cfg *config.Config) error {
 		"connection parameters, so restore cannot tell which file it would replace (nothing was changed). Set "+
 		"storage.database.path to the database file's own path (the part before the '?'; move or rename the file first "+
 		"if its real name holds a '?') and run the restore again", cfg.Storage.Database.Path)
+}
+
+// resolveRestoreSQLitePath replaces a SQLite storage.database.path spelled as a
+// "file:" URI (or ":memory:") with the file the server opens, as
+// sqlitepath.DatabaseFile resolves it, so restore's checks, staging and renames
+// act on the same file. A path that names no file (in-memory) is refused:
+// there is nothing on disk to restore into. A URI holding a '?' never gets here
+// outside --recover (refuseQuestionMarkSQLitePath); a plain path is left as is.
+func resolveRestoreSQLitePath(cfg *config.Config) error {
+	raw := cfg.Storage.Database.Path
+	if isPostgresStorage(cfg) || (!strings.HasPrefix(raw, "file:") && raw != ":memory:") {
+		return nil
+	}
+	file, isRealFile := sqlitepath.DatabaseFile(raw)
+	if !isRealFile {
+		return fmt.Errorf("admin restore: storage.database.path %q is an in-memory database: there is no file to restore into "+
+			"(nothing was changed). Set storage.database.path to the database file's path and run the restore again", raw)
+	}
+	cfg.Storage.Database.Path = file
+	return nil
 }
 
 // peekFormatVersion reads just enough of the archive (its first tar entry,

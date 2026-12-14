@@ -341,13 +341,10 @@ func validateFilePermissions(cfg *config.Config, configPath string, forceAutoFix
 	case "remote", "postgres", "postgresql":
 		// no local database file to check
 	default: // "local", ""
-		if cfg.Storage.Database.Path != "" {
-			// The file the server opens: a DSN suffix or "file:" URI names it.
-			dbRaw := cfg.Storage.Database.Path
-			if file, isRealFile := sqlitepath.DatabaseFile(dbRaw); isRealFile {
-				dbRaw = file
-			}
-			dbPath, err := SafeFilePermPath("database", dbRaw)
+		// The file the server opens: a DSN suffix or "file:" URI names it, and an
+		// in-memory database has no file to judge.
+		if file, isRealFile := sqlitepath.DatabaseFile(cfg.Storage.Database.Path); isRealFile {
+			dbPath, err := SafeFilePermPath("database", file)
 			if err != nil {
 				return err
 			}
@@ -647,11 +644,18 @@ func validateDatabase(cfg *config.Config, result *ValidationResult) error {
 		return nil
 	}
 
-	dbRaw := cfg.Storage.Database.Path
-	if file, isRealFile := sqlitepath.DatabaseFile(dbRaw); isRealFile {
-		dbRaw = file // the file the server opens, not the DSN suffix or "file:" URI around it
+	// Judge the file the server opens, not the DSN suffix or "file:" URI around
+	// it; an in-memory database has no file to reach.
+	rawPath := cfg.Storage.Database.Path
+	dbFile, isRealFile := sqlitepath.DatabaseFile(rawPath)
+	if rawPath != "" && !isRealFile {
+		result.Warnings = append(result.Warnings, "Database reachability check skipped: storage.database.path names an in-memory database, not a file")
+		return nil
 	}
-	dbPath := filepath.Clean(dbRaw)
+	if isRealFile {
+		rawPath = dbFile
+	}
+	dbPath := filepath.Clean(rawPath)
 
 	if strings.Contains(dbPath, "..") || !filepath.IsAbs(dbPath) {
 		return fmt.Errorf("unsafe or relative database path: %s", dbPath)
