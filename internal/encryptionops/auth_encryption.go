@@ -341,15 +341,11 @@ func RotateAuthEncryptionWithPassphrase(cfg *config.Config, confirm bool, passph
 	if err := requireAuthKeysBeforeDB(cfg, true); err != nil {
 		return err
 	}
-	db, err := openDatabase(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
-	}
-	defer closeGormDB(db)
-	authEnc, err := openAuthKeyWriter(cfg, db, passphrase, "rotate")
+	authEnc, db, err := openAuthKeyWriter(cfg, passphrase, "rotate")
 	if err != nil {
 		return err
 	}
+	defer closeGormDB(db)
 	defer authEnc.Shutdown()
 	if err := collectOptions(opts).beforeFirstWrite(); err != nil {
 		return err
@@ -390,19 +386,15 @@ func MigrateAuthDataWithPassphrase(cfg *config.Config, dryRun bool, passphraseBy
 	if err := requireAuthKeysBeforeDB(cfg, true); err != nil {
 		return err
 	}
-	db, err := openDatabase(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
-	}
-	defer closeGormDB(db)
 	// migrate writes under the current DEK without rotating it, exactly like
 	// upgrade-aad: exclusive, after crash recovery, so it never writes under a
 	// DEK an interrupted rotation has already retired (#292/G62 took only the
 	// shared lock).
-	authEnc, err := openAuthKeyWriter(cfg, db, passphrase, "migrate authentication data")
+	authEnc, db, err := openAuthKeyWriter(cfg, passphrase, "migrate authentication data")
 	if err != nil {
 		return err
 	}
+	defer closeGormDB(db)
 	defer authEnc.Shutdown()
 	if !dryRun {
 		if err := collectOptions(opts).beforeFirstWrite(); err != nil {
@@ -557,34 +549,46 @@ func ValidatePasswordResetTokens(db *gorm.DB, authEnc *encryption.AuthEncryption
 // openAuthKeyWriter is openKeyWriter for the auth-encryption commands that
 // rotate the DEK or write under it (rotate, migrate): the exclusive key lock,
 // the interrupted-restore refusal, the key-set manifest step, DEK-rotation crash
-// recovery, existing keys only, Initialize, then the KEK epoch check. The caller must Shutdown the returned handler.
-func openAuthKeyWriter(cfg *config.Config, db *gorm.DB, passphrase, what string) (*encryption.AuthEncryption, error) {
-	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", db)
+// recovery, existing keys only, Initialize, then the KEK epoch check. The
+// database is opened after the lock and the refusals, as in openKeyWriter.
+// The caller must Shutdown the returned handler and close the database.
+func openAuthKeyWriter(cfg *config.Config, passphrase, what string) (*encryption.AuthEncryption, *gorm.DB, error) {
+	// No database handle yet: opening a SQLite path creates the file, so a
+	// rotate or migrate refused by the lock or the journal (a restore that has
+	// moved the live database aside) must not have opened it (#5306).
+	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", nil)
 	// The lock, the interrupted-restore refusal (#5306) and the key-set
 	// manifest step (#2900), shared with openKeyWriter.
 	if err := lockKeyDirForWrite(cfg, authEnc, what); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	db, err := openDatabase(cfg)
+	if err != nil {
+		authEnc.Shutdown()
+		return nil, nil, fmt.Errorf("failed to open database: %w", err)
+	}
+	authEnc.UseDB(db)
+	fail := func(err error) (*encryption.AuthEncryption, *gorm.DB, error) {
+		closeGormDB(db)
+		authEnc.Shutdown()
+		return nil, nil, err
 	}
 	if err := authEnc.RecoverInterruptedRotation(); err != nil {
-		authEnc.Shutdown()
-		return nil, fmt.Errorf("DEK-rotation crash recovery failed: %w", err)
+		return fail(fmt.Errorf("DEK-rotation crash recovery failed: %w", err))
 	}
 	if cfg.Storage.Encryption.Enabled && !authEnc.WrappedDEKExists() {
-		authEnc.Shutdown()
-		return nil, missingKeysError(cfg, ".")
+		return fail(missingKeysError(cfg, "."))
 	}
 	if err := authEnc.Initialize(passphrase); err != nil {
-		authEnc.Shutdown()
-		return nil, fmt.Errorf("failed to initialize auth encryption: %w", err)
+		return fail(fmt.Errorf("failed to initialize auth encryption: %w", err))
 	}
 	// The KEK epoch (#4992), as in openKeyWriter: refuse a host whose key files
 	// are from before a rotate-kek / migrate-provider run elsewhere, before
 	// anything is written.
 	if cfg.Storage.Encryption.Enabled {
 		if err := checkKEKEpoch(db, authEnc); err != nil {
-			authEnc.Shutdown()
-			return nil, fmt.Errorf("refusing to %s: %w", what, err)
+			return fail(fmt.Errorf("refusing to %s: %w", what, err))
 		}
 	}
-	return authEnc, nil
+	return authEnc, db, nil
 }
