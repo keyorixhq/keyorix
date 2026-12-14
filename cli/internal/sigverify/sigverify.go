@@ -114,6 +114,20 @@ func Verify(opts Options) (*Result, error) {
 	if err != nil {
 		return nil, fail(ReasonInput, err, "read %s: %v", opts.ArtifactPath, err)
 	}
+	return VerifyArtifact(artifact, opts)
+}
+
+// VerifyArtifact is Verify over artifact, the content of the signed file the caller has
+// already read; opts.ArtifactPath is not read. A caller that goes on to use the content
+// (verify-release compares the release files with the checksums.txt it lists) must hand
+// that same content here, so what it uses is exactly what the signature covers.
+func VerifyArtifact(artifact []byte, opts Options) (*Result, error) {
+	if opts.Identity == "" || opts.Issuer == "" {
+		return nil, fail(ReasonInput, nil, "a certificate identity and an OIDC issuer are both required")
+	}
+	if int64(len(artifact)) > maxArtifactSize {
+		return nil, fail(ReasonInput, nil, "signed file is larger than %d bytes", maxArtifactSize)
+	}
 	if opts.TrustedRootPath == "" {
 		return nil, fail(ReasonRootInvalid, nil, "no trusted root given")
 	}

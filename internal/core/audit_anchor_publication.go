@@ -83,7 +83,7 @@ func (c *KeyorixCore) auditAnchorOf(cp *models.AuditCheckpoint) ports.AuditAncho
 }
 
 // publishAuditAnchor publishes cp, a checkpoint this process just committed.
-// The caller holds WithAuditCheckpointLock and has run advanceAuditHighWater's
+// The caller holds WithAuditCheckpointLock and has run commitAuditCheckpoint's
 // compare-and-set (ADR-127 A1.2: after the commit, after the mark, inside the
 // lock, not in the transaction). A failure never fails the checkpoint and
 // never refuses an audit write (A1.2: fail closed applies to reading only):

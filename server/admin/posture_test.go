@@ -160,12 +160,12 @@ func TestRunAdminValidatePosture_BaselineFixtureReportsOnlyKnownShippedDefaults(
 
 	// Origin is what the fixture file literally writes: it WRITES
 	// require_transport_tls: false and storage.encryption.enabled: false, and
-	// is silent on the metrics token and rate limiting.
+	// is silent on the metrics token. It is silent on rate limiting too, which
+	// config.Load now turns on by default, so that is no longer a deviation.
 	accepted := map[string]deviationOrigin{
 		"security.insecure_allow_cleartext_transport":            originExplicit,
 		"storage.encryption.insecure_disable_encryption_at_rest": originExplicit,
 		"server.insecure_allow_unauthenticated_metrics":          originShippedDefault,
-		"server.insecure_disable_api_ratelimit":                  originShippedDefault,
 	}
 	got := map[string]deviationOrigin{}
 	for _, d := range report.deviations {

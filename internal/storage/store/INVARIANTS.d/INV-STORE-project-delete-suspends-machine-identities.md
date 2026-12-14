@@ -40,6 +40,13 @@
   Guard: `internal/core/machine_identity_project_liveness_test.go`
   (`TestMachineIdentityProjectLiveness_*`, SQLite and Postgres), plus the `touched` case
   above.
+  Core sweeps, in the same transaction, the peer tokens each identity this method returns
+  had issued (`revokeTokensIssuedByMachineOn`,
+  INV-CORE-machine-suspend-revoke-revokes-issued-peer-tokens): the returned rows are the
+  population the sweep covers, so they must be exactly the identities the UPDATE suspended.
+  The re-activation never un-revokes those tokens. Guard:
+  `internal/core/project_delete_peer_lineage_test.go`
+  (`TestDeleteProject_RevokesPeerTokensIssuedBySuspendedIdentities`, SQLite and Postgres).
   Not covered: two projects deleted with the same stored `deleted_at` (the project-id match
   in the marker is the guard there, with no test); the auth-cache clear after a
   re-activation (by restore or by transition) reaches only the acting replica, so another

@@ -178,7 +178,7 @@ func (c *KeyorixCore) RemoveProjectMember(ctx context.Context, actorID, projectI
 			// sodUserGrantFence), after the project key (named keys before rows). A grant
 			// committed before the lock is read here and recorded; a grant attempted
 			// after it waits for this transaction and survives the removal. Break-glass
-			// activation takes no user row: see the invariant's Not covered line.
+			// activation takes it too (grantBreakGlassTx, ADMIN-ORDER-TAILS-1).
 			if err := lockUserRowsOn(ctx, tx, userID); err != nil {
 				return err
 			}

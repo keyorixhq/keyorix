@@ -224,12 +224,12 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 		return err
 	}
 	passphrase := string(passphraseBytes)
-	db, err := openDatabase(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
-	}
-	defer closeGormDB(db)
-	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", db)
+	// No database handle: enable reads and writes no row, and opening the
+	// database creates a SQLite file. The open below runs only once the key
+	// lock is held, so a refused enable leaves no empty live database behind
+	// (beside a restore that holds the key lock, that file made the restore
+	// fail closed with its journal kept; KEY-LOCK-TAILS-2).
+	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", nil)
 	// #2915: "already enabled" is read from disk BEFORE Initialize — a fresh
 	// AuthEncryption is never initialized, so IsInitialized() here could never be
 	// true. Initialize (which verifies the passphrase against the existing DEK) and
@@ -243,6 +243,12 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 		return fmt.Errorf("refusing to enable authentication encryption: %w", withLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
 	}
 	defer authEnc.Shutdown()
+	// The configured database must be reachable before keys are written.
+	db, err := openDatabase(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+	defer closeGormDB(db)
 	keysExist := authEnc.WrappedDEKExists()
 	alreadyEnabled := keysExist && !force
 	// Without keys, Initialize creates them: the audit write goes first. With

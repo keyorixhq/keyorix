@@ -320,7 +320,8 @@ func (c *KeyorixCore) TransitionMachineIdentity(ctx context.Context, projectID, 
 // revokeTokensIssuedByMachineOn revokes, on tx, every token a credential of
 // machine identity id issued for a peer, transitively (F-042-1, REVIEW-5444
 // MEDIUM-2), when the identity is suspended or revoked (verb, "suspending" or
-// "revoking", names the cause in the audit row). Suspending or revoking the identity is
+// "revoking", names the cause in the audit row; DeleteProject's cascade passes one
+// naming the project soft-delete). Suspending or revoking the identity is
 // the usual response to a compromised machine; without this its credentials
 // stop working but the peer tokens they issued stay live
 // (AUTHN-LINEAGE-TAILS-1). The revocation of the peer tokens is not undone by
