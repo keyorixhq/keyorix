@@ -177,34 +177,70 @@ func TargetPassphrase(providerType string, src crypto.PassphraseSource) (string,
 // an operator must manually restore backupRel over the DEK path using the
 // printed filename.
 func MigrateProviderWithConfig(cfg *config.Config, opts MigrateOpts, confirm bool, oldSrc, newSrc crypto.PassphraseSource, callOpts ...Option) error {
+	oldPass, newPass, err := ResolveMigrateProviderPassphrases(cfg, opts, confirm, oldSrc, newSrc)
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(oldPass)
+	defer crypto.WipeBytes(newPass)
+	return MigrateProviderWithPassphrases(cfg, opts, confirm, oldPass, newPass, callOpts...)
+}
+
+// migrateProviderRefusal refuses a migrate-provider that cannot run with cfg
+// and opts, before any passphrase is read, and returns the target encryption
+// config.
+func migrateProviderRefusal(cfg *config.Config, opts MigrateOpts, confirm bool) (config.EncryptionConfig, error) {
 	enc := &cfg.Storage.Encryption
 	if !enc.Enabled {
-		return fmt.Errorf("encryption is disabled in configuration")
+		return config.EncryptionConfig{}, fmt.Errorf("encryption is disabled in configuration")
 	}
 	if cfg.Storage.Type == "remote" {
-		return fmt.Errorf("KEK-provider migration must run on the server host. Current storage type is 'remote' — connect to the server and run this command there")
+		return config.EncryptionConfig{}, fmt.Errorf("KEK-provider migration must run on the server host. Current storage type is 'remote' — connect to the server and run this command there")
 	}
 	if opts.ToType == "" {
-		return fmt.Errorf("--to-type is required (password|file|env|exec|shamir|tpm|aws-kms|gcp-kms|azure-kms)")
+		return config.EncryptionConfig{}, fmt.Errorf("--to-type is required (password|file|env|exec|shamir|tpm|aws-kms|gcp-kms|azure-kms)")
 	}
 	tgtEnc, err := TargetEncryptionConfig(enc, opts)
 	if err != nil {
-		return err
+		return config.EncryptionConfig{}, err
 	}
 	if !confirm {
-		return fmt.Errorf("this re-wraps the DEK and changes the KEK provider. Re-run with --confirm")
+		return config.EncryptionConfig{}, fmt.Errorf("this re-wraps the DEK and changes the KEK provider. Re-run with --confirm")
 	}
+	return tgtEnc, nil
+}
 
-	baseDir, _ := os.Getwd()
-
+// ResolveMigrateProviderPassphrases runs migrate-provider's refusals, then
+// reads the current master passphrase and the target provider's passphrase, in
+// that order (each "" when its provider is not password). It takes no lock and
+// opens no key file; the caller wipes both (ADMIN-ORDER-TAILS-2).
+func ResolveMigrateProviderPassphrases(cfg *config.Config, opts MigrateOpts, confirm bool, oldSrc, newSrc crypto.PassphraseSource) (oldPassphrase, newPassphrase []byte, err error) {
+	tgtEnc, err := migrateProviderRefusal(cfg, opts, confirm)
+	if err != nil {
+		return nil, nil, err
+	}
 	oldPass, err := MasterPassphrase(cfg, oldSrc.AsCurrent())
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	newPass, err := TargetPassphrase(tgtEnc.KeyProvider.Type, newSrc)
 	if err != nil {
+		return nil, nil, err
+	}
+	return []byte(oldPass), []byte(newPass), nil
+}
+
+// MigrateProviderWithPassphrases is migrate-provider with the passphrases
+// ResolveMigrateProviderPassphrases returned. It repeats the refusals, reads no
+// passphrase source and leaves wiping the passphrases to the caller.
+func MigrateProviderWithPassphrases(cfg *config.Config, opts MigrateOpts, confirm bool, oldPassphrase, newPassphrase []byte, callOpts ...Option) error {
+	enc := &cfg.Storage.Encryption
+	tgtEnc, err := migrateProviderRefusal(cfg, opts, confirm)
+	if err != nil {
 		return err
 	}
+	baseDir, _ := os.Getwd()
+	oldPass, newPass := string(oldPassphrase), string(newPassphrase)
 
 	// 1. Open with the CURRENT provider — unwraps the DEK into memory — under the
 	//    exclusive key lock and after DEK-rotation crash recovery: the re-wrap

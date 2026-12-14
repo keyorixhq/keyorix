@@ -2,11 +2,12 @@
   verification state are written only over the stored value the writer read
   (`CompareAndSetSystemMetadata`), never by a last-write-wins upsert, so their monotonicity does
   not rest on `WithAuditCheckpointLock` staying exclusive (a silent lock loss behind a pooler,
-  `docs/design/pooler-lock-loss.md` row 15). `advanceAuditHighWater` computes the floor from the
+  `docs/design/pooler-lock-loss.md` row 15). `casAuditHighWaterOn` computes the floor from the
   value it compares against (`auditHighWaterStoredFloor`); a lost write re-reads and skips only
   when the STORED mark alone already reaches the checkpoint (never on the in-memory watermark,
-  which the callers raise to the checkpoint before writing), retries once otherwise, and writes
-  the host witness only after a successful swap. The key-transition re-sign of the mark swaps only over the mark the
+  which the callers raise to the checkpoint before writing), retries once otherwise (a second loss
+  rolls the checkpoint back with it, INV-CORE-audit-checkpoint-row-and-mark-one-transaction),
+  and writes the host witness only after a successful swap has committed. The key-transition re-sign of the mark swaps only over the mark the
   record names. `saveAuditVerifyState` compares against the row the state was loaded from
   (`auditVerifyState.stored`, set by every load and by the key-transition completion and
   accept-loss callers that build a state from a read) and returns `errAuditVerifyStateConflict`

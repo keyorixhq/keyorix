@@ -92,6 +92,62 @@ func TestAdminCommands_ReadStdinPassphraseBeforeDatabaseLock(t *testing.T) {
 			restoreInput = filepath.Join(dir, "missing-backup.tar.gz")
 			return runAdminRestore(restoreCmd, nil)
 		}},
+		// ADMIN-ORDER-TAILS-2: the encryption key commands.
+		{"encryption init", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			return runEncInit(encInitCmd, nil)
+		}},
+		{"encryption rotate", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setBoolFlag(t, &encRotateConfirm, true)
+			setBoolFlag(t, &encRotateDryRun, false)
+			return runEncRotate(encRotateCmd, nil)
+		}},
+		{"encryption rotate --dry-run", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setBoolFlag(t, &encRotateConfirm, false)
+			setBoolFlag(t, &encRotateDryRun, true)
+			return runEncRotate(encRotateCmd, nil)
+		}},
+		{"encryption upgrade-aad", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setBoolFlag(t, &encUpgradeAADDryRun, false)
+			return runEncUpgradeAAD(encUpgradeAADCmd, nil)
+		}},
+		{"encryption upgrade-aad --dry-run", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setBoolFlag(t, &encUpgradeAADDryRun, true)
+			return runEncUpgradeAAD(encUpgradeAADCmd, nil)
+		}},
+		{"encryption fix-perms", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			return runEncFixPerms(encFixPermsCmd, nil)
+		}},
+		{"encryption migrate-provider", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setPassphraseSource(t, &encMPNewPassphraseSource, crypto.PassphraseSource{})
+			setBoolFlag(t, &encMPConfirm, true)
+			old := encMPToType
+			t.Cleanup(func() { encMPToType = old })
+			encMPToType = "password"
+			t.Setenv(encryptionops.NewMasterPassphraseEnvVar, "passphrase-before-lock-new")
+			return runEncMigrateProvider(encMigrateProviderCmd, nil)
+		}},
+		{"encryption auth-encryption enable", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setBoolFlag(t, &authEnableForce, false)
+			return runAuthEnable(authEnableCmd, nil)
+		}},
+		{"encryption auth-encryption rotate", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setBoolFlag(t, &authRotateConfirm, true)
+			return runAuthRotate(authRotateCmd, nil)
+		}},
+		{"encryption auth-encryption migrate", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &encPassphraseSource, stdin())
+			setBoolFlag(t, &authMigrateDryRun, false)
+			return runAuthMigrate(authMigrateCmd, nil)
+		}},
 		{"backup", func(t *testing.T, dir string) error {
 			setPassphraseSource(t, &backupPassphraseSource, stdin())
 			old := backupOutput

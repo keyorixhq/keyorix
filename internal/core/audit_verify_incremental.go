@@ -655,11 +655,9 @@ func (c *KeyorixCore) writeIncrementalCheckpointLocked(ctx context.Context, st *
 		return nil, nil, fmt.Errorf("%w: %w", ErrAuditCheckpointRefused, err)
 	}
 	newCP.Signature = sig
-	if err := c.storage.CreateAuditCheckpoint(ctx, newCP); err != nil {
-		return nil, nil, fmt.Errorf("failed to write audit checkpoint: %w", err)
+	if err := c.commitAuditCheckpoint(ctx, newCP); err != nil {
+		return nil, nil, err
 	}
-	c.anchorCheckpoint(ctx, newCP)
-	c.advanceAuditHighWater(ctx, newCP)
 	st.LastCheck.CheckpointID = newCP.ID
 	st.Pin = &auditVerifyPin{Events: newCP.ChainedEvents, HeadID: newCP.HeadID, HeadHash: newCP.HeadHash}
 	return newCP, nil, nil
