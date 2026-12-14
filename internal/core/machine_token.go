@@ -317,7 +317,7 @@ func (c *KeyorixCore) rotateMachineToken(ctx context.Context, projectID uint, m 
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.token_revoked", m, actorID)
 		var ierr error
-		issuedHashes, ierr = c.revokeIssuedMachineTokensOn(ctx, tx, tgt, actorID, replaceID)
+		issuedHashes, ierr = c.revokeIssuedMachineTokensOn(ctx, tx, tgt, actorID, replaceID, fmt.Sprintf("revoking machine credential %d", replaceID))
 		return ierr
 	})
 	if err != nil {
@@ -422,7 +422,7 @@ func (c *KeyorixCore) RevokeMachineToken(ctx context.Context, projectID, machine
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.token_revoked", m, actorID)
 		var ierr error
-		issuedHashes, ierr = c.revokeIssuedMachineTokensOn(ctx, tx, tgt, actorID, credentialID)
+		issuedHashes, ierr = c.revokeIssuedMachineTokensOn(ctx, tx, tgt, actorID, credentialID, fmt.Sprintf("revoking machine credential %d", credentialID))
 		return ierr
 	})
 	if err != nil {
@@ -437,9 +437,9 @@ func (c *KeyorixCore) RevokeMachineToken(ctx context.Context, projectID, machine
 
 // revokeIssuedMachineTokensOn revokes, on tx, every token issuerID issued for a
 // peer and, in turn, every token those issued (F-042-1), writes one
-// machine_identity.token_revoked row naming them, and returns their hashes for
-// cache eviction.
-func (c *KeyorixCore) revokeIssuedMachineTokensOn(ctx context.Context, tx storage.Storage, tgt auditTarget, actorID, issuerID uint) ([]string, error) {
+// machine_identity.token_revoked row naming them (cause says what revoked
+// them), and returns their hashes for cache eviction.
+func (c *KeyorixCore) revokeIssuedMachineTokensOn(ctx context.Context, tx storage.Storage, tgt auditTarget, actorID, issuerID uint, cause string) ([]string, error) {
 	var hashes []string
 	var ids []uint
 	seen := map[uint]bool{issuerID: true}
@@ -461,7 +461,7 @@ func (c *KeyorixCore) revokeIssuedMachineTokensOn(ctx context.Context, tx storag
 	if len(ids) > 0 {
 		aid := actorID
 		c.writeAuditEventFullOn(ctx, tgt, "machine_identity.token_revoked", &aid, nil, nil, "",
-			fmt.Sprintf("revoking machine credential %d also revoked the machine tokens it issued: %v", issuerID, ids))
+			fmt.Sprintf("%s also revoked the machine tokens it issued: %v", cause, ids))
 	}
 	return hashes, nil
 }
