@@ -494,6 +494,7 @@ func startProcess(t *testing.T, s *Server) {
 	cmd.Env = env
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
+	closeFuzzFDsOnExec() // a fuzz worker's pipes must not follow the server into its own process
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start keyorix-server (%s): %v", s.Backend.Name, err)
 	}
