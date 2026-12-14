@@ -115,6 +115,29 @@ The status of every runbook gap, with the command or test that proves it, is in
     directory before its first start ([multi-replica-keys.md](../multi-replica-keys.md)), or
     use the `file` or `env` key provider, which needs no salt (ADR-039).
   - Tracked: ADR-039, "Deferred". Fix trigger: none set.
+- **Notification channel URLs saved while encryption was off stay in plaintext until the server
+  next starts with encryption on, or a DEK rotation runs; `admin encryption upgrade-aad` does not
+  encrypt them.** A webhook, Slack or Teams URL is a bearer credential. Saved with encryption off,
+  it sits in `notification_channels.url_enc` as plaintext behind a one-byte tag (`0x01`).
+  `upgrade-aad` only binds the additional authenticated data of ciphertext that already exists and
+  does not touch this table, so those rows are the same after it. A DEK rotation does encrypt
+  them, and counts them in its "legacy AAD upgraded" total.
+  - You see: nothing. The channel keeps working.
+  - Data or access: the URL is readable by anyone who can read the database or a backup of it,
+    until the row is encrypted. Once encryption is on, the server encrypts every such row at its
+    next start and refuses to start if one cannot be encrypted, so the exposure ends at the first
+    restart with encryption on; it lasts longer only while the server is not restarted after
+    encryption is turned on.
+  - Check: on SQLite, `sqlite3 <db> "select id from notification_channels where
+    substr(hex(url_enc),1,2)='01';"`; on PostgreSQL, `select id from notification_channels where
+    substring(url_enc from 1 for 1) = '\x01'::bytea;`. No rows means none is left in plaintext.
+  - Workaround: start the server with encryption on (its start-up backfill logs
+    `notification channel URL encryption backfill: migrated N channel(s)`), or run
+    `keyorix-server admin encryption rotate --confirm`, whose sweep re-encrypts them under the new
+    DEK. Copies of the database made before that, and a SQLite or PostgreSQL file not yet
+    vacuumed, still hold the old plaintext.
+  - Tracked: `aadUpgradeExemptions` in `internal/encryption/upgrade_auth_aad_coverage_test.go`
+    (the `upgrade-aad` exemption this entry documents). Fix trigger: none set.
 - **PostgreSQL has no audit high-water witness: a whole-trail rollback of the database is not
   detected, and `audit verify` reads `VALID` after it, unless `audit.anchor_publication.dir` is
   set.** With that key set, the server publishes every checkpoint into the directory and reads the
