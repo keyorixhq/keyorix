@@ -65,7 +65,7 @@ func TestBoot_OIDCDiscoveryCrossHostRedirect_SkipsProviderAndKeepsRunning(t *tes
 		t.Fatal(err)
 	}
 	var line string
-	for _, l := range strings.Split(string(logged), "\n") {
+	for l := range strings.SplitSeq(string(logged), "\n") {
 		if strings.Contains(l, `SSO provider "redir" discovery failed:`) {
 			line = l
 		}
