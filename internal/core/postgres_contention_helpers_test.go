@@ -28,7 +28,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/testutil/pgdsn"
 )
 
-var corePgContentionSchemaCounter int64
+var corePgContentionSchemaCounter atomic.Int64
 
 // pgTestDSN returns the KEYORIX_TEST_PG_DSN base DSN, skipping the test (not
 // failing it) when unset. The skip message names the calling test and the missing
@@ -48,7 +48,7 @@ func pgTestDSN(t *testing.T) string {
 // at it.
 func pgIsolatedSchemaDSN(t *testing.T, base string) string {
 	t.Helper()
-	n := atomic.AddInt64(&corePgContentionSchemaCounter, 1)
+	n := corePgContentionSchemaCounter.Add(1)
 	schema := fmt.Sprintf("core_contend_%d_%d", os.Getpid(), n)
 
 	admin := pgOpen(t, base)
