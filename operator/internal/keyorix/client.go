@@ -261,7 +261,7 @@ func (c *Client) FetchValueInfo(ctx context.Context, ref string) (Value, error) 
 	req.Header.Set("Accept", "application/json")
 
 	// A 429 from the per-principal rate limit is waited out and the GET sent again.
-	resp, err := doWithBackoff(ctx, c.hc, req)
+	resp, err := doWithBackoff(ctx, c.hc, req, nil)
 	if err != nil {
 		return Value{}, classifyTransportError(err)
 	}

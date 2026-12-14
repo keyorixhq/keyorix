@@ -67,14 +67,15 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // double-apply: only reads are retried, never a POST or other write.
 func idempotentMethod(m string) bool { return m == http.MethodGet || m == http.MethodHead }
 
-// backoffSleep is sleepCtx; the helper's own tests replace it to record the waits.
-var backoffSleep = sleepCtx
-
 // doWithBackoff sends req, and again after each 429 (at most backoffMaxAttempts tries
 // in all, one wait capped at backoffMaxWait). Only for idempotent requests without a
 // body (it re-sends a clone of req). Any other outcome, and the final 429, is returned
-// to the caller unchanged. The wait ends when ctx does (ctx.Err() is returned).
-func doWithBackoff(ctx context.Context, hc *http.Client, req *http.Request) (*http.Response, error) {
+// to the caller unchanged. The wait ends when ctx does (ctx.Err() is returned). sleep
+// is the wait itself; nil means sleepCtx, tests pass their own to skip or record it.
+func doWithBackoff(ctx context.Context, hc *http.Client, req *http.Request, sleep func(context.Context, time.Duration) error) (*http.Response, error) {
+	if sleep == nil {
+		sleep = sleepCtx
+	}
 	for attempt := 1; ; attempt++ {
 		resp, err := hc.Do(req.Clone(ctx))
 		if err != nil || resp.StatusCode != http.StatusTooManyRequests || attempt >= backoffMaxAttempts || !idempotentMethod(req.Method) {
@@ -83,7 +84,7 @@ func doWithBackoff(ctx context.Context, hc *http.Client, req *http.Request) (*ht
 		wait := backoffWait(resp.Header, attempt, time.Now())
 		drainAndClose(resp)
 		log.FromContext(ctx).V(1).Info("keyorix rate limited the request (HTTP 429); retrying", "attempt", attempt, "of", backoffMaxAttempts, "wait", wait.String())
-		if err := backoffSleep(ctx, wait); err != nil {
+		if err := sleep(ctx, wait); err != nil {
 			return nil, err
 		}
 	}

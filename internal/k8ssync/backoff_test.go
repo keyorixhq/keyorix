@@ -63,16 +63,13 @@ func TestBackoffWaitBounds(t *testing.T) {
 	}
 }
 
-func recordWaits(t *testing.T) *[]time.Duration {
-	t.Helper()
+// recordWaits returns a sleep that skips the wait and records it.
+func recordWaits() (func(context.Context, time.Duration) error, *[]time.Duration) {
 	var waits []time.Duration
-	orig := backoffSleep
-	backoffSleep = func(ctx context.Context, d time.Duration) error {
+	return func(ctx context.Context, d time.Duration) error {
 		waits = append(waits, d)
 		return ctx.Err()
-	}
-	t.Cleanup(func() { backoffSleep = orig })
-	return &waits
+	}, &waits
 }
 
 func getReq(t *testing.T, url string) *http.Request {
@@ -86,7 +83,7 @@ func getReq(t *testing.T, url string) *http.Request {
 // backoffMaxAttempts requests, with backoffMaxAttempts-1 waits, and the last 429 is
 // returned to the caller untouched.
 func TestDoWithBackoffBoundedAttempts(t *testing.T) {
-	waits := recordWaits(t)
+	sleep, waits := recordWaits()
 	var n atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n.Add(1)
@@ -95,7 +92,7 @@ func TestDoWithBackoffBoundedAttempts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	resp, err := doWithBackoff(context.Background(), srv.Client(), getReq(t, srv.URL))
+	resp, err := doWithBackoff(context.Background(), srv.Client(), getReq(t, srv.URL), sleep)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
@@ -109,7 +106,7 @@ func TestDoWithBackoffBoundedAttempts(t *testing.T) {
 // TestDoWithBackoffOnlyRetries429: other statuses are returned at once, and a write
 // is never re-sent, even on 429.
 func TestDoWithBackoffOnlyRetries429(t *testing.T) {
-	waits := recordWaits(t)
+	sleep, waits := recordWaits()
 	for _, tc := range []struct {
 		method string
 		status int
@@ -127,7 +124,7 @@ func TestDoWithBackoffOnlyRetries429(t *testing.T) {
 		}))
 		req, err := http.NewRequestWithContext(context.Background(), tc.method, srv.URL, nil)
 		require.NoError(t, err)
-		resp, err := doWithBackoff(context.Background(), srv.Client(), req)
+		resp, err := doWithBackoff(context.Background(), srv.Client(), req, sleep)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		srv.Close()
@@ -147,13 +144,11 @@ func TestDoWithBackoffContext(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	orig := backoffSleep
-	backoffSleep = func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
-	defer func() { backoffSleep = orig }()
+	cancelOnWait := func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
-	resp, err := doWithBackoff(ctx, srv.Client(), req)
+	resp, err := doWithBackoff(ctx, srv.Client(), req, cancelOnWait)
 	assert.Nil(t, resp)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, int64(1), n.Load())
