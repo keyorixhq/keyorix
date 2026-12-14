@@ -35,6 +35,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/crypto"
+	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
@@ -216,6 +217,11 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 	if restoreRecover {
 		return runAdminRestoreRecover(cfg)
 	}
+	keyLock, err := acquireRestoreKeyLock(cfg)
+	if err != nil {
+		return err
+	}
+	defer keyLock.Abandon()
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return err
 	}
@@ -246,7 +252,7 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 			"release that still reads v1 into an intermediate SQLite database, then take a v2 backup (docs/UPGRADING.md, section 4)",
 			restoreInput))
 	case backupfmt.FormatVersion: // 2
-		return runAdminRestoreV2(cfg)
+		return runAdminRestoreV2(cfg, keyLock)
 	default:
 		return recordRestoreRefusal(cfg, restoreRefusalFormatVersion, fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
 			version, backupfmt.FormatVersion))
@@ -324,7 +330,7 @@ func saturatingQuadruple(n int64) int64 {
 }
 
 // runAdminRestoreV2 is the current (design-b3-backup-v2.md) restore path.
-func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
+func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
 	isPG := isPostgresStorage(cfg)
 	// refusal names the check running now while it is one that refuses the
 	// archive (restore_refusal_audit.go): from the free-space preflight to the
@@ -626,6 +632,9 @@ func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive
 		}
 	}
 
+	// The journal is on disk: every key writer's journal check now refuses, and
+	// the steps after the install open the restored key set themselves.
+	keyLock.Release()
 	if err := installJournalEntries(journalPath, &journal); err != nil {
 		return restoreInterruptedError(journalPath, err)
 	}
@@ -1443,6 +1452,102 @@ func useConfiguredOfflineAnchor(cfg *config.Config, opts *auditverify.Options) e
 	}
 	opts.ExternalAnchor = bundle
 	return nil
+}
+
+// restoreKeyLock is the exclusive key-directory lock (dek.lock) a restore
+// holds from before its journal check until its journal is written.
+type restoreKeyLock struct {
+	svc *encryption.Service
+	// created lists what taking the lock created (the lock file, key
+	// directories), deepest first: a restore refused before its journal
+	// removes them, so it leaves the target as it found it.
+	created []string
+}
+
+// Release releases the lock and keeps the files it created: the restore wrote
+// its journal. Nil-safe; a no-op once released.
+func (l *restoreKeyLock) Release() {
+	if l != nil && l.svc != nil {
+		l.svc.Shutdown()
+		l.svc = nil
+	}
+}
+
+// Abandon is Release for a restore refused before its journal: still holding
+// the lock, it removes what taking the lock created. A no-op after Release.
+func (l *restoreKeyLock) Abandon() {
+	if l == nil || l.svc == nil {
+		return
+	}
+	for _, p := range l.created {
+		_ = removeAbandonedKeyPath(p) // best effort; a directory something else wrote into stays
+	}
+	l.Release()
+}
+
+// removeAbandonedKeyPath is os.Remove; a test swaps it for a no-op to show the
+// cleanup guard goes red without Abandon's removal (KEY-EPOCH-TAILS-2 item 3).
+var removeAbandonedKeyPath = os.Remove
+
+// acquireRestoreKeyLock takes the exclusive key-directory lock after the
+// database lock: the order every key writer uses (`admin init`, `encryption
+// init`, `auth-encryption enable`). Those writers run without the database
+// lock under --force, and their journal check cannot see a restore that has
+// not written its journal yet, so before this they could generate a DEK beside
+// the key set a restore was about to install (KEY-EPOCH-TAILS-1). Like theirs,
+// this lock is not bypassed by --force. The restore releases it once its
+// journal is written: from then on the writers' journal check refuses, and the
+// restore's own steps after the install open the key directory themselves.
+//
+// No lock is taken when encryption is disabled (every key writer refuses
+// then) or with key_dir_lock: database, where the database lock cannot be
+// bypassed and is the one that serialises key writers. A missing key directory
+// is created first, as the restore itself would when it installs the keys.
+// --recover takes none: it starts from a journal, which the writers refuse on.
+func acquireRestoreKeyLock(cfg *config.Config) (*restoreKeyLock, error) {
+	enc := &cfg.Storage.Encryption
+	if !enc.Enabled || enc.KeyDirLockIsDatabase() {
+		return nil, nil
+	}
+	l := &restoreKeyLock{svc: encryption.NewService(enc, ".")}
+	lockPath := l.svc.KeyLockPath()
+	_, statErr := os.Lstat(lockPath)
+	lockExisted := statErr == nil
+	if err := l.svc.AcquireExclusiveKeyLock(); err != nil {
+		var missing *encryption.KeyDirMissingError
+		if !errors.As(err, &missing) {
+			return nil, fmt.Errorf("refusing to restore: %w", encryption.WithLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
+		}
+		dirs := missingDirs(missing.Dir)
+		if merr := os.MkdirAll(missing.Dir, 0750); merr != nil {
+			return nil, fmt.Errorf("create key directory %s: %w", missing.Dir, merr)
+		}
+		l.created = dirs
+		if err := l.svc.AcquireExclusiveKeyLock(); err != nil {
+			for _, p := range l.created {
+				_ = os.Remove(p)
+			}
+			return nil, fmt.Errorf("refusing to restore: %w", encryption.WithLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
+		}
+	}
+	if !lockExisted {
+		l.created = append([]string{lockPath}, l.created...)
+	}
+	return l, nil
+}
+
+// missingDirs lists dir and each of its missing ancestors, deepest first.
+func missingDirs(dir string) []string {
+	var out []string
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return out
+		}
+		out = append(out, d)
+		if filepath.Dir(d) == d {
+			return out
+		}
+	}
 }
 
 // expectedKeyFilePaths re-derives the CURRENT (restore-target) config's

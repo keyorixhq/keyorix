@@ -816,6 +816,12 @@ func (s *Service) WrappedDEKExists() bool {
 	return s.keyManager.wrappedDEKExists()
 }
 
+// KeyLockPath is the absolute path of the lock file AcquireExclusiveKeyLock and
+// AcquireSharedKeyLock open (creating it when missing).
+func (s *Service) KeyLockPath() string {
+	return keyLockDisplayPath(s.keyManager.baseDir, s.keyManager.dekPath)
+}
+
 // AcquireSharedKeyLock takes a shared, non-blocking OS advisory lock on the same
 // key-directory lock file AcquireExclusiveKeyLock uses (#196). It is for local,
 // short-lived CLI commands that read (or, for upgrade-aad, write under) the

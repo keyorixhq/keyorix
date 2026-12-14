@@ -22,6 +22,19 @@
   `requireKeyFilesPresent(In)` before `Initialize`; KEY-LOCK-TAILS-1 item 4),
   `TestKeyCreators_RefuseRestoreJournalThatAppearsBeforeKeyCreation` (init and enable re-check the
   journal under the exclusive key lock right before `Initialize`, KEY-LOCK-TAILS-1 item 1),
-  `server/admin/restore_keyset_journal_interaction_test.go`. `admin encryption
+  `server/admin/restore_keyset_journal_interaction_test.go`. Before its journal exists a restore
+  is seen through the key lock instead: `admin restore` takes the exclusive key lock after the
+  database lock (the writers' order) and holds it until the journal is written, so a key writer
+  that bypassed the database lock with `--force` is refused by the lock, and one that starts
+  later by the journal (`acquireRestoreKeyLock`, KEY-EPOCH-TAILS-1 item 2; not taken with
+  encryption disabled or `key_dir_lock: database`, where the database lock cannot be bypassed).
+  Since both writers also lock before they open the database, the refused writer leaves nothing
+  behind and the restore completes. A restore refused before its journal removes the lock file
+  and key directories taking the lock created (`restoreKeyLock.Abandon`). Guard:
+  `TestAdminRestore_ForcedKeyWriterRefusedBeforeJournal` (writer refused, restore completes),
+  `TestAdminRestore_Force_RefusedWhileKeyLockHeld`,
+  `TestAdminRestore_RefusedBeforeJournal_RemovesWhatTheKeyLockCreated` (red against an `Abandon`
+  that does not remove: `TestAdminRestore_RefusedBeforeJournal_CleanupGuardRedWithoutAbandonRemoval`,
+  KEY-EPOCH-TAILS-2 item 3). `admin encryption
   migrate-provider-cleanup` is exempt: it shreds only `<dek>.migrate-backup.*`, which the key-file
   registry that `admin backup` archives excludes, so no restore journal names one.

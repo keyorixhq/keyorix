@@ -63,7 +63,7 @@ func TestSweepTLSCA_UnreadableDatabaseFails(t *testing.T) {
 func TestProbeDecryptsNewestSecretVersion_UnreadableDatabaseFails(t *testing.T) {
 	svc, _ := newTestService(t, "probe-unreadable")
 	defer svc.Shutdown()
-	if err := svc.probeDecryptsNewestSecretVersion(closedDB(t)); err == nil {
+	if _, err := svc.probeDecryptsNewestSecretVersion(closedDB(t)); err == nil {
 		t.Fatal("probeDecryptsNewestSecretVersion on an unreadable database returned nil")
 	}
 }
