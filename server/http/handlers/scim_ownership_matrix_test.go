@@ -31,8 +31,8 @@ import (
 // handlers, not operations. The group rows put the account in a SCIM-managed group
 // (one POST /scim/v2/Groups made), since SCIM cannot reach any other group: group
 // member removal and member rendering act on SCIM-managed members only (#5370,
-// #5363). A native group answers every SCIM operation like a missing id
-// (getSCIMGroup, internal/core).
+// #5363). What SCIM may do to a group itself, native or SCIM-managed, is
+// TestSCIM_GroupOwnershipMatrix's.
 //
 // Account kinds:
 //   - native: a local account (no external id).
@@ -79,12 +79,14 @@ func TestSCIM_OwnershipMatrix(t *testing.T) {
 // list must be in the matrix; the exemptions say why each one is not.
 var scimOwnershipExempt = map[string]string{
 	"GetServiceProviderConfig": "static capability document; no account input or output",
-	"DeleteGroup":              "acts on a group, not an account; SCIM reaches only SCIM-managed groups (#5370), its members lose the group's roles; the last-admin guard (SCIM-5) applies",
 }
 
 func TestSCIM_OwnershipMatrixCoversEveryHandler(t *testing.T) {
 	covered := map[string]bool{}
 	for _, op := range scimOwnershipOps() {
+		covered[op.handler] = true
+	}
+	for _, op := range scimGroupOwnershipOps() {
 		covered[op.handler] = true
 	}
 	typ := reflect.TypeFor[*SCIMHandler]()
