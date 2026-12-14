@@ -42,8 +42,16 @@ func resendInvitationSetup(ctx context.Context, w *faultWorld) (any, error) {
 		return nil, fmt.Errorf("decoding CreateInvitation response: %w (body=%s)", err, body)
 	}
 	aged := time.Now().UTC().Add(-time.Hour)
-	if err := w.db.WithContext(ctx).Model(&models.SetupToken{}).Where("1 = 1").Update("created_at", aged).Error; err != nil {
-		return nil, fmt.Errorf("setup: ageing setup tokens past the resend throttle: %w", err)
+	var tokens []models.SetupToken
+	if err := w.db.WithContext(ctx).Find(&tokens).Error; err != nil {
+		return nil, fmt.Errorf("setup: listing setup tokens to age: %w", err)
+	}
+	for i := range tokens {
+		tokens[i].CreatedAt = aged
+		// Save, not Update: the write goes through the model's BeforeSave hook.
+		if err := w.db.WithContext(ctx).Save(&tokens[i]).Error; err != nil {
+			return nil, fmt.Errorf("setup: ageing a setup token past the resend throttle: %w", err)
+		}
 	}
 	return decoded.Data.Invitation.ID, nil
 }
