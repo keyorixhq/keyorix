@@ -3779,9 +3779,7 @@
         "ListEnvironments",
         "ListProjects",
         "ListReadableSecrets",
-        "ListSecretsInScope",
-        "ListSecretsInScopeWithSharingInfo",
-        "ListSecretsWithSharingInfo"
+        "ListSecretsInScope"
       ],
       "guard_reach": [
         "Authorize"
@@ -6064,7 +6062,8 @@
       "secret_reading": false,
       "core_entries": [
         "AuthorizePrincipal",
-        "ListSecretsWithSharingInfo",
+        "ListReadableSecrets",
+        "ListSecretsInScope",
         "ProjectRequiresMFA"
       ],
       "guard_reach": [
