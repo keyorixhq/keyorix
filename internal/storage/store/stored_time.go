@@ -15,9 +15,9 @@
 // storedTime decodes such a value to the same instant (in UTC) and refuses
 // anything else that is not a time, so an unreadable expiry still fails the
 // lookup (fail closed: the caller denies). It is wired in at two places only:
-// the raw credential statements scan into it directly, and
-// installStoredTimeScan makes GORM scan the credential models' time fields
-// through it. Postgres hands in a time.Time, which passes through unchanged.
+// the raw credential statements (and the session liveness row) scan into it
+// directly, and patchStoredTimeScan makes GORM scan the credential models' time
+// fields through it. Postgres hands in a time.Time, which passes through unchanged.
 package store
 
 import (
@@ -103,7 +103,7 @@ func parseStoredTime(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w (%d bytes)", errStoredTimeUnparseable, len(s))
 }
 
-// storedTimePool is the GORM value pool installStoredTimeScan puts on a time
+// storedTimePool is the GORM value pool patchStoredTimeScan puts on a time
 // field: GORM scans the column into a *storedTime and sets the field from its
 // Value.
 type storedTimePool struct{ p sync.Pool }
@@ -113,46 +113,78 @@ func (sp *storedTimePool) Put(v any) { sp.p.Put(v) }
 
 var theStoredTimePool = &storedTimePool{p: sync.Pool{New: func() any { return new(storedTime) }}}
 
-// storedTimeScanModels are the row types the credential lookups scan with
-// GORM: the session, PAT and machine-credential models and the JOIN rows that
-// embed them or carry their times. TestStoredTimeScan_CoversCredentialRows
-// fails when one of their time fields is not decoded through storedTime.
+// storedTimeScanModels are the row types the credential lookups scan with a
+// GORM query: the session, PAT and machine-credential models and the JOIN rows
+// that embed them. sessionAuthLivenessRow is read with Raw().Scan, which runs
+// no query callback, so its time columns are storedTime fields instead.
+// TestStoredTimeScan_CoversCredentialRows fails when a time field of one of
+// these is not decoded through storedTime.
 func storedTimeScanModels() []any {
 	return []any{
 		&models.Session{}, &models.PersonalAccessToken{}, &models.MachineIdentityCredential{},
-		&patWithOwnerState{}, &credentialWithIdentityState{}, &sessionAuthLivenessRow{},
+		&patWithOwnerState{}, &credentialWithIdentityState{},
 	}
 }
 
 var (
 	timeType    = reflect.TypeFor[time.Time]()
 	timePtrType = reflect.TypeFor[*time.Time]()
+
+	storedTimeScanTypes = func() map[reflect.Type]bool {
+		m := map[reflect.Type]bool{}
+		for _, v := range storedTimeScanModels() {
+			m[reflect.TypeOf(v).Elem()] = true
+		}
+		return m
+	}()
+	// storedTimePatchMu orders the one-time patch of a schema before every scan
+	// that uses it: each query on a credential row type takes it after GORM
+	// parsed the statement's schema and before gorm:query scans.
+	storedTimePatchMu sync.Mutex
 )
 
-// installStoredTimeScan makes GORM scan every time.Time / *time.Time field of
-// storedTimeScanModels through storedTime. GORM caches a parsed schema per
-// *gorm.DB configuration, so this holds for every session and transaction
-// derived from db. It runs from NewLocalStorage, before the storage serves a
-// query; a schema that fails to parse is left as it was (the scan then
-// behaves as before this change).
+const storedTimeScanCallback = "keyorix:stored_time_scan"
+
+// installStoredTimeScan registers patchStoredTimeScan before gorm:query on db
+// (once; the callbacks are shared by every session and transaction derived
+// from db). It runs from NewLocalStorage. It parses nothing itself: the schema
+// is patched when a query first uses it, which GORM parses anyway, so a
+// storage that never reads a credential pays nothing.
 func installStoredTimeScan(db *gorm.DB) {
-	if db == nil || db.Config == nil {
+	if db == nil || db.Config == nil || db.Callback().Query().Get(storedTimeScanCallback) != nil {
 		return
 	}
-	for _, m := range storedTimeScanModels() {
-		stmt := &gorm.Statement{DB: db}
-		if err := stmt.Parse(m); err != nil {
+	_ = db.Callback().Query().Before("gorm:query").Register(storedTimeScanCallback, patchStoredTimeScan)
+}
+
+// patchStoredTimeScan makes GORM scan every time.Time / *time.Time field of
+// the statement's schema through storedTime when the schema is one of
+// storedTimeScanModels. GORM caches the parsed schema per *gorm.DB
+// configuration, so the patch is done once per schema.
+func patchStoredTimeScan(tx *gorm.DB) {
+	s := tx.Statement.Schema
+	if s == nil || !storedTimeScanTypes[s.ModelType] {
+		return
+	}
+	storedTimePatchMu.Lock()
+	defer storedTimePatchMu.Unlock()
+	for _, f := range s.Fields {
+		if f.DBName == "" || f.Serializer != nil || (f.FieldType != timeType && f.FieldType != timePtrType) {
 			continue
 		}
-		for _, f := range stmt.Schema.Fields {
-			if f.DBName == "" || f.Serializer != nil || (f.FieldType != timeType && f.FieldType != timePtrType) {
-				continue
-			}
-			if _, done := f.NewValuePool.(*storedTimePool); !done {
-				f.NewValuePool = theStoredTimePool
-			}
+		if _, done := f.NewValuePool.(*storedTimePool); !done {
+			f.NewValuePool = theStoredTimePool
 		}
 	}
+}
+
+// ptr returns the decoded time, or nil for NULL.
+func (st storedTime) ptr() *time.Time {
+	if !st.Valid {
+		return nil
+	}
+	t := st.Time
+	return &t
 }
 
 var _ schema.FieldNewValuePool = theStoredTimePool

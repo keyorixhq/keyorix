@@ -4,6 +4,7 @@ package store
 // credential_stored_time_test.go.
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -51,11 +52,14 @@ func TestStoredTime_ScanAndValue(t *testing.T) {
 // decodes through storedTime once NewLocalStorage has run.
 func TestStoredTimeScan_CoversCredentialRows(t *testing.T) {
 	ls, _ := newPrincipalPermStorage(t, "sqlite")
+	patch := ls.db.Callback().Query().Get(storedTimeScanCallback)
+	require.NotNil(t, patch, "NewLocalStorage did not register %s", storedTimeScanCallback)
 	for _, m := range storedTimeScanModels() {
-		stmt := &gorm.Statement{DB: ls.db}
-		require.NoError(t, stmt.Parse(m))
+		tx := ls.db.Session(&gorm.Session{NewDB: true})
+		require.NoError(t, tx.Statement.Parse(m))
+		patch(tx)
 		n := 0
-		for _, f := range stmt.Schema.Fields {
+		for _, f := range tx.Statement.Schema.Fields {
 			if f.DBName == "" || (f.FieldType != timeType && f.FieldType != timePtrType) {
 				continue
 			}
@@ -64,5 +68,11 @@ func TestStoredTimeScan_CoversCredentialRows(t *testing.T) {
 			require.Truef(t, ok, "%T.%s is not scanned through storedTime", m, f.Name)
 		}
 		require.Positivef(t, n, "%T has no time field: drop it from storedTimeScanModels", m)
+	}
+	// Read with Raw().Scan, which runs no query callback: its times must be
+	// storedTime fields themselves.
+	for f := range reflect.TypeFor[sessionAuthLivenessRow]().Fields() {
+		require.Falsef(t, f.Type == timeType || f.Type == timePtrType,
+			"sessionAuthLivenessRow.%s is a time.Time: make it a storedTime", f.Name)
 	}
 }
