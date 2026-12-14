@@ -2,7 +2,8 @@ package keyorix
 
 import (
 	"context"
-	"math/rand/v2"
+	"crypto/rand"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -46,8 +47,21 @@ func backoffWait(h http.Header, attempt int, now time.Time) time.Duration {
 	if !ok {
 		w = backoffBaseWait << min(attempt-1, 10)
 	}
-	w += time.Duration(rand.Int64N(int64(w)/4 + 1))
+	w += jitter(w / 4)
 	return min(max(w, backoffMinWait), backoffMaxWait)
+}
+
+// jitter is a uniform duration in [0, limit]. It reads crypto/rand so no weak-RNG finding
+// is raised; the value only spreads retries, it is not a secret.
+func jitter(limit time.Duration) time.Duration {
+	if limit <= 0 {
+		return 0
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(limit)+1))
+	if err != nil {
+		return 0
+	}
+	return time.Duration(n.Int64())
 }
 
 // sleepCtx waits d or until ctx is done, whichever is first, and returns ctx's error
