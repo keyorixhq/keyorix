@@ -231,7 +231,8 @@ use a scheme other than http/https, are refused with a similar message. **In pla
 ### Other value checks — from code
 
 Each of these is a single-line refusal with the offending key and value in the message; the
-fix is to correct the value. **In place:** yes.
+fix is to correct the value. **In place:** yes. The one row marked "not a boot refusal" is a
+warning in the log: the server starts without that provider.
 
 | Match | What it means |
 |---|---|
@@ -246,7 +247,7 @@ fix is to correct the value. **In place:** yes.
 | `cross-seam audience collision` | an SSO `client_id` is also a machine-federation audience; use distinct ones |
 | `webauthn is enabled but rp_id is not set` | WebAuthn needs `rp_id` and `rp_origins` |
 | `keyorix has no SAML assertion-replay cache` | a provider sets `insecure_allow_idp_initiated_saml` (or `allow_idp_initiated`); IdP-initiated SAML is not supported, remove the key |
-| `refusing cross-host redirect to` | OIDC discovery was redirected to another host (a scheme downgrade is refused the same way); configure the issuer URL that serves its own discovery document |
+| `refusing cross-host redirect to` | **not a boot refusal**: the discovery request of one OIDC SSO provider was redirected to another host. The server logs `SSO provider "<name>" discovery failed: Get "<issuer>/.well-known/openid-configuration": sso idp: refusing cross-host redirect to "<host>"; skipping` and keeps starting (no exit, `/health` answers 200), but that provider is not registered, so its sign-in does not work until you fix the issuer URL (one that serves its own discovery document) and restart. A redirect that downgrades https to http is stopped by the same policy and skipped the same way. Checked by booting the real binary: `TestBoot_OIDCDiscoveryCrossHostRedirect_SkipsProviderAndKeepsRunning` (`server/wire_sso_discovery_redirect_boot_test.go`) |
 
 ### Webhook signing secret too short under `GODEBUG=fips140=only`
 
