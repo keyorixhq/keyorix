@@ -29,6 +29,13 @@ import (
 // 25 secrets by default, so 5000 pages (125,000 secrets) is far above any real vault.
 const maxListPages = 5000
 
+// maxListedSecrets bounds how many listed items List accepts in total, counted before the
+// NamePrefix filter. The page cap alone does not bound the work: a page's size is chosen by the
+// server, and every listed item that passes the filter costs one GetSecret call and its result
+// kept in memory, so a hostile or redirected endpoint (a custom VaultURL) could keep List reading
+// without limit. 500,000 matches gcpsource's ceiling.
+const maxListedSecrets = 500_000
+
 // Config holds every Azure Key Vault setting a Client needs. Credentials always come from the
 // ambient Azure identity chain (managed identity / workload identity / env / CLI) via
 // DefaultAzureCredential — never a Keyorix config field or CLI flag, matching
@@ -100,6 +107,7 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 	var skipped []cloudentry.Skipped
 	pager := cl.NewListSecretPropertiesPager(nil)
 	seenLinks := make(map[[sha256.Size]byte]struct{})
+	listed := 0
 	for pageNum := 1; pager.More(); pageNum++ {
 		if pageNum > maxListPages {
 			return nil, nil, fmt.Errorf("azure-key-vault: list secrets: more than %d pages of results; refusing to follow the pagination chain further", maxListPages)
@@ -118,6 +126,9 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 			seenLinks[digest] = struct{}{}
 		}
 		for _, p := range page.Value {
+			if listed++; listed > maxListedSecrets {
+				return nil, nil, fmt.Errorf("azure-key-vault: list secrets: more than %d secrets listed; refusing to read further", maxListedSecrets)
+			}
 			if p == nil || p.ID == nil {
 				continue
 			}

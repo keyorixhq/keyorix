@@ -28,6 +28,14 @@ import (
 // up to 100 secrets, so 5000 pages (500,000 secrets) is above any real account's quota.
 const maxListPages = 5000
 
+// maxListedSecrets bounds how many listed items List accepts in total, counted before the
+// NamePrefix filter. The page cap alone does not bound the work: a page's size is chosen by the
+// server, and every listed item that passes the filter costs one GetSecretValue call and its
+// result kept in memory, so a hostile or redirected endpoint (AWS_ENDPOINT_URL) could keep List
+// reading without limit. 500,000 matches gcpsource's ceiling (Secrets Manager's own per-account
+// quota).
+const maxListedSecrets = 500_000
+
 // Config holds every AWS Secrets Manager setting a Client needs. Credentials always come from
 // the standard AWS chain (env / shared profile / IMDS / IRSA) — never a Keyorix config field or
 // CLI flag, matching internal/connect/awssm.go's precedent.
@@ -95,6 +103,7 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 	var entries []cloudentry.Entry
 	var skipped []cloudentry.Skipped
 	var nextToken *string
+	listed := 0
 	seenTokens := make(map[[sha256.Size]byte]struct{})
 	for page := 1; ; page++ {
 		if page > maxListPages {
@@ -105,6 +114,9 @@ func (c *Client) List(ctx context.Context) ([]cloudentry.Entry, []cloudentry.Ski
 			return nil, nil, sdkSafeError(ctx, err, "aws-secrets-manager: list secrets")
 		}
 		for _, s := range out.SecretList {
+			if listed++; listed > maxListedSecrets {
+				return nil, nil, fmt.Errorf("aws-secrets-manager: list secrets: more than %d secrets listed; refusing to read further", maxListedSecrets)
+			}
 			name := aws.ToString(s.Name)
 			if name == "" {
 				continue

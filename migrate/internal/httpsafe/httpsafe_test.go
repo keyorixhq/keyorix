@@ -72,3 +72,18 @@ func (neverEndingReader) Read(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// TestClients_CarryTheResponseCap pins the condition the size cap depends on: both clients the
+// cloud sources hand to their SDKs have CappedTransport in their transport stack.
+func TestClients_CarryTheResponseCap(t *testing.T) {
+	if _, ok := Client().Transport.(CappedTransport); !ok {
+		t.Errorf("Client().Transport = %T, want CappedTransport", Client().Transport)
+	}
+	scrub, ok := AzureClient().Transport.(ErrorBodyScrubTransport)
+	if !ok {
+		t.Fatalf("AzureClient().Transport = %T, want ErrorBodyScrubTransport", AzureClient().Transport)
+	}
+	if _, ok := scrub.Base.(CappedTransport); !ok {
+		t.Errorf("AzureClient scrub base = %T, want CappedTransport", scrub.Base)
+	}
+}
