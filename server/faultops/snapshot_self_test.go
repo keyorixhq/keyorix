@@ -316,3 +316,57 @@ func TestCanonicalRow_BreakGlassAndAccessReviewRoleNameStillCompared(t *testing.
 		t.Fatalf("two DynamicSecretLease rows differing only in LeaseID/RoleName (both genuinely random per issue) hashed differently -- the type-scoped exemption regressed")
 	}
 }
+
+// TestCanonicalRow_CheckpointKeyMaterialIsPresenceOnly pins the narrow exemption added
+// for FAULTOPS-COVERAGE-1: a signed checkpoint's KeyVersion/Signature and the
+// high-water row that embeds them differ between two worlds that did the same thing,
+// so they are presence-only; every other column, and every other SystemMetadata
+// row, stays compared.
+func TestCanonicalRow_CheckpointKeyMaterialIsPresenceOnly(t *testing.T) {
+	snap := func(cp models.AuditCheckpoint, meta ...models.SystemMetadata) dbSnapshot {
+		t.Helper()
+		db := newSnapshotTestDB(t)
+		if err := db.Create(&cp).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range meta {
+			if err := db.Create(&m).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := snapshotDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	base := models.AuditCheckpoint{ChainedEvents: 3, HeadID: 3, KeyVersion: "ack-a", Signature: "sig-a"}
+	otherKey := models.AuditCheckpoint{ChainedEvents: 3, HeadID: 3, KeyVersion: "ack-b", Signature: "sig-b"}
+	hw := func(v string) models.SystemMetadata {
+		return models.SystemMetadata{Key: "audit_checkpoint_highwater", Value: v}
+	}
+	gen := func(v string) models.SystemMetadata {
+		return models.SystemMetadata{Key: "role_permissions_generation", Value: v}
+	}
+
+	a, b := snap(base, hw("v1-a")), snap(otherKey, hw("v1-b"))
+	if a.Hash != b.Hash {
+		t.Fatalf("checkpoints differing only in key material must compare equal; AuditCheckpoint %s vs %s, SystemMetadata %s vs %s",
+			a.Tables["AuditCheckpoint"].Hash, b.Tables["AuditCheckpoint"].Hash, a.Tables["SystemMetadata"].Hash, b.Tables["SystemMetadata"].Hash)
+	}
+
+	for name, other := range map[string]dbSnapshot{
+		"ChainedEvents":                  snap(models.AuditCheckpoint{ChainedEvents: 4, HeadID: 3, KeyVersion: "ack-a", Signature: "sig-a"}, hw("v1-a")),
+		"HeadID":                         snap(models.AuditCheckpoint{ChainedEvents: 3, HeadID: 4, KeyVersion: "ack-a", Signature: "sig-a"}, hw("v1-a")),
+		"no checkpoint signature at all": snap(models.AuditCheckpoint{ChainedEvents: 3, HeadID: 3, KeyVersion: "ack-a", Signature: ""}, hw("v1-a")),
+		"no high-water row":              snap(base),
+	} {
+		if other.Hash == snap(base, hw("v1-a")).Hash {
+			t.Errorf("a checkpoint differing in %s compared equal to the baseline: the exemption is too wide", name)
+		}
+	}
+
+	if snap(base, gen("60")).Hash == snap(base, gen("61")).Hash {
+		t.Errorf("SystemMetadata rows other than the checkpoint high-water must stay byte-compared")
+	}
+}
