@@ -410,3 +410,53 @@ func TestCanonicalRow_SSOLoginStateTokensArePresenceOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestCanonicalRow_WebAuthnSessionRandomFieldsArePresenceOnly proves the exemption for
+// the per-ceremony random fields of a WebAuthnSession (FAULTOPS-COVERAGE-1) is exactly
+// that wide: another token hash or challenge blob compares equal, but a missing row,
+// another purpose, another user or a missing kept slot stay different. (UsedAt is not
+// listed: timestamps are excluded by type for every table, which predates this.)
+func TestCanonicalRow_WebAuthnSessionRandomFieldsArePresenceOnly(t *testing.T) {
+	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	snap := func(rows ...models.WebAuthnSession) dbSnapshot {
+		t.Helper()
+		db := newSnapshotTestDB(t)
+		for _, r := range rows {
+			r.ExpiresAt = exp
+			if err := db.Create(&r).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := snapshotDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	slot, slot2 := uint(4), uint(9)
+	base := models.WebAuthnSession{UserID: 1, TokenHash: "h-a", Purpose: "login", Data: []byte(`{"challenge":"a"}`), LoginAttemptID: &slot}
+	other := models.WebAuthnSession{UserID: 1, TokenHash: "h-b", Purpose: "login", Data: []byte(`{"challenge":"b"}`), LoginAttemptID: &slot2}
+	if snap(base).Hash != snap(other).Hash {
+		t.Fatalf("sessions differing only in random token, challenge and slot id must compare equal")
+	}
+	want := snap(base).Hash
+	otherPurpose := base
+	otherPurpose.Purpose = "register"
+	otherUser := base
+	otherUser.UserID = 2
+	noSlot := base
+	noSlot.LoginAttemptID = nil
+	noData := base
+	noData.Data = nil
+	for name, s := range map[string]dbSnapshot{
+		"no row":          snap(),
+		"another purpose": snap(otherPurpose),
+		"another user":    snap(otherUser),
+		"no kept slot":    snap(noSlot),
+		"no ceremony":     snap(noData),
+	} {
+		if s.Hash == want {
+			t.Errorf("a session with %s compared equal to the baseline: the exemption is too wide", name)
+		}
+	}
+}

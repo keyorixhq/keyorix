@@ -152,6 +152,11 @@ var typeScopedPresenceOnlyFields = map[string]map[string]string{
 		"KeyVersion": "id of the KEK-derived signing key (core.WriteAuditCheckpoint): the reference and fault worlds each derive their own KEK, so the two never share one (keepEncryptionAcrossResets keeps one service per world). Presence still compared: a checkpoint row versus none stays distinguishable.",
 		"Signature":  "HMAC over the checkpoint's canonical bytes under that world's own KEK-derived key, and over its HeadHash (excluded for the same reason as the hash chain, see PrevHash): never equal across worlds. Presence still compared.",
 	},
+	"WebAuthnSession": {
+		"TokenHash":      "sha256 of a random opaque token minted per Begin* (core.storeWebAuthnSession): the reference and fault worlds never mint the same one. Presence still compared.",
+		"Data":           "JSON of the go-webauthn SessionData: a random challenge plus a run-relative expiry, so it never matches across worlds. Presence still compared. UserID and Purpose stay byte-compared, which is what tells a register ceremony from a login one.",
+		"LoginAttemptID": "id of the LoginAttempt slot a login Begin kept (#2936): a serial surrogate that differs across worlds like LoginAttempt.ID. Presence still compared: a ceremony that kept a slot versus one that did not stays distinguishable.",
+	},
 	"SSOLoginState": {
 		"State":        "randToken() CSRF state minted by core.BeginSSO/BeginSAML per request: the reference and fault worlds never mint the same one. Presence still compared: a begin that stored a row versus one that stored none stays distinguishable.",
 		"Nonce":        "randToken() nonce bound into the requested id_token, minted per request like State. Presence still compared.",
