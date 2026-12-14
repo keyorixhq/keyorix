@@ -48,6 +48,27 @@ const maxWalkDepth = 64
 // nodes. 100,000 folders is far above any real KV layout.
 const maxWalkLists = 100_000
 
+// maxWalkRequests bounds the total requests (folder LISTs plus leaf READs) one Walk makes.
+// maxWalkLists does not bound leaves: a server that answers one LIST with a very large key list,
+// or lists many leaves in each of the permitted folders, makes Walk issue a READ per key. Twice
+// maxWalkLists leaves room for a full folder budget plus as many leaf reads, far above any real
+// KV layout.
+const maxWalkRequests = 2 * maxWalkLists
+
+// walkState carries the per-Walk request counters.
+type walkState struct {
+	lists    int
+	requests int
+}
+
+// request counts one HTTP request against the per-Walk ceiling.
+func (s *walkState) request() error {
+	if s.requests++; s.requests > maxWalkRequests {
+		return fmt.Errorf("vault KV tree needs more than %d requests (folder lists plus secret reads) — refusing to continue (a Vault that names a very large number of keys would otherwise drive an unbounded number of requests)", maxWalkRequests)
+	}
+	return nil
+}
+
 // Config holds every connection/auth setting a Client needs. Exactly one of Token or
 // (RoleID, SecretID) must be set; namespace and KV version are optional (KV version is
 // auto-detected per mount when zero, via resolveKVMountVersion).
@@ -290,25 +311,28 @@ func (c *Client) Walk(ctx context.Context, root string, allVersions bool) ([]Ent
 	}
 	var entries []Entry
 	var skipped []Skipped
-	if err := c.walk(ctx, strings.Trim(root, "/"), 0, new(int), &entries, &skipped); err != nil {
+	if err := c.walk(ctx, strings.Trim(root, "/"), 0, &walkState{}, &entries, &skipped); err != nil {
 		return nil, nil, err
 	}
 	return entries, skipped, nil
 }
 
-func (c *Client) walk(ctx context.Context, prefix string, depth int, lists *int, out *[]Entry, skipped *[]Skipped) error {
+func (c *Client) walk(ctx context.Context, prefix string, depth int, st *walkState, out *[]Entry, skipped *[]Skipped) error {
 	if depth > maxWalkDepth {
 		return fmt.Errorf("vault KV tree exceeds the maximum walk depth of %d — refusing to recurse further (a Vault that returns a folder at every level would otherwise drive unbounded recursion)", maxWalkDepth)
 	}
-	if *lists++; *lists > maxWalkLists {
+	if st.lists++; st.lists > maxWalkLists {
 		return fmt.Errorf("vault KV tree has more than %d folders — refusing to list further (a Vault that lists several folders at every level would otherwise drive an unbounded number of requests)", maxWalkLists)
+	}
+	if err := st.request(); err != nil {
+		return err
 	}
 	keys, err := c.list(ctx, prefix)
 	if err != nil {
 		return err
 	}
 	if len(keys) == 0 {
-		return c.readLeaf(ctx, prefix, out, skipped)
+		return c.readLeaf(ctx, st, prefix, out, skipped)
 	}
 	for _, k := range keys {
 		var child string
@@ -318,19 +342,22 @@ func (c *Client) walk(ctx context.Context, prefix string, depth int, lists *int,
 			child = strings.TrimSuffix(k, "/")
 		}
 		if strings.HasSuffix(k, "/") {
-			if err := c.walk(ctx, child, depth+1, lists, out, skipped); err != nil {
+			if err := c.walk(ctx, child, depth+1, st, out, skipped); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := c.readLeaf(ctx, child, out, skipped); err != nil {
+		if err := c.readLeaf(ctx, st, child, out, skipped); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Client) readLeaf(ctx context.Context, path string, out *[]Entry, skipped *[]Skipped) error {
+func (c *Client) readLeaf(ctx context.Context, st *walkState, path string, out *[]Entry, skipped *[]Skipped) error {
+	if err := st.request(); err != nil {
+		return err
+	}
 	r, err := c.read(ctx, path)
 	if err != nil {
 		return err
