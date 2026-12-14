@@ -257,7 +257,7 @@ func vaultDoStatus(t *testing.T, method, addr, token, path string, reqBody, out 
 	if token != "" {
 		req.Header.Set("X-Vault-Token", token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testbedClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

@@ -46,6 +46,11 @@ const defaultSeedSize = 30
 
 const maxRespBytes = 16 << 20
 
+// testbedClient is the client of every plain HTTP call in this package. http.DefaultClient
+// has no timeout, so a server or Vault that died mid-request hung the run; 60s is far above
+// a healthy call and only has to turn a hang into a failure.
+var testbedClient = &http.Client{Timeout: 60 * time.Second}
+
 func seedSize() int {
 	if v := os.Getenv("MIG1_SEED_SIZE"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -480,7 +485,7 @@ func wantName(path, field string) string {
 func adminLogin(t *testing.T, s *harness.Server, username, password string) string {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
-	resp, err := http.Post(s.BaseURL+"/auth/login", "application/json", bytes.NewReader(body)) // #nosec G107 -- fixed test harness URL
+	resp, err := testbedClient.Post(s.BaseURL+"/auth/login", "application/json", bytes.NewReader(body)) // #nosec G107 -- fixed test harness URL
 	if err != nil {
 		s.DumpLogAndFatal("POST /auth/login: %v", err)
 	}
@@ -515,7 +520,7 @@ func restCall(t *testing.T, s *harness.Server, token, method, path string) restE
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testbedClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: request failed: %v", method, path, err)
 	}
