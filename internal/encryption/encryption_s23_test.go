@@ -214,7 +214,7 @@ func TestKeyManager_UnwrapDEK_WrongSize(t *testing.T) {
 
 	// Write it as the DEK file
 	require.NoError(t, os.WriteFile(dir+"/dek.key", wrapped, 0600))
-	// Write a valid 32-byte salt so ensureSaltExists is happy
+	// Write a valid 32-byte salt so the salt read is happy
 	require.NoError(t, os.WriteFile(dir+"/kek.salt", make([]byte, 32), 0600))
 
 	// Write the KEK as hex so FileKeyProvider can read it

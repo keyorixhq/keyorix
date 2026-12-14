@@ -517,6 +517,48 @@ func TestOwedAuditOracle_ScopeIsExact(t *testing.T) {
 		"a CreatePendingAuditEvent fault with a state difference is a violation, never accepted")
 }
 
+// TestOwedAuditOracle_NamedLockEffectThenError pins the WithNamedLock reported-error case
+// (CI input fe58d93232303030303030, FuzzStorageFaultOperations, break-glass revoke): the
+// revocation's owing transaction runs inside the lock closure and commits, then the lock
+// call reports an error and the settle step never runs. GREEN is the real driven case;
+// RED removes the pending records, which must still be a violation of the rule.
+func TestOwedAuditOracle_NamedLockEffectThenError(t *testing.T) {
+	exec := func(t *testing.T, in oracleInput, sql string) {
+		t.Helper()
+		require.NoError(t, in.world.db.Exec(sql).Error)
+	}
+	drive := func(t *testing.T) oracleInput {
+		t.Helper()
+		in, outcome, why := owedCalDriveRaw(t, owedCalTwoRowOp, "WithNamedLock", 1, faultstorage.KindEffectThenError)
+		require.Equal(t, driveObserved, outcome, "WithNamedLock#1/effect-then-error was not observed: %s", why)
+		require.NotNil(t, in.world, "the oracle input must carry the faulted world")
+		require.False(t, in.result.Success, "premise: the op reports the lock error: %s", in.result.Detail)
+		require.NotEmpty(t, in.after.Tables[owedAuditPendingTable].Rows, "premise: the revocation's records committed")
+		return in
+	}
+	t.Run("GREEN reported error, revocation + records committed, backfill converges", func(t *testing.T) {
+		in := drive(t)
+		d := owedAuditVerdict(in, owedAuditDepsFor(in.world))
+		require.True(t, d.engaged, "the owed-audit rule must decide this input")
+		require.Empty(t, d.violation)
+		require.Empty(t, owedCalFindings(t, drive(t)))
+	})
+	t.Run("RED pending records removed", func(t *testing.T) {
+		in := drive(t)
+		exec(t, in, "DELETE FROM pending_audit_events")
+		in = owedCalResnapshot(t, in)
+		require.True(t, owedCalViolatesOracle(owedCalFindings(t, in), "d", true), "a committed revocation with no owed row and no record must be a violation")
+	})
+	t.Run("scope: only a reported error", func(t *testing.T) {
+		in := drive(t)
+		in.result.Success = true
+		require.False(t, owedAuditVerdict(in, owedAuditDeps{}).engaged, "a WithNamedLock effect-then-error the op reports as success stays fail-closed")
+		in.result.Success = false
+		in.kind = faultstorage.KindError
+		require.False(t, owedAuditVerdict(in, owedAuditDeps{}).engaged, "a WithNamedLock error fault never reaches the rule")
+	})
+}
+
 // TestOwedAuditOracle_SweepEveryScopedOp drives every in-scope op under each audit-path
 // fault (error kind, first call, WithTransaction up to the second; KEYORIX_OWED_SWEEP_WIDE=1
 // widens to three kinds and more call ordinals) through the real oracle: none may be reported. A fault that never

@@ -140,8 +140,8 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) 
 	if persisted != nil {
 		// Reflect the persisted lockout fields back onto the caller's struct (it was
 		// loaded before the lock), without clobbering preloaded associations. Only
-		// reached when the write committed, so a struct mutated in memory always
-		// matches what was persisted.
+		// reached when the transaction committed, so a struct mutated in memory always
+		// matches what is stored, including a lock a concurrent burst set (#5424).
 		user.FailedLoginAttempts = persisted.FailedLoginAttempts
 		user.LastFailedLoginAt = persisted.LastFailedLoginAt
 		user.LoginLockedUntil = persisted.LoginLockedUntil
@@ -151,8 +151,9 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) 
 }
 
 // recordFailedLoginTx is recordFailedLogin's transaction, run with the user's
-// loginFailureMu shard held. It returns the committed lockout state (nil when the
-// account was already locked and nothing was written) and settle, which appends the
+// loginFailureMu shard held. It returns the committed lockout state (when the
+// account was already locked, nothing is written and that stored state is
+// returned as read under the row lock) and settle, which appends the
 // owed account.locked row. fn may run twice (the owed mutation's fallback), so it
 // re-reads everything and resets its result on each run.
 func (c *KeyorixCore) recordFailedLoginTx(ctx context.Context, uid uint, now time.Time) (settle func(), persisted *models.User, err error) {
@@ -166,7 +167,11 @@ func (c *KeyorixCore) recordFailedLoginTx(ctx context.Context, uid uint, now tim
 		// process a password while locked, so reaching here means this caller loaded the
 		// user before the lock was set (a concurrent burst). Counting it would re-trip the
 		// lock with exponential backoff and stretch a single burst into a much longer lock.
+		// The stored state goes back to the caller unchanged (#5424): its struct still
+		// holds the pre-lock snapshot, and the refusal it answers must report the lock
+		// (LoginLockoutStatusFor), as recheckLoginLockFailClosed does for a right code.
 		if u.LoginLockedUntil != nil && now.Before(*u.LoginLockedUntil) {
+			persisted = u
 			return nil
 		}
 		// A stale failure (older than the window) starts a fresh count.

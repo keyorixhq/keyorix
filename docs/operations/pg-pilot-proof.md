@@ -32,7 +32,7 @@ terminal: not run in the sandbox (no pty); run on the e2e VM in section 6.3.
 **Container pass (section 6, PG-CONTAINER-DRILL-1, 2026-12-09, e2e VM).** Compose install on PostgreSQL 15 and 16 with
 `verify-full`, MFA and a pty prompt walk, `admin validate --posture`: `No deviations found.`; backup, upgrade
 v0.97.0 to `main`, rollback and restore: **PASS**, except that the documented restore into **wiped volumes
-fails** ([#5356](https://github.com/keyorixhq/keyorix/issues/5356); workaround in pilot-install.md step 8), the
+fails** ([#5356](https://github.com/keyorixhq/keyorix/issues/5356); fixed on `main` after this run, see pilot-install.md step 8), the
 v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`), and `rotate-kek` showed no
 prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: **not run** (no control plane
 starts in `kind` on the VM, 6.5).

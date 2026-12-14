@@ -155,13 +155,6 @@ func (c *KeyorixCore) RemoveProjectMember(ctx context.Context, actorID, projectI
 		if err := c.guardLastProjectAdmin(ctx, projectID, userID, existing, nil); err != nil {
 			return err
 		}
-		// Capture every grant (any environment) this deletes so each can be recorded
-		// in the RBAC audit trail (#234) — RemoveAllProjectRoleGrants is a single
-		// bulk delete, not a per-role RemoveUserRole loop, so it doesn't audit itself.
-		assignments, err := c.storage.ListProjectRoleAssignments(ctx, projectID)
-		if err != nil {
-			return fmt.Errorf("failed to list project role assignments: %w", err)
-		}
 		// All three removals run in one transaction: RemoveAllProjectRoleGrants alone
 		// is not sufficient protection (see below), so a partial failure here must
 		// roll back rather than leave the member's role grants gone but their
@@ -176,6 +169,22 @@ func (c *KeyorixCore) RemoveProjectMember(ctx context.Context, actorID, projectI
 			// guard on the member's project roles as tx reads them.
 			if err := projectAdminRemovalFence(projectID, userID, func([]uint) []uint { return nil })(ctx, tx); err != nil {
 				return err
+			}
+			// Capture every grant (any environment) this deletes so each can be recorded
+			// in the RBAC audit trail (#234) — RemoveAllProjectRoleGrants is a single
+			// bulk delete, not a per-role RemoveUserRole loop, so it doesn't audit itself.
+			// AUDIT-TAILS-DEC-3: read through tx under the member's row lock, the row
+			// every direct grant's fence takes first (grantTargetExistsFence,
+			// sodUserGrantFence), after the project key (named keys before rows). A grant
+			// committed before the lock is read here and recorded; a grant attempted
+			// after it waits for this transaction and survives the removal. Break-glass
+			// activation takes no user row: see the invariant's Not covered line.
+			if err := lockUserRowsOn(ctx, tx, userID); err != nil {
+				return err
+			}
+			assignments, err := tx.ListProjectRoleAssignments(ctx, projectID)
+			if err != nil {
+				return fmt.Errorf("failed to list project role assignments: %w", err)
 			}
 			if err := tx.RemoveAllProjectRoleGrants(ctx, userID, projectID); err != nil {
 				return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)

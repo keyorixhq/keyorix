@@ -21,8 +21,14 @@ import (
 // still running once every test has returned is reported with the stack that
 // started it. It only sees jobs on Postgres (KEYORIX_TEST_PG_DSN set): on
 // SQLite no background job starts.
+//
+// It also starts TestAdminExecute_DisablesCoreDumps's child process before
+// any test runs Execute, which lowers RLIMIT_CORE for the whole binary (see
+// coreDumpChild).
 func TestMain(m *testing.M) {
+	startCoreDumpChild()
 	code := m.Run()
+	reapCoreDumpChild()
 	if leaked := store.LiveBackgroundJobs(); len(leaked) > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: %d storage background job(s) still running after every test returned; whoever built the storage must Close it. Started at:\n", len(leaked))
 		for _, stack := range leaked {

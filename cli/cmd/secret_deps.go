@@ -122,7 +122,8 @@ var secretDepsRemoveCmd = &cobra.Command{
 		// and its success-path tests (e.g. TestRemoveSecretDependency_SuccessPath_DepCov).
 		// This check previously required 204, so it reported failure on every
 		// successful removal.
-		if resp.StatusCode() != 200 {
+		// openapi declares 204 for this route, so accept it as well.
+		if sc := resp.StatusCode(); sc != 200 && sc != 204 {
 			return httpStatusError("remove secret dependency", resp.StatusCode(), resp.Body)
 		}
 		fmt.Printf("Removed dependency edge %d from secret %d.\n", edgeID, id)

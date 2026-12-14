@@ -373,12 +373,20 @@ func (ls *LocalStorage) logAuditEventDirect(ctx context.Context, event *models.A
 	ctx, cancel := auditWriteContext(ctx)
 	defer cancel()
 
-	ls.auditChainMu.Lock()
-	defer ls.auditChainMu.Unlock()
-
+	// AUDIT-TAILS-DEC-3: on Postgres auditChainMu is NOT taken. KEYAUDIT alone
+	// serializes the append (the INSERT reads the head after the lock), and it
+	// is held to the caller's COMMIT while the mutex is released on return, so
+	// holding the mutex while waiting for KEYAUDIT deadlocked: transaction A
+	// holds KEYAUDIT from its first append and waits for the mutex for its
+	// second, transaction B holds the mutex and waits for KEYAUDIT, until B's
+	// auditWriteTimeout. Guard:
+	// TestDirectAppend_PostgresTwoAppendsPerTxDoNotDeadlock.
 	if ls.db.Dialector.Name() == "postgres" {
 		return ls.logAuditEventDirectPostgres(ctx, event, accessLog)
 	}
+
+	ls.auditChainMu.Lock()
+	defer ls.auditChainMu.Unlock()
 
 	// #1727: retry a SQLite writer-lock timeout instead of surfacing it straight to
 	// emitAudit, which just logs and drops it. SQLite's own _busy_timeout
@@ -581,6 +589,7 @@ func (ls *LocalStorage) submitAuditBatchItem(item *auditBatchItem) error {
 // idle exit ends the run first, so no batch's readers wait on the flusher.
 func (ls *LocalStorage) runAuditFlusher(af *auditFlusherState) {
 	pipe := ls.newAuditBatchPipeline()
+	gather := ls.newAuditStrictGather(pipe != nil)
 	for {
 		var batch []*auditBatchItem
 		if pipe.inFlight() {
@@ -592,6 +601,7 @@ func (ls *LocalStorage) runAuditFlusher(af *auditFlusherState) {
 				continue
 			}
 		} else {
+			gather.idle(len(af.queue))
 			select {
 			case item := <-af.queue:
 				batch = append(batch, item)
@@ -647,7 +657,16 @@ func (ls *LocalStorage) runAuditFlusher(af *auditFlusherState) {
 			// arrived meanwhile (auditPipelineMinBatch).
 			if pipe.waitBeforeSending(len(batch)) {
 				pipe.completeOldest()
+				if !pipe.inFlight() {
+					gather.idle(len(batch) + len(af.queue))
+				}
 				goto drain
+			}
+			// Strict durability: wait briefly for the callers the last commit
+			// released (local_audit_strict_gather.go). Never with a batch in
+			// flight, so no caller's result waits on it.
+			if !pipe.inFlight() {
+				batch = gather.collect(af.queue, batch)
 			}
 		} else {
 			lingerTimer := time.NewTimer(ls.auditFlusherLingerWindow)
@@ -666,6 +685,7 @@ func (ls *LocalStorage) runAuditFlusher(af *auditFlusherState) {
 		af.pending -= len(batch)
 		af.mu.Unlock()
 		observeAuditGroupCommitWait(batch, time.Now())
+		gather.sending(len(batch))
 		ls.commitFlusherBatch(pipe, batch)
 	}
 }

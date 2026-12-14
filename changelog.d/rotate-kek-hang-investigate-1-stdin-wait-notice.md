@@ -1,0 +1,2 @@
+### Fixed
+- **A passphrase read from stdin no longer waits without a word.** `--passphrase-stdin` and `--new-passphrase-stdin` on a stdin that is not a terminal read until the input ends. When stdin stayed open without data (for example `docker exec -i` or `ssh` without a redirect), commands such as `admin encryption rotate-kek` looked hung and printed nothing. After 2 seconds the command now says on stderr which flag it is waiting on and that stdin must be closed (Ctrl-D on a terminal). A passphrase piped in at once prints nothing new.

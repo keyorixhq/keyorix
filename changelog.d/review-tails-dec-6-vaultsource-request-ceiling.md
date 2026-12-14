@@ -1,0 +1,2 @@
+### Security
+- **`keyorix-migrate` Vault import no longer reads an unbounded number of secrets.** The folder cap did not bound leaves: a server whose LIST names a very large number of keys made `Walk` issue one READ per key. `Walk` now stops after 200,000 requests (folder lists plus secret reads) with an error that names the limit and carries no server-supplied text. Guarded by `TestWalk_TotalRequestsCapped` (`migrate/internal/vaultsource`).

@@ -19,7 +19,6 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/encryption"
-	"github.com/keyorixhq/keyorix/internal/encryptionops"
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
@@ -98,7 +97,12 @@ func clearStaleSaltPending(cfg *config.Config, dryRun bool) (string, error) {
 	// The locks rotate-kek holds for its whole run, in its order: the database
 	// lock (a live server, rotate-kek or another admin command refuses it),
 	// then the exclusive key-directory lock (dek.lock), which --force does not
-	// bypass.
+	// bypass. A streamed passphrase is read before them (ADMIN-ORDER-TAILS-1).
+	passphraseSrc := &passphraseOnce{src: encPassphraseSource}
+	defer passphraseSrc.wipe()
+	if err := passphraseSrc.preloadStream(cfg); err != nil {
+		return "", clearStaleSaltRefusal("%v", err)
+	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return "", clearStaleSaltRefusal("%v", err)
@@ -127,7 +131,7 @@ func clearStaleSaltPending(cfg *config.Config, dryRun bool) (string, error) {
 	if !svc.WrappedDEKExists() {
 		return "", clearStaleSaltRefusal("the wrapped DEK is not present, so nothing proves %s unused", salt)
 	}
-	passphrase, err := encryptionops.MasterPassphrase(cfg, encPassphraseSource)
+	passphrase, err := passphraseSrc.masterPassphrase(cfg)
 	if err != nil {
 		return "", clearStaleSaltRefusal("%v", err)
 	}

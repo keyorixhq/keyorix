@@ -349,12 +349,12 @@ const LEGACY_READS: Record<string, string> = {
     'projectsApi.drift (normalizeDrift) @ data.driftedKeys': FALLBACK_CAMEL,
     'projectsApi.drift (normalizeDrift) @ data.projectId': FALLBACK_CAMEL,
     'projectsApi.drift (normalizeDrift) @ data.project_id': NOT_NAMED,
-    // GET /shares: the description says `data.shares`, but the handler returns the paginated page
-    // (shares_query.go ListShares, same shape as /shares/owned). The description is stale.
+    // GET /shares: the description now names `data.data` and `data.total` (docs(openapi) #5505) but
+    // still not the page-size fields the handler returns (shares_query.go ListShares).
     ...Object.fromEntries(
-        ['page', 'pageSize', 'total', 'totalPages'].map((f) => [
+        ['pageSize', 'totalPages'].map((f) => [
             `sharingApi.list.${f}`,
-            'GET /shares description says `data.shares`; the handler returns the paginated page (shares_query.go). Stale description.',
+            'GET /shares description does not name this paginated-page field; the handler returns it (shares_query.go).',
         ])
     ),
     'dashboardApi.getStats (DashboardStats).prevTotalSecrets':

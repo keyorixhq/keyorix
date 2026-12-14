@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,6 +137,57 @@ func TestVerifyMFA_CodeNotAccepted_CorrectCodeDuringOutageIsIdentical(t *testing
 			assert.Equal(t, "Code not accepted. Sign-in to this account is locked; try again in 15 minutes.",
 				decodeCodeNotAccepted(t, probe).Message)
 		}
+	}
+}
+
+// TestVerifyMFA_CodeNotAccepted_LockLandingMidVerifyIsIdentical (#5424): a concurrent
+// burst locks the account after VerifyMFACredentials read the user and passed the
+// lockout gate, but before the code's verdict. A right code is refused by the lock
+// recheck, a wrong code finds the lock in recordFailedLogin; both must report the lock
+// the burst set (Retry-After, time left), byte-for-byte alike, neither counted. Red on
+// main: the wrong code answered from its pre-lock snapshot, "3 attempts left".
+func TestVerifyMFA_CodeNotAccepted_LockLandingMidVerifyIsIdentical(t *testing.T) {
+	leg := func(correct bool) (httpObservation, *gorm.DB, int32) {
+		r := &loginRowRefusal{}
+		h, secret, fixed, db := newMFAAuditRefusalEnv(t, r)
+		var bursts atomic.Int32
+		r.onSecretRead = func() {
+			if bursts.Add(1) > 1 {
+				return
+			}
+			// What a concurrent burst of wrong codes leaves: the first lock, set now.
+			require.NoError(t, db.Model(&models.User{}).Where("id = ?", 1).Updates(map[string]any{
+				"failed_login_attempts": 0, "last_failed_login_at": fixed,
+				"login_locked_until": fixed.Add(counterEnvFirstLock), "login_lockout_count": 1,
+			}).Error)
+		}
+		code, err := totp.GenerateCode(secret, fixed)
+		require.NoError(t, err)
+		if !correct {
+			wrong := "000000"
+			if code == wrong {
+				wrong = "111111"
+			}
+			code = wrong
+		}
+		chal, err := h.coreService.CreateMFAChallenge(context.Background(), 1)
+		require.NoError(t, err)
+		return observeHTTP(t, db, postVerifyMFA(t, h, chal, code)), db, bursts.Load()
+	}
+	control, _, cb := leg(false)
+	probe, dbp, pb := leg(true)
+	require.Positive(t, cb, "wrong code: the burst never landed mid-verify")
+	require.Positive(t, pb, "right code: the burst never landed mid-verify")
+
+	require.Equal(t, http.StatusUnauthorized, control.status)
+	requireIdenticalResponse(t, control, probe, "mfa-verify/lock-mid-verify")
+	requireNoSession(t, dbp)
+	for name, o := range map[string]httpObservation{"wrong code": control, "right code": probe} {
+		assert.Equal(t, "900", o.headers.Get("Retry-After"), name)
+		b := decodeCodeNotAccepted(t, o)
+		assert.Equal(t, "Code not accepted. Sign-in to this account is locked; try again in 15 minutes.", b.Message, name)
+		assert.NotEmpty(t, b.Details["locked_until"], name)
+		assert.Equal(t, lockoutColumns{locked: true, lockoutCount: 1}, o.lockout, "%s: the burst's lock is kept, nothing more counted", name)
 	}
 }
 

@@ -16,7 +16,10 @@ checks is [docs/releases/RELEASE-CHECKLIST.md](docs/releases/RELEASE-CHECKLIST.m
    argument; default today). It merges every `changelog.d/*.md` fragment into
    `CHANGELOG.md` under a new `## vX.Y.Z — <date>` heading, keeps any legacy
    `## Unreleased` body under it, and deletes the fragments. Review the result
-   and commit it. `scripts/changelog-assemble.sh --check` validates fragments
+   and commit it. If fragments merged after that PR, run the same command again
+   with the same version: it merges them into the existing `## vX.Y.Z` section
+   (heading and date kept, bullets appended to the matching `### <Section>`)
+   instead of refusing. `scripts/changelog-assemble.sh --check` validates fragments
    without changing anything (CI runs it on every PR). Normal PRs never edit
    `CHANGELOG.md`; they add a fragment (`changelog.d/README.md`).
 2. (If the chart changed) bump `version`/`appVersion` in

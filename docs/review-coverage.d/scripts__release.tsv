@@ -1,0 +1,1 @@
+scripts/release	none	-	test-only package: changelog_assemble_test.go runs scripts/changelog-assemble.sh against throwaway CHANGELOG.md/changelog.d fixtures (no non-test Go code)	test-helper

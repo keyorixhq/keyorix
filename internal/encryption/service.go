@@ -45,6 +45,10 @@ type Service struct {
 	// adoptAfterInit: ReconcileKeySet deferred adopting a manifest-less key set
 	// until Initialize has opened it (keyfiles.AdoptProvenKeySet). Guarded by mu.
 	adoptAfterInit bool
+	// unboundRedo: RecoverInterruptedRotation met a redo marker without a
+	// pending-DEK hash beside a dek.key.pending, which only the KEK can tell
+	// apart; initialize settles it (settleUnboundRedoMarker). Guarded by mu.
+	unboundRedo *unboundRedoMarker
 }
 
 // NewService creates a new encryption Service.
@@ -111,6 +115,11 @@ func (s *Service) initialize(passphrase string) error {
 		return err
 	}
 	s.keyManager.SetKeyProvider(provider)
+	if s.unboundRedo != nil {
+		if err := s.settleUnboundRedoMarker(provider); err != nil {
+			return err
+		}
+	}
 	if err := s.keyManager.Initialize(passphrase); err != nil {
 		return fmt.Errorf("failed to initialize key manager: %w", err)
 	}

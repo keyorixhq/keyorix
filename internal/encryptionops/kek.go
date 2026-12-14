@@ -7,6 +7,7 @@
 package encryptionops
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 
@@ -17,7 +18,9 @@ import (
 // RotateKEKWithConfig is the testable core of `encryption rotate-kek`. All
 // validation gates (encryption disabled, remote storage, missing passphrases,
 // --confirm) return before any key-file work so tests don't need real key
-// files.
+// files. It is ResolveKEKPassphrases followed by RotateKEKWithPassphrases; the
+// admin command calls the two itself with its database lock taken between them,
+// so a command waiting for passphrase input holds no lock (ADMIN-ORDER-TAILS-1).
 //
 // Crash safety: RotateKEKPassphrase re-wraps the DEK under the new KEK and
 // writes it via the same atomic write-then-rename pattern the rest of this
@@ -28,6 +31,57 @@ import (
 // the old or new passphrase matches whichever wrapped-DEK file survived —
 // never a state where no passphrase works.
 func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto.PassphraseSource, opts ...Option) error {
+	oldPassphrase, newPassphrase, err := ResolveKEKPassphrases(cfg, confirm, oldSrc, newSrc)
+	if err != nil {
+		return err
+	}
+	defer crypto.WipeBytes(oldPassphrase)
+	defer crypto.WipeBytes(newPassphrase)
+	return RotateKEKWithPassphrases(cfg, confirm, oldPassphrase, newPassphrase, opts...)
+}
+
+// ResolveKEKPassphrases runs rotate-kek's refusals, then reads the current and
+// the new master passphrase, in that order, and refuses a new one equal to the
+// current one. It takes no lock and opens no key file; the caller wipes both.
+func ResolveKEKPassphrases(cfg *config.Config, confirm bool, oldSrc, newSrc crypto.PassphraseSource) (oldPassphrase, newPassphrase []byte, err error) {
+	if err := rotateKEKRefusal(cfg, confirm); err != nil {
+		return nil, nil, err
+	}
+	current, err := MasterPassphrase(cfg, oldSrc.AsCurrent())
+	if err != nil {
+		return nil, nil, err
+	}
+	oldPassphrase = []byte(current)
+	newPassphrase, err = crypto.ResolvePassphrase(newSrc.AsNew(), NewMasterPassphraseEnvVar)
+	if err == nil && bytes.Equal(oldPassphrase, newPassphrase) {
+		crypto.WipeBytes(newPassphrase)
+		err = fmt.Errorf("new passphrase must differ from the old passphrase")
+	}
+	if err != nil {
+		crypto.WipeBytes(oldPassphrase)
+		return nil, nil, err
+	}
+	return oldPassphrase, newPassphrase, nil
+}
+
+// RotateKEKWithPassphrases re-wraps the DEK under newPassphraseBytes, with the
+// passphrases ResolveKEKPassphrases returned. It repeats the refusals (cfg and
+// confirm come from the caller), reads no passphrase source and leaves wiping
+// the passphrases to the caller.
+func RotateKEKWithPassphrases(cfg *config.Config, confirm bool, oldPassphraseBytes, newPassphraseBytes []byte, opts ...Option) error {
+	if err := rotateKEKRefusal(cfg, confirm); err != nil {
+		return err
+	}
+	oldPassphrase, newPassphrase := string(oldPassphraseBytes), string(newPassphraseBytes)
+	if oldPassphrase == newPassphrase {
+		return fmt.Errorf("new passphrase must differ from the old passphrase")
+	}
+	return rotateKEK(cfg, oldPassphrase, newPassphrase, opts...)
+}
+
+// rotateKEKRefusal refuses a rotate-kek that cannot run with cfg, before any
+// passphrase is read.
+func rotateKEKRefusal(cfg *config.Config, confirm bool) error {
 	if !cfg.Storage.Encryption.Enabled {
 		return fmt.Errorf("encryption is disabled in configuration")
 	}
@@ -43,21 +97,10 @@ func RotateKEKWithConfig(cfg *config.Config, confirm bool, oldSrc, newSrc crypto
 	if t := cfg.Storage.Encryption.KeyProvider.Type; t != "" && t != "password" {
 		return fmt.Errorf("rotate-kek changes the master passphrase of the password key provider; this install uses key_provider.type %q. Use `migrate-provider` to move the DEK to a new KEK", t)
 	}
+	return nil
+}
 
-	oldPassphrase, err := MasterPassphrase(cfg, oldSrc.AsCurrent())
-	if err != nil {
-		return err
-	}
-
-	newPassphraseBytes, err := crypto.ResolvePassphrase(newSrc.AsNew(), NewMasterPassphraseEnvVar)
-	if err != nil {
-		return err
-	}
-	defer crypto.WipeBytes(newPassphraseBytes)
-	newPassphrase := string(newPassphraseBytes)
-	if oldPassphrase == newPassphrase {
-		return fmt.Errorf("new passphrase must differ from the old passphrase")
-	}
+func rotateKEK(cfg *config.Config, oldPassphrase, newPassphrase string, opts ...Option) error {
 
 	baseDir, _ := os.Getwd()
 	// The exclusive key lock first, so a live server fails fast with a clear

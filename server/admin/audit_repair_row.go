@@ -169,6 +169,11 @@ func runRepairRow(cmd *cobra.Command, args []string) error {
 	if req, err = withRepairOriginal(req); err != nil {
 		return err
 	}
+	passphrase := &passphraseOnce{src: repairRowPassphrase}
+	defer passphrase.wipe()
+	if err := passphrase.preloadStream(cfg); err != nil {
+		return err
+	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
@@ -177,7 +182,7 @@ func runRepairRow(cmd *cobra.Command, args []string) error {
 	if lockBypass != "" {
 		return fmt.Errorf("repair-row runs only under the exclusive database lock (stop the server and every other admin command); --force is refused: %s", lockBypass)
 	}
-	key, kid, err := deriveCheckpointKey(cfg, repairRowPassphrase)
+	key, kid, err := deriveCheckpointKeyWith(cfg, passphrase.resolve)
 	if err != nil {
 		return err
 	}

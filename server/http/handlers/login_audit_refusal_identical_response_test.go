@@ -33,15 +33,24 @@ import (
 )
 
 // loginRowRefusal refuses the audit append of one event type, in or out of a
-// transaction, and counts the refusals so a test can prove it fired.
+// transaction, and counts the refusals so a test can prove it fired. onSecretRead,
+// when set, runs before every GetMFASecret: on the second factor that is after the
+// user was read and the lockout gate passed, and before the code's verdict.
 type loginRowRefusal struct {
-	eventType string
-	hits      atomic.Int32
+	eventType    string
+	hits         atomic.Int32
+	onSecretRead func()
 }
 
 func (r *loginRowRefusal) wrap(inner corestorage.Storage) corestorage.Storage {
 	return storagetest.Hooked(inner, &storagetest.StoreHooks{
 		WrapTx: true,
+		GetMFASecret: func(next corestorage.Storage, ctx context.Context, userID uint) (*models.MFASecret, error) {
+			if r.onSecretRead != nil {
+				r.onSecretRead()
+			}
+			return next.GetMFASecret(ctx, userID)
+		},
 		LogAuditEvent: func(next corestorage.Storage, ctx context.Context, e *models.AuditEvent) error {
 			if e.EventType == r.eventType {
 				r.hits.Add(1)

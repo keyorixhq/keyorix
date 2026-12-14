@@ -82,7 +82,11 @@ const (
 // nothing was done with it; that is why every refusal after the match answers
 // exactly like a wrong code (#2740 option C), counted toward the lockout
 // (#2888): a different answer would tell a guesser that an unused code was
-// right. Two concurrent requests with the same code serialize on the row lock
+// right. The one exception is a commit whose acknowledgement was lost
+// (errAuditCommitUnacknowledged, #5422): the change may have landed with the
+// code consumed, so there is no rolled-back code to protect and no verdict to
+// count; it is the retryable 503 of commitOutcomeUnknown, as on the password
+// path. Two concurrent requests with the same code serialize on the row lock
 // and the conditional consume; the second finds the code used and gets the
 // wrong-code answer.
 //
@@ -113,6 +117,23 @@ func (c *KeyorixCore) reauthWithRecoveryCode(ctx context.Context, user *models.U
 	case stage == recoveryStageLocked:
 		// Refused before the code was looked at, like the snapshot gate above.
 		return true, &reauthRejectedError{msg: "account temporarily locked due to repeated failed logins; try again later"}
+	case stage == recoveryStageMatched && isCommitAckLost(txErr):
+		// The change and its audit row asked to commit and the transaction then
+		// failed (#5422): the commit may have landed, the code consumed with it.
+		// Not a verdict on the code, so it is not counted, not audited mfa.error
+		// and not answered like a wrong code: it is the retryable 503 the
+		// password re-auth gives the same fault (commitOutcomeUnknown). What a
+		// retry meets: if the commit never landed, the code is still unused and
+		// the same request succeeds. If it landed, a disable retry answers "MFA
+		// is not enabled" (nothing counted); a regenerate retry with the
+		// consumed code, or any other old code, is a wrong code (the whole old
+		// set was replaced) and the password alone is no proof for an MFA
+		// account: the retry that works is a TOTP code, which issues a fresh
+		// set. Without the TOTP device the user needs an administrator MFA
+		// reset; delivering the set from this request would need a read-back
+		// of the committed codes that this path does not have.
+		log.Printf("SECURITY: MFA %s for user %d: recovery code matched and the change asked to commit, outcome unknown: %v", phase, user.ID, txErr)
+		return true, commitOutcomeUnknown(txErr)
 	case stage >= recoveryStageMatched:
 		// The code matched; the effect (or the commit) failed and the
 		// transaction rolled back. Audited distinctly, counted, and answered
@@ -128,6 +149,15 @@ func (c *KeyorixCore) reauthWithRecoveryCode(ctx context.Context, user *models.U
 		c.auditMFAError(ctx, user.ID, phase, txErr)
 		return true, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), txErr)
 	}
+}
+
+// isCommitAckLost reports whether err is withAuditedMutation's lost commit
+// acknowledgement (errAuditCommitUnacknowledged): the closure returned nil, its
+// audit rows were written, and the transaction then failed, so the commit may
+// have landed.
+func isCommitAckLost(err error) bool {
+	_, lost := errors.AsType[*errAuditCommitUnacknowledged](err)
+	return lost
 }
 
 // consumeRecoveryCodeAndApply is reauthWithRecoveryCode's transaction. A panic

@@ -103,9 +103,12 @@ func escapeLIKE(s string) string {
 // LocalStorage implements storage.Storage via direct GORM database access.
 type LocalStorage struct {
 	db *gorm.DB
-	// auditChainMu serializes audit-event appends so the read-chain-head +
-	// insert critical section is atomic within this process (ADR-029). The
-	// PostgreSQL advisory lock in LogAuditEvent extends this across processes.
+	// auditChainMu serializes SQLite direct audit-event appends so the
+	// read-chain-head + insert critical section is atomic within this process
+	// (ADR-029). On PostgreSQL the direct append does not take it: the KEYAUDIT
+	// advisory lock, held to the caller's COMMIT, serializes appends across
+	// processes, and waiting for it while holding this mutex deadlocked
+	// (INV-STORE-audit-direct-append-no-mutex-wait).
 	// A pointer so a transaction-scoped LocalStorage (see WithTransaction) shares the
 	// SAME mutex as its parent — otherwise an audit append inside a transaction would
 	// not serialize against concurrent appends on the base store.

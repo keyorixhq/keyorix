@@ -169,7 +169,7 @@ package encryption
 //   - opInit: KeyManager.Initialize's FIRST-RUN DEK generation
 //     (ensureWrappedDEKExists) — a plain SecureWriteFileSync straight to the
 //     final path, no pending/rename indirection (unlike rewrap/KEK-rotation).
-//     ensureSaltExists's own first-run write is NOT covered: it only runs on
+//     The no-provider salt write is NOT covered here: it only runs on
 //     deriveKEK's legacy (km.keyProvider == nil) branch, and Service.NewService
 //     — the only production constructor of a KeyManager — always calls
 //     SetKeyProvider before Initialize, so that branch is unreachable from any
@@ -326,7 +326,7 @@ var opSeams = map[opID][]seamSpec{
 
 	// B3 extension — see the package doc comment's "B3 encryption-family
 	// extension" section for what each op models and why.
-	// init:write-salt is NOT included: ensureSaltExists's legacy branch only runs
+	// init:write-salt is NOT included: deriveKEK's no-provider branch only runs
 	// when km.keyProvider is nil, but Service.NewService — the ONLY production
 	// caller of NewKeyManager — always calls SetKeyProvider before Initialize
 	// (buildKeyProvider constructs a real provider for every configured type,

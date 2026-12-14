@@ -277,6 +277,14 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	// holds none). An exclusive lock's loss also stops the command at once
 	// (stopOnLostDatabaseLock), after the cleanup registered below removes the
 	// partial archive.
+	// One read of the source serves the plain attempt and the live path's staged
+	// unwrap below: a piped or fd source is drained by the first read (#5315).
+	// A streamed one is read before either lock (ADMIN-ORDER-TAILS-1).
+	passphrase := &passphraseOnce{src: backupPassphraseSource}
+	defer passphrase.wipe()
+	if err := passphrase.preloadStream(cfg); err != nil {
+		return err
+	}
 	var lostCh <-chan struct{}
 	exclusivePath := !isPostgresStorage(cfg) || backupExclusive
 	if exclusivePath {
@@ -313,10 +321,6 @@ func runAdminBackup(cmd *cobra.Command, args []string) error {
 	// own is the DEK and KEK these key files open to, checked against the
 	// database's DEK epoch (refuseBackupDEKBehindDatabase, #4104) and KEK epoch
 	// (refuseBackupKEKBehindDatabase, #4992) below.
-	// One read of the source serves the plain attempt and the live path's staged
-	// unwrap below: a piped or fd source is drained by the first read (#5315).
-	passphrase := &passphraseOnce{src: backupPassphraseSource}
-	defer passphrase.wipe()
 	// ckpt is the audit checkpoint key of the same KEK: the source chain is
 	// verified with it before the archive is written (backup_chain_check.go).
 	var ckpt auditCheckpointKey

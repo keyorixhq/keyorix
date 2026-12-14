@@ -1,7 +1,7 @@
 // keymanager_lifecycle.go — KeyManager struct, constructor, and key initialisation.
 //
 // Handles first-boot key generation and subsequent startup unwrapping:
-// NewKeyManager, Initialize, ensureSaltExists, ensureWrappedDEKExists, unwrapDEK.
+// NewKeyManager, Initialize, deriveKEK, ensureWrappedDEKExists, unwrapDEK.
 //
 // Primitive helpers (wrapKey, unwrapKey, wipeBytes) also live here — used by
 // both lifecycle and rotation code.
@@ -21,7 +21,6 @@ package encryption
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -164,20 +163,27 @@ func (km *KeyManager) SetKeyProvider(p crypto.KeyProvider) {
 }
 
 // deriveKEK returns the KEK from the configured provider, or — when none is set —
-// the legacy passphrase + on-disk salt PBKDF2 derivation (byte-identical to the
-// pre-ADR-038 behaviour). The caller wipes the returned key.
+// the passphrase provider over this key manager's own salt path (the pre-ADR-038
+// passphrase + on-disk salt PBKDF2 derivation, byte for byte). The caller wipes
+// the returned key.
+//
+// No production caller reaches the no-provider case: Service.initialize, the
+// only caller of SetKeyProvider outside tests, sets the non-nil provider
+// newKeyProviderFromConfig returns (every constructor it calls returns a
+// pointer or an error), and every other deriveKEK caller needs the DEK that
+// Initialize published. It serves the tests that drive a bare KeyManager. It
+// used to write the salt itself, in place (ensureSaltExists); it now shares
+// the provider's staged first-run write (KEY-HYGIENE-TAILS-1 item 1), so a torn
+// salt cannot be left behind on any path.
 func (km *KeyManager) deriveKEK(passphrase string) ([]byte, error) {
 	if km.keyProvider != nil {
 		return km.keyProvider.KEK()
 	}
-	if passphrase == "" {
-		return nil, fmt.Errorf("master passphrase must not be empty")
-	}
-	salt, err := km.ensureSaltExists()
+	kek, err := crypto.NewPasswordKeyProvider(passphrase, km.baseDir, km.saltPath).KEK()
 	if err != nil {
 		return nil, fmt.Errorf("failed to ensure salt exists: %w", err)
 	}
-	return GenerateKEK(passphrase, salt, crypto.KEKIterations()), nil
+	return kek, nil
 }
 
 // KeyInfo contains metadata about encryption keys.
@@ -391,37 +397,6 @@ func (km *KeyManager) Initialize(passphrase string) error {
 	next.kekEpoch = kekEpoch
 	km.state.Store(next)
 	return nil
-}
-
-// ensureSaltExists returns the existing salt or generates a new one. Only
-// reached via deriveKEK's legacy (km.keyProvider == nil) branch — unreachable
-// from any live production caller today (Service.NewService, the only
-// production constructor of a KeyManager, always calls SetKeyProvider before
-// Initialize), so no fault-injection seam is wired here; see
-// FuzzFaultInjectedOperations/opInit's doc comment.
-func (km *KeyManager) ensureSaltExists() ([]byte, error) {
-	saltFullPath := filepath.Join(km.baseDir, km.saltPath)
-
-	if _, err := os.Stat(saltFullPath); os.IsNotExist(err) {
-		salt := make([]byte, 32)
-		if _, err := io.ReadFull(rand.Reader, salt); err != nil {
-			return nil, fmt.Errorf("failed to generate salt: %w", err)
-		}
-		if err := securefiles.SecureWriteFileSync(km.baseDir, km.saltPath, salt, 0600); err != nil {
-			return nil, fmt.Errorf("failed to write salt: %w", err)
-		}
-		fmt.Printf("✅ Generated new KEK salt at %s\n", saltFullPath)
-		return salt, nil
-	}
-
-	salt, err := securefiles.SafeReadFile(km.baseDir, km.saltPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read salt: %w", err)
-	}
-	if len(salt) != 32 {
-		return nil, fmt.Errorf("invalid salt size: expected 32 bytes, got %d", len(salt))
-	}
-	return salt, nil
 }
 
 // ensureWrappedDEKExists generates and wraps a new DEK if none exists on disk.

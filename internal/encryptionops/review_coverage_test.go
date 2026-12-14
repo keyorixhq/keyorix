@@ -5,6 +5,7 @@ package encryptionops
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -56,7 +57,15 @@ func interruptedRotationFixture(t *testing.T) (cfg *config.Config, plaintext str
 	}
 	db := migrateEncOpsTables(t, testDBFile)
 	defer closeTestDB(db)
-	if err := db.Create(&models.SystemMetadata{Key: dekRotationRedoMarkerKey, Value: "vtest"}).Error; err != nil {
+	// The marker a rotation commits names its pending DEK by SHA-256
+	// (internal/encryption dekRotationMarkerValue); a marker without the hash
+	// never promotes (KEY-HYGIENE-TAILS-1 item 2).
+	pending, err := os.ReadFile("dek.key.pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(pending)
+	if err := db.Create(&models.SystemMetadata{Key: dekRotationRedoMarkerKey, Value: "vtest pending-sha256=" + hex.EncodeToString(sum[:])}).Error; err != nil {
 		t.Fatal(err)
 	}
 	// A not-yet-migrated row, for `auth-encryption migrate` to encrypt.

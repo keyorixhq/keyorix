@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/server/http/handlers/contracttest"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -15,6 +16,14 @@ func TestMain(m *testing.M) {
 	// package. The handler tests exercise CreateUser and ChangePassword
 	// extensively; at cost 12 the suite reliably exceeds the 600s CI timeout.
 	core.SetBcryptCostForTesting(bcrypt.MinCost)
+
+	// Handlers localise their error bodies; a test that reaches one of them
+	// must not depend on an earlier test in the binary having initialised i18n
+	// (run alone, or after -shuffle moves it first, it panicked).
+	if err := i18n.InitializeForTesting(); err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: initialise i18n for tests: %v\n", err)
+		os.Exit(1)
+	}
 
 	code := m.Run()
 

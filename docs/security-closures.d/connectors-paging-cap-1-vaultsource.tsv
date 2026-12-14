@@ -1,0 +1,1 @@
+connectors-paging-cap-1-vaultsource	./migrate/internal/vaultsource	TestWalk_BreadthCapped	default-ci	pending-merge	-	keyorix-migrate Vault source Walk stops after maxWalkLists (100000) folder LISTs in total, bounding breadth as maxWalkDepth bounds depth; INV-VAULTSOURCE-walk-lists-bounded. PR #5522.

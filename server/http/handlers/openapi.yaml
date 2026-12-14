@@ -3893,7 +3893,7 @@ paths:
         - {name: id, in: path, required: true, schema: {type: integer}}
         - {name: depId, in: path, required: true, schema: {type: integer}}
       responses:
-        '204': {description: Dependency edge removed.}
+        '200': {description: 'Dependency edge removed. Envelope `{data: {removed: true}, message: "Dependency removed"}`; the handler has always answered 200, not 204.'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
