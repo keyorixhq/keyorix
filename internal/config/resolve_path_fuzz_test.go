@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 // FuzzResolveConfigRelativePath drives resolveConfigRelativePath, the
@@ -30,6 +31,10 @@ import (
 //	    is not ":memory:" and does not contain "mode=memory" and is not
 //	    empty, the returned path must be absolute. Exception: an empty base
 //	    (dbPath starting with '?') is returned unchanged by design.
+//	(f) ANCHORED FILE: URI KEPT: a "file:" URI naming an absolute file or no
+//	    file is returned unchanged, or refused only by the legacy-place
+//	    check. A relative "file:" URI is held to (b) and (e) like any
+//	    relative path.
 //
 // What this does NOT verify: that the resolved path is accessible or has
 // correct permissions, nor that the '?' suffix is a valid SQLite pragma
@@ -56,6 +61,19 @@ func FuzzResolveConfigRelativePath(f *testing.F) {
 		"db?mode=memory",
 		"keyorix\x00.db",
 		strings.Repeat("a/", 50) + "db",
+		// file: URIs (REVIEW-5577-DEEP-2 N2): absolute ones are kept as
+		// written, relative ones are anchored, "..": refused.
+		"file:/data/k.db",
+		"file:///data/k.db",
+		"file://localhost/data/k.db",
+		"file:/data/k.db?_busy_timeout=5000",
+		"file:/data/k.db#frag",
+		"file:/a/../k.db",
+		"file::memory:",
+		"file:",
+		"file:k.db",
+		"file:../x.db",
+		"file:a/../../x.db?cache=shared",
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -91,6 +109,26 @@ func FuzzResolveConfigRelativePath(f *testing.F) {
 				t.Fatalf("resolveConfigRelativePath(%q, %q): empty path, want (\"\", nil), got (%q, %v)", baseDir, dbPath, got, err)
 			}
 			return
+		}
+
+		// Oracle (f): a "file:" URI that names an absolute file (or no file)
+		// is already anchored: it is returned unchanged, or Load refuses it
+		// because a database sits at the place earlier releases opened
+		// (refuseLegacyAnchoredFileURI). A relative "file:" URI falls through
+		// to the anchoring oracles below, so one holding ".." is still refused.
+		if strings.HasPrefix(dbPath, "file:") {
+			if file, isRealFile := sqlitepath.DatabaseFile(dbPath); !isRealFile || filepath.IsAbs(file) {
+				if err != nil {
+					if !isRealFile || !strings.Contains(err.Error(), "earlier releases") {
+						t.Fatalf("resolveConfigRelativePath(%q, %q): anchored file: URI, want (%q, nil) or the legacy-place refusal, got error %v", baseDir, dbPath, dbPath, err)
+					}
+					return
+				}
+				if got != dbPath {
+					t.Fatalf("resolveConfigRelativePath(%q, %q): anchored file: URI, want it unchanged, got %q", baseDir, dbPath, got)
+				}
+				return
+			}
 		}
 
 		// Extract base (before '?').
