@@ -154,6 +154,13 @@ func clearStaleSaltPending(cfg *config.Config, dryRun bool) (string, error) {
 	if again != salt {
 		return "", clearStaleSaltRefusal("the key directory changed while it was checked (%q, then %q)", salt, again)
 	}
+	// The journal check that counts, under both locks with nothing left
+	// between it and the removal (the one above ran before the passphrase and
+	// the locks): a restore stages the archive's salt as kek.salt.pending, and
+	// with --force it can start beside this command (#5306 family).
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		return "", clearStaleSaltRefusal("%v", err)
+	}
 	if dryRun {
 		fmt.Printf("dry run: would remove %s (no DEK staging file is present, and the active key set opens with the current "+
 			"passphrase without it); nothing was removed\n", salt)
