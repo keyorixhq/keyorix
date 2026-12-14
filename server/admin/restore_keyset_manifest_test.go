@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,7 +81,11 @@ func TestPrepareRestoredKeySet_PrepareFailureStagesNothing(t *testing.T) {
 
 	_, err := prepareRestoredKeySet(cfg, []string{"kek.salt", filepath.Join("blocker", "dek.key")},
 		[][]byte{[]byte("salt-bytes"), []byte("dek-bytes")})
-	require.Error(t, err)
+	// The blocker is what fails the stage, not the manifest planning that runs first.
+	require.ErrorIs(t, err, syscall.ENOTDIR, "the stage of blocker/dek.key fails because blocker is a file")
+	require.ErrorContains(t, err, "create directory")
+	require.ErrorContains(t, err, "blocker")
+	require.NotContains(t, err.Error(), "key-set manifest", "the failure is the staged file, not the manifest")
 	names, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	for _, e := range names {

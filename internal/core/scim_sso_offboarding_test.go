@@ -40,7 +40,7 @@ func TestSCIMOffboarding_KeyOnStillRefusesEveryOtherChange(t *testing.T) {
 			require.ErrorIs(t, call(), ErrNotSCIMManaged, "user %d: %s", id, name)
 		}
 		_, err := c.ProvisionSCIMGroup(ctx, 9, "Eng", []uint{id})
-		require.Error(t, err, "group membership stays SCIM-owned only")
+		require.ErrorIs(t, err, ErrSCIMMemberNotManaged, "group membership stays SCIM-owned only")
 
 		after := loadUser(t, db, id)
 		require.Equal(t, before.Email, after.Email)
@@ -65,15 +65,26 @@ func TestSCIMOffboarding_PUTDeactivationWritesNoAttribute(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&models.User{}).Where("id = ?", ssoClaimedUserID).Update("password_hash", string(hash)).Error)
 	// JIT-OFFB-LOCAL-LOGIN-1: a non-admin sso: account never signs in locally, before or after.
-	_, err = c.VerifyPasswordCredentials(ctx, "bob", "Kept#Passw0rd!")
-	require.Error(t, err, "the kept local password does not sign in an sso: account")
+	// The refusal must be the SSO-managed one: an unknown user, a wrong password or a
+	// storage failure would also be an error, so the account is first shown to exist,
+	// be active and carry the right password.
+	requireSSOLocalLoginRefused := func(wantActive bool, msg string) {
+		t.Helper()
+		u := loadUser(t, db, ssoClaimedUserID)
+		require.Equal(t, "bob", u.Username, "the account exists, so this is not an unknown-user failure")
+		require.Equal(t, wantActive, u.IsActive)
+		require.NoError(t, bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte("Kept#Passw0rd!")), "the password is the right one")
+		_, verr := c.VerifyPasswordCredentials(ctx, "bob", "Kept#Passw0rd!")
+		require.ErrorIs(t, verr, ErrLocalLoginSSOManaged, msg)
+		require.NotErrorIs(t, verr, ErrLoginNotEvaluated, msg)
+	}
+	requireSSOLocalLoginRefused(true, "the kept local password does not sign in an sso: account")
 	before := loadUser(t, db, ssoClaimedUserID)
 
 	off, sameEmail, otherName := false, "BOB@x.io", "Robert"
 	_, err = c.UpdateSCIMUser(ctx, 9, ssoClaimedUserID, &otherName, &sameEmail, &off)
 	require.NoError(t, err)
-	_, err = c.VerifyPasswordCredentials(ctx, "bob", "Kept#Passw0rd!")
-	require.Error(t, err, "the kept local password still does not sign in")
+	requireSSOLocalLoginRefused(false, "the kept local password still does not sign in")
 	after := loadUser(t, db, ssoClaimedUserID)
 	require.False(t, after.IsActive)
 	require.Equal(t, AccountDeprovisioned, after.AccountState)

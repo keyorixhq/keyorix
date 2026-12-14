@@ -240,7 +240,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		require.NoError(t, c.storage.SetAccountState(ctx, u.ID, AccountSuspended, time.Now()))
 
 		session, _, err := h.login("okta|sus", "sus@x.io")
-		require.Error(t, err)
+		require.EqualError(t, err, "account suspended", "the refusal is the account-state gate, not a lookup or storage failure")
 		assert.Nil(t, session)
 		assert.Equal(t, AccountSuspended, accountStateOf(t, c, u.ID))
 	})
@@ -251,7 +251,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		require.Equal(t, AccountDeprovisioned, accountStateOf(t, c, u.ID))
 
 		session, _, err := h.login("okta|gone", "gone@x.io")
-		require.Error(t, err)
+		require.EqualError(t, err, "account suspended", "the refusal is the account-state gate, not a lookup or storage failure")
 		assert.Nil(t, session)
 		assert.Equal(t, AccountDeprovisioned, accountStateOf(t, c, u.ID))
 	})
@@ -282,7 +282,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		})
 
 		session, _, err := h.login("okta|cas-sus", "cas-sus@x.io")
-		require.Error(t, err)
+		require.EqualError(t, err, "account suspended", "the refusal is the account-state gate, not a lookup or storage failure")
 		assert.Nil(t, session)
 		assert.Equal(t, missesBefore+1, f.casMisses(), "premise: the gates passed on the stale read and the conditional clear missed")
 		assert.Equal(t, AccountSuspended, accountStateOf(t, c, u.ID), "the fresh state decides; the clear must not overwrite it")
