@@ -21,7 +21,7 @@ func runVerifyReleaseForTest(t *testing.T, args ...string) (code int, stdout, st
 		rootCmd.SetOut(nil)
 	}
 	reset()
-	t.Cleanup(func() { reset(); verifyReleaseFiles = releaseverify.Verify })
+	t.Cleanup(func() { reset(); verifyReleaseFiles = releaseverify.VerifyManifest })
 	var out, errb bytes.Buffer
 	rootCmd.SetOut(&out)
 	code = Run(append([]string{"verify-release"}, args...), &errb)

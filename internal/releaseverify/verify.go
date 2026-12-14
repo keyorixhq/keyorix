@@ -1,6 +1,7 @@
 package releaseverify
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -82,16 +83,52 @@ func (e *VerifyError) Error() string {
 // A *VerifyError means the directory was read and found wrong; any other error
 // means it could not be examined (missing directory, unreadable manifest, a
 // malformed manifest). The returned Result is non-nil for a *VerifyError.
+//
+// Verify is ReadManifest followed by VerifyManifest. A caller that also checks the
+// signature of checksums.txt must not use it: it must read the manifest once with
+// ReadManifest, verify the signature over those bytes and hand the same bytes to
+// VerifyManifest, so the list the files are compared with is the list that was signed.
 func Verify(dir string) (*Result, error) {
-	info, err := os.Stat(dir)
+	manifest, err := ReadManifest(dir)
 	if err != nil {
-		return nil, fmt.Errorf("release directory: %w", err)
+		return nil, err
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("release directory %q is not a directory", dir)
-	}
+	return VerifyManifest(manifest, dir)
+}
 
-	entries, err := readManifest(dir)
+// ReadManifest reads dir/checksums.txt once: a regular file that is not a symlink (a
+// swap between the check and the open is refused), at most maxChecksumsSize bytes.
+func ReadManifest(dir string) ([]byte, error) {
+	if err := checkDir(dir); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, ChecksumsFile)
+	f, err := openRegular(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%s not found in %s", ChecksumsFile, dir)
+		}
+		return nil, fmt.Errorf("%s: %w", ChecksumsFile, err)
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxChecksumsSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: read: %w", ChecksumsFile, err)
+	}
+	if len(b) > maxChecksumsSize {
+		return nil, fmt.Errorf("%s is larger than %d bytes", ChecksumsFile, maxChecksumsSize)
+	}
+	return b, nil
+}
+
+// VerifyManifest is Verify with the content of checksums.txt given as manifest (as
+// ReadManifest returned it) instead of read from dir: dir/checksums.txt is never
+// opened, so what is on disk now cannot change the list the files are compared with.
+func VerifyManifest(manifest []byte, dir string) (*Result, error) {
+	if err := checkDir(dir); err != nil {
+		return nil, err
+	}
+	entries, err := ParseChecksums(bytes.NewReader(manifest))
 	if err != nil {
 		return nil, err
 	}
@@ -174,17 +211,15 @@ func notRegular(de os.DirEntry) string {
 	return ""
 }
 
-func readManifest(dir string) ([]Entry, error) {
-	path := filepath.Join(dir, ChecksumsFile)
-	f, err := openRegular(path)
+func checkDir(dir string) error {
+	info, err := os.Stat(dir)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("%s not found in %s", ChecksumsFile, dir)
-		}
-		return nil, fmt.Errorf("%s: %w", ChecksumsFile, err)
+		return fmt.Errorf("release directory: %w", err)
 	}
-	defer func() { _ = f.Close() }()
-	return ParseChecksums(f)
+	if !info.IsDir() {
+		return fmt.Errorf("release directory %q is not a directory", dir)
+	}
+	return nil
 }
 
 // openRegular opens path only if it is a regular file that is not a symlink, and

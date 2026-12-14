@@ -136,26 +136,19 @@ func TestVerifyReleaseCommand_Signature(t *testing.T) {
 		code, out, errs := runVerifyReleaseForTest(t, dir, "--trusted-root", root, "--tag", testReleaseTag)
 		refused(t, code, out, errs, "NOT VERIFIED: 1 mismatch")
 	})
-	t.Run("checksums.txt swapped between the signature and the file check is refused", func(t *testing.T) {
+	t.Run("checksums.txt is not read again after the signature check", func(t *testing.T) {
+		// checksums.txt is removed from the directory once the signature is verified: the
+		// file check uses the signed bytes it is handed, and nothing re-reads the file, so
+		// there is no second read a swapped checksums.txt could feed (#5536).
 		dir, _, root := signedReleaseDirForTest(t, sigtest.Options{}, "checksums.txt.sigstore.json")
-		verifyReleaseFiles = func(d string) (*releaseverify.Result, error) {
-			// The same entries in another order: every file still matches, but this is not
-			// the checksums.txt the signature covers.
-			p := filepath.Join(d, "checksums.txt")
-			sums, err := os.ReadFile(p)
-			if err != nil {
+		verifyReleaseFiles = func(manifest []byte, d string) (*releaseverify.Result, error) {
+			if err := os.Remove(filepath.Join(d, "checksums.txt")); err != nil {
 				t.Fatal(err)
 			}
-			lines := strings.SplitAfter(strings.TrimSuffix(string(sums), "\n"), "\n")
-			if err := os.WriteFile(p, []byte(lines[1]+"\n"+strings.TrimSuffix(lines[0], "\n")+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return releaseverify.Verify(d)
+			return releaseverify.VerifyManifest(manifest, d)
 		}
 		code, out, errs := runVerifyReleaseForTest(t, dir, "--trusted-root", root, "--tag", testReleaseTag)
-		if code != exitFailure || !strings.Contains(errs, "changed while it was being checked") || strings.Contains(out, "SIGNATURE VERIFIED") {
-			t.Fatalf("exit %d, stderr %q\n%s", code, errs, out)
-		}
+		verified(t, code, out, errs)
 	})
 	t.Run("missing bundle is refused", func(t *testing.T) {
 		dir, _, root := signedReleaseDirForTest(t, sigtest.Options{}, "")

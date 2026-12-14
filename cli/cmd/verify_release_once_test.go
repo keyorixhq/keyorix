@@ -35,7 +35,7 @@ func TestVerifyReleaseCommand_ChecksumsABASwap(t *testing.T) {
 		}
 		swapped.WriteString(l)
 	}
-	verifyReleaseFiles = func(d string) (*releaseverify.Result, error) {
+	verifyReleaseFiles = func(manifest []byte, d string) (*releaseverify.Result, error) {
 		if err := os.WriteFile(p, []byte(swapped.String()), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestVerifyReleaseCommand_ChecksumsABASwap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}()
-		return releaseverify.Verify(d)
+		return releaseverify.VerifyManifest(manifest, d)
 	}
 
 	code, out, errs := runVerifyReleaseForTest(t, dir, "--trusted-root", root, "--tag", testReleaseTag)
