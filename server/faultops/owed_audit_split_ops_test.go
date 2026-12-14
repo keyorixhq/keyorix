@@ -94,6 +94,7 @@ var owedAuditSplitExpectedOwedTypes = map[string]map[string]int{
 	"REST PUT /api/v1/projects/{id} [mfa-on+rename]":                 {"project.mfa_requirement_enabled": 1},
 	"GRPC keyorix.v1.ProjectService.UpdateProject [mfa-on+rename]":   {"project.mfa_requirement_enabled": 1},
 	"REST POST /api/v1/users/{id}/reissue-one-time-password [split]": {"user.one_time_password_reissue_restricted": 1},
+	"GRPC keyorix.v1.UserService.ReissueOneTimePassword [split]":     {"user.one_time_password_reissue_restricted": 1},
 	// Item 3: the rotation's revoke of the old credential.
 	"REST POST /api/v1/projects/{id}/machine-identities/{machineId}/tokens [rotate]": {"machine_identity.token_revoked": 1},
 	// MERGE-FIX-3482K (ask 3482-mixed-update-role-share (a)): the removed permission,
@@ -411,6 +412,23 @@ func splitScenarios() []splitScenario {
 			restType: "user.one_time_password_reissued",
 			// The one-time password is random: no second world has the same hash, expiry
 			// or history row. The user's account state is still compared (narrow case).
+			refIgnore: []string{"User", "PasswordHistory"},
+		},
+		{
+			// FAULTOPS-COVERAGE-2 (#5335): the gRPC route of the same core reissue. Same
+			// narrow-only reference (the REST require-password-reset), same random password.
+			key: "GRPC keyorix.v1.UserService.ReissueOneTimePassword [split]",
+			setup: func(ctx context.Context, w *faultWorld) (any, error) {
+				return createUserForFuzz(ctx, w, "fuzz-split-grpc-otp")
+			},
+			mixed: func(ctx context.Context, w *faultWorld, state any) (splitOutcome, error) {
+				_, err := pb.NewUserServiceClient(w.grpcConn).ReissueOneTimePassword(w.grpcCtx, &pb.ReissueOneTimePasswordRequest{Id: uint32(state.(uint))})
+				return splitGRPCOutcome(err), nil
+			},
+			narrow: asResult(func(ctx context.Context, w *faultWorld, state any) (int, []byte, error) {
+				return httpJSON(ctx, w, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/require-password-reset", state.(uint)), nil)
+			}),
+			restType:  "user.one_time_password_reissued",
 			refIgnore: []string{"User", "PasswordHistory"},
 		},
 		{

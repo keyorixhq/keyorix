@@ -20,6 +20,7 @@ var faultopsCoverage2SweepExpected = map[string]int{
 	grpcAuditCheckpointKey: 57,
 	restAuditCheckpointKey: 51,
 	restAnomalyAckKey:      30,
+	restResendSetupLinkKey: 51,
 }
 
 // TestFaultopsCoverage2Sweep is TestSCIMOpsFaultSweep for faultopsCoverage2SweepOps:
