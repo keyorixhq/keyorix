@@ -58,7 +58,7 @@ func TestRestoreKeyLock_AbandonKeepsKeyWritersMutuallyExclusive(t *testing.T) {
 			require.NotNil(t, l)
 			b, err := os.OpenFile(filepath.Join(keysDir, "dek.lock"), os.O_RDWR, 0)
 			require.NoError(t, err, "writer B opens dek.lock while the restore holds it")
-			defer b.Close()
+			t.Cleanup(func() { _ = b.Close() })
 
 			l.Abandon()
 			require.NoError(t, syscall.Flock(int(b.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), "writer B takes the lock once the restore abandoned it")
