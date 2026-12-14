@@ -1480,10 +1480,14 @@ func (l *restoreKeyLock) Abandon() {
 		return
 	}
 	for _, p := range l.created {
-		_ = os.Remove(p) // best effort; a directory something else wrote into stays
+		_ = removeAbandonedKeyPath(p) // best effort; a directory something else wrote into stays
 	}
 	l.Release()
 }
+
+// removeAbandonedKeyPath is os.Remove; a test swaps it for a no-op to show the
+// cleanup guard goes red without Abandon's removal (KEY-EPOCH-TAILS-2 item 3).
+var removeAbandonedKeyPath = os.Remove
 
 // acquireRestoreKeyLock takes the exclusive key-directory lock after the
 // database lock: the order every key writer uses (`admin init`, `encryption
