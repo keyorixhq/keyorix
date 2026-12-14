@@ -26,6 +26,11 @@ server:
     port: 8080
     trusted_proxies:
       - "172.16.0.0/12"
+    # The load driver (load_driver.py) sends bursts of concurrent requests with one admin
+    # login, far above the default per-principal budget (50 requests/s, burst 100). The
+    # harness measures the server's memory, not its throttling, so the limiter is off here.
+    ratelimit:
+      enabled: false
 locale:
   language: en
   fallback_language: en

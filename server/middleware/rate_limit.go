@@ -29,13 +29,12 @@ import (
 // DB-backed cluster-wide login limiter (rate_limit.go), a self-inflicted-cost
 // nuisance control doesn't need cross-replica coordination, and keeping it
 // in-memory avoids adding DB load to a middleware whose whole point is reducing
-// DB load. Must run AFTER Authentication so the principal is resolved. Disabled by
-// default (cfg.Enabled == false, the config zero value), matching the config
-// schema already documented in server/config/production.yaml and
-// docs/CONFIGURATION.md.
+// DB load. Must run AFTER Authentication so the principal is resolved. config.Load
+// turns it on by default (50 requests/s, burst 100) unless the file says
+// `enabled: false`; the zero RateLimitConfig built in code stays off.
 func PrincipalRateLimit(cfg config.RateLimitConfig) func(http.Handler) http.Handler {
 	if !cfg.Enabled || cfg.RequestsPerSecond <= 0 {
-		log.Printf("Keyorix: PrincipalRateLimit is disabled (server.http.ratelimit.enabled=false) — no per-principal API rate limit is active; enable in production")
+		log.Printf("Keyorix: notice: the per-principal HTTP request budget is off (server.http.ratelimit.enabled: false); the default is on (50 requests/s, burst 100)")
 		return func(next http.Handler) http.Handler { return next }
 	}
 	burst := cfg.Burst

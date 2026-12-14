@@ -93,9 +93,11 @@ func TestComposeSecureConfig_NoInsecureSettingInEffect(t *testing.T) {
 	}
 }
 
-// The control: the compose config as it was before v0.96.0 (no TLS, no rate
-// limit, open /metrics) still reports the three deviations, so the test above
-// is not vacuously green.
+// The control: the compose config as it was before v0.96.0 (no TLS, open /metrics)
+// still reports those two deviations, so the test above is not vacuously green. It
+// has no ratelimit keys, which config.Load now turns into an enabled per-principal
+// budget, so it no longer reports server.insecure_disable_api_ratelimit; the
+// explicit-off variant below keeps that registry entry covered.
 const preBaselineComposeConfig = `environment: production
 server:
   http:
@@ -125,11 +127,23 @@ func TestComposeInsecureConfig_StillHasTheThreeDeviations(t *testing.T) {
 	for _, want := range []string{
 		"security.insecure_allow_cleartext_transport",
 		"server.insecure_allow_unauthenticated_metrics",
-		"server.insecure_disable_api_ratelimit",
 	} {
 		if !strings.Contains(in, want) {
 			t.Errorf("the pre-baseline compose config no longer reports %s; the insecure-setting registry changed, so the control above proves nothing", want)
 		}
+	}
+	if strings.Contains(in, "server.insecure_disable_api_ratelimit") {
+		t.Errorf("a config without ratelimit keys reports server.insecure_disable_api_ratelimit: the per-principal budget must be on by default")
+	}
+
+	// An explicit enabled: false is still reported.
+	off := filepath.Join(t.TempDir(), "keyorix.yaml")
+	body := strings.Replace(preBaselineComposeConfig, "    port: \"8080\"\n", "    port: \"8080\"\n    ratelimit:\n      enabled: false\n", 1)
+	if err := os.WriteFile(off, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(insecureInEffect(t, off), " "); !strings.Contains(got, "server.insecure_disable_api_ratelimit") {
+		t.Errorf("an explicit server.http.ratelimit.enabled: false no longer reports server.insecure_disable_api_ratelimit (%s)", got)
 	}
 }
 
@@ -229,12 +243,16 @@ func TestHelmDefaultConfig_StillHasTheDeviations(t *testing.T) {
 	for _, want := range []string{
 		"security.insecure_allow_cleartext_transport",
 		"server.insecure_allow_unauthenticated_metrics",
-		"server.insecure_disable_api_ratelimit",
 		"storage.database.insecure_disable_database_tls",
 	} {
 		if !strings.Contains(in, want) {
 			t.Errorf("chart default no longer reports %s; if it was hardened, the registry changed, so the control proves nothing", want)
 		}
+	}
+	// The chart's off state writes no ratelimit keys, so the per-principal budget is
+	// on by its config.Load default and is no longer a deviation.
+	if strings.Contains(in, "server.insecure_disable_api_ratelimit") {
+		t.Errorf("chart default reports server.insecure_disable_api_ratelimit: the per-principal budget must be on by default")
 	}
 }
 
