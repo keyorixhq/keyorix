@@ -27,6 +27,14 @@ bad() {
 	echo "FAIL: $*" >&2
 }
 
+# has PATTERN TEXT: succeeds when TEXT contains PATTERN. A here-string, never
+# `echo "$out" | grep -q PATTERN`: grep -q exits at its first match, and under
+# pipefail an echo that is still writing then dies of SIGPIPE (141), so a match
+# that IS present reads as a failed assertion. Whether echo finishes before grep
+# exits is down to scheduling, which is how this self-test flaked under load
+# (run 43664286604). A here-string has no writer process to lose the race.
+has() { grep -q -- "$1" <<<"$2"; }
+
 # expect STATUS DESC CMD...: runs CMD, compares exit status.
 expect() {
 	local want=$1 desc=$2 got=0 out
@@ -132,23 +140,23 @@ cat "$work/reachable_allowed.json" "$work/reachable_blocking.json" >"$work/mixed
 echo "=== clean run, no findings at all ==="
 echo '{"config":{"scanner_name":"govulncheck"}}' >"$work/clean.json"
 out=$(expect 0 "clean run" bash "$script" --json-file "$work/clean.json")
-echo "$out" | grep -q "clean (0 reachable" && ok || bad "clean run: expected a 0-reachable summary, got: $out"
+has "clean (0 reachable" "$out" && ok || bad "clean run: expected a 0-reachable summary, got: $out"
 
 echo "=== non-reachable-only finding passes with no row needed ==="
 out=$(expect 0 "non-reachable-only" bash "$script" --json-file "$work/non_reachable_only.json")
-echo "$out" | grep -q "GO-2026-5932" && bad "non-reachable-only: GO-2026-5932 should never be mentioned (it's not reachable, no row needed, no ID should even be considered)" || ok
+has "GO-2026-5932" "$out" && bad "non-reachable-only: GO-2026-5932 should never be mentioned (it's not reachable, no row needed, no ID should even be considered)" || ok
 
 echo "=== reachable + allowlisted (fixture row GO-2026-6909) passes and says so ==="
 out=$(expect 0 "reachable allowed" bash "$script" --json-file "$work/reachable_allowed.json")
-echo "$out" | grep -q "ALLOWED GO-2026-6909" && ok || bad "reachable allowed: expected an ALLOWED GO-2026-6909 line, got: $out"
+has "ALLOWED GO-2026-6909" "$out" && ok || bad "reachable allowed: expected an ALLOWED GO-2026-6909 line, got: $out"
 
 echo "=== reachable + NOT allowlisted fails and names the ID ==="
 out=$(expect 1 "reachable blocking" bash "$script" --json-file "$work/reachable_blocking.json")
-echo "$out" | grep -q "BLOCKING GO-2099-9999" && ok || bad "reachable blocking: expected a BLOCKING GO-2099-9999 line, got: $out"
+has "BLOCKING GO-2099-9999" "$out" && ok || bad "reachable blocking: expected a BLOCKING GO-2099-9999 line, got: $out"
 
 echo "=== one allowed + one blocking: the allowed one does not hide the blocking one ==="
 out=$(expect 1 "mixed" bash "$script" --json-file "$work/mixed.json")
-if echo "$out" | grep -q "ALLOWED GO-2026-6909" && echo "$out" | grep -q "BLOCKING GO-2099-9999"; then
+if has "ALLOWED GO-2026-6909" "$out" && has "BLOCKING GO-2099-9999" "$out"; then
 	ok
 else
 	bad "mixed: expected both an ALLOWED GO-2026-6909 line and a BLOCKING GO-2099-9999 line, got: $out"
@@ -167,7 +175,7 @@ cat >"$work/near_miss.json" <<'EOF'
 }
 EOF
 out=$(expect 1 "near-miss ID" bash "$script" --json-file "$work/near_miss.json")
-echo "$out" | grep -q "BLOCKING GO-2026-69099" && ok || bad "near-miss ID: expected it to block, got: $out"
+has "BLOCKING GO-2026-69099" "$out" && ok || bad "near-miss ID: expected it to block, got: $out"
 
 echo "=== one ID reachable through two modules: both are printed, shortest chain per module ==="
 cat >"$work/multi_module.json" <<'EOF'
@@ -204,13 +212,13 @@ cat >"$work/multi_module.json" <<'EOF'
 }
 EOF
 out=$(expect 1 "multi-module" bash "$script" --json-file "$work/multi_module.json")
-if echo "$out" | grep -q "module stdlib@v1.27.4, fixed_version=v1.27.5" &&
-	echo "$out" | grep -q "module golang.org/x/net@v0.63.0, fixed_version=v0.64.0"; then
+if has "module stdlib@v1.27.4, fixed_version=v1.27.5" "$out" &&
+	has "module golang.org/x/net@v0.63.0, fixed_version=v0.64.0" "$out"; then
 	ok
 else
 	bad "multi-module: expected one line per module (stdlib and x/net), got: $out"
 fi
-if echo "$out" | grep -q "ShortTop" && ! echo "$out" | grep -q "internal/a.Mid"; then
+if has "ShortTop" "$out" && ! has "internal/a.Mid" "$out"; then
 	ok
 else
 	bad "multi-module: expected the shortest chain for stdlib (ShortTop), got: $out"
@@ -219,7 +227,7 @@ fi
 mkdir -p "$work/exceptions-multi.d"
 printf 'GO-2099-7051\tfixture\t2099-01-01\tfixture\tfixture row\n' >"$work/exceptions-multi.d/GO-2099-7051.tsv"
 out=$(GOVULNCHECK_EXCEPTIONS_DIR="$work/exceptions-multi.d" expect 0 "multi-module allowed" bash "$script" --json-file "$work/multi_module.json")
-if echo "$out" | grep -q "ALLOWED GO-2099-7051" && echo "$out" | grep -q "module golang.org/x/net@v0.63.0"; then
+if has "ALLOWED GO-2099-7051" "$out" && has "module golang.org/x/net@v0.63.0" "$out"; then
 	ok
 else
 	bad "multi-module allowed: expected both modules under ALLOWED, got: $out"
@@ -235,7 +243,7 @@ exit 1
 EOF
 chmod +x "$fake_bin_dir/govulncheck"
 out=$(PATH="$fake_bin_dir:$PATH" expect 1 "govulncheck tool failure" bash "$script")
-echo "$out" | grep -q "simulated build failure" && ok || bad "govulncheck tool failure: expected the real stderr to surface, got: $out"
+has "simulated build failure" "$out" && ok || bad "govulncheck tool failure: expected the real stderr to surface, got: $out"
 
 echo "=== many reachable traces for one ID: exits 1 / 0 with the verdict, not 141 from SIGPIPE ==="
 # 141 = awk killed by `| head` under pipefail + set -e; it needs a trace list long
@@ -248,14 +256,14 @@ sed 's/GO-2099-9999/GO-2026-6909/' "$work/many_blocking.json" >"$work/many_allow
 # subshell, so its bad() never reaches this shell's fail counter.
 rc=0
 out=$(bash "$script" --json-file "$work/many_blocking.json" 2>&1) || rc=$?
-if [ "$rc" -eq 1 ] && echo "$out" | grep -q "BLOCKING GO-2099-9999"; then
+if [ "$rc" -eq 1 ] && has "BLOCKING GO-2099-9999" "$out"; then
 	ok
 else
 	bad "many traces, blocking: want exit 1 and a BLOCKING GO-2099-9999 line, got exit $rc: $out"
 fi
 rc=0
 out=$(bash "$script" --json-file "$work/many_allowed.json" 2>&1) || rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "ALLOWED GO-2026-6909"; then
+if [ "$rc" -eq 0 ] && has "ALLOWED GO-2026-6909" "$out"; then
 	ok
 else
 	bad "many traces, allowed: want exit 0 and an ALLOWED GO-2026-6909 line, got exit $rc: $out"
