@@ -17,10 +17,11 @@ var faultopsCoverage2SweepOps []string
 // coverage. When an op legitimately changes its storage calls, update the number in
 // the same commit and say why.
 var faultopsCoverage2SweepExpected = map[string]int{
-	grpcAuditCheckpointKey: 57,
-	restAuditCheckpointKey: 51,
-	restAnomalyAckKey:      30,
-	restResendSetupLinkKey: 51,
+	grpcAuditCheckpointKey:  57,
+	restAuditCheckpointKey:  51,
+	restAnomalyAckKey:       30,
+	restResendSetupLinkKey:  51,
+	restSelfShareRemovalKey: 27,
 }
 
 // TestFaultopsCoverage2Sweep is TestSCIMOpsFaultSweep for faultopsCoverage2SweepOps:
