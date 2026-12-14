@@ -227,4 +227,8 @@ step "Writing $STATE_ENV (0600, demo logins for the scenario scripts)"
 
 step "Waiting for the first detection pass, then acknowledging what the seed itself caused"
 demo_settle_anomalies "$SERVER_URL" "$KEYORIX_TOKEN"
+# The acknowledgements above are now the newest audit rows; end on secret and machine reads so
+# the dashboard's Recent Activity opens with those (DEMO-SEED-DASHBOARD-1).
+step "Closing the seed with secret and machine reads (the dashboard's newest activity)"
+demo_finish_activity "$SERVER_URL" "$KEYORIX_TOKEN" "$MACHINE_TOKEN"
 ok "seeded: $SERVER_URL (state: $STATE_ENV)"

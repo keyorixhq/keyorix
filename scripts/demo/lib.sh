@@ -398,6 +398,39 @@ EOT
   return 0
 }
 
+# demo_finish_activity BASE_URL ADMIN_TOKEN MACHINE_TOKEN   (DEMO-SEED-DASHBOARD-1)
+#
+# The seed's LAST step, after demo_settle_anomalies. The dashboard's Recent Activity card shows
+# the newest audit rows, and the settle step's acknowledgements, written last, used to fill it
+# (security.anomaly_acknowledged x6, mfa.login_verified, auth.login, all by admin; the ci-app
+# machine read was far below the fold). Acknowledgements cannot move earlier: the alerts they
+# acknowledge only exist after the seed's traffic and the detector's first pass. So the seed
+# ends with plain secret reads instead: the admin reveals six seeded secrets, then the ci-app
+# machine identity reads stripe-api-key twice, so the newest rows read "ci-app read secret ..."
+# and "admin read secret ...". The presenter's own login adds two rows on top; the eight rows
+# the card shows still carry no acknowledgement and the machine reads.
+# These are repeat reads: same principal, secret and (loopback) address as in the seed itself,
+# so the detector has nothing new to report; scripts/demo/check.sh (open anomalies) fails
+# if that ever stops being true. Best-effort like the settle step: a refused read is printed
+# and the seed still succeeds.
+demo_finish_activity() {
+  local base="$1" admin_token="$2" machine_token="${3:-}" id reads=0 failed=0
+  for id in 1 2 3 4 5 6; do
+    demo_api GET "$base" "/api/v1/secrets/$id?include_value=true" "$admin_token"
+    if [ "$DEMO_HTTP_CODE" = "200" ]; then reads=$((reads + 1)); else failed=$((failed + 1)); echo "finish: admin read of secret $id returned HTTP ${DEMO_HTTP_CODE:-none}" >&2; fi
+  done
+  if [ -n "$machine_token" ]; then
+    for id in 1 1; do
+      demo_api GET "$base" "/api/v1/secrets/$id?include_value=true" "$machine_token"
+      if [ "$DEMO_HTTP_CODE" = "200" ]; then reads=$((reads + 1)); else failed=$((failed + 1)); echo "finish: ci-app read of secret $id returned HTTP ${DEMO_HTTP_CODE:-none}" >&2; fi
+    done
+  else
+    echo "finish: no machine token; the ci-app read will not be on the dashboard" >&2
+  fi
+  echo "finish: $reads closing read(s) so the dashboard's newest activity is secrets and machine access, $failed refused"
+  return 0
+}
+
 # demo_stamp_build_args sets DEMO_STAMP_ARGS to the docker build args that stamp the image
 # with the real build identity (internal/version: Version, Commit, BuildDate), so /health,
 # /system/info, `keyorix system info` and the web footer do not report dev/none/unknown.
