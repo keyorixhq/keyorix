@@ -591,13 +591,14 @@ func TestBackupRestoreRefusalsAreDocumented(t *testing.T) {
 	}
 	matches := docMatches(string(doc))
 	for _, need := range []string{
-		"restore refuses to overwrite it",                                             // restore into a non-empty database
-		"the restore target database holds data",                                      // restore --overwrite-existing over rows
-		"plaintext legacy notification_channels.url column",                           // admin backup, legacy webhook URLs
-		"verify-audit on the source database says",                                    // admin backup --require-valid-chain, chain not VALID
-		"the source database's audit chain could not be verified: ",                   // the same flag, check failed
-		"this key directory's dek.key is not the DEK the database is encrypted under", // admin backup on PostgreSQL, stale dek.key
-		"a DEK rotation committed its re-encryption sweep",                            // admin backup on PostgreSQL, rotation finished elsewhere
+		"restore refuses to overwrite it",                                              // restore into a non-empty database
+		"the restore target database holds data",                                       // restore --overwrite-existing over rows
+		"plaintext legacy notification_channels.url column",                            // admin backup, legacy webhook URLs
+		"verify-audit on the source database says",                                     // admin backup --require-valid-chain, chain not VALID
+		"the source database's audit chain could not be verified: ",                    // the same flag, check failed
+		"this key directory's dek.key is not the DEK the database is encrypted under",  // admin backup on PostgreSQL, stale dek.key
+		"this binary's DEK rotation is older than the one this database's servers use", // admin restore over a newer rotation protocol
+		"a DEK rotation committed its re-encryption sweep",                             // admin backup on PostgreSQL, rotation finished elsewhere
 	} {
 		found := false
 		for _, m := range matches {
