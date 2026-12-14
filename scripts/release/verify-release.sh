@@ -1241,6 +1241,16 @@ case $sub in
       echo "Error: fake cosign: verify-blob needs --certificate, --signature and the blob" >&2
       exit 1
     fi
+    # attacker hook (#5536 class): the file at the blob path changes just as cosign starts
+    [ -n "${FAKE_COSIGN_SWAP_FROM:-}" ] && cp "$FAKE_COSIGN_SWAP_FROM" "$FAKE_COSIGN_SWAP_TO"
+    # like real cosign, accept only the bytes that were signed: they are looked at, not the path
+    if [ -n "${FAKE_COSIGN_SIGNED_SHA256:-}" ]; then
+      got=$({ sha256sum "$last" 2>/dev/null || shasum -a 256 "$last"; } | cut -d' ' -f1)
+      if [ "$got" != "$FAKE_COSIGN_SIGNED_SHA256" ]; then
+        echo "Error: fake cosign: invalid signature when validating ASN.1 encoded signature (blob is not the signed one)" >&2
+        exit 1
+      fi
+    fi
     want="$wf/release.yml@refs/tags/v9.9.9"
     ;;
   verify)
@@ -1264,6 +1274,8 @@ if [ "$iss" != "${FAKE_COSIGN_SIGNER_ISSUER:-https://token.actions.githubusercon
   echo "Error: none of the expected issuers matched (asked '$iss')" >&2
   exit 1
 fi
+# attacker hook: the file changes right after cosign accepted it
+[ "$sub" = verify-blob ] && [ -n "${FAKE_COSIGN_SWAP_AFTER_FROM:-}" ] && cp "$FAKE_COSIGN_SWAP_AFTER_FROM" "$FAKE_COSIGN_SWAP_AFTER_TO"
 exit 0
 EOF
   chmod +x "$WORK/st/bin/cosign"
@@ -1768,6 +1780,33 @@ self_test() {
   mv "$WORK/st/nb-list/c.txt" "$WORK/st/nb-list/assets/checksums.txt"
   nb_run nb-list
   st_expect "$ST_OUT" FAIL release.checksums.listing
+
+  log "self-test 19b/20: #5536 class: checksums.txt swapped in the assets dir around cosign verify-blob (A-B-A) is refused, and a swap after the signature check changes nothing"
+  # (a) the directory holds B (a tampered CLI binary and a checksums.txt listing its digest) while the listing
+  # and hashing run; when cosign starts, the file turns back into the signed A. cosign accepts A, so the
+  # verifier must have hashed the very bytes cosign was given: B is not signed, hence FAIL.
+  st_world "$WORK/st/aba"
+  cp "$WORK/st/aba/assets/checksums.txt" "$WORK/st/aba/A.txt"
+  printf 'tampered\n' >>"$WORK/st/aba/assets/keyorix_linux_amd64"
+  awk -v d="$(sha256_of "$WORK/st/aba/assets/keyorix_linux_amd64")" '{ if ($2 == "keyorix_linux_amd64") $1 = d; print $1 "  " $2 }' "$WORK/st/aba/A.txt" >"$WORK/st/aba/assets/checksums.txt"
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_SIGNED_SHA256="$(sha256_of "$WORK/st/aba/A.txt")" FAKE_COSIGN_SWAP_FROM="$WORK/st/aba/A.txt" FAKE_COSIGN_SWAP_TO="$WORK/st/aba/assets/checksums.txt" \
+    st_run aba 1 "${base[@]}" --assets-dir "$WORK/st/aba/assets" --fixtures "$WORK/st/aba/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.cosign
+  st_expect "$ST_OUT" FAIL release.signature.offline
+  st_count "$ST_OUT" '^PASS +release\.signature\.(cosign|offline)( |$)' 0
+  # (b) the signed A is read; right after cosign accepted it the file becomes B' (another digest for the server
+  # binary). Nothing after the signature check may read B': the run is the unswapped one (exit 2, no FAIL).
+  st_world "$WORK/st/abb"
+  awk '{ if ($2 == "keyorix-server_linux_amd64") $1 = "0000000000000000000000000000000000000000000000000000000000000000"; print $1 "  " $2 }' "$WORK/st/abb/assets/checksums.txt" >"$WORK/st/abb/B.txt"
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_SWAP_AFTER_FROM="$WORK/st/abb/B.txt" FAKE_COSIGN_SWAP_AFTER_TO="$WORK/st/abb/assets/checksums.txt" \
+    st_run abb 2 "${base[@]}" --assets-dir "$WORK/st/abb/assets" --fixtures "$WORK/st/abb/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL ' 0
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  st_expect "$ST_OUT" PASS release.provenance
+  # (c) source guard: the assets-dir checksums.txt is named exactly once outside comments (the copy into the
+  # private dir); every other reader uses that copy. A new "$ASSETS_DIR/checksums.txt" read breaks this count.
+  grep -v '^[[:space:]]*#' "$SELF" >"$WORK/st/self.nocomment"
+  st_count "$WORK/st/self.nocomment" '\$ASSETS_DIR/checksums\.txt([^.A-Za-z]|$)' 1
 
   log "self-test 20/20: the 32 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
   # Offline and derived, not asserted: the binary and SBOM names are the -o/-output targets of the
