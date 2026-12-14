@@ -71,6 +71,12 @@ the path — never a run failure).
 Every check that walks something unbounded (AppRole roles, ACL policies, KV secrets) is capped,
 and a truncated result says so in its evidence — never a silent partial count.
 
+A Vault whose KV tree, mount table or role lists are deeper or larger than any real layout
+(more than 64 folder levels, 100,000 folders or 200,000 requests for one check) is not followed
+further: that check reports **"not checked: tree too deep/large"** naming the bound it hit, and
+the rest of the scan carries on. These are the same bounds `keyorix-migrate` applies when it
+imports from Vault.
+
 ## The policy
 
 [`healthscan-policy.hcl`](../migrate/healthscan-policy.hcl) is the minimal read-only policy the
