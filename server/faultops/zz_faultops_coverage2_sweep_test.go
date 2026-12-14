@@ -22,6 +22,8 @@ var faultopsCoverage2SweepExpected = map[string]int{
 	restAnomalyAckKey:       30,
 	restResendSetupLinkKey:  51,
 	restSelfShareRemovalKey: 27,
+	restBreakGlassReviewKey: 24,
+	restInvitationResendKey: 39,
 }
 
 // TestFaultopsCoverage2Sweep is TestSCIMOpsFaultSweep for faultopsCoverage2SweepOps:
