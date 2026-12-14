@@ -376,13 +376,33 @@ func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.A
 		return nil, fmt.Errorf("%w: %w", ErrAuditCheckpointRefused, err)
 	}
 	if err := c.storage.CreateAuditCheckpoint(ctx, newCP); err != nil {
-		return nil, fmt.Errorf("failed to write audit checkpoint: %w", err)
+		// A lost acknowledgement (the COMMIT reached the database, the answer did not
+		// reach us) leaves the row committed. Returning here would skip the high-water
+		// advance below and leave the chain reading as tampered (a checkpoint with no
+		// mark) until the next checkpoint. The row is ours only if it is a NEW latest
+		// row carrying exactly what we signed; anything else is the write that failed.
+		stored, rerr := c.storage.LatestAuditCheckpoint(ctx)
+		if rerr != nil || !checkpointIsOurWrite(stored, cp, newCP) {
+			return nil, fmt.Errorf("failed to write audit checkpoint: %w", err)
+		}
+		newCP = stored
 	}
 	// Best-effort external anchor (RFC 3161) — never fails the checkpoint write.
 	c.anchorCheckpoint(ctx, newCP)
 	// Advance the persistent + in-memory high-water mark to this certified length.
 	c.advanceAuditHighWater(ctx, newCP)
 	return newCP, nil
+}
+
+// checkpointIsOurWrite reports whether stored, the latest checkpoint read back after a
+// failed CreateAuditCheckpoint, is the row that call committed: a row newer than prior
+// (the latest before the write, nil when there was none) with the signed content of want.
+func checkpointIsOurWrite(stored, prior, want *models.AuditCheckpoint) bool {
+	if stored == nil || (prior != nil && stored.ID == prior.ID) {
+		return false
+	}
+	return stored.Signature == want.Signature && stored.ChainedEvents == want.ChainedEvents &&
+		stored.HeadID == want.HeadID && stored.HeadHash == want.HeadHash && stored.KeyVersion == want.KeyVersion
 }
 
 // enforceAuditCheckpoint augments a chain-walk verdict with on-box checkpoint

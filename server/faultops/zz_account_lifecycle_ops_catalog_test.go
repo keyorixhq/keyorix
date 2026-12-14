@@ -18,8 +18,12 @@ import (
 )
 
 // GUARD-ENFORCE-TAILS-2 item 4 (#5335): the audit-checkpoint, anomaly-acknowledge and
-// account-lifecycle (one-time-password reissue, setup-link resend) ops that
-// inventory_overrides_test.go left StatusPending. Appended in their own file after
+// account-lifecycle (setup-link resend) ops that
+// inventory_overrides_test.go left StatusPending. The one-time-password reissue ops stay
+// pending on purpose: a reissue is a mixed request applied as two commits
+// (internal/core/audit_split.go), so a fault on the second commit leaves the first by
+// design, which the generic oracles (a) and (d) cannot tell from a partial commit. It is
+// judged by owedAuditSplitVerdict (owed_audit_split_ops_test.go), not by the catalog. Appended in their own file after
 // zz_mfa_reset_ops_catalog_test.go: init()s run in file-name order and fuzz seeds
 // address ops by opCatalog INDEX, so appending keeps every committed seed on the op it
 // was recorded against. The partial-commit assertions are in
@@ -202,25 +206,6 @@ func init() {
 					return opResult{}, err
 				}
 				return httpResult(st, body), nil
-			},
-		},
-		operation{
-			Key:   "REST POST /api/v1/users/{id}/reissue-one-time-password",
-			Setup: setupLifecycleUser,
-			Execute: func(ctx context.Context, w *faultWorld, state any) (opResult, error) {
-				st, body, err := httpJSON(ctx, w, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/reissue-one-time-password", state.(uint)), nil)
-				if err != nil {
-					return opResult{}, err
-				}
-				return httpResult(st, body), nil
-			},
-		},
-		operation{
-			Key:   "GRPC keyorix.v1.UserService.ReissueOneTimePassword",
-			Setup: setupLifecycleUser,
-			Execute: func(ctx context.Context, w *faultWorld, state any) (opResult, error) {
-				_, err := pb.NewUserServiceClient(w.grpcConn).ReissueOneTimePassword(w.grpcCtx, &pb.ReissueOneTimePasswordRequest{Id: uint32(state.(uint))})
-				return grpcExecResult(err), nil
 			},
 		},
 		operation{
