@@ -849,21 +849,47 @@ const EventSessionReuseFamilyRevokeFailed = "auth.session_reuse_family_revoke_fa
 func (c *KeyorixCore) handleSessionReuse(ctx context.Context, old *models.Session) {
 	uid := old.UserID
 	// Worded as a fact about what was DETECTED, not what the revoke below will
-	// accomplish (txscan2/scratch/txscan2, Session O follow-up 2026-09-29): the
-	// original "— revoking the session family" phrasing asserted an outcome
-	// that hadn't happened yet at the point this event is written, and could
-	// still fail (EventSessionReuseFamilyRevokeFailed below is the event that
-	// actually reports whether it did). An operator reading only this event
-	// must not conclude the family was revoked.
-	c.writeAuditEventFull(ctx, EventSessionReuseDetected, &uid, nil, nil, old.IPAddress,
-		fmt.Sprintf("refresh attempted with an already-rotated session token for user %d", old.UserID))
+	// accomplish (txscan2/scratch/txscan2, Session O follow-up 2026-09-29): an
+	// operator reading only this event must not conclude the family was revoked
+	// (EventSessionReuseFamilyRevokeFailed is the event that reports a failed
+	// revoke).
+	//
+	// The row is owed by the revocation (#4718, AUDIT-DISCARDED-RESULT-1): it commits
+	// with the delete as a pending record and is appended after the cache eviction,
+	// so an audit log that refuses it neither blocks the revocation nor loses the
+	// record (the backfill writes it). It used to be appended before the revocation
+	// with its result discarded.
+	detected := fmt.Sprintf("refresh attempted with an already-rotated session token for user %d", old.UserID)
+	revokeOwingRow := func(method string, del func(tx storage.Storage) error) (settle func(), err error) {
+		err = refreshStorageCall(method, func() (ferr error) {
+			settle, ferr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+				if err := del(tx); err != nil {
+					return err
+				}
+				c.writeAuditEventFullOn(ctx, tgt, EventSessionReuseDetected, &uid, nil, nil, old.IPAddress, detected)
+				return nil
+			})
+			return ferr
+		})
+		if err != nil {
+			// Nothing committed, so nothing is owed: the detection is still recorded,
+			// directly, next to the caller's revoke-failed row.
+			settle = func() {}
+			if !c.writeAuditEventFull(ctx, EventSessionReuseDetected, &uid, nil, nil, old.IPAddress, detected) {
+				log.Printf("SECURITY: session reuse for user %d detected and its revoke failed; the %s row was not recorded either", old.UserID, EventSessionReuseDetected)
+			}
+		}
+		return settle, err
+	}
 	if old.FamilyID == "" {
 		// Legacy row predating FamilyID — fall back to revoking just this one row.
-		if err := refreshStorageCall("DeleteSession", func() error { return c.storage.DeleteSession(ctx, old.ID) }); err != nil {
+		settle, err := revokeOwingRow("DeleteSession", func(tx storage.Storage) error { return tx.DeleteSession(ctx, old.ID) })
+		if err != nil {
 			log.Printf("SECURITY: failed to revoke the reused session (legacy row, no family) for user %d: %v", old.UserID, err)
 			c.writeAuditEventFailed(ctx, EventSessionReuseFamilyRevokeFailed, &uid, nil, old.IPAddress,
 				fmt.Sprintf("FAILED to revoke the reused session (legacy row, no family) for user %d — the session may still be live, investigate immediately", old.UserID))
 		}
+		settle()
 		return
 	}
 	// A panic in either call takes its error's path (refreshStorageCall, #3968):
@@ -873,9 +899,12 @@ func (c *KeyorixCore) handleSessionReuse(ctx context.Context, old *models.Sessio
 		hashes, err = c.storage.ListSessionTokenHashesByFamily(ctx, old.FamilyID)
 		return err
 	})
-	derr := refreshStorageCall("DeleteSessionsByFamily", func() error {
-		return c.storage.DeleteSessionsByFamily(ctx, old.FamilyID)
+	settle, derr := revokeOwingRow("DeleteSessionsByFamily", func(tx storage.Storage) error {
+		return tx.DeleteSessionsByFamily(ctx, old.FamilyID)
 	})
+	// The owed row is appended last, after the eviction below: a slow or refusing
+	// audit log never delays the revocation taking effect.
+	defer settle()
 	if derr != nil {
 		log.Printf("SECURITY: failed to revoke session family %q for user %d after reuse was detected: %v", old.FamilyID, old.UserID, derr)
 		c.writeAuditEventFailed(ctx, EventSessionReuseFamilyRevokeFailed, &uid, nil, old.IPAddress,
