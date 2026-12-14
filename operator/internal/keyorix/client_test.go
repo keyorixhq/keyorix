@@ -231,7 +231,7 @@ func TestClient_CouldNotAnswerClassification(t *testing.T) {
 
 	t.Run("plain 4xx is none of them", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusTooManyRequests)
+			w.WriteHeader(http.StatusUnprocessableEntity) // 429 is retried, see client_ratelimited_test.go
 		}))
 		defer srv.Close()
 		_, err := New(srv.URL, "tok").FetchValue(context.Background(), "a/b/c")

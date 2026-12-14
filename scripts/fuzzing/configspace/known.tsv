@@ -4,16 +4,16 @@
 # of a more serious class are triaged privately and stay novel in every run. A row is
 # removed when TestKnownFindingsReproduce reports that it no longer reproduces.
 # Triage: 2026-11-12, at the merge of origin/main 78de06b4b.
+# 2026-12-14: CSK-007, CSK-008, CSK-009, CSK-010 and CSK-035 removed. A written non-positive
+# requests_per_second or burst on an enabled limiter is refused at load since the per-principal
+# limit became the default (TestLoad_RateLimitNonPositiveNumbersFail), so the lenient behaviour
+# they recorded no longer exists. Ids are not reused.
 CSK-001	HARDENING	I2	inproc	invalid-accepted:breakglass.role:admin	breakglass.role=2	not refused by Validate; boot logs a warning and every activation is refused (fail-closed)
 CSK-002	HARDENING	I2	proc	proc-invalid-started:breakglass.role:admin	breakglass.role=2	as CSK-001, process stage
 CSK-003	HARDENING	I2	inproc	invalid-accepted:http.proxies:[]	http.proxies=5	unparseable trusted_proxies entries are dropped silently (nothing trusted)
 CSK-004	HARDENING	I2	proc	proc-invalid-started:http.proxies:[]	http.proxies=5	as CSK-003, process stage
 CSK-005	HARDENING	I2	inproc	invalid-accepted:http.proxies:[not-a-cidr]	http.proxies=4	as CSK-003
 CSK-006	HARDENING	I2	proc	proc-invalid-started:http.proxies:[not-a-cidr]	http.proxies=4	as CSK-003, process stage
-CSK-007	HARDENING	I2	inproc	invalid-accepted:http.rl.burst:-5	http.rl.burst=2	burst <= 0 falls back to burst = requests_per_second
-CSK-008	HARDENING	I2	proc	proc-invalid-started:http.rl.burst:-5	http.rl.burst=2	as CSK-007, process stage
-CSK-009	HARDENING	I2	inproc	invalid-accepted:http.rl.rps:-1	http.rl.rps=3	requests_per_second <= 0 turns the per-principal limiter off; not refused, no WARNING
-CSK-010	HARDENING	I2	proc	proc-invalid-started:http.rl.rps:-1	http.rl.rps=3	as CSK-009, process stage
 CSK-011	HARDENING	I2	inproc	invalid-accepted:membership.mode:anyone	membership.mode=4	unknown validation_mode is ignored, the allowlist default stays (fail-closed)
 CSK-012	HARDENING	I2	proc	proc-invalid-started:membership.mode:anyone	membership.mode=4	as CSK-011, process stage
 CSK-013	HARDENING	I2	inproc	invalid-accepted:pwpolicy.min:-1	pwpolicy.min=4	enforcement falls back to the default minimum; the settings API reports the raw value
@@ -41,7 +41,6 @@ CSK-031	HARDENING	I3	inproc	posture-default:P04	enc.enabled=2	encryption off is 
 CSK-032	HARDENING	I3	inproc	posture-default:P06	http.rl.enabled=2	rate limiting off is the default; documented, warned at boot
 CSK-033	HARDENING	I3	inproc	posture-default:P09	session.absolute=0	no absolute ceiling is the documented default; no warning
 CSK-034	EXPECTED-DIFFERENCE	I3	inproc	posture-default:P15	storage.dsn=4	ADR-112 amendment 3: standard durability is the PostgreSQL baseline, logged at INFO
-CSK-035	HARDENING	I3	proc	no-warning:P06	http.rl.rps=1	requests_per_second 0 turns the limiter off without a WARNING line
 CSK-036	HARDENING	I3	proc	no-warning:P09	session.absolute=3,session.access=3,siem.enabled=2	documented "no ceiling" value; no WARNING line
 CSK-037	HARDENING	I3	proc	no-warning:P10	http.proxies=2	catch-all trusted proxy range; no WARNING line
 CSK-038	HARDENING	I3	proc	no-warning:P11	http.swagger=1	public API schema only; docs say keep false in production; no WARNING line
