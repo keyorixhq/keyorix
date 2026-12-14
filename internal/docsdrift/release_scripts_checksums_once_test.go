@@ -35,12 +35,12 @@ var (
 func scriptLines(src string) []string {
 	var out []string
 	var cur string
-	for _, l := range strings.Split(src, "\n") {
+	for l := range strings.SplitSeq(src, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "#") {
 			continue
 		}
-		if strings.HasSuffix(l, "\\") {
-			cur += strings.TrimSuffix(l, "\\") + " "
+		if head, ok := strings.CutSuffix(l, "\\"); ok {
+			cur += head + " "
 			continue
 		}
 		out = append(out, cur+l)
