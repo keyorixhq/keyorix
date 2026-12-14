@@ -18,6 +18,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/securefiles"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 // recoverySheetDataDirs are the directories a recovery sheet may not be
@@ -50,8 +51,9 @@ func recoverySheetDataDirs(cfg *config.Config) []sheetDataDir {
 	dirs := []sheetDataDir{{cfgDir, cfgDir}}
 	enc := cfg.Storage.Encryption
 	certs := cfg.Server.Certificates
+	dbFile, _ := sqlitepath.DatabaseFile(cfg.Storage.Database.Path) // "" for in-memory: no directory
 	files := []string{
-		cfg.Storage.Database.Path, enc.DEKPath, enc.SaltPath,
+		dbFile, enc.DEKPath, enc.SaltPath,
 		cfg.Server.HTTP.TLS.CertFile, cfg.Server.HTTP.TLS.KeyFile,
 		cfg.Server.GRPC.TLS.CertFile, cfg.Server.GRPC.TLS.KeyFile,
 		certs.BYO.CertFile, certs.BYO.KeyFile, certs.BYO.CABundleFile,
