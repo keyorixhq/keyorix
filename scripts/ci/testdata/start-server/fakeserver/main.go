@@ -34,9 +34,9 @@ func record(kind string, args []string) {
 		fmt.Fprintln(os.Stderr, "fakeserver: cannot open FAKE_SERVER_LOG:", err)
 		os.Exit(99)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	cwd, _ := os.Getwd()
-	fmt.Fprintf(f, "%s\tcwd=%s\targs=%s\tconfig_env=%s\tpassphrase_set=%t\n",
+	_, _ = fmt.Fprintf(f,"%s\tcwd=%s\targs=%s\tconfig_env=%s\tpassphrase_set=%t\n",
 		kind, cwd, strings.Join(args, " "), os.Getenv("KEYORIX_CONFIG_PATH"), os.Getenv("KEYORIX_MASTER_PASSWORD") != "")
 }
 
@@ -45,7 +45,7 @@ func configValue(path string, re *regexp.Regexp) string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		if m := re.FindStringSubmatch(s.Text()); m != nil {
@@ -104,6 +104,6 @@ func main() {
 	}
 	time.AfterFunc(time.Duration(ttl)*time.Second, func() { os.Exit(0) })
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") })
+	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "ok") })
 	_ = http.Serve(ln, mux)
 }
