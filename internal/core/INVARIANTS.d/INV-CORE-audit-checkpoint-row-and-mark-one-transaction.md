@@ -14,7 +14,9 @@
   (`TestPartialCommit_AuditCheckpointLostAckLeavesHighWaterBehind`); AUDIT-LOCK-TAILS-1;
   AUDIT-ACCEPT-ATOMIC-1 (the re-seal). Guard: `TestAuditCheckpoint_RowAndHighWaterCommitTogether`
   (full and incremental writer) and `TestAcceptLoss_ResealRowAndHighWaterCommitTogether`
-  (accept-loss re-seal), both `internal/core`, SQLite and PostgreSQL, red before their fix.
+  (accept-loss re-seal), both `internal/core`, SQLite and PostgreSQL, red before their fix. A
+  re-seal row above a stale mark left by an older binary reads not sealed and the re-run
+  completes it: `TestAcceptLoss_LegacyResealRowWithoutMarkResumes` (KEY-RESTORE-TAILS-3).
   Not covered: the witness file and the RFC 3161 receipt live outside the database and are
   written after the commit (best-effort); the key transition
   re-signs the mark alone (`resignCarriedHighWater`, one compare-and-set, no checkpoint row)

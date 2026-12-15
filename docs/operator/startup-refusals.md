@@ -1081,6 +1081,29 @@ then run it again; run it with `--dry-run` first to see what it would delete. De
 backups only once the server has started with the new provider. **In place:** stop first.
 [key-rotation-runbook.md](key-rotation-runbook.md#interrupted-rotate-kek-or-migrate-provider).
 
+### `admin restore --force` while the key directory is in use
+
+Output of `TestAdminRestore_Force_RefusedWhileKeyLockHeld` (`server/admin`; SQLite, another
+process holding `dek.lock`, `admin restore --force`). Against a live server `--force` first
+prints the database-lock `WARNING:` line shown in the previous entries, then:
+
+```
+Error: refusing to restore: another process already holds the DEK lock (a live server, or a concurrent rotation) at <datadir>/keys/dek.lock: resource temporarily unavailable — a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry
+```
+
+**Match:** `a live server or an in-progress key operation is using this key directory`
+
+**Cause.** `admin restore` takes the key-directory lock after the database lock and holds it
+until its journal is written, so no key writer (`admin init`, `encryption init`,
+`auth-encryption enable`) can create a DEK or salt beside the key set it is about to install.
+A live server holds that lock for its whole lifetime, and a rotation or other key operation
+while it runs. `--force` only goes past the database lock, never this one. Nothing was
+changed; at most an empty `dek.lock` (and the key directory, if it did not exist) is left, as
+every key command leaves. **Fix.** Stop the server (`lsof <datadir>/keys/dek.lock` names the
+holder) or let the other key operation finish, then run the restore again. Not taken with
+encryption disabled or `storage.encryption.key_dir_lock: database`. **In place:** stop first.
+[restore-failure-modes.md](restore-failure-modes.md).
+
 ### `key-secret`: where the key material may go
 
 `admin encryption key-secret generate` and `export` write a Kubernetes Secret manifest that

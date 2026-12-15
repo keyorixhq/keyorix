@@ -12,4 +12,5 @@
   refused, and `admin restore --force` is refused while a live server or another key operation
   holds the key directory, as the key writers already were. The refused writer leaves no file
   behind, so the restore completes. A restore refused before it writes
-  anything still leaves the target unchanged.
+  anything leaves the target unchanged except for an empty `dek.lock` (and the key directory
+  holding it, if the restore created it), as every other key command leaves.

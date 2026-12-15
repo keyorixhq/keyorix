@@ -125,35 +125,6 @@ func restoreOntoEmptyKeysDirFixture(t *testing.T) (string, map[string][]byte) {
 	return keysDir, origKeys
 }
 
-// A restore refused before its journal leaves the target as it found it: the
-// key directories and the lock file taking the key lock created are removed.
-//
-// A cleanup guard for restoreKeyLock.Abandon, not a regression guard against
-// an older main: a restore before KEY-EPOCH-TAILS-1 took no key lock and
-// created no key directory, so it passes there too. Its red is against an
-// Abandon that releases without removing:
-// TestAdminRestore_RefusedBeforeJournal_CleanupGuardRedWithoutAbandonRemoval.
-func TestAdminRestore_RefusedBeforeJournal_RemovesWhatTheKeyLockCreated(t *testing.T) {
-	top := refusedRestoreKeyDirTop(t)
-	_, serr := os.Lstat(top)
-	require.ErrorIs(t, serr, os.ErrNotExist, "the refused restore left the key directory it created")
-}
-
-// The mutant of the guard above: with Abandon's removal turned into a no-op
-// the key directory the lock created stays, which is exactly what the guard's
-// assertion refuses.
-func TestAdminRestore_RefusedBeforeJournal_CleanupGuardRedWithoutAbandonRemoval(t *testing.T) {
-	orig := removeAbandonedKeyPath
-	removeAbandonedKeyPath = func(string) error { return nil }
-	t.Cleanup(func() { removeAbandonedKeyPath = orig })
-
-	top := refusedRestoreKeyDirTop(t)
-	_, serr := os.Lstat(top)
-	require.NoError(t, serr, "without Abandon's removal the refused restore must leave the key directory, or the cleanup guard proves nothing")
-	_, serr = os.Lstat(filepath.Join(top, "keys", "dek.lock"))
-	require.NoError(t, serr, "without Abandon's removal the refused restore must leave the lock file it created")
-}
-
 // refusedRestoreKeyDirTop runs a restore of a missing archive into a target
 // whose key directory (<dir>/vol/keys) does not exist yet, and returns <dir>/vol.
 func refusedRestoreKeyDirTop(t *testing.T) string {
