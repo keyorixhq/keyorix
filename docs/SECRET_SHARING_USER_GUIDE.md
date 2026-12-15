@@ -206,6 +206,34 @@ curl -X GET "https://api.keyorix.com/api/v1/secrets/123/shares" \
   -H "Authorization: Bearer your-token"
 ```
 
+Only the secret's owner can list its shares (the owner must still be a member of
+the secret's project); anyone else, even with `secrets.read` on the project, gets
+`403 Not authorized to view this secret's shares`. A secret that does not exist, or
+has expired, is `404 Secret not found` for every caller. The list is not paged and
+leaves out shares whose expiry has passed. The share records use snake_case keys,
+and `expires_at` is absent for a permanent share:
+
+```json
+{
+  "success": true,
+  "data": {
+    "shares": [
+      {
+        "id": 456,
+        "secret_id": 123,
+        "owner_id": 7,
+        "recipient_id": 9,
+        "is_group": false,
+        "permission": "read",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "created_at": "2026-12-01T10:00:00Z",
+        "updated_at": "2026-12-01T10:00:00Z"
+      }
+    ]
+  }
+}
+```
+
 #### List All Your Shares
 ```bash
 curl -X GET "https://api.keyorix.com/api/v1/shares" \
@@ -213,9 +241,42 @@ curl -X GET "https://api.keyorix.com/api/v1/shares" \
 ```
 
 This lists the shares you received and the shares you own, 20 per page; add
-`?page=2&pageSize=50` for other pages (up to 200 per page). It needs `secrets.read` at
-the global scope; without it, list the shares you created with
-`GET /api/v1/shares/owned`.
+`?page=2&pageSize=50` for other pages (up to 200 per page), `?secretId=123` for one
+secret and `?recipientType=user` or `group` for one kind of recipient (a value that
+is not a number or not `user`/`group` is ignored, not rejected). It needs
+`secrets.read` at the global scope; without it, list the shares you created with
+`GET /api/v1/shares/owned`. Here the keys are camelCase, and `secretName`,
+`projectId` and `projectName` are left out for a secret you cannot read:
+
+```json
+{
+  "success": true,
+  "data": {
+    "data": [
+      {
+        "id": 456,
+        "secretId": 123,
+        "recipientType": "user",
+        "recipientId": 9,
+        "recipientName": "alice",
+        "permission": "read",
+        "createdAt": "2026-12-01T10:00:00Z",
+        "createdBy": "bob",
+        "secretName": "db-password",
+        "projectId": 2,
+        "projectName": "payments"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 1
+  }
+}
+```
+
+A list over 10000 shares is refused with `422 ShareListOverCap` instead of being cut
+short.
 
 ### Updating Permissions
 
@@ -227,6 +288,12 @@ curl -X PUT "https://api.keyorix.com/api/v1/shares/456" \
   -d '{"permission": "write"}'
 ```
 
+The body always needs `permission` (`read` or `write`). Add `"expires_at":
+"2027-01-01T00:00:00Z"` to set or change the expiry (it must be in the future), or
+`"clear_expiry": true` to make the share permanent; with neither, the current expiry
+is kept. Only the owner can update a share, and a share that has already expired
+cannot be updated: revoke it and share again.
+
 ### Revoking Access
 
 #### Remove Specific User Access
@@ -234,6 +301,8 @@ curl -X PUT "https://api.keyorix.com/api/v1/shares/456" \
 curl -X DELETE "https://api.keyorix.com/api/v1/shares/456" \
   -H "Authorization: Bearer your-token"
 ```
+
+A successful revoke answers `204 No Content` with no body.
 
 ## Group Sharing
 
@@ -407,20 +476,19 @@ curl -X DELETE "https://api.keyorix.com/api/v1/secrets/123/self-share" \
 3. Confirm the secret still exists
 4. Contact the secret owner
 
-#### "Share Already Exists" Errors
-**Problem**: Cannot create a share that already exists
-**Solutions**:
-1. Check existing shares for the secret
-2. Update the existing share instead of creating new one
-3. Verify recipient information is correct
+#### Sharing Again With the Same Recipient
+**Behaviour**: Sharing a secret with someone who already has a live share does not
+fail. The API (`POST /api/v1/secrets/{id}/share`) answers `201` and updates the
+existing share to the permission and expiry you sent; there is no "already exists"
+error and no `409`. To see what is there first, list the secret's shares (owner only).
 
-#### "User Not Found" Errors
-**Problem**: Cannot share with specified user
+#### "The recipient is not a member of this secret's project" Errors
+**Problem**: Cannot share with the specified user (the API answers `403`; an unknown
+or removed user gets the same answer)
 **Solutions**:
-1. Verify the username is correct
+1. Verify the user ID is correct (the API takes `recipient_id`, not a username)
 2. Check if the user account is active
-3. Ensure the user has access to the system
-4. Try using user ID instead of username
+3. Add the user to the secret's project first, then share
 
 ### Performance Issues
 
