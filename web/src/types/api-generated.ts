@@ -3302,7 +3302,7 @@ export interface paths {
         };
         /**
          * List the shares the caller received and owns
-         * @description One page of the shares the caller received and the shares the caller owns. Requires secrets.read at the global scope; a caller without it uses GET /api/v1/shares/owned. An unreadable secretId or an unknown recipientType is ignored. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated).
+         * @description One page of the shares the caller received and the shares the caller owns. Requires secrets.read at the global scope; a caller without it uses GET /api/v1/shares/owned. A secretId that is not a number or an unknown recipientType is ignored (the filter is not applied; it is never a 400); a secretId that is a number but matches no listed share returns an empty page. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated). 403 is the missing global secrets.read, or ProjectMFARequired when a listed secret's project requires MFA and the session has none. There is no 404: an unknown secret is an empty page. A read: at most one share_access_elevated audit event per call (action shares.list), only when a share made a listed secret name readable.
          */
         get: operations["listShares"];
         put?: never;
@@ -3322,7 +3322,7 @@ export interface paths {
         };
         /**
          * List the shares the caller created, in projects they are a member of
-         * @description The owner-scoped share list behind the Sharing Management page for a caller without global secrets.read (GET /api/v1/shares needs it). Returns only shares the caller created, and only on secrets in projects the caller is a member of now: after removal from a project its shares stop being listed (they are not revoked). Received shares are not listed, and holding global secrets.read does not add anyone else's shares. Requires secrets.read at the global scope or at one or more project scopes; machine identities are refused. Every refusal is the same 403 with a fixed reason. Same filters, paging and shape as GET /api/v1/shares. A read: no audit event, like GET /api/v1/shares. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated); pagination in core is a follow-up.
+         * @description The owner-scoped share list behind the Sharing Management page for a caller without global secrets.read (GET /api/v1/shares needs it). Returns only shares the caller created, and only on secrets in projects the caller is a member of now: after removal from a project its shares stop being listed (they are not revoked). Received shares are not listed, and holding global secrets.read does not add anyone else's shares. Requires secrets.read at the global scope or at one or more project scopes; machine identities are refused. Every refusal is the same 403 with a fixed reason. Same filters, paging and shape as GET /api/v1/shares. A read: at most one share_access_elevated audit event per call (action shares.list), only when a share made a listed secret name readable, like GET /api/v1/shares. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated); pagination in core is a follow-up. The 403 is also the answer when a listed secret's project requires MFA and the session has none (error ProjectMFARequired).
          */
         get: operations["listOwnedShares"];
         put?: never;
@@ -5530,6 +5530,46 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        /** @description One page of share views (core.ShareView, camelCase keys), the 200 body of GET /api/v1/shares and GET /api/v1/shares/owned. */
+        ShareViewPage: {
+            success: boolean;
+            data: {
+                data: {
+                    /** Format: uint32 */
+                    id: number;
+                    /** Format: uint32 */
+                    secretId: number;
+                    /** @enum {string} */
+                    recipientType: "user" | "group";
+                    /** Format: uint32 */
+                    recipientId: number;
+                    recipientName: string;
+                    permission: string;
+                    /**
+                     * Format: date-time
+                     * @description Absent for a permanent share.
+                     */
+                    expiresAt?: string;
+                    /** Format: date-time */
+                    createdAt: string;
+                    /** @description Username of the share's creator (always the caller here). */
+                    createdBy: string;
+                    /** @description The secret's name. Absent when the caller may not read the secret (#3153). */
+                    secretName?: string;
+                    /**
+                     * Format: uint32
+                     * @description The secret's project. Absent with secretName.
+                     */
+                    projectId?: number;
+                    /** @description The secret's project name. Absent with secretName. */
+                    projectName?: string;
+                }[];
+                total: number;
+                page: number;
+                pageSize: number;
+                totalPages: number;
+            };
         };
         /** @description A secret or folder node (internal/storage/models.SecretNode), metadata only -- never a value. Wire keys are snake_case, via the handler-level secretNodeWire type (server/http/handlers/secrets_wire.go) -- fixed from the previous bare-Go-field-name leak (ADR-108 PR 4/5) as part of the API-hygiene casing campaign. */
         Secret: {
@@ -12640,7 +12680,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ShareViewPage"];
+                };
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
@@ -12667,45 +12709,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        success: boolean;
-                        data: {
-                            data: {
-                                /** Format: uint32 */
-                                id: number;
-                                /** Format: uint32 */
-                                secretId: number;
-                                /** @enum {string} */
-                                recipientType: "user" | "group";
-                                /** Format: uint32 */
-                                recipientId: number;
-                                recipientName: string;
-                                permission: string;
-                                /**
-                                 * Format: date-time
-                                 * @description Absent for a permanent share.
-                                 */
-                                expiresAt?: string;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** @description Username of the share's creator (always the caller here). */
-                                createdBy: string;
-                                /** @description The secret's name. Absent when the caller may not read the secret (#3153). */
-                                secretName?: string;
-                                /**
-                                 * Format: uint32
-                                 * @description The secret's project. Absent with secretName.
-                                 */
-                                projectId?: number;
-                                /** @description The secret's project name. Absent with secretName. */
-                                projectName?: string;
-                            }[];
-                            total: number;
-                            page: number;
-                            pageSize: number;
-                            totalPages: number;
-                        };
-                    };
+                    "application/json": components["schemas"]["ShareViewPage"];
                 };
             };
             401: components["responses"]["Error"];
