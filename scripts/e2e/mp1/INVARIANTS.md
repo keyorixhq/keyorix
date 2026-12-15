@@ -14,9 +14,16 @@ No CI job runs this package with `-tags e2e` against Postgres: every guard
 below holds only for manual runs (`KEYORIX_TEST_PG_DSN=... go test -tags e2e
 -p 1 -parallel 1 ./scripts/e2e/mp1/`).
 
-Live fuzzing needs `-parallel 1` (or a small value): each fuzz worker process
-boots its own 3-replica cluster, and the default worker count (GOMAXPROCS)
-exhausts the connection slots of a shared Postgres (SQLSTATE 53300).
+Live fuzzing needs a small `-parallel`: each fuzz worker process boots its own
+3-replica cluster of 51 Postgres connections (pools are capped by the harness),
+and the default worker count (GOMAXPROCS) exhausts the connection slots of a
+shared Postgres (SQLSTATE 53300). The fuzz coordinator refuses a `-parallel`
+that does not fit the usable slots (`max_connections` minus the reserved ones;
+sessions of other users of the server are not counted) and names the largest one
+that does. A typed
+transient 503 the server answers before the handler runs (`authentication` /
+`authorization temporarily unavailable, please retry`, `Retry-After`) is retried
+by the REST helper; any other 5xx, and one that outlasts the retries, still fails.
 
 New invariants go in `INVARIANTS.d/INV-MPRACE-<slug>.md` (one per file); see
 `docs/invariants-fragments.md`.
