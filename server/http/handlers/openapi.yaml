@@ -4827,7 +4827,7 @@ paths:
       operationId: listSecretShares
       security: [{bearerAuth: []}]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: integer, format: uint32}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
       responses:
         '200':
           description: Envelope `{success, data}`. `data.shares` is the share records array (empty when there are none).

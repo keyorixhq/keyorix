@@ -880,7 +880,7 @@ type ClientInterface interface {
 	ShareSecret(ctx context.Context, id int, body ShareSecretJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSecretShares request
-	ListSecretShares(ctx context.Context, id uint32, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListSecretShares(ctx context.Context, id int, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SuspendSecretWithBody request with any body
 	SuspendSecretWithBody(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4482,7 +4482,7 @@ func (c *Client) ShareSecret(ctx context.Context, id int, body ShareSecretJSONRe
 	return c.Client.Do(req)
 }
 
-func (c *Client) ListSecretShares(ctx context.Context, id uint32, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) ListSecretShares(ctx context.Context, id int, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListSecretSharesRequest(c.Server, id)
 	if err != nil {
 		return nil, err
@@ -14609,7 +14609,7 @@ func NewShareSecretRequestWithBody(server string, id int, contentType string, bo
 }
 
 // NewListSecretSharesRequest generates requests for ListSecretShares
-func NewListSecretSharesRequest(server string, id uint32) (*http.Request, error) {
+func NewListSecretSharesRequest(server string, id int) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -17074,7 +17074,7 @@ type ClientWithResponsesInterface interface {
 	ShareSecretWithResponse(ctx context.Context, id int, body ShareSecretJSONRequestBody, reqEditors ...RequestEditorFn) (*ShareSecretResponse, error)
 
 	// ListSecretSharesWithResponse request
-	ListSecretSharesWithResponse(ctx context.Context, id uint32, reqEditors ...RequestEditorFn) (*ListSecretSharesResponse, error)
+	ListSecretSharesWithResponse(ctx context.Context, id int, reqEditors ...RequestEditorFn) (*ListSecretSharesResponse, error)
 
 	// SuspendSecretWithBodyWithResponse request with any body
 	SuspendSecretWithBodyWithResponse(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SuspendSecretResponse, error)
@@ -26600,7 +26600,7 @@ func (c *ClientWithResponses) ShareSecretWithResponse(ctx context.Context, id in
 }
 
 // ListSecretSharesWithResponse request returning *ListSecretSharesResponse
-func (c *ClientWithResponses) ListSecretSharesWithResponse(ctx context.Context, id uint32, reqEditors ...RequestEditorFn) (*ListSecretSharesResponse, error) {
+func (c *ClientWithResponses) ListSecretSharesWithResponse(ctx context.Context, id int, reqEditors ...RequestEditorFn) (*ListSecretSharesResponse, error) {
 	rsp, err := c.ListSecretShares(ctx, id, reqEditors...)
 	if err != nil {
 		return nil, err
