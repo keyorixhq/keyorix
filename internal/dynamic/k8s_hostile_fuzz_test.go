@@ -101,7 +101,7 @@ func FuzzK8sTokenRequestHostileAPI(f *testing.F) {
 		{Route: 0, Redir: 2}, {Route: 1, Redir: 1}, {Route: 0, Redir: 5},
 		{Route: 0, Fault: 7}, {Route: 0, Fault: 2}, {Route: 0, Enc: 2},
 		{Route: 2, Status: 10}, {Route: 2, Redir: 3},
-		{Route: 2, Status: 12}, // secret DELETE -> 404 with a Status-Success body (not NotFound)
+		{Route: 2, Status: 13}, // secret DELETE -> 404 with a Status-Success body (not NotFound)
 	} {
 		f.Add(hostile.Encode(p))
 	}
