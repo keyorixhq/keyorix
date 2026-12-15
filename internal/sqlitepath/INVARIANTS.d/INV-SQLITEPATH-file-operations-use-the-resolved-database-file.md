@@ -14,6 +14,10 @@
   `TestPreflightBackupFreeSpace_RefusesUnderAnyPathSpelling`, `TestWitnessPathForDatabase_FollowsTheFileTheServerOpens`,
   `TestDir_*` (restorejournal) and `TestValidateFilePermissions_JudgesTheFileTheServerOpens`.
   The guard does not follow a path handed to another function as a parameter, and does not
-  check directory derivations; those stay with the per-site tests. Not yet covered:
-  `admin restore` (`file:` URI without `?`), `recovery_sheet.go`/`boot_private_ca.go`/`tls_stepup.go`
-  data-directory lists.
+  check directory derivations; those stay with the per-site tests, which include
+  `admin restore` (`TestAdminRestore_SQLite_FileURIPath_*`,
+  `TestAdminRestore_LoadedFileURIRefusesRollbackPastTheWitness`) and the data-directory lists of
+  `recovery_sheet.go`, `boot_private_ca.go` and `tls_stepup.go`
+  (`TestRecoverySheetDataDirs_FileURIDatabasePathProtectsTheRealDirectory`,
+  `TestServerDataDirs_FileURIDatabasePathNamesTheRealDirectory`,
+  `TestTLSDataDirs_FileURIDatabasePathNamesTheRealDirectory`).

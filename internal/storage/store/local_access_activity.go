@@ -26,7 +26,7 @@ import (
 // never matched it in practice.
 //
 // "secret.created" / "secret.updated" / "secret.rotated" (LogSecretCreatedWithProject
-// / LogSecretUpdatedWithProject / LogSecretRotatedWithProject, internal/core/audit.go)
+// / LogSecretUpdated / LogSecretRotatedWithProject, internal/core/audit.go)
 // are also included (#424): a plain secrets.write-tier grant (create/update/rotate,
 // no read) exists to enable exactly these actions — e.g. a CI/CD pipeline operator
 // or a secret-provisioning admin who writes secrets but never reads their values
