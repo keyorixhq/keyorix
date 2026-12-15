@@ -19,6 +19,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/server/middleware"
 	"github.com/keyorixhq/keyorix/server/validation"
 )
 
@@ -62,11 +63,13 @@ func (h *SecretHandler) sendError(w http.ResponseWriter, errorType, message stri
 }
 
 // secretNotFoundReason is the stable machine-readable marker (details.reason) of the 404
-// that means "this secret does not exist (for you)". The k8s-sync agent reads a 404 as
-// "the secret is gone" ONLY with this reason (INV-KSYNC-gone-only-on-server-reason); the
-// router's generic 404 and every other 404 carry none. Additive: error, message and code
+// that means "this secret does not exist (for you)". The k8s-sync agent and the operator
+// read a 404 as "the secret is gone" ONLY with this reason (INV-KSYNC- and
+// INV-KOP-gone-only-on-server-reason); the router's generic 404 and every other 404 carry
+// none. The by-ref route's 404 comes from the scope gate (middleware), hence the shared
+// constant. Additive: error, message and code
 // keep their values.
-const secretNotFoundReason = "secret_not_found"
+const secretNotFoundReason = middleware.SecretNotFoundReason
 
 // sendSecretNotFound answers the 404 for a secret that does not exist (for the caller)
 // on GET /secrets/by-name and GET /secrets/{id}, with details.reason = secretNotFoundReason.

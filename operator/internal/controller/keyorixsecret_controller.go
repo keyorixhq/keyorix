@@ -408,7 +408,8 @@ func (r *KeyorixSecretReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		logger.Error(err, "failed to assemble secret data")
 		switch {
 		case errors.Is(err, keyorix.ErrSecretGone):
-			// The upstream Keyorix server AFFIRMATIVELY reported (404/403) that a
+			// The upstream Keyorix server AFFIRMATIVELY reported (403, or a 404 with the server's
+			// secret_not_found reason; INV-KOP-gone-only-on-server-reason) that a
 			// referenced secret no longer exists or is no longer accessible — as
 			// opposed to a transient failure (network error, timeout, 5xx) where the
 			// target Secret must be left untouched. Without this, a revoked/deleted
@@ -1008,7 +1009,7 @@ func (r *KeyorixSecretReconciler) failSuspected(ctx context.Context, ks *secrets
 }
 
 // failGone is fail's counterpart for a confirmed access-cut upstream failure (#428): it
-// records a distinct reason ("UpstreamSecretGone" for a confirmed-gone 404/403 — see the
+// records a distinct reason ("UpstreamSecretGone" for a confirmed-gone 403 / reasoned 404 — see the
 // ErrSecretGone handling in Reconcile) so the CR's status makes the outcome visible and explicable, rather than
 // looking like an ordinary transient sync failure.
 //
@@ -1038,7 +1039,7 @@ func (r *KeyorixSecretReconciler) failGone(ctx context.Context, ks *secretsv1alp
 }
 
 // wipeTargetSecret deletes the target Secret when the upstream Keyorix reference has
-// been confirmed gone (404/403 — see the ErrSecretGone handling in Reconcile; a 401 never
+// been confirmed gone (403 / reasoned 404 — see the ErrSecretGone handling in Reconcile; a 401 never
 // wipes, see failAuth) or when a retarget
 // (spec.target.name change) has orphaned the Secret previously materialised under an
 // old name. Only a Secret this operator actually manages AND that THIS CR controls is

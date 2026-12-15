@@ -22064,7 +22064,7 @@ type GetSecretValueByRefResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON403 *Error
-	JSON404 *Error
+	JSON404 *SecretNotFound
 	JSON409 *SecretReadRefused
 	JSON503 *AuthorizeUnavailable
 }
@@ -35388,7 +35388,7 @@ func ParseGetSecretValueByRefResponse(rsp *http.Response) (*GetSecretValueByRefR
 		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest Error
+		var dest SecretNotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
