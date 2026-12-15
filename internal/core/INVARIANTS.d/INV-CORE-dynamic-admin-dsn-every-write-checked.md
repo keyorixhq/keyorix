@@ -10,9 +10,9 @@
   `tlsInsecure=true` DSN, is refused unless the operator allowed insecure transport, #4374,
   N1-T04; no soft period on save; a stored redis/mongodb one gets no soft period at issue either;
   a redis `redis://` or mongodb DSN without TLS is refused the same way, as a validation error
-  whose text names the option and the fix but no host, DSN-SAVE-TAILS-2), a postgres/mysql DSN
-  that names no host (`dsn.CheckNamesHost`, checked before the transport policy: a unix socket
-  path counts as a host, DSN-SAVE-TAILS-2); the API client gets both refusals' own text, HTTP 400
+  whose text names the option and the fix but no host, DSN-SAVE-TAILS-2), a postgres/mysql/redis/mongodb
+  DSN that names no host (`dsn.CheckNamesHost`, checked before the transport policy: a unix socket
+  path counts as a host, DSN-SAVE-TAILS-2, redis and mongodb DSN-SAVE-TAILS-1); the API client gets both refusals' own text, HTTP 400
   (`server/http/handlers` `TestDynamic_CreateConfig_SaveRefusalReachesClient`,
   `TestDynamic_UpdateAdminDSN_SaveRefusalReachesClient`); it stores the DSN only encrypted, bound to the config's
   (id, project, environment), through the column-scoped `SetDynamicSecretConfigAdminDSN`; and
@@ -43,7 +43,8 @@
   `TestCheckLocalFileOptions_MySQLCompress` for the empty host and mysql compress. Configs
   stored before a check existed are logged once per config at startup
   (`TestDynamicSecrets_LogStoredAdminDSNRefusals`; plaintext and hostless ones:
-  `TestDynamicSecrets_StartupScan_ListsStoredPlaintextAndHostless`). The transport check asks the engine (`ports.DynamicAdminDSNTransportInspector`); an
+  `TestDynamicSecrets_StartupScan_ListsStoredPlaintextAndHostless`,
+  `TestDynamicSecrets_StartupScan_ListsStoredHostlessNoSQL`). The transport check asks the engine (`ports.DynamicAdminDSNTransportInspector`); an
   engine that does not implement it is not checked (`TestNew_SQLEnginesCarryTheTransportPolicy`
   in internal/dynamic pins that the real postgres/mysql engines do).
   **Not covered**: a lease issued between the target check and the write; a third writer of
