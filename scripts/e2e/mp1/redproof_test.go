@@ -5,8 +5,10 @@ package mp1
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -288,4 +290,105 @@ func TestRedProof_RevokedPATLive(t *testing.T) {
 		time.Sleep(1 * time.Second)
 	}
 	t.Logf("never-revoked PAT stayed accepted on all %d replicas across %s — the revoke oracle's 401 is attributable to the revoke", n, validTokenTTL)
+}
+
+// transientBody is the body server/middleware/auth.go serviceUnavailableResponse
+// wrote in the failing run (the response seen under 53300 pool exhaustion).
+const transientBody = `{"code":503,"error":"ServiceUnavailable","message":"authentication temporarily unavailable, please retry"}`
+
+// TestRedProof_Transient503: only the typed pre-handler refusal (exact error,
+// code, message, Retry-After present) is retried; every other 503 stays a
+// finding. Green = the captured body is accepted. Red = each near miss is
+// refused, so the retry cannot mask a handler-level 503 or an untyped one.
+func TestRedProof_Transient503(t *testing.T) {
+	const authz = `{"code":503,"error":"ServiceUnavailable","message":"authorization temporarily unavailable, please retry"}`
+	if !isTransientRefusal503(503, "2", []byte(transientBody)) || !isTransientRefusal503(503, "2", []byte(authz)) {
+		t.Fatal("green case misfired: the typed pre-handler 503 was not recognised as transient")
+	}
+	for name, c := range map[string]struct {
+		status int
+		retry  string
+		body   string
+	}{
+		"no Retry-After":     {503, "", transientBody},
+		"status 500":         {500, "2", transientBody},
+		"untyped body":       {503, "2", `{"error":"x"}`},
+		"audit_unavailable":  {503, "5", `{"code":503,"error":"audit_unavailable","message":"authentication temporarily unavailable, please retry"}`},
+		"storage_unavail":    {503, "5", `{"code":503,"error":"storage_unavailable","message":"x"}`},
+		"other message":      {503, "2", `{"code":503,"error":"ServiceUnavailable","message":"The service is temporarily busy. Please retry shortly."}`},
+		"not json":           {503, "2", `service unavailable`},
+		"wrong code in body": {503, "2", `{"code":500,"error":"ServiceUnavailable","message":"authentication temporarily unavailable, please retry"}`},
+	} {
+		if isTransientRefusal503(c.status, c.retry, []byte(c.body)) {
+			t.Fatalf("RED PROOF FAILED: %q was treated as transient — the oracle would hide it", name)
+		}
+	}
+	t.Log("transient-503 classifier: green on the typed pre-handler refusal, red on every near miss")
+}
+
+// TestRedProof_Transient503Retry drives restTokErr against a stub: a run of
+// typed 503s ends in the real answer (retried), an untyped 503 is returned at
+// once (one request, not retried), and a typed 503 that never clears exhausts the
+// budget and is returned so the oracle still reports it.
+func TestRedProof_Transient503Retry(t *testing.T) {
+	var hits atomic.Int64
+	mode := atomic.Value{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		switch mode.Load().(string) {
+		case "typed-then-ok":
+			if n <= 3 {
+				w.Header().Set("Retry-After", "2")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(transientBody))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{}}`))
+		case "untyped":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"boom"}`))
+		case "always-typed":
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(transientBody))
+		}
+	}))
+	defer srv.Close()
+	c := &Cluster{}
+	s := &harness.Server{BaseURL: srv.URL}
+
+	mode.Store("typed-then-ok")
+	env, err := c.restTokErr(s, "", http.MethodPut, "/x", map[string]string{"value": "v"})
+	if err != nil || env.StatusCode != http.StatusOK || hits.Load() != 4 {
+		t.Fatalf("typed 503 x3 then 200: got status %d err %v after %d requests, want 200 after 4", env.StatusCode, err, hits.Load())
+	}
+
+	hits.Store(0)
+	mode.Store("untyped")
+	env, _ = c.restTokErr(s, "", http.MethodPut, "/x", nil)
+	if env.StatusCode != http.StatusServiceUnavailable || hits.Load() != 1 {
+		t.Fatalf("RED PROOF FAILED: an untyped 503 was retried or swallowed: status %d after %d requests, want 503 after 1", env.StatusCode, hits.Load())
+	}
+
+	hits.Store(0)
+	mode.Store("always-typed")
+	env, _ = c.restTokErr(s, "", http.MethodPut, "/x", nil)
+	if env.StatusCode != http.StatusServiceUnavailable || hits.Load() != transient503Attempts {
+		t.Fatalf("RED PROOF FAILED: a persistent typed 503 must surface after %d attempts: status %d after %d requests", transient503Attempts, env.StatusCode, hits.Load())
+	}
+}
+
+// TestRedProof_FuzzWorkersFit: the capacity decision must refuse a -parallel
+// whose clusters exceed the free slots (red: the failing 6 workers on 197
+// usable slots) and accept one that fits (green: 3 workers).
+func TestRedProof_FuzzWorkersFit(t *testing.T) {
+	if fits, _ := fuzzWorkersFit(3, 200, 3); !fits {
+		t.Fatal("green case misfired: 3 workers (153 slots) refused on 197 usable slots")
+	}
+	if fits, most := fuzzWorkersFit(6, 200, 3); fits || most != 3 {
+		t.Fatalf("RED PROOF FAILED: 6 workers (306 slots) accepted on 197 usable slots, or the advised maximum is wrong (fits=%v most=%d, want false/3)", fits, most)
+	}
+	if fits, most := fuzzWorkersFit(1, 10, 3); fits || most != 0 {
+		t.Fatalf("RED PROOF FAILED: 7 usable slots must refuse even one worker (fits=%v most=%d)", fits, most)
+	}
 }

@@ -3,15 +3,20 @@
 package mp1
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/keyorixhq/keyorix/scripts/e2e/harness"
 )
@@ -29,6 +34,10 @@ func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
 // The post-run scan covers the log output written after the last in-run scan
 // (see the canary bookkeeping below); any hit or unreadable log fails the run.
 func TestMain(m *testing.M) {
+	if msg := fuzzCapacityPreflight(); msg != "" {
+		fmt.Println(msg)
+		os.Exit(2)
+	}
 	code := m.Run()
 	if clusters := clustersSnapshot(); len(clusters) > 0 {
 		var problems []string
@@ -86,6 +95,13 @@ func getSharedCluster(t *testing.T) *Cluster {
 		sharedCluster = StartCluster(t, sharedReplicaCount, "")
 	})
 	if sharedCluster == nil {
+		if sharedErr == "" {
+			// StartCluster failed with t.Fatalf (runtime.Goexit: no panic to recover), so
+			// no message was kept. Each fuzz worker boots its own cluster of ~51 Postgres
+			// slots (replicaPoolYAML); SQLSTATE 53300 in the first iteration's log means
+			// workers x 51 exceeds max_connections: lower -parallel.
+			sharedErr = "its start failed in an earlier iteration (see that log); with many fuzz workers check for SQLSTATE 53300 and lower -parallel (about 51 Postgres slots per worker)"
+		}
 		t.Fatalf("shared cluster unavailable: %s", sharedErr)
 	}
 	return sharedCluster
@@ -416,4 +432,46 @@ func keys(m map[string]struct{}) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// fuzzCapacityPreflight refuses, in the fuzz coordinator only, a -parallel that
+// cannot fit the Postgres server: every worker boots its own cluster
+// (clusterSlots connections), and pools that hold the slots never free them, so
+// the overflow surfaced as typed 503s and failed cluster starts (SQLSTATE 53300)
+// in the middle of a run. It returns "" when the run may proceed. A server it
+// cannot query is not a reason to refuse: the real error surfaces on the first
+// boot.
+func fuzzCapacityPreflight() string {
+	dsn := os.Getenv("KEYORIX_TEST_PG_DSN")
+	if dsn == "" {
+		return ""
+	}
+	if !flag.Parsed() {
+		flag.Parse()
+	}
+	fz, par, wk := flag.Lookup("test.fuzz"), flag.Lookup("test.parallel"), flag.Lookup("test.fuzzworker")
+	if fz == nil || par == nil || fz.Value.String() == "" || (wk != nil && wk.Value.String() == "true") {
+		return "" // not fuzzing, or this is a worker (the coordinator already checked)
+	}
+	workers, err := strconv.Atoi(par.Value.String())
+	if err != nil || workers < 1 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close(ctx) //nolint:errcheck
+	var maxConns, reserved int
+	if err := conn.QueryRow(ctx, `SELECT current_setting('max_connections')::int,
+		current_setting('superuser_reserved_connections')::int`).Scan(&maxConns, &reserved); err != nil {
+		return ""
+	}
+	if fits, most := fuzzWorkersFit(workers, maxConns, reserved); !fits {
+		return fmt.Sprintf("FAIL: -parallel %d needs %d Postgres connections (%d per worker: %d replicas x %d) but the server has %d usable (max_connections %d, reserved %d); run with -parallel %d or fewer (leave room for other users of the server) or raise max_connections",
+			workers, workers*clusterSlots, clusterSlots, sharedReplicaCount, replicaSlots, max(maxConns-reserved, 0), maxConns, reserved, most)
+	}
+	return ""
 }

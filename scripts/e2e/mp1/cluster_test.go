@@ -114,6 +114,35 @@ func (tg pgTarget) storageYAML(dbName string) string {
 		tg.Host, tg.Port, dbName, tg.User, tg.SSLMode)
 }
 
+// replicaPoolYAML caps each replica's connection pools. The defaults are 45
+// connections per replica (docs/SIZING.md), so one 3-replica cluster takes 135 of a
+// stock Postgres's 97 slots; several fuzz workers each boot their own cluster, and
+// the server answers the typed transient 503 (isTransientRefusal503) once Postgres
+// refuses connections with SQLSTATE 53300. 4 + 12 (lock pools, not configurable)
+// + 1 = 17 per replica keeps one cluster at 51. The lower cap only makes requests
+// queue for a connection; it does not change what an oracle checks.
+const replicaPoolYAML = "    max_open_conns: 4\n    native_read_pool_max: 1\n"
+
+// replicaSlots is the Postgres connections one replica can hold under
+// replicaPoolYAML: max_open_conns 4 + the lock pools (12, not configurable,
+// docs/SIZING.md) + native_read_pool_max 1. A fuzz worker boots one cluster of
+// sharedReplicaCount replicas, so it holds clusterSlots.
+const (
+	replicaSlots = 4 + 12 + 1
+	clusterSlots = sharedReplicaCount * replicaSlots
+)
+
+// fuzzWorkersFit is the pure capacity decision behind fuzzCapacityPreflight:
+// whether workers clusters fit in the usable slots (max_connections minus the
+// superuser-reserved ones), and how many would. It does not count sessions of
+// other users of a shared server (that needs a server-wide pg_stat_activity read,
+// which TestSharedDatabaseActivityGuard forbids here): headroom for them is the
+// caller's to leave, and what slips through is the typed 503 the REST helper retries.
+func fuzzWorkersFit(workers, maxConns, reserved int) (fits bool, maxWorkers int) {
+	free := max(maxConns-reserved, 0)
+	return workers*clusterSlots <= free, free / clusterSlots
+}
+
 // mp1DBCounter makes every created database name unique within this process.
 var mp1DBCounter atomic.Int64
 
@@ -233,8 +262,8 @@ func (c *Cluster) Replica(i int) *harness.Server { return c.Replicas[i%len(c.Rep
 // config. anomalySchedule (e.g. "2s") drives the scheduler-singleton oracle
 // without waiting out the 1h default; pass "" to leave anomaly at its default.
 func (c *Cluster) configExtra(anomalySchedule string) string {
-	block := fmt.Sprintf("storage:\n  type: postgres\n  database:\n%s  encryption:\n    enabled: true\n    dek_path: keys/dek.key\n    salt_path: keys/kek.salt\n",
-		c.Target.storageYAML(c.DBName))
+	block := fmt.Sprintf("storage:\n  type: postgres\n  database:\n%s%s  encryption:\n    enabled: true\n    dek_path: keys/dek.key\n    salt_path: keys/kek.salt\n",
+		c.Target.storageYAML(c.DBName), replicaPoolYAML)
 	if anomalySchedule != "" {
 		block += fmt.Sprintf("anomaly_alerts:\n  schedule: %q\n", anomalySchedule)
 	}
@@ -462,22 +491,77 @@ func (c *Cluster) restTok(t *testing.T, s *harness.Server, token, method, path s
 // tolerate. 60s is far above a healthy call; it only has to turn a hang into an error.
 var restClient = &http.Client{Timeout: 60 * time.Second}
 
+// Transient refusals the server answers BEFORE the handler runs, when the
+// credential or permission lookup cannot reach storage (server/middleware/auth.go:
+// authentication/authorizeLookupUnavailableMessage, serviceUnavailableResponse:
+// 503, error "ServiceUnavailable", Retry-After, fixed text). Nothing was written, so
+// a retry is safe and never double-applies. Under load the harness itself causes
+// them: workers x replicas x per-replica pool can exceed the Postgres slots
+// (SQLSTATE 53300, see replicaPoolYAML), the same overload an operator gets from
+// an undersized max_connections (docs/SIZING.md).
+const (
+	transient503AuthMessage  = "authentication temporarily unavailable, please retry"
+	transient503AuthzMessage = "authorization temporarily unavailable, please retry"
+	transient503Attempts     = 20
+	transient503Backoff      = 250 * time.Millisecond
+)
+
+// transient503Retries counts the retries taken, so a run can report how much
+// of the load was absorbed this way.
+var transient503Retries atomic.Int64
+
+// isTransientRefusal503 reports whether a response is exactly one of the typed,
+// pre-handler 503 refusals above. Any other 503 (an untyped one, a different
+// message, a 503 with no Retry-After) is NOT transient and stays a finding.
+func isTransientRefusal503(status int, retryAfter string, raw []byte) bool {
+	if status != http.StatusServiceUnavailable || retryAfter == "" {
+		return false
+	}
+	var e struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+		Code    int    `json:"code"`
+	}
+	if json.Unmarshal(raw, &e) != nil {
+		return false
+	}
+	return e.Error == "ServiceUnavailable" && e.Code == http.StatusServiceUnavailable &&
+		(e.Message == transient503AuthMessage || e.Message == transient503AuthzMessage)
+}
+
 // restTokErr is the non-fatal form used in the concurrent fuzz bursts, where a
-// transport error on one goroutine must not kill the whole test.
+// transport error on one goroutine must not kill the whole test. It retries a
+// typed transient 503 (isTransientRefusal503) up to transient503Attempts times;
+// when the budget runs out the last 503 is returned and the oracle reports it.
 func (c *Cluster) restTokErr(s *harness.Server, token, method, path string, body any) (restEnvelope, error) {
-	var reader io.Reader
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
 			return restEnvelope{}, err
 		}
-		reader = bytes.NewReader(raw)
+	}
+	for attempt := 1; ; attempt++ {
+		env, retryAfter, err := c.restOnce(s, token, method, path, raw)
+		if err != nil || attempt >= transient503Attempts || !isTransientRefusal503(env.StatusCode, retryAfter, env.Raw) {
+			return env, err
+		}
+		transient503Retries.Add(1)
+		time.Sleep(transient503Backoff)
+	}
+}
+
+// restOnce is one HTTP attempt; it also returns the Retry-After header.
+func (c *Cluster) restOnce(s *harness.Server, token, method, path string, rawBody []byte) (restEnvelope, string, error) {
+	var reader io.Reader
+	if rawBody != nil {
+		reader = bytes.NewReader(rawBody)
 	}
 	req, err := http.NewRequest(method, s.BaseURL+path, reader)
 	if err != nil {
-		return restEnvelope{}, err
+		return restEnvelope{}, "", err
 	}
-	if body != nil {
+	if rawBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
@@ -485,16 +569,16 @@ func (c *Cluster) restTokErr(s *harness.Server, token, method, path string, body
 	}
 	resp, err := restClient.Do(req)
 	if err != nil {
-		return restEnvelope{}, err
+		return restEnvelope{}, "", err
 	}
 	defer resp.Body.Close() //nolint:errcheck
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return restEnvelope{}, err
+		return restEnvelope{}, "", err
 	}
 	env := restEnvelope{StatusCode: resp.StatusCode, Raw: raw}
 	_ = json.Unmarshal(raw, &env)
-	return env, nil
+	return env, resp.Header.Get("Retry-After"), nil
 }
 
 func (c *Cluster) login(t *testing.T, s *harness.Server, username, password string) string {
