@@ -578,6 +578,41 @@ func TestOperatorFixRefusalsAreDocumented(t *testing.T) {
 	}
 }
 
+// TestBackupRestoreRefusalsAreDocumented keeps the backup and restore refusals
+// an operator meets in docs/SELF_HOSTING.md section 5 on the page. Each was
+// triggered on a built binary (PILOT-OPS-DOCS-TAILS-2): all exit 1, the check
+// above is for the refusals that exit 78. The list is hand-kept; what it does
+// not see is a refusal of the same commands that is not named here.
+func TestBackupRestoreRefusalsAreDocumented(t *testing.T) {
+	root := repoRoot(t)
+	doc, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(docPath))) //nolint:gosec // repo file
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := docMatches(string(doc))
+	for _, need := range []string{
+		"restore refuses to overwrite it",                                              // restore into a non-empty database
+		"the restore target database holds data",                                       // restore --overwrite-existing over rows
+		"plaintext legacy notification_channels.url column",                            // admin backup, legacy webhook URLs
+		"verify-audit on the source database says",                                     // admin backup --require-valid-chain, chain not VALID
+		"the source database's audit chain could not be verified: ",                    // the same flag, check failed
+		"this key directory's dek.key is not the DEK the database is encrypted under",  // admin backup on PostgreSQL, stale dek.key
+		"this binary's DEK rotation is older than the one this database's servers use", // admin restore over a newer rotation protocol
+		"a DEK rotation committed its re-encryption sweep",                             // admin backup on PostgreSQL, rotation finished elsewhere
+	} {
+		found := false
+		for _, m := range matches {
+			if strings.Contains(m, need) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s has no Match entry for %q, a backup or restore refusal of SELF_HOSTING.md section 5", docPath, need)
+		}
+	}
+}
+
 func TestTableStatusesParsing(t *testing.T) {
 	md := "| 78 | before the section |\n\n## Exit statuses\n\n| Exit | What |\n|---|---|\n| 78 | a |\n| 75 | b |\n| 78 | c |\n| 1 | d |\n\n## Next\n\n| 2 | after |\n"
 	got := tableStatuses(md)

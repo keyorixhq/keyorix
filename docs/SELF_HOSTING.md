@@ -368,7 +368,8 @@ refused rather than taken inconsistently.
 **When `admin backup` is refused.** A backup either restores and decrypts, or is
 refused with a non-zero exit, no archive written and no key file changed:
 
-- *A key rotation is running or was interrupted (found `<file>.pending`)*: wait for
+- *A key rotation is running or was interrupted (found `<file>.pending`)*
+  ([message and fix](operator/startup-refusals.md#admin-backup-refused-a-key-rotation-staging-file-is-present)): wait for
   a running rotation, otherwise start the server once so boot recovery finishes
   it, then back up. Never delete a DEK's `.pending` file: it can be the only copy
   of the new DEK. A `kek.salt.pending` that is still there after a server start
@@ -393,7 +394,8 @@ refused with a non-zero exit, no archive written and no key file changed:
   [operator/j6-key-rotation.md](operator/j6-key-rotation.md)), so a monitor can alert
   on it without the cron job's output.
 - *A DEK rotation committed its re-encryption sweep, but this key directory holds a
-  different `dek.key`* (Postgres, several key directories, `key_dir_lock: database`):
+  different `dek.key`* (Postgres, several key directories, `key_dir_lock: database`;
+  [message and fix](operator/startup-refusals.md#other-restore-and-backup-refusals--from-code)):
   another key directory rotated the DEK and its new key set has not reached this
   one. Finish the rotation in the key directory that holds `dek.key.pending`,
   distribute the new key set to every replica
@@ -437,7 +439,8 @@ into a fresh database, not overwriting a live one. `--overwrite-existing` lets i
 proceed past that check, and on its own it is for re-running an interrupted restore
 into an empty database (existing key files, an empty migrated schema). Over a target
 that holds data it still refuses (`the restore target database holds data`, nothing
-changed); to replace a deployment's data on purpose pass `--overwrite-existing
+changed; [both refusals](operator/startup-refusals.md#restore-over-a-non-empty-destination)
+with their full text); to replace a deployment's data on purpose pass `--overwrite-existing
 --replace-existing-data`. Then the existing key files and `keyset.manifest.json` (and, on
 SQLite, the database file) are moved aside as `*.pre-restore-<timestamp>`; on
 PostgreSQL the target's tables are emptied inside the load transaction and the
@@ -462,7 +465,8 @@ docker compose up -d
 ```
 
 On SQLite, on the same host, restoring an older backup may also need `--allow-rollback`
-(see "Version-skipping upgrades" below); PostgreSQL has no audit high-water witness, so
+(see "Version-skipping upgrades" below; the
+[refusal](operator/startup-refusals.md#restore-older-than-this-hosts-own-history-rollback-protection)); PostgreSQL has no audit high-water witness, so
 into an emptied database it is not asked for. [UPGRADING.md](UPGRADING.md) §7 states
 which case applies, including the v0.97.0 binary, which cannot restore in place over a
 database a later build has started against;
@@ -597,8 +601,8 @@ row load is one transaction, so the target never holds a partial set of rows, an
 files are installed only after that transaction commits. A restore killed in between leaves
 `.keyorix-restore-journal.json` next to the first key file; the server refuses to start
 until `keyorix-server admin restore --recover` finishes the restore (data committed) or
-undoes it (not committed); if it cannot vouch for a staged key file it refuses and changes
-nothing. Killed before that journal exists, it leaves only `*.restoring-*` files (removed by
+undoes it (not committed) ([start refusal](operator/startup-refusals.md#interrupted-restore--from-code)); if it cannot vouch for a staged key file it refuses and changes
+nothing ([recovery refusals](operator/startup-refusals.md#interrupted-restore-recovery-refuses)). Killed before that journal exists, it leaves only `*.restoring-*` files (removed by
 the next restore or `--recover`) and, after the migration step, the empty schema, so a plain re-run is
 refused: re-run with `--overwrite-existing`, which empties the target's tables inside the
 load transaction (that schema holds no data, so `--replace-existing-data` is not needed). What each failure point leaves, and the recovery, are in

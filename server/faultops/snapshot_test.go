@@ -16,7 +16,6 @@ import (
 	"reflect"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -149,18 +148,39 @@ var typeScopedPresenceOnlyFields = map[string]map[string]string{
 	"PendingAuditEvent": {
 		"RequestID": "server-minted random id of the request that owes the row (AUDIT-REQUEST-ID-2, copied from the holder when the pending record is written) -- the reference and fault worlds never mint the same one. Presence still compared: a request-owed record (set) versus a scheduler-owed one (NULL) stays distinguishable.",
 	},
+	"AuditCheckpoint": {
+		"KeyVersion": "id of the KEK-derived signing key (core.WriteAuditCheckpoint): the reference and fault worlds each derive their own KEK, so the two never share one (keepEncryptionAcrossResets keeps one service per world). Presence still compared: a checkpoint row versus none stays distinguishable.",
+		"Signature":  "HMAC over the checkpoint's canonical bytes under that world's own KEK-derived key, and over its HeadHash (excluded for the same reason as the hash chain, see PrevHash): never equal across worlds. Presence still compared.",
+	},
+	"WebAuthnSession": {
+		"TokenHash":      "sha256 of a random opaque token minted per Begin* (core.storeWebAuthnSession): the reference and fault worlds never mint the same one. Presence still compared.",
+		"Data":           "JSON of the go-webauthn SessionData: a random challenge plus a run-relative expiry, so it never matches across worlds. Presence still compared. UserID and Purpose stay byte-compared, which is what tells a register ceremony from a login one.",
+		"LoginAttemptID": "id of the LoginAttempt slot a login Begin kept (#2936): a serial surrogate that differs across worlds like LoginAttempt.ID. Presence still compared: a ceremony that kept a slot versus one that did not stays distinguishable.",
+	},
+	"SSOLoginState": {
+		"State":        "randToken() CSRF state minted by core.BeginSSO/BeginSAML per request: the reference and fault worlds never mint the same one. Presence still compared: a begin that stored a row versus one that stored none stays distinguishable.",
+		"Nonce":        "randToken() nonce bound into the requested id_token, minted per request like State. Presence still compared.",
+		"CodeVerifier": "oauth2.GenerateVerifier() PKCE code_verifier minted per OIDC begin (empty for SAML). Presence still compared. Provider and ReturnTo stay byte-compared.",
+	},
 	"LoginAttempt": {
 		"ReservationKey": "generateSecureToken()-random reservation identifier minted by core.ReserveLoginAttempt per request (#2956 follow-up, models.go LoginAttempt.ReservationKey) — the reference and fault worlds never mint the same one, so without this every reserved LoginAttempt row differs byte-for-byte. Presence still compared: a reservation row versus a plain RecordLoginAttempt row (nil key) stays distinguishable.",
 		"ID":             "serial surrogate key. On Postgres a sequence value is never given back: an INSERT that a driver-level fault rolled back (a lost COMMIT, a dropped connection) burns its value, so the keyed retry of the same reservation (core.budgetWriteKeyed) stores the identical row under the next ID (2, not the reference run's 1). The row itself is the same, nothing is lost or doubled, and no row of this op references it; SQLite re-uses the value, which is why only Postgres showed it. The row count, IP and key presence stay compared; presence of the ID still tells a stored row from a row that never got one.",
-	},
-	"AuditCheckpoint": {
-		"KeyVersion": "the signing key version of the checkpoint, minted at random when each world bootstraps its encryption (a random 'ack-' id): the reference and fault worlds never share it. Presence still compared.",
-		"Signature":  "HMAC under that per-world key, so never the same across worlds. Presence still compared; ChainedEvents and HeadID stay byte-compared.",
 	},
 	"DynamicSecretLease": {
 		"LeaseID":  "generateSecureToken()-random opaque public identifier (internal/core/dynamic_secrets.go:535, models.go:1153) — two independent IssueLease calls never mint the same lease ID, so DynamicSecretLease rows never match byte-for-byte even when nothing else differs; missed by the original \"ends in Hash/Enc\" enumeration since this field holds the raw token itself, not a hash of it. Found live: FuzzStorageFaultOperations (GRPC keyorix.v1.DynamicSecretService.IssueLease, fault=LogAuditEvent#1/error), Session CR round 2.",
 		"RoleName": "the generated role/username on the target DB (models.go:1156) — every engine.Issue (both the real backend engines, e.g. internal/dynamic/postgres.go's \"kx_dyn_\"+randString(16), and dynamictest.FakeEngine's \"kx_fake_\"+randString(8)) mints a fresh random suffix per call, so two independent issues never produce the same role name. Same root cause and found alongside LeaseID above. Table-scoped (not global) because BreakGlassActivation.RoleName and AccessReviewItem.RoleName are unrelated, deterministic fields that must stay byte-compared — see this map's own doc comment.",
 	},
+}
+
+// checkpointKeyDerivedMetadataKeys are the SystemMetadata keys whose Value embeds a
+// checkpoint's head hash, key version and signature (core.auditHighWaterKey, one
+// row mirroring the latest signed checkpoint). They differ between the reference
+// and fault worlds for the same reason AuditCheckpoint.KeyVersion/Signature do, so
+// the Value is presence-only for these keys alone. Every other SystemMetadata row
+// stays byte-compared: a type-wide exemption of Value would hide e.g. a wrong
+// role_permissions_generation.
+var checkpointKeyDerivedMetadataKeys = map[string]struct{}{
+	"audit_checkpoint_highwater": {},
 }
 
 // tableSnapshot is one table's canonical dump: Hash over every row's
@@ -262,6 +282,12 @@ func canonicalRow(row any) (string, error) {
 			out[name] = !isGoZero(fv)
 			continue
 		}
+		if rt.Name() == "SystemMetadata" && name == "Value" {
+			if _, derived := checkpointKeyDerivedMetadataKeys[rv.FieldByName("Key").String()]; derived {
+				out[name] = !isGoZero(fv)
+				continue
+			}
+		}
 		if cols, ok := typeScopedTimeInText[rt.Name()]; ok && slices.Contains(cols, name) {
 			if txt, isStr := reflect.TypeAssert[string](fv); isStr {
 				out[name] = embeddedTime.ReplaceAllString(txt, snapshotTimePlaceholder)
@@ -269,22 +295,6 @@ func canonicalRow(row any) (string, error) {
 			}
 		}
 		out[name] = fv.Interface()
-	}
-	// The audit high-water mark's value embeds the checkpoint's head hash, its signing
-	// key version and its signature. Each world bootstraps its own random key, so two
-	// worlds never agree on those bytes (the checkpoint row's own KeyVersion and
-	// Signature are presence-only above). The numeric fields (event count, head id) and
-	// the format version stay compared.
-	if rt.Name() == "SystemMetadata" && out["Key"] == "audit_checkpoint_highwater" {
-		if val, ok := out["Value"].(string); ok {
-			parts := strings.Split(val, "\x1f")
-			for i, p := range parts {
-				if _, err := strconv.ParseUint(p, 10, 64); err != nil && !(i == 0 && strings.HasPrefix(p, "v")) {
-					parts[i] = "~"
-				}
-			}
-			out["Value"] = strings.Join(parts, "\x1f")
-		}
 	}
 
 	keys := make([]string, 0, len(out))

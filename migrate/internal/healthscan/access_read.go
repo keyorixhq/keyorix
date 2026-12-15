@@ -79,11 +79,15 @@ func ListPolicies(ctx context.Context, c *Client) (policies []Policy, unreadable
 		return nil, nil, status, err
 	}
 	sort.Strings(names)
+	wb := newWalkBound(c)
 	for _, name := range names {
 		var pol struct {
 			Data struct {
 				Policy string `json:"policy"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return nil, nil, status, err
 		}
 		pStatus, err := getJSON(ctx, c, "sys/policies/acl/"+name, &pol)
 		if err != nil {
@@ -186,11 +190,15 @@ func ListAppRoleRoleConfigs(ctx context.Context, c *Client) (configs []AppRoleRo
 		return nil, nil, false, status, err
 	}
 	inspected := 0
+	wb := newWalkBound(c)
 	for _, mount := range mounts {
 		var roles struct {
 			Data struct {
 				Keys []string `json:"keys"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return nil, nil, false, status, err
 		}
 		rStatus, err := listJSON(ctx, c, mount+"/role", &roles)
 		if err != nil {
@@ -212,6 +220,9 @@ func ListAppRoleRoleConfigs(ctx context.Context, c *Client) (configs []AppRoleRo
 					SecretIDTTL     int      `json:"secret_id_ttl"`
 					SecretIDNumUses int      `json:"secret_id_num_uses"`
 				} `json:"data"`
+			}
+			if err := wb.request(); err != nil {
+				return nil, nil, false, status, err
 			}
 			cStatus, err := getJSON(ctx, c, mount+"/role/"+role, &roleCfg)
 			if err != nil {
@@ -254,11 +265,15 @@ func ListKubernetesAuthRoleConfigs(ctx context.Context, c *Client) (configs []Ku
 		return nil, nil, false, status, err
 	}
 	inspected := 0
+	wb := newWalkBound(c)
 	for _, mount := range mounts {
 		var roles struct {
 			Data struct {
 				Keys []string `json:"keys"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return nil, nil, false, status, err
 		}
 		rStatus, err := listJSON(ctx, c, mount+"/role", &roles)
 		if err != nil {
@@ -280,6 +295,9 @@ func ListKubernetesAuthRoleConfigs(ctx context.Context, c *Client) (configs []Ku
 					TokenPolicies                 []string `json:"token_policies"`
 					TokenTTL                      int      `json:"token_ttl"`
 				} `json:"data"`
+			}
+			if err := wb.request(); err != nil {
+				return nil, nil, false, status, err
 			}
 			cStatus, err := getJSON(ctx, c, mount+"/role/"+role, &roleCfg)
 			if err != nil {
@@ -319,11 +337,15 @@ func ListUserpassUsers(ctx context.Context, c *Client) (configs []UserpassUserCo
 		return nil, nil, false, status, err
 	}
 	inspected := 0
+	wb := newWalkBound(c)
 	for _, mount := range mounts {
 		var users struct {
 			Data struct {
 				Keys []string `json:"keys"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return nil, nil, false, status, err
 		}
 		rStatus, err := listJSON(ctx, c, mount+"/users", &users)
 		if err != nil {
@@ -342,6 +364,9 @@ func ListUserpassUsers(ctx context.Context, c *Client) (configs []UserpassUserCo
 				Data struct {
 					TokenPolicies []string `json:"token_policies"`
 				} `json:"data"`
+			}
+			if err := wb.request(); err != nil {
+				return nil, nil, false, status, err
 			}
 			cStatus, err := getJSON(ctx, c, mount+"/users/"+username, &userCfg)
 			if err != nil {

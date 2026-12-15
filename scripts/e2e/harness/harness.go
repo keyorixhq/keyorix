@@ -66,6 +66,7 @@ var (
 // keyorix-e2e-bin-* into the temp dir (#3039), enough to fill a small tmpfs.
 func RunMain(m *testing.M) int {
 	code := m.Run()
+	ReapOrphanedServers()
 	CleanupBinaries()
 	return code
 }
@@ -494,9 +495,13 @@ func startProcess(t *testing.T, s *Server) {
 	cmd.Env = env
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
+	closeFuzzFDsOnExec() // a fuzz worker's pipes must not follow the server into its own process
+	prepareServerStart() // reap servers a killed worker left behind; die with a terminal signal
+	setNewProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start keyorix-server (%s): %v", s.Backend.Name, err)
 	}
+	trackProcessGroup(cmd)
 	s.Cmd = cmd
 	s.exited = make(chan struct{})
 	go func() {
@@ -523,6 +528,11 @@ var errHealthTimeout = errors.New("timed out waiting for /health")
 // it closes) would otherwise hang the one request past the intended 30s
 // budget instead of letting the loop's own deadline or s.exited check fire.
 var healthPollClient = &http.Client{Timeout: 2 * time.Second}
+
+// initClient sends POST /system/init. http.DefaultClient has no timeout, so a
+// server that died or wedged mid-request would hang the run; 60s is far above a
+// healthy init and only has to turn a hang into a failure.
+var initClient = &http.Client{Timeout: 60 * time.Second}
 
 // pollHealthOrBindFailure polls s.BaseURL/health until deadline. Returns nil
 // the moment a 200 response's instance_nonce matches s's own nonce (proof
@@ -648,7 +658,7 @@ func WaitHealthy(t *testing.T, s *Server) {
 		// healthy. Not a port race, so no retry.
 		logBytes, _ := os.ReadFile(s.LogPath)
 		if s.Cmd != nil && s.Cmd.Process != nil {
-			_ = s.Cmd.Process.Kill()
+			stopProcessGroup(s.Cmd)
 		}
 		t.Fatalf("keyorix-server (%s) never became healthy: %v\nlog:\n%s", s.Backend.Name, err, logBytes)
 	}
@@ -694,7 +704,7 @@ func BootAndBootstrap(t *testing.T, binary, dir string, env []string, configPath
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Keyorix-Bootstrap-Token", bootstrapToken)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := initClient.Do(req)
 	if err != nil {
 		s.DumpLogAndFatal("POST /system/init failed: %v", err)
 	}
@@ -726,7 +736,7 @@ func (s *Server) Close() {
 	if s.Cmd == nil || s.Cmd.Process == nil {
 		return
 	}
-	_ = s.Cmd.Process.Kill()
+	stopProcessGroup(s.Cmd)
 	if s.exited == nil {
 		// Only possible if a caller built *Server by hand and started the
 		// process some other way than startProcess -- fall back to the old

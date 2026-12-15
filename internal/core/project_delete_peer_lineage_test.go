@@ -130,7 +130,7 @@ func TestDeleteProject_PeerTokenSweepIsAtomicWithTheCascade(t *testing.T) {
 			require.NoError(t, err)
 
 			faulty.Arm(&faultstorage.FaultSpec{Method: "RevokeMachineIdentityCredentialsIssuedBy", NthCall: 1, Kind: faultstorage.KindError, Err: assert.AnError})
-			require.Error(t, c.DeleteProject(ctx, admin.ID, p.ID, true))
+			require.ErrorIs(t, c.DeleteProject(ctx, admin.ID, p.ID, true), assert.AnError)
 			require.True(t, faulty.Fired(), "the fault must be reached")
 			_, err = w.core.storage.GetProject(ctx, p.ID)
 			require.NoError(t, err, "a failed lineage sweep must roll the project delete back")
@@ -142,7 +142,7 @@ func TestDeleteProject_PeerTokenSweepIsAtomicWithTheCascade(t *testing.T) {
 			faulty.Arm(nil)
 			require.NoError(t, c.DeleteProject(ctx, admin.ID, p.ID, true))
 			_, _, _, _, err = w.core.ValidateMachineToken(ctx, res.PlainToken)
-			require.Error(t, err, "the retried delete revokes the peer token")
+			require.ErrorIs(t, err, ErrMachineTokenRevoked, "the retried delete revokes the peer token")
 		})
 	}
 }

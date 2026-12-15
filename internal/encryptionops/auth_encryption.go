@@ -203,7 +203,8 @@ func authEnableRefusal(cfg *config.Config) error {
 	// restore staged) Initialize below generates a salt and a DEK, which beside
 	// an unresolved restore would complete a half-installed set with keys that
 	// never wrapped its data. Refused before the passphrase and the database;
-	// checked again under the exclusive key lock right before Initialize.
+	// checked again under the exclusive key lock before the database opens and
+	// right before Initialize.
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
 	}
@@ -217,6 +218,10 @@ func ResolveAuthEnablePassphrase(cfg *config.Config, passSrc crypto.PassphraseSo
 	return resolveMasterPassphrase(cfg, passSrc, authEnableRefusal(cfg))
 }
 
+// authEnableLockedHook runs once enable holds the exclusive key lock, before
+// it opens the database. Tests replace it to change the key directory there.
+var authEnableLockedHook = func() {}
+
 // EnableAuthEncryptionWithPassphrase is auth-encryption enable with the
 // passphrase ResolveAuthEnablePassphrase returned; it repeats the refusals.
 func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphraseBytes []byte, opts ...Option) error {
@@ -229,6 +234,11 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 	// lock is held, so a refused enable leaves no empty live database behind
 	// (beside a restore that holds the key lock, that file made the restore
 	// fail closed with its journal kept; KEY-LOCK-TAILS-2).
+	// This nil-db handle must never run RecoverInterruptedRotation: with no
+	// database it takes the remote-storage branch and deletes dek.key.pending,
+	// which after a committed sweep is the only copy of the DEK the rows are
+	// sealed under (INV-ENCRYPTION-pending-dek-kept-after-commit). A recovery
+	// here needs UseDB first, as openAuthKeyWriter does.
 	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", nil)
 	// #2915: "already enabled" is read from disk BEFORE Initialize — a fresh
 	// AuthEncryption is never initialized, so IsInitialized() here could never be
@@ -243,6 +253,13 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 		return fmt.Errorf("refusing to enable authentication encryption: %w", withLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
 	}
 	defer authEnc.Shutdown()
+	authEnableLockedHook()
+	// Under the lock and before the database open: opening a SQLite path
+	// creates the file, and a restore that started since the check above (it
+	// takes the database lock, not this one) has moved the live database aside.
+	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
+		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
+	}
 	// The configured database must be reachable before keys are written.
 	db, err := openDatabase(cfg)
 	if err != nil {
@@ -261,9 +278,9 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 		}
 	}
 	// The journal check that counts: under the lock and with nothing left
-	// between it and Initialize (the one above ran before the passphrase, the
-	// database and the audit write). A concurrent restore holds the database
-	// lock, which `admin` takes around this command, not the key lock.
+	// between it and Initialize (the ones above ran before the audit write). A
+	// concurrent restore holds the database lock, which `admin` takes around
+	// this command, not the key lock.
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return fmt.Errorf("refusing to enable authentication encryption: %w", err)
 	}
@@ -341,15 +358,11 @@ func RotateAuthEncryptionWithPassphrase(cfg *config.Config, confirm bool, passph
 	if err := requireAuthKeysBeforeDB(cfg, true); err != nil {
 		return err
 	}
-	db, err := openDatabase(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
-	}
-	defer closeGormDB(db)
-	authEnc, err := openAuthKeyWriter(cfg, db, passphrase, "rotate")
+	authEnc, db, err := openAuthKeyWriter(cfg, passphrase, "rotate")
 	if err != nil {
 		return err
 	}
+	defer closeGormDB(db)
 	defer authEnc.Shutdown()
 	if err := collectOptions(opts).beforeFirstWrite(); err != nil {
 		return err
@@ -390,19 +403,15 @@ func MigrateAuthDataWithPassphrase(cfg *config.Config, dryRun bool, passphraseBy
 	if err := requireAuthKeysBeforeDB(cfg, true); err != nil {
 		return err
 	}
-	db, err := openDatabase(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
-	}
-	defer closeGormDB(db)
 	// migrate writes under the current DEK without rotating it, exactly like
 	// upgrade-aad: exclusive, after crash recovery, so it never writes under a
 	// DEK an interrupted rotation has already retired (#292/G62 took only the
 	// shared lock).
-	authEnc, err := openAuthKeyWriter(cfg, db, passphrase, "migrate authentication data")
+	authEnc, db, err := openAuthKeyWriter(cfg, passphrase, "migrate authentication data")
 	if err != nil {
 		return err
 	}
+	defer closeGormDB(db)
 	defer authEnc.Shutdown()
 	if !dryRun {
 		if err := collectOptions(opts).beforeFirstWrite(); err != nil {
@@ -557,34 +566,46 @@ func ValidatePasswordResetTokens(db *gorm.DB, authEnc *encryption.AuthEncryption
 // openAuthKeyWriter is openKeyWriter for the auth-encryption commands that
 // rotate the DEK or write under it (rotate, migrate): the exclusive key lock,
 // the interrupted-restore refusal, the key-set manifest step, DEK-rotation crash
-// recovery, existing keys only, Initialize, then the KEK epoch check. The caller must Shutdown the returned handler.
-func openAuthKeyWriter(cfg *config.Config, db *gorm.DB, passphrase, what string) (*encryption.AuthEncryption, error) {
-	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", db)
+// recovery, existing keys only, Initialize, then the KEK epoch check. The
+// database is opened after the lock and the refusals, as in openKeyWriter.
+// The caller must Shutdown the returned handler and close the database.
+func openAuthKeyWriter(cfg *config.Config, passphrase, what string) (*encryption.AuthEncryption, *gorm.DB, error) {
+	// No database handle yet: opening a SQLite path creates the file, so a
+	// rotate or migrate refused by the lock or the journal (a restore that has
+	// moved the live database aside) must not have opened it (#5306).
+	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", nil)
 	// The lock, the interrupted-restore refusal (#5306) and the key-set
 	// manifest step (#2900), shared with openKeyWriter.
 	if err := lockKeyDirForWrite(cfg, authEnc, what); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	db, err := openDatabase(cfg)
+	if err != nil {
+		authEnc.Shutdown()
+		return nil, nil, fmt.Errorf("failed to open database: %w", err)
+	}
+	authEnc.UseDB(db)
+	fail := func(err error) (*encryption.AuthEncryption, *gorm.DB, error) {
+		closeGormDB(db)
+		authEnc.Shutdown()
+		return nil, nil, err
 	}
 	if err := authEnc.RecoverInterruptedRotation(); err != nil {
-		authEnc.Shutdown()
-		return nil, fmt.Errorf("DEK-rotation crash recovery failed: %w", err)
+		return fail(fmt.Errorf("DEK-rotation crash recovery failed: %w", err))
 	}
 	if cfg.Storage.Encryption.Enabled && !authEnc.WrappedDEKExists() {
-		authEnc.Shutdown()
-		return nil, missingKeysError(cfg, ".")
+		return fail(missingKeysError(cfg, "."))
 	}
 	if err := authEnc.Initialize(passphrase); err != nil {
-		authEnc.Shutdown()
-		return nil, fmt.Errorf("failed to initialize auth encryption: %w", err)
+		return fail(fmt.Errorf("failed to initialize auth encryption: %w", err))
 	}
 	// The KEK epoch (#4992), as in openKeyWriter: refuse a host whose key files
 	// are from before a rotate-kek / migrate-provider run elsewhere, before
 	// anything is written.
 	if cfg.Storage.Encryption.Enabled {
 		if err := checkKEKEpoch(db, authEnc); err != nil {
-			authEnc.Shutdown()
-			return nil, fmt.Errorf("refusing to %s: %w", what, err)
+			return fail(fmt.Errorf("refusing to %s: %w", what, err))
 		}
 	}
-	return authEnc, nil
+	return authEnc, db, nil
 }

@@ -231,7 +231,8 @@ use a scheme other than http/https, are refused with a similar message. **In pla
 ### Other value checks — from code
 
 Each of these is a single-line refusal with the offending key and value in the message; the
-fix is to correct the value. **In place:** yes.
+fix is to correct the value. **In place:** yes. The one row marked "not a boot refusal" is a
+warning in the log: the server starts without that provider.
 
 | Match | What it means |
 |---|---|
@@ -246,7 +247,7 @@ fix is to correct the value. **In place:** yes.
 | `cross-seam audience collision` | an SSO `client_id` is also a machine-federation audience; use distinct ones |
 | `webauthn is enabled but rp_id is not set` | WebAuthn needs `rp_id` and `rp_origins` |
 | `keyorix has no SAML assertion-replay cache` | a provider sets `insecure_allow_idp_initiated_saml` (or `allow_idp_initiated`); IdP-initiated SAML is not supported, remove the key |
-| `refusing cross-host redirect to` | OIDC discovery was redirected to another host (a scheme downgrade is refused the same way); configure the issuer URL that serves its own discovery document |
+| `refusing cross-host redirect to` | **not a boot refusal**: the discovery request of one OIDC SSO provider was redirected to another host. The server logs `SSO provider "<name>" discovery failed: Get "<issuer>/.well-known/openid-configuration": sso idp: refusing cross-host redirect to "<host>"; skipping` and keeps starting (no exit, `/health` answers 200), but that provider is not registered, so its sign-in does not work until you fix the issuer URL (one that serves its own discovery document) and restart. A redirect that downgrades https to http is stopped by the same policy and skipped the same way. Checked by booting the real binary: `TestBoot_OIDCDiscoveryCrossHostRedirect_SkipsProviderAndKeepsRunning` (`server/wire_sso_discovery_redirect_boot_test.go`) |
 
 ### Webhook signing secret too short under `GODEBUG=fips140=only`
 
@@ -1081,6 +1082,29 @@ then run it again; run it with `--dry-run` first to see what it would delete. De
 backups only once the server has started with the new provider. **In place:** stop first.
 [key-rotation-runbook.md](key-rotation-runbook.md#interrupted-rotate-kek-or-migrate-provider).
 
+### `admin restore --force` while the key directory is in use
+
+Output of `TestAdminRestore_Force_RefusedWhileKeyLockHeld` (`server/admin`; SQLite, another
+process holding `dek.lock`, `admin restore --force`). Against a live server `--force` first
+prints the database-lock `WARNING:` line shown in the previous entries, then:
+
+```
+Error: refusing to restore: another process already holds the DEK lock (a live server, or a concurrent rotation) at <datadir>/keys/dek.lock: resource temporarily unavailable — a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry
+```
+
+**Match:** `a live server or an in-progress key operation is using this key directory`
+
+**Cause.** `admin restore` takes the key-directory lock after the database lock and holds it
+until its journal is written, so no key writer (`admin init`, `encryption init`,
+`auth-encryption enable`) can create a DEK or salt beside the key set it is about to install.
+A live server holds that lock for its whole lifetime, and a rotation or other key operation
+while it runs. `--force` only goes past the database lock, never this one. Nothing was
+changed; at most an empty `dek.lock` (and the key directory, if it did not exist) is left, as
+every key command leaves. **Fix.** Stop the server (`lsof <datadir>/keys/dek.lock` names the
+holder) or let the other key operation finish, then run the restore again. Not taken with
+encryption disabled or `storage.encryption.key_dir_lock: database`. **In place:** stop first.
+[restore-failure-modes.md](restore-failure-modes.md).
+
 ### `key-secret`: where the key material may go
 
 `admin encryption key-secret generate` and `export` write a Kubernetes Secret manifest that
@@ -1592,7 +1616,7 @@ target. **In place:** no. [drill-backup-restore.md](drill-backup-restore.md).
 | Match | What it means |
 |---|---|
 | `restore refuses to mix formats` | the archive format differs from what this binary expects; use the release that wrote it |
-| `the restore target database holds data` | `admin restore --overwrite-existing` found rows in the target database (outside `system_metadata`, and audit events other than `admin_cli` bookkeeping); nothing was changed. `--overwrite-existing` alone is for re-running a restore into an empty database. To replace the data on purpose, back it up first and add `--replace-existing-data` (on PostgreSQL the rows are deleted) |
+| `the restore target database holds data` | exit 1; printed `Error: the restore target database holds data (tables with rows: audit_checkpoints, audit_events) -- restore refuses to replace it with --overwrite-existing alone, and nothing was changed ...`. `admin restore --overwrite-existing` found rows in the target database (outside `system_metadata`, and audit events other than `admin_cli` bookkeeping); nothing was changed. `--overwrite-existing` alone is for re-running a restore into an empty database. To replace the data on purpose, back it up first and add `--replace-existing-data` (on PostgreSQL the rows are deleted) |
 | `is in the retired v1 format` | the archive was written by the pre-2026-09-28 physical SQLite-only format (v0.95.0), which carries no manifest signature and is no longer read by this binary. Restore it with a release that still reads v1 into an intermediate SQLite database, then take a v2 backup; see [upgrading](../upgrading.d/restore-v1-archives-removed.md) |
 | `changed during the backup` | a key file changed while the backup ran (rotation in progress); nothing was written, retry |
 | `could not read the rollback-protection witness file` | the host's witness file is unreadable or corrupt; investigate before restoring, it is not treated as absent |
@@ -1603,6 +1627,12 @@ target. **In place:** no. [drill-backup-restore.md](drill-backup-restore.md).
 | `is not a safe relative path` | an archive entry, or a name in its manifest, is an absolute path or escapes the staging directory (`..`, a backslash); the archive was crafted or corrupted, do not use it |
 | `restore refuses unlisted entries` | the archive contains a file its own manifest does not list; do not use it |
 | `restore refuses non-regular entries` | the archive contains a link or device entry; do not use it |
+| `plaintext legacy notification_channels.url column` | `admin backup` refused (exit 1, no archive written): after an in-place upgrade a notification channel still holds its webhook URL only in the legacy plaintext column, and an archive taken now would drop it. Printed: `Error: refusing to back up: 1 notification channel(s) (id 1) still keep their webhook URL only in the plaintext legacy notification_channels.url column, ...`. **Fix:** start the server once so its migrations encrypt the URLs, stop it if the backup needs that, then back up again |
+| `verify-audit on the source database says` | `admin backup --require-valid-chain` refused (exit 1, no archive written) because the source audit chain is not VALID. Printed: `Error: refusing the backup (--require-valid-chain): verify-audit on the source database says BROKEN, not VALID -- ...`. **Fix:** run `keyorix-server admin verify-audit` and follow [audit-chain-break-runbook.md](audit-chain-break-runbook.md); without the flag the same chain is a warning and the backup is taken |
+| `the source database's audit chain could not be verified: ` | the same flag, but the check itself failed (for example `audit.offline_anchor_path` names a file that does not exist; the cause follows the colon). Exit 1, no archive written. **Fix:** repair what the cause names, or drop `--require-valid-chain` to take the backup with a warning |
+| `this key directory's dek.key is not the DEK the database is encrypted under` | PostgreSQL only: `admin backup` run with a key directory whose `dek.key` is not the DEK the database records (the DEK was rotated with another key directory, or this host holds another installation's keys). Exit 1, no archive written, no key file changed. Printed: `Error: this server's DEK is not the DEK the database is encrypted under: backup refused: ...`. **Fix:** copy the current `dek.key` and `kek.salt` from the key directory that rotated, then back up again |
+| `a DEK rotation committed its re-encryption sweep` | PostgreSQL only: as the row above, and the database also records a finished rotation, so the new DEK exists only as `dek.key.pending` in the key directory the rotation ran in. Exit 1, no archive written. **Fix:** start the server in that key directory (boot recovery promotes the pending key), copy the new key set to every replica, then back up; never delete `dek.key.pending` by hand ([SELF_HOSTING.md §5](../SELF_HOSTING.md#5-backup-and-restore)) |
+| `this binary's DEK rotation is older than the one this database's servers use` | `admin restore` (or `admin encryption rotate`) with a binary older than the one that last served the target database: the database records `dek.rotation_protocol` above what this binary implements. Printed: `Error: this binary's DEK rotation is older than the one this database's servers use: this database records DEK rotation protocol 99 (written by a newer Keyorix server or admin command), this binary implements 4. Refusing to restore over it: ... (nothing was changed)`. Exit 1, nothing changed, and more flags do not help. **Fix:** restore the pre-upgrade archive into a fresh, empty data directory or database with the old binary, or run the command with the servers' version ([pilot-install.md](../operations/pilot-install.md), [upgrade rollback](upgrade-rollback.md)) |
 | `refusing to generate a TLS certificate` | `admin init --secure-files` found the system clock implausible (a device with no RTC and no NTP reads a date long before this build); a certificate made now would expire when the clock is corrected. Set the clock, or place your own certificate and key at the paths the message names |
 | `already exists -- refusing to overwrite` | the `--output` file of `admin recovery-key rotate` already exists; choose another path or remove the old file deliberately |
 | `could not be checked because the config file failed to load` | `admin verify-audit` without `--anchor` could not read the config to see whether `audit.offline_anchor_path` is set, so it will not silently verify without it; pass `--anchor` or fix the config load error shown after it |
@@ -1764,6 +1794,145 @@ Error: refusing to rotate: another process already holds the DEK lock (a live se
 
 **In place:** stop first. [j6-key-rotation.md](j6-key-rotation.md). With several replicas on PostgreSQL,
 [DEK rotation refused under `--force`](#dek-rotation-refused-under---force).
+
+---
+
+## More boot refusals — from code
+
+Every entry here was triggered on a built `keyorix-server` (a config file, or SQLite or PostgreSQL
+state edited to match the cause) and the printed text and exit status compared with the row. The
+few rows that were not run say so in their own text. Wording is exact, the surrounding lines are
+not. Each names the test that produces the text where one exists. The exit status follows the
+stage, as in [Exit statuses](#exit-statuses).
+
+### Keys removed in 0.98.0 — exit 78
+
+```
+Failed to load configuration: config file "/etc/keyorix/keyorix.yaml": the config sets 2 key(s) removed in 0.98.0; remove them and start again: "secrets.chunking" was removed in 0.98.0 (it was never read): remove the "chunking:" block ...
+```
+
+**Match:** `removed in 0.98.0; remove them and start again`
+
+**Cause.** The file still sets a key that this release no longer has (typically one copied from a
+config generated by v0.96). One message names every such key, with the reason and the fix for each
+(`internal/config/insecure_settings_aliases.go:137`;
+`TestLoad_RemovedKeysAreRefusedByName`, `TestLoad_RemovedKeysAreAllNamedInOneError`,
+`internal/config/removed_settings_test.go`). **Fix.** Remove or replace each named key, restart.
+**In place:** yes.
+
+### Server certificate block (`server.certificates`) — exit 78
+
+Prefix `Configuration is invalid:`. Tests: `TestValidateCertificates`,
+`TestValidatePrivateCAListeners`, `TestValidateProxyPeers_NamesTheOffendingEntry`
+(`internal/config/config_certificates_test.go`), `TestValidateACME_Rules`,
+`TestValidateACMEDirectoryForProfile` (`internal/config/config_certificates_acme_test.go`). The fix
+is always a config edit and a restart: **in place:** yes.
+
+| Match | What it means |
+|---|---|
+| `.source is empty: choose one of` | a `server.certificates` setting is present with no `source`; choose a source or remove the block to keep the legacy `http.tls` / `grpc.tls` files |
+| `.source is not a known mode` | `source` must be one of the listed modes |
+| `those settings would be ignored` | a setting for another source is present; remove it or change `source` |
+| `are both required with source byo` | `byo.cert_file` and `byo.key_file` are both needed |
+| `must list the names clients use to reach the server` | `source: byo` needs `names` |
+| `is a wildcard or suffix name` | Keyorix serves only the exact names you list; list each one |
+| `cannot be in an ACME certificate` | an ACME CA issues only for DNS names it can validate |
+| `but storage encryption is off` | not this page's config check: see the private-CA entry below |
+| `is private-ca but server.` | the listener is not TLS (`tls.enabled: false`) or `tls.auto_cert` is on; fix the listener or use `source: acme` |
+| `.root_key is not a known mode` | `private_ca.root_key` is `export` or `discard`; the message names both |
+| `is longer than the maximum of` | `leaf_lifetime` is above the maximum for a TLS server certificate |
+| `must be shorter than` | `renew_before` must be shorter than `leaf_lifetime`, and `leaf_lifetime` shorter than `ca_lifetime` |
+| `must list the domain the ACME certificate is for` | `source: acme` needs a real DNS name in `names`, not only `localhost` or IPs |
+| `must be an https URL of the ACME directory` | `directory_url` must be https with no user name or password |
+| `go together: external account binding needs both` | set both `eab_key_id_file` and `eab_hmac_key_file`, or neither |
+| `must be one plain e-mail address` | `acme.email` holds one address, no name, no `mailto:` |
+| `source acme replaces auto_cert` | `tls.auto_cert` is on together with `source: acme`; turn it off |
+| `which is not in server.certificates.names` | a `tls.domains` entry is missing from `names` |
+| `is empty: list the address or network of every proxy or load balancer` | `source: proxy` with an empty `server.http.trusted_proxies`; list every proxy address or network |
+| `matches every address (a /0 network)` | a `trusted_proxies` entry of `/0` defeats the point |
+
+### Private CA or ACME source cannot start — exit 78
+
+Prefixes `private CA:` and `ACME:` (`server/boot_private_ca.go:35`, `server/boot_acme.go:42`).
+
+| Match | What it means and the fix | Test |
+|---|---|---|
+| `storage encryption is off` | `source: private-ca` keeps the issuer key encrypted: turn `storage.encryption` on and run `keyorix-server admin encryption init`. **In place:** yes | `TestOpen_NoSealerRefused` (`internal/privateca/privateca_test.go`) |
+| `issuer key could not be decrypted` | wrong data encryption key or a changed `tls_ca` row; restore the matching keys or the database. **In place:** no | `TestOpen_UndecryptableRowFailsClosed` |
+| `no longer match the private CA's names` | `server.certificates.names` changed after the CA was created; a new name needs a new CA (`keyorix-server admin tls names add\|remove`, then `admin tls rotate-ca --activate`), or restore the old names | `TestOpen_NamesOutsideTheCARefused` |
+| `the staged private CA row cannot be used` | cancel the staged CA with `keyorix-server admin tls rotate-ca --cancel --confirm` or restore the database | — |
+| `the tls.ca_created audit record could not be written` | (not run: needs the audit write to fail on first start) the audit log refused the write, so the CA is not used; fix the audit failure and restart | `TestOpen_CACreatedAuditFailure` |
+| `to removable media, and it cannot` | `root_key: export` could not write the root key to `root_key_export_path`; set a writable path or use `root_key: discard` | `TestOpen_ExportRefusals` |
+| `needs encryption enabled (storage.encryption.enabled: true)` | `source: acme` keeps its keys encrypted in the database; enable storage encryption | `server/boot_acme_test.go` |
+| `the HTTP-01 helper cannot listen on` | the ACME CA validates HTTP-01 on port 80: give the server that port (for example `CAP_NET_BIND_SERVICE`) or set `server.http.port` to 443 for TLS-ALPN-01 | `server/boot_acme_test.go` |
+
+### This server's DEK is not the database's DEK (PostgreSQL) — exit 1
+
+```
+failed to initialize core service: failed to initialize encryption: refusing to start: this server's DEK is not the DEK the database is encrypted under: the database's DEK epoch is "...", this server's DEK fingerprint is "...". The DEK was rotated on another host ...
+```
+
+**Match:** `this server's DEK is not the DEK the database is encrypted under`
+
+**Cause.** On PostgreSQL the database records the fingerprint of the DEK it is encrypted under
+(`dekEpochApplies`, `internal/encryption/dek_epoch.go`). The DEK was rotated on another host, this
+host holds another installation's key files, or the database has no epoch yet and this DEK cannot
+decrypt its rows. Starting would write rows nobody can read once the old DEK is gone.
+**Fix.** Copy the current key files (`dek.key`, `kek.salt`) from the host that rotated, or start a
+replica that holds the current key set first, then restart. **In place:** no, read
+[j6-key-rotation.md](j6-key-rotation.md) first. Tests:
+`TestDEKEpoch_Postgres_SeedRefusedForStaleDEK` (`internal/encryption/dek_epoch_postgres_test.go`).
+
+### Other value checks, second part — exit 78 (`Configuration is invalid:`)
+
+Two rows print `Failed to load configuration:` instead (the rate-limit rate and the database path
+with `..`); the exit status is still 78 and the Match text is unchanged.
+
+| Match | What it means |
+|---|---|
+| `storage.encryption.key_dir_lock: database needs storage.type postgres` | `key_dir_lock: database` is PostgreSQL-only; use `flock` with SQLite |
+| `storage.encryption.key_dir_lock: unknown value` | allowed: `flock`, `database` (`TestValidate_KeyDirLock`) |
+| `; remove the deprecated key` | `audit_durability` and the deprecated `insecure_audit_skip_durable_sync` disagree; remove the deprecated key |
+| `is outside the allowed range` | a numeric or duration setting is out of range: `audit_sync_interval` (`TestAuditSyncInterval_RejectsBadValues`) or a one-time-password expiry (`TestValidate_OneTimePasswordExpiries`) |
+| `applies only to storage.type local/sqlite with audit_durability: standard` | `audit_sync_interval` is set where it does nothing; remove it |
+| `postgres storage requires either database.dsn or all of host, name, and user` | give a `dsn`, or `host`, `name` and `user` |
+| `database path is not specified` | set `storage.database.path` |
+| `must not contain ".."` | a database path with `..` is refused rather than collapsed |
+| `storage.database.pooler` + ` is not supported` | pooler must be one of the values the message lists ([postgresql-poolers.md](../postgresql-poolers.md)) |
+| `native_read_pool_max` + ` is out of range` | use the range in the message, or leave it unset |
+| `server.access_log.on_sink_stall: unknown value` | use one of the two values the message names |
+| `to turn the per-principal limiter off set` | a rate-limit rate or burst is not positive; set it, or `enabled: false` |
+| `is not an IP address (use 127.0.0.1, 0.0.0.0` | a listener `host` is not an IP |
+| `is not a valid origin (expected scheme://host[:port]` | an `allowed_origins` or WebAuthn origin is malformed |
+| `webauthn is enabled but no rp_origins are configured` | set `rp_origins` |
+| `must use https (http is allowed only for a loopback host)` | WebAuthn origin scheme |
+| `must equal rp_id` | a WebAuthn origin host is neither `rp_id` nor a subdomain of it |
+| `secrets.limits.max_secret_size` + ` must not be negative` | set zero or a positive size |
+| `session.access_ttl` + ` is not a positive duration` | use a duration such as `30m`; `absolute_ttl` takes a duration or `0` (`TestValidate_SessionTTLs`) |
+| `crypto_inventory.quantum_horizon` + ` must be a date like` | write `2035-01-01`; the two `..._years` settings must be 0 or more |
+| `unrecognized scope (must be "project" or "platform")` | a Connect connector scope; also `scope "project" missing required "project"`, `missing required "project_id"` (GCP) and `malformed "account_id"` (AWS, exactly 12 digits) (`TestValidateConnect*`, `connect_config_test.go`) |
+| `must be an absolute path` | `audit.anchor_publication.dir` is relative |
+| `must be a clean path` | the same setting has `..`, `.` or repeated separators; the message gives the clean form |
+
+### Start-up steps after the configuration is accepted
+
+These come after `Configuration is invalid:` would have appeared, so storage is open. Exit 1
+unless the dependency is unreachable (75). A pure configuration fix is **in place:** yes.
+
+| Match | Cause and what to do |
+|---|---|
+| `memory hardening:` | (not run: needs a host that denies the call) `setrlimit` or `mlock` failed (`server/main.go:194`); raise the memory-lock limit (`LimitMEMLOCK` / `ulimit -l`) of the service |
+| `another replica has held the key-initialisation lock` | (not run: needs two replicas racing on one database) on PostgreSQL another replica has been generating or recovering the shared key files for longer than the wait; retry when it has started (`TestPostgres_WithKeyInitLock_TimesOutAndPropagates`) |
+| `failed to open database to record the key_dir_lock mode` | (not run: the database must fail between two opens) the key-directory bookkeeping could not open the database; fix the connection, restart (also `failed to check for an existing DEK epoch`, `failed to check for existing encrypted data`) |
+| `create directory for server lock` / `open server lock file` | the SQLite server lock file next to the database cannot be created or opened; fix the directory ownership and permissions. Triggered with a read-only database directory: `open server lock file "<path>.server.lock": ... permission denied`, **exit 75**. A missing or non-directory database path is refused earlier by the file permissions audit (`startup validation: file permission validation failed`, exit 78), so `create directory for server lock` was not reached |
+| `acquire shared server-presence advisory lock` / `probe server-presence advisory lock` | (not run: needs a PostgreSQL error during the lock call) a PostgreSQL error while taking the presence lock; read the wrapped driver error (usually a database restart or pooler in the way) |
+| `storage.database.single_writer is only supported with storage.type postgres` | `storage.database.single_writer` was set on another backend; remove it. This is the configuration check (`Configuration is invalid:`, **exit 78**) and it fires before storage opens; the same rule inside the fence code (`single_writer requires storage.type postgres`) cannot be reached from a config file |
+| `single_writer: security table` + ` does not exist; the fence cannot be installed` | (not run: needs a PostgreSQL schema with a security table missing) the schema is missing a security table the write fence guards; run the migration first |
+| `remove the fence left by an earlier single-writer boot` | (not run: needs a PostgreSQL error while the fence is dropped) turning `single_writer` off could not remove the fence it left (`CheckOff`, `server/main.go:305`); fix the database error shown after it and restart |
+| `failed to init ` | a wiring step of an enabled feature failed; the rest of the line says which and why: evidence webhook or object store, SIEM audit forwarder, OIDC federation, WebAuthn, credential delivery, or a notification channel (`wire_notifications_short_secret_test.go`). Fix that feature's settings or disable it. Triggered with a plain-HTTP SIEM endpoint: `failed to initialize core service: failed to init SIEM audit forwarder: netutil: siem endpoint "<url>" must use TLS (...)`, **exit 1** |
+| `connector(s) with unresolvable project binding` | a Connect connector's project is missing, was deleted or was renamed since it was first configured; ADR-082 makes that a deliberate boot failure; restore the project name or rebind the connector (`TestResolveConnectorOwnership_RenameFailsBoot`). Triggered: `Keyorix Connect: connector(s) with unresolvable project binding: c1: project "<name>" not found: project not found`, **exit 1** |
+| `audit.checkpoint_notary:` | the checkpoint notary settings or its trust file are invalid; for example a plain `http://` TSA URL: `failed to initialize core service: audit.checkpoint_notary: rfc3161: url "http://<host>" must use https (http is allowed only for a loopback host, for local testing)`, **exit 1** |
+| `failed to create HTTP router` / `failed to create TLS config` / `failed to create gRPC server` / `failed to listen on gRPC port` | a listener could not be built; the wrapped error is the cause, **exit 1**. Triggered: a missing certificate file prints `HTTP server error: HTTP server failed to start: failed to create TLS config: TLS certificate file: open <path>: no such file or directory`, and a gRPC port in use prints `gRPC server error: failed to listen on gRPC port: listen tcp <addr>: bind: address already in use` (the same fix as [Port already in use](#port-already-in-use)) |
 
 ---
 

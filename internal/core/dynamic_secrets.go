@@ -867,7 +867,7 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 func (c *KeyorixCore) oweRowOfExternalEffect(ctx context.Context, event *models.AuditEvent) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SECURITY: owing audit event %q after its external effect panicked: %s (%s)", event.EventType, panicText(r), event.Description)
+			log.Printf("SECURITY: owing audit event %q after its external effect panicked: %v (%s)", event.EventType, panicText(r), event.Description)
 		}
 	}()
 	if err := c.commitOwingAudit(ctx, func(storage.Storage) error { return nil }, event); err != nil {
@@ -1003,6 +1003,7 @@ func (c *KeyorixCore) RevokeLeasesForConfig(ctx context.Context, configID, userI
 	if pid != 0 {
 		pidPtr = &pid
 	}
+	// audit-best-effort: summary; each RevokeLease commits its own audited row
 	c.writeAuditEventFull(ctx, "dynamic_secret.bulk_revoke", uidPtr, nil, pidPtr, "",
 		fmt.Sprintf("bulk-revoked dynamic leases for config %d (revoked=%d, failed=%d, reason=%s)", configID, revoked, failed, reason))
 	// #2406: this used to always return a nil error here, regardless of

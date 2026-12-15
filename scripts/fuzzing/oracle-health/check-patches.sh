@@ -38,23 +38,25 @@ root=$(git -C "$here" rev-parse --show-toplevel) || exit 2
 # drift: regenerate) or gone (code rewritten: re-model or remove the plant). Prints nothing
 # for any other error.
 explain_stale() {
-	local patch=$1 err=$2 loc file line hunk changed text hit
+	local patch=$1 err=$2 loc file line hunk changed expect text hit at drift
 	case $err in *"patch failed: "*) ;; *) return 0 ;; esac
 	loc=${err#*patch failed: }
 	file=${loc%:*}
 	line=${loc##*:}
 	hunk=$(awk -v f="$file" -v l="$line" '
-		function flush() { if (h != "") { n++; H[n] = h; C[n] = c; S[n] = s } h = ""; c = "" }
+		function flush() { if (h != "") { n++; H[n] = h; C[n] = c; S[n] = s; K[n] = k } h = ""; c = ""; k = 0 }
 		/^\+\+\+ b\// { flush(); cur = substr($0, 7); next }
 		/^@@ / { flush(); if (cur == f) { h = $0; split($2, a, ","); s = substr(a[1], 2) + 0 } next }
+		h != "" && c == "" && /^ / { k++ }
 		h != "" && c == "" && /^[-+]/ { c = $0 }
 		END {
 			flush()
-			for (i = 1; i <= n; i++) if (S[i] == l + 0) { print H[i] "\n" C[i]; exit }
-			if (n > 0) print H[1] "\n" C[1]
+			for (i = 1; i <= n; i++) if (S[i] == l + 0) { print H[i] "\n" C[i] "\n" S[i] + K[i]; exit }
+			if (n > 0) print H[1] "\n" C[1] "\n" S[1] + K[1]
 		}' "$patch")
 	[ -n "$hunk" ] || return 0
 	changed=$(printf '%s\n' "$hunk" | sed -n 2p)
+	expect=$(printf '%s\n' "$hunk" | sed -n 3p)
 	echo "       file:   $file"
 	echo "       hunk:   $(printf '%s\n' "$hunk" | sed -n 1p | cut -c1-120)"
 	echo "       plant:  $(printf '%s' "$changed" | cut -c1-120)"
@@ -62,7 +64,9 @@ explain_stale() {
 	-*)
 		text=${changed#-}
 		if hit=$(grep -nFx -m1 -- "$text" "$root/$file" 2>/dev/null); then
-			echo "       now:    that line is still in the file at line ${hit%%:*}: context drifted, regenerate the patch"
+			at=${hit%%:*}
+			drift=$((at - expect))
+			echo "       now:    that line is still in the file at line $at: context drifted, regenerate the patch (patch expects line $expect, drift $(printf '%+d' "$drift"))"
 		else
 			echo "       now:    that line is gone from the file: the code changed shape, re-model or remove the plant"
 		fi
@@ -102,4 +106,7 @@ for conf in "$entries"/*.conf; do
 done
 [ "$total" -gt 0 ] || { echo "check-patches: no plant entries in $entries" >&2; exit 2; }
 echo "check-patches: $total plant entries, $stale stale"
-[ "$stale" -eq 0 ]
+if [ "$stale" -gt 0 ]; then
+	echo "check-patches: regenerate a stale plant by hand: redo its edit in the file, 'git diff FILE > entries.d/ID.patch', 'git checkout -- FILE' (scripts/fuzzing/README.md, \"Regenerating a stale plant\")"
+	exit 1
+fi

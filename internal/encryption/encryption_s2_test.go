@@ -660,7 +660,7 @@ func TestService_AcquireExclusiveKeyLock(t *testing.T) {
 // keyManager.baseDir (fixed at construction) — never Initialize's KEK/DEK
 // material. server/main.go's initializeEncryption relies on exactly this:
 // it acquires the exclusive lock BEFORE calling Initialize, so first-boot key
-// generation (ensureSaltExists/ensureWrappedDEKExists) is itself
+// generation (PasswordKeyProvider.ensureSalt, ensureWrappedDEKExists) is itself
 // race-protected, not just steady-state DEK access. This used to be
 // impossible — the lock required s.initialized, so this exact call order
 // failed with "not initialized" (see git history / PR description).

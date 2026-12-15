@@ -1104,6 +1104,7 @@ func (c *KeyorixCore) rejectIfCloned(ctx context.Context, userID uint, cred port
 		// recorded — this is the one case where the audit write is not paired with
 		// a mutation, since there is no row to mutate.
 		uid := userID
+		// audit-best-effort: detection only: the login is refused and nothing is committed
 		c.writeAuditEventFull(ctx, EventWebAuthnCloneDetected, &uid, nil, nil, ip,
 			fmt.Sprintf("authentication refused for user %d: signature-counter regression (possible cloned authenticator) — credential lookup failed, nothing disabled", userID))
 	}

@@ -139,7 +139,7 @@ import (
 // *testing.T-typed signatures those helpers use, only the shared
 // testing.TB interface. Kept local rather than widening the shared helpers'
 // signature, to keep this file's footprint self-contained.
-var crPgSchemaSeq int64
+var crPgSchemaSeq atomic.Int64
 
 func crPgTestDSN(tb testing.TB) string {
 	tb.Helper()
@@ -152,7 +152,7 @@ func crPgTestDSN(tb testing.TB) string {
 
 func crPgIsolatedSchemaDSN(tb testing.TB, base string) string {
 	tb.Helper()
-	n := atomic.AddInt64(&crPgSchemaSeq, 1)
+	n := crPgSchemaSeq.Add(1)
 	schema := fmt.Sprintf("core_crops_%d_%d", os.Getpid(), n)
 
 	admin := crPgOpen(tb, base)

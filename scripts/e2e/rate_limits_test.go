@@ -20,7 +20,7 @@ func TestRateLimits_SQLite(t *testing.T) {
 	serverBin, _ := harness.BuildBinaries(t)
 	srv := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite", NoMFAReason: "no login needed: only unauthenticated and bad-credential requests are sent"})
 	t.Cleanup(srv.Close)
-	client := &http.Client{}
+	client := &http.Client{Timeout: httpTimeout}
 
 	for i := range 20 {
 		req, err := http.NewRequest(http.MethodPost, srv.BaseURL+"/system/init", strings.NewReader(`{"bootstrap_token":"anything"}`))

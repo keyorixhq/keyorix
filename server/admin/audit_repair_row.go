@@ -20,7 +20,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/crypto"
@@ -253,10 +252,7 @@ func repairRow(ctx context.Context, storageType, dbPath string, st corestorage.S
 	c := core.NewKeyorixCore(st)
 	c.SetAuditCheckpointKey(key, kid)
 	if storageType == "local" || storageType == "sqlite" {
-		if dbPath == "" {
-			dbPath = "./secrets.db"
-		}
-		c.SetAuditHighWaterWitnessPath(auditverify.WitnessPath(dbPath))
+		c.SetAuditHighWaterWitnessPath(witnessPathForDatabase(dbPath))
 	}
 	fmt.Fprintln(os.Stderr, "Verifying the audit chain under the checkpoint key (this walks every row)...")
 	plan, err := c.PlanAuditRowRepair(ctx, req)

@@ -114,6 +114,9 @@ func dirSnapshot(t *testing.T, dir string) []string {
 		if err != nil {
 			return err
 		}
+		if d.Name() == "dek.lock" && info.Size() == 0 { // the key lock file a refused restore keeps (KEY-RESTORE-TAILS-3 item 1)
+			return nil
+		}
 		rel, _ := filepath.Rel(dir, p)
 		out = append(out, fmt.Sprintf("%s %d", rel, info.Size()))
 		return nil

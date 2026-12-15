@@ -1,0 +1,2 @@
+### Testing
+- **E2E harness HTTP calls are bounded.** Every plain HTTP call in `scripts/e2e` and `scripts/vault-migration-testbed` now goes through a client with a timeout, and a guard (`scripts/e2e/guards`) fails on a new `http.DefaultClient`, `http.Get`/`Post`/`PostForm`/`Head` or timeout-less `http.Client{}`. Servers the harness starts no longer inherit a `go test -fuzz` worker's fds 3-5, so a worker killed mid-iteration is reported by the fuzz coordinator instead of hanging the run (#5302).

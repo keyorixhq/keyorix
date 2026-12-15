@@ -314,6 +314,7 @@ func (c *KeyorixCore) writeRBACAuditOn(ctx context.Context, tgt auditTarget, eve
 
 // writeAuditEvent persists an audit_events row (basic — no project/IP context).
 func (c *KeyorixCore) writeAuditEvent(ctx context.Context, eventType string, userID *uint, secretID *uint, description string) {
+	// audit-best-effort: the void wrapper itself: its callers chose best-effort by calling it
 	c.writeAuditEventFull(ctx, eventType, userID, secretID, nil, "", description)
 }
 
@@ -681,6 +682,7 @@ func (c *KeyorixCore) LogSecretCreated(ctx context.Context, userID uint, secretI
 // LogSecretCreatedWithProject writes audit_events + secret_access_logs including project context.
 func (c *KeyorixCore) LogSecretCreatedWithProject(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua string) { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
 	uid, sid, pid := userID, secretID, projectID
+	// audit-best-effort: no production caller (test-only legacy logger); nothing is committed by it
 	c.writeAuditEventFull(ctx, "secret.created", &uid, &sid, &pid, ip,
 		fmt.Sprintf("User %s created secret %s", username, secretName))
 	c.writeAccessLog(ctx, secretID, username, "create", ip, ua)
@@ -691,24 +693,6 @@ func (c *KeyorixCore) LogSecretUpdated(ctx context.Context, userID uint, secretI
 	uid, sid := userID, secretID
 	c.writeAuditEvent(ctx, evtSecretUpdated, &uid, &sid,
 		fmt.Sprintf("User %s updated secret %s", username, secretName))
-	c.writeAccessLog(ctx, secretID, username, "update", ip, ua)
-}
-
-// LogSecretUpdatedWithProject writes audit_events including project context.
-func (c *KeyorixCore) LogSecretUpdatedWithProject(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua string) { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
-	uid, sid, pid := userID, secretID, projectID
-	c.writeAuditEventFull(ctx, evtSecretUpdated, &uid, &sid, &pid, ip,
-		fmt.Sprintf("User %s updated secret %s", username, secretName))
-	c.writeAccessLog(ctx, secretID, username, "update", ip, ua)
-}
-
-// LogSecretUpdatedWithDiff writes a secret.updated audit event carrying a
-// structured before/after diff (see audit_diff.go — never includes plaintext
-// values) plus the secret_access_logs row.
-func (c *KeyorixCore) LogSecretUpdatedWithDiff(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua, diff string) { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
-	uid, sid, pid := userID, secretID, projectID
-	c.writeAuditEventDiff(ctx, evtSecretUpdated, &uid, &sid, &pid, ip,
-		fmt.Sprintf("User %s updated secret %s", username, secretName), diff)
 	c.writeAccessLog(ctx, secretID, username, "update", ip, ua)
 }
 
@@ -723,6 +707,7 @@ func (c *KeyorixCore) LogSecretRotated(ctx context.Context, userID uint, secretI
 // LogSecretRotatedWithProject writes audit_events + secret_access_logs including project context.
 func (c *KeyorixCore) LogSecretRotatedWithProject(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua string) { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
 	uid, sid, pid := userID, secretID, projectID
+	// audit-best-effort: no production caller (test-only legacy logger); nothing is committed by it
 	c.writeAuditEventFull(ctx, "secret.rotated", &uid, &sid, &pid, ip,
 		fmt.Sprintf("User %s rotated secret %s", username, secretName))
 	c.writeAccessLog(ctx, secretID, username, "rotate", ip, ua)
@@ -739,6 +724,7 @@ func (c *KeyorixCore) LogSecretDeleted(ctx context.Context, userID uint, secretI
 // LogSecretDeletedWithProject writes audit_events including project context.
 func (c *KeyorixCore) LogSecretDeletedWithProject(ctx context.Context, userID uint, secretID uint, projectID uint, username, secretName, ip, ua string) { // NOSONAR -- domain-driven parameter count; each field is a distinct audit attribute
 	uid, sid, pid := userID, secretID, projectID
+	// audit-best-effort: no production caller (test-only legacy logger); nothing is committed by it
 	c.writeAuditEventFull(ctx, "secret.deleted", &uid, &sid, &pid, ip,
 		fmt.Sprintf("User %s deleted secret %s", username, secretName)+c.softDeleteNote(ctx, secretID, projectID))
 	c.writeAccessLog(ctx, secretID, username, "delete", ip, ua)
@@ -795,6 +781,7 @@ func (c *KeyorixCore) softDeleteNote(ctx context.Context, secretID, projectID ui
 // LogAuthLogin writes an auth.login audit event.
 func (c *KeyorixCore) LogAuthLogin(ctx context.Context, userID uint, username, ip, ua string) {
 	uid := userID
+	// audit-best-effort: called by the server/http login handler after the session committed; the handler owns the outcome (FIX-3277)
 	c.writeAuditEventFull(ctx, "auth.login", &uid, nil, nil, ip,
 		fmt.Sprintf("User %s logged in", username))
 }
@@ -913,6 +900,7 @@ func (c *KeyorixCore) LogSetupConsumeError(ctx context.Context, ip string, err e
 // LogAuthLogout writes an auth.logout audit event.
 func (c *KeyorixCore) LogAuthLogout(ctx context.Context, userID uint, username, ip, ua string) {
 	uid := userID
+	// audit-best-effort: called by the server/http logout handler after the revoke committed; the handler owns the outcome (FIX-3277)
 	c.writeAuditEventFull(ctx, "auth.logout", &uid, nil, nil, ip,
 		fmt.Sprintf("User %s logged out", username))
 }

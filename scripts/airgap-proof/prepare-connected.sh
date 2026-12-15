@@ -11,6 +11,10 @@
 # --with-postgres also apt-get (it only downloads .deb files, nothing is installed) and dpkg-deb.
 # Writes only under --out and $AIRGAP_W (default ~/work/AIRGAP-INSTALL-PROOF-1).
 #
+# Guarantee: the binaries are hashed as a private copy ($W/verified) and only that copy is run,
+# bundled and carried, so a swap of the download directory ($W/dl) after the hash check is not
+# shipped. It is not a defence against another process of the same user that controls all of $W.
+#
 # Why test-keyed binaries: the published v0.97.0 binaries embed NO update or license public key
 # (release.yml sets no -X pkg/trust.* flag), so they refuse every bundle and every license.
 # To prove the verify/import/install paths we rebuild the same tag with throwaway keys. The
@@ -62,18 +66,18 @@ if [ ! -x "$W/tools/cosign" ]; then
 	mv "$W/tools/cosign.part" "$W/tools/cosign"
 fi
 printf '%s  %s\n' "$COSIGN_SHA256" "$W/tools/cosign" | sha256sum -c - >&2 || { echo "prepare-connected: cached cosign does not match the pinned SHA-256" >&2; exit 1; }
-(
-	cd "$W/dl"
-	"$W/tools/cosign" verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
-		--certificate-identity "$ID/release.yml@refs/tags/$TAG" --certificate-oidc-issuer "$ISS" checksums.txt
-)
 
-say "2/7 download every file the verified checksums.txt lists (names checked: no '/' and no '..'), then check each against it"
-"$HERE/checksum-names.sh" "$W/dl/checksums.txt" >"$W/dl.names"
-while IFS= read -r f; do
-	[ -s "$W/dl/$f" ] || curl -fsSLo "$W/dl/$f" "$REL/$f"
-done <"$W/dl.names"
-(cd "$W/dl" && sha256sum -c checksums.txt)
+say "2/7 verify the signature, download every file the verified checksums.txt lists (names checked: no '/' and no '..'), check each against it"
+# verify-signed-checksums.sh reads checksums.txt ONCE into a private copy; the signature check, the
+# name list and the digest check all use that copy, and $W/verified/checksums.txt is what step 6 carries.
+# It also copies each listed file ONCE into $W/verified and hashes THAT copy: from here on the
+# binaries are run, bundled and carried from $V only, never again from $W/dl (a swap of the download
+# directory after the hash check must not reach anything we run or ship).
+rm -rf "$W/verified"
+"$HERE/verify-signed-checksums.sh" --dl "$W/dl" --verified "$W/verified" --cosign "$W/tools/cosign" \
+	--identity "$ID/release.yml@refs/tags/$TAG" --issuer "$ISS" --release-url "$REL"
+V=$W/verified
+chmod 700 "$V/keyorix_linux_amd64"
 
 say "3/7 get the source of the tag"
 [ -d "$W/src/.git" ] || git clone -q --depth 1 --branch "$TAG" https://github.com/keyorixhq/keyorix.git "$W/src"
@@ -84,7 +88,7 @@ cp -r "$HERE/airgapkit" "$W/src/scripts/airgap-proof/airgapkit"
 say "4/7 throwaway signing keys (update, license, and a rogue update key that is NOT embedded)"
 for spec in update:update-airgap-proof license:license-airgap-proof update:update-rogue; do
 	p=${spec%%:*}; k=${spec#*:}
-	[ -f "$W/keys/$k.private.pem" ] || "$W/dl/keyorix_linux_amd64" trust keygen --purpose "$p" --key-id "$k" --dir "$W/keys" >/dev/null
+	[ -f "$W/keys/$k.private.pem" ] || "$V/keyorix_linux_amd64" trust keygen --purpose "$p" --key-id "$k" --dir "$W/keys" >/dev/null
 done
 pub() { openssl pkey -pubin -in "$W/keys/$1.public.pem" -outform DER | tail -c 32 | base64 -w0; }
 UPD="update-airgap-proof=$(pub update-airgap-proof)"
@@ -107,8 +111,8 @@ say "6/7 signed test bundles and licenses"
 KIT=$W/tools/airgapkit
 S=$W/bundle-src
 rm -rf "$S"; mkdir -p "$S/bin"
-cp "$W/dl/keyorix_linux_amd64" "$W/dl/keyorix-server-airgap_linux_amd64" "$S/bin/"
-cp "$W/dl/checksums.txt" "$S/"
+cp "$V/keyorix_linux_amd64" "$V/keyorix-server-airgap_linux_amd64" "$S/bin/"
+cp "$V/checksums.txt" "$S/"
 # stand-in contents: the real v0.97.0 binaries under a test version number, so the bundle is real data
 "$KIT" bundle-build --src "$S" --version v0.97.1 --min-upgrade-from "$TAG" --key-id update-airgap-proof --sign-key "$W/keys/update-airgap-proof.private.pem" --out "$OUT/bundles/good-v0.97.1.tar.gz"
 "$KIT" bundle-build --src "$S" --version v0.96.0 --key-id update-airgap-proof --sign-key "$W/keys/update-airgap-proof.private.pem" --out "$OUT/bundles/older-v0.96.0.tar.gz"
@@ -134,7 +138,8 @@ sed 's/^\(.\{8\}\)./\1X/' "$OUT/licenses/good.lic" >"$OUT/licenses/tampered.lic"
 chmod 600 "$OUT"/licenses/*.lic
 
 say "7/7 assemble the carry directory"
-cp "$W"/dl/* "$OUT/release/"
+cp "$V"/* "$OUT/release/"
+chmod 644 "$OUT"/release/*
 # the docs a stranger reads: the repository's docs and install guides, plus the verify script they name
 DOCS_FROM=${DOCS_FROM:-$W/src}
 mkdir -p "$OUT/repo-docs/scripts/release"

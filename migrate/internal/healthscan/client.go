@@ -76,6 +76,7 @@ type Client struct {
 	namespace string
 	token     string
 	hc        *http.Client
+	limits    walkLimits // zero = the package walk bounds; only tests lower them (walkbound.go).
 }
 
 // New builds a Client, performing AppRole login immediately if configured (so a bad

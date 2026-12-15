@@ -279,10 +279,13 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 	obs := &fetchObs{}
 	h := hostile.New(hostile.Config{
 		Routes: fetcherHostileRoutes(obs), Program: p,
-		Credentials: []string{hostileFetchToken}, RequestCeiling: maxFetchRequestsFirstCall,
+		// A hostile 429 is retried (doWithBackoff): at most backoffMaxAttempts tries per
+		// request, still a constant no server-supplied number can raise.
+		Credentials: []string{hostileFetchToken}, RequestCeiling: maxFetchRequestsFirstCall * backoffMaxAttempts,
 		Known: known,
 	})
 	fe := NewKeyorixFetcher(h.URL(), hostileFetchToken, 7)
+	fe.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() } // the 429 wait is not what is fuzzed
 
 	var val []byte
 	err := h.Run("KeyorixFetcher.FetchWithExpiry", func(ctx context.Context) error {

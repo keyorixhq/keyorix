@@ -259,7 +259,8 @@ type KeyorixFetcher struct {
 	token     string
 	projectID uint
 	hc        *http.Client
-	now       func() time.Time // overridden in tests; real clock otherwise
+	now       func() time.Time                           // overridden in tests; real clock otherwise
+	sleep     func(context.Context, time.Duration) error // the 429 wait; nil is the real wait, tests skip it
 
 	mu          sync.Mutex
 	envByName   map[string]uint // environment name -> id, within projectID; lazily populated
@@ -510,6 +511,8 @@ func (f *KeyorixFetcher) getJSON(ctx context.Context, path string, out any) erro
 	if err := validateFetcherBaseURL(f.baseURL); err != nil {
 		return err
 	}
+	// Every call getJSON makes is a GET read, so a 429 from the per-principal rate limit
+	// is waited out and the same request sent again (doWithBackoff).
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.baseURL+path, nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
@@ -517,7 +520,7 @@ func (f *KeyorixFetcher) getJSON(ctx context.Context, path string, out any) erro
 	req.Header.Set("Authorization", "Bearer "+f.token)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := f.hc.Do(req)
+	resp, err := doWithBackoff(ctx, f.hc, req, f.sleep)
 	if err != nil {
 		return classifyTransportError(err)
 	}

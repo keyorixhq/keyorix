@@ -154,7 +154,10 @@ func TestAdminRestore_AbsoluteKeyPaths_NonEmptyKeysDirStillRefused(t *testing.T)
 	restoreMaxTotalBytes = 0
 
 	_, err = captureStdout(t, func() error { return runAdminRestore(nil, nil) })
-	require.Error(t, err, "restore must refuse a target keys dir that already holds a non-empty key file")
+	require.ErrorContains(t, err, "already exists and is not empty", "restore must refuse a target keys dir that already holds a non-empty key file")
+	require.ErrorContains(t, err, "key file", "the refusal is the key-file guard, not the database one")
+	require.ErrorContains(t, err, filepath.Join(keysDir, "kek.salt"), "the refusal names the key file that is in the way")
+	require.ErrorContains(t, err, "--overwrite-existing")
 	got, rerr := os.ReadFile(filepath.Join(keysDir, "kek.salt")) // #nosec G304 -- t.TempDir() path
 	require.NoError(t, rerr)
 	require.Equal(t, foreign, got, "a refused restore must leave the existing key file untouched")

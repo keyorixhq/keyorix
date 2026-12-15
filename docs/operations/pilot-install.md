@@ -79,7 +79,8 @@ PostgreSQL TLS certificate into `./secrets` (never printing a value), and record
 `KEYORIX_SECRETS_GID` in `.env`. Run it as your own user, not root.
 
 Then hand the files to root, keeping your group, with the command the script prints:
-`sudo chown root:<your gid> secrets/*`. Without it the backend refuses to start (the
+`sudo chown root:<your gid> secrets/*`. Without it the backend refuses to start
+([the refusal](../operator/startup-refusals.md#key-files-readable-by-others-or-owned-by-another-account--from-code); the
 server does not trust a secret file its own uid could rewrite,
 [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)). If your uid is
 `1001` (the second user on many Linux installs, and the uid the server container runs
@@ -107,7 +108,7 @@ that survives power loss", or if you do not control the host's power and disk ca
 `standard` is reasonable on a UPS-backed host or replicated block storage. To pick
 `strict`, add one line under `storage.database` in `keyorix.docker.yaml` **before the
 first start** (needs v0.97.0 or newer; v0.96.2 and older refuse the key, see the
-note at the top):
+note at the top and [the refusal](../operator/startup-refusals.md#unknown-or-misplaced-key)):
 
 ```yaml
 storage:
@@ -303,7 +304,9 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   point is your backup interval, so choose it with that in mind
   ([SELF_HOSTING.md §5](../SELF_HOSTING.md#5-backup-and-restore), "Recovery point"). A restore into a
   host that has already progressed past the backup is refused unless you pass
-  `--allow-rollback`. Procedure and caveats:
+  `--allow-rollback` ([the refusal](../operator/startup-refusals.md#restore-older-than-this-hosts-own-history-rollback-protection)).
+  A restore into a database that holds data is refused too
+  ([both messages](../operator/startup-refusals.md#restore-over-a-non-empty-destination)). Procedure and caveats:
   [SELF_HOSTING.md §5](../SELF_HOSTING.md#5-backup-and-restore).
 
 ## 9. Monitoring
@@ -355,14 +358,15 @@ Two things that surprised the v0.97.0 to `main` drill, with the evidence in
   `--allow-rollback`.** A v0.97.0 binary restoring over a database that a later build has
   started against stops with `this binary's DEK rotation is older than the one this
   database's servers use: this database records DEK rotation protocol 4 ..., this binary
-  implements 2` (ADR-126; the recorded number is the one the build that served the database
+  implements 2` ([the row](../operator/startup-refusals.md#other-restore-and-backup-refusals--from-code); ADR-126; the recorded number is the one the build that served the database
   writes, 4 on `main` today), even with `--overwrite-existing --replace-existing-data
   --allow-rollback`, and it changes nothing. Do not retry with more flags. Restore the
   pre-upgrade archive into a fresh, empty data directory (SQLite) or a new, empty database
   (PostgreSQL) with the old binary, then run `admin verify-audit` with it. Data written after
   the backup is gone.
 - **On SQLite, `--allow-rollback` is needed only if the restore refuses with the `BEHIND this
-  host's own last known state` message.** The host's audit high-water witness advances only
+  host's own last known state` message**
+  ([the row](../operator/startup-refusals.md#restore-older-than-this-hosts-own-history-rollback-protection)). The host's audit high-water witness advances only
   when a signed checkpoint is certified (the scheduler's first tick is 24 hours after a start;
   `keyorix audit checkpoint` forces one). A restore right after an upgrade, with no checkpoint
   since the backup, can therefore proceed without the flag, and after a checkpoint it is

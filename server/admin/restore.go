@@ -35,9 +35,11 @@ import (
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/crypto"
+	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -195,6 +197,12 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// Every later step stats, stages and renames onto cfg's path, so it must be
+	// the file the server opens.
+	if err := resolveRestoreSQLitePath(cfg); err != nil {
+		return err
+	}
+
 	// Before the lock: the lock file is created beside the database, so an
 	// --anchor-dir equal to the database directory must be refused first.
 	if !restoreRecover {
@@ -216,6 +224,11 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 	if restoreRecover {
 		return runAdminRestoreRecover(cfg)
 	}
+	keyLock, err := acquireRestoreKeyLock(cfg)
+	if err != nil {
+		return err
+	}
+	defer keyLock.Abandon()
 	if err := restorejournal.RefuseIfPresent(cfg); err != nil {
 		return err
 	}
@@ -246,7 +259,7 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 			"release that still reads v1 into an intermediate SQLite database, then take a v2 backup (docs/UPGRADING.md, section 4)",
 			restoreInput))
 	case backupfmt.FormatVersion: // 2
-		return runAdminRestoreV2(cfg)
+		return runAdminRestoreV2(cfg, keyLock)
 	default:
 		return recordRestoreRefusal(cfg, restoreRefusalFormatVersion, fmt.Errorf("backup archive format version %d is not supported by this binary (supports version %d)",
 			version, backupfmt.FormatVersion))
@@ -266,6 +279,26 @@ func refuseQuestionMarkSQLitePath(cfg *config.Config) error {
 		"connection parameters, so restore cannot tell which file it would replace (nothing was changed). Set "+
 		"storage.database.path to the database file's own path (the part before the '?'; move or rename the file first "+
 		"if its real name holds a '?') and run the restore again", cfg.Storage.Database.Path)
+}
+
+// resolveRestoreSQLitePath replaces a SQLite storage.database.path spelled as a
+// "file:" URI (or ":memory:") with the file the server opens, as
+// sqlitepath.DatabaseFile resolves it, so restore's checks, staging and renames
+// act on the same file. A path that names no file (in-memory) is refused:
+// there is nothing on disk to restore into. A URI holding a '?' never gets here
+// outside --recover (refuseQuestionMarkSQLitePath); a plain path is left as is.
+func resolveRestoreSQLitePath(cfg *config.Config) error {
+	raw := cfg.Storage.Database.Path
+	if isPostgresStorage(cfg) || (!strings.HasPrefix(raw, "file:") && raw != ":memory:") {
+		return nil
+	}
+	file, isRealFile := sqlitepath.DatabaseFile(raw)
+	if !isRealFile {
+		return fmt.Errorf("admin restore: storage.database.path %q is an in-memory database: there is no file to restore into "+
+			"(nothing was changed). Set storage.database.path to the database file's path and run the restore again", raw)
+	}
+	cfg.Storage.Database.Path = file
+	return nil
 }
 
 // peekFormatVersion reads just enough of the archive (its first tar entry,
@@ -324,7 +357,7 @@ func saturatingQuadruple(n int64) int64 {
 }
 
 // runAdminRestoreV2 is the current (design-b3-backup-v2.md) restore path.
-func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
+func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) { // NOSONAR -- cognitive complexity, orchestrates §5.3's full stage-then-verify-then-commit sequence in one place deliberately
 	isPG := isPostgresStorage(cfg)
 	// refusal names the check running now while it is one that refuses the
 	// archive (restore_refusal_audit.go): from the free-space preflight to the
@@ -626,6 +659,9 @@ func runAdminRestoreV2(cfg *config.Config) (err error) { // NOSONAR -- cognitive
 		}
 	}
 
+	// The journal is on disk: every key writer's journal check now refuses, and
+	// the steps after the install open the restored key set themselves.
+	keyLock.Release()
 	if err := installJournalEntries(journalPath, &journal); err != nil {
 		return restoreInterruptedError(journalPath, err)
 	}
@@ -1443,6 +1479,87 @@ func useConfiguredOfflineAnchor(cfg *config.Config, opts *auditverify.Options) e
 	}
 	opts.ExternalAnchor = bundle
 	return nil
+}
+
+// restoreKeyLock is the exclusive key-directory lock (dek.lock) a restore
+// holds from before its journal check until its journal is written.
+type restoreKeyLock struct {
+	svc *encryption.Service
+}
+
+// Release releases the lock. Nil-safe; a no-op once released.
+func (l *restoreKeyLock) Release() {
+	if l != nil && l.svc != nil {
+		l.svc.Shutdown()
+		l.svc = nil
+	}
+}
+
+// Abandon is Release for a restore refused before its journal. It keeps the
+// lock file and any key directory taking the lock created, as every other key
+// command leaves an empty dek.lock: unlinking dek.lock while holding it let a
+// key writer that had already opened the file lock that orphan inode after the
+// release while a third process created and locked a new dek.lock at the path,
+// so both held "the" lock (KEY-RESTORE-TAILS-3 item 1). The directories cannot
+// be removed without the file: dek.lock lives in the deepest one.
+func (l *restoreKeyLock) Abandon() {
+	l.Release()
+}
+
+// acquireRestoreKeyLock takes the exclusive key-directory lock after the
+// database lock: the order every key writer uses (`admin init`, `encryption
+// init`, `auth-encryption enable`). Those writers run without the database
+// lock under --force, and their journal check cannot see a restore that has
+// not written its journal yet, so before this they could generate a DEK beside
+// the key set a restore was about to install (KEY-EPOCH-TAILS-1). Like theirs,
+// this lock is not bypassed by --force. The restore releases it once its
+// journal is written: from then on the writers' journal check refuses, and the
+// restore's own steps after the install open the key directory themselves.
+//
+// No lock is taken when encryption is disabled (every key writer refuses
+// then) or with key_dir_lock: database, where the database lock cannot be
+// bypassed and is the one that serialises key writers. A missing key directory
+// is created first, as the restore itself would when it installs the keys.
+// --recover takes none: it starts from a journal, which the writers refuse on.
+func acquireRestoreKeyLock(cfg *config.Config) (*restoreKeyLock, error) {
+	enc := &cfg.Storage.Encryption
+	if !enc.Enabled || enc.KeyDirLockIsDatabase() {
+		return nil, nil
+	}
+	l := &restoreKeyLock{svc: encryption.NewService(enc, ".")}
+	if err := l.svc.AcquireExclusiveKeyLock(); err != nil {
+		var missing *encryption.KeyDirMissingError
+		if !errors.As(err, &missing) {
+			return nil, fmt.Errorf("refusing to restore: %w", encryption.WithLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
+		}
+		dirs := missingDirs(missing.Dir)
+		if merr := os.MkdirAll(missing.Dir, 0750); merr != nil {
+			return nil, fmt.Errorf("create key directory %s: %w", missing.Dir, merr)
+		}
+		if err := l.svc.AcquireExclusiveKeyLock(); err != nil {
+			// Only directories left empty go: the lock was never held, and one
+			// holding a dek.lock another process opened is not empty.
+			for _, p := range dirs {
+				_ = os.Remove(p)
+			}
+			return nil, fmt.Errorf("refusing to restore: %w", encryption.WithLockContentionHint(err, "a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry"))
+		}
+	}
+	return l, nil
+}
+
+// missingDirs lists dir and each of its missing ancestors, deepest first.
+func missingDirs(dir string) []string {
+	var out []string
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return out
+		}
+		out = append(out, d)
+		if filepath.Dir(d) == d {
+			return out
+		}
+	}
 }
 
 // expectedKeyFilePaths re-derives the CURRENT (restore-target) config's

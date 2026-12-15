@@ -175,7 +175,7 @@ func TestOperatorFiles_FIFORefused_RegularAndSymlinkStillWork(t *testing.T) {
 				old := restoreInput
 				restoreInput = path
 				t.Cleanup(func() { restoreInput = old })
-				return runAdminRestoreV2(&config.Config{})
+				return runAdminRestoreV2(&config.Config{}, nil)
 			},
 		},
 		{

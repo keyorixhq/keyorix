@@ -1,0 +1,1 @@
+TestNoRawDatabasePathReachesADirectoryDerivation	internal/sqlitepath	#5581	new repo-wide scan (every non-test Go file): a storage.database.path value (or a local assigned from one) reaches filepath.Dir, auditverify.WitnessPath or a *Dir/*Path helper without sqlitepath.DatabaseFile; report-only until its first green nightly on main

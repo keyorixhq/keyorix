@@ -455,5 +455,6 @@ func (c *KeyorixCore) writeShareElevation(ctx context.Context, e shareElevation)
 	uid, sid, pid := e.userID, e.secretID, e.projectID
 	desc := fmt.Sprintf("%s on secret %d performed under share %d (%s, %s); the actor's role alone does not grant %s",
 		e.action, e.secretID, *e.grant.ShareID, e.grant.Source, e.grant.Level, e.perm)
+	// audit-best-effort: read-access record, no state change (read path, OPT-READPATH-2)
 	c.writeAuditEventDiff(ctx, string(ShareAuditEventAccessElevated), &uid, &sid, &pid, "", desc, string(detail))
 }

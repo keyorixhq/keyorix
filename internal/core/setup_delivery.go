@@ -175,6 +175,7 @@ func (c *KeyorixCore) deliverSetupLink(ctx context.Context, issued *IssueSetupTo
 
 	// Audit the delivery (no token on the row).
 	actor := actorOrSubject(req.CreatedBy, req.SubjectUserID)
+	// audit-best-effort: delivery report: setup_token.issued is written in the issuing transaction and out-of-band delivery is fail-closed
 	c.writeAuditEventFull(ctx, "setup_link.delivered", actor, nil, nil, "",
 		fmt.Sprintf("setup link delivered (purpose=%s, subject=%s, channel=%s, delivered=%t)",
 			req.Purpose, req.SubjectEmail, result.Channel, result.Delivered))

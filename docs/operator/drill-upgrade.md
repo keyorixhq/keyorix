@@ -313,9 +313,10 @@ for t in $OLD $TAG; do
   for f in checksums.txt checksums.txt.sig checksums.txt.pem keyorix-server_$P; do curl -fsSLo dl/$t/$f $B/$t/$f; done
 done
 curl -fsSLo dl/$TAG/keyorix_$P $B/$TAG/keyorix_$P
-# step 1 of verifying-releases.md for each tag (cosign verify-blob), then:
-(cd dl/$OLD && grep " keyorix-server_$P\$" checksums.txt | shasum -a 256 -c)
-(cd dl/$TAG && grep -E " keyorix(-server)?_$P\$" checksums.txt | shasum -a 256 -c)
+# step 1 of verifying-releases.md for each tag (cosign verify-blob on a private copy of checksums.txt;
+# V_OLD and V_TAG are the $V directories of that step), then check against THOSE verified copies:
+(cd dl/$OLD && grep " keyorix-server_$P\$" "$V_OLD/checksums.txt" | shasum -a 256 -c)
+(cd dl/$TAG && grep -E " keyorix(-server)?_$P\$" "$V_TAG/checksums.txt" | shasum -a 256 -c)
 chmod +x dl/*/keyorix*
 
 DRILL_OLD_SERVER_BIN=$PWD/dl/$OLD/keyorix-server_$P DRILL_SERVER_BIN=$PWD/dl/$TAG/keyorix-server_$P \

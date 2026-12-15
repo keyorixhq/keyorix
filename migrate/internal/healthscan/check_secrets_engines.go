@@ -91,6 +91,7 @@ func checkKVv2Config(ctx context.Context, c *Client) Result {
 
 	var noCAS []string
 	var configs []string
+	wb := newWalkBound(c)
 	for _, path := range sortedKeys(mounts) {
 		m := mounts[path]
 		if m.Type != "kv" || m.Options.Version != "2" {
@@ -101,6 +102,9 @@ func checkKVv2Config(ctx context.Context, c *Client) Result {
 				MaxVersions int  `json:"max_versions"`
 				CASRequired bool `json:"cas_required"`
 			} `json:"data"`
+		}
+		if err := wb.request(); err != nil {
+			return errResult("kv-v2-config", err)
 		}
 		cStatus, err := getJSON(ctx, c, path+"config", &cfg)
 		if err != nil {
@@ -147,13 +151,14 @@ func checkSecretStaleness(ctx context.Context, c *Client) Result {
 	var checked int
 	truncated := false
 
+	wb := newWalkBound(c)
 	for _, path := range sortedKeys(mounts) {
 		m := mounts[path]
 		if m.Type != "kv" || m.Options.Version != "2" {
 			continue
 		}
-		if err := walkKVv2Metadata(ctx, c, path, "", cutoff, &budget, &checked, &stale, &truncated); err != nil {
-			return Result{Err: err}
+		if err := walkKVv2Metadata(ctx, c, wb, 0, path, "", cutoff, &budget, &checked, &stale, &truncated); err != nil {
+			return errResult("secret-staleness", err)
 		}
 	}
 
@@ -173,10 +178,16 @@ func checkSecretStaleness(ctx context.Context, c *Client) Result {
 	}}
 }
 
-func walkKVv2Metadata(ctx context.Context, c *Client, mount, prefix string, cutoff time.Time, budget, checked *int, stale *[]string, truncated *bool) error {
+// walkKVv2Metadata descends into every folder key the server returns, so wb bounds it: depth is
+// 0 at the mount root, and every LIST and leaf read is counted (INV-HEALTHSCAN-walk-bounded).
+// budget alone cannot bound it: it only drops for a leaf with a parseable updated_time.
+func walkKVv2Metadata(ctx context.Context, c *Client, wb *walkBound, depth int, mount, prefix string, cutoff time.Time, budget, checked *int, stale *[]string, truncated *bool) error {
 	if *budget <= 0 {
 		*truncated = true
 		return nil
+	}
+	if err := wb.list(depth); err != nil {
+		return err
 	}
 	var list struct {
 		Data struct {
@@ -188,15 +199,15 @@ func walkKVv2Metadata(ctx context.Context, c *Client, mount, prefix string, cuto
 		return err
 	}
 	if status == StatusForbidden || status == StatusNotFound {
-		return readKVv2LeafMetadata(ctx, c, mount, prefix, cutoff, budget, checked, stale)
+		return readKVv2LeafMetadata(ctx, c, wb, mount, prefix, cutoff, budget, checked, stale)
 	}
 	if len(list.Data.Keys) == 0 {
-		return readKVv2LeafMetadata(ctx, c, mount, prefix, cutoff, budget, checked, stale)
+		return readKVv2LeafMetadata(ctx, c, wb, mount, prefix, cutoff, budget, checked, stale)
 	}
 	for _, k := range list.Data.Keys {
 		child := prefix + strings.TrimSuffix(k, "/")
 		if strings.HasSuffix(k, "/") {
-			if err := walkKVv2Metadata(ctx, c, mount, child+"/", cutoff, budget, checked, stale, truncated); err != nil {
+			if err := walkKVv2Metadata(ctx, c, wb, depth+1, mount, child+"/", cutoff, budget, checked, stale, truncated); err != nil {
 				return err
 			}
 			continue
@@ -205,16 +216,19 @@ func walkKVv2Metadata(ctx context.Context, c *Client, mount, prefix string, cuto
 			*truncated = true
 			return nil
 		}
-		if err := readKVv2LeafMetadata(ctx, c, mount, child, cutoff, budget, checked, stale); err != nil {
+		if err := readKVv2LeafMetadata(ctx, c, wb, mount, child, cutoff, budget, checked, stale); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func readKVv2LeafMetadata(ctx context.Context, c *Client, mount, path string, cutoff time.Time, budget, checked *int, stale *[]string) error {
+func readKVv2LeafMetadata(ctx context.Context, c *Client, wb *walkBound, mount, path string, cutoff time.Time, budget, checked *int, stale *[]string) error {
 	if path == "" {
 		return nil // the mount root itself is never a leaf.
+	}
+	if err := wb.request(); err != nil {
+		return err
 	}
 	var meta struct {
 		Data struct {

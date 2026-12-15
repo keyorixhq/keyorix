@@ -21,6 +21,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/keyfiles"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 // FileName is the journal's name inside Dir(cfg).
@@ -93,6 +94,10 @@ func Dir(cfg *config.Config) (string, error) {
 		dbPath := cfg.Storage.Database.Path
 		if dbPath == "" {
 			dbPath = "./secrets.db"
+		}
+		// The directory of the file the server opens, not of the raw string.
+		if file, isRealFile := sqlitepath.DatabaseFile(dbPath); isRealFile {
+			dbPath = file
 		}
 		dir = filepath.Dir(dbPath)
 	case IsPostgres(cfg):

@@ -308,15 +308,6 @@ var operationOverrides = map[string]overrideEntry{
 	"REST POST /api/v1/auth/mfa/stepup":                    {StatusFuzzed, "opCatalog[\"REST POST /api/v1/auth/mfa/stepup\"] — batch 26"},
 	"REST POST /auth/mfa/verify":                           {StatusFuzzed, "opCatalog[\"REST POST /auth/mfa/verify\"] — batch 26"},
 
-	// GUARD-ENFORCE-TAILS-2 item 4 (#5335): audit checkpoint, anomaly acknowledge and the
-	// account-lifecycle resend ops, registered in zz_account_lifecycle_ops_catalog_test.go.
-	"REST POST /api/v1/audit/checkpoint":                                {StatusFuzzed, "opCatalog key \"REST POST /api/v1/audit/checkpoint\" — zz_account_lifecycle_ops_catalog_test.go"},
-	"GRPC keyorix.v1.AuditService.WriteAuditCheckpoint":                 {StatusFuzzed, "opCatalog key \"GRPC ...AuditService.WriteAuditCheckpoint\" — zz_account_lifecycle_ops_catalog_test.go"},
-	"REST POST /api/v1/audit/anomalies/{id}/acknowledge":                {StatusFuzzed, "opCatalog key \"REST POST .../anomalies/{id}/acknowledge\" — zz_account_lifecycle_ops_catalog_test.go"},
-	"REST POST /api/v1/users/{id}/resend-setup-link":                    {StatusFuzzed, "opCatalog key \"REST POST .../resend-setup-link\" — zz_account_lifecycle_ops_catalog_test.go"},
-	"REST POST /api/v1/projects/{id}/invitations/{invitationId}/resend": {StatusFuzzed, "opCatalog key \"REST POST .../invitations/{invitationId}/resend\" — zz_account_lifecycle_ops_catalog_test.go"},
-	"REST DELETE /api/v1/secrets/{id}/self-share":                       {StatusFuzzed, "opCatalog key \"REST DELETE .../secrets/{id}/self-share\" — zz_account_lifecycle_ops_catalog_test.go"},
-	"REST POST /api/v1/projects/{id}/break-glass/{activationId}/review": {StatusFuzzed, "opCatalog key \"REST POST .../break-glass/{activationId}/review\" — zz_account_lifecycle_ops_catalog_test.go"},
 	// --- StatusPending: real mutations, exact reason each is not yet wired ---
 	// E3 (FAULTOPS PR C): dynamic-secrets lifecycle family (ADR-035) — config
 	// CRUD/classification/enable-disable plus lease issue/renew/revoke/revoke-all,

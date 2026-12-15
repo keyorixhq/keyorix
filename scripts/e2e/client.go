@@ -11,7 +11,13 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 )
+
+// httpTimeout bounds every request of the e2e smoke tests. A bare http.Client has no
+// timeout, so a server that died or wedged mid-request hung the run; 60s is far above
+// a healthy call and only has to turn a hang into a failure.
+const httpTimeout = 60 * time.Second
 
 // maxResponseBytes caps how much of any single API response the smoke client
 // reads (16 MiB — far above any real response in the smoke sweep).
@@ -46,7 +52,7 @@ func newClient(t *testing.T, baseURL string) *client {
 	return &client{
 		t:       t,
 		baseURL: baseURL,
-		http:    &http.Client{},
+		http:    &http.Client{Timeout: httpTimeout},
 		hit:     map[string]bool{},
 	}
 }

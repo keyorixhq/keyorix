@@ -291,12 +291,14 @@ Watch the three workflows under Actions (`release`, `docker-publish`, and the ch
 in `release`). Then, from an empty directory with the release assets downloaded:
 
 ```sh
-sha256sum --check --ignore-missing checksums.txt
+V=$(mktemp -d)   # one private copy of the signed file: it is verified and used, the download is not re-read
+cp checksums.txt checksums.txt.sig checksums.txt.pem "$V"/
+sha256sum --check --ignore-missing "$V/checksums.txt"
 cosign verify-blob \
-  --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate "$V/checksums.txt.pem" --signature "$V/checksums.txt.sig" \
   --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  checksums.txt
+  "$V/checksums.txt"
 gh attestation verify keyorix-server_linux_amd64 --owner keyorixhq
 cosign verify \
   --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/docker-publish.yml@refs/tags/vX.Y.Z' \

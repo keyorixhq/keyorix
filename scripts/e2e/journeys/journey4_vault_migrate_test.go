@@ -304,7 +304,7 @@ func startVaultContainer(t *testing.T, backend n4Backend) (addr string, cleanup 
 	deadline := time.Now().Add(30 * time.Second)
 	healthy := false
 	for time.Now().Before(deadline) {
-		resp, herr := http.Get(addr + "/v1/sys/health") // #nosec G107 -- fixed localhost test URL, port from docker's own output
+		resp, herr := journeyClient.Get(addr + "/v1/sys/health") // #nosec G107 -- fixed localhost test URL, port from docker's own output
 		if herr == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -359,7 +359,7 @@ func vaultKVPut(t *testing.T, addr, path string, data map[string]string) {
 	}
 	req.Header.Set("X-Vault-Token", n4RootToken)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := journeyClient.Do(req)
 	if err != nil {
 		t.Fatalf("vault kv put %s: %v", path, err)
 	}
@@ -380,7 +380,7 @@ func vaultPutPolicy(t *testing.T, addr, name, hcl string) {
 	}
 	req.Header.Set("X-Vault-Token", n4RootToken)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := journeyClient.Do(req)
 	if err != nil {
 		t.Fatalf("vault put policy %s: %v", name, err)
 	}
@@ -406,7 +406,7 @@ func assertVaultPolicyExists(t *testing.T, addr, name, wantHCL string) {
 		t.Fatalf("build vault policy get request: %v", err)
 	}
 	req.Header.Set("X-Vault-Token", n4RootToken)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := journeyClient.Do(req)
 	if err != nil {
 		t.Fatalf("vault get policy %s: %v", name, err)
 	}

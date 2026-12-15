@@ -318,9 +318,9 @@ collision-detection logic via `cmd/cloud_common.go` rather than each re-deriving
   `hardened_client.go`'s two safeguards), and GCP's `grpc.MaxCallRecvMsgSize` cap. What's new
   (LISTING every secret, not just resolving one ref) has no precedent to port from — connect's
   connectors only ever read a single caller-supplied reference.
-  Listing is bounded too: every source stops with a fixed error once a listing passes 500,000
-  items (AWS and Azure count items before the name-prefix filter, GCP likewise; Vault caps
-  requests at 200,000), on top of the per-source page caps.
+  Listing is bounded too: AWS, Azure and GCP stop with a fixed error once a listing passes
+  500,000 items (counted before the name-prefix filter), on top of the per-source page caps;
+  Vault instead caps one walk at 200,000 requests (folder lists plus secret reads).
 - **`--split-json`**: a JSON-object secret value explodes into one Keyorix secret per top-level
   key (`migrate/internal/splitjson`, shared by all three providers — the decode/sort/coerce
   rules are identical regardless of source) instead of importing the whole string as one secret

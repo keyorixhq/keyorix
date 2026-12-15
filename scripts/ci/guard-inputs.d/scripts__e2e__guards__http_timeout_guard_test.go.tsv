@@ -1,0 +1,1 @@
+scripts/e2e/guards/http_timeout_guard_test.go	scripts/e2e/**,scripts/vault-migration-testbed/**,!operator/**,!scripts/**/*.tsv	parses every Go file under scripts/e2e and scripts/vault-migration-testbed for unbounded HTTP clients; reads no operator/ path (it walks only its two roots, the repo-root estimate comes from the relative ../../.. base)

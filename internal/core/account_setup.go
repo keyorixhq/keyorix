@@ -163,6 +163,7 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 		log.Printf("SECURITY: EndSetupSessionIfComplete: failed to purge sessions for user %d: %v", userID, derr)
 		c.writeAuditEventFailedFull(ctx, EventSessionRevocationFailed, &userID, nil, nil, "",
 			fmt.Sprintf("failed to purge sessions for user %d — sessions may not have been fully revoked, review manually", userID))
+		// audit-best-effort: failure branch: the session delete failed, nothing was committed; the row only reports it
 		c.writeAuditEventFull(ctx, EventAccountSetupCompleted, &userID, nil, nil, "",
 			fmt.Sprintf("user %d finished account setup in a setup-only session (%s); its sessions could not be revoked; the setup-only session is refused on every endpoint until it expires", userID, reason))
 		return true
@@ -188,7 +189,7 @@ func (c *KeyorixCore) EndSetupSessionIfComplete(ctx context.Context, userID uint
 func (c *KeyorixCore) endSetupSessionsOwingRow(ctx context.Context, userID uint, desc string) (settle func(), err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			settle, err = nil, fmt.Errorf("session purge panicked: %s", panicText(r))
+			settle, err = nil, fmt.Errorf("session purge panicked: %v", panicText(r))
 		}
 	}()
 	return c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {

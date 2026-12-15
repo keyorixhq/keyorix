@@ -10,7 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/i18n"
+	appstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 // TestSCIM_GroupOwnershipMatrix drives every SCIM group operation that takes or
@@ -26,7 +30,15 @@ import (
 //
 // Each world holds one group named groupOwnName with one SCIM-created member (member)
 // and a second SCIM-created account that is not a member (other).
+//
+// The same matrix runs on SQLite and, with KEYORIX_TEST_PG_DSN, on a PostgreSQL schema
+// built by the production storage factory (PG-PROOF-PILOT-1).
 func TestSCIM_GroupOwnershipMatrix(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) { runGroupOwnershipMatrix(t, newOwnershipEnv) })
+	t.Run("postgres", func(t *testing.T) { runGroupOwnershipMatrix(t, newOwnershipEnvPostgres) })
+}
+
+func runGroupOwnershipMatrix(t *testing.T, newEnv func(*testing.T) *ownershipEnv) {
 	for _, op := range scimGroupOwnershipOps() {
 		for _, managed := range []bool{false, true} {
 			kind := "native"
@@ -34,7 +46,7 @@ func TestSCIM_GroupOwnershipMatrix(t *testing.T) {
 				kind = "scimManaged"
 			}
 			t.Run(op.name+"/"+kind, func(t *testing.T) {
-				w := newGroupOwnWorld(t, managed)
+				w := newGroupOwnWorld(t, newEnv(t), managed)
 				before := w.state()
 				got := op.run(w, w.gid)
 				if managed {
@@ -54,6 +66,23 @@ func TestSCIM_GroupOwnershipMatrix(t *testing.T) {
 	}
 }
 
+// newOwnershipEnvPostgres is newOwnershipEnv on a PostgreSQL schema built by the
+// production storage factory; it skips without KEYORIX_TEST_PG_DSN.
+func newOwnershipEnvPostgres(t *testing.T) *ownershipEnv {
+	t.Helper()
+	cfg := scimNameCollisionConfig(t, "postgres")
+	require.NoError(t, i18n.InitializeForTesting())
+	t.Cleanup(i18n.ResetForTesting)
+	st, err := appstorage.NewStorageFactory().CreateStorage(cfg)
+	require.NoError(t, err)
+	ls, ok := st.(*store.LocalStorage)
+	require.True(t, ok, "%T", st)
+	t.Cleanup(func() { _ = ls.Close() })
+	db := ls.DB()
+	require.NoError(t, db.Where(models.Role{Name: "system_viewer"}).FirstOrCreate(&models.Role{Name: "system_viewer"}).Error)
+	return &ownershipEnv{t: t, h: NewSCIMHandler(core.NewKeyorixCore(st)), db: db, ls: ls}
+}
+
 const groupOwnName = "eng"
 
 type groupOwnWorld struct {
@@ -67,9 +96,8 @@ type groupOwnState struct {
 	Members []uint
 }
 
-func newGroupOwnWorld(t *testing.T, managed bool) *groupOwnWorld {
+func newGroupOwnWorld(t *testing.T, e *ownershipEnv, managed bool) *groupOwnWorld {
 	t.Helper()
-	e := newOwnershipEnv(t)
 	scimUser := func(email string) string {
 		w := e.do(http.MethodPost, "/scim/v2/Users", "", `{"userName":"`+email+`","externalId":"00u-`+email+`","active":true}`, e.h.CreateUser)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())

@@ -23,6 +23,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/restorejournal"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/sqlitepath"
 )
 
 var restoreAnchorDirs []string
@@ -58,7 +59,12 @@ type restoreAnchors struct {
 func restoreWriteDirsFor(cfg *config.Config, isPG bool, dbPath string, targetKeyPaths []string) ([]string, error) {
 	var writeDirs []string
 	if !isPG {
-		writeDirs = append(writeDirs, filepath.Dir(dbPath))
+		// The directory of the file the server opens, not of the raw string.
+		dbFile := dbPath
+		if file, isRealFile := sqlitepath.DatabaseFile(dbPath); isRealFile {
+			dbFile = file
+		}
+		writeDirs = append(writeDirs, filepath.Dir(dbFile))
 	}
 	for _, p := range targetKeyPaths {
 		writeDirs = append(writeDirs, filepath.Dir(p))
