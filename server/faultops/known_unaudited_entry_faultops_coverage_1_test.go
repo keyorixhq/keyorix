@@ -20,11 +20,4 @@ func init() {
 	} {
 		knownUnauditedOperations[key] = true
 	}
-	// A signed checkpoint is recorded in its own tamper-evident AuditCheckpoint row
-	// (key version, head hash, chained count) and the verification-state row, not as an
-	// AuditEvent. That the act of writing one leaves no AuditEvent naming the caller is a
-	// real gap, reported in SESSION-FAULTOPS-COVERAGE-1.md (LEFTOVERS) rather than fixed
-	// here: the handler and core are outside this session's scope.
-	knownUnauditedOperations[restWriteAuditCheckpointKey] = true
-	knownUnauditedOperations[grpcWriteAuditCheckpointKey] = true
 }
