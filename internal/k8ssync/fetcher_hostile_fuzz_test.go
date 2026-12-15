@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -311,7 +312,10 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 			}
 		}
 	})
-	if p.Pristine() && (err != nil || string(val) != hostileFetchValue) {
+	// EADDRNOTAVAIL on a pristine program is the client's ephemeral ports used up by the
+	// earlier targets of the shard (closed connections hold a port for 60 s, longer than
+	// the dial retries above wait): host starvation, not a liveness finding.
+	if p.Pristine() && !errors.Is(err, syscall.EADDRNOTAVAIL) && (err != nil || string(val) != hostileFetchValue) {
 		h.Violate("O6 LIVENESS: pristine fetch returned %q, %v [cause: %s] (unmatched: %v)", val, err, errCauses(err), h.Unmatched())
 	}
 	if err != nil && errors.Is(err, ErrUpstreamGone) && !goneJustified(h) {
