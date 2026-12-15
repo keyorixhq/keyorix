@@ -1,0 +1,5 @@
+## A redis or mongodb admin_dsn that names no host is refused when edited or created
+
+A dynamic-secret `admin_dsn` for a redis or mongodb backend with no host in the address (`redis://`, `rediss://:6379/0`, `mongodb:///db`) is refused with HTTP 400 `admin_dsn names no host: ...` when the config is created or its `admin_dsn` is edited. Such a DSN could never issue a lease: the client library fills in `localhost` and the egress guard refuses it. Give the host (`host:port`, or a comma-separated host list for mongodb).
+
+Nothing stored is changed or deleted. At startup the log lists each stored config like this as `WARNING: dynamic secrets: config <id> stores a redis admin_dsn that names no host` (config ids only, the first 20, then a count); issue from it was already failing. Replace its `admin_dsn` with `PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn`. A stored plaintext redis or mongodb `admin_dsn` (no `rediss://` / `tls=true`) is refused the same way when edited; see "Plaintext redis/mongodb and hostless postgres/mysql admin_dsn refused at save".

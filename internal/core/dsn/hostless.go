@@ -3,16 +3,20 @@ package dsn
 import (
 	"errors"
 	"net"
+	"net/url"
+	"slices"
 	"strings"
 )
 
 // ErrNoHost is the refusal for a postgres or mysql admin_dsn that names no host.
 var ErrNoHost = errors.New("admin_dsn names no host: give the database host (host:port), or a unix socket path where the server supports one")
 
-// CheckNamesHost refuses a postgres or mysql admin_dsn that names no host
-// ("u:p@tcp()/db", "u:p@/db", "postgres:///db", "dbname=x user=y"). The drivers fill
-// in the local host for it and netutil.Dialer refuses to dial that, so such a config
-// is saved but can never issue (DSN-SAVE-TAILS-2). Other backends return nil.
+// CheckNamesHost refuses a postgres, mysql, redis or mongodb admin_dsn that names no
+// host ("u:p@tcp()/db", "u:p@/db", "postgres:///db", "dbname=x user=y", "redis://",
+// "mongodb:///db"). The drivers fill in the local host for it and netutil.Dialer
+// refuses to dial that, so such a config is saved but can never issue
+// (DSN-SAVE-TAILS-2, redis and mongodb DSN-SAVE-TAILS-1). Other backends (cloud
+// roles, kubernetes) take no host in the DSN and return nil.
 //
 // A host is a candidate that is not empty once an optional port and the bracket,
 // space and quote characters are removed (the same test as
@@ -35,6 +39,10 @@ func CheckNamesHost(backendType, adminDSN string) error {
 		hosts = postgresHostCandidates(adminDSN)
 	case "mysql":
 		hosts = mysqlHostCandidates(adminDSN)
+	case "redis":
+		hosts = urlHostCandidates(adminDSN, "redis", "rediss")
+	case "mongodb":
+		hosts = urlHostCandidates(adminDSN, "mongodb", "mongodb+srv")
 	default:
 		return nil
 	}
@@ -47,6 +55,21 @@ func CheckNamesHost(backendType, adminDSN string) error {
 		}
 	}
 	return ErrNoHost
+}
+
+// urlHostCandidates is the host list of a redis or mongodb URL admin_dsn: the
+// authority host field, which go-redis (ParseURL) and the mongodb driver both read
+// the address from ("redis://", "redis://:6379", "mongodb:///db" name none; the
+// libraries then default to localhost, which the dialer refuses). A DSN that does not
+// parse as a URL or has another scheme (redis unix://, which connect refuses on its
+// own) is not this refusal's to make: it returns a placeholder candidate so that
+// CheckNamesHost stays silent and the existing refusal speaks.
+func urlHostCandidates(adminDSN string, schemes ...string) []string {
+	u, err := url.Parse(adminDSN)
+	if err != nil || !slices.Contains(schemes, strings.ToLower(u.Scheme)) {
+		return []string{"-"}
+	}
+	return SplitDSNHostList(u.Host)
 }
 
 // postgresHostCandidates is the host candidates of a postgres admin_dsn: for a
