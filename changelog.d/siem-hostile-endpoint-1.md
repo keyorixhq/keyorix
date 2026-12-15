@@ -1,0 +1,2 @@
+### Testing
+- **Hostile-endpoint fuzz target for the SIEM forwarder's spool replay.** `FuzzSIEMForwarderHostileEndpoint` serves the forwarder mutated answers (wrong body, redirect, truncated or reset answer, gzip bomb, faults) and checks that a spooled event leaves the spool only after a complete, acknowledged answer. It records two open findings (a 2xx with any body, and a 2xx status line with an incomplete body, both drain the backlog; issue 5598) as known entries with reproducers. No production change.
