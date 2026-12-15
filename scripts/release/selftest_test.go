@@ -51,6 +51,11 @@ func TestShellVerifiersReadChecksumsOnce(t *testing.T) {
 		runSelfTest(t, "../airgap-proof/verify-signed-checksums-selftest.sh")
 	})
 
+	// the binaries are hashed as a private copy and only that copy is run, bundled and carried.
+	t.Run("prepare-connected.sh", func(t *testing.T) {
+		runSelfTest(t, "../airgap-proof/prepare-connected-copy-selftest.sh")
+	})
+
 	// case 19b (aba/abb swaps) and the source-count guard that
 	// $ASSETS_DIR/checksums.txt appears exactly once. About two minutes, so
 	// only the full `go test ./...` leg runs it.
