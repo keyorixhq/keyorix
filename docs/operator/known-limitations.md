@@ -490,6 +490,21 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Tracked: REVIEW-5541-DEEP-2 LOW-1, PILOT-OPS-DOCS-TAILS-1. Fix trigger: none set (a sweep was
     deliberately not built; the tokens of case (1) could not be found by one).
 
+## Kubernetes operator
+
+- **A 403 from anything in front of Keyorix counts as "access revoked" and wipes the target
+  Secret under `prunePolicy: Delete`.** The operator reads every HTTP 403 from
+  `GET /api/v1/secrets/value?ref=` as `ErrSecretGone` (`operator/internal/keyorix/client.go`,
+  `case http.StatusForbidden`), including a 403 that a WAF, an ingress or a proxy sends without
+  the request reaching Keyorix. A 404 no longer has this problem: it counts as gone only with
+  the server's `details.reason: "secret_not_found"` (`INV-KOP-gone-only-on-server-reason`). What
+  you see: `Ready=False`, reason `UpstreamSecretGone`, and the target Secret deleted, behind the
+  mass-revocation circuit breaker when several `KeyorixSecret`s share a token. Data is not
+  exposed; a workload loses a Secret it should still have. Workaround: set
+  `spec.prunePolicy: Keep` on resources behind such a proxy, or make sure nothing in front of
+  Keyorix answers 403 for `/api/v1/secrets/value`. No operator issue yet; the same gap in
+  the k8s-sync agent is #5593. No fix date.
+
 ## Tenancy
 
 - **Tenant isolation is enforced in the application layer only; there is no database-level
