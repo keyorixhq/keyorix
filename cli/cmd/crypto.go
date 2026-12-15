@@ -111,7 +111,7 @@ recorded in the audit log.`,
 		}
 		switch format {
 		case "cbom":
-			return emitCSV(resp.Body, cryptoInventoryOutput, "CycloneDX CBOM", cryptoInventoryForce)
+			return emitJSONObject(resp.Body, apiclient.ContentType(resp.HTTPResponse), cryptoInventoryOutput, "CycloneDX CBOM", cryptoInventoryForce)
 		case "json":
 			raw, err := decodeData[json.RawMessage](resp.Body)
 			if err != nil {
@@ -122,7 +122,7 @@ recorded in the audit log.`,
 				return err
 			}
 			buf.WriteByte('\n')
-			return emitCSV(buf.Bytes(), cryptoInventoryOutput, "crypto inventory JSON", cryptoInventoryForce)
+			return emitJSONObject(buf.Bytes(), "", cryptoInventoryOutput, "crypto inventory JSON", cryptoInventoryForce)
 		}
 		inv, err := decodeData[cryptoInventoryData](resp.Body)
 		if err != nil {
