@@ -66,6 +66,7 @@ var (
 // keyorix-e2e-bin-* into the temp dir (#3039), enough to fill a small tmpfs.
 func RunMain(m *testing.M) int {
 	code := m.Run()
+	ReapOrphanedServers()
 	CleanupBinaries()
 	return code
 }
@@ -495,9 +496,12 @@ func startProcess(t *testing.T, s *Server) {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	closeFuzzFDsOnExec() // a fuzz worker's pipes must not follow the server into its own process
+	prepareServerStart() // reap servers a killed worker left behind; die with a terminal signal
+	setNewProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start keyorix-server (%s): %v", s.Backend.Name, err)
 	}
+	trackProcessGroup(cmd)
 	s.Cmd = cmd
 	s.exited = make(chan struct{})
 	go func() {
@@ -654,7 +658,7 @@ func WaitHealthy(t *testing.T, s *Server) {
 		// healthy. Not a port race, so no retry.
 		logBytes, _ := os.ReadFile(s.LogPath)
 		if s.Cmd != nil && s.Cmd.Process != nil {
-			_ = s.Cmd.Process.Kill()
+			stopProcessGroup(s.Cmd)
 		}
 		t.Fatalf("keyorix-server (%s) never became healthy: %v\nlog:\n%s", s.Backend.Name, err, logBytes)
 	}
@@ -732,7 +736,7 @@ func (s *Server) Close() {
 	if s.Cmd == nil || s.Cmd.Process == nil {
 		return
 	}
-	_ = s.Cmd.Process.Kill()
+	stopProcessGroup(s.Cmd)
 	if s.exited == nil {
 		// Only possible if a caller built *Server by hand and started the
 		// process some other way than startProcess -- fall back to the old
