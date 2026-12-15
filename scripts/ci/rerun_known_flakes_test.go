@@ -11,7 +11,7 @@ import (
 
 // These tests run scripts/ci/rerun-known-flakes.py against a fake `go` on PATH.
 // The "first run" outputs in testdata/rerun are copied from the real failed
-// logs of the merge queue (repo-guards run 43664286604 TestGovulncheckCheckScript,
+// logs of the merge queue (repo-guards run
 // 43654205075 TestEdgeUnattended_InterruptedMigrationCompletes, root-4 run
 // 43726111215 the P9 case, core-1 run 43591322921 the PG canary), with only the
 // job/step/timestamp prefix of each line removed. The fake go prints one of them
@@ -106,7 +106,6 @@ func TestRerunKnownFlakes_PassOnRetry(t *testing.T) {
 		count   string
 	}{
 		{"p9-first.txt", []string{`^TestPlantedDefectsDetectedByDirectedPrograms$/^P9_unbounded_decompression$`}, "attempted=1 passed=1 failed=0"},
-		{"govulncheck-first.txt", []string{`^TestGovulncheckCheckScript$`}, "attempted=1 passed=1 failed=0"},
 		{"edge-first.txt", []string{`^TestEdgeUnattended_InterruptedMigrationCompletes$`}, "attempted=1 passed=1 failed=0"},
 		{"canary-first.txt", []string{
 			`^TestCorePGCanaryOracleCatchesPlantedLeaks$/^shim\-quoting\-a\-stored\-column\-is\-reported$`,
@@ -194,12 +193,12 @@ func TestRerunKnownFlakes_NeverRerunsWhatIsNotListed(t *testing.T) {
 			})
 		}, "is not on the known-flake list"},
 		{"a fuzz test", func(t *testing.T) string {
-			return mutatedFixture(t, "govulncheck-first.txt", func(s string) string {
-				return strings.ReplaceAll(s, "TestGovulncheckCheckScript", "FuzzAuthzSeq")
+			return mutatedFixture(t, "edge-first.txt", func(s string) string {
+				return strings.ReplaceAll(s, "TestEdgeUnattended_InterruptedMigrationCompletes", "FuzzAuthzSeq")
 			})
 		}, "is not on the known-flake list"},
 		{"a DATA RACE next to a listed test", func(t *testing.T) string {
-			return mutatedFixture(t, "govulncheck-first.txt", func(s string) string {
+			return mutatedFixture(t, "edge-first.txt", func(s string) string {
 				return strings.Replace(s, "--- FAIL:", "WARNING: DATA RACE\n--- FAIL:", 1)
 			})
 		}, "DATA RACE"},
