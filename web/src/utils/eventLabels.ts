@@ -324,6 +324,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'compliance.evidence_exported': 'Evidence exported',
     'compliance.evidence_delivery_failed': 'Evidence delivery failed',
     'audit.exported': 'Audit log exported',
+    'audit.checkpoint_written': 'Audit checkpoint written on demand',
     'secret.access_log_exported': 'Secret access log exported',
     'compliance.evidence_verified': 'Evidence verified',
     'compliance.crypto_inventory_read': 'Crypto inventory viewed',

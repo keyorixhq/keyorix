@@ -165,7 +165,7 @@ func isStorageType(e ast.Expr) bool {
 // helperWriteCall returns the helper's name when call is a call to a write-performing
 // package-local helper made with the core's own storage handle (see the file header),
 // and "" otherwise.
-func helperWriteCall(call *ast.CallExpr, dir string, helpers map[string]bool) string {
+func helperWriteCall(call *ast.CallExpr, dir string, helpers map[string]bool, ident, field string) string {
 	id, ok := call.Fun.(*ast.Ident)
 	if !ok || !helpers[atomicityHelperKey(dir, id.Name)] {
 		return ""
@@ -173,11 +173,11 @@ func helperWriteCall(call *ast.CallExpr, dir string, helpers map[string]bool) st
 	for _, a := range call.Args {
 		switch x := a.(type) {
 		case *ast.Ident:
-			if x.Name == "c" {
+			if x.Name == ident {
 				return id.Name
 			}
 		case *ast.SelectorExpr:
-			if x.Sel.Name == "storage" {
+			if x.Sel.Name == field {
 				return id.Name
 			}
 		}

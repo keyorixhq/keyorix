@@ -38,7 +38,7 @@ import (
 // blind spots).
 func TestAtomicityExempt_EveryRowStillMatchesCode(t *testing.T) {
 	g := guardrules.Rollout(t)
-	files := coreFamilySources(t)
+	files := atomicitySources(t)
 
 	writeHits := map[string]bool{}
 	for _, h := range scanAtomicityHits(t, files) {
@@ -54,7 +54,7 @@ func TestAtomicityExempt_EveryRowStillMatchesCode(t *testing.T) {
 	for _, row := range atomicityLedgerRows(t, ledger) {
 		key := row.key
 		ns, fn := "", key
-		if i := strings.Index(key, ":"); i > 0 && !strings.HasPrefix(key, "(") {
+		if i := strings.Index(key, ":"); i > 0 && !strings.HasPrefix(key, "(") && !strings.Contains(key[:i], "/") {
 			ns, fn = key[:i], key[i+1:]
 		}
 		var ok bool

@@ -1170,8 +1170,10 @@ func (c *KeyorixCore) CreateFolder(
 				return lerr
 			}
 			if !live {
-				return fmt.Errorf("%s: project %d was deleted while this folder was being created",
-					i18n.T("ErrorNotFound", nil), projectID)
+				// Typed (same text) like CreateSecret above: 404, not an untyped 500 (#5502).
+				return storage.NotFound(storage.ErrProjectNotFound,
+					fmt.Sprintf("%s: project %d was deleted while this folder was being created",
+						i18n.T("ErrorNotFound", nil), projectID), nil)
 			}
 			// #4719: folder.created commits with the folder, as the transaction's
 			// last statement; a refused append creates nothing.

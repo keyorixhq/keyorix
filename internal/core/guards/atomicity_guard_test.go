@@ -108,6 +108,9 @@ type atomicityHit struct {
 	// package-local helpers (atomicity_helpers_test.go), i.e. the scan before the
 	// helper widening did not report it.
 	viaHelper bool
+	// widened: the receiver or file is outside what the pre-widening scan covered
+	// (atomicity_receivers_test.go): reported through guardrules.Rollout, not blocking.
+	widened bool
 }
 
 // scanAtomicityHits walks every non-test, non-generated *.go file of the core
@@ -119,6 +122,7 @@ func scanAtomicityHits(t *testing.T, files []string) []atomicityHit {
 	var hits []atomicityHit
 	fset := token.NewFileSet()
 	helpers := loadAtomicityHelpers(t, files)
+	recvs := atomicityReceivers(t, files)
 	for _, p := range files {
 		name := srcpath.CoreFamilyRel(p)
 		if strings.Contains(filepath.Base(p), "generated") {
@@ -131,12 +135,17 @@ func scanAtomicityHits(t *testing.T, files []string) []atomicityHit {
 		dir := filepath.Dir(p)
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil || fd.Recv == nil {
+			if !ok || fd.Body == nil {
 				continue
 			}
-			recvType := atomicityExprStr(fd.Recv.List[0].Type)
-			if recvType != "*KeyorixCore" && recvType != "*AnomalyDetector" {
-				continue
+			recvType, ident, field, ok := atomicityRecvOf(fd, recvs[dir])
+			if !ok {
+				// A free function of a widened root that is handed a storage.Storage
+				// writes through that parameter (server/admin is mostly such functions).
+				if ident = atomicityStorageParam(fd); ident == "" || !atomicityInWidenedRoot(p) {
+					continue
+				}
+				recvType, field = "", ""
 			}
 			var writes []string
 			var walk func(n ast.Node, inTx bool)
@@ -148,7 +157,7 @@ func scanAtomicityHits(t *testing.T, files []string) []atomicityHit {
 					}
 					// A package-local helper that writes, handed the core's own storage
 					// (atomicity_helpers_test.go): one write outside any transaction.
-					if h := helperWriteCall(call, dir, helpers); h != "" {
+					if h := helperWriteCall(call, dir, helpers, ident, field); h != "" {
 						if !inTx {
 							writes = append(writes, fmt.Sprintf("helper %s@%d", h, fset.Position(call.Pos()).Line))
 						}
@@ -169,14 +178,14 @@ func scanAtomicityHits(t *testing.T, files []string) []atomicityHit {
 						return true
 					}
 					// c.storage.<Write>(...)
-					if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "storage" {
+					if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == field {
 						if atomicityWriteVerbRe.MatchString(sel.Sel.Name) {
 							writes = append(writes, fmt.Sprintf("storage.%s@%d", sel.Sel.Name, fset.Position(call.Pos()).Line))
 						}
 						return true
 					}
 					// c.<Write>(...) — core-to-core write call (the SetUserRoles shape).
-					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "c" {
+					if id, ok := sel.X.(*ast.Ident); ok && id.Name == ident {
 						if atomicityWriteVerbRe.MatchString(sel.Sel.Name) {
 							writes = append(writes, fmt.Sprintf("%s@%d", sel.Sel.Name, fset.Position(call.Pos()).Line))
 						}
@@ -193,10 +202,11 @@ func scanAtomicityHits(t *testing.T, files []string) []atomicityHit {
 					}
 				}
 				hits = append(hits, atomicityHit{
-					fn:        "(" + recvType + ")." + fd.Name.Name,
+					fn:        atomicityFnKey(p, recvType, fd.Name.Name),
 					file:      name,
 					writes:    writes,
 					viaHelper: direct < 2,
+					widened:   atomicityWidened(recvType, ident),
 				})
 			}
 		}
@@ -250,16 +260,18 @@ func loadAtomicityExemptions(t *testing.T, path string) map[string]bool {
 // silently ignored.
 func TestAtomicityGuard_UnclassifiedMultiWriteFunction(t *testing.T) {
 	g := guardrules.Rollout(t)
-	hits := scanAtomicityHits(t, coreFamilySources(t))
+	hits := scanAtomicityHits(t, atomicitySources(t))
 	exempt := loadAtomicityExemptions(t, "../../../docs/atomicity-exempt.tsv")
 
-	var unclassified, viaHelper []string
+	var unclassified, viaHelper, widened []string
 	for _, h := range hits {
 		if exempt[h.fn] {
 			continue
 		}
 		line := fmt.Sprintf("%s (%s): %s", h.fn, h.file, strings.Join(h.writes, ", "))
-		if h.viaHelper {
+		if h.widened {
+			widened = append(widened, line)
+		} else if h.viaHelper {
 			viaHelper = append(viaHelper, line)
 		} else {
 			unclassified = append(unclassified, line)
@@ -270,6 +282,13 @@ func TestAtomicityGuard_UnclassifiedMultiWriteFunction(t *testing.T) {
 			"reviewed entry in docs/atomicity-exempt.tsv. Classify each per SESSION-O's A/B/C/D rubric (A: wrap "+
 			"in one transaction, don't exempt; B/C/D: add a line to docs/atomicity-exempt.tsv with the class and "+
 			"a one-line reason). Unclassified:\n  %s", len(unclassified), strings.Join(unclassified, "\n  "))
+	}
+	if len(widened) > 0 {
+		g.Errorf("atomicity guard: %d function(s) on a receiver or in a package the guard started walking in #5334 "+
+			"(any type holding a storage.Storage, a receiver variable other than c, internal/core subpackages, "+
+			"server/admin) make 2+ storage/core writes outside WithTransaction and have no reviewed entry in "+
+			"docs/atomicity-exempt.tsv. Classify as above. Unclassified:\n  %s",
+			len(widened), strings.Join(widened, "\n  "))
 	}
 	if len(viaHelper) > 0 {
 		g.Errorf("atomicity guard: %d function(s) reach 2+ writes outside WithTransaction only through calls "+
@@ -294,6 +313,7 @@ type escapeHit struct {
 	file, fn string
 	line     int
 	call     string
+	widened  bool
 }
 
 // scanEscapeHits walks every non-test, non-generated *.go file directly under
@@ -309,6 +329,7 @@ func scanEscapeHits(t *testing.T, files []string) []escapeHit {
 	t.Helper()
 	var hits []escapeHit
 	fset := token.NewFileSet()
+	recvs := atomicityReceivers(t, files)
 	for _, p := range files {
 		name := srcpath.CoreFamilyRel(p)
 		if strings.Contains(filepath.Base(p), "generated") {
@@ -323,11 +344,11 @@ func scanEscapeHits(t *testing.T, files []string) []escapeHit {
 			if !ok || fd.Body == nil || fd.Recv == nil {
 				continue
 			}
-			recvType := atomicityExprStr(fd.Recv.List[0].Type)
-			if recvType != "*KeyorixCore" && recvType != "*AnomalyDetector" {
+			recvType, ident, field, ok := atomicityRecvOf(fd, recvs[filepath.Dir(p)])
+			if !ok {
 				continue
 			}
-			fnName := "(" + recvType + ")." + fd.Name.Name
+			fnName := atomicityFnKey(p, recvType, fd.Name.Name)
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -351,10 +372,11 @@ func scanEscapeHits(t *testing.T, files []string) []escapeHit {
 						if !ok {
 							return true
 						}
-						if inner, ok := s2.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "storage" {
+						if inner, ok := s2.X.(*ast.SelectorExpr); ok && inner.Sel.Name == field {
 							hits = append(hits, escapeHit{
 								file: name, fn: fnName, line: fset.Position(c2.Pos()).Line,
-								call: fmt.Sprintf("%s.storage.%s", atomicityExprStr(inner.X), s2.Sel.Name),
+								call:    fmt.Sprintf("%s.%s.%s", atomicityExprStr(inner.X), field, s2.Sel.Name),
+								widened: atomicityWidened(recvType, ident),
 							})
 						}
 						return true
@@ -375,18 +397,30 @@ func scanEscapeHits(t *testing.T, files []string) []escapeHit {
 // no reviewed-and-safe version of this to list in the exempt TSV. Fix the
 // call site (use the `tx` parameter) instead.
 func TestAtomicityGuard_TransactionEscape(t *testing.T) {
-	hits := scanEscapeHits(t, coreFamilySources(t))
-	if len(hits) == 0 {
-		return
-	}
-	var lines []string
+	g := guardrules.Rollout(t)
+	hits := scanEscapeHits(t, atomicitySources(t))
+	var lines, widened []string
 	for _, h := range hits {
-		lines = append(lines, fmt.Sprintf("%s (%s:%d): %s", h.fn, h.file, h.line, h.call))
+		line := fmt.Sprintf("%s (%s:%d): %s", h.fn, h.file, h.line, h.call)
+		if h.widened {
+			widened = append(widened, line)
+		} else {
+			lines = append(lines, line)
+		}
+	}
+	if len(widened) > 0 {
+		// Report-only until the first green nightly (#5334): same defect, receivers the
+		// guard did not walk before. Not exemptable either.
+		g.Errorf("atomicity guard: %d storage call(s) escape their own WithTransaction closure on a receiver or "+
+			"in a package walked since #5334. Use the tx parameter. Escapes:\n  %s", len(widened), strings.Join(widened, "\n  "))
+	}
+	if len(lines) == 0 {
+		return
 	}
 	t.Fatalf("atomicity guard: %d storage call(s) escape their own WithTransaction closure -- never rolled "+
 		"back with the rest of the transaction, and a real deadlock risk on SQLite's single connection. This "+
 		"is always a bug, never exemptable: use the tx parameter the closure was given instead of the "+
-		"receiver's own storage field. Escapes:\n  %s", len(hits), strings.Join(lines, "\n  "))
+		"receiver's own storage field. Escapes:\n  %s", len(lines), strings.Join(lines, "\n  "))
 }
 
 var atomicityAuditRe = regexp.MustCompile(`^(writeAuditEvent|writeAuditEventFull|Log[A-Z])`)
@@ -417,6 +451,7 @@ type auditBeforeWriteHit struct {
 	// viaHelper: the write the audit precedes is a call into a package-local helper
 	// (atomicity_helpers_test.go); the scan before the widening did not see it.
 	viaHelper bool
+	widened   bool
 }
 
 // scanAuditBeforeWriteHits mirrors scratch/txscan2/before.go's
@@ -434,6 +469,7 @@ func scanAuditBeforeWriteHits(t *testing.T, files []string) []auditBeforeWriteHi
 	var hits []auditBeforeWriteHit
 	fset := token.NewFileSet()
 	helpers := loadAtomicityHelpers(t, files)
+	recvs := atomicityReceivers(t, files)
 	for _, p := range files {
 		name := srcpath.CoreFamilyRel(p)
 		if strings.Contains(filepath.Base(p), "generated") {
@@ -449,11 +485,12 @@ func scanAuditBeforeWriteHits(t *testing.T, files []string) []auditBeforeWriteHi
 			if !ok || fd.Body == nil || fd.Recv == nil {
 				continue
 			}
-			recvType := atomicityExprStr(fd.Recv.List[0].Type)
-			if recvType != "*KeyorixCore" && recvType != "*AnomalyDetector" {
+			recvType, ident, field, ok := atomicityRecvOf(fd, recvs[dir])
+			if !ok {
 				continue
 			}
-			fnName := "(" + recvType + ")." + fd.Name.Name
+			fnName := atomicityFnKey(p, recvType, fd.Name.Name)
+			wide := atomicityWidened(recvType, ident)
 
 			type auditCall struct {
 				pos  token.Pos
@@ -467,17 +504,17 @@ func scanAuditBeforeWriteHits(t *testing.T, files []string) []auditBeforeWriteHi
 				if !ok {
 					return true
 				}
-				if h := helperWriteCall(call, dir, helpers); h != "" && call.Pos() > lastHelper {
+				if h := helperWriteCall(call, dir, helpers, ident, field); h != "" && call.Pos() > lastHelper {
 					lastHelper, lastHelperName = call.Pos(), "helper "+h
 				}
 				s, ok := call.Fun.(*ast.SelectorExpr)
 				if !ok {
 					return true
 				}
-				if id, ok := s.X.(*ast.Ident); ok && id.Name == "c" && isAtomicitySuccessAudit(s.Sel.Name) {
+				if id, ok := s.X.(*ast.Ident); ok && id.Name == ident && isAtomicitySuccessAudit(s.Sel.Name) {
 					audits = append(audits, auditCall{pos: call.Pos(), name: s.Sel.Name})
 				}
-				if inner, ok := s.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "storage" && atomicityWriteVerbRe.MatchString(s.Sel.Name) {
+				if inner, ok := s.X.(*ast.SelectorExpr); ok && inner.Sel.Name == field && atomicityWriteVerbRe.MatchString(s.Sel.Name) {
 					if call.Pos() > lastWrite {
 						lastWrite, lastWriteName = call.Pos(), s.Sel.Name
 					}
@@ -492,7 +529,7 @@ func scanAuditBeforeWriteHits(t *testing.T, files []string) []auditBeforeWriteHi
 			for _, a := range audits {
 				if a.pos < lastWrite {
 					hits = append(hits, auditBeforeWriteHit{
-						file: name, fn: fnName,
+						file: name, fn: fnName, widened: wide,
 						auditLine: fset.Position(a.pos).Line, auditCall: a.name,
 						writeLine: fset.Position(lastWrite).Line, writeCall: lastWriteName,
 					})
@@ -500,7 +537,7 @@ func scanAuditBeforeWriteHits(t *testing.T, files []string) []auditBeforeWriteHi
 				}
 				if a.pos < lastHelper {
 					hits = append(hits, auditBeforeWriteHit{
-						file: name, fn: fnName, viaHelper: true,
+						file: name, fn: fnName, viaHelper: true, widened: wide,
 						auditLine: fset.Position(a.pos).Line, auditCall: a.name,
 						writeLine: fset.Position(lastHelper).Line, writeCall: lastHelperName,
 					})
@@ -553,15 +590,18 @@ func loadAuditExemptions(t *testing.T, path string) map[string]bool {
 // write's outcome), or the event should move after the write/commit.
 func TestAtomicityGuard_AuditBeforeWrite(t *testing.T) {
 	g := guardrules.Rollout(t)
-	hits := scanAuditBeforeWriteHits(t, coreFamilySources(t))
+	hits := scanAuditBeforeWriteHits(t, atomicitySources(t))
 	exempt := loadAuditExemptions(t, "../../../docs/atomicity-exempt.tsv")
 
-	var unclassified, viaHelper []string
+	var unclassified, viaHelper, widened []string
 	for _, h := range hits {
 		if exempt[h.fn] {
 			continue
 		}
-		if h.viaHelper {
+		if h.widened {
+			widened = append(widened, fmt.Sprintf("%s (%s): audit call %s@%d precedes %s@%d",
+				h.fn, h.file, h.auditCall, h.auditLine, h.writeCall, h.writeLine))
+		} else if h.viaHelper {
 			viaHelper = append(viaHelper, fmt.Sprintf("%s (%s): audit call %s@%d precedes %s@%d",
 				h.fn, h.file, h.auditCall, h.auditLine, h.writeCall, h.writeLine))
 		} else {
@@ -574,6 +614,12 @@ func TestAtomicityGuard_AuditBeforeWrite(t *testing.T) {
 			"write in the same function, with no reviewed \"AUDIT:<fn>\" entry in docs/atomicity-exempt.tsv. "+
 			"Either move the audit call after the write/commit, or add a reviewed AUDIT:<fn> line explaining "+
 			"why it's safe. Unclassified:\n  %s", len(unclassified), strings.Join(unclassified, "\n  "))
+	}
+	if len(widened) > 0 {
+		g.Errorf("atomicity guard: %d function(s) on a receiver or in a package the guard started walking in #5334 "+
+			"have a SUCCESS audit event that precedes a later storage write, with no reviewed \"AUDIT:<fn>\" entry "+
+			"in docs/atomicity-exempt.tsv. Move the audit call after the write/commit, or add a reviewed "+
+			"AUDIT:<fn> line. Unclassified:\n  %s", len(widened), strings.Join(widened, "\n  "))
 	}
 	if len(viaHelper) > 0 {
 		g.Errorf("atomicity guard: %d function(s) have a SUCCESS audit event that precedes a later write made "+

@@ -627,7 +627,8 @@ func (h *AuditHandler) GetAuditVerifyJob(w http.ResponseWriter, r *http.Request)
 // a walk that is already broken: it refuses one. Privileged (system.write, on top
 // of the audit group's audit.read).
 func (h *AuditHandler) WriteAuditCheckpoint(w http.ResponseWriter, r *http.Request) {
-	if middleware.GetUserFromContext(r.Context()) == nil {
+	userCtx := middleware.GetUserFromContext(r.Context())
+	if userCtx == nil {
 		sendError(w, "Unauthorized", errUserContext, http.StatusUnauthorized, nil)
 		return
 	}
@@ -656,6 +657,9 @@ func (h *AuditHandler) WriteAuditCheckpoint(w http.ResponseWriter, r *http.Reque
 			http.StatusPreconditionFailed, nil)
 		return
 	}
+	// Who asked for it (the checkpoint row itself does not say); best-effort, after the
+	// checkpoint committed: a refused row is logged by core, the checkpoint stands.
+	h.coreService.LogAuditCheckpointWritten(core.DetachedAuditContext(r.Context()), userCtx.UserID, clientIP(r), cp)
 
 	resp := map[string]any{
 		"id":             cp.ID,

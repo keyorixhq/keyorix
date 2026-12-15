@@ -151,6 +151,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `LiftLegalHold` | Y |  | typed |  | DELETE /api/v1/legal-hold | — | no gRPC |
 | `ListPermissions` | Y |  | none |  | POST /api/v1/roles<br>PUT /api/v1/roles/{id} | — | no gRPC |
 | `ListSecretACLs` | Y |  | none |  | — | keyorix.v1.SecretService.GrantSecretACL | no REST |
+| `LogAuditCheckpointWritten` | Y |  | none |  | POST /api/v1/audit/checkpoint | keyorix.v1.AuditService.WriteAuditCheckpoint |  |
 | `LogAuthError` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthFailure` | Y |  | none |  | POST /auth/login | — | no gRPC |
 | `LogAuthLogin` | Y |  | none |  | POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
