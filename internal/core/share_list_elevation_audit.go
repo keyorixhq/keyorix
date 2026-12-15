@@ -89,5 +89,6 @@ func (c *KeyorixCore) writeShareListElevationSummary(ctx context.Context, userID
 	uid := userID
 	desc := fmt.Sprintf("%s: %d secret(s) on the list readable only under a share; the actor's role alone does not grant %s",
 		action, len(es), perm)
+	// audit-best-effort: read-access record, no state change (read path, OPT-READPATH-2)
 	c.writeAuditEventDiff(ctx, string(ShareAuditEventAccessElevated), &uid, nil, nil, "", desc, string(detail))
 }

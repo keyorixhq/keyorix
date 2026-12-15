@@ -57,6 +57,8 @@ var refreshStorageCalls = map[string]refreshClass{
 	"DeleteSession":                  refreshPostVerdict,
 	"ListSessionTokenHashesByFamily": refreshPostVerdict,
 	"DeleteSessionsByFamily":         refreshPostVerdict,
+	"WithTransaction":                refreshPostVerdict,
+	"CreatePendingAuditEvent":        refreshPostVerdict,
 	"LogAuditEvent":                  refreshPostVerdict,
 	"ReserveLoginAttempt":            refreshRateLimit,
 	"ReleaseLoginAttempt":            refreshRateLimit,

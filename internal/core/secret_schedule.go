@@ -256,22 +256,6 @@ func (c *KeyorixCore) DeleteSecretSchedule(ctx context.Context, secretID uint) e
 	})
 }
 
-// LogSecretScheduleSet/LogSecretScheduleDeleted record a temporal access
-// schedule create/update/delete (F5, audit-completeness campaign) --
-// standalone methods since SetSecretSchedule/DeleteSecretSchedule take no
-// actor parameter, same reasoning as LogRoleCreated/LogRoleUpdated/
-// LogRoleDeleted (audit.go). A schedule restricts WHEN a secret can be read,
-// so changing it is a real access-control change worth a trail.
-//
-// LogSecretScheduleSet is for an untagged SetSecretSchedule caller; a caller that
-// tags ctx with WithMutationAuditActor gets the row from SetSecretSchedule itself
-// and must not write it again.
-func (c *KeyorixCore) LogSecretScheduleSet(ctx context.Context, actorID, secretID uint) {
-	sid := secretID
-	c.writeAuditEventFull(ctx, EventSecretScheduleSet, actorPtr(actorID), &sid, nil, "",
-		fmt.Sprintf("access schedule set for %s", c.auditRef(ctx, c.storage, auditKindSecret, secretID)))
-}
-
 // EventSecretScheduleSet is the audit event of a secret access schedule set.
 const EventSecretScheduleSet = "secret.schedule_set"
 
@@ -283,15 +267,6 @@ func (c *KeyorixCore) logSecretScheduleSetOn(ctx context.Context, tgt auditTarge
 	}
 	c.writeAuditEventFullOn(ctx, tgt, EventSecretScheduleSet, actorPtr(actorID), &sid, nil, "",
 		fmt.Sprintf("access schedule %s for %s", what, c.auditRef(ctx, st, auditKindSecret, secretID)))
-}
-
-// LogSecretScheduleDeleted is for an untagged DeleteSecretSchedule caller; a caller
-// that tags ctx with WithMutationAuditActor gets the row from DeleteSecretSchedule
-// itself and must not write it again.
-func (c *KeyorixCore) LogSecretScheduleDeleted(ctx context.Context, actorID, secretID uint) {
-	sid := secretID
-	c.writeAuditEventFull(ctx, EventSecretScheduleDeleted, actorPtr(actorID), &sid, nil, "",
-		fmt.Sprintf("access schedule deleted for %s", c.auditRef(ctx, c.storage, auditKindSecret, secretID)))
 }
 
 // EventSecretScheduleDeleted is the audit event of a secret access schedule delete.

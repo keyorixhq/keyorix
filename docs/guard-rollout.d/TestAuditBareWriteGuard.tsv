@@ -1,0 +1,1 @@
+TestAuditBareWriteGuard	internal/core/guards	#4718	new commit-blind discarded-audit-result guard (AUDIT-DISCARDED-RESULT-1, #4718): report-only until the first green nightly on main. Introduced by this PR for issue #4718.
