@@ -80,7 +80,7 @@ func checkCSVDownload(contentType string, body []byte) error {
 		return fmt.Errorf("server returned %s, not CSV (captive portal or proxy page?)", strings.TrimSpace(contentType))
 	}
 	first := ""
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		if t := strings.TrimSpace(line); t != "" {
 			first = t
 			break
