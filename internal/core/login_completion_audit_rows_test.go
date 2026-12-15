@@ -112,6 +112,49 @@ func TestVerifyMFALogin_RecoveryCodeLoginRefusedWhenItsRowsAreRefused(t *testing
 	require.Zero(t, verified, "both rows commit with the session or neither does")
 }
 
+// TestVerifyMFALogin_RecoveryRowRefusedCostsTheSameAsAWrongCode is the recovery-code
+// leg of the #5098 parity claim, next to the TOTP leg above and under the handler's
+// TestVerifyMFA_RecoveryRowRefusedIsIdenticalToAWrongCode. Both runs start at
+// threshold-1, so the attempt under test is the one that trips the lock: the control
+// is a wrong code, the probe a VALID recovery code whose mfa.recovery_used row the
+// audit log refuses. Whether the account locks must not tell the two apart.
+func TestVerifyMFALogin_RecoveryRowRefusedCostsTheSameAsAWrongCode(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cc, cdb, cfixed := newMFATestCore(t)
+	cc.SetLoginLockoutPolicy(postVerdictParityPolicy)
+	activateMFAForTest(t, cc, cfixed)
+	putAtThresholdMinusOne(t, cdb, 1)
+	cch, err := cc.CreateMFAChallenge(ctx, 1)
+	require.NoError(t, err)
+	csession, cuser, _, cerr := cc.VerifyMFALogin(ctx, cch, "000000", "ua", "198.51.100.7")
+	require.EqualError(t, cerr, "invalid code", "control: a wrong code is refused as a wrong code, not as a fault")
+	require.Nil(t, csession)
+	require.NotNil(t, cuser, "control: the transport names the account")
+	control := readLockoutState(t, cdb, 1)
+
+	pc, pdb, pfixed := newMFATestCore(t)
+	pc.SetLoginLockoutPolicy(postVerdictParityPolicy)
+	_, codes := activateMFAForTest(t, pc, pfixed)
+	require.NotEmpty(t, codes)
+	putAtThresholdMinusOne(t, pdb, 1)
+	o := &auditOutage{}
+	pc.storage = failAuditTxStorage(pc.storage, o)
+	o.arm("mfa.recovery_used")
+	pch, err := pc.CreateMFAChallenge(ctx, 1)
+	require.NoError(t, err)
+	psession, puser, _, perr := pc.VerifyMFALogin(ctx, pch, codes[0], "ua", "198.51.100.7")
+	require.Positive(t, o.fired(), "premise: the recovery code matched and its row was refused")
+	require.ErrorIs(t, perr, ErrLoginPostVerdict)
+	require.ErrorIs(t, perr, ErrMutationAuditUnavailable)
+	require.Nil(t, psession)
+	require.NotNil(t, puser, "the transport names the account, as for the wrong code")
+	probe := readLockoutState(t, pdb, 1)
+
+	requireSameLockoutCost(t, control, probe, "VerifyMFALogin/recovery-row-refused")
+}
+
 func TestFinishWebAuthnLogin_AuditRefusalLeavesNoSession(t *testing.T) {
 	t.Parallel()
 	c, db := newWebAuthnSpecTestCore(t)
