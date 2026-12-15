@@ -96,6 +96,10 @@ type Result struct {
 	// (ErrUnreachable, ErrTimeout, ErrServerError: no response, timeout or 5xx). The
 	// target Secret is left untouched; such a target is ALSO counted in Failed.
 	KeyorixUnreachable int
+	// PassDeadlineHit is set when the pass deadline (pass_timeout) ended at least one
+	// target's fetch. Those targets are counted in Failed and KeyorixUnreachable; the
+	// targets fetched before the deadline are still applied.
+	PassDeadlineHit bool
 	// Notes are informational log lines (state changes of sources), distinct from Errors.
 	Notes  []string
 	Errors []string
@@ -140,10 +144,19 @@ func (e *Engine) Reconcile(ctx context.Context, mappings []SecretMapping) (Resul
 	// one shared credential event rather than N independent ones — a decision that
 	// can only be made once every target for this pass has been fetched, not
 	// target-by-target as the original single-loop version did.
+	//
+	// Only this phase is bounded by the pass deadline: a target whose fetch did not
+	// finish is held (unreachable, never "upstream gone"), while the targets that did
+	// finish are still applied and pruned below with the parent ctx.
+	fetchCtx, cancelFetch := e.passContext(ctx)
+	defer cancelFetch()
 	states := make([]reconcileState, 0, len(targets))
 	revokedCount := 0
 	for _, t := range targets {
-		desired, revokedRefs, rep, ferr := e.buildDesired(ctx, grouped[t])
+		desired, revokedRefs, rep, ferr := e.buildDesired(fetchCtx, grouped[t])
+		if ferr != nil && ctx.Err() == nil && fetchCtx.Err() != nil {
+			res.PassDeadlineHit = true
+		}
 		refs := make([]string, 0, len(grouped[t]))
 		for _, m := range grouped[t] {
 			refs = append(refs, m.Ref)
@@ -482,6 +495,8 @@ type Engine struct {
 	clearOnSuspend bool
 	// sourceSeen remembers each "target|ref" state so a state change is logged once.
 	sourceSeen map[string]string
+	// passTimeout is the per-pass deadline applied by Sync (WithPassTimeout).
+	passTimeout time.Duration
 }
 
 // Option configures an Engine.
@@ -539,7 +554,7 @@ func WithMassPruneAck(ack time.Time) Option {
 // defaults to true (the secure default — see its doc comment); pass
 // WithKeepOnRevoke to opt out.
 func NewEngine(fetcher Fetcher, sink Sink, opts ...Option) *Engine {
-	e := &Engine{fetcher: fetcher, sink: sink, pruneOnRevoke: true}
+	e := &Engine{fetcher: fetcher, sink: sink, pruneOnRevoke: true, passTimeout: DefaultPassTimeout}
 	for _, opt := range opts {
 		opt(e)
 	}

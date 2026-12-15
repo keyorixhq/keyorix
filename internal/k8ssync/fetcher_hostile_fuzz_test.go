@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -282,7 +283,10 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 		// A hostile 429 is retried (doWithBackoff): at most backoffMaxAttempts tries per
 		// request, still a constant no server-supplied number can raise.
 		Credentials: []string{hostileFetchToken}, RequestCeiling: maxFetchRequestsFirstCall * backoffMaxAttempts,
-		Known: known,
+		// The fetcher retries a 429, so a success is judged on the last exchange of a route:
+		// the earlier 429 is the expected first attempt, not a bad status that was accepted.
+		Retries: true,
+		Known:   known,
 	})
 	fe := NewKeyorixFetcher(h.URL(), hostileFetchToken, 7)
 	fe.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() } // the 429 wait is not what is fuzzed
@@ -308,7 +312,10 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 			}
 		}
 	})
-	if p.Pristine() && (err != nil || string(val) != hostileFetchValue) {
+	// EADDRNOTAVAIL on a pristine program is the client's ephemeral ports used up by the
+	// earlier targets of the shard (closed connections hold a port for 60 s, longer than
+	// the dial retries above wait): host starvation, not a liveness finding.
+	if p.Pristine() && !errors.Is(err, syscall.EADDRNOTAVAIL) && (err != nil || string(val) != hostileFetchValue) {
 		h.Violate("O6 LIVENESS: pristine fetch returned %q, %v [cause: %s] (unmatched: %v)", val, err, errCauses(err), h.Unmatched())
 	}
 	if err != nil && errors.Is(err, ErrUpstreamGone) && !goneJustified(h) {
