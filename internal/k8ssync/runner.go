@@ -12,16 +12,14 @@ type Logf func(format string, args ...any)
 
 // Sync runs one reconcile pass and logs a one-line summary plus any per-target
 // errors. Returns the Result for callers/tests. The pass ends at the engine's pass
-// timeout (WithPassTimeout, default DefaultPassTimeout) or when ctx ends, whichever is
-// first: targets not finished by then count as failed with their Secrets left
-// unchanged (a cancelled or timed-out fetch is never "upstream gone") and are retried
-// by the next pass.
+// timeout (WithPassTimeout, default DefaultPassTimeout) bounds the fetch phase: targets
+// whose fetch is not finished by then count as failed with their Secrets left unchanged
+// (a cancelled or timed-out fetch is never "upstream gone") and are retried by the next
+// pass, while the targets already fetched are still applied. A cancelled ctx ends the pass.
 func Sync(ctx context.Context, e *Engine, mappings []SecretMapping, logf Logf) Result {
-	passCtx, cancel := e.passContext(ctx)
-	defer cancel()
-	res, err := e.Reconcile(passCtx, mappings)
-	if ctx.Err() == nil && passCtx.Err() != nil {
-		logf("k8s-sync: pass deadline of %s reached; targets not finished keep their current Secret and are retried next pass (a server answering HTTP 429 is the usual cause; raise pass_timeout if passes are legitimately longer)", e.passTimeout)
+	res, err := e.Reconcile(ctx, mappings)
+	if res.PassDeadlineHit {
+		logf("k8s-sync: pass deadline of %s reached while fetching; only the targets whose fetch did not finish keep their current Secret and are retried next pass, the others were applied (a server answering HTTP 429 is the usual cause; raise pass_timeout if fetching is legitimately slower)", e.passTimeout)
 	}
 	if err != nil {
 		logf("k8s-sync: reconcile error: %v", err)

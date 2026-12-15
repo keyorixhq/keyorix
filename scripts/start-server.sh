@@ -59,6 +59,9 @@ if port_in_use; then
   fail "port $PORT on 127.0.0.1 is already in use. Stop that process or pick another port: scripts/start-server.sh --port <port>. Nothing was started."
 fi
 
+# Owner-only: the directory, the SQLite database and the keys created below inherit this umask.
+umask 077
+
 if [ -z "$WORK" ]; then
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/keyorix-start-server.XXXXXX")"
   say "created temp directory $WORK"
@@ -94,6 +97,12 @@ run_step() { # run_step DESCRIPTION CMD...: quiet on success, full stderr+stdout
 }
 
 if [ -f "$WORK/keyorix.yaml" ]; then
+  # An existing config is not re-pinned, so the health probe on $PORT would time out if the
+  # config listens elsewhere: refuse with the real port instead.
+  CFG_PORT="$(sed -n 's|^    port: "\([0-9][0-9]*\)"$|\1|p' "$WORK/keyorix.yaml" | head -n 1)"
+  if [ -n "$CFG_PORT" ] && [ "$CFG_PORT" != "$PORT" ]; then
+    fail "the existing $WORK/keyorix.yaml listens on port $CFG_PORT, not $PORT, and an existing config is not rewritten. Run: scripts/start-server.sh --dir '$WORK' --port $CFG_PORT. Nothing was started."
+  fi
   say "keeping the existing $WORK/keyorix.yaml (skipping init)"
 else
   run_step "initialising config and SQLite database (admin init --dev)" "$SERVER_BIN" admin init --dev --config keyorix.yaml

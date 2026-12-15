@@ -23,7 +23,8 @@ func WithPassTimeout(d time.Duration) Option {
 	}
 }
 
-// passContext derives the context of one pass. An Engine built without NewEngine (a
+// passContext derives the context of the fetch phase of one pass (Reconcile phase 1);
+// applying and pruning keep the parent ctx. An Engine built without NewEngine (a
 // struct literal in a test) has no deadline.
 func (e *Engine) passContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	if e.passTimeout <= 0 {

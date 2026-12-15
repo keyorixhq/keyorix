@@ -40,6 +40,67 @@ func manyMappings(n int) []SecretMapping {
 	return ms
 }
 
+// ctxSink wraps fakeSink and, like the real RESTSink (http.NewRequestWithContext), fails
+// every call whose context has ended. The plain fakeSink ignores ctx, which hid a pass
+// deadline that voided phase 2.
+type ctxSink struct{ *fakeSink }
+
+func (s ctxSink) Get(ctx context.Context, ns, name string) (map[string][]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.fakeSink.Get(ctx, ns, name)
+}
+
+func (s ctxSink) Apply(ctx context.Context, ns, name string, data map[string][]byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.fakeSink.Apply(ctx, ns, name, data)
+}
+
+func (s ctxSink) Delete(ctx context.Context, ns, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.fakeSink.Delete(ctx, ns, name)
+}
+
+// blockingFetcher answers the refs in values at once and blocks every other ref until
+// its context ends (a fetch stuck in a 429 Retry-After wait).
+type blockingFetcher struct{ values map[string][]byte }
+
+func (f blockingFetcher) Fetch(ctx context.Context, ref string) ([]byte, error) {
+	if v, ok := f.values[ref]; ok {
+		return v, nil
+	}
+	<-ctx.Done()
+	return nil, fmt.Errorf("%w: %v", ErrTimeout, ctx.Err())
+}
+
+// A pass whose deadline fires while one fetch is still waiting must still apply the
+// targets whose fetch finished: only the unfinished target is held.
+func TestSync_PassDeadlineStillAppliesFetchedTargets(t *testing.T) {
+	values := map[string][]byte{}
+	for i := range 9 {
+		values[fmt.Sprintf("production/s%d", i)] = []byte("v")
+	}
+	sink := newFakeSink()
+	e := NewEngine(blockingFetcher{values: values}, ctxSink{sink}, WithPassTimeout(200*time.Millisecond))
+	var logged []string
+	logf := func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+
+	res := Sync(context.Background(), e, manyMappings(10), logf)
+
+	assert.Len(t, sink.applied, 9, "targets fetched before the deadline are still applied")
+	assert.Equal(t, 9, res.Created)
+	assert.Equal(t, 1, res.Failed)
+	assert.Equal(t, 1, res.KeyorixUnreachable)
+	assert.NotContains(t, sink.applied, "app/creds-9", "the unfinished target is not written")
+	assert.Empty(t, sink.deleted)
+	assert.True(t, anyContains(logged, "pass deadline of 200ms reached"), "the log must say why the pass ended: %v", logged)
+}
+
 func TestSync_PassDeadlineBoundsRateLimitedPass(t *testing.T) {
 	srv, requests := alwaysLimited(t)
 	sink := newFakeSink()
@@ -48,7 +109,7 @@ func TestSync_PassDeadlineBoundsRateLimitedPass(t *testing.T) {
 		sink.existing[sink.key(m.Namespace, m.Name)] = map[string][]byte{"K": []byte("old")}
 		sink.owned[sink.key(m.Namespace, m.Name)] = true
 	}
-	e := NewEngine(NewKeyorixFetcher(srv.URL, "tok", 7), sink, WithPassTimeout(400*time.Millisecond))
+	e := NewEngine(NewKeyorixFetcher(srv.URL, "tok", 7), ctxSink{sink}, WithPassTimeout(400*time.Millisecond))
 	var logged []string
 	logf := func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
 
