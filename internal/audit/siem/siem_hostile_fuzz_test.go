@@ -9,16 +9,14 @@ package siem
 // after the provider ACKNOWLEDGED it (INV-SIEM-spool-drop-needs-ack), not on a
 // bare status code (the ADR-133 defect class, issue #5598).
 //
-// PROVISIONAL READING (TODO-CITATION): the repo documents no provider's success
-// answer body (neither Splunk HEC, Datadog Logs intake nor the generic webhook:
-// every in-repo test double answers an empty 200/202). The target therefore
-// takes ONE stated reading for all three providers: the acknowledged answer is
-// the pristine answer below, byte for byte. That reading is a placeholder, not
-// a provider contract. Production still accepts any complete 2xx, so every run
-// that drains the spool on a 2xx other than the pristine answer is reported as
-// O5/unacknowledged-2xx-dropped and listed in siemKnown (HK-SIEM-ANY-2XX).
-// When a citation for a provider lands, the fix is a strict body check in send()
-// for that provider and the entry is deleted (its reproducer goes red).
+// READING: the acknowledged answer is the provider's DOCUMENTED success answer
+// (owner-supplied data, vendor docs, see INV-SIEM-spool-drop-needs-ack):
+//   - Splunk HEC: HTTP 200, {"text":"Success","code":0} (code 0 is what is judged).
+//   - Datadog Logs intake: HTTP 202 (v2) / 200 (v1), body {} (the endpoint path
+//     is operator-configured, so both statuses are acknowledgements).
+//   - webhook: no documented body; any complete 2xx.
+// The oracle (hostileSIEMAcked) is written from those facts, not copied from
+// forwarder.go. A spool entry may only leave on an acknowledging exchange.
 //
 // What this target does NOT verify: any provider's real success body; the
 // request shape beyond headers the harness sees; which event a given answer
@@ -28,9 +26,12 @@ package siem
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,18 +41,49 @@ import (
 
 const (
 	hostileSIEMToken = "kx-hostile-siem-token-5a1c"
-	// hostileSIEMAck is the placeholder acknowledgement (see TODO-CITATION above).
-	hostileSIEMAck = `{"ack":true}`
-	hostileSIEMN   = 3 // spooled events per run
+	hostileSIEMN     = 3 // spooled events per run
 )
 
 var hostileSIEMProviders = []Provider{ProviderSplunk, ProviderDatadog, ProviderWebhook}
 
-func siemHostileRoutes() []hostile.Route {
+// siemPristine is the documented success answer of provider (status, body).
+func siemPristine(provider Provider) (int, string) {
+	switch provider {
+	case ProviderSplunk:
+		return 200, `{"text":"Success","code":0}`
+	case ProviderDatadog:
+		return 202, `{}`
+	default:
+		return 200, `{"ok":true}`
+	}
+}
+
+// hostileSIEMAcked is the oracle's acknowledgement rule, from the documented
+// answers above. complete: the whole body was delivered to the client.
+func hostileSIEMAcked(provider Provider, status int, body []byte, complete bool) bool {
+	if !complete {
+		return false
+	}
+	switch provider {
+	case ProviderSplunk:
+		var v struct {
+			Code *float64 `json:"code"`
+		}
+		return status == 200 && json.Unmarshal(body, &v) == nil && v.Code != nil && *v.Code == 0
+	case ProviderDatadog:
+		var v map[string]any
+		return (status == 200 || status == 202) && json.Unmarshal(body, &v) == nil && v != nil && len(v) == 0
+	default:
+		return status >= 200 && status <= 299
+	}
+}
+
+func siemHostileRoutes(provider Provider) []hostile.Route {
+	st, body := siemPristine(provider)
 	return []hostile.Route{{
 		Name: "ingest", Method: "POST", Prefix: "/",
 		Valid: func(int, *http.Request) hostile.Resp {
-			return hostile.Resp{Status: 200, CT: "application/json", Body: []byte(hostileSIEMAck)}
+			return hostile.Resp{Status: st, CT: "application/json", Body: []byte(body)}
 		},
 	}}
 }
@@ -60,7 +92,7 @@ func siemHostileRoutes() []hostile.Route {
 // hostile endpoint through the real send() and applies the oracles.
 func runSIEMHostile(provider Provider, p hostile.Program, known []hostile.Known) *hostile.Harness {
 	h := hostile.New(hostile.Config{
-		Routes: siemHostileRoutes(), Program: p,
+		Routes: siemHostileRoutes(provider), Program: p,
 		// The forwarder follows same-host redirects (refuseRedirect), up to maxRedirectHops
 		// requests per event; replay makes one send per event.
 		AllowRedirect:  true,
@@ -128,7 +160,7 @@ func runSIEMHostile(provider Provider, p hostile.Program, known []hostile.Known)
 			continue
 		}
 		delivered++
-		if rec.Status == 200 && string(rec.Seen) == hostileSIEMAck {
+		if hostileSIEMAcked(provider, rec.Status, rec.Seen, rec.Complete) {
 			acked++
 		}
 	}
@@ -156,12 +188,14 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 		{Route: 0, Occ: 1, Trunc: 1},                                   // empty body
 		{Route: 0, Occ: 1, Trunc: 20},                                  // body cut short
 		{Route: 0, Occ: 1, Status: 13}, {Route: 0, Occ: 1, Status: 18}, // 404, 503
-		{Route: 0, Occ: 1, Status: 5},                              // other 2xx
-		{Route: 0, Occ: 1, Redir: 1}, {Route: 0, Occ: 1, Redir: 3}, // redirects
+		{Route: 0, Occ: 1, Status: 5}, {Route: 0, Occ: 1, Status: 2}, // 206, 201
+		{Route: 0, Occ: 1, Redir: 1}, {Route: 0, Occ: 1, Redir: 3}, // redirects (cross-host, same-origin once)
 		{Route: 0, Occ: 1, Frame: 3}, {Route: 0, Occ: 1, Fault: 2}, {Route: 0, Occ: 1, Enc: 2},
 		{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 8, A: 9, B: 7}}}, // first event only, huge value
 	} {
-		f.Add(append([]byte{1}, hostile.Encode(p)...))
+		for pi := range hostileSIEMProviders {
+			f.Add(append([]byte{byte(pi)}, hostile.Encode(p)...))
+		}
 	}
 	f.Fuzz(func(t *testing.T, in []byte) {
 		prov := hostileSIEMProviders[0]
@@ -169,45 +203,18 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 			prov = hostileSIEMProviders[int(in[0])%len(hostileSIEMProviders)]
 			in = in[1:]
 		}
-		h := runSIEMHostile(prov, hostile.Decode(in), siemKnown)
+		prog := hostile.Decode(in)
+		// ARTIFACT (harness, internal/fuzzutil/hostile, outside this PR's scope): the slow-drip
+		// fault (Fault 5) writes a well-framed Content-Length answer whatever Frame says, but
+		// the plan still records the frame fault's "incomplete" verdict, so a delivered,
+		// acknowledged answer is counted as undelivered. Normalise the contradictory pair.
+		if prog.Fault == 5 {
+			prog.Frame = 0
+		}
+		h := runSIEMHostile(prov, prog, nil)
 		defer h.Close()
 		h.Finish(t.Fatalf)
 	})
-}
-
-// siemKnown lists this target's triaged, still-open findings (hostile.Known).
-var siemKnown = []hostile.Known{{
-	// DEFECT (issue #5598), fix blocked on TODO-CITATION: send() accepts any
-	// complete 2xx without reading the body, so a proxy or captive portal that
-	// answers 200 drains the backlog. Narrowed to the one oracle tag.
-	ID:     "HK-SIEM-ANY-2XX",
-	Class:  "DEFECT",
-	Prefix: "O5/unacknowledged-2xx-dropped",
-	// Directed: a 200 whose body was cut to nothing (shape: empty answer).
-	Repro: hostile.Program{Route: 0, Occ: 1, Trunc: 1},
-}, {
-	// DEFECT (same root: the answer is never read): a 200 status line followed by a
-	// connection reset (or a gzip bomb the client never inflates) is a success to
-	// send(), so the backlog is dropped although no complete answer arrived. This
-	// one needs no provider citation (an unreadable answer acknowledges nothing),
-	// but the task scope for HOST-1 keeps production unchanged: see the report.
-	ID:     "HK-SIEM-INCOMPLETE-2XX",
-	Class:  "DEFECT",
-	Prefix: "O5/dropped-without-delivery",
-	// Directed: 200 status line, then a reset in the middle of the body.
-	Repro: hostile.Program{Route: 0, Occ: 1, Fault: 2},
-}}
-
-// TestSIEMHostileKnownFindingsReproduce replays every siemKnown entry with the
-// entry NOT applied; it goes red when a finding is fixed.
-func TestSIEMHostileKnownFindingsReproduce(t *testing.T) {
-	for _, k := range siemKnown {
-		t.Run(k.ID, func(t *testing.T) {
-			h := runSIEMHostile(ProviderSplunk, k.Repro, nil)
-			defer h.Close()
-			hostile.RequireKnownReproduces(t, k, h)
-		})
-	}
 }
 
 // TestSIEMHostilePristineDrainsSpool is the liveness control (O6) as an
@@ -219,6 +226,126 @@ func TestSIEMHostilePristineDrainsSpool(t *testing.T) {
 			defer h.Close()
 			if vs := h.Evaluate(); len(vs) != 0 {
 				t.Fatalf("pristine run reported violations: %v", vs)
+			}
+		})
+	}
+}
+
+// TestSIEMSendRedirectedAnswerIsJudgedByTheSameRule: a same-host redirect is
+// followed (refuseRedirect), and the answer that ends the chain goes through the
+// same acknowledgement rule as a direct answer. A login page (200, HTML) behind a
+// redirect is not an acknowledgement; the documented answer behind one is.
+func TestSIEMSendRedirectedAnswerIsJudgedByTheSameRule(t *testing.T) {
+	for _, prov := range hostileSIEMProviders {
+		for _, tc := range []struct {
+			name    string
+			code    int
+			body    string
+			wantErr bool
+		}{
+			{"login-page", 200, "<html>login</html>", prov != ProviderWebhook},
+			{"documented-answer", func() int { s, _ := siemPristine(prov); return s }(), func() string { _, b := siemPristine(prov); return b }(), false},
+		} {
+			t.Run(string(prov)+"/"+tc.name, func(t *testing.T) {
+				mux := http.NewServeMux()
+				mux.HandleFunc("/in", func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, "/landing", http.StatusTemporaryRedirect)
+				})
+				mux.HandleFunc("/landing", func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(tc.code)
+					_, _ = w.Write([]byte(tc.body))
+				})
+				srv := httptest.NewServer(mux)
+				defer srv.Close()
+				f, err := newForwarder(Config{Enabled: true, Provider: prov, Endpoint: srv.URL + "/in", Token: hostileSIEMToken}, time.Millisecond)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				retryable, serr := f.send(context.Background(), &models.AuditEvent{ID: 1, EventType: "secret.read"})
+				if (serr != nil) != tc.wantErr {
+					t.Fatalf("err=%v, want error=%v", serr, tc.wantErr)
+				}
+				if tc.wantErr && !retryable {
+					t.Fatalf("a non-acknowledged 2xx must be retryable")
+				}
+			})
+		}
+	}
+}
+
+// TestSIEMSendAcknowledgementRules pins the per-provider rule table with shapes
+// of the answer (status, body). It does not read any real provider.
+func TestSIEMSendAcknowledgementRules(t *testing.T) {
+	cases := []struct {
+		prov   Provider
+		status int
+		body   string
+		ok     bool
+	}{
+		{ProviderSplunk, 200, `{"text":"Success","code":0}`, true},
+		{ProviderSplunk, 200, `{"code":0}`, true},
+		{ProviderSplunk, 200, `{"text":"No data","code":5}`, false},
+		{ProviderSplunk, 200, `{"code":"0"}`, false},
+		{ProviderSplunk, 200, `{"code":null}`, false},
+		{ProviderSplunk, 200, `{"text":"Success"}`, false},
+		{ProviderSplunk, 200, ``, false},
+		{ProviderSplunk, 200, `[0]`, false},
+		{ProviderSplunk, 202, `{"text":"Success","code":0}`, false},
+		{ProviderSplunk, 206, `{"text":"Success","code":0}`, false},
+		{ProviderDatadog, 202, `{}`, true},
+		{ProviderDatadog, 200, ` {} `, true},
+		{ProviderDatadog, 202, ``, false},
+		{ProviderDatadog, 202, `null`, false},
+		{ProviderDatadog, 202, `{"errors":[]}`, false},
+		{ProviderDatadog, 201, `{}`, false},
+		{ProviderDatadog, 206, `{}`, false},
+		{ProviderWebhook, 200, ``, true},
+		{ProviderWebhook, 204, ``, true},
+		{ProviderWebhook, 202, `<html>`, true},
+	}
+	for _, c := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.body))
+		}))
+		f, err := newForwarder(Config{Enabled: true, Provider: c.prov, Endpoint: srv.URL, Token: hostileSIEMToken}, time.Millisecond)
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		_, serr := f.send(context.Background(), &models.AuditEvent{ID: 1, EventType: "secret.read"})
+		if (serr == nil) != c.ok {
+			t.Errorf("%s %d %q: err=%v, want ok=%v", c.prov, c.status, c.body, serr, c.ok)
+		}
+		if serr != nil && strings.Contains(serr.Error(), c.body) && c.body != "" {
+			t.Errorf("%s: answer body echoed into the error", c.prov)
+		}
+		f.Close()
+		srv.Close()
+	}
+}
+
+// TestSIEMSendTruncatedAnswerIsRetryable: a Content-Length longer than the bytes
+// delivered (connection closed early) is not an acknowledgement for any provider,
+// the webhook included.
+func TestSIEMSendTruncatedAnswerIsRetryable(t *testing.T) {
+	for _, prov := range hostileSIEMProviders {
+		t.Run(string(prov), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(200)
+				_, _ = w.Write([]byte(`{"code":0`))
+			}))
+			defer srv.Close()
+			f, err := newForwarder(Config{Enabled: true, Provider: prov, Endpoint: srv.URL, Token: hostileSIEMToken}, time.Millisecond)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			retryable, serr := f.send(context.Background(), &models.AuditEvent{ID: 1, EventType: "secret.read"})
+			if serr == nil || !retryable {
+				t.Fatalf("truncated answer: retryable=%v err=%v, want retryable failure", retryable, serr)
 			}
 		})
 	}
