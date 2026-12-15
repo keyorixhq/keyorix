@@ -390,6 +390,7 @@
       "secret_reading": false,
       "core_entries": [
         "CheckpointAnchorVerifiable",
+        "LogAuditCheckpointWritten",
         "WriteAuditCheckpointIncremental"
       ]
     },
@@ -6603,6 +6604,7 @@
       "secret_reading": false,
       "core_entries": [
         "AuthorizePrincipal",
+        "LogAuditCheckpointWritten",
         "ProjectRequiresMFA",
         "WriteAuditCheckpointIncremental"
       ],
@@ -9468,6 +9470,21 @@
       "mutating": true,
       "secret_reading": false,
       "reached_by_all_ops": 3,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "LogAuditCheckpointWritten",
+      "rest": [
+        "POST /api/v1/audit/checkpoint"
+      ],
+      "grpc": [
+        "keyorix.v1.AuditService.WriteAuditCheckpoint"
+      ],
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
       "core_refusal": "none"
