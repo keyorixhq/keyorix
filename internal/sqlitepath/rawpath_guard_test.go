@@ -37,10 +37,12 @@ import (
 //
 // What it does NOT check: a path handed to another function (a callee that
 // takes dbPath as a parameter is not followed), a function that calls
-// DatabaseFile on one path and stats another, directory derivations
-// (filepath.Dir of the raw string), and any path read from a variable that
-// does not come from a `.Database.Path` selector in the same function.
-// Those stay with the per-site tests of each fixed caller.
+// DatabaseFile on one path and stats another, and any path read from a
+// variable that does not come from a `.Database.Path` selector in the same
+// function. Those stay with the per-site tests of each fixed caller.
+// Directory derivations (filepath.Dir of the raw string, the witness path, the
+// restore-journal Dir) are the sibling guard
+// TestNoRawDatabasePathReachesADirectoryDerivation, below.
 
 type rawPathFinding struct {
 	File, Func string
@@ -106,8 +108,54 @@ func callName(call *ast.CallExpr) string {
 	return ""
 }
 
+// rawPathDirSinks are the directory derivations: they take the raw string and
+// return a directory or a file beside it, so a DSN suffix or file: URI moves the
+// result somewhere the server never looks (SQLITE-PATH-FAMILY-2, #5577: the
+// restore journal and the rollback-protection witness).
+var rawPathDirSinks = map[string]bool{"filepath.Dir": true, "path.Dir": true, "auditverify.WitnessPath": true}
+
+// rawPathDirHelper is any other helper named *Dir or *Path (restorejournal.Dir,
+// a local journalPath ...): a derivation by name. A Set* method is a setter that
+// takes an already derived path (SetAuditHighWaterWitnessPath), not a derivation.
+var rawPathDirHelper = regexp.MustCompile(`^\w*(Dir|Path)$`)
+
+func isRawPathFileSink(name string) bool {
+	return rawPathSinks[name] || rawPathCopyHelper.MatchString(name[strings.LastIndex(name, ".")+1:])
+}
+
+func isRawPathDirSink(name string) bool {
+	last := name[strings.LastIndex(name, ".")+1:]
+	return rawPathDirSinks[name] || (rawPathDirHelper.MatchString(last) && !strings.HasPrefix(last, "Set"))
+}
+
+// rawDirAllowed is filled from init() in rawpath_dir_allow_<slug>_test.go files
+// (key "<repo-relative file>:<function>" -> reason), the sibling guard's own
+// registry so a stale row in one guard never reads as stale in the other. It is
+// empty on purpose.
+var rawDirAllowed = map[string]string{}
+
+func registerRawDirAllowance(key, reason string) {
+	if strings.TrimSpace(reason) == "" {
+		panic("rawpath dir allowance " + key + " has no reason")
+	}
+	if _, dup := rawDirAllowed[key]; dup {
+		panic("duplicate rawpath dir allowance " + key)
+	}
+	rawDirAllowed[key] = reason
+}
+
 // scanRawPathFileOps returns the findings of one parsed file.
 func scanRawPathFileOps(fset *token.FileSet, f *ast.File, rel string) []rawPathFinding {
+	return scanRawPath(fset, f, rel, isRawPathFileSink)
+}
+
+// scanRawPathDirDerivations returns the directory-derivation findings of one parsed file.
+func scanRawPathDirDerivations(fset *token.FileSet, f *ast.File, rel string) []rawPathFinding {
+	return scanRawPath(fset, f, rel, isRawPathDirSink)
+}
+
+// scanRawPath returns the findings of one parsed file for the sinks isSink accepts.
+func scanRawPath(fset *token.FileSet, f *ast.File, rel string, isSink func(string) bool) []rawPathFinding {
 	var out []rawPathFinding
 	for _, decl := range f.Decls {
 		fd, ok := decl.(*ast.FuncDecl)
@@ -187,7 +235,7 @@ func scanRawPathFileOps(fset *token.FileSet, f *ast.File, rel string) []rawPathF
 				return true
 			}
 			name := callName(call)
-			if !rawPathSinks[name] && !rawPathCopyHelper.MatchString(name[strings.LastIndex(name, ".")+1:]) {
+			if !isSink(name) {
 				return true
 			}
 			if slices.ContainsFunc(call.Args, taintedExpr) {
@@ -201,15 +249,25 @@ func scanRawPathFileOps(fset *token.FileSet, f *ast.File, rel string) []rawPathF
 
 func scanRawPathSource(t *testing.T, name, src string) []rawPathFinding {
 	t.Helper()
+	return scanRawPathSourceWith(t, name, src, scanRawPathFileOps)
+}
+
+func scanRawPathSourceWith(t *testing.T, name, src string, scan func(*token.FileSet, *ast.File, string) []rawPathFinding) []rawPathFinding {
+	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, name, src, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", name, err)
 	}
-	return scanRawPathFileOps(fset, f, name)
+	return scan(fset, f, name)
 }
 
 func scanRepoForRawPathFileOps(t *testing.T) []rawPathFinding {
+	t.Helper()
+	return scanRepoForRawPath(t, scanRawPathFileOps)
+}
+
+func scanRepoForRawPath(t *testing.T, scan func(*token.FileSet, *ast.File, string) []rawPathFinding) []rawPathFinding {
 	t.Helper()
 	root := srcpath.RepoRoot()
 	var out []rawPathFinding
@@ -238,7 +296,7 @@ func scanRepoForRawPathFileOps(t *testing.T) []rawPathFinding {
 		if err != nil {
 			return fmt.Errorf("parse %s: %w", rel, err)
 		}
-		out = append(out, scanRawPathFileOps(fset, f, filepath.ToSlash(rel))...)
+		out = append(out, scan(fset, f, filepath.ToSlash(rel))...)
 		return nil
 	})
 	if err != nil {
@@ -346,5 +404,124 @@ func TestRawPathAllowanceRegistry(t *testing.T) {
 			}()
 			fn()
 		}()
+	}
+}
+
+func scanRepoForRawPathDirDerivations(t *testing.T) []rawPathFinding {
+	t.Helper()
+	return scanRepoForRawPath(t, scanRawPathDirDerivations)
+}
+
+// TestNoRawDatabasePathReachesADirectoryDerivation is the sibling of the guard
+// above for the directory derivations it does not cover (see the comment at the
+// top of this file): a function that passes an expression reading a
+// `.Database.Path` selector, or a local assigned from one, to filepath.Dir,
+// auditverify.WitnessPath or a *Dir/*Path helper, and never calls
+// sqlitepath.DatabaseFile, is a finding. With an absolute "file:" URI kept by
+// config.Load, the restore journal and the rollback-protection witness were
+// derived from the raw string, so restore and server looked in different
+// directories and both protections failed open (#5570, #5577, issue #5581).
+func TestNoRawDatabasePathReachesADirectoryDerivation(t *testing.T) {
+	g := guardrules.Rollout(t)
+	matched := map[string]bool{}
+	for _, f := range scanRepoForRawPathDirDerivations(t) {
+		if _, ok := rawDirAllowed[f.key()]; ok {
+			matched[f.key()] = true
+			continue
+		}
+		g.Errorf("%s:%d: %s passes a storage.database.path value to %s without sqlitepath.DatabaseFile: a DSN suffix or file: URI "+
+			"puts the derived directory or file beside a name the server never opens. Resolve the path first, or add "+
+			"rawpath_dir_allow_<slug>_test.go in internal/sqlitepath with the reason", f.File, f.Line, f.Func, f.Sink)
+	}
+	for key, reason := range rawDirAllowed {
+		if !matched[key] {
+			g.Errorf("stale rawpath dir allowance %q (%s): no finding matches it any more; delete its file", key, reason)
+		}
+	}
+}
+
+// The directory-derivation scanner on the pre-fix shapes of #5570 (copied from
+// server/wire_audit.go and internal/restorejournal/journal.go before commit
+// 67edf5a4e) and their fixed forms.
+func TestRawPathDirDerivationScanner(t *testing.T) {
+	preFixWitness := `package p
+func wireAudit(cfg *config.Config, coreService *core.Service) error {
+	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
+		dbPath := cfg.Storage.Database.Path
+		if dbPath == "" {
+			dbPath = "./secrets.db"
+		}
+		coreService.SetAuditHighWaterWitnessPath(auditverify.WitnessPath(dbPath))
+	}
+	return nil
+}`
+	preFixJournalDir := `package p
+func Dir(cfg *config.Config) (string, error) {
+	var dir string
+	switch {
+	case cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite":
+		dbPath := cfg.Storage.Database.Path
+		if dbPath == "" {
+			dbPath = "./secrets.db"
+		}
+		dir = filepath.Dir(dbPath)
+	case IsPostgres(cfg):
+		dir = filepath.Dir(specs[0].Path)
+	}
+	return dir, nil
+}`
+	directDir := `package p
+func where(cfg *config.Config) string { return filepath.Dir(cfg.Storage.Database.Path) }`
+	helperDir := `package p
+func where(cfg *config.Config) (string, error) { return restorejournal.Dir(cfg.Storage.Database.Path) }
+func witness(cfg *config.Config) string { return journalPath(cfg.Storage.Database.Path) }`
+	fixedWitness := `package p
+func auditHighWaterWitnessPathFor(dbPath string) string {
+	if dbPath == "" {
+		dbPath = "./secrets.db"
+	}
+	if file, isRealFile := sqlitepath.DatabaseFile(dbPath); isRealFile {
+		dbPath = file
+	}
+	return auditverify.WitnessPath(dbPath)
+}
+func wireAudit(cfg *config.Config, coreService *core.Service) {
+	coreService.SetAuditHighWaterWitnessPath(auditHighWaterWitnessPathFor(cfg.Storage.Database.Path))
+}`
+	fixedJournalDir := `package p
+func Dir(cfg *config.Config) (string, error) {
+	dbPath := cfg.Storage.Database.Path
+	if file, isRealFile := sqlitepath.DatabaseFile(dbPath); isRealFile {
+		dbPath = file
+	}
+	return filepath.Dir(dbPath), nil
+}`
+	unrelated := `package p
+func keyDir(specs []keyfiles.Spec) string { return filepath.Dir(specs[0].Path) }
+func show(cfg *config.Config) string      { return filepath.Base(cfg.Storage.Database.Path) }`
+
+	for name, c := range map[string]struct {
+		src  string
+		want []string // sinks, in source order
+	}{
+		"pre-fix witness (wire_audit.go)":  {preFixWitness, []string{"auditverify.WitnessPath"}},
+		"pre-fix journal Dir (journal.go)": {preFixJournalDir, []string{"filepath.Dir"}},
+		"filepath.Dir of the selector":     {directDir, []string{"filepath.Dir"}},
+		"*Dir and *Path helpers":           {helperDir, []string{"restorejournal.Dir", "journalPath"}},
+		"fixed witness (post-#5570)":       {fixedWitness, nil},
+		"fixed journal Dir (post-#5570)":   {fixedJournalDir, nil},
+		"unrelated Dir and display-only":   {unrelated, nil},
+	} {
+		var got []string
+		for _, f := range scanRawPathSourceWith(t, "p.go", c.src, scanRawPathDirDerivations) {
+			got = append(got, f.Sink)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: sinks %q, want %q", name, got, c.want)
+		}
+		// The file-operation guard must not see a directory derivation.
+		if fileOps := scanRawPathSource(t, "p.go", c.src); len(fileOps) != 0 {
+			t.Errorf("%s: the file-operation guard reported %+v", name, fileOps)
+		}
 	}
 }

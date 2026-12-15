@@ -4,13 +4,16 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -780,13 +783,17 @@ const maxGroupShareScanRows = 10 * maxShareViewBatchSize
 // forEachGroupSharePage hands fn every active share to any of groupIDs, page by page in
 // id order (ListSharesByGroupsPage), up to maxGroupShareScanRows rows. Unlike
 // ListSharesByGroup, which cuts a group's shares off at the storage row cap, the walk
-// is complete: it ends at the first short page. The groups are queried in batches of
-// listBatchSize ids, and all pages see one clock reading.
+// is complete: it ends at the first short page. The groups are walked in the batches
+// groupShareWalkBatches forms, smallest groups first, and all pages see one clock
+// reading.
 func (c *KeyorixCore) forEachGroupSharePage(ctx context.Context, groupIDs []uint, fn func(page []*models.ShareRecord) error) error {
 	now := c.shareEffectiveNow()
+	batches, err := c.groupShareWalkBatches(ctx, groupIDs, now)
+	if err != nil {
+		return err
+	}
 	scanned := 0
-	for start := 0; start < len(groupIDs); start += listBatchSize {
-		batch := groupIDs[start:min(start+listBatchSize, len(groupIDs))]
+	for _, batch := range batches {
 		var after uint
 		for {
 			page, err := c.storage.ListSharesByGroupsPage(ctx, batch, after, groupSharePageRows, now)
@@ -813,6 +820,52 @@ func (c *KeyorixCore) forEachGroupSharePage(ctx context.Context, groupIDs []uint
 		}
 	}
 	return nil
+}
+
+// groupShareWalkBatches orders groupIDs for the group share walk: smallest share count
+// first (ties by id), groups with no active share dropped, packed into batches of at
+// most listBatchSize ids whose counts add up to at most one page (groupSharePageRows),
+// a larger group alone in its batch. The walk used to take every group's shares in one
+// id-ordered stream, so a group flooded before another group's shares were written used
+// up the list bound and the other group's secrets were never listed (#5289); smallest
+// first, a flood can cut only rows of groups at least as large as itself. The counts
+// come from one query per listBatchSize groups (CountSharesByGroups), not one per group.
+// A share written between the count and the walk is still walked if its group is (the
+// walk pages to the end); one to a group counted empty is not, as if the list had been
+// read a moment earlier.
+func (c *KeyorixCore) groupShareWalkBatches(ctx context.Context, groupIDs []uint, now time.Time) ([][]uint, error) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- groupIDs are the caller's own live group memberships (ListUserLiveGroupMemberships), not a client-supplied array; the counts are one batched query per listBatchSize groups, not one per item
+	counts := make(map[uint]int64, len(groupIDs))
+	for start := 0; start < len(groupIDs); start += listBatchSize {
+		m, err := c.storage.CountSharesByGroups(ctx, groupIDs[start:min(start+listBatchSize, len(groupIDs))], now)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		}
+		maps.Copy(counts, m)
+	}
+	ordered := make([]uint, 0, len(groupIDs))
+	for _, id := range groupIDs {
+		if counts[id] > 0 {
+			ordered = append(ordered, id)
+		}
+	}
+	slices.SortFunc(ordered, func(a, b uint) int {
+		return cmp.Or(cmp.Compare(counts[a], counts[b]), cmp.Compare(a, b))
+	})
+	var batches [][]uint
+	var batch []uint
+	var rows int64
+	for _, id := range ordered {
+		if len(batch) > 0 && (len(batch) == listBatchSize || rows+counts[id] > groupSharePageRows) {
+			batches = append(batches, batch)
+			batch, rows = nil, 0
+		}
+		batch = append(batch, id)
+		rows += counts[id]
+	}
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	return batches, nil
 }
 
 // sharedSecretDecorations is the received-share fetch of

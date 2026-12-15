@@ -7,12 +7,16 @@
 #
 #   --dl DIR        holds checksums.txt, checksums.txt.sig, checksums.txt.pem (already downloaded);
 #                   the listed files are downloaded into it
-#   --verified DIR  new directory that receives the one private copy of checksums.txt that was
-#                   verified, listed and hashed against. Later steps copy it from there, never from --dl.
+#   --verified DIR  new (0700) directory that receives the one private copy of checksums.txt that was
+#                   verified, listed and hashed against, its signature and certificate, and ONE copy of
+#                   every file it lists, hashed in place. Later steps run, bundle and carry those
+#                   copies, never the files in --dl. It is removed again when the run fails.
 # Environment: CURL (default curl) fetches "<release-url>/<name>".
 # checksums.txt, its signature and its certificate are each read from --dl exactly once, into a
 # private (0700) work directory; the signature check, the name list and the digest check all use
-# that copy, so a file swapped in --dl after the copy cannot change what was verified.
+# that copy, so a file swapped in --dl after the copy cannot change what was verified. Each listed
+# file is likewise read from --dl exactly once (into --verified) and the digest is checked on that
+# copy, so a file swapped in --dl between the check and its later use cannot reach the carry bundle.
 # Exit 0 only when the signature verified and every listed file matches its digest.
 set -euo pipefail
 
@@ -40,7 +44,10 @@ sum_check() { # LIST: check the files in the current directory against LIST
 }
 
 PRIV=$(mktemp -d)
-trap 'rm -rf "$PRIV"' EXIT
+MADE='' DONE=''
+# a failed run leaves no --verified directory: nothing half-verified can be picked up later
+cleanup() { rm -rf "$PRIV"; if [ -n "$MADE" ] && [ -z "$DONE" ]; then rm -rf "$VERIFIED"; fi; }
+trap cleanup EXIT
 chmod 700 "$PRIV"
 own_copy() { (umask 077 && cat "$1" >"$2"); }
 own_copy "$DL/checksums.txt" "$PRIV/checksums.txt"
@@ -59,9 +66,13 @@ say "names listed in the verified checksums.txt"
 while IFS= read -r f; do
 	[ -s "$DL/$f" ] || { say "download $f"; "$CURL" -fsSLo "$DL/$f" "$REL/$f"; }
 done <"$PRIV/names"
-say "check every listed file against the same copy of checksums.txt"
-(cd "$DL" && sum_check "$PRIV/checksums.txt")
-
 mkdir -m 700 "$VERIFIED"
+MADE=1
+say "copy every listed file once into $VERIFIED and check THAT copy against the same copy of checksums.txt"
+while IFS= read -r f; do own_copy "$DL/$f" "$VERIFIED/$f"; done <"$PRIV/names"
+(cd "$VERIFIED" && sum_check "$PRIV/checksums.txt")
 own_copy "$PRIV/checksums.txt" "$VERIFIED/checksums.txt"
-say "done: the verified list is $VERIFIED/checksums.txt"
+own_copy "$PRIV/checksums.txt.sig" "$VERIFIED/checksums.txt.sig"
+own_copy "$PRIV/checksums.txt.pem" "$VERIFIED/checksums.txt.pem"
+DONE=1
+say "done: the verified list and the files it pins are in $VERIFIED (use those, never $DL)"

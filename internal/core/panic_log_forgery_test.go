@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 // forgedPanic is a panic value whose second line impersonates a log line.
@@ -72,5 +73,34 @@ func TestRecoveredValue_FailClosedPathIsOneLine(t *testing.T) {
 	assert.False(t, fresh, "a panicked write never counts as a fresh code")
 	require.ErrorIs(t, err, ErrLoginWritePanicked)
 	assert.NotContains(t, err.Error(), "\n", "the error text must stay on one line")
+	requireNoForgedLine(t, out)
+}
+
+// Wrapped error of the setup-session purge: the value is part of the error text the caller
+// logs with a plain %v.
+func TestRecoveredValue_SetupSessionPurgeErrorIsOneLine(t *testing.T) {
+	st := hooked(new(MockStorage), &storeHooks{
+		WithTransaction: func(storage.Storage, context.Context, func(storage.Storage) error) error {
+			panic(forgedPanic)
+		},
+	})
+	c := &KeyorixCore{storage: st}
+	settle, err := c.endSetupSessionsOwingRow(context.Background(), 7, "desc")
+	require.Error(t, err)
+	assert.Nil(t, settle)
+	assert.NotContains(t, err.Error(), "\n", "the error text must stay on one line")
+	assert.Contains(t, err.Error(), `boom\nSECURITY: forged`)
+}
+
+// Best-effort log: owing the row of an external effect panics after the effect happened.
+func TestRecoveredValue_OweRowOfExternalEffectLogIsOneLine(t *testing.T) {
+	st := hooked(new(MockStorage), &storeHooks{
+		WithTransaction: func(storage.Storage, context.Context, func(storage.Storage) error) error {
+			panic(forgedPanic)
+		},
+	})
+	c := &KeyorixCore{storage: st}
+	event := &models.AuditEvent{EventType: "dynamic_secret.lease_revoked", Description: "lease revoked"}
+	out := captureLog(t, func() { c.oweRowOfExternalEffect(context.Background(), event) })
 	requireNoForgedLine(t, out)
 }

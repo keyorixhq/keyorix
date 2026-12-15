@@ -100,7 +100,7 @@ type Result struct {
 	Issuer   string
 	SignedAt time.Time // Rekor integrated time, trusted through the signed entry timestamp
 	LogIndex int64
-	Digest   [sha256.Size]byte // SHA-256 of the signed file, so a caller can tell it was not swapped afterwards
+	Digest   [sha256.Size]byte // SHA-256 the signature was verified over: the one passed to VerifyDigest, or of the bytes VerifyArtifact read
 }
 
 // Verify verifies the bundle at opts.BundlePath over the file at opts.ArtifactPath against

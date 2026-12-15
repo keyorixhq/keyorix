@@ -66,6 +66,13 @@ var (
 	patGormWriters = []string{"Save", "Updates", "UpdateColumn", "UpdateColumns"}
 	// patStoreVerbs are the verbs a PAT storage method may start with.
 	patStoreVerbs = []string{"Create", "List", "Get", "Count", "Revoke", "BulkRevoke", "Touch"}
+	// patReadOnlyStoreMethods are exact storage method names that are not one of
+	// patStoreVerbs yet never write a token row. Exact names, never a verb prefix, so
+	// a sibling such as LockPersonalAccessTokenForUpdate is still flagged. Each entry
+	// carries its reason and is held to it by TestPATScopeGuard_ReadOnlyAllowList.
+	patReadOnlyStoreMethods = map[string]string{
+		"LockPersonalAccessTokenForShare": "re-reads the parent PAT under FOR SHARE (First on the row, no write) for the F-042-1 mint re-check; takes only (ctx, id), so no scope can reach it",
+	}
 	// patMutatorName is a storage-shaped method that rewrites a token.
 	patMutatorName = regexp.MustCompile(`^(Update|Set|Save|Replace|Patch|Modify|Edit|Rescope|Narrow|Widen|Upsert)\w*(PersonalAccessToken|PAT)`)
 	// patNameMention is a method that is about personal access tokens.
@@ -291,6 +298,9 @@ func scanPATStoreMethods(t testing.TB, files []string) (bad []string, seen int) 
 }
 
 func patVerbAllowed(method string) bool {
+	if _, ok := patReadOnlyStoreMethods[method]; ok {
+		return true
+	}
 	for _, v := range patStoreVerbs {
 		if strings.HasPrefix(method, v) {
 			return true
