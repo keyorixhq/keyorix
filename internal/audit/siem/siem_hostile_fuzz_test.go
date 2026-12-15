@@ -128,7 +128,7 @@ func runSIEMHostile(provider Provider, p hostile.Program, known []hostile.Known)
 			continue
 		}
 		delivered++
-		if rec.Pristine {
+		if rec.Status == 200 && string(rec.Seen) == hostileSIEMAck {
 			acked++
 		}
 	}
