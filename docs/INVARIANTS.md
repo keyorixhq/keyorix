@@ -40,6 +40,7 @@ counts (Invariants, Guarded, UNGUARDED) and their total with `scripts/gen-invari
 | `internal/connect` | [internal/connect/INVARIANTS.md](../internal/connect/INVARIANTS.md) |
 | `internal/core` | [internal/core/INVARIANTS.md](../internal/core/INVARIANTS.md) |
 | `internal/delivery` | [internal/delivery/INVARIANTS.md](../internal/delivery/INVARIANTS.md) |
+| `internal/dynamic` | [internal/dynamic/INVARIANTS.md](../internal/dynamic/INVARIANTS.md) |
 | `internal/encryption` | [internal/encryption/INVARIANTS.md](../internal/encryption/INVARIANTS.md) |
 | `internal/evidencesink` | [internal/evidencesink/INVARIANTS.md](../internal/evidencesink/INVARIANTS.md) |
 | `internal/faultstorage` | [internal/faultstorage/INVARIANTS.md](../internal/faultstorage/INVARIANTS.md) |
