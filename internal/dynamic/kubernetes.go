@@ -538,7 +538,10 @@ func (m *realK8sMinter) createBoundSecret(ctx context.Context, namespace, name s
 
 // deleteBoundSecret deletes the Secret created by createBoundSecret, immediately
 // invalidating any token bound to it. A 404 is treated as success so Revoke stays
-// idempotent (a retried, or already-cleaned-up, revoke must not fail).
+// idempotent (a retried, or already-cleaned-up, revoke must not fail) ONLY when the
+// body is the API server's own NotFound Status object (isK8sNotFoundStatus). A bare
+// 404 (a proxy, an ingress, the wrong host, another resource) is an error: the lease
+// stays unrevoked and the revoke is retried, because the bound token may still work.
 func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name string) error {
 	url := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s", m.host, pathSegment(namespace), pathSegment(name))
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil) // #nosec G107 -- host is operator-configured/in-cluster
@@ -554,7 +557,10 @@ func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name s
 	}
 	defer drainAndClose(resp)
 	if resp.StatusCode == http.StatusNotFound {
-		return nil // already gone — revoke is idempotent
+		if isK8sNotFoundStatus(resp.Body) {
+			return nil // the API server says the Secret is gone — revoke is idempotent
+		}
+		return fmt.Errorf("delete Secret returned HTTP 404 without a Kubernetes NotFound Status object — not treated as already gone (the answer may not come from the API server)")
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return fmt.Errorf("not authorized (HTTP %d) — the caller needs delete on secrets in %s (required when revocable is true)", resp.StatusCode, namespace)
@@ -563,6 +569,35 @@ func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name s
 		return fmt.Errorf("delete Secret returned HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// maxK8sStatusBytes bounds the body read to recognise a NotFound Status object
+// (a real one is well under 1 KiB); a larger 404 body is never accepted as one.
+const maxK8sStatusBytes = 64 << 10
+
+// isK8sNotFoundStatus reports whether body is exactly one JSON object that is a
+// Kubernetes Status with reason NotFound: the API server's explicit "this object
+// does not exist" signal. The read is bounded, the decoder is strict (one value, no
+// trailing data) and the body is never echoed. It cannot prove the answer came from
+// a real API server (a body can be forged by whoever sits on the path), only that
+// the answer is the API's own typed one and not a bare status code.
+func isK8sNotFoundStatus(body io.Reader) bool {
+	raw, err := io.ReadAll(io.LimitReader(body, maxK8sStatusBytes+1))
+	if err != nil || len(raw) > maxK8sStatusBytes {
+		return false
+	}
+	var st struct {
+		Kind   string `json:"kind"`
+		Reason string `json:"reason"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if dec.Decode(&st) != nil {
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF { // trailing data after the one value
+		return false
+	}
+	return st.Kind == "Status" && st.Reason == "NotFound"
 }
 
 // pathSegment guards a namespace/service-account name placed into the request path: K8s
