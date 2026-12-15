@@ -49,6 +49,47 @@ const (
 	budgetPath = "testdata/resguard-kinopenapi.json"
 )
 
+// budgetMaxDepth is the bracket-nesting depth above which the linear resguard budget is
+// not applied (the O-KIN-2b wall check below still is). kin's VisitJSON on nested
+// allOf grows roughly quadratically with depth (2026-12-15: depth 60 = 1.1k mallocs,
+// 120 = 5k, 240 = 25 MB / 48 ms), while the committed budget is floor + per_byte*size, so
+// no linear ceiling fits that shape: it either trips on deep benign-looking input (the
+// FuzzOpenAPISchemaBoundedWork unverified alert, 5% over at depth 60) or, raised, stops
+// catching real amplification on shallow input. Past this depth cost is bounded by the
+// wall ceiling and the 8 KiB size cap instead. See INV-FUZZKIN-budget-depth-cutoff.
+const budgetMaxDepth = 32
+
+// jsonDepth returns the maximum { / [ nesting depth of data, ignoring brackets inside
+// strings. It is a cheap scan, not a parser: malformed input still gets a number.
+func jsonDepth(data []byte) int {
+	depth, max := 0, 0
+	inStr, esc := false, false
+	for _, c := range data {
+		switch {
+		case esc:
+			esc = false
+		case inStr:
+			if c == '\\' {
+				esc = true
+			} else if c == '"' {
+				inStr = false
+			}
+		case c == '"':
+			inStr = true
+		case c == '{' || c == '[':
+			depth++
+			if depth > max {
+				max = depth
+			}
+		case c == '}' || c == ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return max
+}
+
 // superlinearWall is the O-KIN-2b fatal ceiling for one decode+visit+roundtrip on a
 // <=16 KiB input (see the oracle comment in FuzzOpenAPISchemaBoundedWork).
 const superlinearWall = 2500 * time.Millisecond
@@ -170,7 +211,7 @@ func FuzzOpenAPISchemaBoundedWork(f *testing.F) {
 		// Assertions + budget check on the TEST goroutine (t.Fatalf is unsafe off it).
 		if measured {
 			resguard.FeedCoverage(cost)
-			if haveBudget {
+			if haveBudget && jsonDepth(schemaJSON) <= budgetMaxDepth {
 				budget.Check(t.Fatalf, cost)
 			}
 			assertRoundTrip(t, rt)

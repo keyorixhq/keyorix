@@ -249,3 +249,38 @@ func TestKinCalibrate(t *testing.T) {
 
 // keep openapi3 import used even if seeds change.
 var _ = openapi3.NewSchema
+
+// TestJSONDepth pins the depth scan the budget cutoff relies on.
+func TestJSONDepth(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{``, 0},
+		{`{}`, 1},
+		{`{"a":[1,{"b":2}]}`, 3},
+		{`{"a":"{{{[[[\"}}"}`, 1}, // brackets and an escaped quote inside a string do not count
+		{`]]]}}}`, 0},             // unbalanced closers never go negative
+	} {
+		if got := jsonDepth([]byte(tc.in)); got != tc.want {
+			t.Errorf("jsonDepth(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestBudgetDepthCutoff: the unverified-alert shape (60 nested allOf, 786 bytes) is past the
+// cutoff, and every benign seed that is not a deliberate depth probe stays under it, so the
+// cutoff exempts only deep input and the linear budget keeps covering the rest.
+func TestBudgetDepthCutoff(t *testing.T) {
+	if d := jsonDepth(nestedAllOf(60)); d <= budgetMaxDepth {
+		t.Fatalf("depth-60 allOf has depth %d, not past the cutoff %d", d, budgetMaxDepth)
+	}
+	for i, sd := range kinSeeds() {
+		d := jsonDepth(sd.schema)
+		deep := d > budgetMaxDepth
+		probe := strings.Count(string(sd.schema), `{"allOf":[{"allOf":[`) > 0 || strings.Count(string(sd.schema), `"properties":{"a":{"type":"object","properties":{"a":`) > 0
+		if deep && !probe {
+			t.Errorf("seed %d (depth %d) is past the cutoff but is not a nesting probe: %.80s", i, d, sd.schema)
+		}
+	}
+}
