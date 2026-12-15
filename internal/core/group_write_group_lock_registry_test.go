@@ -236,7 +236,7 @@ func (c *KeyorixCore) grantOK(ctx context.Context) error {
 }
 
 func isGroupReadMethod(m string) bool {
-	return strings.HasPrefix(m, "Get") || strings.HasPrefix(m, "List") || strings.HasPrefix(m, "Is")
+	return strings.HasPrefix(m, "Get") || strings.HasPrefix(m, "List") || strings.HasPrefix(m, "Is") || strings.HasPrefix(m, "Count")
 }
 
 // storageGroupMethods returns the sorted names of interface methods declared in

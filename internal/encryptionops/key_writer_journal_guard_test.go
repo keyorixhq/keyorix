@@ -272,7 +272,8 @@ var adminKeyHandleOpeners = map[string]string{
 	"runAdminBackup":               "reader: AcquireKeyFileReadLock only (the live PostgreSQL backup path), no Initialize",
 	"unwrapManifestKeyFingerprint": "reader: unwraps the backup-manifest key from an existing set",
 	"unlockEncryptionService":      "reader: opens the existing set for the audit checkpoint key",
-	"diagnoseEncryption":           "reader: proves the existing set opens",
+	"diagnoseEncryptionWith":       "reader: proves the existing set opens; requireKeyFilesPresent runs before the lock and Initialize",
+	"acquireRestoreKeyLock":        "reader: takes the exclusive key lock only, no Initialize and no key-file write (restore's journal refusal is its own)",
 }
 
 // adminKeyWritingCalls are keyWritingCalls plus server/admin's own writers of
