@@ -116,10 +116,15 @@ func isVerdictShapedAnswer(r opResult) bool {
 // outcome. A row that pins a wrongCredentialResponse excuses the status only when
 // the run answered byte-identically to it; a row without one (the WebAuthn rows)
 // excuses it on the tuple alone, as the row itself does for the state diff.
+// A KindEffectThenError run is looked up as KindError too: the lookup returned its
+// error either way, so the decision a KindError row records covers it (a row that
+// names KindEffectThenError itself still matches exactly).
 func verdictAnswerByDesign(in oracleInput) *oracleAByDesignError {
 	for i := range oracleAByDesignErrors {
 		e := &oracleAByDesignErrors[i]
-		if e.op != in.op || e.method != in.method || e.kind != in.kind {
+		kindMatches := e.kind == in.kind ||
+			(in.kind == faultstorage.KindEffectThenError && e.kind == faultstorage.KindError)
+		if e.op != in.op || e.method != in.method || !kindMatches {
 			continue
 		}
 		if e.nth > 0 && e.nth != in.nth {
