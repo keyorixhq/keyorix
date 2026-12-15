@@ -336,14 +336,14 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		require.NoError(t, err)
 		for range 3 {
 			_, _, lerr := c.Login(ctx, &LoginRequest{Username: u.Username, Password: "Wr0ng-Password-Guess!", UserAgent: "ua", IPAddress: "1.2.3.4"})
-			require.Error(t, lerr)
+			require.EqualError(t, lerr, "invalid credentials", "each guess is a wrong password, not an unknown user or a storage failure")
 		}
 		require.True(t, c.loginLocked(mustGetUser(t, c, u.ID)), "premise: the failed local logins locked the account")
 		before := countAuditEvents(t, c, EventSCIMFirstLoginCompleted)
 
 		session, _, err := h.login("okta|locked", "locked@x.io")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "locked")
+		require.EqualError(t, err, "account temporarily locked due to repeated failed logins; try again later",
+			"the refusal is the lockout gate, not a lookup or storage failure")
 		assert.Nil(t, session)
 		assert.Equal(t, AccountPendingFirstLogin, accountStateOf(t, c, u.ID), "a locked account must not be cleared by an IdP login")
 		assert.Equal(t, before, countAuditEvents(t, c, EventSCIMFirstLoginCompleted))
