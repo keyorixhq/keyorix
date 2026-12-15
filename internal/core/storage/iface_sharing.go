@@ -71,6 +71,9 @@ type SharingStore interface {
 	// most limit rows (clamped to the unbounded-list cap). A page shorter than limit is
 	// the last; walking the pages sees every share, which ListSharesByGroup cannot promise.
 	ListSharesByGroupsPage(ctx context.Context, groupIDs []uint, afterID uint, limit int, now time.Time) ([]*models.ShareRecord, error)
+	// CountSharesByGroups counts, in one query, the active shares (the ListSharesByGroupsPage
+	// filter) to each of groupIDs. A group with no active share is absent from the map.
+	CountSharesByGroups(ctx context.Context, groupIDs []uint, now time.Time) (map[uint]int64, error)
 	ListSharedSecrets(ctx context.Context, userID uint, now time.Time) ([]*models.SecretNode, error)
 	CheckSharePermission(ctx context.Context, secretID, userID uint, now time.Time) (string, error)
 	// DeleteExpiredShareRecords removes time-bound shares whose ExpiresAt is non-NULL

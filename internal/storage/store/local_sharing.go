@@ -484,6 +484,32 @@ func (ls *LocalStorage) ListSharesByGroupsPage(ctx context.Context, groupIDs []u
 	return shares, nil
 }
 
+// CountSharesByGroups counts the currently-active share records (ListSharesByGroupsPage's
+// filter) to each of groupIDs, in one GROUP BY query. Groups with no active share are
+// absent from the map.
+func (ls *LocalStorage) CountSharesByGroups(ctx context.Context, groupIDs []uint, now time.Time) (map[uint]int64, error) {
+	if len(groupIDs) == 0 {
+		return map[uint]int64{}, nil
+	}
+	var rows []struct {
+		RecipientID uint
+		N           int64
+	}
+	if err := ls.db.WithContext(ctx).Model(&models.ShareRecord{}).
+		Select("recipient_id, COUNT(*) AS n").
+		Where("recipient_id IN ? AND is_group = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+			groupIDs, true, now.UTC()).
+		Group("recipient_id").
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorDatabaseOperation", nil), err)
+	}
+	out := make(map[uint]int64, len(rows))
+	for _, r := range rows {
+		out[r.RecipientID] = r.N
+	}
+	return out, nil
+}
+
 // ListSharedSecrets returns all secrets shared with userID, directly or via group membership.
 func (ls *LocalStorage) ListSharedSecrets(ctx context.Context, userID uint, now time.Time) ([]*models.SecretNode, error) {
 	var secrets []*models.SecretNode

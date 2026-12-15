@@ -699,6 +699,23 @@ func (w *FaultyStorage) CountSetupTokensSince(ctx context.Context, purpose strin
 	return w.real.CountSetupTokensSince(ctx, purpose, email, since)
 }
 
+func (w *FaultyStorage) CountSharesByGroups(ctx context.Context, groupIDs []uint, now time.Time) (map[uint]int64, error) {
+	fire, kind, injected := w.check("CountSharesByGroups")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 map[uint]int64
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.CountSharesByGroups(ctx, groupIDs, now)
+			return rv1, injected
+		}
+	}
+	return w.real.CountSharesByGroups(ctx, groupIDs, now)
+}
+
 func (w *FaultyStorage) CountStaleMachineCredentials(ctx context.Context, threshold time.Time) (int, error) {
 	fire, kind, injected := w.check("CountStaleMachineCredentials")
 	if fire {

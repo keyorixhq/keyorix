@@ -94,6 +94,14 @@ func (m *MockStorage) ListSharesByGroupsPage(ctx context.Context, groupIDs []uin
 	return args.Get(0).([]*models.ShareRecord), args.Error(1)
 }
 
+func (m *MockStorage) CountSharesByGroups(ctx context.Context, groupIDs []uint, now time.Time) (map[uint]int64, error) {
+	args := m.Called(ctx, groupIDs)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[uint]int64), args.Error(1)
+}
+
 func (m *MockStorage) ListSharedSecrets(ctx context.Context, userID uint, now time.Time) ([]*models.SecretNode, error) {
 	args := m.Called(ctx, userID)
 	if args.Get(0) == nil {
