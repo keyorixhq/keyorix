@@ -27,6 +27,14 @@ var hostlessRefusals = []struct{ name, backend, dsn string }{
 	{"postgres url empty list", "postgres", "postgres://u:s3cret@,/db"},
 	{"postgres kv no host", "postgres", "dbname=db user=u password=s3cret"},
 	{"postgres kv empty quoted host", "postgres", "host='' dbname=db user=u password=s3cret"},
+	// DSN-SAVE-TAILS-1: redis and mongodb take their host from the URL authority too.
+	{"redis no authority", "redis", "redis://"},
+	{"redis tls no authority", "redis", "rediss:///0"},
+	{"redis empty host", "redis", "redis://u:s3cret@/0"},
+	{"redis port only", "redis", "redis://u:s3cret@:6379/0"},
+	{"mongodb no authority", "mongodb", "mongodb://"},
+	{"mongodb empty host", "mongodb", "mongodb://u:s3cret@/db?tls=true"},
+	{"mongodb srv no host", "mongodb", "mongodb+srv://u:s3cret@/db"},
 }
 
 var hostAccepted = []struct{ name, backend, dsn string }{
@@ -42,6 +50,11 @@ var hostAccepted = []struct{ name, backend, dsn string }{
 	{"postgres url host query", "postgres", "postgres:///db?host=/var/run/postgresql"},
 	{"postgres kv host", "postgres", "host=db.example.com dbname=db user=u password=s3cret sslmode=verify-full"},
 	{"postgres kv unix socket", "postgres", "host=/var/run/postgresql dbname=db user=u password=s3cret"},
+	{"redis tls", "redis", "rediss://u:s3cret@redis.example.com:6380/0"},
+	{"redis tls loopback", "redis", "rediss://u:s3cret@127.0.0.1:6380/0"},
+	{"mongodb tls", "mongodb", "mongodb://u:s3cret@mongo.example.com:27017/db?tls=true"},
+	{"mongodb tls multi host", "mongodb", "mongodb://u:s3cret@a.example.com:27017,b.example.com:27017/db?tls=true"},
+	{"mongodb srv", "mongodb", "mongodb+srv://u:s3cret@cluster.example.com/db"},
 }
 
 func TestDynamicSecrets_CreateConfig_RefusesHostlessDSN(t *testing.T) {
@@ -72,8 +85,11 @@ func TestDynamicSecrets_UpdateAdminDSN_RefusesHostlessDSN(t *testing.T) {
 				t.Parallel()
 				c, _ := newSQLTransportCore(t, allowInsecure)
 				good := hostAccepted[0].dsn
-				if tc.backend == "postgres" {
+				switch tc.backend {
+				case "postgres":
 					good = hostAccepted[4].dsn
+				case "redis", "mongodb":
+					good = noSQLGood[tc.backend]
 				}
 				cfg, err := createSQLConfig(c, "edit", tc.backend, good)
 				require.NoError(t, err)
