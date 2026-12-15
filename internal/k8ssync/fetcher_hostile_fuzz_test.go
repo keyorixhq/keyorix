@@ -282,7 +282,10 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 		// A hostile 429 is retried (doWithBackoff): at most backoffMaxAttempts tries per
 		// request, still a constant no server-supplied number can raise.
 		Credentials: []string{hostileFetchToken}, RequestCeiling: maxFetchRequestsFirstCall * backoffMaxAttempts,
-		Known: known,
+		// The fetcher retries a 429, so a success is judged on the last exchange of a route:
+		// the earlier 429 is the expected first attempt, not a bad status that was accepted.
+		Retries: true,
+		Known:   known,
 	})
 	fe := NewKeyorixFetcher(h.URL(), hostileFetchToken, 7)
 	fe.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() } // the 429 wait is not what is fuzzed
