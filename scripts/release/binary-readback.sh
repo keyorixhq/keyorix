@@ -13,10 +13,16 @@
 #       Go standard library entry ("std") and local replacements (version "(devel)") are compared by
 #       path only. Nothing is read from source: both sides come from artefacts of the same build.
 # keys  The trust keys embedded in the binary (pkg/trust updateKeysB64 / licenseKeysB64, set by -X
-#       ldflags) are read back from the binary's bytes and must equal the key files in KEYS_DIR
-#       (update.pub, license.pub, read with trust-keys.sh spec, exactly as the Makefile embeds them).
-#       A key id in the files and not in the binary, or in the binary and not in the files, fails. A binary built without keys carries none and passes only when the
-#       files are empty. `go version -m` does not record -ldflags here, so the bytes are the evidence.
+#       ldflags) are read back from the binary and must equal the key files in KEYS_DIR (update.pub,
+#       license.pub, read with trust-keys.sh spec, exactly as the Makefile embeds them). The binary
+#       side is every Go string variable whose exact value has the "id=base64[,id=base64]" shape
+#       (scripts/release/readbackkeys: string headers in the data sections, ELF and Mach-O), not a
+#       grep of the raw bytes: Go packs literals without separators, and in the server binaries
+#       neighbouring literals read as one 44-character id=value pair (READBACK-KEYS-1). A key id in
+#       the files and not in the binary, or in the binary and not in the files, a changed value or a
+#       malformed embedded list fails. A binary built without keys carries none and passes only when
+#       the files are empty. `go version -m` does not record -ldflags here (-trimpath), so the
+#       binary is the evidence.
 #
 # What it does not do: it does not prove the SBOM's licence data or hashes, and it cannot tell which
 # of two embedded lists is the update list; it compares both lists as whole strings, so a key moved
@@ -87,17 +93,22 @@ cmd_sbom() {
     return 1
 }
 
-PAIR='[A-Za-z0-9._-]{1,64}=[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]='
-
 cmd_keys() {
     [ $# -ge 1 ] && [ $# -le 2 ] || die "usage: keys BINARY [KEYS_DIR]"
-    local bin=$1 dir=${2:-$ROOT/deploy/trust} tmp
+    local bin=$1 dir=${2:-$ROOT/deploy/trust} tmp abs
     [ -f "$bin" ] || die "no such binary: $bin"
+    abs="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
     tmp=$(mktemp -d)
     for p in update license; do
         sh "$HERE/trust-keys.sh" spec "$dir/$p.pub" 2>/dev/null
     done | grep -v '^$' | sort >"$tmp/want.txt" || true
-    grep -a -o -E "$PAIR(,$PAIR)*" "$bin" | sort -u >"$tmp/have.txt" || true
+    echo "binary-readback: reading the embedded key lists of $(basename "$bin")" >&2
+    if ! go -C "$ROOT" run ./scripts/release/readbackkeys "$abs" >"$tmp/have.raw" 2>"$tmp/err.txt"; then
+        cat "$tmp/err.txt" >&2
+        rm -rf "$tmp"
+        die "cannot read the key lists of $bin"
+    fi
+    sort -u "$tmp/have.raw" >"$tmp/have.txt"
     if diff -u "$tmp/want.txt" "$tmp/have.txt" >"$tmp/diff.txt"; then
         echo "binary-readback: keys OK: $(basename "$bin") embeds exactly the $(wc -l <"$tmp/want.txt" | tr -d ' ') key list(s) of $dir"
         rm -rf "$tmp"
