@@ -391,7 +391,7 @@ var nonHandlerJSONWriters = map[string]string{
 	"server/middleware/auth.go:storageUnavailableResponse":       "503 storage_unavailable envelope: error/message/code literals",
 	"server/middleware/auth.go:forbiddenResponse":                "403 envelope",
 	"server/middleware/auth.go:projectMFARequiredResponse":       "403 ProjectMFARequired envelope",
-	"server/middleware/auth.go:notFoundResponse":                 "404 envelope",
+	"server/middleware/auth.go:notFoundResponseDetails":          "404 envelope, plus a details map of string literals when set",
 	"server/middleware/auth.go:badRequestResponse":               "400 envelope",
 	"server/middleware/body_limit.go:writePayloadTooLarge":       "413 envelope",
 	"server/middleware/rate_limit.go:middleware":                 "429 envelope",
