@@ -104,13 +104,22 @@ func (c *KeyorixCore) reauthWithRecoveryCode(ctx context.Context, user *models.U
 	if c.loginLocked(user) {
 		return true, &reauthRejectedError{msg: "account temporarily locked due to repeated failed logins; try again later"}
 	}
-	stage, txErr := c.consumeRecoveryCodeAndApply(ctx, user.ID, code, effect)
+	// The mfa.reauth_verified row is written last in the change's own transaction
+	// (#4718), like the password and WebAuthn re-auth: a refused row rolls the
+	// change back and is answered like any other post-match failure below.
+	uid := user.ID
+	verified := func(tx storage.Storage, tgt auditTarget) error {
+		if err := effect(tx, tgt); err != nil {
+			return err
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.reauth_verified", &uid, nil, nil, "",
+			fmt.Sprintf("user %s completed MFA re-authentication (phase: %s, method: %s)", user.Username, phase, reauthMethodRecoveryCode))
+		return nil
+	}
+	stage, txErr := c.consumeRecoveryCodeAndApply(ctx, user.ID, code, verified)
 	switch {
 	case stage == recoveryStageCommitted && txErr == nil:
 		c.clearLoginFailures(ctx, user)
-		uid := user.ID
-		c.writeAuditEventFull(ctx, "mfa.reauth_verified", &uid, nil, nil, "",
-			fmt.Sprintf("user %s completed MFA re-authentication (phase: %s, method: %s)", user.Username, phase, reauthMethodRecoveryCode))
 		return true, nil
 	case errors.Is(txErr, errRecoveryCodeNotMatched):
 		return false, nil

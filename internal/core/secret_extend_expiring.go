@@ -95,6 +95,7 @@ func (c *KeyorixCore) ExtendExpiringSecrets(ctx context.Context, projectID uint,
 	// (F5, audit-completeness campaign) -- same reasoning as
 	// SuspendProjectSecrets/ResumeProjectSecrets.
 	pid := projectID
+	// audit-best-effort: attempted-summary; each extension commits its own row
 	c.writeAuditEventFull(ctx, "secret.bulk_extend_expiring_attempted", actorPtr(actorID), nil, &pid, "",
 		fmt.Sprintf("project %d bulk-extend-expiring attempted (within %d day(s), new window %d day(s)): %d secret(s) extended",
 			projectID, withinDays, newWindowDays, extended))

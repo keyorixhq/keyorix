@@ -550,6 +550,7 @@ func (c *KeyorixCore) revokeProjectDynamicSecretLeases(ctx context.Context, proj
 		revokedTotal += revoked
 		failedTotal += failed
 	}
+	// audit-best-effort: cascade summary; each revoked credential carries its own audited revoke
 	c.writeAuditEventFull(ctx, "dynamic_secret.project_cascade_revoke", nil, nil, &projectID, "",
 		fmt.Sprintf("project %d delete disabled %d dynamic-secret config(s) and revoked %d active lease(s) (%d failed — see per-lease audit)",
 			projectID, len(configs), revokedTotal, failedTotal))

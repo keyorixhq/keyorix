@@ -212,6 +212,7 @@ func (c *KeyorixCore) BulkRotateSecrets(ctx context.Context, actorID uint, req B
 // SuspendProjectSecrets/ResumeProjectSecrets/ExtendExpiringSecrets.
 func (c *KeyorixCore) logBulkRotateAttempted(ctx context.Context, req BulkRotateRequest, result *BulkRotateResult) {
 	pid := req.ProjectID
+	// audit-best-effort: bulk summary; each rotated secret commits its own secret.rotated row in its transaction
 	c.writeAuditEventFull(ctx, "secret.bulk_rotate_attempted", nil, nil, &pid, "",
 		fmt.Sprintf("project %d bulk-rotate attempted by %q: %d/%d secret(s) triggered",
 			req.ProjectID, req.RotatedBy, len(result.Triggered), result.Total))

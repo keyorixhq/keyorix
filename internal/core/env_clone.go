@@ -120,6 +120,7 @@ func (c *KeyorixCore) CloneEnvironment(ctx context.Context, projectID, srcEnvID,
 	// of an empty source environment (zero secrets to copy) would otherwise
 	// leave this whole operation with no audit trail at all (F3, audit-
 	// completeness campaign).
+	// audit-best-effort: clone summary; the started row is fail-closed and each CopySecret commits its own row
 	c.writeAuditEventFull(ctx, "environment.cloned", actorPtr(actorID), nil, &pid, "",
 		fmt.Sprintf("environment %d (%s) cloned into %d (%s): %d secret(s) copied, %d skipped",
 			srcEnvID, srcEnv.Name, dstEnvID, dstEnv.Name, result.SecretsCloned, result.SecretsSkipped))

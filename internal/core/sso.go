@@ -1097,6 +1097,7 @@ func (c *KeyorixCore) finishSSOReconcile(ctx context.Context, p *SSOProvider, us
 	err := r.err()
 	if err == nil {
 		if r.added > 0 || r.removed > 0 || r.blocked > 0 || r.scopeBlocked > 0 {
+			// audit-best-effort: reconcile summary; each grant is audited in its own transaction
 			c.writeAuditEventFull(ctx, okEvent, actorPtr(userID), nil, nil, ip,
 				fmt.Sprintf("SSO %s via %s: user %d (%s)%s", kind, p.Name, userID, counts, blockedNote))
 		}

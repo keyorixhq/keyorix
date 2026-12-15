@@ -84,6 +84,7 @@ func (c *KeyorixCore) ReassignOwnedSecrets(ctx context.Context, actorKind string
 	// no trail that this bulk operation was attempted (F5, audit-completeness
 	// campaign) -- same reasoning as SuspendProjectSecrets/ResumeProjectSecrets.
 	pid := projectID
+	// audit-best-effort: attempted-summary; each reassignment commits its own row
 	c.writeAuditEventFull(ctx, "secret.bulk_reassign_owner_attempted", actorPtr(actorID), nil, &pid, "",
 		fmt.Sprintf("project %d bulk-reassign-owner attempted: %d secret(s) reassigned from user %d to user %d",
 			projectID, reassigned, fromOwnerID, toOwnerID))

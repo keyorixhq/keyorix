@@ -38,12 +38,14 @@
   later by the journal (`acquireRestoreKeyLock`, KEY-EPOCH-TAILS-1 item 2; not taken with
   encryption disabled or `key_dir_lock: database`, where the database lock cannot be bypassed).
   Since both writers also lock before they open the database, the refused writer leaves nothing
-  behind and the restore completes. A restore refused before its journal removes the lock file
-  and key directories taking the lock created (`restoreKeyLock.Abandon`). Guard:
+  behind and the restore completes. A restore refused before its journal keeps the lock file
+  (and so the key directory holding it) and only releases (`restoreKeyLock.Abandon`): unlinking
+  a held dek.lock let a writer that had opened it lock the orphan inode while another process
+  locked a new file at the path. Guard:
   `TestAdminRestore_ForcedKeyWriterRefusedBeforeJournal` (writer refused, restore completes),
   `TestAdminRestore_Force_RefusedWhileKeyLockHeld`,
-  `TestAdminRestore_RefusedBeforeJournal_RemovesWhatTheKeyLockCreated` (red against an `Abandon`
-  that does not remove: `TestAdminRestore_RefusedBeforeJournal_CleanupGuardRedWithoutAbandonRemoval`,
-  KEY-EPOCH-TAILS-2 item 3). `admin encryption
+  `TestRestoreKeyLock_AbandonKeepsKeyWritersMutuallyExclusive` and
+  `TestAdminRestore_RefusedBeforeJournal_LeavesOnlyAnEmptyLockFile` (KEY-RESTORE-TAILS-3 item 1).
+  `admin encryption
   migrate-provider-cleanup` is exempt: it shreds only `<dek>.migrate-backup.*`, which the key-file
   registry that `admin backup` archives excludes, so no restore journal names one.

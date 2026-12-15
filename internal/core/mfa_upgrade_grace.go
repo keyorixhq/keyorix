@@ -225,6 +225,7 @@ func (g *mfaUpgradeGrace) end(ctx context.Context, c *KeyorixCore, now time.Time
 	}
 	// Audited once per deployment: the replica that writes the marker. The
 	// start-to-start settings diff records the same transition at the next boot.
+	// audit-best-effort: a tightening: enforcement never depends on the row, and the marker must commit regardless or the grace could re-open
 	c.writeAuditEventFull(ctx, "security.require_mfa_grace_ended", nil, nil, nil, "",
 		"ADR-112 require_mfa upgrade grace period ended ("+why+"); MFA is now enforced for interactive logins")
 	if err := c.storage.SetSystemMetadata(ctx, g.w.EnforcedMarkerKey, now.UTC().Format(time.RFC3339)); err != nil {

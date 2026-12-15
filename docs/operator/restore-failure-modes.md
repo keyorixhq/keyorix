@@ -87,13 +87,16 @@ anywhere with `--verbose`; the summary on stdout is unchanged.
 | 4.-5. Committed, key files not (all) installed | the journal; the archive's data with some or none of its key files | `admin restore --recover` (rolls forward) |
 | 6. Finish, or its audit write fails | the journal (marked installed), if it was not removed yet | fix the audit database if that was the cause, then `admin restore --recover` (finishes; writes the restore's audit events, possibly a second time) |
 
-Failures in step 1 print one `Error:` line, exit 1, and leave nothing but the lock file
-(checked on SQLite with a real archive):
+Failures in step 1 print one `Error:` line, exit 1, and leave nothing but the lock files: the
+database's, and with encryption enabled an empty `dek.lock` in the key directory (created with
+the directory when missing; it is never removed, as a lock file another process may have open
+cannot be). Checked on SQLite with a real archive:
 
 | Cause | Message |
 |---|---|
 | target database exists and is not empty | `database "<path>" already exists and is not empty -- restore refuses to overwrite it (pass --overwrite-existing if you are certain, ...)` |
 | wrong master passphrase | `failed to derive/verify the KEK: failed to initialize key manager: failed to unwrap DEK — wrong passphrase or corrupted key file: GCM open failed: cipher: message authentication failed` |
+| `--force` while a server or a key operation holds the key directory | `refusing to restore: another process already holds the DEK lock ... — a live server or an in-progress key operation is using this key directory; stop it or wait for it to finish, then retry` (from `TestAdminRestore_Force_RefusedWhileKeyLockHeld`, not run against a live server) |
 | truncated archive | `extract backup archive "<file>": read tar entry "tables/<table>.ndjson": unexpected EOF` (the entry named depends on where it was cut) |
 
 On PostgreSQL the non-empty target is refused with `target Postgres database already has N

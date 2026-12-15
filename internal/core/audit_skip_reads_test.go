@@ -161,7 +161,7 @@ func TestInsecureAuditSkipReads_EveryOtherEventClassStillAudited(t *testing.T) {
 			c.LogSecretCreatedWithProject(ctx, 1, 7, 1, "alice", "s", "", "")
 		}},
 		{"secret update", "secret.updated", func(c *KeyorixCore) {
-			c.LogSecretUpdatedWithProject(ctx, 1, 7, 1, "alice", "s", "", "")
+			c.LogSecretUpdated(ctx, 1, 7, "alice", "s", "", "")
 		}},
 		{"secret version change (rotate)", "secret.rotated", func(c *KeyorixCore) {
 			c.LogSecretRotatedWithProject(ctx, 1, 7, 1, "alice", "s", "", "")

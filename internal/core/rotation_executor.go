@@ -326,6 +326,7 @@ func (c *KeyorixCore) rotateProject(ctx context.Context, pid uint, ids []uint, d
 		// because it aggregated failures across every project in the run).
 		sysCtx := WithActorType(ctx, ActorTypeSystem)
 		p := pid
+		// audit-best-effort: run summary of per-secret failures; each rotation commits secret.rotated in its own transaction
 		c.writeAuditEventFull(sysCtx, EventAutoRotationFailures, nil, nil, &p, "",
 			fmt.Sprintf("auto-rotation: %d secret(s) failed to rotate in project %d", len(failed), pid))
 	}
@@ -356,6 +357,7 @@ func (c *KeyorixCore) rotateProjectWaves(ctx context.Context, waves [][]uint, du
 				}
 				sid := id
 				pid := dr.secret.ProjectID
+				// audit-best-effort: deferral notice for a later wave; nothing is committed by it
 				c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 					fmt.Sprintf("auto-rotation DEFERRED for secret %q: it depends on %q which did not rotate this run", dr.secret.Name, depName))
 				failed[id] = rotationFailureDetail{
@@ -454,6 +456,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 		case err != nil:
 			sid := secret.ID
 			pid := secret.ProjectID
+			// audit-best-effort: run row of a backend apply failure; nothing was stored in Keyorix, and the run's failure detail reports it too
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 				fmt.Sprintf("auto-rotation FAILED for secret %q via backend %q ref %q", secret.Name, secret.RotationBackend, secret.RotationRef))
 			log.Printf("auto-rotation: backend rotate secret %d: %v", secret.ID, err)
@@ -480,6 +483,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			// #2873: the value WAS stored; the secret was deleted under the
 			// rotation. Not drift: Keyorix holds the rotated value, behind a
 			// deleted secret.
+			// audit-best-effort: run row: the secret was deleted under the rotation; RotateSecret committed nothing, the run's failure detail reports it too
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 				fmt.Sprintf("auto-rotation for secret %q: backend %q ref %q rotated upstream and the new value was stored, but the secret was deleted during the rotation: %v",
 					secret.Name, secret.RotationBackend, secret.RotationRef, rerr))
@@ -488,10 +492,12 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			// live credential and Keyorix's record have now DRIFTED. Audit it distinctly
 			// (the backend-apply-failure path above is audited too) so an operator can
 			// reconcile — the live secret may no longer match Keyorix.
+			// audit-best-effort: run row of drift (upstream rotated, store failed); nothing was committed in Keyorix, the run's failure detail reports it too
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 				fmt.Sprintf("auto-rotation DRIFT for secret %q: backend %q ref %q rotated upstream but storing the new value failed — the live credential may no longer match Keyorix",
 					secret.Name, secret.RotationBackend, secret.RotationRef))
 		default:
+			// audit-best-effort: run row of a failed store; nothing was committed in Keyorix, the run's failure detail reports it too
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 				fmt.Sprintf("auto-rotation FAILED to store new version for secret %q", secret.Name))
 		}
@@ -506,6 +512,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: incompleteMsg}
 		sid := secret.ID
 		pid := secret.ProjectID
+		// audit-best-effort: run row of an incomplete rotation; the new version committed with secret.rotated in its own transaction, the run's failure detail reports the leftover too
 		c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 			fmt.Sprintf("auto-rotation INCOMPLETE for secret %q: new credential stored but a prior credential is still live and must be removed manually — via backend %q ref %q, leftover %s", secret.Name, secret.RotationBackend, secret.RotationRef, rotationLeftoverText(leftover)))
 		log.Printf("auto-rotation: incomplete cleanup for secret %d: %s", secret.ID, incompleteMsg)
@@ -519,6 +526,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	if secret.RotationBackend != "" {
 		via = fmt.Sprintf(" via backend %q ref %q", secret.RotationBackend, secret.RotationRef)
 	}
+	// audit-best-effort: run success row; the new version committed with secret.rotated in its own transaction
 	c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 		fmt.Sprintf("auto-rotated secret %q (policy %q, interval %dd)%s", secret.Name, policy.Name, policy.IntervalDays, via))
 	c.stampRotationState(ctx, policy.ID, RotationStateSucceeded, "")
@@ -666,6 +674,7 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 		}
 		sid := id
 		log.Printf("on-demand rotation incomplete for secret %d via backend %q ref %q: %v", id, secret.RotationBackend, secret.RotationRef, berr)
+		// audit-best-effort: incomplete-run row; the rotation that did commit wrote secret.rotated in its own transaction
 		c.writeAuditEventFull(ctx, EventSecretRotateIncomplete, nil, &sid, &pid, "",
 			fmt.Sprintf("on-demand rotation INCOMPLETE for secret %q via backend %q ref %q: new credential stored but a prior credential is still live and must be removed manually: leftover %s",
 				secret.Name, secret.RotationBackend, secret.RotationRef, rotationLeftoverText(partial.Leftover)))
