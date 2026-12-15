@@ -1712,7 +1712,9 @@ type SecretVersionDiffResult struct {
 
 // Share A secret-share grant (internal/storage/models.ShareRecord), via the handler-level shareRecordWire type (server/http/handlers/shares_wire.go) -- fixed from the previous bare-Go-field-name leak as part of the API-hygiene casing campaign.
 type Share struct {
-	CreatedAt   *time.Time       `json:"created_at,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
+	// ExpiresAt Absent (never null) for a permanent share.
 	ExpiresAt   *time.Time       `json:"expires_at"`
 	Id          *int             `json:"id,omitempty"`
 	IsGroup     *bool            `json:"is_group,omitempty"`
@@ -2895,10 +2897,10 @@ type AddSecretVersionCommentJSONBody struct {
 
 // UpdateSharePermissionJSONBody defines parameters for UpdateSharePermission.
 type UpdateSharePermissionJSONBody struct {
-	// ClearExpiry Make the share permanent (remove its expiry). Mutually exclusive with expires_at.
+	// ClearExpiry Make the share permanent (remove its expiry). Wins over expires_at when both are sent (the request is not rejected).
 	ClearExpiry *bool `json:"clear_expiry,omitempty"`
 
-	// ExpiresAt Set/extend/shorten the time-bound expiry. Mutually exclusive with clear_expiry.
+	// ExpiresAt Set/extend/shorten the time-bound expiry. Ignored when clear_expiry is true. When neither field is sent the current expiry is kept.
 	ExpiresAt  *time.Time                              `json:"expires_at,omitempty"`
 	Permission UpdateSharePermissionJSONBodyPermission `json:"permission"`
 }
