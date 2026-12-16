@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -124,13 +126,25 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	resp, err := client.IssueMachineTokenWithResponse(context.Background(), projectID, derefInt(m.Id), body)
 	if err != nil {
 		discardOutFile()
-		return fmt.Errorf("failed to issue machine token: %w", err)
+		// The request may have reached the server before the answer was lost or unreadable.
+		return fmt.Errorf("failed to issue machine token: %w (a token may exist server-side: %s)", err, machineTokenMayExistHint(args[0]))
 	}
 	if resp.JSON201 == nil || resp.JSON201.Data == nil {
 		discardOutFile()
+		if resp.StatusCode() == 201 { // created, but nothing to use: a token may exist
+			return fmt.Errorf("the server answered 201 without token data; nothing was written or shown. A token may exist server-side: %s",
+				machineTokenMayExistHint(args[0]))
+		}
 		return httpStatusError("failed to issue machine token", resp.StatusCode(), resp.Body)
 	}
 	data := *resp.JSON201.Data
+	// Validate BEFORE anything is written or announced: a reply without a usable token
+	// would otherwise leave a file holding a newline and say it "will not be shown again".
+	if !validMachineToken(data.Token) || data.Id == nil {
+		discardOutFile()
+		return fmt.Errorf("the server answered %d without a usable token or token id; nothing was written or shown. A token may exist server-side: %s",
+			resp.StatusCode(), machineTokenMayExistHint(args[0]))
+	}
 	if outFile != nil {
 		_, werr := outFile.WriteString(derefStr(data.Token) + "\n")
 		if cerr := outFile.Close(); werr == nil {
@@ -152,6 +166,25 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Token:   %s\n", derefStr(data.Token))
 	printMachineTokenMeta(data.Id, data.Prefix, data.ExpiresAt)
 	return nil
+}
+
+// machineTokenMayExistHint is the recovery step when issue ended without a saved token.
+func machineTokenMayExistHint(ref string) string {
+	return fmt.Sprintf("find it with `keyorix machine token list %s` and revoke it with `keyorix machine token revoke %s <token-id>`", ref, ref)
+}
+
+// validMachineToken reports whether t is a bearer-token shape: present, non-empty, valid
+// UTF-8, without whitespace or control characters (a token file holds one line).
+func validMachineToken(t *string) bool {
+	if t == nil || *t == "" || !utf8.ValidString(*t) {
+		return false
+	}
+	for _, r := range *t {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // printMachineTokenMeta prints everything about an issued token except the token itself.
