@@ -760,7 +760,7 @@ func (w *mfaSCWorld) call(tb testing.TB, m *mfaSCModel, op mfaSCOp, issued *[]st
 	out := mfaSCOutcome{op: op}
 	if op.grant && op.actor == mfaSCAlice && op.ep != 4 {
 		var n int64
-		require.NoError(tb, w.db.Model(&models.MFAStepUpGrant{}).Where("user_id = ? AND consumed_at IS NULL", mfaSCAlice).Count(&n).Error)
+		require.NoError(tb, w.db.Model(&models.MFAStepUpGrant{}).Where("user_id = ? AND purpose = ? AND consumed_at IS NULL", mfaSCAlice, models.MFAStepUpPurposeReauth).Count(&n).Error)
 		if n == 0 {
 			require.NoError(tb, w.db.Create(&models.MFAStepUpGrant{UserID: mfaSCAlice, Purpose: models.MFAStepUpPurposeReauth,
 				ExpiresAt: w.at.Add(15 * time.Minute)}).Error)
