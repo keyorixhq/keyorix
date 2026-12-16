@@ -134,6 +134,9 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	}
 	if resp.JSON201 == nil || resp.JSON201.Data == nil {
 		discardOutFile()
+		if resp.StatusCode() == http.StatusCreated {
+			return errTokenMayExist("server answered 201 without a token reply", args[0])
+		}
 		return httpStatusError("failed to issue machine token", resp.StatusCode(), resp.Body)
 	}
 	data := *resp.JSON201.Data
@@ -141,9 +144,12 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 		// A 201 means the token exists on the server; without a usable value it can
 		// never be shown, so nothing may be written or printed as if it were one (#5643).
 		discardOutFile()
+		if data.Id == nil {
+			return errTokenMayExist("server answered 201 but the reply carries no usable token", args[0])
+		}
 		return fmt.Errorf("server answered 201 but the reply carries no usable token (token %d exists on the server and was not saved). "+
 			"Next step: revoke it with `keyorix machine token revoke %s %d` (list ids with `keyorix machine token list %s`) and issue a new one",
-			derefInt(data.Id), args[0], derefInt(data.Id), args[0])
+			*data.Id, args[0], *data.Id, args[0])
 	}
 	if outFile != nil {
 		_, werr := outFile.WriteString(derefStr(data.Token) + "\n")
@@ -180,6 +186,9 @@ func issueMachineToken(client *apiclient.ClientWithResponses, projectID, machine
 	b, err := io.ReadAll(raw.Body)
 	_ = raw.Body.Close()
 	if err != nil {
+		if raw.StatusCode == http.StatusCreated {
+			return nil, errTokenMayExist("server answered 201 but the reply could not be read", ref)
+		}
 		return nil, err
 	}
 	raw.Body = io.NopCloser(bytes.NewReader(b))
@@ -188,10 +197,17 @@ func issueMachineToken(client *apiclient.ClientWithResponses, projectID, machine
 		return resp, nil
 	}
 	if raw.StatusCode == http.StatusCreated {
-		return nil, errors.New("server answered 201 with an unreadable body, so a token may exist that was not shown; " +
-			"list tokens with `keyorix machine token list " + ref + "` and revoke the new one with `keyorix machine token revoke " + ref + " <token-id>`")
+		return nil, errTokenMayExist("server answered 201 with an unreadable body", ref)
 	}
 	return &apiclient.IssueMachineTokenResponse{Body: b, HTTPResponse: raw}, nil
+}
+
+// errTokenMayExist is the error for a 201 whose reply gives no token: the token
+// may exist on the server and was not shown, so say how to find and revoke it. The
+// reason is fixed text; nothing server-supplied is echoed.
+func errTokenMayExist(reason, ref string) error {
+	return errors.New(reason + ", so a token may exist that was not shown; " +
+		"list tokens with `keyorix machine token list " + ref + "` and revoke the new one with `keyorix machine token revoke " + ref + " <token-id>`")
 }
 
 // usableBearerToken reports whether s can be a bearer token: non-empty, valid UTF-8,

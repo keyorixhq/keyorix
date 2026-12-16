@@ -34,7 +34,9 @@ package cmd
 // number (only that an error is returned); the hang oracle for faults that never
 // answer (the CLI's round trip has its own 60 s timeout and takes no caller
 // context, so programs with the `hang`, `slow-drip` and `partial-headers-hang`
-// faults are folded into the pristine fault); TLS; the interactive revoke prompt (--force);
+// faults are folded into the pristine fault; `rst-mid-body` is folded too until
+// issue #5646 is fixed: the harness can fail to deliver the reset after a large
+// partial body, which no HTTP client can tell from a slow server); TLS; the interactive revoke prompt (--force);
 // the table and JSON output of list beyond "an error or a decoded array".
 
 import (
@@ -67,14 +69,29 @@ func hostileMTJSON(status int, body string) hostile.Resp {
 	return hostile.Resp{Status: status, CT: "application/json", Body: []byte(body)}
 }
 
+// hostileMTOnlyPath is a Route.Pass that answers 404 to every request whose path
+// is not exactly path. The harness matches by longest prefix, so a GET for a
+// machine id the hostile server invented (".../machine-identities/-1/tokens")
+// would otherwise land on the broader identities route and be answered 200 with
+// an identities body, which the list command prints as "No tokens found.": a
+// real server answers 404 there.
+func hostileMTOnlyPath(path string) func(*http.Request) (hostile.Resp, bool) {
+	return func(r *http.Request) (hostile.Resp, bool) {
+		if r.URL.Path == path {
+			return hostile.Resp{}, false
+		}
+		return hostileMTJSON(404, `{"errors":["not found"]}`), true
+	}
+}
+
 // hostileMTRoutes order is part of the seeds: 0 projects, 1 identities,
 // 2 issue, 3 list, 4 revoke.
 func hostileMTRouteSet() []hostile.Route {
 	return []hostile.Route{
-		{Name: "projects", Method: "GET", Prefix: "/api/v1/projects", Valid: func(int, *http.Request) hostile.Resp {
+		{Name: "projects", Method: "GET", Prefix: "/api/v1/projects", Pass: hostileMTOnlyPath("/api/v1/projects"), Valid: func(int, *http.Request) hostile.Resp {
 			return hostileMTJSON(200, `{"data":{"projects":[{"id":3,"name":"infra"}]}}`)
 		}},
-		{Name: "identities", Method: "GET", Prefix: "/api/v1/projects/3/machine-identities", Valid: func(int, *http.Request) hostile.Resp {
+		{Name: "identities", Method: "GET", Prefix: "/api/v1/projects/3/machine-identities", Pass: hostileMTOnlyPath("/api/v1/projects/3/machine-identities"), Valid: func(int, *http.Request) hostile.Resp {
 			return hostileMTJSON(200, `{"data":{"machine_identities":[{"id":11,"name":"ci-runner","identity_type":"ci","state":"active"}]}}`)
 		}},
 		{Name: "issue", Method: "POST", Prefix: "/api/v1/projects/3/machine-identities/11/tokens", Valid: func(int, *http.Request) hostile.Resp {
@@ -311,10 +328,11 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 		// Revoke has no local effect and runMachineTokenRevoke deliberately accepts
 		// any 2xx without reading the body (a DELETE may answer 200, 202 or 204):
 		// the judged property is a complete, 2xx, error-free delivery.
-		// A 204 has no body, so a hostile Content-Encoding on it (the gzip decoder
-		// then fails on an empty stream) changes nothing the command reads: the
-		// harness marks that exchange incomplete, which is not a delivery fault.
-		if recs := h.Served("revoke"); len(recs) == 0 || recs[len(recs)-1].Status != 204 {
+		// The body is never read, so a hostile Content-Encoding or truncation on a
+		// 2xx answer changes nothing the command reads: the harness marks that
+		// exchange incomplete, which is not a delivery fault. Delivery is judged
+		// only when the final answer is not a 2xx.
+		if recs := h.Served("revoke"); len(recs) == 0 || recs[len(recs)-1].Status < 200 || recs[len(recs)-1].Status >= 300 {
 			hostileMTJudge(h, "revoke", func([]byte) bool { return true }, 200, 201, 202, 203, 204, 205, 206)
 		}
 		if !strings.Contains(r.stdout, "revoked") {
@@ -374,15 +392,30 @@ func hostileMTCapture(t *testing.T, fn func()) (stdout, stderr string) {
 
 // hostileMTShown reports whether out shows the token. A short hostile token
 // ("0") is a substring of unrelated output ("mode 0600"), so only the printed
-// "Token:" line counts for those; a long token is searched for anywhere.
+// "Token:" line counts for those; a long token is searched for anywhere except on
+// the "Prefix:" line, which prints the server's prefix field by design: a program
+// that makes token and prefix the same string (token replaced by the prefix) shows
+// the value there without the CLI printing the token as a token.
 func hostileMTShown(out, tok string) bool {
-	return strings.Contains(out, "Token:   "+tok) || (len(tok) >= 12 && strings.Contains(out, tok))
+	if strings.Contains(out, "Token:   "+tok) {
+		return true
+	}
+	if len(tok) < 12 {
+		return false
+	}
+	var rest []string
+	for l := range strings.SplitSeq(out, "\n") {
+		if !strings.HasPrefix(l, "Prefix:") {
+			rest = append(rest, l)
+		}
+	}
+	return strings.Contains(strings.Join(rest, "\n"), tok)
 }
 
 // hostileMTFold removes the programs the CLI cannot be judged on (see header).
 func hostileMTFold(p hostile.Program) hostile.Program {
 	switch p.Fault {
-	case 4, 5, 9: // hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
+	case 2, 4, 5, 9: // rst-mid-body (harness, #5646), hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
 		p.Fault = 0
 	}
 	return p

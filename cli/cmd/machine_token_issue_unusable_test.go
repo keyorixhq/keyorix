@@ -58,6 +58,37 @@ func TestMachineTokenIssue201UndecodableBodyDoesNotEchoServerValue(t *testing.T)
 	}
 }
 
+// A 201 with no id and no usable token must not name "token 0": the error falls
+// back to the list-first wording. A 201 that is not JSON at all still tells the
+// operator a token may exist.
+func TestMachineTokenIssue201WithoutTokenOrIDDoesNotNameTokenZero(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    hostile.Program
+	}{
+		{"no-id-no-token", hostile.Program{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 3}, {Code: 1, A: 2}}}},
+		{"not-json", hostile.Program{Route: 2, Occ: 1, CT: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runMachineTokenHostile(t, hostileMTCmdIssue, tc.p)
+			defer r.h.Close()
+			if r.cmdErr == nil {
+				t.Fatalf("issue succeeded on a 201 without a token; stdout=%q", r.stdout)
+			}
+			msg := r.cmdErr.Error()
+			if strings.Contains(msg, "token 0") || strings.Contains(msg, " 0`") {
+				t.Fatalf("error names a token id that was never sent: %v", r.cmdErr)
+			}
+			if !strings.Contains(msg, "machine token list") || !strings.Contains(msg, "machine token revoke") {
+				t.Fatalf("error lacks the list/revoke next step: %v", r.cmdErr)
+			}
+			if _, err := os.Stat(r.outPath); err == nil {
+				t.Fatalf("token file left behind after a failed issue")
+			}
+		})
+	}
+}
+
 func TestMachineTokenListRejects200WithoutJSONBody(t *testing.T) {
 	p := hostile.Program{Route: 3, Occ: 1, CT: 2}
 	r := runMachineTokenHostile(t, hostileMTCmdList, p)
