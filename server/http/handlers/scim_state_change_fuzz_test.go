@@ -6,8 +6,12 @@
 //
 //	S1 AUTH      a request whose Authorization header is not the configured token (bare, or
 //	             as a Bearer credential) changes no row and answers 401/429.
-//	S2 OWNERSHIP a native account (empty external id) and an SSO-claimed account (sso:
-//	             scheme) never change on any SCIM request, authenticated or not (#120, #3418).
+//	S2 OWNERSHIP a native account (empty external id) never changes on any SCIM request,
+//	             authenticated or not, and an SSO-claimed account (sso: scheme) never changes
+//	             while no provider sets scim_offboarding (#120, #3418); this includes the
+//	             account's live personal access tokens. This fixture configures no SSO
+//	             provider; with scim_offboarding on, SCIM may deactivate/delete an sso:
+//	             account (INV-CORE-scim-sso-offboarding-deactivate-delete-only), not covered here.
 //	S3 TARGET    a PUT/PATCH/DELETE changes at most the row its path id names, and only
 //	             when that id is a run of ASCII digits (leading zeros read as the same id).
 //	S4 STRICT    a PATCH or PUT changes a row only when the whole body is one JSON value
@@ -77,11 +81,12 @@ type scimRow struct {
 	Username    string
 	ExternalID  string
 	Deleted     bool
+	LivePATs    int // non-revoked personal access tokens of this user
 }
 
 func (r scimRow) String() string {
-	return fmt.Sprintf("{id=%d active=%v state=%q dn=%q email=%q user=%q ext=%q deleted=%v}",
-		r.ID, r.Active, r.State, r.DisplayName, r.Email, r.Username, r.ExternalID, r.Deleted)
+	return fmt.Sprintf("{id=%d active=%v state=%q dn=%q email=%q user=%q ext=%q deleted=%v pats=%d}",
+		r.ID, r.Active, r.State, r.DisplayName, r.Email, r.Username, r.ExternalID, r.Deleted, r.LivePATs)
 }
 
 type scimWorld struct {
@@ -157,7 +162,7 @@ func newSCIMWorldMutant(tb testing.TB, mutant string) *scimWorld {
 func (w *scimWorld) reset(tb testing.TB) {
 	tb.Helper()
 	for _, t := range []string{"personal_access_tokens", "sessions", "user_roles", "user_groups", "audit_events", "users"} {
-		require.NoError(tb, w.db.Exec("DELETE FROM "+t).Error)
+		require.NoError(tb, w.db.Exec("DELETE FROM "+t).Error) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- t is one of the fixed table-name literals above
 	}
 	seed := []models.User{
 		{Username: "victim", Email: "victim@corp.example", DisplayName: "Victim", ExternalID: "idp-victim"},
@@ -177,14 +182,15 @@ func (w *scimWorld) reset(tb testing.TB) {
 
 func (w *scimWorld) rows(tb testing.TB) []scimRow {
 	tb.Helper()
-	rs, err := w.db.Raw("SELECT id, is_active, account_state, display_name, email, username, external_id, deleted_at IS NOT NULL FROM users ORDER BY id").Rows()
+	rs, err := w.db.Raw("SELECT id, is_active, account_state, display_name, email, username, external_id, deleted_at IS NOT NULL, " +
+		"(SELECT COUNT(*) FROM personal_access_tokens p WHERE p.user_id = users.id AND NOT p.revoked) FROM users ORDER BY id").Rows()
 	require.NoError(tb, err)
 	defer func() { _ = rs.Close() }()
 	var out []scimRow
 	for rs.Next() {
 		var r scimRow
 		var state, dn, email, user, ext *string
-		require.NoError(tb, rs.Scan(&r.ID, &r.Active, &state, &dn, &email, &user, &ext, &r.Deleted))
+		require.NoError(tb, rs.Scan(&r.ID, &r.Active, &state, &dn, &email, &user, &ext, &r.Deleted, &r.LivePATs))
 		for p, d := range map[*string]*string{state: &r.State, dn: &r.DisplayName, email: &r.Email, user: &r.Username, ext: &r.ExternalID} {
 			if p != nil {
 				*d = *p
@@ -508,7 +514,7 @@ func scimCheck(rq scimReq, out scimOutcome, before, after []scimRow) string {
 	case http.MethodDelete:
 		return ""
 	case http.MethodPatch, http.MethodPut:
-		if !vd.wholeValue && !vd.isObject {
+		if !vd.isObject { // also a whole-value non-object (null, [], 1); trailing data after an object keeps isObject
 			return "S4 state changed on a body that is not a JSON object"
 		}
 		if vd.dupKeys {
@@ -622,7 +628,7 @@ func FuzzSCIMUserWriteStateChange(f *testing.F) {
 
 const scimKnownTrailingData = "scim-trailing-data"
 
-// scimCheckKnown separates the one triaged HARDENING finding from everything else: a SCIM
+// scimCheckKnown separates the one triaged HARDENING finding (#5638) from everything else: a SCIM
 // write handler decodes with json.Decoder.Decode, which stops after the first JSON value,
 // so bytes after it are ignored and the request applies. A violation whose only fault is
 // those trailing bytes is reported as known; the same input is re-judged on its first value
@@ -678,6 +684,9 @@ func TestSCIMStateChange_Control(t *testing.T) {
 	require.Equal(t, 200, out.status, out.body)
 	require.True(t, rowByID(b, 1).Active)
 	require.False(t, rowByID(a, 1).Active, "pristine deactivation must reach the store")
+	require.Equal(t, 1, rowByID(b, 1).LivePATs)
+	require.Equal(t, 0, rowByID(a, 1).LivePATs, "deactivation revokes PATs: the S2 PAT column is live")
+	require.Equal(t, 1, rowByID(a, 3).LivePATs)
 	out, _, a = run([]byte{2, 0, 0, 0}) // DELETE victim
 	require.Equal(t, 204, out.status, out.body)
 	require.True(t, rowByID(a, 1).Deleted)
@@ -696,10 +705,10 @@ func TestSCIMStateChange_Control(t *testing.T) {
 // on its control, so a silent fuzz run is not a vacuous oracle.
 func TestSCIMStateChange_OracleSelftest(t *testing.T) {
 	base := []scimRow{
-		{ID: 1, Active: true, State: "active", ExternalID: "idp-victim", Email: "victim@corp.example"},
-		{ID: 2, Active: true, State: "active", ExternalID: "idp-bystander", Email: "bystander@corp.example"},
-		{ID: 3, Active: true, State: "active"},
-		{ID: 4, Active: true, State: "active", ExternalID: "sso:okta:sub-1"},
+		{ID: 1, Active: true, State: "active", ExternalID: "idp-victim", Email: "victim@corp.example", DisplayName: "Victim", LivePATs: 1},
+		{ID: 2, Active: true, State: "active", ExternalID: "idp-bystander", Email: "bystander@corp.example", LivePATs: 1},
+		{ID: 3, Active: true, State: "active", LivePATs: 1},
+		{ID: 4, Active: true, State: "active", ExternalID: "sso:okta:sub-1", LivePATs: 1},
 	}
 	mut := func(f func(rs []scimRow)) []scimRow {
 		c := append([]scimRow(nil), base...)
@@ -730,6 +739,9 @@ func TestSCIMStateChange_OracleSelftest(t *testing.T) {
 		{"planted garbage id hits victim", mk("DELETE", "1abc", 0, ""), ok, mut(func(r []scimRow) { r[0].Deleted = true }), "S3"},
 		{"planted deactivate without active=false", mk("PATCH", "1", 0, `{"Operations":[{"op":"replace","path":"displayName","value":"x"}]}`), ok, mut(func(r []scimRow) { r[0].Active = false }), "S4"},
 		{"planted unparseable active applied", mk("PATCH", "1", 0, `{"Operations":[{"op":"replace","path":"active","value":false},{"op":"replace","path":"active","value":7}]}`), ok, mut(func(r []scimRow) { r[0].Active = false }), "S4"},
+		{"planted PUT null changes row", mk("PUT", "1", 0, "null"), ok, mut(func(r []scimRow) { r[0].DisplayName = "" }), "S4"},
+		{"planted native PATs revoked", mk("PATCH", "1", 0, deact), ok, mut(func(r []scimRow) { r[0].Active = false; r[2].LivePATs = 0 }), "S2"},
+		{"planted SSO PATs revoked", mk("DELETE", "1", 0, ""), ok, mut(func(r []scimRow) { r[0].Deleted = true; r[3].LivePATs = 0 }), "S2"},
 		{"planted trailing junk accepted", mk("PATCH", "1", 0, deact+"x"), ok, mut(func(r []scimRow) { r[0].Active = false }), "S4/trailing-data"},
 		{"planted 500", mk("PATCH", "1", 0, deact), scimOutcome{status: 500}, base, "S7"},
 		{"planted unauth leaks", mk("GET", "1", 1, ""), scimOutcome{status: 401, body: `victim@corp.example`}, base, "S8"},
