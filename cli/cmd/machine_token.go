@@ -2,12 +2,18 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -121,7 +127,7 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 			_ = os.Remove(machineTokenIssueOutputFile)
 		}
 	}
-	resp, err := client.IssueMachineTokenWithResponse(context.Background(), projectID, derefInt(m.Id), body)
+	resp, err := issueMachineToken(client, projectID, derefInt(m.Id), args[0], body)
 	if err != nil {
 		discardOutFile()
 		return fmt.Errorf("failed to issue machine token: %w", err)
@@ -131,6 +137,14 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 		return httpStatusError("failed to issue machine token", resp.StatusCode(), resp.Body)
 	}
 	data := *resp.JSON201.Data
+	if !usableBearerToken(derefStr(data.Token)) {
+		// A 201 means the token exists on the server; without a usable value it can
+		// never be shown, so nothing may be written or printed as if it were one (#5643).
+		discardOutFile()
+		return fmt.Errorf("server answered 201 but the reply carries no usable token (token %d exists on the server and was not saved). "+
+			"Next step: revoke it with `keyorix machine token revoke %s %d` (list ids with `keyorix machine token list %s`) and issue a new one",
+			derefInt(data.Id), args[0], derefInt(data.Id), args[0])
+	}
 	if outFile != nil {
 		_, werr := outFile.WriteString(derefStr(data.Token) + "\n")
 		if cerr := outFile.Close(); werr == nil {
@@ -152,6 +166,46 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Token:   %s\n", derefStr(data.Token))
 	printMachineTokenMeta(data.Id, data.Prefix, data.ExpiresAt)
 	return nil
+}
+
+// issueMachineToken posts the issue request. A 201 whose body cannot be decoded is
+// reported without the decoder text, which would echo server-supplied values
+// (a hostile expires_at, say) into the error; the token exists on the server then,
+// so the message says how to find and revoke it.
+func issueMachineToken(client *apiclient.ClientWithResponses, projectID, machineID int, ref string, body apiclient.IssueMachineTokenJSONRequestBody) (*apiclient.IssueMachineTokenResponse, error) {
+	raw, err := client.ClientInterface.IssueMachineToken(context.Background(), projectID, machineID, body)
+	if err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(raw.Body)
+	_ = raw.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	raw.Body = io.NopCloser(bytes.NewReader(b))
+	resp, perr := apiclient.ParseIssueMachineTokenResponse(raw)
+	if perr == nil {
+		return resp, nil
+	}
+	if raw.StatusCode == http.StatusCreated {
+		return nil, errors.New("server answered 201 with an unreadable body, so a token may exist that was not shown; " +
+			"list tokens with `keyorix machine token list " + ref + "` and revoke the new one with `keyorix machine token revoke " + ref + " <token-id>`")
+	}
+	return &apiclient.IssueMachineTokenResponse{Body: b, HTTPResponse: raw}, nil
+}
+
+// usableBearerToken reports whether s can be a bearer token: non-empty, valid UTF-8,
+// no whitespace and no control characters.
+func usableBearerToken(s string) bool {
+	if s == "" || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // printMachineTokenMeta prints everything about an issued token except the token itself.

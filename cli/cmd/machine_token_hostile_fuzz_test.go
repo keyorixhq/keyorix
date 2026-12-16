@@ -20,9 +20,10 @@ package cmd
 //     the credentials bytes (always unchanged) and the new output file (present
 //     with the exact token iff a strict 201) instead.
 //   - Issue is documented as 201 (server/http/handlers/openapi.yaml). The strict
-//     decoder is written from that document: data.token (non-empty, no whitespace
-//     or control characters: it is a bearer token), data.id (integer) and
-//     data.prefix (string). Revoke and list have no local effect and the CLI
+//     decoder is written from that document and reads only what the local effect
+//     depends on: data.token (non-empty, no whitespace or control characters: it
+//     is a bearer token). A missing id or prefix does not lose the token, so the
+//     CLI keeps it and the oracle does not call that an error. Revoke and list have no local effect and the CLI
 //     deliberately accepts any 2xx for revoke (it never reads the body) and 200
 //     plus a JSON object or null for list, so those two are judged on delivery only (a
 //     complete, accepted-status, error-free exchange), not on a body schema. The
@@ -32,8 +33,8 @@ package cmd
 // What this target does NOT verify: the request the CLI sends; the exit code
 // number (only that an error is returned); the hang oracle for faults that never
 // answer (the CLI's round trip has its own 60 s timeout and takes no caller
-// context, so programs with the `hang` and `partial-headers-hang` faults are
-// folded into the pristine fault); TLS; the interactive revoke prompt (--force);
+// context, so programs with the `hang`, `slow-drip` and `partial-headers-hang`
+// faults are folded into the pristine fault); TLS; the interactive revoke prompt (--force);
 // the table and JSON output of list beyond "an error or a decoded array".
 
 import (
@@ -133,12 +134,10 @@ func hostileMTIdentitiesOK(b []byte) bool {
 func hostileMTIssueToken(b []byte) (string, bool) {
 	var v struct {
 		Data *struct {
-			Token  *string `json:"token"`
-			ID     *int    `json:"id"`
-			Prefix *string `json:"prefix"`
+			Token *string `json:"token"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(b, &v) != nil || v.Data == nil || v.Data.Token == nil || v.Data.ID == nil || v.Data.Prefix == nil {
+	if json.Unmarshal(b, &v) != nil || v.Data == nil || v.Data.Token == nil {
 		return "", false
 	}
 	tok := *v.Data.Token
@@ -197,7 +196,7 @@ type hostileMTRun struct {
 
 // runMachineTokenHostile drives one command against the hostile server and
 // applies the effect oracles. It returns the harness (not yet finished).
-func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program, known []hostile.Known) *hostileMTRun {
+func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program) *hostileMTRun {
 	t.Helper()
 	cfgDir := t.TempDir()
 	t.Setenv("HOME", cfgDir)
@@ -211,7 +210,6 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program, known
 		Routes: hostileMTRouteSet(), Program: p,
 		CallTimeout: 3 * time.Second, RequestCeiling: 3,
 		Credentials: []string{hostileMTToken},
-		Known:       known,
 	})
 
 	path, err := credstore.DefaultPath()
@@ -333,10 +331,8 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 // hostileMTFold removes the programs the CLI cannot be judged on (see header).
 func hostileMTFold(p hostile.Program) hostile.Program {
 	switch p.Fault {
-	case 4, 9: // hang, partial-headers-hang: the CLI's 60 s timeout, no caller context
+	case 4, 5, 9: // hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
 		p.Fault = 0
-	case 5: // slow-drip always writes a well-framed body; see the SIEM target
-		p.Frame = 0
 	}
 	return p
 }
@@ -347,6 +343,10 @@ func FuzzMachineTokenHostileServer(f *testing.F) {
 	}
 	for _, p := range []hostile.Program{
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 2}}},        // a field removed from the 201 body
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 3}}},        // id removed: the token is still kept
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 4}}},        // prefix removed: the token is still kept
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 5, B: 14}}}, // expires_at replaced by the canary: not echoed
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 0}}},  // token replaced
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 0}}},        // another node removed
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 14}}}, // a field replaced by the canary
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 5}}},  // a field replaced by a CRLF shape
@@ -371,46 +371,10 @@ func FuzzMachineTokenHostileServer(f *testing.F) {
 			in = in[1:]
 		}
 		prog := hostileMTFold(hostile.Decode(in))
-		r := runMachineTokenHostile(t, cmdIndex, prog, hostileMTKnown())
+		r := runMachineTokenHostile(t, cmdIndex, prog)
 		defer r.h.Close()
 		r.h.Finish(t.Fatalf)
 	})
-}
-
-// hostileMTKnown lists triaged, still-open findings (RULES.md amendment 10).
-// The reproducer test below replays each entry with the entry NOT applied.
-func hostileMTKnown() []hostile.Known {
-	return []hostile.Known{{
-		// DEFECT: runMachineTokenIssue accepts a 201 whose data.token is absent or
-		// is not a bearer-token shape (empty, whitespace or control characters).
-		// derefStr turns an absent token into "", the --output-file then holds a lone
-		// newline (or the hostile bytes), and the CLI prints that the token was
-		// written and will not be shown again. The server-side token exists and is
-		// unrecoverable. Two violations fire for the one root cause, one per oracle
-		// that sees it (body judged / file judged).
-		ID:     "HK-MT-ISSUE-201-WITHOUT-TOKEN",
-		Class:  "DEFECT",
-		Prefix: "O5/token-file-written-without-token",
-		// Shape: route=issue, one field node of the 201 body removed (the token).
-		Repro: hostile.Program{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 2}}},
-	}, {
-		ID:     "HK-MT-ISSUE-201-WITHOUT-TOKEN-BODY",
-		Class:  "DEFECT",
-		Prefix: "O5/invalid-body-accepted/issue",
-		Repro:  hostile.Program{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 2}}},
-	}}
-}
-
-// TestMachineTokenHostileKnownFindingsReproduce goes red when a finding is fixed
-// (then delete the entry), so a Known entry cannot outlive its bug.
-func TestMachineTokenHostileKnownFindingsReproduce(t *testing.T) {
-	for _, k := range hostileMTKnown() {
-		t.Run(k.ID, func(t *testing.T) {
-			r := runMachineTokenHostile(t, hostileMTCmdIssue, k.Repro, nil)
-			defer r.h.Close()
-			hostile.RequireKnownReproduces(t, k, r.h)
-		})
-	}
 }
 
 // TestMachineTokenHostilePristine is the liveness control (O6) as an ordinary
@@ -418,7 +382,7 @@ func TestMachineTokenHostileKnownFindingsReproduce(t *testing.T) {
 func TestMachineTokenHostilePristine(t *testing.T) {
 	for c, name := range []string{"issue", "revoke", "list"} {
 		t.Run(name, func(t *testing.T) {
-			r := runMachineTokenHostile(t, c, hostile.Program{}, nil)
+			r := runMachineTokenHostile(t, c, hostile.Program{})
 			defer r.h.Close()
 			if r.cmdErr != nil {
 				t.Fatalf("pristine %s failed: %v", name, r.cmdErr)
