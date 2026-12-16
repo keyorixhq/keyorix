@@ -34,6 +34,9 @@ func TestBundleImport_ListsRemovedStaleFiles(t *testing.T) {
 // directory), the CLI says the components are staged and to re-run, not "nothing staged",
 // still prints the override audit line, and the re-run completes the import.
 func TestBundleImport_AfterCommitFailureSaysRerun(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod read-only is not enforced for uid 0; the failure this test provokes cannot occur")
+	}
 	f := newBundleCLIFixture(t, "0.98.0")
 	stateDir := t.TempDir()
 	t.Setenv("KEYORIX_BUNDLE_STATE_DIR", stateDir)
@@ -122,6 +125,9 @@ func TestBundleImport_DocumentedRecoveryPaths(t *testing.T) {
 // already names the new version while the external record still names the old one. The CLI
 // must say to re-run with --reset-install-state, and that re-run completes the import.
 func TestBundleImport_ExternalRecordFailureOnUpgradeRecovers(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod read-only is not enforced for uid 0; the failure this test provokes cannot occur")
+	}
 	f := newBundleCLIFixture(t, "0.98.0")
 	stateDir := t.TempDir()
 	t.Setenv("KEYORIX_BUNDLE_STATE_DIR", stateDir)
