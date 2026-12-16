@@ -536,21 +536,21 @@ func scimCheck(rq scimReq, out scimOutcome, before, after []scimRow) string {
 		if !vd.isObject { // also a whole-value non-object (null, [], 1); trailing data after an object keeps isObject
 			return "S4 state changed on a body that is not a JSON object"
 		}
-		if vd.dupKeys {
-			return "" // amendment 2: no single correct reading
-		}
 		if !vd.wholeValue {
 			return "S4/trailing-data state changed on a body with bytes after the JSON value"
 		}
 		b, a := rowByID(before, target), rowByID(after, target)
+		if (b.Deleted != a.Deleted) || b.ExternalID != a.ExternalID || b.Username != a.Username {
+			return "S4 identity or deletion changed by PUT/PATCH"
+		}
+		if vd.dupKeys {
+			return "" // amendment 2: active/displayName have no single correct reading; checks above do not depend on it
+		}
 		if vd.badActive {
 			return "S4 state changed although an active attribute is unparseable"
 		}
 		if (b.Active && !a.Active) && (vd.active == nil || *vd.active) {
 			return "S4 deactivation without an effective active=false in the body"
-		}
-		if (b.Deleted != a.Deleted) || b.ExternalID != a.ExternalID || b.Username != a.Username {
-			return "S4 identity or deletion changed by PUT/PATCH"
 		}
 		if rq.method == http.MethodPatch && b.DisplayName != a.DisplayName && !vd.setsName {
 			return "S4 displayName changed without a displayName operation"
@@ -762,6 +762,9 @@ func TestSCIMStateChange_OracleSelftest(t *testing.T) {
 		{"planted native PATs revoked", mk("PATCH", "1", 0, deact), ok, mut(func(r []scimRow) { r[0].Active = false; r[2].LivePATs = 0 }), "S2"},
 		{"planted SSO PATs revoked", mk("DELETE", "1", 0, ""), ok, mut(func(r []scimRow) { r[0].Deleted = true; r[3].LivePATs = 0 }), "S2"},
 		{"planted trailing junk accepted", mk("PATCH", "1", 0, deact+"x"), ok, mut(func(r []scimRow) { r[0].Active = false }), "S4/trailing-data"},
+		{"planted dup-key PUT renames userName", mk("PUT", "1", 0, `{"active":true,"active":false}`), ok, mut(func(r []scimRow) { r[0].Username = "x" }), "S4"},
+		{"planted dup-key trailing junk accepted", mk("PUT", "1", 0, `{"active":true,"active":false}x`), ok, mut(func(r []scimRow) { r[0].Active = false }), "S4/trailing-data"},
+		{"control dup-key active applied", mk("PUT", "1", 0, `{"active":true,"active":false}`), ok, mut(func(r []scimRow) { r[0].Active = false }), ""},
 		{"planted 500", mk("PATCH", "1", 0, deact), scimOutcome{status: 500}, base, "S7"},
 		{"planted 503 without the partial schema", mk("PUT", "1", 0, `{"active":false,"displayName":"x"}`), scimOutcome{status: 503}, mut(func(r []scimRow) { r[0].Active = false }), "S7"},
 		{"planted partial 503 on a body that does not deactivate", mk("PUT", "1", 0, `{"displayName":"x"}`), scimOutcome{status: 503, body: scimPartialMutationSchemaURN}, base, "S7"},
