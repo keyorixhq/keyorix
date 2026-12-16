@@ -477,7 +477,9 @@ func licJudge(w *licWorld, o licOutcome, before, after map[string]string, keyOK 
 	}
 	if sc.dest == dFresh || sc.dest == dNested {
 		var perm uint32
-		fmt.Sscanf(after[rel(w.dest)], "file:%o:", &perm)
+		if _, err := fmt.Sscanf(after[rel(w.dest)], "file:%o:", &perm); err != nil {
+			return fmt.Sprintf("J4/dest-mode-unparsable %q", after[rel(w.dest)]), ""
+		}
 		if perm&^0o600 != 0 {
 			return fmt.Sprintf("J4/new-file-too-wide %o", perm), ""
 		}
@@ -658,8 +660,8 @@ func TestLicenseInstall_KnownFIFODest(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- writeLicenseFileNoFollow(fifo, []byte("x\n")) }()
 	select {
-	case <-done:
-		t.Fatalf("known finding HK-LIC-FIFO-DEST no longer reproduces: write to a FIFO dest returned without a reader (fixed? delete the known entry)")
+	case err := <-done:
+		t.Fatalf("known finding HK-LIC-FIFO-DEST no longer reproduces: write to a FIFO dest returned without a reader (err=%v; fixed? delete the known entry)", err)
 	case <-time.After(300 * time.Millisecond):
 	}
 	r, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -668,7 +670,10 @@ func TestLicenseInstall_KnownFIFODest(t *testing.T) {
 	}
 	defer func() { _ = r.Close() }()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("write to FIFO dest failed once a reader opened: %v", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("writer still blocked after a reader opened the FIFO")
 	}
