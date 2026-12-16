@@ -378,7 +378,7 @@ func runGCPSARotateHostileWrapped(scenario int, prog hostile.Program, known []ho
 				return js(`{}`)
 			}},
 		},
-		Program: prog, Retries: true, RequestCeiling: 40, Known: known,
+		Program: prog, Retries: true, RequestCeiling: 40, Known: known, CallTimeout: rotationCallTimeout(prog),
 	})
 	e := NewGCPServiceAccountKeyExecutor("gcp", []string{"rot@"})
 	e.newClient = func(ctx context.Context) (gcpKeyAPI, error) {

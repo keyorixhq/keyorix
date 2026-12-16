@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
@@ -76,6 +77,24 @@ func rotationProgram(in []byte, scenarios int) (int, hostile.Program) {
 		return 0, hostile.Decode(nil)
 	}
 	return int(in[0]) % scenarios, hostile.Decode(in[1:])
+}
+
+// rotationCallTimeout is the call deadline for a hostile program. The harness default (500 ms)
+// cuts short the two kinds of program whose known findings are allocation findings: an
+// oversized list (hundreds of megabytes handled entry by entry) and a gzip bomb (the SDK's
+// inflate). On a loaded or -race runner the call hits the deadline before the allocation
+// reaches the O4 limit and the finding stops reproducing. Every other program keeps the
+// default, so a real hang is still caught fast.
+func rotationCallTimeout(p hostile.Program) time.Duration {
+	if p.Enc == 2 {
+		return 30 * time.Second
+	}
+	for _, o := range p.Ops {
+		if o.Code%15 == 7 { // oversized list / object (hostile.applyOp)
+			return 30 * time.Second
+		}
+	}
+	return 0
 }
 
 func seedRotation(f *testing.F, scenarios int, progs []hostile.Program) {

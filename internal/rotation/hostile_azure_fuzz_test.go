@@ -335,7 +335,7 @@ func runAzureAppRotateHostileWrapped(scenario int, prog hostile.Program, known [
 				return hostile.Resp{Status: 204}
 			}},
 		},
-		Program: prog, TLS: true, Retries: true, RequestCeiling: 20,
+		Program: prog, TLS: true, Retries: true, RequestCeiling: 20, CallTimeout: rotationCallTimeout(prog),
 		Credentials: []string{hostileGraphBearer}, Known: known,
 	})
 	u, _ := url.Parse(h.URL())
