@@ -12,7 +12,7 @@ package guards
 //
 // Now:
 //   - the receiver set is DISCOVERED: every struct type of a scanned directory with a
-//     field of type storage.Storage / StorageInterface is a receiver, with that field as
+//     field of type storage.Storage / StorageInterface (or a pointer to one) is a receiver, with that field as
 //     its storage handle, plus atomicityBaseReceivers (the two the guard always walked,
 //     whose handle the discovery cannot see through an interface alias);
 //   - the receiver VARIABLE is read from the method (c, k, d, s, ...), not assumed `c`;
@@ -29,7 +29,7 @@ package guards
 // What this still does not see: a free function with a storage.Storage parameter in
 // the core family's own directories (only the widened roots walk them); free functions
 // at all in the escape and audit-before-write scans, which walk methods only; a write
-// made through a helper more than one level deep (atomicity_helpers_test.go); a type whose
+// made through a chain of more than atomicityHelperDepth helpers (atomicity_helpers_test.go); a type whose
 // storage handle is not a struct field of that type (a handle reached through another
 // object); a receiver in a directory outside atomicitySources.
 
@@ -107,6 +107,9 @@ func atomicitySources(t testing.TB) []string {
 
 // atomicityStorageFieldType reports whether e names a storage handle type.
 func atomicityStorageFieldType(e ast.Expr) bool {
+	if star, ok := e.(*ast.StarExpr); ok { // a pointer to the interface is still the handle
+		e = star.X
+	}
 	switch x := e.(type) {
 	case *ast.SelectorExpr:
 		pkg, ok := x.X.(*ast.Ident)

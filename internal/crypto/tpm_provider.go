@@ -50,11 +50,12 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
@@ -64,11 +65,18 @@ import (
 // DefaultTPMDevice is the resource-managed TPM device used when none is configured.
 const DefaultTPMDevice = "/dev/tpmrm0"
 
-// tpmSealedBlob is the persisted sealed KEK: the TPM2B public + private of the sealed
-// keyed-hash object. It is meaningless without the TPM that sealed it.
+// tpmSealedBlob is the sealed KEK: the TPM2B public + private of the sealed
+// keyed-hash object. It is meaningless without the TPM that sealed it. Its JSON
+// form is the v1 blob document; new blobs are written as v2 (tpm_blob.go).
 type tpmSealedBlob struct {
 	Public  []byte `json:"public"`
 	Private []byte `json:"private"`
+	// srkName is the storage root key's name at seal time. When set, unseal
+	// refuses a regenerated SRK with another name before it loads the object.
+	// A v1 blob has none.
+	srkName []byte
+	// kekID is the KEK check value recorded at seal time; a v1 blob has none.
+	kekID []byte
 }
 
 // TPMKeyProvider seals/unseals the KEK with the host TPM 2.0. The sealed blob lives
@@ -134,10 +142,11 @@ func (p *TPMKeyProvider) KEK() ([]byte, error) {
 	if err != nil {
 		return nil, tpmErr(TPMClassBlobUnreadable, "read sealed blob", p.blobPath, err)
 	}
-	var blob tpmSealedBlob
-	if jerr := json.Unmarshal(data, &blob); jerr != nil {
-		// The JSON error is dropped: its text can quote bytes of the blob.
-		return nil, tpmErr(TPMClassBlobUnreadable, "corrupt sealed blob: not valid JSON", p.blobPath, nil)
+	blob, perr := parseTPMBlob(data)
+	if perr != nil {
+		// parseTPMBlob's errors are fixed texts; no decoder text, which can
+		// quote bytes of the blob, is kept.
+		return nil, tpmErr(TPMClassBlobUnreadable, perr.Error(), p.blobPath, nil)
 	}
 	// unseal classifies its own failures. No PCR policy is enforced here (see the
 	// package doc), so a PCR/boot-state mismatch is never the cause and no class
@@ -146,7 +155,15 @@ func (p *TPMKeyProvider) KEK() ([]byte, error) {
 	if uerr != nil {
 		return nil, uerr
 	}
-	return validateKEK(kek, "tpm")
+	kek, verr := validateKEK(kek, "tpm")
+	if verr != nil {
+		return nil, verr
+	}
+	if blob.kekID != nil && !kekIDMatches(kek, blob.kekID) {
+		WipeBytes(kek)
+		return nil, tpmErr(TPMClassBlobUnreadable, "the unsealed key does not match the blob's kek_id (the blob's fields come from different seals)", p.blobPath, nil)
+	}
+	return kek, nil
 }
 
 // refuseMintOverData returns a TPMClassBlobMissing refusal unless the has-data
@@ -178,7 +195,7 @@ func (p *TPMKeyProvider) generateAndSeal() ([]byte, error) {
 		WipeBytes(kek)
 		return nil, err
 	}
-	out, err := json.Marshal(blob)
+	out, err := encodeTPMBlobV2(blob, kek, time.Now())
 	if err != nil {
 		WipeBytes(kek)
 		return nil, err
@@ -265,6 +282,7 @@ func (p *TPMKeyProvider) seal(secret []byte) (tpmSealedBlob, error) {
 	return tpmSealedBlob{
 		Public:  tpm2.Marshal(created.OutPublic),
 		Private: tpm2.Marshal(created.OutPrivate),
+		srkName: append([]byte(nil), prim.Name.Buffer...),
 	}, nil
 }
 
@@ -304,6 +322,12 @@ func (p *TPMKeyProvider) unseal(blob tpmSealedBlob) ([]byte, error) {
 		return nil, classifyTPMCommandErr("unseal failed", p.devicePath, p.blobPath, fmt.Errorf("create primary: %w", err))
 	}
 	defer flush(t, prim.ObjectHandle)
+	// ADR-117 D7: a v2 blob names the SRK it was sealed under. Another name
+	// means another TPM, a cleared one, or a parent that is not the SRK; refuse
+	// before the sealed object is sent to it.
+	if blob.srkName != nil && !bytes.Equal(prim.Name.Buffer, blob.srkName) {
+		return nil, tpmErr(TPMClassNotThisTPM, "unseal failed: the storage root key differs from the one recorded at seal time", p.blobPath, nil)
+	}
 
 	loaded, err := tpm2.Load{
 		ParentHandle: tpm2.AuthHandle{Handle: prim.ObjectHandle, Name: prim.Name, Auth: tpm2.PasswordAuth(nil)},
