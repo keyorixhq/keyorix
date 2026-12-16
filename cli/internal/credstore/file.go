@@ -41,15 +41,11 @@ func (s *FileStore) Path() string {
 }
 
 // Save writes c to the store's path at mode 0600, creating its parent directory (mode
-// 0700) if needed. The mode is set explicitly on the open call AND via an explicit
-// Chmod after opening: O_CREATE's mode argument only applies when the file is newly
-// created -- if s.path already existed (e.g. left behind with wider permissions by a
-// misconfigured shared host, an older CLI version, or a manual chmod), O_TRUNC reuses
-// that existing file and keeps its existing mode, silently writing a plaintext token
-// into a file Load refuses to read back (Load enforces 0600; Save must guarantee it,
-// not just request it). Mirrors internal/securefiles.writeFile's identical fix for the
-// exact same class of bug ("O_TRUNC keeps a pre-existing file's mode ... so set the
-// intended permissions explicitly either way").
+// 0700) if needed. The write is atomic (temp file in the same directory, Sync, rename), so an
+// interrupted Save leaves the previous file complete instead of an empty or torn one. The
+// temp file is chmod'ed 0600 explicitly and replaces any pre-existing file, so a wider mode
+// left behind by a misconfigured host or an older CLI is never inherited (Load enforces 0600;
+// Save must guarantee it). A symlink at the final path component is refused.
 func (s *FileStore) Save(c Credentials) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
@@ -60,18 +56,15 @@ func (s *FileStore) Save(c Credentials) error {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
 
-	f, err := os.OpenFile(s.path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|noFollowFlag, 0600)
-	if err != nil {
-		return fmt.Errorf("open credentials file: %w", err)
+	// The old in-place open used O_NOFOLLOW and so refused a symlink at the final component;
+	// a rename would replace the link instead, so keep the refusal explicitly.
+	if fi, err := os.Lstat(s.path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("credentials file %s is a symlink, refusing to write", s.path)
 	}
-	defer func() { _ = f.Close() }()
-
-	if err := f.Chmod(0600); err != nil {
-		return fmt.Errorf("chmod credentials file: %w", err)
-	}
-
-	if _, err := f.Write(data); err != nil {
-		return fmt.Errorf("write credentials: %w", err)
+	// Temp file + Sync + rename, at an explicit 0600 (the new inode never inherits a
+	// pre-existing file's wider mode): an interrupted Save leaves the old file whole.
+	if err := s.writeAtomic(data); err != nil {
+		return fmt.Errorf("save credentials: %w", err)
 	}
 	return nil
 }

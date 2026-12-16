@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -77,9 +76,9 @@ func TestSave_FirstSaveInterruptedLeavesNoFile(t *testing.T) {
 	}
 }
 
-// TestSave_ReplacesSymlinkWithoutFollowing: a symlink planted at the credentials path is
-// replaced, never written through; its target is untouched and the result is 0600.
-func TestSave_ReplacesSymlinkWithoutFollowing(t *testing.T) {
+// TestSave_RefusesSymlink: a symlink planted at the credentials path is refused, never
+// written through nor replaced; its target and the link are untouched.
+func TestSave_RefusesSymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "victim")
 	if err := os.WriteFile(target, []byte("untouched"), 0o600); err != nil {
@@ -90,15 +89,17 @@ func TestSave_ReplacesSymlinkWithoutFollowing(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewFileStore(path)
-	if err := s.Save(Credentials{Token: "t"}); err != nil {
-		t.Fatalf("Save: %v", err)
+	if err := s.Save(Credentials{Token: "t"}); err == nil {
+		t.Fatal("Save through a symlink succeeded, want a refusal")
 	}
-	if b, _ := os.ReadFile(target); !strings.Contains(string(b), "untouched") || strings.Contains(string(b), "token") {
-		t.Fatalf("symlink target was written through: %q", b)
+	if b, _ := os.ReadFile(target); string(b) != "untouched" {
+		t.Fatalf("symlink target was written: %q", b)
 	}
-	fi, err := os.Lstat(path)
-	if err != nil || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("credentials path after Save: %v, %v", fi, err)
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was replaced: %v, %v", fi, err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
+		t.Fatalf("leftover files: %v", ents)
 	}
 }
 
