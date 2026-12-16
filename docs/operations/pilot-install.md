@@ -1,5 +1,9 @@
 # Pilot install: single node, PostgreSQL, TLS, backups, monitoring
 
+Just trying Keyorix on one machine? [../getting-started.md](../getting-started.md) is the
+shorter first run (one binary, SQLite). Coming from Vault? Start at
+[../migrate-from-vault.md](../migrate-from-vault.md).
+
 This is the one install path supported for a first pilot. It is deliberately narrow so
 that everything on it is documented, tested and recoverable:
 
