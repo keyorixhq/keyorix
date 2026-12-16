@@ -524,17 +524,16 @@ func (f *Forwarder) acknowledged(resp *http.Response) bool {
 		if over || resp.StatusCode != http.StatusOK {
 			return false
 		}
-		var m map[string]json.RawMessage
-		if json.Unmarshal(body, &m) != nil {
+		// Strict decode: any value of "code" that is not a number (including a
+		// duplicate key whose other value is a string or object) is a decode
+		// error and not an acknowledgement, whichever value comes last.
+		var v struct {
+			Code *float64 `json:"code"` // a null or absent code must not read as 0
+		}
+		if json.Unmarshal(body, &v) != nil || v.Code == nil {
 			return false
 		}
-		var code any // a null or absent code must not read as 0
-		raw, ok := m["code"]
-		if !ok || json.Unmarshal(raw, &code) != nil {
-			return false
-		}
-		n, isNum := code.(float64)
-		return isNum && n == 0
+		return *v.Code == 0
 	case ProviderDatadog:
 		if over || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted) {
 			return false

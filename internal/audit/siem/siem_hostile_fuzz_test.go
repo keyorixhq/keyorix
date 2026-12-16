@@ -291,6 +291,10 @@ func TestSIEMSendAcknowledgementRules(t *testing.T) {
 		{ProviderSplunk, 200, `{"text":"Success"}`, false},
 		{ProviderSplunk, 200, ``, false},
 		{ProviderSplunk, 200, `[0]`, false},
+		// Duplicate "code" with a non-number value: not an acknowledgement,
+		// although a last-key-wins map decode reads 0.
+		{ProviderSplunk, 200, `{"text":"Success","code":"x","code":0}`, false},
+		{ProviderSplunk, 200, `{"code":0,"code":{}}`, false},
 		{ProviderSplunk, 202, `{"text":"Success","code":0}`, false},
 		{ProviderSplunk, 206, `{"text":"Success","code":0}`, false},
 		{ProviderDatadog, 202, `{}`, true},
