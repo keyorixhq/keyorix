@@ -337,9 +337,10 @@ func TestK8sHostileRevoke404(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h, rerr := runK8sHostileRoutes(k8sRoutesDeleteAnswers(404, c.ct, c.body), hostile.Program{}, nil)
+			gotErr := rerr != nil
 			defer h.Close()
 			h.Finish(t.Fatalf)
-			if (rerr != nil) != c.wantErr {
+			if gotErr != c.wantErr {
 				t.Fatalf("Revoke error = %v, want error: %v", rerr, c.wantErr)
 			}
 		})
