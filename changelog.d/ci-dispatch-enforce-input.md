@@ -1,0 +1,2 @@
+### Changed
+- **CI: a manual run of `ci.yml` can now run the guards in enforce mode.** The `workflow_dispatch` form has a new `enforce` input (default off). With it on, `KEYORIX_GUARD_ROLLOUT` is `enforce`, as on a push to main and on the nightly schedule, so a release candidate SHA can be validated with the same full suite and blocking guards on demand instead of waiting for the next scheduled run. Default behaviour of every event is unchanged.
