@@ -16,8 +16,9 @@ package rotation
 // that answers 400 as Graph does at the cap, 2 no prior secret, 3 three prior secrets.
 //
 // Oracles beyond O1-O9:
-//   - REMOVE-AFTER-ADD: no removePassword before an addPassword request whose reply was a
-//     whole 200 carrying a non-empty secretText.
+//   - REMOVE-AFTER-ADD: no removePassword before the addPassword request (order, from the
+//     request log), and none unless that request's reply was a whole 200 carrying a non-empty
+//     secretText.
 //   - REMOVE-LISTED: every removed keyId is named by the last delivered (whole 200) list.
 //   - REMOVE-NEW: the keyId addPassword returned is never removed.
 //   - SUCCESS: a nil error needs a delivered addPassword whose secretText equals the returned
@@ -79,9 +80,6 @@ func (t *azureOpTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return t.base.RoundTrip(req)
 }
 
-// The strict readers below match field names the way encoding/json does (exact name first,
-// else case-insensitively; foldField), because that is what the Graph client decodes.
-//
 // strictAzureList reads GET /applications/{id}?$select=passwordCredentials: an object with
 // an optional passwordCredentials array of objects, each with a string keyId (non-empty
 // ids are the secrets). A non-array, or an element that is not an object or has a non-string
@@ -91,7 +89,7 @@ func strictAzureList(b []byte) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	raw, present := foldFieldOK(m, "passwordCredentials")
+	raw, present := m["passwordCredentials"]
 	if !present || string(raw) == "null" {
 		return nil, true
 	}
@@ -101,8 +99,8 @@ func strictAzureList(b []byte) ([]string, bool) {
 	}
 	var ids []string
 	for _, it := range items {
-		v := foldAny(it, "keyId")
-		if v == nil {
+		v, has := it["keyId"]
+		if !has || v == nil {
 			continue // a credential with no id is not removable; the executor skips it
 		}
 		s, isStr := v.(string)
@@ -122,12 +120,67 @@ func strictAzureAdd(b []byte) (secret, keyID string, ok bool) {
 	if !isObj {
 		return "", "", false
 	}
-	secret, ok = jsonString(foldField(m, "secretText"))
+	secret, ok = jsonString(m["secretText"])
 	if !ok || secret == "" {
 		return "", "", false
 	}
-	keyID, _ = jsonString(foldField(m, "keyId"))
+	keyID, _ = jsonString(m["keyId"])
 	return secret, keyID, true
+}
+
+// azureListOversized: the last list reply the endpoint delivered held more than ten credentials.
+func azureListOversized(h *hostile.Harness) bool {
+	recs := h.Served("list")
+	if len(recs) == 0 {
+		return false
+	}
+	var r struct {
+		Creds []json.RawMessage `json:"passwordCredentials"`
+	}
+	return json.Unmarshal(recs[len(recs)-1].Seen, &r) == nil && len(r.Creds) > 10
+}
+
+// azureAddReadsDifferently: a case-folding read (encoding/json, as the Graph client decodes) of
+// the last addPassword reply finds a secretText the strict (exact-case) decoder does not.
+func azureAddReadsDifferently(h *hostile.Harness) bool {
+	recs := h.Served("add")
+	if len(recs) == 0 {
+		return false
+	}
+	seen := recs[len(recs)-1].Seen
+	var r struct {
+		SecretText string `json:"secretText"`
+	}
+	if json.Unmarshal(seen, &r) != nil || r.SecretText == "" {
+		return false
+	}
+	_, _, ok := strictAzureAdd(seen)
+	return !ok
+}
+
+// azureListReadsDifferently: a case-folding read of the last list reply names a keyId the
+// strict (exact-case) decoder does not.
+func azureListReadsDifferently(h *hostile.Harness) bool {
+	recs := h.Served("list")
+	if len(recs) == 0 {
+		return false
+	}
+	seen := recs[len(recs)-1].Seen
+	var r struct {
+		Creds []struct {
+			KeyID string `json:"keyId"`
+		} `json:"passwordCredentials"`
+	}
+	if json.Unmarshal(seen, &r) != nil {
+		return false
+	}
+	strict, _ := strictAzureList(seen)
+	for _, c := range r.Creds {
+		if c.KeyID != "" && !slices.Contains(strict, c.KeyID) {
+			return true
+		}
+	}
+	return false
 }
 
 // lastSeenNames reports whether the content the last list exchange delivered (whole or not)
@@ -152,6 +205,15 @@ func lastSeenAddWhole(h *hostile.Harness) bool {
 	return ok
 }
 
+// lastAddStatus is the status line of the last addPassword exchange (0 when none).
+func lastAddStatus(h *hostile.Harness) int {
+	recs := h.Served("add")
+	if len(recs) == 0 {
+		return 0
+	}
+	return recs[len(recs)-1].Status
+}
+
 // azureKnown: the Graph client decodes the list with json.Decoder.Decode and never reads
 // the body to its end, so a gzip trailer / checksum error after the whole JSON document is
 // not seen and the secrets the document names are removed (the same class as the
@@ -167,24 +229,76 @@ var azureKnown = []hostile.Known{{
 	// and never sees the transport error after it (declared length longer than sent, corrupt
 	// gzip trailer), so the rotation reports success and removes the prior secrets. The new
 	// secret in hand is the one the content carried. HARDENING.
+	// Only a 200: an HTTP error on addPassword followed by a removePassword is not this finding.
 	ID:     "HK-AZURE-ADD-TRANSPORT-ERROR-IGNORED",
 	Class:  "HARDENING",
 	Prefix: "O5/remove-on-undelivered-add",
+	When:   func(h *hostile.Harness) bool { return lastAddStatus(h) == 200 },
 	Repro:  hostile.Program{Route: 1, Occ: 1, Frame: 1}, // scenario 0: addPassword reply longer-declared than sent
+}, {
+	// HK-AZURE-ADD-NON200-ACCEPTED seen from the remove oracle: after the 206 the prior
+	// secrets are removed. Only a 2xx other than 200; an error status stays reported.
+	ID:     "HK-AZURE-ADD-NON200-ACCEPTED-REMOVES",
+	Class:  "HARDENING",
+	Prefix: "O5/remove-on-undelivered-add",
+	When:   func(h *hostile.Harness) bool { s := lastAddStatus(h); return s > 200 && s < 300 },
+	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 5}, // scenario 0: addPassword answers 206 with the valid body
+}, {
+	// The Graph client takes any 2xx on addPassword (here 206) with a valid secretText
+	// document as the new secret and the rotation reports success. Graph answers 200.
+	// Reach: a hostile endpoint or proxy only. HARDENING.
+	ID:     "HK-AZURE-ADD-NON200-ACCEPTED",
+	Class:  "HARDENING",
+	Prefix: "O5/incomplete",
+	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 5}, // scenario 0: addPassword answers 206 with the valid body
+}, {
+	// The Graph client decodes with encoding/json, which matches member names
+	// case-insensitively: {"SECRETTEXT":"..."} is read as the new secret and the prior secrets
+	// are removed, while the strict (exact-case) decoder of this target sees no secret.
+	// Graph sends the documented case. Reach: hostile endpoint or proxy only. HARDENING.
+	ID:     "HK-AZURE-ADD-FOLDS-CASE",
+	Class:  "HARDENING",
+	Prefix: "O5/remove-before-add-delivered",
+	When:   azureAddReadsDifferently,
+	Repro:  hostile.Program{Route: 1, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 49, B: 0}}}, // scenario 0: addPassword member sent upper-cased
+}, {
+	ID:     "HK-AZURE-ADD-FOLDS-CASE-VALUE",
+	Class:  "HARDENING",
+	Prefix: "O5/value",
+	When:   azureAddReadsDifferently,
+	Repro:  hostile.Program{Route: 1, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 49, B: 0}}},
+}, {
+	// The same case folding on the list reply: {"KEYID":"..."} names a secret to remove.
+	ID:     "HK-AZURE-LIST-FOLDS-CASE",
+	Class:  "HARDENING",
+	Prefix: "O5/remove-unlisted",
+	When:   azureListReadsDifferently,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 3, B: 0}}}, // scenario 0: the credential's keyId member sent upper-cased
+}, {
+	// The executor removes every prior secret the list names and does not bound the list: a
+	// hostile endpoint that inflates it makes the executor issue one removePassword per entry
+	// (103 requests for one call, ceiling 20). Linear in the list the endpoint chose, not a
+	// retry loop; applies only when the delivered list held more than ten credentials, so a
+	// retry loop on a normal list still fails O8. Reach: hostile endpoint or proxy only.
+	ID:     "HK-AZURE-OVERSIZED-LIST-REMOVES-ALL",
+	Class:  "HARDENING",
+	Prefix: "O8 UNBOUNDED-RETRIES",
+	When:   azureListOversized,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 67, A: 56, B: 0}}}, // scenario 0: the list inflated
+}, {
+	// The same oversized list seen from the allocation bound: the executor handles every entry
+	// (one removePassword each), so a multi-megabyte list the endpoint chose costs hundreds of
+	// megabytes. Linear in the list; same condition as HK-AZURE-OVERSIZED-LIST-REMOVES-ALL.
+	ID:     "HK-AZURE-OVERSIZED-LIST-ALLOCATES",
+	Class:  "HARDENING",
+	Prefix: "O4 BOUNDED-WORK",
+	When:   azureListOversized,
+	Repro:  hostile.Program{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 22, A: 56, B: 50}}}, // scenario 0: the list inflated to several megabytes
 }, {
 	ID:     "HK-AZURE-ADD-TRANSPORT-ERROR-IGNORED-SUCCESS",
 	Class:  "HARDENING",
 	Prefix: "O5/transport-error-ignored",
 	Repro:  hostile.Program{Route: 1, Occ: 1, Frame: 1},
-}, {
-	// The Graph client accepts any 2xx (azureGraphClient.do), so an addPassword reply of 201 or
-	// 206 with the valid body is used as the new secret though the exchange was not a whole 200.
-	// Graph answers 200. Found by the 90s CI run (a 206); the same class as
-	// HK-GCPSA-CREATE-NON200-ACCEPTED. Reach: a hostile endpoint or proxy only. HARDENING.
-	ID:     "HK-AZURE-ADD-NON200-ACCEPTED",
-	Class:  "HARDENING",
-	Prefix: "O5/incomplete",
-	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 2}, // scenario 0: addPassword answers 201 with the valid body
 }}
 
 func azureListBody(scenario int) string {
@@ -197,6 +311,12 @@ func azureListBody(scenario int) string {
 }
 
 func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostile.Known) *hostile.Harness {
+	return runAzureAppRotateHostileWrapped(scenario, prog, known, nil)
+}
+
+// runAzureAppRotateHostileWrapped runs the target with the executor's Graph client passed
+// through wrap (nil: unchanged); the mutant self-test uses it to plant ordering defects.
+func runAzureAppRotateHostileWrapped(scenario int, prog hostile.Program, known []hostile.Known, wrap func(azureGraphAPI) azureGraphAPI) *hostile.Harness {
 	log := &rotOpLog{}
 	app := "/v1.0/applications/" + azureHostileApp
 	js := func(s string) hostile.Resp { return hostile.Resp{Status: 200, CT: "application/json", Body: []byte(s)} }
@@ -215,13 +335,13 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 				return hostile.Resp{Status: 204}
 			}},
 		},
-		Program: prog, TLS: true, Retries: true, RequestCeiling: 20,
+		Program: prog, TLS: true, Retries: true, RequestCeiling: 20, CallTimeout: rotationCallTimeout(prog),
 		Credentials: []string{hostileGraphBearer}, Known: known,
 	})
 	u, _ := url.Parse(h.URL())
 	e := NewAzureAppSecretExecutor("azure", []string{"00000000-"})
 	e.newClient = func(context.Context) (azureGraphAPI, error) {
-		return &azureGraphClient{
+		var c azureGraphAPI = &azureGraphClient{
 			tokenSource: hostileTokenSource{},
 			http: &http.Client{
 				Timeout:       azureHTTPTimeout,
@@ -229,7 +349,11 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 				Transport: &azureOpTransport{log: log, base: retarget{to: u, base: &http.Transport{
 					TLSClientConfig: &tls.Config{RootCAs: h.CertPool(), MinVersion: tls.VersionTLS12}}}},
 			},
-		}, nil
+		}
+		if wrap != nil {
+			c = wrap(c)
+		}
+		return c, nil
 	}
 
 	var got string
@@ -250,11 +374,19 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 	for _, id := range ids {
 		listed[id] = true
 	}
+	added := false
 	for _, op := range ops {
+		if op.kind == "create" {
+			added = true
+		}
 		if op.kind != "delete" {
 			continue
 		}
 		switch {
+		case !added:
+			h.Violate("O5/remove-before-add: removePassword before any addPassword request")
+		case op.target == azureHostileNewKey || (newID != "" && op.target == newID):
+			h.Violate("O5/remove-new-key: the freshly added secret was removed")
 		case !addDelivered && lastSeenAddWhole(h):
 			h.Violate("O5/remove-on-undelivered-add: removePassword after an addPassword reply whose content carried the secret but whose exchange was not a whole 200 (transport/framing/gzip error ignored)")
 		case !addDelivered && !hostile.HasDuplicateKeys(addBody):
@@ -264,8 +396,6 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 			h.Violate("O5/remove-on-undelivered-list: removePassword on a list reply whose content named the keyId but whose exchange was not a whole 200 (transport/framing/gzip error ignored)")
 		case !listOK || !idsOK || !listed[op.target]:
 			h.Violate("O5/remove-unlisted: removePassword of a keyId no fully delivered 200 list names (list delivered=%v decoded=%v)", listOK, idsOK)
-		case op.target == newID || op.target == azureHostileNewKey:
-			h.Violate("O5/remove-new-key: the freshly added secret was removed")
 		}
 	}
 	if scenario == 1 {

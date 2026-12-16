@@ -36,6 +36,12 @@ import (
 
 const n4ContainersOptInEnvVar = "KEYORIX_E2E_CONTAINERS"
 
+// fidelityNoMFAReason is the explicit harness opt-out from the shipped
+// security.require_mfa default (ADR-112). This package drives the API and CLI with one
+// plain-password admin session and measures migration fidelity, not login; MFA enrolment
+// is driven by journeys 18/19 (scripts/e2e/journeys).
+const fidelityNoMFAReason = "migration fidelity harness drives the API with one plain-password admin session; MFA enrolment is driven by journeys 18/19"
+
 // defaultSeedSize is the PR-CI-sized smoke run: enough to exercise every
 // fixed fixture plus a small bulk batch, in seconds rather than minutes. The
 // nightly job overrides via $MIG1_SEED_SIZE=5000 to prove the "5k+ secrets"
@@ -85,7 +91,7 @@ func TestFidelity_VaultMigration(t *testing.T) {
 
 	// ── Mount "secret" (default KV v2 mount): the full fixed fixture + bulk batch ──
 	t.Run("secret_mount", func(t *testing.T) {
-		s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite"})
+		s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite", NoMFAReason: fidelityNoMFAReason})
 		t.Cleanup(s.Close)
 		adminToken := adminLogin(t, s, "smoketestadmin", harness.BootstrapAdminPassword)
 		aEnv := adminEnv(s, adminToken)
@@ -151,15 +157,16 @@ func TestFidelity_VaultMigration(t *testing.T) {
 			t.Errorf("expected a reported skip mentioning 'destroyed' for versioned/destroyed-latest; report:\n%s", report)
 		}
 
-		// ── Dimension: empty-string value -- FINDING CANDIDATE, see docs/specs ──
-		// readLeaf drops an empty "value" field silently (vaultsource.go's `val != ""`
-		// guard) -- neither imported NOR reported as a skip, unlike every other
-		// not-imported case this harness checks above. This assertion documents the
-		// current (gap) behavior rather than assuming it; if a future fix starts
-		// reporting it as a skip, update this assertion, don't just delete it.
+		// ── Dimension: empty-string value -- not imported, reported as a skip (#2543) ──
+		// vaultsource.Walk reports an empty "value" field as a skip
+		// (TestWalk_EmptyValuesAreReportedAsSkips); the log line below is the first
+		// end-to-end sight of that against a real Vault. It stays a log, not an
+		// assertion, until a containers run has shown it at least once.
 		assertNoSecretNamed(t, s, adminToken, projID, envID, wantName("values/empty-value", ""))
 		if reportMentionsPath(report, "values/empty-value") {
-			t.Logf("NOTE: values/empty-value now appears in the report -- the empty-value silent-drop gap documented in docs/specs/vault-migration-fidelity.md may have been fixed; re-check that spec's dimension 1 note")
+			t.Logf("values/empty-value appears in the report (expected since #2543): promote this to reportHasSkipContaining(report, \"values/empty-value\", \"empty value\")")
+		} else {
+			t.Logf("values/empty-value is NOT in the report: the #2543 skip is not reaching the report, re-check docs/specs/vault-migration-fidelity.md dimension 1")
 		}
 
 		// ── Dimension: large value near Keyorix's actual limit, byte-for-byte ──
@@ -257,7 +264,7 @@ func TestFidelity_VaultMigration(t *testing.T) {
 
 	// ── Mount "kv1-legacy" (KV v1, no version concept) ──
 	t.Run("kv1_mount", func(t *testing.T) {
-		s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite"})
+		s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite", NoMFAReason: fidelityNoMFAReason})
 		t.Cleanup(s.Close)
 		adminToken := adminLogin(t, s, "smoketestadmin", harness.BootstrapAdminPassword)
 		aEnv := adminEnv(s, adminToken)
@@ -281,7 +288,7 @@ func TestFidelity_VaultMigration(t *testing.T) {
 
 	// ── Mount "team-b" (second KV v2 mount) ──
 	t.Run("team_b_mount", func(t *testing.T) {
-		s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite"})
+		s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite", NoMFAReason: fidelityNoMFAReason})
 		t.Cleanup(s.Close)
 		adminToken := adminLogin(t, s, "smoketestadmin", harness.BootstrapAdminPassword)
 		aEnv := adminEnv(s, adminToken)

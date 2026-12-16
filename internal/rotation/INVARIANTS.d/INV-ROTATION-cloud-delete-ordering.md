@@ -5,8 +5,10 @@
   removed; GCP evicts at the cap ONLY a named Disabled key (GCP-EVICT-1, issue #5630); with every key enabled, or no named disabled key, it refuses with a plain retryable error before any delete or create, and never calls DeleteKey("") on the eviction path. Guard: `internal/rotation`
   `FuzzGCPServiceAccountRotateHostileIAM` and `FuzzAzureAppRotateHostileGraph`
   (status/framing/encoding/truncation/fault and JSON field-level programs against a loopback
-  backend that logs request order; pristine control per scenario). **Not covered / open**: a create that fails after the disabled-key eviction leaves
-  the account one (disabled) key short with a plain error, and the post-create cleanup still
+  backend that logs request order; pristine control per scenario), with the ordering oracles
+  proved red by planted mutants in `TestAzureHostileOraclesCatchMutants` and
+  `TestGCPSAHostileOraclesCatchMutants`. **Not covered / open**: a create that fails after the disabled-key eviction leaves
+  the account one (disabled) key short with a plain error (no `PartialRotationError`), and the post-create cleanup still
   passes a nameless listed key to DeleteKey("") (`HK-GCPSA-DELETE-EMPTY-NAME`); reordering so
   the new credential is stored before priors are deleted is issue #5617. Eviction proof:
   `TestGCPSA_AtCap_AllEnabled_RefusedWithoutDeleting`, `TestGCPSA_AtCap_EmptyNames_NeverDeletesEmptyName`
