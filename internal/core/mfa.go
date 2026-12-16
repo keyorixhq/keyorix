@@ -643,7 +643,12 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	}
 	if totpShaped {
 		if secret, err := c.loadTOTPSecret(ctx, ch.UserID); err != nil {
-			storageErr = err
+			// #5651: a definitive "no secret row" (the account disabled MFA after the
+			// challenge was issued) is a confirmed negative, not a storage fault: it
+			// answers the same 401 as a wrong code. Any other error stays pre-verdict.
+			if !isPositiveNotFound(err) {
+				storageErr = err
+			}
 		} else if step, ok := c.validateTOTPStep(secret, code); ok {
 			codeMatched = true
 			// #3048: the code matched. Mark the verdict BEFORE the anti-replay
@@ -1273,6 +1278,16 @@ func generateRecoveryCodes(n int) (codes, hashes []string, err error) {
 }
 
 // normalizeRecoveryCode makes entry forgiving: upper-cased, dash/space-stripped.
+// The upper-casing is ASCII-only (#5650): strings.ToUpper folds U+017F (long s)
+// and similar characters onto ASCII letters, so a code typed with one would
+// verify as the stored code.
 func normalizeRecoveryCode(code string) string {
-	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(code)))
+	code = strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(code))
+	b := []byte(code)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - ('a' - 'A')
+		}
+	}
+	return string(b)
 }

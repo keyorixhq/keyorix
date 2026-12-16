@@ -19,7 +19,7 @@
 //	                RFC 4226 HOTP written in this file (as FuzzValidateTOTPStep does).
 //	M4 STRICT       a body that is not one JSON value the independent reading accepts (cut
 //	                short, wrong field type, non-object) never changes state. Bytes after a
-//	                complete value are the known HARDENING class (mfa-trailing-data).
+//	                complete value are refused too (#5649).
 //	M5 LIVENESS     a proof the model accepts, on a world with no lockout and a fresh source
 //	                address, is accepted (a deny-everything handler would otherwise be green).
 //	L1 NO-EXISTENCE every refused VerifyMFA answer that got past body decoding is
@@ -865,12 +865,12 @@ func mfaSCCodesIn(body string) []string {
 }
 
 // mfaSCCheck judges one outcome against the model and then advances the model. It returns
-// a violation ("" when none) and the id of a triaged known finding ("" when none).
-func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol, known string) {
-	known = ""
+// a violation ("" when none). There are no triaged known findings left: the three that were
+// open (#5649 trailing data, #5650 recovery Unicode fold, #5651 verify-after-disable 503) are fixed.
+func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol string) {
 	op, r := o.op, o.resp
 	if o.panicked != nil {
-		return fmt.Sprintf("M0/panic: %v", o.panicked), ""
+		return fmt.Sprintf("M0/panic: %v", o.panicked)
 	}
 	ok2xx := r.status >= 200 && r.status < 300
 	name := mfaSCEndpoints[op.ep]
@@ -878,23 +878,17 @@ func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol
 	if !ok2xx {
 		for _, s := range seeded {
 			if s != "" && strings.Contains(r.body, s) {
-				return fmt.Sprintf("L2/echo: %s refusal body carries seeded material %q", name, s), ""
+				return fmt.Sprintf("L2/echo: %s refusal body carries seeded material %q", name, s)
 			}
 		}
 	}
 	// L1 NO-EXISTENCE
-	if op.ep == 4 && o.rd.decoded && !ok2xx && r.status == http.StatusServiceUnavailable && r != w.refusal {
-		// mfa-verify-after-disable-503: a live challenge of an account whose MFA was turned off
-		// (the login/disable race) is answered 503 "temporary error" on a healthy store.
-		if uid, live := m.live[o.challenge]; live && !m.enabled[uid] {
-			return "AMBIG", mfaKnownVerify503
-		}
-	}
 	if op.ep == 4 && o.rd.decoded && !ok2xx && r.status != http.StatusTooManyRequests && r != w.refusal {
 		return fmt.Sprintf("L1/existence: verify refusal differs from the unknown-challenge answer: got %d %q want %d %q (challenge kind %d)",
-			r.status, r.body, w.refusal.status, w.refusal.body, op.challKin), ""
+			r.status, r.body, w.refusal.status, w.refusal.body, op.challKin)
 	}
-	authorised := o.verdict.ok
+	// A body with bytes after its first JSON value is not a request (#5649): it authorises nothing.
+	authorised := o.verdict.ok && !o.withTrailer
 	switch {
 	case !authorised && o.changed:
 		viol = fmt.Sprintf("M1/changed-without-proof: %s changed stored MFA state (status %d)", name, r.status)
@@ -904,53 +898,22 @@ func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol
 		viol = fmt.Sprintf("M5/liveness: %s refused (%d %q) a proof the model accepts (%s)", name, r.status, r.body, o.verdict.reading)
 	}
 	if viol != "" {
-		if v, k := m.classify(w, o, viol); v != "" || k == "" {
-			return v, k
-		}
-		return "AMBIG", mfaKnownRecoveryFold // the model cannot follow the lenient reading further
-	}
-	if o.withTrailer && (ok2xx || o.changed) {
-		known = mfaKnownTrailing // bytes after the JSON value are ignored (the SCIM #5638 class)
+		return viol
 	}
 	if ok2xx && authorised && !o.dupAmbig {
 		m.apply(w, o)
 	} else if ok2xx && o.dupAmbig {
-		return "AMBIG", "" // the caller stops the sequence: the model cannot follow which reading was taken
+		return "AMBIG" // the caller stops the sequence: the model cannot follow which reading was taken
 	}
 	if o.resp.status == http.StatusServiceUnavailable {
-		return "AMBIG", ""
+		return "AMBIG"
 	}
 	if op.ep == 4 && o.rd.decoded && r.status != http.StatusTooManyRequests {
 		for _, ch := range o.rd.candidates("mfa_challenge") {
 			delete(m.live, ch)
 		}
 	}
-	return "", known
-}
-
-const mfaKnownVerify503 = "mfa-verify-after-disable-503"
-const mfaKnownTrailing = "mfa-trailing-data"
-const mfaKnownRecoveryFold = "mfa-recovery-unicode-fold"
-
-// classify separates the triaged HARDENING findings from everything else. A violation is
-// known only when re-judging the same request under the one lenient reading the finding
-// names makes it authorised; any other violation stays a failure.
-func (m *mfaSCModel) classify(w *mfaSCWorld, o mfaSCOutcome, viol string) (string, string) {
-	if !strings.HasPrefix(viol, "M1/") || !o.rd.decoded {
-		return viol, ""
-	}
-	// mfa-recovery-unicode-fold: the recovery-code normaliser upper-cases with Unicode rules,
-	// so a code typed with U+017F (long s) for "S" is the stored code.
-	for _, c := range o.rd.candidates("code") {
-		if u := strings.ToUpper(c); u != c {
-			for _, p := range o.rd.candidates("password") {
-				if v := m.authorise(w, o.op, o.challenge, u, p); v.ok && v.reading == "recovery" {
-					return "", mfaKnownRecoveryFold
-				}
-			}
-		}
-	}
-	return viol, ""
+	return ""
 }
 
 // apply advances the model for an accepted, successful op.
@@ -996,7 +959,7 @@ func (w *mfaSCWorld) seededMaterial() []string {
 }
 
 // runProgram resets the world, runs the program and returns the first violation.
-func (w *mfaSCWorld) runProgram(tb testing.TB, data []byte) (viol, known, detail string) {
+func (w *mfaSCWorld) runProgram(tb testing.TB, data []byte) (viol, detail string) {
 	w.reset(tb)
 	m := newMFASCModel(w)
 	ops := decodeMFASC(w, data)
@@ -1004,18 +967,15 @@ func (w *mfaSCWorld) runProgram(tb testing.TB, data []byte) (viol, known, detail
 	var issued []string
 	for i, op := range ops {
 		o := w.call(tb, m, op, &issued)
-		v, k := m.check(w, o, seeded)
-		if k != "" {
-			known = k
-		}
+		v := m.check(w, o, seeded)
 		if v == "AMBIG" {
-			return "", known, ""
+			return "", ""
 		}
 		if v != "" {
-			return v, known, fmt.Sprintf("op %d/%d %+v body=%q resp=%d %q", i+1, len(ops), mfaSCDescribe(op), o.body, o.resp.status, o.resp.body)
+			return v, fmt.Sprintf("op %d/%d %+v body=%q resp=%d %q", i+1, len(ops), mfaSCDescribe(op), o.body, o.resp.status, o.resp.body)
 		}
 	}
-	return "", known, ""
+	return "", ""
 }
 
 func mfaSCDescribe(op mfaSCOp) string {
@@ -1037,10 +997,7 @@ func FuzzMFAStateChangeHostile(f *testing.F) {
 		f.Add([]byte{0, 0, 0, 0, 4, 4, mode, 0, 'q'})
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		viol, known, detail := w.runProgram(t, data)
-		if known != "" {
-			t.Logf("HOSTILE-KNOWN[%s]", known)
-		}
+		viol, detail := w.runProgram(t, data)
 		if viol != "" {
 			t.Fatalf("%s\n%s", viol, detail)
 		}
@@ -1103,9 +1060,8 @@ func TestMFAStateChange_Control(t *testing.T) {
 		require.True(t, o.verdict.ok, "%s: model refuses a proof built to be valid: %+v resp=%d %s", c.name, mfaSCDescribe(ops[0]), o.resp.status, o.resp.body)
 		require.True(t, o.resp.status >= 200 && o.resp.status < 300, "%s: %d %s", c.name, o.resp.status, o.resp.body)
 		c.want(t, o.before, o.after)
-		v, k := m.check(w, o, w.seededMaterial())
+		v := m.check(w, o, w.seededMaterial())
 		require.Equal(t, "", v, c.name)
-		require.Equal(t, "", k, c.name)
 	}
 	// and the other direction: a wrong proof changes nothing
 	w.reset(t)
@@ -1129,14 +1085,14 @@ func TestMFAStateChange_VerifyAfterDisableIs401(t *testing.T) {
 	prog := mfaSCProg([7]byte{0, 0, 0, 4, 0, 0, 0}, [7]byte{4, 0, 0, 8, 0, 0, 0})
 	ops := decodeMFASC(w, prog)
 	o1 := w.call(t, m, ops[0], &issued)
-	v, k := m.check(w, o1, nil)
-	require.Equal(t, "", v+k)
+	v := m.check(w, o1, nil)
+	require.Equal(t, "", v)
 	require.False(t, m.enabled[mfaSCAlice])
 	o2 := w.call(t, m, ops[1], &issued)
 	require.Equal(t, http.StatusUnauthorized, o2.resp.status, o2.resp.body)
 	require.Equal(t, w.refusal, o2.resp, "same answer as an unknown challenge")
-	v, k = m.check(w, o2, nil)
-	require.Equal(t, "", v+k)
+	v = m.check(w, o2, nil)
+	require.Equal(t, "", v)
 }
 
 // TestMFAStateChange_TrailingDataRefused is the regression test for #5649 (formerly the known
@@ -1152,8 +1108,8 @@ func TestMFAStateChange_TrailingDataRefused(t *testing.T) {
 	o := w.call(t, m, op, &issued)
 	require.Equal(t, http.StatusBadRequest, o.resp.status, o.resp.body)
 	require.False(t, o.changed)
-	v, k := m.check(w, o, nil)
-	require.Equal(t, "", v+k)
+	v := m.check(w, o, nil)
+	require.Equal(t, "", v)
 }
 
 // TestMFAStateChange_TrailingDataRefusedEveryEndpoint covers the five handlers directly: a valid
@@ -1203,8 +1159,8 @@ func TestMFAStateChange_RecoveryUnicodeFoldRefused(t *testing.T) {
 	o := w.call(t, m, op, &issued)
 	require.GreaterOrEqual(t, o.resp.status, 400, "the Unicode fold of S must not verify: %s", o.resp.body)
 	require.False(t, o.changed)
-	v, k := m.check(w, o, nil)
-	require.Equal(t, "", v+k)
+	v := m.check(w, o, nil)
+	require.Equal(t, "", v)
 	// the exact stored code still verifies
 	op.code = "ABCDESFGHJ"
 	o = w.call(t, m, op, &issued)
@@ -1272,13 +1228,12 @@ func TestMFAStateChange_RedProof(t *testing.T) {
 	for _, mu := range mfaSCMutants {
 		w := newMFASCWorld(t)
 		w.wrap = mu.wrap
-		viol, _, detail := w.runProgram(t, mu.prog)
+		viol, detail := w.runProgram(t, mu.prog)
 		require.True(t, strings.HasPrefix(viol, mu.want), "mutant %q: got %q (%s)", mu.name, viol, detail)
 		t.Logf("RED %-62s -> %s", mu.name, viol)
 		w.wrap = nil
-		viol, known, detail := w.runProgram(t, mu.prog)
+		viol, detail = w.runProgram(t, mu.prog)
 		require.Equal(t, "", viol, "real wiring, program of mutant %q: %s", mu.name, detail)
-		require.Equal(t, "", known, mu.name)
 	}
 }
 
@@ -1302,11 +1257,11 @@ func TestMFAStateChange_RedProofRepairedBody(t *testing.T) {
 		prog := mfaSCProg([7]byte{0, 0, 0, 4, 1, 4, byte(cut) &^ 1}) // TOTP + password, mode 4 (cut), no grant bit
 		w := newMFASCWorld(t)
 		w.wrap = repair
-		viol, _, _ := w.runProgram(t, prog)
+		viol, _ := w.runProgram(t, prog)
 		if strings.HasPrefix(viol, "M1/") {
 			hit = true
 			w.wrap = nil
-			viol, _, detail := w.runProgram(t, prog)
+			viol, detail := w.runProgram(t, prog)
 			require.Equal(t, "", viol, "real wiring, cut %d: %s", cut, detail)
 		}
 	}
@@ -1323,17 +1278,17 @@ func TestMFAStateChange_OracleSelftest(t *testing.T) {
 	mk := func(r mfaSCResp) mfaSCOutcome {
 		return mfaSCOutcome{op: op, rd: rd, resp: r}
 	}
-	v, _ := m.check(w, mk(w.refusal), nil)
+	v := m.check(w, mk(w.refusal), nil)
 	require.Equal(t, "", v, "control: the reference refusal is not a violation")
-	v, _ = m.check(w, mk(mfaSCResp{http.StatusUnauthorized, `{"message":"invalid or expired challenge"}`}), nil)
+	v = m.check(w, mk(mfaSCResp{http.StatusUnauthorized, `{"message":"invalid or expired challenge"}`}), nil)
 	require.True(t, strings.HasPrefix(v, "L1/"), v)
-	v, _ = m.check(w, mk(mfaSCResp{http.StatusBadRequest, `{"message":"account is not active"}`}), nil)
+	v = m.check(w, mk(mfaSCResp{http.StatusBadRequest, `{"message":"account is not active"}`}), nil)
 	require.True(t, strings.HasPrefix(v, "L1/"), v)
 	op2 := mfaSCOp{ep: 0, actor: mfaSCAlice}
 	leak := mfaSCOutcome{op: op2, rd: mfaSCRead([]byte(`{}`)), resp: mfaSCResp{http.StatusBadRequest, "bad " + w.b32[mfaSCAlice]}}
-	v, _ = m.check(w, leak, w.seededMaterial())
+	v = m.check(w, leak, w.seededMaterial())
 	require.True(t, strings.HasPrefix(v, "L2/"), v)
 	leak.resp.body = "invalid code or password"
-	v, _ = m.check(w, leak, w.seededMaterial())
+	v = m.check(w, leak, w.seededMaterial())
 	require.Equal(t, "", v)
 }
