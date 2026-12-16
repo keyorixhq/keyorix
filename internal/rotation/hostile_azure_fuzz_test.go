@@ -127,6 +127,61 @@ func strictAzureAdd(b []byte) (secret, keyID string, ok bool) {
 	return secret, keyID, true
 }
 
+// azureListOversized: the last list reply the endpoint delivered held more than ten credentials.
+func azureListOversized(h *hostile.Harness) bool {
+	recs := h.Served("list")
+	if len(recs) == 0 {
+		return false
+	}
+	var r struct {
+		Creds []json.RawMessage `json:"passwordCredentials"`
+	}
+	return json.Unmarshal(recs[len(recs)-1].Seen, &r) == nil && len(r.Creds) > 10
+}
+
+// azureAddReadsDifferently: a case-folding read (encoding/json, as the Graph client decodes) of
+// the last addPassword reply finds a secretText the strict (exact-case) decoder does not.
+func azureAddReadsDifferently(h *hostile.Harness) bool {
+	recs := h.Served("add")
+	if len(recs) == 0 {
+		return false
+	}
+	seen := recs[len(recs)-1].Seen
+	var r struct {
+		SecretText string `json:"secretText"`
+	}
+	if json.Unmarshal(seen, &r) != nil || r.SecretText == "" {
+		return false
+	}
+	_, _, ok := strictAzureAdd(seen)
+	return !ok
+}
+
+// azureListReadsDifferently: a case-folding read of the last list reply names a keyId the
+// strict (exact-case) decoder does not.
+func azureListReadsDifferently(h *hostile.Harness) bool {
+	recs := h.Served("list")
+	if len(recs) == 0 {
+		return false
+	}
+	seen := recs[len(recs)-1].Seen
+	var r struct {
+		Creds []struct {
+			KeyID string `json:"keyId"`
+		} `json:"passwordCredentials"`
+	}
+	if json.Unmarshal(seen, &r) != nil {
+		return false
+	}
+	strict, _ := strictAzureList(seen)
+	for _, c := range r.Creds {
+		if c.KeyID != "" && !slices.Contains(strict, c.KeyID) {
+			return true
+		}
+	}
+	return false
+}
+
 // lastSeenNames reports whether the content the last list exchange delivered (whole or not)
 // decodes under the strict decoder and names id.
 func lastSeenNames(h *hostile.Harness, id string) bool {
@@ -168,6 +223,57 @@ var azureKnown = []hostile.Known{{
 	Class:  "HARDENING",
 	Prefix: "O5/remove-on-undelivered-add",
 	Repro:  hostile.Program{Route: 1, Occ: 1, Frame: 1}, // scenario 0: addPassword reply longer-declared than sent
+}, {
+	// The Graph client takes any 2xx on addPassword (here 206) with a valid secretText
+	// document as the new secret and the rotation reports success. Graph answers 200.
+	// Reach: a hostile endpoint or proxy only. HARDENING.
+	ID:     "HK-AZURE-ADD-NON200-ACCEPTED",
+	Class:  "HARDENING",
+	Prefix: "O5/incomplete",
+	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 5}, // scenario 0: addPassword answers 206 with the valid body
+}, {
+	// The Graph client decodes with encoding/json, which matches member names
+	// case-insensitively: {"SECRETTEXT":"..."} is read as the new secret and the prior secrets
+	// are removed, while the strict (exact-case) decoder of this target sees no secret.
+	// Graph sends the documented case. Reach: hostile endpoint or proxy only. HARDENING.
+	ID:     "HK-AZURE-ADD-FOLDS-CASE",
+	Class:  "HARDENING",
+	Prefix: "O5/remove-before-add-delivered",
+	When:   azureAddReadsDifferently,
+	Repro:  hostile.Program{Route: 1, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 49, B: 0}}}, // scenario 0: addPassword member sent upper-cased
+}, {
+	ID:     "HK-AZURE-ADD-FOLDS-CASE-VALUE",
+	Class:  "HARDENING",
+	Prefix: "O5/value",
+	When:   azureAddReadsDifferently,
+	Repro:  hostile.Program{Route: 1, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 49, B: 0}}},
+}, {
+	// The same case folding on the list reply: {"KEYID":"..."} names a secret to remove.
+	ID:     "HK-AZURE-LIST-FOLDS-CASE",
+	Class:  "HARDENING",
+	Prefix: "O5/remove-unlisted",
+	When:   azureListReadsDifferently,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 3, B: 0}}}, // scenario 0: the credential's keyId member sent upper-cased
+}, {
+	// The executor removes every prior secret the list names and does not bound the list: a
+	// hostile endpoint that inflates it makes the executor issue one removePassword per entry
+	// (103 requests for one call, ceiling 20). Linear in the list the endpoint chose, not a
+	// retry loop; applies only when the delivered list held more than ten credentials, so a
+	// retry loop on a normal list still fails O8. Reach: hostile endpoint or proxy only.
+	ID:     "HK-AZURE-OVERSIZED-LIST-REMOVES-ALL",
+	Class:  "HARDENING",
+	Prefix: "O8 UNBOUNDED-RETRIES",
+	When:   azureListOversized,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 67, A: 56, B: 0}}}, // scenario 0: the list inflated
+}, {
+	// The same oversized list seen from the allocation bound: the executor handles every entry
+	// (one removePassword each), so a multi-megabyte list the endpoint chose costs hundreds of
+	// megabytes. Linear in the list; same condition as HK-AZURE-OVERSIZED-LIST-REMOVES-ALL.
+	ID:     "HK-AZURE-OVERSIZED-LIST-ALLOCATES",
+	Class:  "HARDENING",
+	Prefix: "O4 BOUNDED-WORK",
+	When:   azureListOversized,
+	Repro:  hostile.Program{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 22, A: 56, B: 50}}}, // scenario 0: the list inflated to several megabytes
 }, {
 	ID:     "HK-AZURE-ADD-TRANSPORT-ERROR-IGNORED-SUCCESS",
 	Class:  "HARDENING",
