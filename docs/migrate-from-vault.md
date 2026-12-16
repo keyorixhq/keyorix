@@ -5,6 +5,115 @@ public REST API. It is a separate tool and binary from the `keyorix` CLI — see
 `docs/design-keyorix-migrate.md` for why. This guide walks through a typical
 one-time migration of an existing, possibly orphaned Vault install.
 
+## The shortest path: assess, dry run, migrate one project, verify
+
+Every run is a **dry run** until you pass `--apply`. One run moves one Vault path into one
+Keyorix project and environment; repeat it for the next. Read
+[what moves and what does not](demo/vault-migration.md) (evidence:
+[specs/vault-migration-fidelity.md](specs/vault-migration-fidelity.md)) before you plan a
+cutover: only the latest version of each secret moves, and Vault's access model gets a
+reviewed proposal, not an automatic copy.
+
+**Before you start** you need a running Keyorix server and a login: steps 1 to 4 of
+[getting-started.md](getting-started.md) (stop before the first secret if you like). The
+commands below run from that directory.
+
+**1. Get `keyorix-migrate`** (macOS on Apple silicon shown; for another platform change `P`
+as in [getting-started.md](getting-started.md); on Linux use `sha256sum -c --ignore-missing`):
+
+```bash
+P=darwin_arm64
+BASE=https://github.com/keyorixhq/keyorix/releases/latest/download
+curl -fsSLO $BASE/keyorix-migrate_$P
+curl -fsSLO $BASE/checksums.txt
+shasum -a 256 -c --ignore-missing checksums.txt   # must say OK
+mv keyorix-migrate_$P keyorix-migrate && chmod +x keyorix-migrate
+```
+
+**2. Assess (optional, read-only).** `scan` writes a health report on your Vault (version,
+seal, audit devices, policy sprawl, and what this tool can and cannot import). It only sends
+`GET` and `LIST` requests and never reads secret values
+([vault-health-scan.md](vault-health-scan.md)). Put a read-only Vault token in `vault.token`
+(0600, made with an editor so it stays out of your shell history):
+
+```bash
+./keyorix-migrate vault scan --addr https://vault.example.com:8200 --token-file ./vault.token --output vault-scan
+```
+
+It writes `vault-scan.md`, `vault-scan.json` and `vault-scan.html`.
+
+**3. Pick the target and mint a token.** Find the project and environment IDs, then create a
+token that can only touch that one environment. It needs **both** `secrets.read` and
+`secrets.write`: the tool looks up each name before it writes, and with `secrets.write`
+alone every item fails with `look up secret failed: Insufficient permissions (HTTP 403)`.
+
+```bash
+./keyorix project list
+./keyorix project environments 1
+./keyorix pat create --name vault-migration --project-id 1 --environment-id 1 --scope secrets.read --scope secrets.write --expires 2026-12-31
+```
+
+The token is shown once. Save it to `keyorix.token` (0600) with an editor, not on a command
+line.
+
+**4. Dry run.** Nothing is written:
+
+```bash
+SSL_CERT_FILE=$PWD/certs/server.crt ./keyorix-migrate vault \
+  --server https://localhost:8080 --token-file ./keyorix.token \
+  --project 1 --environment 1 \
+  --vault-addr https://vault.example.com:8200 --vault-token-file ./vault.token \
+  --vault-mount secret --vault-path payments
+```
+
+Read the plan (`create`, `update`, `skip`, `conflict`) and the summary line: it must say
+`0 error`. A dry run exits 0 even when items error, so the summary line, not the exit code,
+tells you. `SSL_CERT_FILE` is only for a Keyorix server that uses the self-signed certificate
+from `admin init`: `keyorix-migrate` has no CA flag for the Keyorix side and does not read
+`KEYORIX_CA_FILE`. Leave it out when the server has a certificate your system trusts. For a
+Vault behind a private CA add `--vault-cacert <pem>`.
+
+**5. Migrate.** Same command, plus `--apply` and a report:
+
+```bash
+SSL_CERT_FILE=$PWD/certs/server.crt ./keyorix-migrate vault \
+  --server https://localhost:8080 --token-file ./keyorix.token \
+  --project 1 --environment 1 \
+  --vault-addr https://vault.example.com:8200 --vault-token-file ./vault.token \
+  --vault-mount secret --vault-path payments --apply --report ./migration-report.json
+```
+
+Re-running is safe: items already imported and unchanged are skipped.
+
+**6. Verify.** The report lists every item and its outcome and never a value. Then read a
+secret back and compare it with Vault. A multi-field Vault secret becomes one Keyorix secret per
+field, named `<path>-<field>` with `/` turned into `-`:
+
+```bash
+./keyorix secret list
+./keyorix secret get --name payments-db-password --show-value
+```
+
+**7. Revoke the migration token** (`pat list` shows its ID):
+
+```bash
+./keyorix pat list
+./keyorix pat revoke <id>
+```
+
+**Access policies and roles** (AppRole, Kubernetes auth, policies) are a separate, reviewed
+step: `keyorix-migrate vault plan-access`, read the report, then `apply-access`. See
+[demo/vault-migration.md](demo/vault-migration.md) and the sections below.
+
+**What was run for this page.** On 2026-12-16, macOS on Apple silicon, release v0.97.0:
+`scan`, the dry run, `--apply`, the report and the read-back ran against a local stand-in for
+Vault's KV API (`scripts/demo/fakevault`, three fixture secrets), not a real Vault. The
+`--vault-token-file` and `--vault-cacert` forms, `pat revoke`, `plan-access` and `apply-access`
+were checked against `--help` only. The access mapping against a real OpenBao is recorded under
+"Recorded results" below.
+
+## Reference
+
 **Not sure yet whether — or how badly — you need to migrate?**
 [`keyorix-migrate vault scan`](vault-health-scan.md) is a free, strictly
 read-only health check for your existing Vault install (same binary, no
@@ -72,6 +181,11 @@ keep it (see step 3). `--project-id`/`--environment-id` confine the token to
 exactly the project/environment you're migrating into; `--scope secrets.write`
 means it can't do anything else with your account, even if it leaked.
 
+> **Note (walked 2026-12-16, v0.97.0):** the look-up that runs before each write needs
+> `secrets.read` as well. With `secrets.write` alone every item fails with
+> `look up secret failed: Insufficient permissions (HTTP 403)`. Add `--scope secrets.read`
+> as in [the shortest path](#the-shortest-path-assess-dry-run-migrate-one-project-verify).
+
 `keyorix-migrate` checks this token before doing anything — before even
 printing the dry-run plan, and again right before `--apply` executes — and
 refuses to proceed if it's revoked, expiring within the next hour, or scoped
@@ -111,7 +225,7 @@ keyorix-migrate vault \
   --project 7 --environment 3 \
   --vault-addr https://vault.example.com:8200 \
   --vault-mount secret \
-  --vault-path team-a
+  --vault-path payments
 ```
 
 This prints a plan: every Vault path found, what Keyorix secret name it maps
@@ -134,7 +248,7 @@ keyorix-migrate vault \
   --project 7 --environment 3 \
   --vault-addr https://vault.example.com:8200 \
   --vault-mount secret \
-  --vault-path team-a \
+  --vault-path payments \
   --apply \
   --report ./migration-report.json
 ```

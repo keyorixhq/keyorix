@@ -3,6 +3,9 @@
 A straight answer, verified against a real migration run — not a sales claim. Full
 methodology and evidence: `docs/specs/vault-migration-fidelity.md`.
 
+To run a migration, start with the shortest path at the top of
+[../migrate-from-vault.md](../migrate-from-vault.md): assess, dry run, migrate one project, verify.
+
 ## Moves cleanly
 
 | What | How |
