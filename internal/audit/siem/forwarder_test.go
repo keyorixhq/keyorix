@@ -63,6 +63,16 @@ func newCaptureServer(t *testing.T, status int) (*httptest.Server, *capture) {
 		c.hits++
 		c.mu.Unlock()
 		w.WriteHeader(status)
+		// Answer a 2xx with the provider's documented success body
+		// (INV-SIEM-spool-drop-needs-ack): Splunk HEC and Datadog are told apart by auth header.
+		if status/100 == 2 {
+			switch {
+			case strings.HasPrefix(r.Header.Get("Authorization"), "Splunk "):
+				_, _ = w.Write([]byte(`{"text":"Success","code":0}`))
+			case r.Header.Get("DD-API-KEY") != "":
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv, c
