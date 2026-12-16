@@ -1,0 +1,1 @@
+k8s-revoke-404-needs-notfound-status	./internal/dynamic	TestK8sHostileRevoke404	default-ci	pending	5597	Kubernetes Secret DELETE: a bare 404 no longer marks the lease revoked; only a Status object with reason NotFound counts as already gone
