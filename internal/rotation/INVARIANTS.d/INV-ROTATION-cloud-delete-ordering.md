@@ -5,10 +5,12 @@
   removed; GCP evicts at the cap, choosing a Disabled key first. Guard: `internal/rotation`
   `FuzzGCPServiceAccountRotateHostileIAM` and `FuzzAzureAppRotateHostileGraph`
   (status/framing/encoding/truncation/fault and JSON field-level programs against a loopback
-  backend that logs request order; pristine control per scenario). **Not covered / open**: the
+  backend that logs request order; pristine control per scenario), with the ordering oracles
+  proved red by planted mutants in `TestAzureHostileOraclesCatchMutants` and
+  `TestGCPSAHostileOraclesCatchMutants`. **Not covered / open**: the
   GCP executor still evicts the oldest ENABLED key when all ten are enabled
   (`HK-GCPSA-AT-CAP-EVICTS-ENABLED`, reproducer `TestGCPSAHostileKnownFindingsReproduce`;
-  UNGUARDED against the owner's refuse-at-cap rule, TODO-ISSUE), and a create that fails after an
+  UNGUARDED against a refuse-at-cap rule, open for GCP in #5606), and a create that fails after an
   eviction leaves the account one key short with a plain error (no `PartialRotationError`). The
   other `HK-*` entries in the two targets are low-severity hardening (SDK/client accepts a 2xx
   other than 200 or ignores a transport error after a whole JSON document, then deletes the keys

@@ -16,8 +16,9 @@ package rotation
 // that answers 400 as Graph does at the cap, 2 no prior secret, 3 three prior secrets.
 //
 // Oracles beyond O1-O9:
-//   - REMOVE-AFTER-ADD: no removePassword before an addPassword request whose reply was a
-//     whole 200 carrying a non-empty secretText.
+//   - REMOVE-AFTER-ADD: no removePassword before the addPassword request (order, from the
+//     request log), and none unless that request's reply was a whole 200 carrying a non-empty
+//     secretText.
 //   - REMOVE-LISTED: every removed keyId is named by the last delivered (whole 200) list.
 //   - REMOVE-NEW: the keyId addPassword returned is never removed.
 //   - SUCCESS: a nil error needs a delivered addPassword whose secretText equals the returned
@@ -204,6 +205,15 @@ func lastSeenAddWhole(h *hostile.Harness) bool {
 	return ok
 }
 
+// lastAddStatus is the status line of the last addPassword exchange (0 when none).
+func lastAddStatus(h *hostile.Harness) int {
+	recs := h.Served("add")
+	if len(recs) == 0 {
+		return 0
+	}
+	return recs[len(recs)-1].Status
+}
+
 // azureKnown: the Graph client decodes the list with json.Decoder.Decode and never reads
 // the body to its end, so a gzip trailer / checksum error after the whole JSON document is
 // not seen and the secrets the document names are removed (the same class as the
@@ -219,10 +229,20 @@ var azureKnown = []hostile.Known{{
 	// and never sees the transport error after it (declared length longer than sent, corrupt
 	// gzip trailer), so the rotation reports success and removes the prior secrets. The new
 	// secret in hand is the one the content carried. HARDENING.
+	// Only a 200: an HTTP error on addPassword followed by a removePassword is not this finding.
 	ID:     "HK-AZURE-ADD-TRANSPORT-ERROR-IGNORED",
 	Class:  "HARDENING",
 	Prefix: "O5/remove-on-undelivered-add",
+	When:   func(h *hostile.Harness) bool { return lastAddStatus(h) == 200 },
 	Repro:  hostile.Program{Route: 1, Occ: 1, Frame: 1}, // scenario 0: addPassword reply longer-declared than sent
+}, {
+	// HK-AZURE-ADD-NON200-ACCEPTED seen from the remove oracle: after the 206 the prior
+	// secrets are removed. Only a 2xx other than 200; an error status stays reported.
+	ID:     "HK-AZURE-ADD-NON200-ACCEPTED-REMOVES",
+	Class:  "HARDENING",
+	Prefix: "O5/remove-on-undelivered-add",
+	When:   func(h *hostile.Harness) bool { s := lastAddStatus(h); return s > 200 && s < 300 },
+	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 5}, // scenario 0: addPassword answers 206 with the valid body
 }, {
 	// The Graph client takes any 2xx on addPassword (here 206) with a valid secretText
 	// document as the new secret and the rotation reports success. Graph answers 200.
@@ -291,6 +311,12 @@ func azureListBody(scenario int) string {
 }
 
 func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostile.Known) *hostile.Harness {
+	return runAzureAppRotateHostileWrapped(scenario, prog, known, nil)
+}
+
+// runAzureAppRotateHostileWrapped runs the target with the executor's Graph client passed
+// through wrap (nil: unchanged); the mutant self-test uses it to plant ordering defects.
+func runAzureAppRotateHostileWrapped(scenario int, prog hostile.Program, known []hostile.Known, wrap func(azureGraphAPI) azureGraphAPI) *hostile.Harness {
 	log := &rotOpLog{}
 	app := "/v1.0/applications/" + azureHostileApp
 	js := func(s string) hostile.Resp { return hostile.Resp{Status: 200, CT: "application/json", Body: []byte(s)} }
@@ -315,7 +341,7 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 	u, _ := url.Parse(h.URL())
 	e := NewAzureAppSecretExecutor("azure", []string{"00000000-"})
 	e.newClient = func(context.Context) (azureGraphAPI, error) {
-		return &azureGraphClient{
+		var c azureGraphAPI = &azureGraphClient{
 			tokenSource: hostileTokenSource{},
 			http: &http.Client{
 				Timeout:       azureHTTPTimeout,
@@ -323,7 +349,11 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 				Transport: &azureOpTransport{log: log, base: retarget{to: u, base: &http.Transport{
 					TLSClientConfig: &tls.Config{RootCAs: h.CertPool(), MinVersion: tls.VersionTLS12}}}},
 			},
-		}, nil
+		}
+		if wrap != nil {
+			c = wrap(c)
+		}
+		return c, nil
 	}
 
 	var got string
@@ -344,11 +374,19 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 	for _, id := range ids {
 		listed[id] = true
 	}
+	added := false
 	for _, op := range ops {
+		if op.kind == "create" {
+			added = true
+		}
 		if op.kind != "delete" {
 			continue
 		}
 		switch {
+		case !added:
+			h.Violate("O5/remove-before-add: removePassword before any addPassword request")
+		case op.target == azureHostileNewKey || (newID != "" && op.target == newID):
+			h.Violate("O5/remove-new-key: the freshly added secret was removed")
 		case !addDelivered && lastSeenAddWhole(h):
 			h.Violate("O5/remove-on-undelivered-add: removePassword after an addPassword reply whose content carried the secret but whose exchange was not a whole 200 (transport/framing/gzip error ignored)")
 		case !addDelivered && !hostile.HasDuplicateKeys(addBody):
@@ -358,8 +396,6 @@ func runAzureAppRotateHostile(scenario int, prog hostile.Program, known []hostil
 			h.Violate("O5/remove-on-undelivered-list: removePassword on a list reply whose content named the keyId but whose exchange was not a whole 200 (transport/framing/gzip error ignored)")
 		case !listOK || !idsOK || !listed[op.target]:
 			h.Violate("O5/remove-unlisted: removePassword of a keyId no fully delivered 200 list names (list delivered=%v decoded=%v)", listOK, idsOK)
-		case op.target == newID || op.target == azureHostileNewKey:
-			h.Violate("O5/remove-new-key: the freshly added secret was removed")
 		}
 	}
 	if scenario == 1 {

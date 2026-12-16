@@ -15,8 +15,9 @@ package rotation
 //   - DELETE-LISTED: no DELETE request before a fully delivered (complete, 200, no redirect)
 //     list whose strict decoding names exactly that key.
 //   - DELETE-NEW: the key the create call returned is never deleted.
-//   - DELETE-BELOW-CAP: no DELETE before the create request when the delivered list holds
-//     fewer than the cap (10) keys.
+//   - DELETE-BELOW-CAP: no DELETE before the create request when the last list content holds
+//     fewer than the cap (10) keys. Checked before the list-delivery oracles, so a Known
+//     entry on list delivery cannot file an ordering defect.
 //   - AT-CAP VICTIM: at the cap with a Disabled key in the list, only a Disabled key may be
 //     evicted. With NO Disabled key the executor evicts the oldest enabled key; that is the
 //     open finding HK-GCPSA-AT-CAP-EVICTS-ENABLED (see gcpsaKnown), reported as
@@ -53,7 +54,7 @@ const (
 )
 
 // gcpsaKnown: the at-cap eviction of an enabled (possibly in use) key. It is not an oracle
-// of the target (the owner has not decided the rule for GCP; #5606 decided it for AWS IAM
+// of the target (the GCP rule is open in #5606; the owner's decision there covers AWS IAM
 // only), so it is suppressed here and proved open by TestGCPSAHostileKnownFindingsReproduce.
 //
 // The other two are the Google IAM SDK's default HTTP client (google.golang.org/api, used
@@ -341,6 +342,12 @@ func gcpLastSeenNames(h *hostile.Harness, target string) bool {
 }
 
 func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.Known) *hostile.Harness {
+	return runGCPSARotateHostileWrapped(scenario, prog, known, nil)
+}
+
+// runGCPSARotateHostileWrapped runs the target with the executor's IAM client passed through
+// wrap (nil: unchanged); the mutant self-test uses it to plant ordering defects.
+func runGCPSARotateHostileWrapped(scenario int, prog hostile.Program, known []hostile.Known, wrap func(gcpKeyAPI) gcpKeyAPI) *hostile.Harness {
 	log := &rotOpLog{}
 	js := func(s string) hostile.Resp { return hostile.Resp{Status: 200, CT: "application/json", Body: []byte(s)} }
 	keyFile := base64.StdEncoding.EncodeToString([]byte(gcpHostileKeyFile))
@@ -368,7 +375,11 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 		if err != nil {
 			return nil, err
 		}
-		return &gcpIAMClient{svc: svc}, nil
+		var c gcpKeyAPI = &gcpIAMClient{svc: svc}
+		if wrap != nil {
+			c = wrap(c)
+		}
+		return c, nil
 	}
 
 	var got string
@@ -381,7 +392,10 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 	ops := log.snapshot()
 	listBody, listOK := lastIntact(h, "list")
 	keys, keysOK := strictGCPKeys(listBody)
-	nItems := gcpListItemCount(listBody)
+	seenItems := -1 // key count the last list exchange's content carried, delivered or not
+	if recs := h.Served("list"); len(recs) > 0 {
+		seenItems = gcpListItemCount(recs[len(recs)-1].Seen)
+	}
 	dup := listOK && hostile.HasDuplicateKeys(listBody)
 	named := map[string]gcpListedKey{}
 	anyDisabled := false
@@ -399,15 +413,16 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 			switch {
 			case op.target == "/v1/":
 				h.Violate("O5/delete-empty-name: DELETE with an empty key name (a listed key with no name was passed to DeleteKey)")
+			case op.target == "/v1/"+gcpHostileNewName:
+				h.Violate("O5/delete-new-key: the freshly created key was deleted")
+			case !created && seenItems >= 0 && seenItems < gcpHostileCap:
+				// Ordering before delivery, so a list-delivery Known entry cannot file it.
+				h.Violate("O5/delete-before-create-below-cap: DELETE before create with %d listed keys (cap %d)", seenItems, gcpHostileCap)
 			case dup: // no single reading of the list (RULES.md amendment 2)
 			case !listOK && gcpLastSeenNames(h, op.target):
 				h.Violate("O5/delete-on-undelivered-list: DELETE on a list reply whose content named the key but whose exchange was not a whole 200 (a 2xx other than 200, or a transport/framing/gzip error, accepted)")
 			case !listOK || !keysOK || !listed:
 				h.Violate("O5/delete-unlisted: DELETE of a key with no fully delivered 200 list naming it (list delivered=%v decoded=%v)", listOK, keysOK)
-			case op.target == "/v1/"+gcpHostileNewName:
-				h.Violate("O5/delete-new-key: the freshly created key was deleted")
-			case !created && nItems < gcpHostileCap:
-				h.Violate("O5/delete-before-create-below-cap: DELETE before create with %d listed keys (cap %d)", nItems, gcpHostileCap)
 			case !created && !k.disabled && anyDisabled:
 				h.Violate("O5/at-cap-evicts-enabled-key-despite-disabled: an enabled key was evicted while a disabled one was listed")
 			case !created && !k.disabled:
