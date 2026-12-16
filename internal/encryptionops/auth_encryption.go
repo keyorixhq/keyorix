@@ -234,11 +234,11 @@ func EnableAuthEncryptionWithPassphrase(cfg *config.Config, force bool, passphra
 	// lock is held, so a refused enable leaves no empty live database behind
 	// (beside a restore that holds the key lock, that file made the restore
 	// fail closed with its journal kept; KEY-LOCK-TAILS-2).
-	// This nil-db handle must never run RecoverInterruptedRotation: with no
-	// database it takes the remote-storage branch and deletes dek.key.pending,
-	// which after a committed sweep is the only copy of the DEK the rows are
-	// sealed under (INV-ENCRYPTION-pending-dek-kept-after-commit). A recovery
-	// here needs UseDB first, as openAuthKeyWriter does.
+	// This nil-db handle runs no RecoverInterruptedRotation: without a
+	// database it refuses (encryption.ErrRecoveryNeedsDatabase) and keeps
+	// dek.key.pending, which after a committed sweep is the only copy of the
+	// DEK the rows are sealed under (INV-ENCRYPTION-pending-dek-kept-after-commit).
+	// A recovery here needs UseDB first, as openAuthKeyWriter does.
 	authEnc := encryption.NewAuthEncryption(&cfg.Storage.Encryption, ".", nil)
 	// #2915: "already enabled" is read from disk BEFORE Initialize — a fresh
 	// AuthEncryption is never initialized, so IsInitialized() here could never be
