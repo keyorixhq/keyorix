@@ -287,7 +287,15 @@ var iamKnown = []hostile.Known{{
 func runIAMHostile(p hostile.Program, atCap, bothActive bool, known []hostile.Known) *hostile.Harness {
 	p = iamOnly(p)
 	list := iamListBody(atCap, bothActive)
+	// The default 500 ms call deadline cuts the SDK's inflate of the gzip bomb short on a loaded
+	// runner, so the allocation never reaches the O4 limit and HK-IAM-GZIP-BOMB stops reproducing.
+	// Give the bomb program enough time to inflate regardless of CPU speed.
+	var callTimeout time.Duration
+	if p.Enc == 2 {
+		callTimeout = 30 * time.Second
+	}
 	h := hostile.New(hostile.Config{
+		CallTimeout: callTimeout,
 		Routes: []hostile.Route{
 			{Name: iamRouteList, Method: "POST", Prefix: "/list", Valid: func(int, *http.Request) hostile.Resp {
 				return hostile.Resp{Status: 200, CT: "text/xml", Body: list}
