@@ -11,6 +11,7 @@
 package encryption
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -105,13 +106,25 @@ func (ae *AuthEncryption) ReconcileKeySet() error {
 // after AcquireExclusiveKeyLock and before Initialize, so a rotation killed
 // between its sweep commit and the dek.key.pending rename is finished, never
 // discarded (INV-ENCRYPTION-pending-dek-kept-after-commit). A no-op when
-// encryption is disabled.
+// encryption is disabled. Without a database (UseDB not called) it returns
+// ErrRecoveryNeedsDatabase and keeps dek.key.pending.
 func (ae *AuthEncryption) RecoverInterruptedRotation() error {
 	if !ae.service.IsEnabled() {
 		return nil
 	}
+	if ae.db == nil {
+		return ErrRecoveryNeedsDatabase
+	}
 	return ae.service.RecoverInterruptedRotation(ae.db)
 }
+
+// ErrRecoveryNeedsDatabase refuses AuthEncryption.RecoverInterruptedRotation on
+// a handler without a database. Service.RecoverInterruptedRotation(nil) is the
+// remote-storage path and deletes dek.key.pending; every auth-encryption
+// command runs against a local database, where that file can be the only copy
+// of the DEK a committed sweep sealed the rows under, and only the database's
+// redo marker can tell.
+var ErrRecoveryNeedsDatabase = errors.New("DEK-rotation crash recovery needs the database to read the redo marker; dek.key.pending is kept")
 
 // UseDB sets the database RecoverInterruptedRotation and RotateAuthEncryption
 // run against. A key writer builds its AuthEncryption without one and opens

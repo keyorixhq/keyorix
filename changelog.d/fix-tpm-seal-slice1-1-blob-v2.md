@@ -1,0 +1,8 @@
+### Security
+- **TPM provider: a v2 sealed blob is refused before the TPM sees it when the storage root key differs.** A new blob records the name of the storage root key it was sealed under; when the key regenerated at start has another name (another TPM, a cleared TPM or a substituted parent), the provider refuses with class `not-this-tpm` before it loads the sealed object (ADR-117 D7). An unsealed key that does not match the blob's `kek_id` check value is wiped and refused.
+
+### Changed
+- **TPM provider: new sealed blobs are written as `keyorix-tpm-seal/v2`, mode `none`.** The document adds `format`, `mode`, `parent` (hierarchy, template, storage-root-key name), `kek_id` and `sealed_at` to the `public`/`private` pair (ADR-117 D4). Existing v1 blobs keep unsealing and are never rewritten. A blob with an unknown `format`, another mode (a PCR policy written by a later version), an unknown or missing field, or trailing data is refused as `blob-unreadable` before the TPM is opened. Mode `none` still binds the key to the TPM only, not to the boot state. An older Keyorix reads a mode-`none` v2 blob as v1 and still unseals it.
+
+### Testing
+- `TestTPMBoot_SRKNameMismatchRefuses`, `TestTPMBlobV1_StillUnseals` (committed v1 fixture), `TestTPMBlobUnknownFormatRefused`, `TestTPMBlobV2_WrittenOnFirstSeal`, `TestTPMBlobV2_KEKIDMismatchRefuses`, `TestTPMBlobV2_V1ReaderStillUnseals` and the new fuzz target `FuzzTPMBlobV2Parse`, all against the reference TPM simulator; no physical TPM run yet. `TestTPMBinding_BlobCopiedToOtherHostDoesNotUnseal` now also checks that the other TPM itself refuses the object when the pin is removed.

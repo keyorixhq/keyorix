@@ -72,10 +72,10 @@ func dirState(tb testing.TB, dir string) map[string]string {
 // checkSealedBlobRun is the oracle for one KEK() call over a stored blob. opens
 // is how many times the TPM was opened.
 func checkSealedBlobRun(stored []byte, kek []byte, err error, opens int, before, after map[string]string) error {
-	var blob tpmSealedBlob
-	jsonOK := json.Unmarshal(stored, &blob) == nil
+	// The provider's own format parser (v1 or v2) decides what is a blob.
+	blob, perr := parseTPMBlob(stored)
 	decodeOK := false
-	if jsonOK {
+	if perr == nil {
 		_, e1 := tpm2.Unmarshal[tpm2.TPM2BPublic](blob.Public)
 		_, e2 := tpm2.Unmarshal[tpm2.TPM2BPrivate](blob.Private)
 		decodeOK = e1 == nil && e2 == nil

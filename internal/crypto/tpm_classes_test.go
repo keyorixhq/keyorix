@@ -3,6 +3,7 @@ package crypto
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -109,11 +110,21 @@ func assertDeviceUnavailable(t *testing.T, kek []byte, err error, errno syscall.
 
 // TestTPMBoot_NotThisTPM_Class: a blob sealed by one TPM (simulator seed 1)
 // presented to another (seed 2) is "not-this-tpm", with TPM_RC_INTEGRITY in
-// the chain. The sealing TPM still unseals it.
+// the chain. The sealing TPM still unseals it. The blob is presented in the v1
+// form, which carries no SRK name, so the refusal comes from the TPM's Load; a
+// v2 blob is refused earlier by the SRK-name pin
+// (TestTPMBoot_SRKNameMismatchRefuses).
 func TestTPMBoot_NotThisTPM_Class(t *testing.T) {
 	dir := t.TempDir()
 	want, err := newTPMProvider(t, dir, 1).KEK()
 	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := json.Marshal(readSealedBlob(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "kek.tpm"), v1, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	kek, err := newTPMProvider(t, dir, 2).KEK()
