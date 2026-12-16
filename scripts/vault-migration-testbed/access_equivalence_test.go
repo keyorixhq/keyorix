@@ -50,7 +50,7 @@ func TestAccessEquivalence_AppRoleGrantNeverExceedsVault(t *testing.T) {
 	migrateBin := buildMigrateBinary(t)
 	serverBin, cliBin := harness.BuildBinaries(t)
 
-	s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite"})
+	s := harness.StartServer(t, serverBin, harness.DBBackend{Name: "sqlite", NoMFAReason: fidelityNoMFAReason})
 	t.Cleanup(s.Close)
 	adminTok := adminLogin(t, s, "smoketestadmin", harness.BootstrapAdminPassword)
 	aEnv := adminEnv(s, adminTok)
