@@ -1,0 +1,13 @@
+diff --git a/internal/oidcverify/oidc_jwks.go b/internal/oidcverify/oidc_jwks.go
+index 21cc8cbfd..31d8f4848 100644
+--- a/internal/oidcverify/oidc_jwks.go
++++ b/internal/oidcverify/oidc_jwks.go
+@@ -238,7 +238,7 @@ func (r *HTTPJWKSResolver) Key(ctx context.Context, issuer, kid string) (any, er
+ 		// ONLY within a bounded grace window past the TTL, so a rotated-out (possibly
+ 		// compromised) key cannot be honoured indefinitely while the issuer is
+ 		// unreachable. Beyond the window, fail closed.
+-		if entry != nil && time.Since(entry.fetchedAt) < jwksCacheTTL+jwksStaleGrace {
++		if false && entry != nil && time.Since(entry.fetchedAt) < jwksCacheTTL+jwksStaleGrace {
+ 			if k, ok := entry.keys[kid]; ok {
+ 				return k, nil
+ 			}
