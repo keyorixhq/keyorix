@@ -370,7 +370,7 @@ func TestAWSIAM_S22_SlotFreeDeleteFails(t *testing.T) {
 	fake := &fakeIAMSlotFreeErrS22{
 		keys: []iamtypes.AccessKeyMetadata{
 			{AccessKeyId: aws.String("AKIA1"), Status: iamtypes.StatusTypeActive},
-			{AccessKeyId: aws.String("AKIA2"), Status: iamtypes.StatusTypeActive},
+			{AccessKeyId: aws.String("AKIA2"), Status: iamtypes.StatusTypeInactive}, // #5606: only an Inactive key is evicted, so the delete is reached
 		},
 		deleteErr: errors.New("AccessDenied: cannot delete key"),
 	}
