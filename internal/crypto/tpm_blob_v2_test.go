@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -50,14 +51,7 @@ func recordingOpener(t *testing.T, seed int64, ccs *[]uint32) func() (transport.
 	}
 }
 
-func sentCC(ccs []uint32, cc uint32) bool {
-	for _, c := range ccs {
-		if c == cc {
-			return true
-		}
-	}
-	return false
-}
+func sentCC(ccs []uint32, cc uint32) bool { return slices.Contains(ccs, cc) }
 
 // sealV2 runs a first seal on the simulator with the given seed and returns
 // the KEK and the blob document as a generic map.
