@@ -10,7 +10,9 @@ package cmd
 // operator "it will not be shown again" and leaves a file behind. That file may
 // hold a token only when the answer was a complete 201 whose body a strict
 // decoder reads as a token response. Any other program must remove the file and
-// return an error. The credentials file must be byte-identical after every
+// return an error (fixed: INV-CLI-machine-token-file-holds-token; the two former
+// Known entries HK-MT-ISSUE-201-WITHOUT-TOKEN[-BODY] were deleted with the fix;
+// one HARDENING Known entry is open, HK-MT-ISSUE-EXPIRES-AT-ECHO). The credentials file must be byte-identical after every
 // command, whatever the server says.
 //
 // READING (stated because the task text and the code differ):
@@ -22,7 +24,7 @@ package cmd
 //   - Issue is documented as 201 (server/http/handlers/openapi.yaml). The strict
 //     decoder is written from that document: data.token (non-empty, no whitespace
 //     or control characters: it is a bearer token), data.id (integer) and
-//     data.prefix (string). Revoke and list have no local effect and the CLI
+//     data.prefix (string, optional). Revoke and list have no local effect and the CLI
 //     deliberately accepts any 2xx for revoke (it never reads the body) and 200
 //     plus a JSON object or null for list, so those two are judged on delivery only (a
 //     complete, accepted-status, error-free exchange), not on a body schema. The
@@ -32,7 +34,7 @@ package cmd
 // What this target does NOT verify: the request the CLI sends; the exit code
 // number (only that an error is returned); the hang oracle for faults that never
 // answer (the CLI's round trip has its own 60 s timeout and takes no caller
-// context, so programs with the `hang` and `partial-headers-hang` faults are
+// context, so programs with the `hang`, `partial-headers-hang` and `slow-drip` faults are
 // folded into the pristine fault); TLS; the interactive revoke prompt (--force);
 // the table and JSON output of list beyond "an error or a decoded array".
 
@@ -40,6 +42,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -130,6 +133,10 @@ func hostileMTIdentitiesOK(b []byte) bool {
 }
 
 // hostileMTIssueToken is the strict reading of the 201 body: the raw token, ok.
+// data.token and data.id are required (the id is the handle the operator needs to revoke
+// a token); data.prefix is display-only metadata, so absent/null is accepted (rejecting a
+// reply that carries a usable token would lose the token) but a non-string still fails to
+// decode, as in the CLI. Read this way since INV-CLI-machine-token-file-holds-token.
 func hostileMTIssueToken(b []byte) (string, bool) {
 	var v struct {
 		Data *struct {
@@ -138,7 +145,7 @@ func hostileMTIssueToken(b []byte) (string, bool) {
 			Prefix *string `json:"prefix"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(b, &v) != nil || v.Data == nil || v.Data.Token == nil || v.Data.ID == nil || v.Data.Prefix == nil {
+	if json.Unmarshal(b, &v) != nil || v.Data == nil || v.Data.Token == nil || v.Data.ID == nil {
 		return "", false
 	}
 	tok := *v.Data.Token
@@ -240,7 +247,7 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program, known
 	}()
 
 	_ = r.h.Run("machine token", func(ctx context.Context) error {
-		r.stdout, r.stderr = captureStdoutAndStderr(t, func() {
+		r.stdout, r.stderr = hostileMTCapture(t, func() {
 			switch cmdIndex {
 			case hostileMTCmdIssue:
 				r.cmdErr = runMachineTokenIssue(machineTokenIssueCmd, []string{"ci-runner"})
@@ -305,7 +312,10 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 		if st, err := os.Stat(r.outPath); err == nil && st.Mode().Perm() != 0o600 {
 			h.Violate("O5/token-file-mode: %v, want 0600", st.Mode().Perm())
 		}
-		if ok && (strings.Contains(r.stdout, tok) || strings.Contains(r.stderr, tok)) {
+		// A token of fewer than 8 bytes ("0" is a legal mutated token) is a substring of
+		// the success line (mode 0600, id, path) by chance: not judged, ARTIFACT of the
+		// substring oracle, found by the first fuzz run after the fix.
+		if ok && len(tok) >= 8 && (strings.Contains(r.stdout, tok) || strings.Contains(r.stderr, tok)) {
 			h.Violate("O7 LEAK: the issued token reached the terminal although --output-file was given")
 		}
 	case hostileMTCmdRevoke:
@@ -330,13 +340,47 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 	}
 }
 
+// hostileMTCapture is captureStdoutAndStderr with the pipes drained while fn runs:
+// the shared helper reads only after fn returns, so a command printing more than the
+// 64 KiB pipe buffer (a hostile 345 KB list reply) blocks forever in its own write and
+// looked like an O2 hang (ARTIFACT of the capture helper, not of the CLI).
+func hostileMTCapture(t *testing.T, fn func()) (stdout, stderr string) {
+	t.Helper()
+	or, ow, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	er, ew, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	origOut, origErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = ow, ew
+	type res struct{ b []byte }
+	oc, ec := make(chan res, 1), make(chan res, 1)
+	go func() { b, _ := io.ReadAll(or); oc <- res{b} }()
+	go func() { b, _ := io.ReadAll(er); ec <- res{b} }()
+	fn()
+	os.Stdout, os.Stderr = origOut, origErr
+	_ = ow.Close()
+	_ = ew.Close()
+	return string((<-oc).b), string((<-ec).b)
+}
+
 // hostileMTFold removes the programs the CLI cannot be judged on (see header).
 func hostileMTFold(p hostile.Program) hostile.Program {
 	switch p.Fault {
 	case 4, 9: // hang, partial-headers-hang: the CLI's 60 s timeout, no caller context
 		p.Fault = 0
-	case 5: // slow-drip always writes a well-framed body; see the SIEM target
-		p.Frame = 0
+	case 5: // slow-drip: with a gzip bomb or a redirect the drip outlasts the CLI's 60 s
+		// timeout (both replayed on the pre-fix base commit): same class as the hang faults
+		p.Fault = 0
+	}
+	// Revoke never reads the body and a 204/205 cannot carry one: a content-encoded body
+	// on that route ends the exchange "incomplete" on the server's side while the client
+	// has (correctly) succeeded. The route index is the position in hostileMTRouteSet.
+	if p.Route%5 == 4 && p.Enc != 0 {
+		p.Enc = 0
 	}
 	return p
 }
@@ -381,23 +425,18 @@ func FuzzMachineTokenHostileServer(f *testing.F) {
 // The reproducer test below replays each entry with the entry NOT applied.
 func hostileMTKnown() []hostile.Known {
 	return []hostile.Known{{
-		// DEFECT: runMachineTokenIssue accepts a 201 whose data.token is absent or
-		// is not a bearer-token shape (empty, whitespace or control characters).
-		// derefStr turns an absent token into "", the --output-file then holds a lone
-		// newline (or the hostile bytes), and the CLI prints that the token was
-		// written and will not be shown again. The server-side token exists and is
-		// unrecoverable. Two violations fire for the one root cause, one per oracle
-		// that sees it (body judged / file judged).
-		ID:     "HK-MT-ISSUE-201-WITHOUT-TOKEN",
-		Class:  "DEFECT",
-		Prefix: "O5/token-file-written-without-token",
-		// Shape: route=issue, one field node of the 201 body removed (the token).
-		Repro: hostile.Program{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 2}}},
-	}, {
-		ID:     "HK-MT-ISSUE-201-WITHOUT-TOKEN-BODY",
-		Class:  "DEFECT",
-		Prefix: "O5/invalid-body-accepted/issue",
-		Repro:  hostile.Program{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 2}}},
+		// HARDENING: a server-chosen expires_at that is not a timestamp makes the
+		// generated client's time.Time decoder fail, and runMachineTokenIssue wraps that
+		// error, so the server's string is echoed to the operator's terminal inside
+		// `parsing time "<value>"` (Go quotes it, so control bytes arrive escaped). It is
+		// server-chosen text in an error, not a credential. The issue fix does not change
+		// this (the wrapped decode error was already printed before it).
+		ID:     "HK-MT-ISSUE-EXPIRES-AT-ECHO",
+		Class:  "HARDENING",
+		Prefix: "O7 LEAK: machine token: error text contains",
+		// Shape: route=issue, a node (expires_at) replaced by the canary string; the
+		// program is the one the fuzzer found, not a hand-minimised one.
+		Repro: hostile.Program{Route: 207, Ops: []hostile.Op{{Code: 49, A: 69, B: 57}, {Code: 101, A: 118, B: 66}, {Code: 57, A: 65, B: 48}, {Code: 90, A: 57, B: 48}}},
 	}}
 }
 
