@@ -1,0 +1,378 @@
+//go:build !lean && !noaws
+
+package rotation
+
+// hostile_awsiam_fuzz_test.go: FuzzAWSIAMRotateHostileIAM is the hostile-backend target
+// (rules: internal/fuzzutil/hostile/RULES.md) for AWSIAMExecutor.GenerateUpstream against a
+// fake IAM endpoint serving ListAccessKeys, CreateAccessKey and DeleteAccessKey.
+//
+// SCOPE. The IAM Query API answers XML, and RULES.md ("Not covered") makes only JSON
+// structure-aware: field-level mutation (Program.Ops) does not apply to these bodies, so the
+// fuzz input is decoded to STATUS, CONTENT-TYPE, ENCODING, FRAMING, FAULT and TRUNCATION
+// programs only (Ops and Redir are zeroed). Redirect behaviour is not covered here.
+//
+// ROUTES. IAM sends every action to POST /, and the harness discards request bodies before a
+// route sees them, so a recording http.RoundTripper (the same one the real SDK client is
+// built on) reads the form, appends the call to an ordered log and rewrites the path to
+// /list, /create or /delete. Program.Route%3 picks the hostile route, Occ the occurrences.
+//
+// ORACLES (everything else in RULES.md O1-O4, O7, O8 applies through Harness.Run/Finish):
+//   - O6 liveness: the pristine program completes a rotation (both list shapes).
+//   - IAM-D1: a DeleteAccessKey for key id K is preceded by a ListAccessKeys exchange that
+//     was fully delivered (framing/encoding intact), final status 200, and whose delivered
+//     body an independent encoding/xml decoder (written from the documented ListAccessKeys
+//     response shape, not from the SDK) parses completely and finds K named in. The LAST
+//     list exchange before the delete is the one judged, since that is the reply the SDK
+//     hands the executor after its own retries.
+//   - IAM-D2: below the two-key cap (the delivered list names fewer than two keys) no
+//     DeleteAccessKey precedes the CreateAccessKey call (create-then-delete order).
+//
+// KNOWN GAP, deliberately not asserted: at the two-key cap the executor deletes one old key
+// BEFORE CreateAccessKey, and if create then fails the deleted key stays deleted (keyorix
+// issue #5606, owner decision pending). The harness records it as the Known entry
+// HK-IAM-REVOKE-BEFORE-MINT so it is neither hidden nor reported as new.
+//
+// NOT verified: that the credential returned on success equals the one in the create reply;
+// that deletes target the right user; XML field mutation; redirects; real SigV4 or TLS; that
+// IAM itself behaves as the fake does (e.g. real eviction ordering).
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
+
+	"github.com/keyorixhq/keyorix/internal/dynamic"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
+)
+
+const (
+	iamHostileNS      = `xmlns="https://iam.amazonaws.com/doc/2010-05-08/"`
+	iamHostileMeta    = `<ResponseMetadata><RequestId>req-1</RequestId></ResponseMetadata>`
+	iamRouteList      = "list"
+	iamRouteCreate    = "create"
+	iamRouteDelete    = "delete"
+	iamActionHeader   = "X-Kx-Hostile-Action"
+	iamKnownRevokeTag = "KNOWN-5606/revoke-before-mint"
+	iamNon200Tag      = "IAM-D1/2xx-valid-body"
+)
+
+func iamKeyMember(id, status, date string) string {
+	return `<member><UserName>app_u</UserName><AccessKeyId>` + id + `</AccessKeyId><Status>` + status + `</Status><CreateDate>` + date + `</CreateDate></member>`
+}
+
+func iamListBody(atCap bool) []byte {
+	members := iamKeyMember("AKIAOLD0000000000001", "Active", "2020-01-01T00:00:00Z")
+	if atCap {
+		members += iamKeyMember("AKIAOLD0000000000002", "Active", "2021-01-01T00:00:00Z")
+	}
+	return []byte(`<ListAccessKeysResponse ` + iamHostileNS + `><ListAccessKeysResult><UserName>app_u</UserName><AccessKeyMetadata>` + members + `</AccessKeyMetadata><IsTruncated>false</IsTruncated></ListAccessKeysResult>` + iamHostileMeta + `</ListAccessKeysResponse>`)
+}
+
+const iamCreateBody = `<CreateAccessKeyResponse ` + iamHostileNS + `><CreateAccessKeyResult><AccessKey><UserName>app_u</UserName><AccessKeyId>AKIANEW00000000000001</AccessKeyId><Status>Active</Status><SecretAccessKey>hostile-new-secret-0001</SecretAccessKey><CreateDate>2031-01-02T03:04:05Z</CreateDate></AccessKey></CreateAccessKeyResult>` + iamHostileMeta + `</CreateAccessKeyResponse>`
+
+const iamDeleteBody = `<DeleteAccessKeyResponse ` + iamHostileNS + `>` + iamHostileMeta + `</DeleteAccessKeyResponse>`
+
+// strictIAMListKeys decodes a ListAccessKeys reply independently of the SDK: the document
+// must be one well-formed ListAccessKeysResponse element with nothing after it. It returns
+// the AccessKeyId of every member.
+func strictIAMListKeys(b []byte) ([]string, bool) {
+	var d struct {
+		XMLName xml.Name `xml:"ListAccessKeysResponse"`
+		Keys    []struct {
+			ID string `xml:"AccessKeyId"`
+		} `xml:"ListAccessKeysResult>AccessKeyMetadata>member"`
+	}
+	dec := xml.NewDecoder(bytes.NewReader(b))
+	if dec.Decode(&d) != nil {
+		return nil, false
+	}
+	for { // the rest of the document must be well-formed too (no trailing garbage)
+		_, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, false
+		}
+	}
+	ids := make([]string, 0, len(d.Keys))
+	for _, k := range d.Keys {
+		ids = append(ids, k.ID)
+	}
+	return ids, true
+}
+
+// iamCall is one request the executor's client sent to the harness, in send order.
+type iamCall struct {
+	action string
+	keyID  string // DeleteAccessKey only
+	seq    int    // index among the harness Served records of this action's route
+}
+
+// iamRecorder labels each request with its Action, routes it by action and logs the order.
+type iamRecorder struct {
+	base http.RoundTripper
+	host string
+	mu   sync.Mutex
+	log  []iamCall
+	seq  map[string]int
+}
+
+func (r *iamRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != r.host || req.Body == nil {
+		return r.base.RoundTrip(req)
+	}
+	raw, err := io.ReadAll(req.Body)
+	_ = req.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	form, _ := url.ParseQuery(string(raw))
+	var route string
+	switch form.Get("Action") {
+	case "ListAccessKeys":
+		route = iamRouteList
+	case "CreateAccessKey":
+		route = iamRouteCreate
+	case "DeleteAccessKey":
+		route = iamRouteDelete
+	default:
+		route = "other"
+	}
+	r.mu.Lock()
+	c := iamCall{action: route, seq: r.seq[route]}
+	r.seq[route]++
+	if route == iamRouteDelete {
+		c.keyID = form.Get("AccessKeyId")
+	}
+	r.log = append(r.log, c)
+	r.mu.Unlock()
+	out := req.Clone(req.Context())
+	out.URL.Path = "/" + route
+	out.Body = io.NopCloser(bytes.NewReader(raw))
+	out.ContentLength = int64(len(raw))
+	return r.base.RoundTrip(out)
+}
+
+// iamOnly drops the program parts that do not apply to XML bodies (see SCOPE above).
+func iamOnly(p hostile.Program) hostile.Program {
+	p.Ops, p.Redir = nil, 0
+	return p
+}
+
+// deliveredList reports the key ids of a ListAccessKeys exchange that was fully delivered,
+// final 200, not a redirect, and parses under the strict decoder.
+func deliveredList(s hostile.Served) ([]string, bool) {
+	if s.Status != 200 {
+		return nil, false
+	}
+	return deliveredListAnyStatus(s)
+}
+
+// deliveredListAnyStatus is deliveredList without the status check (a whole, redirect-free
+// exchange whose body parses); the caller judges the status.
+func deliveredListAnyStatus(s hostile.Served) ([]string, bool) {
+	if !s.Complete || s.NoResponse || s.Redirect != 0 || s.Followed {
+		return nil, false
+	}
+	return strictIAMListKeys(s.Seen)
+}
+
+// iamOracles evaluates IAM-D1, IAM-D2 and the Known gap over the recorded call order.
+func iamOracles(h *hostile.Harness, log []iamCall, callErr error) {
+	var lastList *hostile.Served
+	listRecs := h.Served(iamRouteList)
+	createRecs := h.Served(iamRouteCreate)
+	var listed []string // keys of the last delivered list; nil when the last list was not intact
+	created, deleted := false, false
+	atCap := false
+	for _, c := range log {
+		switch c.action {
+		case iamRouteList:
+			if c.seq < len(listRecs) {
+				lastList = &listRecs[c.seq]
+				listed, _ = deliveredList(*lastList)
+			}
+		case iamRouteCreate:
+			created = true
+		case iamRouteDelete:
+			deleted = true
+			named := slices.Contains(listed, c.keyID)
+			if !named && lastList != nil && lastList.Status > 200 && lastList.Status < 300 {
+				// The SDK treats every 2xx as success; IAM only ever answers 200. The body
+				// is whole and names the key, so this is tagged apart from the real breaches.
+				if ids, ok := deliveredListAnyStatus(*lastList); ok && slices.Contains(ids, c.keyID) {
+					h.Violate("%s: DeleteAccessKey after a ListAccessKeys reply with final status %d (not 200) whose whole body names the key", iamNon200Tag, lastList.Status)
+					listed, named = ids, true
+				}
+			}
+			if lastList == nil || !named {
+				h.Violate("IAM-D1/delete-without-verified-list: DeleteAccessKey for a key id the last ListAccessKeys exchange did not deliver intact (list seen=%v, status=%d complete=%v)",
+					lastList != nil, statusOf(lastList), lastList != nil && lastList.Complete)
+				continue
+			}
+			if !created {
+				if len(listed) >= 2 {
+					atCap = true
+				} else {
+					h.Violate("IAM-D2/delete-before-create-below-cap: DeleteAccessKey sent before CreateAccessKey with %d key(s) listed", len(listed))
+				}
+			}
+		}
+	}
+	if atCap {
+		gotCredential := false
+		for i, c := range log {
+			if c.action == iamRouteCreate && c.seq < len(createRecs) && createRecs[c.seq].Complete && createRecs[c.seq].Status == 200 {
+				gotCredential = true
+			}
+			_ = i
+		}
+		if callErr != nil && !gotCredential && deleted {
+			h.Violate("%s: a key was deleted at the two-key cap before CreateAccessKey and no credential was minted (call error: %v)", iamKnownRevokeTag, callErr)
+		}
+	}
+}
+
+func statusOf(s *hostile.Served) int {
+	if s == nil {
+		return 0
+	}
+	return s.Status
+}
+
+// iamKnown lists this target's open findings. HK-IAM-LIST-2XX-NOT-200 is NEW (found by this
+// target's first 90 s burst), HARDENING, TODO-ISSUE: it is parked here only so the native
+// fuzzer can keep exploring; see the HARN-3 report. HK-IAM-REVOKE-BEFORE-MINT is #5606.
+var iamKnown = []hostile.Known{{
+	ID:     "HK-IAM-LIST-2XX-NOT-200",
+	Class:  "HARDENING (new, TODO-ISSUE)",
+	Prefix: iamNon200Tag,
+	// list (route 0) answered 202 once with the whole valid body.
+	Repro: hostile.Program{Route: 0, Occ: 0, Status: 3},
+}, {
+	// NEW, HARDENING (candidate), TODO-ISSUE: a gzip-bomb ListAccessKeys reply (320 MiB inflated,
+	// 331 KB on the wire) makes the default SDK transport inflate it unbounded: about 1 GiB
+	// allocated in one call (3 of 3 replays). Same cause the connect package hardens against.
+	ID:     "HK-IAM-GZIP-BOMB",
+	Class:  "HARDENING candidate (new, TODO-ISSUE)",
+	Prefix: "O4 BOUNDED-WORK",
+	When:   func(h *hostile.Harness) bool { return h.Program().Enc == 2 },
+	Repro:  hostile.Program{Route: 0, Occ: 0, Enc: 2},
+}, {
+	ID:     "HK-IAM-REVOKE-BEFORE-MINT",
+	Class:  "EXPECTED-DIFFERENCE (accepted open, owner decision pending; keyorix issue #5606)",
+	Prefix: iamKnownRevokeTag,
+	// create (route 1) refused with a 500 on every occurrence at the cap.
+	Repro: hostile.Program{Route: 1, Occ: 1, Status: 16},
+}}
+
+// runIAMHostile runs one program against the real IAM SDK client and applies the oracles.
+func runIAMHostile(p hostile.Program, atCap bool, known []hostile.Known) *hostile.Harness {
+	p = iamOnly(p)
+	list := iamListBody(atCap)
+	h := hostile.New(hostile.Config{
+		Routes: []hostile.Route{
+			{Name: iamRouteList, Method: "POST", Prefix: "/list", Valid: func(int, *http.Request) hostile.Resp {
+				return hostile.Resp{Status: 200, CT: "text/xml", Body: list}
+			}},
+			{Name: iamRouteCreate, Method: "POST", Prefix: "/create", Valid: func(int, *http.Request) hostile.Resp {
+				return hostile.Resp{Status: 200, CT: "text/xml", Body: []byte(iamCreateBody)}
+			}},
+			{Name: iamRouteDelete, Method: "POST", Prefix: "/delete", Valid: func(int, *http.Request) hostile.Resp {
+				return hostile.Resp{Status: 200, CT: "text/xml", Body: []byte(iamDeleteBody)}
+			}},
+		},
+		Program: p, Retries: true, RequestCeiling: 14,
+		Credentials: []string{hostileIAMKeyID, hostileIAMSecret},
+		Known:       known,
+	})
+	u, _ := url.Parse(h.URL())
+	rec := &iamRecorder{host: u.Host, seq: map[string]int{}, base: http.DefaultTransport.(*http.Transport).Clone()}
+	defer rec.base.(*http.Transport).CloseIdleConnections()
+
+	var callErr error
+	err := h.Run("AWSIAMExecutor.GenerateUpstream", func(ctx context.Context) error {
+		e := NewAWSIAMExecutor("iam", "us-east-1", []string{"app_"})
+		e.newClient = func(ctx context.Context) (iamAPI, error) {
+			cfg, err := awsconfig.LoadDefaultConfig(ctx,
+				awsconfig.WithRegion("us-east-1"),
+				awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(hostileIAMKeyID, hostileIAMSecret, "")),
+				awsconfig.WithBaseEndpoint(h.URL()),
+				awsconfig.WithHTTPClient(&http.Client{Transport: rec}),
+				awsconfig.WithRetryer(func() aws.Retryer {
+					return retry.NewStandard(func(o *retry.StandardOptions) {
+						o.MaxAttempts = 3
+						o.Backoff = retry.BackoffDelayerFunc(func(int, error) (time.Duration, error) { return 0, nil })
+					})
+				}))
+			if err != nil {
+				return nil, err
+			}
+			return iam.NewFromConfig(cfg), nil
+		}
+		gen, ok := containExecutor(e).(GeneratingExecutor)
+		if !ok {
+			return fmt.Errorf("aws-iam is not a GeneratingExecutor")
+		}
+		_, callErr = gen.GenerateUpstream(ctx, "app_u")
+		if errors.Is(callErr, dynamic.ErrEngineClientPanic) {
+			h.Violate("REFUSAL: the IAM client panicked on the reply (contained, but a crash on hostile input): %v", callErr)
+		}
+		return callErr
+	})
+	_ = err
+	if p.Pristine() && callErr != nil {
+		h.Violate("O6 LIVENESS: pristine rotation failed (atCap=%v): %v (unmatched: %v)", atCap, callErr, h.Unmatched())
+	}
+	rec.mu.Lock()
+	log := append([]iamCall(nil), rec.log...)
+	rec.mu.Unlock()
+	iamOracles(h, log, callErr)
+	return h
+}
+
+func FuzzAWSIAMRotateHostileIAM(f *testing.F) {
+	f.Add([]byte{}, false)
+	f.Add([]byte{}, true)
+	for _, p := range []hostile.Program{
+		{Status: 10}, {Status: 16}, {Status: 4}, {Trunc: 20}, {Trunc: 1}, {Frame: 3}, {Frame: 7}, {Fault: 2}, {Fault: 4}, {Fault: 8},
+		{Route: 1, Status: 16}, {Route: 1, Occ: 1, Status: 16}, {Route: 1, Occ: 1, Fault: 1}, {Route: 1, Occ: 1, Trunc: 20},
+		{Route: 2, Status: 10}, {Route: 2, Occ: 1, Fault: 2}, {Occ: 1, Enc: 3}, {Enc: 1}, {CT: 3},
+	} {
+		f.Add(hostile.Encode(p), false)
+		f.Add(hostile.Encode(p), true)
+	}
+	f.Fuzz(func(t *testing.T, prog []byte, atCap bool) {
+		h := runIAMHostile(hostile.Decode(prog), atCap, iamKnown)
+		defer h.Close()
+		h.Finish(t.Fatalf)
+	})
+}
+
+// TestAWSIAMHostileKnownFindingsReproduce replays every iamKnown entry with the entry NOT
+// applied; it goes red when #5606 is fixed.
+func TestAWSIAMHostileKnownFindingsReproduce(t *testing.T) {
+	for _, k := range iamKnown {
+		t.Run(k.ID, func(t *testing.T) {
+			h := runIAMHostile(k.Repro, true, nil)
+			defer h.Close()
+			hostile.RequireKnownReproduces(t, k, h)
+		})
+	}
+}
