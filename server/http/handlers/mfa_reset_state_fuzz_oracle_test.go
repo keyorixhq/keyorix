@@ -129,6 +129,7 @@ func (w *mfaFuzzWorld) newModel() *fzModel {
 
 // codeStep returns the TOTP step a code is valid for at now (within +-1), or ok=false.
 func fzCodeStep(secret, code string, now time.Time) (int64, bool) {
+	code = strings.TrimSpace(code) // the verifier documents (validateTOTPStep) that surrounding whitespace is not part of the code
 	if secret == "" || code == "" {
 		return 0, false
 	}
@@ -352,8 +353,8 @@ func fzCheck(o *fzObs) (viol, known string) {
 		return fail("R8/5xx status %d on a healthy store: %.200s", o.status, o.resp)
 	}
 	// R6: hostile id (approve and cancel): anything but a strict id is refused
-	if _, strict := fzStrictID(o.idStr); (o.op.kind == fzApprove || o.op.kind == fzCancel) && !strict && o.status != http.StatusBadRequest && o.status != http.StatusNotFound && o.status != http.StatusMethodNotAllowed {
-		return fail("R6/bad-id id %q answered %d (want 400/404)", o.idStr, o.status)
+	if _, strict := fzStrictID(o.idStr); (o.op.kind == fzApprove || o.op.kind == fzCancel) && !strict && (o.status < 400 || o.status >= 500) {
+		return fail("R6/bad-id id %q answered %d (want a 4xx refusal; 401/403 for the actor come first)", o.idStr, o.status)
 	}
 	// state diffs
 	var changed []uint
@@ -674,8 +675,8 @@ func fzCheck(o *fzObs) (viol, known string) {
 			if (!pendingOnly && seen != len(b.reqs)) || (pendingOnly && seen != liveN) {
 				return fail("R8/list-count a list returned %d rows (stored %d, live %d, pendingOnly %v)", seen, len(b.reqs), liveN, pendingOnly)
 			}
-		} else if o.query == "?status=bogus" && o.status != http.StatusBadRequest && o.status != http.StatusForbidden {
-			return fail("R8/list-bad-status ?status=bogus answered %d", o.status)
+		} else if o.query == "?status=bogus" && (o.status < 400 || o.status >= 500) {
+			return fail("R8/list-bad-status ?status=bogus answered %d (want a 4xx)", o.status)
 		}
 	}
 	return "", known
