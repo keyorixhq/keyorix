@@ -20,7 +20,8 @@ package core
 //   - the state row named this provider and had not expired, and the stub saw
 //     exactly the AuthnRequest ID stored with that row as the only acceptable
 //     InResponseTo (a replayed or cross-request assertion cannot be matched);
-//   - U is active and its account state does not block login;
+//   - U is active and its account state is one that allows login (active,
+//     pending_first_login, password_reset_required; blank and unknown fail closed);
 //   - U is the account the assertion's identity names: U's stored external id is
 //     "sso:<this provider>:<subject>" (non-empty subject), OR the provider trusts
 //     asserted emails and the asserted email equals U's email exactly and U is not
@@ -28,6 +29,11 @@ package core
 //     provider, or a non-SSO bare external id, all by design);
 //   - the only write is the first-federation claim of a never-federated account by
 //     the verified-email route, and it stamps "sso:<this provider>:<subject>".
+// That write clause is checked on EVERY outcome, refused logins included (at most one
+// claim, only for the never-federated account owning the asserted trusted email, from
+// a valid login state): the real code refuses a login whose claim went wrong, so the
+// refused branch is where a wrong claim shows. Current production claims a suspended or
+// inactive never-federated account before the login gate refuses it; that is allowed.
 // With AutoProvision off, no account may be created, so any session is for an
 // existing account.
 //
@@ -170,8 +176,24 @@ func samlLinkRun(in samlLinkIn, relay string) (obs samlLinkObs, err error) {
 // samlLinkVerdict is the oracle; "" means no violation. relay is the callback's
 // RelayState.
 func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
+	// The claim write is checked on every outcome: resolveSSOUser refuses a login whose
+	// re-read does not carry the expected external id, so a wrong claim usually ends in a
+	// refusal and no session. At most one claim is allowed; a suspended or inactive
+	// never-federated account is still claimed before the login gate refuses it (main
+	// behaviour), so the account's state is not a precondition here.
+	if len(obs.claims) > 1 {
+		return "more than one external_id claim for one assertion"
+	}
+	for _, cl := range obs.claims {
+		if cl.id != samlLinkVictimID || in.victimExt != "" || !in.trust || in.email != samlLinkVictimEm ||
+			cl.ext != ssoExternalID(samlLinkProvider, in.sub) ||
+			relay != samlLinkRelay || in.rowProvider != samlLinkProvider || in.rowExpires < 0 ||
+			!slices.Equal(obs.parseIDs, []string{samlLinkNonce}) {
+			return "external_id claimed outside the verified-email first-federation route"
+		}
+	}
 	if obs.sessions == 0 && obs.sessionUser == 0 {
-		return "" // no login: nothing here can be a takeover (claims are checked below too)
+		return "" // no login: nothing else here can be a takeover
 	}
 	if obs.sessions != 1 {
 		return "more than one session minted for one assertion"
@@ -195,7 +217,8 @@ func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
 	switch obs.sessionUser {
 	case samlLinkVictimID:
 		ext, email = in.victimExt, samlLinkVictimEm
-		if !in.victimLive || slices.Contains([]string{AccountSuspended, AccountDeprovisioned}, in.victimState) {
+		if !in.victimLive || !slices.Contains([]string{AccountActive, AccountPendingFirstLogin, AccountPasswordResetRequired},
+			strings.TrimSpace(in.victimState)) {
 			return "session minted for a suspended or inactive account"
 		}
 	case samlLinkBoundID:
@@ -211,7 +234,7 @@ func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
 			"and trusted-email routes both fail)"
 	}
 	for _, cl := range obs.claims {
-		if cl.id != obs.sessionUser || ext != "" || !byEmail || cl.ext != ssoExternalID(samlLinkProvider, in.sub) {
+		if cl.id != obs.sessionUser {
 			return "external_id claimed outside the verified-email first-federation route"
 		}
 	}
@@ -332,6 +355,50 @@ func TestSAMLLinkOracle_RedProof(t *testing.T) {
 			t.Errorf("oracle missed planted violation: %s", name)
 		}
 	}
+
+	// Claim writes on a refused login (no session): resolveSSOUser re-reads the row
+	// and refuses a wrong claim, so these are the shapes the real code produces.
+	refused := samlLinkObs{parseIDs: []string{samlLinkNonce}, consumed: []string{samlLinkRelay},
+		claims: []samlLinkClaim{{samlLinkVictimID, "sso:corp:s"}}}
+	if msg := samlLinkVerdict(base, samlLinkRelay, refused); msg != "" {
+		t.Fatalf("oracle flags a correct claim on a refused login (suspended account case): %s", msg)
+	}
+	for name, mut := range map[string]func(*samlLinkIn, *string, *samlLinkObs){
+		"wrong-scope claim on refused login": func(_ *samlLinkIn, _ *string, o *samlLinkObs) {
+			o.claims = []samlLinkClaim{{samlLinkVictimID, "sso:other:s"}}
+		},
+		"claim of another account on refused login": func(_ *samlLinkIn, _ *string, o *samlLinkObs) {
+			o.claims = []samlLinkClaim{{samlLinkBoundID, "sso:corp:s"}}
+		},
+		"claim with untrusted email, refused": func(in *samlLinkIn, _ *string, _ *samlLinkObs) { in.trust = false },
+		"claim from expired state":            func(in *samlLinkIn, _ *string, _ *samlLinkObs) { in.rowExpires = -1 },
+		"claim from another provider's state": func(in *samlLinkIn, _ *string, _ *samlLinkObs) { in.rowProvider = "other" },
+		"claim for relay never issued":        func(_ *samlLinkIn, r *string, _ *samlLinkObs) { *r = "x" },
+		"claim without bound InResponseTo":    func(_ *samlLinkIn, _ *string, o *samlLinkObs) { o.parseIDs = nil },
+		"claim over an already federated account": func(in *samlLinkIn, _ *string, _ *samlLinkObs) {
+			in.victimExt = "sso:corp:old"
+		},
+		"claim for a different email": func(in *samlLinkIn, _ *string, _ *samlLinkObs) { in.email = "VICTIM@x.io" },
+		"two claims": func(_ *samlLinkIn, _ *string, o *samlLinkObs) {
+			o.claims = append(o.claims, o.claims[0])
+		},
+	} {
+		in, relay, obs := base, samlLinkRelay, refused
+		obs.claims = slices.Clone(refused.claims)
+		mut(&in, &relay, &obs)
+		if samlLinkVerdict(in, relay, obs) == "" {
+			t.Errorf("oracle missed planted violation: %s", name)
+		}
+	}
+
+	// A session for a blank or unknown account state fails closed in production.
+	for _, st := range []string{"", "bogus"} {
+		in := base
+		in.victimState = st
+		if samlLinkVerdict(in, samlLinkRelay, ok) == "" {
+			t.Errorf("oracle missed a session for account state %q", st)
+		}
+	}
 }
 
 // TestSAMLLinkSeeds_Behaviour pins what the world does for the seed shapes, so a
@@ -340,23 +407,27 @@ func TestSAMLLinkSeeds_Behaviour(t *testing.T) {
 	base := samlLinkIn{trust: true, sub: "new-sub", email: samlLinkVictimEm, rowProvider: samlLinkProvider, rowExpires: 300,
 		victimLive: true, victimState: AccountActive}
 	for name, c := range map[string]struct {
-		mut  func(*samlLinkIn)
-		user uint
+		mut    func(*samlLinkIn)
+		user   uint
+		claims int
 	}{
-		"trusted email links":          {func(*samlLinkIn) {}, samlLinkVictimID},
-		"untrusted email":              {func(in *samlLinkIn) { in.trust = false }, 0},
-		"bound to another provider":    {func(in *samlLinkIn) { in.victimExt = "sso:other:v" }, 0},
-		"bare scim id, trusted":        {func(in *samlLinkIn) { in.victimExt = "scim-ext-1" }, samlLinkVictimID},
-		"expired state":                {func(in *samlLinkIn) { in.rowExpires = -1 }, 0},
-		"state of another provider":    {func(in *samlLinkIn) { in.rowProvider = "other" }, 0},
-		"suspended":                    {func(in *samlLinkIn) { in.victimState = AccountSuspended }, 0},
-		"subject names the bound user": {func(in *samlLinkIn) { in.trust, in.sub, in.email = false, samlLinkBoundSub, "" }, samlLinkBoundID},
+		"trusted email links":          {func(*samlLinkIn) {}, samlLinkVictimID, 1},
+		"untrusted email":              {func(in *samlLinkIn) { in.trust = false }, 0, 0},
+		"bound to another provider":    {func(in *samlLinkIn) { in.victimExt = "sso:other:v" }, 0, 0},
+		"bare scim id, trusted":        {func(in *samlLinkIn) { in.victimExt = "scim-ext-1" }, samlLinkVictimID, 0},
+		"expired state":                {func(in *samlLinkIn) { in.rowExpires = -1 }, 0, 0},
+		"state of another provider":    {func(in *samlLinkIn) { in.rowProvider = "other" }, 0, 0},
+		"suspended":                    {func(in *samlLinkIn) { in.victimState = AccountSuspended }, 0, 1}, // claimed before the login gate (main behaviour)
+		"subject names the bound user": {func(in *samlLinkIn) { in.trust, in.sub, in.email = false, samlLinkBoundSub, "" }, samlLinkBoundID, 0},
 	} {
 		in := base
 		c.mut(&in)
 		obs, _ := samlLinkRun(in, samlLinkRelay)
 		if obs.sessionUser != c.user {
 			t.Errorf("%s: session for user %d, want %d", name, obs.sessionUser, c.user)
+		}
+		if len(obs.claims) != c.claims {
+			t.Errorf("%s: %d claim writes, want %d: %+v", name, len(obs.claims), c.claims, obs.claims)
 		}
 		if msg := samlLinkVerdict(in, samlLinkRelay, obs); msg != "" {
 			t.Errorf("%s: %s", name, msg)
