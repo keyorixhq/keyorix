@@ -215,3 +215,75 @@ func TestGCPSA_GenerateUpstream_Errors(t *testing.T) {
 		assert.Contains(t, err.Error(), "PermissionDenied")
 	})
 }
+
+// gcpAtCapKeys builds a full (cap-sized) key list; disabledIdx < 0 means every key is enabled.
+func gcpAtCapKeys(disabledIdx int) []gcpServiceAccountKeyInfo {
+	keys := make([]gcpServiceAccountKeyInfo, gcpServiceAccountMaxKeys)
+	for i := range keys {
+		keys[i] = gcpServiceAccountKeyInfo{
+			Name:           "k/KEY" + string(rune('A'+i)),
+			ValidAfterTime: "2020-01-01T00:00:00Z",
+			Disabled:       i == disabledIdx,
+		}
+	}
+	return keys
+}
+
+// TestGCPSA_AtCap_OneDisabled_EvictsOnlyTheDisabledKey (GCP-EVICT-1, a): at the cap with one
+// Disabled key, that key is deleted BEFORE the create, the create succeeds, and the only
+// other deletions are the post-create cleanup of prior keys; no enabled key is deleted
+// before the create.
+func TestGCPSA_AtCap_OneDisabled_EvictsOnlyTheDisabledKey(t *testing.T) {
+	keys := gcpAtCapKeys(7)
+	fake := &fakeGCP{existingK: keys, newName: "k/NEW", newJSON: `{"k":"v"}`}
+	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
+	require.NoError(t, err)
+	assert.Equal(t, `{"k":"v"}`, v)
+	require.NotEmpty(t, fake.deleted)
+	assert.Equal(t, keys[7].Name, fake.deleted[0], "the first (slot-freeing) delete is the disabled key")
+	assert.NotEmpty(t, fake.createdAt, "the create happened")
+	assert.Len(t, fake.deleted, gcpServiceAccountMaxKeys, "the disabled key once, every other prior key once, after the create")
+}
+
+// TestGCPSA_AtCap_AllEnabled_RefusedWithoutDeleting (GCP-EVICT-1, b): at the cap with every
+// key enabled the rotation is refused with an explicit error; nothing is deleted or created.
+func TestGCPSA_AtCap_AllEnabled_RefusedWithoutDeleting(t *testing.T) {
+	fake := &fakeGCP{existingK: gcpAtCapKeys(-1), newName: "k/NEW", newJSON: `{"k":"v"}`}
+	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no disabled key")
+	var partial *PartialRotationError
+	assert.False(t, errors.As(err, &partial), "a refusal is a plain, retryable error: no new key exists to store")
+	assert.Empty(t, v)
+	assert.Empty(t, fake.deleted, "no key may be deleted when none is disabled")
+	assert.Empty(t, fake.createdAt, "nothing may be created")
+}
+
+// TestGCPSA_AtCap_EmptyNames_NeverDeletesEmptyName (GCP-EVICT-1, c): at the cap, a list whose
+// keys carry no name (or whose only disabled key has no name) must not reach DeleteKey("").
+func TestGCPSA_AtCap_EmptyNames_NeverDeletesEmptyName(t *testing.T) {
+	cases := map[string]func() []gcpServiceAccountKeyInfo{
+		"all nameless": func() []gcpServiceAccountKeyInfo {
+			k := gcpAtCapKeys(-1)
+			for i := range k {
+				k[i].Name = ""
+			}
+			return k
+		},
+		"nameless disabled, named enabled": func() []gcpServiceAccountKeyInfo {
+			k := gcpAtCapKeys(3)
+			k[3].Name = ""
+			return k
+		},
+	}
+	for name, mk := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeGCP{existingK: mk(), newName: "k/NEW", newJSON: `{"k":"v"}`}
+			_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
+			require.Error(t, err)
+			assert.NotContains(t, fake.deleted, "", "DeleteKey must never be called with an empty name")
+			assert.Empty(t, fake.deleted, "nothing may be evicted")
+			assert.Empty(t, fake.createdAt)
+		})
+	}
+}
