@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("820(X\x7f0")

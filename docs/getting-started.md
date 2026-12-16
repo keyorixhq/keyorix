@@ -1,0 +1,140 @@
+# Get started: from download to a secret you read back
+
+One path: **a single server binary, SQLite, no Docker, no compiler.** You end with a
+running server, an admin you can log in as, and a secret you stored and read back. It is for
+trying Keyorix on one machine. For a deployment you keep, see [Next steps](#next-steps).
+
+**Coming from HashiCorp Vault?** Do steps 1 to 4 here (you need a running server and a login),
+then follow [migrate-from-vault.md](migrate-from-vault.md): assess, dry run, migrate one
+project, verify. What does and does not move is in
+[specs/vault-migration-fidelity.md](specs/vault-migration-fidelity.md).
+
+**What you need:** `curl`, a terminal, port 8080 free, and an authenticator app (any TOTP
+app) on your phone: the admin account requires a second factor before secrets unlock.
+
+**How long it takes.** One run on 2026-12-16 (macOS, Apple silicon, release v0.97.0,
+loopback): about 11 seconds of command time, 9 of them the two downloads. That run supplied the
+password and the 6-digit code through environment variables, so it does not include the time
+you spend opening the authenticator app and typing a code; that part was not measured. Plan for
+a few minutes. Details and the earlier timing table: [quickstart-60s.md](operations/quickstart-60s.md).
+
+Work in an empty directory: everything is created in it. The commands show macOS on Apple
+silicon (`P=darwin_arm64`). For another platform set `P` to `darwin_amd64`, `linux_amd64` or
+`linux_arm64`, and on Linux use `sha256sum -c --ignore-missing checksums.txt` instead of the
+`shasum` line.
+
+## 1. Get the binaries
+
+```bash
+P=darwin_arm64   # your platform
+BASE=https://github.com/keyorixhq/keyorix/releases/latest/download
+curl -fsSLO $BASE/keyorix-server_$P
+curl -fsSLO $BASE/keyorix_$P
+curl -fsSLO $BASE/checksums.txt
+shasum -a 256 -c --ignore-missing checksums.txt   # both lines must say OK
+mv keyorix-server_$P keyorix-server && mv keyorix_$P keyorix
+chmod +x keyorix-server keyorix
+```
+
+To pin a release instead of taking the latest, replace `releases/latest/download` with
+`releases/download/vX.Y.Z` (the [releases page](https://github.com/keyorixhq/keyorix/releases)
+lists them). The steps below were run on v0.97.0; `admin generate-secrets` and `mfa enroll`
+need v0.96.1 or later.
+
+## 2. Initialise with SQLite
+
+```bash
+./keyorix-server admin generate-secrets
+export KEYORIX_MASTER_PASSWORD_FILE=$PWD/secrets/master_password
+export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
+./keyorix-server admin init
+./keyorix-server admin encryption init
+./keyorix-server admin migrate
+./keyorix-server admin recovery-key rotate
+```
+
+`generate-secrets` writes the master passphrase, a bootstrap token and the admin password into
+`secrets/` as `0600` files; nothing is typed or printed. **Back up `secrets/master_password`
+offline: losing it makes every stored secret unreadable.** `rotate` shows the admin recovery
+key once, on the terminal: have somewhere offline to save it before you run it. Newer builds
+than v0.97.0 then clear the screen and ask you to type one group of the key back from your
+saved copy, and refuse to print it without a terminal (add `--recovery-key-file <path>` or
+`--recipient <age1pq1...>` for a script). `admin init` writes `keyorix.yaml`, a self-signed
+TLS certificate in `certs/` and an empty SQLite database `keyorix.db`.
+
+## 3. Start the server
+
+In a second terminal, in the same directory:
+
+```bash
+export KEYORIX_MASTER_PASSWORD_FILE=$PWD/secrets/master_password
+export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
+./keyorix-server
+```
+
+Leave it running. The server listens on `https://localhost:8080`.
+
+## 4. Create the admin and log in
+
+Back in the first terminal. The CLI has to trust the certificate `admin init` generated:
+
+```bash
+export KEYORIX_CA_FILE=$PWD/certs/server.crt
+export KEYORIX_ADMIN_PASSWORD_FILE=$PWD/secrets/admin_password
+export KEYORIX_PASSWORD_FILE=$PWD/secrets/admin_password
+./keyorix system init --server https://localhost:8080 --admin-username admin --admin-email admin@keyorix.local
+./keyorix login --server https://localhost:8080 --username admin
+./keyorix mfa enroll      # add the printed secret to your authenticator app
+./keyorix mfa activate    # asks for the app's 6-digit code; save the recovery codes it prints
+```
+
+`KEYORIX_PASSWORD_FILE` makes `login` and `mfa activate` read the admin password from the
+file, so you do not copy it. `mfa enroll` prints an `otpauth://` link and the secret, not a
+QR code: enter the secret by hand in the app (time-based, 6 digits). A code works once: if you
+log in again right after `mfa activate`, wait for the app's next code.
+
+## 5. Store a secret and read it back
+
+```bash
+printf 'my first secret' > first.txt
+./keyorix secret create --name first --from-file ./first.txt
+rm first.txt
+./keyorix secret get --name first --show-value
+```
+
+The last command prints `my first secret`. That is the first run. To check the install:
+
+```bash
+./keyorix doctor          # seven read-only checks; each failure names a next step
+```
+
+## If something stops you
+
+- `invalid bootstrap token (HTTP 403)` from `system init`: the terminal you ran it in is
+  missing `KEYORIX_BOOTSTRAP_TOKEN_FILE` (step 2).
+- `cannot trust the TLS certificate of the Keyorix server` (exit code 6): `KEYORIX_CA_FILE`
+  is not set in this terminal (step 4). `login` remembers it afterwards.
+- The server refuses to start: stop it and run `./keyorix-server admin diagnose` in the
+  server's terminal, with the two `export` lines.
+- Everything the install keeps is in this directory. Back up `keys/` and `keyorix.db`
+  together before you rely on anything stored.
+
+## Next steps
+
+You do not need any of this for a first run. Each line is one feature and where it lives.
+
+| If you want | Go to |
+|---|---|
+| Move secrets in from Vault or OpenBao (also AWS, Azure, GCP) | [migrate-from-vault.md](migrate-from-vault.md), [migrate-from-cloud.md](migrate-from-cloud.md) |
+| Import a `.env` or JSON file | [MIGRATION.md](MIGRATION.md) |
+| Run it for a team: PostgreSQL, TLS front-end, backups, monitoring | [operations/pilot-install.md](operations/pilot-install.md), [SELF_HOSTING.md](SELF_HOSTING.md) |
+| Web UI, API and PostgreSQL with Docker Compose | [README.md](../README.md#other-ways-to-install), [SELF_HOSTING.md](SELF_HOSTING.md) |
+| Fetch secrets from your application | [sdks.md](sdks.md) |
+| Sign in through your identity provider (SAML 2.0) | [saml-sso.md](saml-sso.md) |
+| Seal the key-encryption key to the host TPM 2.0 | [CONFIGURATION.md](CONFIGURATION.md) (key providers) |
+| Tamper-evident audit trail: checkpoints, anchors, offline verification | [compliance/OFFLINE-AUDIT-VERIFICATION.md](compliance/OFFLINE-AUDIT-VERIFICATION.md), [operations/pilot-install.md](operations/pilot-install.md#8-backups) |
+| Deliver secrets into Kubernetes | [k8s-operator.md](k8s-operator.md), [k8s-serviceaccount-auth.md](k8s-serviceaccount-auth.md) |
+| Give an AI assistant read-only access to secrets | [mcp.md](mcp.md) |
+| Map controls to NIS2, DORA, ISO 27001, SOC 2 | [compliance/README.md](compliance/README.md) |
+| Every configuration key | [CONFIGURATION.md](CONFIGURATION.md) |
+| Install with an AI assistant, or on an air-gapped host | [../INSTALL-WITH-AI.md](../INSTALL-WITH-AI.md), [AIRGAP_RUNBOOK.md](AIRGAP_RUNBOOK.md) |
