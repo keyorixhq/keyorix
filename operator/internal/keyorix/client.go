@@ -28,8 +28,10 @@ const maxResponseBodyBytes = 10 << 20 // 10 MiB
 
 // ErrSecretGone is wrapped into the error FetchValue returns when the Keyorix server
 // AFFIRMATIVELY reports the referenced secret no longer exists or is no longer
-// accessible (HTTP 404 Not Found — the server's ref resolution already collapses
-// "never existed" and "soft-deleted" into 404 — or HTTP 403 Forbidden, meaning the
+// accessible (HTTP 404 Not Found carrying details.reason "secret_not_found" — the
+// server's ref resolution already collapses "never existed" and "soft-deleted" into
+// that one 404; a 404 without the reason is not gone, see notFoundError — or HTTP
+// 403 Forbidden, meaning the
 // caller's own scope was denied for that specific reference, e.g. a revoked
 // machine-identity role). Callers use errors.Is(err, ErrSecretGone) to distinguish
 // this confirmed case from a transient failure (network error, timeout, 5xx) where
@@ -102,6 +104,34 @@ const (
 	codeSuspended         = "SecretSuspended"
 	codeMaxReadsExhausted = "SecretMaxReadsExhausted"
 )
+
+// secretNotFoundReason is the details.reason the Keyorix server attaches to the 404 of
+// GET /api/v1/secrets/value?ref= for a secret that does not exist (for this caller).
+const secretNotFoundReason = "secret_not_found"
+
+// notFoundError classifies a 404. It is ErrSecretGone ONLY when the JSON body carries
+// details.reason == secretNotFoundReason (a string, exact match); the status code, the
+// "error" label and the message text are never enough. Every other 404 (no body, not
+// JSON, another shape, another or non-string reason, a body past maxResponseBodyBytes)
+// is a plain error that is neither ErrSecretGone nor ErrUnauthorized, so the controller
+// keeps the target Secret and retries with backoff. The body is never echoed. Accepted
+// by encoding/json and harmless here (whoever writes the body can write the marker):
+// case-insensitive key names and data after the first JSON value.
+func notFoundError(resp *http.Response, ref string) error {
+	var env struct {
+		Details json.RawMessage `json:"details"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&env) == nil && len(env.Details) > 0 {
+		var details struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(env.Details, &details) == nil && details.Reason == secretNotFoundReason {
+			return fmt.Errorf("secret reference %q not found (HTTP 404, reason %s): %w", ref, secretNotFoundReason, ErrSecretGone)
+		}
+	}
+	return fmt.Errorf("secret reference %q: the server did not recognise the request (HTTP 404 without the %s reason): "+
+		"the target Secret was kept; the operator and the server must come from the same release", ref, secretNotFoundReason)
+}
 
 // errorEnvelope reads the "error" code from an error response's envelope, plus whether
 // its details say the suspension asks for the synced copies to be cleared. It returns
@@ -288,10 +318,10 @@ func (c *Client) FetchValueInfo(ctx context.Context, ref string) (Value, error) 
 	case code == codeExpired:
 		return Value{}, fmt.Errorf("secret reference %q: %s (HTTP %d): %w", ref, code, resp.StatusCode, ErrSecretExpired)
 	case resp.StatusCode == http.StatusNotFound:
-		// The server's ref-resolution collapses "never existed" and "soft-deleted"
-		// into an identical 404 (closing an existence oracle) — either way the
-		// secret this reference names is gone.
-		return Value{}, fmt.Errorf("secret reference %q not found: %w", ref, ErrSecretGone)
+		// Gone only when the server says so (INV-KOP-gone-only-on-server-reason): a
+		// proxy, an ingress, a wrong base path or a server without the route answer
+		// 404 too, and reading those as gone would wipe a working target Secret.
+		return Value{}, notFoundError(resp, ref)
 	case resp.StatusCode == http.StatusForbidden:
 		// Distinct from 401: this means the request was authenticated but the
 		// caller's own scope/grant for THIS reference was denied — e.g. a revoked

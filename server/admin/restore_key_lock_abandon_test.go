@@ -75,7 +75,12 @@ func TestRestoreKeyLock_AbandonKeepsKeyWritersMutuallyExclusive(t *testing.T) {
 
 // A restore refused before its journal leaves the key directory it created
 // with an empty dek.lock and nothing else: no key material, and the lock file
-// every other key command leaves too.
+// every other key command leaves too. It guards restoreKeyLock.Abandon: a
+// version that unlinks dek.lock and the key directory it created (the cleanup
+// this test replaced, KEY-RESTORE-TAILS-3) fails it at the ReadDir, and fails
+// AbandonKeepsKeyWritersMutuallyExclusive above on the second holder. Both were
+// watched red against such an Abandon through `go test -overlay` (KEY-EPOCH-TAILS-1
+// item 3 leftover, TESTS-TAILS-DEC-1 item 3).
 func TestAdminRestore_RefusedBeforeJournal_LeavesOnlyAnEmptyLockFile(t *testing.T) {
 	keysDir := filepath.Join(refusedRestoreKeyDirTop(t), "keys")
 	entries, err := os.ReadDir(keysDir)

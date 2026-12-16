@@ -22064,7 +22064,7 @@ type GetSecretValueByRefResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON403 *Error
-	JSON404 *Error
+	JSON404 *SecretNotFound
 	JSON409 *SecretReadRefused
 	JSON503 *AuthorizeUnavailable
 }
@@ -22993,6 +22993,7 @@ type ShareSecretResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -35388,7 +35389,7 @@ func ParseGetSecretValueByRefResponse(rsp *http.Response) (*GetSecretValueByRefR
 		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest Error
+		var dest SecretNotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -37138,6 +37139,13 @@ func ParseShareSecretResponse(rsp *http.Response) (*ShareSecretResponse, error) 
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

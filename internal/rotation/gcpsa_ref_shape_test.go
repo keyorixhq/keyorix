@@ -30,6 +30,13 @@ func TestGCPSA_GenerateUpstream_RefMustBeServiceAccountEmail(t *testing.T) {
 		"svc-app:x@p.iam.gserviceaccount.com",                          // not an account-id character
 		"projects/p/serviceAccounts/svc-app@p.iam.gserviceaccount.com", // resource path (also rejected as path)
 		"svc-app@p_q.iam.gserviceaccount.com",                          // not a project-id/domain character
+		`"svc-app@p.iam.gserviceaccount.com"`,                          // quoted
+		`svc-app"@p.iam.gserviceaccount.com`,                           // quote in the local part
+		"'svc-app@p.iam.gserviceaccount.com'",                          // single-quoted
+		"svc-app@p.iam.gserviceaccount.com\t",                          // trailing tab
+		"svc-app\u00a0@p.iam.gserviceaccount.com",                      // non-ASCII space
+		"svc-app@p/../q.iam.gserviceaccount.com",                       // path segment in the domain
+		"serviceAccounts/svc-app@p.iam.gserviceaccount.com",            // resource path without the projects prefix
 	}
 	for _, ref := range invalid {
 		fake := &fakeGCP{newJSON: "{}"}
@@ -44,8 +51,11 @@ func TestGCPSA_GenerateUpstream_RefMustBeServiceAccountEmail(t *testing.T) {
 		"svc-app@my-proj-123.iam.gserviceaccount.com",
 		"svc-app@example.com.proj.iam.gserviceaccount.com", // domain-scoped project
 		"svc-app.v2_x@p.iam.gserviceaccount.com",
-		"svc-123-compute@developer.gserviceaccount.com", // default compute SA
-		"svc-p@appspot.gserviceaccount.com",             // default App Engine SA
+		"svc-123-compute@developer.gserviceaccount.com",                   // default compute SA
+		"svc-p@appspot.gserviceaccount.com",                               // default App Engine SA
+		"svc-123456789@cloudbuild.gserviceaccount.com",                    // Cloud Build SA
+		"svc-service-123456789@gcp-sa-aiplatform.iam.gserviceaccount.com", // Google-managed service agent
+		"svc-app@P.iam.gserviceaccount.com",                               // upper case is a shape the code never refused
 	}
 	for _, ref := range valid {
 		fake := &fakeGCP{newJSON: `{"k":"v"}`, newName: "k/NEW"}

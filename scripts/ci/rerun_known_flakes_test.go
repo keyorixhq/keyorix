@@ -11,8 +11,8 @@ import (
 
 // These tests run scripts/ci/rerun-known-flakes.py against a fake `go` on PATH.
 // The "first run" outputs in testdata/rerun are copied from the real failed
-// logs of the merge queue (repo-guards run 43654205075
-// TestEdgeUnattended_InterruptedMigrationCompletes, root-4 run
+// logs of the merge queue (repo-guards run
+// 43654205075 TestEdgeUnattended_InterruptedMigrationCompletes, root-4 run
 // 43726111215 the P9 case, core-1 run 43591322921 the PG canary), with only the
 // job/step/timestamp prefix of each line removed. The fake go prints one of them
 // for the full run and a scripted verdict for the `-v -run '^Top$/^Sub$'` rerun,

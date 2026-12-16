@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,9 @@ func init() {
 func writeOutput(outputPath string, data []byte, force bool, label string) error {
 	writeOut := securefiles.CreateFile
 	if force {
-		writeOut = securefiles.WriteFile
+		// --force replaces atomically (temp file + rename), so an existing file is
+		// never truncated before the new content is complete (#5605).
+		writeOut = securefiles.ReplaceFile
 	}
 	if err := writeOut(filepath.Dir(outputPath), filepath.Base(outputPath), data, 0o600); err != nil {
 		return fmt.Errorf("cannot create output file %q (it may already exist — remove it, choose a different path, or pass --force): %w", outputPath, err)
@@ -62,10 +65,81 @@ func writeOutput(outputPath string, data []byte, force bool, label string) error
 	return nil
 }
 
+// checkCSVDownload reports whether a 200 body is plausibly one of the server's CSV
+// artifacts. Every server CSV writer (encoding/csv, server/http/handlers/*_csv.go:
+// compliance_controls_csv, permission_baseline, secrets_inventory[_deployment]_csv)
+// serves Content-Type text/csv and writes a header row of 8-10 columns first, so
+// even an empty result set has a comma-separated first line. Deliberately
+// conservative: it rejects only what is clearly not that artifact (empty, an HTML
+// content type or markup, a first line with no delimiter), not a malformed CSV.
+func checkCSVDownload(contentType string, body []byte) error {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return fmt.Errorf("server returned an empty body")
+	}
+	if isHTMLContentType(contentType) {
+		return fmt.Errorf("server returned %s, not CSV (captive portal or proxy page?)", strings.TrimSpace(contentType))
+	}
+	first := ""
+	for line := range strings.SplitSeq(string(body), "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			first = t
+			break
+		}
+	}
+	if strings.HasPrefix(first, "<") || !strings.ContainsAny(first, ",;") {
+		return fmt.Errorf("server returned a body that does not start with a CSV header row")
+	}
+	return nil
+}
+
+// checkJSONDownload is the JSON counterpart for artifacts whose body must be a JSON
+// object (the CycloneDX CBOM): non-empty, not HTML, valid JSON, top level `{`.
+func checkJSONDownload(contentType string, body []byte) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return fmt.Errorf("server returned an empty body")
+	}
+	if isHTMLContentType(contentType) {
+		return fmt.Errorf("server returned %s, not JSON (captive portal or proxy page?)", strings.TrimSpace(contentType))
+	}
+	if trimmed[0] != '{' || !json.Valid(trimmed) {
+		return fmt.Errorf("server returned a body that is not a JSON object")
+	}
+	return nil
+}
+
+func isHTMLContentType(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mt = strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	}
+	return mt == "text/html" || mt == "application/xhtml+xml"
+}
+
 // emitCSV downloads a raw CSV artifact's response body and writes it to outputPath, or,
-// if empty, to stdout.
-func emitCSV(body []byte, outputPath, label string, force bool) error {
+// if empty, to stdout. Under --force the body is validated first (checkCSVDownload) so
+// an empty or non-CSV 200 cannot replace an existing file.
+func emitCSV(body []byte, contentType, outputPath, label string, force bool) error {
 	if outputPath != "" {
+		if force {
+			if err := checkCSVDownload(contentType, body); err != nil {
+				return fmt.Errorf("refusing to overwrite %q: %w (existing file left untouched)", outputPath, err)
+			}
+		}
+		return writeOutput(outputPath, body, force, label)
+	}
+	_, _ = os.Stdout.Write(body)
+	return nil
+}
+
+// emitJSONObject is emitCSV for JSON-object artifacts (CBOM, inventory JSON).
+func emitJSONObject(body []byte, contentType, outputPath, label string, force bool) error {
+	if outputPath != "" {
+		if force {
+			if err := checkJSONDownload(contentType, body); err != nil {
+				return fmt.Errorf("refusing to overwrite %q: %w (existing file left untouched)", outputPath, err)
+			}
+		}
 		return writeOutput(outputPath, body, force, label)
 	}
 	_, _ = os.Stdout.Write(body)
@@ -299,6 +373,15 @@ unless --force is passed (a scheduled/CI evidence run reusing a fixed path needs
 		if err != nil {
 			return fmt.Errorf("server returned a malformed evidence payload: %w", err)
 		}
+		// Refuse an implausible payload before anything is written: a 200 with `{}`, an
+		// empty data_b64, or a signed pack without its signature/filename must never
+		// replace (or create) an evidence pack and its detached signature (#5605).
+		if len(data) == 0 {
+			return fmt.Errorf("server returned an empty evidence pack; refusing to write it (existing output left untouched)")
+		}
+		if out.Signed && (out.Signature == "" || out.Filename == "") {
+			return fmt.Errorf("server returned a signed evidence pack without its signature or filename; refusing to write it (existing output left untouched)")
+		}
 		if complianceExportOutput != "" {
 			if err := writeOutput(complianceExportOutput, data, complianceExportForce, "Evidence pack"); err != nil {
 				return err
@@ -488,7 +571,7 @@ var complianceControlsCmd = &cobra.Command{
 			if resp.StatusCode() != 200 {
 				return apiError("export control matrix CSV", resp.StatusCode(), resp.Body)
 			}
-			return emitCSV(resp.Body, complianceControlsOutput, "Control matrix CSV", complianceControlsForce)
+			return emitCSV(resp.Body, apiclient.ContentType(resp.HTTPResponse), complianceControlsOutput, "Control matrix CSV", complianceControlsForce)
 		}
 		if complianceControlsOutput != "" {
 			return fmt.Errorf("--output is only valid together with --csv")
@@ -733,7 +816,7 @@ Requires audit.read.`,
 			}
 			pretty.WriteByte('\n')
 			if compliancePermBaselineOutput != "" {
-				return writeOutput(compliancePermBaselineOutput, pretty.Bytes(), compliancePermBaselineForce, "Permission baseline JSON")
+				return emitJSONObject(pretty.Bytes(), "", compliancePermBaselineOutput, "Permission baseline JSON", compliancePermBaselineForce)
 			}
 			_, _ = os.Stdout.Write(pretty.Bytes())
 			return nil
@@ -745,7 +828,7 @@ Requires audit.read.`,
 			if resp.StatusCode() != 200 {
 				return apiError("get permission baseline CSV", resp.StatusCode(), resp.Body)
 			}
-			return emitCSV(resp.Body, compliancePermBaselineOutput, "Permission baseline CSV", compliancePermBaselineForce)
+			return emitCSV(resp.Body, apiclient.ContentType(resp.HTTPResponse), compliancePermBaselineOutput, "Permission baseline CSV", compliancePermBaselineForce)
 		default:
 			return fmt.Errorf("unknown format %q — use csv or json", compliancePermBaselineFormat)
 		}
@@ -780,25 +863,26 @@ unless --force is passed (a scheduled/CI evidence run reusing a fixed path needs
 			resp interface {
 				StatusCode() int
 			}
-			body []byte
+			body  []byte
+			ctype string
 		)
 		if complianceInventoryProject != 0 {
 			r, err := client.GetProjectSecretsInventoryCSVWithResponse(ctx, complianceInventoryProject)
 			if err != nil {
 				return err
 			}
-			resp, body = r, r.Body
+			resp, body, ctype = r, r.Body, apiclient.ContentType(r.HTTPResponse)
 		} else {
 			r, err := client.GetSecretsInventoryCSVWithResponse(ctx)
 			if err != nil {
 				return err
 			}
-			resp, body = r, r.Body
+			resp, body, ctype = r, r.Body, apiclient.ContentType(r.HTTPResponse)
 		}
 		if resp.StatusCode() != 200 {
 			return apiError("get secret inventory CSV", resp.StatusCode(), body)
 		}
-		return emitCSV(body, complianceInventoryOutput, "Secret inventory CSV", complianceInventoryForce)
+		return emitCSV(body, ctype, complianceInventoryOutput, "Secret inventory CSV", complianceInventoryForce)
 	},
 }
 

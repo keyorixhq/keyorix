@@ -161,11 +161,12 @@ func (c *KeyorixCore) storedAdminDSNRefused(backendType, adminDSN string) bool {
 }
 
 // storedAdminDSNHostlessLine is the startup WARNING line for one stored config whose
-// postgres or mysql admin_dsn names no host; the only variable part is the config id.
+// postgres, mysql, redis or mongodb admin_dsn names no host; the only variable part is
+// the config id.
 const storedAdminDSNHostlessLine = "WARNING: dynamic secrets: config %d stores a %s admin_dsn that names no host, which is refused when saved since DSN-SAVE-TAILS-2; the drivers use the local host, which the egress guard refuses, so issue from this config fails until its admin_dsn is replaced"
 
 // LogStoredHostlessAdminDSNs logs, once at startup, a WARNING for each stored
-// postgres or mysql dynamic-secret config (every project, soft-deleted ones
+// postgres, mysql, redis or mongodb dynamic-secret config (every project, soft-deleted ones
 // included) whose admin_dsn names no host (dsn.CheckNamesHost), at most limit lines
 // and then one line with the rest. It returns how many configs it found. Read-only,
 // never fatal; a config whose DSN cannot be decrypted is skipped (the startup
