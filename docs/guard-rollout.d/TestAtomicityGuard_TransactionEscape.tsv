@@ -1,1 +1,0 @@
-TestAtomicityGuard_TransactionEscape	internal/core/guards	#5334	widened to every discovered storage receiver, any receiver variable, internal/core subpackages and server/admin: findings outside the old scan are report-only until the first green nightly on main; findings the old scan also made stay blocking.
