@@ -89,14 +89,15 @@ func findMachineByRef(client *apiclient.ClientWithResponses, projectID int, ref 
 	}
 	if id, err := strconv.Atoi(ref); err == nil {
 		for _, m := range identities {
-			if derefInt(m.Id) == id {
+			if m.Id != nil && *m.Id == id {
 				return m, nil
 			}
 		}
 		return apiclient.MachineIdentity{}, fmt.Errorf("machine identity %q not found in project", ref)
 	}
 	for _, m := range identities {
-		if derefStr(m.Name) == ref {
+		// An entry without an id cannot be addressed: its later requests would go to machine 0.
+		if m.Id != nil && derefStr(m.Name) == ref {
 			return m, nil
 		}
 	}
