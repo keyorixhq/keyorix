@@ -239,7 +239,7 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program, known
 		machineTokenRevokeForce = false
 	}()
 
-	r.h.Run("machine token", func(ctx context.Context) error {
+	_ = r.h.Run("machine token", func(ctx context.Context) error {
 		r.stdout, r.stderr = captureStdoutAndStderr(t, func() {
 			switch cmdIndex {
 			case hostileMTCmdIssue:
