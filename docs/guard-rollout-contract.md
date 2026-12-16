@@ -41,7 +41,9 @@ A new repo-wide guard, or a change that widens what an existing guard covers:
    pull_request and merge_group runs: a finding is logged as
    `GUARD REPORT-ONLY (... would fail)` and a fatal one skips the test. On pushes
    to main and on the nightly schedule CI sets `KEYORIX_GUARD_ROLLOUT=enforce`,
-   so the guard is already blocking on main itself.
+   so the guard is already blocking on main itself. A manual `workflow_dispatch`
+   of `ci.yml` with the `enforce` input set does the same, which gives the
+   nightly's result on a chosen SHA without waiting for the schedule.
 3. Shows in its PR body the output of
    `scripts/guard-meets-open-prs.sh -p ./<pkg> -r '<TestRegex>' [PR...]`: the
    guard over origin/main plus the merge results of the most recently updated

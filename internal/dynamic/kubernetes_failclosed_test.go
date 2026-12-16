@@ -99,7 +99,10 @@ func TestK8sRevoke_StatusHandling(t *testing.T) {
 		code    int
 		wantErr bool
 	}{
-		{200, false}, {202, false}, {204, false}, {404, false},
+		{200, false}, {202, false}, {204, false},
+		// A bare 404 is NOT "already gone" (issue #5597): only a Kubernetes NotFound
+		// Status body is (TestK8sRevoke_NotFoundStatusIsIdempotent).
+		{404, true},
 		{301, true}, {302, true}, {304, true}, {307, true}, {400, true}, {403, true}, {500, true},
 	}
 	for _, tc := range cases {
@@ -110,5 +113,17 @@ func TestK8sRevoke_StatusHandling(t *testing.T) {
 		if (err != nil) != tc.wantErr {
 			t.Errorf("Revoke with status %d: err = %v, wantErr %v", tc.code, err, tc.wantErr)
 		}
+	}
+}
+
+// The API server's own NotFound Status object keeps Revoke idempotent.
+func TestK8sRevoke_NotFoundStatusIsIdempotent(t *testing.T) {
+	e := k8sStubEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(k8sNotFoundStatusBody))
+	})
+	if err := e.Revoke(context.Background(), k8sStubDSN, "keyorix-dyn-abc"); err != nil {
+		t.Fatalf("Revoke on a NotFound Status answer: %v", err)
 	}
 }
