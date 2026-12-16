@@ -43,13 +43,14 @@ correctly; everything it does **not** move is documented as such, not silently d
   segment (`vaultsource.escapePath`), not blocked or mangled.
 - Multi-field leaves (`{"user": "...", "pass": "..."}`) explode to one Keyorix secret per
   field, named `<path>-<field>`; a single-`value`-field leaf keeps the path name. Confirmed.
-- **CONFIRMED GAP**: an empty-string field value is dropped silently by `readLeaf`
-  (`val != ""` guard) — neither imported nor reported as a skip, unlike every other
-  not-imported case this spec covers. Reproduced directly: a seeded `values/empty-value`
-  leaf never appears in Keyorix and never appears in the migration report at all. Filed as
-  a `migration-gap` issue (see session report) — low severity (an empty value is rarely a
-  real secret) but still a silent, unreported loss, which is the exact failure mode this
-  whole spec exists to catch.
+- **FIXED (#2543)**: an empty-string field value was once dropped silently by `readLeaf`
+  (`val != ""` guard) — neither imported nor reported. It is now not imported but reported
+  as a skip: `vaultsource` appends a `Skipped` entry with `emptyValueSkipReason`
+  (`migrate/internal/vaultsource/vault.go`), `migrate/cmd/vault.go` turns every `Skipped`
+  into a `plan.Skip` report line, and `TestWalk_EmptyValuesAreReportedAsSkips`
+  (`migrate/internal/vaultsource/vault_empty_test.go`) guards the walk. Verified by that
+  unit test and by reading the report path; not yet re-driven end to end against a real
+  Vault by this harness.
 - **CONFIRMED**: Keyorix's default secret-value size limit is 64 KiB
   (`internal/config.DefaultMaxSecretSize`, hard ceiling 1 MiB) — Vault itself has no
   comparable limit. A value just under that limit (~60KB) imports correctly, byte-for-byte.
@@ -215,7 +216,7 @@ Keyorix at seed sizes 30, 500, and 5000. Full writeup: session report (SESSION-M
 | Unicode/space paths and keys | Yes | confirmed with a 6-deep path, CJK field name, spaces |
 | Nested paths (6+ deep) | Yes | confirmed |
 | Multi-field leaf explosion | Yes | confirmed |
-| Empty-string field values | **No — silent, unreported** | confirmed gap; filed `migration-gap`, low severity |
+| Empty-string field values | No — reported as a skip, not imported | fixed in #2543; `TestWalk_EmptyValuesAreReportedAsSkips` |
 | Large values (near 64KiB target limit) | Yes | confirmed at ~60KB |
 | Over-the-limit values (~100KB) | Reported as `error`, not silently dropped | filed `migration-gap`, medium severity (not pre-flighted/distinct) |
 | Binary/base64 values | Yes | confirmed non-empty, correct length |
