@@ -1,0 +1,2 @@
+### Changed
+- **AWS IAM rotation no longer deletes a key that may be in use to make room.** When the IAM user already has two access keys, rotation now deletes only an Inactive key before creating the new one. If both keys are Active it deletes nothing, creates nothing and fails with an error asking the operator to deactivate or delete one key in AWS IAM, then retry. Previously it deleted the oldest (or the first listed) key first, and a failed create could leave the key that was not in use.
