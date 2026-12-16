@@ -16,7 +16,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
-	"time"
 
 	iam "google.golang.org/api/iam/v1"
 )
@@ -152,6 +151,13 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 	}
 	if len(prior) >= gcpServiceAccountMaxKeys {
 		victim := evictableServiceAccountKey(prior)
+		if victim == "" {
+			// Only a Disabled key may be evicted: an enabled key may be in use, and the
+			// delete happens before the create, so a failed create would strand the
+			// account without it. Refuse; the error is retryable once an operator
+			// disables or deletes a key. Nothing has been deleted or created.
+			return "", fmt.Errorf("gcp-service-account: %q is at the %d-key limit and no disabled key can be evicted — refusing to delete an enabled key; disable or delete a key and retry", ref, gcpServiceAccountMaxKeys)
+		}
 		if err := cl.DeleteKey(ctx, victim); err != nil {
 			return "", fmt.Errorf("gcp-service-account: free key slot for %q: %w", ref, err)
 		}
@@ -192,34 +198,18 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 	return keyJSON, nil
 }
 
-// evictableServiceAccountKey picks the safest key to remove when freeing a slot at the
-// per-service-account key cap: a Disabled key if any (returned as soon as one is seen,
-// regardless of order), otherwise the oldest by ValidAfterTime — the same
-// disabled/inactive-first, then-oldest principle awsiam.go's evictableAccessKey uses for
-// AWS IAM access keys, adapted to the fields GCP's ServiceAccountKey actually exposes
-// (Disabled instead of an Active/Inactive status enum; ValidAfterTime, an RFC3339
-// timestamp, instead of CreateDate). Returns "" when no candidate has a name.
+// evictableServiceAccountKey picks the key to remove when freeing a slot at the
+// per-service-account key cap: the first Disabled key that has a name, and nothing else.
+// It returns "" when there is none (every key enabled, or the disabled keys are nameless);
+// the caller must then refuse rather than delete an enabled key or call DeleteKey("").
+// Owner decision 2026-12-16 (the issue #5630 rule; aws-iam is tracked separately in #5606).
 func evictableServiceAccountKey(keys []gcpServiceAccountKeyInfo) string {
-	victim := ""
-	var oldest time.Time
-	haveOldest := false
 	for _, k := range keys {
-		if k.Name == "" {
-			continue
-		}
-		if k.Disabled {
+		if k.Name != "" && k.Disabled {
 			return k.Name
 		}
-		t, err := time.Parse(time.RFC3339, k.ValidAfterTime)
-		if !haveOldest || (err == nil && t.Before(oldest)) {
-			victim = k.Name
-			if err == nil {
-				oldest = t
-				haveOldest = true
-			}
-		}
 	}
-	return victim
+	return ""
 }
 
 // removeKeyByName returns keys with the entry named victim removed (at most one, since

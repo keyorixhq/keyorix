@@ -100,15 +100,12 @@ func TestGCPSA_GenerateUpstream_PriorDeleteFailureIsSurfaced(t *testing.T) {
 	assert.Empty(t, v)
 }
 
+// TestGCPSA_GenerateUpstream_FreesSlotAtLimit: at the limit with a disabled key, every prior
+// key ends up deleted (the disabled one to free the slot, the rest after the create).
 func TestGCPSA_GenerateUpstream_FreesSlotAtLimit(t *testing.T) {
-	existing := make([]string, gcpServiceAccountMaxKeys) // at the limit
-	for i := range existing {
-		existing[i] = "k/OLD" + string(rune('A'+i))
-	}
-	fake := &fakeGCP{existing: existing, newName: "k/NEW", newJSON: `{"k":"v"}`}
+	fake := &fakeGCP{existingK: gcpAtCapKeys(0), newName: "k/NEW", newJSON: `{"k":"v"}`}
 	_, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 	require.NoError(t, err)
-	// All prior keys deleted (one to free the slot, the rest after create).
 	assert.Len(t, fake.deleted, gcpServiceAccountMaxKeys)
 }
 
@@ -125,36 +122,24 @@ func TestEvictableServiceAccountKey_PrefersDisabledOverEnabled(t *testing.T) {
 	assert.Equal(t, "k/disabled", evictableServiceAccountKey(keys))
 }
 
-// TestEvictableServiceAccountKey_SkipsNamelessKeys proves a key with no Name is
-// skipped entirely as an eviction candidate — it can never be returned (there'd be
-// nothing to pass to DeleteKey), and it must not shadow a later, real candidate by
-// being treated as "the oldest seen so far".
+// TestEvictableServiceAccountKey_SkipsNamelessKeys: a nameless disabled key is never returned
+// (nothing to pass to DeleteKey) and does not shadow a later named disabled key.
 func TestEvictableServiceAccountKey_SkipsNamelessKeys(t *testing.T) {
 	keys := []gcpServiceAccountKeyInfo{
-		{Name: "", Disabled: false, ValidAfterTime: "2000-01-01T00:00:00Z"}, // nameless: would look "oldest" if not skipped
-		{Name: "k/real-oldest", Disabled: false, ValidAfterTime: "2020-01-01T00:00:00Z"},
-		{Name: "k/newer", Disabled: false, ValidAfterTime: "2024-01-01T00:00:00Z"},
+		{Name: "", Disabled: true},
+		{Name: "k/enabled", Disabled: false},
+		{Name: "k/disabled", Disabled: true},
 	}
-	assert.Equal(t, "k/real-oldest", evictableServiceAccountKey(keys), "the nameless entry must never be selected, even though its timestamp is the oldest")
+	assert.Equal(t, "k/disabled", evictableServiceAccountKey(keys))
 }
 
-// TestEvictableServiceAccountKey_AllNameless proves the function returns "" (no
-// candidate) when every key lacks a name, per its documented contract.
-func TestEvictableServiceAccountKey_AllNameless(t *testing.T) {
-	keys := []gcpServiceAccountKeyInfo{
-		{Name: "", Disabled: false, ValidAfterTime: "2020-01-01T00:00:00Z"},
-		{Name: "", Disabled: true, ValidAfterTime: "2021-01-01T00:00:00Z"},
-	}
-	assert.Empty(t, evictableServiceAccountKey(keys))
-}
-
-func TestEvictableServiceAccountKey_PrefersOldestWhenAllEnabled(t *testing.T) {
-	keys := []gcpServiceAccountKeyInfo{
-		{Name: "k/newest", Disabled: false, ValidAfterTime: "2026-01-01T00:00:00Z"},
-		{Name: "k/oldest", Disabled: false, ValidAfterTime: "2020-01-01T00:00:00Z"},
-		{Name: "k/middle", Disabled: false, ValidAfterTime: "2023-01-01T00:00:00Z"},
-	}
-	assert.Equal(t, "k/oldest", evictableServiceAccountKey(keys))
+// TestEvictableServiceAccountKey_NoDisabledNamedKey: no candidate when every key is enabled
+// or the only disabled keys are nameless; the oldest enabled key is NOT a fallback.
+func TestEvictableServiceAccountKey_NoDisabledNamedKey(t *testing.T) {
+	assert.Empty(t, evictableServiceAccountKey(gcpAtCapKeys(-1)))
+	assert.Empty(t, evictableServiceAccountKey([]gcpServiceAccountKeyInfo{
+		{Name: "", Disabled: true}, {Name: "k/old", ValidAfterTime: "2020-01-01T00:00:00Z"},
+	}))
 }
 
 func TestGCPSA_GenerateUpstream_FreesSlotAtLimit_PrefersDisabledKey(t *testing.T) {

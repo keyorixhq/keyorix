@@ -232,7 +232,8 @@ type fakeGCPSlotFreeThenCreateErr struct {
 func (f *fakeGCPSlotFreeThenCreateErr) ListKeys(_ context.Context, _ string) ([]gcpServiceAccountKeyInfo, error) {
 	keys := make([]gcpServiceAccountKeyInfo, len(f.existing))
 	for i, name := range f.existing {
-		keys[i] = gcpServiceAccountKeyInfo{Name: name}
+		// the first key is Disabled: at the cap only a disabled key may be evicted (GCP-EVICT-1)
+		keys[i] = gcpServiceAccountKeyInfo{Name: name, Disabled: i == 0}
 	}
 	return keys, nil
 }
