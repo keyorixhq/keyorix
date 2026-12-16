@@ -364,7 +364,7 @@ var forceHostileKnown = []hostile.Known{{
 		b := bytes.TrimSpace(recs[len(recs)-1].Seen)
 		return len(b) > 0 && b[0] == '{' && json.Valid(b) // only the documented gap: a JSON object without the CBOM marker
 	},
-	Repro:  hostile.Program{Route: hfRouteCBOM, Ops: []hostile.Op{{Code: 1, A: 1}}},
+	Repro: hostile.Program{Route: hfRouteCBOM, Ops: []hostile.Op{{Code: 1, A: 1}}},
 }, {
 	// HK-HARNESS-CLSHORT (class ARTIFACT): enc=br-label (an unknown Content-Encoding label on
 	// raw bytes, which net/http passes through undecoded) combined with frame=cl-too-short
