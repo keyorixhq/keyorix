@@ -1,0 +1,2 @@
+### Testing
+- **MFA state-change fuzz target.** `FuzzMFAStateChangeHostile` drives DisableMFA, RegenerateRecoveryCodes, ActivateMFA, MFAStepUp and the login VerifyMFA in process against an independent model (RFC 4226 reference, step window, replay floor, single-use recovery codes, strict body reading, identical refusals) and has a red proof per oracle; three low-severity findings are recorded as known entries with reproducer tests.
