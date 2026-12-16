@@ -27,9 +27,9 @@ func TestEvictableAccessKey_NilIDs(t *testing.T) {
 	assert.Equal(t, "", evictableAccessKey(keys))
 }
 
-// TestEvictableAccessKey_OlderByCreateDate covers the CreateDate comparison branch:
-// all keys are Active but have distinct CreateDate values — the one with the
-// earlier date must be selected as the eviction victim.
+// TestEvictableAccessKey_OlderByCreateDate: all keys Active with distinct CreateDate
+// values. Premise changed by owner decision (#5606 option i): the "oldest" fallback is
+// removed, an Active key is never an eviction victim, so the result is "".
 func TestEvictableAccessKey_OlderByCreateDate(t *testing.T) {
 	old := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	newer := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -37,18 +37,16 @@ func TestEvictableAccessKey_OlderByCreateDate(t *testing.T) {
 		{AccessKeyId: aws.String("NEWER"), Status: iamtypes.StatusTypeActive, CreateDate: &newer},
 		{AccessKeyId: aws.String("OLDER"), Status: iamtypes.StatusTypeActive, CreateDate: &old},
 	}
-	assert.Equal(t, "OLDER", evictableAccessKey(keys))
+	assert.Equal(t, "", evictableAccessKey(keys))
 }
 
-// TestEvictableAccessKey_NilCreateDate covers the branch where CreateDate is nil:
-// the first non-nil ID without a create-date is still assigned as initial victim.
+// TestEvictableAccessKey_NilCreateDate: an Active key with no CreateDate. Premise
+// changed by owner decision (#5606 option i): an Active key is never a victim.
 func TestEvictableAccessKey_NilCreateDate(t *testing.T) {
 	keys := []iamtypes.AccessKeyMetadata{
 		{AccessKeyId: aws.String("NODATEID"), Status: iamtypes.StatusTypeActive, CreateDate: nil},
 	}
-	// Should be selected as victim (oldest = nil, so first non-nil id wins)
-	result := evictableAccessKey(keys)
-	assert.Equal(t, "NODATEID", result)
+	assert.Equal(t, "", evictableAccessKey(keys))
 }
 
 // ---------------------------------------------------------------------------

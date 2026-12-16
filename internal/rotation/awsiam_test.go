@@ -107,11 +107,15 @@ func TestAWSIAM_GenerateUpstream_DeletesPriorKeys(t *testing.T) {
 }
 
 func TestAWSIAM_GenerateUpstream_TwoKeysFreesSlotFirst(t *testing.T) {
-	// At the 2-key limit → delete oldest (to make room), create, delete the remaining prior.
-	fake := &fakeIAM{existing: []string{"AKIA1", "AKIA2"}, newID: "AKIANEW", newSecret: "x"}
-	_, err := iamWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app")
+	// At the 2-key limit → delete the Inactive key (to make room), create, delete the remaining prior.
+	// Premise changed by owner decision (#5606 option i): this used to run on two keys of
+	// unset status and evict "oldest"; the at-cap path now needs a positively Inactive key.
+	f := &evictFakeIAM{keys: []iamtypes.AccessKeyMetadata{
+		evictKey("AKIA1", iamtypes.StatusTypeActive), evictKey("AKIA2", iamtypes.StatusTypeInactive),
+	}}
+	_, err := evictExec(f).GenerateUpstream(context.Background(), "svc-app")
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"AKIA1", "AKIA2"}, fake.deleted, "both prior keys removed; only the new one remains")
+	assert.Equal(t, []string{"delete:AKIA2", "create", "delete:AKIA1"}, f.calls, "both prior keys removed; only the new one remains")
 }
 
 // TestAWSIAM_GenerateUpstream_PriorDeleteFailureIsSurfaced proves the rotation is
@@ -137,27 +141,16 @@ func TestAWSIAM_GenerateUpstream_PriorDeleteFailureIsSurfaced(t *testing.T) {
 	assert.Equal(t, "s3cr3t", cred["secret_access_key"])
 }
 
-// TestAWSIAM_GenerateUpstream_EvictionFallbackToFirstPrior exercises the defensive
-// `if victim == "" { victim = prior[0] }` fallback in GenerateUpstream: when
-// evictableAccessKey returns "" (all its candidate IDs happen to be the empty
-// string — a degenerate value AWS should never actually hand back, but one the
-// code must not crash on), the caller must still pick a concrete victim to evict
-// rather than leaving `victim` empty and calling DeleteAccessKey with a blank id
-// silently succeeding against the wrong "nothing".
+// TestAWSIAM_GenerateUpstream_EvictionFallbackToFirstPrior used to assert the
+// `victim = prior[0]` guess. Premise changed by owner decision (#5606 option i): that
+// fallback is removed; at the cap with no positively Inactive key nothing is deleted and
+// nothing is created, whatever the (here degenerate, empty) key ids are.
 func TestAWSIAM_GenerateUpstream_EvictionFallbackToFirstPrior(t *testing.T) {
-	// Two prior keys, both reporting an empty-string AccessKeyId: evictableAccessKey
-	// still treats a non-nil *string as a candidate (only a nil pointer is skipped),
-	// so with no Inactive key and no CreateDate ordering it settles on "" as the
-	// victim. That drives the fallback: GenerateUpstream must fall back to prior[0]
-	// (also "") rather than leaving victim empty and skipping the eviction call.
 	fake := &fakeIAM{existing: []string{"", ""}, newID: "AKIANEW", newSecret: "x"}
-	v, err := iamWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app")
-	require.NoError(t, err)
-	assert.Contains(t, fake.deleted, "", "the fallback victim (prior[0], the empty id) must actually be deleted, not silently skipped")
-
-	var cred map[string]string
-	require.NoError(t, json.Unmarshal([]byte(v), &cred))
-	assert.Equal(t, "AKIANEW", cred["access_key_id"])
+	_, err := iamWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app")
+	require.Error(t, err)
+	assert.Empty(t, fake.deleted, "no guessed victim is deleted")
+	assert.Empty(t, fake.createdAs, "no key is created")
 }
 
 func TestAWSIAM_GenerateUpstream_Errors(t *testing.T) {
