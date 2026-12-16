@@ -1,0 +1,2 @@
+### Added
+- **Hostile-backend fuzz targets for the GCP service-account and Azure app-secret rotation executors.** `FuzzGCPServiceAccountRotateHostileIAM` and `FuzzAzureAppRotateHostileGraph` check that no prior key is deleted before a fully delivered list names it or (below the cap) before the new key exists. They record the open at-cap behaviour of the GCP executor as a known finding; no production behaviour changes.
