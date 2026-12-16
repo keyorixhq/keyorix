@@ -79,6 +79,9 @@ func (t *azureOpTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return t.base.RoundTrip(req)
 }
 
+// The strict readers below match field names the way encoding/json does (exact name first,
+// else case-insensitively; foldField), because that is what the Graph client decodes.
+//
 // strictAzureList reads GET /applications/{id}?$select=passwordCredentials: an object with
 // an optional passwordCredentials array of objects, each with a string keyId (non-empty
 // ids are the secrets). A non-array, or an element that is not an object or has a non-string
@@ -88,7 +91,7 @@ func strictAzureList(b []byte) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	raw, present := m["passwordCredentials"]
+	raw, present := foldFieldOK(m, "passwordCredentials")
 	if !present || string(raw) == "null" {
 		return nil, true
 	}
@@ -98,8 +101,8 @@ func strictAzureList(b []byte) ([]string, bool) {
 	}
 	var ids []string
 	for _, it := range items {
-		v, has := it["keyId"]
-		if !has || v == nil {
+		v := foldAny(it, "keyId")
+		if v == nil {
 			continue // a credential with no id is not removable; the executor skips it
 		}
 		s, isStr := v.(string)
@@ -119,11 +122,11 @@ func strictAzureAdd(b []byte) (secret, keyID string, ok bool) {
 	if !isObj {
 		return "", "", false
 	}
-	secret, ok = jsonString(m["secretText"])
+	secret, ok = jsonString(foldField(m, "secretText"))
 	if !ok || secret == "" {
 		return "", "", false
 	}
-	keyID, _ = jsonString(m["keyId"])
+	keyID, _ = jsonString(foldField(m, "keyId"))
 	return secret, keyID, true
 }
 
@@ -173,6 +176,15 @@ var azureKnown = []hostile.Known{{
 	Class:  "HARDENING",
 	Prefix: "O5/transport-error-ignored",
 	Repro:  hostile.Program{Route: 1, Occ: 1, Frame: 1},
+}, {
+	// The Graph client accepts any 2xx (azureGraphClient.do), so an addPassword reply of 201 or
+	// 206 with the valid body is used as the new secret though the exchange was not a whole 200.
+	// Graph answers 200. Found by the 90s CI run (a 206); the same class as
+	// HK-GCPSA-CREATE-NON200-ACCEPTED. Reach: a hostile endpoint or proxy only. HARDENING.
+	ID:     "HK-AZURE-ADD-NON200-ACCEPTED",
+	Class:  "HARDENING",
+	Prefix: "O5/incomplete",
+	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 2}, // scenario 0: addPassword answers 201 with the valid body
 }}
 
 func azureListBody(scenario int) string {
