@@ -41,6 +41,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -238,7 +239,7 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program) *host
 	}()
 
 	_ = r.h.Run("machine token", func(ctx context.Context) error {
-		r.stdout, r.stderr = captureStdoutAndStderr(t, func() {
+		r.stdout, r.stderr = hostileMTCapture(t, func() {
 			switch cmdIndex {
 			case hostileMTCmdIssue:
 				r.cmdErr = runMachineTokenIssue(machineTokenIssueCmd, []string{"ci-runner"})
@@ -303,14 +304,19 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 		if st, err := os.Stat(r.outPath); err == nil && st.Mode().Perm() != 0o600 {
 			h.Violate("O5/token-file-mode: %v, want 0600", st.Mode().Perm())
 		}
-		if ok && (strings.Contains(r.stdout, tok) || strings.Contains(r.stderr, tok)) {
+		if ok && (hostileMTShown(r.stdout, tok) || hostileMTShown(r.stderr, tok)) {
 			h.Violate("O7 LEAK: the issued token reached the terminal although --output-file was given")
 		}
 	case hostileMTCmdRevoke:
 		// Revoke has no local effect and runMachineTokenRevoke deliberately accepts
 		// any 2xx without reading the body (a DELETE may answer 200, 202 or 204):
 		// the judged property is a complete, 2xx, error-free delivery.
-		hostileMTJudge(h, "revoke", func([]byte) bool { return true }, 200, 201, 202, 203, 204, 205, 206)
+		// A 204 has no body, so a hostile Content-Encoding on it (the gzip decoder
+		// then fails on an empty stream) changes nothing the command reads: the
+		// harness marks that exchange incomplete, which is not a delivery fault.
+		if recs := h.Served("revoke"); len(recs) == 0 || recs[len(recs)-1].Status != 204 {
+			hostileMTJudge(h, "revoke", func([]byte) bool { return true }, 200, 201, 202, 203, 204, 205, 206)
+		}
 		if !strings.Contains(r.stdout, "revoked") {
 			h.Violate("O5/revoke-silent-success: no confirmation printed")
 		}
@@ -326,6 +332,51 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 			}
 		}
 	}
+}
+
+// hostileMTCapture is captureStdoutAndStderr with the pipes drained while fn
+// runs: the shared helper reads only after fn returns, so a list answer that
+// prints more than a pipe buffer (a repeated-rows mutation) deadlocks the CLI
+// and reads as a false O2 HANG.
+func hostileMTCapture(t *testing.T, fn func()) (stdout, stderr string) {
+	t.Helper()
+	ro, wo, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("Pipe: %v", err)
+	}
+	re, we, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("Pipe: %v", err)
+	}
+	var outB, errB bytes.Buffer
+	done := make(chan struct{}, 2)
+	drain := func(r *os.File, b *bytes.Buffer) {
+		_, _ = io.Copy(b, r)
+		done <- struct{}{}
+	}
+	go drain(ro, &outB)
+	go drain(re, &errB)
+	origOut, origErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = wo, we
+	defer func() {
+		os.Stdout, os.Stderr = origOut, origErr
+	}()
+	fn()
+	os.Stdout, os.Stderr = origOut, origErr
+	_ = wo.Close()
+	_ = we.Close()
+	<-done
+	<-done
+	_ = ro.Close()
+	_ = re.Close()
+	return outB.String(), errB.String()
+}
+
+// hostileMTShown reports whether out shows the token. A short hostile token
+// ("0") is a substring of unrelated output ("mode 0600"), so only the printed
+// "Token:" line counts for those; a long token is searched for anywhere.
+func hostileMTShown(out, tok string) bool {
+	return strings.Contains(out, "Token:   "+tok) || (len(tok) >= 12 && strings.Contains(out, tok))
 }
 
 // hostileMTFold removes the programs the CLI cannot be judged on (see header).

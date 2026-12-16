@@ -243,8 +243,13 @@ func runMachineTokenList(cmd *cobra.Command, args []string) error {
 	if resp.StatusCode() != 200 {
 		return httpStatusError("failed to list machine tokens", resp.StatusCode(), resp.Body)
 	}
+	if resp.JSON200 == nil {
+		// A 200 that is not a JSON document (the generated client decodes only JSON)
+		// must not read as an empty list.
+		return fmt.Errorf("failed to list machine tokens: the server answered HTTP 200 without a JSON body")
+	}
 	var rows []apiclient.MachineToken
-	if resp.JSON200 != nil && resp.JSON200.Data != nil && resp.JSON200.Data.Tokens != nil {
+	if resp.JSON200.Data != nil && resp.JSON200.Data.Tokens != nil {
 		rows = *resp.JSON200.Data.Tokens
 	}
 	return emitList(tokenListFormat, rows, func() error {

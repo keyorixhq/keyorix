@@ -57,3 +57,26 @@ func TestMachineTokenIssue201UndecodableBodyDoesNotEchoServerValue(t *testing.T)
 		t.Fatalf("violations: %v", vs)
 	}
 }
+
+func TestMachineTokenListRejects200WithoutJSONBody(t *testing.T) {
+	p := hostile.Program{Route: 3, Occ: 1, CT: 2}
+	r := runMachineTokenHostile(t, hostileMTCmdList, p)
+	defer r.h.Close()
+	if r.cmdErr == nil {
+		t.Fatalf("list succeeded on a 200 without a JSON body; stdout=%q", r.stdout)
+	}
+	if vs := r.h.Evaluate(); len(vs) != 0 {
+		t.Fatalf("violations: %v", vs)
+	}
+}
+
+// A machine identity whose id the server nulls (duplicate "id" member, the last
+// one null) must not be addressed as machine 0.
+func TestMachineTokenListDoesNotAddressMachineWithoutID(t *testing.T) {
+	p := hostile.Program{Route: 56, Ops: []hostile.Op{{Code: 48, A: 36}}}
+	r := runMachineTokenHostile(t, hostileMTCmdList, p)
+	defer r.h.Close()
+	if r.cmdErr == nil {
+		t.Fatalf("list succeeded for a machine identity without an id; stdout=%q", r.stdout)
+	}
+}
