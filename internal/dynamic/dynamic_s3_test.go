@@ -241,10 +241,24 @@ func TestRealK8sMinter_DeleteBoundSecret_Success(t *testing.T) {
 
 func TestRealK8sMinter_DeleteBoundSecret_NotFound_Idempotent(t *testing.T) {
 	m, srv := buildK8sMinter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, k8sNotFoundStatusBody)
 	}))
 	defer srv.Close()
 	require.NoError(t, m.deleteBoundSecret(context.Background(), "ns", "keyorix-dyn-abc"))
+}
+
+// A bare 404 (no Status body) must not read as "already gone": a proxy or the
+// wrong host answers it while the bound token still works (issue #5597).
+func TestRealK8sMinter_DeleteBoundSecret_Bare404_IsError(t *testing.T) {
+	m, srv := buildK8sMinter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	err := m.deleteBoundSecret(context.Background(), "ns", "keyorix-dyn-abc")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "404")
 }
 
 func TestRealK8sMinter_DeleteBoundSecret_Unauthorized(t *testing.T) {

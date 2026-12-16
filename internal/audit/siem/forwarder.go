@@ -20,7 +20,9 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -470,6 +472,12 @@ func (f *Forwarder) send(ctx context.Context, e *models.AuditEvent) (retryable b
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		// A 2xx status line is not an acknowledgement (INV-SIEM-spool-drop-needs-ack):
+		// read the answer to its end, bounded, and judge status and body per provider.
+		if !f.acknowledged(resp) {
+			// Fixed text on purpose: the answer body is never echoed into errors or logs.
+			return true, errors.New("siem endpoint answer not acknowledged")
+		}
 		return false, nil
 	}
 	retryable = resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
@@ -480,3 +488,65 @@ func (f *Forwarder) send(ctx context.Context, e *models.AuditEvent) (retryable b
 // redirects) after which a further redirect is refused. A custom CheckRedirect
 // replaces net/http's own hop limit, so it has to be enforced here.
 const maxRedirectHops = 3
+
+// ackReadCap bounds the answer body read for the acknowledgement decision.
+const ackReadCap = 64 << 10
+
+// ackDrainCap bounds how much of a longer webhook answer is read past ackReadCap
+// to confirm the body arrives completely. The client asks for gzip itself and
+// inflates transparently, so both caps count INFLATED bytes (decompression-bomb
+// bound). An answer still going beyond the drain cap cannot be confirmed
+// complete and is not an acknowledgement (retryable).
+const ackDrainCap = 4 << 20
+
+// acknowledged reports whether a 2xx response is the provider's acknowledgement.
+// It reads the body to its end (bounded); a read error, reset or short body
+// (Content-Length mismatch) is never an acknowledgement.
+//
+// Rules (INV-SIEM-spool-drop-needs-ack; vendor sources in that file):
+//   - Splunk HEC: HTTP 200 and a JSON object whose "code" is the number 0
+//     (the "text" field is not compared). Proves a HEC endpoint answered, not that
+//     the event was indexed (without indexer acknowledgement a 200 only means the
+//     data looked valid).
+//   - Datadog Logs intake: HTTP 200 (v1) or 202 (v2) and an empty JSON object.
+//     The endpoint path is operator-configured, so both are accepted. Proves
+//     acceptance for processing, not storage.
+//   - Webhook: any 2xx whose body was read to its end without error (and within
+//     the drain cap); the operator's own endpoint has no documented body.
+func (f *Forwarder) acknowledged(resp *http.Response) bool {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, ackReadCap+1))
+	if err != nil {
+		return false
+	}
+	over := len(body) > ackReadCap
+	switch f.cfg.Provider {
+	case ProviderSplunk:
+		if over || resp.StatusCode != http.StatusOK {
+			return false
+		}
+		// Strict decode: any value of "code" that is not a number (including a
+		// duplicate key whose other value is a string or object) is a decode
+		// error and not an acknowledgement, whichever value comes last.
+		var v struct {
+			Code *float64 `json:"code"` // a null or absent code must not read as 0
+		}
+		if json.Unmarshal(body, &v) != nil || v.Code == nil {
+			return false
+		}
+		return *v.Code == 0
+	case ProviderDatadog:
+		if over || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted) {
+			return false
+		}
+		var m map[string]json.RawMessage
+		return json.Unmarshal(body, &m) == nil && m != nil && len(m) == 0
+	default: // webhook
+		if over {
+			n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, ackDrainCap+1))
+			if err != nil || n > ackDrainCap {
+				return false
+			}
+		}
+		return true
+	}
+}

@@ -1,0 +1,2 @@
+### Fixed
+- **Revoking a Kubernetes dynamic secret no longer treats a bare HTTP 404 as "already revoked".** The bound-Secret delete counted any 404 as success, so a proxy, ingress or wrong host answering 404 left the lease marked revoked while the bound token still worked. A 404 now counts only when the body is a Kubernetes `Status` object with reason `NotFound`; any other 404 is a revoke error, the lease stays unrevoked and the expiry sweep retries it (#5597).
