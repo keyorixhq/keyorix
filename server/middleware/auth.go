@@ -1058,7 +1058,11 @@ func handleScopedSecretRefPermissionRequest(next http.Handler, w http.ResponseWr
 			// (ERR-FOLD-HANDLERS-1): same branch as the by-ID resolvers.
 			resolveErr = fmt.Errorf("%w: %w", errTargetReadFault, err)
 		}
-		handleScopeResolutionError(w, r, cs, userCtx, permission, resolveErr, defaultDenyMessage)
+		// A missing secret's 404 (global holders only; everyone else gets the same 403 as
+		// a denial) carries details.reason, which the operator requires before it reads a
+		// 404 as "the secret is gone" (INV-KOP-gone-only-on-server-reason).
+		handleScopeResolutionErrorDetails(w, r, cs, userCtx, permission, resolveErr, defaultDenyMessage,
+			map[string]string{"reason": SecretNotFoundReason})
 		return
 	}
 	core.NoteSecretReadSubject(r.Context(), secret)
@@ -1157,6 +1161,12 @@ func AuthorizedAtGlobalScope(ctx context.Context, cs *core.KeyorixCore, userCtx 
 // resource exists (avoids existence enumeration by unprivileged users). Any
 // other error is treated as an unparseable target (400).
 func handleScopeResolutionError(w http.ResponseWriter, r *http.Request, cs *core.KeyorixCore, userCtx *UserContext, permission string, err error, denyMessage string) {
+	handleScopeResolutionErrorDetails(w, r, cs, userCtx, permission, err, denyMessage, nil)
+}
+
+// handleScopeResolutionErrorDetails is handleScopeResolutionError whose 404 (sent to a
+// global holder only) carries notFoundDetails as "details"; nil sends none.
+func handleScopeResolutionErrorDetails(w http.ResponseWriter, r *http.Request, cs *core.KeyorixCore, userCtx *UserContext, permission string, err error, denyMessage string, notFoundDetails map[string]string) {
 	// A resolver that failed because storage is down says nothing about the target
 	// (INV-MW-authorize-lookup-error-is-503): retry, not 400/403/404.
 	if authorizeLookupUnavailable(w, r, err) {
@@ -1190,7 +1200,7 @@ func handleScopeResolutionError(w http.ResponseWriter, r *http.Request, cs *core
 			return
 		}
 		if aerr == nil && held {
-			notFoundResponse(w, "Resource not found")
+			notFoundResponseDetails(w, "Resource not found", notFoundDetails)
 		} else {
 			forbiddenResponse(w, denyMessage)
 		}
@@ -2144,11 +2154,23 @@ func projectMFARequiredResponse(w http.ResponseWriter) {
 
 // notFoundResponse sends a 404 Not Found response.
 func notFoundResponse(w http.ResponseWriter, message string) {
+	notFoundResponseDetails(w, message, nil)
+}
+
+// SecretNotFoundReason is the stable machine-readable marker (details.reason) of the 404
+// that means "this secret does not exist (for you)". The operator and the k8s-sync agent
+// read a 404 as "the secret is gone" ONLY with it; every other 404 carries none.
+const SecretNotFoundReason = "secret_not_found"
+
+// notFoundResponseDetails is notFoundResponse plus "details" when details is non-nil.
+func notFoundResponseDetails(w http.ResponseWriter, message string, details map[string]string) {
+	body := map[string]any{"error": "NotFound", "message": message, "code": http.StatusNotFound}
+	if details != nil {
+		body["details"] = details
+	}
 	w.Header().Set(hdrContentType, mimeJSON)
 	w.WriteHeader(http.StatusNotFound)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"error": "NotFound", "message": message, "code": http.StatusNotFound,
-	})
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // badRequestResponse sends a 400 Bad Request response.

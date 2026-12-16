@@ -6763,7 +6763,7 @@ export interface components {
                 };
             };
         };
-        /** @description The secret does not exist (for this caller). Same envelope as `Error` (`error` "NotFound", `message` "Secret not found") plus `details.reason` = `secret_not_found`, the stable marker the k8s-sync agent requires before it reads a 404 as "the secret is gone". Any other 404 (the router's generic "not found", a proxy's, a 404 from the scope check) carries no such reason and means only that the request was not understood or the target could not be resolved. */
+        /** @description The secret does not exist (for this caller). Same envelope as `Error` (`error` "NotFound", `message` "Secret not found", or "Resource not found" on getSecretValueByRef) plus `details.reason` = `secret_not_found`, the stable marker the k8s-sync agent and the Kubernetes operator require before they read a 404 as "the secret is gone". Any other 404 (the router's generic "not found", a proxy's, a 404 from another route's scope check) carries no such reason and means only that the request was not understood or the target could not be resolved. */
         SecretNotFound: {
             headers: {
                 [name: string]: unknown;
@@ -10718,7 +10718,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
-            404: components["responses"]["Error"];
+            404: components["responses"]["SecretNotFound"];
             409: components["responses"]["SecretReadRefused"];
             503: components["responses"]["AuthorizeUnavailable"];
         };

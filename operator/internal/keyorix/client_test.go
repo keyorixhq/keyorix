@@ -65,7 +65,7 @@ func TestClient_FetchValueErrors(t *testing.T) {
 	cases := map[int]string{
 		http.StatusUnauthorized:        "not authorized",
 		http.StatusForbidden:           "forbidden",
-		http.StatusNotFound:            "not found",
+		http.StatusNotFound:            "did not recognise the request",
 		http.StatusBadRequest:          "invalid reference",
 		http.StatusInternalServerError: "HTTP 500",
 	}
@@ -82,9 +82,10 @@ func TestClient_FetchValueErrors(t *testing.T) {
 	}
 }
 
-// TestClient_FetchValueErrorGoneClassification pins the 404/403-vs-everything-else
-// distinction the operator controller relies on (#428): a 404 or 403 must wrap
-// ErrSecretGone so the controller can treat it as "the secret is confirmed gone" and
+// TestClient_FetchValueErrorGoneClassification pins the 403-vs-everything-else
+// distinction the operator controller relies on (#428): a 403 must wrap
+// ErrSecretGone (a 404 only with the server's reason, see client_gone_reason_test.go;
+// a bare 404 like the one here is not gone) so the controller can treat it as "the secret is confirmed gone" and
 // wipe the stale target Secret, while every other failure (401, 400, 5xx, network)
 // must NOT wrap it — those are ambiguous or transient and must never trigger a
 // destructive action against a previously synced Secret.
@@ -93,7 +94,7 @@ func TestClient_FetchValueErrorGoneClassification(t *testing.T) {
 		status   int
 		wantGone bool
 	}{
-		{http.StatusNotFound, true},
+		{http.StatusNotFound, false},
 		{http.StatusForbidden, true},
 		{http.StatusUnauthorized, false},
 		{http.StatusBadRequest, false},
@@ -146,7 +147,8 @@ func TestClient_FetchValueUnauthorizedWrapsErrUnauthorized(t *testing.T) {
 
 // TestClient_StatusDecidesClassification: the 401 / 403 / 404 split comes from the HTTP
 // status alone, never from message text. A 401 whose body says "not found" is still
-// ErrUnauthorized; a 404 or 403 whose body says "unauthorized" is still ErrSecretGone.
+// ErrUnauthorized; a 403, or a 404 with the server's reason, whose body says
+// "unauthorized" is still ErrSecretGone.
 func TestClient_StatusDecidesClassification(t *testing.T) {
 	cases := []struct {
 		status   int
@@ -155,7 +157,7 @@ func TestClient_StatusDecidesClassification(t *testing.T) {
 		wantGone bool
 	}{
 		{http.StatusUnauthorized, `{"error":"not found","message":"secret revoked, access forbidden"}`, true, false},
-		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected"}`, false, true},
+		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected","details":{"reason":"secret_not_found"}}`, false, true},
 		{http.StatusForbidden, `{"error":"unauthorized","message":"401 invalid token"}`, false, true},
 	}
 	for _, tc := range cases {
