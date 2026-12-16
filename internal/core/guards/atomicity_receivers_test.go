@@ -29,7 +29,7 @@ package guards
 // What this still does not see: a free function with a storage.Storage parameter in
 // the core family's own directories (only the widened roots walk them); free functions
 // at all in the escape and audit-before-write scans, which walk methods only; a write
-// made through a helper more than one level deep (atomicity_helpers_test.go); a type whose
+// made through a chain of more than atomicityHelperDepth helpers (atomicity_helpers_test.go); a type whose
 // storage handle is not a struct field of that type (a handle reached through another
 // object); a receiver in a directory outside atomicitySources.
 
