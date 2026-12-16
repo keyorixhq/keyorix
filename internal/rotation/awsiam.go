@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -116,16 +115,18 @@ func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (stri
 		}
 	}
 	// IAM caps a user at two access keys. Only when both slots are full must we delete
-	// one BEFORE creating the new key (the create would otherwise fail) — that is the one
-	// unavoidable "revoke-before-mint" window. Minimise its blast radius by evicting the
-	// safest victim: an Inactive key if present, else the oldest by CreateDate, so we
-	// don't revoke a freshly-active credential and keep the most-likely-in-use key live
-	// until the new one is minted. Below the cap we skip this and create first, then
-	// delete priors (no window at all).
+	// one BEFORE creating the new key (the create would otherwise fail) — the one
+	// unavoidable "revoke-before-mint" window. INV-ROTATION-awsiam-at-cap-evicts-inactive-only:
+	// at the cap ONLY an Inactive key may be evicted, because an Inactive key cannot be the
+	// credential in use. If both keys are Active nothing is deleted and nothing is created:
+	// we cannot know which one is live, and deleting a guess before a create that may then
+	// fail could strand the operator without the working credential. The operator must
+	// deactivate or delete one key themselves, after which the rotation is retried. Below
+	// the cap we skip this and create first, then delete priors (no window at all).
 	if len(prior) >= 2 {
 		victim := evictableAccessKey(list.AccessKeyMetadata)
 		if victim == "" {
-			victim = prior[0]
+			return "", fmt.Errorf("aws-iam: user %q already has the maximum of two access keys and both are Active: refusing to delete a key that may be in use; deactivate or delete one access key for this user in AWS IAM, then retry the rotation", ref)
 		}
 		if err := e.deleteKey(ctx, cl, ref, victim); err != nil {
 			return "", err
@@ -182,25 +183,17 @@ func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (stri
 	return string(out), nil
 }
 
-// evictableAccessKey picks the safest key to remove when freeing a slot at the IAM
-// two-key cap: an Inactive key if any (returned as soon as one is seen, regardless of
-// order), otherwise the oldest by CreateDate. Returns "" when no candidate has an ID.
+// evictableAccessKey returns the id of an Inactive key, the only kind that may be
+// deleted to free a slot at the IAM two-key cap (INV-ROTATION-awsiam-at-cap-evicts-inactive-only).
+// It returns "" when no key is positively Inactive (all Active, or an unset/unknown
+// status, which is not proof the key is unused) or no key has an ID.
 func evictableAccessKey(keys []iamtypes.AccessKeyMetadata) string {
-	victim := ""
-	var oldest *time.Time
 	for _, k := range keys {
-		if k.AccessKeyId == nil {
-			continue
-		}
-		if k.Status == iamtypes.StatusTypeInactive {
+		if k.AccessKeyId != nil && k.Status == iamtypes.StatusTypeInactive {
 			return *k.AccessKeyId
 		}
-		if oldest == nil || (k.CreateDate != nil && k.CreateDate.Before(*oldest)) {
-			victim = *k.AccessKeyId
-			oldest = k.CreateDate
-		}
 	}
-	return victim
+	return ""
 }
 
 func (e *AWSIAMExecutor) deleteKey(ctx context.Context, cl iamAPI, user, keyID string) error {
