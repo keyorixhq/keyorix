@@ -27,10 +27,9 @@ package rotation
 //   - IAM-D2: below the two-key cap (the delivered list names fewer than two keys) no
 //     DeleteAccessKey precedes the CreateAccessKey call (create-then-delete order).
 //
-// KNOWN GAP, deliberately not asserted: at the two-key cap the executor deletes one old key
-// BEFORE CreateAccessKey, and if create then fails the deleted key stays deleted (keyorix
-// issue #5606, owner decision pending). The harness records it as the Known entry
-// HK-IAM-REVOKE-BEFORE-MINT so it is neither hidden nor reported as new.
+//   - IAM-D3: at the two-key cap (the delivered list names two keys) the key deleted before
+//     CreateAccessKey must be Inactive in that list; an Active key is never evicted (keyorix
+//     issue #5606, owner decision: evict only an Inactive key, otherwise refuse the rotation).
 //
 // NOT verified: that the credential returned on success equals the one in the create reply;
 // that deletes target the right user; XML field mutation; redirects; real SigV4 or TLS; that
@@ -61,24 +60,27 @@ import (
 )
 
 const (
-	iamHostileNS      = `xmlns="https://iam.amazonaws.com/doc/2010-05-08/"`
-	iamHostileMeta    = `<ResponseMetadata><RequestId>req-1</RequestId></ResponseMetadata>`
-	iamRouteList      = "list"
-	iamRouteCreate    = "create"
-	iamRouteDelete    = "delete"
-	iamActionHeader   = "X-Kx-Hostile-Action"
-	iamKnownRevokeTag = "KNOWN-5606/revoke-before-mint"
-	iamNon200Tag      = "IAM-D1/2xx-valid-body"
+	iamHostileNS    = `xmlns="https://iam.amazonaws.com/doc/2010-05-08/"`
+	iamHostileMeta  = `<ResponseMetadata><RequestId>req-1</RequestId></ResponseMetadata>`
+	iamRouteList    = "list"
+	iamRouteCreate  = "create"
+	iamRouteDelete  = "delete"
+	iamActionHeader = "X-Kx-Hostile-Action"
+	iamNon200Tag    = "IAM-D1/2xx-valid-body"
 )
 
 func iamKeyMember(id, status, date string) string {
 	return `<member><UserName>app_u</UserName><AccessKeyId>` + id + `</AccessKeyId><Status>` + status + `</Status><CreateDate>` + date + `</CreateDate></member>`
 }
 
-func iamListBody(atCap bool) []byte {
+func iamListBody(atCap, bothActive bool) []byte {
 	members := iamKeyMember("AKIAOLD0000000000001", "Active", "2020-01-01T00:00:00Z")
 	if atCap {
-		members += iamKeyMember("AKIAOLD0000000000002", "Active", "2021-01-01T00:00:00Z")
+		second := "Inactive"
+		if bothActive {
+			second = "Active" // at the cap with no Inactive key the rotation must be refused
+		}
+		members += iamKeyMember("AKIAOLD0000000000002", second, "2021-01-01T00:00:00Z")
 	}
 	return []byte(`<ListAccessKeysResponse ` + iamHostileNS + `><ListAccessKeysResult><UserName>app_u</UserName><AccessKeyMetadata>` + members + `</AccessKeyMetadata><IsTruncated>false</IsTruncated></ListAccessKeysResult>` + iamHostileMeta + `</ListAccessKeysResponse>`)
 }
@@ -115,6 +117,24 @@ func strictIAMListKeys(b []byte) ([]string, bool) {
 		ids = append(ids, k.ID)
 	}
 	return ids, true
+}
+
+// iamStatuses maps AccessKeyId to Status for a list body that strictIAMListKeys already accepted.
+func iamStatuses(b []byte) map[string]string {
+	var d struct {
+		Keys []struct {
+			ID     string `xml:"AccessKeyId"`
+			Status string `xml:"Status"`
+		} `xml:"ListAccessKeysResult>AccessKeyMetadata>member"`
+	}
+	out := map[string]string{}
+	if xml.Unmarshal(b, &d) != nil {
+		return out
+	}
+	for _, k := range d.Keys {
+		out[k.ID] = k.Status
+	}
+	return out
 }
 
 // iamCall is one request the executor's client sent to the harness, in send order.
@@ -193,14 +213,12 @@ func deliveredListAnyStatus(s hostile.Served) ([]string, bool) {
 	return strictIAMListKeys(s.Seen)
 }
 
-// iamOracles evaluates IAM-D1, IAM-D2 and the Known gap over the recorded call order.
+// iamOracles evaluates IAM-D1, IAM-D2 and IAM-D3 over the recorded call order.
 func iamOracles(h *hostile.Harness, log []iamCall, callErr error) {
 	var lastList *hostile.Served
 	listRecs := h.Served(iamRouteList)
-	createRecs := h.Served(iamRouteCreate)
 	var listed []string // keys of the last delivered list; nil when the last list was not intact
-	created, deleted := false, false
-	atCap := false
+	created := false
 	for _, c := range log {
 		switch c.action {
 		case iamRouteList:
@@ -211,7 +229,6 @@ func iamOracles(h *hostile.Harness, log []iamCall, callErr error) {
 		case iamRouteCreate:
 			created = true
 		case iamRouteDelete:
-			deleted = true
 			named := slices.Contains(listed, c.keyID)
 			if !named && lastList != nil && lastList.Status > 200 && lastList.Status < 300 {
 				// The SDK treats every 2xx as success; IAM only ever answers 200. The body
@@ -228,23 +245,13 @@ func iamOracles(h *hostile.Harness, log []iamCall, callErr error) {
 			}
 			if !created {
 				if len(listed) >= 2 {
-					atCap = true
+					if st := iamStatuses(lastList.Seen)[c.keyID]; st != "Inactive" {
+						h.Violate("IAM-D3/evicts-a-key-that-is-not-inactive: DeleteAccessKey at the two-key cap before CreateAccessKey for a key whose listed status is %q", st)
+					}
 				} else {
 					h.Violate("IAM-D2/delete-before-create-below-cap: DeleteAccessKey sent before CreateAccessKey with %d key(s) listed", len(listed))
 				}
 			}
-		}
-	}
-	if atCap {
-		gotCredential := false
-		for i, c := range log {
-			if c.action == iamRouteCreate && c.seq < len(createRecs) && createRecs[c.seq].Complete && createRecs[c.seq].Status == 200 {
-				gotCredential = true
-			}
-			_ = i
-		}
-		if callErr != nil && !gotCredential && deleted {
-			h.Violate("%s: a key was deleted at the two-key cap before CreateAccessKey and no credential was minted (call error: %v)", iamKnownRevokeTag, callErr)
 		}
 	}
 }
@@ -258,7 +265,7 @@ func statusOf(s *hostile.Served) int {
 
 // iamKnown lists this target's open findings. HK-IAM-LIST-2XX-NOT-200 is NEW (found by this
 // target's first 90 s burst), HARDENING, TODO-ISSUE: it is parked here only so the native
-// fuzzer can keep exploring; see the HARN-3 report. HK-IAM-REVOKE-BEFORE-MINT is #5606.
+// fuzzer can keep exploring; see the HARN-3 report.
 var iamKnown = []hostile.Known{{
 	ID:     "HK-IAM-LIST-2XX-NOT-200",
 	Class:  "HARDENING (new, TODO-ISSUE)",
@@ -274,18 +281,12 @@ var iamKnown = []hostile.Known{{
 	Prefix: "O4 BOUNDED-WORK",
 	When:   func(h *hostile.Harness) bool { return h.Program().Enc == 2 },
 	Repro:  hostile.Program{Route: 0, Occ: 0, Enc: 2},
-}, {
-	ID:     "HK-IAM-REVOKE-BEFORE-MINT",
-	Class:  "EXPECTED-DIFFERENCE (accepted open, owner decision pending; keyorix issue #5606)",
-	Prefix: iamKnownRevokeTag,
-	// create (route 1) refused with a 500 on every occurrence at the cap.
-	Repro: hostile.Program{Route: 1, Occ: 1, Status: 16},
 }}
 
 // runIAMHostile runs one program against the real IAM SDK client and applies the oracles.
-func runIAMHostile(p hostile.Program, atCap bool, known []hostile.Known) *hostile.Harness {
+func runIAMHostile(p hostile.Program, atCap, bothActive bool, known []hostile.Known) *hostile.Harness {
 	p = iamOnly(p)
-	list := iamListBody(atCap)
+	list := iamListBody(atCap, bothActive)
 	h := hostile.New(hostile.Config{
 		Routes: []hostile.Route{
 			{Name: iamRouteList, Method: "POST", Prefix: "/list", Valid: func(int, *http.Request) hostile.Resp {
@@ -337,7 +338,7 @@ func runIAMHostile(p hostile.Program, atCap bool, known []hostile.Known) *hostil
 		return callErr
 	})
 	_ = err
-	if p.Pristine() && callErr != nil {
+	if p.Pristine() && callErr != nil && !(atCap && bothActive) { // a refusal at the cap with two Active keys is the required behaviour
 		h.Violate("O6 LIVENESS: pristine rotation failed (atCap=%v): %v (unmatched: %v)", atCap, callErr, h.Unmatched())
 	}
 	rec.mu.Lock()
@@ -348,29 +349,31 @@ func runIAMHostile(p hostile.Program, atCap bool, known []hostile.Known) *hostil
 }
 
 func FuzzAWSIAMRotateHostileIAM(f *testing.F) {
-	f.Add([]byte{}, false)
-	f.Add([]byte{}, true)
+	f.Add([]byte{}, false, false)
+	f.Add([]byte{}, true, false)
+	f.Add([]byte{}, true, true)
 	for _, p := range []hostile.Program{
 		{Status: 10}, {Status: 16}, {Status: 4}, {Trunc: 20}, {Trunc: 1}, {Frame: 3}, {Frame: 7}, {Fault: 2}, {Fault: 4}, {Fault: 8},
 		{Route: 1, Status: 16}, {Route: 1, Occ: 1, Status: 16}, {Route: 1, Occ: 1, Fault: 1}, {Route: 1, Occ: 1, Trunc: 20},
 		{Route: 2, Status: 10}, {Route: 2, Occ: 1, Fault: 2}, {Occ: 1, Enc: 3}, {Enc: 1}, {CT: 3},
 	} {
-		f.Add(hostile.Encode(p), false)
-		f.Add(hostile.Encode(p), true)
+		f.Add(hostile.Encode(p), false, false)
+		f.Add(hostile.Encode(p), true, false)
+		f.Add(hostile.Encode(p), true, true)
 	}
-	f.Fuzz(func(t *testing.T, prog []byte, atCap bool) {
-		h := runIAMHostile(hostile.Decode(prog), atCap, iamKnown)
+	f.Fuzz(func(t *testing.T, prog []byte, atCap, bothActive bool) {
+		h := runIAMHostile(hostile.Decode(prog), atCap, bothActive, iamKnown)
 		defer h.Close()
 		h.Finish(t.Fatalf)
 	})
 }
 
 // TestAWSIAMHostileKnownFindingsReproduce replays every iamKnown entry with the entry NOT
-// applied; it goes red when #5606 is fixed.
+// applied; it goes red when a Known finding is fixed.
 func TestAWSIAMHostileKnownFindingsReproduce(t *testing.T) {
 	for _, k := range iamKnown {
 		t.Run(k.ID, func(t *testing.T) {
-			h := runIAMHostile(k.Repro, true, nil)
+			h := runIAMHostile(k.Repro, true, false, nil)
 			defer h.Close()
 			hostile.RequireKnownReproduces(t, k, h)
 		})

@@ -5,10 +5,9 @@
   listed) it calls `CreateAccessKey` before any delete. A failed, truncated or non-200 list
   therefore deletes nothing. Why: rotation deletes live credentials, so the key set it acts on
   must be one IAM really answered. Guard: `internal/rotation` `FuzzAWSIAMRotateHostileIAM`
-  (seed corpus under `go test`; oracles IAM-D1 and IAM-D2, red-proved by scratch mutation of
-  `awsiam.go`). **Known gap, not an invariant:** at the two-key cap one old key is deleted BEFORE
-  `CreateAccessKey`, and after a failed create it stays deleted (keyorix issue #5606, owner
-  decision pending); recorded as `HK-IAM-REVOKE-BEFORE-MINT` and replayed by
-  `TestAWSIAMHostileKnownFindingsReproduce`, which goes red when it is fixed. Two further open findings are parked as Known entries (`HK-IAM-LIST-2XX-NOT-200`, `HK-IAM-GZIP-BOMB`; TODO-ISSUE). **Not covered:** the
+  (seed corpus under `go test`; oracles IAM-D1, IAM-D2 and IAM-D3, red-proved by scratch mutation of
+  `awsiam.go`; D3 also red against the pre-#5606 `awsiam.go`). IAM-D3: at the two-key cap the key
+  deleted before `CreateAccessKey` is Inactive in the delivered list, and with two Active keys the
+  rotation is refused (keyorix issue #5606, owner decision: evict only an Inactive key). Two further open findings are parked as Known entries (`HK-IAM-LIST-2XX-NOT-200`, `HK-IAM-GZIP-BOMB`; TODO-ISSUE). **Not covered:** the
   credential returned on success, XML field mutation, redirects (the IAM client uses the SDK's
   default HTTP client), SigV4/TLS.
