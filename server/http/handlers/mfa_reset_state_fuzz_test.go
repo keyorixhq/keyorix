@@ -117,10 +117,10 @@ const (
 
 var fzRefs = []string{"target", "3", " target ", "TARGET", "admin", "1", "admin-b", "target@example.com", "TARGET@EXAMPLE.COM",
 	"ext", "plain", "0", "-3", "4294967299", "3.0", "+3", "0x3", "03", "", "   ", "nobody", "target\x00", "t'; DROP TABLE users;--", "../3",
-	"‮target", "99999"}
+	"\u202etarget", "99999"}
 
 var fzVerifiedBy = []string{"video", "in_person", "ticket", "other", "", "VIDEO", "video ", "phone", "video\x00"}
-var fzReasons = []string{"lost phone", "", "   ", " padded ", strings.Repeat("r", 5000), "‮\x00evil", "line\r\nbreak"}
+var fzReasons = []string{"lost phone", "", "   ", " padded ", strings.Repeat("r", 5000), "\u202e\x00evil", "line\r\nbreak"}
 var fzIDs = []string{"", "0", "00", "01", "+1", "-1", "1.0", "1e0", "0x1", "4294967296", "4294967297", "18446744073709551617", "99999",
 	"%D9%A1", "1%20", "%201", "1%0A", "%31", "2", "3"}
 var fzClockDeltas = []time.Duration{0, time.Nanosecond, time.Second, 31 * time.Second, time.Hour, 12 * time.Hour,

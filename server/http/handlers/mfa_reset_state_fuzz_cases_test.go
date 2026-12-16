@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -31,10 +32,7 @@ func fzIDIndex(s string) int {
 	panic("fzIDs has no " + s)
 }
 
-var (
-	fzLastID  = len(fzIDs) + 1
-	fzFirstID = len(fzIDs)
-)
+var fzLastID = len(fzIDs) + 1
 
 func fzOpRequest(actor int) fzOp { return fzOp{kind: fzRequest, actor: actor} }
 func fzOpApprove(actor int) fzOp { return fzOp{kind: fzApprove, actor: actor, id: fzLastID} }
@@ -333,9 +331,7 @@ func withDecider(r models.MFAResetRequest, id uint) models.MFAResetRequest {
 
 func copyUsers(in map[uint]fzUser) map[uint]fzUser {
 	out := make(map[uint]fzUser, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 

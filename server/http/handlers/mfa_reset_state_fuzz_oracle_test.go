@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -363,7 +363,7 @@ func fzCheck(o *fzObs) (viol, known string) {
 			changed = append(changed, id)
 		}
 	}
-	sort.Slice(changed, func(i, j int) bool { return changed[i] < changed[j] })
+	slices.Sort(changed)
 	var newReqs []uint
 	for id := range a.reqs {
 		if _, ok := b.reqs[id]; !ok {
