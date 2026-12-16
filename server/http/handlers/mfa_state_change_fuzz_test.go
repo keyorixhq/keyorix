@@ -288,7 +288,6 @@ type mfaSCModel struct {
 	recov   map[uint]map[string]bool
 	grant   bool // alice holds a live reauth-purpose step-up grant
 	live    map[string]uint
-	spent   []string
 }
 
 func newMFASCModel(w *mfaSCWorld) *mfaSCModel {
@@ -1027,14 +1026,14 @@ func mfaSCDescribe(op mfaSCOp) string {
 func FuzzMFAStateChangeHostile(f *testing.F) {
 	w := newMFASCWorld(f)
 	// one seed per endpoint x proof shape: control bytes are [n] then 7 per op
-	for ep := byte(0); ep < 5; ep++ {
-		for kind := byte(0); kind < 13; kind++ {
+	for ep := range byte(5) {
+		for kind := range byte(13) {
 			f.Add([]byte{0, ep, 0, kind, 0, 4, 0, 0})
 		}
 	}
 	f.Add([]byte{1, 0, 0, 0, 4, 4, 0, 0, 0, 0, 0, 4, 4, 0, 0, 0}) // the same live code twice (replay)
 	f.Add([]byte{1, 0, 0, 4, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0}) // a recovery code twice
-	for mode := byte(0); mode < 8; mode++ {
+	for mode := range byte(8) {
 		f.Add([]byte{0, 0, 0, 0, 4, 4, mode, 0, 'q'})
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
