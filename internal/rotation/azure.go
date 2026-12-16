@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -269,8 +270,10 @@ func (c *azureGraphClient) do(ctx context.Context, method, url string, body, out
 }
 
 func (c *azureGraphClient) ListPasswordKeyIDs(ctx context.Context, appID string) ([]string, error) {
+	// A pointer to the slice tells an absent (or null) passwordCredentials, which is not
+	// an answer about the app's secrets, from an empty array, which is.
 	var out struct {
-		PasswordCredentials []struct {
+		PasswordCredentials *[]struct {
 			KeyID string `json:"keyId"`
 		} `json:"passwordCredentials"`
 	}
@@ -278,8 +281,15 @@ func (c *azureGraphClient) ListPasswordKeyIDs(ctx context.Context, appID string)
 	if err := c.do(ctx, http.MethodGet, reqURL, nil, &out); err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(out.PasswordCredentials))
-	for _, p := range out.PasswordCredentials {
+	// Graph returns passwordCredentials, an array that is [] when the app has no secrets,
+	// for $select=passwordCredentials. A 200 without it cannot be told from "no secrets"
+	// and would let the rotation add a secret while removing none of the old ones, so
+	// fail closed (the rotation is retryable; nothing has been minted yet).
+	if out.PasswordCredentials == nil {
+		return nil, errors.New("graph GET: reply carries no passwordCredentials list")
+	}
+	ids := make([]string, 0, len(*out.PasswordCredentials))
+	for _, p := range *out.PasswordCredentials {
 		if p.KeyID != "" {
 			ids = append(ids, p.KeyID)
 		}

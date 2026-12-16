@@ -81,7 +81,7 @@ func (t *azureOpTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 }
 
 // strictAzureList reads GET /applications/{id}?$select=passwordCredentials: an object with
-// an optional passwordCredentials array of objects, each with a string keyId (non-empty
+// a required passwordCredentials array of objects, each with a string keyId (non-empty
 // ids are the secrets). A non-array, or an element that is not an object or has a non-string
 // keyId, is malformed (ok=false).
 func strictAzureList(b []byte) ([]string, bool) {
@@ -91,7 +91,9 @@ func strictAzureList(b []byte) ([]string, bool) {
 	}
 	raw, present := m["passwordCredentials"]
 	if !present || string(raw) == "null" {
-		return nil, true
+		// Graph returns [] for an app with no secrets; absent/null is not an answer
+		// (the executor fails closed on it), so it is not a valid list here.
+		return nil, false
 	}
 	var items []map[string]any
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -425,6 +427,9 @@ func runAzureAppRotateHostileWrapped(scenario int, prog hostile.Program, known [
 		case hostile.HasDuplicateKeys(body):
 		case !ok || want != got:
 			h.Violate("O5/value: returned secret does not equal the delivered secretText")
+		}
+		if !listDup && listOK && !idsOK {
+			h.Violate("O5/success-on-undecodable-list: rotation succeeded on a whole 200 list reply that is not {passwordCredentials:[...]} (absent/null/non-array)")
 		}
 		if !listDup && listOK && idsOK {
 			removed := map[string]bool{}

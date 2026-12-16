@@ -1,0 +1,2 @@
+### Fixed
+- **Azure app-secret rotation fails closed on a Graph list reply without `passwordCredentials`.** A 200 reply that omitted the list (or sent `null`) was read as "no secrets", so the rotation added a new secret and removed none of the old ones, then reported success. It now returns a retryable error before `addPassword`; an app that truly has no secrets (`"passwordCredentials":[]`) still rotates.
