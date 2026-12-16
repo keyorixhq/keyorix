@@ -146,7 +146,15 @@ func (s *FileStore) writeKept(kept Credentials) error {
 	if err != nil {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
+	return s.writeAtomic(data)
+}
 
+// writeAtomic replaces the credentials file with data through a 0600 temp file in the same
+// directory: create, chmod, write, Sync, Close, rename. The destination holds either its
+// complete old content or the complete new content at every step, and a rename over a
+// symlink at the final component replaces the link instead of following it. On error the
+// original file is left as it was and the temp file is removed.
+func (s *FileStore) writeAtomic(data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".credentials-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp credentials file: %w", err)
@@ -157,11 +165,17 @@ func (s *FileStore) writeKept(kept Credentials) error {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("%s: %w", what, err)
 	}
+	if err := atomicStep("after-create"); err != nil {
+		return fail("create temp credentials file", err)
+	}
 	if err := tmp.Chmod(0600); err != nil {
 		return fail("chmod temp credentials file", err)
 	}
 	if err := writeTempCredentials(tmp, data); err != nil {
 		return fail("write temp credentials file", err)
+	}
+	if err := atomicStep("before-sync"); err != nil {
+		return fail("sync temp credentials file", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		return fail("sync temp credentials file", err)
@@ -170,12 +184,21 @@ func (s *FileStore) writeKept(kept Credentials) error {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("close temp credentials file: %w", err)
 	}
+	if err := atomicStep("before-rename"); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("replace credentials file: %w", err)
+	}
 	if err := os.Rename(tmpName, s.path); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("replace credentials file: %w", err)
 	}
 	return nil
 }
+
+// atomicStep is a crash-point seam: writeAtomic calls it with the name of the step about to
+// run ("after-create", "before-sync", "before-rename"); a test makes it fail to simulate an
+// interruption there. A failing write step is injected through writeTempCredentials.
+var atomicStep = func(string) error { return nil }
 
 // ErrSettingsDropped is wrapped in ForgetSession's error when the settings could not be
 // rewritten and the whole file was removed instead: the token is gone, but so are server_url
