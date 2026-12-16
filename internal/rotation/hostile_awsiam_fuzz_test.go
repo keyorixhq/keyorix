@@ -381,6 +381,13 @@ func FuzzAWSIAMRotateHostileIAM(f *testing.F) {
 func TestAWSIAMHostileKnownFindingsReproduce(t *testing.T) {
 	for _, k := range iamKnown {
 		t.Run(k.ID, func(t *testing.T) {
+			if raceEnabled && k.Repro.Enc == 2 {
+				// Under -race the SDK's unbounded inflate of the 320 MiB bomb is ~20x slower: it
+				// outlives the 30 s call deadline (O2 HANG) and the abandoned goroutine keeps
+				// allocating into the process-wide TotalAlloc counter, which fails the O4 check of
+				// every later hostile test in this package. Runs without -race (quick tier, local) replay it.
+				t.Skip("gzip-bomb inflate is too slow under -race to be bounded; replayed in non-race runs")
+			}
 			h := runIAMHostile(k.Repro, true, false, nil)
 			defer h.Close()
 			hostile.RequireKnownReproduces(t, k, h)
