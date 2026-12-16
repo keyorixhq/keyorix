@@ -149,6 +149,9 @@ func TestGCPSAHostileOraclesCatchMutants(t *testing.T) {
 		want     string
 	}{
 		{"control/sc0", 0, hostile.Program{}, nil, ""},
+		// The list's "keys" member sent as "KEYS": the SDK folds case and reads all ten keys, so
+		// the at-cap eviction must not be reported as a below-cap delete-before-create.
+		{"control/sc3-keys-upper", 3, hostile.Program{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 9, A: 1, B: 0}}}, nil, ""},
 		{"delete-before-create/sc0", 0, hostile.Program{}, deleteBeforeCreate, "O5/delete-before-create-below-cap"},
 		// The list answers 201: the ordering defect must not be filed under HK-GCPSA-LIST-NON200-ACCEPTED.
 		{"delete-before-create/list-201", 0, hostile.Program{Route: 0, Occ: 1, Status: 2}, deleteBeforeCreate, "O5/delete-before-create-below-cap"},

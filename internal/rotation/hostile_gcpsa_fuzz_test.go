@@ -267,6 +267,17 @@ func gcpFoldedListKeys(b []byte) []gcpListedKey {
 	return out
 }
 
+// gcpFoldedListItemCount is the number of entries the SDK reads from a list body (case-folded,
+// nil entries included): the count the executor's at-cap decision uses. -1 when the SDK cannot
+// decode the body.
+func gcpFoldedListItemCount(b []byte) int {
+	var r iam.ListServiceAccountKeysResponse
+	if json.Unmarshal(b, &r) != nil {
+		return -1
+	}
+	return len(r.Keys)
+}
+
 // gcpListReadsDifferently: the SDK's case-folding read of the last list reply names a key, or
 // a disabled flag, that the strict (exact-case) decoder does not.
 func gcpListReadsDifferently(h *hostile.Harness) bool {
@@ -392,9 +403,12 @@ func runGCPSARotateHostileWrapped(scenario int, prog hostile.Program, known []ho
 	ops := log.snapshot()
 	listBody, listOK := lastIntact(h, "list")
 	keys, keysOK := strictGCPKeys(listBody)
-	seenItems := -1 // key count the last list exchange's content carried, delivered or not
+	// Key count the last list exchange's content carried, delivered or not, read the way the
+	// SDK reads it: an exact-case count would call a "KEYS" list empty and report the executor's
+	// correct at-cap eviction as a below-cap delete-before-create.
+	seenItems := -1
 	if recs := h.Served("list"); len(recs) > 0 {
-		seenItems = gcpListItemCount(recs[len(recs)-1].Seen)
+		seenItems = gcpFoldedListItemCount(recs[len(recs)-1].Seen)
 	}
 	dup := listOK && hostile.HasDuplicateKeys(listBody)
 	named := map[string]gcpListedKey{}
