@@ -3018,7 +3018,7 @@ export interface paths {
         };
         /**
          * List a secret's shares
-         * @description Return all share records for a secret, showing who has been granted access and at what permission level.
+         * @description Return the active share records of a secret (user and group shares, who has been granted access and at what permission level). Owner-only: the caller must be the secret's owner and still a member of its project, on top of the route's scoped secrets.read gate, so a reader who is not the owner gets 403 "Not authorized to view this secret's shares". Expired time-bound shares are not listed. The answer is not paged. A secret that does not exist (or is expired) is 404 for every caller, so the status does not reveal which ids exist. 503 is a storage or permission-lookup outage (retry); there is no 409.
          */
         get: operations["listSecretShares"];
         put?: never;
@@ -3040,7 +3040,7 @@ export interface paths {
         put?: never;
         /**
          * Share a secret
-         * @description Grant read or write access to a secret for a specific user or group.
+         * @description Grant read or write access to a secret for a specific user or group. Owner-only: the caller must be the secret's owner and still a member of its project; the recipient must be a member of the project too (a group needs a role there). Those refusals are 403 with the reason in the message; sharing with yourself or with an expiry that is not in the future is 400; a secret that does not exist (or is expired) is 404. Sharing again with the same recipient updates the existing grant (there is no 409). 503 is an audit-log, storage or permission-lookup outage; nothing was granted.
          */
         post: operations["shareSecret"];
         delete?: never;
@@ -3302,7 +3302,7 @@ export interface paths {
         };
         /**
          * List the shares the caller received and owns
-         * @description One page of the shares the caller received and the shares the caller owns. Requires secrets.read at the global scope; a caller without it uses GET /api/v1/shares/owned. An unreadable secretId or an unknown recipientType is ignored. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated).
+         * @description One page of the shares the caller received and the shares the caller owns. Requires secrets.read at the global scope; a caller without it uses GET /api/v1/shares/owned. A secretId that is not a number or an unknown recipientType is ignored (the filter is not applied; it is never a 400); a secretId that is a number but matches no listed share returns an empty page. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated). 403 is the missing global secrets.read, or ProjectMFARequired when a listed secret's project requires MFA and the session has none. There is no 404: an unknown secret is an empty page. A read: at most one share_access_elevated audit event per call (action shares.list), only when a share made a listed secret name readable.
          */
         get: operations["listShares"];
         put?: never;
@@ -3322,7 +3322,7 @@ export interface paths {
         };
         /**
          * List the shares the caller created, in projects they are a member of
-         * @description The owner-scoped share list behind the Sharing Management page for a caller without global secrets.read (GET /api/v1/shares needs it). Returns only shares the caller created, and only on secrets in projects the caller is a member of now: after removal from a project its shares stop being listed (they are not revoked). Received shares are not listed, and holding global secrets.read does not add anyone else's shares. Requires secrets.read at the global scope or at one or more project scopes; machine identities are refused. Every refusal is the same 403 with a fixed reason. Same filters, paging and shape as GET /api/v1/shares. A read: no audit event, like GET /api/v1/shares. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated); pagination in core is a follow-up.
+         * @description The owner-scoped share list behind the Sharing Management page for a caller without global secrets.read (GET /api/v1/shares needs it). Returns only shares the caller created, and only on secrets in projects the caller is a member of now: after removal from a project its shares stop being listed (they are not revoked). Received shares are not listed, and holding global secrets.read does not add anyone else's shares. Requires secrets.read at the global scope or at one or more project scopes; machine identities are refused. Every refusal is the same 403 with a fixed reason. Same filters, paging and shape as GET /api/v1/shares. A read: at most one share_access_elevated audit event per call (action shares.list), only when a share made a listed secret name readable, like GET /api/v1/shares. A list over 10000 shares is refused with 422 ShareListOverCap (never truncated); pagination in core is a follow-up. The 403 is also the answer when a listed secret's project requires MFA and the session has none (error ProjectMFARequired).
          */
         get: operations["listOwnedShares"];
         put?: never;
@@ -3343,13 +3343,13 @@ export interface paths {
         get?: never;
         /**
          * Update a share's permission
-         * @description Change the permission level (read or write) of an existing secret share. A request that narrows access and also widens it (a lower permission and a later expiry, or the reverse) is applied in two steps, the narrowing first; if the second step cannot be recorded in the audit log the answer is 503 with error MutationPartiallyApplied and details {code: mutation_partially_applied, revocation_applied: true, remainder_applied: false, applied, not_applied, retry_safe: true}: the narrowing is applied, the rest is not, and the same request can be retried.
+         * @description Change the permission level (read or write) and, optionally, the expiry of an existing secret share. Owner-only (no administrator override, unlike revoking): the caller must be the secret's owner and still a member of its project, otherwise 403. A share that does not exist is 404; an expiry that is not in the future is 400. A share whose expiry has already passed cannot be updated: revoke it and share again; the handler currently answers that case with a 500 InternalError, not a 4xx. A request that narrows access and also widens it (a lower permission and a later expiry, or the reverse) is applied in two steps, the narrowing first; if the second step cannot be recorded in the audit log the answer is 503 with error MutationPartiallyApplied and details {code: mutation_partially_applied, revocation_applied: true, remainder_applied: false, applied, not_applied, retry_safe: true}: the narrowing is applied, the rest is not, and the same request can be retried.
          */
         put: operations["updateSharePermission"];
         post?: never;
         /**
          * Revoke a share
-         * @description Remove a secret share, revoking the recipient's access to the secret.
+         * @description Remove a secret share, revoking the recipient's access to the secret. Allowed for the secret's owner (still a project member) and for a holder of secrets.manage at the secret's scope; both also need secrets.write there. Any other caller gets 403, an unknown share 404. The audit entry names who revoked.
          */
         delete: operations["revokeShare"];
         options?: never;
@@ -5524,12 +5524,55 @@ export interface components {
             is_group?: boolean;
             /** @enum {string} */
             permission?: "read" | "write";
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Absent (never null) for a permanent share.
+             */
             expires_at?: string | null;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        /** @description One page of share views (core.ShareView, camelCase keys), the 200 body of GET /api/v1/shares and GET /api/v1/shares/owned. */
+        ShareViewPage: {
+            success: boolean;
+            data: {
+                data: {
+                    /** Format: uint32 */
+                    id: number;
+                    /** Format: uint32 */
+                    secretId: number;
+                    /** @enum {string} */
+                    recipientType: "user" | "group";
+                    /** Format: uint32 */
+                    recipientId: number;
+                    recipientName: string;
+                    permission: string;
+                    /**
+                     * Format: date-time
+                     * @description Absent for a permanent share.
+                     */
+                    expiresAt?: string;
+                    /** Format: date-time */
+                    createdAt: string;
+                    /** @description Username of the share's creator (always the caller here). */
+                    createdBy: string;
+                    /** @description The secret's name. Absent when the caller may not read the secret (#3153). */
+                    secretName?: string;
+                    /**
+                     * Format: uint32
+                     * @description The secret's project. Absent with secretName.
+                     */
+                    projectId?: number;
+                    /** @description The secret's project name. Absent with secretName. */
+                    projectName?: string;
+                }[];
+                total: number;
+                page: number;
+                pageSize: number;
+                totalPages: number;
+            };
         };
         /** @description A secret or folder node (internal/storage/models.SecretNode), metadata only -- never a value. Wire keys are snake_case, via the handler-level secretNodeWire type (server/http/handlers/secrets_wire.go) -- fixed from the previous bare-Go-field-name leak (ADR-108 PR 4/5) as part of the API-hygiene casing campaign. */
         Secret: {
@@ -12114,7 +12157,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope `{data, message}`. `data.shares` is the share records array. */
+            /** @description Envelope `{success, data}`. `data.shares` is the share records array (empty when there are none). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12175,6 +12218,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     removeSelfFromShare: {
@@ -12640,7 +12684,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ShareViewPage"];
+                };
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
@@ -12667,45 +12713,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        success: boolean;
-                        data: {
-                            data: {
-                                /** Format: uint32 */
-                                id: number;
-                                /** Format: uint32 */
-                                secretId: number;
-                                /** @enum {string} */
-                                recipientType: "user" | "group";
-                                /** Format: uint32 */
-                                recipientId: number;
-                                recipientName: string;
-                                permission: string;
-                                /**
-                                 * Format: date-time
-                                 * @description Absent for a permanent share.
-                                 */
-                                expiresAt?: string;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** @description Username of the share's creator (always the caller here). */
-                                createdBy: string;
-                                /** @description The secret's name. Absent when the caller may not read the secret (#3153). */
-                                secretName?: string;
-                                /**
-                                 * Format: uint32
-                                 * @description The secret's project. Absent with secretName.
-                                 */
-                                projectId?: number;
-                                /** @description The secret's project name. Absent with secretName. */
-                                projectName?: string;
-                            }[];
-                            total: number;
-                            page: number;
-                            pageSize: number;
-                            totalPages: number;
-                        };
-                    };
+                    "application/json": components["schemas"]["ShareViewPage"];
                 };
             };
             401: components["responses"]["Error"];
@@ -12729,10 +12737,10 @@ export interface operations {
                     permission: "read" | "write";
                     /**
                      * Format: date-time
-                     * @description Set/extend/shorten the time-bound expiry. Mutually exclusive with clear_expiry.
+                     * @description Set/extend/shorten the time-bound expiry. Ignored when clear_expiry is true. When neither field is sent the current expiry is kept.
                      */
                     expires_at?: string;
-                    /** @description Make the share permanent (remove its expiry). Mutually exclusive with expires_at. */
+                    /** @description Make the share permanent (remove its expiry). Wins over expires_at when both are sent (the request is not rejected). */
                     clear_expiry?: boolean;
                 };
             };

@@ -91,6 +91,7 @@ func TestEnforcedSetMatchesADR074(t *testing.T) {
 		"authGetSetupToken":             true,
 		"searchShareRecipients":         true,
 		"listOwnedShares":               true,
+		"listShares":                    true,
 		"authLogin":                     true,
 		"authRefresh":                   true,
 		"healthCheck":                   true,

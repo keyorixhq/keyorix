@@ -75,7 +75,6 @@ var pendingRegistry = map[string]string{ // #nosec G101 -- operationId keys, not
 	"listRiskExceptions":                 reasonSchemaNotYetWritten, // get /api/v1/risk-exceptions
 	"listSecretAccessRequests":           reasonSchemaNotYetWritten, // get /api/v1/secret-access-requests
 	"listSessions":                       reasonSchemaNotYetWritten, // get /api/v1/auth/sessions
-	"listShares":                         reasonSchemaNotYetWritten, // get /api/v1/shares
 	"listSoDPolicies":                    reasonSchemaNotYetWritten, // get /api/v1/sod/policies
 	"listSoDViolations":                  reasonSchemaNotYetWritten, // get /api/v1/sod/violations
 	"listStaleUsers":                     reasonSchemaNotYetWritten, // get /api/v1/users/stale
@@ -226,6 +225,7 @@ var exercisingTests = map[string][]string{
 	"authGetSetupToken":             {"TestGetSetupToken_HappyPath_S11"},
 	"searchShareRecipients":         {"TestContractShare2_SearchShareRecipients"},
 	"listOwnedShares":               {"TestContractShare3_ListOwnedShares"},
+	"listShares":                    {"TestContractSharesTruth_ListShares"},
 	"authLogin":                     {"TestLogin_HappyPath_S8", "TestContractQA2_Login_MFARequiredBranch"},
 	"authConsumeSetup":              {"TestConsumeSetup_HappyPath_S11"},
 	"enrollMFA":                     {"TestContractQA2_EnrollMFA"},

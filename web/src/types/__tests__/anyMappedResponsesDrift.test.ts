@@ -265,8 +265,8 @@ const TYPED: TypedSource[] = [
         id: 'sharingApi.list',
         shape: () => awaitedReturnShape(SHARING_TS, 'sharingApi', 'list'),
         op: { path: '/api/v1/shares', method: GET },
-        dataAt: [],
-        tier: 'prose',
+        dataAt: ['data'],
+        tier: 'schema',
     },
     {
         id: 'dashboardApi.getStats (DashboardStats)',
@@ -349,14 +349,6 @@ const LEGACY_READS: Record<string, string> = {
     'projectsApi.drift (normalizeDrift) @ data.driftedKeys': FALLBACK_CAMEL,
     'projectsApi.drift (normalizeDrift) @ data.projectId': FALLBACK_CAMEL,
     'projectsApi.drift (normalizeDrift) @ data.project_id': NOT_NAMED,
-    // GET /shares: the description now names `data.data` and `data.total` (docs(openapi) #5505) but
-    // still not the page-size fields the handler returns (shares_query.go ListShares).
-    ...Object.fromEntries(
-        ['pageSize', 'totalPages'].map((f) => [
-            `sharingApi.list.${f}`,
-            'GET /shares description does not name this paginated-page field; the handler returns it (shares_query.go).',
-        ])
-    ),
     'dashboardApi.getStats (DashboardStats).prevTotalSecrets':
         'sent by the server (core/dashboard.go PrevTotalSecrets, omitempty) but not named in the description.',
 };
@@ -548,9 +540,8 @@ describe('the guard goes red when the spec renames a field the web reads (scratc
     });
     it('red (schema tier, typed): a share property renamed in the spec', () => {
         const d = scratch((x) => {
-            const items =
-                x.paths['/api/v1/shares/owned'].get.responses['200'].content['application/json'].schema.properties.data
-                    .properties.data.items.properties;
+            // /shares/owned and /shares both $ref this component, so renaming here reaches both readers.
+            const items = x.components.schemas.ShareViewPage.properties.data.properties.data.items.properties;
             items.recipient_label = items.recipientName;
             delete items.recipientName;
         });
