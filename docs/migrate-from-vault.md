@@ -163,8 +163,8 @@ make migrate-vault-only
 
 ## 2. Create a least-privilege Keyorix token
 
-`keyorix-migrate` needs a Personal Access Token (PAT) scoped to write secrets
-in the one project/environment you're migrating into. Don't reuse a
+`keyorix-migrate` needs a Personal Access Token (PAT) scoped to read and write
+secrets in the one project/environment you're migrating into. Don't reuse a
 broad/admin token for this — mint one specifically for the migration and
 revoke it afterward:
 
@@ -172,19 +172,20 @@ revoke it afterward:
 keyorix pat create \
   --name "vault-migration-2026-09-25" \
   --project-id 7 --environment-id 3 \
-  --scope secrets.write \
+  --scope secrets.read --scope secrets.write \
   --expires 2026-09-26T00:00:00Z    # ~24h out is usually enough for one run
 ```
 
 This prints the raw token once — save it somewhere your shell history won't
 keep it (see step 3). `--project-id`/`--environment-id` confine the token to
-exactly the project/environment you're migrating into; `--scope secrets.write`
-means it can't do anything else with your account, even if it leaked.
+exactly the project/environment you're migrating into; the two scopes mean it
+can't do anything else with your account, even if it leaked.
 
-> **Note (walked 2026-12-16, v0.97.0):** the look-up that runs before each write needs
-> `secrets.read` as well. With `secrets.write` alone every item fails with
-> `look up secret failed: Insufficient permissions (HTTP 403)`. Add `--scope secrets.read`
-> as in [the shortest path](#the-shortest-path-assess-dry-run-migrate-one-project-verify).
+> **Both scopes are needed.** The look-up that runs before each write needs
+> `secrets.read`. With `secrets.write` alone every item fails with
+> `look up secret failed: Insufficient permissions (HTTP 403)`
+> (walked 2026-12-16, v0.97.0; see also
+> [the shortest path](#the-shortest-path-assess-dry-run-migrate-one-project-verify)).
 
 `keyorix-migrate` checks this token before doing anything — before even
 printing the dry-run plan, and again right before `--apply` executes — and

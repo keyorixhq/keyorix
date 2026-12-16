@@ -1,0 +1,149 @@
+# Add a member and a CI identity
+
+Two things every team does in the first week: give a colleague access to a project, and give
+a CI job a token that can read (or write) that project's secrets. Both are a role in a
+project. This page has the exact commands, what to expect, and which steps the web UI can do.
+
+**You need:** a running server, the `keyorix` CLI logged in as an administrator of the
+project (a project admin, or an install administrator; see
+[getting-started.md](getting-started.md) for the login), and the project name. The examples
+use a project called `payments`. There is no single `project member add` command: a member is
+a user with a role in that project, so you either assign a role to an existing user or send an
+invitation.
+
+The roles you can give in a project (`keyorix rbac list-roles` prints them with where each can
+be granted):
+
+| Role | What it can do in the project |
+|---|---|
+| `project_viewer` | Read secrets |
+| `project_auditor` | Read secrets, read the project's audit log |
+| `project_developer` | Read, write and delete secrets |
+| `project_admin` | Everything above, plus manage members and roles |
+
+Start with the smallest role that does the job. You can always grant more later.
+
+## Add a person
+
+### The person already has an account
+
+```bash
+keyorix rbac assign-role --user alice@example.com --role project_developer --project payments
+```
+
+It prints `Successfully assigned role 'project_developer' to user 'alice@example.com' in
+project 'payments'`. For access that ends by itself (a contractor, an emergency), add
+`--ttl 4h`; the grant stops working after that time. Check the result:
+
+```bash
+keyorix rbac list-user-roles --user alice@example.com
+```
+
+If the email has no account, the command stops with `user "alice@example.com" not found`. Use
+one of the two routes below.
+
+### The person has no account yet: invite them
+
+```bash
+keyorix invite send --project payments --email bob@example.com --role project_developer
+keyorix invite list --project payments        # STATE is "pending" until it is accepted
+```
+
+The invitation lasts 14 days. The person gets a single-use link and sets their own password
+when they accept. **The link is sent by the server, so the server needs `credential_delivery`
+configured** (an SMTP relay, or `out_of_band` mode that prints the link for you to pass on;
+see [CONFIGURATION.md](CONFIGURATION.md#credential_delivery)). On a server set up only as in
+the getting-started page that block is empty. Then `invite send` still creates the invitation
+but ends with:
+
+```text
+Error: but the setup link could not be delivered: Validation error: credential_delivery.base_url is required to issue a setup link
+```
+
+Set `credential_delivery` and restart the server, then run `keyorix invite resend --project
+payments --id <invitation id>` (the id is in `invite list`). Setting `out_of_band` mode and
+the resend that follows it was not run for this page: not verified.
+
+If you cannot set up delivery, create the account yourself, hand over a one-time password, and
+assign the role (all three commands were run for this page):
+
+```bash
+keyorix user create --username carol --email carol@example.com --one-time-password
+keyorix rbac assign-role --user carol@example.com --role project_developer --project payments
+```
+
+`user create` prints the one-time password once. Carol must change it at first login, and it
+stops working after 72 hours.
+
+### In the web UI
+
+Open the project, then the **Members** tab. A project admin can pick an existing user and a
+role under "Select a user to add", and **Invite by email** opens the same invitation as
+`invite send`. The UI does the same as the commands above; the rule about email delivery
+applies to it too. (Read from the web source, not driven in a browser for this page.)
+
+## Add a CI identity
+
+A CI job should not use a person's login. Give it its own identity in the project, a role, and
+a token. Three commands, in this order:
+
+```bash
+keyorix machine create --project payments --name ci-deployer --type ci
+keyorix machine grant-role ci-deployer --project payments --role project_viewer
+keyorix machine token issue ci-deployer --project payments --name github-actions \
+  --expires-in-days 90 --output-file ./ci.token
+```
+
+Real output of the three steps, from a test server:
+
+```text
+Machine identity created: id=1 name="ci-deployer" type=ci state=active
+Granted role 'project_viewer' to machine identity 'ci-deployer'
+Machine token issued and written to ./ci.token (mode 0600). It will not be shown again.
+```
+
+Three things to know before you use it:
+
+1. **A token with no role can do nothing.** If you skip `grant-role`, the token is valid but
+   every call is refused. Reading a secret with such a token returned
+   `Insufficient permissions (HTTP 403)`. Nothing at issue time warns you; run
+   `keyorix machine roles ci-deployer --project payments` to see what it has.
+2. **The token is shown once.** `--output-file` writes it to a new file with mode 0600 (and
+   refuses to overwrite one), so it never appears in your terminal or shell history. Without
+   `--output-file` it is printed once. If you lose it, issue a new one and revoke the old one.
+3. **Give the least role.** Use `project_viewer` for a job that only reads secrets (a deploy
+   that fetches configuration). Use `project_developer` only if the job writes or rotates
+   secrets. Never give a CI job `project_admin`. With `project_viewer`, a test run could read a
+   secret and was refused (HTTP 403) when it tried to create one.
+
+Check that the token works the way you intended, from the machine that will use it:
+
+```bash
+export KEYORIX_SERVER=https://keyorix.example.com
+export KEYORIX_TOKEN_FILE=./ci.token                  # the file you wrote above
+keyorix secret get --ref payments/production/db-password --show-value
+```
+
+Add `KEYORIX_CA_FILE=<ca.pem>` if the server uses a certificate from a private CA. In CI,
+store the token in the CI system's secret store and write it to a file for the job; do not put
+it on a command line.
+
+To take access away: `keyorix machine token list ci-deployer --project payments`, then
+`keyorix machine token revoke ci-deployer <token-id> --project payments`; or
+`keyorix machine revoke-role ci-deployer --project payments --role project_viewer` to keep the
+token but remove what it can do.
+
+### In the web UI
+
+The project's **Members** tab has a **Machine identities** section where an administrator can
+create an identity, issue a token (shown once, with a Copy button), and suspend or revoke it.
+**The web UI cannot grant the identity a role.** A token made only in the UI has no role until
+you run `keyorix machine grant-role` (step 2 above). (Read from the web source: the section has
+no role control; not driven in a browser for this page.)
+
+## If you are not an administrator
+
+Ask your Keyorix project administrator, and tell them: "Please add me to project `<project>`
+as `project_developer` (`keyorix rbac assign-role` or an invitation), and create a CI identity
+`<name>` with `project_viewer` and send me its token through a secure channel (see
+docs/howto-members-and-ci.md)."

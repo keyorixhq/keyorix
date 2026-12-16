@@ -133,8 +133,10 @@ You do not need any of this for a first run. Each line is one feature and where 
 | Sign in through your identity provider (SAML 2.0) | [saml-sso.md](saml-sso.md) |
 | Seal the key-encryption key to the host TPM 2.0 | [CONFIGURATION.md](CONFIGURATION.md) (key providers) |
 | Tamper-evident audit trail: checkpoints, anchors, offline verification | [compliance/OFFLINE-AUDIT-VERIFICATION.md](compliance/OFFLINE-AUDIT-VERIFICATION.md), [operations/pilot-install.md](operations/pilot-install.md#8-backups) |
-| Deliver secrets into Kubernetes | [k8s-operator.md](k8s-operator.md), [k8s-serviceaccount-auth.md](k8s-serviceaccount-auth.md) |
-| Give an AI assistant read-only access to secrets | [mcp.md](mcp.md) |
+| Add a colleague to a project, or a token for CI | [howto-members-and-ci.md](howto-members-and-ci.md) |
+| Deliver secrets into Kubernetes | [howto-enable-k8s-operator.md](howto-enable-k8s-operator.md), [k8s-operator.md](k8s-operator.md), [k8s-serviceaccount-auth.md](k8s-serviceaccount-auth.md) |
+| Give an AI assistant read-only access to secrets | [howto-enable-mcp.md](howto-enable-mcp.md), [mcp.md](mcp.md) |
 | Map controls to NIS2, DORA, ISO 27001, SOC 2 | [compliance/README.md](compliance/README.md) |
 | Every configuration key | [CONFIGURATION.md](CONFIGURATION.md) |
 | Install with an AI assistant, or on an air-gapped host | [../INSTALL-WITH-AI.md](../INSTALL-WITH-AI.md), [AIRGAP_RUNBOOK.md](AIRGAP_RUNBOOK.md) |
+| Check and stage offline update bundles | [howto-enable-airgap-bundles.md](howto-enable-airgap-bundles.md) |
