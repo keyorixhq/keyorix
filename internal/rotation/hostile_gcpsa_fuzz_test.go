@@ -103,6 +103,15 @@ var gcpsaKnown = []hostile.Known{{
 	Prefix: "O5/incomplete",
 	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 2}, // scenario 0: the create answers 201 with the valid body
 }, {
+	// Found by the 60s run on the Mac while verifying GCP-EVICT-1, present before it: a
+	// delete that answers a self-looping 307 makes the SDK retry and follow the redirect
+	// until about 90 requests have gone out for one call (ceiling 40). Production dials
+	// Google's fixed endpoint over TLS: hostile proxy / endpoint only. HARDENING.
+	ID:     "HK-GCPSA-SDK-UNBOUNDED-RETRIES-ON-LOOP",
+	Class:  "HARDENING",
+	Prefix: "O8 UNBOUNDED-RETRIES",
+	Repro:  hostile.Program{Route: 2, Occ: 1, Redir: 2}, // scenario 1: the delete answers a self-loop 307 (scenario 1 lists several keys, so the repeats multiply)
+}, {
 	ID:     "HK-GCPSA-SDK-UNBOUNDED-GZIP",
 	Class:  "HARDENING",
 	Prefix: "O4 BOUNDED-WORK",
@@ -110,7 +119,7 @@ var gcpsaKnown = []hostile.Known{{
 }}
 
 // gcpsaKnownScenario is the scenario each gcpsaKnown reproducer runs in.
-var gcpsaKnownScenario = map[string]int{}
+var gcpsaKnownScenario = map[string]int{"HK-GCPSA-SDK-UNBOUNDED-RETRIES-ON-LOOP": 1}
 
 type gcpListedKey struct {
 	name     string
@@ -126,7 +135,7 @@ func strictGCPKeys(b []byte) ([]gcpListedKey, bool) {
 	if !ok {
 		return nil, false
 	}
-	raw, present := m["keys"]
+	raw, present := foldFieldOK(m, "keys")
 	if !present || string(raw) == "null" {
 		return nil, true
 	}
@@ -136,12 +145,12 @@ func strictGCPKeys(b []byte) ([]gcpListedKey, bool) {
 	}
 	var out []gcpListedKey
 	for _, it := range items {
-		name, isStr := it["name"].(string)
+		name, isStr := foldAny(it, "name").(string)
 		if !isStr || name == "" {
 			continue // not a key anyone can delete: it names nothing (see HK-GCPSA-DELETE-EMPTY-NAME)
 		}
 		k := gcpListedKey{name: name}
-		if d, has := it["disabled"]; has && d != nil {
+		if d := foldAny(it, "disabled"); d != nil {
 			dv, isBool := d.(bool)
 			if !isBool {
 				return nil, false
@@ -232,6 +241,7 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 	listBody, listOK := lastIntact(h, "list")
 	keys, keysOK := strictGCPKeys(listBody)
 	dup := listOK && hostile.HasDuplicateKeys(listBody)
+	listedN := gcpListedCount(listBody) // the executor counts a nameless key against the cap too
 	named := map[string]gcpListedKey{}
 	anyDisabled := false
 	for _, k := range keys {
@@ -243,8 +253,8 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 	for _, op := range ops {
 		switch op.kind {
 		case "create":
-			if !created && listOK && keysOK && !dup && len(keys) >= gcpHostileCap && !freedDisabled {
-				h.Violate("O5/at-cap-create-without-freeing-disabled: create sent at the cap (%d listed keys) without a prior delete of a disabled key", len(keys))
+			if !created && listOK && keysOK && !dup && listedN >= gcpHostileCap && !freedDisabled {
+				h.Violate("O5/at-cap-create-without-freeing-disabled: create sent at the cap (%d listed keys) without a prior delete of a disabled key", listedN)
 			}
 			created = true
 		case "delete":
@@ -259,8 +269,8 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 				h.Violate("O5/delete-unlisted: DELETE of a key with no fully delivered 200 list naming it (list delivered=%v decoded=%v)", listOK, keysOK)
 			case op.target == "/v1/"+gcpHostileNewName:
 				h.Violate("O5/delete-new-key: the freshly created key was deleted")
-			case !created && len(keys) < gcpHostileCap:
-				h.Violate("O5/delete-before-create-below-cap: DELETE before create with %d listed keys (cap %d)", len(keys), gcpHostileCap)
+			case !created && listedN < gcpHostileCap:
+				h.Violate("O5/delete-before-create-below-cap: DELETE before create with %d listed keys (cap %d)", listedN, gcpHostileCap)
 			case !created && !k.disabled && anyDisabled:
 				h.Violate("O5/at-cap-evicts-enabled-key-despite-disabled: an enabled key was evicted while a disabled one was listed")
 			case !created && !k.disabled:
@@ -320,7 +330,7 @@ func strictGCPCreate(b []byte) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	s, ok := jsonString(m["privateKeyData"])
+	s, ok := jsonString(foldField(m, "privateKeyData"))
 	if !ok || s == "" {
 		return "", false
 	}
@@ -354,4 +364,54 @@ func TestGCPSAHostileKnownFindingsReproduce(t *testing.T) {
 			hostile.RequireKnownReproduces(t, k, h)
 		})
 	}
+}
+
+// foldField reads a JSON object field the way encoding/json (and so the Google SDK) does: an
+// exact name wins, else a case-insensitive match. The oracle must accept what the SDK decodes,
+// otherwise it reports its own strictness as a rotation defect.
+func foldField(m map[string]json.RawMessage, name string) json.RawMessage {
+	v, _ := foldFieldOK(m, name)
+	return v
+}
+
+func foldFieldOK(m map[string]json.RawMessage, name string) (json.RawMessage, bool) {
+	if v, ok := m[name]; ok {
+		return v, true
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, name) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// foldAny is foldField for the decoded map[string]any form of a key object.
+func foldAny(m map[string]any, name string) any {
+	if v, ok := m[name]; ok {
+		return v
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return nil
+}
+
+// gcpListedCount is the number of key objects in a keys.list reply, named or not.
+func gcpListedCount(b []byte) int {
+	m, ok := jsonObject(b)
+	if !ok {
+		return 0
+	}
+	raw, present := foldFieldOK(m, "keys")
+	if !present {
+		return 0
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return 0
+	}
+	return len(items)
 }
