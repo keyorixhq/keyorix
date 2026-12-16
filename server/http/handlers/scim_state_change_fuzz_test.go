@@ -179,7 +179,7 @@ func (w *scimWorld) rows(tb testing.TB) []scimRow {
 	tb.Helper()
 	rs, err := w.db.Raw("SELECT id, is_active, account_state, display_name, email, username, external_id, deleted_at IS NOT NULL FROM users ORDER BY id").Rows()
 	require.NoError(tb, err)
-	defer rs.Close()
+	defer func() { _ = rs.Close() }()
 	var out []scimRow
 	for rs.Next() {
 		var r scimRow
@@ -593,12 +593,12 @@ func (w *scimWorld) do(rq scimReq) scimOutcome {
 func FuzzSCIMUserWriteStateChange(f *testing.F) {
 	w := newSCIMWorld(f)
 	// seeds: one per template x method, authenticated; plus each auth variant on a deactivation.
-	for m := byte(0); m < 5; m++ {
-		for t := byte(0); t <= byte(len(scimBodyTemplates)); t++ {
+	for m := range byte(5) {
+		for t := range byte(len(scimBodyTemplates)) + 1 {
 			f.Add([]byte{m, 0, 0, t})
 		}
 	}
-	for a := byte(0); a < 10; a++ {
+	for a := range byte(10) {
 		f.Add([]byte{0, a, 0, 0})
 		f.Add([]byte{2, a, 0, 0})
 	}
