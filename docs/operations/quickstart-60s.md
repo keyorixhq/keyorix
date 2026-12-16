@@ -5,6 +5,10 @@ stored, using the published release binaries: **one node, SQLite, no Docker, no
 compiler**. It is for trying Keyorix, not for running it. For a deployment you keep, use
 [SELF_HOSTING.md](../SELF_HOSTING.md) and [QUICK_START.md](../../QUICK_START.md).
 
+**The step-by-step first run is [../getting-started.md](../getting-started.md).** This page
+keeps the same path as a single script, with the timing measurements and the notes on what it
+leaves out.
+
 "Honest" means every step a secure install needs is here. Nothing is skipped by weakening a
 default: TLS is on (self-signed certificate), MFA is required for the admin, and the
 secrets (master passphrase, bootstrap token, admin password) are generated into `0600` files

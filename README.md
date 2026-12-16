@@ -27,7 +27,36 @@ Vault is powerful but requires a dedicated admin. Doppler is simple but SaaS-onl
 
 ---
 
-## Install
+## Get started
+
+**Coming from Vault?** Start with [docs/migrate-from-vault.md](docs/migrate-from-vault.md):
+assess your Vault, dry run, migrate one project, verify. What moves and what does not is
+written down in [docs/specs/vault-migration-fidelity.md](docs/specs/vault-migration-fidelity.md);
+read it before you plan a cutover.
+
+**Everyone else:** [docs/getting-started.md](docs/getting-started.md) takes you from a download
+to a secret you stored and read back, on one machine: a single server binary, SQLite, no Docker,
+no compiler. The commands took about 11 seconds on one Mac (one run, v0.97.0); allow a few
+minutes with you at the keyboard, because the admin account needs an authenticator app.
+
+---
+
+## Next steps
+
+Everything else is optional for a first run. One line each, with where it lives:
+
+- **Team install** (PostgreSQL, TLS front-end, backups, monitoring): [docs/operations/pilot-install.md](docs/operations/pilot-install.md)
+- **SAML 2.0 single sign-on**: [docs/saml-sso.md](docs/saml-sso.md)
+- **TPM-sealed key-encryption key**: [docs/CONFIGURATION.md](docs/CONFIGURATION.md) (key providers)
+- **Tamper-evident audit trail** (checkpoints, anchors, offline verification): [docs/compliance/OFFLINE-AUDIT-VERIFICATION.md](docs/compliance/OFFLINE-AUDIT-VERIFICATION.md)
+- **Kubernetes operator**: [docs/k8s-operator.md](docs/k8s-operator.md); pod login without a stored secret: [docs/k8s-serviceaccount-auth.md](docs/k8s-serviceaccount-auth.md)
+- **MCP server for AI assistants** (read-only): [docs/mcp.md](docs/mcp.md)
+- **Compliance mappings** (NIS2, DORA, ISO 27001, SOC 2): [docs/compliance/README.md](docs/compliance/README.md)
+- **SDKs** for your application: [SDKs](#sdks) below
+
+---
+
+## Other ways to install
 
 ```bash
 curl -L https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh
@@ -50,7 +79,7 @@ To install a server with an AI assistant, without the assistant seeing a secret,
 
 ---
 
-## Quick Start
+### Docker Compose
 
 **Self-host the full stack (web UI + API + PostgreSQL) with Docker Compose:**
 
@@ -69,21 +98,15 @@ reference (encryption/KEK providers, MFA, WebAuthn, dynamic secrets, OIDC, …).
 Running on edge or industrial devices, unattended or air-gapped sites:
 [docs/edge-deployment.md](docs/edge-deployment.md).
 
-**Or run just the server binary** (the server needs a config, encryption keys and a
-migrated database first, written by `admin init`; the passphrase comes from a file
-or a prompt, not a command line):
-
-```bash
-keyorix-server admin generate-secrets    # master passphrase, bootstrap token, admin password: 0600 files in ./secrets
-export KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password KEYORIX_BOOTSTRAP_TOKEN_FILE=secrets/bootstrap_token
-keyorix-server admin init
-keyorix-server admin encryption init
-keyorix-server admin migrate
-keyorix-server
-```
-
+**Or run just the server binary** (a config, encryption keys and a migrated database
+first, written by `admin init`; the passphrase comes from a file or a prompt, not a
+command line): the steps are in [docs/getting-started.md](docs/getting-started.md).
 [QUICK_START.md](QUICK_START.md#initialise-the-server-host) has the full sequence,
 including creating the first admin.
+
+---
+
+## Using the CLI
 
 **Log in with the CLI:**
 
@@ -132,8 +155,10 @@ For a **live** Vault/OpenBao instance (rather than a static export file) —
 including AWS/Azure/GCP secret managers — use `keyorix-migrate`, a separate
 release binary (`keyorix-migrate_<os>_<arch>`) that connects directly and
 imports over the Keyorix REST API. See
-[docs/migrate-from-vault.md](docs/migrate-from-vault.md) and
-[docs/migrate-from-cloud.md](docs/migrate-from-cloud.md).
+[docs/migrate-from-vault.md](docs/migrate-from-vault.md) (start there: its first
+section is the shortest working path) and
+[docs/migrate-from-cloud.md](docs/migrate-from-cloud.md). What moves and what does
+not: [docs/specs/vault-migration-fidelity.md](docs/specs/vault-migration-fidelity.md).
 
 ---
 

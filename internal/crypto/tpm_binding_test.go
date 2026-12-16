@@ -61,6 +61,14 @@ func TestTPMBinding_BlobCopiedToOtherHostDoesNotUnseal(t *testing.T) {
 		require.Error(t, err, "TPM seed %d must not unseal a blob sealed by seed %d", otherSeed, sealingSeed)
 		assert.Nil(t, got, "a failed unseal must return no key material")
 		assert.Contains(t, err.Error(), "unseal failed")
+		// A v2 blob is refused by the SRK-name pin before the TPM sees it. The
+		// pin is a field of the file, so the binding must also hold without
+		// it: the other TPM itself refuses the sealed object.
+		other := newTPMProvider(t, dstDir, otherSeed)
+		got, err = other.unseal(readSealedBlob(t, dstDir)) // JSON form: public and private only, no pin
+		require.Error(t, err, "TPM seed %d loaded the object sealed by seed %d once the SRK-name pin was removed", otherSeed, sealingSeed)
+		assert.Nil(t, got)
+		assert.ErrorIs(t, err, tpm2.TPMRCIntegrity, "the TPM itself must refuse the object, not only the pin")
 
 		after, rerr := os.ReadFile(filepath.Join(dstDir, "kek.tpm"))
 		require.NoError(t, rerr)

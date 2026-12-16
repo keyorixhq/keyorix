@@ -1,0 +1,70 @@
+package planted
+
+// Fixture for TestAtomicityGuard_WalksFreeFunctions (GUARD-ATOMICITY-BLINDSPOTS-2 item 3).
+// Free functions that take a storage.Storage, the shape server/admin is made of. Never
+// compiled (it is not a .go file, so linters and build tools skip it); parsed by the guard only.
+
+func helperWrite(ctx context.Context, st storage.Storage) error {
+	return st.CreateThing(ctx)
+}
+
+// must report (escape): the outer handle used inside its own transaction closure.
+func plantedFreeEscape(ctx context.Context, store storage.Storage) error {
+	return store.WithTransaction(ctx, func(tx storage.Storage) error {
+		return store.CreateThing(ctx)
+	})
+}
+
+// must NOT report (escape): the closure uses only its tx.
+func plantedFreeOneTx(ctx context.Context, store storage.Storage) error {
+	return store.WithTransaction(ctx, func(tx storage.Storage) error {
+		if err := tx.CreateThing(ctx); err != nil {
+			return err
+		}
+		return tx.UpdateOther(ctx)
+	})
+}
+
+// must NOT report (escape): the closure redeclares the name, so it IS the tx.
+func plantedFreeShadowed(ctx context.Context, store storage.Storage) error {
+	return store.WithTransaction(ctx, func(store storage.Storage) error {
+		return store.CreateThing(ctx)
+	})
+}
+
+// must report (audit): a success event through the handle before a later write.
+func plantedFreeAuditThenWrite(ctx context.Context, store storage.Storage) error {
+	if err := store.LogAuditEvent(ctx, &models.AuditEvent{Success: true}); err != nil {
+		return err
+	}
+	return store.CreateThing(ctx)
+}
+
+// must report (audit): the later write is a package-local helper handed the handle.
+func plantedFreeAuditThenHelper(ctx context.Context, store storage.Storage) error {
+	if err := store.LogAuditEvent(ctx, &models.AuditEvent{Action: "x"}); err != nil {
+		return err
+	}
+	return helperWrite(ctx, store)
+}
+
+// must NOT report (audit): a failure event is exempt by construction.
+func plantedFreeFailureAudit(ctx context.Context, store storage.Storage) error {
+	if err := store.LogAuditEvent(ctx, &models.AuditEvent{Success: false}); err != nil {
+		return err
+	}
+	return store.CreateThing(ctx)
+}
+
+// must NOT report (audit): the audit comes last.
+func plantedFreeWriteThenAudit(ctx context.Context, store storage.Storage) error {
+	if err := store.CreateThing(ctx); err != nil {
+		return err
+	}
+	return store.LogAuditEvent(ctx, &models.AuditEvent{Success: true})
+}
+
+// must NOT report: no storage parameter, so no handle to follow.
+func plantedNoHandle(ctx context.Context, name string) error {
+	return nil
+}

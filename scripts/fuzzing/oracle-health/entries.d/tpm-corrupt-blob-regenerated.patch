@@ -1,13 +1,15 @@
 diff --git a/internal/crypto/tpm_provider.go b/internal/crypto/tpm_provider.go
+index b03994e05..743d56e20 100644
 --- a/internal/crypto/tpm_provider.go
 +++ b/internal/crypto/tpm_provider.go
-@@ -136,8 +136,8 @@ func (p *TPMKeyProvider) KEK() ([]byte, error) {
+@@ -144,9 +144,8 @@ func (p *TPMKeyProvider) KEK() ([]byte, error) {
  	}
- 	var blob tpmSealedBlob
- 	if jerr := json.Unmarshal(data, &blob); jerr != nil {
--		// The JSON error is dropped: its text can quote bytes of the blob.
--		return nil, tpmErr(TPMClassBlobUnreadable, "corrupt sealed blob: not valid JSON", p.blobPath, nil)
-+		_ = jerr
+ 	blob, perr := parseTPMBlob(data)
+ 	if perr != nil {
+-		// parseTPMBlob's errors are fixed texts; no decoder text, which can
+-		// quote bytes of the blob, is kept.
+-		return nil, tpmErr(TPMClassBlobUnreadable, perr.Error(), p.blobPath, nil)
++		_ = perr
 +		return p.generateAndSeal()
  	}
  	// unseal classifies its own failures. No PCR policy is enforced here (see the
