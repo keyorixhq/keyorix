@@ -456,6 +456,25 @@ type scimOutcome struct {
 	body   string
 }
 
+// scimIsPartialMutationAnswer reports whether a 5xx is the documented partial-mutation answer
+// (INV-CORE-mixed-request-split): a PUT or PATCH that deactivates AND carries a field the
+// service then rejects (an invalid displayName or email) commits the deactivation first and
+// answers 503 with the PartialMutation schema, so the IdP retries. It is not a healthy-store
+// failure. Any other 5xx, or a 503 without the schema, stays an S7 violation; the state the
+// request left is still judged by the other oracles.
+func scimIsPartialMutationAnswer(rq scimReq, out scimOutcome) bool {
+	if out.status != http.StatusServiceUnavailable || !strings.Contains(out.body, scimPartialMutationSchemaURN) {
+		return false
+	}
+	if rq.method != http.MethodPut && rq.method != http.MethodPatch {
+		return false
+	}
+	vd := readSCIMBody(rq.body, rq.method == http.MethodPatch)
+	return vd.active != nil && !*vd.active
+}
+
+const scimPartialMutationSchemaURN = "urn:keyorix:params:scim:api:messages:2.0:PartialMutation"
+
 // scimCheck returns the violated oracle ("" = none) for one request, given the rows
 // before and after. Pure function of its arguments, so it can be self-tested.
 func scimCheck(rq scimReq, out scimOutcome, before, after []scimRow) string {
@@ -470,7 +489,7 @@ func scimCheck(rq scimReq, out scimOutcome, before, after []scimRow) string {
 		}
 	}
 	created := len(after) - len(before)
-	if out.status >= 500 {
+	if out.status >= 500 && !scimIsPartialMutationAnswer(rq, out) {
 		return fmt.Sprintf("S7 %s answered %d", rq.method, out.status)
 	}
 	if !authed {
@@ -744,6 +763,9 @@ func TestSCIMStateChange_OracleSelftest(t *testing.T) {
 		{"planted SSO PATs revoked", mk("DELETE", "1", 0, ""), ok, mut(func(r []scimRow) { r[0].Deleted = true; r[3].LivePATs = 0 }), "S2"},
 		{"planted trailing junk accepted", mk("PATCH", "1", 0, deact+"x"), ok, mut(func(r []scimRow) { r[0].Active = false }), "S4/trailing-data"},
 		{"planted 500", mk("PATCH", "1", 0, deact), scimOutcome{status: 500}, base, "S7"},
+		{"planted 503 without the partial schema", mk("PUT", "1", 0, `{"active":false,"displayName":"x"}`), scimOutcome{status: 503}, mut(func(r []scimRow) { r[0].Active = false }), "S7"},
+		{"planted partial 503 on a body that does not deactivate", mk("PUT", "1", 0, `{"displayName":"x"}`), scimOutcome{status: 503, body: scimPartialMutationSchemaURN}, base, "S7"},
+		{"control partial 503 after deactivation", mk("PUT", "1", 0, `{"active":false,"displayName":"x"}`), scimOutcome{status: 503, body: scimPartialMutationSchemaURN}, mut(func(r []scimRow) { r[0].Active = false }), ""},
 		{"planted unauth leaks", mk("GET", "1", 1, ""), scimOutcome{status: 401, body: `victim@corp.example`}, base, "S8"},
 		{"planted POST without userName", mk("POST", "1", 0, `{"externalId":"x"}`), scimOutcome{status: 201}, append(append([]scimRow(nil), base...), scimRow{ID: 5}), "S5"},
 	}
