@@ -321,7 +321,7 @@ func TestMFAResetStateMachine_OracleSelftest(t *testing.T) {
 	r.Status, r.DecidedBy = models.MFAResetStatusApproved, 2
 	o.before.reqs, o.status = map[uint]models.MFAResetRequest{1: r}, 409
 	o.after = fzSnap{users: o.before.users, reqs: o.before.reqs, audit: []fzAudit{{ID: 1, Type: "mfa.reset_approved", Success: false}}}
-	o.m.resets, o.after.audit = 0, o.after.audit
+	o.m.resets = 0
 	v, _ = fzCheck(o)
 	require.Equal(t, "", v)
 }
