@@ -341,7 +341,13 @@ func scanEscapeHits(t *testing.T, files []string) []escapeHit {
 		}
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil || fd.Recv == nil {
+			if !ok || fd.Body == nil {
+				continue
+			}
+			if fd.Recv == nil { // a free function of a widened root (atomicity_free_functions_test.go)
+				if h := freeFunctionHandle(p, fd); h != "" {
+					hits = append(hits, freeFunctionEscapes(fset, fd, h, name, atomicityFnKey(p, "", fd.Name.Name))...)
+				}
 				continue
 			}
 			recvType, ident, field, ok := atomicityRecvOf(fd, recvs[filepath.Dir(p)])
@@ -482,7 +488,15 @@ func scanAuditBeforeWriteHits(t *testing.T, files []string) []auditBeforeWriteHi
 		dir := filepath.Dir(p)
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil || fd.Recv == nil {
+			if !ok || fd.Body == nil {
+				continue
+			}
+			if fd.Recv == nil { // a free function of a widened root (atomicity_free_functions_test.go)
+				if h := freeFunctionHandle(p, fd); h != "" {
+					if hit, found := freeFunctionAuditBeforeWrite(fset, fd, h, dir, name, atomicityFnKey(p, "", fd.Name.Name), helpers); found {
+						hits = append(hits, hit)
+					}
+				}
 				continue
 			}
 			recvType, ident, field, ok := atomicityRecvOf(fd, recvs[dir])
