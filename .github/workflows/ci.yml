@@ -57,6 +57,11 @@ on:
         required: false
         default: false
         type: boolean
+      enforce:
+        description: 'Run the guards in enforce mode, exactly as the nightly schedule does (blocking, not report-only). Dispatch it on a release candidate SHA to get the nightly result on demand'
+        required: false
+        default: false
+        type: boolean
   # Nightly full run on main. A push to main skips test-suite, e2e-smoke and
   # most other jobs whenever the merge queue already passed that exact SHA
   # (changes.queue_verified), so "main green" said nothing about the journeys:
@@ -112,7 +117,7 @@ env:
   # docs/guard-rollout-contract.md rule 2: a guard listed in docs/guard-rollout.d
   # is report-only on pull_request and merge_group runs and blocking on pushes to
   # main/release and on the nightly schedule (internal/guardrules.Rollout).
-  KEYORIX_GUARD_ROLLOUT: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'enforce' || 'report-only' }}
+  KEYORIX_GUARD_ROLLOUT: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.enforce)) && 'enforce' || 'report-only' }}
   # Pinned security tooling (SSDLC Phase 1, June 2026). Do not use @latest:
   # the tools that gate our security checks are themselves a supply-chain
   # surface. govulncheck deliberately floats — Google x/ tool, vuln DB is
