@@ -1116,12 +1116,11 @@ func TestMFAStateChange_Control(t *testing.T) {
 	require.False(t, o.resp.status >= 200 && o.resp.status < 300, "%d %s", o.resp.status, o.resp.body)
 }
 
-// TestMFAStateChange_KnownVerifyAfterDisable503 is the reproducer for the known entry
-// mfa-verify-after-disable-503: a challenge issued for an account whose MFA has since been
-// disabled is answered 503 (retry) although the store is healthy, where every other
-// refusal is the 401 "Code not accepted.". It goes red when the handler answers it like an
-// unknown challenge, which is the cue to delete the known entry.
-func TestMFAStateChange_KnownVerifyAfterDisable503(t *testing.T) {
+// TestMFAStateChange_VerifyAfterDisableIs401 is the regression test for #5651 (formerly the
+// known entry mfa-verify-after-disable-503): a challenge issued for an account whose MFA has
+// since been disabled is answered with the same 401 "Code not accepted." as every other
+// refusal, not a 503 retry on a healthy store.
+func TestMFAStateChange_VerifyAfterDisableIs401(t *testing.T) {
 	w := newMFASCWorld(t)
 	w.reset(t)
 	m := newMFASCModel(w)
@@ -1134,16 +1133,16 @@ func TestMFAStateChange_KnownVerifyAfterDisable503(t *testing.T) {
 	require.Equal(t, "", v+k)
 	require.False(t, m.enabled[mfaSCAlice])
 	o2 := w.call(t, m, ops[1], &issued)
-	require.Equal(t, http.StatusServiceUnavailable, o2.resp.status, o2.resp.body)
-	require.NotEqual(t, w.refusal, o2.resp, "the unknown-challenge answer is the 401")
+	require.Equal(t, http.StatusUnauthorized, o2.resp.status, o2.resp.body)
+	require.Equal(t, w.refusal, o2.resp, "same answer as an unknown challenge")
 	v, k = m.check(w, o2, nil)
-	require.Equal(t, "AMBIG", v)
-	require.Equal(t, mfaKnownVerify503, k)
+	require.Equal(t, "", v+k)
 }
 
-// TestMFAStateChange_KnownTrailingData reproduces mfa-trailing-data: a complete JSON object
-// followed by stray bytes is applied (the same HARDENING class as the SCIM handlers).
-func TestMFAStateChange_KnownTrailingData(t *testing.T) {
+// TestMFAStateChange_TrailingDataRefused is the regression test for #5649 (formerly the known
+// entry mfa-trailing-data): a complete JSON object followed by stray bytes is a 400 and
+// changes nothing.
+func TestMFAStateChange_TrailingDataRefused(t *testing.T) {
 	w := newMFASCWorld(t)
 	w.reset(t)
 	m := newMFASCModel(w)
@@ -1151,17 +1150,46 @@ func TestMFAStateChange_KnownTrailingData(t *testing.T) {
 	op := decodeMFASC(w, mfaSCProg([7]byte{0, 0, 0, 4, 0, 5, 0}))[0] // disable alice, current TOTP, mode 5 = trailing bytes
 	require.True(t, bytes.HasSuffix(mfaSCBody(op, ""), []byte("x")) || bytes.Contains(mfaSCBody(op, ""), []byte("}x")))
 	o := w.call(t, m, op, &issued)
-	require.Equal(t, http.StatusOK, o.resp.status, "known: bytes after the JSON value are ignored: %s", o.resp.body)
-	require.True(t, o.changed)
+	require.Equal(t, http.StatusBadRequest, o.resp.status, o.resp.body)
+	require.False(t, o.changed)
 	v, k := m.check(w, o, nil)
-	require.Equal(t, "", v)
-	require.Equal(t, mfaKnownTrailing, k)
+	require.Equal(t, "", v+k)
 }
 
-// TestMFAStateChange_KnownRecoveryUnicodeFold reproduces mfa-recovery-unicode-fold: the
-// recovery-code normaliser upper-cases with Unicode rules, so U+017F (long s) typed for "S"
-// is accepted as the stored code. The stored code is replaced by a known one containing S.
-func TestMFAStateChange_KnownRecoveryUnicodeFold(t *testing.T) {
+// TestMFAStateChange_TrailingDataRefusedEveryEndpoint covers the five handlers directly: a valid
+// body plus trailing bytes is 400 on each, a valid body plus trailing whitespace is not.
+func TestMFAStateChange_TrailingDataRefusedEveryEndpoint(t *testing.T) {
+	w := newMFASCWorld(t)
+	paths := []string{"/api/v1/auth/mfa/disable", "/api/v1/auth/mfa/recovery-codes/regenerate", "/api/v1/auth/mfa/activate", "/api/v1/auth/mfa/stepup", "/api/v1/auth/mfa/verify"}
+	for ep, path := range paths {
+		for _, tail := range []string{"x", "{}", " {", "\x00"} {
+			w.reset(t)
+			rq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"code":"000000","mfa_challenge":"c"}`+tail))
+			rq.RemoteAddr = w.nextIP()
+			if ep != 4 {
+				rq = withUserContext(rq, mfaSCAlice)
+			}
+			rec := httptest.NewRecorder()
+			switch ep {
+			case 0:
+				w.h.DisableMFA(rec, rq)
+			case 1:
+				w.h.RegenerateRecoveryCodes(rec, rq)
+			case 2:
+				w.h.ActivateMFA(rec, rq)
+			case 3:
+				w.h.MFAStepUp(rec, rq)
+			default:
+				w.h.VerifyMFA(rec, rq)
+			}
+			require.Equal(t, http.StatusBadRequest, rec.Code, "%s tail %q: %s", path, tail, rec.Body.String())
+		}
+	}
+}
+
+// TestMFAStateChange_RecoveryUnicodeFoldRefused is the regression test for #5650 (formerly the
+// known entry mfa-recovery-unicode-fold): U+017F (long s) typed for "S" is not the stored code.
+func TestMFAStateChange_RecoveryUnicodeFoldRefused(t *testing.T) {
 	w := newMFASCWorld(t)
 	w.reset(t)
 	m := newMFASCModel(w)
@@ -1173,10 +1201,14 @@ func TestMFAStateChange_KnownRecoveryUnicodeFold(t *testing.T) {
 	op.code = "ABCDE\u017fFGHJ"
 	var issued []string
 	o := w.call(t, m, op, &issued)
-	require.Equal(t, http.StatusOK, o.resp.status, "known: the Unicode fold of S verifies: %s", o.resp.body)
+	require.GreaterOrEqual(t, o.resp.status, 400, "the Unicode fold of S must not verify: %s", o.resp.body)
+	require.False(t, o.changed)
 	v, k := m.check(w, o, nil)
-	require.Equal(t, "AMBIG", v)
-	require.Equal(t, mfaKnownRecoveryFold, k)
+	require.Equal(t, "", v+k)
+	// the exact stored code still verifies
+	op.code = "ABCDESFGHJ"
+	o = w.call(t, m, op, &issued)
+	require.Equal(t, http.StatusOK, o.resp.status, o.resp.body)
 }
 
 // mfaSCMutants are test-only wrappers around the handler call, each breaking ONE property
