@@ -77,7 +77,27 @@ func (e *AWSIAMExecutor) client(ctx context.Context) (iamAPI, error) {
 // GenerateUpstream rotates IAM user `ref`'s access key: ensure room (delete a prior key
 // if the user is already at the two-key limit), create a fresh key, then delete every
 // prior key — so only the new key remains — and return it as JSON.
-func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) { // NOSONAR -- cognitive complexity 26, suppress go:S3776
+func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) {
+	return e.generate(ctx, ref, nil)
+}
+
+// GenerateUpstreamCommit is GenerateUpstream with the order #5617 requires: the new key is
+// handed to commit (core stores it) BEFORE any prior key is deleted. A commit error deletes
+// only the key created in this call and returns the commit error wrapped; the prior keys are
+// untouched. After a nil commit the prior keys are deleted, a failure there is a
+// *PartialRotationError whose Value is already stored. The only delete before the commit is
+// the at-cap eviction of an Inactive key, unchanged (INV-ROTATION-awsiam-at-cap-evicts-inactive-only).
+func (e *AWSIAMExecutor) GenerateUpstreamCommit(ctx context.Context, ref string, commit func(string) error) error {
+	if commit == nil {
+		return fmt.Errorf("aws-iam: GenerateUpstreamCommit requires a commit callback")
+	}
+	_, err := e.generate(ctx, ref, commit)
+	return err
+}
+
+// generate is the shared body. commit == nil is the legacy order (delete priors, return the
+// value for the caller to store); otherwise the value goes to commit before any prior delete.
+func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(string) error) (string, error) { // NOSONAR -- cognitive complexity 26, suppress go:S3776
 	if ref == "" {
 		return "", fmt.Errorf("aws-iam: IAM username (ref) is required")
 	}
@@ -155,6 +175,19 @@ func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (stri
 	})
 	if err != nil {
 		return "", fmt.Errorf("aws-iam: marshal credential: %w", err)
+	}
+
+	// INV-ROTATION-commit-before-delete: store the new credential first. If that fails the
+	// prior keys stay (the operator keeps the working credential) and only the key created
+	// here is removed; if even that delete fails, name the orphaned key in the error.
+	if commit != nil {
+		if cerr := commit(string(out)); cerr != nil {
+			if derr := e.deleteKey(ctx, cl, ref, newID); derr != nil {
+				return "", fmt.Errorf("aws-iam: storing the new access key for %q failed and the new key %s could not be removed (it is live but unrecorded; delete it in AWS IAM): %w: %w",
+					ref, newID, derr, cerr)
+			}
+			return "", fmt.Errorf("aws-iam: storing the new access key for %q failed; the new key was removed and the prior keys were kept: %w", ref, cerr)
+		}
 	}
 
 	// Remove every prior key so only the freshly-minted one remains. This is the
