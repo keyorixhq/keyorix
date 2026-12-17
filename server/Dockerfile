@@ -77,14 +77,17 @@ COPY --from=webui /web/dist/ ./server/webui/dist/
 # reads deploy/trust/update.pub and license.pub itself, with the same script as the
 # Makefile, and embeds them as pkg/trust.updateKeysB64 / licenseKeysB64. Without them the
 # published image trusts no key and refuses every update bundle and license token.
-# A release tag (VERSION v<digit>..., what docker-publish passes for a v* tag) runs the
-# `make release` gate first and FAILS the build when either file is missing, empty or
-# malformed; any other VERSION (the nightly main image, a local build) stays a dev build
-# that trusts no key, as before.
-RUN upd="$(sh scripts/release/trust-keys.sh spec deploy/trust/update.pub)" && \
-    lic="$(sh scripts/release/trust-keys.sh spec deploy/trust/license.pub)" && \
+# Only a release tag (VERSION v<digit>..., what docker-publish passes for a v* tag) reads
+# the files: it runs the `make release` gate first and FAILS the build when either file is
+# missing, empty or malformed, then embeds the keys. Any other VERSION (the nightly image,
+# VERSION=main; a local build) embeds NO key, whatever the files hold: it is a dev build
+# that refuses every bundle and license, so a nightly image never carries the anchors.
+# deploy/dockerfile_trust_keys_test.go runs this step with a stub `go` for both cases.
+RUN upd= && lic= && \
     case "${VERSION}" in \
-        v[0-9]*) sh scripts/release/trust-keys.sh check "$upd" deploy/trust/update.pub "$lic" deploy/trust/license.pub ;; \
+        v[0-9]*) upd="$(sh scripts/release/trust-keys.sh spec deploy/trust/update.pub)" && \
+            lic="$(sh scripts/release/trust-keys.sh spec deploy/trust/license.pub)" && \
+            sh scripts/release/trust-keys.sh check "$upd" deploy/trust/update.pub "$lic" deploy/trust/license.pub ;; \
     esac && \
     set -- \
     "-s -w" \

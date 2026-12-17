@@ -42,7 +42,8 @@ Then, for the release: **commit the public halves, tag.**
    - `docker-publish.yml` builds `server/Dockerfile` with `VERSION=vX.Y.Z`. The Dockerfile reads
      the same two files with the same script (`scripts/release/trust-keys.sh`) and, for a
      `v<digit>...` version, runs the same check before `go build`. Any other version (the
-     nightly `main` image) is a dev build that trusts no key.
+     nightly `main` image, `VERSION=main`) is a dev build that embeds no key, even with the
+     files committed: it refuses every bundle and license.
 
    The check stops with the file name if either file is missing, empty, malformed or the
    all-zero key, if a key is a small-order point or a non-canonical encoding (pkg/trust
