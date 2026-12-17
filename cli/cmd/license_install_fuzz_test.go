@@ -33,7 +33,7 @@ package cmd
 //   J4 REPORT MATCHES EFFECT. "Installed license" is on stdout iff the command returned nil,
 //      and on success the dest is a regular file holding exactly trimmed-token + "\n",
 //      created no wider than 0600, and nothing but dest (and directories made for it) changed.
-//   J5 EMPTY TOKEN. A blank token is not a license: it must not install. KNOWN HK-LIC-EMPTY.
+//   J5 EMPTY TOKEN. A blank token is not a license: it must not install.
 //   J6 EXPIRED. An expired-beyond-grace token must not be reported installed. KNOWN
 //      HK-LIC-EXPIRED (EXPECTED-DIFFERENCE: the command documents "a degraded license still
 //      installs").
@@ -57,8 +57,8 @@ package cmd
 //   - Intermediate-directory symlinks in --dest (documented narrower guarantee: final
 //     component only); concurrent replacement of dest between open and write (TOCTOU).
 //   - Crash / ENOSPC mid-write atomicity through the fuzz loop (see the deterministic
-//     TestWriteLicenseFile_KnownTruncatesOnWriteFailure); a FIFO or device as --dest
-//     (hangs open(2); deterministic TestLicenseInstall_KnownFIFODest).
+//     TestWriteLicenseFile_AtomicOnWriteFailure); a FIFO or device as --dest
+//     (deterministic TestLicenseInstall_FIFODestRefused).
 //   - File ownership, ACLs, sticky bits, file-system types other than tmpfs/ext4.
 
 import (
@@ -427,10 +427,7 @@ func realLicInstall(w *licWorld) licOutcome {
 
 // ---- judge ------------------------------------------------------------------------------
 
-const (
-	licKnownEmpty   = "HK-LIC-EMPTY"
-	licKnownExpired = "HK-LIC-EXPIRED"
-)
+const licKnownExpired = "HK-LIC-EXPIRED"
 
 // licJudge returns a violation text ("" if none) and, when the only fault is a triaged
 // finding, its Known id. before/after are snapshots taken around the call.
@@ -493,7 +490,7 @@ func licJudge(w *licWorld, o licOutcome, before, after map[string]string, keyOK 
 	}
 	switch dec {
 	case decNone:
-		return "J5/blank-token-installed", licKnownEmpty
+		return "J5/blank-token-installed", ""
 	case decExpired:
 		return "J6/expired-token-installed", licKnownExpired
 	}
@@ -584,20 +581,29 @@ func TestLicenseInstall_Control(t *testing.T) {
 	}
 }
 
-// TestLicenseInstall_KnownEmptyToken is the reproducer for HK-LIC-EMPTY (DEFECT): a blank
-// source file is "state none", not "invalid", so install writes "\n" over the existing
-// licence and reports "Installed license". Goes red when install refuses a blank token;
-// then delete the known id and keep the case as a regression seed.
-func TestLicenseInstall_KnownEmptyToken(t *testing.T) {
-	viol, known, w, o := licRun(t, []byte{dExisting, sRegular, kEmpty, 0})
-	if o.err != nil || !strings.Contains(o.stdout, licInstalled) {
-		t.Fatalf("known finding %s no longer reproduces (err=%v out=%q): fixed? delete the known entry", licKnownEmpty, o.err, o.stdout)
+// TestLicenseInstall_EmptyTokenRefused is the regression test for the former HK-LIC-EMPTY
+// (DEFECT): a blank source file is "state none", not "invalid", and used to be written as
+// "\n" over the existing licence while reporting "Installed license".
+func TestLicenseInstall_EmptyTokenRefused(t *testing.T) {
+	for _, kind := range []byte{kEmpty, kBlank} {
+		viol, known, w, o := licRun(t, []byte{dExisting, sRegular, kind, 0, 1, 2})
+		if o.err == nil || strings.Contains(o.stdout, licInstalled) {
+			t.Fatalf("kind %d: blank token must be refused (err=%v out=%q)", kind, o.err, o.stdout)
+		}
+		if viol != "" || known != "" {
+			t.Fatalf("kind %d: judge: viol=%q known=%q", kind, viol, known)
+		}
+		if b, _ := os.ReadFile(w.dest); string(b) != licOldContent {
+			t.Fatalf("kind %d: refused install changed dest: %q", kind, b)
+		}
 	}
-	if viol == "" || known != licKnownEmpty {
-		t.Fatalf("judge: viol=%q known=%q", viol, known)
+	// Whitespace-only raw bytes too (no signing key needed).
+	w := buildLicWorld(t, licScenario{dest: dExisting, src: sRegular, kind: kRaw, file: []byte(" \t\r\n\n")})
+	if o := realLicInstall(w); o.err == nil {
+		t.Fatalf("whitespace-only token installed")
 	}
-	if b, _ := os.ReadFile(w.dest); string(b) != "\n" {
-		t.Fatalf("dest = %q, want the clobbered %q", b, "\n")
+	if b, _ := os.ReadFile(w.dest); string(b) != licOldContent {
+		t.Fatalf("dest changed: %q", b)
 	}
 }
 
@@ -612,11 +618,11 @@ func TestLicenseInstall_KnownExpired(t *testing.T) {
 	}
 }
 
-// TestWriteLicenseFile_KnownTruncatesOnWriteFailure reproduces HK-LIC-NONATOMIC (DEFECT):
-// writeLicenseFileNoFollow opens with O_TRUNC and writes in place, so a failing write (here
-// RLIMIT_FSIZE=0 -> EFBIG; the same happens on ENOSPC/EDQUOT) leaves the previously
-// installed licence EMPTY. Goes red when the write is made atomic (temp + rename).
-func TestWriteLicenseFile_KnownTruncatesOnWriteFailure(t *testing.T) {
+// TestWriteLicenseFile_AtomicOnWriteFailure is the regression test for the former
+// HK-LIC-NONATOMIC (DEFECT): writeLicenseFileNoFollow opened O_TRUNC and wrote in place, so a
+// failing write (here RLIMIT_FSIZE=0 -> EFBIG; ENOSPC/EDQUOT alike) left the previously
+// installed licence EMPTY. Now the old licence must survive and no temp file may remain.
+func TestWriteLicenseFile_AtomicOnWriteFailure(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "lic")
 	if err := os.WriteFile(dest, []byte(licOldContent), 0o600); err != nil {
@@ -626,9 +632,34 @@ func TestWriteLicenseFile_KnownTruncatesOnWriteFailure(t *testing.T) {
 	if err == nil {
 		t.Fatalf("write unexpectedly succeeded under RLIMIT_FSIZE=0 (cannot reproduce here)")
 	}
-	b, _ := os.ReadFile(dest)
-	if string(b) != "" {
-		t.Fatalf("known finding HK-LIC-NONATOMIC no longer reproduces: dest=%q err=%v (fixed? delete the known entry)", b, err)
+	if b, _ := os.ReadFile(dest); string(b) != licOldContent {
+		t.Fatalf("failed write damaged the installed licence: dest=%q err=%v", b, err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Fatalf("temp file left behind: %v", ents)
+	}
+}
+
+// TestWriteLicenseFile_Success: new content lands, mode no wider than 0600, no temp left,
+// and the old inode is replaced (rename), not rewritten.
+func TestWriteLicenseFile_Success(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "lic")
+	if err := os.WriteFile(dest, []byte(licOldContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLicenseFileNoFollow(dest, []byte("NEW\n")); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(dest)
+	if err != nil || fi.Mode().Perm()&^0o600 != 0 {
+		t.Fatalf("stat %v mode %v", err, fi)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "NEW\n" {
+		t.Fatalf("dest=%q", b)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Fatalf("temp left: %v", ents)
 	}
 }
 
@@ -647,11 +678,11 @@ func licWriteWithFsizeZero(fn func() error) error {
 	return fn()
 }
 
-// TestLicenseInstall_KnownFIFODest reproduces HK-LIC-FIFO-DEST (HARDENING): --dest naming a
-// FIFO blocks in open(2) until a reader appears (the READ side refuses non-regular files;
-// the write side has no such guard). The call is run in a goroutine and released by
-// opening a reader after 300 ms.
-func TestLicenseInstall_KnownFIFODest(t *testing.T) {
+// TestLicenseInstall_FIFODestRefused is the regression test for the former HK-LIC-FIFO-DEST
+// (HARDENING): --dest naming a FIFO blocked in open(2) until a reader appeared. A
+// non-regular, non-absent dest must now be refused at once and left alone. The call runs in
+// a goroutine, released by a reader after 300 ms if it (wrongly) blocks.
+func TestLicenseInstall_FIFODestRefused(t *testing.T) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "lic")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -659,23 +690,28 @@ func TestLicenseInstall_KnownFIFODest(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- writeLicenseFileNoFollow(fifo, []byte("x\n")) }()
+	var err error
 	select {
-	case err := <-done:
-		t.Fatalf("known finding HK-LIC-FIFO-DEST no longer reproduces: write to a FIFO dest returned without a reader (err=%v; fixed? delete the known entry)", err)
+	case err = <-done:
 	case <-time.After(300 * time.Millisecond):
-	}
-	r, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("write to FIFO dest failed once a reader opened: %v", err)
+		r, oerr := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if oerr == nil {
+			defer func() { _ = r.Close() }()
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("writer still blocked after a reader opened the FIFO")
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		t.Fatalf("write to a FIFO dest blocked in open(2) instead of being refused")
+	}
+	if err == nil {
+		t.Fatalf("FIFO dest accepted")
+	}
+	if fi, serr := os.Lstat(fifo); serr != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("FIFO dest was replaced: %v %v", fi, serr)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Fatalf("temp left: %v", ents)
 	}
 }
 
