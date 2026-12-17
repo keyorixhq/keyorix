@@ -1,0 +1,2 @@
+### Testing
+- **New fuzz target `FuzzMFAResetBodyStrict` for the online MFA reset routes.** It sends each of request, approve and cancel one authorised call with trailing data after the JSON body and checks that a refusal changes nothing, a whitespace-only tail still works and cancel's body is irrelevant. Request and approve accepting trailing data is recorded as a known finding with reproducer tests; no production code changed.
