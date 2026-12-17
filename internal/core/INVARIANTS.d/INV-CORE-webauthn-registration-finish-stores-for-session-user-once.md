@@ -13,5 +13,5 @@
   real SQLite) and `TestFinishWebAuthnRegistration_OracleRedProofs` (10 planted mutants: replay, ignored
   expiry, any-session, wrong owner, swallowed duplicate, clobbered other user, flag set for all, second
   factor invisible, list-all, ignored challenge). Not covered: real attestation verification, TOTP as the
-  proof, lockout, concurrency/Postgres, a per-user credential cap (none exists: Known
-  `EWR1-NO-CREDENTIAL-CAP`, `TestKnown_EWR1_NoCredentialCap`).
+  proof, lockout, concurrency/Postgres. The per-user cap and the name bound are
+  `INV-CORE-webauthn-credential-cap-and-name-bound` (#5670, formerly Known `EWR1-NO-CREDENTIAL-CAP`).
