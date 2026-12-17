@@ -5,8 +5,8 @@ package cryptoinventory
 // harness (internal/fuzzutil/hostile): the generator has no network peer, so
 // the Known mechanism is mirrored locally (cbomKnown + the reproducer test).
 //
-// Oracles (each returns a violation tag; the tag prefix is what cbomKnown
-// matches):
+// Oracles (each returns a violation tag; cbomKnown matches the tag prefix plus
+// the cause the oracle records):
 //
 //	C1 json      output is valid JSON, valid UTF-8, no raw control byte other
 //	             than the indent newline, no raw '<' '>' '&' (XML/HTML-safe)
@@ -40,11 +40,12 @@ package cryptoinventory
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +53,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	schemakind "github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
 const fuzzCanary = "kx-cbom-canary-7Qz91xPLm40"
@@ -298,15 +300,16 @@ func checkDoc(inv Inventory, raw []byte) string {
 	} else if v, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw)); err != nil {
 		return "C2/schema-unmarshal: " + err.Error()
 	} else if err := sch.Validate(v); err != nil {
-		tag := "C2/schema: " + firstLine(strings.ReplaceAll(err.Error(), "\n", " | ")) + detail(err.Error())
-		switch {
-		case strings.Contains(err.Error(), "are equal"):
-			tag = "C2/schema-duplicate-components"
-		case strings.Contains(err.Error(), "/primitive'"):
-			tag = "C2/schema-primitive-not-in-enum"
+		// Each leaf cause separately: a Known leaf must not carry an unrelated
+		// violation of the same document past the oracle.
+		var ve *jsonschema.ValidationError
+		if !errors.As(err, &ve) {
+			return "C2/schema: " + firstLine(strings.ReplaceAll(err.Error(), "\n", " | "))
 		}
-		if !fzIsKnown(tag) {
-			return tag
+		for _, l := range schemaLeaves(ve) {
+			if tag, c := schemaLeafTag(inv, doc, l); !fzIsKnown(tag, c) {
+				return tag
+			}
 		}
 	}
 	// C4: each asset exactly once, in the asset block.
@@ -315,20 +318,20 @@ func checkDoc(inv Inventory, raw []byte) string {
 		byRef[c.BomRef] = append(byRef[c.BomRef], c)
 	}
 	for _, a := range inv.Assets {
-		ref := assetRef(a.ID)
-		cs := byRef[coerce(ref)]
+		ref := coerce(assetRef(a.ID))
+		cs := byRef[ref]
 		if len(cs) != 1 {
 			v := "C4/asset-dropped"
 			if len(cs) > 1 {
 				v = fmt.Sprintf("C4/asset-duplicated-%d", len(cs))
 			}
-			if !fzIsKnown(v) {
+			if !fzIsKnown(v, fzCause{Inv: inv, Asset: a, Ref: ref, N: len(cs)}) {
 				return v
 			}
 			continue
 		}
 		if cs[0].Name != coerce(a.Name) {
-			if v := "C4/asset-name-altered"; !fzIsKnown(v) {
+			if v := "C4/asset-name-altered"; !fzIsKnown(v, fzCause{Inv: inv, Asset: a}) {
 				return v
 			}
 			continue
@@ -337,8 +340,7 @@ func checkDoc(inv Inventory, raw []byte) string {
 	// C5: unique bom-refs.
 	for ref, cs := range byRef {
 		if len(cs) > 1 {
-			_ = ref
-			if v := "C5/duplicate-bom-ref"; !fzIsKnown(v) {
+			if v := "C5/duplicate-bom-ref"; !fzIsKnown(v, fzCause{Inv: inv, Ref: ref, N: len(cs)}) {
 				return v
 			}
 			continue
@@ -366,9 +368,14 @@ func checkDoc(inv Inventory, raw []byte) string {
 		case cp.Cert != nil && a.Certificate != nil:
 			ref = algoRef(a) // carried as a property for certificates
 			if cp.Cert.SigRef != "" {
-				t := byRef[coerce(cp.Cert.SigRef)]
+				sr := coerce(cp.Cert.SigRef)
+				t := byRef[sr]
 				if len(t) != 1 || t[0].Name != coerce(a.Certificate.SignatureAlgorithm) {
-					if v := "C5/sigalg-ref-resolves-to-other-algorithm"; !fzIsKnown(v) {
+					c := fzCause{Inv: inv, Asset: a, Ref: sr, N: len(t)}
+					if len(t) == 1 {
+						c.Comp = t[0]
+					}
+					if v := "C5/sigalg-ref-resolves-to-other-algorithm"; !fzIsKnown(v, c) {
 						return v
 					}
 					continue
@@ -378,15 +385,17 @@ func checkDoc(inv Inventory, raw []byte) string {
 		if ref == "" {
 			continue
 		}
-		t := byRef[coerce(ref)]
+		ref = coerce(ref)
+		t := byRef[ref]
 		if len(t) != 1 {
-			if v := "C5/algorithm-ref-unresolved"; !fzIsKnown(v) {
+			if v := "C5/algorithm-ref-unresolved"; !fzIsKnown(v, fzCause{Inv: inv, Asset: a, Ref: ref}) {
 				return v
 			}
 			continue
 		}
+		cause := fzCause{Inv: inv, Asset: a, Ref: ref, Comp: t[0]}
 		if t[0].Name != coerce(want) {
-			if v := "C5/algorithm-ref-resolves-to-other-algorithm"; !fzIsKnown(v) {
+			if v := "C5/algorithm-ref-resolves-to-other-algorithm"; !fzIsKnown(v, cause) {
 				return v
 			}
 			continue
@@ -398,12 +407,12 @@ func checkDoc(inv Inventory, raw []byte) string {
 				} `json:"algorithmProperties"`
 			}
 			_ = json.Unmarshal(t[0].Crypto, &ap)
-			wantPrim := a.Primitive
-			if wantPrim == "" {
-				wantPrim = "unknown"
-			}
-			if ap.Alg == nil || ap.Alg.Primitive != wantPrim {
-				if v := "C5/algorithm-primitive-of-other-asset"; !fzIsKnown(v) {
+			if ap.Alg == nil || ap.Alg.Primitive != fzPrim(a) {
+				c := cause
+				if ap.Alg != nil {
+					c.Got = ap.Alg.Primitive
+				}
+				if v := "C5/algorithm-primitive-of-other-asset"; !fzIsKnown(v, c) {
 					return v
 				}
 			}
@@ -416,7 +425,11 @@ func checkDoc(inv Inventory, raw []byte) string {
 			}
 			_ = json.Unmarshal(t[0].Crypto, &ap)
 			if ap.Alg == nil || ap.Alg.PS != fmt.Sprint(a.KeySizeBits) {
-				if v := "C5/algorithm-parameterset-of-other-asset"; !fzIsKnown(v) {
+				c := cause
+				if ap.Alg != nil {
+					c.Got = ap.Alg.PS
+				}
+				if v := "C5/algorithm-parameterset-of-other-asset"; !fzIsKnown(v, c) {
 					return v
 				}
 			}
@@ -425,12 +438,89 @@ func checkDoc(inv Inventory, raw []byte) string {
 	return ""
 }
 
-func detail(s string) string {
-	lines := strings.Split(s, "\n")
-	if len(lines) > 1 {
-		return " " + firstLine(strings.Join(lines[1:], " | "))
+// schemaLeaves returns the leaf causes of a schema validation error.
+func schemaLeaves(e *jsonschema.ValidationError) []*jsonschema.ValidationError {
+	if len(e.Causes) == 0 {
+		return []*jsonschema.ValidationError{e}
+	}
+	var out []*jsonschema.ValidationError
+	for _, c := range e.Causes {
+		out = append(out, schemaLeaves(c)...)
+	}
+	return out
+}
+
+// schemaLeafTag names one leaf schema violation and records its cause: the
+// duplicated component's bom-ref for uniqueItems on /components, the rendered
+// value and algorithm bom-ref for an enum miss on an algorithm's primitive.
+func schemaLeafTag(inv Inventory, doc fzDoc, l *jsonschema.ValidationError) (string, fzCause) {
+	c := fzCause{Inv: inv}
+	loc := l.InstanceLocation
+	switch k := l.ErrorKind.(type) {
+	case *schemakind.UniqueItems:
+		if len(loc) == 1 && loc[0] == "components" && k.Duplicates[0] < len(doc.Components) {
+			c.Ref = doc.Components[k.Duplicates[0]].BomRef
+			for _, x := range doc.Components {
+				if x.BomRef == c.Ref {
+					c.N++
+				}
+			}
+			return "C2/schema-duplicate-components", c
+		}
+	case *schemakind.Enum:
+		if len(loc) == 5 && loc[0] == "components" && loc[2] == "cryptoProperties" &&
+			loc[3] == "algorithmProperties" && loc[4] == "primitive" {
+			if i, err := strconv.Atoi(loc[1]); err == nil && i < len(doc.Components) {
+				c.Ref, c.Comp = doc.Components[i].BomRef, doc.Components[i]
+				c.Got, _ = k.Got.(string)
+				return "C2/schema-primitive-not-in-enum", c
+			}
+		}
+	}
+	return "C2/schema: /" + strings.Join(loc, "/") + ": " + firstLine(strings.ReplaceAll(l.Error(), "\n", " | ")), c
+}
+
+// fzPrim is the primitive an algorithm component built from a carries.
+func fzPrim(a Asset) string {
+	if a.Primitive == "" {
+		return "unknown"
+	}
+	return a.Primitive
+}
+
+// fzParamSet is the parameterSetIdentifier an algorithm component built from a
+// carries ("" when omitted).
+func fzParamSet(a Asset) string {
+	switch {
+	case a.Primitive == "hash":
+		return digestBits(a.Algorithm)
+	case a.KeySizeBits > 0:
+		return fmt.Sprint(a.KeySizeBits)
 	}
 	return ""
+}
+
+// firstBySlug is the first asset of inv whose algorithm bom-ref is ref: the
+// one whose attributes the merged algorithm component carries (#5675).
+func firstBySlug(inv Inventory, ref string) (Asset, bool) {
+	for _, a := range inv.Assets {
+		if coerce(algoRef(a)) == ref {
+			return a, true
+		}
+	}
+	return Asset{}, false
+}
+
+// inputsWithRef counts the assets of inv whose (JSON-coerced) asset bom-ref is
+// ref: more than one means the INPUT carries a duplicate ID (#5676).
+func inputsWithRef(inv Inventory, ref string) int {
+	n := 0
+	for _, a := range inv.Assets {
+		if coerce(assetRef(a.ID)) == ref {
+			n++
+		}
+	}
+	return n
 }
 
 func firstLine(s string) string {
@@ -516,7 +606,7 @@ func evaluate(inv Inventory) string {
 			if c1 != c2 {
 				return "C3/order-dependent-after-harmonise-" + name
 			}
-			if v := "C3/order-dependent-algorithm-merge"; !fzIsKnown(v) {
+			if v := "C3/order-dependent-algorithm-merge"; !fzIsKnown(v, fzCause{Inv: inv}) {
 				return v
 			}
 		}
@@ -593,7 +683,7 @@ func monotone(alg string, asym bool, sizes []int) string {
 		for _, s2 := range sizes {
 			if s1 < s2 && (score[s2] > score[s1] || (vuln[s2] && !vuln[s1])) {
 				if s1 <= 0 { // 0 means "size not recorded": a separate, triaged class
-					if v := "C8/non-monotone-unsized"; !fzIsKnown(v) {
+					if v := "C8/non-monotone-unsized"; !fzIsKnown(v, fzCause{Inv: inv}) {
 						return v
 					}
 					continue
@@ -621,9 +711,14 @@ func canaryCheck(t *testing.T, r *fzReader) string {
 	// junk carry canaries; parse errors must not echo them.
 	badCert := write("bad.pem", "garbage "+fuzzCanary+"-junk\n-----BEGIN CERTIFICATE-----\n"+fuzzCanary+"-b64\n-----END CERTIFICATE-----\n")
 	combined := write("combined.pem", "-----BEGIN PRIVATE KEY-----\n"+fuzzCanary+"-comb\n-----END PRIVATE KEY-----\n")
+	provider := []string{"password", "file", "env", "exec", "shamir"}[int(r.byte())%5]
+	providerRef := "KX_CBOM_FUZZ_SECRET_ENV" // env: the variable name; its value is the canary
+	if provider == "file" {
+		providerRef = write("kek.key", fuzzCanary+"-kek") // file: the path; its content is the canary
+	}
 	in := Inputs{
-		EncryptionEnabled: true, KeyProvider: []string{"password", "file", "env", "exec", "shamir"}[int(r.byte())%5],
-		KeyProviderRef: "KX_CBOM_FUZZ_SECRET_ENV", DEKPath: dekFile,
+		EncryptionEnabled: true, KeyProvider: provider,
+		KeyProviderRef: providerRef, DEKPath: dekFile,
 		TLS: []TLSInput{{Name: "http", CertFile: badCert, KeyFile: keyFile}, {Name: "grpc", CertFile: combined, KeyFile: keyFile}},
 		SAML: []SAMLInput{{Name: r.str(), Metadata: []byte("<EntityDescriptor><Secret>" + fuzzCanary + "-saml</Secret></EntityDescriptor>"),
 			MetadataErr: ""}, {Name: r.str(), MetadataErr: "read failed"}},
@@ -651,36 +746,44 @@ func canaryCheck(t *testing.T, r *fzReader) string {
 }
 
 // cbomKnown mirrors hostile.Known for this non-network target: a triaged,
-// still-open finding. Violations whose text starts with Prefix are suppressed
-// (and printed) so the fuzzer can keep exploring; the reproducer test replays
-// Repro WITHOUT the filter and goes red when the finding is fixed.
+// still-open finding. A violation is suppressed only when its tag starts with
+// Prefix AND When (if set) says the cause is the triaged one, so the same tag
+// from any other cause still fails the run. The reproducer test replays Repro
+// with the entry off (it must still fire) and on (it must be suppressed).
 type cbomKnown struct {
 	ID, Class, Prefix string
-	Repro             func() string // runs the oracle(s) with the filter off; returns the violation
+	Issue             int                  // the GitHub issue the finding is filed as
+	When              func(c fzCause) bool // nil: the prefix alone is the cause (the oracle already gates it)
+	Repro             func() string        // runs the oracle(s); returns the violation
+}
+
+// fzCause is what an oracle knows about one violation, for cbomKnown.When.
+type fzCause struct {
+	Inv   Inventory
+	Asset Asset  // the asset under check (asset-level oracles)
+	Ref   string // the bom-ref involved (JSON-coerced)
+	N     int    // how many components carry Ref
+	Comp  fzComp // the component Ref resolved to
+	Got   string // the rendered value the oracle rejected
 }
 
 var cbomKnowns []cbomKnown
 
-func fzIsKnown(v string) bool { return fzKnown(v) != "" }
-
-func fzKnown(v string) string {
+func fzIsKnown(v string, c fzCause) bool {
 	for _, k := range cbomKnowns {
-		if strings.HasPrefix(v, k.Prefix) {
-			return k.ID
+		if strings.HasPrefix(v, k.Prefix) && (k.When == nil || k.When(c)) {
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
+// fzReport fails on any violation: the oracles have already dropped the ones a
+// Known entry matched, with their cause, so there is nothing to re-filter here.
 func fzReport(t *testing.T, v string) {
-	if v == "" {
-		return
+	if v != "" {
+		t.Fatalf("%s", v)
 	}
-	if id := fzKnown(v); id != "" {
-		fmt.Fprintf(os.Stderr, "CBOM-KNOWN[%s]: %s\n", id, v)
-		return
-	}
-	t.Fatalf("%s", v)
 }
 
 func FuzzCBOMOutput(f *testing.F) {
@@ -710,6 +813,3 @@ func FuzzCBOMOutput(f *testing.F) {
 		}
 	})
 }
-
-// reflect is used by the self-tests below.
-var _ = reflect.DeepEqual
