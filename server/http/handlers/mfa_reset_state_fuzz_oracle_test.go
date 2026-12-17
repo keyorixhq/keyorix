@@ -333,8 +333,6 @@ func fzFirstObject(body []byte, name string) (ok bool, members []string, trailin
 	return true, members, len(rest) > 0
 }
 
-const fzKnownTrailing = "mfa-reset-trailing-data"
-
 func (o *fzObs) live(r models.MFAResetRequest) bool {
 	return r.Status == models.MFAResetStatusPending && o.now.Before(r.ExpiresAt)
 }
@@ -477,19 +475,19 @@ func fzCheck(o *fzObs) (viol, known string) {
 
 	// R6: body
 	bodyChecks := func(member string) (bool, []string) {
-		isObj, ms, trailing := fzFirstObject(o.body, member)
+		isObj, ms, _ := fzFirstObject(o.body, member)
 		if !isObj {
 			return false, nil
-		}
-		if trailing {
-			known = fzKnownTrailing
 		}
 		return true, ms
 	}
 	codeOK := func() string {
-		isObj, codes, _ := fzFirstObject(o.body, "code")
+		isObj, codes, trailing := fzFirstObject(o.body, "code")
 		if !isObj {
 			return fmt.Sprintf("R6/non-object-body a %v succeeded on a body whose first JSON value is not an object: %.80q", o.op.kind, o.body)
+		}
+		if trailing {
+			return fmt.Sprintf("R6/trailing-data a %v succeeded on a body with data after the JSON object (#5684): %.80q", o.op.kind, o.body)
 		}
 		for _, c := range codes {
 			if step, ok := fzCodeStep(m.secrets[o.actor], c, o.now); ok {

@@ -1,0 +1,2 @@
+### Fixed
+- **MFA reset request and approve now refuse a body with data after the JSON object.** `POST /api/v1/mfa-reset-requests` and `POST /api/v1/mfa-reset-requests/{id}/approve` ignored bytes after the first JSON value and acted on the request; they now answer 400 `InvalidJSON` and change nothing, like the other state-changing MFA routes (`decodeStrictJSONBody`). A clean body (trailing whitespace allowed) works as before; unknown members are still accepted.
