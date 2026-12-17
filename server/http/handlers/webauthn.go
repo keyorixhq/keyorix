@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -511,7 +512,7 @@ var webauthnSafeMessages = map[string]bool{
 	"invalid code or password":                                                  true,
 }
 
-// writeWebAuthnErr maps a core error to an HTTP status: disabled → 501, else 400.
+// writeWebAuthnErr maps a core error to an HTTP status: disabled → 501, passkey cap → 409, else 400.
 // A recognized safe message (webauthnSafeMessages) is passed through as-is;
 // anything else — including every error wrapping a lower-layer failure (e.g.
 // "failed to store credential: %w") — is logged server-side and replaced with
@@ -532,6 +533,17 @@ func (h *AuthHandler) writeWebAuthnErr(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, core.ErrWebAuthnDisabled) {
 		sendError(w, "NotImplemented", err.Error(), http.StatusNotImplemented, nil) // nosemgrep: keyorix-raw-error-to-client -- ErrWebAuthnDisabled is a fixed sentinel with a known-safe message, not a raw backend/driver error
+		return
+	}
+	// The per-account passkey cap (409: the account's state, not the request, is
+	// the obstacle) and the label length (400), #5670. Both are fixed sentinels that
+	// name no other user's data; delete a passkey to free a slot.
+	if errors.Is(err, core.ErrWebAuthnCredentialLimit) {
+		sendError(w, "Conflict", core.ErrWebAuthnCredentialLimit.Error(), http.StatusConflict, nil)
+		return
+	}
+	if errors.Is(err, core.ErrWebAuthnCredentialNameTooLong) {
+		sendError(w, "BadRequest", fmt.Sprintf("passkey name is too long (at most %d characters)", core.MaxWebAuthnCredentialNameRunes), http.StatusBadRequest, nil)
 		return
 	}
 	msg := err.Error()
