@@ -635,58 +635,10 @@ func FuzzSCIMUserWriteStateChange(f *testing.F) {
 		before := w.rows(t)
 		out := w.do(rq)
 		after := w.rows(t)
-		v, known := scimCheckKnown(rq, out, before, after)
-		if known != "" {
-			t.Logf("HOSTILE-KNOWN[%s]", known)
-		}
-		if v != "" {
+		if v := scimCheck(rq, out, before, after); v != "" {
 			t.Fatalf("%s: method=%s id=%q auth-shape=%d status=%d\nbefore=%v\nafter=%v", v, rq.method, rq.idPart, len(rq.auth), out.status, before, after)
 		}
 	})
-}
-
-const scimKnownTrailingData = "scim-trailing-data"
-
-// scimCheckKnown separates the one triaged HARDENING finding (#5638) from everything else: a SCIM
-// write handler decodes with json.Decoder.Decode, which stops after the first JSON value,
-// so bytes after it are ignored and the request applies. A violation whose only fault is
-// those trailing bytes is reported as known; the same input is re-judged on its first value
-// alone, so any other violation on it is still a failure.
-func scimCheckKnown(rq scimReq, out scimOutcome, before, after []scimRow) (viol, known string) {
-	viol = scimCheck(rq, out, before, after)
-	if !strings.Contains(viol, "/trailing-data") {
-		return viol, ""
-	}
-	dec := json.NewDecoder(bytes.NewReader(rq.body))
-	var skip json.RawMessage
-	if dec.Decode(&skip) != nil {
-		return viol, ""
-	}
-	trimmed := rq
-	trimmed.body = rq.body[:dec.InputOffset()]
-	if v2 := scimCheck(trimmed, out, before, after); v2 != "" {
-		return v2, ""
-	}
-	return "", scimKnownTrailingData
-}
-
-// TestSCIMStateChange_KnownTrailingData is the reproducer for the known entry: an
-// authenticated PATCH whose body is a valid deactivation followed by stray bytes is
-// applied (200, row deactivated). It goes red when the handlers start refusing the body,
-// which is the cue to delete the known entry.
-func TestSCIMStateChange_KnownTrailingData(t *testing.T) {
-	w := newSCIMWorld(t)
-	w.reset(t)
-	data := append([]byte{0, 0, 0, byte(len(scimBodyTemplates))}, []byte(`{"Operations":[{"op":"replace","path":"active","value":false}]}x`)...)
-	rq := decodeSCIMProgram(data)
-	before := w.rows(t)
-	out := w.do(rq)
-	after := w.rows(t)
-	require.Equal(t, 200, out.status, "known: bytes after the JSON value are ignored")
-	require.False(t, rowByID(after, 1).Active)
-	v, known := scimCheckKnown(rq, out, before, after)
-	require.Equal(t, "", v)
-	require.Equal(t, scimKnownTrailingData, known)
 }
 
 // TestSCIMStateChange_Control: the pristine requests change the store through this
@@ -802,7 +754,7 @@ func TestSCIMStateChange_RedProof(t *testing.T) {
 			rq := decodeSCIMProgram(c.data)
 			before := w.rows(t)
 			out := w.do(rq)
-			v, _ := scimCheckKnown(rq, out, before, w.rows(t))
+			v := scimCheck(rq, out, before, w.rows(t))
 			if mutant == "" {
 				require.Equal(t, "", v, "real wiring, input for %s", c.mutant)
 			} else {
