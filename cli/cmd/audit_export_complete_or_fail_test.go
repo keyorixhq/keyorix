@@ -44,7 +44,7 @@ type aeReply struct {
 // aeExport runs runAuditExport against a server answering the export route with the
 // scripted replies in order (then an empty page with a null cursor, so a looping client is bounded). It returns stdout, stderr, the error
 // and the after_id query value of every export request.
-func aeExport(t *testing.T, csvOn, all bool, w io.Writer, replies ...aeReply) (stdout, stderr string, err error, afterIDs []string) {
+func aeExport(t *testing.T, csvOn, all bool, w io.Writer, replies ...aeReply) (stdout, stderr string, afterIDs []string, err error) {
 	t.Helper()
 	var mu sync.Mutex
 	n := 0
@@ -89,7 +89,7 @@ func aeExport(t *testing.T, csvOn, all bool, w io.Writer, replies ...aeReply) (s
 	cmd.SetOut(w)
 	cmd.SetErr(&errb)
 	err = runAuditExport(cmd, nil)
-	return out.String(), errb.String(), err, afterIDs
+	return out.String(), errb.String(), afterIDs, err
 }
 
 func aeWantIncomplete(t *testing.T, err error, resume string) {
@@ -109,7 +109,7 @@ func aeWantIncomplete(t *testing.T, err error, resume string) {
 // Known EAUD1-csv-row-dropped (#5666).
 func TestAuditExportCSVUndecodableEventFails(t *testing.T) {
 	bad := aeEv(1002, func(s string) string { return strings.Replace(s, `"id":1002`, `"id":"1002"`, 1) })
-	out, _, err, _ := aeExport(t, true, true, nil,
+	out, _, _, err := aeExport(t, true, true, nil,
 		aeReply{200, aePageJSON("1", aeEv(1, nil))},
 		aeReply{200, aePageJSON("null", aeEv(1001, nil), bad, aeEv(1003, nil))})
 	if err == nil {
@@ -125,7 +125,7 @@ func TestAuditExportCSVUndecodableEventFails(t *testing.T) {
 func TestAuditExportAllCursorMustAdvance(t *testing.T) {
 	for _, tc := range []struct{ name, cursor string }{{"same", "777"}, {"backwards", "5"}, {"zero", "0"}} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err, ids := aeExport(t, false, true, nil,
+			_, _, ids, err := aeExport(t, false, true, nil,
 				aeReply{200, aePageJSON("777", aeEv(1, nil))},
 				aeReply{200, aePageJSON(tc.cursor, aeEv(2, nil))},
 				aeReply{200, aePageJSON(tc.cursor, aeEv(3, nil))},
@@ -143,7 +143,7 @@ func TestAuditExportAllCursorMustAdvance(t *testing.T) {
 
 // Known EAUD1-cursor-overflow-negative-after-id (#5667).
 func TestAuditExportAllCursorAboveIntRangeIsError(t *testing.T) {
-	_, _, err, ids := aeExport(t, false, true, nil,
+	_, _, ids, err := aeExport(t, false, true, nil,
 		aeReply{200, aePageJSON("18446744073709551615", aeEv(1, nil))},
 		aeReply{200, aePageJSON("null", aeEv(2, nil))})
 	aeWantIncomplete(t, err, "0")
@@ -167,7 +167,7 @@ func TestAuditExportRequiresEventsArray(t *testing.T) {
 	} {
 		for _, csvOn := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/csv=%v", tc.name, csvOn), func(t *testing.T) {
-				_, errOut, err, _ := aeExport(t, csvOn, false, nil, aeReply{200, tc.body})
+				_, errOut, _, err := aeExport(t, csvOn, false, nil, aeReply{200, tc.body})
 				if err == nil {
 					t.Fatalf("a 200 without data.events was accepted as an empty export; stderr %q", errOut)
 				}
@@ -175,7 +175,7 @@ func TestAuditExportRequiresEventsArray(t *testing.T) {
 		}
 	}
 	// control: an empty but present array is a valid, empty export.
-	_, errOut, err, _ := aeExport(t, false, false, nil, aeReply{200, aePageJSON("null")})
+	_, errOut, _, err := aeExport(t, false, false, nil, aeReply{200, aePageJSON("null")})
 	if err != nil || !strings.Contains(errOut, "exported 0 event(s); caught up") {
 		t.Fatalf("empty events array must be an empty export: err=%v stderr=%q", err, errOut)
 	}
@@ -203,7 +203,7 @@ func TestAuditExportWriteErrorFails(t *testing.T) {
 	for _, csvOn := range []bool{false, true} {
 		t.Run(fmt.Sprintf("csv=%v", csvOn), func(t *testing.T) {
 			w := &aeBudgetWriter{budget: 40}
-			_, _, err, _ := aeExport(t, csvOn, true, w,
+			_, _, _, err := aeExport(t, csvOn, true, w,
 				aeReply{200, aePageJSON("1001", aeEv(1, nil), aeEv(2, nil))},
 				aeReply{200, aePageJSON("null", aeEv(1001, nil))})
 			if err == nil {
@@ -220,7 +220,7 @@ func TestAuditExportWriteErrorFails(t *testing.T) {
 func TestAuditExportMidwayFailureSaysIncomplete(t *testing.T) {
 	for _, csvOn := range []bool{false, true} {
 		t.Run(fmt.Sprintf("csv=%v", csvOn), func(t *testing.T) {
-			_, _, err, _ := aeExport(t, csvOn, true, nil,
+			_, _, _, err := aeExport(t, csvOn, true, nil,
 				aeReply{200, aePageJSON("1002", aeEv(1001, nil), aeEv(1002, nil))},
 				aeReply{500, `{"error":"internal","message":"boom"}`})
 			aeWantIncomplete(t, err, "1002")
@@ -233,7 +233,7 @@ func TestAuditExportMidwayFailureSaysIncomplete(t *testing.T) {
 		})
 	}
 	// nothing written yet: no incomplete note, the plain error.
-	_, _, err, _ := aeExport(t, true, true, nil, aeReply{500, `{"error":"internal","message":"boom"}`})
+	_, _, _, err := aeExport(t, true, true, nil, aeReply{500, `{"error":"internal","message":"boom"}`})
 	if err == nil || strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("a failure before any output needs no incomplete note: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestAuditExportCSVFailureFlushesWholeRows(t *testing.T) {
 	for i := 1; i <= 60; i++ {
 		evs = append(evs, aeEv(i, nil))
 	}
-	out, _, err, _ := aeExport(t, true, true, nil,
+	out, _, _, err := aeExport(t, true, true, nil,
 		aeReply{200, aePageJSON("60", evs...)},
 		aeReply{500, `{"error":"internal","message":"boom"}`})
 	aeWantIncomplete(t, err, "60")
@@ -259,7 +259,7 @@ func TestAuditExportCSVFailureFlushesWholeRows(t *testing.T) {
 // Known EAUD1-non-object-event-in-ndjson, EAUD1-ndjson-line-split (#5669).
 func TestAuditExportNDJSONOneCompactObjectPerLine(t *testing.T) {
 	pretty := aeEv(2, func(s string) string { return strings.ReplaceAll(s, `,"`, ",\n  \"") })
-	out, _, err, _ := aeExport(t, false, false, nil, aeReply{200, aePageJSON("null", aeEv(1, nil), pretty)})
+	out, _, _, err := aeExport(t, false, false, nil, aeReply{200, aePageJSON("null", aeEv(1, nil), pretty)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestAuditExportNDJSONOneCompactObjectPerLine(t *testing.T) {
 		t.Fatalf("a pretty-printed event must be one compact line: %q", out)
 	}
 	for _, scalar := range []string{`7`, `null`, `"x"`, `[1]`} {
-		out, _, err, _ := aeExport(t, false, false, nil, aeReply{200, aePageJSON("null", aeEv(1, nil), scalar)})
+		out, _, _, err := aeExport(t, false, false, nil, aeReply{200, aePageJSON("null", aeEv(1, nil), scalar)})
 		if err == nil || !strings.Contains(err.Error(), "event 2") || !strings.Contains(err.Error(), "incomplete") {
 			t.Fatalf("non-object event %s must fail naming event 2: %v", scalar, err)
 		}
@@ -284,7 +284,7 @@ func TestAuditExportGoldenOutput(t *testing.T) {
 		{200, aePageJSON("null", aeEv(3, nil))},
 	}
 	wantND := aeEv(1, nil) + "\n" + aeEv(2, nil) + "\n" + aeEv(3, nil) + "\n"
-	out, errOut, err, _ := aeExport(t, false, true, nil, replies...)
+	out, errOut, _, err := aeExport(t, false, true, nil, replies...)
 	if err != nil || out != wantND || errOut != "exported 3 event(s); caught up\n" {
 		t.Fatalf("ndjson golden: err=%v out=%q stderr=%q", err, out, errOut)
 	}
@@ -292,17 +292,17 @@ func TestAuditExportGoldenOutput(t *testing.T) {
 		return fmt.Sprintf("%d,2026-06-01T10:00:00Z,secret.read,alice,user,7,3,,192.0.2.9,true,read %s,req-%d\n", id, aeCanary, id)
 	}
 	wantCSV := "id,event_time,event_type,actor,actor_type,user_id,project_id,secret_id,ip_address,success,description,request_id\n" + row(1) + row(2) + row(3)
-	out, errOut, err, _ = aeExport(t, true, true, nil, replies...)
+	out, errOut, _, err = aeExport(t, true, true, nil, replies...)
 	if err != nil || out != wantCSV || errOut != "exported 3 event(s); caught up\n" {
 		t.Fatalf("csv golden: err=%v out=%q stderr=%q", err, out, errOut)
 	}
 	// non --all: one page, resume line.
-	_, errOut, err, _ = aeExport(t, false, false, nil, aeReply{200, aePageJSON("2", aeEv(1, nil), aeEv(2, nil))})
+	_, errOut, _, err = aeExport(t, false, false, nil, aeReply{200, aePageJSON("2", aeEv(1, nil), aeEv(2, nil))})
 	if err != nil || errOut != "exported 2 event(s); resume with --after-id 2\n" {
 		t.Fatalf("single-page golden: err=%v stderr=%q", err, errOut)
 	}
 	// empty CSV export still writes the header.
-	out, _, err, _ = aeExport(t, true, false, nil, aeReply{200, aePageJSON("null")})
+	out, _, _, err = aeExport(t, true, false, nil, aeReply{200, aePageJSON("null")})
 	if err != nil || !strings.HasPrefix(out, "id,event_time,") || strings.Count(out, "\n") != 1 {
 		t.Fatalf("empty csv golden: err=%v out=%q", err, out)
 	}

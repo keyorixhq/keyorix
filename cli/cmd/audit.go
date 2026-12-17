@@ -501,8 +501,7 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 // that was being written may be exported again). The exit code of err is kept.
 func incompleteExportError(err error, total int, resume uint) error {
 	wrapped := fmt.Errorf("%w; export incomplete after %d event(s); resume with --after-id %d", err, total, resume)
-	var ee *exitError
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*exitError](err); ok {
 		return withExitCode(ee.code, wrapped)
 	}
 	return wrapped
