@@ -20,10 +20,10 @@ package core
 //     email value of an email-named attribute names the account under the documented
 //     key (INV-CORE-sso-scim-external-identity-folded-at-boundary: NFC + lowercase;
 //     NFKC variants stay distinct), computed here with an independent fold
-//     (strings.ToLower over NFC, not the PRECIS profile production uses). A match the
-//     oracle's fold does not accept is a "fold-only link".
+//     (full Unicode lowercase, cases.Lower, over NFC; not the PRECIS profile production
+//     uses). A match the oracle's fold does not accept is a "fold-only link".
 //   - When two or more DISTINCT email values are asserted the code silently picks one;
-//     a link on such an assertion is reported as "ambiguous email" (see samlRealKnown).
+//     a link on such an assertion is reported as "ambiguous email" (see srKnown).
 //
 // What it does NOT verify: signature/audience/time validity (internal/saml targets),
 // the gates after the link (see FuzzSSOLoginGatesMatchPasswordLogin), auto-provisioning,
@@ -46,6 +46,8 @@ import (
 	"time"
 
 	csaml "github.com/crewjam/saml"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -359,7 +361,9 @@ func srSign(w *srWorld, in srIn, nonce, relay string) (string, error) {
 	return form.SAMLResponse, nil
 }
 
-func srFold(s string) string { return strings.ToLower(norm.NFC.String(s)) }
+// srFold is full Unicode lowercasing over NFC (cases.Lower, not strings.ToLower: the
+// simple mapping lowers "İ" to "i" where the documented rule gives "i" + U+0307).
+func srFold(s string) string { return cases.Lower(language.Und).String(norm.NFC.String(s)) }
 
 // srKnown is a triaged, still-open finding class: a violation text with this prefix is
 // reported as KNOWN (t.Log) instead of failing, so the fuzzer can explore past it.
@@ -367,7 +371,7 @@ func srFold(s string) string { return strings.ToLower(norm.NFC.String(s)) }
 type srKnownEntry struct{ id, class, prefix string }
 
 var srKnown = []srKnownEntry{
-	{"ESAML2-K1", "HARDENING", "ambiguous email:"},
+	{"ESAML2-K1", "HARDENING", "ambiguous email:"}, // #5674
 }
 
 // srVerdict is the oracle ("" = no violation). Specification, not a copy of the code.
@@ -459,6 +463,7 @@ func FuzzSAMLRealParserAccountLinking(f *testing.F) {
 		{true, "new-sub", "Kim@x.io", "", "", 0, 2, 0},    // Kelvin sign vs "kim"
 		{true, "new-sub", "ſam@x.io", "", "", 0, 4, 0},    // long s vs "sam"
 		{true, "new-sub", "İdris@x.io", "", "", 0, 3, 0},  // Turkish dotted capital I
+		{true, "new-sub", "İdris@X.io", "", "", 0, 6, 0},  // dotted capital I vs its full lowercase "i̇"
 		{true, "new-sub", "idrıs@x.io", "", "", 0, 3, 0},  // dotless i
 		{true, "new-sub", "ｖictim@x.io", "", "", 0, 0, 0},
 		{true, "new-sub", "émile@x.io", "", "", 0, 5, 0}, // NFD of the stored NFC address
@@ -538,6 +543,11 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 	if msg := srVerdict(caseOnly, linked()); msg != "" {
 		t.Fatalf("oracle rejects the documented case-insensitive match: %s", msg)
 	}
+	// Full Unicode lowercase: "İ" (U+0130) lowers to "i" + U+0307, as PRECIS LowerCase does.
+	dottedI := srIn{trust: true, nameID: "new-sub", e1: "İdris@X.io", victimMail: 6}
+	if msg := srVerdict(dottedI, linked()); msg != "" {
+		t.Fatalf("oracle rejects the full-lowercase match of a dotted capital I: %s", msg)
+	}
 	for name, c := range map[string]struct {
 		in  srIn
 		obs srObs
@@ -551,7 +561,8 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 			srObs{user: srColon, extPre: pre, extAfter: pre}},
 		"session for the account of another provider": {srIn{trust: true, nameID: "x", e1: "other@x.io"},
 			srObs{user: srOther, extPre: pre, extAfter: pre}},
-		"fold-only email": {srIn{trust: true, nameID: "new-sub", e1: "vic\u0131tim@x.io"}, linked()},
+		"fold-only email":                      {srIn{trust: true, nameID: "new-sub", e1: "vic\u0131tim@x.io"}, linked()},
+		"dotted capital I merged with plain i": {srIn{trust: true, nameID: "new-sub", e1: "\u0130dris@x.io", victimMail: 3}, linked()},
 		"decoy attribute drives the link": {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", shape: 2 | 8, e2: "bound@x.io"},
 			srObs{user: srBound, extPre: pre, extAfter: pre}},
 		"claim by an untrusted provider": {srIn{trust: false, nameID: "new-sub", e1: v}, srObs{extPre: pre, extAfter: linked().extAfter}},

@@ -40,6 +40,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -121,7 +122,7 @@ func sgInit(tb testing.TB) *srWorld {
 			sgW.err = err
 			return
 		}
-		bcryptCost.Store(int32(bcrypt.MinCost))
+		SetBcryptCostForTesting(bcrypt.MinCost)
 		w.core.SetLoginLockoutPolicy(LoginLockoutPolicy{Enabled: true, MaxAttempts: sgMax, Window: time.Hour,
 			BaseCooldown: time.Minute, MaxCooldown: time.Hour})
 		hash, err := bcrypt.GenerateFromPassword([]byte(sgPW), bcrypt.MinCost)
@@ -204,7 +205,7 @@ func sgRun(tb testing.TB, in sgIn) sgObs {
 	sgReset(tb, w, in, "") // reading: password login needs a local-credential account (INV-CORE-sso-account-no-local-login refuses an idp-bound one)
 	sess, _, err := w.core.Login(context.Background(), &LoginRequest{Username: "gate", Password: sgPW, UserAgent: "ua", IPAddress: "203.0.113.9"})
 	o.pwErr, o.pwSession = err, err == nil && sess != nil
-	o.pwMFA = err != nil && errorsIsMFA(err)
+	o.pwMFA = errors.Is(err, ErrMFARequired)
 	o.pwState = sgState(w)
 
 	// SAML login for the same account (reset again: the password login may have written).
@@ -230,8 +231,6 @@ func sgRun(tb testing.TB, in sgIn) sgObs {
 	o.samlState = sgState(w)
 	return o
 }
-
-func errorsIsMFA(err error) bool { return strings.Contains(err.Error(), ErrMFARequired.Error()) }
 
 // sgVerdict is the oracle; "" = no violation. Premise violations are prefixed "PREMISE".
 func sgVerdict(in sgIn, o sgObs) string {
@@ -313,7 +312,9 @@ func FuzzSSOLoginGatesMatchPasswordLogin(f *testing.F) {
 }
 
 // TestSSOGatesOracle_RedProof: silent on the correct outcomes, names planted violations,
-// and goes red on the real code when the world is tampered with.
+// and goes red when real-code outcomes are judged against a mismatched specification.
+// It does not mutate the code under test: the real-code red proof (temporary sso.go
+// mutations, reverted) is recorded in PR #5677 only.
 func TestSSOGatesOracle_RedProof(t *testing.T) {
 	okPW := sgObs{pwSession: true, samlSession: true, pre: AccountActive, pwState: AccountActive, samlState: AccountActive}
 	if msg := sgVerdict(sgIn{active: true}, okPW); msg != "" {
@@ -379,7 +380,8 @@ func TestSSOGatesOracle_RedProof(t *testing.T) {
 	if o := sgRun(t, sgIn{active: true, expired: true}); o.pwState != AccountPasswordResetRequired {
 		t.Errorf("premise of the expiry exception: password login left state %q, want password_reset_required", o.pwState)
 	}
-	// ... and red: tamper with the code's inputs so the real code violates the oracle.
+	// ... and red: judge real outcomes against a mismatched specification or planted
+	// observations (the code itself is not mutated here).
 	//  (1) the account is suspended in storage but the oracle is told it is active and
 	//  the lockout/expiry specification says nothing else: a federated session for it is
 	//  caught as a premise break (password refuses what spec accepts), proving the
