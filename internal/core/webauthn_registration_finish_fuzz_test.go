@@ -786,8 +786,8 @@ func wrRunW(t testing.TB, setup byte, ops []wrOp, mut wrMutant) *wrWorld {
 // goes red when the finding is fixed. (The hostile package's Known type needs an
 // HTTP Harness; this target has none, so the same discipline is kept locally.)
 type wrKnown struct {
-	id, class string
-	match     func(viol string) bool
+	id    string
+	match func(viol string) bool
 }
 
 // Currently empty: EWR1-NO-CREDENTIAL-CAP was fixed (#5670) and its reproducer is the
