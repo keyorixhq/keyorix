@@ -68,8 +68,10 @@ test.describe('least-privilege user (alice)', () => {
         await expect(nav.getByRole('link', { name: 'Billing' })).toHaveCount(0);
         const accessControl = nav.getByRole('button', { name: 'Access Control' });
         await expect(accessControl).toBeVisible();
-        await accessControl.click();
-        await nav.getByRole('link', { name: 'Users' }).click();
+        // The group starts expanded (uiStore default); a click would collapse it. Open it only if closed.
+        const users = nav.getByRole('link', { name: 'Users' });
+        if ((await users.count()) === 0) await accessControl.click();
+        await users.click();
         await expect(page.getByTestId('not-available')).toBeVisible();
     });
 
