@@ -114,6 +114,8 @@ const ROUTES: string[] = [
     '/compliance',
     '/integrations/connect',
     '/integrations/sdks',
+    '/integrations/mcp',
+    '/integrations/kubernetes',
     '/roadmap',
     '/no-such-route-web-sweep-1',
 ];
