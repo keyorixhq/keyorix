@@ -12,7 +12,10 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -136,12 +139,36 @@ func runInviteSend(cmd *cobra.Command, args []string) error {
 	if resp.JSON201.Data.DeliveryError != nil && *resp.JSON201.Data.DeliveryError != "" {
 		fmt.Printf("Invitation created: id=%d email=%s role=%s project=%s expires=%s\n",
 			derefInt(inv.ID), derefStr(inv.Email), derefStr(inv.Role), projectName, fmtInviteTime(inv.ExpiresAt))
-		return fmt.Errorf("but the setup link could not be delivered: %s", *resp.JSON201.Data.DeliveryError)
+		return inviteDeliveryError(projectName, derefInt(inv.ID), *resp.JSON201.Data.DeliveryError)
 	}
 	fmt.Printf("Invitation sent: id=%d email=%s role=%s project=%s expires=%s\n",
 		derefInt(inv.ID), derefStr(inv.Email), derefStr(inv.Role), projectName, fmtInviteTime(inv.ExpiresAt))
 	printProvisionResult(resp.JSON201.Data.SetupLink)
 	return nil
+}
+
+// inviteDeliveryError is the error `invite send` ends with when the invitation exists
+// but the server could not produce or deliver its setup link. On a fresh install the
+// server has no credential_delivery.base_url, so the bare server text names a setting
+// but not where to set it or what to do next; this adds both. The invitation is
+// already created, so the next step is `invite resend`, not another `invite send`.
+func inviteDeliveryError(project string, invitationID int, deliveryErr string) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "but the setup link could not be delivered: %s", deliveryErr)
+	if strings.Contains(deliveryErr, "credential_delivery.base_url") {
+		b.WriteString("\n\nThe server has no credential_delivery.base_url (its public URL) in its keyorix.yaml," +
+			" so it cannot build a setup link. Set it, restart the server, then reissue the link:\n" +
+			"  keyorix invite resend --project " + project + " --id " + strconv.Itoa(invitationID) + "\n" +
+			"With no mail relay configured the link is then printed for you to pass on instead of emailed" +
+			" (credential_delivery.mode defaults to auto). See docs/CONFIGURATION.md#credential_delivery.")
+	} else {
+		b.WriteString("\n\nCheck credential_delivery in the server's keyorix.yaml" +
+			" (docs/CONFIGURATION.md#credential_delivery); the invitation exists, so once it is fixed run:\n" +
+			"  keyorix invite resend --project " + project + " --id " + strconv.Itoa(invitationID))
+	}
+	b.WriteString("\nTo give the person access without email, create their account and assign the role instead" +
+		" (docs/howto-members-and-ci.md): keyorix user create --one-time-password, then keyorix rbac assign-role.")
+	return errors.New(b.String())
 }
 
 // ── list ────────────────────────────────────────────────────────────────────────

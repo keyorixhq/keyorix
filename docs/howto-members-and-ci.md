@@ -58,11 +58,16 @@ but ends with:
 
 ```text
 Error: but the setup link could not be delivered: Validation error: credential_delivery.base_url is required to issue a setup link
+
+The server has no credential_delivery.base_url (its public URL) in its keyorix.yaml, so it cannot build a setup link. Set it, restart the server, then reissue the link:
+  keyorix invite resend --project payments --id 8
+With no mail relay configured the link is then printed for you to pass on instead of emailed (credential_delivery.mode defaults to auto). See docs/CONFIGURATION.md#credential_delivery.
+To give the person access without email, create their account and assign the role instead (docs/howto-members-and-ci.md): keyorix user create --one-time-password, then keyorix rbac assign-role.
 ```
 
-Set `credential_delivery` and restart the server, then run `keyorix invite resend --project
-payments --id <invitation id>` (the id is in `invite list`). Setting `out_of_band` mode and
-the resend that follows it was not run for this page: not verified.
+The command prints the id of the invitation it created (`Invitation created: id=8 ...`); `invite
+list` shows it too. Setting `base_url` and running the resend against a live server was not run
+for this page: not verified.
 
 If you cannot set up delivery, create the account yourself, hand over a one-time password, and
 assign the role (all three commands were run for this page):
