@@ -256,7 +256,15 @@ func (r *HTTPJWKSResolver) Key(ctx context.Context, issuer, kid string) (any, er
 // callers for the same issuer into a single outbound request via singleflight.
 func (r *HTTPJWKSResolver) fetchAndCache(ctx context.Context, issuer, jwksURI string) (map[string]any, error) {
 	v, err, _ := r.group.Do(issuer, func() (any, error) {
-		keys, err := r.fetch(ctx, jwksURI)
+		// The previous entry, if still inside the bounded stale-grace window, lets
+		// fetch keep a cached key whose refreshed entry is malformed.
+		r.mu.Lock()
+		var prev map[string]any
+		if e := r.cache[issuer]; e != nil && time.Since(e.fetchedAt) < jwksCacheTTL+jwksStaleGrace {
+			prev = e.keys
+		}
+		r.mu.Unlock()
+		keys, err := r.fetch(ctx, jwksURI, prev)
 		if err != nil {
 			return nil, err
 		}
@@ -271,7 +279,10 @@ func (r *HTTPJWKSResolver) fetchAndCache(ctx context.Context, issuer, jwksURI st
 	return v.(map[string]any), nil
 }
 
-func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[string]any, error) {
+// fetch decodes the issuer's key set. prev is the previously cached key set (nil
+// when none is usable): an entry that fails to parse but carries the kid of a key
+// in prev keeps that previous key rather than dropping it (keyorix #5607 item 1).
+func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string, prev map[string]any) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
 	if err != nil {
 		return nil, fmt.Errorf("jwks request: %w", err)
@@ -304,7 +315,12 @@ func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[strin
 		}
 		key, err := parseJWK(k)
 		if err != nil {
-			continue // skip keys we can't parse rather than failing the whole set
+			// Skip keys we can't parse rather than failing the whole set, but a
+			// malformed entry for a kid we already trust must not evict that key.
+			if old, ok := prev[k.Kid]; ok && k.Kid != "" {
+				out[k.Kid] = old
+			}
+			continue
 		}
 		if k.Kid != "" {
 			out[k.Kid] = key

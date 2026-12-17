@@ -39,9 +39,13 @@ package oidcverify
 // NOT asserted (by design):
 //   - a complete 200 set in which the key we use is malformed beside another good
 //     key replaces the whole entry and the token then fails. This is a known
-//     hardening quirk (keyorix issue #5607, owner has not decided); clause (b)
-//     above puts that case in the permitted-failure branch, and the target must
-//     not be read as endorsing or forbidding it. Not fixed here.
+//     hardening quirk (keyorix issue #5607); clause (b)
+//     above puts that case in the permitted-failure branch. Item 1 of #5607
+//     is now fixed in the resolver (a malformed same-kid entry keeps the cached
+//     key; TestJWKSRefetch_MalformedKeyInUseKeepsCachedKey), but this oracle
+//     still PERMITS the failure there: tightening it needs the strict decoder
+//     to tell "malformed entry for our kid" from "kid replaced/non-sig", which
+//     was not done cheaply.
 //   - key rotation correctness (a complete 200 lacking the key legitimately
 //     retires it), SSRF/address filtering (see FuzzJWKSTransportEgressParity,
 //     FuzzJWKSResolverRebinding; redirect policy is O9 only),
