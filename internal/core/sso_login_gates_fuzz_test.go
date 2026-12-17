@@ -439,7 +439,7 @@ func parseGateCalls(file string) (map[string][]string, error) {
 }
 
 func parseGateCallsSrc(src string) (map[string][]string, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "gates_src", src, 0)
 	if err != nil {
 		return nil, err
 	}
