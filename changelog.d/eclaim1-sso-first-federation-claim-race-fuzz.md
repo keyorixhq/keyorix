@@ -1,0 +1,2 @@
+### Testing
+- **Fuzz target for the SSO first-federation claim under races and replica faults.** `FuzzCompleteSAMLFirstFederationClaimRace` runs two `CompleteSAML` logins on a fuzz-chosen deterministic schedule over a stateful world with a real conditional claim, a transactional undo log and planted storage faults (lost claim, claim/commit/audit/re-read/session errors, stale replica reads); its oracle is red-proofed by `TestEclaimOracle_RedProof` and by four temporary mutations of `resolveSSOUser`.
