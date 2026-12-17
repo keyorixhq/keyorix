@@ -26,6 +26,7 @@ import (
 
 	csaml "github.com/crewjam/saml"
 	xrv "github.com/mattermost/xml-roundtrip-validator"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
@@ -279,7 +280,12 @@ func (p *Provider) ParseResponse(r *http.Request, possibleRequestIDs []string) (
 		log.Printf("saml: provider %q: response validation failed: library NameID differs from the namespace-strict NameID", p.name)
 		return nil, errInvalidSAMLResponse
 	}
-	return extractAssertion(assertion, p.emailAttr, p.nameAttr, p.groupsAttr), nil
+	info, err := extractAssertion(assertion, p.emailAttr, p.nameAttr, p.groupsAttr)
+	if err != nil {
+		log.Printf("saml: provider %q: response refused: %v", p.name, err)
+		return nil, errInvalidSAMLResponse
+	}
+	return info, nil
 }
 
 // parseResponseRecovered calls the library's ParseResponse and turns a panic inside it
@@ -484,7 +490,7 @@ func strictAssertionShape(r *http.Request) (string, error) {
 
 // extractAssertion maps a validated assertion to identity fields. Split out so the
 // mapping is unit-tested without needing a signed response.
-func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string) *AssertionInfo {
+func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string) (*AssertionInfo, error) {
 	info := &AssertionInfo{}
 	if a.Subject != nil && a.Subject.NameID != nil {
 		info.Subject = a.Subject.NameID.Value
@@ -503,7 +509,19 @@ func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string
 			}
 			switch {
 			case attrMatches(attr, emailAttr):
-				info.Email = vals[0]
+				// EVERY email value is considered, not just the last attribute's
+				// first: a later attribute used to overwrite an earlier one, so
+				// the linked identity depended on attribute order (#5674). Values
+				// that differ after NFC + lowercase refuse the assertion; the
+				// same address repeated is accepted.
+				for _, v := range vals {
+					if info.Email != "" && foldEmail(v) != foldEmail(info.Email) {
+						return nil, errors.New("saml: assertion carries conflicting email values")
+					}
+					if info.Email == "" {
+						info.Email = v
+					}
+				}
 			case attrMatches(attr, nameAttr):
 				info.Name = vals[0]
 			case attrMatches(attr, groupsAttr):
@@ -511,8 +529,12 @@ func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string
 			}
 		}
 	}
-	return info
+	return info, nil
 }
+
+// foldEmail is the comparison form for deciding whether two asserted email values
+// name the same address: NFC, then lowercase.
+func foldEmail(s string) string { return strings.ToLower(norm.NFC.String(s)) }
 
 // attrMatches reports whether the attribute is the one named by want (by Name or
 // FriendlyName, case-insensitive on FriendlyName).

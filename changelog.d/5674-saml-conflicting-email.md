@@ -1,0 +1,2 @@
+### Fixed
+- **A SAML assertion that names two different email addresses is now refused.** When an assertion carried more than one value for the configured email attribute (in one attribute or several), the last attribute silently won, so on a provider that trusts the asserted email the account that got linked depended on attribute order. Such an assertion now fails login; the same address repeated (or differing only in case or Unicode normalization) is still accepted.
