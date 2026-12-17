@@ -387,19 +387,24 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		})
 	}
 
-	after := auditExportAfterID // cursor of the last page written completely (the resume point)
-	total := 0                  // events written to stdout
+	after := auditExportAfterID // cursor of the last page that reached stdout completely (the resume point)
+	total := 0                  // events written (for CSV: possibly still in the csv.Writer buffer)
+	written := 0                // events that reached stdout
 	touched := false            // output was written or attempted, or an event was refused: the export is partial
-	// fail returns err; once output exists it also flushes the CSV buffer (no half row is
-	// left behind) and says the export is incomplete and where to resume.
+	// fail returns err; once output exists it also flushes the CSV buffer (unless the write
+	// itself failed, no half row is left behind) and says the export is incomplete and where
+	// to resume. The count and the resume point cover only rows that reached stdout.
 	fail := func(err error) error {
 		if total == 0 && !touched {
 			return err
 		}
 		if cw != nil {
 			cw.Flush()
+			if cw.Error() == nil {
+				written = total
+			}
 		}
-		return incompleteExportError(err, total, after)
+		return incompleteExportError(err, written, after)
 	}
 
 	var lastCursor *uint
@@ -431,7 +436,8 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 			pos := total + 1 // 1-based position of this event in the export
 			if cw != nil {
 				var row csvEventRow
-				if err := json.Unmarshal(e, &row); err != nil {
+				if trimmed := bytes.TrimLeft(e, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(e, &row) != nil || row.ID == 0 {
+					// null, {} or a scalar would otherwise become a made-up row of empty columns.
 					touched = true
 					// Never name field values: only the position of the event.
 					return fail(fmt.Errorf("event %d (page entry %d) cannot be decoded into the CSV columns", pos, i+1))
@@ -461,8 +467,18 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 				if _, err := out.Write(line.Bytes()); err != nil {
 					return fail(fmt.Errorf("write output: %w", err))
 				}
+				written++
 			}
 			total++
+		}
+		// CSV: flush every page before the cursor advances, so the resume point never
+		// passes rows still in the csv.Writer buffer.
+		if cw != nil {
+			cw.Flush()
+			if err := cw.Error(); err != nil {
+				return fail(fmt.Errorf("write CSV output: %w", err))
+			}
+			written = total
 		}
 		lastCursor = page.NextCursor
 
@@ -496,11 +512,12 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// incompleteExportError says an export that already wrote events did not finish, and
-// which --after-id restarts it from the last page written completely (events of the page
-// that was being written may be exported again). The exit code of err is kept.
-func incompleteExportError(err error, total int, resume uint) error {
-	wrapped := fmt.Errorf("%w; export incomplete after %d event(s); resume with --after-id %d", err, total, resume)
+// incompleteExportError says an export that already wrote events did not finish, how many
+// reached stdout, and which --after-id restarts it from the last page that reached stdout
+// completely (events of the page that was being written may be exported again). The exit
+// code of err is kept.
+func incompleteExportError(err error, written int, resume uint) error {
+	wrapped := fmt.Errorf("%w; export incomplete after %d event(s); resume with --after-id %d", err, written, resume)
 	if ee, ok := errors.AsType[*exitError](err); ok {
 		return withExitCode(ee.code, wrapped)
 	}
