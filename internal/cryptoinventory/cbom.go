@@ -131,7 +131,14 @@ func (inv Inventory) CBOM(opts CBOMOptions) ([]byte, error) {
 	// component renders; assets that agree share one component, assets that only
 	// share a slug get their own, disambiguated by suffix.
 	var algoRes, sigRes algoResolver
+	seen := map[string]bool{}
 	for _, a := range inv.Assets {
+		r := assetRef(a.ID)
+		if seen[r] {
+			// A duplicate bom-ref makes the document schema-invalid (#5676).
+			return nil, fmt.Errorf("duplicate asset id %q: two assets would share bom-ref %q", a.ID, r)
+		}
+		seen[r] = true
 		algoRes.add(algoRef(a), algorithmComponent(a, ""))
 		if a.Certificate != nil && a.Certificate.SignatureAlgorithm != "" {
 			sigRes.add(sigAlgoRef(a.Certificate.SignatureAlgorithm), signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, ""))
@@ -315,8 +322,26 @@ func relatedType(a Asset) string {
 	}
 }
 
+// cdxPrimitives is the CycloneDX 1.6 algorithm primitive enum (the schema in
+// testdata/ is checked against it by the fuzz oracle).
+var cdxPrimitives = map[string]bool{
+	"drbg": true, "mac": true, "block-cipher": true, "stream-cipher": true, "signature": true, "hash": true,
+	"pke": true, "xof": true, "kdf": true, "key-agree": true, "kem": true, "ae": true, "combiner": true,
+	"other": true, "unknown": true,
+}
+
+// cdxPrimitive maps an asset's primitive onto the schema enum; anything else
+// (including empty) is "unknown" rather than an invalid document (#5676).
+func cdxPrimitive(p string) string {
+	if cdxPrimitives[p] {
+		return p
+	}
+	return "unknown"
+}
+
 func algorithmComponent(a Asset, ref string) cdxComponent {
-	alg := &cdxAlgorithm{Primitive: a.Primitive, CryptoFuncs: cryptoFuncs(a.Primitive)}
+	prim := cdxPrimitive(a.Primitive)
+	alg := &cdxAlgorithm{Primitive: prim, CryptoFuncs: cryptoFuncs(prim)}
 	if a.Primitive == "hash" {
 		// For a hash the identifier is the digest length (SHA-256 -> "256"), not the
 		// size of the secret it verifies (the recovery key is 260 bits).
@@ -340,9 +365,6 @@ func algorithmComponent(a Asset, ref string) cdxComponent {
 		lvl := map[int]int{128: 1, 192: 3, 256: 5}[a.KeySizeBits]
 		bits := a.KeySizeBits
 		alg.ClassicalLevel, alg.NistQuantum = &bits, &lvl
-	}
-	if alg.Primitive == "" {
-		alg.Primitive = "unknown"
 	}
 	return cdxComponent{
 		Type: "cryptographic-asset", BomRef: ref, Name: a.Algorithm,

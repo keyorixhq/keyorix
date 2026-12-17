@@ -487,10 +487,12 @@ func schemaLeafTag(inv Inventory, doc fzDoc, l *jsonschema.ValidationError) (str
 
 // fzPrim is the primitive an algorithm component built from a carries.
 func fzPrim(a Asset) string {
-	if a.Primitive == "" {
-		return "unknown"
+	switch a.Primitive {
+	case "drbg", "mac", "block-cipher", "stream-cipher", "signature", "hash", "pke", "xof", "kdf",
+		"key-agree", "kem", "ae", "combiner", "other", "unknown": // the schema's enum, listed independently of production
+		return a.Primitive
 	}
-	return a.Primitive
+	return "unknown" // empty or not in the enum (#5676)
 }
 
 // fzParamSet is the parameterSetIdentifier an algorithm component built from a
@@ -503,29 +505,6 @@ func fzParamSet(a Asset) string {
 		return fmt.Sprint(a.KeySizeBits)
 	}
 	return ""
-}
-
-// firstBySlug is the first asset of inv whose algorithm bom-ref is ref: the
-// one whose attributes the merged algorithm component carries (#5675).
-func firstBySlug(inv Inventory, ref string) (Asset, bool) {
-	for _, a := range inv.Assets {
-		if coerce(algoRef(a)) == ref {
-			return a, true
-		}
-	}
-	return Asset{}, false
-}
-
-// inputsWithRef counts the assets of inv whose (JSON-coerced) asset bom-ref is
-// ref: more than one means the INPUT carries a duplicate ID (#5676).
-func inputsWithRef(inv Inventory, ref string) int {
-	n := 0
-	for _, a := range inv.Assets {
-		if coerce(assetRef(a.ID)) == ref {
-			n++
-		}
-	}
-	return n
 }
 
 func firstLine(s string) string {
@@ -687,12 +666,6 @@ func monotone(alg string, asym bool, sizes []int) string {
 	for _, s1 := range sizes {
 		for _, s2 := range sizes {
 			if s1 < s2 && (score[s2] > score[s1] || (vuln[s2] && !vuln[s1])) {
-				if s1 <= 0 { // 0 means "size not recorded": a separate, triaged class
-					if v := "C8/non-monotone-unsized"; !fzIsKnown(v, fzCause{Inv: inv}) {
-						return v
-					}
-					continue
-				}
 				return fmt.Sprintf("C8/non-monotone-%s-%d-%d", alg, s1, s2)
 			}
 		}
