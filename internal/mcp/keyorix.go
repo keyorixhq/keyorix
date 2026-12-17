@@ -27,6 +27,15 @@ type KeyorixClient struct {
 	baseURL string
 	token   string
 	hc      *http.Client
+	// userAgent is sent on every request, so the server's audit log (secret access
+	// log, user_agent) tells an MCP read from other clients.
+	userAgent string
+}
+
+// SetVersion sets the version in the client's User-Agent ("keyorix-mcp/<version>").
+// Without it the client identifies as "keyorix-mcp/dev".
+func (c *KeyorixClient) SetVersion(version string) {
+	c.userAgent = "keyorix-mcp/" + version
 }
 
 // NewKeyorixClient builds a client for the given Keyorix base URL and bearer token.
@@ -44,6 +53,8 @@ func NewKeyorixClient(baseURL, token string) (*KeyorixClient, error) {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
 		hc:      &http.Client{Timeout: 30 * time.Second, CheckRedirect: refuseRedirect},
+
+		userAgent: "keyorix-mcp/dev",
 	}
 	// Re-validate via a direct read of c.baseURL (not just the constructor's baseURL
 	// parameter above): a CodeQL static-analysis limitation can't connect a validator
@@ -231,6 +242,7 @@ func (c *KeyorixClient) getJSON(ctx context.Context, path string, out any) error
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
