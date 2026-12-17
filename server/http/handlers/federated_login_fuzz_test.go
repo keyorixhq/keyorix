@@ -148,7 +148,7 @@ func newFedEnv(tb testing.TB) *fedEnv {
 		tb.Fatal(err)
 	}
 	e := &fedEnv{db: db, saml: &fedSAML{}}
-	e.key, err = rsa.GenerateKey(rand.Reader, 2048)
+	e.key, err = rsa.GenerateKey(rand.Reader, 2048) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_rsa_key.use-of-weak-rsa-key -- throwaway fuzz-harness IdP key, never leaves the test process
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func (e *fedEnv) attempts(addr string) int64 {
 func (e *fedEnv) corrupt(w *httptest.ResponseRecorder) {
 	m := e.mut
 	if m.cookieOnError && w.Code == http.StatusFound && strings.Contains(w.Header().Get("Location"), "error=") {
-		http.SetCookie(w, &http.Cookie{Name: "session_token", Value: "forged", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		http.SetCookie(w, &http.Cookie{Name: "session_token", Value: "forged", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode}) // nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- injected-defect cookie for the F1 red proof, httptest recorder only
 	}
 	if m.leakCanary {
 		w.Body.WriteString(fedCanary)
@@ -266,8 +266,14 @@ func fedSafeReturnTo(s string) bool {
 	if s[0] != '/' || strings.HasPrefix(s, "//") {
 		return false
 	}
-	for _, c := range []byte(s) {
-		if c < 0x20 || c == 0x7f || c == '\\' {
+	if strings.ContainsRune(s, '\\') {
+		return false
+	}
+	// A C0 byte in the fragment is percent-encoded by browsers and never names a
+	// host; production (url.Parse) rejects control bytes only before '#'.
+	pre, _, _ := strings.Cut(s, "#")
+	for _, c := range []byte(pre) {
+		if c < 0x20 || c == 0x7f {
 			return false
 		}
 	}
@@ -732,8 +738,6 @@ func fedSplitKnown(vs []string) (unknown []string) {
 		for _, k := range fedKnown {
 			if strings.HasPrefix(v, k.prefix) {
 				known = true
-				t := v
-				_ = t
 				fmt.Printf("FED-KNOWN[%s] %s\n", k.id, v)
 			}
 		}
@@ -859,6 +863,29 @@ func TestFederatedLoginOraclesRedGreen(t *testing.T) {
 		}
 		if !hit {
 			t.Errorf("%s: oracle %s did not fire on the injected defect: %v", c.name, c.prefix, v)
+		}
+	}
+}
+
+// TestFedSafeReturnToBoundaries pins the oracle itself: a control byte in the
+// fragment is same-origin, anywhere before it (or a host form) is not.
+func TestFedSafeReturnToBoundaries(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want bool
+	}{
+		{"/#\x01", true},
+		{"/dash#frag\x7f", true},
+		{"/dash", true},
+		{"", true},
+		{"/\x01#", false},
+		{"/\x01", false},
+		{"//evil.example", false},
+		{"/\\evil.example", false},
+		{"https://evil.example/", false},
+	} {
+		if got := fedSafeReturnTo(c.in); got != c.want {
+			t.Errorf("fedSafeReturnTo(%q) = %v, want %v", c.in, got, c.want)
 		}
 	}
 }
