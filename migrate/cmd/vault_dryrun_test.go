@@ -71,7 +71,7 @@ func runVaultDry(t *testing.T, vaultURL, keyorixURL string) (string, error) {
 	orig := os.Stdout
 	os.Stdout = w
 	runErr := Execute([]string{
-		"vault", "--apply=false", "--force=false", "--report=", "--ca-file=",
+		"vault", "--apply=false", "--force=false", "--report=",
 		"--server", keyorixURL, "--token", "kx_pat_abc123rest", "--project", "1", "--environment", "1",
 		"--vault-addr", vaultURL, "--vault-token", "vt", "--vault-mount", "secret", "--vault-path", "",
 	}, io.Discard, io.Discard)
