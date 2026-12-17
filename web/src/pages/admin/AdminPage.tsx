@@ -1640,7 +1640,13 @@ export const AdminPage: React.FC = () => {
                 </div>
             </div>
 
-            <Modal isOpen={activeModal?.type === 'create'} onClose={closeModal} title="Create User" size="md">
+            <Modal
+                isOpen={activeModal?.type === 'create'}
+                onClose={closeModal}
+                title="Create User"
+                size="md"
+                closeOnOverlayClick={false}
+            >
                 {createModalContent}
             </Modal>
 

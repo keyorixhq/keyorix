@@ -765,7 +765,7 @@ const CreateSecretModal: React.FC<CreateSecretModalProps> = ({
     namePatternUnsafe,
     mutation,
 }) => (
-    <Modal isOpen={isOpen} onClose={onClose} title="Create New Secret" size="md">
+    <Modal isOpen={isOpen} onClose={onClose} title="Create New Secret" size="md" closeOnOverlayClick={false}>
         <form onSubmit={onSubmit} className="space-y-4">
             {createError && <Alert type="error" title="Failed to create secret" message={createError} />}
             <div>

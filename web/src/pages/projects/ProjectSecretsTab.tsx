@@ -327,7 +327,13 @@ const CreateSecretModal: React.FC<CreateSecretModalProps> = ({
     onSubmit,
     onCancel,
 }) => (
-    <Modal isOpen={list.activeModal === 'create-secret'} onClose={onCancel} title="New Secret" size="md">
+    <Modal
+        isOpen={list.activeModal === 'create-secret'}
+        onClose={onCancel}
+        title="New Secret"
+        size="md"
+        closeOnOverlayClick={false}
+    >
         <form
             onSubmit={(e) => {
                 e.preventDefault();

@@ -529,7 +529,7 @@ export const NotificationChannelsPage: React.FC = () => {
             </div>
 
             {/* Create Channel */}
-            <Modal isOpen={createOpen} onClose={closeCreateModal} title="New Channel">
+            <Modal isOpen={createOpen} onClose={closeCreateModal} title="New Channel" closeOnOverlayClick={false}>
                 <div className="space-y-4">
                     <ChannelFormFields form={formData} setForm={setFormData} />
                     {createMutation.isError && (
