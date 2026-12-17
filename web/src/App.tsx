@@ -1,7 +1,7 @@
 import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router';
 import { useAuth } from './features/auth';
-import { ProtectedRoute, PublicRoute, AdminRoute, Layout, RequireAccountSetup } from './components/layout';
+import { ProtectedRoute, PublicRoute, AdminRoute, ADMIN_AREAS, Layout, RequireAccountSetup } from './components/layout';
 import {
     SessionTimeoutWarning,
     AbsoluteSessionExpiryWarning,
@@ -156,7 +156,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.ADMIN_USERS}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <AdminPage />
                                                         </AdminRoute>
                                                     }
@@ -164,7 +164,7 @@ function App() {
                                                 <Route
                                                     path="/admin/users/:id"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <UserDetailPage />
                                                         </AdminRoute>
                                                     }
@@ -172,7 +172,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.ADMIN}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <AdminPage />
                                                         </AdminRoute>
                                                     }
@@ -188,7 +188,7 @@ function App() {
                                                 <Route
                                                     path="/admin/roles"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <RolesPoliciesPage />
                                                         </AdminRoute>
                                                     }
@@ -196,7 +196,7 @@ function App() {
                                                 <Route
                                                     path="/admin/groups"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <GroupsPage />
                                                         </AdminRoute>
                                                     }
@@ -223,7 +223,7 @@ function App() {
                                                 <Route
                                                     path="/admin/machine-identities"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <MachineIdentitiesPage />
                                                         </AdminRoute>
                                                     }
@@ -231,7 +231,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.ADMIN_NOTIFICATION_CHANNELS}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.integrations}>
                                                             <NotificationChannelsPage />
                                                         </AdminRoute>
                                                     }
@@ -240,7 +240,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_HEALTH}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <SystemHealthPage />
                                                         </AdminRoute>
                                                     }
@@ -248,7 +248,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_AUTH}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <AuthenticationPage />
                                                         </AdminRoute>
                                                     }
@@ -256,7 +256,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_ENCRYPTION}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <EncryptionPage />
                                                         </AdminRoute>
                                                     }
@@ -264,7 +264,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_LICENSE}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <LicensePage />
                                                         </AdminRoute>
                                                     }
