@@ -1,0 +1,2 @@
+### Fixed
+- **The MFA trailing-data regression test now exercises disable, regenerate and activate for real.** `TestMFAStateChange_TrailingDataRefusedEveryEndpoint` sent a wrong code, so those three answered 400 whether or not the body decoder was strict. It now sends a valid proof to each of the five MFA endpoints, requires the clean request to succeed and change state, and requires the same body with trailing bytes to answer 400 and change nothing. No handler behaviour changes: the five handlers already refuse trailing data (#5649).

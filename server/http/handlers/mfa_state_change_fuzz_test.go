@@ -1114,33 +1114,69 @@ func TestMFAStateChange_TrailingDataRefused(t *testing.T) {
 	require.Equal(t, "", v)
 }
 
-// TestMFAStateChange_TrailingDataRefusedEveryEndpoint covers the five handlers directly: a valid
-// body plus trailing bytes is 400 on each, a valid body plus trailing whitespace is not.
+// TestMFAStateChange_TrailingDataRefusedEveryEndpoint covers the five handlers directly (#5665,
+// #5649). Each one gets the body of a request that is VALID and changes state when sent clean
+// (the control: 2xx and a different stored state; a body that fails for another reason would
+// answer 400 with or without the strict reader and prove nothing), then the same body plus
+// trailing bytes: 400 and the stored state byte for byte unchanged. Trailing whitespace is
+// still accepted.
+//
+// Not verified: bodies cut short or malformed inside the first value; the answer text.
 func TestMFAStateChange_TrailingDataRefusedEveryEndpoint(t *testing.T) {
 	w := newMFASCWorld(t)
 	paths := []string{"/api/v1/auth/mfa/disable", "/api/v1/auth/mfa/recovery-codes/regenerate", "/api/v1/auth/mfa/activate", "/api/v1/auth/mfa/stepup", "/api/v1/auth/mfa/verify"}
+	// op bytes as in TestMFAStateChange_Control: ep, actor, kind, param(4 = offset 0), pwKind, mode, flags
+	progs := [][7]byte{
+		{0, 0, 0, 4, 0, 0, 0}, // disable alice with a current TOTP
+		{1, 0, 0, 4, 0, 0, 0}, // regenerate with a TOTP
+		{2, 3, 2, 4, 3, 0, 0}, // activate carol with her password and the pending code
+		{3, 0, 0, 4, 0, 0, 0}, // step-up with a TOTP
+		{4, 0, 0, 4, 0, 0, 0}, // verify with alice's challenge and a TOTP
+	}
+	send := func(t *testing.T, ep int, tail string) (int, string, mfaSCState, mfaSCState) {
+		t.Helper()
+		w.reset(t)
+		op := decodeMFASC(w, mfaSCProg(progs[ep]))[0]
+		require.Equal(t, ep, op.ep)
+		challenge := ""
+		if ep == 4 {
+			var err error
+			challenge, err = w.core.CreateMFAChallenge(context.Background(), mfaSCAlice)
+			require.NoError(t, err)
+		}
+		body := append(mfaSCBody(op, challenge), tail...)
+		rq := httptest.NewRequest(http.MethodPost, paths[ep], bytes.NewReader(body))
+		rq.RemoteAddr = w.nextIP()
+		if ep != 4 {
+			rq = withUserContext(rq, op.actor)
+		}
+		before := w.state(t)
+		rec := httptest.NewRecorder()
+		switch ep {
+		case 0:
+			w.h.DisableMFA(rec, rq)
+		case 1:
+			w.h.RegenerateRecoveryCodes(rec, rq)
+		case 2:
+			w.h.ActivateMFA(rec, rq)
+		case 3:
+			w.h.MFAStepUp(rec, rq)
+		default:
+			w.h.VerifyMFA(rec, rq)
+		}
+		httpx.DrainBackgroundGoroutines()
+		return rec.Code, rec.Body.String(), before, w.state(t)
+	}
 	for ep, path := range paths {
+		for _, clean := range []string{"", " \n\t"} {
+			code, body, before, after := send(t, ep, clean)
+			require.True(t, code >= 200 && code < 300, "control %s tail %q: %d %s", path, clean, code, body)
+			require.NotEqual(t, before, after, "control %s tail %q: the clean request must change state", path, clean)
+		}
 		for _, tail := range []string{"x", "{}", " {", "\x00"} {
-			w.reset(t)
-			rq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"code":"000000","mfa_challenge":"c"}`+tail))
-			rq.RemoteAddr = w.nextIP()
-			if ep != 4 {
-				rq = withUserContext(rq, mfaSCAlice)
-			}
-			rec := httptest.NewRecorder()
-			switch ep {
-			case 0:
-				w.h.DisableMFA(rec, rq)
-			case 1:
-				w.h.RegenerateRecoveryCodes(rec, rq)
-			case 2:
-				w.h.ActivateMFA(rec, rq)
-			case 3:
-				w.h.MFAStepUp(rec, rq)
-			default:
-				w.h.VerifyMFA(rec, rq)
-			}
-			require.Equal(t, http.StatusBadRequest, rec.Code, "%s tail %q: %s", path, tail, rec.Body.String())
+			code, body, before, after := send(t, ep, tail)
+			require.Equal(t, http.StatusBadRequest, code, "%s tail %q: %s", path, tail, body)
+			require.Equal(t, before, after, "%s tail %q: a refused body changed state", path, tail)
 		}
 	}
 }
