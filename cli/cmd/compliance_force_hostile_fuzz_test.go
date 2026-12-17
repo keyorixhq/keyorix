@@ -341,31 +341,9 @@ func FuzzCLIComplianceForceHostile(f *testing.F) {
 
 // forceHostileKnown lists this target's triaged, still-open findings.
 //
-// HK-CBOM-SHAPE (class HARDENING, not the #5605 truncation defect): under --force,
-// `crypto inventory --format cbom` replaces the output with ANY 200 body that is a valid
-// JSON object (checkJSONDownload is deliberately conservative: non-empty, not HTML, valid
-// JSON, top level `{`), including `{}` or an object without bomFormat. The strict CBOM
-// decoder here wants bomFormat == "CycloneDX". Tracked in #5621. Narrowed to the CBOM
-// route, the replaced-with-implausible-body class, and a delivered body that is a valid
-// JSON object (what checkJSONDownload accepts): an empty or truncated body that replaces the
-// file is the #5605 defect and must stay visible. The reproducer below goes red once the CLI
-// checks the CBOM marker, which is the signal to delete the entry.
+// (HK-CBOM-SHAPE, #5621, was fixed by checkCBOMDownload and its entry deleted; its
+// reproducer lives on as TestForceHostile_CBOMWithoutMarkerKeepsFile.)
 var forceHostileKnown = []hostile.Known{{
-	ID: "HK-CBOM-SHAPE", Class: "HARDENING",
-	Prefix: "O5/replaced-with-implausible-body",
-	When: func(h *hostile.Harness) bool {
-		if h.Program().Route%hfRoutes != hfRouteCBOM {
-			return false
-		}
-		recs := h.Served("api")
-		if len(recs) == 0 {
-			return false
-		}
-		b := bytes.TrimSpace(recs[len(recs)-1].Seen)
-		return len(b) > 0 && b[0] == '{' && json.Valid(b) // only the documented gap: a JSON object without the CBOM marker
-	},
-	Repro: hostile.Program{Route: hfRouteCBOM, Ops: []hostile.Op{{Code: 1, A: 1}}},
-}, {
 	// HK-HARNESS-CLSHORT (class ARTIFACT): enc=br-label (an unknown Content-Encoding label on
 	// raw bytes, which net/http passes through undecoded) combined with frame=cl-too-short
 	// (a Content-Length shorter than the body). The harness models that exchange as
@@ -389,4 +367,13 @@ func TestForceHostile_KnownFindingsReproduce(t *testing.T) {
 		hostile.RequireKnownReproduces(t, k, h)
 		h.Close()
 	}
+}
+
+// TestForceHostile_CBOMWithoutMarkerKeepsFile is the former HK-CBOM-SHAPE reproducer (#5621):
+// a 200 JSON object lacking the CycloneDX marker must not replace the file. Run with no
+// Known entry, so any violation is fatal.
+func TestForceHostile_CBOMWithoutMarkerKeepsFile(t *testing.T) {
+	h := runForceHostile(t, hostile.Program{Route: hfRouteCBOM, Ops: []hostile.Op{{Code: 1, A: 1}}}, nil)
+	defer h.Close()
+	h.Finish(t.Fatalf)
 }
