@@ -37,10 +37,10 @@ func fakeKeyorixLookups(t *testing.T, failName string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/api/v1/auth/tokens":
+		switch r.URL.Path {
+		case "/api/v1/auth/tokens":
 			_, _ = w.Write([]byte(`{"data":[]}`))
-		case r.URL.Path == "/api/v1/secrets/by-name":
+		case "/api/v1/secrets/by-name":
 			if failName != "" && strings.Contains(r.URL.Query().Get("name"), failName) {
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = w.Write([]byte(`{"error":"boom"}`))
