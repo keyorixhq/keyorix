@@ -93,7 +93,6 @@ UserGroup	db_table	internal/storage/models	1
 UserRole	db_table	internal/storage/models	1
 WebAuthnCredential	db_table	internal/storage/models	1
 WebAuthnSession	db_table	internal/storage/models	1
-cli/cmd/license.go (os.OpenFile)	file_write	cli/cmd	1
 cli/cmd/rbac_audit.go (os.OpenFile)	file_write	cli/cmd	1
 cli/cmd/secret.go (securefiles.SecureCreateFileHandle)	file_write	cli/cmd	1
 cli/internal/apiclient/gen/filterspec.go (os.WriteFile)	file_write	cli/internal/apiclient/gen	1

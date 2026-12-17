@@ -7,14 +7,15 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/sys/unix"
 
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
@@ -83,6 +84,11 @@ func runLicenseInstall(cmd *cobra.Command, args []string) error {
 	token, err := readLicenseToken(args[0])
 	if err != nil {
 		return err
+	}
+	// An empty or whitespace-only file evaluates to StateNone (not StateInvalid) and would
+	// overwrite the installed licence with a newline: refuse before touching dest.
+	if token == "" {
+		return fmt.Errorf("refusing to install an empty license file: %s", args[0])
 	}
 	reg, err := trust.DefaultRegistry()
 	if err != nil {
@@ -157,23 +163,49 @@ func graceOf(hours int) time.Duration {
 	return time.Duration(hours) * time.Hour
 }
 
-// writeLicenseFileNoFollow writes data to path, refusing to write through a pre-existing
-// symlink at the final path component. This module cannot import internal/securefiles (see
+// writeLicenseFileNoFollow atomically replaces path with data: it writes a 0600 temp file
+// in the same directory, syncs it and renames it over path, so a failing write (ENOSPC,
+// EDQUOT, EFBIG) leaves the previously installed licence intact and the temp file is
+// removed on every failure. A pre-existing symlink, directory or other non-regular file at
+// the final component is refused (and never opened, so a FIFO cannot block); rename(2)
+// replaces a symlink rather than following it, so a symlink swapped in after the check is
+// not written through either. This module cannot import internal/securefiles (see
 // pkg/bundleverify's own doc comment on the same tradeoff); a license token is sensitive
 // but not secret-value material, and this narrower guarantee (final component only, not a
 // full per-intermediate-directory walk) is judged sufficient for a single explicit
 // operator-supplied --dest path.
-func writeLicenseFileNoFollow(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+func writeLicenseFileNoFollow(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|unix.O_NOFOLLOW, 0o600) // #nosec G304 -- operator-supplied --dest path; O_NOFOLLOW guards the final component
+	switch fi, lerr := os.Lstat(path); {
+	case lerr == nil:
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("refusing to replace %s: not a regular file (%s)", path, fi.Mode().Type())
+		}
+	case !errors.Is(lerr, fs.ErrNotExist):
+		return lerr
+	}
+	f, err := os.CreateTemp(dir, ".license-*.tmp") // 0600
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+	tmp := f.Name()
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
 		return err
 	}
-	return f.Close()
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

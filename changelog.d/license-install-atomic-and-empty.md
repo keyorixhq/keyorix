@@ -1,0 +1,2 @@
+### Fixed
+- **`keyorix license install` no longer destroys an installed licence.** An empty or whitespace-only source file is refused instead of overwriting the installed licence with a newline; the licence file is replaced atomically (temp file, fsync, rename) so a failed write (ENOSPC, EDQUOT) keeps the previous licence; and a `--dest` that is not a regular file (a FIFO, device, directory or symlink) is refused instead of blocking or being replaced.
