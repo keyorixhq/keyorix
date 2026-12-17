@@ -81,7 +81,7 @@ func (t *azureOpTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 }
 
 // strictAzureList reads GET /applications/{id}?$select=passwordCredentials: an object with
-// an optional passwordCredentials array of objects, each with a string keyId (non-empty
+// a required passwordCredentials array of objects, each with a string keyId (non-empty
 // ids are the secrets). A non-array, or an element that is not an object or has a non-string
 // keyId, is malformed (ok=false).
 func strictAzureList(b []byte) ([]string, bool) {
@@ -91,7 +91,9 @@ func strictAzureList(b []byte) ([]string, bool) {
 	}
 	raw, present := m["passwordCredentials"]
 	if !present || string(raw) == "null" {
-		return nil, true
+		// Graph returns [] for an app with no secrets; absent/null is not an answer
+		// (the executor fails closed on it), so it is not a valid list here.
+		return nil, false
 	}
 	var items []map[string]any
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -181,6 +183,25 @@ func azureListReadsDifferently(h *hostile.Harness) bool {
 		}
 	}
 	return false
+}
+
+// azureListContainerFoldsCase: a case-folding read (encoding/json, as the Graph client
+// decodes) of the last list reply finds a passwordCredentials array the strict (exact-case)
+// decoder does not, e.g. {"PASSWORDCREDENTIALS":[]}.
+func azureListContainerFoldsCase(h *hostile.Harness) bool {
+	recs := h.Served("list")
+	if len(recs) == 0 {
+		return false
+	}
+	seen := recs[len(recs)-1].Seen
+	var r struct {
+		PasswordCredentials *[]json.RawMessage `json:"passwordCredentials"`
+	}
+	if json.Unmarshal(seen, &r) != nil || r.PasswordCredentials == nil {
+		return false
+	}
+	_, ok := strictAzureList(seen)
+	return !ok
 }
 
 // lastSeenNames reports whether the content the last list exchange delivered (whole or not)
@@ -274,6 +295,15 @@ var azureKnown = []hostile.Known{{
 	Prefix: "O5/remove-unlisted",
 	When:   azureListReadsDifferently,
 	Repro:  hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 3, B: 0}}}, // scenario 0: the credential's keyId member sent upper-cased
+}, {
+	// The same case folding on the list container: {"PASSWORDCREDENTIALS":[...]} is read as
+	// the app's secret list (the executor succeeds), while the strict decoder of this target
+	// sees no list. Graph sends the documented case. Reach: hostile endpoint or proxy only.
+	ID:     "HK-AZURE-LIST-CONTAINER-FOLDS-CASE",
+	Class:  "HARDENING",
+	Prefix: "O5/success-on-undecodable-list",
+	When:   azureListContainerFoldsCase,
+	Repro:  hostile.Program{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 99, A: 56, B: 50}}}, // scenario 0: the list container member sent upper-cased
 }, {
 	// The executor removes every prior secret the list names and does not bound the list: a
 	// hostile endpoint that inflates it makes the executor issue one removePassword per entry
@@ -425,6 +455,9 @@ func runAzureAppRotateHostileWrapped(scenario int, prog hostile.Program, known [
 		case hostile.HasDuplicateKeys(body):
 		case !ok || want != got:
 			h.Violate("O5/value: returned secret does not equal the delivered secretText")
+		}
+		if !listDup && listOK && !idsOK {
+			h.Violate("O5/success-on-undecodable-list: rotation succeeded on a whole 200 list reply that is not {passwordCredentials:[...]} (absent/null/non-array)")
 		}
 		if !listDup && listOK && idsOK {
 			removed := map[string]bool{}
