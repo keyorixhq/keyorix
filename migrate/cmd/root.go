@@ -26,6 +26,11 @@ See docs/design-keyorix-migrate.md for the full design.`,
 	SilenceErrors: true,
 }
 
+func init() {
+	rootCmd.PersistentFlags().StringVar(&caFileFlag, "ca-file", "",
+		"PEM CA/certificate file to trust for the Keyorix server's TLS certificate, instead of the system roots (or set KEYORIX_CA_FILE); there is no option to skip TLS verification")
+}
+
 // Execute runs the root command with the given arguments, writing command output to stdout and
 // stderr. It returns the command's error without printing it: the caller prints it exactly once.
 func Execute(args []string, stdout, stderr io.Writer) error {
