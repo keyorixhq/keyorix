@@ -275,16 +275,15 @@ type ewaTokM struct {
 }
 
 type ewaWorld struct {
-	db      *gorm.DB
-	c       *KeyorixCore
-	rp      *ewaRP
-	now     time.Time
-	users   [2]*ewaUserM
-	creds   []*ewaCredM // [0],[1] owned by user 0; [2] by user 1
-	chals   []*ewaChalM
-	toks    []*ewaTokM
-	sessN   map[uint]int // model: sessions per user
-	beginOK int
+	db    *gorm.DB
+	c     *KeyorixCore
+	rp    *ewaRP
+	now   time.Time
+	users [2]*ewaUserM
+	creds []*ewaCredM // [0],[1] owned by user 0; [2] by user 1
+	chals []*ewaChalM
+	toks  []*ewaTokM
+	sessN map[uint]int // model: sessions per user
 }
 
 var ewaStates = []string{AccountActive, AccountSuspended, AccountDeprovisioned, AccountPendingFirstLogin, ""}
@@ -467,13 +466,6 @@ func (w *ewaWorld) assertion(f ewaFin, tokM *ewaTokM) (*ewaAssertion, *ewaCredM)
 	return a, cm
 }
 
-// finishResult is what one finish did, as observed in rows.
-type ewaObs struct {
-	err     error
-	session bool
-	userOK  bool
-}
-
 func (w *ewaWorld) runFinish(f ewaFin) (violation string) {
 	var chM *ewaChalM
 	var chTok string
@@ -528,10 +520,9 @@ func (w *ewaWorld) runFinish(f ewaFin) (violation string) {
 						expectUser = ru
 						c := a.Counter
 						advanceTo = &c
-					} else if !clone {
-						// verified, but the account gate refuses: counter is NOT advanced
-						// (gate runs before persistUpdatedCredential on this path).
 					}
+					// otherwise verified but the account gate refuses: counter is NOT
+					// advanced (gate runs before persistUpdatedCredential on this path).
 				}
 			}
 		}
