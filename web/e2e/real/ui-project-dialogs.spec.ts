@@ -15,8 +15,8 @@
 // Four properties, each the thing a user actually hits:
 //   1. it IS a dialog (role, accessible name) -- the basis for everything below
 //      and for anyone driving the app by screen reader;
-//   2. Escape and the backdrop both close it -- a dialog with no keyboard exit
-//      is a stuck dialog;
+//   2. Escape closes it and a backdrop click does not (N15-WEB-1: a create form
+//      keeps typed input) -- a dialog with no keyboard exit is a stuck dialog;
 //   3. focus goes into the panel and stays there -- otherwise Tab walks into
 //      the page behind the overlay, which is live but obscured;
 //   4. a server rejection is shown -- the difference between "that name is
@@ -98,13 +98,12 @@ test('New Project closes on Escape', async () => {
     ).toBeHidden({ timeout: 5_000 });
 });
 
-test('New Project closes on a backdrop click', async () => {
+test('New Project stays open on a backdrop click', async () => {
     await openNewProject(shared);
-    // Top-left corner: on the overlay, far from the centred panel.
+    // Top-left corner: on the overlay, far from the centred panel. A create form holds typed input, so an
+    // outside click must not discard it (N15-WEB-1); Escape and Cancel remain the ways out.
     await shared.mouse.click(8, 8);
-    await expect(shared.getByLabel('Project name'), 'clicking the backdrop must dismiss New Project').toBeHidden({
-        timeout: 5_000,
-    });
+    await expect(shared.getByLabel('Project name'), 'clicking the backdrop must not dismiss New Project').toBeVisible();
 });
 
 test('New Project takes focus into the panel and does not let Tab escape behind it', async () => {

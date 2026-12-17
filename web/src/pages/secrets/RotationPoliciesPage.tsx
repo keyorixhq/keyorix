@@ -452,6 +452,7 @@ export function RotationPoliciesPage() {
                 onClose={closeModal}
                 title={editing ? `Edit: ${editing.name}` : 'New Rotation Policy'}
                 size="md"
+                closeOnOverlayClick={!!editing}
             >
                 <form onSubmit={handleSubmit} className="space-y-4">
                     {fError && <Alert type="error" title="Validation error" message={fError} />}

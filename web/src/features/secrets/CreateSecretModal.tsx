@@ -79,7 +79,7 @@ export const CreateSecretModal: React.FC<CreateSecretModalProps> = ({
 }) => {
     const selectedEnv = environments.find((env) => env.id === environmentId);
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title="New Secret" size="md">
+        <Modal isOpen={isOpen} onClose={onClose} title="New Secret" size="md" closeOnOverlayClick={false}>
             <form onSubmit={onSubmit} className="space-y-4" data-testid="create-secret-form">
                 {error && <Alert type="error" title="Failed to create secret" message={error} />}
                 <div>

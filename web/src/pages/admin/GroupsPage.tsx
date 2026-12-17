@@ -355,7 +355,12 @@ export const GroupsPage: React.FC = () => {
             </div>
 
             {/* Create Group */}
-            <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="New Group">
+            <Modal
+                isOpen={createOpen}
+                onClose={() => setCreateOpen(false)}
+                title="New Group"
+                closeOnOverlayClick={false}
+            >
                 <div className="space-y-4">
                     <Input
                         label="Name"
