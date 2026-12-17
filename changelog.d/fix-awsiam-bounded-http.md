@@ -1,0 +1,2 @@
+### Fixed
+- **aws-iam rotation: bounded IAM responses.** The IAM client of the `aws-iam` rotation backend no longer uses the AWS SDK's default HTTP client: it reuses the connect package's hardened client (post-decompression response cap, redirects refused, link-local dials refused) so a gzip-bomb reply cannot be inflated without a limit, and accepts only HTTP 200 on its calls (a 202 or other 2xx is refused before the SDK decodes it). Fixes #5620.
