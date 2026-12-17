@@ -51,10 +51,14 @@ package core
 // Not covered: the real attestation parser and signature verification (go-webauthn
 // and the spec-vector tests), the HTTP layer's session authentication and rate
 // limiting, TOTP as the re-auth proof (the users have no TOTP), account lockout
-// (policy off), concurrency between replicas, Postgres, an empty credential id
-// (the parser refuses it before core), a credential-count cap (none exists:
-// Known EWR1-NO-CREDENTIAL-CAP), the name's length (none is enforced in core; the
-// handler's 64 KiB body cap is the only bound).
+// (policy off), concurrency between replicas (the cap's count-then-insert is
+// serialised by LockUserForUpdate in the insert transaction; not exercised here),
+// Postgres, an empty credential id (the parser refuses it before core).
+//
+// Cap and name (#5670, model literals wrModelCap / wrModelNameMax): a user stores at
+// most 20 passkeys (disabled rows count); Begin and Finish refuse at the cap, Finish
+// before re-auth and before the ceremony row is spent; a name is trimmed and at most
+// 64 runes, refused (never truncated) above that, with the same early refusal.
 
 import (
 	"bytes"
@@ -71,6 +75,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -273,6 +278,35 @@ func wrHash(u uint) string {
 	return wrHashes[u]
 }
 
+// The model's own copy of the rules (written from the issue text, not read from
+// core): at most wrModelCap stored passkeys per user (disabled rows count), a
+// trimmed name of at most wrModelNameMax runes, refused (never truncated).
+const (
+	wrModelCap     = 20
+	wrModelNameMax = 64
+)
+
+// wrName picks the label a finish submits: selector sel is o.a>>1.
+func wrName(sel byte, u uint) string {
+	switch sel % 8 {
+	case 1:
+		return strings.Repeat("é", wrModelNameMax)
+	case 2:
+		return strings.Repeat("é", wrModelNameMax+1)
+	case 3:
+		return "  " + strings.Repeat("x", wrModelNameMax) + "  "
+	case 4:
+		return strings.Repeat("x", wrModelNameMax+1)
+	case 5:
+		return " \t "
+	case 6:
+		return "\t pad \n"
+	case 7:
+		return " " + strings.Repeat("世", wrModelNameMax) + " "
+	}
+	return fmt.Sprintf("k%d", u)
+}
+
 func wrPool(i int) []byte { return []byte(fmt.Sprintf("kx-ewr1-pool-id-%d", i)) }
 
 func (w *wrWorld) bad(format string, args ...any) {
@@ -321,6 +355,18 @@ func newWRWorld(t testing.TB, setup byte, mut wrMutant) *wrWorld {
 	}
 	if setup&4 != 0 {
 		seed(1, wrPool(2), false)
+	}
+	// 8: user 1 holds one slot below the cap; 16: user 1 holds exactly the cap (the
+	// model's own literals, wrModelCap, not the production constant).
+	fill := 0
+	if setup&8 != 0 {
+		fill = wrModelCap - 1
+	}
+	if setup&16 != 0 {
+		fill = wrModelCap
+	}
+	for i := 0; i < fill; i++ {
+		seed(1, []byte(fmt.Sprintf("kx-ewr1-capfill-%d", i)), false)
 	}
 	return w
 }
@@ -406,6 +452,15 @@ func (w *wrWorld) begin(o wrOp) {
 	w.actor = u
 	ctx := context.Background()
 	opts, tok, err := w.c.BeginWebAuthnRegistration(ctx, u)
+	if len(w.creds[u]) >= wrModelCap {
+		// At the cap Begin refuses before the ceremony: no options, no token.
+		if err == nil {
+			w.bad("begin for user %d succeeded with %d stored passkeys; the cap is %d", u, len(w.creds[u]), wrModelCap)
+		} else {
+			w.checkNoLeak(u, err.Error())
+		}
+		return
+	}
 	if err != nil {
 		w.bad("begin for user %d failed: %v", u, err)
 		return
@@ -548,11 +603,17 @@ func (w *wrWorld) finish(o wrOp) {
 		att.challenge = "kx-ewr1-other-ceremony"
 	}
 
+	name := wrName(o.a>>1, u)
+	trimmed := strings.TrimSpace(name)
+
 	// ---- the model's verdict ----
+	// Refused before re-auth and before the ceremony row: an over-long name, and a
+	// full account (neither burns a grant or the ceremony).
+	earlyRefusal := utf8.RuneCountInString(trimmed) > wrModelNameMax || len(w.creds[u]) >= wrModelCap
 	pwOK := pw == w.pw[u]
-	reauthOK := pwOK && (!w.enrolled[u] || w.grants[u] > 0)
+	reauthOK := !earlyRefusal && pwOK && (!w.enrolled[u] || w.grants[u] > 0)
 	consumedGrant := reauthOK && w.enrolled[u]
-	rowValid := tok != nil && !tok.used && w.now.Before(tok.expires)
+	rowValid := !earlyRefusal && tok != nil && !tok.used && w.now.Before(tok.expires)
 	wantStore := reauthOK && rowValid && tok.purpose == "register" && tok.user == u && att.accept && att.challenge == tok.challenge
 	idHex := hex.EncodeToString(credID)
 	exists := w.creds[1][idHex] || w.creds[2][idHex]
@@ -560,7 +621,7 @@ func (w *wrWorld) finish(o wrOp) {
 
 	// ---- the real thing ----
 	before := w.rp.finishes
-	row, err := w.c.FinishWebAuthnRegistration(ctx, u, tokStr, fmt.Sprintf("k%d", o.a), pw, att)
+	row, err := w.c.FinishWebAuthnRegistration(ctx, u, tokStr, name, pw, att)
 
 	// ---- model update ----
 	if consumedGrant {
@@ -585,6 +646,9 @@ func (w *wrWorld) finish(o wrOp) {
 	case !wantOK && err == nil:
 		w.bad("finish by user %d succeeded; model refuses it (reauth=%v rowValid=%v rowOwner/purpose ok=%v attest ok=%v idTaken=%v)",
 			u, reauthOK, rowValid, tok != nil && tok.purpose == "register" && tok.user == u, att.accept && tok != nil && att.challenge == tok.challenge, exists)
+	}
+	if err == nil && row != nil && row.Name != trimmed {
+		w.bad("finish by user %d stored the name %q, want the trimmed %q", u, row.Name, trimmed)
 	}
 	if err == nil && row != nil && (row.UserID != u || !bytes.Equal(row.CredentialID, credID)) {
 		w.bad("finish by user %d returned a row for user %d id %x", u, row.UserID, row.CredentialID)
@@ -722,13 +786,13 @@ func wrRunW(t testing.TB, setup byte, ops []wrOp, mut wrMutant) *wrWorld {
 // goes red when the finding is fixed. (The hostile package's Known type needs an
 // HTTP Harness; this target has none, so the same discipline is kept locally.)
 type wrKnown struct {
-	id, class string
-	match     func(viol string) bool
+	id    string
+	match func(viol string) bool
 }
 
-// EWR1-NO-CREDENTIAL-CAP (HARDENING): match is nil because the oracle has no cap to
-// violate; the entry exists so the reproducer test below is tied to an ID.
-var wrKnowns = []wrKnown{{id: "EWR1-NO-CREDENTIAL-CAP", class: "HARDENING"}}
+// Currently empty: EWR1-NO-CREDENTIAL-CAP was fixed (#5670) and its reproducer is the
+// plain regression TestFinishWebAuthnRegistration_CredentialCapAndFreedSlot.
+var wrKnowns = []wrKnown{}
 
 func wrIsKnown(v string) string {
 	for _, k := range wrKnowns {
@@ -763,6 +827,14 @@ func FuzzFinishWebAuthnRegistration(f *testing.F) {
 		{0, []wrOp{op(0, 0, 0, 0, 0, 0), op(3, 3, 0, 0, 0, 0), op(1, 0, 0, 0, 0, 6)}},
 		// rejected attestation consumes the row
 		{0, []wrOp{op(0, 0, 0, 0, 1, 0), op(1, 0, 0, 0, 1, 6), op(1, 0, 0, 0, 0, 6)}},
+		// the cap: A one below it registers, then is full (finish, Begin, finish refused)
+		{8, []wrOp{op(0, 0, 0, 0, 0, 0), op(0, 0, 0, 0, 0, 0), op(2, 0, 0, 0, 0, 0), op(1, 0, 0, 0, 0, 6), op(2, 0, 0, 0, 0, 0), op(1, 0, 2, 0, 0, 6), op(0, 0, 0, 0, 0, 0)}},
+		// A is already at the cap: Begin and Finish refuse
+		{16, []wrOp{op(0, 0, 0, 0, 0, 0), op(2, 0, 0, 0, 0, 0), op(1, 0, 0, 0, 0, 6)}},
+		// names: 64 two-byte runes ok, 65 refused (ceremony kept), padded and tabbed trimmed
+		{0, []wrOp{op(0, 0, 0, 0, 0, 0), op(1, 2*2, 0, 0, 0, 6), op(1, 2*1, 0, 0, 0, 6)}},
+		{0, []wrOp{op(0, 0, 0, 0, 0, 0), op(1, 2*4, 0, 0, 0, 6), op(1, 2*3, 0, 0, 0, 6)}},
+		{0, []wrOp{op(0, 0, 0, 0, 0, 0), op(1, 2*6, 0, 0, 0, 6)}},
 		// login-purpose row for the same user
 		{0, []wrOp{op(1, 0, 4, 0, 0, 6)}},
 	}
