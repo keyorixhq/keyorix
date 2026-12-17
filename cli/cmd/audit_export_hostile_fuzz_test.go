@@ -423,7 +423,9 @@ func (r *aeRun) judge() {
 
 	if r.cmdErr != nil {
 		r.judgeFailure(out, pages, strict && !ambiguous)
-		if r.prog.Pristine() && r.sc.wellFormed() {
+		// EADDRNOTAVAIL is the host running out of ephemeral ports (macOS reaches it at a few
+		// hundred execs/s after about a minute), not the CLI failing a pristine export.
+		if r.prog.Pristine() && r.sc.wellFormed() && !strings.Contains(r.cmdErr.Error(), "assign requested address") {
 			h.Violate("O6 LIVENESS: pristine well-formed server: the command failed: %v", r.cmdErr)
 		}
 		return
