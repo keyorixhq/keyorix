@@ -14,16 +14,17 @@ package core
 // not a verdict):
 //   - Subject: the NameID text, byte for byte (CompleteSAML never trims it); the
 //     account route is the stored external id "sso:corp:<NameID>", compared exactly.
-//   - Email: extractAssertion takes the first non-blank (trimmed) value of the LAST
-//     attribute named like the email attribute; other values and attributes are
-//     ignored. The oracle does not copy that: it accepts a link by email only when SOME
+//   - Email: extractAssertion refuses an assertion whose email-named values differ
+//     after NFC + lowercase (#5674) and otherwise takes the first non-blank (trimmed)
+//     value. The oracle does not copy that: it accepts a link by email only when SOME
 //     email value of an email-named attribute names the account under the documented
 //     key (INV-CORE-sso-scim-external-identity-folded-at-boundary: NFC + lowercase;
 //     NFKC variants stay distinct), computed here with an independent fold
 //     (full Unicode lowercase, cases.Lower, over NFC; not the PRECIS profile production
 //     uses). A match the oracle's fold does not accept is a "fold-only link".
-//   - When two or more DISTINCT email values are asserted the code silently picks one;
-//     a link on such an assertion is reported as "ambiguous email" (see srKnown).
+//   - When two or more DISTINCT email values are asserted a link is reported as
+//     "ambiguous email"; production refuses such an assertion since #5674, so the
+//     class is no longer a Known entry (TestSAMLRealAmbiguousEmailRefused pins it).
 //
 // What it does NOT verify: signature/audience/time validity (internal/saml targets),
 // the gates after the link (see FuzzSSOLoginGatesMatchPasswordLogin), auto-provisioning,
@@ -370,9 +371,7 @@ func srFold(s string) string { return cases.Lower(language.Und).String(norm.NFC.
 // Each has a reproducer test that goes red when the class stops reproducing.
 type srKnownEntry struct{ id, class, prefix string }
 
-var srKnown = []srKnownEntry{
-	{"ESAML2-K1", "HARDENING", "ambiguous email:"}, // #5674
-}
+var srKnown = []srKnownEntry{} // ESAML2-K1 (#5674) fixed: entry deleted, reproducer kept as TestSAMLRealAmbiguousEmailRefused
 
 // srVerdict is the oracle ("" = no violation). Specification, not a copy of the code.
 func srVerdict(in srIn, obs srObs) string {
@@ -618,11 +617,26 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 	if msg := srVerdict(lie, obs); !strings.HasPrefix(msg, "write:") {
 		t.Errorf("wrong-subject claim not caught: %q", msg)
 	}
-	// 4. The ambiguity class reproduces on the real code (Known ESAML2-K1 goes red when fixed).
-	amb := srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}
-	amb.clean()
-	if msg := srVerdict(amb, srRun(t, amb)); !strings.HasPrefix(msg, srKnown[0].prefix) {
-		t.Errorf("Known ESAML2-K1 no longer reproduces (fixed?): %q", msg)
+}
+
+// TestSAMLRealAmbiguousEmailRefused is the former Known ESAML2-K1 reproducer (#5674),
+// kept as a plain regression test: an assertion naming two different emails, in
+// either order, must mint no session and make no link. Goes red if extractAssertion
+// goes back to last-attribute-wins.
+func TestSAMLRealAmbiguousEmailRefused(t *testing.T) {
+	const v = "victim@x.io"
+	for name, in := range map[string]srIn{
+		"other then victim": {trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4},
+		"victim then other": {trust: true, nameID: "new-sub", e1: v, e3: "other@y.io", shape: 4},
+	} {
+		in.clean()
+		obs := srRun(t, in)
+		if obs.user != 0 {
+			t.Errorf("%s: ambiguous email minted a session for user %d", name, obs.user)
+		}
+		if msg := srVerdict(in, obs); msg != "" {
+			t.Errorf("%s: %s", name, msg)
+		}
 	}
 }
 
@@ -641,8 +655,8 @@ func TestSAMLRealSeeds_Behaviour(t *testing.T) {
 		"subject login":                    {srIn{trust: false, nameID: "bound-sub", shape: 2}, srBound},
 		"subject case variant is the twin": {srIn{trust: false, nameID: "Bound-Sub", shape: 2}, srTwin},
 		"colon subject":                    {srIn{trust: false, nameID: "a:b", shape: 2}, srColon},
-		"later email attribute wins":       {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, srVictim},
-		"first attribute loses":            {srIn{trust: true, nameID: "new-sub", e1: v, e3: "other@y.io", shape: 4}, 0},
+		"conflicting emails refused (a)":   {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, 0},
+		"conflicting emails refused (b)":   {srIn{trust: true, nameID: "new-sub", e1: v, e3: "other@y.io", shape: 4}, 0},
 		"decoy mail attribute":             {srIn{trust: true, nameID: "new-sub", e2: v, shape: 2 | 8}, 0},
 		"subject-id attribute":             {srIn{trust: true, nameID: "new-sub", shape: 2 | 16}, 0},
 		"victim on another provider":       {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 1}, 0},
