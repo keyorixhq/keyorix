@@ -1,5 +1,5 @@
 - **INV-HTTP-mfa-reset-body-strict** (OPEN: not yet held by `RequestMFAReset` and `ApproveMFAReset`,
-  TODO-ISSUE) A state-changing MFA reset route acts only on a body that is exactly one JSON value (trailing
+  #5684) A state-changing MFA reset route acts only on a body that is exactly one JSON value (trailing
   JSON whitespace allowed), as `decodeStrictJSONBody` already does for `mfa.go` and `mfa_stepup.go` (#5649):
   a request or approve whose body carries a second value, garbage or NUL after the object is a 400 and
   creates no request row, records no approval, resets nothing. `CancelMFAReset` reads no body, so it is
