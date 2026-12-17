@@ -19,7 +19,9 @@ import (
 	"log"
 	"math"
 	"runtime/debug"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
@@ -31,6 +33,27 @@ import (
 // ErrWebAuthnDisabled is returned when a WebAuthn operation is attempted but the
 // server has no relying party configured (no webauthn block in the config).
 var ErrWebAuthnDisabled = errors.New("webauthn is not enabled on this server")
+
+// MaxWebAuthnCredentialsPerUser is the most passkeys one account may store
+// (#5670). Disabled (clone-flagged) rows count: they stay in the account's
+// excludeCredentials-adjacent state until deleted, and deleting a passkey frees a
+// slot. No pre-existing limit existed in code, config, docs or UI to reuse; 20 is
+// far above any real use (a handful of authenticators) and keeps every Begin's
+// excludeCredentials list and the credential listing bounded.
+const MaxWebAuthnCredentialsPerUser = 20
+
+// MaxWebAuthnCredentialNameRunes is the longest passkey label, in runes, after
+// trimming surrounding whitespace (#5670). Longer names are refused, never truncated.
+const MaxWebAuthnCredentialNameRunes = 64
+
+// ErrWebAuthnCredentialLimit is returned by Begin/FinishWebAuthnRegistration when
+// the account already stores MaxWebAuthnCredentialsPerUser passkeys. Its message is
+// fixed and client-safe; delete a passkey to register another.
+var ErrWebAuthnCredentialLimit = errors.New("passkey limit reached: delete a passkey before registering another")
+
+// ErrWebAuthnCredentialNameTooLong is returned when the trimmed passkey name exceeds
+// MaxWebAuthnCredentialNameRunes runes.
+var ErrWebAuthnCredentialNameTooLong = errors.New("passkey name is too long")
 
 // ErrWebAuthnLoginNotEvaluated is wrapped by FinishWebAuthnLogin when a storage
 // lookup the assertion check depends on fails before any verdict is reached:
@@ -228,12 +251,34 @@ func (c *KeyorixCore) storeWebAuthnSessionHoldingLoginSlot(ctx context.Context, 
 	return token, nil
 }
 
+// checkWebAuthnCredentialRoom refuses with ErrWebAuthnCredentialLimit when the
+// account already stores MaxWebAuthnCredentialsPerUser passkeys (disabled rows
+// included: only a delete frees a slot). db is c.storage for the cheap early check
+// (Begin, and Finish before re-auth) and the transaction handle for the
+// authoritative check inside Finish. A failed count is a storage read fault, never
+// a silent pass.
+func checkWebAuthnCredentialRoom(ctx context.Context, db storage.Storage, userID uint) error {
+	n, err := db.CountWebAuthnCredentials(ctx, userID)
+	if err != nil {
+		return &storageReadFault{cause: err}
+	}
+	if n >= MaxWebAuthnCredentialsPerUser {
+		return ErrWebAuthnCredentialLimit
+	}
+	return nil
+}
+
 // BeginWebAuthnRegistration starts enrolment of a new passkey for the caller. It
 // returns the publicKey creation options (JSON, for navigator.credentials.create)
 // and an opaque session token to echo back at FinishWebAuthnRegistration.
 func (c *KeyorixCore) BeginWebAuthnRegistration(ctx context.Context, userID uint) (json.RawMessage, string, error) {
 	if c.webauthnRP == nil {
 		return nil, "", ErrWebAuthnDisabled
+	}
+	// Refuse a full account before the ceremony (#5670); Finish re-checks inside
+	// the insert transaction, this is only the early, cheap refusal.
+	if err := checkWebAuthnCredentialRoom(ctx, c.storage, userID); err != nil {
+		return nil, "", err
 	}
 	wu, err := c.loadWebAuthnUser(ctx, userID)
 	if err != nil {
@@ -269,10 +314,22 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 	if c.webauthnRP == nil {
 		return nil, ErrWebAuthnDisabled
 	}
+	// The label is trimmed and bounded in runes, refused (never truncated) above
+	// the bound (#5670). Pure validation: it spends no ceremony and no re-auth proof.
+	name = strings.TrimSpace(name)
+	if utf8.RuneCountInString(name) > MaxWebAuthnCredentialNameRunes {
+		return nil, ErrWebAuthnCredentialNameTooLong
+	}
 	user, err := c.storage.GetUser(ctx, userID)
 	if err != nil {
 		// A read fault is ErrStorageReadUnavailable (503), not "user not found".
 		return nil, classifyReadError(err, "user not found")
+	}
+	// A full account is refused before re-auth and before the ceremony row is
+	// spent, so the refusal burns neither (#5670). Not the guarantee: the
+	// authoritative check runs inside the insert transaction below.
+	if err := checkWebAuthnCredentialRoom(ctx, c.storage, userID); err != nil {
+		return nil, err
 	}
 	if err := c.requireReauth(ctx, user, codeOrPassword, "webauthn_register"); err != nil {
 		return nil, err
@@ -319,6 +376,19 @@ func (c *KeyorixCore) FinishWebAuthnRegistration(ctx context.Context, userID uin
 	// The webauthn.registered row commits with the passkey (#4718): refused, no
 	// passkey is added.
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// The cap (#5670): count-then-insert under the user's row lock. On Postgres
+		// LockUserForUpdate is SELECT ... FOR UPDATE, so two concurrent registrations
+		// of one user (even on different replicas) run one after the other and the
+		// second counts the first's committed row. On SQLite the lock is a no-op
+		// (single process); the transaction itself serialises writers (the store is
+		// opened with one connection, so a second transaction waits for the first).
+		// The same lock is what DeleteWebAuthnCredential takes.
+		if _, err := tx.LockUserForUpdate(ctx, userID); err != nil {
+			return err
+		}
+		if err := checkWebAuthnCredentialRoom(ctx, tx, userID); err != nil {
+			return err
+		}
 		if err := tx.CreateWebAuthnCredential(ctx, row); err != nil {
 			return fmt.Errorf("failed to store credential: %w", err)
 		}
