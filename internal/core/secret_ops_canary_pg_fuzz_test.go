@@ -449,7 +449,8 @@ func corePGCorpus() [][]byte {
 // PostgreSQL reaches a channel corePGCanaryAllow does not name.
 func FuzzCorePGCanaryLeak(f *testing.F) {
 	fx := newCorePGFixture(f, "")
-	f.Cleanup(i18n.ResetForTesting)
+	// No ResetForTesting cleanup: TestMain owns this package's i18n (sharing_test.go); a reset here
+	// left every later test in the binary without a localizer (#5680).
 	for _, p := range corePGCorpus() {
 		f.Add(p)
 	}
