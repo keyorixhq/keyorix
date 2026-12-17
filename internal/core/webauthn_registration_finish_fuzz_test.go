@@ -74,13 +74,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	sqlitedialect "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/sqlitetest"
 )
 
 // ---- stub relying party ----
@@ -279,8 +280,7 @@ func (w *wrWorld) bad(format string, args ...any) {
 }
 
 func newWRWorld(t testing.TB, setup byte, mut wrMutant) *wrWorld {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := sqlitetest.OpenWithDialector(t, "wrfinish_", sqlitedialect.Open, &gorm.Config{})
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{},
 		&models.MFAChallenge{}, &models.WebAuthnCredential{}, &models.WebAuthnSession{}, &models.Notification{},
 		&models.MFAStepupToken{}, &models.MFAStepUpGrant{}))
@@ -336,7 +336,11 @@ func (w *wrWorld) hooks() *storeHooks {
 		}
 	case wrMutNoExpiry:
 		h.ConsumeWebAuthnSession = func(next storage.Storage, ctx context.Context, hash string, now time.Time) (*models.WebAuthnSession, error) {
-			w.db.Model(&models.WebAuthnSession{}).Where("token_hash = ?", hash).Update("expires_at", now.Add(time.Hour).UTC())
+			var row models.WebAuthnSession
+			if w.db.Where("token_hash = ?", hash).First(&row).Error == nil {
+				row.ExpiresAt = now.Add(time.Hour).UTC()
+				w.db.Save(&row) // Save so the BeforeSave hook runs
+			}
 			return next.ConsumeWebAuthnSession(ctx, hash, now)
 		}
 	case wrMutAnySession:
