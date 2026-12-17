@@ -597,9 +597,16 @@ func (r *aeRun) judgeFailure(out string, pages []aePageView, reliable bool) {
 	for _, p := range pages {
 		events = append(events, p.events...)
 	}
-	if !reliable || r.out.failed {
-		// the delivered events have no single reading, or the writer itself cut the output
-		// short at a byte (a failed write leaves a short line by construction): skip the prefix checks
+	if reliable && r.out.failed {
+		// The writer itself cut the output at a byte, so the last line may be short by
+		// construction; everything before it must still be a clean prefix.
+		out = out[:strings.LastIndex(out, "\n")+1]
+	}
+	if reliable {
+		r.judgeResumePoint(out, events)
+	}
+	if !reliable {
+		// the delivered events have no single reading: skip the prefix checks
 	} else if r.sc.csv {
 		if out != "" {
 			r.judgeOutput(out, events, false)
@@ -620,10 +627,50 @@ func (r *aeRun) judgeFailure(out string, pages []aePageView, reliable bool) {
 			h.Violate("O5/%s: %d line(s) written for %d delivered event(s)", tag, n, len(events))
 		}
 	}
-	if len(strings.TrimSpace(out)) > 0 && !r.out.failed {
+	if len(strings.TrimSpace(r.out.String())) > 0 && !r.out.failed {
 		msg := strings.ToLower(r.cmdErr.Error())
 		if !strings.Contains(msg, "incomplete") && !strings.Contains(msg, "after-id") && !strings.Contains(msg, "partial") {
 			h.Violate("O5/incomplete-undeclared: the export failed after writing output and the error does not say it is incomplete")
+		}
+	}
+}
+
+var aeResume = regexp.MustCompile(`--after-id (\d+)`)
+
+// judgeResumePoint: resuming a failed export with --after-id C skips every event with an id
+// up to C, so each delivered event with id <= C must already be whole in the output (out
+// holds only whole lines). Otherwise following the instruction loses events for good.
+func (r *aeRun) judgeResumePoint(out string, events []json.RawMessage) {
+	m := aeResume.FindStringSubmatch(r.cmdErr.Error())
+	if m == nil {
+		return
+	}
+	c, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil || c == 0 {
+		return
+	}
+	written := map[uint64]bool{}
+	if r.sc.csv {
+		cr := csv.NewReader(strings.NewReader(out))
+		cr.FieldsPerRecord = -1
+		rows, _ := cr.ReadAll() // a malformed file is judged by judgeOutput
+		for _, row := range rows {
+			if id, err := strconv.ParseUint(row[0], 10, 64); err == nil && len(row) == 12 {
+				written[id] = true
+			}
+		}
+	} else {
+		for line := range strings.Lines(out) {
+			if e, ok := aeStrictEventOf(json.RawMessage(line)); ok {
+				written[*e.ID] = true
+			}
+		}
+	}
+	for _, ev := range events {
+		if e, ok := aeStrictEventOf(ev); ok && *e.ID <= c && !written[*e.ID] {
+			h := r.h
+			h.Violate("O5/resume-point-past-output: the error says resume with --after-id %d, but delivered event %d is not whole in the output", c, *e.ID)
+			return
 		}
 	}
 }
@@ -653,8 +700,13 @@ func aeSeeds(f *testing.F) {
 		w(scen(csvOn, aePage{n: 2, cursor: 1}), hostile.Program{Ops: []hostile.Op{{Code: 1, A: 2}}})
 		w(scen(csvOn, aePage{n: 2, cursor: 1}), hostile.Program{Ops: []hostile.Op{{Code: 1, A: 1}}})
 		w(scen(csvOn, aePage{n: 2, cursor: 1}), hostile.Program{Status: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 14}}})
+		w(aeScenario{csv: csvOn, all: true, failWrites: true, pages: aeOneEach}, hostile.Program{}) // the first byte fails: resume point must not pass buffered rows
 	}
 }
+
+// aeOneEach: three pages of one event; with a writer that fails at once, every CSV row is
+// still in the csv.Writer buffer when the cursor would advance.
+var aeOneEach = []aePage{{n: 1, cursor: 0}, {n: 1, cursor: 0}, {n: 1, cursor: 1}}
 
 func FuzzAuditExportHostileServer(f *testing.F) {
 	aeSeeds(f)
@@ -712,6 +764,7 @@ func TestAuditExportHostileFixedFindingsStayFixed(t *testing.T) {
 		{"EAUD1-csv-partial-row-on-failure #5669", aeScenario{csv: true, all: true, pages: []aePage{{n: aeBigRow, cursor: 0}, {n: aeBigRow, cursor: 0}, {n: 1, cursor: 1}}}, hostile.Program{Occ: 2, Status: 16}},
 		{"EAUD1-non-object-event-in-ndjson #5669", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0, evKind: 3}, {n: 1, cursor: 1}}}, hostile.Program{}},
 		{"EAUD1-ndjson-line-split #5669", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0, evKind: 2}, {n: 1, cursor: 1}}}, hostile.Program{}},
+		{"EAUD1-csv-resume-past-buffered-rows #5682", aeScenario{csv: true, all: true, failWrites: true, pages: aeOneEach}, hostile.Program{}},
 	}
 	for _, c := range cases {
 		t.Run(c.id, func(t *testing.T) {

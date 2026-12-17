@@ -15,6 +15,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -256,6 +258,56 @@ func TestAuditExportCSVFailureFlushesWholeRows(t *testing.T) {
 	}
 }
 
+// aeWantResume returns C from "--after-id C" in err.
+func aeWantResume(t *testing.T, err error) uint64 {
+	t.Helper()
+	m := regexp.MustCompile(`--after-id (\d+)`).FindStringSubmatch(fmt.Sprint(err))
+	if m == nil {
+		t.Fatalf("error names no resume point: %v", err)
+	}
+	c, _ := strconv.ParseUint(m[1], 10, 64)
+	return c
+}
+
+// The CSV resume point covers only rows that reached the writer: a failure while rows are
+// still in the csv.Writer buffer must not move --after-id (or the count) past them.
+func TestAuditExportCSVResumePointCoversWrittenRows(t *testing.T) {
+	t.Run("first byte fails", func(t *testing.T) {
+		w := &aeBudgetWriter{budget: 0}
+		_, _, _, err := aeExport(t, true, true, w,
+			aeReply{200, aePageJSON("1", aeEv(1, nil))},
+			aeReply{200, aePageJSON("2", aeEv(2, nil))})
+		aeWantIncomplete(t, err, "0")
+		if !strings.Contains(err.Error(), "after 0 event(s)") {
+			t.Fatalf("no event reached stdout, the count must say so: %q", err)
+		}
+	})
+	t.Run("buffer flush fails mid page", func(t *testing.T) {
+		var p1, p2 []string
+		for i := 1; i <= 10; i++ {
+			p1 = append(p1, aeEv(i, nil))
+		}
+		for i := 11; i <= 60; i++ {
+			p2 = append(p2, aeEv(i, nil))
+		}
+		w := &aeBudgetWriter{budget: 4096 + 100}
+		_, _, _, err := aeExport(t, true, true, w,
+			aeReply{200, aePageJSON("10", p1...)},
+			aeReply{200, aePageJSON("60", p2...)})
+		c := aeWantResume(t, err)
+		out := w.buf.String()
+		for id := 1; uint64(id) <= c; id++ {
+			if !strings.Contains(out, fmt.Sprintf("\n%d,2026", id)) || !strings.Contains(out, fmt.Sprintf(",req-%d\n", id)) {
+				t.Fatalf("resume with --after-id %d skips row %d, which is not whole in stdout: %q", c, id, err)
+			}
+		}
+		aeWantIncomplete(t, err, "10")
+		if !strings.Contains(err.Error(), "after 10 event(s)") {
+			t.Fatalf("the count must be the rows that reached stdout (10): %q", err)
+		}
+	})
+}
+
 // Known EAUD1-non-object-event-in-ndjson, EAUD1-ndjson-line-split (#5669).
 func TestAuditExportNDJSONOneCompactObjectPerLine(t *testing.T) {
 	pretty := aeEv(2, func(s string) string { return strings.ReplaceAll(s, `,"`, ",\n  \"") })
@@ -273,6 +325,22 @@ func TestAuditExportNDJSONOneCompactObjectPerLine(t *testing.T) {
 		}
 		if out != aeEv(1, nil)+"\n" {
 			t.Fatalf("event 1 must still be written before the failure: %q", out)
+		}
+	}
+}
+
+// A CSV event that is not a JSON object with an id (null, {} or a scalar) is refused like
+// in NDJSON, never written as a made-up row of empty columns.
+func TestAuditExportCSVRejectsNonEvent(t *testing.T) {
+	header := "id,event_time,event_type,actor,actor_type,user_id,project_id,secret_id,ip_address,success,description,request_id\n"
+	row1 := fmt.Sprintf("1,2026-06-01T10:00:00Z,secret.read,alice,user,7,3,,192.0.2.9,true,read %s,req-1\n", aeCanary)
+	for _, bad := range []string{`null`, `{}`, `7`, `"x"`, `[1]`} {
+		out, _, _, err := aeExport(t, true, false, nil, aeReply{200, aePageJSON("null", aeEv(1, nil), bad)})
+		if err == nil || !strings.Contains(err.Error(), "event 2") || !strings.Contains(err.Error(), "incomplete") {
+			t.Fatalf("non-event %s must fail naming event 2: %v (output %q)", bad, err, out)
+		}
+		if out != header+row1 {
+			t.Fatalf("only event 1 may be written before the failure of %s: %q", bad, out)
 		}
 	}
 }
