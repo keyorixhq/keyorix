@@ -206,3 +206,15 @@ finding; findings that were reclassified are in the private findings log.
     A fully parsed duplicate-key document now counts as whole, so the exchange
     is reported as `O5/transport-error-ignored` like any other; a body cut
     off mid-way is still "bad" (selftest in both directions, red proof).
+16. DEFECT-class `Config.Known` entries (widens amendment 10). A target may
+    carry a Known entry with `Class: "DEFECT"` only when all of these hold:
+    the finding is filed as a public GitHub issue; it was judged not
+    security-relevant (a security-relevant finding stays in the private
+    findings log, as above); the comment on the entry names that issue; and
+    the entry has a `RequireKnownReproduces` reproducer, so it goes red once
+    the defect is fixed. Reason: the audit-export target
+    (`FuzzAuditExportHostileServer`) found client defects in how evidence is
+    written (#5666, #5667, #5668). They are public, non-security issues, and
+    without a Known entry the fuzzer would stop at its first hit. The entry
+    keeps the finding visible (`HOSTILE-KNOWN[<id>]` on every hit) and
+    traceable to its issue.
