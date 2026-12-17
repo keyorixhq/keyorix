@@ -84,14 +84,16 @@ func rotationProgram(in []byte, scenarios int) (int, hostile.Program) {
 // oversized list (hundreds of megabytes handled entry by entry) and a gzip bomb (the SDK's
 // inflate). On a loaded or -race runner the call hits the deadline before the allocation
 // reaches the O4 limit and the finding stops reproducing. Every other program keeps the
-// default, so a real hang is still caught fast.
+// default, so a real hang is still caught fast. The largest oversized list drives the GCP
+// executor through ~60000 backend requests (about 7 s on a laptop, 45 s on the coverage
+// runner), so it gets a longer deadline than the gzip bomb.
 func rotationCallTimeout(p hostile.Program) time.Duration {
 	if p.Enc == 2 {
 		return 30 * time.Second
 	}
 	for _, o := range p.Ops {
 		if o.Code%15 == 7 { // oversized list / object (hostile.applyOp)
-			return 30 * time.Second
+			return 120 * time.Second
 		}
 	}
 	return 0
