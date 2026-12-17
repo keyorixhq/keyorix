@@ -18,7 +18,7 @@ package cmd
 //	O5/incomplete-undeclared  a failure after events were written must say the export is incomplete
 //	O5/partial-row-on-failure the CSV left behind by a failure ends on a whole row
 //	O8/cursor-not-advancing the CLI never asks for an after_id that is not above the previous one
-//	O8 (ceiling)            requests per command are bounded by the scripted page count
+//	O8 (ceiling)            requests per command are bounded by the scripted page count + 1
 //	O7                      no error text repeats an event field value (canary in descriptions)
 //	O6                      a pristine, well-formed scenario succeeds with exact output
 //
@@ -153,7 +153,9 @@ func aeEncode(s aeScenario) []byte {
 }
 
 // aeCursor: 0 advance (id of the last event, null on an empty page), 1 null,
-// 2 the same constant on every page, 3 a value below the previous cursor,
+// 2 the same constant on every page, 3 a value below the previous page's cursor
+// (the previous page's ids are (idx-1)*1000+1.., so (idx-1)*1000 is below it; page 0 has no
+// previous page, 1 advances there),
 // 4 zero, 5 a value above the int range (max uint64).
 func aeCursor(p aePage, idx int, lastID int) string {
 	switch p.cursor {
@@ -165,7 +167,7 @@ func aeCursor(p aePage, idx int, lastID int) string {
 	case 2:
 		return "777"
 	case 3:
-		return strconv.Itoa(max(1, 500-idx))
+		return strconv.Itoa(max(1, (idx-1)*1000))
 	case 4:
 		return "0"
 	case 5:
@@ -318,7 +320,10 @@ func runAuditExportHostile(t testing.TB, sc aeScenario, p hostile.Program, known
 	}
 	ceiling := 2 // the version-skew preamble counts as one request
 	if sc.all {
-		ceiling = len(sc.pages) + 1
+		// one request per scripted page, plus one: when the last scripted page carries a
+		// cursor the server repeats it, and a correct client needs that extra request to
+		// learn that the cursor did not advance (the fix of #5667 stops right there).
+		ceiling = len(sc.pages) + 2
 	}
 	r.h = hostile.New(hostile.Config{
 		Routes: []hostile.Route{{
@@ -575,8 +580,9 @@ func (r *aeRun) judgeFailure(out string, pages []aePageView, reliable bool) {
 	for _, p := range pages {
 		events = append(events, p.events...)
 	}
-	if !reliable {
-		// the delivered events have no single reading: skip the prefix checks
+	if !reliable || r.out.failed {
+		// the delivered events have no single reading, or the writer itself cut the output
+		// short at a byte (a failed write leaves a short line by construction): skip the prefix checks
 	} else if r.sc.csv {
 		if out != "" {
 			r.judgeOutput(out, events, false)
@@ -656,70 +662,39 @@ func TestAuditExportHostilePristine(t *testing.T) {
 	}
 }
 
-// aeKnown lists the triaged, still-open findings (see the report EAUD1-REPORT and the
-// reproducers in TestAuditExportHostileKnownFindingsReproduce). Each is as narrow as its
-// violation text allows; the fuzzer keeps exploring past them.
-func aeKnown(sc aeScenario) []hostile.Known {
-	hasOverflow := false
-	for _, p := range sc.pages {
-		if p.cursor == 5 {
-			hasOverflow = true
-		}
-	}
-	return []hostile.Known{
-		{ID: "EAUD1-csv-row-dropped", Class: "DEFECT", Prefix: "O5/csv-row-dropped"},
-		{ID: "EAUD1-cursor-not-advancing", Class: "DEFECT", Prefix: "O8/cursor-not-advancing", When: func(*hostile.Harness) bool { return !hasOverflow }},
-		{ID: "EAUD1-cursor-not-advancing-retries", Class: "DEFECT", Prefix: "O8 UNBOUNDED-RETRIES"},
-		{ID: "EAUD1-cursor-overflow-negative-after-id", Class: "HARDENING", Prefix: "O8/cursor-not-advancing", When: func(*hostile.Harness) bool { return hasOverflow }},
-		{ID: "EAUD1-page-without-data-accepted", Class: "DEFECT", Prefix: "O5/invalid-body-accepted"},
-		{ID: "EAUD1-write-error-ignored", Class: "DEFECT", Prefix: "O5/output-write-error-ignored"},
-		{ID: "EAUD1-failure-not-marked-incomplete", Class: "HARDENING", Prefix: "O5/incomplete-undeclared"},
-		{ID: "EAUD1-csv-partial-row-on-failure", Class: "HARDENING", Prefix: "O5/partial-row-on-failure"},
-		{ID: "EAUD1-non-object-event-in-ndjson", Class: "HARDENING", Prefix: "O5/invalid-event-accepted"},
-		{ID: "EAUD1-ndjson-line-split", Class: "HARDENING", Prefix: "O5/ndjson-line-split"},
-	}
-}
+// aeKnown lists the triaged, still-open findings. It is empty: the ten findings of the
+// first run (#5666, #5667, #5668, #5669) were fixed and their reproducers live on as
+// TestAuditExportHostileFixedFindingsStayFixed. A new class of finding is added here with a
+// reproducer and an issue number, never silently.
+func aeKnown(aeScenario) []hostile.Known { return nil }
 
-// TestAuditExportHostileKnownFindingsReproduce replays every Known entry's scenario with
-// no Known list and requires the violation: it goes red when a finding is fixed (delete the
-// entry, keep the scenario as a regression seed).
-func TestAuditExportHostileKnownFindingsReproduce(t *testing.T) {
+// TestAuditExportHostileFixedFindingsStayFixed replays the scenario of every finding the
+// first run reported, with no Known list, and requires zero violations: the former
+// TestAuditExportHostileKnownFindingsReproduce, turned around once the findings were fixed.
+func TestAuditExportHostileFixedFindingsStayFixed(t *testing.T) {
 	two := []aePage{{n: 2, cursor: 0}, {n: 1, cursor: 1}}
 	cases := []struct {
 		id string
 		sc aeScenario
 		p  hostile.Program
 	}{
-		{"EAUD1-csv-row-dropped", aeScenario{csv: true, all: true, pages: []aePage{{n: 3, cursor: 0, evKind: 1}, {n: 1, cursor: 1}}}, hostile.Program{}},
-		{"EAUD1-cursor-not-advancing", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 2}, {n: 2, cursor: 2}}}, hostile.Program{}},
-		{"EAUD1-cursor-not-advancing-retries", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 2}, {n: 2, cursor: 2}}}, hostile.Program{}},
-		{"EAUD1-cursor-overflow-negative-after-id", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 5}, {n: 1, cursor: 1}}}, hostile.Program{}},
-		{"EAUD1-page-without-data-accepted", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 1}}}, hostile.Program{Ops: []hostile.Op{{Code: 1, A: 2}}}},
-		{"EAUD1-write-error-ignored", aeScenario{all: true, failWrites: true, failAfter: 40, pages: two}, hostile.Program{}},
-		{"EAUD1-failure-not-marked-incomplete", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0}, {n: 1, cursor: 1}}}, hostile.Program{Occ: 2, Status: 16}},
-		{"EAUD1-csv-partial-row-on-failure", aeScenario{csv: true, all: true, pages: []aePage{{n: aeBigRow, cursor: 0}, {n: aeBigRow, cursor: 0}, {n: 1, cursor: 1}}}, hostile.Program{Occ: 2, Status: 16}},
-		{"EAUD1-non-object-event-in-ndjson", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0, evKind: 3}, {n: 1, cursor: 1}}}, hostile.Program{}},
-		{"EAUD1-ndjson-line-split", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0, evKind: 2}, {n: 1, cursor: 1}}}, hostile.Program{}},
-	}
-	byID := map[string]hostile.Known{}
-	for _, k := range aeKnown(aeScenario{}) {
-		byID[k.ID] = k
-	}
-	for _, k := range aeKnown(aeScenario{pages: []aePage{{cursor: 5}}}) {
-		if k.ID == "EAUD1-cursor-overflow-negative-after-id" {
-			byID[k.ID] = k
-		}
+		{"EAUD1-csv-row-dropped #5666", aeScenario{csv: true, all: true, pages: []aePage{{n: 3, cursor: 0, evKind: 1}, {n: 1, cursor: 1}}}, hostile.Program{}},
+		{"EAUD1-cursor-not-advancing #5667", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 2}, {n: 2, cursor: 2}}}, hostile.Program{}},
+		{"EAUD1-cursor-overflow-negative-after-id #5667", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 5}, {n: 1, cursor: 1}}}, hostile.Program{}},
+		{"EAUD1-page-without-data-accepted #5668", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 1}}}, hostile.Program{Ops: []hostile.Op{{Code: 1, A: 2}}}},
+		{"EAUD1-write-error-ignored #5668", aeScenario{all: true, failWrites: true, failAfter: 40, pages: two}, hostile.Program{}},
+		{"EAUD1-failure-not-marked-incomplete #5669", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0}, {n: 1, cursor: 1}}}, hostile.Program{Occ: 2, Status: 16}},
+		{"EAUD1-csv-partial-row-on-failure #5669", aeScenario{csv: true, all: true, pages: []aePage{{n: aeBigRow, cursor: 0}, {n: aeBigRow, cursor: 0}, {n: 1, cursor: 1}}}, hostile.Program{Occ: 2, Status: 16}},
+		{"EAUD1-non-object-event-in-ndjson #5669", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0, evKind: 3}, {n: 1, cursor: 1}}}, hostile.Program{}},
+		{"EAUD1-ndjson-line-split #5669", aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0, evKind: 2}, {n: 1, cursor: 1}}}, hostile.Program{}},
 	}
 	for _, c := range cases {
 		t.Run(c.id, func(t *testing.T) {
-			k, ok := byID[c.id]
-			if !ok {
-				t.Fatalf("no Known entry %s", c.id)
-			}
-			k.Repro = c.p
-			r := runAuditExportHostile(t, c.sc, c.p, nil)
+			r := runAuditExportHostile(t, c.sc, c.p, aeKnown(c.sc))
 			defer r.h.Close()
-			hostile.RequireKnownReproduces(t, k, r.h)
+			if vs := r.h.Evaluate(); len(vs) != 0 {
+				t.Fatalf("fixed finding is back: %v", vs)
+			}
 		})
 	}
 }

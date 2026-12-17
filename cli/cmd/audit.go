@@ -5,10 +5,13 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -319,9 +322,9 @@ func init() {
 }
 
 type exportPage struct {
-	Events     []json.RawMessage `json:"events"`
-	Count      int               `json:"count"`
-	NextCursor *uint             `json:"next_cursor"`
+	Events     *[]json.RawMessage `json:"events"` // pointer: a missing or null array is an error, not an empty export
+	Count      int                `json:"count"`
+	NextCursor *uint              `json:"next_cursor"`
 }
 
 type csvEventRow struct {
@@ -364,20 +367,46 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	out := cmd.OutOrStdout()
 	var cw *csv.Writer
 	if auditExportCSV {
-		cw = csv.NewWriter(cmd.OutOrStdout())
-		_ = cw.Write([]string{
+		cw = csv.NewWriter(out)
+	}
+	// The CSV header is written with the first row (or at the end of an empty export), so
+	// a command that fails before any event arrives leaves stdout untouched.
+	headerDone := false
+	writeHeader := func() error {
+		if cw == nil || headerDone {
+			return nil
+		}
+		headerDone = true
+		return cw.Write([]string{
 			"id", "event_time", "event_type", "actor", "actor_type",
 			"user_id", "project_id", "secret_id", "ip_address", "success", "description",
 			"request_id",
 		})
 	}
 
-	after := auditExportAfterID
-	total := 0
+	after := auditExportAfterID // cursor of the last page written completely (the resume point)
+	total := 0                  // events written to stdout
+	touched := false            // output was written or attempted, or an event was refused: the export is partial
+	// fail returns err; once output exists it also flushes the CSV buffer (no half row is
+	// left behind) and says the export is incomplete and where to resume.
+	fail := func(err error) error {
+		if total == 0 && !touched {
+			return err
+		}
+		if cw != nil {
+			cw.Flush()
+		}
+		return incompleteExportError(err, total, after)
+	}
+
 	var lastCursor *uint
 	for {
+		if after > math.MaxInt {
+			return fail(fmt.Errorf("cursor %d is above the supported range", after))
+		}
 		limit := auditExportLimit
 		params := &apiclient.ExportAuditLogsParams{Limit: &limit, Since: sinceTime}
 		if after > 0 {
@@ -386,41 +415,77 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		}
 		resp, err := client.ExportAuditLogsWithResponse(ctx, params)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		if resp.StatusCode() != 200 {
-			return apiError("export audit logs", resp.StatusCode(), resp.Body)
+			return fail(apiError("export audit logs", resp.StatusCode(), resp.Body))
 		}
 		page, err := decodeData[exportPage](resp.Body)
 		if err != nil {
-			return err
+			return fail(err)
 		}
-		for _, e := range page.Events {
+		if page.Events == nil {
+			return fail(errors.New("export reply has no data.events array"))
+		}
+		for i, e := range *page.Events {
+			pos := total + 1 // 1-based position of this event in the export
 			if cw != nil {
 				var row csvEventRow
 				if err := json.Unmarshal(e, &row); err != nil {
-					continue
+					touched = true
+					// Never name field values: only the position of the event.
+					return fail(fmt.Errorf("event %d (page entry %d) cannot be decoded into the CSV columns", pos, i+1))
 				}
-				_ = cw.Write([]string{
+				touched = true
+				if err := writeHeader(); err != nil {
+					return fail(fmt.Errorf("write CSV output: %w", err))
+				}
+				if err := cw.Write([]string{
 					strconv.FormatUint(uint64(row.ID), 10), cliout.CSVSafe(row.Timestamp), cliout.CSVSafe(row.EventType),
 					cliout.CSVSafe(row.Actor), cliout.CSVSafe(row.ActorType), uintPtrStr(row.UserID), uintPtrStr(row.ProjectID),
 					uintPtrStr(row.SecretID), cliout.CSVSafe(row.IPAddress), strconv.FormatBool(row.Success), cliout.CSVSafe(row.Description),
 					cliout.CSVSafe(row.RequestID),
-				})
-				continue
+				}); err != nil {
+					return fail(fmt.Errorf("write CSV output: %w", err))
+				}
+			} else {
+				// NDJSON: one compact JSON object per line. A server event with embedded
+				// newlines would otherwise split the line; a non-object is not an event.
+				var line bytes.Buffer
+				if err := json.Compact(&line, e); err != nil || line.Len() == 0 || line.Bytes()[0] != '{' {
+					touched = true
+					return fail(fmt.Errorf("event %d (page entry %d) is not a JSON object", pos, i+1))
+				}
+				line.WriteByte('\n')
+				touched = true
+				if _, err := out.Write(line.Bytes()); err != nil {
+					return fail(fmt.Errorf("write output: %w", err))
+				}
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(e))
+			total++
 		}
-		total += len(page.Events)
 		lastCursor = page.NextCursor
 
-		if !auditExportAll || page.NextCursor == nil || len(page.Events) == 0 {
+		if !auditExportAll || page.NextCursor == nil || len(*page.Events) == 0 {
 			break
 		}
-		after = *page.NextCursor
+		next := *page.NextCursor
+		if next <= after {
+			return fail(fmt.Errorf("server cursor did not advance (next_cursor %d, previous %d)", next, after))
+		}
+		if next > math.MaxInt {
+			return fail(fmt.Errorf("server cursor %d is above the supported range", next))
+		}
+		after = next
+	}
+	if err := writeHeader(); err != nil {
+		return fail(fmt.Errorf("write CSV output: %w", err))
 	}
 	if cw != nil {
 		cw.Flush()
+		if err := cw.Error(); err != nil {
+			return fail(fmt.Errorf("write CSV output: %w", err))
+		}
 	}
 
 	if lastCursor != nil {
@@ -429,6 +494,18 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "exported %d event(s); caught up\n", total)
 	}
 	return nil
+}
+
+// incompleteExportError says an export that already wrote events did not finish, and
+// which --after-id restarts it from the last page written completely (events of the page
+// that was being written may be exported again). The exit code of err is kept.
+func incompleteExportError(err error, total int, resume uint) error {
+	wrapped := fmt.Errorf("%w; export incomplete after %d event(s); resume with --after-id %d", err, total, resume)
+	var ee *exitError
+	if errors.As(err, &ee) {
+		return withExitCode(ee.code, wrapped)
+	}
+	return wrapped
 }
 
 // ── audit checkpoint ─────────────────────────────────────────────────────────
