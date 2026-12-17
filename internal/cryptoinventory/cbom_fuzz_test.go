@@ -366,7 +366,12 @@ func checkDoc(inv Inventory, raw []byte) string {
 		case cp.Related != nil:
 			ref = cp.Related.AlgorithmRef
 		case cp.Cert != nil && a.Certificate != nil:
-			ref = algoRef(a) // carried as a property for certificates
+			// The key algorithm is carried as a property for certificates.
+			for _, p := range cs[0].Props {
+				if p.Name == "keyorix:key-algorithm-ref" {
+					ref = p.Value
+				}
+			}
 			if cp.Cert.SigRef != "" {
 				sr := coerce(cp.Cert.SigRef)
 				t := byRef[sr]

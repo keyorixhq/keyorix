@@ -126,30 +126,120 @@ func (inv Inventory) CBOM(opts CBOMOptions) ([]byte, error) {
 		Components: []cdxComponent{},
 	}
 
-	algos := map[string]cdxComponent{}
+	// Every asset's algorithm reference must resolve to a component that describes
+	// THAT asset (#5675). Components are keyed by name slug plus everything the
+	// component renders; assets that agree share one component, assets that only
+	// share a slug get their own, disambiguated by suffix.
+	var algoRes, sigRes algoResolver
 	for _, a := range inv.Assets {
-		ref := algoRef(a)
-		if _, ok := algos[ref]; !ok {
-			algos[ref] = algorithmComponent(a, ref)
+		algoRes.add(algoRef(a), algorithmComponent(a, ""))
+		if a.Certificate != nil && a.Certificate.SignatureAlgorithm != "" {
+			sigRes.add(sigAlgoRef(a.Certificate.SignatureAlgorithm), signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, ""))
 		}
+	}
+	taken := map[string]bool{}
+	algoRes.assign(taken)
+	sigRes.assign(taken)
+	for _, a := range inv.Assets {
+		ref := algoRes.ref(algoRef(a), algorithmComponent(a, ""))
 		sigRef := ""
 		if a.Certificate != nil && a.Certificate.SignatureAlgorithm != "" {
-			sigRef = sigAlgoRef(a.Certificate.SignatureAlgorithm)
-			if _, ok := algos[sigRef]; !ok {
-				algos[sigRef] = signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, sigRef)
-			}
+			sigRef = sigRes.ref(sigAlgoRef(a.Certificate.SignatureAlgorithm), signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, ""))
 		}
 		bom.Components = append(bom.Components, assetComponent(a, ref, sigRef))
 	}
-	refs := make([]string, 0, len(algos))
-	for r := range algos {
-		refs = append(refs, r)
+	bom.Components = append(bom.Components, algoRes.components()...)
+	bom.Components = append(bom.Components, sigRes.components()...)
+	return json.MarshalIndent(bom, "", "  ")
+}
+
+// algoResolver maps (slug, rendered component) pairs to unique bom-refs. The
+// variant of a slug that sorts first by content keeps the plain slug (so the
+// common single-variant case is unchanged); further variants get "-2", "-3", ...
+// Assignment depends on content only, never on asset order.
+type algoResolver struct {
+	variants map[string]map[string]cdxComponent // slug -> content key -> component (ref blank)
+	refs     map[string]string                  // slug + "\x00" + content key -> bom-ref
+}
+
+func variantKey(c cdxComponent) string {
+	b, _ := json.Marshal(c) // ref is blank: the key is the content
+	return string(b)
+}
+
+func (r *algoResolver) add(slug string, c cdxComponent) {
+	if r.variants == nil {
+		r.variants = map[string]map[string]cdxComponent{}
+	}
+	if r.variants[slug] == nil {
+		r.variants[slug] = map[string]cdxComponent{}
+	}
+	r.variants[slug][variantKey(c)] = c
+}
+
+func (r *algoResolver) sortedSlugs() []string {
+	slugs := make([]string, 0, len(r.variants))
+	for s := range r.variants {
+		slugs = append(slugs, s)
+	}
+	sort.Strings(slugs)
+	return slugs
+}
+
+func sortedKeys(m map[string]cdxComponent) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// assign hands out the refs; taken accumulates every ref already in use, so a
+// suffixed ref never collides with another algorithm's natural slug.
+func (r *algoResolver) assign(taken map[string]bool) {
+	r.refs = map[string]string{}
+	for _, s := range r.sortedSlugs() { // pass 1: plain slugs
+		taken[s] = true
+		r.refs[s+"\x00"+sortedKeys(r.variants[s])[0]] = s
+	}
+	for _, s := range r.sortedSlugs() { // pass 2: suffixes
+		for i, k := range sortedKeys(r.variants[s])[1:] {
+			n := i + 2
+			for taken[fmt.Sprintf("%s-%d", s, n)] {
+				n++
+			}
+			ref := fmt.Sprintf("%s-%d", s, n)
+			taken[ref] = true
+			r.refs[s+"\x00"+k] = ref
+		}
+	}
+}
+
+func (r *algoResolver) ref(slug string, c cdxComponent) string {
+	return r.refs[slug+"\x00"+variantKey(c)]
+}
+
+// components returns the algorithm components in ref order.
+func (r *algoResolver) components() []cdxComponent {
+	byRef := map[string]cdxComponent{}
+	for s, vs := range r.variants {
+		for k, c := range vs {
+			ref := r.refs[s+"\x00"+k]
+			c.BomRef = ref
+			byRef[ref] = c
+		}
+	}
+	refs := make([]string, 0, len(byRef))
+	for ref := range byRef {
+		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
-	for _, r := range refs {
-		bom.Components = append(bom.Components, algos[r])
+	out := make([]cdxComponent, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, byRef[ref])
 	}
-	return json.MarshalIndent(bom, "", "  ")
+	return out
 }
 
 // sigAlgoRef is the bom-ref of the algorithm a certificate was signed with. It has
