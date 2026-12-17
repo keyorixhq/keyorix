@@ -48,7 +48,8 @@ var vaultCmd = &cobra.Command{
     --server https://keyorix.example.com --project 7 --environment 3
 
 Defaults to a dry run: prints the mapping plan (source path -> Keyorix secret
-name, and create/update/skip/conflict for each) without writing anything.
+name, and create/update/skip/conflict for each) without writing anything. A dry
+run that found errors ends with "N errors, nothing written" and exits non-zero.
 Pass --apply to execute it. Before printing the plan (and again before
 executing it), the Keyorix token is checked: valid, not revoked, not
 expiring within the next hour, and scoped to write in the target
@@ -205,6 +206,13 @@ func runVault(cmd *cobra.Command, _ []string) error {
 			}
 		}
 		printSummary(items, nil)
+		// A dry run that found errors must not look like a clean one to a script chaining it
+		// with --apply (`migrate ... && migrate ... --apply`): exit non-zero, and end the output
+		// on the count so a person reading only the last line sees it too.
+		if n := report.Summary(items)[plan.Error]; n > 0 {
+			_, _ = fmt.Fprintf(os.Stdout, "\n%s\n", dryRunErrorsLine(n))
+			return fmt.Errorf("dry run found %s; fix them and run again before --apply", countNoun(n, "error"))
+		}
 		_, _ = fmt.Fprintln(os.Stdout, "\nDry run only — pass --apply to execute this plan.")
 		return nil
 	}
@@ -232,6 +240,18 @@ func runVault(cmd *cobra.Command, _ []string) error {
 	}
 	printSummary(items, allResults)
 	return nil
+}
+
+// dryRunErrorsLine is the last line of a dry run that found n errors.
+func dryRunErrorsLine(n int) string {
+	return countNoun(n, "error") + ", nothing written"
+}
+
+func countNoun(n int, noun string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", noun)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 func printSummary(items []plan.Item, results []plan.Result) {
