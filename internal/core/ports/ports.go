@@ -115,6 +115,21 @@ type GeneratingRotationExecutor interface {
 	GenerateUpstream(ctx context.Context, ref string) (string, error)
 }
 
+// CommitAwareGenerator is a GeneratingRotationExecutor that hands the new value to the
+// caller for durable storage BEFORE it deletes any prior credential (#5617). Optional:
+// core type-asserts for it and falls back to GenerateUpstream when a backend lacks it.
+//
+// GenerateUpstreamCommit creates the new credential and calls commit(newValue) once.
+// Only when commit returns nil may it delete the prior credential(s). When commit
+// returns an error it deletes ONLY the credential it created in this call, never a
+// prior one, and returns an error wrapping commit's error. A *RotationPartialError
+// returned after a nil commit means the value is ALREADY stored: the caller must not
+// store it again.
+type CommitAwareGenerator interface {
+	GeneratingRotationExecutor
+	GenerateUpstreamCommit(ctx context.Context, ref string, commit func(value string) error) error
+}
+
 // RotationExecutorResolver resolves a configured rotation backend by name.
 // Mirrors internal/rotation.Manager (a concrete type, not aliased — only the
 // element types it returns are), the only methods internal/core calls on it
