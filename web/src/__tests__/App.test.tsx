@@ -52,6 +52,8 @@ vi.mock('../pages/integrations/KeyorixConnectPage', () => ({
     KeyorixConnectPage: () => <div>Keyorix Connect</div>,
 }));
 vi.mock('../pages/integrations/SdksPage', () => ({ SdksPage: () => <div>SDKs & CLI</div> }));
+vi.mock('../pages/integrations/McpPage', () => ({ McpPage: () => <div>MCP Page</div> }));
+vi.mock('../pages/integrations/KubernetesPage', () => ({ KubernetesPage: () => <div>Kubernetes Page</div> }));
 vi.mock('../pages/roadmap/RoadmapPage', () => ({ RoadmapPage: () => <div>Roadmap</div> }));
 
 // ── Layout: real guards + stub Layout ────────────────────────────────────────
@@ -156,6 +158,8 @@ describe('App', () => {
             ['/profile', 'Profile Page'],
             ['/audit', 'Audit Log'],
             ['/integrations/sdks', 'SDKs & CLI'],
+            ['/integrations/mcp', 'MCP Page'],
+            ['/integrations/kubernetes', 'Kubernetes Page'],
             ['/secrets/rotation', 'Rotation Policies'],
             ['/secrets/expiry', 'Secret Expiry'],
             ['/secrets/health', 'Secrets Health'],
