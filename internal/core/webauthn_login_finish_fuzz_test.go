@@ -225,21 +225,41 @@ var (
 	ewaExec   atomic.Int64
 )
 
+// ewaTables: every table of the world. ewaNewWorld empties all of them, so rows
+// never pile up across inputs (a growing shared database made each input slower
+// than the last and wasted most of a long fuzz run).
+var ewaTables = []any{&models.User{}, &models.Session{}, &models.AuditEvent{},
+	&models.MFAChallenge{}, &models.WebAuthnCredential{}, &models.WebAuthnSession{}, &models.Notification{},
+	&models.MFAStepupToken{}, &models.MFAStepUpGrant{},
+	&models.Role{}, &models.Permission{}, &models.UserRole{}, &models.RolePermission{}}
+
 func ewaDatabase() *gorm.DB {
 	ewaDBOnce.Do(func() {
 		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 		if err != nil {
 			panic(err)
 		}
-		if err := db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{},
-			&models.MFAChallenge{}, &models.WebAuthnCredential{}, &models.WebAuthnSession{}, &models.Notification{},
-			&models.MFAStepupToken{}, &models.MFAStepUpGrant{},
-			&models.Role{}, &models.Permission{}, &models.UserRole{}, &models.RolePermission{}); err != nil {
+		sqlDB, err := db.DB()
+		if err != nil {
+			panic(err)
+		}
+		sqlDB.SetMaxOpenConns(1) // ":memory:" is per connection
+		if err := db.AutoMigrate(ewaTables...); err != nil {
 			panic(err)
 		}
 		ewaDB = db
 	})
 	return ewaDB
+}
+
+// ewaReset deletes every row of the world (hard delete: users are soft-deleted
+// by default).
+func ewaReset(db *gorm.DB) {
+	for _, m := range ewaTables {
+		if err := db.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(m).Error; err != nil {
+			panic(err)
+		}
+	}
 }
 
 type ewaCredM struct {
@@ -298,6 +318,7 @@ func ewaBlocked(state string) bool {
 
 func ewaNewWorld(startCounter [3]uint32) *ewaWorld {
 	db := ewaDatabase()
+	ewaReset(db)
 	n := ewaExec.Add(1)
 	base := uint(n)*10 + 1000
 	w := &ewaWorld{db: db, rp: &ewaRP{}, sessN: map[uint]int{},
