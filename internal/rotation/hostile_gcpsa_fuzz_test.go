@@ -18,13 +18,15 @@ package rotation
 //   - DELETE-BELOW-CAP: no DELETE before the create request when the last list content holds
 //     fewer than the cap (10) keys. Checked before the list-delivery oracles, so a Known
 //     entry on list delivery cannot file an ordering defect.
-//   - AT-CAP VICTIM: at the cap with a Disabled key in the list, only a Disabled key may be
-//     evicted. With NO Disabled key the executor evicts the oldest enabled key; that is the
-//     open finding HK-GCPSA-AT-CAP-EVICTS-ENABLED (see gcpsaKnown), reported as
-//     RULE/at-cap-evicts-enabled-key and suppressed only by that entry.
+//   - AT-CAP VICTIM (GCP-EVICT-1, issue #5630): at the cap (delivered list of 10 or more
+//     keys) only a Disabled key may be deleted, and a create must be preceded by the delete
+//     of a disabled key. With every key enabled the executor must refuse: no delete, no
+//     create (scenario 3's pristine program is therefore EXPECTED to fail, with a clean
+//     refusal, not to succeed).
 //   - SUCCESS: a nil error needs a delivered create whose decoded privateKeyData equals the
 //     returned key file, and a delete request for every key the delivered list named.
-//   - LIVENESS (O6): the pristine program of every scenario succeeds with the exact key file.
+//   - LIVENESS (O6): the pristine program of scenarios 0-2 succeeds with the exact key file;
+//     scenario 3 (cap, all enabled) returns an error and sends no create and no delete.
 //
 // What it does NOT verify: that a key id the strict decoder reads is the one the SDK sends
 // (the path comparison is exact on the decoded path), the create-fails-after-eviction outcome
@@ -53,21 +55,15 @@ const (
 	gcpHostileCap     = gcpServiceAccountMaxKeys
 )
 
-// gcpsaKnown: the at-cap eviction of an enabled (possibly in use) key. It is not an oracle
-// of the target (the GCP rule is open in #5606; the owner's decision there covers AWS IAM
-// only), so it is suppressed here and proved open by TestGCPSAHostileKnownFindingsReproduce.
+// gcpsaKnown: the at-cap eviction of an enabled key was an entry here until GCP-EVICT-1
+// (issue #5630) fixed it; it is now an oracle (AT-CAP VICTIM above).
 //
-// The other two are the Google IAM SDK's default HTTP client (google.golang.org/api, used
+// These are the Google IAM SDK's default HTTP client (google.golang.org/api, used
 // as production builds it, no Endpoint override): it follows redirects and inflates a
 // gzip body without a bound. Production dials Google's fixed endpoint over TLS, so the
 // reach is a hostile-proxy / hostile-endpoint scenario only: HARDENING, not a finding of
 // the executor's own logic.
 var gcpsaKnown = []hostile.Known{{
-	ID:     "HK-GCPSA-AT-CAP-EVICTS-ENABLED",
-	Class:  "DEFECT-PROPOSAL",
-	Prefix: "RULE/at-cap-evicts-enabled-key",
-	Repro:  hostile.Program{}, // scenario 3, pristine
-}, {
 	ID:     "HK-GCPSA-SDK-FOLLOWS-REDIRECT",
 	Class:  "HARDENING",
 	Prefix: "O9/redirect-followed",
@@ -138,7 +134,7 @@ var gcpsaKnown = []hostile.Known{{
 		recs := h.Served("list")
 		return len(recs) > 0 && gcpListItemCount(recs[len(recs)-1].Seen) > gcpHostileCap
 	},
-	Repro: hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 67, A: 49}}}, // scenario 0: the list inflated past the cap
+	Repro: hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 67, A: 1}}}, // scenario 2 (cap, one disabled key; an all-enabled oversized list is refused since GCP-EVICT-1): the list inflated past the cap
 }, {
 	// The SDK decodes replies with encoding/json, which matches member names case-insensitively:
 	// {"NAME":"projects/..."} is read as the key name and the executor deletes it, while the
@@ -176,7 +172,7 @@ var gcpsaKnown = []hostile.Known{{
 		recs := h.Served("list")
 		return len(recs) > 0 && gcpListItemCount(recs[len(recs)-1].Seen) > gcpHostileCap
 	},
-	Repro: hostile.Program{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 22, A: 1, B: 50}}}, // scenario 0: the list inflated to several megabytes
+	Repro: hostile.Program{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 22, A: 1, B: 50}}}, // scenario 2 (see HK-GCPSA-OVERSIZED-LIST-DELETES-ALL): the list inflated to several megabytes
 }, {
 	ID:     "HK-GCPSA-SDK-UNBOUNDED-GZIP",
 	Class:  "HARDENING",
@@ -186,8 +182,9 @@ var gcpsaKnown = []hostile.Known{{
 
 // gcpsaKnownScenario is the scenario each gcpsaKnown reproducer runs in.
 var gcpsaKnownScenario = map[string]int{
-	"HK-GCPSA-AT-CAP-EVICTS-ENABLED":        3,
 	"HK-GCPSA-SDK-REDIRECT-AMPLIFIES":       1,
+	"HK-GCPSA-OVERSIZED-LIST-DELETES-ALL":   2,
+	"HK-GCPSA-OVERSIZED-LIST-ALLOCATES":     2,
 	"HK-GCPSA-SDK-LIST-FOLDS-CASE-DISABLED": 2,
 }
 
@@ -418,9 +415,13 @@ func runGCPSARotateHostileWrapped(scenario int, prog hostile.Program, known []ho
 		anyDisabled = anyDisabled || k.disabled
 	}
 	created := false
+	freedDisabled := false // a delete of a listed disabled key preceded the create
 	for _, op := range ops {
 		switch op.kind {
 		case "create":
+			if !created && listOK && keysOK && !dup && seenItems >= gcpHostileCap && !freedDisabled && !gcpListReadsDifferently(h) {
+				h.Violate("O5/at-cap-create-without-freeing-disabled: create sent at the cap (%d listed keys) without a prior delete of a disabled key", seenItems)
+			}
 			created = true
 		case "delete":
 			k, listed := named[op.target]
@@ -440,12 +441,26 @@ func runGCPSARotateHostileWrapped(scenario int, prog hostile.Program, known []ho
 			case !created && !k.disabled && anyDisabled:
 				h.Violate("O5/at-cap-evicts-enabled-key-despite-disabled: an enabled key was evicted while a disabled one was listed")
 			case !created && !k.disabled:
-				h.Violate("RULE/at-cap-evicts-enabled-key: at the cap with no disabled key the executor deleted an enabled key before creating")
+				h.Violate("O5/at-cap-evicts-enabled-key: at the cap with no disabled key the executor deleted an enabled key before creating")
+			}
+			if !created && listed && k.disabled {
+				freedDisabled = true
 			}
 		}
 	}
 
 	switch {
+	case prog.Pristine() && scenario == 3:
+		// Cap, every key enabled: the owner rule is refuse, delete nothing, create nothing.
+		if err == nil || got != "" {
+			h.Violate("O6 LIVENESS: pristine cap/all-enabled rotation was not refused (err %v, value returned %v)", err, got != "")
+		}
+		for _, op := range ops {
+			if op.kind == "list" {
+				continue
+			}
+			h.Violate("O5/at-cap-all-enabled-touched: a %s request was sent at the cap with every key enabled", op.kind)
+		}
 	case prog.Pristine() && (err != nil || got != gcpHostileKeyFile):
 		h.Violate("O6 LIVENESS: pristine rotation (scenario %d) returned %v, err %v (unmatched: %v)", scenario, got != "", err, h.Unmatched())
 	case err == nil:
