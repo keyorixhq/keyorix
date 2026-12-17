@@ -99,8 +99,34 @@ describe('ShareSecretModal expiry', () => {
         vi.clearAllMocks();
     });
 
+    it('defaults to 30 days and sends an expiresAt about 30 days out', async () => {
+        render(<ShareSecretModal secret={secret} isOpen onClose={() => {}} />);
+        expect(screen.getByLabelText('Access expires')).toHaveValue('30d');
+        fireEvent.change(screen.getByPlaceholderText(/Search by name/i), { target: { value: 'bob' } });
+        fireEvent.click(await screen.findByText('Bob'));
+        fireEvent.click(screen.getByRole('button', { name: /^Share$/i }));
+
+        await waitFor(() => expect(mockMutate).toHaveBeenCalled());
+        const [payload] = mockMutate.mock.calls[0];
+        const days = (new Date(payload.expiresAt).getTime() - Date.now()) / (24 * 60 * 60 * 1000);
+        expect(days).toBeGreaterThan(29.9);
+        expect(days).toBeLessThanOrEqual(30);
+    });
+
+    it('offers Never as a permanent choice and says so once it is selected', () => {
+        render(<ShareSecretModal secret={secret} isOpen onClose={() => {}} />);
+        expect(screen.queryByText(/Permanent: access stays until you revoke it/)).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('Access expires'), { target: { value: 'never' } });
+
+        expect(screen.getByLabelText('Access expires')).toHaveValue('never');
+        expect(screen.getByRole('option', { name: 'Never (permanent)' })).toBeInTheDocument();
+        expect(screen.getByText(/Permanent: access stays until you revoke it/)).toBeInTheDocument();
+    });
+
     it('shares with no expiresAt when expiry is "Never"', async () => {
         render(<ShareSecretModal secret={secret} isOpen onClose={() => {}} />);
+        fireEvent.change(screen.getByLabelText('Access expires'), { target: { value: 'never' } });
         fireEvent.change(screen.getByPlaceholderText(/Search by name/i), { target: { value: 'bob' } });
         fireEvent.click(await screen.findByText('Bob'));
         fireEvent.click(screen.getByRole('button', { name: /^Share$/i }));
@@ -130,7 +156,7 @@ describe('ShareSecretModal expiry', () => {
         render(<ShareSecretModal secret={secret} isOpen onClose={() => {}} />);
         fireEvent.change(screen.getByPlaceholderText(/Search by name/i), { target: { value: 'bob' } });
         fireEvent.click(await screen.findByText('Bob'));
-        fireEvent.change(screen.getByDisplayValue('Never (permanent)'), { target: { value: '24h' } });
+        fireEvent.change(screen.getByLabelText('Access expires'), { target: { value: '24h' } });
         fireEvent.click(screen.getByRole('button', { name: /^Share$/i }));
 
         await waitFor(() => expect(mockMutate).toHaveBeenCalled());

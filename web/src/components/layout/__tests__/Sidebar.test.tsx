@@ -269,6 +269,14 @@ describe('Sidebar', () => {
         expect(within(link).queryByText('Soon')).not.toBeInTheDocument();
     });
 
+    it('lists MCP and Kubernetes as two short entries under Integrations', () => {
+        uiState.sidebarExpanded = { ...uiState.sidebarExpanded, integrations: true };
+        renderSidebar();
+
+        expect(screen.getByRole('link', { name: 'MCP' })).toHaveAttribute('href', '/integrations/mcp');
+        expect(screen.getByRole('link', { name: 'Kubernetes' })).toHaveAttribute('href', '/integrations/kubernetes');
+    });
+
     it.each([
         ['System Health', '/settings/health'],
         ['Authentication', '/settings/auth'],

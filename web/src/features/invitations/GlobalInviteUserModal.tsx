@@ -165,7 +165,7 @@ export const GlobalInviteUserModal: React.FC<GlobalInviteUserModalProps> = ({ is
     );
 
     return (
-        <Modal isOpen={isOpen} onClose={handleClose} title="Invite User" size="md">
+        <Modal isOpen={isOpen} onClose={handleClose} title="Invite User" size="md" closeOnOverlayClick={false}>
             {result ? (
                 <div className="space-y-4">
                     <Alert type="success" message={`Invitation created for ${sentEmail || result.email}.`} />

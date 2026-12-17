@@ -71,7 +71,13 @@ export const InviteToProjectModal: React.FC<InviteToProjectModalProps> = ({
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={handleClose} title={`Invite to ${projectName}`} size="sm">
+        <Modal
+            isOpen={isOpen}
+            onClose={handleClose}
+            title={`Invite to ${projectName}`}
+            size="sm"
+            closeOnOverlayClick={false}
+        >
             <form onSubmit={handleSubmit} className="space-y-4">
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                     Invite someone by email to join this project. They'll receive the role below once they accept.

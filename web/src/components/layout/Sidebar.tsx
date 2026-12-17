@@ -116,6 +116,8 @@ export const NAV: NavItem[] = [
         children: [
             { kind: 'leaf', name: 'SDKs & CLI', href: '/integrations/sdks' },
             { kind: 'leaf', name: 'Keyorix Connect', href: '/integrations/connect' },
+            { kind: 'leaf', name: 'MCP', href: '/integrations/mcp' },
+            { kind: 'leaf', name: 'Kubernetes', href: '/integrations/kubernetes' },
             { kind: 'leaf', name: 'Notification Channels', href: '/admin/notification-channels' },
         ],
     },

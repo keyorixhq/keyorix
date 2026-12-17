@@ -60,6 +60,10 @@ const EXPIRY_OPTIONS = [
     { value: '30d', label: '30 days' },
 ];
 
+// A new share lapses after 30 days unless the sharer picks otherwise; "Never" is one
+// choice away in the same select and says it is permanent.
+export const DEFAULT_EXPIRY = '30d';
+
 const EXPIRY_MS: Record<string, number> = {
     '1h': 60 * 60 * 1000,
     '24h': 24 * 60 * 60 * 1000,
@@ -89,7 +93,7 @@ export const ShareSecretModal: React.FC<ShareSecretModalProps> = ({ secret, isOp
     const [loading, setLoading] = useState(false);
     const [searchError, setSearchError] = useState<string | null>(null);
     const [permission, setPermission] = useState<'read' | 'write'>('read');
-    const [expiry, setExpiry] = useState('never');
+    const [expiry, setExpiry] = useState(DEFAULT_EXPIRY);
     const [success, setSuccess] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
     const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -179,7 +183,7 @@ export const ShareSecretModal: React.FC<ShareSecretModalProps> = ({ secret, isOp
         setSuccess(false);
         shareSecret.reset();
         setPermission('read');
-        setExpiry('never');
+        setExpiry(DEFAULT_EXPIRY);
         onClose();
     };
 
@@ -353,9 +357,13 @@ export const ShareSecretModal: React.FC<ShareSecretModalProps> = ({ secret, isOp
                         options={EXPIRY_OPTIONS}
                         disabled={shareSecret.isPending || success}
                     />
-                    {expiry !== 'never' && (
+                    {expiry !== 'never' ? (
                         <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
                             Access is automatically revoked after this period.
+                        </p>
+                    ) : (
+                        <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warning)' }}>
+                            Permanent: access stays until you revoke it.
                         </p>
                     )}
                 </div>

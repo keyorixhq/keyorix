@@ -299,7 +299,7 @@ const CreateConfigModal: React.FC<{
     };
 
     return (
-        <Modal isOpen onClose={onClose} title="New dynamic-secret config" size="lg">
+        <Modal isOpen onClose={onClose} title="New dynamic-secret config" size="lg" closeOnOverlayClick={false}>
             <form onSubmit={submit} className="space-y-3">
                 {error && <Alert type="error" message={error} />}
                 <Input

@@ -91,6 +91,10 @@ const KeyorixConnectPage = React.lazy(() =>
     import('./pages/integrations/KeyorixConnectPage').then((m) => ({ default: m.KeyorixConnectPage }))
 );
 const SdksPage = React.lazy(() => import('./pages/integrations/SdksPage').then((m) => ({ default: m.SdksPage })));
+const McpPage = React.lazy(() => import('./pages/integrations/McpPage').then((m) => ({ default: m.McpPage })));
+const KubernetesPage = React.lazy(() =>
+    import('./pages/integrations/KubernetesPage').then((m) => ({ default: m.KubernetesPage }))
+);
 const RoadmapPage = React.lazy(() => import('./pages/roadmap/RoadmapPage').then((m) => ({ default: m.RoadmapPage })));
 
 // ── Route fallback ────────────────────────────────────────────────────────────
@@ -272,6 +276,8 @@ function App() {
                                                 <Route path={ROUTES.COMPLIANCE} element={<CompliancePage />} />
                                                 <Route path={ROUTES.CONNECT} element={<KeyorixConnectPage />} />
                                                 <Route path={ROUTES.SDKS_CLI} element={<SdksPage />} />
+                                                <Route path={ROUTES.MCP} element={<McpPage />} />
+                                                <Route path={ROUTES.KUBERNETES} element={<KubernetesPage />} />
                                                 <Route path={ROUTES.ROADMAP} element={<RoadmapPage />} />
                                                 {/* Catch all. It must live here, not as a top-level `*`
                                                     sibling: this layout route's `/*` has the same splat
