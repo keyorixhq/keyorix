@@ -253,19 +253,24 @@ func (c *Client) Preflight(ctx context.Context, rawToken string) error {
 	if mine.EnvironmentScope != nil && *mine.EnvironmentScope != 0 && *mine.EnvironmentScope != c.environmentID {
 		return fmt.Errorf("preflight: %s is scoped to environment %d, not the target environment %d", name, *mine.EnvironmentScope, c.environmentID)
 	}
-	if mine.Scopes != nil && len(*mine.Scopes) > 0 && !anyScopeAllowsSecretWrite(*mine.Scopes) {
-		return fmt.Errorf("preflight: %s's scopes %v do not include secrets write access", name, *mine.Scopes)
+	// Both scopes are needed: the plan looks every name up (secrets.read, dry run included) and
+	// --apply writes (secrets.write). Name the one that is missing, not just "insufficient scope".
+	if mine.Scopes != nil && len(*mine.Scopes) > 0 {
+		for _, need := range []string{"secrets.read", "secrets.write"} {
+			if !scopeAllows(*mine.Scopes, need) {
+				return fmt.Errorf("preflight: %s lacks the %s scope (it has %v); create a token with secrets.read and secrets.write, or one with no scope list to inherit its owner's permissions", name, need, *mine.Scopes)
+			}
+		}
 	}
 	return nil
 }
 
-// anyScopeAllowsSecretWrite reports whether scopes (ADR-042's PAT scope allowlist) includes
-// something that authorizes writing secrets. "*" and "secrets.*" are documented wildcard
-// forms (openapi.yaml's createPAT operation); "secrets.write" is the exact scope.
-func anyScopeAllowsSecretWrite(scopes []string) bool {
+// scopeAllows reports whether scopes (ADR-042's PAT scope allowlist) authorizes the exact
+// permission need. "*" and "secrets.*" are documented wildcard forms (openapi.yaml's createPAT
+// operation).
+func scopeAllows(scopes []string, need string) bool {
 	for _, s := range scopes {
-		switch s {
-		case "*", "secrets.*", "secrets.write":
+		if s == "*" || s == need || (s == "secrets.*" && strings.HasPrefix(need, "secrets.")) {
 			return true
 		}
 	}
