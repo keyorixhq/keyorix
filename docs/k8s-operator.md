@@ -237,7 +237,14 @@ registry, set `image.repository` to the mirror and `imagePullSecrets` to a
    ```sh
    kubectl -n app create secret generic keyorix-token \
      --from-literal=token="$KEYORIX_MACHINE_TOKEN"
+   kubectl -n app label secret keyorix-token secrets.keyorix.io/token-secret=true
    ```
+
+   The label is required: the operator refuses to use a Secret without it as
+   `tokenSecretRef` (the `KeyorixSecret` stays `Ready=False`, reason `SyncError`, "token
+   secret … is missing the required label"). Only a principal that can write Secrets can
+   set it, so someone who can only create `KeyorixSecret` resources cannot point the
+   operator at an arbitrary Secret.
 
 2. Apply a `KeyorixSecret` (see
    [`examples/keyorixsecret.yaml`](../deploy/helm/keyorix-operator/examples/keyorixsecret.yaml)):
