@@ -402,9 +402,14 @@ func (r *aeRun) judge() {
 	out := r.out.String()
 	pages, strict, whole, ambiguous := r.delivered()
 
-	// O8/cursor-not-advancing: after_id must strictly increase request to request.
+	// O8/cursor-not-advancing: after_id must strictly increase from one ANSWERED request to
+	// the next. A request the server never answered (connection closed before a response)
+	// may be sent again unchanged: that is a transport retry, not a stuck cursor. The
+	// exemption applies only when the exchanges line up with the recorded requests.
 	r.mu.Lock()
-	prev := 0
+	served := r.h.Served("export")
+	aligned := len(served) == len(r.afterID)
+	prev, lastV, lastUnanswered := 0, 0, false
 	for i, a := range r.afterID {
 		v := 0
 		if a != "" {
@@ -414,11 +419,16 @@ func (r *aeRun) judge() {
 				v = -1 << 62
 			}
 		}
-		if i > 0 && v <= prev {
+		retry := aligned && lastUnanswered && v == lastV
+		if i > 0 && v <= prev && !retry {
 			h.Violate("O8/cursor-not-advancing: request %d asked after_id=%q, not above the previous %d", i+1, a, prev)
 			break
 		}
-		prev = v
+		answered := !aligned || !served[i].NoResponse
+		if answered {
+			prev = v
+		}
+		lastV, lastUnanswered = v, !answered
 	}
 	r.mu.Unlock()
 
