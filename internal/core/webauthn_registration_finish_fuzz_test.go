@@ -65,6 +65,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -465,9 +466,9 @@ func (w *wrWorld) advance(o wrOp) {
 
 func (w *wrWorld) pickToken(u uint, sel byte) (string, *wrTok) {
 	latest := func(of uint) (string, *wrTok) {
-		for i := len(w.order) - 1; i >= 0; i-- {
-			if t := w.tokens[w.order[i]]; t.user == of && t.purpose == "register" {
-				return w.order[i], t
+		for _, k := range slices.Backward(w.order) {
+			if t := w.tokens[k]; t.user == of && t.purpose == "register" {
+				return k, t
 			}
 		}
 		return "kx-ewr1-garbage-token", nil

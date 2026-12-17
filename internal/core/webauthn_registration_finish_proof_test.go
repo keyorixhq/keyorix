@@ -68,7 +68,7 @@ func TestFinishWebAuthnRegistration_ControlStoresACredential(t *testing.T) {
 func TestKnown_EWR1_NoCredentialCap(t *testing.T) {
 	const n = 150
 	ops := make([]wrOp, 0, 2*n)
-	for i := 0; i < n; i++ {
+	for range n {
 		ops = append(ops, wrOp{0, 0, 0, 0, 0, 0})
 		// own latest token, right password, accepted, fresh id; a grant for the
 		// re-auth the enrolled account needs before each further passkey
@@ -76,7 +76,7 @@ func TestKnown_EWR1_NoCredentialCap(t *testing.T) {
 	}
 	// the harness oracle itself needs a grant per finish after the first: insert them
 	prog := []wrOp{}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			prog = append(prog, wrOp{2, 0, 0, 0, 0, 0})
 		}
