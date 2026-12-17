@@ -19,14 +19,6 @@ func fzTwo(a1, a2 string, s1, s2 int, asym bool) Inventory {
 	return inv
 }
 
-// unfiltered runs fn with every Known entry switched off.
-func unfiltered(fn func() string) string {
-	saved := cbomKnowns
-	cbomKnowns = nil
-	defer func() { cbomKnowns = saved }()
-	return fn()
-}
-
 // only runs fn with every Known entry EXCEPT the one with this ID switched on,
 // so a state that trips several classes still reaches the one under test.
 func only(id string, fn func() string) string {
