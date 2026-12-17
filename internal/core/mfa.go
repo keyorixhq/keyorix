@@ -677,7 +677,12 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 		// "unavailable" (503, uncounted) while a CORRECT one whose anti-replay
 		// mark failed stayed "invalid code" (401, counted) — the status code
 		// answered "was the TOTP code right?" (#2894 review).
-		if consumed, err := c.consumeRecoveryCodeRecovering(ctx, c.storage, ch.UserID, code); err != nil {
+		consumed, lockErr, err := c.consumeRecoveryCodeUnlessLocked(ctx, user, code)
+		if lockErr != nil {
+			// #5612: the account was locked under the row lock; the code was not spent.
+			return user, false, nil, nil, lockErr
+		}
+		if err != nil {
 			storageErr = err
 		} else if consumed {
 			verified, usedRecovery, storageErr = true, true, nil
@@ -729,6 +734,63 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 		return user, false, nil, nil, err
 	}
 	return user, usedRecovery, consumedTOTPStep, ch.LoginAttemptID, nil
+}
+
+// consumeRecoveryCodeUnlessLocked is the login second factor's recovery-code
+// consume (#5612). The conditional consume IS the check, so it cannot run after
+// the post-match lock re-check; instead it runs in a transaction under the
+// account's loginFailureMu shard and LockUserForUpdate row lock, and commits
+// only if the account is not locked, read under that lock before AND after the
+// consume. A locked account rolls the consume back (the code stays unused) and
+// returns lockErr, the same refusal recheckLoginLockFailClosed gives. A wrong
+// code consumes nothing. Storage faults come back as err, pre-verdict as before.
+func (c *KeyorixCore) consumeRecoveryCodeUnlessLocked(ctx context.Context, user *models.User, code string) (consumed bool, lockErr, err error) {
+	if !c.loginLockout.Enabled {
+		consumed, err = c.consumeRecoveryCodeRecovering(ctx, c.storage, user.ID, code)
+		return consumed, nil, err
+	}
+	errLocked := errors.New("account locked")
+	mu := c.loginFailureLock(user.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	locked := func(tx storage.Storage) (bool, error) {
+		u, lerr := tx.LockUserForUpdate(ctx, user.ID)
+		if lerr != nil {
+			return false, lerr
+		}
+		if c.loginLocked(u) {
+			user.LoginLockedUntil = u.LoginLockedUntil
+			user.LoginLockoutCount = u.LoginLockoutCount
+			return true, nil
+		}
+		return false, nil
+	}
+	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		consumed = false
+		if l, lerr := locked(tx); lerr != nil {
+			return lerr
+		} else if l {
+			return errLocked
+		}
+		ok, cerr := c.consumeRecoveryCodeRecovering(ctx, tx, user.ID, code)
+		if cerr != nil || !ok {
+			return cerr
+		}
+		if l, lerr := locked(tx); lerr != nil {
+			return lerr
+		} else if l {
+			return errLocked
+		}
+		consumed = true
+		return nil
+	})
+	if errors.Is(err, errLocked) {
+		return false, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later"), nil
+	}
+	if err != nil {
+		consumed = false
+	}
+	return consumed, nil, err
 }
 
 // consumeRecoveryCodeRecovering is the ConsumeMFARecoveryCode call of every
