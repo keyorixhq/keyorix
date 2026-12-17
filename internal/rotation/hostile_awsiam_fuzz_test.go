@@ -53,8 +53,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/iam"
 
+	"github.com/keyorixhq/keyorix/internal/connect"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
@@ -263,25 +263,19 @@ func statusOf(s *hostile.Served) int {
 	return s.Status
 }
 
-// iamKnown lists this target's open findings. HK-IAM-LIST-2XX-NOT-200 is NEW (found by this
-// target's first 90 s burst), HARDENING, TODO-ISSUE: it is parked here only so the native
-// fuzzer can keep exploring; see the HARN-3 report.
-var iamKnown = []hostile.Known{{
-	ID:     "HK-IAM-LIST-2XX-NOT-200",
-	Class:  "HARDENING (new, TODO-ISSUE)",
-	Prefix: iamNon200Tag,
-	// list (route 0) answered 202 once with the whole valid body.
-	Repro: hostile.Program{Route: 0, Occ: 0, Status: 3},
-}, {
-	// NEW, HARDENING (candidate), TODO-ISSUE: a gzip-bomb ListAccessKeys reply (320 MiB inflated,
-	// 331 KB on the wire) makes the default SDK transport inflate it unbounded: about 1 GiB
-	// allocated in one call (3 of 3 replays). Same cause the connect package hardens against.
-	ID:     "HK-IAM-GZIP-BOMB",
-	Class:  "HARDENING candidate (new, TODO-ISSUE)",
-	Prefix: "O4 BOUNDED-WORK",
-	When:   func(h *hostile.Harness) bool { return h.Program().Enc == 2 },
-	Repro:  hostile.Program{Route: 0, Occ: 0, Enc: 2},
-}}
+// iamKnown lists this target's open findings. It is empty: HK-IAM-LIST-2XX-NOT-200 and
+// HK-IAM-GZIP-BOMB (issue #5620) are fixed, and their reproducers live on as
+// iamFixedRepros / TestAWSIAMHostileFixedFindingsStayFixed.
+var iamKnown = []hostile.Known{}
+
+// iamFixedRepros are the reproducers of findings that were fixed (issue #5620). Each must
+// now run clean: no oracle violation at all.
+var iamFixedRepros = map[string]hostile.Program{
+	// list (route 0) answered 202 once with the whole valid body: only 200 is accepted.
+	"HK-IAM-LIST-2XX-NOT-200": {Route: 0, Occ: 0, Status: 3},
+	// a gzip-bomb ListAccessKeys reply (320 MiB inflated, 331 KB on the wire) must be bounded.
+	"HK-IAM-GZIP-BOMB": {Route: 0, Occ: 0, Enc: 2},
+}
 
 // runIAMHostile runs one program against the real IAM SDK client and applies the oracles.
 func runIAMHostile(p hostile.Program, atCap, bothActive bool, known []hostile.Known) *hostile.Harness {
@@ -333,7 +327,7 @@ func runIAMHostile(p hostile.Program, atCap, bothActive bool, known []hostile.Kn
 			if err != nil {
 				return nil, err
 			}
-			return iam.NewFromConfig(cfg), nil
+			return newHardenedIAMClient(cfg, &http.Client{Transport: connect.CapResponseBody(rec)}), nil
 		}
 		gen, ok := containExecutor(e).(GeneratingExecutor)
 		if !ok {
@@ -376,21 +370,20 @@ func FuzzAWSIAMRotateHostileIAM(f *testing.F) {
 	})
 }
 
-// TestAWSIAMHostileKnownFindingsReproduce replays every iamKnown entry with the entry NOT
-// applied; it goes red when a Known finding is fixed.
-func TestAWSIAMHostileKnownFindingsReproduce(t *testing.T) {
-	for _, k := range iamKnown {
-		t.Run(k.ID, func(t *testing.T) {
-			if raceEnabled && k.Repro.Enc == 2 {
-				// Under -race the SDK's unbounded inflate of the 320 MiB bomb is ~20x slower: it
-				// outlives the 30 s call deadline (O2 HANG) and the abandoned goroutine keeps
-				// allocating into the process-wide TotalAlloc counter, which fails the O4 check of
-				// every later hostile test in this package. Runs without -race (quick tier, local) replay it.
-				t.Skip("gzip-bomb inflate is too slow under -race to be bounded; replayed in non-race runs")
+// TestAWSIAMHostileFixedFindingsStayFixed replays the reproducers of the fixed findings
+// and requires a clean run (issue #5620). It goes red if the bounded decompression or the
+// 200-only check on ListAccessKeys is removed. It does not verify any other hostile shape.
+func TestAWSIAMHostileFixedFindingsStayFixed(t *testing.T) {
+	for id, prog := range iamFixedRepros {
+		t.Run(id, func(t *testing.T) {
+			if raceEnabled && prog.Enc == 2 {
+				// Under -race the inflate of the 320 MiB bomb is ~20x slower and the abandoned
+				// goroutine's allocation would fail the O4 check of every later hostile test.
+				t.Skip("gzip-bomb inflate is too slow under -race; replayed in non-race runs")
 			}
-			h := runIAMHostile(k.Repro, true, false, nil)
+			h := runIAMHostile(prog, true, false, nil)
 			defer h.Close()
-			hostile.RequireKnownReproduces(t, k, h)
+			h.Finish(t.Fatalf)
 		})
 	}
 }

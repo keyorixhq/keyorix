@@ -18,11 +18,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // iamAPI is the slice of the IAM client the executor uses — an interface seam so the
@@ -71,7 +74,46 @@ func (e *AWSIAMExecutor) client(ctx context.Context) (iamAPI, error) {
 	if err != nil {
 		return nil, fmt.Errorf("aws-iam: load config: %w", err)
 	}
-	return iam.NewFromConfig(cfg), nil
+	return newHardenedIAMClient(cfg, connect.AWSHardenedHTTPClient()), nil
+}
+
+// newHardenedIAMClient builds the IAM client over base (issue #5620). base must already
+// bound the inflated response body (connect.AWSHardenedHTTPClient does; tests pass a
+// transport wrapped in connect.CapResponseBody). Every IAM call here answers 200 only,
+// so a 2xx other than 200 is refused before the SDK decodes it.
+func newHardenedIAMClient(cfg aws.Config, base iam.HTTPClient) *iam.Client {
+	return iam.NewFromConfig(cfg, func(o *iam.Options) {
+		o.HTTPClient = status200Client{inner: base}
+	})
+}
+
+// unexpectedIAMStatusError is returned for a 2xx other than 200. It carries only the
+// status code, never anything the peer sent, and tells the SDK retryer not to re-send.
+type unexpectedIAMStatusError struct{ status int }
+
+func (e unexpectedIAMStatusError) Error() string {
+	return fmt.Sprintf("unexpected success status %d (only 200 is accepted)", e.status)
+}
+func (unexpectedIAMStatusError) RetryableError() bool { return false }
+
+// status200Client refuses any 2xx response other than 200: the IAM query protocol client
+// treats every 2xx as success, but IAM answers these calls with 200 only, so a 201/202/
+// 204/206 means the peer is not IAM (or a proxy rewrote the exchange).
+type status200Client struct{ inner iam.HTTPClient }
+
+func (c status200Client) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.inner.Do(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.StatusCode != http.StatusOK {
+		status := resp.StatusCode
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, unexpectedIAMStatusError{status: status}
+	}
+	return resp, nil
 }
 
 // GenerateUpstream rotates IAM user `ref`'s access key: ensure room (delete a prior key
