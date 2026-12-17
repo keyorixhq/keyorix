@@ -134,6 +134,8 @@ type RouteOutcome = {
     mainText: string;
     jsErrors: string[];
     spinners: number;
+    // refusalPage: <main> shows components/layout/NotAvailable ("ask your administrator").
+    refusalPage: boolean;
 };
 
 // visitAll walks every route in ONE browser session, the way a user does.
@@ -171,6 +173,11 @@ async function visitAll(page: Page): Promise<RouteOutcome[]> {
                 .locator('main [class*="animate-spin"], main [role="status"]')
                 .count()
                 .catch(() => 0),
+            refusalPage:
+                (await page
+                    .locator('main [data-testid="not-available"]')
+                    .count()
+                    .catch(() => 0)) > 0,
         });
     }
     return outcomes;
@@ -207,10 +214,11 @@ function check(outcomes: RouteOutcome[], persona: 'admin' | 'lowpriv'): string[]
                 failures.push(`${persona} ${o.route}: settled on ${o.settledAt}, expected ${expected}`);
             }
         } else if (ADMIN_ONLY.has(o.route)) {
-            // An admin-only route must take a non-admin somewhere else. Where
-            // is App.tsx's business (AdminRoute redirects to /dashboard today);
-            // what this asserts is that it does not render the admin page.
-            if (o.settledAt === o.route) {
+            // An admin-only route must refuse a non-admin: either take them
+            // somewhere else, or stay on the URL and render the NotAvailable
+            // "ask your administrator" page (N15 Q1: every menu entry is shown).
+            // What this asserts is that it does not render the admin page itself.
+            if (o.settledAt === o.route && !(o.refusalPage && /ask your administrator/i.test(o.mainText))) {
                 failures.push(`${persona} ${o.route}: rendered an <AdminRoute> page for a non-admin`);
             }
         } else if (o.settledAt !== (expectedRedirect ?? o.route)) {
