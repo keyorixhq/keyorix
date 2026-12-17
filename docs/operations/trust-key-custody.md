@@ -45,7 +45,9 @@ Then, for the release: **commit the public halves, tag.**
      nightly `main` image) is a dev build that trusts no key.
 
    The check stops with the file name if either file is missing, empty, malformed or the
-   all-zero key, if a validity end (below) is not a date or already past, or if the
+   all-zero key, if a key is a small-order point or a non-canonical encoding (pkg/trust
+   refuses those keys at run time too: under the identity point a fixed signature verifies
+   for every message), if a validity end (below) is not a date or already past, or if the
    two purposes share a key-id or a key. Otherwise it prints each embedded key-id, public key
    and validity end into the release log (the Docker build log for the image).
 

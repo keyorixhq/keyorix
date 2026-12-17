@@ -13,6 +13,10 @@ package trustembed
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,8 +25,11 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/edwards25519"
+
 	"github.com/keyorixhq/keyorix/pkg/bundleverify"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
+	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
 const repoRoot = "../../.."
@@ -362,5 +369,103 @@ func TestTrustKeysSpecDropsShellSyntax(t *testing.T) {
 				t.Fatalf("the warning must not repeat the dropped line:\n%s", stderr.String())
 			}
 		})
+	}
+}
+
+// weakPoints derives, from the curve and not from the script's list, every 32-byte encoding a
+// trust key must not have: the eight small-order points (the multiples of a point of order 8)
+// with both sign bits, and every encoding of a y coordinate >= p (p+0 .. p+18, both sign bits).
+func weakPoints(t *testing.T) []string {
+	t.Helper()
+	raw, err := hex.DecodeString("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, err := new(edwards25519.Point).SetBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := edwards25519.NewIdentityPoint()
+	four := new(edwards25519.Point).Add(gen, gen)
+	four.Add(four, four)
+	if four.Equal(id) == 1 || new(edwards25519.Point).MultByCofactor(gen).Equal(id) != 1 {
+		t.Fatal("the generator is not of order 8")
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(enc []byte) {
+		if b := base64.StdEncoding.EncodeToString(enc); !seen[b] {
+			seen[b] = true
+			out = append(out, b)
+		}
+	}
+	p := edwards25519.NewIdentityPoint()
+	for range 8 {
+		enc := p.Bytes()
+		add(enc)
+		enc[31] ^= 0x80
+		add(enc)
+		p.Add(p, gen)
+	}
+	for v := range 19 {
+		enc := bytes.Repeat([]byte{0xff}, 32)
+		enc[0] = byte(0xed + v)
+		enc[31] = 0x7f
+		add(enc)
+		enc[31] = 0xff
+		add(append([]byte(nil), enc...))
+	}
+	if len(out) != 48 {
+		t.Fatalf("derived %d weak encodings, want 48", len(out))
+	}
+	return out
+}
+
+func runTrustKeysCheck(t *testing.T, update, license string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("sh", filepath.Join(repoRoot, "scripts/release/trust-keys.sh"), "check", update, "update.pub", license, "license.pub") // #nosec G204 -- fixed script, test-controlled args
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// TestTrustKeysCheckRefusesWeakPoints is the release-gate half of the small-order refusal
+// (TRUST-AUDIT-1 a3): every small-order and non-canonical encoding is refused by
+// `trust-keys.sh check`, naming its key-id, and pkg/trust refuses the same set at run time, so
+// the gate and the binary agree. Real keys pass both.
+func TestTrustKeysCheckRefusesWeakPoints(t *testing.T) {
+	const lic = "lic-2026=g/ivO0JTDk2u42W3ZRojV/w3rUZSVQ5ToP0j+BuEXgA="
+	weak := weakPoints(t)
+	entries := make([]string, len(weak))
+	for i, b := range weak {
+		entries[i] = fmt.Sprintf("weak-%02d=%s", i, b)
+	}
+	out, err := runTrustKeysCheck(t, strings.Join(entries, ","), lic)
+	if err == nil {
+		t.Fatalf("check accepted small-order / non-canonical keys:\n%s", out)
+	}
+	for i, b := range weak {
+		line := regexp.MustCompile(fmt.Sprintf(`(?m)^trust-keys: FAIL: update\.pub: update key "weak-%02d" (is a small-order point|is a non-canonical point encoding|is the all-zero placeholder)`, i))
+		if !line.MatchString(out) {
+			t.Errorf("weak-%02d (%s) is not refused as a weak point by the gate", i, b)
+		}
+		raw, _ := base64.StdEncoding.DecodeString(b)
+		if err := trust.NewRegistry().Add(trust.PurposeUpdate, "weak", ed25519.PublicKey(raw)); err == nil {
+			t.Errorf("weak-%02d (%s): the gate refuses it but pkg/trust accepts it", i, b)
+		}
+	}
+	if t.Failed() {
+		t.Logf("check output:\n%s", out)
+	}
+
+	good := make([]string, 50)
+	for i := range good {
+		pub, _, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		good[i] = fmt.Sprintf("upd-%02d=%s", i, base64.StdEncoding.EncodeToString(pub))
+	}
+	if out, err := runTrustKeysCheck(t, strings.Join(good, ","), lic); err != nil {
+		t.Fatalf("check refused generated keys:\n%s", out)
 	}
 }

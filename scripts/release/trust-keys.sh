@@ -14,7 +14,9 @@
 # check  the release gate (`make trust-keys-check`, a prerequisite of `make release`). Fails
 #        unless BOTH specs are non-empty and every entry is a well-formed key: a key-id of
 #        [A-Za-z0-9._-], "=", and the canonical standard base64 of a 32-byte Ed25519 public key,
-#        not the all-zero key. An optional "@YYYY-MM-DD" after the key is its last valid day
+#        not the all-zero key, not a small-order point (under the identity point, say, one fixed
+#        signature verifies for every message) and not a non-canonical encoding (y >= p); the
+#        same refusal as pkg/trust KeyRegistry.Add. An optional "@YYYY-MM-DD" after the key is its last valid day
 #        (UTC; pkg/trust refuses the key from the next day on): it must be a calendar date and
 #        not before today (UTC) when the check runs. The two purposes must not share a key-id or
 #        a public key (the update key must never be able to sign a license, nor the reverse).
@@ -47,6 +49,41 @@ entries() {
 			if (id == "") id = "-"
 			if (pub == "") pub = "-"
 			print p, id, pub, until
+		}'
+}
+
+# point_problem B64: prints why the 32 bytes of B64 are not a usable Ed25519 public key, or
+# nothing: a small-order point under any encoding (the seven y values of pkg/trust
+# smallOrderKeys, compared with the sign bit cleared) or a y coordinate >= p = 2^255-19.
+point_problem() {
+	printf '%s\n' "$1" | awk '
+		BEGIN {
+			a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+			small["0000000000000000000000000000000000000000000000000000000000000000"] = 1
+			small["0100000000000000000000000000000000000000000000000000000000000000"] = 1
+			small["26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"] = 1
+			small["c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"] = 1
+			small["ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"] = 1
+			small["edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"] = 1
+			small["eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"] = 1
+		}
+		{
+			n = 0; acc = 0; nb = 0
+			for (i = 1; i <= length($0); i++) {
+				c = substr($0, i, 1)
+				if (c == "=") break
+				acc = acc * 64 + index(a, c) - 1; nb += 6
+				if (nb >= 8) { nb -= 8; d = 2 ^ nb; b[n++] = int(acc / d); acc = acc % d }
+			}
+			if (n != 32) { print "is not 32 bytes"; exit }
+			b[31] = b[31] % 128
+			h = ""
+			for (i = 0; i < 32; i++) h = h sprintf("%02x", b[i])
+			if (h in small) { print "is a small-order point"; exit }
+			if (b[0] >= 237 && b[31] == 127) {
+				for (i = 1; i < 31; i++) if (b[i] != 255) exit
+				print "is a non-canonical point encoding (y >= p)"
+			}
 		}'
 }
 
@@ -88,6 +125,9 @@ check_one() { # PURPOSE SPEC SOURCE
 				bad=1
 			elif [ "$pub" = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" ]; then
 				log "FAIL: $source: $purpose key \"$id\" is the all-zero placeholder, not a real key"
+				bad=1
+			elif problem=$(point_problem "$pub") && [ -n "$problem" ]; then
+				log "FAIL: $source: $purpose key \"$id\" $problem, not a usable Ed25519 public key (generate one with \`keyorix trust keygen\`)"
 				bad=1
 			elif [ "$until" != "-" ] && problem=$(until_problem "$until" "$today") && [ -n "$problem" ]; then
 				log "FAIL: $source: $purpose key \"$id\" validity end \"$until\" $problem (want @YYYY-MM-DD, the key's last valid day in UTC, or no suffix)"
