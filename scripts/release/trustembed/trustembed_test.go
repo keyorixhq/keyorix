@@ -218,11 +218,15 @@ func TestReleaseBuildEmbedsCommittedKeyFiles(t *testing.T) {
 	gen := buildCLI(t, t.TempDir())
 	updPriv, updSpec := keygen(t, gen, "update", "upd-test")
 	licPriv, licSpec := keygen(t, gen, "license", "lic-test")
-	otherPriv, _ := keygen(t, gen, "update", "upd-other")     // never embedded
-	revokedPriv, _ := keygen(t, gen, "update", "upd-revoked") // was trusted, line removed
+	otherPriv, _ := keygen(t, gen, "update", "upd-other")               // never embedded
+	revokedPriv, _ := keygen(t, gen, "update", "upd-revoked")           // was trusted, line removed
+	expiredPriv, expiredSpec := keygen(t, gen, "update", "upd-expired") // embedded, validity end passed
 
 	keys := t.TempDir()
-	writeKeyFile(t, filepath.Join(keys, "update.pub"), "# upd-revoked removed (rotation)", updSpec)
+	// upd-test carries a validity end far ahead, upd-expired one long past: the built binary
+	// checks both against its own clock (the release gate would refuse the past date, this
+	// build does not run it).
+	writeKeyFile(t, filepath.Join(keys, "update.pub"), "# upd-revoked removed (rotation)", updSpec+"@2999-12-31", expiredSpec+"@2001-01-01")
 	writeKeyFile(t, filepath.Join(keys, "license.pub"), licSpec)
 	bin := buildCLI(t, keys)
 
@@ -233,7 +237,12 @@ func TestReleaseBuildEmbedsCommittedKeyFiles(t *testing.T) {
 		t.Errorf("license signed by the embedded license key: err=%v\n%s", err, out)
 	}
 
-	out, err := verifyBundle(bin, signBundle(t, otherPriv, "upd-test"))
+	out, err := verifyBundle(bin, signBundle(t, expiredPriv, "upd-expired"))
+	mustRefuse(t, "bundle signed by an embedded key past its validity end", out, err, "past its validity end")
+	if !strings.Contains(out, `"upd-expired"`) || !strings.Contains(out, "2001-01-01") {
+		t.Errorf("the expiry refusal must name the key-id and the date:\n%s", out)
+	}
+	out, err = verifyBundle(bin, signBundle(t, otherPriv, "upd-test"))
 	mustRefuse(t, "bundle naming upd-test, signed by a different key", out, err, "signature verification failed")
 	out, err = verifyBundle(bin, signBundle(t, revokedPriv, "upd-revoked"))
 	mustRefuse(t, "bundle signed by a removed (revoked) key-id", out, err, "no trusted key for key-id")
@@ -286,6 +295,17 @@ func TestTrustKeysCheck(t *testing.T) {
 		{name: "key-id shared across purposes", update: []string{upd}, license: []string{"upd-2026=g/ivO0JTDk2u42W3ZRojV/w3rUZSVQ5ToP0j+BuEXgA="}, wantOutput: "used for both update and license"},
 		{name: "public key shared across purposes", update: []string{upd}, license: []string{"lic-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM="}, wantOutput: "same public key is trusted for both"},
 		{name: "two update keys (rotation overlap)", update: []string{upd, "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk="}, license: []string{lic}, wantOK: true, wantOutput: `ok: update key "upd-2027"`},
+		{name: "validity end in the future", update: []string{upd + "@2999-12-31"}, license: []string{lic}, wantOK: true, wantOutput: `ok: update key "upd-2026" = Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM= (from`},
+		{name: "validity end shown", update: []string{upd + "@2999-12-31"}, license: []string{lic}, wantOK: true, wantOutput: "valid through 2999-12-31 UTC"},
+		{name: "old format next to a dated key", update: []string{upd, "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk=@2999-01-31"}, license: []string{lic}, wantOK: true, wantOutput: `ok: update key "upd-2026" = Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM= (from`},
+		{name: "validity end in the past", update: []string{upd + "@2001-01-01"}, license: []string{lic}, wantOutput: `validity end "@2001-01-01" is in the past`},
+		{name: "validity end not a calendar date", update: []string{upd}, license: []string{lic + "@2999-02-30"}, wantOutput: `license key "lic-2026" validity end "@2999-02-30" is not a calendar date`},
+		{name: "validity end month 13", update: []string{upd + "@2999-13-01"}, license: []string{lic}, wantOutput: "is not a calendar date"},
+		{name: "validity end empty", update: []string{upd + "@"}, license: []string{lic}, wantOutput: `validity end "@" is not @YYYY-MM-DD`},
+		{name: "validity end not zero-padded", update: []string{upd + "@2999-1-1"}, license: []string{lic}, wantOutput: "is not @YYYY-MM-DD"},
+		{name: "validity end twice", update: []string{upd + "@2999-01-01@2999-02-01"}, license: []string{lic}, wantOutput: "is not @YYYY-MM-DD"},
+		{name: "duplicate key-id with dates", update: []string{upd + "@2999-01-01", "upd-2026=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk=@2999-06-01"}, license: []string{lic}, wantOutput: `duplicate update key-id "upd-2026"`},
+		{name: "public key shared across purposes, different dates", update: []string{upd + "@2999-01-01"}, license: []string{"lic-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM=@2999-06-01"}, wantOutput: "same public key is trusted for both"},
 		{name: "command line overrides missing files", extra: []string{"TRUST_UPDATE_KEYS=" + upd, "TRUST_LICENSE_KEYS=" + lic}, wantOK: true, wantOutput: "from TRUST_UPDATE_KEYS (command line)"},
 		{name: "command line empty value", extra: []string{"TRUST_UPDATE_KEYS=", "TRUST_LICENSE_KEYS=" + lic}, wantOutput: "TRUST_UPDATE_KEYS (command line) is missing or empty"},
 	}
@@ -318,7 +338,7 @@ func TestTrustKeysCheck(t *testing.T) {
 func TestTrustKeysSpecDropsShellSyntax(t *testing.T) {
 	const (
 		upd  = "upd-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM="
-		upd2 = "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk="
+		upd2 = "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk=@2999-12-31" // the validity end passes through
 	)
 	for i, bad := range []string{"evil=$(touch pwned)", "evil=`touch pwned`", `evil="x"; touch pwned`, "a=b,c=d", "x=y|z"} {
 		// The case name is the index: the subtest name would end up in the temp path that

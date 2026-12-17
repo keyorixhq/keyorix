@@ -6,7 +6,7 @@
 #   scripts/release/trust-keys.sh check UPDATE_SPEC UPDATE_SOURCE LICENSE_SPEC LICENSE_SOURCE
 #
 # spec   prints the keys of FILE (deploy/trust/update.pub or license.pub) as the comma-separated
-#        "keyID=base64" list pkg/trust expects, for the Makefile's TRUST_UPDATE_KEYS /
+#        "keyID=base64[@YYYY-MM-DD]" list pkg/trust expects, for the Makefile's TRUST_UPDATE_KEYS /
 #        TRUST_LICENSE_KEYS. One key per line; "#" starts a comment; blank lines are skipped. A
 #        missing or empty FILE prints nothing (a dev build then trusts no key and every verify
 #        fails closed, as before). Quiet: it runs on every make invocation, so it only warns on
@@ -14,9 +14,12 @@
 # check  the release gate (`make trust-keys-check`, a prerequisite of `make release`). Fails
 #        unless BOTH specs are non-empty and every entry is a well-formed key: a key-id of
 #        [A-Za-z0-9._-], "=", and the canonical standard base64 of a 32-byte Ed25519 public key,
-#        not the all-zero key. The two purposes must not share a key-id or a public key (the
-#        update key must never be able to sign a license, nor the reverse). SOURCE names where a
-#        spec came from (the file, or the make variable that overrode it) for the messages.
+#        not the all-zero key. An optional "@YYYY-MM-DD" after the key is its last valid day
+#        (UTC; pkg/trust refuses the key from the next day on): it must be a calendar date and
+#        not before today (UTC) when the check runs. The two purposes must not share a key-id or
+#        a public key (the update key must never be able to sign a license, nor the reverse).
+#        SOURCE names where a spec came from (the file, or the make variable that overrode it)
+#        for the messages.
 #
 # Exit: 0 ok; 1 check failed (printed, with what to do); 2 usage error.
 set -u
@@ -28,13 +31,38 @@ usage() {
 	exit 2
 }
 
-# entries SPEC PURPOSE: one "PURPOSE KEYID PUB" line per comma-separated entry (malformed
-# entries keep their raw text in KEYID so the check can name them).
+# entries SPEC PURPOSE: one "PURPOSE KEYID PUB UNTIL" line per comma-separated entry. UNTIL is
+# "-" for a key without a validity end, else "@" and the text after the "@". Malformed entries
+# keep their raw text in KEYID so the check can name them; an empty field is "-".
 entries() {
 	printf '%s\n' "$1" | tr ',' '\n' | awk -v p="$2" '
 		{ gsub(/[ \t\r]/, "") }
 		$0 == "" { next }
-		{ i = index($0, "="); if (i == 0) print p, $0, "-"; else print p, substr($0, 1, i - 1), substr($0, i + 1) }'
+		{
+			i = index($0, "=")
+			if (i == 0) { print p, $0, "-", "-"; next }
+			id = substr($0, 1, i - 1); pub = substr($0, i + 1); until = "-"
+			j = index(pub, "@")
+			if (j > 0) { until = substr(pub, j); pub = substr(pub, 1, j - 1) }
+			if (id == "") id = "-"
+			if (pub == "") pub = "-"
+			print p, id, pub, until
+		}'
+}
+
+# until_problem UNTIL TODAY: prints why UNTIL ("@YYYY-MM-DD") is not a usable validity end on
+# TODAY (YYYY-MM-DD, UTC), or nothing. The date is the key's last valid day: today is fine.
+until_problem() {
+	printf '%s\n' "$1" | awk -v today="$2" '
+		{ d = substr($0, 2) }
+		d !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { print "is not @YYYY-MM-DD"; exit }
+		{
+			y = substr(d, 1, 4) + 0; m = substr(d, 6, 2) + 0; dd = substr(d, 9, 2) + 0
+			split("31 28 31 30 31 30 31 31 30 31 30 31", ml, " ")
+			if (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ml[2] = 29
+			if (m < 1 || m > 12 || dd < 1 || dd > ml[m]) { print "is not a calendar date"; exit }
+			if (d < today) print "is in the past (today is " today " UTC): every binary would refuse the key"
+		}'
 }
 
 check_one() { # PURPOSE SPEC SOURCE
@@ -51,7 +79,7 @@ check_one() { # PURPOSE SPEC SOURCE
 	bad=0
 	# shellcheck disable=SC2034 # p is the purpose column, unused here
 	entries "$spec" "$purpose" | {
-		while read -r p id pub; do
+		while read -r p id pub until; do
 			if ! printf '%s' "$id" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; then
 				log "FAIL: $source: bad $purpose key-id \"$id\" (want [A-Za-z0-9._-], at most 64 chars, then =<base64>)"
 				bad=1
@@ -60,6 +88,9 @@ check_one() { # PURPOSE SPEC SOURCE
 				bad=1
 			elif [ "$pub" = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" ]; then
 				log "FAIL: $source: $purpose key \"$id\" is the all-zero placeholder, not a real key"
+				bad=1
+			elif [ "$until" != "-" ] && problem=$(until_problem "$until" "$today") && [ -n "$problem" ]; then
+				log "FAIL: $source: $purpose key \"$id\" validity end \"$until\" $problem (want @YYYY-MM-DD, the key's last valid day in UTC, or no suffix)"
 				bad=1
 			fi
 		done
@@ -71,19 +102,20 @@ case "${1:-}" in
 spec)
 	[ $# -eq 2 ] || usage
 	[ -f "$2" ] || exit 0
-	# A line with a character outside [A-Za-z0-9._+/=-] (a quote, "$", a backtick, ";", ",") is
+	# A line with a character outside [A-Za-z0-9._+/=@-] (a quote, "$", a backtick, ";", ",") is
 	# dropped with a warning that does not repeat it: the spec lands inside shell and make
 	# recipes (-ldflags "..."), so it must never carry shell syntax. A malformed but shell-safe
 	# line is kept for `check` to name.
 	awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, "") }
 		$0 == "" { next }
-		$0 !~ /^[A-Za-z0-9._+\/=-]+$/ { printf "trust-keys: WARNING: %s line %d ignored: characters outside [A-Za-z0-9._+/=-]\n", FILENAME, FNR > "/dev/stderr"; next }
+		$0 !~ /^[A-Za-z0-9._+\/=@-]+$/ { printf "trust-keys: WARNING: %s line %d ignored: characters outside [A-Za-z0-9._+/=@-]\n", FILENAME, FNR > "/dev/stderr"; next }
 		{ printf "%s%s", sep, $0; sep = "," }
 		END { if (sep != "") print "" }' "$2"
 	;;
 check)
 	[ $# -eq 5 ] || usage
-	log "checking the release trust keys (update: $3, license: $5)"
+	today=$(date -u +%Y-%m-%d)
+	log "checking the release trust keys (update: $3, license: $5, today $today UTC)"
 	rc=0
 	check_one update "$2" "$3" || rc=1
 	check_one license "$4" "$5" || rc=1
@@ -109,8 +141,12 @@ check)
 	fi
 	for purpose in update license; do
 		if [ "$purpose" = update ]; then spec=$2 source=$3; else spec=$4 source=$5; fi
-		entries "$spec" "$purpose" | while read -r p id pub; do
-			log "ok: $p key \"$id\" = $pub (from $source)"
+		entries "$spec" "$purpose" | while read -r p id pub until; do
+			if [ "$until" = "-" ]; then
+				log "ok: $p key \"$id\" = $pub (from $source, no validity end)"
+			else
+				log "ok: $p key \"$id\" = $pub (from $source, valid through ${until#@} UTC)"
+			fi
 		done
 	done
 	;;
