@@ -849,6 +849,7 @@ func (w *mfaSCWorld) call(tb testing.TB, m *mfaSCModel, op mfaSCOp, issued *[]st
 		masked.grants = out.before.grants
 		if pwSeen && out.before.equal(masked) {
 			out.changed = false
+			m.grant = false // the grant was spent by the refused request: a later password-only proof has none
 		}
 	}
 	return out
@@ -883,7 +884,8 @@ func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol
 		}
 	}
 	// L1 NO-EXISTENCE
-	if op.ep == 4 && o.rd.decoded && !ok2xx && r.status != http.StatusTooManyRequests && r != w.refusal {
+	// A body with bytes after its value never gets past body decoding (#5649: 400), so L1 judges whole bodies only.
+	if op.ep == 4 && o.rd.decoded && !o.withTrailer && !ok2xx && r.status != http.StatusTooManyRequests && r != w.refusal {
 		return fmt.Sprintf("L1/existence: verify refusal differs from the unknown-challenge answer: got %d %q want %d %q (challenge kind %d)",
 			r.status, r.body, w.refusal.status, w.refusal.body, op.challKin)
 	}
@@ -908,7 +910,7 @@ func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol
 	if o.resp.status == http.StatusServiceUnavailable {
 		return "AMBIG"
 	}
-	if op.ep == 4 && o.rd.decoded && r.status != http.StatusTooManyRequests {
+	if op.ep == 4 && o.rd.decoded && !o.withTrailer && r.status != http.StatusTooManyRequests {
 		for _, ch := range o.rd.candidates("mfa_challenge") {
 			delete(m.live, ch)
 		}
