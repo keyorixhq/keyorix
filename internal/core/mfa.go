@@ -646,7 +646,10 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			// #5651: a definitive "no secret row" (the account disabled MFA after the
 			// challenge was issued) is a confirmed negative, not a storage fault: it
 			// answers the same 401 as a wrong code. Any other error stays pre-verdict.
-			if !isPositiveNotFound(err) {
+			// #5664: a PENDING secret (disabled MFA then began a new enrolment, or a
+			// WebAuthn-only account's abandoned enrolment) is the same confirmed
+			// absence of an active secret: no TOTP second factor exists to match.
+			if !isPositiveNotFound(err) && !errors.Is(err, errTOTPSecretNotActivated) {
 				storageErr = err
 			}
 		} else if step, ok := c.validateTOTPStep(secret, code); ok {
