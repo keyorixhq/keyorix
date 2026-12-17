@@ -1,13 +1,10 @@
 package httpsafe
 
 import (
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"strings"
 )
@@ -71,21 +68,4 @@ func LoadCAPool(path string) (*x509.CertPool, error) {
 		return nil, fmt.Errorf("CA file %s: no PEM certificate found", path)
 	}
 	return pool, nil
-}
-
-// ClientWithRoots is Client with its TLS root pool replaced by pool (see LoadCAPool). Verification
-// stays on: there is deliberately no way to build a client here that skips it.
-func ClientWithRoots(pool *x509.CertPool) (*http.Client, error) {
-	if pool == nil {
-		return nil, errors.New("httpsafe: nil CA pool")
-	}
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("httpsafe: http.DefaultTransport is not an *http.Transport")
-	}
-	transport := base.Clone()
-	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	c := Client()
-	c.Transport = CappedTransport{Base: transport}
-	return c, nil
 }
