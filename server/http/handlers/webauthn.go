@@ -235,7 +235,7 @@ func (h *AuthHandler) BeginWebAuthnLogin(w http.ResponseWriter, r *http.Request)
 	var body struct {
 		Challenge string `json:"mfa_challenge"`
 	}
-	if err := decodeJSON(r, &body); err != nil {
+	if err := decodeStrictLoginJSON(w, r, &body); err != nil {
 		sendError(w, "BadRequest", errInvalidRequestBody, http.StatusBadRequest, nil)
 		return
 	}
@@ -273,7 +273,7 @@ func (h *AuthHandler) FinishWebAuthnLogin(w http.ResponseWriter, r *http.Request
 		WebAuthnSession string          `json:"webauthn_session"`
 		Credential      json.RawMessage `json:"credential"`
 	}
-	if err := decodeJSON(r, &body); err != nil || len(body.Credential) == 0 {
+	if err := decodeStrictLoginJSON(w, r, &body); err != nil || len(body.Credential) == 0 {
 		sendError(w, "BadRequest", errInvalidRequestBody, http.StatusBadRequest, nil)
 		return
 	}
@@ -444,7 +444,7 @@ func (h *AuthHandler) FinishWebAuthnPasswordlessLogin(w http.ResponseWriter, r *
 		WebAuthnSession string          `json:"webauthn_session"`
 		Credential      json.RawMessage `json:"credential"`
 	}
-	if err := decodeJSON(r, &body); err != nil || len(body.Credential) == 0 {
+	if err := decodeStrictLoginJSON(w, r, &body); err != nil || len(body.Credential) == 0 {
 		sendError(w, "BadRequest", errInvalidRequestBody, http.StatusBadRequest, nil)
 		return
 	}
@@ -552,6 +552,15 @@ func (h *AuthHandler) writeWebAuthnErr(w http.ResponseWriter, err error) {
 		msg = reauthFaultMessage(err)
 	}
 	sendError(w, "Error", msg, http.StatusBadRequest, nil)
+}
+
+// decodeStrictLoginJSON decodes exactly one JSON value from a webauthn login
+// request body: bytes after the value are refused (decodeStrictJSONBody) and a
+// body longer than maxWebAuthnBody is refused instead of silently truncated
+// (#5683).
+func decodeStrictLoginJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxWebAuthnBody)
+	return decodeStrictJSONBody(r, v)
 }
 
 // decodeJSON decodes a size-capped JSON request body.

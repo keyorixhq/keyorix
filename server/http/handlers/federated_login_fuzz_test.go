@@ -426,40 +426,33 @@ func fedAssertion() string {
 }
 
 // fedModelReach is the harness's reading of "this body is a well-formed
-// request for a webauthn finish/begin handler": one JSON object, <=64 KiB,
-// nothing but whitespace after it (strict), and (finish) a credential that
-// the library parses.
-func fedModelReach(body []byte, finish bool) (reach bool, tag string) {
-	oversize := len(body) > 64*1024
-	if oversize {
-		body = body[:64*1024] // what the handler's size cap lets the decoder see
+// request for a webauthn finish/begin handler": one JSON object, <=64 KiB
+// in total, nothing but whitespace after it (the handlers use
+// decodeStrictLoginJSON, #5683), and (finish) a credential that the library
+// parses.
+func fedModelReach(body []byte, finish bool) bool {
+	if len(body) > 64*1024 {
+		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	var obj struct {
 		Credential json.RawMessage `json:"credential"`
 	}
 	if err := dec.Decode(&obj); err != nil {
-		return false, ""
+		return false
 	}
-	trailing := false
 	if _, err := dec.Token(); err != io.EOF {
-		trailing = true // anything but whitespace after the first value
+		return false // anything but whitespace after the first value
 	}
 	if finish {
 		if len(obj.Credential) == 0 {
-			return false, ""
+			return false
 		}
 		if _, err := protocol.ParseCredentialRequestResponseBytes(obj.Credential); err != nil {
-			return false, ""
+			return false
 		}
 	}
-	switch {
-	case trailing:
-		return false, "trailing-data"
-	case oversize:
-		return false, "oversize-tail"
-	}
-	return true, ""
+	return true
 }
 
 func (e *fedEnv) runFlow(t testing.TB, f fedFlow, m fedMutation) []string {
@@ -700,16 +693,12 @@ func (e *fedEnv) flowWebAuthn(t testing.TB, f fedFlow, m fedMutation) []string {
 	if minted > 0 || res.session() != nil {
 		viol = append(viol, "F1 webauthn finish minted a session with no registered credential")
 	}
-	reach, tag := fedModelReach([]byte(body), finish)
+	reach := fedModelReach([]byte(body), finish)
 	if path == "/auth/webauthn/passwordless/begin" {
-		reach, tag = true, "" // reads no body (webauthn.go BeginWebAuthnPasswordlessLogin)
+		reach = true // reads no body (webauthn.go BeginWebAuthnPasswordlessLogin)
 	}
 	if method == http.MethodPost && reserved > 0 && !reach {
-		pre := "F7"
-		if tag != "" {
-			pre = "F7k-" + tag
-		}
-		viol = append(viol, fmt.Sprintf("%s malformed request reached the core: %d login-budget slot(s) reserved for a body the model refuses (len=%d)", pre, reserved, len(body)))
+		viol = append(viol, fmt.Sprintf("F7 malformed request reached the core: %d login-budget slot(s) reserved for a body the model refuses (len=%d)", reserved, len(body)))
 	}
 	if method == http.MethodPost && reserved == 0 && reach && res.code != 429 {
 		viol = append(viol, fmt.Sprintf("F7 anti-vacuity: well-formed request (code %d) did not reach the core", res.code))
@@ -718,35 +707,6 @@ func (e *fedEnv) flowWebAuthn(t testing.TB, f fedFlow, m fedMutation) []string {
 }
 
 // ---- tests ------------------------------------------------------------------
-
-// fedKnown lists triaged, still-open findings. Entry "webauthn-login-trailing-data":
-// the webauthn login handlers read the body with decodeJSON (webauthn.go), which
-// takes the first JSON value and ignores what follows; the MFA handlers use
-// decodeStrictJSONBody (strict_body.go). Entry "webauthn-login-oversize-tail": the same
-// decodeJSON wraps the body in io.LimitReader(64 KiB) and stops after the first value,
-// so a body larger than the cap whose first value fits is processed, not refused.
-// Class: HARDENING (both). Reproducer:
-// TestFederatedLoginKnownFindingsReproduce (goes red when fixed).
-var fedKnown = []struct{ id, prefix string }{
-	{"webauthn-login-trailing-data", "F7k-trailing-data"},
-	{"webauthn-login-oversize-tail", "F7k-oversize-tail"},
-}
-
-func fedSplitKnown(vs []string) (unknown []string) {
-	for _, v := range vs {
-		known := false
-		for _, k := range fedKnown {
-			if strings.HasPrefix(v, k.prefix) {
-				known = true
-				fmt.Printf("FED-KNOWN[%s] %s\n", k.id, v)
-			}
-		}
-		if !known {
-			unknown = append(unknown, v)
-		}
-	}
-	return
-}
 
 func FuzzFederatedLoginHandlers(f *testing.F) {
 	f.Add(uint8(0), uint8(0), uint8(0), uint8(0), "/dash", "", "", []byte(nil))
@@ -766,34 +726,10 @@ func FuzzFederatedLoginHandlers(f *testing.F) {
 	env := newFedEnv(f)
 	f.Fuzz(func(t *testing.T, scen, shape, ctype, flags uint8, p1, p2, p3 string, raw []byte) {
 		fl := fedFlow{scen, shape, ctype, flags, p1, p2, p3, raw}
-		if v := fedSplitKnown(env.runFlow(t, fl, fedMutation{})); len(v) > 0 {
+		if v := env.runFlow(t, fl, fedMutation{}); len(v) > 0 {
 			t.Fatalf("federated login handler violation(s):\n  %s", strings.Join(v, "\n  "))
 		}
 	})
-}
-
-// TestFederatedLoginKnownFindingsReproduce runs each Known entry's reproducer
-// WITHOUT the suppression and requires its violation, so the entry goes red
-// (and must be deleted) the day the defect is fixed.
-func TestFederatedLoginKnownFindingsReproduce(t *testing.T) {
-	e := newFedEnv(t)
-	// trailing data after the object (shape 1+24: finish, valid credential);
-	// whitespace tail past the cap (shape 0+48: login/begin, object then 70000 spaces)
-	for i, fl := range []fedFlow{
-		{scen: 2, shape: 1 + 24, p1: "x", p2: "s", p3: "t"},
-		{scen: 2, shape: 0 + 48, p1: "x", p2: "s", p3: "t"},
-	} {
-		vs := e.runFlow(t, fl, fedMutation{})
-		found := false
-		for _, v := range vs {
-			if strings.HasPrefix(v, fedKnown[i].prefix) {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("known finding %q no longer reproduces (fixed?): violations=%v -- delete the fedKnown entry", fedKnown[i].id, vs)
-		}
-	}
 }
 
 // TestFederatedLoginControl: the pristine program of each scenario is judged
