@@ -449,10 +449,9 @@ func (r *aeRun) judge() {
 
 	// stderr summary
 	m := aeSummary.FindStringSubmatch(r.errOut.String())
-	switch {
-	case m == nil:
+	if m == nil {
 		h.Violate("O5/summary-mismatch: no `exported N event(s)` line on stderr")
-	default:
+	} else {
 		if n, _ := strconv.Atoi(m[1]); n != len(events) {
 			h.Violate("O5/summary-mismatch: stderr says %d events, the server delivered %d", n, len(events))
 		}
