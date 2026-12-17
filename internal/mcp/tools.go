@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"path"
@@ -37,6 +38,11 @@ func toolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"project": map[string]any{
+						"type": "string",
+						"description": "Project name to list. Optional when the token is scoped to " +
+							"exactly one project; required otherwise.",
+					},
 					"environment": map[string]any{
 						"type":        "string",
 						"description": "Optional environment name to filter by (e.g. \"production\").",
@@ -139,12 +145,18 @@ func (s *Server) toolListSecrets(ctx context.Context, args json.RawMessage) map[
 		return errorResult(genericListError)
 	}
 	var a struct {
+		Project     string `json:"project"`
 		Environment string `json:"environment"`
 	}
 	_ = json.Unmarshal(args, &a)
-	infos, truncated, err := s.reader.ListSecrets(ctx, a.Environment)
+	infos, truncated, err := s.reader.ListSecrets(ctx, strings.TrimSpace(a.Project), a.Environment)
 	if err != nil {
 		log.Printf("keyorix_list_secrets: failed: %v", err)
+		// These two are about the call's own arguments and reveal nothing about other
+		// projects, so the agent gets them verbatim and can fix the call.
+		if errors.Is(err, ErrProjectRequired) || errors.Is(err, errProjectNotVisible) {
+			return errorResult(err.Error())
+		}
 		return errorResult(genericListError)
 	}
 	var b strings.Builder

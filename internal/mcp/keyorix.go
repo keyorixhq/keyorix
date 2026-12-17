@@ -8,11 +8,13 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,11 +116,27 @@ func (c *KeyorixClient) GetSecret(ctx context.Context, ref string) (string, erro
 	return body.Value, nil
 }
 
-// ListSecrets returns the references the token can see, optionally filtered to one
-// environment. Metadata only — no values are read. Capped at one page (100).
-// The second return value is true when the server returned a full page (≥100 entries),
-// indicating that results may be incomplete (MCP-005).
-func (c *KeyorixClient) ListSecrets(ctx context.Context, environment string) ([]SecretInfo, bool, error) {
+// ErrProjectRequired is returned by ListSecrets when the project to list cannot be
+// chosen: the machine-identity token sees none or several projects and the caller named
+// none. The server refuses a machine-token listing without a project_id, so the project
+// must come from the caller. The text names the missing argument and is safe to show
+// the calling agent; it reveals no project name.
+var ErrProjectRequired = errors.New(`the "project" argument is required: this token is not scoped to exactly one project, so say which project to list`)
+
+// ListSecrets returns the references the token can see in one project, optionally
+// filtered to one environment. Metadata only — no values are read. Capped at one page
+// (100). The second return value is true when the server returned a full page (≥100
+// entries), indicating that results may be incomplete (MCP-005).
+//
+// A machine token must name a project_id (the server answers 400 otherwise), so the
+// project name is resolved to its id through GET /api/v1/projects, which returns only
+// the projects the token can read. With no project given, the token's single visible
+// project is used; zero or several yields ErrProjectRequired.
+func (c *KeyorixClient) ListSecrets(ctx context.Context, project, environment string) ([]SecretInfo, bool, error) {
+	projectID, err := c.resolveProjectID(ctx, project)
+	if err != nil {
+		return nil, false, err
+	}
 	var body struct {
 		Secrets []struct {
 			Name            string `json:"Name"`
@@ -127,7 +145,10 @@ func (c *KeyorixClient) ListSecrets(ctx context.Context, environment string) ([]
 			EnvironmentName string `json:"environment_name"`
 		} `json:"secrets"`
 	}
-	if err := c.getJSON(ctx, "/api/v1/secrets?page_size=100", &body); err != nil {
+	q := url.Values{}
+	q.Set("page_size", "100")
+	q.Set("project_id", strconv.FormatUint(uint64(projectID), 10))
+	if err := c.getJSON(ctx, "/api/v1/secrets?"+q.Encode(), &body); err != nil {
 		return nil, false, err
 	}
 	truncated := len(body.Secrets) >= 100
@@ -146,6 +167,37 @@ func (c *KeyorixClient) ListSecrets(ctx context.Context, environment string) ([]
 	}
 	return out, truncated, nil
 }
+
+// resolveProjectID maps a project name (matched case-insensitively, like the environment
+// filter) to its id among the projects the token can read, or picks the only visible
+// project when name is empty.
+func (c *KeyorixClient) resolveProjectID(ctx context.Context, name string) (uint, error) {
+	var body struct {
+		Projects []struct {
+			ID   uint   `json:"id"`
+			Name string `json:"name"`
+		} `json:"projects"`
+	}
+	if err := c.getJSON(ctx, "/api/v1/projects", &body); err != nil {
+		return 0, err
+	}
+	if name == "" {
+		if len(body.Projects) != 1 {
+			return 0, ErrProjectRequired
+		}
+		return body.Projects[0].ID, nil
+	}
+	for _, p := range body.Projects {
+		if strings.EqualFold(p.Name, name) {
+			return p.ID, nil
+		}
+	}
+	return 0, errProjectNotVisible
+}
+
+// errProjectNotVisible is the same answer for a project that does not exist and one the
+// token cannot read, so the list tool is not an existence oracle (#122).
+var errProjectNotVisible = errors.New("project not found or not visible to this token")
 
 // getJSON performs an authenticated GET and decodes the {"data": …} envelope into out.
 // secretStateRefusal returns a fixed description of a 403/409 whose envelope names a

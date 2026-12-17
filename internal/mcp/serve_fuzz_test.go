@@ -18,7 +18,7 @@ type fuzzSecretReader struct{}
 func (fuzzSecretReader) GetSecret(_ context.Context, _ string) (string, error) {
 	return "", errors.New("fuzz: no secrets")
 }
-func (fuzzSecretReader) ListSecrets(_ context.Context, _ string) ([]SecretInfo, bool, error) {
+func (fuzzSecretReader) ListSecrets(_ context.Context, _, _ string) ([]SecretInfo, bool, error) {
 	return nil, false, errors.New("fuzz: no secrets")
 }
 
