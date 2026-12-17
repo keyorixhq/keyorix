@@ -16,11 +16,13 @@ import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Select } from '../../components/ui/Select';
 import { Loading } from '../../components/ui/Loading';
-import { SecretTableRow, SecretDetailView, useSecretReveal } from '../../features/secrets';
+import { SecretTableRow, SecretDetailView, useSecretReveal, useSecretPolicy } from '../../features/secrets';
+import { CreateSecretModal } from '../../features/secrets/CreateSecretModal';
+import { checkNamePatternUnsafe, resolveNameHint, secretNameError } from '../../features/secrets/createSecretPolicy';
 import { useProjectSecrets } from '../../features/secrets/useProjectSecrets';
 import { ShareSecretModal } from '../../features/sharing';
 import { EnvironmentPills } from '../../features/projects/EnvironmentPills';
-import { useProjectEnvironments } from '../../features/projects/api';
+import { useProjectEnvironments, useProjects } from '../../features/projects/api';
 import { useDefaultEnvironment } from '../../features/projects/useDefaultEnvironment';
 import { generateSecret } from '../../utils';
 import { SECRET_TYPES } from '../../features/secrets/listConstants';
@@ -299,150 +301,6 @@ const ViewSecretModal: React.FC<ViewSecretModalProps> = ({ viewingSecret, setVie
                 }}
             />
         )}
-    </Modal>
-);
-
-interface CreateSecretModalProps {
-    list: ProjectSecretsList;
-    activeEnvName: string;
-    createName: string;
-    setCreateName: (v: string) => void;
-    createValue: string;
-    setCreateValue: (v: string) => void;
-    createType: SecretType;
-    setCreateType: (v: SecretType) => void;
-    onSubmit: () => void;
-    onCancel: () => void;
-}
-
-const CreateSecretModal: React.FC<CreateSecretModalProps> = ({
-    list,
-    activeEnvName,
-    createName,
-    setCreateName,
-    createValue,
-    setCreateValue,
-    createType,
-    setCreateType,
-    onSubmit,
-    onCancel,
-}) => (
-    <Modal
-        isOpen={list.activeModal === 'create-secret'}
-        onClose={onCancel}
-        title="New Secret"
-        size="md"
-        closeOnOverlayClick={false}
-    >
-        <form
-            onSubmit={(e) => {
-                e.preventDefault();
-                onSubmit();
-            }}
-            className="space-y-4"
-        >
-            {list.createMutation.isError && (
-                <Alert
-                    type="error"
-                    title="Failed to create secret"
-                    message={apiErrorMessage(list.createMutation.error, 'Unexpected error')}
-                />
-            )}
-
-            {/* Context badge */}
-            <div
-                className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg"
-                style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent-text)' }}
-            >
-                <span className="font-medium">Environment:</span>
-                <span>{activeEnvName.charAt(0).toUpperCase() + activeEnvName.slice(1)}</span>
-            </div>
-
-            <div>
-                <label
-                    htmlFor="create-secret-name"
-                    className="block text-sm font-medium mb-1"
-                    style={{ color: 'var(--text-secondary)' }}
-                >
-                    Name <span style={{ color: 'var(--error)' }}>*</span>
-                </label>
-                <input
-                    id="create-secret-name"
-                    type="text"
-                    required
-                    value={createName}
-                    onChange={(e) => setCreateName(e.target.value)}
-                    autoFocus
-                    className="w-full rounded-lg border px-3 py-2 text-sm outline-hidden focus:ring-2 focus:ring-blue-500"
-                    style={{
-                        backgroundColor: 'var(--bg-app)',
-                        color: 'var(--text-primary)',
-                        borderColor: 'var(--border)',
-                    }}
-                />
-            </div>
-
-            <div>
-                <div className="flex items-center justify-between mb-1">
-                    <label
-                        htmlFor="create-secret-value"
-                        className="block text-sm font-medium"
-                        style={{ color: 'var(--text-secondary)' }}
-                    >
-                        Value <span style={{ color: 'var(--error)' }}>*</span>
-                    </label>
-                    <button
-                        type="button"
-                        onClick={() => setCreateValue(generateSecret())}
-                        className="text-xs font-medium"
-                        style={{ color: 'var(--accent-text)' }}
-                    >
-                        ↻ Generate
-                    </button>
-                </div>
-                <textarea
-                    id="create-secret-value"
-                    required
-                    rows={3}
-                    value={createValue}
-                    onChange={(e) => setCreateValue(e.target.value)}
-                    className="w-full rounded-lg border px-3 py-2 text-sm font-mono outline-hidden resize-none focus:ring-2 focus:ring-blue-500"
-                    style={{
-                        backgroundColor: 'var(--bg-app)',
-                        color: 'var(--text-primary)',
-                        borderColor: 'var(--border)',
-                    }}
-                />
-            </div>
-
-            <div>
-                <label
-                    htmlFor="create-secret-type"
-                    className="block text-sm font-medium mb-1"
-                    style={{ color: 'var(--text-secondary)' }}
-                >
-                    Type
-                </label>
-                <Select
-                    id="create-secret-type"
-                    value={createType}
-                    onChange={(e) => setCreateType(e.target.value as SecretType)}
-                    options={SECRET_TYPES.filter((t) => t.value !== 'all') as { value: SecretType; label: string }[]}
-                />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
-                <Button type="button" variant="outline" onClick={onCancel} disabled={list.createMutation.isPending}>
-                    Cancel
-                </Button>
-                <Button
-                    type="submit"
-                    disabled={list.createMutation.isPending || !createName.trim() || !createValue.trim()}
-                >
-                    {list.createMutation.isPending ? 'Creating…' : 'Create Secret'}
-                </Button>
-            </div>
-        </form>
     </Modal>
 );
 
@@ -768,21 +626,39 @@ export const ProjectSecretsTab: React.FC<ProjectSecretsTabProps> = ({ projectId 
         }
     }, [list.activeModal, list.modalData]);
 
+    // The project and environment come from the tab; the shared form offers them
+    // under "More options" so they can still be changed there.
+    const [createEnvId, setCreateEnvId] = React.useState<number | null>(null);
+    const [createError, setCreateError] = React.useState('');
+    const { data: projects } = useProjects();
+    const { data: secretPolicy } = useSecretPolicy();
+    const namePolicy = secretPolicy?.name;
+    const targetEnvId = createEnvId ?? activeEnvId;
+
     const resetCreate = () => {
         setCreateName('');
         setCreateValue('');
         setCreateType('text');
+        setCreateEnvId(null);
+        setCreateError('');
     };
 
-    const handleCreate = () => {
+    const handleCreate = (e: React.SubmitEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        setCreateError('');
         if (!createName.trim() || !createValue.trim()) return;
+        const nameErr = secretNameError(namePolicy, createName.trim());
+        if (nameErr) {
+            setCreateError(nameErr);
+            return;
+        }
         list.createMutation.mutate(
             {
                 name: createName.trim(),
                 value: createValue,
                 type: createType,
                 project_id: projectId,
-                ...(activeEnvId ? { environment_id: activeEnvId } : {}),
+                ...(targetEnvId ? { environment_id: targetEnvId } : {}),
             },
             { onSuccess: resetCreate }
         );
@@ -861,16 +737,29 @@ export const ProjectSecretsTab: React.FC<ProjectSecretsTabProps> = ({ projectId 
             <ViewSecretModal viewingSecret={viewingSecret} setViewingSecret={setViewingSecret} list={list} />
 
             <CreateSecretModal
-                list={list}
-                activeEnvName={activeEnvName}
-                createName={createName}
-                setCreateName={setCreateName}
-                createValue={createValue}
-                setCreateValue={setCreateValue}
-                createType={createType}
-                setCreateType={setCreateType}
+                isOpen={list.activeModal === 'create-secret'}
+                collapseTarget
+                name={createName}
+                setName={setCreateName}
+                value={createValue}
+                setValue={setCreateValue}
+                type={createType}
+                setType={setCreateType}
+                error={
+                    createError ||
+                    (list.createMutation.isError ? apiErrorMessage(list.createMutation.error, 'Unexpected error') : '')
+                }
+                projectId={projectId}
+                setProjectId={() => undefined}
+                projects={[{ id: projectId, name: projects?.find((p) => p.id === projectId)?.name ?? `#${projectId}` }]}
+                environmentId={targetEnvId ?? 0}
+                setEnvironmentId={setCreateEnvId}
+                environments={environments}
+                nameHint={resolveNameHint(namePolicy)}
+                namePatternUnsafe={checkNamePatternUnsafe(namePolicy)}
+                isPending={list.createMutation.isPending}
                 onSubmit={handleCreate}
-                onCancel={() => {
+                onClose={() => {
                     list.closeModal();
                     resetCreate();
                 }}

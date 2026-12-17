@@ -10,7 +10,7 @@ import {
     ShareIcon,
     TrashIcon,
 } from '@heroicons/react/24/outline';
-import { SecretPolicy, SecretType } from '../../types';
+import { SecretType } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
@@ -29,9 +29,10 @@ import {
 } from '../../features/secrets';
 import { ShareSecretModal } from '../../features/sharing';
 import { useProjects, useProjectEnvironments } from '../../features/projects';
-import { isPatternSafe, testPatternSafely } from '../../utils/safeRegex';
 import { generateSecret } from '../../utils';
 import { SECRET_TYPES } from '../../features/secrets/listConstants';
+import { CreateSecretModal } from '../../features/secrets/CreateSecretModal';
+import { checkNamePatternUnsafe, resolveNameHint, secretNameError } from '../../features/secrets/createSecretPolicy';
 const SORT_OPTIONS = [
     { value: 'name_asc', label: 'Name (A-Z)' },
     { value: 'name_desc', label: 'Name (Z-A)' },
@@ -50,26 +51,6 @@ const PAGE_SIZE_OPTIONS = [
     { value: '50', label: '50 per page' },
     { value: '100', label: '100 per page' },
 ];
-
-// secretNameError returns a client-side validation message, or '' when ok.
-// The server re-validates regardless — this just gives faster feedback.
-function secretNameError(namePolicy: SecretPolicy['name'] | undefined, name: string): string {
-    if (!namePolicy?.enabled) return '';
-    if (namePolicy.max_length && name.length > namePolicy.max_length) {
-        return `Name exceeds the ${namePolicy.max_length}-character maximum.`;
-    }
-    if (namePolicy.pattern) {
-        // testPatternSafely refuses to run patterns that look like
-        // catastrophic-backtracking shapes (or oversized input) -- see
-        // src/utils/safeRegex.ts for why a same-thread timeout can't
-        // substitute for that check.
-        const result = testPatternSafely(namePolicy.pattern, name);
-        if (!result.skipped && !result.matches) {
-            return `Name must match the pattern ${namePolicy.pattern}.`;
-        }
-    }
-    return '';
-}
 
 function filterSecretsForDisplay(secrets: any[], urlFilter: string | null): any[] {
     if (urlFilter === 'expiring') {
@@ -131,20 +112,6 @@ function resolveValidEnvId(envs: { id: number }[], currentEnvId: number): number
     const stillValid = envs.some((e) => e.id === currentEnvId);
     if (stillValid) return null;
     return envs[0]?.id ?? 0;
-}
-
-function resolveNameHint(policy: SecretPolicy['name'] | undefined): string {
-    if (!policy?.enabled) return '';
-    return [
-        policy.pattern ? `must match ${policy.pattern}` : '',
-        policy.max_length ? `max ${policy.max_length} chars` : '',
-    ]
-        .filter(Boolean)
-        .join('; ');
-}
-
-function checkNamePatternUnsafe(policy: SecretPolicy['name'] | undefined): boolean {
-    return !!policy?.enabled && !!policy.pattern && !isPatternSafe(policy.pattern);
 }
 
 // ─── Section components ─────────────────────────────────────────────────────
@@ -722,168 +689,6 @@ const DeleteSecretModal: React.FC<DeleteSecretModalProps> = ({ isOpen, secret, o
     </Modal>
 );
 
-interface CreateSecretModalProps {
-    isOpen: boolean;
-    onClose: () => void;
-    onSubmit: (e: React.SubmitEvent<HTMLFormElement>) => void;
-    createName: string;
-    setCreateName: (v: string) => void;
-    createValue: string;
-    setCreateValue: (v: string) => void;
-    createType: SecretType;
-    setCreateType: (v: SecretType) => void;
-    createError: string;
-    createProjectId: number;
-    setCreateProjectId: (v: number) => void;
-    createEnvId: number;
-    setCreateEnvId: (v: number) => void;
-    createProjects: ReturnType<typeof useProjects>['data'];
-    createEnvironments: ReturnType<typeof useProjectEnvironments>['data'];
-    nameHint: string;
-    namePatternUnsafe: boolean;
-    mutation: ListState['createMutation'];
-}
-
-const CreateSecretModal: React.FC<CreateSecretModalProps> = ({
-    isOpen,
-    onClose,
-    onSubmit,
-    createName,
-    setCreateName,
-    createValue,
-    setCreateValue,
-    createType,
-    setCreateType,
-    createError,
-    createProjectId,
-    setCreateProjectId,
-    createEnvId,
-    setCreateEnvId,
-    createProjects,
-    createEnvironments,
-    nameHint,
-    namePatternUnsafe,
-    mutation,
-}) => (
-    <Modal isOpen={isOpen} onClose={onClose} title="Create New Secret" size="md" closeOnOverlayClick={false}>
-        <form onSubmit={onSubmit} className="space-y-4">
-            {createError && <Alert type="error" title="Failed to create secret" message={createError} />}
-            <div>
-                <label
-                    htmlFor="create-secret-name"
-                    className="block text-sm font-medium text-base-secondary dark:text-base-muted mb-1"
-                >
-                    Name <span className="text-red-500">*</span>
-                </label>
-                <input
-                    id="create-secret-name"
-                    type="text"
-                    required
-                    value={createName}
-                    onChange={(e) => setCreateName(e.target.value)}
-                    className="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-surface  px-3 py-2 text-sm text-base-primary  focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                />
-                {nameHint && <p className="mt-1 text-xs text-base-muted">Naming policy: {nameHint}.</p>}
-                {namePatternUnsafe && (
-                    <p className="mt-1 text-xs text-amber-600">
-                        This naming pattern can&apos;t be safely checked in your browser and won&apos;t be validated
-                        here; the server will still enforce it when you submit.
-                    </p>
-                )}
-            </div>
-            <div>
-                <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="create-secret-value" className="block text-sm font-medium text-base-secondary">
-                        Value <span className="text-red-500">*</span>
-                    </label>
-                    <button
-                        type="button"
-                        onClick={() => setCreateValue(generateSecret())}
-                        className="text-xs font-medium transition-colors"
-                        style={{ color: 'var(--accent-text)' }}
-                    >
-                        ↻ Generate
-                    </button>
-                </div>
-                <textarea
-                    id="create-secret-value"
-                    required
-                    rows={3}
-                    value={createValue}
-                    onChange={(e) => setCreateValue(e.target.value)}
-                    className="w-full rounded-md border px-3 py-2 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-blue-500 resize-none"
-                    style={{
-                        backgroundColor: 'var(--bg-app)',
-                        color: 'var(--text-primary)',
-                        borderColor: 'var(--border-strong)',
-                    }}
-                />
-            </div>
-            <div>
-                <label
-                    htmlFor="create-secret-type"
-                    className="block text-sm font-medium text-base-secondary dark:text-base-muted mb-1"
-                >
-                    Type
-                </label>
-                <Select
-                    id="create-secret-type"
-                    value={createType}
-                    onChange={(e) => setCreateType(e.target.value as SecretType)}
-                    options={[
-                        { value: 'text', label: 'Generic' },
-                        { value: 'password', label: 'Password' },
-                        { value: 'api_key', label: 'API Key' },
-                        { value: 'certificate', label: 'Certificate' },
-                        { value: 'json', label: 'JSON' },
-                    ]}
-                />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-                <div>
-                    <label
-                        htmlFor="create-secret-project"
-                        className="block text-sm font-medium text-base-secondary dark:text-base-muted mb-1"
-                    >
-                        Project <span className="text-red-500">*</span>
-                    </label>
-                    <Select
-                        id="create-secret-project"
-                        value={String(createProjectId)}
-                        onChange={(e) => setCreateProjectId(Number(e.target.value))}
-                        options={(createProjects ?? []).map((p) => ({ value: String(p.id), label: p.name }))}
-                    />
-                </div>
-                <div>
-                    <label
-                        htmlFor="create-secret-environment"
-                        className="block text-sm font-medium text-base-secondary dark:text-base-muted mb-1"
-                    >
-                        Environment <span className="text-red-500">*</span>
-                    </label>
-                    <Select
-                        id="create-secret-environment"
-                        value={String(createEnvId)}
-                        onChange={(e) => setCreateEnvId(Number(e.target.value))}
-                        options={(createEnvironments ?? []).map((env) => ({
-                            value: String(env.id),
-                            label: env.name,
-                        }))}
-                    />
-                </div>
-            </div>
-            <div className="flex items-center justify-end space-x-3 pt-4 border-t border-base ">
-                <Button type="button" variant="outline" onClick={onClose} disabled={mutation.isPending}>
-                    Cancel
-                </Button>
-                <Button data-testid="create-secret-submit" type="submit" disabled={mutation.isPending}>
-                    {mutation.isPending ? 'Creating…' : 'Create Secret'}
-                </Button>
-            </div>
-        </form>
-    </Modal>
-);
-
 interface RotateSecretModalProps {
     isOpen: boolean;
     secret: any;
@@ -1357,22 +1162,22 @@ export const SecretsListPage: React.FC = () => {
                 isOpen={list.activeModal === 'create-secret'}
                 onClose={handleCloseCreateModal}
                 onSubmit={handleCreateSubmit}
-                createName={createName}
-                setCreateName={setCreateName}
-                createValue={createValue}
-                setCreateValue={setCreateValue}
-                createType={createType}
-                setCreateType={setCreateType}
-                createError={createError}
-                createProjectId={createProjectId}
-                setCreateProjectId={setCreateProjectId}
-                createEnvId={createEnvId}
-                setCreateEnvId={setCreateEnvId}
-                createProjects={createProjects}
-                createEnvironments={createEnvironments}
+                name={createName}
+                setName={setCreateName}
+                value={createValue}
+                setValue={setCreateValue}
+                type={createType}
+                setType={setCreateType}
+                error={createError}
+                projectId={createProjectId}
+                setProjectId={setCreateProjectId}
+                projects={createProjects ?? []}
+                environmentId={createEnvId}
+                setEnvironmentId={setCreateEnvId}
+                environments={createEnvironments ?? []}
                 nameHint={nameHint}
                 namePatternUnsafe={namePatternUnsafe}
-                mutation={list.createMutation}
+                isPending={list.createMutation.isPending}
             />
 
             {list.activeModal === 'share-secret' && list.modalData?.secret && (

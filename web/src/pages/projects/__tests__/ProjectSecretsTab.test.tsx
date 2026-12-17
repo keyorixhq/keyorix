@@ -4,6 +4,7 @@ import { ALL_CAN } from '../../../test/can';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { render, screen, fireEvent, within } from '../../../test/test-utils';
 import { ProjectSecretsTab } from '../ProjectSecretsTab';
+import { CREATE_SECRET_FIELD_IDS } from '../../../features/secrets/CreateSecretModal';
 
 const {
     createMutate,
@@ -42,6 +43,7 @@ const listState = vi.hoisted(() => ({
 }));
 
 const envState = vi.hoisted(() => ({ data: [] as any[], isLoading: false }));
+const secretPolicyState = vi.hoisted(() => ({ data: undefined as any }));
 
 vi.mock('../../../features/secrets/useProjectSecrets', () => ({
     useProjectSecrets: () => {
@@ -82,9 +84,11 @@ vi.mock('../../../features/secrets/useProjectSecrets', () => ({
 
 vi.mock('../../../features/projects/api', () => ({
     useProjectEnvironments: () => ({ data: envState.data, isLoading: envState.isLoading }),
+    useProjects: () => ({ data: [{ id: 1, name: 'Alpha' }] }),
 }));
 
 vi.mock('../../../features/secrets', () => ({
+    useSecretPolicy: () => ({ data: secretPolicyState.data }),
     useSecretReveal: () => ({
         copyingSecretId: null,
         copiedSecretId: null,
@@ -164,6 +168,7 @@ function resetState() {
     listState.rotateMutation = { isPending: false, isError: false, error: null };
     envState.data = [];
     envState.isLoading = false;
+    secretPolicyState.data = undefined;
 }
 
 beforeEach(() => {
@@ -318,6 +323,32 @@ describe('ProjectSecretsTab — bulk selection', () => {
 });
 
 describe('ProjectSecretsTab — create secret', () => {
+    it('renders the same create form as the All Secrets page, with project and environment under a collapsed "More options"', () => {
+        envState.data = twoEnvs;
+        render(<ProjectSecretsTab projectId={1} />);
+        fireEvent.click(screen.getAllByRole('button', { name: /new secret/i })[0]!);
+
+        const form = screen.getByTestId('create-secret-form');
+        const ids = Array.from(form.querySelectorAll('input, textarea, select')).map((el) => el.id);
+        expect(ids).toEqual(CREATE_SECRET_FIELD_IDS);
+        expect(screen.getByTestId('create-secret-more-options')).not.toHaveAttribute('open');
+        expect(screen.getByLabelText(/^Environment/)).toHaveValue('3');
+    });
+
+    it('applies the naming policy to the project tab form too', () => {
+        secretPolicyState.data = { name: { enabled: true, pattern: '^[a-z]+$', max_length: 20 } };
+        render(<ProjectSecretsTab projectId={1} />);
+        fireEvent.click(screen.getAllByRole('button', { name: /new secret/i })[0]!);
+
+        expect(screen.getByText(/Naming policy: must match \^\[a-z\]\+\$; max 20 chars\./)).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Invalid123' } });
+        fireEvent.change(screen.getByLabelText(/^Value/), { target: { value: 'v' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Create Secret' }));
+
+        expect(screen.getByText('Name must match the pattern ^[a-z]+$.')).toBeInTheDocument();
+        expect(createMutate).not.toHaveBeenCalled();
+    });
+
     it('creates a secret with the active environment id and resets the form', () => {
         envState.data = twoEnvs;
         render(<ProjectSecretsTab projectId={1} />);
