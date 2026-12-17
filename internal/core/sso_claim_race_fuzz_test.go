@@ -58,6 +58,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -384,8 +385,8 @@ func (s *eclStore) withTransaction(fn func(storage.Storage) error) error {
 		}
 	}
 	if rollback {
-		for i := len(s.undo) - 1; i >= 0; i-- {
-			s.undo[i]()
+		for _, undo := range slices.Backward(s.undo) {
+			undo()
 		}
 	}
 	s.inTx, s.undo = false, nil
@@ -742,9 +743,7 @@ func eclCloneObs(o *eclObs) *eclObs {
 	w.claims = slices.Clone(o.w.claims)
 	for i := range w.fired {
 		w.fired[i] = map[int]bool{}
-		for k, v := range o.w.fired[i] {
-			w.fired[i][k] = v
-		}
+		maps.Copy(w.fired[i], o.w.fired[i])
 	}
 	return &eclObs{w: &w, login: o.login}
 }
