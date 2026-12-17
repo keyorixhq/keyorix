@@ -422,6 +422,11 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	var leftover []string  // the prior credentials a partial rotation left live, for the audit row
 	alreadyStored := false // #5617: the backend ran the store through its commit callback
 	var alreadyStoredErr error
+	// The one store of the new value (a single call site). #5617: a commit-aware backend runs
+	// it through its commit callback and deletes the prior credential only after it succeeded.
+	store := func(v string) (*models.SecretNode, error) {
+		return c.RotateSecret(ctx, secret.ID, []byte(v), 0, "system:auto-rotation")
+	}
 	if secret.RotationBackend != "" {
 		// ROTATION-001: emit before calling upstream so a crash between upstream success
 		// and Keyorix store is visible in the audit trail as an orphaned "started" event.
@@ -438,11 +443,6 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: ErrSecretMutationAuditUnavailable.Error()}
 			c.stampRotationState(ctx, policy.ID, RotationStateFailed, failed[secret.ID].Detail)
 			return false
-		}
-		// #5617: a commit-aware backend stores the new value through this callback and
-		// deletes the prior credential only after the store succeeded.
-		store := func(v string) (*models.SecretNode, error) {
-			return c.RotateSecret(ctx, secret.ID, []byte(v), 0, "system:auto-rotation")
 		}
 		applied, err := c.applyBackendRotationStoring(ctx, secret, val, store)
 		alreadyStored = applied.stored
@@ -497,7 +497,7 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	// credential, and its result is used here: never a second store.
 	rerr := alreadyStoredErr
 	if !alreadyStored {
-		_, rerr = c.RotateSecret(ctx, secret.ID, []byte(storeVal), 0, "system:auto-rotation")
+		_, rerr = store(storeVal)
 	}
 	if rerr != nil {
 		log.Printf("auto-rotation: rotate secret %d: %v", secret.ID, rerr)
