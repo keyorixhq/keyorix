@@ -55,9 +55,10 @@ network-only CLI does not run.
 
 The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden,
 and asked twice on a terminal: a mismatch stops before anything is sent) when that
-is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN. Do
-not pass either on the command line: arguments are visible via ps/proc and saved
-in shell history.
+is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN, or from the
+file named by KEYORIX_BOOTSTRAP_TOKEN_FILE (a file only you can read, mode 0600:
+the token never appears on a command line). Do not pass either on the command
+line: arguments are visible via ps/proc and saved in shell history.
 
 Examples:
   keyorix system init --server http://localhost:8080
@@ -82,7 +83,7 @@ func init() {
 		"Admin email address (default "+defaultSystemInitAdminEmail+" is a placeholder with no mailbox; "+
 			"pass your own to receive password-reset mail)")
 	systemInitCmd.Flags().StringVar(&systemInitBootstrapToken, "bootstrap-token", "",
-		"Bootstrap token authorizing first-admin creation (or KEYORIX_BOOTSTRAP_TOKEN; printed in the server log on first boot; INSECURE on the command line)")
+		"Bootstrap token authorizing first-admin creation (or KEYORIX_BOOTSTRAP_TOKEN, or KEYORIX_BOOTSTRAP_TOKEN_FILE naming a 0600 file; printed in the server log on first boot; INSECURE on the command line)")
 	_ = systemInitCmd.MarkFlagRequired("server") // #nosec G104
 
 	systemCmd.AddCommand(systemInitCmd)
@@ -176,8 +177,17 @@ func runSystemInit(cmd *cobra.Command, _ []string) error {
 	fmt.Printf("  keyorix mfa enroll      (required by default: secrets stay locked until the admin has a second factor)\n")
 	fmt.Printf("  keyorix mfa activate\n")
 	fmt.Printf("  keyorix secret create --name my-first-secret --interactive\n")
+	if token != "" {
+		fmt.Printf("\n%s\n", bootstrapTokenFileNote)
+	}
 	return nil
 }
+
+// bootstrapTokenFileNote tells a reader who just sent a bootstrap token how to pass it next time
+// without putting it on a command line (resolveSystemInitBootstrapToken reads
+// KEYORIX_BOOTSTRAP_TOKEN_FILE through lookupSecretEnv, which refuses a file others can read).
+const bootstrapTokenFileNote = "Bootstrap token: to pass it without a command line, put it in a file only you can read (chmod 0600)\n" +
+	"and set KEYORIX_BOOTSTRAP_TOKEN_FILE=<that file> (or set KEYORIX_BOOTSTRAP_TOKEN)."
 
 var errAdminPasswordRequired = errors.New("admin password is required to bootstrap a server (set KEYORIX_ADMIN_PASSWORD or KEYORIX_ADMIN_PASSWORD_FILE, or enter one at the prompt)")
 
@@ -299,7 +309,7 @@ func systemInitValidationHint(field string) string {
 // password this same request carries.
 func resolveSystemInitBootstrapToken(cmd *cobra.Command) (string, error) {
 	if systemInitBootstrapToken != "" {
-		warnInsecureFlag(cmd, "bootstrap-token", "prefer the KEYORIX_BOOTSTRAP_TOKEN environment variable.")
+		warnInsecureFlag(cmd, "bootstrap-token", "prefer KEYORIX_BOOTSTRAP_TOKEN_FILE (a file only you can read) or the KEYORIX_BOOTSTRAP_TOKEN environment variable.")
 		return systemInitBootstrapToken, nil
 	}
 	// KEYORIX_BOOTSTRAP_TOKEN_FILE is accepted too (both set, unreadable or too
