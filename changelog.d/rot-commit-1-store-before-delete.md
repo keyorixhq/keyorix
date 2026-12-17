@@ -1,0 +1,2 @@
+### Fixed
+- **AWS IAM rotation now stores the new access key before it deletes the old one.** Previously the old key was deleted first and Keyorix stored the new key afterwards, so a storage failure in between left the secret without a working credential. Now the new key is stored first; if storing fails, only the new key is removed and the old key stays valid. Backends that do not support the new order (the other cloud and database backends) are unchanged.
