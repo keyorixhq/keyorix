@@ -163,7 +163,7 @@ func newFedEnv(tb testing.TB) *fedEnv {
 		tok.Header["kid"] = "kid-1"
 		signed, _ := tok.SignedString(e.key)
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"access_token":"at","token_type":"Bearer","id_token":%q}`, signed)
+		_, _ = fmt.Fprintf(w, `{"access_token":"at","token_type":"Bearer","id_token":%q}`, signed)
 	}))
 	tb.Cleanup(ts.Close)
 	e.oidcP = &core.SSOProvider{
