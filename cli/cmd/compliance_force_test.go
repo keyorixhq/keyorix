@@ -172,6 +172,15 @@ func TestCryptoInventoryForce_RefusesEmptyOrJunkCBOM(t *testing.T) {
 		"html":     "<html>captive</html>",
 		"not json": "Bad Gateway",
 		"null":     "null",
+		// #5621: valid JSON objects that lack the CycloneDX marker must not replace the file.
+		"empty object":         `{}`,
+		"no bomFormat":         `{"specVersion":"1.6","components":[]}`,
+		"wrong bomFormat":      `{"bomFormat":"SPDX","specVersion":"1.6"}`,
+		"bomFormat not string": `{"bomFormat":1,"specVersion":"1.6"}`,
+		"no specVersion":       `{"bomFormat":"CycloneDX"}`,
+		"empty specVersion":    `{"bomFormat":"CycloneDX","specVersion":""}`,
+		"specVersion not str":  `{"bomFormat":"CycloneDX","specVersion":16}`,
+		"error envelope":       `{"error":"upstream unavailable"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
