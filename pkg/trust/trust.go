@@ -15,6 +15,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -52,6 +53,10 @@ var (
 	// embedded key list ("key-id=base64@YYYY-MM-DD") and the verifier's clock is past the
 	// end of that day (UTC). The error text names the purpose, key-id and date.
 	ErrKeyExpired = errors.New("trust: trusted key is past its validity end")
+	// ErrWeakPublicKey means Add was given 32 bytes that are not a usable Ed25519 public
+	// key: a small-order point (for example the identity point, under which a fixed
+	// signature verifies for every message) or a non-canonical encoding.
+	ErrWeakPublicKey = errors.New("trust: not a usable Ed25519 public key")
 )
 
 // trustedKey is one registered key. expires is the first instant the key is no longer
@@ -97,6 +102,10 @@ func NewRegistry() *KeyRegistry {
 //
 // A re-Add of the SAME key under the SAME purpose (e.g. under a different key-id, for
 // rotation) is unaffected — only cross-purpose reuse is refused.
+//
+// Add also refuses 32 bytes that are not a usable public key (ErrWeakPublicKey, see
+// checkPublicKey): crypto/ed25519 accepts a small-order key such as the identity point, and
+// under that key the signature R = base point, S = 1 verifies for any message.
 func (r *KeyRegistry) Add(purpose Purpose, keyID string, pub ed25519.PublicKey) error {
 	return r.add(purpose, keyID, pub, time.Time{})
 }
@@ -110,6 +119,9 @@ func (r *KeyRegistry) add(purpose Purpose, keyID string, pub ed25519.PublicKey, 
 	keyID = strings.TrimSpace(keyID)
 	if keyID == "" {
 		return fmt.Errorf("trust: key-id is required")
+	}
+	if reason := checkPublicKey(pub); reason != "" {
+		return fmt.Errorf("%w: key-id %q (purpose %q) is %s", ErrWeakPublicKey, keyID, purpose, reason)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -129,6 +141,57 @@ func (r *KeyRegistry) add(purpose Purpose, keyID string, pub ed25519.PublicKey, 
 	}
 	r.keys[purpose][keyID] = trustedKey{pub: pub, expires: expires}
 	return nil
+}
+
+// smallOrderKeys are the encodings, sign bit cleared, of the eight points P with [8]P =
+// identity, including the non-canonical y = p and y = p+1 (the list libsodium refuses).
+// Compared with the sign bit masked they cover all 14 encodings of a small-order point,
+// among them the two x = 0 points with the sign bit set. weakkey_test.go derives the set
+// from the curve and checks this list against it; scripts/release/trust-keys.sh carries the
+// same list for the release gate.
+var smallOrderKeys = func() [][]byte {
+	var out [][]byte
+	for _, h := range []string{
+		"0000000000000000000000000000000000000000000000000000000000000000", // order 4
+		"0100000000000000000000000000000000000000000000000000000000000000", // identity
+		"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", // order 8
+		"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", // order 8
+		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // y = p-1, order 2
+		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // y = p, order 4
+		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // y = p+1, identity
+	} {
+		b, err := hex.DecodeString(h)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, b)
+	}
+	return out
+}()
+
+// checkPublicKey returns why pub (32 bytes) is not a usable Ed25519 public key, or "" if it
+// is. It refuses a small-order point under any encoding, and a non-canonical encoding of the
+// y coordinate (y >= p = 2^255-19; the decoder in crypto/ed25519 reduces it). A key from
+// GenerateKey is never either. It does not check that the bytes decode to a curve point:
+// under such a key ed25519.Verify fails for every signature, which is closed.
+func checkPublicKey(pub []byte) string {
+	masked := bytes.Clone(pub)
+	masked[31] &= 0x7f
+	for _, k := range smallOrderKeys {
+		if bytes.Equal(masked, k) {
+			return "a small-order point"
+		}
+	}
+	// Little-endian y >= 2^255-19: the low byte ed..ff, then 30 bytes ff, then 7f.
+	if masked[0] < 0xed || masked[31] != 0x7f {
+		return ""
+	}
+	for _, b := range masked[1:31] {
+		if b != 0xff {
+			return ""
+		}
+	}
+	return "a non-canonical point encoding (y >= p)"
 }
 
 // Verify checks that sig is a valid ed25519 signature over message by the trusted key
