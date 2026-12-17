@@ -77,6 +77,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
@@ -317,6 +318,11 @@ func ewaBlocked(state string) bool {
 }
 
 func ewaNewWorld(startCounter [3]uint32) *ewaWorld {
+	// The storage layer localises its user errors (local_users.go); without this
+	// the target only passes when an earlier test of the package initialised i18n.
+	if err := i18n.InitializeForTesting(); err != nil {
+		panic(err)
+	}
 	db := ewaDatabase()
 	ewaReset(db)
 	n := ewaExec.Add(1)
