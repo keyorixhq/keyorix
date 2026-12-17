@@ -36,6 +36,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -513,9 +514,7 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 	pre := map[uint]string{srVictim: "", srBound: "sso:corp:bound-sub", srTwin: "sso:corp:Bound-Sub", srOther: "sso:other:o-sub", srColon: "sso:corp:a:b"}
 	clone := func(m map[uint]string) map[uint]string {
 		o := map[uint]string{}
-		for k, x := range m {
-			o[k] = x
-		}
+		maps.Copy(o, m)
 		return o
 	}
 	linked := func() srObs {
