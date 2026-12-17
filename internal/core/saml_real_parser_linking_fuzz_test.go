@@ -47,7 +47,6 @@ import (
 
 	csaml "github.com/crewjam/saml"
 	"golang.org/x/text/unicode/norm"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -59,6 +58,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/saml/samltest"
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	sqlitedialect "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
@@ -115,7 +115,7 @@ func srNewWorld() (*srWorld, error) {
 	if err := i18n.Initialize(&config.Config{Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"}}); err != nil {
 		return nil, err
 	}
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlitedialect.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return nil, err
 	}
