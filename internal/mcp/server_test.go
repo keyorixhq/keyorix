@@ -21,8 +21,9 @@ type fakeReader struct {
 	listTruncated bool
 	listErr       error
 
-	gotRef string
-	gotEnv string
+	gotRef     string
+	gotEnv     string
+	gotProject string
 
 	listCalled bool
 }
@@ -35,8 +36,9 @@ func (f *fakeReader) GetSecret(_ context.Context, ref string) (string, error) {
 	return f.value, nil
 }
 
-func (f *fakeReader) ListSecrets(_ context.Context, env string) ([]SecretInfo, bool, error) {
+func (f *fakeReader) ListSecrets(_ context.Context, project, env string) ([]SecretInfo, bool, error) {
 	f.listCalled = true
+	f.gotProject = project
 	f.gotEnv = env
 	if f.listErr != nil {
 		return nil, false, f.listErr

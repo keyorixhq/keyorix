@@ -140,6 +140,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	client.SetVersion(version)
 	server := mcp.NewServer(client, version)
 
 	// Defense-in-depth (#122) — neither replaces the token's own server-side RBAC
