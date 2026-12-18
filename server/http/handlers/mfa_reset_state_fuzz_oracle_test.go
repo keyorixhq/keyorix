@@ -972,7 +972,8 @@ func fzReqEq(a, b models.MFAResetRequest) bool {
 }
 
 // fzCodeBodyDecodes: the body is one JSON object whose "code" members (any case) are strings
-// or null, i.e. the handler's own decode into {Code string} can succeed and the call reaches core.
+// or null and nothing but whitespace follows it, i.e. the handler's own strict decode into
+// {Code string} can succeed and the call reaches core.
 func fzCodeBodyDecodes(body []byte) bool {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
@@ -993,5 +994,10 @@ func fzCodeBodyDecodes(body []byte) bool {
 		}
 	}
 	t, err := dec.Token()
-	return err == nil && t == json.Delim('}')
+	if err != nil || t != json.Delim('}') {
+		return false
+	}
+	// data after the object is refused by the strict body reader (#5684) before core runs, so
+	// no DENIED audit row is written for it
+	return len(bytes.TrimSpace(body[dec.InputOffset():])) == 0
 }
