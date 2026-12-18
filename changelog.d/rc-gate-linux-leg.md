@@ -1,0 +1,9 @@
+### Changed
+- **The RC gate result only signs off when it comes from Linux amd64.** `rc-gate.sh --check-result` now refuses a result made on any other platform and says why: a darwin run drills binaries no air-gapped customer installs. The result also records the commit that was checked out and the SHA-256 of every binary the drills ran (candidate server, CLI, air-gapped server, previous server); `--check-result` refuses a result without them, and `--commit SHA` / `--checksums FILE` check them against the commit under review and the published `checksums.txt`. Before 1.0 this is a breaking change for anyone who signed off from a macOS run: rerun the gate on the e2e VM.
+- **cosign missing, older than v3 or unreadable is a FAIL leg of the gate**, not a quiet SKIP, and `--allow-skip` does not excuse it.
+
+### Added
+- **RC gate: an `airgap.server` leg drills `keyorix-server-airgap_linux_*`.** It checks the binary against `checksums.txt`, starts it and asks `/health`, and checks that it refuses a config asking for ACME auto_cert and one asking for a cloud KMS key provider (exit 78). On Linux it runs the server in a loopback-only network namespace and fails if it dials out; a control dial proves the check can see one. A `binaries` leg fails when a drilled binary changed during the run.
+
+### Testing
+- `scripts/release/rc-gate-selftest.sh` (run by `go test ./scripts/release`) covers each new refusal: darwin and other platforms, missing or malformed commit and binary lines, a binary hash the release does not publish, cosign missing, old and unreadable, a server that accepts auto_cert or a cloud KMS, does not start, differs from `checksums.txt` or is not published, a busy probe port, and a binary changed during the run. The real-namespace egress cases run where `unshare` allows them.
