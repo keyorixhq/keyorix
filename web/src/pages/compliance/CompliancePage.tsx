@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { complianceApi, type CompliancePosture, type ControlState } from '../../services/compliance';
 import { apiClient } from '../../services/client';
 import { triggerBlobDownload } from '../../utils';
-import { useAuditReadsSkipped } from '../../hooks/useAuditReadsSkipped';
+import { auditReadsNote, useAuditReadsState } from '../../hooks/useAuditReadsSkipped';
 import { CryptoInventoryPanel } from './CryptoInventoryPanel';
 
 // LegalHoldBanner surfaces the deployment legal-hold state (A.5.34) and lets an
@@ -646,7 +646,7 @@ const SectionCard: React.FC<SectionCardProps> = ({ title, children }) => (
 // ControlMatrixPanel renders the framework control matrix (GET /compliance/controls):
 // each enforced control with its live status and ISO/SOC2/NIS2/DORA/ENS references.
 // A framework selector tab bar filters the view to a single framework and shows
-// a per-framework compliance score — the "compliance mapping reports" Q3 feature.
+// the per-framework share of mapped controls that pass — the "compliance mapping reports" Q3 feature.
 const NA_META = { label: 'N/A', color: 'var(--text-muted)', bg: 'var(--bg-muted)' };
 const STATUS_META: Record<string, { label: string; color: string; bg: string; title?: string }> = {
     pass: { label: 'Pass', color: 'var(--success)', bg: 'var(--success-subtle)' },
@@ -1136,7 +1136,7 @@ const RiskRegisterPanel: React.FC = () => {
 };
 
 export const CompliancePage: React.FC = () => {
-    const auditReadsSkipped = useAuditReadsSkipped();
+    const readsNote = auditReadsNote(useAuditReadsState());
     return (
         <div className="max-w-4xl mx-auto px-6 py-8">
             <div className="mb-8">
@@ -1164,11 +1164,9 @@ export const CompliancePage: React.FC = () => {
                 Keyorix supports NIS2 Article 21 technical requirements — access controls, encryption of data at rest
                 and in transit, and audit logging. Secret reads and changes, sign-ins, configuration and system events
                 are logged with actor identity and timestamp.
-                {auditReadsSkipped && (
-                    <> Successful secret reads are not audited on this installation (insecure_audit_skip_reads).</>
-                )}{' '}
-                On-premise deployment means audit data stays on your infrastructure under your data retention policy.
-                Use the NIS2 tab in the control matrix above for a live view of covered controls.
+                {readsNote && <> {readsNote}</>} On-premise deployment means audit data stays on your infrastructure
+                under your data retention policy. Use the NIS2 tab in the control matrix above for a live view of
+                covered controls.
             </SectionCard>
 
             <SectionCard title="DORA">

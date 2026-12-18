@@ -15,7 +15,7 @@ import { resolveAuditIds, toNameMap } from '../../features/audit/auditNames';
 import { AnomalyAlert, User } from '../../types';
 import { humanizeAlertType } from '../../utils/anomaly';
 import { eventLabel } from '../../utils/eventLabels';
-import { useAuditReadsSkipped } from '../../hooks/useAuditReadsSkipped';
+import { auditReadsNote, useAuditReadsState } from '../../hooks/useAuditReadsSkipped';
 import { formatDateTime } from '../../utils/datetime';
 
 // ─── Event badge ─────────────────────────────────────────────────────────────
@@ -973,9 +973,6 @@ const InfoBanner: React.FC<{ title: string; description: string }> = ({ title, d
     </div>
 );
 
-const READS_NOT_AUDITED_NOTE =
-    'Successful secret reads are not audited on this installation (insecure_audit_skip_reads).';
-
 // One explanatory banner per tab, so every view states what it shows and why
 // it matters for compliance — not just the RBAC tab.
 const TAB_BANNERS: Record<ActiveTab, { title: string; description: string }> = {
@@ -1037,7 +1034,7 @@ const AuditTabPanel: React.FC<AuditTabPanelProps> = ({
 );
 
 export const AuditLogPage: React.FC = () => {
-    const auditReadsSkipped = useAuditReadsSkipped();
+    const readsNote = auditReadsNote(useAuditReadsState());
     const [searchParams, setSearchParams] = useSearchParams();
     const [activeTab, setActiveTab] = useState<ActiveTab>(resolveInitialTab(searchParams.get('tab')));
     const urlFilter = searchParams.get('filter');
@@ -1226,8 +1223,8 @@ export const AuditLogPage: React.FC = () => {
                 <InfoBanner
                     title={TAB_BANNERS[activeTab].title}
                     description={
-                        activeTab === 'audit' && auditReadsSkipped
-                            ? `${TAB_BANNERS[activeTab].description} ${READS_NOT_AUDITED_NOTE}`
+                        activeTab === 'audit' && readsNote
+                            ? `${TAB_BANNERS[activeTab].description} ${readsNote}`
                             : TAB_BANNERS[activeTab].description
                     }
                 />

@@ -11,11 +11,12 @@ const acknowledgeMutate = vi.fn();
 const useRoles = vi.fn();
 const useGroups = vi.fn();
 const apiClientGet = vi.fn();
-const useAuditReadsSkipped = vi.fn();
+const useAuditReadsState = vi.fn();
 
 // The audit-reads-skipped switch comes from GET /system/info (AuditReadsSkipped); stub the hook.
-vi.mock('../../../hooks/useAuditReadsSkipped', () => ({
-    useAuditReadsSkipped: () => useAuditReadsSkipped(),
+vi.mock('../../../hooks/useAuditReadsSkipped', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../hooks/useAuditReadsSkipped')>()),
+    useAuditReadsState: () => useAuditReadsState(),
 }));
 
 // The page reads the load-more feed (useAuditLogFeed). These tests describe a
@@ -123,7 +124,7 @@ afterEach(() => {
 
 describe('AuditLogPage — audit tab', () => {
     beforeEach(() => {
-        useAuditReadsSkipped.mockReturnValue(false);
+        useAuditReadsState.mockReturnValue('audited');
     });
 
     // W4 (UI-CLAIMS-FIX-1): no absolute "every secret access" wording, and the known exception is shown.
@@ -140,10 +141,11 @@ describe('AuditLogPage — audit tab', () => {
             )
         ).toBeInTheDocument();
         expect(screen.queryByText(/reads are not audited/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/your role cannot see/i)).not.toBeInTheDocument();
     });
 
     it('says successful secret reads are not audited when the server skips read audits', () => {
-        useAuditReadsSkipped.mockReturnValue(true);
+        useAuditReadsState.mockReturnValue('skipped');
         render(<AuditLogPage />);
         expect(
             screen.getByText(
@@ -151,6 +153,21 @@ describe('AuditLogPage — audit tab', () => {
                 { exact: false }
             )
         ).toBeInTheDocument();
+        expect(screen.queryByText(/your role cannot see/i)).not.toBeInTheDocument();
+    });
+
+    // REVFIX-5746-1 F1: a role without system.read (viewer, project_auditor, project_admin) cannot
+    // see the flag; the page must hedge the claim instead of implying reads are audited.
+    it('hedges the claim when the read-audit setting cannot be seen', () => {
+        useAuditReadsState.mockReturnValue('unknown');
+        render(<AuditLogPage />);
+        expect(
+            screen.getByText(
+                'Whether successful secret reads are audited depends on the server setting insecure_audit_skip_reads, which your role cannot see; ask an administrator.',
+                { exact: false }
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/not audited on this installation/i)).not.toBeInTheDocument();
     });
 
     it('renders every entry with its event badge and total count', () => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { useAuditReadsSkipped } from '../../hooks/useAuditReadsSkipped';
+import { useAuditReadsState } from '../../hooks/useAuditReadsSkipped';
 
 /**
  * AuditReadsSkippedBanner is a persistent warning bar shown on every page while
@@ -9,7 +9,7 @@ import { useAuditReadsSkipped } from '../../hooks/useAuditReadsSkipped';
  * config file. Read from GET /api/v1/system/info (security.audit_reads_skipped).
  */
 export const AuditReadsSkippedBanner: React.FC = () => {
-    if (!useAuditReadsSkipped()) {
+    if (useAuditReadsState() !== 'skipped') {
         return null;
     }
 

@@ -17,9 +17,10 @@ vi.mock('../../../services/compliance', () => ({
     },
 }));
 
-const auditReadsSkipped = vi.fn(() => false);
-vi.mock('../../../hooks/useAuditReadsSkipped', () => ({
-    useAuditReadsSkipped: () => auditReadsSkipped(),
+const auditReadsState = vi.fn((): string => 'audited');
+vi.mock('../../../hooks/useAuditReadsSkipped', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../hooks/useAuditReadsSkipped')>()),
+    useAuditReadsState: () => auditReadsState(),
 }));
 
 const mockGet = vi.fn();
@@ -882,7 +883,7 @@ describe('CompliancePage claims', () => {
     });
 
     beforeEach(() => {
-        auditReadsSkipped.mockReturnValue(false);
+        auditReadsState.mockReturnValue('audited');
         (complianceApi.getPosture as any).mockResolvedValue(posture);
     });
 
@@ -968,9 +969,10 @@ describe('CompliancePage claims', () => {
         expect(await screen.findByText(/Secret reads and changes, sign-ins, configuration/)).toBeInTheDocument();
         expect(screen.queryByText(/every secret access/i)).not.toBeInTheDocument();
         expect(screen.queryByText(/reads are not audited/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/your role cannot see/i)).not.toBeInTheDocument();
         unmount();
 
-        auditReadsSkipped.mockReturnValue(true);
+        auditReadsState.mockReturnValue('skipped');
         render(<CompliancePage />);
         expect(
             await screen.findByText(
@@ -978,5 +980,20 @@ describe('CompliancePage claims', () => {
                 { exact: false }
             )
         ).toBeInTheDocument();
+        expect(screen.queryByText(/your role cannot see/i)).not.toBeInTheDocument();
+    });
+
+    // REVFIX-5746-1 F1: without system.read the flag is unknown; hedge instead of implying reads are audited.
+    it('hedges the audit claim when the read-audit setting cannot be seen', async () => {
+        (complianceApi.getControls as any).mockResolvedValue(matrix([]));
+        auditReadsState.mockReturnValue('unknown');
+        render(<CompliancePage />);
+        expect(
+            await screen.findByText(
+                'Whether successful secret reads are audited depends on the server setting insecure_audit_skip_reads, which your role cannot see; ask an administrator.',
+                { exact: false }
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/not audited on this installation/i)).not.toBeInTheDocument();
     });
 });
