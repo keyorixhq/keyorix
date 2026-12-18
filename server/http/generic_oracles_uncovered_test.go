@@ -140,8 +140,9 @@ func genericOracleViolations(op genericOp, principal string, status int, hdr htt
 				out = append(out, fmt.Sprintf("G5 unauth denial: %s got %d, want 401/403", principal, status))
 			}
 		case principal == "outsider" && op.outsiderDenied:
-			// Any 4xx: the scoped dynamic-secrets route reports an outsider's denial as
-			// 400 from core (candidate finding in the report), so 401/403 is not required.
+			// The sweep's placeholder path ids make a scoped route answer 400 before the
+			// permission gate, so only a 2xx is a failure here; the strict 401/403 check
+			// with real ids is the outsider block of driveGenericOps.
 			if status >= 200 && status < 300 {
 				out = append(out, fmt.Sprintf("G5 unauth denial: outsider got %d, want a refusal", status))
 			}
@@ -299,6 +300,22 @@ func (s *sweep) driveGenericOps(t *testing.T) {
 	ok("PATCH /api/v1/dynamic-secrets/configs/{id}/enabled", fmt.Sprintf("/api/v1/dynamic-secrets/configs/%d/enabled", cfgID), map[string]any{"enabled": true})
 	ok("POST /api/v1/connect/ref-grants", "/api/v1/connect/ref-grants", map[string]any{"role_id": 1, "connector": "none", "ref_prefix": "x/"})
 	ok("DELETE /api/v1/connect/ref-grants/{id}", "/api/v1/connect/ref-grants/999999", nil)
+
+	// Strict outsider denial with real ids (a principal with no grants must get 401/403).
+	for _, c := range []struct{ route, target string }{
+		{"PUT /api/v1/secret-templates/{id}", fmt.Sprintf("/api/v1/secret-templates/%d", tmplID)},
+		{"PATCH /api/v1/dynamic-secrets/configs/{id}/enabled", fmt.Sprintf("/api/v1/dynamic-secrets/configs/%d/enabled", cfgID)},
+		{"POST /api/v1/compliance/snapshots", "/api/v1/compliance/snapshots"},
+	} {
+		h := http.Header{}
+		h.Set("Authorization", "Bearer "+s.outsiderTok)
+		h.Set("Content-Type", "application/json")
+		method, _, _ := strings.Cut(c.route, " ")
+		r := sweepReq{Method: method, Target: c.target, Header: h, Body: []byte(`{"enabled":true,"name":"x"}`), Principal: "outsider", Shape: "generic-real-id", Route: c.route}
+		if code := s.run(r); code != http.StatusForbidden && code != http.StatusUnauthorized {
+			s.oracleFails = append(s.oracleFails, fmt.Sprintf("%s [outsider/generic-real-id] G5 unauth denial: outsider got %d with a real id, want 401/403", c.route, code))
+		}
+	}
 
 	routes := make([]string, 0, len(genericOps))
 	for k := range genericOps {
