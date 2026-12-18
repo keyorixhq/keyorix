@@ -141,7 +141,7 @@ func TestParseKeySpec(t *testing.T) {
 	parsed, err := parseKeySpec(spec)
 	require.NoError(t, err)
 	require.Contains(t, parsed, "k1")
-	assert.Equal(t, []byte(pub), []byte(parsed["k1"]))
+	assert.Equal(t, []byte(pub), []byte(parsed["k1"].pub))
 
 	// Empty spec → empty map (no trust), not an error.
 	empty, err := parseKeySpec("")

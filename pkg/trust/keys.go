@@ -1,7 +1,8 @@
 package trust
 
 // Build-time-embedded trusted public keys (ADR-062). These are set via -ldflags at
-// release time, each a comma-separated list of "keyID=base64publickey":
+// release time, each a comma-separated list of "keyID=base64publickey", optionally with the
+// key's last valid day (UTC) as "keyID=base64publickey@YYYY-MM-DD" (see parseKeySpec):
 //
 //	go build -ldflags "\
 //	  -X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=upd-2026=<base64> \
@@ -27,8 +28,8 @@ func DefaultRegistry() (*KeyRegistry, error) {
 		if err != nil {
 			return nil, err
 		}
-		for keyID, pub := range parsed {
-			if err := r.Add(purpose, keyID, pub); err != nil {
+		for keyID, key := range parsed {
+			if err := r.add(purpose, keyID, key.pub, key.expires); err != nil {
 				return nil, err
 			}
 		}

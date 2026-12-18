@@ -42,24 +42,55 @@ Then, for the release: **commit the public halves, tag.**
    - `docker-publish.yml` builds `server/Dockerfile` with `VERSION=vX.Y.Z`. The Dockerfile reads
      the same two files with the same script (`scripts/release/trust-keys.sh`) and, for a
      `v<digit>...` version, runs the same check before `go build`. Any other version (the
-     nightly `main` image) is a dev build that trusts no key.
+     nightly `main` image, `VERSION=main`) is a dev build that embeds no key, even with the
+     files committed: it refuses every bundle and license.
 
    The check stops with the file name if either file is missing, empty, malformed or the
-   all-zero key, or if the two purposes share a key-id or a key, and otherwise prints each
-   embedded key-id and public key into the release log (the Docker build log for the image).
+   all-zero key, if a key is a small-order point or a non-canonical encoding (pkg/trust
+   refuses those keys at run time too: under the identity point a fixed signature verifies
+   for every message), if a validity end (below) is not a date or already past, or if the
+   two purposes share a key-id or a key. Otherwise it prints each embedded key-id, public key
+   and validity end into the release log (the Docker build log for the image).
 
 A later release needs no step as long as the files stay committed.
 
 To check a built CLI: `keyorix bundle verify --installed-version <running> <bundle>` on a bundle
 signed by the update key prints `Bundle verified` and the signing key-id (`update-2026`).
 
+## Validity end per key
+
+A key line may end in `@YYYY-MM-DD`, the last day (UTC) the key is trusted:
+
+```
+update-2026=<base64>@2028-06-30
+```
+
+- Every binary built from that line refuses the key from 00:00 UTC on the next day, by its own
+  clock, with `trust: trusted key is past its validity end: key-id "update-2026" (update) was
+  trusted until the end of 2028-06-30 UTC`. Bundles and licenses signed with that key are
+  refused from then on, also ones signed before the date, so the date must leave room for the
+  rotation overlap (sign with the successor key from release N on, end the old key after the
+  last artifact signed with it has been replaced).
+- A line without the suffix never expires (the format before the suffix existed; it stays
+  valid). The two can be mixed in one file.
+- `make trust-keys-check` (and the image's tag build) refuses a suffix that is not a
+  zero-padded calendar date, and a date before the day the check runs (UTC): a release must
+  not ship a key that every binary already refuses. A date that passes later does not fail an
+  older release; it fails the next release build, which is the reminder to rotate.
+- It bounds a stolen key's lifetime in every binary built with the date, air-gapped ones
+  included. It relies on the host clock: an operator who sets the clock back keeps the key
+  trusted (the same limit as license expiry).
+- The dates for the first production keys are chosen at the key ceremony; `deploy/trust/`
+  holds no key yet.
+
 ## Rotation and revocation (interim)
 
 - Add the new key as a second line next to the old one, release, and remove the old line in a
   later release (several lines = several trusted keys).
 - Removing a line revokes the key only for binaries built afterwards. Binaries already shipped
-  keep trusting every key they embed; `pkg/trust` has no revocation list and no expiry. After a
-  compromise follow [incident-response.md section 6](incident-response.md#6-signing-and-trust-key-rotation-issue-4889).
+  keep trusting every key they embed until its validity end (above), or forever for a line
+  without one; `pkg/trust` has no revocation list. After a compromise follow
+  [incident-response.md section 6](incident-response.md#6-signing-and-trust-key-rotation-issue-4889).
 
 ## Revisit before 1.0
 
