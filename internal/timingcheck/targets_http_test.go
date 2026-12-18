@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	kxhttp "github.com/keyorixhq/keyorix/server/http"
 )
 
@@ -145,7 +147,10 @@ func (f *httpFixture) bearer(token string) *http.Request {
 
 func (f *httpFixture) login(user, password string) *http.Request {
 	body := fmt.Sprintf(`{"username":%q,"password":%q}`, user, password)
-	req, _ := http.NewRequest(http.MethodPost, f.srv.URL+"/api/v1/auth/login", bytes.NewReader([]byte(body)))
+	// /auth/login is mounted at the router root (server/http/router.go), not under
+	// /api/v1: that prefix is behind the auth middleware and answers 401 "missing
+	// authorization header" to both classes without ever reaching the login handler.
+	req, _ := http.NewRequest(http.MethodPost, f.srv.URL+"/auth/login", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	return req
 }
@@ -250,5 +255,54 @@ func httpTargets(n int, tb testing.TB) []Target {
 					return f.login("nouser-"+randLike("0123"), "wrong-"+randLike("0123456789abcdef0123"))
 				}
 			}, tb),
+	}
+}
+
+// TestHTTPLoginTarget_ReachesLoginHandler proves class A of http/login-existence gets
+// past the auth middleware into the login handler and runs the production failed-login
+// counting. A 401 alone proves nothing here: a request that never reaches the handler
+// ("missing authorization header") answers the same 401 to both classes. It needs no
+// TIMING_CHECK.
+func TestHTTPLoginTarget_ReachesLoginHandler(t *testing.T) {
+	if err := i18n.InitializeForTesting(); err != nil {
+		t.Fatalf("i18n: %v", err)
+	}
+	log.SetOutput(io.Discard)
+	var login Target
+	for _, tg := range httpTargets(10, t) {
+		if tg.Name == "http/login-existence" {
+			login = tg
+		}
+	}
+	if login.New == nil {
+		t.Fatal("http/login-existence target not found")
+	}
+	inst, cleanup, err := login.New()
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	const attempts = 20
+	for range attempts {
+		inst.Prepare(ClassA)
+		if got := inst.Do(); got != 401 {
+			t.Fatalf("class A status %d, want 401", got)
+		}
+	}
+	hi, ok := inst.(*httpInstance)
+	if !ok {
+		t.Fatalf("unexpected instance type %T", inst)
+	}
+	u, err := hi.f.core.Storage().GetUserByUsername(context.Background(), "timingadmin")
+	if err != nil {
+		t.Fatalf("GetUserByUsername: %v", err)
+	}
+	if u.FailedLoginAttempts != attempts {
+		t.Errorf("FailedLoginAttempts = %d, want %d: class A requests did not reach the login handler", u.FailedLoginAttempts, attempts)
+	}
+	if u.LoginLockedUntil != nil {
+		t.Errorf("LoginLockedUntil = %v, want nil", u.LoginLockedUntil)
 	}
 }
