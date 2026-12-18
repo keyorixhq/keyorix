@@ -92,6 +92,9 @@ func FuzzCanaryRouteSweep(f *testing.F) {
 			}
 		}
 		s.run(r)
+		if len(s.oracleFails) > 0 {
+			t.Fatalf("GENERIC ORACLE: %s repro=%v", strings.Join(s.oracleFails, "; "), r.Repro())
+		}
 		if fuzzExecs%200 == 0 {
 			s.scanPersistentDeep(rt.String(), false)
 			if len(s.scanFailures) > 0 {
