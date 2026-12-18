@@ -1,1 +1,1 @@
-TestOracleHealthCoverageDoc	scripts/ci	#5722	new registry-derived doc guard (ORH-COVERAGE-3): fails when a PR adds a fuzz target or entry without regenerating docs/fuzzing/oracle-health-coverage.md; report-only until the first green nightly on main.
+TestOracleHealthCoverageDoc	scripts/ci	#5722	new registry guard (ORH-COVERAGE-3): fails on a malformed, duplicate or stale coverage-reasons.d row (a row for a target that now has an entry or is no longer registered); report-only until the first green nightly on main.
