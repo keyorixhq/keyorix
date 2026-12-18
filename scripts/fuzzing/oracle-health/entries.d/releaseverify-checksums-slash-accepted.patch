@@ -1,0 +1,12 @@
+diff --git a/internal/releaseverify/checksums.go b/internal/releaseverify/checksums.go
+--- a/internal/releaseverify/checksums.go
++++ b/internal/releaseverify/checksums.go
+@@ -132,7 +132,7 @@ func checkName(name string) error {
+ 		return fmt.Errorf("file name %q is not a file", name)
+ 	case strings.HasPrefix(name, "/"):
+ 		return fmt.Errorf("absolute file name %q", name)
+-	case strings.ContainsAny(name, "/\\"):
++	case strings.ContainsAny(name, "\\"):
+ 		return fmt.Errorf("file name %q contains a path separator (path traversal refused)", name)
+ 	case strings.HasPrefix(name, "*"):
+ 		return fmt.Errorf("file name %q: binary-mode entries are not accepted", name)
