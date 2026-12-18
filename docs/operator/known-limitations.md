@@ -528,7 +528,7 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Workaround: for Medium and Low fixes, upgrade to the current minor.
   - Tracked: ADR-067. Fix trigger: v1.0, the first LTS.
 - **Offline update bundles are not usable with v0.97.0.** The v0.97.0 binaries embed no
-  update-signing key, so `keyorix-server bundle verify` and `bundle import` refuse every
+  update-signing key, so `keyorix bundle verify` and `bundle import` refuse every
   bundle. No published release embeds a key yet and no official bundle is published.
   - Workaround: upgrade an air-gapped install by replacing the binary or image and verifying
     it as in [verifying-releases.md](verifying-releases.md).
