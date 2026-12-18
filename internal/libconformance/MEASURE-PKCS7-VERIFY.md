@@ -63,7 +63,7 @@ first 80 mutants at depth 3 of `pkcs7.PKCS7.Verify`.
 | Reached fraction at depth 3 | 10 of 20 not reached, so 10/20 = 50% | at least 85% | `DECIDED BY ANDREI` |
 | Killed fraction at depth 3 | 8/20 = 40% | at least 65% | `DECIDED BY ANDREI` |
 | Killed fraction among reached mutants | 8/10 = 80% | at least 80% (must not drop) | `DECIDED BY ANDREI` |
-| Seed corpus replays green under `go test` | n/a | 100% of 63 seeds plus the f.Add seeds | `DECIDED BY ANDREI` |
+| Seed corpus replays green under `go test` | n/a | 100% of 76 seeds plus the f.Add seeds | `DECIDED BY ANDREI` |
 | Harness runs on the server without a failure on unchanged library code | n/a | no failure in the whole budget | `DECIDED BY ANDREI` |
 
 How the numbers are read:

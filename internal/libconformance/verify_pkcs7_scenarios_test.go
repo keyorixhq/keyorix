@@ -104,7 +104,8 @@ func classifyVerifyErr(err error) string {
 	case errors.Is(err, pkcs7.ErrUnsupportedAlgorithm),
 		strings.Contains(msg, "unsupported"),
 		strings.Contains(msg, "not supported"),
-		strings.Contains(msg, "must be absent"):
+		strings.Contains(msg, "must be absent"),
+		strings.Contains(msg, "RSASSA-PSS"):
 		return verdictAlg
 	}
 	return verdictSig
@@ -657,6 +658,67 @@ func buildPKCS7VerifyScenarios(tb testing.TB, pki *pkcs7SeedPKI) []pkcs7VerifySc
 	add("ecdsa-digest-oid-ecdsa-alias", verdictOK, seedSpec{signers: one(pki.p256, sha256o), post: func(sd *pkcs7.SignedData) {
 		sd.GetSignedData().SignerInfos[0].DigestAlgorithm.Algorithm = pkcs7.OIDDigestAlgorithmECDSASHA256
 	}})
+
+	// RSASSA-PSS parameter profile. The signature itself stays PKCS#1 v1.5
+	// (a PSS signature needs a random salt and would make the seed
+	// non-deterministic), so a profile the library accepts ends at the
+	// signature check (verdictSig) and every profile it refuses ends earlier
+	// (verdictAlg). That reaches each parameter check of
+	// getRSAPSSSignatureAlgorithm with a known verdict.
+	type pssSpec struct {
+		hash, mgf, mgfHash asn1.ObjectIdentifier
+		salt, trailer      int
+	}
+	pssParams := func(s pssSpec, mgfRaw []byte) asn1.RawValue {
+		type pssParameters struct {
+			Hash         pkix.AlgorithmIdentifier `asn1:"explicit,tag:0,optional"`
+			MGF          pkix.AlgorithmIdentifier `asn1:"explicit,tag:1,optional"`
+			SaltLength   int                      `asn1:"explicit,tag:2,optional,default:20"`
+			TrailerField int                      `asn1:"explicit,tag:3,optional,default:1"`
+		}
+		var p pssParameters
+		p.Hash.Algorithm = s.hash
+		if s.mgf != nil {
+			p.MGF.Algorithm = s.mgf
+			mh, err := asn1.Marshal(pkix.AlgorithmIdentifier{Algorithm: s.mgfHash})
+			if err != nil {
+				tb.Fatalf("pssParams: %v", err)
+			}
+			p.MGF.Parameters = asn1.RawValue{FullBytes: mh}
+			if mgfRaw != nil {
+				p.MGF.Parameters = asn1.RawValue{FullBytes: mgfRaw}
+			}
+		}
+		p.SaltLength, p.TrailerField = s.salt, s.trailer
+		der, err := asn1.Marshal(p)
+		if err != nil {
+			tb.Fatalf("pssParams: %v", err)
+		}
+		return asn1.RawValue{FullBytes: der}
+	}
+	sha256Alg, sha384Alg, sha512Alg := pkcs7.OIDDigestAlgorithmSHA256, pkcs7.OIDDigestAlgorithmSHA384, pkcs7.OIDDigestAlgorithmSHA512
+	mgf1 := pkcs7.OIDMaskGenerationFunctionMGF1
+	addPSS := func(name, verdict string, digest asn1.ObjectIdentifier, s pssSpec) {
+		add(name, verdict, seedSpec{signers: one(pki.rsa, digest), post: setSigAlg(pkcs7.OIDEncryptionAlgorithmRSAPSS, pssParams(s, nil))})
+	}
+	addPSS("rsa-pss-sha256-profile", verdictSig, sha256o, pssSpec{sha256Alg, mgf1, sha256Alg, 32, 1})
+	addPSS("rsa-pss-sha384-profile", verdictSig, sha384, pssSpec{sha384Alg, mgf1, sha384Alg, 48, 1})
+	addPSS("rsa-pss-sha512-profile", verdictSig, sha512o, pssSpec{sha512Alg, mgf1, sha512Alg, 64, 1})
+	addPSS("rsa-pss-hash-sha1", verdictAlg, sha1, pssSpec{pkcs7.OIDDigestAlgorithmSHA1, mgf1, pkcs7.OIDDigestAlgorithmSHA1, 20, 1})
+	addPSS("rsa-pss-hash-absent", verdictAlg, sha256o, pssSpec{nil, mgf1, sha256Alg, 32, 1})
+	addPSS("rsa-pss-mgf-not-mgf1", verdictAlg, sha256o, pssSpec{sha256Alg, pkcs7.OIDEncryptionAlgorithmRSA, sha256Alg, 32, 1})
+	addPSS("rsa-pss-mgf-hash-differs", verdictAlg, sha256o, pssSpec{sha256Alg, mgf1, sha384Alg, 32, 1})
+	addPSS("rsa-pss-salt-default-20", verdictAlg, sha256o, pssSpec{sha256Alg, mgf1, sha256Alg, 20, 1})
+	addPSS("rsa-pss-salt-too-long", verdictAlg, sha256o, pssSpec{sha256Alg, mgf1, sha256Alg, 33, 1})
+	addPSS("rsa-pss-trailer-2", verdictAlg, sha256o, pssSpec{sha256Alg, mgf1, sha256Alg, 32, 2})
+	addPSS("rsa-pss-signer-digest-differs", verdictAlg, sha384, pssSpec{sha256Alg, mgf1, sha256Alg, 32, 1})
+	// MGF1 parameters that are a bare NULL instead of an AlgorithmIdentifier.
+	add("rsa-pss-mgf-parameters-malformed", verdictAlg, seedSpec{signers: one(pki.rsa, sha256o),
+		post: setSigAlg(pkcs7.OIDEncryptionAlgorithmRSAPSS, pssParams(pssSpec{sha256Alg, mgf1, sha256Alg, 32, 1}, []byte{0x05, 0x00}))})
+	add("rsa-pss-parameters-absent", verdictAlg, seedSpec{signers: one(pki.rsa, sha256o), post: setSigAlg(pkcs7.OIDEncryptionAlgorithmRSAPSS, asn1.RawValue{})})
+	// The "trailing data after RSASSA-PSS parameters" check has no seed: Parse
+	// hands the library a Parameters value that is exactly one ASN.1 element,
+	// so no parsed token can carry trailing bytes there.
 	return out
 }
 

@@ -207,7 +207,8 @@ func verifyAcceptedFacts(p7 *pkcs7.PKCS7) string {
 			}
 			signed = set
 		}
-		if msg := oracleCheckSignature(cert, h, hashKnown, signed, s.EncryptedDigest); msg != "" {
+		pss := s.DigestEncryptionAlgorithm.Algorithm.Equal(pkcs7.OIDEncryptionAlgorithmRSAPSS)
+		if msg := oracleCheckSignature(cert, h, hashKnown, pss, signed, s.EncryptedDigest); msg != "" {
 			return fmt.Sprintf("signer %d: %s", i, msg)
 		}
 	}
@@ -216,7 +217,7 @@ func verifyAcceptedFacts(p7 *pkcs7.PKCS7) string {
 
 // oracleCheckSignature verifies sig over signed with an algorithm taken from
 // the certificate's key type. ML-DSA (and unknown digests) are not modelled.
-func oracleCheckSignature(cert *x509.Certificate, h crypto.Hash, hashKnown bool, signed, sig []byte) string {
+func oracleCheckSignature(cert *x509.Certificate, h crypto.Hash, hashKnown, pss bool, signed, sig []byte) string {
 	switch pub := cert.PublicKey.(type) {
 	case *rsa.PublicKey:
 		if !hashKnown {
@@ -224,12 +225,16 @@ func oracleCheckSignature(cert *x509.Certificate, h crypto.Hash, hashKnown bool,
 		}
 		hh := h.New()
 		hh.Write(signed)
-		if err := rsa.VerifyPKCS1v15(pub, h, hh.Sum(nil), sig); err != nil {
-			// RSA-PSS tokens are valid under a different padding; the library
-			// accepts them through the signature OID, which is not modelled.
-			if pssErr := rsa.VerifyPSS(pub, h, hh.Sum(nil), sig, nil); pssErr != nil {
-				return "RSA signature fails PKCS#1 v1.5 and PSS verification"
+		// The padding follows the signature OID: id-RSASSA-PSS selects PSS with
+		// a salt as long as the hash (the only profile the library accepts),
+		// every other RSA OID selects PKCS#1 v1.5.
+		if pss {
+			opts := &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}
+			if err := rsa.VerifyPSS(pub, h, hh.Sum(nil), sig, opts); err != nil {
+				return "RSA-PSS signature does not verify"
 			}
+		} else if err := rsa.VerifyPKCS1v15(pub, h, hh.Sum(nil), sig); err != nil {
+			return "RSA PKCS#1 v1.5 signature does not verify"
 		}
 	case *ecdsa.PublicKey:
 		if !hashKnown {
