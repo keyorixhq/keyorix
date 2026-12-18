@@ -1,0 +1,1 @@
+TRUST-HARDEN-1-REGISTRY-REFUSES-WEAK-POINTS	./pkg/trust	TestRegistry_AddRefusesEverySmallOrderAndNonCanonicalKey	default-ci	-	-	pkg/trust KeyRegistry.Add refuses every Ed25519 small-order point and every non-canonical encoding of one, so a weak trust anchor can never be registered (PR #5710).
