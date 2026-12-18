@@ -198,6 +198,7 @@ func Build(in Inputs, p Policy, now time.Time) Inventory {
 	inv.Notes = append(inv.Notes,
 		"Keyorix signs no JWTs of its own: sessions are opaque tokens stored hashed. JWT keys listed are external issuers' verification keys.")
 
+	inv.Warnings = append(inv.Warnings, uniqueAssetIDs(assets)...)
 	for i := range assets {
 		assets[i].Risk = p.Assess(assets[i], now)
 	}
@@ -500,4 +501,32 @@ func backupAsset(b BackupInput) Asset {
 			"rebuilt from the archive alone, so its encryption cannot be credited", b.ShamirShareFiles)
 	}
 	return a
+}
+
+// uniqueAssetIDs renames repeated asset IDs in place (a configuration may repeat
+// a TLS or SAML name) by appending ".2", ".3", ... and returns one warning per
+// rename. The CBOM uses the ID as the bom-ref and refuses duplicates (#5676).
+func uniqueAssetIDs(assets []Asset) []string {
+	taken := make(map[string]bool, len(assets))
+	for _, a := range assets {
+		taken[a.ID] = true
+	}
+	var warns []string
+	seen := make(map[string]bool, len(assets))
+	for i := range assets {
+		id := assets[i].ID
+		if !seen[id] {
+			seen[id] = true
+			continue
+		}
+		n := 2
+		for taken[fmt.Sprintf("%s.%d", id, n)] {
+			n++
+		}
+		nid := fmt.Sprintf("%s.%d", id, n)
+		taken[nid], seen[nid] = true, true
+		assets[i].ID = nid
+		warns = append(warns, fmt.Sprintf("duplicate asset id %q (%s): renamed to %q", id, assets[i].Name, nid))
+	}
+	return warns
 }

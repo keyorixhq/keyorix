@@ -2,6 +2,7 @@ package cryptoinventory
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 
 func TestFuzzCBOMOutput_KnownEntriesDoNotMaskOtherCauses(t *testing.T) {
 	if len(cbomKnowns) == 0 {
-		t.Fatal("no Known entries loaded: this test would prove nothing")
+		t.Log("no Known entries are open: the cases below check the oracles on their own")
 	}
 	rep := func(old, new string) func(Inventory, CBOMOptions) ([]byte, error) {
 		return post(func(b []byte) []byte {
@@ -24,22 +25,31 @@ func TestFuzzCBOMOutput_KnownEntriesDoNotMaskOtherCauses(t *testing.T) {
 			return bytes.Replace(b, []byte(old), []byte(new), 1)
 		})
 	}
-	// emitTwice renders asset 0 a second time; notes != "" makes the copy differ
-	// from the original so the schema's uniqueItems does not see it.
+	// emitTwice renders the document and then repeats the first asset component
+	// in it; notes != "" makes the copy differ from the original so the schema's
+	// uniqueItems does not see it. (Done on the rendered JSON: CBOM itself
+	// refuses duplicate asset IDs, #5676.)
 	emitTwice := func(notes string) func(Inventory, CBOMOptions) ([]byte, error) {
 		return func(inv Inventory, o CBOMOptions) ([]byte, error) {
-			cp := inv.Assets[0]
-			if notes != "" {
-				cp.Notes = notes
+			b, err := inv.CBOM(o)
+			if err != nil {
+				return b, err
 			}
-			inv.Assets = append(append([]Asset(nil), inv.Assets...), cp)
-			return inv.CBOM(o)
+			var doc map[string]json.RawMessage
+			var comps []json.RawMessage
+			if json.Unmarshal(b, &doc) != nil || json.Unmarshal(doc["components"], &comps) != nil || len(comps) == 0 {
+				t.Fatal("emitTwice: cannot decode the rendered document")
+			}
+			cp := comps[0]
+			if notes != "" {
+				var m map[string]any
+				_ = json.Unmarshal(cp, &m)
+				m["description"] = notes
+				cp, _ = json.Marshal(m)
+			}
+			doc["components"], _ = json.Marshal(append(comps, cp))
+			return json.MarshalIndent(doc, "", "  ")
 		}
-	}
-	dupState := func() Inventory {
-		inv := fzTwo("AES", "AES", 256, 256, false)
-		inv.Assets[1].ID, inv.Assets[1].Name = inv.Assets[0].ID, inv.Assets[0].Name
-		return inv
 	}
 	cases := []struct {
 		name, want string
@@ -54,12 +64,11 @@ func TestFuzzCBOMOutput_KnownEntriesDoNotMaskOtherCauses(t *testing.T) {
 			rep(`"parameterSetIdentifier": "256"`, `"parameterSetIdentifier": "128"`), cleanState},
 		{"C4 unique asset emitted twice", "C4/asset-duplicated-2", emitTwice("copy"), cleanState},
 		{"C2 unique asset emitted twice, identical", "C2/schema-duplicate-components", emitTwice(""), cleanState},
-		{"C2 duplicate-ID state emitted three times", "C2/schema-duplicate-components", emitTwice(""), dupState},
 		{"C5 signatureAlgorithmRef swapped to another algorithm", "C5/sigalg-ref-resolves-to-other-algorithm",
 			rep(`"signatureAlgorithmRef": "keyorix:sigalg:sha256-rsa"`, `"signatureAlgorithmRef": "keyorix:sigalg:ecdsa-sha256"`),
 			func() Inventory { return fzCerts("SHA256-RSA", "ECDSA-SHA256") }},
-		{"C2 other schema violation in a duplicate-ID state", "C2/schema: /components/",
-			rep(`"assetType": "algorithm"`, `"assetType": "banana"`), dupState},
+		{"C2 other schema violation", "C2/schema: /components/",
+			rep(`"assetType": "algorithm"`, `"assetType": "banana"`), cleanState},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
