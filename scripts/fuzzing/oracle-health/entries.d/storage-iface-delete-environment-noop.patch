@@ -1,0 +1,13 @@
+diff --git a/internal/storage/store/local_secrets.go b/internal/storage/store/local_secrets.go
+--- a/internal/storage/store/local_secrets.go
++++ b/internal/storage/store/local_secrets.go
+@@ -667,6 +667,9 @@ func (ls *LocalStorage) DeleteEnvironment(ctx context.Context, id uint) error {
+ 					fmt.Sprintf("environment has %d active secret(s); move or delete them before removing this environment", secretCount), nil)
+ 			}
+
++			if id != 0 {
++				return nil
++			}
+ 			result := tx.Delete(&models.Environment{}, id)
+ 			if result.Error != nil {
+ 				return fmt.Errorf("failed to delete environment: %w", result.Error)

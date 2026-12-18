@@ -1,0 +1,12 @@
+diff --git a/server/http/handlers/secrets_crud.go b/server/http/handlers/secrets_crud.go
+--- a/server/http/handlers/secrets_crud.go
++++ b/server/http/handlers/secrets_crud.go
+@@ -63,7 +63,7 @@ func (h *SecretHandler) CreateSecret(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	if err := h.validator.Validate(&reqBody); err != nil {
+-		h.sendError(w, "ValidationError", "Invalid request data", http.StatusBadRequest, err)
++		h.sendError(w, "ValidationError", "Invalid request data: "+reqBody.Value, http.StatusBadRequest, err)
+ 		return
+ 	}
+
