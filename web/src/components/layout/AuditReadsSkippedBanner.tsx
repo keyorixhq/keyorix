@@ -1,7 +1,5 @@
 import React from 'react';
-import { useSystemInfo } from '../../features/dashboard/api';
-import { userOwesMfaEnrolment } from '../../features/auth/setup';
-import { useAuthStore } from '../../store/authStore';
+import { useAuditReadsSkipped } from '../../hooks/useAuditReadsSkipped';
 
 /**
  * AuditReadsSkippedBanner is a persistent warning bar shown on every page while
@@ -11,12 +9,7 @@ import { useAuthStore } from '../../store/authStore';
  * config file. Read from GET /api/v1/system/info (security.audit_reads_skipped).
  */
 export const AuditReadsSkippedBanner: React.FC = () => {
-    // Same gate as the footer: an MFA-enrolment-confined session cannot read
-    // /system/info.
-    const canFetchInfo = useAuthStore((s) => s.isAuthenticated && !userOwesMfaEnrolment(s.user));
-    const { data: sysInfo } = useSystemInfo({ enabled: canFetchInfo });
-
-    if (!sysInfo?.security?.audit_reads_skipped) {
+    if (!useAuditReadsSkipped()) {
         return null;
     }
 

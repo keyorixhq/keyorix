@@ -11,6 +11,12 @@ const acknowledgeMutate = vi.fn();
 const useRoles = vi.fn();
 const useGroups = vi.fn();
 const apiClientGet = vi.fn();
+const useAuditReadsSkipped = vi.fn();
+
+// The audit-reads-skipped switch comes from GET /system/info (AuditReadsSkipped); stub the hook.
+vi.mock('../../../hooks/useAuditReadsSkipped', () => ({
+    useAuditReadsSkipped: () => useAuditReadsSkipped(),
+}));
 
 // The page reads the load-more feed (useAuditLogFeed). These tests describe a
 // loaded list with the older page-shaped mock ({data: {data, total}}); toFeed
@@ -116,10 +122,43 @@ afterEach(() => {
 });
 
 describe('AuditLogPage — audit tab', () => {
+    beforeEach(() => {
+        useAuditReadsSkipped.mockReturnValue(false);
+    });
+
+    // W4 (UI-CLAIMS-FIX-1): no absolute "every secret access" wording, and the known exception is shown.
+    it('does not claim every secret access is recorded', () => {
+        render(<AuditLogPage />);
+        expect(screen.queryByText(/every secret access/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/complete (activity )?record/i)).not.toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Secret reads and changes, sign-ins, configuration and system events, in tamper-evident order',
+                {
+                    exact: false,
+                }
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/reads are not audited/i)).not.toBeInTheDocument();
+    });
+
+    it('says successful secret reads are not audited when the server skips read audits', () => {
+        useAuditReadsSkipped.mockReturnValue(true);
+        render(<AuditLogPage />);
+        expect(
+            screen.getByText(
+                'Successful secret reads are not audited on this installation (insecure_audit_skip_reads).',
+                { exact: false }
+            )
+        ).toBeInTheDocument();
+    });
+
     it('renders every entry with its event badge and total count', () => {
         render(<AuditLogPage />);
         expect(
-            screen.getByText('Complete record of all secret access and system events', { exact: false })
+            screen.getByText('Record of secret reads and changes, sign-ins, configuration and system events', {
+                exact: false,
+            })
         ).toBeInTheDocument();
         expect(screen.getByText('3 events')).toBeInTheDocument();
 
@@ -608,7 +647,9 @@ describe('AuditLogPage — loading and empty states', () => {
         render(<AuditLogPage />);
         expect(screen.getByText('No audit events match the current filters.')).toBeInTheDocument();
         expect(
-            screen.getByText('Complete record of all secret access and system events', { exact: false })
+            screen.getByText('Record of secret reads and changes, sign-ins, configuration and system events', {
+                exact: false,
+            })
         ).toBeInTheDocument();
     });
 

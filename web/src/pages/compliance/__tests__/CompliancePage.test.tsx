@@ -17,6 +17,11 @@ vi.mock('../../../services/compliance', () => ({
     },
 }));
 
+const auditReadsSkipped = vi.fn(() => false);
+vi.mock('../../../hooks/useAuditReadsSkipped', () => ({
+    useAuditReadsSkipped: () => auditReadsSkipped(),
+}));
+
 const mockGet = vi.fn();
 vi.mock('../../../services/client', () => ({
     apiClient: { get: (...args: any[]) => mockGet(...args) },
@@ -857,5 +862,121 @@ describe('CompliancePage posture panel', () => {
             await vi.advanceTimersByTimeAsync(2000);
         });
         expect(screen.getByRole('button', { name: /^copy$/i })).toBeInTheDocument();
+    });
+});
+
+// UI-CLAIMS-FIX-1 (W1-W5): what the page claims.
+describe('CompliancePage claims', () => {
+    const ctl = (id: string, status: string, fw: string) => ({
+        id,
+        name: `Control ${id}`,
+        area: 'a',
+        status: status as any,
+        detail: '',
+        frameworks: { iso27001: [], soc2: [], nis2: [], dora: [], ens: [], [fw]: [`R.${id}`] },
+    });
+    const matrix = (controls: any[]) => ({
+        generatedAt: '2026-06-14T10:00:00Z',
+        summary: { total: controls.length, pass: 0, gap: 0, notConfigured: 0 },
+        controls,
+    });
+
+    beforeEach(() => {
+        auditReadsSkipped.mockReturnValue(false);
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+    });
+
+    // W1: a percentage with nothing evaluated reads as a clean score.
+    it.each([
+        ['ISO 27001', 'iso27001'],
+        ['SOC 2', 'soc2'],
+        ['NIS2', 'nis2'],
+        ['DORA', 'dora'],
+        ['ENS', 'ens'],
+    ])('shows n/a, never a percentage, for %s when no mapped control was evaluated', async (label, fw) => {
+        (complianceApi.getControls as any).mockResolvedValue(
+            matrix([ctl('1', 'not_configured', fw), ctl('2', 'unknown', fw)])
+        );
+        render(<CompliancePage />);
+
+        fireEvent.click(await screen.findByRole('button', { name: label }));
+        const card = await screen.findByTestId('framework-score');
+        expect(card).toHaveTextContent('n/a');
+        expect(card.textContent).not.toMatch(/\d+\s*%/);
+    });
+
+    it('shows n/a, never 100%, for a framework with no mapped controls at all', async () => {
+        (complianceApi.getControls as any).mockResolvedValue(matrix([ctl('1', 'pass', 'iso27001')]));
+        render(<CompliancePage />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'DORA' }));
+        const card = await screen.findByTestId('framework-score');
+        expect(card).toHaveTextContent('n/a');
+        expect(card.textContent).not.toMatch(/\d+\s*%/);
+    });
+
+    it('labels the score as the share of mapped Keyorix controls that pass, not as compliance', async () => {
+        (complianceApi.getControls as any).mockResolvedValue(
+            matrix([ctl('1', 'pass', 'soc2'), ctl('2', 'gap', 'soc2')])
+        );
+        render(<CompliancePage />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'SOC 2' }));
+        const card = await screen.findByTestId('framework-score');
+        expect(card).toHaveTextContent('50%');
+        expect(card).toHaveTextContent('of mapped Keyorix controls pass');
+        expect(screen.queryByText(/compliance score/i)).not.toBeInTheDocument();
+    });
+
+    it('states under the title that the page is not a certification or an assessment', async () => {
+        (complianceApi.getControls as any).mockResolvedValue(matrix([]));
+        render(<CompliancePage />);
+
+        expect(
+            await screen.findByText(
+                'Informational mapping of Keyorix controls to framework references. Not a certification and not an assessment of your organisation.'
+            )
+        ).toBeInTheDocument();
+    });
+
+    // W2
+    it('names SOC 2 by its Trust Services Criteria, not as a Type II report', async () => {
+        (complianceApi.getControls as any).mockResolvedValue(matrix([ctl('1', 'pass', 'soc2')]));
+        render(<CompliancePage />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'SOC 2' }));
+        expect(await screen.findByText('SOC 2 (Trust Services Criteria)')).toBeInTheDocument();
+        expect(screen.queryByText(/Type II/)).not.toBeInTheDocument();
+    });
+
+    // W3, W5
+    it('does not claim to satisfy ENS requirements or to ship full audit trails', async () => {
+        (complianceApi.getControls as any).mockResolvedValue(matrix([]));
+        render(<CompliancePage />);
+
+        expect(await screen.findByText(/supports ENS data-location requirements/)).toBeInTheDocument();
+        expect(screen.getByText(/conformity is assessed for your system as a whole/)).toBeInTheDocument();
+        expect(screen.queryByText(/satisfying ENS/)).not.toBeInTheDocument();
+        expect(screen.getByText(/audit logging are part of every installation/)).toBeInTheDocument();
+        expect(screen.queryByText(/full audit trails/)).not.toBeInTheDocument();
+    });
+
+    // W4
+    it('does not claim every secret access is logged, and says when reads are not audited', async () => {
+        (complianceApi.getControls as any).mockResolvedValue(matrix([]));
+        const { unmount } = render(<CompliancePage />);
+        expect(await screen.findByText(/Secret reads and changes, sign-ins, configuration/)).toBeInTheDocument();
+        expect(screen.queryByText(/every secret access/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/reads are not audited/i)).not.toBeInTheDocument();
+        unmount();
+
+        auditReadsSkipped.mockReturnValue(true);
+        render(<CompliancePage />);
+        expect(
+            await screen.findByText(
+                'Successful secret reads are not audited on this installation (insecure_audit_skip_reads).',
+                { exact: false }
+            )
+        ).toBeInTheDocument();
     });
 });
