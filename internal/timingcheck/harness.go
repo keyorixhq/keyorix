@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded, recorded PRNG for the sample schedule shuffle in a measurement harness, never used for secrets
 	"runtime"
 	"slices"
 	"time"
@@ -129,9 +129,9 @@ func Measure(t Target, cfg Config, log io.Writer) (*Samples, error) {
 	}
 	seed := cfg.Seed
 	if seed == [2]uint64{} {
-		seed = [2]uint64{rand.Uint64(), rand.Uint64()}
+		seed = [2]uint64{rand.Uint64(), rand.Uint64()} // #nosec G404 -- schedule-shuffle seed, recorded in the report for reproducibility, not security-sensitive
 	}
-	rng := rand.New(rand.NewPCG(seed[0], seed[1]))
+	rng := rand.New(rand.NewPCG(seed[0], seed[1])) // #nosec G404 -- seed-reproducible sample schedule for a measurement harness, not security-sensitive
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -237,7 +237,7 @@ func Floor(an Analysis) (best, uncropped float64) {
 // the same class, so any flag is the tool's (or the machine's) doing, not the code's.
 func SplitNull(a []float64, cfg Config, seed [2]uint64) Analysis {
 	c := slices.Clone(a)
-	rng := rand.New(rand.NewPCG(seed[0]^0x9e3779b97f4a7c15, seed[1]+1))
+	rng := rand.New(rand.NewPCG(seed[0]^0x9e3779b97f4a7c15, seed[1]+1)) // #nosec G404 -- seed-reproducible NULL-control split for a measurement harness, not security-sensitive
 	rng.Shuffle(len(c), func(i, j int) { c[i], c[j] = c[j], c[i] })
 	h := len(c) / 2
 	return Analyze(c[:h], c[h:2*h], cfg.Crops)

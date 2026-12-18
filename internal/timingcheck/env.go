@@ -42,7 +42,7 @@ func CollectEnvironment() Environment {
 	e.TimerCostNs, e.TimerTickNs = timerCost()
 
 	rd := func(p string) string {
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(p) // #nosec G304 -- p is one of the fixed /sys and /proc literals below, never user input
 		if err != nil {
 			return ""
 		}
