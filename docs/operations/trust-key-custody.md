@@ -83,6 +83,20 @@ update-2026=<base64>@2028-06-30
 - The dates for the first production keys are chosen at the key ceremony; `deploy/trust/`
   holds no key yet.
 
+## Shells and awk the gate runs under
+
+`scripts/release/trust-keys.sh` is POSIX sh and awk with `LC_ALL=C`. `make` runs it under
+`/bin/sh` (bash in sh mode on macOS, dash on Debian and Ubuntu), the image build under busybox
+ash and busybox awk (`golang:*-alpine`). `TestTrustKeysGateSameVerdictUnderEveryShell`
+(`scripts/release/trustembed`) runs the case table `pkg/trust/testdata/keyfile-cases.tsv`
+under each of sh, dash, bash and ksh that is installed. Busybox is not covered by that test;
+to run the same table there:
+
+```sh
+docker run --rm -v "$PWD":/src -w /src golang:1.27.5-alpine \
+  sh -c 'apk add --no-cache make >/dev/null && go test ./scripts/release/trustembed/ -run "TestKeyFileCases|TestTrustKeysGateSameVerdictUnderEveryShell" -count=1 -v'
+```
+
 ## Rotation and revocation (interim)
 
 - Add the new key as a second line next to the old one, release, and remove the old line in a

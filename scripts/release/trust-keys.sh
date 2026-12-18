@@ -29,6 +29,11 @@
 #
 # Exit: 0 ok; 1 check failed (printed, with what to do); 2 usage error.
 set -u
+# One dialect: bracket ranges, tolower and the byte-wise BOM test mean ASCII bytes under any
+# sh, awk (BWK/macOS, busybox, mawk, gawk) and grep. No `exit` inside a pipeline either: ksh93
+# runs the last element of a pipeline in the current shell, so an exit there ends the script.
+LC_ALL=C
+export LC_ALL
 
 log() { printf 'trust-keys: %s\n' "$*" >&2; }
 
@@ -157,27 +162,27 @@ check_one() { # PURPOSE SPEC SOURCE
 	fi
 	bad=0
 	# shellcheck disable=SC2034 # p is the purpose column, unused here
-	entries "$spec" "$purpose" | {
-		while read -r p id pub until; do
-			if ! printf '%s' "$id" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; then
-				log "FAIL: $source: bad $purpose key-id \"$id\" (want [A-Za-z0-9._-], at most 64 chars, then =<base64>)"
-				bad=1
-			elif ! printf '%s' "$pub" | grep -Eq '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'; then
-				log "FAIL: $source: $purpose key \"$id\" is not the base64 of a 32-byte Ed25519 public key"
-				bad=1
-			elif [ "$pub" = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" ]; then
-				log "FAIL: $source: $purpose key \"$id\" is the all-zero placeholder, not a real key"
-				bad=1
-			elif problem=$(point_problem "$pub") && [ -n "$problem" ]; then
-				log "FAIL: $source: $purpose key \"$id\" $problem, not a usable Ed25519 public key (generate one with \`keyorix trust keygen\`)"
-				bad=1
-			elif [ "$until" != "-" ] && problem=$(until_problem "$until" "$today") && [ -n "$problem" ]; then
-				log "FAIL: $source: $purpose key \"$id\" validity end \"$until\" $problem (want @YYYY-MM-DD, the key's last valid day in UTC, or no suffix)"
-				bad=1
-			fi
-		done
-		exit "$bad"
-	}
+	while read -r p id pub until; do
+		if ! printf '%s' "$id" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; then
+			log "FAIL: $source: bad $purpose key-id \"$id\" (want [A-Za-z0-9._-], at most 64 chars, then =<base64>)"
+			bad=1
+		elif ! printf '%s' "$pub" | grep -Eq '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'; then
+			log "FAIL: $source: $purpose key \"$id\" is not the base64 of a 32-byte Ed25519 public key"
+			bad=1
+		elif [ "$pub" = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" ]; then
+			log "FAIL: $source: $purpose key \"$id\" is the all-zero placeholder, not a real key"
+			bad=1
+		elif problem=$(point_problem "$pub") && [ -n "$problem" ]; then
+			log "FAIL: $source: $purpose key \"$id\" $problem, not a usable Ed25519 public key (generate one with \`keyorix trust keygen\`)"
+			bad=1
+		elif [ "$until" != "-" ] && problem=$(until_problem "$until" "$today") && [ -n "$problem" ]; then
+			log "FAIL: $source: $purpose key \"$id\" validity end \"$until\" $problem (want @YYYY-MM-DD, the key's last valid day in UTC, or no suffix)"
+			bad=1
+		fi
+	done <<EOF
+$(entries "$spec" "$purpose")
+EOF
+	return "$bad"
 }
 
 case "${1:-}" in
@@ -251,13 +256,15 @@ EOF
 	fi
 	for purpose in update license; do
 		if [ "$purpose" = update ]; then spec=$2 source=$3; else spec=$4 source=$5; fi
-		entries "$spec" "$purpose" | while read -r p id pub until; do
+		while read -r p id pub until; do
 			if [ "$until" = "-" ]; then
 				log "ok: $p key \"$id\" = $pub (from $source, no validity end)"
 			else
 				log "ok: $p key \"$id\" = $pub (from $source, valid through ${until#@} UTC)"
 			fi
-		done
+		done <<EOF
+$(entries "$spec" "$purpose")
+EOF
 	done
 	;;
 *)
