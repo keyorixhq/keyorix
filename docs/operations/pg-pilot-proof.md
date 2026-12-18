@@ -32,7 +32,7 @@ terminal: not run in the sandbox (no pty); run on the e2e VM in section 6.3.
 **Container pass (section 6, PG-CONTAINER-DRILL-1, 2026-12-09, e2e VM).** Compose install on PostgreSQL 15 and 16 with
 `verify-full`, MFA and a pty prompt walk, `admin validate --posture`: `No deviations found.`; backup, upgrade
 v0.97.0 to `main`, rollback and restore: **PASS**, except that the documented restore into **wiped volumes
-fails** ([#5356](https://github.com/keyorixhq/keyorix/issues/5356); fixed on `main` after this run, see pilot-install.md step 8), the
+fails** ([#5356](https://github.com/keyorixhq/keyorix/issues/5356); a fix is on `main`, covered by a config-loading test; the Compose restore into wiped volumes has not been re-run since, pending e2e VM; see pilot-install.md step 8), the
 v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`), and `rotate-kek` showed no
 prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: **not run** (no control plane
 starts in `kind` on the VM, 6.5).
@@ -441,9 +441,9 @@ default mode, which echoes what is typed.
 |---|---|---|---|---|
 | 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | PASS (6.3) |
 | 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | PASS (6.3) |
-| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:193` -> `promptPassword`), not run on a pty |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:193` -> `promptSecretLine`), not run on a pty |
 | 5.3.4 | the same | `Account password: ` | hidden | PASS (6.3) |
-| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptPassword`), not run on a pty |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptSecretLine`), not run on a pty |
 | 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | PASS (6.3) |
 | 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | PASS (6.3) |
 | 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | PASS (6.3) |
@@ -643,7 +643,7 @@ masked. The CLI and server named in each row are the ones that ran.
 | 5.3.1 | `keyorix login`, v0.97.0 | `Password:` | hidden | PASS |
 | 5.3.2 | the same, MFA account | `Authenticator code (or an unused recovery code):` | hidden | PASS |
 | 5.3.3, 5.3.4 | `mfa enroll`, `mfa activate`, v0.97.0 | `Enter TOTP code from your authenticator app:`, then `Account password:` | **TOTP code echoed**, password hidden | **FAIL on v0.97.0** (known, CLI-PROMPT-ECHO-1); not run on a `main` build, hidden there by code only (`cli/cmd/mfa.go:193`) |
-| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptPassword`), not run on a pty |
+| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptSecretLine`), not run on a pty |
 | 5.3.6 | `change-password`, v0.97.0 | `Current password:`, `New password:`, `Confirm new password:` | hidden | PASS |
 | 5.3.7 | `secret create --interactive`, v0.97.0 | `Secret value (hidden):` | hidden | PASS |
 | 5.3.8 | `admin audit export-checkpoint-key --passphrase-stdin --output /tmp/k`, `docker compose run`, `main` image | `Master passphrase:` | hidden | PASS |
@@ -738,8 +738,8 @@ and Docker logs (6.4).
   on another host and the Compose/Kubernetes shape are pending (a second Compose backend was not tried).
 - SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
   journey) and PostgreSQL 17.
-- `mfa activate` on a `main` terminal (6.3 ran it on v0.97.0, where the code is echoed; `mfa stepup` on `main`
-  is hidden, and both read through the same code path).
+- `mfa activate` and `mfa stepup` on a `main` terminal: hidden by code and by `TestCodePrompts_HiddenOnTerminal`, not yet
+  seen on a pty (6.3 ran them on v0.97.0, where the code is echoed).
 - The restore into wiped volumes fails as documented (6.1.6, issue #5356) and `rotate-kek` gave no prompt on
   the v0.97.0 image (6.3, 5.3.9c); neither is fixed here.
 

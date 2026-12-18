@@ -104,13 +104,9 @@ offline encrypted copy that is not on GitHub, so that a GitHub account compromis
   week advance notice before a High or Critical fix ships; a GitHub Security Advisory with
   a requested CVE on the day the fix ships. A report that describes a live compromise is
   answered the same hour.
-- **Pilot support targets (best effort, not guarantees, never quoted in a contract):**
-  acknowledge a pilot's security issue within 1 business day; give a first response to a
-  pilot defect within 2 business days (Spanish business days). For an actively exploited
-  vulnerability: mitigation or workaround guidance within 24 hours of confirmation and a
-  fixed release within 7 days. These are not in `SECURITY.md`, which stays canonical for
-  the public commitments. A time to disclose after a fix is not set beyond the same-day
-  advisory above. Do not quote any other number.
+- **Pilot support targets** are kept in the private vendor runbook, not here. `SECURITY.md`
+  stays canonical for the public commitments. A time to disclose after a fix is not set
+  beyond the same-day advisory above. Do not quote any other number.
 - **Detection beyond reports:** GitHub secret scanning and push protection, Dependabot, an
   unexpected release or workflow run, a failing signature or attestation check, a failing
   audit verification in a customer report.
@@ -280,9 +276,8 @@ speculation about who did it.
   have touched.
 - The message states: affected versions and digests, how to check, what to do now, the
   fixed version, and the time of the next update.
-- Customer notice: tell an affected pilot without undue delay; the target is 72 hours
-  after confirming an incident that affects their deployment, best effort and not a
-  guarantee. There is no shorter variant: there is no financial-sector pilot before
+- Customer notice: tell an affected pilot without undue delay; the target period is in
+  the private vendor runbook. There is no shorter variant: there is no financial-sector pilot before
   counsel is engaged. A signed agreement may set its own period: read it, and never accept
   a notice period shorter than 24 hours in any agreement: refuse it, and sign such a
   clause only after counsel is engaged.

@@ -83,13 +83,14 @@ Each row: **Threat → Mitigation → Evidence → Residual risk.**
 - **Information disclosure** → No plaintext secret values, key bytes,
   passphrases, or raw tokens in logs (regression-tested); scoped RBAC limits
   read access → `SECURITY-VERIFICATION.md` §"No plaintext in logs" →
-  **Residual, open and in progress**: an active internal audit
+  **Residual**: an internal audit
   (`docs/findings/2026-09-25-FINDING-api-raw-model-exposure.md`) found ~26
   REST routes serializing raw, untagged Go structs, including two routes
-  (`SearchAuditLogs`, `AccessHistory`) that leak `IPAddress` (PII) where a
-  sibling route already redacts it. This is a real, currently-open gap, not a
-  hypothetical — it is not yet closed as of this document's writing, and this
-  threat model does not claim it is.
+  (`SearchAuditLogs`, `AccessHistory`) that returned `IPAddress` (PII) to
+  callers without `audit.read`. Those two routes are fixed
+  (`audit_search_pii_test.go`,
+  `TestAccessHistory_NonPrivilegedReader_NeverSeesIPOrUserAgent`); field-name
+  casing is not yet uniform across all routes.
 - **Denial of service** → Rate limiting, payload/timeout bounds, pagination,
   bulk-op batch caps, and a bounded-BFS fix for `transitiveDependents`
   (matching its sibling `blastBFS`'s node/depth cap) → `security-review-2026-09.md`
@@ -306,8 +307,8 @@ migration author's individual discipline (`security-review-2026-09.md`
 
 ### 5.5 Supply chain
 
-A GitHub ruleset gates every merge to `main` behind 18 required CI
-status-check contexts routed through a squash-only merge queue, and blocks
+A GitHub ruleset gates every merge to `main` behind the required CI
+status-check contexts routed through a merge queue, and blocks
 force-pushing or deleting `main` outright. **Correction (2026-10-05):**
 earlier revisions of this section said "no bypass" — the live ruleset
 carried a standing `OrganizationAdmin`/`always` bypass actor, found and
@@ -363,11 +364,11 @@ Carried forward from `security-review-2026-09.md` rather than re-litigated:
   (OIDC-EXPIRY-CAP-1): its cache entry ends at `exp` and a token within 5s of
   expiring is not cached. See `threat-models/authentication.md` AUTH-1 and AUTH-11.
 - **CLI local mode** — removed (ADR-108 Decision A, §5.2); no longer an open item.
-- **API response wire-hygiene** — an open, in-progress internal finding
-  (§4, B3/B4 information-disclosure row) covering PascalCase/snake_case
-  inconsistency and, more seriously, PII (`IPAddress`) leaking via two
-  specific audit/access-log routes where a sibling route already redacts it.
-  Not yet closed as of this writing.
+- **API response wire-hygiene**: the two routes that returned `IPAddress` to
+  callers without `audit.read` are fixed
+  (`TestAccessHistory_NonPrivilegedReader_NeverSeesIPOrUserAgent`,
+  `audit_search_pii_test.go`). Field-name casing is not yet uniform across all
+  routes.
 - **No dedicated backup-artifact *encryption* mechanism beyond what the
   wrapped DEK already provides** (§5.3) — `admin backup` (SQLite and
   PostgreSQL) adds checksum integrity, a signed manifest and an
