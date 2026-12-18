@@ -1,0 +1,2 @@
+### Testing
+- **Cost oracles for the digitorus/pkcs7 operations that had none.** `VerifyWithOpts`, `Decrypt`, `DecryptUsingPSK`, `Encrypt`, `EncryptUsingPSK` and the `SignedData` signing/`Finish` pipeline each get a fuzz target in `internal/libconformance` (`Fuzz*Cost`) that checks growth over scaled variants (CPU, allocation) and a calibrated resource vector (allocation, files, dials, network bytes, leaked goroutines), with planted-defect positive controls. Tests only; see `INV-LIBCONF-pkcs7-cost-oracles`.
