@@ -42,6 +42,7 @@ package libconformance
 //	func EncryptUsingPSK(content []byte, key []byte) ([]byte, error)
 
 import (
+	"bytes"
 	"crypto/x509"
 	"testing"
 
@@ -85,8 +86,32 @@ func FuzzPKCS7EncryptUsingPSK(f *testing.F) {
 	f.Add(make([]byte, 1024), []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08})
 
 	f.Fuzz(func(t *testing.T, content []byte, key []byte) {
+		var (
+			env []byte
+			err error
+		)
 		fuzzutil.Guard(t.Fatalf, "pkcs7.EncryptUsingPSK", func() {
-			_, _ = pkcs7.EncryptUsingPSK(content, key)
+			env, err = pkcs7.EncryptUsingPSK(content, key)
+		})
+		if err != nil {
+			return
+		}
+		// Round-trip oracle: an envelope the library produced for (content,
+		// key) must decrypt with the same key to the same content. Before
+		// this the output was discarded, so a mutation of the cipher, padding
+		// or content-encoding code that still returned a nil error survived.
+		fuzzutil.Guard(t.Fatalf, "pkcs7.EncryptUsingPSK-roundtrip", func() {
+			p7, perr := pkcs7.Parse(env)
+			if perr != nil {
+				t.Fatalf("EncryptUsingPSK output does not parse: %v", perr)
+			}
+			got, derr := p7.DecryptUsingPSK(key)
+			if derr != nil {
+				t.Fatalf("DecryptUsingPSK rejected an envelope EncryptUsingPSK produced for the same key: %v", derr)
+			}
+			if !bytes.Equal(got, content) {
+				t.Fatalf("PSK round trip changed the content: got %d bytes, want %d", len(got), len(content))
+			}
 		})
 	})
 }
