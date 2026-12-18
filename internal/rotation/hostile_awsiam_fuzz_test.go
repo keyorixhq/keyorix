@@ -75,23 +75,21 @@ const (
 // ResponseMetadata trailer still qualifies). ok is false when the result element is not whole.
 func iamResultKeys(b []byte) (ids []string, ok bool) {
 	const closeResult = "</ListAccessKeysResult>"
-	end := bytes.Index(b, []byte(closeResult))
-	if end < 0 {
+	rest, _, found := bytes.Cut(b, []byte(closeResult))
+	if !found {
 		return nil, false
 	}
-	rest := b[:end]
 	for {
-		i := bytes.Index(rest, []byte("<AccessKeyId>"))
-		if i < 0 {
+		_, after, found := bytes.Cut(rest, []byte("<AccessKeyId>"))
+		if !found {
 			return ids, true
 		}
-		rest = rest[i+len("<AccessKeyId>"):]
-		j := bytes.Index(rest, []byte("</AccessKeyId>"))
-		if j < 0 {
+		id, tail, found := bytes.Cut(after, []byte("</AccessKeyId>"))
+		if !found {
 			return nil, false
 		}
-		ids = append(ids, string(rest[:j]))
-		rest = rest[j:]
+		ids = append(ids, string(id))
+		rest = tail
 	}
 }
 
