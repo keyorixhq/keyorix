@@ -8,7 +8,11 @@ gap flagged in `docs/compliance/AUDIT-LOG-PROVISIONS.md` (checklist row 11).
 ## Context
 
 Keyorix audit events are stored in the operator's PostgreSQL with no purge and
-no cap (retention is unbounded — see the audit-retention coverage API). The
+no cap (retention is unbounded — see the audit-retention coverage API). **Note
+(2026-12-18):** this describes the state when the ADR was written. An audit retention
+purge now exists; it deletes only a contiguous prefix of the chain (INV-STORE-22,
+`internal/storage/store/INVARIANTS.md`, `DeleteAuditLogsBefore` in
+`internal/storage/store/local_audit.go`) and the chain is anchored across it. The
 remaining integrity gap is **tamper-evidence**: nothing detects after-the-fact
 modification, deletion, or reordering of audit rows by anyone with database
 access. Auditors (DORA Art. 9-style record integrity) want evidence that the

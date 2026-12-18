@@ -4,9 +4,9 @@
 `docs/operator/known-limitations.md`; this text has not been moved to Accepted). **Implemented on main
 (2026-12-08):** the two offline readers this ADR decides, `admin audit accept-loss --anchor-dir`
 (#5197) and `admin restore --anchor-dir` (#5201, hardened by #5243 and #5252); the operator-facing
-statement is in `docs/operator/known-limitations.md` (#5250). **Not implemented:** the anchor
-publication they read, which is ADR-127 step 2 and is in open PR #5256; until it merges, the
-directory holds only `export-checkpoint` files the operator wrote. It does not reopen ADR-127's decisions D1-D4 or its Amendment 1; it decides
+statement is in `docs/operator/known-limitations.md` (#5250). **Also implemented:** the anchor
+publication they read, which is ADR-127 step 2 (#5256, merged 2026-12-08, `4d9a2239c`); with
+`audit.anchor_publication.dir` unset the directory holds only `export-checkpoint` files the operator wrote. It does not reopen ADR-127's decisions D1-D4 or its Amendment 1; it decides
 what ADR-127 leaves open for the two offline readers of a witness, and in which order to build them.
 **Date:** 2026-12-05
 **Origin:** #5016 (work item 2: "restore/accept-loss reads, step 6 running on PG"). The pilot gap:

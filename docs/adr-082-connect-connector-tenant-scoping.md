@@ -538,8 +538,10 @@ always be denied, the exact leak this whole section exists to prevent.
 - **The permission-check bypass and the ownership wildcard are two
   independent mechanisms with two different triggers, not the same
   predicate reused twice.** `roleSetContainsAdmin` (`authz.go:346-364`,
-  still short-circuiting only `connect.read`/`connect.platform.use`) is
-  name-based, resolving `adminRoleNames` via `GetRoleByName`. The ownership
+  still short-circuiting only `connect.read`/`connect.platform.use`) was
+  name-based when this was written, resolving `adminRoleNames` via `GetRoleByName`
+  (since ADR-084 it resolves the structural `bypasses_permission_checks` flag by role ID; see the
+  "Corrected 2026-09-07" paragraph above). The ownership
   wildcard defined above is scope-based (does the raw scope set contain
   `{0,0}`, full stop) and never calls `GetRoleByName` or compares against
   `adminRoleNames`. A role held at the global scope that is **not** one of
@@ -812,7 +814,7 @@ design, with (D) added.)
   decision-reason logic every other caller's read produces. This is the
   Kubernetes `system:masters`-vs-hardcoded-superuser distinction, applied
   here. **Also rejected for a second, independent reason**: `roleSetContainsAdmin`
-  itself is name-based (`GetRoleByName` against `adminRoleNames`), and
+  itself was name-based when this was written (`GetRoleByName` against `adminRoleNames`; structural since ADR-084), and
   copying its shape for ownership would have inherited that fragility —
   the chosen mechanism (E) keys off grant *scope* instead, deliberately
   avoiding it.
@@ -862,7 +864,8 @@ design, with (D) added.)
   Connect (or RBAC generally) should offer a narrower "can read everything,
   cannot administer" tier is a real, separate design question worth its own
   follow-up ADR; not decided or implemented here.
-- **`roleSetContainsAdmin`'s name-based admin identification**
+- **`roleSetContainsAdmin`'s name-based admin identification** (fixed by ADR-084, see
+  the "Corrected 2026-09-07" paragraph above; the text below is the original analysis)
   (`authz.go:346-364`, resolving `adminRoleNames` via `GetRoleByName`
   rather than a structural role property). Verified during this ADR's
   review as a real, pre-existing fragility: a role renamed away from an
