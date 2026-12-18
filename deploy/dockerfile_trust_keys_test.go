@@ -54,9 +54,9 @@ func TestServerDockerfileEmbedsTrustKeysFromFiles(t *testing.T) {
 	df := dockerfileInstructions(readRepoFile(t, "server/Dockerfile"))
 	for variable, k := range trustKeyFiles {
 		read := regexp.MustCompile(`\b` + k.shellVar + `="\$\(sh ` + regexp.QuoteMeta(trustKeysScript) +
-			` spec ` + regexp.QuoteMeta(k.file) + `\)"`)
+			` spec --release ` + regexp.QuoteMeta(k.file) + `\)"`)
 		if !read.MatchString(df) {
-			t.Errorf("server/Dockerfile does not read %s with `%s=\"$(sh %s spec %s)\"`: the published server image would embed no %s trust key",
+			t.Errorf("server/Dockerfile does not read %s with `%s=\"$(sh %s spec --release %s)\"`: the published server image would embed no %s trust key, or lose a dropped line silently",
 				k.file, k.shellVar, trustKeysScript, k.file, variable)
 		}
 		flag := regexp.MustCompile(`-X github\.com/keyorixhq/keyorix/pkg/trust\.` + variable + `=\$` + k.shellVar + `"`)
@@ -198,7 +198,7 @@ func TestServerDockerfileTrustKeysOnlyInReleaseImage(t *testing.T) {
 		t.Fatalf("sh not found: %v", err)
 	}
 	upd := testKeyLine(t, "upd-test") + "@2999-12-31"
-	lic := testKeyLine(t, "lic-test")
+	lic := testKeyLine(t, "lic-test") + "@2999-12-31"
 	// embedded returns the value -ldflags gives a pkg/trust variable; ok is false when the
 	// flag is missing altogether.
 	embedded := func(ldflags, variable string) (value string, ok bool) {
