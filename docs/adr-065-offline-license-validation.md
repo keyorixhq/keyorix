@@ -4,7 +4,7 @@
 
 Accepted. Implements the **licensing** mechanism of
 [ADR-062](adr-062-air-gap-updates.md); see [air-gap-updates-design.md](air-gap-updates-design.md)
-§4. Builds on the Phase 0 trust foundation (`internal/trust`, `PurposeLicense`). Phase 2a is
+§4. Builds on the Phase 0 trust foundation (`pkg/trust`, `PurposeLicense`). Phase 2a is
 the token + offline evaluation + CLI; **Phase 2b** wired it into the server (startup load, a
 nil-safe fresh-evaluating gate on the core, a startup audit event, `GET
 /api/v1/license/status`); **Phase 2c** (this revision) designates the **first commercial
@@ -54,7 +54,8 @@ baseline.
 deployment; a mismatch degrades to baseline with a warning, it does **not** shut down.
 Expiry + signature defeat forgery and replay. No phone-home means no exfiltration channel.
 
-**CLI.** `issue` (Keyorix-internal, signs with the offline license key) prints a token;
+**CLI.** `issue` (Keyorix-internal, signs with the offline license key; removed from the public CLI
+since, see the Amendment at the end) prints a token;
 `install` validates a token and stores it at `0600` (refusing to store an unverifiable
 one) for the server to load; `status` reports the locally-evaluated entitlement. A plain
 (non-release) build embeds no license key, so every token evaluates to `invalid` →
@@ -73,7 +74,7 @@ the server running.
 
 - **A real JWS/JWT library (EdDSA).** Standards-conformant, but pulls a dependency for a
   format we fully control; the compact `payload.sig` form is a few lines, dependency-free,
-  and consistent with `internal/bundle` and `internal/trust`.
+  and consistent with `pkg/bundleverify` and `pkg/trust`.
 - **Online license check / floating seats.** Rejected outright — the whole point is no
   phone-home for air-gapped buyers; seats are informational (`max_seats`), not enforced
   online.
@@ -100,5 +101,9 @@ the server running.
   fail-safe semantics live entirely in `Evaluate`, so call sites stay trivial.
 - Issuing real licenses is an operational step gated on embedding the production license
   public key (and keeping its private key offline), mirroring the update-signing key.
+  Signing today is done with `scripts/airgap-proof/airgapkit license-issue` (test keys only);
+  a production signing tool is planned (no date).
 - Maps onto the compliance posture as an entitlement/record control once Phase 2b surfaces
   license state in the dashboard + audit log.
+
+**Amendment (docs correction, 2026-12-17):** the code is in `pkg/trust` and `pkg/licenseverify` (`internal/license` only re-exports it); `keyorix license issue` is no longer in the CLI (`install` and `status` remain), signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), and a production signing tool is planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.

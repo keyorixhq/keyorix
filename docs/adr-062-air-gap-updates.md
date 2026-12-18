@@ -66,8 +66,12 @@ own ADR; nothing changes default behaviour until built.
 - Two `ed25519` keypairs become release/issuance infrastructure; their public keys are
   embedded at build time and rotated via `key_id` + a transition window.
 - New CLI surface (`bundle build|verify|import`, `license issue|install|status`) and a
-  `release.yml` bundle-assembly step land in later phases.
+  `release.yml` bundle-assembly step land in later phases. *(Docs correction, see the
+  Amendment below: `bundle build` and `license issue` were later removed from the public CLI;
+  only `bundle verify|import` and `license install|status` ship.)*
 - A "supply-chain integrity / verifiable updates" control can be added to the compliance
   posture (ADR-051) once bundles ship, mapping to NIS2/DORA/ENS supply-chain provenance.
 - The mechanism composes with, and does not replace, AGPL-3.0 or the existing HMAC
   evidence/audit integrity.
+
+**Amendment (docs correction, 2026-12-17):** the verify side lives in `pkg/trust`, `pkg/bundleverify` and `pkg/licenseverify`; `bundle build` and `license issue` are no longer in the public CLI, and signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), with a production signing tool planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.
