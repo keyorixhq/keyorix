@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -32,6 +33,9 @@ type iamAPI interface {
 	CreateAccessKey(ctx context.Context, in *iam.CreateAccessKeyInput, opts ...func(*iam.Options)) (*iam.CreateAccessKeyOutput, error)
 	DeleteAccessKey(ctx context.Context, in *iam.DeleteAccessKeyInput, opts ...func(*iam.Options)) (*iam.DeleteAccessKeyOutput, error)
 }
+
+// iamRollbackTimeout bounds the delete of a newly created key after its store failed.
+const iamRollbackTimeout = 30 * time.Second
 
 // AWSIAMExecutor rotates an IAM user's access key. The stored value is JSON:
 // {"access_key_id":"…","secret_access_key":"…"}.
@@ -179,10 +183,15 @@ func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(s
 
 	// INV-ROTATION-commit-before-delete: store the new credential first. If that fails the
 	// prior keys stay (the operator keeps the working credential) and only the key created
-	// here is removed; if even that delete fails, name the orphaned key in the error.
+	// here is removed; if even that delete fails, name the orphaned key in the error. The
+	// rollback ignores ctx cancellation: a store that failed because ctx was cancelled
+	// (shutdown, client disconnect) must still remove the key it would otherwise orphan.
 	if commit != nil {
 		if cerr := commit(string(out)); cerr != nil {
-			if derr := e.deleteKey(ctx, cl, ref, newID); derr != nil {
+			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), iamRollbackTimeout)
+			derr := e.deleteKey(rbCtx, cl, ref, newID)
+			cancel()
+			if derr != nil {
 				return "", fmt.Errorf("aws-iam: storing the new access key for %q failed and the new key %s could not be removed (it is live but unrecorded; delete it in AWS IAM): %w: %w",
 					ref, newID, derr, cerr)
 			}

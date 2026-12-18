@@ -124,7 +124,8 @@ type GeneratingRotationExecutor interface {
 // returns an error it deletes ONLY the credential it created in this call, never a
 // prior one, and returns an error wrapping commit's error. A *RotationPartialError
 // returned after a nil commit means the value is ALREADY stored: the caller must not
-// store it again.
+// store it again. commit must be called synchronously, before GenerateUpstreamCommit
+// returns, and never from another goroutine: the caller reads its results unsynchronised.
 type CommitAwareGenerator interface {
 	GeneratingRotationExecutor
 	GenerateUpstreamCommit(ctx context.Context, ref string, commit func(value string) error) error

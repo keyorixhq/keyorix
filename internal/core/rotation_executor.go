@@ -659,8 +659,9 @@ type backendStoreFunc func(value string) (*models.SecretNode, error)
 type backendApplied struct {
 	// value is the value the CALLER must still store (legacy path only; empty once stored).
 	value string
-	// stored is true when the backend called commit and the store ran (success or not): the
-	// caller must not call RotateSecret again, whatever the returned error says.
+	// stored is true when the backend called commit and the store returned (success or not):
+	// the caller must not call RotateSecret again, whatever the returned error says. A store
+	// that panicked never returned, so stored stays false and the run is a plain failure.
 	stored bool
 	// updated and storeErr are the store's own results (commit path only). storeErr is also
 	// set for ErrRotatedValueStoredSecretDeleted, where the version IS stored (commit returned
@@ -701,8 +702,8 @@ func (c *KeyorixCore) applyBackendRotationStoring(ctx context.Context, secret *m
 		if !committed.CompareAndSwap(false, true) {
 			return fmt.Errorf("rotation commit called more than once: the second value was not stored")
 		}
-		res.stored = true
 		res.updated, res.storeErr = store(value)
+		res.stored = true
 		if res.storeErr == nil || errors.Is(res.storeErr, ErrRotatedValueStoredSecretDeleted) {
 			return nil
 		}
@@ -806,7 +807,13 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 	case berr != nil && applied.stored && applied.storeErr != nil:
 		// Commit path: storing the new value failed; the backend kept the prior credential and
 		// rolled back the one it created. Same error the pre-#5617 store failure returned.
-		log.Printf("on-demand rotation of secret %d via backend %q ref %q: storing the new credential failed: %v", id, secret.RotationBackend, secret.RotationRef, berr)
+		// ErrRotatedValueStoredSecretDeleted is the exception: the version was stored (the
+		// secret was deleted meanwhile) and the backend failed after the commit.
+		what := "storing the new credential failed"
+		if errors.Is(applied.storeErr, ErrRotatedValueStoredSecretDeleted) {
+			what = "the new credential was stored but the secret was deleted meanwhile, and the backend failed afterwards"
+		}
+		log.Printf("on-demand rotation of secret %d via backend %q ref %q: %s: %v", id, secret.RotationBackend, secret.RotationRef, what, berr)
 		return nil, applied.storeErr
 	case berr != nil && applied.stored:
 		// Commit path: the new value is stored, then the backend failed without naming a leftover.
