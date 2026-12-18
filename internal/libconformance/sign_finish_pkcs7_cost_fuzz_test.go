@@ -37,6 +37,7 @@ func pkcs7FinishCostOp(tb testing.TB) pkcs7CostOp {
 		budgetPath: pkcs7FinishCostBudgetPath,
 		minUnit:    pkcs7FinishCostMinUnit,
 		maxCount:   pkcs7CostMaxCount,
+		timeDiv:    32,
 		prepare: func(tb testing.TB, s pkcs7CostSpec) []byte {
 			tb.Helper()
 			pkcs7CostExtraCerts(tb, s.certs) // build the extra certificates outside the measured call

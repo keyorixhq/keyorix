@@ -45,6 +45,7 @@ func pkcs7VerifyCostOp(tb testing.TB) pkcs7CostOp {
 		budgetPath: pkcs7VerifyCostBudgetPath,
 		minUnit:    pkcs7VerifyCostMinUnit,
 		maxCount:   pkcs7CostMaxCount,
+		timeDiv:    8,
 		prepare: func(tb testing.TB, s pkcs7CostSpec) []byte {
 			tb.Helper()
 			sd, err := pkcs7.NewSignedData(s.content)

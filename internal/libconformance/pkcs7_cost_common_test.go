@@ -145,7 +145,9 @@ type pkcs7CostOp struct {
 	// large constant cost (the RSA private-key operation of Decrypt) would otherwise dilute it.
 	countDiv int
 	// timeDiv is the divisor of the content-dimension quadratic plant (0 = minUnit/512): smaller
-	// where the constant RSA private-key cost would dilute the plant's first doublings.
+	// where the constant RSA private-key cost would dilute the plant's first doublings. Set it on every
+	// op: at the default the factor-1 plant is too short to rise above CPU-time noise, and the
+	// fitted growth lands near the 3x threshold, so the positive control flakes under load.
 	timeDiv int
 	// run is the operation under test, called on prepare's output. It must not retain anything.
 	run func(artifact []byte)
@@ -366,7 +368,7 @@ func pkcs7CostFuzzBody(t *testing.T, op pkcs7CostOp, env *pkcs7CostEnv, b resgua
 	}
 }
 
-// pkcs7CostSeeds adds the standard seed set to f: empty, content only, certificate/attribute
+// addPKCS7CostSeeds adds the standard seed set to f: empty, content only, certificate/attribute
 // dimension only, both.
 func addPKCS7CostSeeds(f *testing.F, content []byte) {
 	f.Add(content, uint8(0), uint8(0))
@@ -475,7 +477,7 @@ var pkcs7CostPlants = []pkcs7CostPlant{
 	{"extra-dial", false, plantedExtraDial},
 }
 
-// pkcs7CostScaleSpec is the spec every positive control and quiet test uses: big enough that
+// controlSpec is the spec every positive control and quiet test uses: big enough that
 // factor 1 is already the largest calibrated content, with the counts at the op's maximum.
 func (op pkcs7CostOp) controlSpec() pkcs7CostSpec {
 	content := make([]byte, pkcs7CostMaxContent)
