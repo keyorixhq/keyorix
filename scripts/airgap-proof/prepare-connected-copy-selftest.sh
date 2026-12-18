@@ -38,7 +38,11 @@ for id in good evil; do
 echo "RAN ID=$id $name \$*" >>"\$RUNLOG"
 if [ "\$1 \$2" = "trust keygen" ]; then
 	shift 2
-	while [ \$# -gt 0 ]; do case \$1 in --key-id) k=\$2; shift 2 ;; --dir) d=\$2; shift 2 ;; *) shift 2 ;; esac; done
+	# like the real binary: --help lists --valid-until, and keygen refuses a call without it (exit 2)
+	[ "\$1" = --help ] && { echo "  --valid-until string   last valid day, YYYY-MM-DD (required)"; exit 0; }
+	vu=
+	while [ \$# -gt 0 ]; do case \$1 in --key-id) k=\$2; shift 2 ;; --dir) d=\$2; shift 2 ;; --valid-until) vu=\$2; shift 2 ;; *) shift 2 ;; esac; done
+	[ -n "\$vu" ] || { echo "Error: --valid-until YYYY-MM-DD is required" >&2; exit 2; }
 	echo key >"\$d/\$k.private.pem"; echo pub >"\$d/\$k.public.pem"
 fi
 SH

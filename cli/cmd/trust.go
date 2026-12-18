@@ -180,6 +180,9 @@ func runTrustKeygen(_ *cobra.Command, _ []string) error {
 			return securefiles.WriteFile(dir, name, data, perm)
 		}
 	}
+	// Replace mode is not an atomic pair swap. Private first on purpose: a crash between the
+	// two writes leaves a new private key next to the OLD public key, so the old --replaces
+	// line still matches and a rerun recovers. Public first would break that match.
 	if err := writeKey(trustKeygenDir, keyID+".private.pem", privPEM, 0o600); err != nil {
 		return fmt.Errorf("write private key: %w", err)
 	}
