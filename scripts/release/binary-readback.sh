@@ -99,9 +99,17 @@ cmd_keys() {
     [ -f "$bin" ] || die "no such binary: $bin"
     abs="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
     tmp=$(mktemp -d)
+    # --release: a key file line that spec would drop (a stray ";", a typographic quote, a
+    # byte-order mark) fails here, with spec's message naming the line, instead of being left out
+    # of both the files' side and the binary's side and comparing equal.
+    : >"$tmp/want.raw"
     for p in update license; do
-        sh "$HERE/trust-keys.sh" spec "$dir/$p.pub" 2>/dev/null
-    done | grep -v '^$' | sort >"$tmp/want.txt" || true
+        if ! sh "$HERE/trust-keys.sh" spec --release "$dir/$p.pub" >>"$tmp/want.raw"; then
+            rm -rf "$tmp"
+            die "$dir/$p.pub has a line the release build would drop (above)"
+        fi
+    done
+    grep -v '^$' "$tmp/want.raw" | sort >"$tmp/want.txt" || true
     echo "binary-readback: reading the embedded key lists of $(basename "$bin")" >&2
     if ! go -C "$ROOT" run ./scripts/release/readbackkeys "$abs" >"$tmp/have.raw" 2>"$tmp/err.txt"; then
         cat "$tmp/err.txt" >&2

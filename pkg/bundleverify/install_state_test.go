@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,17 +33,17 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// resignForRegistry builds + signs a NEW bundle for keyID, registering a freshly generated
-// key under that keyID in the EXISTING reg (overwriting whatever key was previously
-// registered there — trust.KeyRegistry.Add allows re-registering a keyID with a different
-// key under the same purpose; only cross-purpose reuse is refused). This lets a test build
-// a second, differently-versioned bundle that still verifies against the same registry
+// resignForRegistry builds + signs a NEW bundle with a freshly generated key, trusted in the
+// EXISTING reg under a new key-id derived from keyID ("<keyID>-r<n>": the registry refuses a
+// key-id it already trusts, so a key cannot be swapped under the old one). This lets a test
+// build a second, differently-versioned bundle that still verifies against the same registry
 // object passed to an earlier Extract call, without needing to keep the original signing
 // key around (signedBundle doesn't return one reusable across calls with a shared registry).
 func resignForRegistry(t *testing.T, reg *trust.KeyRegistry, files map[string]string, version, keyID, minFrom string) []byte {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
+	keyID = fmt.Sprintf("%s-r%d", keyID, len(reg.KeyIDs(trust.PurposeUpdate)))
 	dir := srcDirWith(t, files)
 	m, err := BuildManifest(dir, version, keyID, minFrom, time.Unix(1_700_000_000, 0))
 	require.NoError(t, err)
