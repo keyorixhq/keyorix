@@ -14,13 +14,17 @@
 # already blocking in repo-guards. So the plan is small and exact:
 #   a package is TOUCHED when CHANGED_LIST holds an existing guard-like *_test.go
 #   file in it (name has "guard", or it uses guardrules.Rollout or scans source:
-#   the run-guards.sh definition; a widened guard often changes a helper file, not
-#   the Test func itself) or a docs/guard-rollout.d/<Test>.tsv row (its package is
-#   the row's column 2);
+#   the run-guards.sh definition), or a *_test.go file that defines no
+#   Test/Fuzz/Benchmark/Example (guard support: a helper or a register...() entry
+#   file; a widened guard often changes one of these, not the Test func itself),
+#   or a DELETED *_test.go file whose directory still exists (a dropped exemption
+#   entry or helper can turn the guard red), or a docs/guard-rollout.d/<Test>.tsv
+#   row (its package is the row's column 2);
 #   the plan is every row whose package is touched, one go test per module.
 # Not selected, on purpose: a PR that only changes production code a listed guard
 # scans (the contract keeps that report-only on a PR, so a new guard cannot stop
-# an unrelated PR), and a deleted row (the guard is blocking everywhere).
+# an unrelated PR), a plain test file that defines tests, and a deleted row (the
+# guard is blocking everywhere).
 #
 # Each planned test must actually run: a renamed or deleted test is "no tests to
 # run" for go test, which exits 0, so the log is checked for a --- PASS/FAIL/SKIP
@@ -75,16 +79,23 @@ touched_dirs() {
       if [ -n "$pkg" ]; then echo "$pkg"; fi
       ;;
     *_test.go)
+      # A deleted file may be an exemption entry or a helper a guard reads, so
+      # the package's guards run while the package still exists.
       if [ ! -f "$p" ]; then
-        say "skip $p: deleted" >&2
+        if [ -d "$(dirname "$p")" ]; then
+          say "deleted $p: its package's guards run (an exemption or helper may be gone)" >&2
+          dirname "$p"
+        fi
         continue
       fi
       # guard-like: named guard, reports through guardrules.Rollout, or scans
-      # source (run-guards.sh's definition), so a fuzz or behaviour test file in
-      # the same package does not pull the guard's package into the run.
+      # source (run-guards.sh's definition); or guard support: a file that
+      # defines no Test/Fuzz/Benchmark/Example (a helper or a register...()
+      # entry file). A fuzz or behaviour test file in the same package defines
+      # one, so it does not pull the guard's package into the run.
       case "$(basename "$p")" in
       *guard*) dirname "$p" ;;
-      *) if grep -qE "$GUARD_LIKE" "$p"; then dirname "$p"; fi ;;
+      *) if grep -qE "$GUARD_LIKE" "$p" || ! grep -qE '^func (Test|Fuzz|Benchmark|Example)' "$p"; then dirname "$p"; fi ;;
       esac
       ;;
     esac
@@ -162,7 +173,8 @@ self_test() {
   printf 'TestCli\tcli/cmd\t#3\treason\n' >"$d/docs/guard-rollout.d/TestCli.tsv"
   printf 'TestBad\tb\n' >"$d/docs/guard-rollout.d/TestBad.tsv"
   printf '# readme\n' >"$d/docs/guard-rollout.d/README.md"
-  printf 'import "go/ast"\n' >"$d/a/helper_test.go" && : >"$d/a/plain_test.go" && : >"$d/a/prod.go" && : >"$d/cli/cmd/x_guard_test.go"
+  printf 'import "go/ast"\n' >"$d/a/helper_test.go" && printf 'package a\nfunc TestPlain(t *testing.T) {}\n' >"$d/a/plain_test.go" && : >"$d/a/prod.go" && : >"$d/cli/cmd/x_guard_test.go"
+  printf 'package a\nfunc init() { register("x") }\n' >"$d/a/entry_test.go"
   check() { # check <name> <want-regex> <changed paths...>
     local name=$1 want=$2
     shift 2
@@ -172,6 +184,9 @@ self_test() {
   }
   check "helper test file in a listed package selects its row" '^\. ./a \^\(TestOne\)\$/$' a/helper_test.go
   check "plain (non-guard) test file in a listed package selects nothing" '^$' a/plain_test.go
+  check "registry entry file selects its row" '^\. ./a \^\(TestOne\)\$/$' a/entry_test.go
+  check "deleted test file in a listed package selects its row" '^\. ./a \^\(TestOne\)\$/$' a/gone_test.go
+  check "deleted test file in a missing directory selects nothing" '^$' nodir/gone_test.go
   check "production file alone selects nothing" '^$' a/prod.go
   check "row file selects its package" '^\. ./b \^\(TestTwo\)\$/$' docs/guard-rollout.d/TestTwo.tsv
   check "deleted row selects nothing" '^$' docs/guard-rollout.d/TestGone.tsv
