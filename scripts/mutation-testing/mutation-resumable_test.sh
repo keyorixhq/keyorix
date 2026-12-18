@@ -29,10 +29,19 @@ while IFS= read -r f; do
   keep=1; for re in "${excl[@]}"; do [[ "$f" =~ $re ]] && keep=0; done
   ((keep)) && target="$f"
 done < <(cd "$PWD" && find "${pkg#./}" -name '*.go' ! -name '*_test.go' | sort)
+if [[ -n "${FAKE_IGNORE_E:-}" ]]; then  # a gremlins whose -E let every file through
+  files=$(cd "$PWD" && find "${pkg#./}" -name '*.go' ! -name '*_test.go' | sort)
+  echo "$files" >>"${FAKE_LOG:-/dev/null}"
+  js=""; for f in $files; do js+="{\"file_name\":\"$f\",\"mutations\":[{\"line\":1,\"column\":1,\"type\":\"X\",\"status\":\"KILLED\"}]},"; done
+  printf '{"go_module":"x","files":[%s]}\n' "${js%,}" >"$out"; exit 10
+fi
 echo "$target" >>"${FAKE_LOG:-/dev/null}"
+# zero mutants: like gremlins v0.6.0, exit 0 and write no -o file
+grep -q NOMUT "$target" && { echo "No results to report."; exit 0; }
 [[ -n "${FAKE_SLEEP:-}" ]] && sleep "$FAKE_SLEEP"
 n=$(cksum <"$target" | cut -d' ' -f1)
 st=(KILLED LIVED "NOT COVERED" "TIMED OUT")
+[[ -n "${FAKE_ALL_LIVED:-}" ]] && st=(LIVED LIVED LIVED LIVED)
 muts=""
 for i in 0 1 2 3 4 5; do muts+="{\"line\":$((i+1)),\"column\":1,\"type\":\"ARITHMETIC_BASE\",\"status\":\"${st[$(( (n+i*i) % 4 ))]}\"},"; done
 printf '{"go_module":"x","files":[{"file_name":"%s","mutations":[%s]}]}\n' "$target" "${muts%,}" >"$out"
@@ -124,7 +133,7 @@ check "--files-from limits the files" '[[ $(count "$L7") -eq 2 && $(wc -l <"$FAK
 
 # 10. report totals equal the ledger; stale marking; usable result missing is not recorded
 run "$R4" "$LU" --package pkg --report >"$T/rep" 2>&1
-sumjq() { jq -r --arg s "$1" '[.result.files[].mutations[] | select(.status==$s)] | length' "$LU"/*--*.json | paste -sd+ | bc; }
+sumjq() { jq -r --arg s "$1" '[.result.files[].mutations[] | select(.status==$s)] | length' "$LU"/*--*.json | paste -sd+ - | bc; }
 tot=$(grep '^TOTAL' "$T/rep")
 check "report TOTAL row equals ledger counts" '[[ "$(echo $tot)" == "TOTAL $(sumjq KILLED) $(sumjq LIVED) $(sumjq "NOT COVERED") $(sumjq "TIMED OUT") 4 files" ]]'
 check "report shows 4 current rows with dates" '[[ $(grep -c "current" "$T/rep") -eq 4 && $(grep -c "20[0-9][0-9]-" "$T/rep") -ge 4 ]]'
@@ -140,5 +149,39 @@ B
 chmod +x "$T/gremlins-broken"
 ( cd "$R8" && KEYORIX_REPO="$R8" GREMLINS="$T/gremlins-broken" "$DRIVER" --ledger "$L8" --package pkg >/dev/null 2>&1 ); rc=$?
 check "gremlins without a result is not recorded and the driver exits non-zero" '[[ $rc -ne 0 && $(count "$L8") -eq 0 ]]'
+
+# 11. M1: a file with zero mutants (exit 0, no -o file) is recorded once, then skipped
+R9="$T/repo9"; L9="$T/ledger9"; mkrepo "$R9"; printf 'package pkg\n// NOMUT\n' >"$R9/pkg/types.go"
+: >"$FAKE_LOG"; run "$R9" "$L9" --package pkg >"$T/o11" 2>&1; rc=$?
+check "zero-mutant file: first run exits 0 and records it (5 entries)" '[[ $rc -eq 0 && $(count "$L9") -eq 5 ]]'
+check "zero-mutant entry is flagged no_mutants with empty files" 'jq -e ".no_mutants == true and (.result.files|length)==0" "$L9"/pkg_types_go--*.json >/dev/null'
+: >"$FAKE_LOG"; run "$R9" "$L9" --package pkg >"$T/o11b" 2>&1; rc=$?
+check "zero-mutant file: second run makes no gremlins call and exits 0" '[[ $rc -eq 0 && ! -s "$FAKE_LOG" ]]'
+check "report counts the zero-mutant file as a current row" 'run "$R9" "$L9" --package pkg --report | grep "pkg/types.go" | grep -q current'
+# L4: a target outside --package is rejected, not recorded as done
+printf 'pkg/a.go\nother/x.go\n' >"$T/badlist"; L10="$T/ledger10"; mkdir -p "$R9/other"; echo 'package other' >"$R9/other/x.go"
+run "$R9" "$L10" --package pkg --files-from "$T/badlist" >"$T/o11c" 2>&1; rc=$?
+check "--files-from entry outside --package is rejected (exit 2, nothing recorded)" '[[ $rc -eq 2 && $(count "$L10") -eq 0 ]] && grep -q "not under --package" "$T/o11c"'
+
+# 12. M2: slug collision pkg/grpc_server.go vs pkg/grpc/server.go; the first one's output must not be reused
+R11="$T/repo11"; L11="$T/ledger11"; mkrepo "$R11"; mkdir -p "$R11/pkg/grpc"
+printf 'package grpc\nfunc S() int { return 2 }\n' >"$R11/pkg/grpc/server.go"
+printf 'package pkg\n// NOMUT\n' >"$R11/pkg/grpc_server.go"
+run "$R11" "$L11" --package pkg >"$T/o12" 2>&1; rc=$?
+check "slug collision: every entry holds only its own file's verdicts" 'jq -s -e "all(.[]; .file as \$f | all(.result.files[]; .file_name == \$f))" "$L11"/*--*.json >/dev/null'
+check "slug collision: zero-mutant partner recorded with empty result" '[[ $rc -eq 0 ]] && jq -e "select(.file==\"pkg/grpc_server.go\") | .result.files|length==0" "$L11"/*--*.json >/dev/null'
+# a gremlins that ignores -E returns several files: fail closed
+R12="$T/repo12"; L12="$T/ledger12"; mkrepo "$R12"
+FAKE_IGNORE_E=1 run "$R12" "$L12" --package pkg >"$T/o12b" 2>&1; rc=$?
+check "result naming other files is not recorded, FAILED, exit 1" '[[ $rc -eq 1 && $(count "$L12") -eq 0 ]] && grep -q "result names other files" "$T/o12b"'
+
+# 13. M3: report prefers the entry matching the current key over a newer non-matching one
+R13="$T/repo13"; L13="$T/ledger13"; mkrepo "$R13"
+run "$R13" "$L13" --package pkg --files-from <(echo pkg/a.go) >/dev/null 2>&1
+sleep 1.1
+FAKE_ALL_LIVED=1 run "$R13" "$L13" --package pkg --files-from <(echo pkg/a.go) -- --workers 2 >/dev/null 2>&1
+run "$R13" "$L13" --package pkg --files-from <(echo pkg/a.go) --report >"$T/rep13" 2>&1
+check "report row for a file with an older current entry and a newer stale one is current" 'grep "pkg/a.go" "$T/rep13" | grep -q current && ! grep "pkg/a.go" "$T/rep13" | grep -q stale'
+check "that report row carries the current entry's verdicts (LIVED 0), not the newer entry's (LIVED 6)" '[[ "$(grep "pkg/a.go" "$T/rep13" | awk "{print \$3}")" == 0 ]]'
 
 echo; if ((fails)); then echo "$fails FAILED"; exit 1; fi; echo "all passed"

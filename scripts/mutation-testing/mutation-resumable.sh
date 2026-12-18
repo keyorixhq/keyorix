@@ -72,6 +72,11 @@ else
   echo "--package or --files-from is required" >&2; usage
 fi
 [[ -n "$pkg" ]] || ((report)) || { echo "--package is required (the package whose tests run)" >&2; exit 2; }
+# A target outside the package would have every package file excluded, gremlins
+# would see zero mutants and the file would be recorded as done: reject it.
+for f in ${targets[@]+"${targets[@]}"}; do
+  [[ "$f" == "$pkg/"* ]] || { echo "target is not under --package $pkg/: $f" >&2; exit 2; }
+done
 
 # ---- key -------------------------------------------------------------------
 test_tree_sha() {
@@ -81,14 +86,14 @@ test_tree_sha() {
 sources_sha() { # --strict: every non-test source of the package, so a change to a sibling file invalidates too
   all_sources | tr '\n' '\0' | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1
 }
+src_sha=""  # computed once, not per file
+if ((strict)) && [[ -n "$pkg" ]]; then src_sha="$(sources_sha)"; fi
 gremlins_version() { "$GREMLINS" version 2>&1 | head -1 || true; }
 flags_string() { printf '%s ' "${extra[@]+"${extra[@]}"}" "strict=$strict"; }
 
 key_for() { # file test_sha version flags
-  local s=""
-  ((strict)) && s="$(sources_sha)"
   printf 'file=%s\nfile_sha=%s\ntest_tree=%s\nsources=%s\ngremlins=%s\nflags=%s\n' \
-    "$1" "$(sha "$1")" "$2" "$s" "$3" "$4" | sha256sum | cut -d' ' -f1
+    "$1" "$(sha "$1")" "$2" "$src_sha" "$3" "$4" | sha256sum | cut -d' ' -f1
 }
 slug() { printf '%s' "$1" | tr '/.' '__'; }
 entry_glob_for_key() { compgen -G "$ledger/*--$1.json" | head -1 || true; }
@@ -104,10 +109,12 @@ do_report() {
   shopt -s nullglob
   local entries=("$ledger"/*--*.json)
   if ((${#entries[@]} == 0)); then echo "ledger $ledger is empty"; return 0; fi
-  # latest entry per file
+  # one entry per file: the one matching the key the driver treats as current,
+  # else the newest
   jq -s -r --arg cur "$cur_keys" '
     ($cur | split("\n") | map(select(length>0) | split(" ") | {(.[0]): .[1]}) | add // {}) as $curk
-    | sort_by(.date) | group_by(.file) | map(last)
+    | sort_by(.date) | group_by(.file)
+    | map(. as $g | (map(select(.key == ($curk[$g[0].file] // ""))) | last) // ($g | last))
     | map(. as $e | {file, date, key,
         k: ([$e.result.files[]?.mutations[]?.status] | group_by(.) | map({(.[0]): length}) | add // {}),
         state: (if ($curk|length)==0 then "-" elif ($curk[$e.file] // "") == $e.key then "current"
@@ -160,7 +167,8 @@ for f in "${todo[@]}"; do
     esc="$(printf '%s' "$o" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
     excl+=(-E "(^|/)${esc}\$")
   done < <(all_sources)
-  out="$work/$(slug "$f").json"
+  out="$work/$ran.json"  # indexed, not slugged: distinct paths can slug to one name
+  rm -f "$out"
   echo "=== $(date -u +%FT%TZ) $f ($((ran+1))/${#todo[@]} to run) ==="
   t0=$SECONDS
   set +e
@@ -170,9 +178,19 @@ for f in "${todo[@]}"; do
   child=0
   set -e
   dur=$((SECONDS - t0))
+  nomut=0
+  if [[ ! -e "$out" && $status -eq 0 ]]; then
+    # gremlins exits 0 and writes no -o file when the file has no mutants
+    printf '{"files":[]}\n' >"$out"; nomut=1
+  fi
   if ! jq -e '.files' "$out" >/dev/null 2>&1; then
     echo "FAILED $f: no usable result (gremlins exit $status); not recorded. Last log lines:" >&2
     tail -n 5 "$work/log" >&2 || true
+    failed=$((failed+1)); ran=$((ran+1)); continue
+  fi
+  # fail closed unless every file in the result is the one under test
+  if ! jq -e --arg f "$f" '(.files|length)<=1 and all(.files[]; .file_name==$f or (.file_name|endswith("/"+$f)))' "$out" >/dev/null 2>&1; then
+    echo "FAILED $f: result names other files: $(jq -r '[.files[].file_name] | join(", ")' "$out" 2>/dev/null); not recorded" >&2
     failed=$((failed+1)); ran=$((ran+1)); continue
   fi
   k="${fkey[$f]}"
@@ -180,11 +198,11 @@ for f in "${todo[@]}"; do
   cur_tmp="$ledger/.tmp-$(slug "$f")-$$"
   jq -n --arg key "$k" --arg file "$f" --arg pkg "$pkg" --arg fsha "$(sha "$f")" --arg tsha "$ts" \
         --arg ver "$ver" --arg flags "$fl" --arg date "$(date -u +%FT%TZ)" --argjson dur "$dur" \
-        --argjson strict "$strict" --slurpfile res "$out" \
+        --argjson strict "$strict" --argjson nomut "$nomut" --slurpfile res "$out" \
      '{key:$key,file:$file,package:$pkg,file_sha256:$fsha,test_tree_sha256:$tsha,gremlins_version:$ver,
-       flags:$flags,strict:($strict==1),date:$date,duration_s:$dur,result:$res[0]}' >"$cur_tmp"
+       flags:$flags,strict:($strict==1),no_mutants:($nomut==1),date:$date,duration_s:$dur,result:$res[0]}' >"$cur_tmp"
   mv "$cur_tmp" "$final"; cur_tmp=""
-  echo "recorded $f (${dur}s)"
+  echo "recorded $f (${dur}s)$( ((nomut)) && echo ' no mutants')"
   ran=$((ran+1))
 done
 echo "done: ran $ran, failed $failed, skipped (already in ledger) $done_n"

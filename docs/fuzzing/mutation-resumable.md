@@ -41,13 +41,18 @@ scripts/mutation-testing/mutation-resumable.sh --package internal/core --ledger 
 `GREMLINS` selects the binary (default `gremlins`). The `-E` arguments and `-o`
 are added by the driver; pass only extra flags after `--`. Exit status is
 non-zero if any file produced no usable result (it is not recorded, and is
-retried on the next run).
+retried on the next run). gremlins exits 0 and writes no `-o` file when a file
+has no mutants (v0.6.0 source); the driver records that as an entry with
+`no_mutants: true` and `result: {"files":[]}`, so the file counts as done. A
+non-zero exit without a result file, or a result naming any file other than the
+one under test, is FAILED and not recorded. Every `--files-from` entry must be
+under `--package` (otherwise exit 2).
 
 ## Ledger format
 
 One file per finished file-run: `<slugged path>--<key>.json`, containing
 `key`, `file`, `package`, `file_sha256`, `test_tree_sha256`, `gremlins_version`,
-`flags`, `strict`, `date` (UTC), `duration_s` (wall time of that gremlins run,
+`flags`, `strict`, `no_mutants`, `date` (UTC), `duration_s` (wall time of that gremlins run,
 which includes its coverage pass) and `result` (the gremlins JSON verbatim).
 
 The key is the sha256 of: the file path, the file's sha256, the package
@@ -55,12 +60,14 @@ test-tree sha256 (all `*_test.go` and everything under `testdata/` below the
 package, by path and content), the first line of `gremlins version`, the
 extra flags, and the `--strict` setting (plus the sha of all non-test sources
 when strict). Any change to one of these makes the old entry stop matching; old
-entries stay in the ledger and `--report` shows only the newest per file.
+entries stay in the ledger and `--report` shows one per file: the entry whose key
+equals today's key if there is one (the driver skips on exactly that), else the
+newest.
 
 ## Reading `--report`
 
 Columns: file, KILLED, LIVED, NOT COVERED, TIMED OUT (counts of mutants from
-the newest entry per file), the entry date, and STATE: `current` (entry key
+the entry shown per file), the entry date, and STATE: `current` (entry key
 equals today's key), `stale` (file, tests, version or flags changed since),
 `gone` (file no longer in the list), or `-` (no `--package` given, not checked).
 The last row is the total. Efficacy as `run-mutation.sh` computes it is
@@ -77,10 +84,14 @@ A report with stale rows is a mix of dates: do not read its totals as one run.
   and small files may be dominated by it.
 - By default the key covers the file and the test tree, not sibling sources: a
   change to another file in the package can change this file's verdicts without
-  invalidating its entry. Use `--strict` when that matters (it reruns everything
-  after any source change).
-- The orphaned gremlins child of a SIGKILLed driver is not killed (SIGTERM/SIGINT
-  do kill it); it writes only to the driver's temp dir, never to the ledger.
+  invalidating its entry. `--strict` adds the sha of every non-test source of the
+  package, so a source change anywhere in the package reruns everything. Even
+  with `--strict` the key does not cover other packages the tests use, `go.mod`/
+  `go.sum` or the Go toolchain: a change there never invalidates an entry.
+- The orphaned gremlins child of a SIGKILLed driver is not killed. SIGTERM/SIGINT
+  send TERM to gremlins itself only; the `go test` processes gremlins started may
+  keep running. Either way it writes only to the driver's temp dir, never to the
+  ledger.
 - The new driver is not wired into the timer or `run-mutation.sh`.
 - Not exercised against real gremlins (see below).
 
@@ -91,5 +102,8 @@ A report with stale rows is a mix of dates: do not read its totals as one run.
 after SIGKILL with verdicts identical to an uninterrupted run, SIGTERM, skip of
 finished files, key change on file / test file / testdata / version / flags /
 `--strict`, `--max-files`, `--dry-run`, `--files-from`, report totals against the
-ledger, and an unusable gremlins result. It does not verify gremlins' real flag
+ledger, an unusable gremlins result, a zero-mutant file (recorded once, then
+skipped), a work-file name collision (`pkg/grpc_server.go` vs `pkg/grpc/server.go`),
+a gremlins that ignores `-E` (FAILED, not recorded), a `--files-from` entry outside
+`--package`, and `--report` choosing the current-key entry over a newer stale one. It does not verify gremlins' real flag
 syntax, that gremlins' own `-E` matcher selects exactly one file, or timings.
