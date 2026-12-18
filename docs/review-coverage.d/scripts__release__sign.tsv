@@ -1,0 +1,1 @@
+scripts/release/sign	none	-	BUNDLE-PIPELINE-1: keyorix-sign, the offline signing tool for update bundles, licenses and RC gate probes (handles the production private keys); tests with in-memory keys only, no adversarial pass yet	pending
