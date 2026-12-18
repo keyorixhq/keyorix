@@ -20,7 +20,8 @@
 #        signature verifies for every message) and not a non-canonical encoding (y >= p); the
 #        same refusal as pkg/trust KeyRegistry.Add. An optional "@YYYY-MM-DD" after the key is its last valid day
 #        (UTC; pkg/trust refuses the key from the next day on): it must be a calendar date and
-#        not before today (UTC) when the check runs. The two purposes must not share a key-id or
+#        not before today (UTC) when the check runs. A line of a key FILE must carry one (D1);
+#        a key passed in a make variable may omit it. The two purposes must not share a key-id or
 #        a public key (the update key must never be able to sign a license, nor the reverse).
 #        SOURCE names where a spec came from (the file, or the make variable that overrode it)
 #        for the messages. When SOURCE is a file, check reads it again and fails, naming the
@@ -133,20 +134,34 @@ until_problem() {
 }
 
 # check_file SOURCE: when SOURCE is a key file (not a make variable), fail for every line of it
-# that `spec` dropped, naming the line: the spec being checked then lacks that key.
+# that `spec` dropped, naming the line: the spec being checked then lacks that key. Fail too
+# for a key line without "@YYYY-MM-DD": a release key has a validity end (decision D1,
+# 2026-12-18). A key passed in a make variable (TRUST_*_KEYS=...) is not held to that; it
+# does not come from the committed files a release is built from.
 check_file() {
 	[ -f "$1" ] || return 0
 	scanned=$(scan "$1") || {
 		log "FAIL: cannot read $1"
 		return 1
 	}
+	file_rc=0
 	dropped=$(dropped_lines "$scanned")
-	[ -n "$dropped" ] || return 0
-	for n in $dropped; do
-		log "FAIL: $1 line $n: characters outside $safe_chars, so spec dropped the line and its key would not be embedded"
-	done
-	log "  Fix the line (a stray \";\", a typographic quote, a byte-order mark, a blank inside the key): one \"<key-id>=<base64>[@YYYY-MM-DD]\" per line."
-	return 1
+	if [ -n "$dropped" ]; then
+		for n in $dropped; do
+			log "FAIL: $1 line $n: characters outside $safe_chars, so spec dropped the line and its key would not be embedded"
+		done
+		log "  Fix the line (a stray \";\", a typographic quote, a byte-order mark, a blank inside the key): one \"<key-id>=<base64>@YYYY-MM-DD\" per line."
+		file_rc=1
+	fi
+	undated=$(printf '%s\n' "$scanned" | awk '$1 == "K" && index($3, "@") == 0 { print $2 }')
+	if [ -n "$undated" ]; then
+		for n in $undated; do
+			log "FAIL: $1 line $n: no validity end; a release key line ends in @YYYY-MM-DD, the key's last valid day (UTC)"
+		done
+		log "  Without it every binary built from the line trusts the key for ever. See docs/operations/trust-key-custody.md."
+		file_rc=1
+	fi
+	return "$file_rc"
 }
 
 check_one() { # PURPOSE SPEC SOURCE
@@ -155,7 +170,8 @@ check_one() { # PURPOSE SPEC SOURCE
 		log "FAIL: no $purpose signing key: $source is missing or empty."
 		log "  A release must embed the $purpose PUBLIC key, or \`keyorix\` refuses every $purpose artifact"
 		log "  (\"no trusted keys configured for purpose\"). Commit the public half as one line"
-		log "  \"<key-id>=<base64>\" (printed by \`keyorix trust keygen --purpose $purpose\`) to $source,"
+		log "  \"<key-id>=<base64>@YYYY-MM-DD\" (the key from \`keyorix trust keygen --purpose $purpose\`, then"
+		log "  its last valid day) to $source,"
 		log "  or pass TRUST_$(printf '%s' "$purpose" | tr '[:lower:]' '[:upper:]')_KEYS=<key-id>=<base64> to make."
 		log "  See docs/operations/trust-key-custody.md."
 		return 1
@@ -176,7 +192,7 @@ check_one() { # PURPOSE SPEC SOURCE
 			log "FAIL: $source: $purpose key \"$id\" $problem, not a usable Ed25519 public key (generate one with \`keyorix trust keygen\`)"
 			bad=1
 		elif [ "$until" != "-" ] && problem=$(until_problem "$until" "$today") && [ -n "$problem" ]; then
-			log "FAIL: $source: $purpose key \"$id\" validity end \"$until\" $problem (want @YYYY-MM-DD, the key's last valid day in UTC, or no suffix)"
+			log "FAIL: $source: $purpose key \"$id\" validity end \"$until\" $problem (want @YYYY-MM-DD, the key's last valid day in UTC)"
 			bad=1
 		fi
 	done <<EOF

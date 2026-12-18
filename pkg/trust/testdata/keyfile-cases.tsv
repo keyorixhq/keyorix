@@ -38,3 +38,5 @@ validity end not a calendar date	refuse	refuse	is not a calendar date	"upd-2026=
 two validity ends	refuse	refuse	validity end	"upd-2026={K1}@2999-12-31@2999-12-31\n"
 all-zero placeholder	refuse	refuse	all-zero placeholder	"upd-2026=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@2999-12-31\n"
 identity point	refuse	refuse	small-order point	"upd-2026=AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@2999-12-31\n"
+no validity end (D1: the release gate only; a binary trusts such a key for ever)	refuse	ok	update.pub line 1: no validity end	"upd-2026={K1}\n"
+one dated and one undated key (D1)	refuse	ok	update.pub line 2: no validity end	"upd-2026={K1}@2999-12-31\nupd-2026b={K2}\n"

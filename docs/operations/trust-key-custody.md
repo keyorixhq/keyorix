@@ -33,9 +33,10 @@ Each prints `-ldflags "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=u
 
 Then, for the release: **commit the public halves, tag.**
 
-1. Put the `update-2026=<base64>` line in `update.pub` and the license line in `license.pub`,
-   both in `deploy/trust/` (with the header comment from the format above), and in the same
-   commit remove the caveat as `docs/security/embedded-keys-caveat.md` describes.
+1. Put the `update-2026=<base64>@YYYY-MM-DD` line (the validity end, below) in `update.pub`
+   and the license line in `license.pub`, both in `deploy/trust/` (with the header comment from
+   the format above), and in the same commit remove the caveat as
+   `docs/security/embedded-keys-caveat.md` describes.
 2. Tag `vX.Y.Z`. Two builds run, and both refuse to ship without the keys:
    - `release.yml` runs `make release`, which runs `make trust-keys-check` first (the CLI and
      server tarballs).
@@ -46,10 +47,13 @@ Then, for the release: **commit the public halves, tag.**
      files committed: it refuses every bundle and license.
 
    The check stops with the file name if either file is missing, empty, malformed or the
-   all-zero key, if a key is a small-order point or a non-canonical encoding (pkg/trust
-   refuses those keys at run time too: under the identity point a fixed signature verifies
-   for every message), if a validity end (below) is not a date or already past, or if the
-   two purposes share a key-id or a key. Otherwise it prints each embedded key-id, public key
+   all-zero key, if a line of it would be dropped (a stray `;`, a typographic quote, a
+   byte-order mark; the line is named), if a key is a small-order point or a non-canonical
+   encoding (pkg/trust refuses those keys at run time too: under the identity point a fixed
+   signature verifies for every message), if a line has no validity end (below) or one that is
+   not a date or already past, if a key-id is repeated or looks like another (ASCII case,
+   `o`/`0`, `i`/`l`/`1`), if one key appears under two key-ids, or if the two purposes share a
+   key-id or a key. Otherwise it prints each embedded key-id, public key
    and validity end into the release log (the Docker build log for the image).
 
 A later release needs no step as long as the files stay committed.
@@ -59,7 +63,7 @@ signed by the update key prints `Bundle verified` and the signing key-id (`updat
 
 ## Validity end per key
 
-A key line may end in `@YYYY-MM-DD`, the last day (UTC) the key is trusted:
+A key line ends in `@YYYY-MM-DD`, the last day (UTC) the key is trusted:
 
 ```
 update-2026=<base64>@2028-06-30
@@ -71,8 +75,10 @@ update-2026=<base64>@2028-06-30
   refused from then on, also ones signed before the date, so the date must leave room for the
   rotation overlap (sign with the successor key from release N on, end the old key after the
   last artifact signed with it has been replaced).
-- A line without the suffix never expires (the format before the suffix existed; it stays
-  valid). The two can be mixed in one file.
+- The release gate refuses a key file line without the suffix, naming the line (decision D1,
+  2026-12-18): a key without an end would be trusted by every binary built with it for ever. A
+  binary still accepts such a key (dev builds, `TRUST_*_KEYS` on the make command line), and an
+  older release built from an undated line keeps trusting it.
 - `make trust-keys-check` (and the image's tag build) refuses a suffix that is not a
   zero-padded calendar date, and a date before the day the check runs (UTC): a release must
   not ship a key that every binary already refuses. A date that passes later does not fail an

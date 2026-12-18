@@ -198,7 +198,7 @@ func TestServerDockerfileTrustKeysOnlyInReleaseImage(t *testing.T) {
 		t.Fatalf("sh not found: %v", err)
 	}
 	upd := testKeyLine(t, "upd-test") + "@2999-12-31"
-	lic := testKeyLine(t, "lic-test")
+	lic := testKeyLine(t, "lic-test") + "@2999-12-31"
 	// embedded returns the value -ldflags gives a pkg/trust variable; ok is false when the
 	// flag is missing altogether.
 	embedded := func(ldflags, variable string) (value string, ok bool) {
