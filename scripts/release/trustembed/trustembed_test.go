@@ -25,8 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/edwards25519"
-
 	"github.com/keyorixhq/keyorix/pkg/bundleverify"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
@@ -372,51 +370,49 @@ func TestTrustKeysSpecDropsShellSyntax(t *testing.T) {
 	}
 }
 
-// weakPoints derives, from the curve and not from the script's list, every 32-byte encoding a
-// trust key must not have: the eight small-order points (the multiples of a point of order 8)
-// with both sign bits, and every encoding of a y coordinate >= p (p+0 .. p+18, both sign bits).
+// weakPoints lists every 32-byte encoding a trust key must not have: the seven small-order y
+// values (libsodium's blocklist; pkg/trust's weakkey_test.go checks the same list against the
+// curve) with both sign bits, and every y >= p (p+0 .. p+18) with both sign bits. y = p and
+// y = p+1 are in both groups, so the set has 7*2 + 19*2 - 4 = 48 members. The list is kept
+// here on purpose, apart from the script's and pkg/trust's copies, so the test compares three
+// copies, not one with itself.
 func weakPoints(t *testing.T) []string {
 	t.Helper()
-	raw, err := hex.DecodeString("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gen, err := new(edwards25519.Point).SetBytes(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := edwards25519.NewIdentityPoint()
-	four := new(edwards25519.Point).Add(gen, gen)
-	four.Add(four, four)
-	if four.Equal(id) == 1 || new(edwards25519.Point).MultByCofactor(gen).Equal(id) != 1 {
-		t.Fatal("the generator is not of order 8")
-	}
 	seen := map[string]bool{}
 	var out []string
 	add := func(enc []byte) {
-		if b := base64.StdEncoding.EncodeToString(enc); !seen[b] {
-			seen[b] = true
-			out = append(out, b)
+		for _, sign := range []byte{0x00, 0x80} {
+			e := append([]byte(nil), enc...)
+			e[31] = e[31]&0x7f | sign
+			if b := base64.StdEncoding.EncodeToString(e); !seen[b] {
+				seen[b] = true
+				out = append(out, b)
+			}
 		}
 	}
-	p := edwards25519.NewIdentityPoint()
-	for range 8 {
-		enc := p.Bytes()
+	for _, h := range []string{
+		"0000000000000000000000000000000000000000000000000000000000000000", // order 4
+		"0100000000000000000000000000000000000000000000000000000000000000", // identity
+		"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", // order 8
+		"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", // order 8
+		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // y = p-1, order 2
+		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // y = p, order 4
+		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // y = p+1, identity
+	} {
+		enc, err := hex.DecodeString(h)
+		if err != nil {
+			t.Fatal(err)
+		}
 		add(enc)
-		enc[31] ^= 0x80
-		add(enc)
-		p.Add(p, gen)
 	}
 	for v := range 19 {
 		enc := bytes.Repeat([]byte{0xff}, 32)
 		enc[0] = byte(0xed + v)
 		enc[31] = 0x7f
 		add(enc)
-		enc[31] = 0xff
-		add(append([]byte(nil), enc...))
 	}
 	if len(out) != 48 {
-		t.Fatalf("derived %d weak encodings, want 48", len(out))
+		t.Fatalf("listed %d weak encodings, want 48", len(out))
 	}
 	return out
 }
@@ -429,7 +425,7 @@ func runTrustKeysCheck(t *testing.T, update, license string) (string, error) {
 }
 
 // TestTrustKeysCheckRefusesWeakPoints is the release-gate half of the small-order refusal
-// (TRUST-AUDIT-1 a3): every small-order and non-canonical encoding is refused by
+// (TRUST-AUDIT-1 a3): every small-order and non-canonical encoding (all 48) is refused by
 // `trust-keys.sh check`, naming its key-id, and pkg/trust refuses the same set at run time, so
 // the gate and the binary agree. Real keys pass both.
 func TestTrustKeysCheckRefusesWeakPoints(t *testing.T) {

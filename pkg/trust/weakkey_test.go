@@ -4,9 +4,9 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"fmt"
+	"math/big"
 	"testing"
 
-	"filippo.io/edwards25519"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -16,6 +16,74 @@ import (
 // trusting the constant.
 const order8Point = "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"
 
+// edPoint is an affine point on edwards25519 (-x^2 + y^2 = 1 + d x^2 y^2 mod p). The test does
+// its own arithmetic with math/big instead of importing an Edwards library: the cli module
+// imports this package, and a test dependency here would be one of its go.sum entries too.
+type edPoint struct{ x, y *big.Int }
+
+var (
+	edP = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(19))
+	edD = func() *big.Int { // -121665 / 121666
+		d := new(big.Int).ModInverse(big.NewInt(121666), edP)
+		d.Mul(d, big.NewInt(-121665))
+		return d.Mod(d, edP)
+	}()
+)
+
+func edMod(v *big.Int) *big.Int { return v.Mod(v, edP) }
+
+func edInv(v *big.Int) *big.Int { return new(big.Int).ModInverse(v, edP) }
+
+// edDecode decodes a canonical 32-byte encoding (RFC 8032 section 5.1.3).
+func edDecode(t *testing.T, enc []byte) edPoint {
+	t.Helper()
+	le := make([]byte, 32)
+	for i := range 32 {
+		le[31-i] = enc[i]
+	}
+	sign := le[0] >> 7
+	le[0] &= 0x7f
+	y := new(big.Int).SetBytes(le)
+	require.Negative(t, y.Cmp(edP), "not a canonical encoding")
+	y2 := edMod(new(big.Int).Mul(y, y))
+	u := edMod(new(big.Int).Sub(y2, big.NewInt(1)))
+	v := edMod(new(big.Int).Add(new(big.Int).Mul(edD, y2), big.NewInt(1)))
+	x2 := edMod(new(big.Int).Mul(u, edInv(v)))
+	x := new(big.Int).Exp(x2, new(big.Int).Div(new(big.Int).Add(edP, big.NewInt(3)), big.NewInt(8)), edP)
+	if edMod(new(big.Int).Mul(x, x)).Cmp(x2) != 0 {
+		sqrtM1 := new(big.Int).Exp(big.NewInt(2), new(big.Int).Div(new(big.Int).Sub(edP, big.NewInt(1)), big.NewInt(4)), edP)
+		x = edMod(x.Mul(x, sqrtM1))
+	}
+	require.Zero(t, edMod(new(big.Int).Mul(x, x)).Cmp(x2), "not on the curve")
+	if x.Bit(0) != uint(sign) {
+		x = edMod(new(big.Int).Neg(x))
+	}
+	return edPoint{x, y}
+}
+
+func (a edPoint) add(b edPoint) edPoint {
+	xx := new(big.Int).Mul(a.x, b.x)
+	yy := new(big.Int).Mul(a.y, b.y)
+	dxy := edMod(new(big.Int).Mul(edD, new(big.Int).Mul(xx, yy)))
+	x := new(big.Int).Add(new(big.Int).Mul(a.x, b.y), new(big.Int).Mul(b.x, a.y))
+	x = edMod(x.Mul(x, edInv(new(big.Int).Add(big.NewInt(1), dxy))))
+	y := new(big.Int).Add(yy, xx)
+	y = edMod(y.Mul(y, edInv(edMod(new(big.Int).Sub(big.NewInt(1), dxy)))))
+	return edPoint{x, y}
+}
+
+func (a edPoint) bytes() []byte {
+	be := a.y.FillBytes(make([]byte, 32))
+	enc := make([]byte, 32)
+	for i := range 32 {
+		enc[i] = be[31-i]
+	}
+	enc[31] |= byte(a.x.Bit(0)) << 7
+	return enc
+}
+
+func (a edPoint) isIdentity() bool { return a.x.Sign() == 0 && a.y.Cmp(big.NewInt(1)) == 0 }
+
 // weakKeyEncodings derives every 32-byte string Add must refuse because of a point problem
 // it can name: each small-order point with both sign bits (the sign bit set on an x = 0 point
 // is itself non-canonical), and every encoding of y >= p (y = p+0 .. p+18, both sign bits).
@@ -23,22 +91,21 @@ func weakKeyEncodings(t *testing.T) map[string]string {
 	t.Helper()
 	raw, err := hex.DecodeString(order8Point)
 	require.NoError(t, err)
-	gen, err := new(edwards25519.Point).SetBytes(raw)
-	require.NoError(t, err)
-	id := edwards25519.NewIdentityPoint()
-	four := new(edwards25519.Point).Add(gen, gen)
-	four.Add(four, four)
-	require.Equal(t, 0, four.Equal(id), "the generator must have order 8, not 4 or less")
-	require.Equal(t, 1, new(edwards25519.Point).MultByCofactor(gen).Equal(id))
+	gen := edDecode(t, raw)
+	require.Equal(t, raw, gen.bytes(), "decode/encode round trip")
+	two := gen.add(gen)
+	four := two.add(two)
+	require.False(t, four.isIdentity(), "the generator must have order 8, not 4 or less")
+	require.True(t, four.add(four).isIdentity(), "the generator must have order 8")
 
 	out := map[string]string{}
-	p := edwards25519.NewIdentityPoint()
+	p := edPoint{big.NewInt(0), big.NewInt(1)}
 	for k := range 8 {
-		enc := p.Bytes()
+		enc := p.bytes()
 		out[hex.EncodeToString(enc)] = fmt.Sprintf("[%d]T", k)
 		enc[31] ^= 0x80
 		out[hex.EncodeToString(enc)] = fmt.Sprintf("[%d]T with the sign bit flipped", k)
-		p.Add(p, gen)
+		p = p.add(gen)
 	}
 	for v := range 19 {
 		enc := make([]byte, 32)
