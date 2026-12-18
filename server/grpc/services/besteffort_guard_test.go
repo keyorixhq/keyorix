@@ -18,10 +18,12 @@
 package services
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/besteffortguard"
+	"github.com/keyorixhq/keyorix/internal/guardrules"
 )
 
 const (
@@ -93,14 +95,40 @@ func TestBestEffortGuard_ExemptionGuardsHoldInSource(t *testing.T) {
 // since the hit set is legitimately empty — see the package comment.
 func TestBestEffortGuard_ScanPreconditionHolds(t *testing.T) {
 	res := besteffortScan(t)
-	if res.Stats.FuncsWithWrite < besteffortMinFuncsWithWrite {
-		t.Errorf("besteffort guard: scan detected writes in only %d function(s) of %d, floor is %d -- with the "+
+	for _, f := range besteffortFloorFindings(besteffortScanCounts{funcs: res.Stats.Funcs, funcsWithWrite: res.Stats.FuncsWithWrite, discards: res.Stats.DiscardSites}) {
+		t.Error(f)
+	}
+}
+
+// besteffortScanCounts are the populations the floors are taken over.
+type besteffortScanCounts struct{ funcs, funcsWithWrite, discards int }
+
+// besteffortFloorFindings is the decision of TestBestEffortGuard_ScanPreconditionHolds,
+// pure so that TestBestEffortGuard_FloorCalibration can feed it a collapsed scan.
+func besteffortFloorFindings(c besteffortScanCounts) []string {
+	var out []string
+	if c.funcsWithWrite < besteffortMinFuncsWithWrite {
+		out = append(out, fmt.Sprintf("besteffort guard: scan detected writes in only %d function(s) of %d, floor is %d -- with the "+
 			"%q receiver restriction, the write-verb matcher has stopped recognising this package's storage writes, "+
 			"so \"0 unclassified hits\" above means nothing",
-			res.Stats.FuncsWithWrite, res.Stats.Funcs, besteffortMinFuncsWithWrite, besteffortWriteReceiverField)
+			c.funcsWithWrite, c.funcs, besteffortMinFuncsWithWrite, besteffortWriteReceiverField))
 	}
-	if res.Stats.DiscardSites < besteffortMinDiscardSites {
-		t.Errorf("besteffort guard: scan found only %d discard site(s) anywhere in the package, floor is %d -- the "+
-			"discard matcher has stopped matching", res.Stats.DiscardSites, besteffortMinDiscardSites)
+	if c.discards < besteffortMinDiscardSites {
+		out = append(out, fmt.Sprintf("besteffort guard: scan found only %d discard site(s) anywhere in the package, floor is %d -- the "+
+			"discard matcher has stopped matching", c.discards, besteffortMinDiscardSites))
 	}
+	return out
+}
+
+// TestBestEffortGuard_FloorCalibration (RATCHET-MUTANT-1): the precondition accepts
+// a scan exactly at each floor and rejects each collapsed matcher.
+func TestBestEffortGuard_FloorCalibration(t *testing.T) {
+	at := besteffortScanCounts{funcs: 100, funcsWithWrite: besteffortMinFuncsWithWrite, discards: besteffortMinDiscardSites}
+	with := func(f func(*besteffortScanCounts)) besteffortScanCounts { c := at; f(&c); return c }
+	guardrules.Calibrate(t, besteffortFloorFindings,
+		guardrules.Clean("scan exactly at every floor", at),
+		guardrules.Mutant("write matcher finds nothing", with(func(c *besteffortScanCounts) { c.funcsWithWrite = 0 }), "write-verb matcher"),
+		guardrules.Mutant("write matcher one under the floor", with(func(c *besteffortScanCounts) { c.funcsWithWrite-- }), "write-verb matcher"),
+		guardrules.Mutant("discard matcher finds nothing", with(func(c *besteffortScanCounts) { c.discards = 0 }), "discard matcher"),
+	)
 }
