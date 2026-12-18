@@ -1,0 +1,1 @@
+scripts/ci/check_fail_to_pass_test.go	scripts/ci/check-fail-to-pass.py,scripts/ci/check_fail_to_pass_unittest.py	the fail-to-pass checker's unit tests (they run the script on a throwaway git repo built in a temp dir)

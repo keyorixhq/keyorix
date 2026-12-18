@@ -21,7 +21,11 @@ them completely, attributably, and without leaking the secrets they describe.
 
 ## 1. What is logged
 
-Every security-relevant event is written to the audit trail:
+An attributable audit trail of security-relevant events. Successful secret reads
+are audited unless the operator sets `storage.database.insecure_audit_skip_reads`,
+which is off by default and reported as a posture deviation. Known audit gaps (actions that write no audit event) are
+listed in [`known-limitations.md`](../operator/known-limitations.md#keys-and-audit-chain). The table
+lists the events written:
 
 | Category | Events |
 |---|---|
@@ -84,7 +88,7 @@ exposing the secrets they describe.
 - Audit history is stored in **your** database (a SQLite file when no `storage`
   block is configured, PostgreSQL when `storage.type` is `postgres`). Keyorix
   imposes **no retention cap and no retention paywall** — retain logs for as long
-  as your policy requires (NIS2-grade durable record-keeping is a configuration
+  as your policy requires (record-keeping durable enough for a 12-month retention requirement is a configuration
   of *your* database lifecycle, not a Keyorix limit). Nothing deletes audit
   events on its own: there is no TTL, no scheduled audit purge, and no
   time-window on the audit query path, so events are kept until an administrator
@@ -98,7 +102,7 @@ exposing the secrets they describe.
   the first surviving event. The anchor is signed with the audit-checkpoint
   signing key; on an install without encryption configured there is no key, no
   anchor is written, and the chain no longer verifies past the purge (the
-  server logs this). The endpoint is not yet described in the OpenAPI document.
+  server logs this).
   The opt-in `purge.enabled` scheduler (ADR-032) does not touch audit events.
 - **Demonstrate coverage** — `GET /api/v1/audit/retention` reports the total
   event count, the **oldest** and **newest** event, how many days back the trail

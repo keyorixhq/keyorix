@@ -1,0 +1,2 @@
+### Testing
+- **Doc copies of script constants can no longer drift.** `TestStaleConstantCopiesMatchTheirSource` (`internal/docsdrift`, report-only on pull requests until its first green nightly) reads the growth ceilings, the ledger-append threshold, the GOCACHE trim threshold and the oracle-health temperature limit from their scripts and fails when a registered copy in a README, a design doc or a script header states another number. `docs/design/architecture-growth-baseline.md` no longer restates the raised ceiling in its history prose.

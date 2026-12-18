@@ -35,7 +35,7 @@ ship with it.
 
 An audit on 2026-09-09 compared the two transports:
 
-- gRPC: **13 services, 86 RPCs** (`server/proto/keyorix.proto`)
+- gRPC: **13 services, 86 RPCs** (`server/proto/keyorix.proto`; 13 services, 89 RPCs on main on 2026-12-18)
 - HTTP: **151 handler files**, covering everything gRPC does plus roughly two
   dozen capability areas gRPC has no equivalent for.
 

@@ -34,6 +34,11 @@ const (
 	MachineTypeService    = "service"
 	MachineTypeAutomation = "automation"
 	MachineTypeOther      = "other"
+	// MachineTypeAgent identifies an AI agent (ADR-061 Amendment 1): it reaches
+	// Keyorix through keyorix-mcp and holds only the roles an admin grants it.
+	// Set at creation only, like every identity type; it cannot hold an
+	// administrative role (AssignMachineRole, requireAgentRoleNotAdministrative).
+	MachineTypeAgent = "agent"
 	// MachineTypeNode identifies a credential issued to a downstream Keyorix node
 	// (storage.type: remote) — see #G79. RETAINED per ADR-085 even though the
 	// RemoteStorage-sync proxy tree it originally gated is deleted and
@@ -48,7 +53,7 @@ const (
 
 var validMachineTypes = map[string]struct{}{
 	MachineTypeCI: {}, MachineTypeK8s: {}, MachineTypeService: {},
-	MachineTypeAutomation: {}, MachineTypeOther: {}, MachineTypeNode: {},
+	MachineTypeAutomation: {}, MachineTypeOther: {}, MachineTypeNode: {}, MachineTypeAgent: {},
 }
 
 // Machine identity states.
@@ -127,7 +132,7 @@ func (c *KeyorixCore) newMachineIdentityForCreate(projectID uint, name, identity
 		identityType = MachineTypeOther
 	}
 	if _, ok := validMachineTypes[identityType]; !ok {
-		return nil, validationErrorf("invalid identity_type %q (want ci|k8s|service|automation|other)", identityType)
+		return nil, validationErrorf("invalid identity_type %q (want ci|k8s|service|automation|other|node|agent)", identityType)
 	}
 	if !IsValidClassification(classification) {
 		return nil, validationErrorf("classification must be one of public, internal, confidential, restricted (or empty)")

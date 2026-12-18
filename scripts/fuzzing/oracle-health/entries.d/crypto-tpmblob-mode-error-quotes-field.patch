@@ -1,0 +1,12 @@
+diff --git a/internal/crypto/tpm_blob.go b/internal/crypto/tpm_blob.go
+--- a/internal/crypto/tpm_blob.go
++++ b/internal/crypto/tpm_blob.go
+@@ -131,7 +131,7 @@ func parseTPMBlobV2(data []byte) (tpmSealedBlob, error) {
+ 		if doc.Mode == "" {
+ 			return tpmSealedBlob{}, errTPMBlobV2Malformed
+ 		}
+-		return tpmSealedBlob{}, errTPMBlobV2Mode
++		return tpmSealedBlob{}, errors.New("tpm blob v2: unsupported seal mode " + doc.Mode)
+ 	}
+ 	name, nerr := hex.DecodeString(doc.Parent.Name)
+ 	id, ierr := hex.DecodeString(doc.KEKID)

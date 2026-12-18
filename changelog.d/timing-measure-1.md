@@ -1,0 +1,2 @@
+### Testing
+- **Opt-in timing-leak measurement.** `internal/timingcheck` adds a dudect-style harness (random interleaving, percentile cropping, Welch t plus Mann-Whitney, NULL and POSITIVE controls that gate every verdict) with targets for password login existence, session and PAT bearer lookups, recovery-key and backup-manifest verification. It runs only with `-tags timingcheck` and `TIMING_CHECK=1`, never in `go test ./...` or CI. Runbook: `docs/fuzzing/timing-measurement.md`.
