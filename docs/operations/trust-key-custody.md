@@ -13,7 +13,8 @@ Interim keys until the pre-1.0 revisit below:
   purposes, and `make trust-keys-check` refuses a shared key-id or public key.
 - The private halves are generated and kept on Andrei's laptop only. They never enter this
   repository, CI secrets, a release runner or any other machine. Bundles and licenses are
-  signed there (today with `scripts/airgap-proof/airgapkit`, a proof and test aid).
+  signed there with `keyorix-sign` (see [Signing](#signing-keyorix-sign) below);
+  `scripts/airgap-proof/airgapkit` stays a proof and test aid only.
 - Only the public halves are committed, as `update.pub` and `license.pub` in
   `deploy/trust/` ([format](../../deploy/trust/README.md)). Both release build paths embed
   them (the `make release` tarballs and the `ghcr.io/keyorixhq/keyorix-server` container
@@ -88,6 +89,56 @@ update-2026=<base64>@2028-06-30
   trusted (the same limit as license expiry).
 - The dates for the first production keys are chosen at the key ceremony; `deploy/trust/`
   holds no key yet.
+
+## Signing: keyorix-sign
+
+`keyorix-sign` (`scripts/release/sign`) is the only tool for signing with a production key. It
+embeds `update.pub` and `license.pub` of the commit it is built from, and refuses to sign unless
+the key file is the private half of a line of that commit, of the right purpose, and within its
+validity end. Before it writes anything it verifies its own output with `pkg/bundleverify` or
+`pkg/licenseverify` under the same embedded keys a release trusts. It never takes the key from a
+flag value or the environment and never prints it.
+
+The tool must be built from a commit that already holds the key lines, so the first key
+ceremony takes two offline sessions: keygen (above), commit the public lines, then sign.
+
+**Build (connected machine, from a clean checkout of the commit to sign with):**
+
+```sh
+scripts/release/sign/build.sh ~/keyorix-sign linux amd64   # or darwin arm64
+```
+
+It refuses a dirty checkout and key lines that fail the release gate. It prints the commit,
+the Go version, the target and the SHA-256: write them on paper. Build a second time into a
+new path and compare the SHA-256 (same commit, Go version and target give the same bytes). The
+Linux binary is fully static; a macOS binary links only the system libraries every Mac has. The
+offline machine needs no Go toolchain.
+
+**Run (offline machine; pending the offline machine, not yet run on it):**
+
+1. Copy the binary over and check `shasum -a 256 keyorix-sign` against the paper.
+2. `./keyorix-sign keys` prints the commit and, per key, purpose, key-id, validity end and the
+   SHA-256 fingerprint of the public key. Compare them with the paper record of the ceremony.
+3. Decrypt the key onto the RAM disk under `umask 077` (`age -d -o <ramdisk>/update.pem ...`).
+   The tool refuses a key file open to group or others, a symbolic link and anything but a
+   PKCS#8 Ed25519 PEM.
+4. Sign:
+   - bundle: `./keyorix-sign bundle --key <ramdisk>/update.pem --key-id update-2026
+     --src <release-dir> --checksums-sha256 <sha256> --version vX.Y.Z --out <file>.bundle`.
+     `<release-dir>` holds the files of the release and its `checksums.txt`; `<sha256>` is the
+     SHA-256 of that `checksums.txt`, written down on the connected machine after
+     `scripts/release/verify-release.sh` passed. The tool refuses a different `checksums.txt`,
+     a file it does not list and a file whose hash differs.
+   - license: `./keyorix-sign license --key <ramdisk>/license.pem --key-id license-2026
+     --licensee <name> --not-after YYYY-MM-DD [--features ... --deployment-id ...]
+     --out <file>.token`. A `--not-after` past the key's validity end is refused: every binary
+     refuses the key, and so the license, from the next day. A license with `--features` needs
+     `--deployment-id`.
+   - RC gate probes, once per key: `./keyorix-sign probe --purpose update|license --key ...
+     --key-id <id> --out-dir <dir>` writes `<id>.bundle` or `<id>.token` (a license that
+     grants no feature). Keep them with the release candidate for its gate.
+5. Delete the decrypted key from the RAM disk, then move the outputs to the connected machine.
+   An output exists only after it verified; a refusal leaves nothing behind.
 
 ## Shells and awk the gate runs under
 
