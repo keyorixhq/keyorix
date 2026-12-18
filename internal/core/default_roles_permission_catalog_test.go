@@ -34,6 +34,18 @@ func defaultPermissionNames() map[string]bool {
 	return names
 }
 
+// agentOnlyPermissions are catalog permissions that adminPermissions must NOT
+// hold (ADR-061 Amendment 1 §2 a): an admin role bypasses the per-permission
+// check anyway, and the agent value-release check reads the permission literally
+// from a role's explicit list, so listing it on an admin role would let an admin
+// role answer "holds secrets.release_to_agent". They are the only exemption from
+// the identity invariant below, and the test asserts they are absent from
+// adminPermissions, so the exemption cannot be used to hide a real omission.
+var agentOnlyPermissions = map[string]bool{
+	permSecretsRelease: true,
+	permDynamicLease:   true,
+}
+
 // TestAdminPermissions_MatchesDefaultPermissionsCatalogExactly encodes the
 // identity invariant: adminPermissions must be exactly defaultPermissions,
 // no more, no less. Fails naming any permission missing from adminPermissions
@@ -51,8 +63,16 @@ func TestAdminPermissions_MatchesDefaultPermissionsCatalogExactly(t *testing.T) 
 	}
 
 	var missingFromAdmin, extraInAdmin []string
+	for name := range agentOnlyPermissions {
+		if !catalog[name] {
+			t.Errorf("agentOnlyPermissions names %q, which is not in defaultPermissions", name)
+		}
+		if admin[name] {
+			t.Errorf("adminPermissions must not hold %q (ADR-061 Amendment 1 §2 a): the agent release check reads it literally from an explicit role list", name)
+		}
+	}
 	for name := range catalog {
-		if !admin[name] {
+		if !admin[name] && !agentOnlyPermissions[name] {
 			missingFromAdmin = append(missingFromAdmin, name)
 		}
 	}

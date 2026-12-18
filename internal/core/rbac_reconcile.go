@@ -122,6 +122,14 @@ func (c *KeyorixCore) ReconcileRBACPermissions(ctx context.Context) error { // N
 			created = append(created, def.Name)
 		}
 
+		// ADR-061 Amendment 1: a role added to defaultRoles after this install was
+		// bootstrapped does not exist here, and the grant pass below only tops up
+		// roles that do. Create the agent roles first, with their full permission
+		// sets, so the pass finds them holding what they are owed.
+		if made := c.seedAgentRoles(ctx, have); len(made) > 0 {
+			log.Printf("RBAC reconcile: added built-in role(s): %v", made)
+		}
+
 		// Grant each owed (permission, role) pair whose permission now exists. Only
 		// listed pairs are granted: an existing permission is never granted to a
 		// role that is not listed for it. A listed role whose current definition no

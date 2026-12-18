@@ -1,0 +1,1 @@
+internal/storage/sqllogicfuzz	FuzzCrossDialect	heavy	compares SQLite with PostgreSQL; skips without KEYORIX_TEST_PG_DSN (crossdialect_fuzz_test.go)

@@ -70,10 +70,12 @@ list the trusted issuers under `oidc.issuers`; tokens are verified against the
 issuer's JWKS.
 
 **Do you support MFA?**
-Yes — per-user opt-in **TOTP** (RFC 6238, ADR-034) and **phishing-resistant
+Yes — **TOTP** (RFC 6238, ADR-034) and **phishing-resistant
 WebAuthn/passkeys** (ADR-036), each with a two-step login and single-use TOTP
-recovery codes; the TOTP secret is encrypted at rest. A deployment can mandate
-either factor for interactive login (`security.require_mfa`), and the mandate
+recovery codes; the TOTP secret is encrypted at rest. A second factor (TOTP or
+WebAuthn) is required for password sign-in by default (`security.require_mfa`,
+on unless set to false). Existing installations get a 30-day grace window after
+upgrade. Either factor satisfies the mandate, and the mandate
 can be scoped to a single sensitive project even when the global policy is off
 (ADR-037). Password policy, short-lived sessions with an optional absolute
 lifetime ceiling (see "How long do sessions last?" below), and first-login
@@ -91,12 +93,9 @@ is untouched), and **every** action under it is tagged in the audit log with
 Configurable. Access tokens have a TTL (`session.access_ttl`, default 24h) and an
 optional **absolute lifetime ceiling** (`session.absolute_ttl`) that token refresh
 cannot extend. The built-in default has no ceiling, so a session can be refreshed
-indefinitely until you set one (short-lived is opt-in). A ceiling shorter than the
-first access window is raised to that window, so with a 24h access window a 12h
-ceiling still yields a 24h session. The config file written by `admin init` sets
-`absolute_ttl: "12h"` next to `access_ttl: "24h"`, which therefore means 24h; for
-a real 12h cap also shorten the access window (for example `access_ttl: "30m"`).
-Active sessions are listable and individually revocable.
+indefinitely until you set one (short-lived is opt-in). When `absolute_ttl` is set, a session ends at that
+ceiling even if `access_ttl` is longer. The shipped config template sets
+`absolute_ttl: "12h"`, so a session ends 12 hours after sign-in. Active sessions are listable and individually revocable.
 
 **What is your password policy?**
 Configurable: minimum length, character-class complexity, reject-personal-info,
@@ -112,10 +111,13 @@ are created in a restricted state that forces a password change at first login.
 ## Audit & monitoring
 
 **What is logged?**
-Every security-relevant event — secret access/changes, sharing, authentication
-(incl. failures), RBAC changes, membership transitions, account lifecycle, machine
-identities, and impersonation — each with actor identity, `actor_type`, timestamp,
-and outcome. See [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md).
+An attributable audit trail of security-relevant events (secret lifecycle and
+reads, sharing, authentication including failures, RBAC changes, membership
+transitions, account lifecycle, machine identities, and impersonation), each with
+actor identity, `actor_type`, timestamp, and outcome. Successful secret reads are
+audited unless the operator sets `storage.database.insecure_audit_skip_reads`,
+which is off by default and reported as a posture deviation. Known audit gaps (actions that write no audit event) are
+listed in [`known-limitations.md`](../operator/known-limitations.md#keys-and-audit-chain). See [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md).
 
 **Are secret values ever written to logs?**
 No. Records reference secrets by id/name only; no plaintext values, key bytes, or

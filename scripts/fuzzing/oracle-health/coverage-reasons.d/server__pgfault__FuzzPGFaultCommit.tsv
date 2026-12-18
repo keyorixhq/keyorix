@@ -1,0 +1,1 @@
+server/pgfault	FuzzPGFaultCommit	heavy	needs a real PostgreSQL server; skips without the DSN (world_test.go)

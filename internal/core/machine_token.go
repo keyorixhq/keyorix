@@ -824,6 +824,12 @@ func (c *KeyorixCore) AssignMachineRole(ctx context.Context, machineID, roleID u
 	if err != nil {
 		return classifyReadErrorAs(err, storage.ErrRoleNotFound, i18n.T("ErrorRoleNotFound", nil))
 	}
+	// ADR-061 Amendment 1 §2 b: an agent identity never holds an administrative
+	// role. Ahead of the scope rule so an agent asking for a global-only admin
+	// role gets this refusal, not a scope error that hides the reason.
+	if err := c.requireAgentRoleNotAdministrative(ctx, m, role); err != nil {
+		return err
+	}
 	// #3546: machineInProject already refuses project 0 (a machine identity
 	// always belongs to a project); this keeps the role-scope rule explicit on
 	// every grant write.
