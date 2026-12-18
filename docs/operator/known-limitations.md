@@ -574,6 +574,8 @@ hash equals the hash a signed artifact certified, keeps the modified bytes in a 
 record, and checkpoints resume. The chain then reads `REPAIRED` (`verify-audit` exit 5), never
 valid ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7, option 4). **It is on
 `main` and in no release yet.** A modified row with no surviving original copy, or no signed
-artifact certifying its original hash, still stays `BROKEN`. Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
+artifact certifying its original hash, still stays `BROKEN`; a restart of the chain with a signed
+break marker for that case is designed in [ADR-134](../adr-134-audit-segment-restart.md)
+(Proposed, not built). Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
 and `TestRepairRow_OriginalSources` (`server/admin`) and `TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes`
 (`internal/core`), each on SQLite and PostgreSQL, and `scripts/drills/repair-row.sh`.
