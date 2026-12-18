@@ -59,14 +59,20 @@ test.describe('least-privilege user (alice)', () => {
         await login(page, LOWPRIV_USERNAME as string, LOWPRIV_PASSWORD as string);
     });
 
-    test('the nav offers no Audit Logs, Billing or Access Control', async ({ page }) => {
+    test('the nav offers no Audit Logs or Billing; Access Control is offered and explains', async ({ page }) => {
         await page.goto('/dashboard');
         await settle(page);
         const nav = page.locator('nav').first();
         await expect(nav.getByRole('link', { name: 'Projects' })).toBeVisible();
         await expect(nav.getByRole('link', { name: 'Audit Logs' })).toHaveCount(0);
         await expect(nav.getByRole('link', { name: 'Billing' })).toHaveCount(0);
-        await expect(nav.getByRole('button', { name: 'Access Control' })).toHaveCount(0);
+        const accessControl = nav.getByRole('button', { name: 'Access Control' });
+        await expect(accessControl).toBeVisible();
+        // The group starts expanded (uiStore default); a click would collapse it. Open it only if closed.
+        const users = nav.getByRole('link', { name: 'Users' });
+        if ((await users.count()) === 0) await accessControl.click();
+        await users.click();
+        await expect(page.getByTestId('not-available')).toBeVisible();
     });
 
     test('dashboard tiles she cannot see say so instead of showing zeros', async ({ page }) => {
