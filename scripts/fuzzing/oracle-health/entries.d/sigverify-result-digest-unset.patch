@@ -1,0 +1,12 @@
+diff --git a/cli/internal/sigverify/sigverify.go b/cli/internal/sigverify/sigverify.go
+--- a/cli/internal/sigverify/sigverify.go
++++ b/cli/internal/sigverify/sigverify.go
+@@ -155,7 +155,7 @@ func VerifyDigest(digest [sha256.Size]byte, bundleJSON, rootJSON []byte, pol Pol
+ 	if err := run(st, checks); err != nil {
+ 		return nil, err
+ 	}
+-	return &Result{Identity: pol.Identity, Issuer: pol.Issuer, SignedAt: st.integratedTime, LogIndex: st.entry.LogIndex, Digest: digest}, nil
++	return &Result{Identity: pol.Identity, Issuer: pol.Issuer, SignedAt: st.integratedTime, LogIndex: st.entry.LogIndex}, nil
+ }
+
+ func prepare(digest [sha256.Size]byte, bundleJSON, rootJSON []byte, pol Policy) (*state, error) {
