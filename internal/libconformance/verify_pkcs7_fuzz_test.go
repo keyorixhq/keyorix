@@ -296,13 +296,26 @@ func FuzzPKCS7VerifyWithOpts(f *testing.F) {
 	// real production caller (notary.go:179 KeyUsages: TimeStamping) exercises.
 	// The oracle is unchanged (no EKU restriction, broader than production).
 	tsaSeed := buildTSAVerifyFuzzSeed(f, pki)
-	f.Add(seed)
-	f.Add(tsaSeed)
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}) // minimal DER SEQUENCE
-	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))    // BER-ish prefix (from existing pkcs7 seeds)
-	f.Add([]byte{})
+	f.Add(seed, uint8(0), uint8(0))
+	f.Add(tsaSeed, uint8(0), uint8(0))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, uint8(0), uint8(0)) // minimal DER SEQUENCE
+	f.Add([]byte("0\x81\xc400\x02\x01\xf8"), uint8(0), uint8(0))    // BER-ish prefix (from existing pkcs7 seeds)
+	f.Add([]byte{}, uint8(0), uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	addVerifyScenarioSeeds(f, kindOpts)
+
+	f.Fuzz(func(t *testing.T, data []byte, scen, call uint8) {
+		if scen != 0 {
+			// strengthened constructed scenario: data is the content (see verify_scenarios_test.go)
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "FuzzPKCS7VerifyWithOpts-scenario", func() {
+				msg = checkVerifyScenario(t, getStrongPKI(t), realVerify, kindOpts, scen, call, data)
+			})
+			if msg != "" {
+				t.Fatalf("constructed-scenario oracle: %s", msg)
+			}
+			return
+		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
 			return // parse failure is expected for most fuzz inputs; not our oracle
@@ -337,12 +350,25 @@ func FuzzPKCS7Verify(f *testing.F) {
 	pki := buildVerifyFuzzPKI(f)
 	seed := buildVerifyFuzzSeed(f, pki)
 
-	f.Add(seed)
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
-	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
-	f.Add([]byte{})
+	f.Add(seed, uint8(0), uint8(0))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, uint8(0), uint8(0))
+	f.Add([]byte("0\x81\xc400\x02\x01\xf8"), uint8(0), uint8(0))
+	f.Add([]byte{}, uint8(0), uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	addVerifyScenarioSeeds(f, kindVerify)
+
+	f.Fuzz(func(t *testing.T, data []byte, scen, call uint8) {
+		if scen != 0 {
+			// strengthened constructed scenario: data is the content (see verify_scenarios_test.go)
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "FuzzPKCS7Verify-scenario", func() {
+				msg = checkVerifyScenario(t, getStrongPKI(t), realVerify, kindVerify, scen, call, data)
+			})
+			if msg != "" {
+				t.Fatalf("constructed-scenario oracle: %s", msg)
+			}
+			return
+		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
 			return
@@ -368,12 +394,25 @@ func FuzzPKCS7VerifyWithChain(f *testing.F) {
 		f.Fatalf("positive control: VerifyWithChain rejected the seed token: %v", err)
 	}
 
-	f.Add(seed)
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
-	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
-	f.Add([]byte{})
+	f.Add(seed, uint8(0), uint8(0))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, uint8(0), uint8(0))
+	f.Add([]byte("0\x81\xc400\x02\x01\xf8"), uint8(0), uint8(0))
+	f.Add([]byte{}, uint8(0), uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	addVerifyScenarioSeeds(f, kindChain)
+
+	f.Fuzz(func(t *testing.T, data []byte, scen, call uint8) {
+		if scen != 0 {
+			// strengthened constructed scenario: data is the content (see verify_scenarios_test.go)
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "FuzzPKCS7VerifyWithChain-scenario", func() {
+				msg = checkVerifyScenario(t, getStrongPKI(t), realVerify, kindChain, scen, call, data)
+			})
+			if msg != "" {
+				t.Fatalf("constructed-scenario oracle: %s", msg)
+			}
+			return
+		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
 			return
@@ -406,12 +445,25 @@ func FuzzPKCS7VerifyWithChainAtTime(f *testing.F) {
 		f.Fatalf("positive control: VerifyWithChainAtTime rejected the seed token: %v", err)
 	}
 
-	f.Add(seed)
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
-	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
-	f.Add([]byte{})
+	f.Add(seed, uint8(0), uint8(0))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, uint8(0), uint8(0))
+	f.Add([]byte("0\x81\xc400\x02\x01\xf8"), uint8(0), uint8(0))
+	f.Add([]byte{}, uint8(0), uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	addVerifyScenarioSeeds(f, kindAtTime)
+
+	f.Fuzz(func(t *testing.T, data []byte, scen, call uint8) {
+		if scen != 0 {
+			// strengthened constructed scenario: data is the content (see verify_scenarios_test.go)
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "FuzzPKCS7VerifyWithChainAtTime-scenario", func() {
+				msg = checkVerifyScenario(t, getStrongPKI(t), realVerify, kindAtTime, scen, call, data)
+			})
+			if msg != "" {
+				t.Fatalf("constructed-scenario oracle: %s", msg)
+			}
+			return
+		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
 			return

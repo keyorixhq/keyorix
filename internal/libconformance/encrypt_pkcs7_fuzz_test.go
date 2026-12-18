@@ -56,15 +56,26 @@ import (
 func FuzzPKCS7Encrypt(f *testing.F) {
 	rc := buildDecryptFuzzCert(f) // RSA-2048 self-signed cert from decrypt harness
 
-	f.Add([]byte("ls3-encrypt-fuzz-seed-content"))
-	f.Add([]byte{})
-	f.Add(make([]byte, 1024))
-	f.Add([]byte{0x00, 0x01, 0x02, 0x03})
+	f.Add([]byte("ls3-encrypt-fuzz-seed-content"), uint8(0))
+	f.Add([]byte{}, uint8(0))
+	f.Add(make([]byte, 1024), uint8(0))
+	f.Add([]byte{0x00, 0x01, 0x02, 0x03}, uint8(0))
 
-	f.Fuzz(func(t *testing.T, content []byte) {
+	addEncryptScenarioSeeds(f)
+
+	f.Fuzz(func(t *testing.T, content []byte, scen uint8) {
 		fuzzutil.Guard(t.Fatalf, "pkcs7.Encrypt", func() {
 			_, _ = pkcs7.Encrypt(content, []*x509.Certificate{rc.cert})
 		})
+		// Strengthened oracle: round trip, structure and error-kind oracle for every content-encryption
+		// algorithm and recipient mix (scen), see envelope_scenarios_test.go
+		var msg string
+		fuzzutil.Guard(t.Fatalf, "pkcs7.Encrypt-scenario", func() {
+			msg = checkEncryptScenario(t, realEncrypt, scen, content)
+		})
+		if msg != "" {
+			t.Fatalf("encrypt oracle: %s", msg)
+		}
 	})
 }
 
@@ -74,19 +85,28 @@ func FuzzPKCS7Encrypt(f *testing.F) {
 // an error, not panic).
 func FuzzPKCS7EncryptUsingPSK(f *testing.F) {
 	// Seed 0: valid DES-CBC content + 8-byte key (default algorithm).
-	f.Add([]byte("ls3-encrypt-psk-fuzz-seed"), []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08})
+	f.Add([]byte("ls3-encrypt-psk-fuzz-seed"), []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}, uint8(5))
 	// Seed 1: empty content, valid key.
-	f.Add([]byte{}, []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08})
+	f.Add([]byte{}, []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}, uint8(5))
 	// Seed 2: valid content, empty key → error from cipher, not panic.
-	f.Add([]byte("content"), []byte{})
+	f.Add([]byte("content"), []byte{}, uint8(5))
 	// Seed 3: valid content, wrong key size → error from cipher, not panic.
-	f.Add([]byte("content"), []byte{0x01, 0x02, 0x03})
+	f.Add([]byte("content"), []byte{0x01, 0x02, 0x03}, uint8(5))
 	// Seed 4: large content, valid key.
-	f.Add(make([]byte, 1024), []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08})
+	f.Add(make([]byte, 1024), []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}, uint8(5))
 
-	f.Fuzz(func(t *testing.T, content []byte, key []byte) {
+	addEncryptPSKScenarioSeeds(f)
+
+	f.Fuzz(func(t *testing.T, content []byte, key []byte, scen uint8) {
 		fuzzutil.Guard(t.Fatalf, "pkcs7.EncryptUsingPSK", func() {
 			_, _ = pkcs7.EncryptUsingPSK(content, key)
 		})
+		var msg string
+		fuzzutil.Guard(t.Fatalf, "pkcs7.EncryptUsingPSK-scenario", func() {
+			msg = checkEncryptPSKScenario(t, realPSKEncrypt, scen, content, key)
+		})
+		if msg != "" {
+			t.Fatalf("encrypt-psk oracle: %s", msg)
+		}
 	})
 }
