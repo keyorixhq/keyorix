@@ -126,30 +126,127 @@ func (inv Inventory) CBOM(opts CBOMOptions) ([]byte, error) {
 		Components: []cdxComponent{},
 	}
 
-	algos := map[string]cdxComponent{}
+	// Every asset's algorithm reference must resolve to a component that describes
+	// THAT asset (#5675). Components are keyed by name slug plus everything the
+	// component renders; assets that agree share one component, assets that only
+	// share a slug get their own, disambiguated by suffix.
+	var algoRes, sigRes algoResolver
+	seen := map[string]bool{}
 	for _, a := range inv.Assets {
-		ref := algoRef(a)
-		if _, ok := algos[ref]; !ok {
-			algos[ref] = algorithmComponent(a, ref)
+		r := assetRef(a.ID)
+		if seen[r] {
+			// A duplicate bom-ref makes the document schema-invalid (#5676).
+			return nil, fmt.Errorf("duplicate asset id %q: two assets would share bom-ref %q", a.ID, r)
 		}
+		seen[r] = true
+		algoRes.add(algoRef(a), algorithmComponent(a, ""))
+		if a.Certificate != nil && a.Certificate.SignatureAlgorithm != "" {
+			sigRes.add(sigAlgoRef(a.Certificate.SignatureAlgorithm), signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, ""))
+		}
+	}
+	taken := map[string]bool{}
+	algoRes.assign(taken)
+	sigRes.assign(taken)
+	for _, a := range inv.Assets {
+		ref := algoRes.ref(algoRef(a), algorithmComponent(a, ""))
 		sigRef := ""
 		if a.Certificate != nil && a.Certificate.SignatureAlgorithm != "" {
-			sigRef = sigAlgoRef(a.Certificate.SignatureAlgorithm)
-			if _, ok := algos[sigRef]; !ok {
-				algos[sigRef] = signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, sigRef)
-			}
+			sigRef = sigRes.ref(sigAlgoRef(a.Certificate.SignatureAlgorithm), signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, ""))
 		}
 		bom.Components = append(bom.Components, assetComponent(a, ref, sigRef))
 	}
-	refs := make([]string, 0, len(algos))
-	for r := range algos {
-		refs = append(refs, r)
+	bom.Components = append(bom.Components, algoRes.components()...)
+	bom.Components = append(bom.Components, sigRes.components()...)
+	return json.MarshalIndent(bom, "", "  ")
+}
+
+// algoResolver maps (slug, rendered component) pairs to unique bom-refs. The
+// variant of a slug that sorts first by content keeps the plain slug (so the
+// common single-variant case is unchanged); further variants get "-2", "-3", ...
+// Assignment depends on content only, never on asset order.
+type algoResolver struct {
+	variants map[string]map[string]cdxComponent // slug -> content key -> component (ref blank)
+	refs     map[string]string                  // slug + "\x00" + content key -> bom-ref
+}
+
+func variantKey(c cdxComponent) string {
+	b, _ := json.Marshal(c) // ref is blank: the key is the content
+	return string(b)
+}
+
+func (r *algoResolver) add(slug string, c cdxComponent) {
+	if r.variants == nil {
+		r.variants = map[string]map[string]cdxComponent{}
+	}
+	if r.variants[slug] == nil {
+		r.variants[slug] = map[string]cdxComponent{}
+	}
+	r.variants[slug][variantKey(c)] = c
+}
+
+func (r *algoResolver) sortedSlugs() []string {
+	slugs := make([]string, 0, len(r.variants))
+	for s := range r.variants {
+		slugs = append(slugs, s)
+	}
+	sort.Strings(slugs)
+	return slugs
+}
+
+func sortedKeys(m map[string]cdxComponent) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// assign hands out the refs; taken accumulates every ref already in use, so a
+// suffixed ref never collides with another algorithm's natural slug.
+func (r *algoResolver) assign(taken map[string]bool) {
+	r.refs = map[string]string{}
+	for _, s := range r.sortedSlugs() { // pass 1: plain slugs
+		taken[s] = true
+		r.refs[s+"\x00"+sortedKeys(r.variants[s])[0]] = s
+	}
+	for _, s := range r.sortedSlugs() { // pass 2: suffixes
+		for i, k := range sortedKeys(r.variants[s])[1:] {
+			n := i + 2
+			for taken[fmt.Sprintf("%s-%d", s, n)] {
+				n++
+			}
+			ref := fmt.Sprintf("%s-%d", s, n)
+			taken[ref] = true
+			r.refs[s+"\x00"+k] = ref
+		}
+	}
+}
+
+func (r *algoResolver) ref(slug string, c cdxComponent) string {
+	return r.refs[slug+"\x00"+variantKey(c)]
+}
+
+// components returns the algorithm components in ref order.
+func (r *algoResolver) components() []cdxComponent {
+	byRef := map[string]cdxComponent{}
+	for s, vs := range r.variants {
+		for k, c := range vs {
+			ref := r.refs[s+"\x00"+k]
+			c.BomRef = ref
+			byRef[ref] = c
+		}
+	}
+	refs := make([]string, 0, len(byRef))
+	for ref := range byRef {
+		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
-	for _, r := range refs {
-		bom.Components = append(bom.Components, algos[r])
+	out := make([]cdxComponent, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, byRef[ref])
 	}
-	return json.MarshalIndent(bom, "", "  ")
+	return out
 }
 
 // sigAlgoRef is the bom-ref of the algorithm a certificate was signed with. It has
@@ -225,8 +322,26 @@ func relatedType(a Asset) string {
 	}
 }
 
+// cdxPrimitives is the CycloneDX 1.6 algorithm primitive enum (the schema in
+// testdata/ is checked against it by the fuzz oracle).
+var cdxPrimitives = map[string]bool{
+	"drbg": true, "mac": true, "block-cipher": true, "stream-cipher": true, "signature": true, "hash": true,
+	"pke": true, "xof": true, "kdf": true, "key-agree": true, "kem": true, "ae": true, "combiner": true,
+	"other": true, "unknown": true,
+}
+
+// cdxPrimitive maps an asset's primitive onto the schema enum; anything else
+// (including empty) is "unknown" rather than an invalid document (#5676).
+func cdxPrimitive(p string) string {
+	if cdxPrimitives[p] {
+		return p
+	}
+	return "unknown"
+}
+
 func algorithmComponent(a Asset, ref string) cdxComponent {
-	alg := &cdxAlgorithm{Primitive: a.Primitive, CryptoFuncs: cryptoFuncs(a.Primitive)}
+	prim := cdxPrimitive(a.Primitive)
+	alg := &cdxAlgorithm{Primitive: prim, CryptoFuncs: cryptoFuncs(prim)}
 	if a.Primitive == "hash" {
 		// For a hash the identifier is the digest length (SHA-256 -> "256"), not the
 		// size of the secret it verifies (the recovery key is 260 bits).
@@ -250,9 +365,6 @@ func algorithmComponent(a Asset, ref string) cdxComponent {
 		lvl := map[int]int{128: 1, 192: 3, 256: 5}[a.KeySizeBits]
 		bits := a.KeySizeBits
 		alg.ClassicalLevel, alg.NistQuantum = &bits, &lvl
-	}
-	if alg.Primitive == "" {
-		alg.Primitive = "unknown"
 	}
 	return cdxComponent{
 		Type: "cryptographic-asset", BomRef: ref, Name: a.Algorithm,

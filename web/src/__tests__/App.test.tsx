@@ -182,11 +182,16 @@ describe('App', () => {
         it.each([
             ['admin', 'Admin Page'],
             ['system_admin', 'Admin Page'],
-            ['user', 'Dashboard Page'],
         ])('/admin renders %s -> %s', async (role, expectedText) => {
             setAuth({ isAuthenticated: true, user: { role } });
             renderAt('/admin');
             expect(await screen.findByText(expectedText)).toBeInTheDocument();
+        });
+
+        it('/admin explains the area to a plain user instead of redirecting', async () => {
+            setAuth({ isAuthenticated: true, user: { role: 'user' } });
+            renderAt('/admin');
+            expect(await screen.findByRole('heading', { name: 'Access Control' })).toBeInTheDocument();
         });
 
         it.each([
@@ -211,22 +216,30 @@ describe('App', () => {
         });
 
         it.each([
-            '/admin/billing',
-            '/admin/groups',
-            '/admin/notification-channels',
-            '/settings/health',
-            '/settings/auth',
-            '/settings/encryption',
-            '/settings/license',
-            '/admin/users/42',
-            '/admin/service-accounts',
-            '/admin/api-tokens',
-            '/admin/machine-identities',
-        ])('redirects a non-admin to the dashboard from %s', async (path) => {
+            ['/admin/groups', 'Access Control'],
+            ['/admin/users/42', 'Access Control'],
+            ['/admin/machine-identities', 'Access Control'],
+            ['/admin/notification-channels', 'Integrations'],
+            ['/settings/health', 'Settings'],
+            ['/settings/auth', 'Settings'],
+            ['/settings/encryption', 'Settings'],
+            ['/settings/license', 'Settings'],
+        ])('shows a non-admin the "ask your administrator" page for %s', async (path, area) => {
             setAuth({ isAuthenticated: true, user: { role: 'user' } });
             renderAt(path);
-            expect(await screen.findByText('Dashboard Page')).toBeInTheDocument();
+            expect(await screen.findByRole('heading', { name: area })).toBeInTheDocument();
+            expect(screen.getByText(/ask your administrator/i)).toBeInTheDocument();
+            expect(screen.queryByText('Dashboard Page')).not.toBeInTheDocument();
         });
+
+        it.each(['/admin/billing', '/admin/service-accounts', '/admin/api-tokens'])(
+            'still redirects a non-admin to the dashboard from %s',
+            async (path) => {
+                setAuth({ isAuthenticated: true, user: { role: 'user' } });
+                renderAt(path);
+                expect(await screen.findByText('Dashboard Page')).toBeInTheDocument();
+            }
+        );
     });
 
     describe('RequirePasswordChange gate', () => {
