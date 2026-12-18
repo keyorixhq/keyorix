@@ -539,9 +539,11 @@ func (m *realK8sMinter) createBoundSecret(ctx context.Context, namespace, name s
 // deleteBoundSecret deletes the Secret created by createBoundSecret, immediately
 // invalidating any token bound to it. A 404 is treated as success so Revoke stays
 // idempotent (a retried, or already-cleaned-up, revoke must not fail) ONLY when the
-// body is the API server's own NotFound Status object (isK8sNotFoundStatus). A bare
-// 404 (a proxy, an ingress, the wrong host, another resource) is an error: the lease
-// stays unrevoked and the revoke is retried, because the bound token may still work.
+// 404 carries the API server's own NotFound Status object (isK8sNotFoundStatus) AND is
+// confirmed as the real API's answer (confirmNotFound). A 404 that is bare or cannot be
+// confirmed (a proxy, an ingress, the wrong host, another resource) is an
+// ErrRevokeUnconfirmed error: the lease stays unrevoked and the revoke is retried,
+// because the bound token may still work.
 func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name string) error {
 	url := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s", m.host, pathSegment(namespace), pathSegment(name))
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil) // #nosec G107 -- host is operator-configured/in-cluster
@@ -557,10 +559,13 @@ func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name s
 	}
 	defer drainAndClose(resp)
 	if resp.StatusCode == http.StatusNotFound {
-		if isK8sNotFoundStatus(resp.Body) {
+		// A 404 (even one carrying a NotFound Status body) is not yet a confirmed
+		// revocation: a proxy or the wrong host can answer it while the bound token
+		// still works. Confirm it comes from the real API (issue #5597).
+		if isK8sNotFoundStatus(resp.Body) && m.confirmNotFound(ctx, namespace, name) {
 			return nil // the API server says the Secret is gone — revoke is idempotent
 		}
-		return fmt.Errorf("delete Secret returned HTTP 404 without a Kubernetes NotFound Status object — not treated as already gone (the answer may not come from the API server)")
+		return fmt.Errorf("delete Secret answered HTTP 404 that could not be confirmed as coming from the API server's NotFound answer: %w", ErrRevokeUnconfirmed)
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return fmt.Errorf("not authorized (HTTP %d) — the caller needs delete on secrets in %s (required when revocable is true)", resp.StatusCode, namespace)
@@ -569,6 +574,69 @@ func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name s
 		return fmt.Errorf("delete Secret returned HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// confirmNotFound reports whether a 404 answer to the bound-Secret DELETE came from
+// the real API server: either a GET of the same Secret also answers 404 with a
+// Kubernetes Status object whose reason is NotFound, or a GET /version on the same
+// host answers like an API server (the GET may be denied by RBAC, /version is public
+// information). Any other outcome, including a transport error, is "not confirmed";
+// the caller leaves the lease unrevoked. A Secret that the GET still finds is never
+// confirmed. A body can still be forged by a peer with a valid TLS identity that
+// answers all of these; this closes a proxy or wrong host, not a malicious API server.
+func (m *realK8sMinter) confirmNotFound(ctx context.Context, namespace, name string) bool {
+	secretURL := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s", m.host, pathSegment(namespace), pathSegment(name))
+	if status, body, ok := m.getBounded(ctx, secretURL); ok {
+		switch {
+		case status == http.StatusNotFound && isK8sNotFoundStatus(bytes.NewReader(body)):
+			return true
+		case isK8sSuccess(status):
+			return false // the Secret is still there
+		}
+	}
+	status, body, ok := m.getBounded(ctx, m.host+"/version")
+	return ok && status == http.StatusOK && isK8sVersionInfo(body)
+}
+
+// getBounded performs a GET with the minter's credentials and returns the status and
+// at most maxK8sStatusBytes of body. ok is false on a transport or read error or an
+// oversized body.
+func (m *realK8sMinter) getBounded(ctx context.Context, url string) (status int, body []byte, ok bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil) // #nosec G107 -- host is operator-configured/in-cluster
+	if err != nil {
+		return 0, nil, false
+	}
+	req.Header.Set("Authorization", bearerPrefix+m.token)
+	req.Header.Set("Accept", mimeJSON)
+	resp, err := m.hc.Do(req)
+	if err != nil {
+		return 0, nil, false
+	}
+	defer drainAndClose(resp)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxK8sStatusBytes+1))
+	if err != nil || len(raw) > maxK8sStatusBytes {
+		return 0, nil, false
+	}
+	return resp.StatusCode, raw, true
+}
+
+// isK8sVersionInfo reports whether body is exactly one JSON object shaped like the
+// API server's /version answer: non-empty major and minor strings and a gitVersion
+// starting with "v".
+func isK8sVersionInfo(body []byte) bool {
+	var v struct {
+		Major      string `json:"major"`
+		Minor      string `json:"minor"`
+		GitVersion string `json:"gitVersion"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if dec.Decode(&v) != nil {
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return false
+	}
+	return v.Major != "" && v.Minor != "" && strings.HasPrefix(v.GitVersion, "v")
 }
 
 // maxK8sStatusBytes bounds the body read to recognise a NotFound Status object

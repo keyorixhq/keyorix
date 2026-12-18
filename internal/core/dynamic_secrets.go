@@ -769,6 +769,13 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 		// fe's own text, with its per-backend reason, is in the log line above, not in the
 		// row an admin reads in the UI and API.
 		refusedOption := "" // named in the audit row; the driver error is not
+		// #5597: the target answered "already gone" but that answer could not be confirmed as
+		// the real API's or database's. The lease stays revoke_failed (unrevoked, retried by the
+		// sweep, counted live), marked as unconfirmed so an operator can tell it from a plain failure.
+		if errors.Is(rerr, dsn.ErrRevokeUnconfirmed) {
+			lease.RevokeError = "revocation unconfirmed: the target answered that the credential is already gone, but that answer could not be confirmed; the credential may still be live and the revoke is retried"
+			refusedOption = ": revocation unconfirmed (the target's not-found answer could not be confirmed)"
+		}
 		if fe, ok := errors.AsType[*dsn.ForbiddenOptionError](rerr); ok {
 			lease.RevokeError = fmt.Sprintf("backend revoke refused: admin_dsn option %q blocks the revoke; drop the lease's role by hand (the reason is in the server log)", fe.Option)
 			refusedOption = fmt.Sprintf(": admin_dsn option %q refused", fe.Option)
