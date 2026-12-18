@@ -16,7 +16,7 @@ package libconformance
 import (
 	"bytes"
 	"crypto"
-	"crypto/dsa"
+	"crypto/dsa" //nolint:staticcheck // SA1019: DSA is the legacy algorithm under test (the signer must refuse it)
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
