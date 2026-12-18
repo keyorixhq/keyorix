@@ -69,8 +69,8 @@ authority):
 
 **Contact sheet** lives outside this repository (the repository is public): phone
 numbers, personal email, counsel, hosting and registrar support lines, the GitHub
-organisation owners. Andrei to create it and name its location here:
-`[location: CONFIRM]`.
+organisation owners. The contact sheet is kept in the private `keyorix-private`
+repository with an offline copy.
 
 ## 2. Severity scale
 
@@ -101,16 +101,9 @@ check, a failing `verify-audit`, a teammate noticing something odd.
 - Mailbox and GitHub private reports: acknowledge within 48 hours (public
   commitment). Treat a report that describes a live compromise as SEV1/SEV2 and ignore
   the 48-hour target; the IC replies the same hour.
-- **Response times for a pilot customer** (vendor's working position, best effort, not a
-  guarantee, never quoted in a contract): acknowledge a pilot's security issue within 1
-  business day; give a first response to a pilot defect within 2 business days (Spanish
-  business days); for an actively exploited vulnerability, mitigation or workaround
-  guidance within 24 hours of confirmation and a fixed release within 7 days. Named
-  contact: Andrei at security@keyorix.com; backup contact: none, one person holds all
-  roles. Escalation: if there is no acknowledgement in the stated time, the pilot calls the
-  emergency number written into the pilot agreement. The only published commitments are
-  the ones in [`SECURITY.md`](../../SECURITY.md): acknowledge within 48 hours, initial
-  assessment within 7 days, fix within 90 days.
+- **Response times for a pilot customer** are kept in the private vendor runbook, not
+  here. The only published commitments are the ones in [`SECURITY.md`](../../SECURITY.md):
+  acknowledge within 48 hours, initial assessment within 7 days, fix within 90 days.
 - **Open a private incident record** at declaration: one private document or
   private GitHub issue titled `INC-YYYY-MM-DD-<slug>` with severity, IC, start time
   (UTC), and the timeline. Keep it out of this public repository until disclosure.

@@ -1,6 +1,6 @@
 # Trust key custody: update and license signing keys
 
-Issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889). Mechanism: ADR-062
+Issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889) (closed: the build wiring is done; as of 2026-12-18 no published release embeds a key, the first release with a key is not tagged yet). Mechanism: ADR-062
 (`pkg/trust`), used by ADR-064 (update bundles) and ADR-065 (offline licenses).
 
 ## Decision (2026-12-01, Andrei Beshkov)

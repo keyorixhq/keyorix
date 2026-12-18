@@ -68,8 +68,10 @@ cryptography).
   publicly-trusted certificate for a real domain) or at the server itself for the
   single-binary deployment. HSTS and a strict Content-Security-Policy
   (`script-src 'self'`) are shipped.
-- **No plaintext in logs** — audited across every sink: no secret values,
-  passphrases, key bytes, or raw tokens are ever logged. Tokens are SHA-256
+- **No plaintext in logs** — no secret values, passphrases, key bytes, or raw
+  tokens are written to logs by design. Log redaction is tested
+  (`internal/logging/redaction_fuzz_test.go`, `server/middleware/logger_query_test.go`),
+  but not exhaustively verified for every log sink. Tokens are SHA-256
   hashed before use; API keys are masked.
 
 **Status:** Shipped (in-transit TLS is Operator-configured — enable the profile
@@ -128,9 +130,11 @@ authentication).
 - **Credential delivery** — single-use, hashed-at-rest setup links (24h TTL) or a
   one-time generated password for out-of-band relay; no reusable credential is
   ever emailed.
-- **MFA / TOTP + WebAuthn** — **Shipped** (ADR-034, ADR-036): per-user opt-in
-  second factors with a two-step login (a short-lived single-use challenge gates
-  session issuance) — TOTP with single-use recovery codes (secret encrypted at
+- **MFA / TOTP + WebAuthn** — **Shipped** (ADR-034, ADR-036): a second
+  factor (TOTP or WebAuthn) is required for password sign-in by default
+  (`security.require_mfa`, on unless set to false; existing installations get a
+  30-day grace window after upgrade), with a two-step login (a short-lived
+  single-use challenge gates session issuance) — TOTP with single-use recovery codes (secret encrypted at
   rest), and **phishing-resistant WebAuthn / passkeys** (origin-bound public-key
   assertions, no exportable shared secret, FIDO clone detection). Either factor
   satisfies a `security.require_mfa` mandate (interactive sessions without a second
