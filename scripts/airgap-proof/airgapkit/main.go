@@ -100,7 +100,8 @@ func licenseIssue(args []string) error {
 	plan := fs.String("plan", "", "plan name")
 	features := fs.String("features", "", "comma-separated feature keys, e.g. airgap_updates")
 	days := fs.Int("days", 0, "validity in days from now; negative issues an already-expired license (required, non-zero)")
-	deployment := fs.String("deployment-id", "", "bind the license to one deployment id")
+	deployment := fs.String("deployment-id", "", "bind the license to one deployment id (required when --features is set, unless --unbound)")
+	unbound := fs.Bool("unbound", false, "proof and test tokens only: issue a feature licence without --deployment-id; it grants on every install that trusts the key")
 	keyID := fs.String("key-id", "", "key id the token names; must match an embedded license key (required)")
 	signKey := fs.String("sign-key", "", "PKCS#8 PEM private key from `keyorix trust keygen --purpose license` (required)")
 	out := fs.String("out", "", "token file to write, mode 0600; must not exist (required)")
@@ -109,14 +110,6 @@ func licenseIssue(args []string) error {
 	}
 	if *licensee == "" || *keyID == "" || *signKey == "" || *out == "" || *days == 0 {
 		return fmt.Errorf("--licensee, --days, --key-id, --sign-key and --out are required")
-	}
-	pemBytes, err := os.ReadFile(*signKey)
-	if err != nil {
-		return fmt.Errorf("read signing key: %w", err)
-	}
-	priv, err := licenseverify.ParsePrivateKeyPEM(pemBytes)
-	if err != nil {
-		return err
 	}
 	now := time.Now().UTC()
 	lic := licenseverify.License{
@@ -132,7 +125,32 @@ func licenseIssue(args []string) error {
 			lic.Features = append(lic.Features, f)
 		}
 	}
-	tok, err := licenseverify.Issue(lic, priv)
+	// The issuing policy runs before the signing key is read: a refused licence never
+	// touches the key. --unbound waives only the binding rule, loudly.
+	if *unbound && *deployment != "" {
+		return fmt.Errorf("--unbound and --deployment-id are mutually exclusive")
+	}
+	policy := lic
+	issue := licenseverify.IssueChecked
+	if *unbound {
+		policy.Features = nil
+		issue = licenseverify.Issue
+	}
+	if err := licenseverify.CheckIssuePolicy(policy); err != nil {
+		return fmt.Errorf("%w (or pass --unbound for a proof or test token)", err)
+	}
+	if *unbound && len(lic.Features) > 0 {
+		fmt.Fprintln(os.Stderr, "airgapkit: WARNING: --unbound: this licence is not bound to a deployment and grants its features on every install that trusts the key (proof and test use only)")
+	}
+	pemBytes, err := os.ReadFile(*signKey)
+	if err != nil {
+		return fmt.Errorf("read signing key: %w", err)
+	}
+	priv, err := licenseverify.ParsePrivateKeyPEM(pemBytes)
+	if err != nil {
+		return err
+	}
+	tok, err := issue(lic, priv)
 	if err != nil {
 		return err
 	}
