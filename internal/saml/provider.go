@@ -546,6 +546,9 @@ func parseIDPMetadata(data []byte) (*csaml.EntityDescriptor, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("empty metadata")
 	}
+	if err := validateMetadataStructure(data); err != nil {
+		return nil, fmt.Errorf("metadata failed XML structure check: %w", err)
+	}
 	if err := xrv.Validate(bytes.NewReader(data)); err != nil {
 		return nil, fmt.Errorf("metadata failed XML validation: %w", err)
 	}
@@ -570,4 +573,58 @@ func parseIDPMetadata(data []byte) (*csaml.EntityDescriptor, error) {
 		return nil, errors.New("metadata has no IDPSSODescriptor")
 	}
 	return entity, nil
+}
+
+// validateMetadataStructure is a strict document-shape pre-check for IdP metadata,
+// run before xrv.Validate. xrv only checks that each XML token round-trips through
+// encode/decode; it is not a grammar validator, so it accepts a DOCTYPE, text before
+// the root, a second root, and any content after the root (see
+// docs/fuzzing/xrv-vs-strict-grammar.md). encoding/xml's Unmarshal then reads the first
+// element and silently ignores the rest. Metadata is operator-supplied (inline or file),
+// so this is defence in depth against a tampered or mis-pasted file, the same rule
+// validatePostedResponseHasNoEpilogue applies to responses: exactly one root element,
+// nothing but whitespace, comments and processing instructions before it, no DOCTYPE
+// anywhere, and nothing at all after it except whitespace.
+func validateMetadataStructure(data []byte) error {
+	// #nosec G709 -- token-walking operator-supplied bytes, not deserializing into a
+	// struct; encoding/xml performs no DTD/external-entity expansion.
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	depth := 0
+	sawRoot := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			if err == io.EOF {
+				if !sawRoot {
+					return errors.New("no root element")
+				}
+				return nil
+			}
+			return nil // malformed XML: left for xrv and xml.Unmarshal to report
+		}
+		outside := depth == 0
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if outside && sawRoot {
+				return errors.New("more than one top-level element")
+			}
+			depth++
+			sawRoot = true
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if outside && len(bytes.TrimSpace(t)) > 0 {
+				if sawRoot {
+					return errors.New("content after the root element")
+				}
+				return errors.New("text before the root element")
+			}
+		case xml.Directive:
+			return errors.New("DOCTYPE/directive is not allowed in metadata")
+		default: // Comment, ProcInst
+			if outside && sawRoot {
+				return errors.New("content after the root element")
+			}
+		}
+	}
 }
