@@ -4,6 +4,7 @@
 #
 #   binary-readback.sh sbom BINARY SBOM.cdx.json
 #   binary-readback.sh keys BINARY [KEYS_DIR]        (KEYS_DIR default: deploy/trust)
+#   binary-readback.sh probes CLI PROBE_DIR [KEYS_DIR]
 #   binary-readback.sh --self-test
 #
 # sbom  The Go modules the binary was linked from (`go version -m BINARY`: its main module and every
@@ -14,19 +15,38 @@
 #       path only. Nothing is read from source: both sides come from artefacts of the same build.
 # keys  The trust keys embedded in the binary (pkg/trust updateKeysB64 / licenseKeysB64, set by -X
 #       ldflags) are read back from the binary and must equal the key files in KEYS_DIR (update.pub,
-#       license.pub, read with trust-keys.sh spec, exactly as the Makefile embeds them). The binary
-#       side is every Go string variable whose exact value has the "id=base64[,id=base64]" shape
-#       (scripts/release/readbackkeys: string headers in the data sections, ELF and Mach-O), not a
-#       grep of the raw bytes: Go packs literals without separators, and in the server binaries
-#       neighbouring literals read as one 44-character id=value pair (READBACK-KEYS-1). A key id in
-#       the files and not in the binary, or in the binary and not in the files, a changed value or a
-#       malformed embedded list fails. A binary built without keys carries none and passes only when
-#       the files are empty. `go version -m` does not record -ldflags here (-trimpath), so the
-#       binary is the evidence.
+#       license.pub, read with trust-keys.sh spec, exactly as the Makefile embeds them), list by list:
+#       the binary must hold the update list and the license list as two separate strings, each equal
+#       to its file. The binary side is every Go string variable whose exact value has the
+#       "id=base64[,id=base64]" shape (scripts/release/readbackkeys: string headers in the data
+#       sections, ELF and Mach-O), not a grep of the raw bytes: Go packs literals without separators,
+#       and in the server binaries neighbouring literals read as one 44-character id=value pair
+#       (READBACK-KEYS-1). A key id in the files and not in the binary, or in the binary and not in
+#       the files, a changed value, a malformed embedded list, two identical files (one list merged
+#       into both purposes) or one list holding the keys of both files fails. A binary built without
+#       keys carries none and passes only when the files are empty. `go version -m` does not record
+#       -ldflags here (-trimpath), so the binary is the evidence.
+#       Purpose (T-17): a stripped binary does not say which string is which variable, so for the
+#       keyorix CLI (main module github.com/keyorixhq/keyorix/cli) the purpose is read by behaviour:
+#       `readbackkeys purpose` makes the CLI verify a decoy bundle and a decoy license naming each
+#       key id, with a random signature, and the CLI's answer (bad signature / unknown key / expired
+#       key) says under which purpose it trusts the id. An update key must be trusted for update
+#       only, a license key for license only, and none may be expired. A swapped, merged or
+#       one-sided embedding fails. Server binaries have no offline verify command, and a CLI built for
+#       another GOOS/GOARCH cannot run on this host: for them only the two lists are compared, and the
+#       output says that the purpose was not read (the release workflows read all ten cross-compiled
+#       binaries on one linux/amd64 runner; the rc gate requires the purpose of its own platform's CLI).
+# probes  PROBE_DIR holds one artefact per committed key, signed at the key ceremony with that key's
+#       private half: <update-id>.bundle (airgapkit bundle-build) and <license-id>.token (airgapkit
+#       license-issue), active and standby keys alike. Each is verified by the CLI binary given
+#       (`bundle verify`, `license status`) and must verify as signed by its own key id; a missing,
+#       extra, misfiled, unsigned or expired probe, or an expired key, fails (T-01: a committed
+#       public key that is not the half of the private key is caught before the release, not by the
+#       first customer). One "probe<TAB>purpose<TAB>id<TAB>sha256<TAB>file" line per probe is printed
+#       on stdout for the rc-gate result. No private key is read: the probes are signed elsewhere.
 #
-# What it does not do: it does not prove the SBOM's licence data or hashes, and it cannot tell which
-# of two embedded lists is the update list; it compares both lists as whole strings, so a key moved
-# between purposes is not detected (the existing trustembed tests prove purpose by behaviour). Needs bash, go, jq, grep. Read-only.
+# What it does not do: it does not prove the SBOM's licence data or hashes; it reads the purpose of
+# the embedded lists only from the CLI binary (see keys). Needs bash, go, jq, grep. Read-only.
 #
 # Exit: 0 equal | 1 differ (the difference is printed) | 2 usage or unreadable input
 set -euo pipefail
@@ -93,39 +113,90 @@ cmd_sbom() {
     return 1
 }
 
-cmd_keys() {
-    [ $# -ge 1 ] && [ $# -le 2 ] || die "usage: keys BINARY [KEYS_DIR]"
-    local bin=$1 dir=${2:-$ROOT/deploy/trust} tmp abs
-    [ -f "$bin" ] || die "no such binary: $bin"
-    abs="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
-    tmp=$(mktemp -d)
+# key_specs DIR OUTDIR: OUTDIR/update.spec and OUTDIR/license.spec, each the one line the release
+# build embeds for that purpose (empty when the file has no key).
+key_specs() {
+    local dir=$1 out=$2 p
     # --release: a key file line that spec would drop (a stray ";", a typographic quote, a
     # byte-order mark) fails here, with spec's message naming the line, instead of being left out
     # of both the files' side and the binary's side and comparing equal.
-    : >"$tmp/want.raw"
     for p in update license; do
-        if ! sh "$HERE/trust-keys.sh" spec --release "$dir/$p.pub" >>"$tmp/want.raw"; then
-            rm -rf "$tmp"
+        if ! sh "$HERE/trust-keys.sh" spec --release "$dir/$p.pub" >"$out/$p.raw"; then
             die "$dir/$p.pub has a line the release build would drop (above)"
         fi
+        grep -v '^$' "$out/$p.raw" >"$out/$p.spec" || true
     done
-    grep -v '^$' "$tmp/want.raw" | sort >"$tmp/want.txt" || true
+}
+
+abs_path() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+
+cmd_keys() {
+    [ $# -ge 1 ] && [ $# -le 2 ] || die "usage: keys BINARY [KEYS_DIR]"
+    local bin=$1 dir=${2:-$ROOT/deploy/trust} tmp abs mainmod binplat hostplat
+    [ -f "$bin" ] || die "no such binary: $bin"
+    abs=$(abs_path "$bin")
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' RETURN
+    key_specs "$dir" "$tmp"
+    if [ -s "$tmp/update.spec" ] && cmp -s "$tmp/update.spec" "$tmp/license.spec"; then
+        echo "binary-readback: keys DIFFER: $dir/update.pub and $dir/license.pub hold the same keys (one list for both purposes)" >&2
+        return 1
+    fi
+    cat "$tmp/update.spec" "$tmp/license.spec" | sort >"$tmp/want.txt"
     echo "binary-readback: reading the embedded key lists of $(basename "$bin")" >&2
     if ! go -C "$ROOT" run ./scripts/release/readbackkeys "$abs" >"$tmp/have.raw" 2>"$tmp/err.txt"; then
         cat "$tmp/err.txt" >&2
-        rm -rf "$tmp"
         die "cannot read the key lists of $bin"
     fi
     sort -u "$tmp/have.raw" >"$tmp/have.txt"
-    if diff -u "$tmp/want.txt" "$tmp/have.txt" >"$tmp/diff.txt"; then
-        echo "binary-readback: keys OK: $(basename "$bin") embeds exactly the $(wc -l <"$tmp/want.txt" | tr -d ' ') key list(s) of $dir"
-        rm -rf "$tmp"
+    if ! diff -u "$tmp/want.txt" "$tmp/have.txt" >"$tmp/diff.txt"; then
+        echo "binary-readback: keys DIFFER for $(basename "$bin") vs $dir ('-' only in the key files, '+' only embedded in the binary):" >&2
+        grep -E '^[-+][^-+]' "$tmp/diff.txt" >&2 || true
+        return 1
+    fi
+    echo "binary-readback: keys OK: $(basename "$bin") embeds exactly the $(wc -l <"$tmp/want.txt" | tr -d ' ') key list(s) of $dir"
+    mainmod=$(go version -m "$abs" | awk -F'\t' '$2 == "path" { print $3; exit }')
+    if [ "$mainmod" != "github.com/keyorixhq/keyorix/cli" ]; then
+        echo "binary-readback: keys: purpose not read for $(basename "$bin") (main module ${mainmod:-unknown}): only the keyorix CLI can verify offline; the two lists were compared as strings"
         return 0
     fi
-    echo "binary-readback: keys DIFFER for $(basename "$bin") vs $dir ('-' only in the key files, '+' only embedded in the binary):" >&2
-    grep -E '^[-+][^-+]' "$tmp/diff.txt" >&2 || true
-    rm -rf "$tmp"
-    return 1
+    if [ ! -s "$tmp/want.txt" ]; then
+        echo "binary-readback: keys: $(basename "$bin") embeds no key: no purpose to read"
+        return 0
+    fi
+    # The release workflows read back every cross-compiled CLI on one linux/amd64 runner; a CLI built
+    # for another platform cannot be asked here. Its lists were compared above; the rc gate reads the
+    # purpose on its own platform and fails without the "keys purpose OK" line.
+    binplat=$(go version -m "$abs" | awk -F'\t' '$2 == "build" && $3 ~ /^GOOS=/ { o = substr($3, 6) } $2 == "build" && $3 ~ /^GOARCH=/ { a = substr($3, 8) } END { print o "/" a }')
+    hostplat="$(go env GOOS)/$(go env GOARCH)"
+    if [ "$binplat" != "$hostplat" ]; then
+        echo "binary-readback: keys: purpose not read for $(basename "$bin") (built for $binplat, this host is $hostplat, so it cannot run here): the two lists were compared as strings; read the purpose on a $binplat host"
+        return 0
+    fi
+    echo "binary-readback: asking $(basename "$bin") under which purpose it trusts each key id (decoys, random signatures)" >&2
+    if ! go -C "$ROOT" run ./scripts/release/readbackkeys purpose "$abs" "$(cat "$tmp/update.spec")" "$(cat "$tmp/license.spec")" >"$tmp/purpose.txt"; then
+        echo "binary-readback: keys DIFFER for $(basename "$bin") vs $dir: a key is not trusted for its own purpose only (above)" >&2
+        return 1
+    fi
+    echo "binary-readback: keys purpose OK: $(basename "$bin") trusts every update key for update only and every license key for license only ($(wc -l <"$tmp/purpose.txt" | tr -d ' ') answers)"
+}
+
+cmd_probes() {
+    [ $# -ge 2 ] && [ $# -le 3 ] || die "usage: probes CLI PROBE_DIR [KEYS_DIR]"
+    local cli=$1 pdir=$2 dir=${3:-$ROOT/deploy/trust} tmp rc=0
+    [ -f "$cli" ] || die "no such CLI binary: $cli"
+    [ -d "$pdir" ] || die "no such probe directory: $pdir"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' RETURN
+    key_specs "$dir" "$tmp"
+    echo "binary-readback: verifying the probes in $pdir with $(basename "$cli") against the keys of $dir" >&2
+    go -C "$ROOT" run ./scripts/release/readbackkeys probes "$(abs_path "$cli")" "$(abs_path "$pdir")" "$(cat "$tmp/update.spec")" "$(cat "$tmp/license.spec")" || rc=$?
+    case $rc in
+    0) echo "binary-readback: probes OK: every committed key verified its own probe in $(basename "$cli")" >&2 ;;
+    1) echo "binary-readback: probes FAILED for $(basename "$cli") (above)" >&2 ;;
+    *) die "cannot verify the probes (above)" ;;
+    esac
+    return "$rc"
 }
 
 # --- self-test ---------------------------------------------------------------------------------------
@@ -202,6 +273,7 @@ cmd_selftest() {
 case "${1:-}" in
 sbom) shift; cmd_sbom "$@" ;;
 keys) shift; cmd_keys "$@" ;;
+probes) shift; cmd_probes "$@" ;;
 --self-test) cmd_selftest ;;
-*) die "usage: binary-readback.sh sbom BINARY SBOM | keys BINARY [KEYS_DIR] | --self-test" ;;
+*) die "usage: binary-readback.sh sbom BINARY SBOM | keys BINARY [KEYS_DIR] | probes CLI PROBE_DIR [KEYS_DIR] | --self-test" ;;
 esac
