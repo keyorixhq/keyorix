@@ -42,7 +42,8 @@ class Repo:
         self.git("commit", "-q", "-m", "base")
 
     def git(self, *args):
-        subprocess.run(["git", "-C", self.dir, *args], check=True, capture_output=True)
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}  # ignore gpgsign, hooks
+        subprocess.run(["git", "-C", self.dir, *args], check=True, capture_output=True, env=env)
 
     def write(self, files):
         for rel, text in files.items():
@@ -138,17 +139,55 @@ class Detector(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertIn("tool failure", err.getvalue())
 
-    def test_hit_cap_is_logged_when_a_number_is_everywhere(self):
+    def test_stale_copy_after_many_coincidences_is_still_flagged(self):
+        files = {"scripts/guard.sh": SCRIPT_OLD, "zz/ARCH.md": DOC_STALE}
+        for i in range(41):
+            files[f"docs/d{i:02d}.md"] = DOC_COINCIDENCE
+        r = self.repo(files)
+        r.commit({"scripts/guard.sh": SCRIPT_NEW})
+        _, out, _ = r.run()
+        self.assertIn("zz/ARCH.md:1", out)
+
+    def test_hit_cap_counts_kept_hits_and_is_reported_on_stdout(self):
+        files = {"scripts/guard.sh": SCRIPT_OLD}
+        for i in range(5):
+            files[f"docs/d{i}.md"] = DOC_STALE
+        r = self.repo(files)
+        r.commit({"scripts/guard.sh": SCRIPT_NEW})
+        _, out, err = r.run("--max-hits-per-number", "2")
+        self.assertEqual(out.count("still has `260`"), 2)
+        self.assertIn("3 further candidate(s) for `260` not listed", out)
+        self.assertIn("3 further candidate(s)", err)
+
+    def test_matches_that_are_filtered_out_do_not_use_the_cap(self):
         files = {"scripts/guard.sh": SCRIPT_OLD}
         for i in range(5):
             files[f"docs/d{i}.md"] = DOC_COINCIDENCE
         r = self.repo(files)
         r.commit({"scripts/guard.sh": SCRIPT_NEW})
-        _, _, err = r.run("--max-hits-per-number", "2")
-        self.assertIn("only the first 2 are examined", err)
+        _, out, _ = r.run("--max-hits-per-number", "2")
+        self.assertIn("no stale copy", out)
+        self.assertNotIn("not listed", out)
+
+    def test_report_text_cannot_ping_or_break_markdown(self):
+        line = "# ceiling %d = files per package `x` @someone\n"
+        r = self.repo({"scripts/guard.sh": line % 260, "docs/ARCH.md": DOC_STALE})
+        r.commit({"scripts/guard.sh": line % 285})
+        _, out, _ = r.run()
+        self.assertIn("docs/ARCH.md:1", out)
+        self.assertNotIn("@someone", out)
+        self.assertNotIn("`x`", out)
 
 
 class NumericPairs(unittest.TestCase):
+    def test_removed_line_starting_with_dashes_is_content(self):
+        diff = "diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -1 +1 @@\n--- max 30 conns\n+-- max 40 conns\n"
+        self.assertEqual(sv.numeric_pairs(diff), [("a.sql", "-- max 30 conns", "-- max 40 conns")])
+
+    def test_added_line_starting_with_pluses_is_content(self):
+        diff = "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-++ limit 30\n+++ limit 40\n"
+        self.assertEqual(sv.numeric_pairs(diff), [("a.md", "++ limit 30", "++ limit 40")])
+
     def test_pairs_only_number_differences(self):
         diff = (
             "+++ b/a.sh\n@@ -1,2 +1,2 @@\n"
