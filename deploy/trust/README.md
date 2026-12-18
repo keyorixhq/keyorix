@@ -8,9 +8,10 @@
 | `update.pub` | `TRUST_UPDATE_KEYS` | update bundles (`keyorix bundle verify` / `import`, ADR-064) |
 | `license.pub` | `TRUST_LICENSE_KEYS` | license tokens (`keyorix license install` / `status`, ADR-065) |
 
-Format: one key per line, `<key-id>=<base64 public key>@YYYY-MM-DD`: the value after
-`updateKeysB64=` / `licenseKeysB64=` in the output of `keyorix trust keygen`, then the last day
-(UTC) the key is trusted (`<key-id>=<base64 public key>@2028-06-30`). The release gate refuses a
+Format: one key per line, `<key-id>=<base64 public key>@YYYY-MM-DD`, the last day (UTC) the key
+is trusted at the end (`<key-id>=<base64 public key>@2028-06-30`). `keyorix trust keygen
+--valid-until <date>` prints this line under "Line to commit", with the key's fingerprint;
+`keyorix trust list deploy/trust` shows what the committed lines say. The release gate refuses a
 line without the date (decision D1, 2026-12-18): such a key would be trusted by every binary
 built from it for ever. The date is zero-padded, a real calendar day, and not in the past when
 `make release` runs; `scripts/release/trust-keys.sh` refuses anything else, and
