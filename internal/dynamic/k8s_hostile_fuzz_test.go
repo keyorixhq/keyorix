@@ -48,6 +48,14 @@ func k8sHostileRoutes() []hostile.Route {
 		{Name: "secretdel", Method: "DELETE", Prefix: "/api/v1/namespaces/ns/secrets/", Valid: func(int, *http.Request) hostile.Resp {
 			return js(`{"kind":"Status","apiVersion":"v1","status":"Success"}`)
 		}},
+		// The two confirmation requests a 404 on the Secret DELETE triggers (issue #5597).
+		// They are appended so the existing route indices of the fuzz programs do not move.
+		{Name: "secretget", Method: "GET", Prefix: "/api/v1/namespaces/ns/secrets/", Valid: func(int, *http.Request) hostile.Resp {
+			return hostile.Resp{Status: 404, CT: "application/json", Body: []byte(k8sNotFoundStatusBody)}
+		}},
+		{Name: "version", Method: "GET", Prefix: "/version", Valid: func(int, *http.Request) hostile.Resp {
+			return js(`{"major":"1","minor":"30","gitVersion":"v1.30.2"}`)
+		}},
 	}
 }
 
@@ -173,7 +181,7 @@ func runK8sHostile(p hostile.Program, known []hostile.Known) (*hostile.Harness, 
 func runK8sHostileRoutes(routes []hostile.Route, p hostile.Program, known []hostile.Known) (*hostile.Harness, error) {
 	h := hostile.New(hostile.Config{
 		Routes: routes, Program: p, TLS: true,
-		Credentials: []string{hostileK8sBearer}, RequestCeiling: 5,
+		Credentials: []string{hostileK8sBearer}, RequestCeiling: 8,
 		Known: known,
 	})
 	dsn, _ := json.Marshal(map[string]any{

@@ -153,6 +153,11 @@ func (e *MongoEngine) Revoke(ctx context.Context, adminDSN, roleName string) err
 
 	if err := client.Database(mongoAuthDB).RunCommand(ctx, bson.D{{Key: "dropUser", Value: roleName}}).Err(); err != nil {
 		if isMongoUserNotFound(err) {
+			// UserNotFound is only a confirmed revocation once a usersInfo lookup
+			// agrees the user is absent (issue #5597).
+			if cerr := confirmMongoUserAbsent(ctx, client, roleName); cerr != nil {
+				return cerr
+			}
 			return nil // already gone — revoke is idempotent
 		}
 		return fmt.Errorf("drop user %s: %w", roleName, err)
@@ -346,6 +351,34 @@ func mongoTLSEnabled(u *url.URL) bool {
 		enabled = val == "true"
 	}
 	return enabled
+}
+
+// confirmMongoUserAbsent runs usersInfo for the role and returns nil only when the
+// answer is a success carrying an empty users array. Anything else (the user is
+// listed, the command fails, or no users array is present) is ErrRevokeUnconfirmed.
+func confirmMongoUserAbsent(ctx context.Context, client *mongo.Client, roleName string) error {
+	var out struct {
+		Users []bson.Raw `bson:"users"`
+	}
+	cmd := bson.D{{Key: "usersInfo", Value: bson.D{{Key: "user", Value: roleName}, {Key: "db", Value: mongoAuthDB}}}}
+	res := client.Database(mongoAuthDB).RunCommand(ctx, cmd)
+	if err := res.Err(); err != nil {
+		return fmt.Errorf("drop user %s answered UserNotFound but the usersInfo confirmation failed: %w", roleName, errors.Join(ErrRevokeUnconfirmed, err))
+	}
+	raw, err := res.Raw()
+	if err != nil {
+		return fmt.Errorf("drop user %s: usersInfo answer unreadable: %w", roleName, errors.Join(ErrRevokeUnconfirmed, err))
+	}
+	if _, lerr := raw.LookupErr("users"); lerr != nil {
+		return fmt.Errorf("drop user %s: usersInfo answer carries no users array: %w", roleName, ErrRevokeUnconfirmed)
+	}
+	if err := bson.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("drop user %s: usersInfo answer unreadable: %w", roleName, errors.Join(ErrRevokeUnconfirmed, err))
+	}
+	if len(out.Users) != 0 {
+		return fmt.Errorf("drop user %s answered UserNotFound but usersInfo still lists the user: %w", roleName, ErrRevokeUnconfirmed)
+	}
+	return nil
 }
 
 // isMongoUserNotFound reports whether err is MongoDB's UserNotFound (code 11),
