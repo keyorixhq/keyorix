@@ -90,7 +90,9 @@ example `v0.96.1`) throughout.
       `mutation_survivors_anchor_dir_test.go` (each shown red against its mutant), and
       the other 7 are listed with the reason in
       `internal/auditverify/mutation_equivalents_test.go`; the next full run should
-      report those 7 lived and nothing else. A survivor not listed in a package's
+      report 8 lived, the listed equivalents and nothing else (those 7 plus
+      `sqlite_wal_copy.go:157:37`, which that run counted as killed but which lives
+      when applied alone). A survivor not listed in a package's
       `mutation_equivalents_test.go` fails this check.
 
       The two `securefiles` survivors are the fsync error returns of

@@ -7,8 +7,10 @@ package auditverify
 // mutation_survivors_anchor_internal_test.go and mutation_survivors_anchor_dir_test.go
 // (each test names its mutants; shown red against each mutant applied with
 // scripts/mutation-testing/survivor-fuzz/mutate, not re-measured by a full run). The
-// seven below are what is left. Line numbers are those of that run. A mutant that
-// shows up and is NOT listed here is a new survivor.
+// seven below are what is left, plus sqlite_wal_copy.go:157:37, which that run counted
+// as killed but which lives (see its entry), so a full run should report these eight
+// lived. Line numbers are those of that run. A mutant that shows up and is NOT listed
+// here is a new survivor.
 //
 // EQUIVALENT (the mutated program behaves identically for every input):
 //
@@ -28,6 +30,11 @@ package auditverify
 //     by any filesystem the tests can create.
 //   - sqlite_wal_copy.go:157:15  `st.Bavail > MaxInt64/bsize` -> `>=`: differs only at
 //     exactly 2^63/bsize free blocks.
+//   - sqlite_wal_copy.go:157:37  `MaxInt64/bsize` -> `MaxInt64*bsize`: the product wraps to a
+//     huge unsigned value, so the branch is still taken only for a free-block count no
+//     filesystem reports (about 2^51 blocks or more). The 2026-12-18 run reported it
+//     KILLED, but applied alone with scripts/mutation-testing/survivor-fuzz/mutate it
+//     passes the whole package suite, so that kill was spurious.
 //
-// No longer survivors in the 2026-12-18 run (listed here before): db.go:104:9,
-// sqlite_wal_copy.go:157:37 and verify.go:528:22 (now :588:22), all KILLED.
+// No longer survivors in the 2026-12-18 run (listed here before): db.go:104:9 and
+// verify.go:528:22 (now :588:22), both KILLED.

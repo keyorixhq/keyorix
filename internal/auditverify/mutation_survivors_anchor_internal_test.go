@@ -1,8 +1,8 @@
 package auditverify
 
 // Tests added for MUTATION-SURVIVORS-1: each one kills a gremlins mutant of
-// anchor_publish.go, anchor_dir_verify.go or deployment.go (code added after
-// the 2026-12-08 measurement) that no test failed on. The mutant each test
+// anchor_publish.go, anchor_dir_verify.go, deployment.go, verify.go or
+// witness_check.go that no test failed on. The mutant each test
 // kills is named in its comment as <TYPE> <file>:<line>:<col> of the run on
 // origin/main 7beb3c6c3.
 
