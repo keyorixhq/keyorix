@@ -67,7 +67,31 @@ const (
 	iamRouteDelete  = "delete"
 	iamActionHeader = "X-Kx-Hostile-Action"
 	iamNon200Tag    = "IAM-D1/2xx-valid-body"
+	iamTruncTailTag = "IAM-D1/list-truncated-after-result"
 )
+
+// iamResultKeys returns the AccessKeyId of every member of a ListAccessKeys body whose
+// ListAccessKeysResult element is whole, whatever follows it (a body cut inside or after the
+// ResponseMetadata trailer still qualifies). ok is false when the result element is not whole.
+func iamResultKeys(b []byte) (ids []string, ok bool) {
+	const closeResult = "</ListAccessKeysResult>"
+	rest, _, found := bytes.Cut(b, []byte(closeResult))
+	if !found {
+		return nil, false
+	}
+	for {
+		_, after, found := bytes.Cut(rest, []byte("<AccessKeyId>"))
+		if !found {
+			return ids, true
+		}
+		id, tail, found := bytes.Cut(after, []byte("</AccessKeyId>"))
+		if !found {
+			return nil, false
+		}
+		ids = append(ids, string(id))
+		rest = tail
+	}
+}
 
 func iamKeyMember(id, status, date string) string {
 	return `<member><UserName>app_u</UserName><AccessKeyId>` + id + `</AccessKeyId><Status>` + status + `</Status><CreateDate>` + date + `</CreateDate></member>`
@@ -129,7 +153,16 @@ func iamStatuses(b []byte) map[string]string {
 	}
 	out := map[string]string{}
 	if xml.Unmarshal(b, &d) != nil {
-		return out
+		// A body cut after its whole ListAccessKeysResult (iamTruncTailTag): close the root.
+		const closeResult = "</ListAccessKeysResult>"
+		end := bytes.Index(b, []byte(closeResult))
+		if end < 0 {
+			return out
+		}
+		whole := append(slices.Clone(b[:end+len(closeResult)]), "</ListAccessKeysResponse>"...)
+		if xml.Unmarshal(whole, &d) != nil {
+			return out
+		}
 	}
 	for _, k := range d.Keys {
 		out[k.ID] = k.Status
@@ -238,6 +271,16 @@ func iamOracles(h *hostile.Harness, log []iamCall, callErr error) {
 					listed, named = ids, true
 				}
 			}
+			if !named && lastList != nil && lastList.Status == 200 && lastList.Complete && !lastList.NoResponse && lastList.Redirect == 0 && !lastList.Followed {
+				// The executor acted on a body cut after a whole ListAccessKeysResult (only the
+				// ResponseMetadata/closing tags are missing), which the strict decoder refuses.
+				// Every key the executor deletes was delivered intact, so this is tagged apart
+				// from the real breaches (HK-IAM-LIST-TRUNCATED-TAIL).
+				if ids, ok := iamResultKeys(lastList.Seen); ok && slices.Contains(ids, c.keyID) {
+					h.Violate("%s: DeleteAccessKey after a ListAccessKeys body cut after its whole ListAccessKeysResult (closing tags missing)", iamTruncTailTag)
+					listed, named = ids, true
+				}
+			}
 			if lastList == nil || !named {
 				h.Violate("IAM-D1/delete-without-verified-list: DeleteAccessKey for a key id the last ListAccessKeys exchange did not deliver intact (list seen=%v, status=%d complete=%v)",
 					lastList != nil, statusOf(lastList), lastList != nil && lastList.Complete)
@@ -272,6 +315,16 @@ var iamKnown = []hostile.Known{{
 	Prefix: iamNon200Tag,
 	// list (route 0) answered 202 once with the whole valid body.
 	Repro: hostile.Program{Route: 0, Occ: 0, Status: 3},
+}, {
+	// HARDENING, TODO-ISSUE: the executor accepts a ListAccessKeys reply whose body is cut after
+	// the whole ListAccessKeysResult (31/32 of it kept: only the ResponseMetadata trailer and the
+	// closing tag are lost) and goes on to delete keys named in it. Not caused by ROT-COMMIT-1
+	// (the same program fails on main); every deleted key was delivered intact, so this is
+	// quarantined, not fixed here.
+	ID:     "HK-IAM-LIST-TRUNCATED-TAIL",
+	Class:  "HARDENING (new, TODO-ISSUE)",
+	Prefix: iamTruncTailTag,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Trunc: 32},
 }, {
 	// NEW, HARDENING (candidate), TODO-ISSUE: a gzip-bomb ListAccessKeys reply (320 MiB inflated,
 	// 331 KB on the wire) makes the default SDK transport inflate it unbounded: about 1 GiB

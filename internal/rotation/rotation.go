@@ -48,6 +48,11 @@ type Executor = ports.RotationExecutor
 // doc comment above for why.
 type GeneratingExecutor = ports.GeneratingRotationExecutor
 
+// CommitAwareGenerator is a GeneratingExecutor that stores the new value (through the
+// commit callback) before it deletes any prior credential. A type alias of
+// ports.CommitAwareGenerator, which carries the full contract.
+type CommitAwareGenerator = ports.CommitAwareGenerator
+
 // Manager holds the configured rotation executors, keyed by name.
 type Manager struct {
 	execs map[string]Executor
