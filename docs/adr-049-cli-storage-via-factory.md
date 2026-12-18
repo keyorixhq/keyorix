@@ -5,6 +5,10 @@
 Accepted. (ADR-048 was assigned to the CGO-free SQLite driver decision; this
 decision took the next free number.)
 
+**Note (ADR-108):** the remote-storage topology this ADR and ADR-083 discuss
+(`RemoteStorage`, the `/system` proxy tier) was deleted by ADR-108 Phase 6. The
+decision about the factory is unchanged; file paths under `internal/cli/` moved to `cli/`.
+
 **Partially superseded by ADR-083** (`storage.type: remote` is CLI/client mode
 only, **Accepted**): this ADR's own Decision — CLI commands must obtain
 storage via the shared factory — is unaffected and remains in force. What

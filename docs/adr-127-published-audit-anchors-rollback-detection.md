@@ -4,11 +4,11 @@
 are recorded in "Decisions" below. **Implemented on main (2026-12-08):** step 4 of §6, the offline
 readers: `admin audit accept-loss --anchor-dir` (#5197) and `admin restore --anchor-dir` (#5201,
 hardened by #5243 and #5252); the operator-facing statement is in `docs/operator/known-limitations.md`
-(#5250). **Not implemented:** steps 1, 2, 3, 5 and 6 of §6, that is `admin verify-audit
---anchor-dir`, publication by the server (`audit.anchor_publication.dir`), the server's read at
-start and on full verification, the key-change step and Object Lock publication. Steps 1 to 3 are
-open PR #5256; until it merges, publication does not exist. Until then, the section "What `audit
-verify` proves on PostgreSQL today" is the statement for pilot customers. Amendment 1 (2026-12-04,
+(#5250). **Implemented on main (2026-12-08, #5256, `4d9a2239c`):** steps 1 to 3 of §6, that is `admin
+verify-audit --anchor-dir`, publication by the server (`audit.anchor_publication.dir`) and the
+server's read at start and on full verification. **Not implemented:** steps 5 and 6 of §6, the
+key-change step and Object Lock publication. The section "What `audit verify` proves on PostgreSQL
+today" describes the state before #5256 and the deployments that leave publication off. Amendment 1 (2026-12-04,
 PROPOSED, needs Andrei's OK) adds the threat model per option, write timing, deployments without
 shared storage and the migration of existing PostgreSQL installs; it changes none of D1-D4, and
 its write-timing and migration rules (A1.2, A1.4) are part of the unmerged #5256.

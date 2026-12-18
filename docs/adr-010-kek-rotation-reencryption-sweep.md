@@ -28,6 +28,18 @@ design:**
   with its own test coverage. The body's framing describes the state at
   this ADR's original writing, not the current codebase.
 
+**Paths and names updated 2026-12-18 (text only, no decision changed):**
+`internal/cli/encryption/rotate_kek.go` and `internal/cli/system/system.go` no longer
+exist; the commands live in `server/admin/encryption.go` with the shared logic in
+`internal/encryptionops/{dek,kek}.go`, the DEK rotation in
+`internal/encryption/keymanager_rotation.go`, and the start-up recovery call in
+`server/boot_encryption.go`. The tests named `TestRunRotate_RequiresConfirm` and
+`TestRunRotate_RejectsRemoteStorage` are now `TestRotateWithConfig_WithoutConfirmRefuses`
+and `TestRotateWithConfig_RemoteStorageRefuses` (`internal/encryptionops/dek_test.go`).
+The sweep now covers more tables than the four the body lists (it also includes
+`mfa_secrets`, `dynamic_secret_configs`, `dynamic_secret_leases`, `notification_channels`,
+`tls_ca` and `acme_cache`; the authority is `internal/encryption/sweep.go`).
+
 ---
 
 ## Context

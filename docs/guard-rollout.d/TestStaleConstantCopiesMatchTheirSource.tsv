@@ -1,0 +1,1 @@
+TestStaleConstantCopiesMatchTheirSource	internal/docsdrift	#5732	new guard: a registered doc or comment copy of a script constant (growth ceilings, ledger threshold, trim threshold, oracle-health temperature) that disagrees with the script fails; report-only until its first green nightly on main
