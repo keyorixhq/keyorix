@@ -83,7 +83,7 @@ repository. Branch protection is a GitHub ruleset requiring status-check
 contexts (static analysis, `govulncheck`, fuzz coverage, license compliance,
 DCO, and more — see [`security/testing.md`](security/testing.md) and
 [`security/SDLC.md`](security/SDLC.md) for the full ruleset detail), merged
-only through a squash-only merge queue; force-pushing or deleting `main` is
+only through a merge queue; force-pushing or deleting `main` is
 blocked outright. **Correction (2026-10-05):** this previously said "no
 bypass, including for maintainers" — the live ruleset carried a standing
 `OrganizationAdmin`/`always` bypass actor, which was real, not a

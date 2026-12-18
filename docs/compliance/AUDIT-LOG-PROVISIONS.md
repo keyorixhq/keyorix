@@ -23,8 +23,8 @@ them completely, attributably, and without leaking the secrets they describe.
 
 An attributable audit trail of security-relevant events. Successful secret reads
 are audited unless the operator sets `storage.database.insecure_audit_skip_reads`,
-which is off by default and reported as a posture deviation. Known exceptions are
-listed in [`known-limitations.md`](../operator/known-limitations.md). The table
+which is off by default and reported as a posture deviation. Known audit gaps (actions that write no audit event) are
+listed in [`known-limitations.md`](../operator/known-limitations.md#keys-and-audit-chain). The table
 lists the events written:
 
 | Category | Events |

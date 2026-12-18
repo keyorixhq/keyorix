@@ -68,8 +68,10 @@ cryptography).
   publicly-trusted certificate for a real domain) or at the server itself for the
   single-binary deployment. HSTS and a strict Content-Security-Policy
   (`script-src 'self'`) are shipped.
-- **No plaintext in logs** — audited across every sink: no secret values,
-  passphrases, key bytes, or raw tokens are ever logged. Tokens are SHA-256
+- **No plaintext in logs** — no secret values, passphrases, key bytes, or raw
+  tokens are written to logs by design. Log redaction is tested
+  (`internal/logging/redaction_fuzz_test.go`, `server/middleware/logger_query_test.go`),
+  but not exhaustively verified for every log sink. Tokens are SHA-256
   hashed before use; API keys are masked.
 
 **Status:** Shipped (in-transit TLS is Operator-configured — enable the profile

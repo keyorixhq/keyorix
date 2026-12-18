@@ -62,8 +62,8 @@ program itself.
   cite as evidence their own information-sharing controls are backed by real
   records, not just policy documents. Successful secret reads are audited
   unless the operator sets `storage.database.insecure_audit_skip_reads`, which
-  is off by default; known exceptions are listed in
-  [`known-limitations.md`](../operator/known-limitations.md).
+  is off by default; known audit gaps (actions that write no audit event) are listed in
+  [`known-limitations.md`](../operator/known-limitations.md#keys-and-audit-chain).
 
 **Status:** Shipped (the audit-trail evidence half); Operator-owned (the
 communications program itself).
@@ -165,8 +165,8 @@ incident; incident response.
   impersonation), each with actor identity, `actor_type`, timestamp, and
   outcome. Successful secret reads are audited unless the operator sets
   `storage.database.insecure_audit_skip_reads`, which is off by default and
-  reported as a posture deviation. Known exceptions are listed in
-  [`known-limitations.md`](../operator/known-limitations.md) ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)).
+  reported as a posture deviation. Known audit gaps (actions that write no audit event) are listed in
+  [`known-limitations.md`](../operator/known-limitations.md#keys-and-audit-chain) ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)).
 - **Tamper-evidence** — a SHA-256 hash chain over audit events (ADR-029)
   detects after-the-fact modification, deletion, insertion, or reordering of a
   row still in the database, supporting the integrity of the evidence an

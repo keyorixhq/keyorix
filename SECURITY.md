@@ -325,7 +325,7 @@ Download releases only from `github.com/keyorixhq/keyorix/releases` over HTTPS.
 - External contributions require DCO sign-off (`git commit -s` — see
   [CONTRIBUTING.md](CONTRIBUTING.md)) and maintainer review. Branch protection
   on `main` is a GitHub ruleset requiring every required CI check to pass
-  before a PR can merge, via a merge queue (squash-only); force-pushing or
+  before a PR can merge, via a merge queue; force-pushing or
   deleting `main` is blocked outright. **Correction (2026-10-05):** this
   page previously stated that enforcement has "no bypass, including for
   maintainers." Reading the live ruleset directly showed a standing

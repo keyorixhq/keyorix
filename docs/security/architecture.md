@@ -44,8 +44,10 @@ makes such a chain a hard startup error, so a transient KMS/TPM outage cannot
 silently downgrade the deployment's actual security floor with only a log line
 marking the moment.
 
-**No plaintext in logs:** audited across every sink — no secret values, key
-bytes, passphrases, or raw tokens are ever logged; secret-update audit diffs
+**No plaintext in logs:** no secret values, key bytes, passphrases, or raw
+tokens are written to logs by design (log redaction is tested in
+`internal/logging/redaction_fuzz_test.go` and `server/middleware/logger_query_test.go`,
+but not exhaustively verified for every log sink); secret-update audit diffs
 carry only a `{"value":{"changed":true}}` marker (`AUDIT-LOG-PROVISIONS.md` §3).
 
 ## 2. Key rotation and the DEK re-encryption sweep

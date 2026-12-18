@@ -14,7 +14,7 @@
 ## 1. Standing CI gates (every PR, every merge to `main`)
 
 A GitHub ruleset on `main` requires status-check contexts (listed in [`SDLC.md`](SDLC.md)) and routes every
-merge through a squash-only merge queue (`gh api
+merge through a merge queue (`gh api
 repos/keyorixhq/keyorix/rulesets` → "Require core CI checks on main"). The
 table below groups them by what they check conceptually; the ruleset's own
 context names (`build-and-test`, `static-analysis`, `lint`, `licenses`,

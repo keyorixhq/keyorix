@@ -118,7 +118,7 @@ each strengthens:
 
 The required status-check contexts gate every pull request ([`../security/SDLC.md`](../security/SDLC.md) lists them) and merge to `main` —
 branch protection enforces this via a GitHub ruleset routing merges through
-a squash-only merge queue, with force-pushing and deletion of `main` blocked
+a merge queue, with force-pushing and deletion of `main` blocked
 outright. **Correction (2026-10-05):** this used to say "no bypass,
 including for maintainers" — the live ruleset carried a standing
 `OrganizationAdmin`/`bypass_mode: always` bypass actor, so that wasn't

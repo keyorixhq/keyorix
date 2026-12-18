@@ -62,8 +62,8 @@ for the secrets it manages:
   authentication success/failure, RBAC changes, membership transitions,
   impersonation start/end). Successful secret reads are audited unless the
   operator sets `storage.database.insecure_audit_skip_reads`, which is off by
-  default and reported as a posture deviation; known exceptions are listed in
-  [`known-limitations.md`](../operator/known-limitations.md). Each event carries **actor identity, timestamp, and
+  default and reported as a posture deviation; known audit gaps (actions that write no audit event) are listed in
+  [`known-limitations.md`](../operator/known-limitations.md#keys-and-audit-chain). Each event carries **actor identity, timestamp, and
   outcome** — the core ENS *registro de actividad* requirement, with proportionate
   detail for higher categorías.
 - **Tamper-evidence (op.exp.10 — protección de los registros de actividad)** — a
@@ -109,7 +109,9 @@ for the secrets it manages:
   legal hold), and a **litigation/legal hold (mp.info.6)** blocks purges to preserve
   records under investigation.
 - **No plaintext exposure** — no secret values, passphrases, key bytes, or raw
-  tokens are written to logs (regression-tested; see SECURITY-VERIFICATION.md, No plaintext in logs); reusable credentials are
+  tokens are written to logs by design. Log redaction is tested
+  (`internal/logging/redaction_fuzz_test.go`, `server/middleware/logger_query_test.go`),
+  but not exhaustively verified for every log sink. Reusable credentials are
   SHA-256-hashed at rest and never compared in plaintext.
 
 **Status:** Shipped.

@@ -116,8 +116,8 @@ reads, sharing, authentication including failures, RBAC changes, membership
 transitions, account lifecycle, machine identities, and impersonation), each with
 actor identity, `actor_type`, timestamp, and outcome. Successful secret reads are
 audited unless the operator sets `storage.database.insecure_audit_skip_reads`,
-which is off by default and reported as a posture deviation. Known exceptions are
-listed in [`known-limitations.md`](../operator/known-limitations.md). See [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md).
+which is off by default and reported as a posture deviation. Known audit gaps (actions that write no audit event) are
+listed in [`known-limitations.md`](../operator/known-limitations.md#keys-and-audit-chain). See [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md).
 
 **Are secret values ever written to logs?**
 No. Records reference secrets by id/name only; no plaintext values, key bytes, or
