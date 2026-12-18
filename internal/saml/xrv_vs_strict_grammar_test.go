@@ -201,8 +201,7 @@ func judge(data []byte) verdict {
 }
 
 func strictReason(err error) string {
-	var se *strictErr
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*strictErr](err); ok {
 		return se.reason
 	}
 	return ""
@@ -425,7 +424,7 @@ func TestXRVvsStrictGrammar_CorpusCounts(t *testing.T) {
 			t.Errorf("seed accepted by strict but rejected by xrv (xrv stricter): %q", truncate(string(s), 120))
 		}
 	}
-	for i := 0; i < 20000; i++ {
+	for range 20000 {
 		run(mutate(rng, seeds[rng.Intn(len(seeds))]))
 	}
 	ty.report(t)
