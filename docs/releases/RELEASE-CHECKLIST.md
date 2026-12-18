@@ -73,6 +73,26 @@ example `v0.96.1`) throughout.
       lived. A mutant that spins while allocating now ends the
       test binary at 96 MiB of heap (`runaway_guard_test.go`).
 
+      Re-measured 2026-12-18 (MUTATION-SURVIVORS-1; same machine kind and flags,
+      `origin/main` `7beb3c6c3`, run on a RAM-disk export of the tree):
+
+      | Package | Workers | Wall time | Killed | Lived | Not covered | Efficacy |
+      |---|---|---|---|---|---|---|
+      | `internal/netutil` | 2 | 7 min 21 s | 197 (4 timed out, not counted) | 13 (equivalent) | 34 | 93.81% |
+      | `internal/auditverify` | 2 | 52 min 45 s | 593 | 30 | 107 | 95.18% |
+
+      Outcome, which closes the "not met" note above for these two packages:
+      `internal/netutil`'s 13 survivors are exactly the equivalent mutants in
+      `internal/netutil/mutation_equivalents_test.go` (lines updated), so the expected
+      value for this command is 93.81% with those 13 lived, not the 100% of 2026-10-23.
+      `internal/auditverify`: 23 of the 30 are killed by
+      `mutation_survivors_anchor_internal_test.go` and
+      `mutation_survivors_anchor_dir_test.go` (each shown red against its mutant), and
+      the other 7 are listed with the reason in
+      `internal/auditverify/mutation_equivalents_test.go`; the next full run should
+      report those 7 lived and nothing else. A survivor not listed in a package's
+      `mutation_equivalents_test.go` fails this check.
+
       The two `securefiles` survivors are the fsync error returns of
       `SecureWriteFileSync` and `SecureCreateFileSync`: no write can pass open,
       chmod and write and then fail fsync on macOS (fsync on a FIFO succeeds
