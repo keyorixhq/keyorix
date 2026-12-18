@@ -578,14 +578,16 @@ func parseIDPMetadata(data []byte) (*csaml.EntityDescriptor, error) {
 // validateMetadataStructure is a strict document-shape pre-check for IdP metadata,
 // run before xrv.Validate. xrv only checks that each XML token round-trips through
 // encode/decode; it is not a grammar validator, so it accepts a DOCTYPE, text before
-// the root, a second root, and any content after the root (see
-// docs/fuzzing/xrv-vs-strict-grammar.md). encoding/xml's Unmarshal then reads the first
-// element and silently ignores the rest. Metadata is operator-supplied (inline or file),
+// the root, a second root, and any content after the root. encoding/xml's Unmarshal
+// then reads the first element and silently ignores the rest. Metadata is operator-supplied (inline or file),
 // so this is defence in depth against a tampered or mis-pasted file, the same rule
 // validatePostedResponseHasNoEpilogue applies to responses: exactly one root element,
 // nothing but whitespace, comments and processing instructions before it, no DOCTYPE
 // anywhere, and nothing at all after it except whitespace.
 func validateMetadataStructure(data []byte) error {
+	// A leading UTF-8 BOM (common in files saved on Windows or exported from AD FS) is
+	// accepted, as before; only this check ignores it, Unmarshal sees the bytes unchanged.
+	data = bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
 	// #nosec G709 -- token-walking operator-supplied bytes, not deserializing into a
 	// struct; encoding/xml performs no DTD/external-entity expansion.
 	dec := xml.NewDecoder(bytes.NewReader(data))
@@ -600,7 +602,10 @@ func validateMetadataStructure(data []byte) error {
 				}
 				return nil
 			}
-			return nil // malformed XML: left for xrv and xml.Unmarshal to report
+			// Fail closed: xrv accepts e.g. an unmatched end tag or an unknown entity
+			// after the root, and Unmarshal stops after the first element, so a
+			// tokenizer error cannot be left for them to report.
+			return fmt.Errorf("malformed XML: %w", err)
 		}
 		outside := depth == 0
 		switch t := tok.(type) {
