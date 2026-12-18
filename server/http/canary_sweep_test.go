@@ -90,6 +90,9 @@ func TestCanaryRouteSweep(t *testing.T) {
 	if !s.metaSeen["db:secret_nodes.name|m-stored-name"] {
 		t.Fatalf("INVALID RUN: the success-path secrets were never seen by the DB scan")
 	}
+	for _, f := range s.oracleFails {
+		t.Errorf("GENERIC ORACLE: %s", f)
+	}
 	t.Logf("requests=%d status=%v metadata-control-surfaces=%d", s.nreq, s.statusN, len(s.metaSeen))
 	waived := 0
 	for _, f := range s.findings() {
