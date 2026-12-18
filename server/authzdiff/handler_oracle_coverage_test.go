@@ -36,7 +36,7 @@ var genericBatch1 = []struct{ key, why string }{
 	{"REST GET /status", "unauthenticated, reachable by anyone"},
 	{"REST GET /status-es", "unauthenticated, reachable by anyone"},
 	{"REST GET /readyz", "unauthenticated, reachable by anyone"},
-	{"REST POST /api/v1/secret-templates/{id}/apply", "write reachable by any authenticated user (no permission gate beyond login)"},
+	{"REST POST /api/v1/secret-templates/{id}/apply", "write gated by the global secrets.read permission (a principal with no grants is refused)"},
 	{"REST GET /api/v1/secrets/policy", "read reachable by any authenticated user"},
 	{"REST PUT /api/v1/secret-templates/{id}", "write, template content that later seeds secrets"},
 	{"REST PATCH /api/v1/dynamic-secrets/configs/{id}/enabled", "write, switches credential issuance on or off"},
@@ -58,6 +58,51 @@ func allOps(tb testing.TB) []matrixOp {
 		tb.Fatalf("matrix.json: %v", err)
 	}
 	return m.Ops
+}
+
+// genericCoreEntries are core entries every authorized op passes through; sharing
+// one does not make two ops twins.
+var genericCoreEntries = map[string]bool{"AuthorizePrincipal": true, "ProjectRequiresMFA": true}
+
+// specificCore returns an op's core_entries without the generic ones.
+func specificCore(op matrixOp) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range op.CoreEntries {
+		if !genericCoreEntries[c] {
+			out[c] = true
+		}
+	}
+	return out
+}
+
+// grpcTwins returns, per REST op key, the gRPC op keys whose core_entries cover every
+// non-generic core_entries item of the REST op (the same core operation behind both
+// transports). Covering all of them, not sharing one, keeps a REST write that merely
+// reads through a helper a gRPC read also uses (GetDynamicSecretConfig) from being
+// paired with that read.
+func grpcTwins(ops []matrixOp) map[string][]string {
+	out := map[string][]string{}
+	for _, rest := range ops {
+		want := specificCore(rest)
+		if rest.Layer != "rest" || len(want) == 0 {
+			continue
+		}
+		for _, g := range ops {
+			if g.Layer == "rest" {
+				continue
+			}
+			have := specificCore(g)
+			covers := true
+			for c := range want {
+				covers = covers && have[c]
+			}
+			if covers {
+				out[rest.Key] = append(out[rest.Key], g.Key)
+			}
+		}
+		sort.Strings(out[rest.Key])
+	}
+	return out
 }
 
 func handlerOracleMarkdown(tb testing.TB) (string, int, int) {
@@ -119,13 +164,19 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int) {
 	b.WriteString("`grpc-protoreflect` (every gRPC RPC, FuzzGRPCProtoreflectInvariants), `generic-batch1` (generic oracles of server/http generic_oracles_uncovered_test.go). ")
 	b.WriteString("The canary route sweep reaches every route but checks only the canary oracle, so it is not counted as a family.\n\n")
 	b.WriteString("Generic oracles of batch 1: G1 never 5xx; G2 a 2xx body has the declared content type and matches the op's schema, a non-2xx on an API route is the error envelope; ")
-	b.WriteString("G3 no canary secret in body, headers, log or storage (the sweep scan); G4 REST/gRPC decision parity (not applicable to any batch op: none has a gRPC twin); ")
-	b.WriteString("G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where the permission gate is not a baseline one).\n\n")
+	b.WriteString("G3 no canary secret in body, headers, log or storage (the sweep scan); G4 REST/gRPC decision parity (not checked by batch 1; the twin of each op, derived from matrix.json core_entries, is listed per op below); ")
+	b.WriteString("G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where a global permission gate applies).\n\n")
 	fmt.Fprintf(&b, "## Count\n\nREST ops with no oracle family: **%d before, %d after** this batch. ", before, after)
 	b.WriteString("gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).\n\n")
 	b.WriteString("## Batch 1 (top 10 by risk: unauthenticated or low-privilege reachable first, then writes, then secret-returning)\n\n")
+	twins := grpcTwins(ops)
 	for i, g := range genericBatch1 {
 		fmt.Fprintf(&b, "%d. `%s` — %s\n", i+1, g.key, g.why)
+		if tw := twins[g.key]; len(tw) > 0 {
+			fmt.Fprintf(&b, "   - G4: twin `%s`; parity not checked by batch 1\n", strings.Join(tw, "`, `"))
+		} else {
+			b.WriteString("   - G4: no gRPC twin in matrix.json\n")
+		}
 	}
 	b.WriteString("\n## Next batch (REST ops still without any oracle family)\n\n")
 	for _, r := range rows {

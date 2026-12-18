@@ -3,7 +3,7 @@
 
 Families: `authzdiff` (a harness op reaches the route), `openapi-stateful` (REST op in openapi.yaml, driven by FuzzOpenAPIStateful), `grpc-protoreflect` (every gRPC RPC, FuzzGRPCProtoreflectInvariants), `generic-batch1` (generic oracles of server/http generic_oracles_uncovered_test.go). The canary route sweep reaches every route but checks only the canary oracle, so it is not counted as a family.
 
-Generic oracles of batch 1: G1 never 5xx; G2 a 2xx body has the declared content type and matches the op's schema, a non-2xx on an API route is the error envelope; G3 no canary secret in body, headers, log or storage (the sweep scan); G4 REST/gRPC decision parity (not applicable to any batch op: none has a gRPC twin); G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where the permission gate is not a baseline one).
+Generic oracles of batch 1: G1 never 5xx; G2 a 2xx body has the declared content type and matches the op's schema, a non-2xx on an API route is the error envelope; G3 no canary secret in body, headers, log or storage (the sweep scan); G4 REST/gRPC decision parity (not checked by batch 1; the twin of each op, derived from matrix.json core_entries, is listed per op below); G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where a global permission gate applies).
 
 ## Count
 
@@ -12,15 +12,25 @@ REST ops with no oracle family: **64 before, 54 after** this batch. gRPC ops wit
 ## Batch 1 (top 10 by risk: unauthenticated or low-privilege reachable first, then writes, then secret-returning)
 
 1. `REST GET /status` — unauthenticated, reachable by anyone
+   - G4: no gRPC twin in matrix.json
 2. `REST GET /status-es` — unauthenticated, reachable by anyone
+   - G4: no gRPC twin in matrix.json
 3. `REST GET /readyz` — unauthenticated, reachable by anyone
-4. `REST POST /api/v1/secret-templates/{id}/apply` — write reachable by any authenticated user (no permission gate beyond login)
+   - G4: no gRPC twin in matrix.json
+4. `REST POST /api/v1/secret-templates/{id}/apply` — write gated by the global secrets.read permission (a principal with no grants is refused)
+   - G4: no gRPC twin in matrix.json
 5. `REST GET /api/v1/secrets/policy` — read reachable by any authenticated user
+   - G4: no gRPC twin in matrix.json
 6. `REST PUT /api/v1/secret-templates/{id}` — write, template content that later seeds secrets
+   - G4: no gRPC twin in matrix.json
 7. `REST PATCH /api/v1/dynamic-secrets/configs/{id}/enabled` — write, switches credential issuance on or off
+   - G4: no gRPC twin in matrix.json
 8. `REST POST /api/v1/connect/ref-grants` — write, grants a role access to connector refs
+   - G4: twin `GRPC keyorix.v1.ConnectService.CreateRefGrant`; parity not checked by batch 1
 9. `REST DELETE /api/v1/connect/ref-grants/{id}` — write, revokes a ref grant
+   - G4: twin `GRPC keyorix.v1.ConnectService.DeleteRefGrant`; parity not checked by batch 1
 10. `REST POST /api/v1/compliance/snapshots` — write, persists a posture snapshot and an audit event
+   - G4: no gRPC twin in matrix.json
 
 ## Next batch (REST ops still without any oracle family)
 

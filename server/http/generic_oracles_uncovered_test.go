@@ -21,8 +21,10 @@ package http
 //	G3 canary         the sweep's own scan of body, headers, log, stdout, stderr
 //	                  and storage; the op is in this table so the deterministic
 //	                  test proves the handler was reached (anti-vacuity)
-//	G4 REST/gRPC      not applicable: none of the ops has a gRPC twin (the
-//	                  generator test derives that from the matrix core rows)
+//	G4 REST/gRPC      not checked by batch 1. Two ops have a gRPC twin (the
+//	                  ConnectService ref-grant RPCs); the generator test derives
+//	                  each op's twins from the matrix core_entries and prints
+//	                  them in the doc
 //	G5 unauth denial  a gated op refuses anon and garbage with 401/403; where
 //	                  outsiderDenied, also the principal with no grants
 //
@@ -97,7 +99,7 @@ var genericOps = func() map[string]genericOp {
 		{route: "GET /status-es", public: true, okTypes: []string{"application/json", "text/html"}},
 		{route: "GET /readyz", public: true, okTypes: jsonT, whole: objSchema([]string{"status"}, map[string]*openapi3.Schema{"status": openapi3.NewStringSchema()})},
 		{route: "POST /api/v1/compliance/snapshots", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true, data: openapi3.NewObjectSchema()},
-		{route: "POST /api/v1/secret-templates/{id}/apply", okTypes: jsonT, apiErrEnvelope: true, data: objSchema(
+		{route: "POST /api/v1/secret-templates/{id}/apply", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true, data: objSchema(
 			[]string{"classification", "description"}, map[string]*openapi3.Schema{"classification": openapi3.NewStringSchema(), "description": openapi3.NewStringSchema()})},
 		{route: "PUT /api/v1/secret-templates/{id}", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true, data: objSchema(
 			[]string{"id", "name"}, map[string]*openapi3.Schema{"id": openapi3.NewIntegerSchema(), "name": openapi3.NewStringSchema()})},
@@ -114,8 +116,9 @@ var genericOps = func() map[string]genericOp {
 }()
 
 // genericNoSuccess are ops with no 2xx path in the sweep world (connect is not
-// configured there), so 2xx-only oracles and plants do not apply to them.
-var genericNoSuccess = map[string]bool{"POST /api/v1/connect/ref-grants": true, "DELETE /api/v1/connect/ref-grants/{id}": true}
+// configured there), so 2xx-only oracles and plants do not apply to them. DELETE of
+// a ref grant is not here: admin gets a 2xx for it.
+var genericNoSuccess = map[string]bool{"POST /api/v1/connect/ref-grants": true}
 
 func hasPrefixAny(s string, prefixes []string) bool {
 	for _, p := range prefixes {
@@ -306,6 +309,13 @@ func (s *sweep) driveGenericOps(t *testing.T) {
 		{"PUT /api/v1/secret-templates/{id}", fmt.Sprintf("/api/v1/secret-templates/%d", tmplID)},
 		{"PATCH /api/v1/dynamic-secrets/configs/{id}/enabled", fmt.Sprintf("/api/v1/dynamic-secrets/configs/%d/enabled", cfgID)},
 		{"POST /api/v1/compliance/snapshots", "/api/v1/compliance/snapshots"},
+		// The gates below are global RequirePermission, so the id does not matter for
+		// the denial. Connect is not configured in the sweep world: without this strict
+		// check an outsider is never seen to get a 2xx there, and removing the gate
+		// would stay green.
+		{"POST /api/v1/secret-templates/{id}/apply", fmt.Sprintf("/api/v1/secret-templates/%d/apply", tmplID)},
+		{"POST /api/v1/connect/ref-grants", "/api/v1/connect/ref-grants"},
+		{"DELETE /api/v1/connect/ref-grants/{id}", "/api/v1/connect/ref-grants/999999"},
 	} {
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+s.outsiderTok)
@@ -375,8 +385,8 @@ func TestGenericOracles_UncoveredOps(t *testing.T) {
 	for _, f := range s.unwaivedSecretHits() {
 		t.Errorf("%s", f)
 	}
-	// connect is not configured in the sweep world, so its two ops cannot reach a
-	// success path; every other op must have had a 2xx.
+	// connect is not configured in the sweep world, so ref-grant creation cannot reach
+	// a success path; every other op must have had a 2xx.
 	noSuccess := genericNoSuccess
 	for route := range genericOps {
 		seen := s.genericSeen[route]
@@ -466,6 +476,19 @@ func TestGenericOracles_RedGreen(t *testing.T) {
 			func(w http.ResponseWriter, r *http.Request, rec *httptest.ResponseRecorder) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+			}},
+		// A gate removed for the principal with no grants only: the handler then answers
+		// its own 400 instead of the middleware's 401/403. Anon and garbage are untouched,
+		// so only the strict outsider check can catch it.
+		{"G5 outsider served", "G5 unauth denial", func(op genericOp) bool { return !op.public && op.outsiderDenied },
+			func(w http.ResponseWriter, r *http.Request, rec *httptest.ResponseRecorder) {
+				if r.Header.Get("Authorization") != "Bearer "+s.outsiderTok || (rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden) {
+					copyRec(w, rec, rec.Body.Bytes())
+					return
+				}
+				rec.Header().Set("Content-Type", "application/json")
+				rec.Code = http.StatusBadRequest
+				copyRec(w, rec, []byte(`{"success":false,"error":"x","message":"x","code":400}`))
 			}},
 		{"G3 session token echoed", "G3 canary", func(genericOp) bool { return true },
 			func(w http.ResponseWriter, r *http.Request, rec *httptest.ResponseRecorder) {
