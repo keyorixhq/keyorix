@@ -26,6 +26,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -160,6 +161,10 @@ func Issue(lic License, priv ed25519.PrivateKey) (string, error) {
 	return enc(payload) + "." + enc(sig), nil
 }
 
+// ErrUnboundFeatures is the CheckIssuePolicy refusal for a feature-granting licence with no
+// deployment_id. It is the only policy error an issuing tool may offer an opt-out for.
+var ErrUnboundFeatures = errors.New("license: a licence that grants features must be bound to a deployment: set deployment_id")
+
 // CheckIssuePolicy is the issuing policy a tool that mints licences for real deployments
 // applies before signing (LICENSE-CLOCK-1). A licence that grants any commercial feature
 // must name the deployment it is for: an unbound one works on every install that trusts the
@@ -168,7 +173,7 @@ func Issue(lic License, priv ed25519.PrivateKey) (string, error) {
 // policy (tests mint unbound tokens through it); IssueChecked does.
 func CheckIssuePolicy(lic License) error {
 	if len(lic.Features) > 0 && strings.TrimSpace(lic.DeploymentID) == "" {
-		return fmt.Errorf("license: a licence that grants features must be bound to a deployment: set deployment_id")
+		return ErrUnboundFeatures
 	}
 	if lic.IssuedAt.IsZero() {
 		return fmt.Errorf("license: issued_at is required")

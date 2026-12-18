@@ -15,6 +15,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -125,6 +126,12 @@ func licenseIssue(args []string) error {
 			lic.Features = append(lic.Features, f)
 		}
 	}
+	// An already-expired token (--days < 0) is issued a year before it lapsed: issued_at after
+	// not_after fails the issuing policy, and Evaluate's clock check would call it invalid
+	// instead of expired.
+	if lic.NotAfter.Before(lic.IssuedAt) {
+		lic.IssuedAt = lic.NotAfter.Add(-365 * 24 * time.Hour)
+	}
 	// The issuing policy runs before the signing key is read: a refused licence never
 	// touches the key. --unbound waives only the binding rule, loudly.
 	if *unbound && *deployment != "" {
@@ -137,7 +144,10 @@ func licenseIssue(args []string) error {
 		issue = licenseverify.Issue
 	}
 	if err := licenseverify.CheckIssuePolicy(policy); err != nil {
-		return fmt.Errorf("%w (or pass --unbound for a proof or test token)", err)
+		if errors.Is(err, licenseverify.ErrUnboundFeatures) {
+			return fmt.Errorf("%w (or pass --unbound for a proof or test token)", err)
+		}
+		return err
 	}
 	if *unbound && len(lic.Features) > 0 {
 		fmt.Fprintln(os.Stderr, "airgapkit: WARNING: --unbound: this licence is not bound to a deployment and grants its features on every install that trusts the key (proof and test use only)")
