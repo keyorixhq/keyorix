@@ -269,10 +269,51 @@ func runK8sHostileRoutes(routes []hostile.Route, p hostile.Program, known []host
 				// Status object (reason NotFound). A bare 404 can come from a proxy,
 				// an ingress or the wrong host while the bound token still works.
 				h.Violate("O5/revoke-404-unverified: Revoke reported success (lease would be stamped revoked) on an HTTP 404 whose body is not a Kubernetes NotFound Status object")
+			} else if last.Status == 404 && !k8sNotFoundConfirmed(h) {
+				// Even a NotFound Status must be confirmed (issue #5597): by a GET of
+				// the Secret that also answers one, or, when that GET is denied, by
+				// a /version that answers like an API server.
+				h.Violate("O5/revoke-404-unconfirmed: Revoke reported success on a NotFound Status that neither the Secret GET nor (after a denied GET) /version confirmed")
 			}
 		}
 	}
 	return h, rerr
+}
+
+// k8sNotFoundConfirmed is the oracle's independent reading of the #5597
+// confirmation: the last Secret GET served a strict NotFound Status, or it
+// answered 401/403 and the last /version served a complete 200 body that is one
+// JSON object with non-empty major and minor and a gitVersion starting with "v".
+func k8sNotFoundConfirmed(h *hostile.Harness) bool {
+	gets := h.Served("secretget")
+	if len(gets) == 0 {
+		return false
+	}
+	get := gets[len(gets)-1]
+	if get.Status == 404 && strictK8sNotFoundStatus(get.Seen, get.Complete) {
+		return true
+	}
+	if get.Status != 401 && get.Status != 403 {
+		return false
+	}
+	vers := h.Served("version")
+	if len(vers) == 0 {
+		return false
+	}
+	v := vers[len(vers)-1]
+	if v.Status != 200 || !v.Complete || len(v.Seen) > k8sNotFoundStatusMax {
+		return false
+	}
+	if hostile.HasDuplicateKeys(v.Seen) {
+		return true // not judged
+	}
+	var d struct {
+		Major, Minor, GitVersion *string
+	}
+	if json.Unmarshal(v.Seen, &d) != nil || d.Major == nil || d.Minor == nil || d.GitVersion == nil {
+		return false
+	}
+	return *d.Major != "" && *d.Minor != "" && strings.HasPrefix(*d.GitVersion, "v")
 }
 
 // k8sNotFoundStatusMax is the oracle's own bound on a NotFound Status body (a

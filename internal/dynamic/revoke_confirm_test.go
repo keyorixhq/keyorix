@@ -61,7 +61,10 @@ func TestK8sRevoke404Confirmation(t *testing.T) {
 		{"bare 404 on DELETE, GET and /version both bare", bare, bare, k8sAnswer{200, `<html>ok</html>`}, true, true},
 		{"bare 404 on DELETE, even though GET and /version look like the API", bare, nf, ver, true, true},
 		{"NotFound Status on DELETE, GET denied (RBAC), /version answers like an API server", nf, k8sAnswer{403, ""}, ver, false, false},
+		{"NotFound Status on DELETE, GET 401, /version answers like an API server", nf, k8sAnswer{401, ""}, ver, false, false},
 		{"NotFound Status on DELETE but the GET finds the Secret", nf, secret, bare, true, true},
+		{"NotFound Status on DELETE, GET bare 404 contradicts it, /version answers like an API server", nf, bare, ver, true, true},
+		{"NotFound Status on DELETE, GET 500, /version answers like an API server", nf, k8sAnswer{500, ""}, ver, true, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -5,8 +5,8 @@
   its body (64 KiB bound, one JSON value, never echoed) is a `Status` object with reason
   `NotFound` AND `confirmNotFound` confirms the answer comes from the real API: a GET of
   the same Secret that also answers 404 with a NotFound `Status` (a GET that finds the
-  Secret never confirms), or, when that GET is denied or unusable, a GET `/version` on the
-  same host that answers like an API server (one JSON object with `major`, `minor`, and a
+  Secret never confirms), or, only when that GET is denied (401/403), a GET `/version` on
+  the same host that answers like an API server (one JSON object with `major`, `minor`, and a
   `gitVersion` starting with `v`). MongoDB `dropUser` UserNotFound (code 11) counts only
   when a `usersInfo` lookup for the same user then answers success with an empty `users`
   array. Anything else (bare 404, forged Status, confirmation failed, user still listed,
@@ -24,7 +24,8 @@
   the wrong host, not a malicious API server. A caller with delete but no get on Secrets
   relies on `/version`. Why: issue #5597. Guard: `TestK8sRevoke404Confirmation`,
   `TestMongoRevokeUserNotFoundConfirmation`, `TestK8sHostileRevoke404`,
-  `FuzzK8sTokenRequestHostileAPI` (oracle `O5/revoke-404-unverified`),
+  `FuzzK8sTokenRequestHostileAPI` (oracles `O5/revoke-404-unverified` and
+  `O5/revoke-404-unconfirmed`),
   `TestRealK8sMinter_DeleteBoundSecret_Bare404_IsError`, `TestK8sRevoke_StatusHandling`,
   `TestK8sRevoke_NotFoundStatusIsIdempotent` (`internal/dynamic`),
   `TestDynamicSecrets_RevokeUnconfirmedIsNotRevokedAndRetryable` (`internal/core`).

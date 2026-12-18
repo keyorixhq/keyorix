@@ -578,23 +578,27 @@ func (m *realK8sMinter) deleteBoundSecret(ctx context.Context, namespace, name s
 
 // confirmNotFound reports whether a 404 answer to the bound-Secret DELETE came from
 // the real API server: either a GET of the same Secret also answers 404 with a
-// Kubernetes Status object whose reason is NotFound, or a GET /version on the same
-// host answers like an API server (the GET may be denied by RBAC, /version is public
-// information). Any other outcome, including a transport error, is "not confirmed";
-// the caller leaves the lease unrevoked. A Secret that the GET still finds is never
-// confirmed. A body can still be forged by a peer with a valid TLS identity that
-// answers all of these; this closes a proxy or wrong host, not a malicious API server.
+// Kubernetes Status object whose reason is NotFound, or, only when that GET is denied
+// (401/403: the caller may lack get on Secrets), a GET /version on the same host
+// answers like an API server (/version is public information). Any other outcome,
+// including a transport error or a GET 404 without the Status (which says the path is
+// not served by the API), is "not confirmed"; the caller leaves the lease unrevoked. A
+// Secret that the GET still finds is never confirmed. A body can still be forged by a
+// peer with a valid TLS identity that answers all of these; this closes a proxy or
+// wrong host, not a malicious API server.
 func (m *realK8sMinter) confirmNotFound(ctx context.Context, namespace, name string) bool {
 	secretURL := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s", m.host, pathSegment(namespace), pathSegment(name))
-	if status, body, ok := m.getBounded(ctx, secretURL); ok {
-		switch {
-		case status == http.StatusNotFound && isK8sNotFoundStatus(bytes.NewReader(body)):
-			return true
-		case isK8sSuccess(status):
-			return false // the Secret is still there
-		}
+	status, body, ok := m.getBounded(ctx, secretURL)
+	if !ok {
+		return false
 	}
-	status, body, ok := m.getBounded(ctx, m.host+"/version")
+	switch {
+	case status == http.StatusNotFound && isK8sNotFoundStatus(bytes.NewReader(body)):
+		return true
+	case status != http.StatusUnauthorized && status != http.StatusForbidden:
+		return false // the Secret is still there, or the answer is not the API's
+	}
+	status, body, ok = m.getBounded(ctx, m.host+"/version")
 	return ok && status == http.StatusOK && isK8sVersionInfo(body)
 }
 
