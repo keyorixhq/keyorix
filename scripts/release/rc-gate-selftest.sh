@@ -59,6 +59,7 @@ if [ "\$1" = --version ]; then [ "\$mode" = no-version ] && exit 3; echo "keyori
 cfg=\${KEYORIX_CONFIG_PATH:-}
 serve() {
     [ "\$mode" = dial-out ] && { sh -c 'exec 3<>/dev/tcp/192.0.2.1/9' 2>/dev/null || bash -c 'exec 3<>/dev/tcp/192.0.2.1/9' 2>/dev/null || true; }
+    [ "\$mode" = dial-name ] && { bash -c 'exec 3<>/dev/tcp/updates.example.com/443' 2>/dev/null || true; } # a phone-home by hostname
     port=\$(sed -n 's/.*port: "\([0-9]*\)".*/\1/p' "\$cfg")
     exec python3 -c 'import http.server,sys; http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), type("H", (http.server.BaseHTTPRequestHandler,), {"do_GET": lambda s: (s.send_response(200), s.end_headers()), "log_message": lambda *a: None})).serve_forever()' "\$port"
 }
@@ -571,6 +572,20 @@ for role in candidate-server candidate-cli candidate-airgap-server; do
 done
 check "--check-result --checksums refuses a drilled candidate binary whose hash is not the published one (server, CLI, air-gapped)" "$rc"
 
+# the recorded binary name is bound to the sign-off platform: an arm64 name with that file's own published hash is no sign-off
+rc=0
+for role in candidate-server candidate-cli candidate-airgap-server; do
+    # the release publishes the arm64 file under the very hash the amd64 binary has, so only the name can give it away
+    armname=$(awk -F'\t' -v r="$role" '$1 == "# binary" && $2 == r { n = $3 } END { sub(/_linux_amd64$/, "_linux_arm64", n); print n }' "$GREEN")
+    armsum=$(awk -F'\t' -v r="$role" '$1 == "# binary" && $2 == r { s = $4 } END { print s }' "$GREEN")
+    case $armname in *_linux_arm64) ;; *) echo "  fixture has no _linux_amd64 name for $role"; rc=1; continue ;; esac
+    { cat "$WORK/assets/$CAND/checksums.txt"; printf '%s  %s\n' "$armsum" "$armname"; } >"$WORK/arm-checksums.txt"
+    awk -F'\t' -v r="$role" -v n="$armname" -v c="$(sha256_of "$WORK/arm-checksums.txt")" 'BEGIN { OFS = "\t" } $1 == "# binary" && $2 == r { $3 = n } $1 == "# checksums-sha256" { $2 = c } { print }' "$GREEN" >"$WORK/arm-name.tsv"
+    chk --checksums "$WORK/arm-checksums.txt" "$WORK/arm-name.tsv" "$CAND" && { echo "  $role named as an arm64 binary accepted"; rc=1; }
+    grep -q "not bound to the sign-off platform" "$WORK/chk.err" || { echo "  refusal is not the name binding: $(head -n 1 "$WORK/chk.err")"; rc=1; }
+done
+check "--check-result --checksums refuses a candidate binary recorded under another platform's name (server, CLI, air-gapped)" "$rc"
+
 # 8e. cosign
 gate cosign-v2 STUB_COSIGN_VERSION=v2.5.2 -- "$CAND" "$PREV"
 rc=0
@@ -690,7 +705,8 @@ if [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null && command -v ip >
     [ "$GRC" -eq 0 ] || { echo "  exit $GRC: $(leg_detail airgap.server)"; rc=1; }
     leg_detail airgap.server | grep -q 'no outbound attempt' || rc=1
     leg_detail airgap.server | grep -q 'the witness works' || rc=1
-    check "airgap.server in a real loopback-only namespace: PASS, the control dial-out moves the counter, the server's run does not" "$rc"
+    leg_detail airgap.server | grep -q 'by address and by hostname' || rc=1
+    check "airgap.server in a real loopback-only namespace: PASS, the control dials (by address and by hostname) move the counter, the server's run does not" "$rc"
 
     airgap_mode dial-out
     gate netns-dial RC_GATE_AIRGAP_NETNS= -- "$CAND" "$PREV"
@@ -700,6 +716,18 @@ if [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null && command -v ip >
     [ "$(leg_status airgap.server)" = FAIL ] || rc=1
     leg_detail airgap.server | grep -q 'egress: the server tried to reach a non-loopback address' || { echo "  detail: $(leg_detail airgap.server)"; rc=1; }
     check "airgap.server in a real namespace FAILs a server that dials out while it boots (exit $GRC)" "$rc"
+
+    # a phone-home by hostname: with a loopback resolver on the host (systemd-resolved 127.0.0.53, dnsmasq) the
+    # lookup never leaves lo unless the probe replaces /etc/resolv.conf; on record: the host's own resolver
+    echo "  host resolver: $(grep '^nameserver' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
+    airgap_mode dial-name
+    gate netns-dial-name RC_GATE_AIRGAP_NETNS= -- "$CAND" "$PREV"
+    airgap_mode good
+    rc=0
+    [ "$GRC" -eq 1 ] || rc=1
+    [ "$(leg_status airgap.server)" = FAIL ] || rc=1
+    leg_detail airgap.server | grep -q 'egress: the server tried to reach a non-loopback address' || { echo "  detail: $(leg_detail airgap.server)"; rc=1; }
+    check "airgap.server in a real namespace FAILs a server that phones home by hostname, whatever resolver the host uses (exit $GRC)" "$rc"
 else
     echo "SKIP: 8g real network namespace cases (need Linux, unshare, ip, python3 and root or unprivileged user namespaces): run them on the e2e VM"
 fi

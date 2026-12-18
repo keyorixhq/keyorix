@@ -358,7 +358,7 @@ write_airgap_configs() {
 # airgap_probe BIN DIR: runs INSIDE the namespace (see airgap_leg). One line per step on stdout:
 # "ok<TAB>step<TAB>detail" or "bad<TAB>step<TAB>detail"; stops at the first bad one.
 airgap_probe() {
-  local bin=$1 dir=$2 port=${RC_GATE_AIRGAP_PORT:-18090} netns=1 n0="" n1="" n2="" i pid="" up=0 out
+  local bin=$1 dir=$2 port=${RC_GATE_AIRGAP_PORT:-18090} netns=1 n0="" n1="" n2="" nn="" hostns="" i pid="" up=0 out
   local dwell=5 # seconds the booted server is watched; shortened only when no egress is measured anyway
   if [ "${RC_GATE_AIRGAP_NETNS:-}" = none ]; then netns=0; dwell=${RC_GATE_AIRGAP_DWELL:-5}; fi
   say() { printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
@@ -379,14 +379,28 @@ airgap_probe() {
 
   if [ "$netns" = 1 ]; then
     ip link set lo up 2>"$dir/ip.err" || { say bad netns "cannot bring loopback up inside the namespace: $(head -n 1 "$dir/ip.err")"; return 1; }
+    # A dial by hostname first asks the host's resolver. A loopback one (systemd-resolved 127.0.0.53, dnsmasq,
+    # Go's 127.0.0.1:53 fallback) answers ECONNREFUSED on lo and the counter never moves, so a server that
+    # phones home by name would pass. Point /etc/resolv.conf at addresses with no route (the namespace has a
+    # private mount table) so that every lookup is a send the counter sees.
+    hostns=$(awk '$1 == "nameserver" { printf "%s%s", (n++ ? "," : ""), $2 }' /etc/resolv.conf 2>/dev/null || true)
+    printf 'nameserver 192.0.2.53\nnameserver 2001:db8::53\n' >"$dir/resolv.conf"
+    mount --bind "$dir/resolv.conf" /etc/resolv.conf 2>"$dir/mount.err" || { say bad netns "cannot bind-mount a resolver with no route over /etc/resolv.conf inside the namespace ($(head -n 1 "$dir/mount.err" | cut -c1-120)): a lookup by hostname would be invisible"; return 1; }
     n0=$(noroutes) || { say bad netns "cannot read the no-route counters (/proc/net/snmp)"; return 1; }
     bash -c 'exec 3<>/dev/tcp/192.0.2.1/9' 2>/dev/null || true
-    n1=$(noroutes)
-    if [ "$n1" -le "$n0" ]; then
+    n1=$(noroutes) || { say bad netns "cannot read the no-route counters after the control dial"; return 1; }
+    if ! [ "$n1" -gt "$n0" ]; then
       say bad netns "a deliberate dial-out to 192.0.2.1 did not move the no-route counter ($n0 -> $n1): this namespace cannot show egress, so a result from it would prove nothing"
       return 1
     fi
-    say ok netns "loopback only; a deliberate dial-out moved the no-route counter $n0 -> $n1 (the witness works)"
+    bash -c 'exec 3<>/dev/tcp/rc-gate-witness.invalid/9' 2>/dev/null || true
+    nn=$(noroutes) || { say bad netns "cannot read the no-route counters after the control dial by name"; return 1; }
+    if ! [ "$nn" -gt "$n1" ]; then
+      say bad netns "a dial by hostname did not move the no-route counter ($n1 -> $nn): DNS egress would be invisible, so a result from this namespace would prove nothing"
+      return 1
+    fi
+    say ok netns "loopback only; a deliberate dial-out by address and by hostname moved the no-route counter $n0 -> $n1 -> $nn (the witness works; the host's resolver, ${hostns:-none}, is replaced inside the namespace)"
+    n1=$nn
   else
     say ok netns "NOT ISOLATED (RC_GATE_AIRGAP_NETNS=none): egress is not measured; test hook only"
   fi
@@ -436,7 +450,7 @@ airgap_probe() {
   say ok starts "--version answers and /health returned 200 on loopback"
 
   if [ "$netns" = 1 ]; then
-    n2=$(noroutes)
+    n2=$(noroutes) || { say bad egress "cannot read the no-route counters after the server ran"; return 1; }
     if [ "$n2" -ne "$n1" ]; then
       say bad egress "the server tried to reach a non-loopback address: no-route counter $n1 -> $n2 while it started and ran"
       return 1
@@ -447,7 +461,8 @@ airgap_probe() {
 }
 
 # airgap_leg: the keyorix-server-airgap_<platform> binary of the candidate, run inside a loopback-only
-# network namespace (root: unshare -n; otherwise an unprivileged user namespace, unshare -Urn)
+# network namespace and a private mount table (root: unshare -nm; otherwise an unprivileged user namespace,
+# unshare -Urnm); the probe replaces /etc/resolv.conf in it so that a lookup by hostname is visible too
 airgap_leg() {
   local name=keyorix-server-airgap_$PLATFORM bin d logf rc=0 ok bad
   bin=$OUT/$CAND/$name
@@ -472,8 +487,8 @@ airgap_leg() {
       emit airgap.server FAIL "this host is $(uname -s), not Linux: the air-gapped server cannot be run in a network namespace here; run the gate on Linux"
       return
     fi
-    if ! have unshare || ! have ip; then
-      emit airgap.server FAIL "needs unshare (util-linux) and ip (iproute2) to give the server a network namespace with only loopback; install them and rerun"
+    if ! have unshare || ! have ip || ! have mount; then
+      emit airgap.server FAIL "needs unshare and mount (util-linux) and ip (iproute2) to give the server a network namespace with only loopback and a resolver with no route; install them and rerun"
       return
     fi
   fi
@@ -482,9 +497,9 @@ airgap_leg() {
   if [ "${RC_GATE_AIRGAP_NETNS:-}" = none ]; then
     bash "$SELF" --airgap-probe "$bin" "$d" >"$logf" 2>&1 || rc=$?
   elif [ "$(id -u)" = 0 ]; then
-    unshare -n bash "$SELF" --airgap-probe "$bin" "$d" >"$logf" 2>&1 || rc=$?
+    unshare -nm bash "$SELF" --airgap-probe "$bin" "$d" >"$logf" 2>&1 || rc=$?
   else
-    unshare -Urn bash "$SELF" --airgap-probe "$bin" "$d" >"$logf" 2>&1 || rc=$?
+    unshare -Urnm bash "$SELF" --airgap-probe "$bin" "$d" >"$logf" 2>&1 || rc=$?
   fi
   ok=$(awk -F'\t' '$1 == "ok" { printf "%s%s: %s", (n++ ? "; " : ""), $2, $3 }' "$logf")
   bad=$(awk -F'\t' '$1 == "bad" { print $2 ": " $3; exit }' "$logf")
@@ -602,7 +617,7 @@ SIGNOFF_PLATFORM=linux_amd64
 
 # check_result FILE [CANDIDATE]: 0 only for a complete TSV with no FAIL (and no SKIP unless allowed)
 check_result() {
-  local f=$1 want=${2:-} leg st bad=0 head hooks sum plat commit wt role name rsum pub
+  local f=$1 want=${2:-} leg st bad=0 head hooks sum plat commit wt role name wname rsum pub
   [ -r "$f" ] || { log "rc-gate: cannot read $f"; return 1; }
   head=$(head -n 1 "$f")
   case $head in "# rc-gate"*) ;; *) log "rc-gate: $f is not an rc-gate result (first line: ${head:-empty})"; return 1 ;; esac
@@ -661,6 +676,15 @@ check_result() {
     fi
     if [ -n "$CHECKSUMS_FILE" ] && [ "${role#candidate-}" != "$role" ]; then
       name=$(awk -F'\t' -v r="$role" '$1 == "# binary" && $2 == r { n = $3 } END { print n }' "$f")
+      case $role in
+        candidate-server) wname=keyorix-server_$SIGNOFF_PLATFORM ;;
+        candidate-cli) wname=keyorix_$SIGNOFF_PLATFORM ;;
+        *) wname=keyorix-server-airgap_$SIGNOFF_PLATFORM ;;
+      esac
+      if [ "$name" != "$wname" ]; then
+        log "rc-gate: $f records '$name' for the drilled binary '$role', not $wname: the binary name is not bound to the sign-off platform"
+        return 1
+      fi
       pub=$(awk -v n="$name" '$2 == n { print $1 }' "$CHECKSUMS_FILE")
       if [ "$pub" != "$rsum" ]; then
         log "rc-gate: $f drilled $role ($name) with SHA-256 $rsum, but $CHECKSUMS_FILE publishes '${pub:-no such file}' for it"
