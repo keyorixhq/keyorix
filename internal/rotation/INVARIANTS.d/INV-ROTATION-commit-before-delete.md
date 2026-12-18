@@ -11,7 +11,11 @@
   Guard: `internal/rotation` `TestAWSIAMCommitOrder_NoDeleteBeforeCommit` (a delete-order oracle over
   every scenario, plus `TestAWSIAMCommitOrder_OracleFlagsPlantedMutants`, which proves the oracle
   goes red on a delete-before-commit log) and `TestAWSIAMCommit_*`; `internal/core`
-  `TestCommitRotation_*`. **Not covered**: the gcp-service-account and azure-app executors still
-  delete before the caller stores (UNGUARDED, TODO-ISSUE, see ROT-COMMIT-1 LEFTOVERS); the fakes
+  `TestCommitRotation_*`; class guard: `internal/rotation` `TestCommitAwareGeneratorRatchet` fails
+  when a registered generate-upstream backend is not a `CommitAwareGenerator` and is not listed in
+  `legacyDeleteBeforeStore`, and when a listed backend already is one, so the list only shrinks
+  (`TestCommitAwareGeneratorRatchet_GoesRed` proves it goes red). **Not covered**: the
+  gcp-service-account and azure-app executors still delete before the caller stores (listed in
+  `legacyDeleteBeforeStore`, tracked by #5617); the fakes
   assert the SDK call sequence, not real IAM behaviour; a process crash between the commit and the
   prior delete leaves the prior key live and is not modelled.

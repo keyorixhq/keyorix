@@ -272,7 +272,7 @@ func iamOracles(h *hostile.Harness, log []iamCall, callErr error) {
 				}
 			}
 			if !named && lastList != nil && lastList.Status == 200 && lastList.Complete && !lastList.NoResponse && lastList.Redirect == 0 && !lastList.Followed {
-				// The SDK accepted a body cut after a whole ListAccessKeysResult (only the
+				// The executor acted on a body cut after a whole ListAccessKeysResult (only the
 				// ResponseMetadata/closing tags are missing), which the strict decoder refuses.
 				// Every key the executor deletes was delivered intact, so this is tagged apart
 				// from the real breaches (HK-IAM-LIST-TRUNCATED-TAIL).
@@ -316,11 +316,11 @@ var iamKnown = []hostile.Known{{
 	// list (route 0) answered 202 once with the whole valid body.
 	Repro: hostile.Program{Route: 0, Occ: 0, Status: 3},
 }, {
-	// HARDENING, TODO-ISSUE: the AWS SDK accepts a ListAccessKeys reply whose body is cut after
+	// HARDENING, TODO-ISSUE: the executor accepts a ListAccessKeys reply whose body is cut after
 	// the whole ListAccessKeysResult (31/32 of it kept: only the ResponseMetadata trailer and the
-	// closing tag are lost) and the executor goes on to delete keys named in it. Not caused by
-	// ROT-COMMIT-1 (the same program fails on main). Third-party behaviour; every deleted key was
-	// delivered intact, so this is quarantined, not fixed here.
+	// closing tag are lost) and goes on to delete keys named in it. Not caused by ROT-COMMIT-1
+	// (the same program fails on main); every deleted key was delivered intact, so this is
+	// quarantined, not fixed here.
 	ID:     "HK-IAM-LIST-TRUNCATED-TAIL",
 	Class:  "HARDENING (new, TODO-ISSUE)",
 	Prefix: iamTruncTailTag,
