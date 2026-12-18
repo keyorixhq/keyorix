@@ -55,6 +55,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,8 +86,7 @@ func classifyVerifyErr(err error) string {
 	if err == nil {
 		return verdictOK
 	}
-	var mm *pkcs7.MessageDigestMismatchError
-	if errors.As(err, &mm) {
+	if _, ok := errors.AsType[*pkcs7.MessageDigestMismatchError](err); ok {
 		return verdictDigest
 	}
 	msg := err.Error()
@@ -191,6 +191,7 @@ func seedECDSASigner(tb testing.TB, label string, curve elliptic.Curve) *seedSig
 	if err != nil {
 		tb.Fatalf("seedECDSASigner: %q: %v", label, err)
 	}
+	d := new(big.Int).SetBytes(scalar) // the private scalar, as validated by ParseRawPrivateKey
 	var ec ecdh.Curve
 	switch curve {
 	case elliptic.P256():
@@ -224,7 +225,7 @@ func seedECDSASigner(tb testing.TB, label string, curve elliptic.Curve) *seedSig
 			if r.Sign() == 0 {
 				continue
 			}
-			s := new(big.Int).Mul(r, key.D)
+			s := new(big.Int).Mul(r, d)
 			s.Add(s, z)
 			s.Mul(s, new(big.Int).ModInverse(k, n))
 			s.Mod(s, n)
@@ -776,14 +777,7 @@ func sameCerts(got, want []*x509.Certificate) bool {
 		if g == nil {
 			continue
 		}
-		found := false
-		for _, w := range want {
-			if g.Equal(w) {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(want, g.Equal) {
 			return false
 		}
 	}
