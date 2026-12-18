@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,11 +31,14 @@ type TargetResult struct {
 	// were consulted (kept for debugging a REFUSED target).
 	Verdict string `json:"verdict"`
 	Raw     string `json:"raw_verdict,omitempty"`
-	// FloorNs is the detectable-effect figure the verdict is stated against.
-	FloorNs        float64  `json:"detectable_effect_ns"`
-	FloorUncropped float64  `json:"detectable_effect_uncropped_ns"`
-	Claim          string   `json:"claim"`
-	Notes          []string `json:"notes,omitempty"`
+	// FloorNs is the bound a negative verdict is stated against (see Floor), taken on
+	// the whole sample. FloorBestCropNs is the smaller best-case bound at the
+	// FloorBestCrop percentile crop.
+	FloorNs         float64  `json:"detectable_effect_ns"`
+	FloorBestCropNs float64  `json:"detectable_effect_best_crop_ns"`
+	FloorBestCrop   float64  `json:"detectable_effect_best_crop_percentile"`
+	Claim           string   `json:"claim"`
+	Notes           []string `json:"notes,omitempty"`
 
 	OutcomesA map[int]int `json:"outcomes_a,omitempty"`
 	OutcomesB map[int]int `json:"outcomes_b,omitempty"`
@@ -84,6 +89,14 @@ func Run(controls, targets []Target, cfg Config, params map[string]any, log io.W
 	say("timingcheck: %d controls (run before and after), %d targets", len(active), len(targets))
 
 	var failures []string
+	// A surface with no NULL or no POSITIVE control cannot be trusted: fail closed.
+	for _, s := range slices.Sorted(maps.Keys(surfaces)) {
+		for _, kind := range []string{KindControlNull, KindControlPositive} {
+			if !slices.ContainsFunc(active, func(c Target) bool { return c.Surface == s && c.Kind == kind }) {
+				failures = append(failures, fmt.Sprintf("surface %s: no %s configured", s, kind))
+			}
+		}
+	}
 	runControls := func(phase string) {
 		for _, c := range active {
 			say("control %s (%s)", c.Name, phase)
@@ -176,7 +189,7 @@ func measureOne(t Target, cfg Config, log io.Writer) TargetResult {
 	an := Analyze(s.A, s.B, cfg.Crops)
 	res.Analysis = &an
 	res.Verdict = Classify(an, cfg)
-	res.FloorNs, res.FloorUncropped = Floor(an)
+	res.FloorNs, res.FloorBestCropNs, res.FloorBestCrop = Floor(an, cfg)
 	if t.Kind == KindTarget {
 		null := SplitNull(s.A, cfg, s.Seed)
 		pass := Classify(null, cfg) == VerdictNone
@@ -196,8 +209,11 @@ func claim(res TargetResult, an Analysis) string {
 		return fmt.Sprintf("a difference of %+.1f ns shows at the %.4g%% crop (t=%.1f, MW z=%.1f) but does not meet the leak rule: repeat the run",
 			m.EffectNs, m.Crop, m.WelchT, m.MannWhitneyZ)
 	}
-	return fmt.Sprintf("no constant shift above %.1f ns (%.1f ns uncropped; 80%% power, alpha 0.05) with %d samples per class on this machine; observed %+.1f ns, t=%.1f at the %.4g%% crop",
-		res.FloorNs, res.FloorUncropped, res.NPerClass, m.EffectNs, m.WelchT, m.Crop)
+	// State the bound and the observed effect on the same sample (the whole one), not at
+	// the max-|t| crop.
+	at, _ := uncroppedStat(an)
+	return fmt.Sprintf("no constant shift above %.1f ns (80%% power at the verdict threshold) with %d samples per class on this machine; uncropped: observed %+.1f ns (95%% CI +-%.1f), t=%.1f; best case %.1f ns at the %.4g%% crop, valid only if trimming does not attenuate the leak",
+		res.FloorNs, res.NPerClass, at.EffectNs, at.CI95Ns, at.WelchT, res.FloorBestCropNs, res.FloorBestCrop)
 }
 
 // WriteJSON writes the report, indented, to path.

@@ -24,8 +24,10 @@ Statistics per target (all in the JSON):
   |t| drives the verdict.
 - The effect in ns (class A minus class B), its 95% confidence half-width, a
   per-class percentile table, and the **detectable effect**: the smallest constant
-  shift the sample could have shown with 80% power at alpha 0.05, at the best crop and
-  uncropped.
+  shift the verdict rule would flag with 80% power, `(4.5 + 0.84) * SE` on the whole
+  sample (the rule fires at |t| >= 4.5, not at the 1.96 of a plain 5% test), and never
+  below the observed |effect| plus its 95% CI. A smaller best-case figure at the best
+  trimmed crop is reported next to it; it only holds if trimming does not cut the leak.
 - Verdict: `leak_detected` when |t| >= 10 **and** |z| >= 4.5 with the same sign;
   `inconclusive` when |t| or |z| >= 4.5 only; else `no_leak_detected`.
 
@@ -146,8 +148,11 @@ machine"**, never "constant time".
   (`detectable_effect_ns`) and must be quoted with every negative result.
 - It assumes independent samples, which loopback timing only approximates. The
   statistics also see a leak that shifts the whole distribution; a leak that only
-  affects a rare path shows in `detectable_effect_uncropped_ns` and the upper
-  quantiles, with much less power.
+  affects a rare path shows in the upper quantiles, with much less power;
+  `detectable_effect_best_crop_ns` is a best case for noise made of rare tail spikes.
+- The HTTP positive control (a 50 microsecond busy-wait) only proves sensitivity to
+  about that size. Each target's `detectable_effect_ns` is the honest figure for the
+  effects of interest, which are far smaller.
 - Loopback is not the network. A remote attacker sees the effect plus jitter that is
   orders of magnitude larger, and averages over many requests; remote measurement is a
   different, noisier attack model and these results do not transfer to it either way.
@@ -160,6 +165,11 @@ machine"**, never "constant time".
   a split-null before believing it.
 - The HTTP targets trust `127.0.0.1` as a proxy and rotate `X-Forwarded-For` so the
   per-IP rate limits never shape one class. The header parsing is in both classes' path.
+- The login-existence targets run with per-account lockout enabled and an unreachable
+  `MaxAttempts` (production enables lockout by default), so a wrong password for an
+  existing user runs the failed-attempt counting write transaction, as it does on a
+  server, and never trips the lock. Without it class A would skip that write and the
+  target would measure a configuration no server runs.
 - The bcrypt targets run at `bcrypt.MinCost`; the equal-work property (dummy hash at the
   same cost) does not depend on the cost, but absolute timings do.
 - The SQLite used by the HTTP and password targets is in-memory: storage latency on a

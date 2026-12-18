@@ -245,7 +245,9 @@ func httpTargets(n int, tb testing.TB) []Target {
 					if c == ClassA {
 						return f.login("timingadmin", "wrong-"+randLike("0123456789abcdef0123"))
 					}
-					return f.login("nouser-"+randLike("0123456789abcdef0123"), "wrong-"+randLike("0123456789abcdef0123"))
+					// "nouser-"+4 random chars is 11 chars, the length of "timingadmin": the
+					// request body size must not differ by class.
+					return f.login("nouser-"+randLike("0123"), "wrong-"+randLike("0123456789abcdef0123"))
 				}
 			}, tb),
 	}

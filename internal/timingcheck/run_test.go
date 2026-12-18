@@ -35,11 +35,11 @@ func TestTimingCheck(t *testing.T) {
 	// region; that I/O is noise (and megabytes of output). The harness's own progress
 	// goes to os.Stderr directly, not through this logger.
 	log.SetOutput(io.Discard)
-	nIn := envInt("TIMING_N_INPROC", 1_000_000)
-	nHTTP := envInt("TIMING_N_HTTP", 200_000)
-	nPw := envInt("TIMING_N_PASSWORD", 20_000)
-	cfg := Config{Warmup: envInt("TIMING_WARMUP", 2000)}
-	if s := envInt("TIMING_SEED", 0); s != 0 {
+	nIn := envInt(t, "TIMING_N_INPROC", 1_000_000)
+	nHTTP := envInt(t, "TIMING_N_HTTP", 200_000)
+	nPw := envInt(t, "TIMING_N_PASSWORD", 20_000)
+	cfg := Config{Warmup: envInt(t, "TIMING_WARMUP", 2000)}
+	if s := envInt(t, "TIMING_SEED", 0); s != 0 {
 		cfg.Seed = [2]uint64{uint64(s), uint64(s) * 0x9e3779b97f4a7c15}
 	}
 	sel := regexp.MustCompile(os.Getenv("TIMING_TARGETS"))
@@ -73,11 +73,17 @@ func TestTimingCheck(t *testing.T) {
 	t.Logf("wrote %s", out)
 }
 
-func envInt(name string, def int) int {
-	if v := os.Getenv(name); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
+// envInt reads a decimal integer env value; an unparsable value is fatal, not silently
+// replaced by the default (a bad TIMING_SEED would otherwise give an unreproducible run).
+func envInt(t *testing.T, name string, def int) int {
+	t.Helper()
+	v := os.Getenv(name)
+	if v == "" {
+		return def
 	}
-	return def
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		t.Fatalf("%s=%q: not a decimal integer", name, v)
+	}
+	return n
 }

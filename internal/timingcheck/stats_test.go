@@ -6,7 +6,7 @@ package timingcheck
 
 import (
 	"math"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PRNG for reproducible synthetic samples, never used for secrets
 	"testing"
 )
 
@@ -274,6 +274,64 @@ func TestRun_ControlsAreMeasuredBeforeAndAfter(t *testing.T) {
 	}
 	if len(r.Controls) != 4 || len(r.Targets) != 1 {
 		t.Fatalf("report shape: %d controls, %d targets", len(r.Controls), len(r.Targets))
+	}
+}
+
+func TestRun_SurfaceWithoutControlsFailsClosed(t *testing.T) {
+	mk := func(name, kind string) Target {
+		return Target{Name: name, Surface: SurfaceInProc, Kind: kind, N: 4, Batch: 1,
+			New: func() (Instance, func(), error) { return fakeInstance{}, nil, nil }}
+	}
+	r := Run([]Target{mk("null", KindControlNull)}, []Target{mk("t1", KindTarget)}, Config{}, nil, nil)
+	if r.ControlsOK {
+		t.Fatal("a surface with no POSITIVE control must not pass the controls gate")
+	}
+	if len(r.Targets) != 1 || r.Targets[0].Verdict != VerdictRefused {
+		t.Fatalf("verdict must be withheld, got %+v", r.Targets)
+	}
+}
+
+// TestFloor_ShiftAtReportedFloorIsFlaggedAt80Percent: the reported floor is the shift
+// the verdict rule (|t| >= TWeak) detects with 80% power, so planting exactly that shift
+// must be flagged in about 80% of runs, not the ~4% a 1.96-based figure gave.
+func TestFloor_ShiftAtReportedFloorIsFlaggedAt80Percent(t *testing.T) {
+	const runs, n = 200, 5000
+	flagged := 0
+	for seed := range uint64(runs) {
+		rng := rand.New(rand.NewPCG(seed, 77))
+		a := normalSample(rng, n, 1000, 50)
+		b := normalSample(rng, n, 1000, 50)
+		floor, _, _ := Floor(Analyze(a, b, nil), Config{})
+		if floor <= 0 {
+			t.Fatal("no floor")
+		}
+		for i := range a {
+			a[i] += floor
+		}
+		if Classify(Analyze(a, b, nil), Config{}) != VerdictNone {
+			flagged++
+		}
+	}
+	t.Logf("shift == reported floor flagged in %d/%d runs", flagged, runs)
+	if flagged*100 < 70*runs {
+		t.Fatalf("a shift equal to the reported floor was flagged in %d/%d runs, want >= 70%%: the floor claims more than the rule detects", flagged, runs)
+	}
+}
+
+func TestClaim_BoundNeverBelowObservedEffectPlusCI(t *testing.T) {
+	// A real +30 shift that stays below the weak threshold must not be reported as
+	// "no shift above a smaller number".
+	rng := rand.New(rand.NewPCG(5, 6))
+	a := normalSample(rng, 2000, 1030, 100)
+	b := normalSample(rng, 2000, 1000, 100)
+	an := Analyze(a, b, nil)
+	floor, _, _ := Floor(an, Config{})
+	at, ok := uncroppedStat(an)
+	if !ok {
+		t.Fatal("no uncropped crop")
+	}
+	if want := math.Abs(at.EffectNs) + at.CI95Ns; floor < want {
+		t.Fatalf("bound %.1f below |effect|+CI95 = %.1f on the same sample", floor, want)
 	}
 }
 

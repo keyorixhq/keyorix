@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/recoverykey"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
@@ -225,7 +227,17 @@ func newCore(tb testing.TB) *core.KeyorixCore {
 		"ON users (LOWER(email)) WHERE deleted_at IS NULL AND email <> ''").Error; err != nil {
 		tb.Fatalf("index: %v", err)
 	}
-	return core.NewKeyorixCore(store.NewLocalStorage(db))
+	c := core.NewKeyorixCore(store.NewLocalStorage(db))
+	// Production enables per-account lockout (server/wire_login_security.go), so a wrong
+	// password for an existing user also runs the failed-attempt counting transaction
+	// (recordFailedLogin). NewKeyorixCore leaves it off; turn it on with a MaxAttempts
+	// no run can reach, so class A keeps taking that path and never trips the lock
+	// (a locked account would short-circuit to the dummy hash and hide the write).
+	c.SetLoginLockoutPolicy(core.LoginLockoutPolicy{
+		Enabled: true, MaxAttempts: math.MaxInt32, Window: 24 * time.Hour,
+		BaseCooldown: time.Minute, MaxCooldown: time.Hour,
+	})
+	return c
 }
 
 // seedUser bootstraps the system (admin user) and returns the core.
@@ -261,6 +273,43 @@ func (p *passwordInstance) Do() int {
 		return 0
 	}
 	return 1
+}
+
+// TestPasswordTarget_RunsProductionLockoutCounting proves class A takes the production
+// failed-login path (counting transaction) and never trips the lock, so the target
+// measures the configuration a server runs. It needs no TIMING_CHECK.
+func TestPasswordTarget_RunsProductionLockoutCounting(t *testing.T) {
+	if err := i18n.InitializeForTesting(); err != nil {
+		t.Fatalf("i18n: %v", err)
+	}
+	inst, cleanup, err := passwordTarget(t, 10).New()
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	const attempts = 50
+	for range attempts {
+		inst.Prepare(ClassA)
+		if got := inst.Do(); got != 0 {
+			t.Fatalf("wrong password was accepted (outcome %d)", got)
+		}
+	}
+	pi, ok := inst.(*passwordInstance)
+	if !ok {
+		t.Fatalf("unexpected instance type %T", inst)
+	}
+	u, err := pi.c.Storage().GetUserByUsername(context.Background(), "timingadmin")
+	if err != nil {
+		t.Fatalf("GetUserByUsername: %v", err)
+	}
+	if u.FailedLoginAttempts != attempts {
+		t.Errorf("FailedLoginAttempts = %d, want %d: class A did not run the production lockout counting", u.FailedLoginAttempts, attempts)
+	}
+	if u.LoginLockedUntil != nil {
+		t.Errorf("LoginLockedUntil = %v, want nil: the lock tripped and class A would measure the locked path", u.LoginLockedUntil)
+	}
 }
 
 func passwordTarget(tb testing.TB, n int) Target {

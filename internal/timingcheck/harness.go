@@ -210,26 +210,57 @@ func Classify(an Analysis, cfg Config) string {
 	return VerdictNone
 }
 
-// Floor is the smallest detectable-effect figure over the crops: the smallest A-B
-// difference (ns) the sample could have shown with 80% power at alpha 0.05, assuming
-// independent samples. A leak that shifts the whole distribution by a roughly constant
-// amount is seen equally at every crop, so the best (lowest) crop states how small a
-// shift would have shown; FloorUncropped is the same figure without cropping, for a
-// reader who also cares about leaks that live in the tail. It is the number a negative
-// result is stated against.
-func Floor(an Analysis) (best, uncropped float64) {
-	for i, c := range an.Crops {
-		if c.FloorNs <= 0 {
-			continue
-		}
-		if best == 0 || c.FloorNs < best {
-			best = c.FloorNs
-		}
-		if c.Crop == 100 || (i == 0 && uncropped == 0) {
-			uncropped = c.FloorNs
+// power80 is the one-sided normal quantile for 80% power.
+const power80 = 0.84
+
+// cropFloor is the bound a negative result states at one crop: the larger of
+//   - the smallest constant A-B shift the verdict rule would flag with 80% power,
+//     (TWeak+0.84)*SE: the rule flags at |t| >= TWeak, not at the 1.96 of a plain
+//     two-sided test, so a shift smaller than this is missed most of the time; and
+//   - the observed |effect| plus its 95% CI half-width, so the bound is never below
+//     what the same crop actually measured.
+//
+// It assumes independent samples (the Welch standard error). Zero when SE is unknown.
+func cropFloor(c CropStat, weak float64) float64 {
+	if c.SEns <= 0 {
+		return 0
+	}
+	return max((weak+power80)*c.SEns, math.Abs(c.EffectNs)+c.CI95Ns)
+}
+
+// uncroppedStat is the crop that keeps the whole sample (100), or the first crop when
+// the caller's list has none.
+func uncroppedStat(an Analysis) (CropStat, bool) {
+	for _, c := range an.Crops {
+		if c.Crop == 100 {
+			return c, true
 		}
 	}
-	return best, uncropped
+	if len(an.Crops) > 0 {
+		return an.Crops[0], true
+	}
+	return CropStat{}, false
+}
+
+// Floor is the number a negative result is stated against: uncropped is the bound at
+// the crop that keeps the whole sample (see cropFloor). That is the figure that holds
+// for a constant shift: a trimmed crop cuts part of a shifted class out of the kept
+// range, so its effect is attenuated and its bound optimistic (a shift equal to the
+// best cropped bound was flagged in only ~60% of simulated runs). bestCropped is the
+// smallest bound over all crops, at bestCrop percent: it only holds if the crop does
+// not attenuate the leak (noise made of rare tail spikes), so quote it as a best case.
+func Floor(an Analysis, cfg Config) (uncropped, bestCropped, bestCrop float64) {
+	_, weak := cfg.thresholds()
+	if c, ok := uncroppedStat(an); ok {
+		uncropped = cropFloor(c, weak)
+	}
+	for _, c := range an.Crops {
+		f := cropFloor(c, weak)
+		if f > 0 && (bestCropped == 0 || f < bestCropped) {
+			bestCropped, bestCrop = f, c.Crop
+		}
+	}
+	return uncropped, bestCropped, bestCrop
 }
 
 // SplitNull is the per-target NULL control: the class A samples shuffled and cut into

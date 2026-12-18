@@ -30,10 +30,9 @@ type CropStat struct {
 	MannWhitneyZ float64 `json:"mann_whitney_z"`
 	EffectNs     float64 `json:"effect_ns"`
 	// SEns is the standard error of EffectNs under the independence assumption of the
-	// Welch test; CI95Ns and DetectableNs derive from it.
-	SEns    float64 `json:"se_ns"`
-	CI95Ns  float64 `json:"ci95_halfwidth_ns"`
-	FloorNs float64 `json:"detectable_effect_ns"`
+	// Welch test; CI95Ns and the detectable-effect figure (see Floor) derive from it.
+	SEns   float64 `json:"se_ns"`
+	CI95Ns float64 `json:"ci95_halfwidth_ns"`
 }
 
 // Quantile is one row of the per-class percentile table.
@@ -194,7 +193,6 @@ func cropStat(crop, thr, centre, na, nb, sa, sb, qa, qb, rankSumA, tieTerm float
 		cs.WelchT = cs.EffectNs / cs.SEns
 	}
 	cs.CI95Ns = 1.96 * cs.SEns
-	cs.FloorNs = (1.96 + 0.84) * cs.SEns // 80% power at alpha 0.05 (two-sided)
 
 	nTot := na + nb
 	u := rankSumA - na*(na+1)/2
