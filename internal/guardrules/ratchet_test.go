@@ -92,18 +92,18 @@ func TestBoundRatchet(t *testing.T) {
 	}
 	checked := 0
 	for _, bb := range baseBounds {
-		m := RatchetMove{Bound: bb, Waivers: waivers, At: Removed}
-		m.Base = valueAt(t, root, base, bb)
+		row := RatchetRow{Base: bb, BaseVal: valueAt(t, root, base, bb), Waivers: waivers}
 		if curIDs[bb.ID] {
 			for _, cb := range cur {
 				if cb.ID == bb.ID {
-					m.Bound = cb
-					m.At = valueAt(t, root, "", cb)
+					row.Cur = &cb
+					row.CurVal = valueAt(t, root, "", cb)
+					row.BaseRowNow = valueAt(t, root, "", bb)
 				}
 			}
 		}
 		checked++
-		for _, f := range RatchetFindings(m) {
+		for _, f := range RatchetCompare(row) {
 			g.Error(f)
 		}
 	}
@@ -173,6 +173,42 @@ func TestBoundRatchet_Calibration(t *testing.T) {
 		Mutant("waiver for another base", mv(ceil, 50, 60, w("MAX", 40, 60)...), "MAX"),
 		Mutant("waiver for a smaller raise", mv(ceil, 50, 60, w("MAX", 50, 55)...), "MAX"),
 	)
+	calibrateRatchetCompare(t)
+}
+
+// calibrateRatchetCompare (run by TestBoundRatchet_Calibration, the calibration the
+// guard-mutants row names): the loop that joins the base row with the
+// row at HEAD judges by the BASE row: flipping a direction or retargeting a row
+// is a weakening, and the original constant is still checked (mutant harness).
+func calibrateRatchetCompare(t *testing.T) {
+	pat := func(s string) *regexp.Regexp { return regexp.MustCompile(s) }
+	flr := Bound{ID: "MIN", Dir: Floor, File: "a.go", Pattern: pat(`min=(\d+)`)}
+	flipped := Bound{ID: "MIN", Dir: Ceiling, File: "a.go", Pattern: pat(`min=(\d+)`)}
+	moved := Bound{ID: "MIN", Dir: Floor, File: "b.go", Pattern: pat(`min=(\d+)`)}
+	repat := Bound{ID: "MIN", Dir: Floor, File: "a.go", Pattern: pat(`other=(\d+)`)}
+	same := flr
+	w := func(from, to int) []Waiver {
+		return []Waiver{{ID: "MIN", From: from, To: to, PR: "#1", Why: "x"}}
+	}
+	row := func(cur *Bound, baseVal, curVal, baseRowNow int, ws []Waiver) RatchetRow {
+		return RatchetRow{Base: flr, BaseVal: baseVal, Cur: cur, CurVal: curVal, BaseRowNow: baseRowNow, Waivers: ws}
+	}
+	Calibrate(t, RatchetCompare,
+		Clean("unchanged row and value", row(&same, 1, 1, 1, nil)),
+		Clean("floor raised", row(&same, 1, 2, 2, nil)),
+		Clean("row retargeted, original unchanged", row(&moved, 5, 9, 5, nil)),
+		Clean("row retargeted, original raised", row(&repat, 5, 9, 6, nil)),
+		Clean("direction flipped with its waiver", row(&flipped, 1, 0, 0, w(1, 0))),
+		Mutant("floor lowered", row(&same, 1, 0, 0, nil), "MIN"),
+		Mutant("direction flipped floor->ceiling and lowered", row(&flipped, 1, 0, 0, nil), "direction changed floor -> ceiling"),
+		Mutant("direction flipped, value kept", row(&flipped, 1, 1, 1, nil), "direction changed"),
+		Mutant("direction flipped and lowered is still a floor fall", row(&flipped, 1, 0, 0, nil), "1 -> 0"),
+		Mutant("row retargeted to a higher constant while the original fell", row(&moved, 5, 9, 3, nil), "5 -> 3"),
+		Mutant("row retargeted by pattern while the original fell", row(&repat, 5, 9, 3, nil), "5 -> 3"),
+		Mutant("row retargeted and the original is gone", row(&moved, 5, 9, Removed, nil), "5 -> removed"),
+		Mutant("row deleted", row(nil, 5, Removed, Removed, nil), "5 -> removed"),
+		Mutant("waiver for another move", row(&flipped, 1, 0, 0, w(1, 5)), "MIN"),
+	)
 }
 
 // TestBoundRatchet_ParseCalibration: the registry and waiver parsers refuse the
@@ -204,6 +240,7 @@ func TestBoundRatchet_ParseCalibration(t *testing.T) {
 		Mutant("no reason", "A\t50\t60\t#12\t \n", "reason"),
 		Mutant("no PR", "A\t50\t60\t12\treason\n", "pr must be"),
 		Mutant("non-numeric to", "A\t50\tlots\t#12\treason\n", "to"),
+		Mutant("negative from", "A\t-5\t60\t#12\treason\n", "from"),
 	)
 	var b Bound
 	b.Pattern = regexp.MustCompile(`x=(\d+)`)

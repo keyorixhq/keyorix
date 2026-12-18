@@ -120,6 +120,9 @@ func ParseWaiver(name string, data []byte) (Waiver, error) {
 	if err != nil {
 		return Waiver{}, fmt.Errorf("%s: from %q is not an integer", name, f[1])
 	}
+	if from < 0 {
+		return Waiver{}, fmt.Errorf("%s: from %q must be a non-negative integer", name, f[1])
+	}
 	to := Removed
 	if f[2] != "removed" {
 		if to, err = strconv.Atoi(f[2]); err != nil || to < 0 {
@@ -194,6 +197,60 @@ func RatchetFindings(m RatchetMove) []string {
 	return []string{fmt.Sprintf("%s (%s in %s) moved the unsafe way: %s -> %s. Restore the value, or add %s/%s.%d-%s.tsv "+
 		"(id, from, to, #PR, reason) so a reviewer sees the weakening",
 		m.Bound.ID, m.Bound.Dir, m.Bound.File, fmtBound(m.Base), fmtBound(m.At), RatchetWaiversDir, m.Bound.ID, m.Base, fmtBound(m.At))}
+}
+
+// RatchetRow is one base registry row joined with what the working tree says.
+// Cur is the row with the same id now (nil: the row was deleted). BaseRowNow is
+// the BASE row's own file and pattern evaluated in the working tree (Removed
+// when it no longer matches exactly once), so a retargeted row cannot hide a
+// constant that fell.
+type RatchetRow struct {
+	Base               Bound
+	BaseVal            int
+	Cur                *Bound
+	CurVal, BaseRowNow int
+	Waivers            []Waiver
+}
+
+// RatchetCompare judges one bound by its BASE row, never the row at HEAD: the
+// direction, file and pattern of the registry are part of the bound, so editing
+// them is itself a weakening. It reports a finding when
+//   - the value moved the unsafe way under the base direction (reading the base
+//     row's constant when the row was retargeted, else the current value);
+//   - the direction changed (floor <-> ceiling);
+//   - the row was retargeted and the original constant no longer matches exactly
+//     once (it is then judged as removed).
+//
+// A waiver naming the id, the base value and the value now covers the value move
+// and the row edit together.
+func RatchetCompare(r RatchetRow) []string {
+	at := Removed
+	retargeted := false
+	dirChanged := false
+	if r.Cur != nil {
+		retargeted = r.Cur.File != r.Base.File || r.Cur.Pattern.String() != r.Base.Pattern.String()
+		dirChanged = r.Cur.Dir != r.Base.Dir
+		at = r.CurVal
+		if retargeted {
+			at = r.BaseRowNow
+		}
+	}
+	out := RatchetFindings(RatchetMove{Bound: r.Base, Base: r.BaseVal, At: at, Waivers: r.Waivers})
+	if dirChanged && !waived(r.Waivers, r.Base.ID, r.BaseVal, at) {
+		out = append(out, fmt.Sprintf("%s: direction changed %s -> %s in %s. Restore the row, or add %s/%s.%d-%s.tsv "+
+			"(id, from, to, #PR, reason) so a reviewer sees the weakening",
+			r.Base.ID, r.Base.Dir, r.Cur.Dir, RatchetBoundsFile, RatchetWaiversDir, r.Base.ID, r.BaseVal, fmtBound(at)))
+	}
+	return out
+}
+
+func waived(ws []Waiver, id string, from, to int) bool {
+	for _, w := range ws {
+		if w.ID == id && w.From == from && w.To == to {
+			return true
+		}
+	}
+	return false
 }
 
 func fmtBound(v int) string {

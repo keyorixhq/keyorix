@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -15,7 +14,36 @@ import (
 
 const mutantsDir = "docs/guard-mutants.d"
 
-var calibrateCall = regexp.MustCompile(`\b(guardrules\.)?Calibrate\(`)
+// callsCalibrate reports whether the source of a test function contains a real
+// call to Calibrate (bare or guardrules.Calibrate); a mention in a comment or a
+// string does not count.
+func callsCalibrate(funcSrc string) bool {
+	file, err := parser.ParseFile(token.NewFileSet(), "", "package p\n"+funcSrc, 0)
+	if err != nil {
+		return false
+	}
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		switch fn := call.Fun.(type) {
+		case *ast.Ident:
+			found = found || fn.Name == "Calibrate"
+		case *ast.SelectorExpr:
+			if x, ok := fn.X.(*ast.Ident); ok && x.Name == "guardrules" && fn.Sel.Name == "Calibrate" {
+				found = true
+			}
+		case *ast.IndexExpr: // explicit instantiation: Calibrate[T](...)
+			if id, ok := fn.X.(*ast.Ident); ok && id.Name == "Calibrate" {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
+}
 
 // TestGuardMutants_RowsNameRealCalibrations: every docs/guard-mutants.d row
 // names a guard test and a calibration test that both exist in its package, and a
@@ -70,7 +98,7 @@ func checkMutantRow(root, name, data string) []string {
 	switch {
 	case !ok:
 		out = append(out, name+": calibration test "+f[2]+" does not exist in "+f[1])
-	case f[3] == "guardrules" && !calibrateCall.MatchString(body):
+	case f[3] == "guardrules" && !callsCalibrate(body):
 		out = append(out, name+": "+f[2]+" does not call guardrules.Calibrate")
 	}
 	return out
@@ -125,5 +153,16 @@ func TestGuardMutants_RowCheckCalibration(t *testing.T) {
 		Mutant("calibration does not exist", [4]string{"TestBoundRatchet", "TestNoSuchCalibration", "guardrules", ""}, "calibration test TestNoSuchCalibration does not exist"),
 		Mutant("calibration never calls the harness", [4]string{"TestBoundRatchet", "TestBoundRatchet_RegistryMatchesSource", "guardrules", ""}, "does not call guardrules.Calibrate"),
 		Mutant("wrong file name", [4]string{"TestBoundRatchet", "TestBoundRatchet_Calibration", "guardrules", "x.tsv"}, "file name must be"),
+	)
+	Calibrate(t, func(src string) []string {
+		if callsCalibrate(src) {
+			return nil
+		}
+		return []string{"no call"}
+	},
+		Clean("bare call", "func TestX(t *testing.T) { Calibrate(t, f) }"),
+		Clean("qualified call", "func TestX(t *testing.T) { guardrules.Calibrate(t, f) }"),
+		Mutant("call only in a comment", "func TestX(t *testing.T) {\n\t// Calibrate(t, f)\n}", "no call"),
+		Mutant("call only in a string", "func TestX(t *testing.T) { _ = \"Calibrate(t, f)\" }", "no call"),
 	)
 }
