@@ -2,15 +2,17 @@
 # trust-keys.sh -- the release trust anchors (#4889, ADR-062): read the committed update/license
 # signing PUBLIC keys and refuse a release build that would embed none.
 #
-#   scripts/release/trust-keys.sh spec FILE
+#   scripts/release/trust-keys.sh spec [--release] FILE
 #   scripts/release/trust-keys.sh check UPDATE_SPEC UPDATE_SOURCE LICENSE_SPEC LICENSE_SOURCE
 #
 # spec   prints the keys of FILE (deploy/trust/update.pub or license.pub) as the comma-separated
 #        "keyID=base64[@YYYY-MM-DD]" list pkg/trust expects, for the Makefile's TRUST_UPDATE_KEYS /
-#        TRUST_LICENSE_KEYS. One key per line; "#" starts a comment; blank lines are skipped. A
-#        missing or empty FILE prints nothing (a dev build then trusts no key and every verify
-#        fails closed, as before). Quiet: it runs on every make invocation, so it only warns on
-#        stderr about a line it drops for characters that are not shell-safe (see below).
+#        TRUST_LICENSE_KEYS. One key per line; "#" starts a comment; blank lines are skipped;
+#        blanks around a line and a CRLF line end are removed. A missing or empty FILE prints
+#        nothing (a dev build then trusts no key and every verify fails closed, as before).
+#        Quiet: it runs on every make invocation, so it only warns on stderr, naming the line,
+#        about a line it drops (see below). With --release (the image build for a v* tag) a
+#        dropped line is an error instead: exit 1, nothing printed.
 # check  the release gate (`make trust-keys-check`, a prerequisite of `make release`). Fails
 #        unless BOTH specs are non-empty and every entry is a well-formed key: a key-id of
 #        [A-Za-z0-9._-], "=", and the canonical standard base64 of a 32-byte Ed25519 public key,
@@ -21,7 +23,9 @@
 #        not before today (UTC) when the check runs. The two purposes must not share a key-id or
 #        a public key (the update key must never be able to sign a license, nor the reverse).
 #        SOURCE names where a spec came from (the file, or the make variable that overrode it)
-#        for the messages.
+#        for the messages. When SOURCE is a file, check reads it again and fails, naming the
+#        line, if `spec` dropped a line of it: a key lost to a stray ";", a typographic quote or
+#        a byte-order mark would otherwise leave a release with one key fewer and a green gate.
 #
 # Exit: 0 ok; 1 check failed (printed, with what to do); 2 usage error.
 set -u
@@ -29,8 +33,29 @@ set -u
 log() { printf 'trust-keys: %s\n' "$*" >&2; }
 
 usage() {
-	log "usage: trust-keys.sh spec FILE | check UPDATE_SPEC UPDATE_SOURCE LICENSE_SPEC LICENSE_SOURCE"
+	log "usage: trust-keys.sh spec [--release] FILE | check UPDATE_SPEC UPDATE_SOURCE LICENSE_SPEC LICENSE_SOURCE"
 	exit 2
+}
+
+# A character outside this set drops the whole line (see scan).
+safe_chars='[A-Za-z0-9._+/=@-]'
+
+# scan FILE: one output line per key file line that carries something after the comment, the
+# surrounding blanks and a CR line end are removed: "K LINENO ENTRY" for a line spec passes on,
+# "D LINENO" for one it drops because it has a character outside $safe_chars (a quote, "$", a
+# backtick, ";", ",", a blank inside the line, a byte-order mark, any non-ASCII byte). The spec
+# lands inside shell and make recipes (-ldflags "..."), so it must never carry shell syntax; the
+# dropped text is never printed. A malformed but shell-safe line is kept for `check` to name.
+scan() {
+	awk '{ sub(/\r$/, ""); sub(/#.*/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+		$0 == "" { next }
+		$0 !~ /^[A-Za-z0-9._+\/=@-]+$/ { print "D", FNR; next }
+		{ print "K", FNR, $0 }' "$1"
+}
+
+# dropped_lines SCAN: the line numbers of the "D" lines of a scan output, one per line.
+dropped_lines() {
+	printf '%s\n' "$1" | awk '$1 == "D" { print $2 }'
 }
 
 # entries SPEC PURPOSE: one "PURPOSE KEYID PUB UNTIL" line per comma-separated entry. UNTIL is
@@ -102,6 +127,23 @@ until_problem() {
 		}'
 }
 
+# check_file SOURCE: when SOURCE is a key file (not a make variable), fail for every line of it
+# that `spec` dropped, naming the line: the spec being checked then lacks that key.
+check_file() {
+	[ -f "$1" ] || return 0
+	scanned=$(scan "$1") || {
+		log "FAIL: cannot read $1"
+		return 1
+	}
+	dropped=$(dropped_lines "$scanned")
+	[ -n "$dropped" ] || return 0
+	for n in $dropped; do
+		log "FAIL: $1 line $n: characters outside $safe_chars, so spec dropped the line and its key would not be embedded"
+	done
+	log "  Fix the line (a stray \";\", a typographic quote, a byte-order mark, a blank inside the key): one \"<key-id>=<base64>[@YYYY-MM-DD]\" per line."
+	return 1
+}
+
 check_one() { # PURPOSE SPEC SOURCE
 	purpose=$1 spec=$2 source=$3
 	if [ -z "$(entries "$spec" "$purpose")" ]; then
@@ -140,23 +182,37 @@ check_one() { # PURPOSE SPEC SOURCE
 
 case "${1:-}" in
 spec)
+	release=0
+	if [ "${2:-}" = --release ]; then
+		release=1
+		shift
+	fi
 	[ $# -eq 2 ] || usage
 	[ -f "$2" ] || exit 0
-	# A line with a character outside [A-Za-z0-9._+/=@-] (a quote, "$", a backtick, ";", ",") is
-	# dropped with a warning that does not repeat it: the spec lands inside shell and make
-	# recipes (-ldflags "..."), so it must never carry shell syntax. A malformed but shell-safe
-	# line is kept for `check` to name.
-	awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, "") }
-		$0 == "" { next }
-		$0 !~ /^[A-Za-z0-9._+\/=@-]+$/ { printf "trust-keys: WARNING: %s line %d ignored: characters outside [A-Za-z0-9._+/=@-]\n", FILENAME, FNR > "/dev/stderr"; next }
-		{ printf "%s%s", sep, $0; sep = "," }
-		END { if (sep != "") print "" }' "$2"
+	scanned=$(scan "$2") || {
+		log "FAIL: cannot read $2"
+		exit 1
+	}
+	for n in $(dropped_lines "$scanned"); do
+		if [ "$release" -eq 1 ]; then
+			log "FAIL: $2 line $n: characters outside $safe_chars; the line would be dropped and its key not embedded"
+		else
+			log "WARNING: $2 line $n ignored: characters outside $safe_chars"
+		fi
+	done
+	if [ "$release" -eq 1 ] && [ -n "$(dropped_lines "$scanned")" ]; then
+		log "refusing the release build: fix the line(s) above (a stray \";\", a typographic quote, a byte-order mark, a blank inside the key)"
+		exit 1
+	fi
+	printf '%s\n' "$scanned" | awk '$1 == "K" { printf "%s%s", sep, $3; sep = "," } END { if (sep != "") print "" }'
 	;;
 check)
 	[ $# -eq 5 ] || usage
 	today=$(date -u +%Y-%m-%d)
 	log "checking the release trust keys (update: $3, license: $5, today $today UTC)"
 	rc=0
+	check_file "$3" || rc=1
+	check_file "$5" || rc=1
 	check_one update "$2" "$3" || rc=1
 	check_one license "$4" "$5" || rc=1
 	# Duplicates within a purpose (pkg/trust refuses them at run time, which would make every
