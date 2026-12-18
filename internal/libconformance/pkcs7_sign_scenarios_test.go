@@ -696,7 +696,7 @@ func checkSignScenario(tb testing.TB, impl signImpl, sp specialImpl, entry signE
 
 func signGrid(tb testing.TB, impl signImpl, sp specialImpl, entry signEntry) string {
 	for scen := 1; scen <= numSignScen+numSpecial; scen++ {
-		for par := 0; par < numPars; par++ {
+		for par := range numPars {
 			if entry != entryChain && par > 0 {
 				break
 			}

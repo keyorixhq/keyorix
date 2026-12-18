@@ -293,7 +293,7 @@ func FuzzPKCS7SignWithChain(f *testing.F) {
 		f.Add([]byte("str1-sign-content"), false, uint8(scen), uint8(scen%numPars))
 	}
 	for scen := 1; scen <= numLeaves; scen++ {
-		for par := 0; par < numPars; par++ {
+		for par := range numPars {
 			f.Add([]byte("str1-sign-content"), false, uint8(scen), uint8(par))
 		}
 		f.Add([]byte("str1-sign-content"), true, uint8(scen), uint8(parInter))

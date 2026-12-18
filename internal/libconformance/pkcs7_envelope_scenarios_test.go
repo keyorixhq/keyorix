@@ -271,10 +271,10 @@ func realDecrypt(p7 *pkcs7.PKCS7, cert *x509.Certificate, key crypto.PrivateKey)
 }
 
 func errMatches(err error, want string) bool {
-	switch {
-	case want == "sentinel:ErrUnsupportedAlgorithm":
+	switch want {
+	case "sentinel:ErrUnsupportedAlgorithm":
 		return errors.Is(err, pkcs7.ErrUnsupportedAlgorithm)
-	case want == "sentinel:ErrNotEncryptedContent":
+	case "sentinel:ErrNotEncryptedContent":
 		return errors.Is(err, pkcs7.ErrNotEncryptedContent)
 	}
 	return err != nil && strings.Contains(err.Error(), want)
@@ -497,7 +497,7 @@ func plantedDecryptBugs() map[string]decImpl {
 func decryptGrid(tb testing.TB, impl decImpl) string {
 	p := getEnvPKI(tb)
 	for scen := 1; scen <= 5*numDecCases; scen++ {
-		for tm := 0; tm < numTampers; tm++ {
+		for tm := range numTampers {
 			for _, content := range [][]byte{[]byte("str1-decrypt-plaintext"), nil, []byte("0123456789abcdef")} {
 				if m := checkDecryptScenario(tb, p, impl, uint8(scen), uint8(tm), content); m != "" {
 					return m
@@ -517,7 +517,7 @@ func addDecryptScenarioSeeds(f *testing.F) {
 		f.Add([]byte{}, uint8(scen), uint8(tamperNone))
 	}
 	// block-aligned plaintext (full padding block) for each algorithm
-	for alg := 0; alg < 5; alg++ {
+	for alg := range 5 {
 		f.Add([]byte("0123456789abcdef"), uint8(1+alg), uint8(tamperNone))
 	}
 }

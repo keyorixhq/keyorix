@@ -299,7 +299,7 @@ func (nil2tb) Fatal(args ...any)            { panic(fmt.Sprint(args...)) }
 func (nil2tb) Fatalf(f string, args ...any) { panic(fmt.Sprintf(f, args...)) }
 
 func encryptGrid(tb testing.TB, impl encImpl) string {
-	for scen := 0; scen < numEncScen; scen++ {
+	for scen := range numEncScen {
 		for _, n := range []int{0, 1, 7, 8, 15, 16, 17, 33} {
 			c := bytes.Repeat([]byte{byte('a' + n%26)}, n)
 			if m := checkEncryptScenario(tb, impl, uint8(scen), c); m != "" {
@@ -311,12 +311,12 @@ func encryptGrid(tb testing.TB, impl encImpl) string {
 }
 
 func addEncryptScenarioSeeds(f *testing.F) {
-	for scen := 0; scen < numEncScen; scen++ {
+	for scen := range numEncScen {
 		f.Add([]byte("str1-encrypt-content-0123456789"), uint8(scen))
 		f.Add([]byte{}, uint8(scen))
 	}
 	// content lengths 0..40 for every content-encryption algorithm, single RSA recipient
-	for alg := 0; alg < 5; alg++ {
+	for alg := range 5 {
 		for n := 0; n <= 40; n++ {
 			f.Add(bytes.Repeat([]byte{byte(n)}, n), uint8(alg))
 		}
@@ -485,7 +485,7 @@ func plantedPSKEncryptBugs() map[string]pskEncImpl {
 }
 
 func encryptPSKGrid(tb testing.TB, impl pskEncImpl) string {
-	for scen := 0; scen < numPSKEncScen; scen++ {
+	for scen := range numPSKEncScen {
 		for _, n := range []int{0, 1, 8, 15, 16, 31} {
 			c := bytes.Repeat([]byte{byte('a' + n%26)}, n)
 			for _, key := range [][]byte{{}, []byte("seedkey"), pskKeyFor(0, nil), pskKeyFor(3, nil), pskKeyFor(4, nil)} {
@@ -500,11 +500,11 @@ func encryptPSKGrid(tb testing.TB, impl pskEncImpl) string {
 
 func addEncryptPSKScenarioSeeds(f *testing.F) {
 	seedKey := []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
-	for scen := 0; scen < numPSKEncScen; scen++ {
+	for scen := range numPSKEncScen {
 		f.Add([]byte("str1-psk-content"), seedKey, uint8(scen))
 		f.Add([]byte{}, seedKey, uint8(scen))
 	}
-	for alg := 0; alg < 5; alg++ {
+	for alg := range 5 {
 		for n := 0; n <= 40; n += 3 {
 			ka := alg
 			if ka == 1 || ka == 2 {
@@ -688,7 +688,7 @@ func plantedPSKDecryptBugs() map[string]pskDecImpl {
 
 func decryptPSKGrid(tb testing.TB, impl pskDecImpl) string {
 	for scen := 1; scen <= numPSKDecScen; scen++ {
-		for tm := 0; tm < 4; tm++ {
+		for tm := range 4 {
 			for _, c := range [][]byte{[]byte("str1-psk-plaintext"), nil, []byte("0123456789abcdef")} {
 				if m := checkDecryptPSKScenario(tb, impl, uint8(scen), uint8(tm), c, []byte("seed")); m != "" {
 					return m

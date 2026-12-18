@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -164,10 +165,8 @@ func ekuOK(have, want []x509.ExtKeyUsage) bool {
 		if w == x509.ExtKeyUsageAny {
 			return true
 		}
-		for _, h := range have {
-			if h == w {
-				return true
-			}
+		if slices.Contains(have, w) {
+			return true
 		}
 	}
 	return false
@@ -405,8 +404,7 @@ func plantedVerifyBugs() map[string]vImpl {
 			return err
 		}),
 		"digest-mismatch-accepted": wrap(func(_ *pkcs7.PKCS7, _ vCall, _ *strongPKI, err error) error {
-			var m *pkcs7.MessageDigestMismatchError
-			if errors.As(err, &m) {
+			if _, ok := errors.AsType[*pkcs7.MessageDigestMismatchError](err); ok {
 				return nil
 			}
 			return err
@@ -507,7 +505,7 @@ var seedCalls = [...]uint8{0, 1, 4, 2, 3, 5, 7, 12, 13, 19, 25, 30, 31, 60, 61, 
 func addVerifyScenarioSeeds(f *testing.F, kind vKind) {
 	content := []byte("str1-verify-content")
 	for scen := 1; scen <= numScenarios; scen++ {
-		for j := 0; j < 5; j++ {
+		for j := range 5 {
 			f.Add(content, uint8(scen), seedCalls[(scen*5+j)%len(seedCalls)])
 		}
 	}
