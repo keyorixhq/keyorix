@@ -1,0 +1,2 @@
+### Testing
+- **`oraclehealth -classify` selects "hard mutants" for fuzzer experiments.** A seed-only pass separates mutants the seed corpus already kills (SEED-KILLED) from those only fuzzing kills; T independent fuzz trials (fresh fuzz cache each) classify the rest as HARD, EASY-FUZZ, RARE-FUZZ or NEVER. `-summary`, `-emit-hard` and `-hard-list` (refuses on a changed source hash) support a frozen list for A/B runs. Default behaviour is unchanged. Procedure and protocol: `docs/fuzzing/hard-mutant-benchmark.md`.

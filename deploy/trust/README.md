@@ -9,8 +9,12 @@
 | `license.pub` | `TRUST_LICENSE_KEYS` | license tokens (`keyorix license install` / `status`, ADR-065) |
 
 Format: one key per line, `<key-id>=<base64 public key>`, exactly the value after
-`updateKeysB64=` / `licenseKeysB64=` in the output of `keyorix trust keygen`. `#` starts a
-comment; start each file with one saying the content is a public key:
+`updateKeysB64=` / `licenseKeysB64=` in the output of `keyorix trust keygen`. A line may end in
+`@YYYY-MM-DD`, the last day (UTC) the key is trusted (`<key-id>=<base64 public key>@2028-06-30`);
+without it the key is trusted until its line is removed. The date is zero-padded, a real calendar
+day, and not in the past when `make release` runs; `scripts/release/trust-keys.sh` refuses anything
+else, and `binary-readback.sh keys` reads the suffix back from the built binary and refuses a
+malformed one. `#` starts a comment; start each file with one saying the content is a public key:
 
 ```
 # Keyorix release trust anchor (update bundles): PUBLIC key only, safe to publish.
@@ -32,7 +36,7 @@ Behaviour:
   files and runs the same check for a `v<digit>...` `VERSION` build argument, so a tag image
   cannot be built without the keys either. Other versions are dev builds. `.dockerignore`
   re-includes these two files and the script; `deploy/dockerfile_trust_keys_test.go` keeps it so.
-- A line with a character outside `[A-Za-z0-9._+/=-]` (shell syntax, a comma) is dropped with a
+- A line with a character outside `[A-Za-z0-9._+/=@-]` (shell syntax, a comma) is dropped with a
   warning, never passed on to the build.
 - `TRUST_UPDATE_KEYS=...` / `TRUST_LICENSE_KEYS=...` on the make command line or in the
   environment replace the file (tests, one-off builds); the check applies to them the same way.
