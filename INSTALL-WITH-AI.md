@@ -378,7 +378,7 @@ the database connection is not encrypted: stop and tell the user; do not accept 
 ## Docker Compose with PostgreSQL
 
 The repository's `docker-compose.yml` runs the web UI, the server and a bundled
-PostgreSQL. At the pinned tag v0.98.0 the server-to-database connection is encrypted:
+PostgreSQL. At the pinned tag v0.97.0 the server-to-database connection is encrypted:
 the bundled database serves TLS with a certificate that `scripts/selfhost/init-secrets.sh`
 generates, and the server connects with `ssl_mode: verify-full` against it
 (`docker-compose.yml`).
