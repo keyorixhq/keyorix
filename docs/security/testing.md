@@ -3,19 +3,18 @@
 > **Positioning.** This describes the testing and verification program behind
 > the claims in [`architecture.md`](./architecture.md) and
 > [`threat-model.md`](./threat-model.md) — what runs, on what cadence, and what
-> it does and doesn't prove. Per standing policy, this document does not name
-> specific third-party-library vulnerability findings (e.g. in `crewjam/saml`)
-> that are embargoed pending upstream disclosure — the *mechanisms* that would
-> catch or have caught such issues are described without naming the finding
-> itself. The `digitorus/pkcs7` finding is public
+> it does and doesn't prove. Findings in third-party libraries are reported
+> upstream. Robustness findings with no security impact for Keyorix are
+> recorded under `docs/findings/`; findings with security impact for other
+> users of the library are not published before upstream disclosure. The `digitorus/pkcs7` finding is public
 > ([GHSA-3xqc-rpq8-wgp9](https://github.com/advisories/GHSA-3xqc-rpq8-wgp9),
 > published 2026-09-14) and is fixed in the pinned version; its regression
 > guard is `FuzzDigitorusPKCS7BoundedWork`.
 
 ## 1. Standing CI gates (every PR, every merge to `main`)
 
-A GitHub ruleset on `main` requires 18 status-check contexts and routes every
-merge through a squash-only merge queue (`gh api
+A GitHub ruleset on `main` requires status-check contexts (listed in [`SDLC.md`](SDLC.md)) and routes every
+merge through a merge queue (`gh api
 repos/keyorixhq/keyorix/rulesets` → "Require core CI checks on main"). The
 table below groups them by what they check conceptually; the ruleset's own
 context names (`build-and-test`, `static-analysis`, `lint`, `licenses`,
@@ -158,8 +157,8 @@ process. Full design: [`../compliance/OFFLINE-AUDIT-VERIFICATION.md`](../complia
   state what it verifies and what it silently skips — a fuzz target that
   never clears its coverage floor (§2) or a review-coverage row of `none` are
   both recorded honestly rather than counted as coverage.
-- **Fuzzing findings against embargoed third-party libraries are not detailed
-  here** (see the note at the top of this document; at this writing that is
-  `crewjam/saml` only) — their existence as a *mechanism* (the harness, the
-  triage gate) is documented; the specific findings are not, until upstream
-  disclosure.
+- **Fuzzing findings in third-party libraries** follow the policy in the note
+  at the top of this document: reported upstream; robustness findings with no
+  security impact for Keyorix are recorded under `docs/findings/`; findings
+  with security impact for other users of the library are not published before
+  upstream disclosure.
