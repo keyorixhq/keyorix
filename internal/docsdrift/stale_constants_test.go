@@ -92,6 +92,23 @@ var staleConstants = []staleConstant{
 			{file: growthDoc, pattern: rx(`more\s+than\s+(\d+) lines and removes none`)},
 		},
 	},
+	{
+		name:   "TRIM_DISK_THRESHOLD_PCT",
+		source: "scripts/mutation-testing/trim-gocache.sh",
+		read:   rx(`: "\$\{TRIM_DISK_THRESHOLD_PCT:=(\d+)\}"`),
+		copies: []staleCopy{
+			{file: "scripts/mutation-testing/README.md", pattern: rx("`TRIM_DISK_THRESHOLD_PCT` \\(default (\\d+)%\\)")},
+		},
+	},
+	{
+		name:   "OHN_MAX_TEMP_C",
+		source: "scripts/fuzzing/oracle-health/nightly/oracle-health-nightly.sh",
+		read:   rx(`: "\$\{OHN_MAX_TEMP_C:=(\d+)\}"`),
+		copies: []staleCopy{
+			{file: "docs/fuzzing/oracle-health-nightly.md", pattern: rx(`temp_avg >= (\d+) C`)},
+			{file: "docs/fuzzing/oracle-health-nightly.md", pattern: rx(`\((\d+) C, load5`)},
+		},
+	},
 }
 
 // numbersIn returns the capture group of every match of re in text.
