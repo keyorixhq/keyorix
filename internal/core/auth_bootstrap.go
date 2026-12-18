@@ -167,7 +167,7 @@ var defaultRoles = []bootstrapRoleDef{
 	// ADR-061 Amendment 1 — the agent roles, assign at a project scope. Neither
 	// carries the admin bypass, and an agent identity may hold no other
 	// administrative role (requireAgentRoleNotAdministrative). Seeded on an
-	// upgraded install by seedAgentRoles (agent_roles_reconcile.go).
+	// upgraded install by seedAgentRoles (rbac_agent_roles_reconcile.go).
 	{roleProjectAgent, "AI agent baseline: list and read secret references and take dynamic leases, no static values",
 		[]string{permSecretsRead, permDynamicLease}},
 	{roleProjectAgentStaticValues, "Additive for an agent identity: release static secret values to it (next to project_agent)",

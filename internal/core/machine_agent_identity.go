@@ -1,4 +1,4 @@
-// agent_identity.go — rules that apply only to a machine identity of type
+// machine_agent_identity.go — rules that apply only to a machine identity of type
 // `agent` (ADR-061 Amendment 1).
 package core
 

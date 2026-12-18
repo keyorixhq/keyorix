@@ -1,4 +1,4 @@
-// agent_roles_reconcile.go — seeds the two built-in agent roles of ADR-061
+// rbac_agent_roles_reconcile.go — seeds the two built-in agent roles of ADR-061
 // Amendment 1 (project_agent, project_agent_static_values) on an install that
 // predates them. A first boot gets them from defaultRoles in BootstrapSystem;
 // ReconcileRBACPermissions creates only missing PERMISSIONS and grants them to
