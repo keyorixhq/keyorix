@@ -1,0 +1,2 @@
+### Testing
+- **Doc copies of the growth ceilings and the ledger threshold can no longer drift.** `TestStaleConstantCopiesMatchTheirSource` (`internal/docsdrift`, report-only on pull requests until its first green nightly) reads `GROWTH_MAX_FILES`, `GROWTH_MAX_DEPENDENTS` and `LEDGER_MAX_APPEND` from their scripts and fails when a registered copy in `scripts/ci/README.md`, `docs/design/architecture-growth-baseline.md` or the script headers states another number. `docs/design/architecture-growth-baseline.md` no longer restates the raised ceiling in its history prose.
