@@ -215,20 +215,34 @@ check)
 	check_file "$5" || rc=1
 	check_one update "$2" "$3" || rc=1
 	check_one license "$4" "$5" || rc=1
-	# Duplicates within a purpose (pkg/trust refuses them at run time, which would make every
-	# verify fail) and any key-id or public key shared across the two purposes.
+	# What pkg/trust's registry refuses at start (a binary that cannot build its registry trusts
+	# nothing): a duplicate key-id, one public key under two key-ids of a purpose, a key-id that
+	# looks like another (ASCII case folded, "o" read as "0", "i" and "l" as "1": the folding of
+	# pkg/trust keyIDSkeleton), and any key-id or public key shared by the two purposes.
 	dups=$({
 		entries "$2" update
 		entries "$4" license
 	} | awk '
 		seen_id[$1 " " $2]++ == 1 { print "duplicate " $1 " key-id \"" $2 "\"" }
+		$3 != "-" {
+			k = $1 " " $3
+			if (k in pub_id && pub_id[k] != $2) print "the same " $1 " public key is trusted as key-id \"" pub_id[k] "\" and as \"" $2 "\" (rotation adds a new key)"
+			else pub_id[k] = $2
+		}
+		$2 != "-" {
+			s = tolower($2); gsub(/o/, "0", s); gsub(/[il]/, "1", s)
+			if (!(s in skel)) { skel[s] = $2; skel_p[s] = $1 }
+			else if (skel[s] != $2) print $1 " key-id \"" $2 "\" looks like " skel_p[s] " key-id \"" skel[s] "\" (case, o/0, i/l/1)"
+		}
 		{ id_p[$2] = id_p[$2] " " $1; pub_p[$3] = pub_p[$3] " " $1 }
 		END {
-			for (k in id_p) if (id_p[k] ~ /update/ && id_p[k] ~ /license/) print "key-id \"" k "\" is used for both update and license"
-			for (k in pub_p) if (k != "-" && pub_p[k] ~ /update/ && pub_p[k] ~ /license/) print "the same public key is trusted for both update and license"
+			for (k in id_p) if (id_p[k] ~ /update/ && id_p[k] ~ /license/) print "key-id \"" k "\" is used for both update and license (they need separate key-ids)"
+			for (k in pub_p) if (k != "-" && pub_p[k] ~ /update/ && pub_p[k] ~ /license/) print "the same public key is trusted for both update and license (they need separate keys)"
 		}')
 	if [ -n "$dups" ]; then
-		printf '%s\n' "$dups" | while read -r line; do log "FAIL: $line (update and license need separate keys with separate key-ids)"; done
+		while read -r line; do log "FAIL: $line"; done <<EOF
+$dups
+EOF
 		rc=1
 	fi
 	if [ "$rc" -ne 0 ]; then
