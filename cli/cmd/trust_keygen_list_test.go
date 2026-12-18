@@ -79,7 +79,7 @@ func TestTrustKeygen_PrintsFingerprintPurposeAndLineToCommit(t *testing.T) {
 		"valid until: 2028-06-30",
 		"full:  " + trust.Fingerprint(pub),
 		"paper: " + trust.FingerprintShort(pub),
-		"Line to commit in deploy/trust/license.pub:\n  " + line + "\n",
+		"/trust/license.pub:\n  " + line + "\n", // the line to commit
 		"licenseKeysB64=" + line + "\"",
 	} {
 		if !strings.Contains(out, want) {

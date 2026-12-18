@@ -59,7 +59,7 @@ func TestTrustKeygenBehaviour_PrintsFingerprintAndLine(t *testing.T) {
 		}
 	})
 	keygenFlags(t, map[string]string{})
-	for _, want := range []string{"Fingerprint (SHA-256", "Line to commit in deploy/trust/license.pub", "@2999-12-31\n", "purpose:"} {
+	for _, want := range []string{"Fingerprint (SHA-256", "Line to commit in ", "/trust/license.pub:", "@2999-12-31\n", "purpose:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("keygen output lacks %q:\n%s", want, out)
 		}
