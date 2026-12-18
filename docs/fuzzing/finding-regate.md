@@ -5,7 +5,9 @@ cover the changed packages, then replays committed seed-corpus entries and runs
 a short fuzz burst for each matched target.
 
 **Script:** `scripts/fuzzing/finding-regate/regate.py`
-**Tests:** `scripts/fuzzing/finding-regate/tests/test_regate.py`
+**Tests:** `scripts/fuzzing/finding-regate/tests/` (run: `python3 -I -m unittest discover -s scripts/fuzzing/finding-regate/tests -t scripts/fuzzing/finding-regate`)
+**Opt in/out:** `scripts/fuzzing/finding-regate/gate.d/`
+**Backtest over merged PRs:** `scripts/fuzzing/finding-regate/backtest.py`
 
 ---
 
@@ -44,8 +46,8 @@ git diff --name-only <range>
      │
      ▼
  For each matched finding / target:
-   ├─ [replay] go test -run 'FuzzXxx/seedname' ./pkg
-   └─ [burst]  go test -fuzz='^FuzzXxx$' -fuzztime=60s ./pkg
+   ├─ [replay] go test -run '^FuzzXxx$' -v .          (all seeds, one run)
+   └─ [burst]  go test -run=^$ -fuzz='^FuzzXxx$' -fuzztime=60s .
      │
      ▼
  Print table; exit 1 on any failure
@@ -109,7 +111,7 @@ those are intentionally not parsed (free-text parsing is fragile).
 
 ### Seed-corpus replay vs. burst
 
-**Replay** (`go test -run 'FuzzXxx/seedname'`) exercises the specific input
+**Replay** (`go test -run '^FuzzXxx$'`, every committed seed as a subtest) exercises the specific input
 that originally triggered the finding.  This requires that the fix committer
 added the reproducer bytes as a committed seed in `testdata/fuzz/<FuncName>/`.
 If no seeds are committed for a finding, only the burst runs.
@@ -120,7 +122,7 @@ pass. A finding mapped to a package only (no `Fuzz*` func) has nothing to run: i
 is listed as `UNCHECKED`, and a run in which no replay or burst executed prints
 `GATE UNCHECKED` instead of `GATE PASSED`.
 
-**Burst** (`go test -fuzz='^FuzzXxx$' -fuzztime=60s`) runs the fuzzer for a
+**Burst** (`go test -run=^$ -fuzz='^FuzzXxx$' -fuzztime=60s`) runs the fuzzer for a
 bounded window and catches crashes not covered by the existing seed corpus —
 including mutations of the original bug.
 
@@ -139,122 +141,194 @@ catches the case where a fix was merged without committing the regression seed.
 
 ## Running the gate
 
+Two registries, one engine:
+
+| mode | flag | registry | where it works |
+|---|---|---|---|
+| public | `--public` | `docs/security-closures.d/*.tsv` rows whose proving test is a `Fuzz*` function, plus `scripts/fuzzing/finding-regate/gate.d/` | anywhere, reads committed files only: this is the CI mode |
+| private | `--registry DIR` (or `REGATE_REGISTRY`) | `fuzz-corpus/registry/findings/KFZ-*.json` | a machine with the private corpus; can replay registered crasher seeds |
+
+Both can be combined. A FINDING that is in both is reported once.
+
 ```bash
-# Against a diff range (merge queue use)
+# CI mode: the diff of a PR or a merge-queue entry, public registry, 5-minute cap
+python3 -I scripts/fuzzing/finding-regate/regate.py --public \
+  --diff-range origin/main..HEAD --fuzztime 60s --budget 300
+
+# Developer use: staged changes
+python3 -I scripts/fuzzing/finding-regate/regate.py --public --staged
+
+# Show what would run; execute nothing
+python3 -I scripts/fuzzing/finding-regate/regate.py --public \
+  --diff-names internal/netutil/ssrf.go --dry-run
+
+# Private registry (adds the KFZ findings)
 REGATE_REGISTRY=/path/to/fuzz-corpus/registry/findings \
-  python3 scripts/fuzzing/finding-regate/regate.py \
-    --diff-range origin/main..HEAD
-
-# Against staged changes (developer use)
-REGATE_REGISTRY=... \
-  python3 scripts/fuzzing/finding-regate/regate.py \
-    --staged
-
-# Dry-run: show matched findings; no go test command is executed
-python3 scripts/fuzzing/finding-regate/regate.py \
-  --diff-names internal/connect/connector.go \
-  --registry /path/to/registry/findings \
-  --dry-run
-
-# Longer burst (use when you have more time)
-python3 scripts/fuzzing/finding-regate/regate.py \
-  --diff-range HEAD~1..HEAD --fuzztime 120s
+  python3 -I scripts/fuzzing/finding-regate/regate.py --public --diff-range origin/main..HEAD
 ```
 
-### Environment variables
+### What triggers a run
 
-| Variable | Default | Purpose |
+A changed `.go` file triggers the findings whose fuzz-target package is the
+file's package, a parent of it, or a sub-package of it. A `*_test.go` file
+triggers only when its name contains `fuzz` (it may edit a `Fuzz*` function or
+its oracle); any other test file cannot change what a seed replay exercises.
+Non-Go files never trigger.
+
+Limits, stated because they decide what the gate can miss:
+
+- Matching is by package, not by dependency. A fix in a package that the fuzz
+  target merely imports does not trigger the FINDING unless that package is
+  also touched.
+- A `Fuzz*` function in a test file whose name does not contain `fuzz` is not noticed.
+- A PR that touches a large package triggers every FINDING that has a target in
+  it, whether or not the PR touches the lines that FINDING fixed.
+
+### How a FINDING opts in or out
+
+By default a FINDING is gated when its `docs/security-closures.d/<claim_id>.tsv`
+row names a `Fuzz*` function in its proving-test column. To change that, add
+`scripts/fuzzing/finding-regate/gate.d/<claim_id>.tsv` with one tab-separated row:
+
+```
+<claim_id>  <in|out>  <package>  <FuzzFunc|->  <reason>
+```
+
+- `out`: the gate never runs this FINDING (also drops a private-registry KFZ id).
+  Use it for a fuzz target that is too slow or flaky for a PR check, and say in
+  the reason what covers the FINDING instead.
+- `in`: adds `<package>` (no leading `./`) and `<FuzzFunc>` as a target of a
+  FINDING whose closure is proven by an ordinary `Test*`.
+
+The reason is mandatory and printed. A malformed row stops the gate with exit 2.
+Details: `scripts/fuzzing/finding-regate/gate.d/README.md`.
+
+### Exit codes
+
+| code | meaning | merge effect |
 |---|---|---|
-| `REGATE_REGISTRY` | (required unless `--registry`) | Path to `registry/findings/` |
-| `GOMAXPROCS` | `2` (forced by runner) | Concurrency cap |
-| `GOCACHE`, `GOMODCACHE`, `TMPDIR` | (not set by the runner) | Taken from the calling environment; go's own defaults apply when unset |
+| 0 | every executed check passed, no FINDING matched the diff, or the PR is from a fork (skipped, says so) | passes |
+| 1 | a replay or burst failed; each failure prints `FAILED: FINDING <id> ...` | blocks |
+| 2 | configuration or internal error (unreadable registry, bad `gate.d` row, unexpected exception) | blocks: the gate fails closed |
+| 3 | incomplete: the wall-clock budget ran out before every burst ran; the skipped targets are listed as `NOT a pass` | blocks |
 
-The runner runs `go test` under `nice -n 10` when `nice` is on `PATH` and
-without it otherwise.
+### Cost and safety controls
+
+- **Wall-clock cap**: `--budget SECONDS` (default 300). Every `go test` runs in
+  its own process group and the whole group is killed when the budget ends.
+  Replays run first (they are deterministic and cheap); the remaining budget is
+  split evenly across the bursts still to run, so a short budget shortens or
+  drops bursts, never replays. A burst that cannot get a useful slice is
+  reported as not run and the gate exits 3.
+- **One run per target**: a `(package, func)` shared by several FINDINGs runs
+  once; the result is printed under each FINDING that shares it.
+- **Batched replay**: all committed seeds of a func replay in one `go test`
+  invocation (one compile), not one per seed.
+- **Burst only**: the burst uses `-run=^$`, so the package's unit tests do not
+  run first.
+- **No secrets**: the PR's own code runs here, so the runner passes `go test` a
+  scrubbed environment (toolchain variables only, an allowlist); a token in the
+  caller's environment is not visible to it. The workflow below also uses no
+  secret and a read-only `GITHUB_TOKEN`.
+- **Fork PRs**: skipped with a message (exit 0). A PR whose head repository
+  cannot be read (deleted fork) is treated as a fork. The same change runs in
+  the merge queue, where the head is always this repository.
+- **Fail closed**: any unexpected exception exits 2, never 0.
+
+### When the gate fails
+
+The gate prints one line per failure and, under GitHub Actions, an annotation:
+
+```
+FAILED: FINDING <id> (<title>): replay <seed> of <pkg> <FuzzFunc>: exit 1. See docs/fuzzing/finding-regate.md#when-the-gate-fails
+```
+
+1. Reproduce locally with the printed command: `cd <pkg> && go test -run '^<FuzzFunc>$' -v .`
+   (a replay failure), or `go test -run=^$ -fuzz='^<FuzzFunc>$' -fuzztime=60s .` (a burst).
+2. A burst failure leaves its crasher under `<pkg>/testdata/fuzz/<FuzzFunc>/`
+   in the runner's checkout. Reproduce with the same command; the input is in the log.
+3. The failure is almost always a regression of the FINDING's fix by your change.
+   Fix the change, not the gate. If the fuzz target itself is wrong, fix it in a
+   separate PR, or opt the FINDING out in `gate.d/` with a reason.
+4. Exit 3 is not a defect in your PR: re-run the check. If it repeats, the budget is
+   too small for this diff, which is a workflow setting to raise, not something to bypass.
 
 ---
 
-## Two CI variants
+## CI workflow (proposal: not under `.github/`)
 
-### Variant A — Private registry, merge-queue only (RECOMMENDED)
+The workflow is a proposal; an owner copies it to `.github/workflows/finding-regate.yml`.
+Nothing here creates it. Facts it relies on:
 
-The fuzz-corpus private repository is cloned during the CI run using an
-existing deploy key (the rig already uses one).
+- **Required-check name**: the job name, `finding-regate`. Add that context to the
+  branch protection / ruleset required checks.
+- **It must report on `merge_group`**: a required check that does not run on that
+  event blocks the merge queue forever. The workflow therefore runs on every
+  `pull_request` to `main` and every `merge_group`, with no `paths:` filter (a
+  path-filtered workflow does not report at all when filtered out). A PR that
+  matches no FINDING pays checkout, Go setup and a dry matching pass only.
+- **Effect on the merge queue**: a queue entry whose diff matches a FINDING waits
+  for up to the budget (5 minutes) plus setup before it can merge. An entry that
+  matches nothing waits only for setup.
+- **Fork PRs**: the check still reports, green, with the skip message.
+- **Rollout**: add it as a non-required check first, watch a few merge-queue
+  entries, then make it required.
 
+```yaml
+name: finding-regate
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+
+permissions: {}
+
+concurrency:
+  group: finding-regate-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  finding-regate:
+    name: finding-regate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Untrusted values reach the shell only through env, never inline.
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      BASE_REPO: ${{ github.repository }}
+      HEAD_REPO: ${{ github.event_name == 'merge_group' && github.repository || github.event.pull_request.head.repo.full_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Re-fuzz gate
+        run: >-
+          python3 -I scripts/fuzzing/finding-regate/regate.py --public
+          --diff-range "${BASE_SHA}..HEAD"
+          --head-repo "${HEAD_REPO}" --base-repo "${BASE_REPO}"
+          --fuzztime 60s --budget 300
+          --summary-file "${GITHUB_STEP_SUMMARY}"
 ```
-merge queue job "finding-regate":
-  1. Clone fuzz-corpus to a temp dir (deploy key, shallow, no history)
-  2. python3 scripts/fuzzing/finding-regate/regate.py \
-       --diff-range ${{ github.event.merge_group.base_sha }}..${{ github.event.merge_group.head_sha }} \
-       --registry $FUZZ_CORPUS_DIR/registry/findings \
-       --fuzztime 60s
-  3. Gate exits 0 (pass) or 1 (finding regressed) or 2 (config error)
-```
 
-**What this enables:**
-- Replay of private crasher bytes via `--registered-seeds` (the registered-seeds
-  JSON can be generated from the private corpus and passed at runtime — no
-  bytes enter the public repo; only file paths are listed).
-- Automatic detection of a fix commit that patches only one byte sequence but
-  not the underlying class of bug.
-
-**Cost:** Each finding adds ~5 s seed replay + 60 s burst.  For a typical PR
-touching 2–3 packages with 2–5 findings each, expect 2–10 extra minutes.
-Running only in the merge queue (not on every push) limits the total wall time
-added to the merge path.
-
-**Recommendation: use Variant A.**  It is the only variant that can replay
-the actual crasher bytes from the private corpus.  The deploy key is already
-in use; the extra CI step is a merge-queue-only cost.
-
-### Variant B — Public-safe export, every PR push
-
-A public-safe export is committed to this repo:
-
-```
-scripts/fuzzing/finding-regate/public-safe-registry.json
-```
-
-It contains: `{finding_id, pkg, func, seed_names}` with NO crasher bytes.
-The gate reads this export instead of the private registry.
-
-```
-every-pr job "finding-regate-public":
-  python3 scripts/fuzzing/finding-regate/regate.py \
-    --diff-range origin/main..HEAD \
-    --registry scripts/fuzzing/finding-regate/public-safe-registry.json \  # (flag not yet wired; use env)
-    --fuzztime 30s
-```
-
-**What this provides:**
-- Burst check on every PR (no network, no token).
-- Seed replay using only committed `testdata/fuzz/` entries.
-
-**What this misses:**
-- Private crasher bytes: the specific byte sequences that triggered findings
-  are never in `testdata/fuzz/` unless the fix committer added them.
-- Findings without committed seeds: only the burst check runs.
-
-**Cost:** 30–60 s burst × number of matched findings per PR push.  For a
-busy repo this can add 2–5 minutes to every PR CI run.  This is why
-merge-queue-only (Variant A) is recommended: same assurance at a fraction
-of the total runner cost.
+Why these settings: `timeout-minutes: 10` is the hard stop above the 300 s
+budget plus checkout and Go setup; `--fuzztime 60s` is the per-burst ceiling
+(the budget shortens it when several targets share the diff); `permissions: {}` at
+the top and `contents: read` on the job give the token no write scope;
+`persist-credentials: false` keeps the token out of the checkout's git config
+where the PR's code could read it; there is no `secrets.*` reference.
 
 ---
-
-## Expected cost per PR (merge-queue-only, Variant A)
-
-| Scenario | Findings matched | Extra minutes |
-|---|---|---|
-| Docs-only or unrelated change | 0 | 0 |
-| Touches 1 package with 1–2 findings | 1–2 | ~2 |
-| Touches 2–3 packages with 3–5 findings each | 3–15 | ~5–15 |
-| Large refactor touching many packages | ≤36 (all mapped) | ~40 max |
-
-The 40-minute ceiling assumes every currently-mapped finding fires, 60 s burst
-each, plus 5 s replay overhead.  In practice most PRs touch 1–3 packages and
-land in the 2–10 minute range.
-
 ---
 
 ## What this gate does NOT verify
@@ -303,6 +377,6 @@ No implementation is included here; this section is the hook for MUTD-1.
 ## See also
 
 - `scripts/fuzzing/targets.d/` — per-target fuzz configuration
-- `docs/fuzzing/finding-regate.workflow.yml.proposed` — proposed CI workflow
+- `docs/security-closures.d/README.md` — the closure rows the public registry is read from
 - `fuzz-corpus/registry/README.md` — KFZ record format and fields
 - `docs/fuzzing/continuous-rig.md` — the continuous fuzzing infrastructure
