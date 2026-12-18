@@ -1,0 +1,1 @@
+scripts/ci/oracle_health_coverage_test.go	scripts/fuzzing/targets.d/*.conf,scripts/fuzzing/oracle-health/entries.d/*.conf,scripts/fuzzing/oracle-health/coverage-reasons.d/*.tsv,docs/fuzzing/oracle-health-coverage.md	targets.d, entries.d, the reason rows and the generated coverage doc; the entries' patch files are not read
