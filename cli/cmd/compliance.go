@@ -132,11 +132,43 @@ func emitCSV(body []byte, contentType, outputPath, label string, force bool) err
 	return nil
 }
 
-// emitJSONObject is emitCSV for JSON-object artifacts (CBOM, inventory JSON).
+// checkCBOMDownload is checkJSONDownload plus the CycloneDX format marker: bomFormat
+// equal to "CycloneDX" and a non-empty string specVersion (#5621). Without it any JSON
+// object (`{}`, an error envelope) would replace an existing CBOM under --force.
+func checkCBOMDownload(contentType string, body []byte) error {
+	if err := checkJSONDownload(contentType, body); err != nil {
+		return err
+	}
+	var m struct {
+		BOMFormat   any `json:"bomFormat"`
+		SpecVersion any `json:"specVersion"`
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return fmt.Errorf("server returned a body that is not a JSON object")
+	}
+	if bf, ok := m.BOMFormat.(string); !ok || bf != "CycloneDX" {
+		return fmt.Errorf("server returned a JSON object without bomFormat \"CycloneDX\"")
+	}
+	if sv, ok := m.SpecVersion.(string); !ok || sv == "" {
+		return fmt.Errorf("server returned a CycloneDX object without a specVersion")
+	}
+	return nil
+}
+
+// emitJSONObject is emitCSV for JSON-object artifacts (inventory JSON, permission baseline).
 func emitJSONObject(body []byte, contentType, outputPath, label string, force bool) error {
+	return emitJSONChecked(body, contentType, outputPath, label, force, checkJSONDownload)
+}
+
+// emitCBOM is emitJSONObject with the CycloneDX marker required before a --force replace.
+func emitCBOM(body []byte, contentType, outputPath, label string, force bool) error {
+	return emitJSONChecked(body, contentType, outputPath, label, force, checkCBOMDownload)
+}
+
+func emitJSONChecked(body []byte, contentType, outputPath, label string, force bool, check func(string, []byte) error) error {
 	if outputPath != "" {
 		if force {
-			if err := checkJSONDownload(contentType, body); err != nil {
+			if err := check(contentType, body); err != nil {
 				return fmt.Errorf("refusing to overwrite %q: %w (existing file left untouched)", outputPath, err)
 			}
 		}
