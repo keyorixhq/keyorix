@@ -1,0 +1,3 @@
+{"kind":"plant-defect","id":"D1","outcome":"killed-by-fuzz","wall_s":90.25}
+{"kind":"health-mutant","id":"pkg/lib.(*Decoder).Read#1","outcome":"survived","wall_s":5,"execs":120000,"execs_per_sec":24000,"new_interesting":0}
+{"kind":"fuzz","id":"FuzzParse","outcome":"ok","wall_s":0.5,"execs":0}
