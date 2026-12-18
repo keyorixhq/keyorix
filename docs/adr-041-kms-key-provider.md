@@ -188,7 +188,8 @@ IAM/service-account boundary reaching one key across multiple installs — not a
 recommended topology, but not one anything else in this ADR prevents either) and
 that install's own wrapped KEK blob is somehow presented to this install's
 `Decrypt` call, the context mismatch makes decryption fail outright. An optional,
-loudly-logged `kms_allow_context_fallback` supports migrating an existing
+loudly-logged `insecure_allow_kms_context_fallback` (this ADR formerly named it
+`kms_allow_context_fallback`, which is not a config key; strict YAML rejects that spelling) supports migrating an existing
 (pre-binding) install onto a newly configured context without lockout — see the
 `KMSEncryptionContext`/`KMSAllowContextFallback` doc comments in
 `internal/config/config.go` for the full mechanics.
