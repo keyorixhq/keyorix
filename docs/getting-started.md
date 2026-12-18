@@ -12,11 +12,8 @@ project, verify. What does and does not move is in
 **What you need:** `curl`, a terminal, port 8080 free, and an authenticator app (any TOTP
 app) on your phone: the admin account requires a second factor before secrets unlock.
 
-**How long it takes.** One run on 2026-12-16 (macOS, Apple silicon, release v0.97.0,
-loopback): about 11 seconds of command time, 9 of them the two downloads. That run supplied the
-password and the 6-digit code through environment variables, so it does not include the time
-you spend opening the authenticator app and typing a code; that part was not measured. Plan for
-a few minutes. Details and the earlier timing table: [quickstart-60s.md](operations/quickstart-60s.md).
+**How long it takes.** A few minutes including downloads, plus the time you spend opening
+the authenticator app and typing a code. Details and the earlier timing table: [quickstart-60s.md](operations/quickstart-60s.md).
 
 Work in an empty directory: everything is created in it. The commands show macOS on Apple
 silicon (`P=darwin_arm64`). For another platform set `P` to `darwin_amd64`, `linux_amd64` or

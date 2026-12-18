@@ -79,7 +79,7 @@ The checklist entry is [hardening guide §7](security/hardening-guide.md#7-proce
 
 GitHub-native secret scanning and push protection, Dependabot security
 updates, and private vulnerability reporting are all enabled on this
-repository. Branch protection is a GitHub ruleset requiring 18 status-check
+repository. Branch protection is a GitHub ruleset requiring status-check
 contexts (static analysis, `govulncheck`, fuzz coverage, license compliance,
 DCO, and more — see [`security/testing.md`](security/testing.md) and
 [`security/SDLC.md`](security/SDLC.md) for the full ruleset detail), merged

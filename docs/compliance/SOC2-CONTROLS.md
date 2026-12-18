@@ -57,10 +57,13 @@ records are complete and attributable; it does not ship the communications
 program itself.
 
 **Keyorix provides:**
-- A complete, attributable activity log (see CC7 below and
+- An attributable audit trail of security-relevant events (see CC7 below and
   [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)) that an operator can
   cite as evidence their own information-sharing controls are backed by real
-  records, not just policy documents.
+  records, not just policy documents. Successful secret reads are audited
+  unless the operator sets `storage.database.insecure_audit_skip_reads`, which
+  is off by default; known exceptions are listed in
+  [`known-limitations.md`](../operator/known-limitations.md).
 
 **Status:** Shipped (the audit-trail evidence half); Operator-owned (the
 communications program itself).
@@ -157,10 +160,13 @@ evaluation of security events to determine whether they represent an
 incident; incident response.
 
 **Keyorix provides:**
-- **Complete audit trail** of every security-relevant event — secret
-  lifecycle, sharing, authentication, RBAC changes, membership transitions,
-  impersonation — each with actor identity, `actor_type`, timestamp, and
-  outcome ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)).
+- **Attributable audit trail** of security-relevant events (secret lifecycle
+  and reads, sharing, authentication, RBAC changes, membership transitions,
+  impersonation), each with actor identity, `actor_type`, timestamp, and
+  outcome. Successful secret reads are audited unless the operator sets
+  `storage.database.insecure_audit_skip_reads`, which is off by default and
+  reported as a posture deviation. Known exceptions are listed in
+  [`known-limitations.md`](../operator/known-limitations.md) ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)).
 - **Tamper-evidence** — a SHA-256 hash chain over audit events (ADR-029)
   detects after-the-fact modification, deletion, insertion, or reordering of a
   row still in the database, supporting the integrity of the evidence an
@@ -177,7 +183,7 @@ incident; incident response.
 - **A published, timed remediation commitment for vulnerabilities Keyorix
   itself introduces** — acknowledge within 48 hours, initial assessment within
   7 days, a fix within 90 days for all severities, with a 1-week advance
-  notice and a same-day advisory for High/Critical findings (ADR-104; the
+  notice for High/Critical findings, and an advisory published the same day as the fix (ADR-104; the
   table is in [`../../SECURITY.md`](../../SECURITY.md)).
 
 **Status:** Shipped.
@@ -195,7 +201,7 @@ substitute for the *customer's own* change-management process for how they
 deploy and upgrade Keyorix in their environment.
 
 **Keyorix provides (as vendor-side evidence):**
-- 18 required status-check contexts in the `main` ruleset, as
+- The required status-check contexts in the `main` ruleset, as
   [`../security/SDLC.md`](../security/SDLC.md#branch-protection) lists them
   (the ruleset itself is read from GitHub, not from this repository); the
   tools behind them include `govulncheck`, `gosec`, `golangci-lint`,
@@ -233,8 +239,7 @@ relationships is identified and mitigated.
   gives an auditor a concrete, checkable SLA rather than an unstated
   best-effort.
 - **Documented, honest residual risk** — [`../security/threat-model.md`](../security/threat-model.md)
-  §6 states open items plainly (transient in-process secret exposure, an
-  in-progress API wire-hygiene finding; the CLI local-mode gap is closed by ADR-108) rather than presenting a clean bill of health that
+  §6 states open items plainly (transient in-process secret exposure; the CLI local-mode gap is closed by ADR-108) rather than presenting a clean bill of health that
   wouldn't survive a real audit.
 
 **Status:** Shipped (the product's own vendor-risk profile); Operator-owned

@@ -26,8 +26,8 @@ for the secrets it manages:
 | **Confidencialidad (C)** | AES-256-GCM encryption at rest; scoped RBAC; TLS in transit; no plaintext secrets in logs |
 | **Integridad (I)** | AES-GCM authenticated encryption (AAD-bound); tamper-evident audit hash chain; signed-JWT federation |
 | **Autenticidad (A)** | Hashed, single-purpose credentials; asymmetric JWT verification; per-action actor attribution |
-| **Trazabilidad (T)** | Complete, append-style activity log with actor/timestamp/outcome; SIEM export |
-| **Disponibilidad (D)** | Operator-owned PostgreSQL durability; documented backup/restore of DB **and** key material; on-prem/air-gap deployment |
+| **Trazabilidad (T)** | Attributable, append-style audit trail with actor/timestamp/outcome; SIEM export |
+| **Disponibilidad (D)** | Durability of the operator-owned database (SQLite by default, PostgreSQL for production); documented backup/restore of DB **and** key material; on-prem/air-gap deployment |
 
 ## Measure mapping
 
@@ -51,16 +51,19 @@ for the secrets it manages:
   tokens with an optional absolute-lifetime ceiling (`session.absolute_ttl`, off by default); a configurable password policy
   (length, complexity, common-password denylist, history, max-age); federated
   authentication for machine identities via **OIDC / Kubernetes-JWT** (signed,
-  audience- and issuer-validated). **TOTP MFA (ADR-034) and phishing-resistant WebAuthn/passkeys (ADR-036) are shipped** — per-user opt-in second factors with two-step login + recovery codes; either satisfies a deployment-wide `security.require_mfa` mandate.
+  audience- and issuer-validated). **TOTP MFA (ADR-034) and phishing-resistant WebAuthn/passkeys (ADR-036) are shipped** — a second factor (TOTP or WebAuthn) is required for password sign-in by default (`security.require_mfa`, on unless set to false; existing installations get a 30-day grace window after upgrade), with two-step login + recovery codes; either factor satisfies the mandate.
 
 **Status:** Shipped.
 
 ### Marco operacional — Registro de la actividad y su protección (`op.exp.8`, `op.exp.10`)
 
 **Keyorix provides** (full treatment in [`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md)):
-- A complete activity log of every security-relevant event (secret CRUD, sharing,
+- An attributable audit trail of security-relevant events (secret CRUD and reads, sharing,
   authentication success/failure, RBAC changes, membership transitions,
-  impersonation start/end), each carrying **actor identity, timestamp, and
+  impersonation start/end). Successful secret reads are audited unless the
+  operator sets `storage.database.insecure_audit_skip_reads`, which is off by
+  default and reported as a posture deviation; known exceptions are listed in
+  [`known-limitations.md`](../operator/known-limitations.md). Each event carries **actor identity, timestamp, and
   outcome** — the core ENS *registro de actividad* requirement, with proportionate
   detail for higher categorías.
 - **Tamper-evidence (op.exp.10 — protección de los registros de actividad)** — a
@@ -106,7 +109,7 @@ for the secrets it manages:
   legal hold), and a **litigation/legal hold (mp.info.6)** blocks purges to preserve
   records under investigation.
 - **No plaintext exposure** — no secret values, passphrases, key bytes, or raw
-  tokens are written to logs (audited across every sink); reusable credentials are
+  tokens are written to logs (regression-tested; see SECURITY-VERIFICATION.md, No plaintext in logs); reusable credentials are
   SHA-256-hashed at rest and never compared in plaintext.
 
 **Status:** Shipped.
@@ -130,7 +133,7 @@ for the secrets it manages:
 ENS's organisational measures (security policy `org.1`, normativa `org.2`,
 procedimientos `org.3`, proceso de autorización `org.4`) are the **operator's** to
 define. Keyorix supports them operationally: enforceable RBAC and membership
-processes, an authorisation/approval workflow for access requests, and a complete
+processes, an authorisation/approval workflow for access requests, and an attributable
 audit trail that evidences that the operator's procedures are followed.
 
 ## Summary matrix
@@ -138,7 +141,7 @@ audit trail that evidences that the operator's procedures are followed.
 | ENS measure family | Dimension(s) | Keyorix capability | Status |
 |--------------------|--------------|--------------------|--------|
 | `op.acc` — Control de acceso | C, A | Scoped RBAC, machine identities, membership lifecycle, password policy, OIDC, TOTP MFA, WebAuthn/passkeys | Shipped |
-| `op.exp.8` — Registro de actividad | T, I | Full audit trail + tamper-evident hash chain + SIEM | Shipped |
+| `op.exp.8` — Registro de actividad | T, I | Attributable audit trail + tamper-evident hash chain + SIEM | Shipped |
 | Protección de claves criptográficas | C, I | Envelope encryption, KEK/DEK, rotation sweep, key backup | Shipped |
 | `op.mon` — Monitorización | T | Anomaly detection | Shipped |
 | `mp.info.3` — Cifrado | C, I | AES-256-GCM at rest, AAD-bound | Shipped |

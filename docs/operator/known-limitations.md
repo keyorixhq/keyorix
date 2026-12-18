@@ -382,7 +382,7 @@ The status of every runbook gap, with the command or test that proves it, is in
   (`TestLoadArchive_GroupsWithoutSCIMManagedRestoreNative`, `internal/backupfmt/loader_group_scim_managed_test.go`).
   - You see: on the IdP side, a failed sync of an existing group (read, rename, member change or
     delete) with `404` and the SCIM detail `group not found`
-    (`server/http/handlers/scim_errors.go:60`). A native group is absent from `GET /scim/v2/Groups`
+    (`classifySCIMError` in `server/http/handlers/scim_errors.go`). A native group is absent from `GET /scim/v2/Groups`
     and from its count. If the IdP then tries to create the group again it gets `409`, because the
     name is taken, and nothing is renamed or deleted
     (`TestSCIM_GroupNameOfNativeGroup_Is409AndNativeUntouched`, `server/http/handlers/scim_group_name_collision_test.go`).
@@ -527,6 +527,16 @@ The status of every runbook gap, with the command or test that proves it, is in
   ([SUPPORT.md](../../SUPPORT.md), [SECURITY.md](../../SECURITY.md#supported-versions-pre-10)).
   - Workaround: for Medium and Low fixes, upgrade to the current minor.
   - Tracked: ADR-067. Fix trigger: v1.0, the first LTS.
+- **Offline update bundles are not usable with v0.97.0.** The v0.97.0 binaries embed no
+  update-signing key, so `keyorix-server bundle verify` and `bundle import` refuse every
+  bundle. No published release embeds a key yet and no official bundle is published.
+  - Workaround: upgrade an air-gapped install by replacing the binary or image and verifying
+    it as in [verifying-releases.md](verifying-releases.md).
+  - Tracked: [embedded-keys-caveat.md](../security/embedded-keys-caveat.md) (EMBEDDED-KEY-CAVEAT).
+- **The v0.97.0 CLI shows the typed second-factor code.** `mfa activate` and `mfa stepup`
+  show the typed code (TOTP, or a recovery code at `mfa stepup`) on screen. Hidden on `main`.
+  - Workaround: none in v0.97.0.
+  - Tracked: CLI-PROMPT-ECHO-1 (fixed on `main`, in no release yet).
 
 ## Fixed: no longer limitations
 
