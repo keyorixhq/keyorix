@@ -78,9 +78,6 @@ const (
 	// pkcs7CostMaxCount bounds the certificate / attribute / recipient unit a fuzz input can ask
 	// for; the scaled variants multiply it by up to 8.
 	pkcs7CostMaxCount = 32
-	// pkcs7CostMaxRecipients bounds recipients for Decrypt/Encrypt (RSA recipients cost a
-	// signature each to build).
-	pkcs7CostMaxRecipients = 8
 )
 
 // pkcs7CostSpec is the scalable description of one input: content bytes plus two counts whose
@@ -147,6 +144,9 @@ type pkcs7CostOp struct {
 	// countDiv is the divisor of the count-dimension quadratic plant (0 = 8): small where a
 	// large constant cost (the RSA private-key operation of Decrypt) would otherwise dilute it.
 	countDiv int
+	// timeDiv is the divisor of the content-dimension quadratic plant (0 = minUnit/512): smaller
+	// where the constant RSA private-key cost would dilute the plant's first doublings.
+	timeDiv int
 	// run is the operation under test, called on prepare's output. It must not retain anything.
 	run func(artifact []byte)
 }
@@ -392,7 +392,7 @@ type pkcs7CostPlant struct {
 
 // plantedQuadraticTime does O(len^2) CPU with no allocation: k = len(input)/(minUnit/512) touched k times, i.e. 512 at factor 1 and 4096 at factor 8 whatever the op.
 func plantedQuadraticTime(_ *pkcs7CostEnv, op pkcs7CostOp) (func([]byte), func()) {
-	return quadraticTimePlant(op, max(op.minUnit/512, 1)), func() {}
+	return quadraticTimePlant(op, cmp.Or(op.timeDiv, max(op.minUnit/512, 1))), func() {}
 }
 
 // quadraticTimePlant is the planted O(len^2) CPU loop; div sets how many input bytes one inner

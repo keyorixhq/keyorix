@@ -36,6 +36,8 @@ func pkcs7EncryptCostOp(tb testing.TB) pkcs7CostOp {
 		budgetPath: pkcs7EncryptCostBudgetPath,
 		minUnit:    pkcs7EncryptCostMinUnit,
 		maxCount:   pkcs7EncryptCostMaxCount,
+		countDiv:   2,
+		timeDiv:    16,
 		prepare:    func(_ testing.TB, s pkcs7CostSpec) []byte { return s.encode() },
 		run: func(in []byte) {
 			s := decodePKCS7CostSpec(in)

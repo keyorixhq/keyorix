@@ -31,6 +31,7 @@ func pkcs7DecryptPSKCostOp(tb testing.TB) pkcs7CostOp {
 		name:       "PKCS7DecryptUsingPSKCost",
 		budgetPath: pkcs7DecryptPSKCostBudgetPath,
 		minUnit:    pkcs7DecryptPSKCostMinUnit,
+		timeDiv:    16,
 		prepare: func(tb testing.TB, s pkcs7CostSpec) []byte {
 			tb.Helper()
 			env, err := pkcs7.EncryptUsingPSK(s.content, pkcs7CostPSK)

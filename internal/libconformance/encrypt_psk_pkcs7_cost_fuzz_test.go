@@ -28,6 +28,7 @@ func pkcs7EncryptPSKCostOp(tb testing.TB) pkcs7CostOp {
 		name:       "PKCS7EncryptUsingPSKCost",
 		budgetPath: pkcs7EncryptPSKCostBudgetPath,
 		minUnit:    pkcs7EncryptPSKCostMinUnit,
+		timeDiv:    16,
 		prepare:    func(_ testing.TB, s pkcs7CostSpec) []byte { return s.encode() },
 		run: func(in []byte) {
 			_, _ = pkcs7.EncryptUsingPSK(decodePKCS7CostSpec(in).content, pkcs7CostPSK)

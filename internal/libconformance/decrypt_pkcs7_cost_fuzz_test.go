@@ -39,6 +39,7 @@ func pkcs7DecryptCostOp(tb testing.TB) pkcs7CostOp {
 		minUnit:    pkcs7DecryptCostMinUnit,
 		maxCount:   pkcs7DecryptCostMaxCount,
 		countDiv:   2,
+		timeDiv:    16,
 		prepare: func(tb testing.TB, s pkcs7CostSpec) []byte {
 			tb.Helper()
 			recips := append(pkcs7CostDecoyRecipients(tb, rc, s.certs), rc.cert)
