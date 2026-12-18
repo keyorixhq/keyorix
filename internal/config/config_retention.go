@@ -28,10 +28,11 @@ type PurgeConfig struct {
 // records past their per-record-type retention window. Each *_days window is a
 // number of days; 0 (the zero value) disables retention for that type — those
 // records are kept indefinitely. Opt-in (Enabled, default off). Respects legal
-// hold: while a hold is active nothing is purged. Audit events are NEVER purged
-// (append-only tamper-evidence, ADR-029) and soft-deleted rows are handled by the
-// separate ADR-032 purge — this scheduler covers the compliance records that would
-// otherwise accumulate forever.
+// hold: while a hold is active nothing is purged. Audit events are never purged by
+// this scheduler (append-only tamper-evidence, ADR-029); the only removal path is
+// the explicit, audited admin purge endpoint (POST /api/v1/admin/jobs/purge-audit-logs).
+// Soft-deleted rows are handled by the separate ADR-032 purge — this scheduler
+// covers the compliance records that would otherwise accumulate forever.
 type DataRetentionConfig struct {
 	Enabled  bool   `yaml:"enabled"`
 	Schedule string `yaml:"schedule"`

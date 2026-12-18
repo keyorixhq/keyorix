@@ -1,0 +1,42 @@
+# One table, two readers: what the release gate and the binary each do with an update.pub.
+#   scripts/release/trustembed (TestKeyFileCases): writes "update.pub" as the file, a valid dated
+#     license.pub next to it, and runs `make trust-keys-check`, as `make release` does.
+#   pkg/trust (TestKeyFileCases): the lines of "update.pub" without comments, joined with ",",
+#     go to the binary's parser and registry (DefaultRegistry, as a built binary does at start).
+# Columns (tab-separated): name, gate verdict, binary verdict (ok|refuse), text the gate output
+# must contain ("-": none), update.pub as a Go string literal. {K1} and {K2} stand for two valid
+# test public keys (both readers substitute the same two). A row whose two verdicts differ says
+# why in its name.
+one dated key	ok	ok	-	"upd-2026={K1}@2999-12-31\n"
+header comment and blank lines	ok	ok	-	"# Keyorix release trust anchor (update bundles): PUBLIC key only.\n\nupd-2026={K1}@2999-12-31\n\n"
+two keys	ok	ok	-	"upd-2026={K1}@2999-12-31\nupd-2026b={K2}@2999-12-31\n"
+CRLF line ends	ok	ok	-	"# header\r\nupd-2026={K1}@2999-12-31\r\nupd-2026b={K2}@2999-12-31\r\n"
+no final newline	ok	ok	-	"upd-2026={K1}@2999-12-31\nupd-2026b={K2}@2999-12-31"
+blanks around the line	ok	ok	-	"  upd-2026={K1}@2999-12-31\t \n"
+comment after the key	ok	ok	-	"upd-2026={K1}@2999-12-31 # primary\n"
+stray semicolon drops the standby key	refuse	refuse	update.pub line 2:	"upd-2026={K1}@2999-12-31\nupd-2026b={K2}@2999-12-31;\n"
+typographic quotes	refuse	refuse	update.pub line 2:	"upd-2026={K1}@2999-12-31\nupd-2026b=“{K2}”@2999-12-31\n"
+byte-order mark before the key on line 1	refuse	refuse	update.pub line 1:	"﻿upd-2026={K1}@2999-12-31\nupd-2026b={K2}@2999-12-31\n"
+byte-order mark before the header comment	refuse	refuse	update.pub line 1:	"﻿# header\nupd-2026={K1}@2999-12-31\n"
+blanks around the equals sign	refuse	refuse	update.pub line 1:	"upd-2026 = {K1}@2999-12-31\n"
+blank inside the base64	refuse	refuse	update.pub line 1:	"upd-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhq mvZT9XaJIwYMg9i0KM=@2999-12-31\n"
+comma inside a line	refuse	refuse	update.pub line 2:	"upd-2026={K1}@2999-12-31\nupd-2026b={K2}@2999-12-31,x=y\n"
+non-canonical base64 (padding bits set)	refuse	refuse	not the base64 of a 32-byte	"upd-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KN=@2999-12-31\n"
+base64 without padding	refuse	refuse	not the base64 of a 32-byte	"upd-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM@2999-12-31\n"
+Cyrillic letter in the key-id	refuse	refuse	update.pub line 1:	"upd-2026-а={K1}@2999-12-31\n"
+accented letter in the key-id	refuse	refuse	update.pub line 1:	"upd-2026-é={K1}@2999-12-31\n"
+look-alike key-ids 0 and O	refuse	refuse	looks like	"update-2026={K1}@2999-12-31\nupdate-2O26={K2}@2999-12-31\n"
+key-ids that differ only in case	refuse	refuse	looks like	"upd-a={K1}@2999-12-31\nUPD-A={K2}@2999-12-31\n"
+look-alike key-ids l and 1	refuse	refuse	looks like	"upd-l={K1}@2999-12-31\nupd-1={K2}@2999-12-31\n"
+a lone O as key-id	ok	ok	-	"O={K1}@2999-12-31\n"
+duplicate key-id	refuse	refuse	duplicate update key-id "upd-2026"	"upd-2026={K1}@2999-12-31\nupd-2026={K2}@2999-12-31\n"
+same key under two key-ids	refuse	refuse	the same update public key	"upd-2026={K1}@2999-12-31\nupd-2026b={K1}@2999-12-31\n"
+key-id of 65 characters	refuse	refuse	bad update key-id	"upppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp={K1}@2999-12-31\n"
+key-id starting with a dot	refuse	refuse	bad update key-id	".upd-2026={K1}@2999-12-31\n"
+past validity end (a binary keeps starting after a key expired)	refuse	ok	validity end	"upd-2026={K1}@2001-01-01\n"
+validity end not a calendar date	refuse	refuse	is not a calendar date	"upd-2026={K1}@2999-02-30\n"
+two validity ends	refuse	refuse	validity end	"upd-2026={K1}@2999-12-31@2999-12-31\n"
+all-zero placeholder	refuse	refuse	all-zero placeholder	"upd-2026=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@2999-12-31\n"
+identity point	refuse	refuse	small-order point	"upd-2026=AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@2999-12-31\n"
+no validity end (D1: the release gate only; a binary trusts such a key for ever)	refuse	ok	update.pub line 1: no validity end	"upd-2026={K1}\n"
+one dated and one undated key (D1)	refuse	ok	update.pub line 2: no validity end	"upd-2026={K1}@2999-12-31\nupd-2026b={K2}\n"

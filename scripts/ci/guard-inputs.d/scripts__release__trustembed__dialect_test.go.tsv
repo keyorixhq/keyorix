@@ -1,0 +1,1 @@
+scripts/release/trustembed/dialect_test.go	scripts/release/trust-keys.sh	the release trust-key script: runs spec and check under each installed shell and reads its text for the dialect rules

@@ -1,0 +1,1 @@
+TestEgressSitesAreInventoried	internal/egressguard	#5744	widened guard (EGRESS-GUARD-ACME-1): golang.org/x/crypto/acme and acme/autocert are now client imports; report-only until the first green nightly on main.
