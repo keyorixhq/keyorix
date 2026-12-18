@@ -38,6 +38,24 @@ import (
 // "expiring soon" so operators can renew ahead of a lapse.
 const expiringSoonWindow = 30 * 24 * time.Hour
 
+// MaxGrace caps the post-expiry grace window. Evaluate never applies more, whatever the
+// caller passes, and config validation refuses a license.grace_hours above MaxGraceHours, so
+// a configured century of grace cannot keep an expired licence granting (LICENSE-CLOCK-1).
+const MaxGrace = 90 * 24 * time.Hour
+
+// MaxGraceHours is MaxGrace in hours, the unit of license.grace_hours and --grace-hours.
+const MaxGraceHours = int(MaxGrace / time.Hour)
+
+// issuedAtSkew is how far the host clock may run behind a licence's issued_at before
+// Evaluate treats the clock as wrong or set back. A day tolerates an issuing machine and a
+// host whose clocks disagree by hours; it does not tolerate a clock set back to before the
+// licence existed.
+const issuedAtSkew = 24 * time.Hour
+
+// unboundNote is the Status.Reason text for a feature-granting licence without
+// deployment_id: the verifier cannot tell one install from another for such a licence.
+const unboundNote = "license is not bound to a deployment (no deployment_id): it grants its features on any install that trusts its signing key"
+
 // Commercial feature keys gated by an offline license. These are the canonical strings that
 // appear in a license's Features list and in HasFeature checks — use the constants, never
 // bare strings, so the gated set stays discoverable in one place.
@@ -85,7 +103,10 @@ type Status struct {
 	NotAfter     time.Time
 	DeploymentID string
 	MaxSeats     int
-	Reason       string // why degraded (for admin warning + audit); empty when Active
+	// Reason is why the licence is degraded or needs attention (for admin warning + audit):
+	// set for every non-granting state, for expiring_soon, and for a granting licence that
+	// is not bound to a deployment. Empty for an active, bound (or featureless) licence.
+	Reason string
 }
 
 // Grants reports whether the license currently grants commercial features.
@@ -139,6 +160,35 @@ func Issue(lic License, priv ed25519.PrivateKey) (string, error) {
 	return enc(payload) + "." + enc(sig), nil
 }
 
+// CheckIssuePolicy is the issuing policy a tool that mints licences for real deployments
+// applies before signing (LICENSE-CLOCK-1). A licence that grants any commercial feature
+// must name the deployment it is for: an unbound one works on every install that trusts the
+// signing key. issued_at must be set and not after not_after: Evaluate's clock check reads it.
+// A featureless licence grants nothing and may stay unbound. Issue itself does not apply the
+// policy (tests mint unbound tokens through it); IssueChecked does.
+func CheckIssuePolicy(lic License) error {
+	if len(lic.Features) > 0 && strings.TrimSpace(lic.DeploymentID) == "" {
+		return fmt.Errorf("license: a licence that grants features must be bound to a deployment: set deployment_id")
+	}
+	if lic.IssuedAt.IsZero() {
+		return fmt.Errorf("license: issued_at is required")
+	}
+	if !lic.NotAfter.IsZero() && lic.IssuedAt.After(lic.NotAfter) {
+		return fmt.Errorf("license: issued_at %s is after not_after %s",
+			lic.IssuedAt.UTC().Format(time.RFC3339), lic.NotAfter.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// IssueChecked applies CheckIssuePolicy and then Issue. It is the path an issuing tool
+// takes (scripts/airgap-proof/airgapkit license-issue); a refused licence yields no token.
+func IssueChecked(lic License, priv ed25519.PrivateKey) (string, error) {
+	if err := CheckIssuePolicy(lic); err != nil {
+		return "", err
+	}
+	return Issue(lic, priv)
+}
+
 // parseToken splits and decodes a token into its raw payload bytes, signature, and the
 // parsed License. It does not verify the signature.
 func parseToken(token string) (payload, sig []byte, lic *License, err error) {
@@ -166,8 +216,12 @@ func parseToken(token string) (payload, sig []byte, lic *License, err error) {
 // error: every failure mode (no token, bad signature, expiry, deployment mismatch) degrades
 // to the community baseline with a Reason — the caller surfaces that as an admin warning and
 // an audit event, but the server keeps running. deploymentID, when non-empty on both sides,
-// must match (anti-copy binding). grace is the post-expiry tolerance window.
+// must match (anti-copy binding); a feature-granting licence without deployment_id grants on
+// any install and says so in Reason. grace is the post-expiry tolerance window, capped at
+// MaxGrace. A clock more than a day before the licence's issued_at (wrong, or set back to
+// revive an expired licence) degrades to the baseline as invalid; it does not stop the server.
 func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now time.Time, grace time.Duration) Status {
+	grace = min(grace, MaxGrace)
 	if strings.TrimSpace(token) == "" {
 		return Status{State: StateNone, Reason: "no license installed — running the community baseline"}
 	}
@@ -203,6 +257,26 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
 		}
 	}
 
+	if !lic.IssuedAt.IsZero() && now.Before(lic.IssuedAt.Add(-issuedAtSkew)) {
+		base.State = StateInvalid
+		base.Reason = fmt.Sprintf("this host's clock (%s) is before the license was issued (%s): the clock is wrong or was set back; correct the clock — running the community baseline",
+			now.UTC().Format(time.RFC3339), lic.IssuedAt.UTC().Format(time.RFC3339))
+		return base
+	}
+
+	st := evaluateExpiry(base, lic, now, grace)
+	if st.Grants() && lic.DeploymentID == "" && len(st.Features) > 0 {
+		if st.Reason == "" {
+			st.Reason = unboundNote
+		} else {
+			st.Reason += "; " + unboundNote
+		}
+	}
+	return st
+}
+
+// evaluateExpiry sets the state, features and reason from not_after and the grace window.
+func evaluateExpiry(base Status, lic *License, now time.Time, grace time.Duration) Status {
 	switch {
 	case now.After(lic.NotAfter.Add(grace)):
 		base.State = StateExpired
