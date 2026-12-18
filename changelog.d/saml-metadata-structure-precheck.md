@@ -1,0 +1,2 @@
+### Security
+- **IdP SAML metadata with a DOCTYPE, text before the root, a second root, any content after the root, or malformed XML after the root (for example a stray end tag) is now rejected at startup.** `parseIDPMetadata` runs a strict single-root structure check before the XML round-trip validation; previously the parser silently read the first element and ignored the rest. A leading UTF-8 BOM is still accepted.
