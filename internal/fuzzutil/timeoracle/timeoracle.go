@@ -29,7 +29,7 @@ package timeoracle
 
 import (
 	"fmt"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PRNG for reproducible step schedules in a test oracle, never used for secrets
 	"testing"
 	"time"
 )
@@ -281,7 +281,7 @@ func Schedule(t testing.TB, start time.Time, s Subject, steps []Step) []Violatio
 // Put the rule's own edges, plus and minus a tick, in table so that a short
 // schedule lands on them.
 func RandomSteps(seed uint64, n int, table []time.Duration) []Step {
-	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)) // #nosec G404 -- deterministic, seed-reproducible step schedule for a test oracle, not security-sensitive
 	steps := make([]Step, 0, 2*n)
 	for range n {
 		d := table[r.IntN(len(table))]
