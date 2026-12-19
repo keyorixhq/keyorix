@@ -350,7 +350,7 @@ func checkVerifyScenario(tb testing.TB, pki *strongPKI, impl vImpl, kind vKind, 
 	now := time.Now().UTC()
 	want := expectedVerdict(pki, sc, content, c, now)
 	got := impl(p7, c, pki)
-	desc := fmt.Sprintf("leaf=%s mode=%d kind=%d ct=%s ku=%v roots=%v inter=%v", pki.leaves[sc.leaf].name, sc.mode, kind, c.ct.Format("2006-01-02"), c.ku, c.roots, c.inter)
+	desc := fmt.Sprintf("leaf=%s mode=%d kind=%d ct=%s ku=%v roots=%v inter=%v", pki.leaves[sc.leaf].name, sc.mode, kind, c.ct.Format(time.RFC3339), c.ku, c.roots, c.inter)
 	if want == "" && got != nil {
 		return fmt.Sprintf("REJECTED A VALID MESSAGE (%s): %v", desc, got)
 	}
