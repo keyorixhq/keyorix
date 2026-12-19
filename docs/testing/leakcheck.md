@@ -18,9 +18,10 @@ Optional: `KX_LEAKCHECK_SETTLE=3s` (bounded wait for goroutines to finish, defau
 | `goroutineleak` pprof profile (Go 1.27, on by default, no GOEXPERIMENT) | A goroutine is blocked on a channel, mutex, WaitGroup, Cond or select that no runnable goroutine can reach, so it can never run again. GC-based proof, no false positives. | Only unreachable blocked goroutines. Blocked-but-reachable goroutines (a server accept loop, a worker waiting on a stop channel the owner still references) are not reported. A goroutine in a `select` with a live timer (e.g. `database/sql` connectionCleaner) is not reported either. `Profile.Count()` is not meaningful: detection runs inside `WriteTo`, so the helper parses the written text. |
 | `go.uber.org/goleak` | Every goroutine still alive after the tests that is not the runtime's or `testing`'s own. | Broad and noisy: it also lists reachable, by-design background goroutines, which need allowlist rows. |
 
-Allowlist: `internal/testutil/leakcheck/allowlist.txt`, one row per fully
-qualified function name with a one-line reason (a row without a reason fails the
-run).
+Allowlist: `internal/testutil/leakcheck/allowlist.d/<slug>.tsv`, one file per fully
+qualified function name holding one row with a one-line reason (a row without a
+reason, or a file name that does not match its key, fails the run; see the
+README in that directory).
 
 Helper API: `leakcheck.Main(m)` (whole TestMain), `leakcheck.Run(m)` (inside an
 existing TestMain, replaces `m.Run()`), `leakcheck.Check(code)` (after the

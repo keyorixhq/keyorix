@@ -25,18 +25,20 @@
 //     with KX_LEAKCHECK_GOLEAK=0.
 //
 // Both detectors skip goroutines whose stack contains an allowlist entry (a fully qualified function name)
-// (allowlist.txt, one entry per line, "function<TAB>reason"; an entry without
-// a reason is a startup failure). On a finding Run prints a short summary to
+// (allowlist.d/<slug>.tsv, one file per entry holding one "function<TAB>reason" row, the slug being
+// the function name with each run of non-alphanumerics replaced by "_"; an entry without
+// a reason or a file whose name does not match its key is a startup failure). On a finding Run prints a short summary to
 // stderr (package, detector, count, top frames) and returns a non-zero code.
 //
 // Test-only: nothing outside *_test.go files may import this package.
 package leakcheck
 
 import (
-	_ "embed"
+	"embed"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"runtime"
 	"runtime/pprof"
 	"sort"
@@ -48,8 +50,8 @@ import (
 	"go.uber.org/goleak"
 )
 
-//go:embed allowlist.txt
-var allowlistFile string
+//go:embed allowlist.d/*.tsv
+var allowlistFS embed.FS
 
 const (
 	envEnable = "KX_LEAKCHECK"
@@ -115,6 +117,40 @@ func ParseAllowlist(text string) ([]Entry, error) {
 			return nil, fmt.Errorf("allowlist line %d: want \"substring<TAB>reason\", got %q", i+1, line)
 		}
 		out = append(out, Entry{sub, reason})
+	}
+	return out, nil
+}
+
+var nonAlnumRe = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+// Slug is the file name stem an allowlist entry's key must have in allowlist.d.
+func Slug(key string) string { return strings.Trim(nonAlnumRe.ReplaceAllString(key, "_"), "_") }
+
+// LoadAllowlist reads the embedded allowlist.d fragments: one file per entry, one row
+// per file, and the file name must be Slug(key).tsv so two PRs adding entries never
+// touch the same file.
+func LoadAllowlist() ([]Entry, error) {
+	files, err := allowlistFS.ReadDir("allowlist.d")
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	for _, f := range files {
+		b, err := allowlistFS.ReadFile("allowlist.d/" + f.Name())
+		if err != nil {
+			return nil, err
+		}
+		es, err := ParseAllowlist(string(b))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Name(), err)
+		}
+		if len(es) != 1 {
+			return nil, fmt.Errorf("%s: want exactly one entry, got %d", f.Name(), len(es))
+		}
+		if want := Slug(es[0].Substr) + ".tsv"; f.Name() != want {
+			return nil, fmt.Errorf("%s: file name does not match its key %q (want %s)", f.Name(), es[0].Substr, want)
+		}
+		out = append(out, es[0])
 	}
 	return out, nil
 }
@@ -201,7 +237,7 @@ func Find(al []Entry, settle time.Duration, useGoleak bool) (groups []Group, gol
 }
 
 func report(w io.Writer, pkg string, settle time.Duration, useGoleak bool) int {
-	al, err := ParseAllowlist(allowlistFile)
+	al, err := LoadAllowlist()
 	if err != nil {
 		_, _ = fmt.Fprintf(w, "leakcheck: %s: bad allowlist: %v\n", pkg, err)
 		return 1

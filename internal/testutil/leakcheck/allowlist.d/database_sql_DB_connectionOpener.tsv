@@ -1,0 +1,1 @@
+database/sql.(*DB).connectionOpener	database/sql pool opener lives until DB.Close; storages opened once per test binary stay open by design

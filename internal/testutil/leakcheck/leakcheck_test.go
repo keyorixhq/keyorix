@@ -29,8 +29,12 @@ func TestParseAllowlist(t *testing.T) {
 }
 
 func TestShippedAllowlistHasReasons(t *testing.T) {
-	if _, err := ParseAllowlist(allowlistFile); err != nil {
+	es, err := LoadAllowlist()
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(es) == 0 {
+		t.Fatal("shipped allowlist is empty")
 	}
 }
 
