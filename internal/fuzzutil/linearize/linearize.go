@@ -20,8 +20,7 @@
 // status) as illegal: a sequential run answers with one of the named outcomes, so
 // such a result is not explained by any order. Callers encode it with Unexpected.
 //
-// Test-only: nothing outside *_test.go files may import this package
-// (TestLinearizeImportedOnlyFromTests).
+// Test-only: nothing outside *_test.go files may import this package.
 package linearize
 
 import (
