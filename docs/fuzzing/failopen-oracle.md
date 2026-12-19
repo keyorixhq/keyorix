@@ -116,6 +116,11 @@ For every scenario and every fired fault point:
   an error, not as a definitive deny. Otherwise the caller records a negative verdict
   the user never earned: a wrong-code count toward the lockout (#2398), a token
   "proved" invalid and cached as such, a row reported "not found" while it exists.
+  A call whose failure the decision answers as a deny on purpose (a matched MFA code
+  whose anti-replay write fails is counted like a wrong one, #2888; a failed group
+  lookup counts as "no group share", because the share term only adds access) is
+  declared per scenario with its reason (`denyByDesign`). That exempts it from P2
+  only, never from P1.
 - **P3, revocation never reports success when a step failed.** For a revocation
   scenario, a reported success under a fault is accepted only if the effect in the
   table above holds when read back through the unfaulted storage. Asserting the effect,
