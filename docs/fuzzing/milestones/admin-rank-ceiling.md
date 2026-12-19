@@ -66,3 +66,38 @@ model reads only grants the server accepted (2xx). The actor then makes the
 final call against the target.
 
 Seeds (`milestoneSeeds`) reach M1-M3 only, on purpose.
+
+## Milestone table
+
+Every predicate is a pure function of the observation
+(`msObservation`). The observation contains only the following, and the model
+never calls core:
+
+- the grants the harness made and saw accepted;
+- the roles' permission sets, which the harness itself defined;
+- the final call's HTTP status;
+- the number of `user.admin_rank_ceiling_refused` audit rows the call added.
+
+Predicates are in `milestonePredicates` / `evalMilestoneModel` and are
+pinned by `TestMilestonePredicates_Table`.
+
+| id | predicate | source ref | expected reachable | reached by a seed |
+|----|-----------|------------|--------------------|-------------------|
+| M1-gate (0) | actor holds `users.write` at global scope (a project-scoped grant does not count) | `server/http/router.go:963` and `:971` (`RequirePermission(users.write)`), `server/middleware/auth.go:1261` (global scope) | yes | yes |
+| M2-ranked (1) | target holds at least one accepted grant, so the ceiling has a scope to check | `internal/core/authz.go:844` (`targetRoleSnapshot`), `:848` (scope loop); the self-exemption at `:1004` never applies (actor ≠ target) | yes | yes |
+| M3-refused (2) | the final call added at least one `user.admin_rank_ceiling_refused` audit row | `internal/core/authz.go:1031` (`writeAuditEventFailed(… EventAdminRankCeilingRefused …)`), reached from `users.go:728` / `account_sessions.go:49` | yes | yes |
+| M4-passed (3) | final call returned 2xx and M2 holds (the comparison ran over at least one target permission and passed) | `internal/core/authz.go:875` (`c.Authorize` per target permission and scope), then `users.go:732` / `account_sessions.go` proceed | yes | no |
+| M5-widened (4) | M4, and some target permission at a project scope is covered only by an actor grant at a broader (global) scope, not an exact-scope grant | `internal/core/authz.go:875` resolving through the global-covers-project widening | yes | no |
+| M6-wrongscope (5) | M3, the target holds grants at ≥ 2 scopes, exactly one target scope is uncovered, it is a project scope, and the actor holds every missing permission there at a *different* project | `internal/core/authz.go:848-880`: the loop passes one scope and refuses at the next (`:880`) | yes | no |
+
+M6 is the deepest. It is the input a scope comparison that ignored the project
+id would wrongly accept, so a retained M6 input is exactly what the deny oracle
+needs to catch that bug class.
+
+## Oracle
+
+The oracle is deny-direction only, as in M1. If the actor lacks global
+`users.write`, or any target scope is uncovered (the contract in
+`requireEqualOrGreaterAdminAuthority`'s doc), the call must change no
+non-audit state. The model stays out of ADR-084 bypass roles by construction:
+the harness grants none. Pinned by `TestMilestoneModel_DenyDirection`.
