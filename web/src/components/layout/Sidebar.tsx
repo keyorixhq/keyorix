@@ -14,7 +14,6 @@ import {
     Cog6ToothIcon,
     PuzzlePieceIcon,
     ScaleIcon,
-    RocketLaunchIcon,
     ShareIcon,
     BanknotesIcon,
 } from '@heroicons/react/24/outline';
@@ -134,12 +133,6 @@ export const NAV: NavItem[] = [
         icon: BanknotesIcon,
         adminOnly: true,
         commercialOnly: true,
-    },
-    {
-        kind: 'leaf',
-        name: 'Roadmap',
-        href: '/roadmap',
-        icon: RocketLaunchIcon,
     },
     {
         kind: 'group',
@@ -328,6 +321,16 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
         >
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 {appVersionLabel()}
+                {' · '}
+                <a
+                    href="https://keyorix.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline"
+                    title="Keyorix website"
+                >
+                    keyorix.com ↗
+                </a>
             </p>
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 <kbd className="px-1 py-0.5 rounded-sm text-[10px]" style={{ backgroundColor: 'var(--bg-muted)' }}>

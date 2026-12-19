@@ -116,7 +116,6 @@ const ROUTES: string[] = [
     '/integrations/sdks',
     '/integrations/mcp',
     '/integrations/kubernetes',
-    '/roadmap',
     '/no-such-route-web-sweep-1',
 ];
 
@@ -285,9 +284,11 @@ test('every route is survivable for a least-privilege user: a refusal, never a b
         const expanded = ((await chevron.getAttribute('class')) || '').includes('rotate-180');
         if (!expanded) await groupHeaders.nth(i).click();
     }
-    const navHrefs = await page.locator('nav a[href^="/"]').evaluateAll((els) =>
-        Array.from(new Set(els.map((el) => (el as HTMLAnchorElement).getAttribute('href') || '')))
-    );
+    const navHrefs = await page
+        .locator('nav a[href^="/"]')
+        .evaluateAll((els) =>
+            Array.from(new Set(els.map((el) => (el as HTMLAnchorElement).getAttribute('href') || '')))
+        );
     expect(navHrefs.length, 'the sidebar rendered some links to check').toBeGreaterThan(5);
 
     const unreachable: string[] = [];
