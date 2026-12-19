@@ -15,6 +15,7 @@ Full explanation: `registry_entries_test.go`.
 | `pendingSeedFix` | `pending_seed_fix_entry_<issue>_test.go` | `registerPendingSeedFix` |
 | `moreRevKinds` (owed kinds of TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost) | `revocation_owed_audit_entry_<slug>_test.go` | `registerRevKind` |
 | `failOpenKnownOpen` (fail-open oracle findings on main, filed and not yet fixed; docs/fuzzing/failopen-oracle.md) | `failopen_known_open_entry_<slug>_test.go` | `registerFailOpenKnownOpen` |
+| `emptyValueKnownOpen` (empty-value oracle findings on main, not yet fixed; docs/fuzzing/failopen-oracle.md) | `failopen_known_open_entry_<slug>_test.go` | `registerEmptyValueKnownOpen` |
 
 Put the row's reasoning comment above the `register…` call, in that file. Do not
 add a row to the table's declaration (those literals are empty on purpose). A
