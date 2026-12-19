@@ -259,7 +259,14 @@ func TestPositiveControl_PKCS7UnmarshalSignedAttribute(t *testing.T) {
 
 type degenerateImpl func(cert []byte) ([]byte, error)
 
-func checkDegenerate(impl degenerateImpl, in []byte) string {
+// checkDegenerate checks DegenerateCertificate on in.  strict makes "the output
+// for a valid certificate sequence must Parse back" an assertion; it is set
+// only for the harness-built degenerateInputs.  For fuzzed input the pinned
+// library can wrap a sequence that crypto/x509 accepts into a message its own
+// Parse rejects (ber2der: "BER tag length is more than available data", seed
+// testdata/fuzz/FuzzPKCS7DegenerateCertificate/40005932d16dd2e5), a documented
+// third-party property, so a Parse failure there is not asserted.
+func checkDegenerate(impl degenerateImpl, in []byte, strict bool) string {
 	out, err := impl(append([]byte(nil), in...))
 	certs, cerr := x509.ParseCertificates(in)
 	validChain := cerr == nil && len(certs) > 0
@@ -276,7 +283,7 @@ func checkDegenerate(impl degenerateImpl, in []byte) string {
 	}
 	p7, perr := pkcs7.Parse(out)
 	if perr != nil {
-		if validChain {
+		if validChain && strict {
 			return fmt.Sprintf("output for a valid certificate sequence does not Parse: %v", perr)
 		}
 		return ""
@@ -347,14 +354,14 @@ func plantedDegenerateBugs() map[string]degenerateImpl {
 func TestPositiveControl_PKCS7DegenerateCertificate(t *testing.T) {
 	inputs := degenerateInputs(t)
 	for _, in := range inputs {
-		if m := checkDegenerate(realDegenerate, in); m != "" {
+		if m := checkDegenerate(realDegenerate, in, true); m != "" {
 			t.Fatalf("oracle fires on the unchanged library: %s", m)
 		}
 	}
 	for name, bug := range plantedDegenerateBugs() {
 		caught := false
 		for _, in := range inputs {
-			if checkDegenerate(bug, in) != "" {
+			if checkDegenerate(bug, in, true) != "" {
 				caught = true
 				break
 			}

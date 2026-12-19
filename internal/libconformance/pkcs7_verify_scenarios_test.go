@@ -3,9 +3,9 @@ package libconformance
 // Strengthened oracle: constructed-scenario oracle shared by FuzzPKCS7VerifyWithOpts,
 // FuzzPKCS7Verify, FuzzPKCS7VerifyWithChain and FuzzPKCS7VerifyWithChainAtTime.
 //
-// The fuzz body gets two extra bytes (scen, call). scen == 0 keeps the original
-// behaviour (data is a PKCS7 token, differential oracle only). scen != 0 means: data
-// is the CONTENT, the harness signs it with a chosen key type / certificate / signing
+// The fuzz body gets two extra bytes (scen, call). The original behaviour (data is a
+// PKCS7 token, differential oracle) runs on every input. scen != 0 additionally
+// means: data is also the CONTENT, the harness signs it with a chosen key type / certificate / signing
 // mode and verifies it with a chosen call variant, and the verdict is compared with an
 // EXACT expectation computed from the scenario facts (certificate validity window,
 // EKU list, signing-time attribute, tampering) with plain comparisons, never by calling

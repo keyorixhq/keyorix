@@ -106,7 +106,6 @@ func FuzzPKCS7DecryptUsingPSK(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("constructed-message oracle: %s", msg)
 			}
-			return
 		}
 		var m0, m1 runtime.MemStats
 		runtime.ReadMemStats(&m0)

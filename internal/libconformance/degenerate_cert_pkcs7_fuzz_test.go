@@ -89,7 +89,7 @@ func FuzzPKCS7DegenerateCertificate(f *testing.F) {
 			_, _ = pkcs7.DegenerateCertificate(cert)
 		})
 		var msg string
-		fuzzutil.Guard(t.Fatalf, "pkcs7.DegenerateCertificate-oracle", func() { msg = checkDegenerate(realDegenerate, cert) })
+		fuzzutil.Guard(t.Fatalf, "pkcs7.DegenerateCertificate-oracle", func() { msg = checkDegenerate(realDegenerate, cert, false) })
 		if msg != "" {
 			t.Fatalf("degenerate oracle: %s", msg)
 		}

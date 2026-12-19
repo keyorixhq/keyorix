@@ -87,7 +87,6 @@ func FuzzPKCS7SignWithoutAttr(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("sign-without-attr oracle: %s", msg)
 			}
-			return
 		}
 		fuzzutil.Guard(t.Fatalf, "pkcs7.NewSignedData+SignWithoutAttr+Finish", func() {
 			sd, err := pkcs7.NewSignedData(data)

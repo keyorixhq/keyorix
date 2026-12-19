@@ -229,7 +229,6 @@ func FuzzPKCS7Sign(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("sign oracle: %s", msg)
 			}
-			return
 		}
 		var token []byte
 		fuzzutil.Guard(t.Fatalf, "pkcs7.NewSignedData+AddSigner+[RemoveAuthAttrs+]Finish", func() {
@@ -308,7 +307,6 @@ func FuzzPKCS7SignWithChain(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("sign-chain oracle: %s", msg)
 			}
-			return
 		}
 		var token []byte
 		fuzzutil.Guard(t.Fatalf, "pkcs7.NewSignedData+AddSignerChain+[RemoveAuthAttrs+]Finish", func() {

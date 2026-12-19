@@ -314,7 +314,6 @@ func FuzzPKCS7VerifyWithOpts(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("constructed-scenario oracle: %s", msg)
 			}
-			return
 		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
@@ -367,7 +366,6 @@ func FuzzPKCS7Verify(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("constructed-scenario oracle: %s", msg)
 			}
-			return
 		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
@@ -411,7 +409,6 @@ func FuzzPKCS7VerifyWithChain(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("constructed-scenario oracle: %s", msg)
 			}
-			return
 		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
@@ -462,7 +459,6 @@ func FuzzPKCS7VerifyWithChainAtTime(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("constructed-scenario oracle: %s", msg)
 			}
-			return
 		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {

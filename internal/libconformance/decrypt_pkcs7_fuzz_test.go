@@ -70,7 +70,7 @@ type decryptFuzzCert struct {
 // default key-transport algorithm (PKCS#1 v1.5).
 func buildDecryptFuzzCert(tb testing.TB) *decryptFuzzCert {
 	tb.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 2048) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_rsa_key.use-of-weak-rsa-key -- test-only fuzz recipient, sized to the pkcs7.Encrypt default
 	if err != nil {
 		tb.Fatalf("buildDecryptFuzzCert: generating RSA key: %v", err)
 	}
@@ -123,7 +123,6 @@ func FuzzPKCS7Decrypt(f *testing.F) {
 			if msg != "" {
 				t.Fatalf("constructed-envelope oracle: %s", msg)
 			}
-			return
 		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
