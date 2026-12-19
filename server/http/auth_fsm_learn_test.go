@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/pquerna/otp/totp"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -83,7 +84,11 @@ const (
 
 // fsmTemplate is the seeded world every query starts from, built once.
 type fsmTemplate struct {
-	image      []byte
+	image []byte
+	// open, when set, replaces the SQLite image as the per-query world (the
+	// PostgreSQL backend of the transport diff): it returns a fresh copy of the
+	// template and a release function.
+	open       func(tb testing.TB) (*gorm.DB, func())
 	enc        *encryption.Service
 	totpSecret string // held in memory only, never written out
 	opsToken   string // operator session, used only by forced-reset
@@ -91,17 +96,45 @@ type fsmTemplate struct {
 	bobID      uint
 }
 
-func buildFSMTemplate(t *testing.T) *fsmTemplate {
+func buildFSMTemplate(t *testing.T) *fsmTemplate { return buildFSMTemplateWith(t, nil) }
+
+// fsmExtraSeed adds fixtures to the template world before it is frozen.
+type fsmExtraSeed func(t *testing.T, db *gorm.DB, c *core.KeyorixCore, tpl *fsmTemplate)
+
+func newFSMEncryptor(t *testing.T) *encryption.Service {
 	t.Helper()
-	ctx := context.Background()
-	dir := t.TempDir()
-	enc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "fsm-dek.key", SaltPath: "fsm-kek.salt"}, dir)
+	enc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "fsm-dek.key", SaltPath: "fsm-kek.salt"}, t.TempDir())
 	if err := enc.Initialize("auth-fsm-learn-passphrase"); err != nil {
 		t.Fatalf("encryptor: %v", err)
 	}
-	path := filepath.Join(dir, "template.db")
+	return enc
+}
+
+// buildFSMTemplateWith builds the SQLite template image, with extra fixtures.
+func buildFSMTemplateWith(t *testing.T, extra fsmExtraSeed) *fsmTemplate {
+	t.Helper()
+	enc := newFSMEncryptor(t)
+	path := filepath.Join(t.TempDir(), "template.db")
 	db := fuzzworld.OpenSQLite(t, path, 1)
 	fuzzworld.Bootstrap(t, db)
+	tpl := seedFSMWorld(t, db, enc, extra)
+	sqlDB, _ := db.DB()
+	if err := sqlDB.Close(); err != nil {
+		t.Fatalf("close template: %v", err)
+	}
+	image, err := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
+	if err != nil {
+		t.Fatalf("read template: %v", err)
+	}
+	tpl.image = image
+	return tpl
+}
+
+// seedFSMWorld seeds a migrated, empty database with the learner's world:
+// the MFA-enrolled subject, bob, and the operator ops.
+func seedFSMWorld(t *testing.T, db *gorm.DB, enc *encryption.Service, extra fsmExtraSeed) *fsmTemplate {
+	t.Helper()
+	ctx := context.Background()
 	c := core.NewKeyorixCore(store.NewLocalStorage(db))
 	c.SetAuthEncryptor(enc)
 	c.SetBootstrapToken("fsm-bootstrap-token")
@@ -124,8 +157,8 @@ func buildFSMTemplate(t *testing.T) *fsmTemplate {
 	}
 	// ops holds the subject's global roles so it may force a password reset on
 	// it; seeded directly, as a fixture, not through the grant path under test.
-	if err := db.Exec("INSERT OR IGNORE INTO user_roles (user_id, role_id, project_id, environment_id) "+
-		"SELECT ?, role_id, project_id, environment_id FROM user_roles WHERE user_id = ?", ops.ID, subject.ID).Error; err != nil {
+	if err := db.Exec("INSERT INTO user_roles (user_id, role_id, project_id, environment_id) "+
+		"SELECT ?, role_id, project_id, environment_id FROM user_roles WHERE user_id = ? ON CONFLICT DO NOTHING", ops.ID, subject.ID).Error; err != nil {
 		t.Fatalf("ops roles: %v", err)
 	}
 	opsSession, _, err := c.Login(ctx, &core.LoginRequest{Username: "ops", Password: "Vx-Pw-4#Zr8$Tn1y"})
@@ -143,16 +176,12 @@ func buildFSMTemplate(t *testing.T) *fsmTemplate {
 	if _, err := c.ActivateMFA(ctx, subject.ID, code, fsmSubjectPassword, ""); err != nil {
 		t.Fatalf("mfa activate: %v", err)
 	}
+	tpl := &fsmTemplate{enc: enc, totpSecret: secret, opsToken: opsSession.SessionToken, subjectID: subject.ID, bobID: bob.ID}
+	if extra != nil {
+		extra(t, db, c, tpl)
+	}
 	c.StopLastUsed(ctx)
-	sqlDB, _ := db.DB()
-	if err := sqlDB.Close(); err != nil {
-		t.Fatalf("close template: %v", err)
-	}
-	image, err := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
-	if err != nil {
-		t.Fatalf("read template: %v", err)
-	}
-	return &fsmTemplate{image: image, enc: enc, totpSecret: secret, opsToken: opsSession.SessionToken, subjectID: subject.ID, bobID: bob.ID}
+	return tpl
 }
 
 // fsmCookie is a cookie the client holds; Path is honoured like a browser does.
@@ -179,7 +208,17 @@ type fsmClient struct {
 }
 
 func newFSMClient(tb testing.TB, tpl *fsmTemplate, t0 time.Time) *fsmClient {
-	db := fuzzworld.OpenSQLiteFromImage(tb, tpl.image)
+	var db *gorm.DB
+	release := func() {
+		if s, e := db.DB(); e == nil {
+			_ = s.Close()
+		}
+	}
+	if tpl.open != nil {
+		db, release = tpl.open(tb)
+	} else {
+		db = fuzzworld.OpenSQLiteFromImage(tb, tpl.image)
+	}
 	c := core.NewKeyorixCore(store.NewLocalStorage(db))
 	c.SetAuthEncryptor(tpl.enc)
 	c.SetTokenCacheInvalidator(customMiddleware.InvalidateTokenCacheByHash)
@@ -198,9 +237,7 @@ func newFSMClient(tb testing.TB, tpl *fsmTemplate, t0 time.Time) *fsmClient {
 	cl.router = r
 	cl.closeDB = func() {
 		c.StopLastUsed(context.Background())
-		if s, e := db.DB(); e == nil {
-			_ = s.Close()
-		}
+		release()
 	}
 	return cl
 }
@@ -352,6 +389,34 @@ var fsmDebug = os.Getenv("KEYORIX_AUTH_FSM_DEBUG") == "1"
 
 // step performs one abstract symbol and returns its observation.
 func (cl *fsmClient) step(sym string) string {
+	switch sym {
+	case symUsePAT:
+		pat := cl.pat
+		if pat == "" {
+			pat = "kx_pat_not-a-real-token-held"
+		}
+		pr := cl.do(http.MethodGet, "/api/v1/auth/profile", nil, false, pat)
+		return statusClass(pr.status) + "=" + whoami(pr) + "/" + cl.probe()
+	case symCacheExpire:
+		// Stands for the 10s negative-cache tombstone running out (real time
+		// the fixed clock never reaches): drop the auth cache entries of every
+		// credential the client holds, so the next use takes the slow path.
+		for _, ck := range cl.jar {
+			customMiddleware.ClearTokenCacheForToken(ck.value)
+		}
+		customMiddleware.ClearTokenCacheForToken(cl.tpl.opsToken)
+		if cl.pat != "" {
+			customMiddleware.ClearTokenCacheForToken(cl.pat)
+		}
+		return "-/" + cl.probe()
+	}
+	r := cl.act(sym)
+	return statusClass(r.status) + "/" + cl.probe()
+}
+
+// act performs one state-changing symbol and returns the response of its
+// request; the observation is left to the caller.
+func (cl *fsmClient) act(sym string) fsmResp {
 	// Time moves one TOTP step per MFA attempt and stands still otherwise, so
 	// every attempt gets a fresh, unreplayed code while no word can reach an
 	// expiry (MFA challenge 5 min, sessions, impersonation): expiries would add
@@ -413,34 +478,17 @@ func (cl *fsmClient) step(sym string) string {
 			id = 999999
 		}
 		r = cl.do(http.MethodDelete, fmt.Sprintf("/api/v1/auth/tokens/%d", id), nil, true, "")
-	case symUsePAT:
-		pat := cl.pat
-		if pat == "" {
-			pat = "kx_pat_not-a-real-token-held"
-		}
-		pr := cl.do(http.MethodGet, "/api/v1/auth/profile", nil, false, pat)
-		return statusClass(pr.status) + "=" + whoami(pr) + "/" + cl.probe()
 	case symSuspend:
 		r = cl.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/suspend", cl.tpl.subjectID), nil, false, cl.tpl.opsToken)
 	case symListTokens:
 		// A gated read the setup gate refuses to a restricted session.
 		r = cl.do(http.MethodGet, "/api/v1/auth/tokens", nil, true, "")
-	case symCacheExpire:
-		// Stands for the 10s negative-cache tombstone running out (real time
-		// the fixed clock never reaches): drop the auth cache entries of every
-		// credential the client holds, so the next use takes the slow path.
-		for _, ck := range cl.jar {
-			customMiddleware.ClearTokenCacheForToken(ck.value)
-		}
-		customMiddleware.ClearTokenCacheForToken(cl.tpl.opsToken)
-		if cl.pat != "" {
-			customMiddleware.ClearTokenCacheForToken(cl.pat)
-		}
-		return "-/" + cl.probe()
+	case symReactivate:
+		r = cl.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/reactivate", cl.tpl.subjectID), nil, false, cl.tpl.opsToken)
 	default:
 		cl.tb.Fatalf("unknown symbol %q", sym)
 	}
-	return statusClass(r.status) + "/" + cl.probe()
+	return r
 }
 
 // authFSMSUL runs each query against a fresh server restored from tpl. Every
