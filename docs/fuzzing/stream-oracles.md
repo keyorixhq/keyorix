@@ -48,13 +48,13 @@ Wired on: `pkg/bundleverify` (`Verify`, `WriteBundle`),
 
 ## errlogcheck
 
-`errlogcheck.Capture(t)` installs a recorder as the slog default and as the
+`errlogcheck.RecordErrors(t)` installs a recorder as the slog default and as the
 standard logger's output for the test. Standard-log lines are classified by the
 level `internal/logging` itself infers, so the oracle follows the product's own
 idea of an ERROR line. Flags and writer are restored when the test ends.
 
 ```go
-rec := errlogcheck.Capture(t)
+rec := errlogcheck.RecordErrors(t)
 mark := rec.Mark()
 // ... send the input ...
 errlogcheck.RequireStatus(t, errlogcheck.Default(), "my-harness", rec, mark, status, "malformed body")
@@ -70,10 +70,11 @@ A harness must call it only for inputs that are client errors by construction.
 An input that can reach a failing backend (for example a well-formed request
 whose backend is stubbed to fail) is not in that class.
 
-**Allowlist.** `internal/fuzzutil/errlogcheck/allowlist.tsv` has one row per
-exception: `harness<TAB>message substring<TAB>reason`. A row without a reason is
-refused at load. A reason says why this path may log at ERROR for a client
-error. Remove the row when the cause is fixed. The file is empty today.
+**Allowlist.** `internal/fuzzutil/errlogcheck/allowlist.d/` holds one `<name>.tsv`
+file per exception, each with one row `harness<TAB>message substring<TAB>reason`.
+A row without a reason is refused at load. A reason says why this path may log
+at ERROR for a client error. Delete the file when the cause is fixed. The
+directory has no exceptions today.
 
 Wired on: `internal/mcp` (`FuzzMCPServe`), `server/http/handlers`
 (`FuzzSCIMUserWriteStateChange`, `FuzzJSONDecodeBoundedWork`, the share,

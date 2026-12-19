@@ -63,7 +63,7 @@ func FuzzMCPServe(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		s := NewServer(fuzzSecretReader{}, "fuzz")
-		rec := errlogcheck.Capture(t)
+		rec := errlogcheck.RecordErrors(t)
 		mark := rec.Mark()
 		fuzzutil.Guard(t.Fatalf, "mcp.Server.Serve", func() {
 			_ = s.Serve(context.Background(), bytes.NewReader(data), io.Discard)

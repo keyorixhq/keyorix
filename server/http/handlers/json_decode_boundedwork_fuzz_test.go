@@ -355,7 +355,7 @@ func FuzzJSONDecodeBoundedWork(f *testing.F) {
 		// never disagrees with the real scanner's own bookkeeping near the boundary.
 		pastDepthLimit := jsonBracketDepth(data) > 10010
 
-		logRec := errlogcheck.Capture(t)
+		logRec := errlogcheck.RecordErrors(t)
 		for _, c := range jsonDecodeCases() {
 			req := cappedRequest(c.routeCap, data)
 			logMark := logRec.Mark()

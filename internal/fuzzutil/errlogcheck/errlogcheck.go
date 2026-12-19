@@ -6,13 +6,13 @@
 // internal failure was reported to the client as a client error.
 //
 // Production logs through the standard log package with level prefixes
-// (internal/logging) and, in places, slog. Capture records both: slog records
+// (internal/logging) and, in places, slog. RecordErrors records both: slog records
 // by level, standard-log lines by the level internal/logging itself infers
 // (it passes every line through logging.NewJSONWriter and reads the "level"
 // field back), so the oracle cannot drift from the product's own idea of an
 // ERROR line. Production logging is not changed.
 //
-// Capture replaces the process-wide slog default and standard logger output
+// RecordErrors replaces the process-wide slog default and standard logger output
 // until the test ends: do not use it from parallel tests.
 package errlogcheck
 
@@ -20,9 +20,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"net/http"
@@ -69,17 +70,17 @@ func (l *lockedBuffer) drain() []byte {
 }
 
 // New returns a Recorder that is not installed anywhere; use Handler to feed
-// it slog records, or Capture to install it.
+// it slog records, or RecordErrors to install it.
 func New() *Recorder {
 	r := &Recorder{}
 	r.jw = logging.NewJSONWriter(&r.jbuf)
 	return r
 }
 
-// Capture installs a recorder as the slog default and the standard logger's
+// RecordErrors installs a recorder as the slog default and the standard logger's
 // output, and restores both (including the standard logger's flags and
 // writer, which slog.SetDefault changes) when the test ends.
-func Capture(t testing.TB) *Recorder {
+func RecordErrors(t testing.TB) *Recorder {
 	t.Helper()
 	r := New()
 	prevL, prevW, prevF := slog.Default(), log.Writer(), log.Flags()
@@ -168,7 +169,7 @@ func IsClientErrorStatus(code int) bool { return code >= 400 && code < 500 }
 func Require(t Reporter, al *Allowlist, harness string, r *Recorder, mark int, what string) {
 	t.Helper()
 	for _, rec := range r.ErrorsSince(mark) {
-		if al.Allows(harness, rec.Msg) {
+		if al.Covers(harness, rec.Msg) {
 			continue
 		}
 		t.Errorf("%s: an ERROR-level record was logged for a client-error input (%s) — an internal-failure path ran: [%s] %s",
@@ -192,20 +193,33 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// Allowlist holds the exceptions loaded from allowlist.tsv.
+// Allowlist holds the exceptions loaded from allowlist.d/*.tsv.
 type Allowlist struct{ rows []row }
 
 type row struct{ harness, substr, reason string }
 
-//go:embed allowlist.tsv
-var embedded []byte
+//go:embed allowlist.d
+var embedded embed.FS
 
-// Default parses the embedded allowlist.tsv. It panics on a malformed file:
-// the unit test of this package loads it too, so a bad row fails there first.
+// Default parses every allowlist.d/*.tsv (one file per exception). It panics
+// on a malformed file: the unit test of this package loads it too, so a bad
+// row fails there first.
 func Default() *Allowlist {
-	al, err := ParseAllowlist(embedded)
+	files, err := fs.Glob(embedded, "allowlist.d/*.tsv")
 	if err != nil {
-		panic("errlogcheck: allowlist.tsv: " + err.Error())
+		panic("errlogcheck: allowlist.d: " + err.Error())
+	}
+	al := &Allowlist{}
+	for _, name := range files {
+		b, err := embedded.ReadFile(name)
+		if err != nil {
+			panic("errlogcheck: " + name + ": " + err.Error())
+		}
+		part, err := ParseAllowlist(b)
+		if err != nil {
+			panic("errlogcheck: " + name + ": " + err.Error())
+		}
+		al.rows = append(al.rows, part.rows...)
 	}
 	return al
 }
@@ -227,8 +241,8 @@ func ParseAllowlist(b []byte) (*Allowlist, error) {
 	return al, nil
 }
 
-// Allows reports whether an exception covers msg for harness.
-func (a *Allowlist) Allows(harness, msg string) bool {
+// Covers reports whether an exception covers msg for harness.
+func (a *Allowlist) Covers(harness, msg string) bool {
 	if a == nil {
 		return false
 	}

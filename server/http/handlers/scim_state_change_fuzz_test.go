@@ -634,7 +634,7 @@ func FuzzSCIMUserWriteStateChange(f *testing.F) {
 		w.reset(t)
 		rq := decodeSCIMProgram(data)
 		before := w.rows(t)
-		logRec := errlogcheck.Capture(t)
+		logRec := errlogcheck.RecordErrors(t)
 		logMark := logRec.Mark()
 		out := w.do(rq)
 		errlogcheck.RequireStatus(t, errlogcheck.Default(), "scim-user-write", logRec, logMark, out.status, "unauthorised or malformed SCIM request")

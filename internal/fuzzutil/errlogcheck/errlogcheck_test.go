@@ -28,7 +28,7 @@ func TestAllowlistRowWithoutReasonIsRefused(t *testing.T) {
 		}
 	}
 	al, err := ParseAllowlist([]byte("# c\n\nh\tboom\tbecause\n"))
-	if err != nil || !al.Allows("h", "a boom b") || al.Allows("other", "a boom b") || al.Allows("h", "fine") {
+	if err != nil || !al.Covers("h", "a boom b") || al.Covers("other", "a boom b") || al.Covers("h", "fine") {
 		t.Fatalf("allowlist = %v, %v", al, err)
 	}
 }
@@ -36,7 +36,7 @@ func TestAllowlistRowWithoutReasonIsRefused(t *testing.T) {
 // Planted: a handler that logs a client error at ERROR through the standard
 // log package, and one through slog. Both must be reported.
 func TestPlantedErrorLevelRecordsAreReported(t *testing.T) {
-	r := Capture(t)
+	r := RecordErrors(t)
 	mark := r.Mark()
 	log.Printf("ERROR: decode request body failed: %v", "unexpected EOF")
 	slog.Error("store write failed", "op", "create")
@@ -48,7 +48,7 @@ func TestPlantedErrorLevelRecordsAreReported(t *testing.T) {
 }
 
 func TestLowerLevelsAndEarlierRecordsAreNotReported(t *testing.T) {
-	r := Capture(t)
+	r := RecordErrors(t)
 	log.Print("ERROR: before the input")
 	mark := r.Mark()
 	log.Print("WARN: bad request")
@@ -63,7 +63,7 @@ func TestLowerLevelsAndEarlierRecordsAreNotReported(t *testing.T) {
 }
 
 func TestAllowlistedRecordIsNotReported(t *testing.T) {
-	r := Capture(t)
+	r := RecordErrors(t)
 	mark := r.Mark()
 	log.Print("ERROR: known noisy path")
 	al, _ := ParseAllowlist([]byte("h\tknown noisy\ta reason\n"))
@@ -76,7 +76,7 @@ func TestAllowlistedRecordIsNotReported(t *testing.T) {
 }
 
 func TestRequireStatusChecksOnlyClientErrors(t *testing.T) {
-	r := Capture(t)
+	r := RecordErrors(t)
 	mark := r.Mark()
 	log.Print("SECURITY: forced")
 	var f fakeT
@@ -91,9 +91,9 @@ func TestRequireStatusChecksOnlyClientErrors(t *testing.T) {
 	}
 }
 
-func TestCaptureRestoresLoggerState(t *testing.T) {
+func TestRecordErrorsRestoresLoggerState(t *testing.T) {
 	prevF := log.Flags()
-	t.Run("inner", func(t *testing.T) { Capture(t) })
+	t.Run("inner", func(t *testing.T) { RecordErrors(t) })
 	if log.Flags() != prevF {
 		t.Fatalf("log flags %d after capture, want %d", log.Flags(), prevF)
 	}

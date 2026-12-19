@@ -27,7 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PRNG for reproducible chunk boundaries in a test oracle, never used for secrets
 	"runtime/debug"
 	"sort"
 	"testing/iotest"
@@ -284,7 +284,7 @@ type randomChunkReader struct {
 // NewRandomChunkReader returns a reader that serves data in chunks of 1 to
 // maxChunk bytes, sizes drawn from a PCG stream seeded with seed.
 func NewRandomChunkReader(data []byte, seed uint64, maxChunk int) io.Reader {
-	return &randomChunkReader{r: bytes.NewReader(data), rng: rand.New(rand.NewPCG(seed, 0x6b78)), maxChunk: max(1, maxChunk)}
+	return &randomChunkReader{r: bytes.NewReader(data), rng: rand.New(rand.NewPCG(seed, 0x6b78)), maxChunk: max(1, maxChunk)} // #nosec G404 -- deterministic, seed-reproducible chunking for a test oracle, not security-sensitive
 }
 
 func (c *randomChunkReader) Read(p []byte) (int, error) {

@@ -49,7 +49,7 @@ func TestRestoreSecret_RefusalsAnswerTheirStatus(t *testing.T) {
 		{"parent environment deleted", uintStrS28(orphan.ID), http.StatusConflict},
 		{"deleted secret restores", uintStrS28(deleted.ID), http.StatusOK},
 	}
-	logRec := errlogcheck.Capture(t)
+	logRec := errlogcheck.RecordErrors(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mark := logRec.Mark()
@@ -79,7 +79,7 @@ func TestRenderTemplate_FailuresAnswerTheirStatus(t *testing.T) {
 		{"unknown environment", "x ${secret:nowhere/db}", http.StatusNotFound},
 		{"unknown secret", "x ${secret:errmap-env/nothing}", http.StatusNotFound},
 	}
-	logRec := errlogcheck.Capture(t)
+	logRec := errlogcheck.RecordErrors(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mark := logRec.Mark()
@@ -138,7 +138,7 @@ func TestShareSecret_RefusalsAnswerTheirStatus(t *testing.T) {
 		{"absent secret", "987654", `{"recipient_id":2,"permission":"read"}`, http.StatusNotFound},
 		{"expiry in the past", "101", `{"recipient_id":2,"permission":"read","expires_at":"2001-01-01T00:00:00Z"}`, http.StatusBadRequest},
 	}
-	logRec := errlogcheck.Capture(t)
+	logRec := errlogcheck.RecordErrors(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mark := logRec.Mark()

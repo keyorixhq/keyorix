@@ -188,7 +188,7 @@ func FuzzHTTPXDecodeEdge(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, sel byte, ctype string, body []byte) {
-		rec := errlogcheck.Capture(t)
+		rec := errlogcheck.RecordErrors(t)
 		mark := rec.Mark()
 		var obs decodeObservation
 		cost := probe.Measure(len(body), func() { obs = runDecodeInput(sel, ctype, body) })
