@@ -2,7 +2,10 @@ package encryption
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"testing"
@@ -23,12 +26,8 @@ type unwrapGCMFile struct {
 	}
 }
 
-// TestWycheproofUnwrapKey feeds the AES-GCM vectors through unwrapKey, the
-// function that opens a KEK-wrapped DEK. The wrapped form is nonce || ct || tag
-// with a 96-bit nonce, a 128-bit tag and no AAD, so only vectors of that shape
-// are in scope; every other valid vector must be rejected. Any AES key size the
-// standard library accepts is in scope: unwrapKey does not pin the KEK size.
-func TestWycheproofUnwrapKey(t *testing.T) {
+func loadUnwrapVectors(t *testing.T) *unwrapGCMFile {
+	t.Helper()
 	var f unwrapGCMFile
 	if err := wvec.Load("aes_gcm_test.json", &f); err != nil {
 		if errors.Is(err, wvec.ErrMissing) && os.Getenv("WYCHEPROOF_REQUIRE") != "1" {
@@ -36,19 +35,26 @@ func TestWycheproofUnwrapKey(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	stats := map[string]int{}
-	fails := 0
+	return &f
+}
+
+// unwrapOracle feeds the AES-GCM vectors through unwrap. The wrapped form is
+// nonce || ct || tag with a 96-bit nonce, a 128-bit tag and no AAD, so only
+// vectors of that shape are in scope; every other valid vector must be
+// rejected. Any AES key size the standard library accepts is in scope: unwrapKey
+// does not pin the KEK size. It returns the counters and the failures.
+func unwrapOracle(f *unwrapGCMFile, unwrap func(wrapped, kek []byte) ([]byte, error)) (stats map[string]int, fails []string) {
+	stats = map[string]int{}
 	failf := func(format string, a ...any) {
-		fails++
-		if fails <= 40 {
-			t.Errorf(format, a...)
+		if len(fails) < 40 {
+			fails = append(fails, fmt.Sprintf(format, a...))
 		}
 	}
 	for _, g := range f.TestGroups {
 		for _, tc := range g.Tests {
 			inScope := g.IvSize == 96 && g.TagSize == 128 && len(tc.Aad) == 0
 			wrapped := append(append(bytes.Clone(tc.Iv), tc.Ct...), tc.Tag...)
-			got, err := unwrapKey(bytes.Clone(wrapped), bytes.Clone(tc.Key))
+			got, err := unwrap(bytes.Clone(wrapped), bytes.Clone(tc.Key))
 			accepted := err == nil
 			stats["vectors"]++
 			stats["vectors_"+tc.Result]++
@@ -86,7 +92,7 @@ func TestWycheproofUnwrapKey(t *testing.T) {
 			// truncation or extension by one byte.
 			reject := func(label string, w []byte) {
 				stats["mutations"]++
-				if _, err := unwrapKey(w, bytes.Clone(tc.Key)); err == nil {
+				if _, err := unwrap(w, bytes.Clone(tc.Key)); err == nil {
 					failf("tc%d %s: mutated wrapped key accepted", tc.TcID, label)
 				}
 			}
@@ -106,8 +112,51 @@ func TestWycheproofUnwrapKey(t *testing.T) {
 			reject("empty", nil)
 		}
 	}
+	return stats, fails
+}
+
+// TestWycheproofUnwrapKey runs the vectors through unwrapKey, the function that
+// opens a KEK-wrapped DEK.
+func TestWycheproofUnwrapKey(t *testing.T) {
+	f := loadUnwrapVectors(t)
+	stats, fails := unwrapOracle(f, unwrapKey)
 	t.Logf("unwrapKey: %v", stats)
-	if fails > 40 {
-		t.Errorf("... and %d more failures", fails-40)
+	for _, m := range fails {
+		t.Error(m)
+	}
+}
+
+// plantedUnwrapNoTag opens the ciphertext without checking the tag: the
+// counter-mode keystream GCM uses, starting at counter 2.
+func plantedUnwrapNoTag(wrapped, kek []byte) ([]byte, error) {
+	if len(wrapped) < wrappedKeyNonceSize+16 {
+		return nil, errors.New("short")
+	}
+	block, err := aes.NewCipher(kek)
+	if err != nil {
+		return nil, err
+	}
+	iv := append(bytes.Clone(wrapped[:wrappedKeyNonceSize]), 0, 0, 0, 2)
+	ct := wrapped[wrappedKeyNonceSize : len(wrapped)-16]
+	out := make([]byte, len(ct))
+	cipher.NewCTR(block, iv).XORKeyStream(out, ct)
+	return out, nil
+}
+
+// TestWycheproofUnwrapKeyPlanted shows the oracle is not vacuous: the control
+// is the real function and stays green, the planted variant must fail on named
+// vectors.
+func TestWycheproofUnwrapKeyPlanted(t *testing.T) {
+	f := loadUnwrapVectors(t)
+	if _, fails := unwrapOracle(f, unwrapKey); len(fails) != 0 {
+		t.Fatalf("control is not green: %v", fails)
+	}
+	stats, fails := unwrapOracle(f, plantedUnwrapNoTag)
+	t.Logf("planted/no-tag-check: failures>=%d %v", len(fails), stats)
+	for i := 0; i < len(fails) && i < 3; i++ {
+		t.Logf("  caught: %s", fails[i])
+	}
+	if len(fails) == 0 {
+		t.Error("planted/no-tag-check: suite did not catch the planted defect")
 	}
 }

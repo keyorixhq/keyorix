@@ -64,6 +64,10 @@ HKDF/PBKDF2: flip bits of IKM/password, salt, info (up to 64 each); change outpu
 4. Ed25519 wrapper that accepts high-S (reduces S modulo L before verifying), and one that ignores trailing bytes after the 64-byte signature.
 5. RSA PKCS#1 v1.5 wrapper that accepts s+N.
 6. A MAC comparison written with `==` (caught by the source check below).
+7. ES512 verifier that reduces r and s modulo the group order (`TestPlantedDefectsES512`).
+8. `ParseJWK` stand-in that checks only the coordinate length, not the curve (`TestPlantedDefectsECPoint`).
+9. `unwrapKey` stand-in that decrypts without checking the tag (`TestWycheproofUnwrapKeyPlanted`).
+10. `ParsePublicKey` stand-in that checks only suite and length (`TestWycheproofPQWrapParsePublicKeyPlanted`).
 
 Controls: the same wrappers built directly on the standard library primitives
 with no defect. They must report zero failures.
