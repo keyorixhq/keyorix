@@ -1,0 +1,8 @@
+# Exceptions to the error-log-as-failure oracle (see docs/fuzzing/stream-oracles.md).
+#
+# One row per exception, three tab-separated columns:
+#   harness <TAB> message substring <TAB> reason
+# A row silences ERROR-level records of that harness whose message contains the
+# substring. A row without a reason is refused when the list loads. A reason
+# says why this path may log at ERROR for a client-error input; "it is noisy"
+# is not one. Rows are removed when the cause is fixed.
