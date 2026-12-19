@@ -43,6 +43,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"strconv"
@@ -308,9 +309,7 @@ func (f *ctFixture) sign(tb testing.TB, tok *ctToken) string {
 	if !tok.noKid {
 		t.Header["kid"] = tok.kid
 	}
-	for k, v := range tok.header {
-		t.Header[k] = v
-	}
+	maps.Copy(t.Header, tok.header)
 	raw, err := t.SignedString(tok.key)
 	if err != nil {
 		tb.Fatalf("sign: %v", err)
