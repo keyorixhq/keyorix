@@ -47,7 +47,9 @@ package libconformance
 //     ExtKeyUsageTimeStamping; the harness uses a broader empty-EKU check to
 //     cover the library code path regardless of EKU policy)
 //   - Verify() uses an empty trust store by design; no cert-chain differential
-//     is possible or applied to that function
+//     applies to it. FuzzPKCS7Verify instead re-derives every acceptance
+//     independently (verify_pkcs7_oracle_test.go) and drives all four entry
+//     points; see its doc comment
 //
 // # Signature drift check (LS2 requirement)
 //
@@ -63,6 +65,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"math/big"
@@ -328,28 +331,90 @@ func FuzzPKCS7VerifyWithOpts(f *testing.F) {
 	})
 }
 
-// FuzzPKCS7Verify fuzzes (*PKCS7).Verify — the empty-trust-store wrapper.
+// FuzzPKCS7Verify fuzzes the signature-verification path rooted at
+// (*PKCS7).Verify: Verify, VerifyWithChain, VerifyWithChainAtTime and
+// VerifyWithOpts, with and without a trust store, so that both
+// verifySignature and verifySignatureAtTime and the chain step run.
 //
-// Verify() uses an empty *x509.CertPool (no chain verification), so only the
-// message-digest signature is checked.  No differential oracle applies (there
-// is nothing to compare chain trust against).  Oracle: never panic, never hang.
+// Seeds: one deterministic token per input property that decides a branch
+// (verify_pkcs7_scenarios_test.go), also stored under
+// testdata/fuzz/FuzzPKCS7Verify, plus the original valid token and junk.
+//
+// Oracle (verify_pkcs7_oracle_test.go): never panic, never hang; the entry
+// points agree where they run the same code; a trust-store acceptance implies a
+// rootless acceptance; every acceptance is re-derived independently (signer
+// certificate, message digest, signing time, signature); the exact seed bytes
+// keep the verdict their scenario documents. A token whose content is empty
+// (detached) is tried again with a payload supplied.
+//
+// Not checked: the content-type attribute, ML-DSA signatures, and rejection
+// of mutated tokens (one-directional).
 func FuzzPKCS7Verify(f *testing.F) {
 	pki := buildVerifyFuzzPKI(f)
 	seed := buildVerifyFuzzSeed(f, pki)
+	seeds := cachedPKCS7SeedPKI(f)
+	scs := buildPKCS7VerifyScenarios(f, seeds)
+	byDigest := pkcs7ScenarioIndex(scs)
+
+	// Positive control: a seed built as valid must be accepted by every entry
+	// point before fuzzing starts, or the acceptance oracle is vacuous.
+	for _, sc := range scs {
+		if sc.verify != verdictOK {
+			continue
+		}
+		p7, err := pkcs7.Parse(sc.der)
+		if err != nil {
+			f.Fatalf("positive control %s: Parse: %v", sc.name, err)
+		}
+		if sc.supply {
+			p7.Content = sc.content
+		}
+		if err := p7.Verify(); err != nil {
+			f.Fatalf("positive control %s: Verify rejected a seed built as valid: %v", sc.name, err)
+		}
+		if err := p7.VerifyWithChain(seeds.roots); err != nil {
+			f.Fatalf("positive control %s: VerifyWithChain(roots) rejected a seed built as valid: %v", sc.name, err)
+		}
+		if msg := verifyAcceptedFacts(p7); msg != "" {
+			f.Fatalf("positive control %s: independent re-derivation failed: %s", sc.name, msg)
+		}
+	}
 
 	f.Add(seed)
+	for _, sc := range scs {
+		f.Add(sc.der)
+	}
 	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
 	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
 	f.Add([]byte{})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		p7, err := pkcs7.Parse(data)
-		if err != nil {
-			return
+		p7, run := runVerifyEntryPoints(t, data, nil, false, seeds.roots)
+		if p7 == nil {
+			return // parse failure is expected for most fuzz inputs
 		}
-		fuzzutil.Guard(t.Fatalf, "pkcs7.Verify", func() {
-			_ = p7.Verify()
-		})
+		checkVerifyOracle(t, p7, run, seeds.roots, data)
+
+		// Detached token: a fuzz input cannot carry the payload, so try one.
+		if len(p7.Content) == 0 {
+			for _, payload := range seedDetachedPayloads()[:1] {
+				p7d, rd := runVerifyEntryPoints(t, data, payload, true, seeds.roots)
+				if p7d != nil {
+					checkVerifyOracle(t, p7d, rd, seeds.roots, data)
+				}
+			}
+		}
+
+		// Exact seed bytes keep their documented verdict.
+		if sc, ok := byDigest[sha256.Sum256(data)]; ok && sc.verify != verdictAny {
+			p7s, rs := runVerifyEntryPoints(t, data, sc.content, sc.supply, seeds.roots)
+			if p7s == nil {
+				t.Fatalf("seed %s no longer parses", sc.name)
+			}
+			if got := classifyVerifyErr(rs.plain); got != sc.verify {
+				t.Fatalf("seed %s: Verify verdict %q, want %q (err: %v)", sc.name, got, sc.verify, rs.plain)
+			}
+		}
 	})
 }
 
@@ -369,6 +434,12 @@ func FuzzPKCS7VerifyWithChain(f *testing.F) {
 	}
 
 	f.Add(seed)
+	// The scenario tokens chain to a different root than pki.roots, so each
+	// one drives VerifyWithChain into its chain-failure branch after the
+	// attribute, digest and certificate-lookup steps of that scenario.
+	for _, sc := range buildPKCS7VerifyScenarios(f, cachedPKCS7SeedPKI(f)) {
+		f.Add(sc.der)
+	}
 	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
 	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
 	f.Add([]byte{})

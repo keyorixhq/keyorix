@@ -88,6 +88,7 @@ package libconformance
 //	func (sd *SignedData) Finish() ([]byte, error)
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -197,6 +198,37 @@ func buildSignFuzzPKI(tb testing.TB) *signFuzzPKI {
 	}
 }
 
+// checkSignedTokenFacts asserts facts about a token the harness just signed
+// that do not depend on verification succeeding: the parsed content is the
+// signed data, there is exactly one signer, its certificate is the leaf, and
+// every parent passed to AddSignerChain is carried in the token. Before this,
+// a mutation that dropped the content, a signer or a parent certificate was
+// invisible unless it also broke the signature check.
+func checkSignedTokenFacts(t *testing.T, p7 *pkcs7.PKCS7, data []byte, leaf *x509.Certificate, parents []*x509.Certificate) {
+	t.Helper()
+	if !bytes.Equal(p7.Content, data) {
+		t.Fatalf("signed token content differs from the signed data: got %d bytes, want %d", len(p7.Content), len(data))
+	}
+	if len(p7.Signers) != 1 {
+		t.Fatalf("signed token has %d signers, want 1", len(p7.Signers))
+	}
+	if s := p7.GetOnlySigner(); s == nil || !s.Equal(leaf) {
+		t.Fatalf("signed token's signer certificate is not the leaf the harness signed with")
+	}
+	for i, want := range parents {
+		found := false
+		for _, c := range p7.Certificates {
+			if c.Equal(want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("parent certificate %d passed to AddSignerChain is missing from the token", i)
+		}
+	}
+}
+
 // FuzzPKCS7Sign fuzzes NewSignedData → AddSigner → [RemoveAuthenticatedAttributes →] Finish
 // with arbitrary content.  Uses a 2-tier PKI (root → leaf) where AddSigner is called with
 // no parent certificates (the common case).  Carries a sign-then-verify round-trip oracle
@@ -239,6 +271,7 @@ func FuzzPKCS7Sign(f *testing.F) {
 			if err != nil {
 				t.Fatalf("verify-oracle: Parse failed on our own output: %v", err)
 			}
+			checkSignedTokenFacts(t, p7, data, pki.leaf, nil)
 			verifyErr := p7.VerifyWithChain(pki.roots)
 			if removeAuthAttrs {
 				if verifyErr == nil {
@@ -299,6 +332,7 @@ func FuzzPKCS7SignWithChain(f *testing.F) {
 			if err != nil {
 				t.Fatalf("verify-oracle: Parse failed on our own output: %v", err)
 			}
+			checkSignedTokenFacts(t, p7, data, pki.leaf, []*x509.Certificate{pki.intermediate})
 			verifyErr := p7.VerifyWithChain(chainRoots)
 			if removeAuthAttrs {
 				if verifyErr == nil {
