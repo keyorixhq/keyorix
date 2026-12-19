@@ -86,9 +86,14 @@ rm -rf "$W/src/scripts/airgap-proof/airgapkit"
 cp -r "$HERE/airgapkit" "$W/src/scripts/airgap-proof/airgapkit"
 
 say "4/7 throwaway signing keys (update, license, and a rogue update key that is NOT embedded)"
+# keygen requires --valid-until from the release that added it; an older tag's binary rejects the unknown
+# flag, so pass it only when that binary's --help lists it. The proof keys are throwaway: far-future expiry.
+vu=()
+keygen_help=$("$V/keyorix_linux_amd64" trust keygen --help 2>&1 || true)
+case $keygen_help in *--valid-until*) vu=(--valid-until 2999-12-31) ;; esac
 for spec in update:update-airgap-proof license:license-airgap-proof update:update-rogue; do
 	p=${spec%%:*}; k=${spec#*:}
-	[ -f "$W/keys/$k.private.pem" ] || "$V/keyorix_linux_amd64" trust keygen --purpose "$p" --key-id "$k" --dir "$W/keys" >/dev/null
+	[ -f "$W/keys/$k.private.pem" ] || "$V/keyorix_linux_amd64" trust keygen --purpose "$p" --key-id "$k" ${vu[@]+"${vu[@]}"} --dir "$W/keys" >/dev/null
 done
 pub() { openssl pkey -pubin -in "$W/keys/$1.public.pem" -outform DER | tail -c 32 | base64 -w0; }
 UPD="update-airgap-proof=$(pub update-airgap-proof)"
