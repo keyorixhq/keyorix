@@ -28,7 +28,7 @@ Columns: `id adr section quote sequence expected existing_test status`.
 
 - `quote` is copied verbatim from the ADR, 25 words or fewer, and must appear
   under the heading named in `section`. `TestADRTemporal_TableWellFormed` checks
-  that against `docs/adr-NNN-*.md`, so a reworded ADR fails the row instead of
+  that against the numbered ADR file in `docs/`, so a reworded ADR fails the row instead of
   silently keeping a claim the ADR no longer makes.
 - `sequence` is replay symbols separated by spaces. It uses the learner's
   alphabet (`login-ok`, `mfa-ok`, `pat-create`, `pat-revoke`, `use-pat`,
