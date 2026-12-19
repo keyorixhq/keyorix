@@ -107,7 +107,7 @@ machine with a larger cap is the open item.
 |---|---|---|
 | `siem.(*Forwarder).worker` (forwarder.go:308), 4 to 36 goroutines | TEST-ARTIFACT | `newForwarder` starts the workers; `TestDeliver_RetriesExhaustedWithSpoolNoOp` (forwarder_coverage_test.go:259) never calls `Close()`. Production closes the forwarder: `closeAuditForwarder` (server/shutdown.go:54), deferred at server/main.go:342. |
 | `notifychan.(*deliverer).worker` (delivery.go:107), 13 goroutines in `server` | REAL (low severity) | see below |
-| `server/admin.stopOnLostDatabaseLock.func1` | EXPECTED | documented parked goroutine (server/admin/lock_loss.go:81-91); allowlisted |
+| `stopOnLostDatabaseLock.func1` (package `server/admin`) | EXPECTED | documented parked goroutine (server/admin/lock_loss.go:81-91); allowlisted |
 | `server.TestAwaitShutdown_LostProcessLockEndsTheServer.func3` | EXPECTED | test goroutine that must keep waiting; allowlisted |
 | `fuzzutil.startStallMonitor.func1.1`, `database/sql` connection opener/cleaner, `net/http` persistConn loops, `lumberjack.millRun` | EXPECTED | process-lifetime library or helper goroutines; allowlisted with reasons |
 
