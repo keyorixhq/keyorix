@@ -23,7 +23,7 @@ func ReadProfiles(paths []string, module string) (Profile, error) {
 		if path == "" {
 			continue
 		}
-		f, err := os.Open(path)
+		f, err := os.Open(path) // #nosec G304 -- operator-named coverage profile (CLI flag)
 		if err != nil {
 			return nil, err
 		}

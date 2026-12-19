@@ -34,7 +34,7 @@ func main() {
 }
 
 func moduleOf(root string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	b, err := os.ReadFile(filepath.Join(root, "go.mod")) // #nosec G304 -- operator-named module root plus a constant name
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +73,7 @@ func lines(path string) (map[string]bool, error) {
 	if path == "" {
 		return set, nil
 	}
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- operator-named input file (CLI flag)
 	if err != nil {
 		return nil, err
 	}
