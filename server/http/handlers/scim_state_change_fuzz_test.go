@@ -54,6 +54,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/errlogcheck"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -633,7 +634,10 @@ func FuzzSCIMUserWriteStateChange(f *testing.F) {
 		w.reset(t)
 		rq := decodeSCIMProgram(data)
 		before := w.rows(t)
+		logRec := errlogcheck.Capture(t)
+		logMark := logRec.Mark()
 		out := w.do(rq)
+		errlogcheck.RequireStatus(t, errlogcheck.Default(), "scim-user-write", logRec, logMark, out.status, "unauthorised or malformed SCIM request")
 		after := w.rows(t)
 		if v := scimCheck(rq, out, before, after); v != "" {
 			t.Fatalf("%s: method=%s id=%q auth-shape=%d status=%d\nbefore=%v\nafter=%v", v, rq.method, rq.idPart, len(rq.auth), out.status, before, after)

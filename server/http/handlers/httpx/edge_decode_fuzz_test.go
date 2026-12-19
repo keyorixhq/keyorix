@@ -36,6 +36,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/errlogcheck"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
 	"github.com/keyorixhq/keyorix/server/http/handlers/httpx"
 	"github.com/keyorixhq/keyorix/server/middleware"
@@ -187,9 +188,12 @@ func FuzzHTTPXDecodeEdge(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, sel byte, ctype string, body []byte) {
+		rec := errlogcheck.Capture(t)
+		mark := rec.Mark()
 		var obs decodeObservation
 		cost := probe.Measure(len(body), func() { obs = runDecodeInput(sel, ctype, body) })
 		obs.cost = cost
+		errlogcheck.RequireStatus(t, errlogcheck.Default(), "httpx-decode-edge", rec, mark, obs.status, "malformed or oversize body")
 		if v := decodeEdgeViolation(obs, budget); v != "" {
 			t.Fatalf("%s sel=%d ctype=%q bodyLen=%d", v, sel, ctype, len(body))
 		}

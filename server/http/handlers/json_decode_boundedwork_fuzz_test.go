@@ -13,6 +13,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/errlogcheck"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
@@ -354,8 +355,10 @@ func FuzzJSONDecodeBoundedWork(f *testing.F) {
 		// never disagrees with the real scanner's own bookkeeping near the boundary.
 		pastDepthLimit := jsonBracketDepth(data) > 10010
 
+		logRec := errlogcheck.Capture(t)
 		for _, c := range jsonDecodeCases() {
 			req := cappedRequest(c.routeCap, data)
+			logMark := logRec.Mark()
 
 			var m0, m1 runtime.MemStats
 			runtime.ReadMemStats(&m0)
@@ -364,6 +367,10 @@ func FuzzJSONDecodeBoundedWork(f *testing.F) {
 			fuzzutil.Guard(t.Fatalf, c.name, func() {
 				decErr = c.decode(req) // a decode error is otherwise routine (most fuzzed bytes are invalid JSON); only time+memory are the property EXCEPT for the depth check below
 			})
+
+			if decErr != nil {
+				errlogcheck.Require(t, errlogcheck.Default(), "json-decode-boundedwork", logRec, logMark, "malformed or oversize body rejected by "+c.name)
+			}
 
 			if pastDepthLimit && decErr == nil {
 				t.Fatalf("DEPTH-LIMIT: %s accepted a body nested past encoding/json's maxNestingDepth (10000) instead of rejecting it — depth protection bypassed on this decode path", c.name)
