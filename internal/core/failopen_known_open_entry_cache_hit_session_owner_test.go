@@ -5,5 +5,5 @@ package core
 // slow path (ValidateSessionToken) reads the account through the row's user_id.
 // Found by the empty-value oracle (docs/fuzzing/failopen-oracle.md).
 func init() {
-	registerEmptyValueKnownOpen("SessionCacheHitLiveness", "session.user_id", "zero", "ORACLE-FAILOPEN-2 survey")
+	registerEmptyValueKnownOpen("SessionCacheHitLiveness", "session.user_id", "zero", "#5785")
 }

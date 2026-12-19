@@ -5,6 +5,6 @@ package core
 // expires" (it does so only for AbsoluteExpiresAt). The absolute ceiling still
 // applies. Found by the empty-value oracle (docs/fuzzing/failopen-oracle.md).
 func init() {
-	registerEmptyValueKnownOpen("ValidateSessionToken", "session.expires_at", "null", "ORACLE-FAILOPEN-2 survey")
-	registerEmptyValueKnownOpen("SessionCacheHitLiveness", "session.expires_at", "null", "ORACLE-FAILOPEN-2 survey")
+	registerEmptyValueKnownOpen("ValidateSessionToken", "session.expires_at", "null", "#5786")
+	registerEmptyValueKnownOpen("SessionCacheHitLiveness", "session.expires_at", "null", "#5786")
 }

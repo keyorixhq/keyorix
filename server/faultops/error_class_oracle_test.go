@@ -74,7 +74,10 @@ func registerErrorClassByDesign(op, what, reason string) {
 
 func (r errorClassKnownRow) matches(key string) bool {
 	op, what, _ := strings.Cut(key, "|")
-	return (r.op == "*" || r.op == op) && (r.what == "*" || r.what == what)
+	// A "*" what covers the faulted methods only; a request-class key
+	// ("mode:...") is matched by a row that names the mode.
+	return (r.op == "*" || r.op == op) &&
+		(r.what == what || (r.what == "*" && !strings.HasPrefix(what, errorClassModeSuffix)))
 }
 
 // errorClassTargets returns the opCatalog keys in errorClassFamilies, sorted;
