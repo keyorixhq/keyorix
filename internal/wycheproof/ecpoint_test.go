@@ -71,7 +71,7 @@ func ecpointSuite(r *Report, c ecpointCurve, f *ecpointFile, parse ecpointParse)
 			rej := func(label string, mx, my []byte) {
 				r.RejectRef(id+" "+label, func() bool { return parse(c, mx, my) }, func() bool { return ref(mx, my) })
 			}
-			for i := 0; i < 16; i++ {
+			for i := range 16 {
 				rej("ybit"+itoa(i), x, flipBit(y, i))
 				rej("xbit"+itoa(i), flipBit(x, i), y)
 				rej("ybit-tail"+itoa(i), x, flipBit(y, c.size*8-1-i))
