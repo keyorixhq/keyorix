@@ -87,6 +87,9 @@ func TestSnapshotRoundTripAndHashCheck(t *testing.T) {
 	if err != nil || len(changes) != 0 {
 		t.Fatalf("round trip changed the machine: %v %v", changes, err)
 	}
+	if again, _ := back.Marshal(); string(again) != string(raw) {
+		t.Fatalf("re-encoding changed the bytes:\n%s\n%s", raw, again)
+	}
 	edited := strings.Replace(string(raw), `"4xx/anon"`, `"2xx/anon"`, 1)
 	if _, err := ParseSnapshot([]byte(edited)); err == nil || !strings.Contains(err.Error(), "does not match its content") {
 		t.Fatalf("hand-edited snapshot accepted: %v", err)

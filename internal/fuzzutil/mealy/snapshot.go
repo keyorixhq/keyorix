@@ -182,13 +182,39 @@ func (s *Snapshot) contentHash() string {
 	return hex.EncodeToString(h[:])
 }
 
-// Marshal returns the snapshot as indented JSON with a trailing newline.
+// Marshal returns the snapshot as JSON with one line per header field, state
+// and transition, so a changed transition is a one-line change in a review.
 func (s *Snapshot) Marshal() ([]byte, error) {
-	b, err := json.MarshalIndent(s, "", " ")
-	if err != nil {
-		return nil, err
+	enc := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
 	}
-	return append(b, '\n'), nil
+	var b strings.Builder
+	fmt.Fprintf(&b, "{\n \"format\": %d,\n \"tool\": %s,\n \"commit\": %s,\n \"hash\": %s,\n \"alphabet\": %s,\n \"probes\": [\n",
+		s.Format, enc(s.Tool), enc(s.Commit), enc(s.Hash), enc(s.Alphabet))
+	for i, p := range s.Probes {
+		fmt.Fprintf(&b, "  %s%s\n", enc(p), comma(i, len(s.Probes)))
+	}
+	fmt.Fprintf(&b, " ],\n \"init\": %s,\n \"states\": [\n", enc(s.Init))
+	for i, st := range s.States {
+		fmt.Fprintf(&b, "  {\"name\": %s, \"access\": %s, \"transitions\": [\n", enc(st.Name), enc(st.Access))
+		for j, tr := range st.Transitions {
+			fmt.Fprintf(&b, "   %s%s\n", enc(tr), comma(j, len(st.Transitions)))
+		}
+		fmt.Fprintf(&b, "  ]}%s\n", comma(i, len(s.States)))
+	}
+	b.WriteString(" ]\n}\n")
+	if !json.Valid([]byte(b.String())) {
+		return nil, fmt.Errorf("mealy: snapshot encoding is not valid JSON")
+	}
+	return []byte(b.String()), nil
+}
+
+func comma(i, n int) string {
+	if i < n-1 {
+		return ","
+	}
+	return ""
 }
 
 // ParseSnapshot reads a snapshot and checks its format and hash, so a
